@@ -201,7 +201,7 @@ devices:
     platform: proxmox-ve-9
     cluster: doku-lab
     facts: 192.168.0.10
-    description: "Intel Core i5-10500T, 16 GB RAM, 256 GB NVMe; hosts the admin workstation (ADR-002)"
+    description: "Intel Core i5-10500T, 32 GB RAM, 256 GB NVMe; hosts the admin workstation (ADR-002)"
     ports:
       - {name: vmbr0, type: bridge, members: [nic0], address: 192.168.0.10/24, primary: true}
   - name: pve-core
