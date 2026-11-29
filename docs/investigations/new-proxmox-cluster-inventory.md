@@ -56,7 +56,7 @@ Raw output (with disk serials and MAC addresses): `.local/audit/2026-11-16/` on 
 
 | Node | IP | Machine | CPU (cores/threads) | RAM | Boot/data disk | NIC (negotiated) |
 |------|----|---------|---------------------|-----|----------------|------------------|
-| `pve-management` | 192.168.0.10 | Lenovo ThinkCentre M90q Tiny | Intel i5-10500T, 6C/12T, VT-x | 16 GB DDR4-2666 (1 DIMM) | KIOXIA BG6 256 GB NVMe (DRAM-less) | Intel I219-LM, e1000e, **1 GbE** |
+| `pve-management` | 192.168.0.10 | Lenovo ThinkCentre M90q Tiny | Intel i5-10500T, 6C/12T, VT-x | 32 GB DDR4-3200 (2 × 16 GB, since 2026-11-28; 16 GB before) | KIOXIA BG6 256 GB NVMe (DRAM-less) | Intel I219-LM, e1000e, **1 GbE** |
 | `pve-core` | 192.168.0.11 | Lenovo ThinkStation P350 Tiny | Intel i7-11700, 8C/16T, VT-x | 32 GB DDR4-3200 (2×16) | Kingston NV1 1 TB NVMe (DRAM-less) | Intel I219-LM, e1000e, **1 GbE** (+ unused Wi-Fi) |
 | `pve-infra` | 192.168.0.12 | AZW MINI S | Intel Celeron **N5095A**, 4C/4T, VT-x | 8 GB DDR4-2667 | NGFF 256 GB **SATA** M.2 SSD (no NVMe) | Realtek RTL8111, r8169, **1 GbE** (+ unused Wi-Fi) |
 | `pve-lab` (new) | 192.168.0.16 | ORIGIMAGIC Nebula | AMD Ryzen 7 6800H, 8C/16T, AMD-V | 32 GB DDR5-4800 (2×16; 28 GiB visible, iGPU reserve) | Lexar NM610 PRO 512 GB NVMe (DRAM-less) | Realtek RTL8125, r8169, **2.5 GbE** (+ unused Wi-Fi) |
@@ -65,7 +65,7 @@ IOMMU is enabled on every node. Each node has **exactly one** SSD, holding the P
 storage. Stable disk IDs: `/dev/disk/by-id/nvme-eui.*` (NVMe) and `ata-*` (pve-infra), listed in the raw audit.
 
 Differences from the operator's 2026-11-16 brief: `pve-infra` is a Celeron N5095A (not an Intel N95) with
-a SATA SSD; `pve-management` is a ThinkCentre M90q with 16 GB. [ADR-010](/docs/decisions/adr-010-new-proxmox-cluster-on-pve-management)
+a SATA SSD; `pve-management` is a ThinkCentre M90q with 32 GB (16 GB until 2026-11-28). [ADR-010](/docs/decisions/adr-010-new-proxmox-cluster-on-pve-management)
 described the emptied `pve-core` as the Ryzen 7 6800H; that CPU is now in the new `pve-lab`, and
 `pve-core` is the P350 Tiny.
 

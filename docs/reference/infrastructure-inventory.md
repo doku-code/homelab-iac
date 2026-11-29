@@ -10,13 +10,13 @@ tags:
 - hardware
 - network
 editor: markdown
-date: '2026-11-26T00:00:00.000Z'
+date: '2026-11-28T00:00:00.000Z'
 dateCreated: '2026-11-21T00:00:00.000Z'
 ---
 
 # Infrastructure inventory
 
-> **ID:** DOC-infrastructure-inventory · **Type:** reference · **Status:** current · **Updated:** 2026-11-26 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/infrastructure-inventory.md)
+> **ID:** DOC-infrastructure-inventory · **Type:** reference · **Status:** current · **Updated:** 2026-11-28 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/infrastructure-inventory.md)
 
 This page is written by `make netbox-docs` from [NetBox](https://netbox.doku-lab.net) (LAN only), which is where
 the inventory lives; NetBox also draws it (Topology Views for the network, Floorplan for the room). To change
@@ -40,7 +40,7 @@ Serial numbers and hardware addresses are in NetBox only. "(to verify)" marks a 
 | pve-core | Hypervisor | Lenovo ThinkStation P350 Tiny | 192.168.0.11/24 |  | Active | Intel Core i7-11700, 32 GB RAM, 1 TB NVMe, a 25 Gb SFP28 card |
 | pve-infra | Hypervisor | Beelink Mini S | 192.168.0.12/24 |  | Active | Intel Celeron N5095A, 8 GB RAM, 256 GB SATA SSD |
 | pve-lab | Hypervisor | ORIGIMAGIC Nebula Series | 192.168.0.16/24 |  | Active | AMD Ryzen 7 6800H, 28 GB usable RAM, 512 GB NVMe |
-| pve-management | Hypervisor | Lenovo ThinkCentre M90q | 192.168.0.10/24 |  | Active | Intel Core i5-10500T, 16 GB RAM, 256 GB NVMe; hosts the admin workstation (ADR-002) |
+| pve-management | Hypervisor | Lenovo ThinkCentre M90q | 192.168.0.10/24 |  | Active | Intel Core i5-10500T, 32 GB RAM, 256 GB NVMe; hosts the admin workstation (ADR-002) |
 | switch | Switch | QNAP QSW-M3216R-8S8T | 192.168.0.3/24 | rack-01 | Active | Core switch; every Proxmox host of doku-lab is plugged into it |
 | truenas | NAS | Custom build NAS, ASRock N100M mainboard | 192.168.0.13/24 |  | Active | TrueNAS: Forgejo, Nextcloud, Plex, qBittorrent; pools tank (2 x 8 TB mirror), fastpool (1 TB), apps-pool (180 GB). Not built from this repository |
 
@@ -51,9 +51,10 @@ Serial numbers and hardware addresses are in NetBox only. "(to verify)" marks a 
 | access-point eth0 | switch 3 |  | entered |
 | pfsense lan | switch 1 |  | entered |
 | pve-compute enp1s0f1np1 | switch 16 |  | announced by the switch (LLDP) |
+| pve-core enp1s0np0 | switch 15 |  | announced by the switch (LLDP) |
 | pve-core nic0 | switch 8 |  | announced by the switch (LLDP) |
-| pve-infra nic0 | switch 7 |  | announced by the switch (LLDP) |
-| pve-lab nic0 | switch 6 |  | announced by the switch (LLDP) |
+| pve-infra nic0 | switch 6 |  | announced by the switch (LLDP) |
+| pve-lab nic0 | switch 7 |  | announced by the switch (LLDP) |
 | pve-management nic0 | switch 5 |  | announced by the switch (LLDP) |
 | truenas enp1s0 | switch 14 | dac-passive | entered |
 
@@ -78,7 +79,8 @@ Serial numbers and hardware addresses are in NetBox only. "(to verify)" marks a 
 | pve-lab | Memory 2 | Memory |  | 16 GB DDR5 4800 MT/s |
 | pve-lab | CPU | Processor | AMD Ryzen 7 6800H with Radeon Graphics | 8 cores, 16 threads |
 | pve-management | nvme0n1 | Disk | KBG6AZNV256G LA KIOXIA | 256 GB nvme |
-| pve-management | Memory 1 | Memory | HMA82GS6DJR8N-VK | 16 GB DDR4 2667 MT/s |
+| pve-management | Memory 1 | Memory | ERD4CA8A2Z1ABCZ01 | 16 GB DDR4 3200 MT/s |
+| pve-management | Memory 2 | Memory | ERD4CA8A2Z1ABCZ01 | 16 GB DDR4 3200 MT/s |
 | pve-management | CPU | Processor | Intel(R) Core(TM) i5-10500T CPU @ 2.30GHz | 6 cores, 12 threads |
 
 ## Networks
@@ -96,7 +98,7 @@ Serial numbers and hardware addresses are in NetBox only. "(to verify)" marks a 
 | 192.168.0.50 to 192.168.0.59 | Storage | Storage VMs (VMIDs 350-359) |
 | 192.168.0.60 to 192.168.0.69 | PostgreSQL | PostgreSQL: .60 virtual IP, .61-.69 members (VMIDs 360-369) |
 | 192.168.0.70 to 192.168.0.79 | DNS | DNS VMs (VMIDs 370-379) |
-| 192.168.0.80 to 192.168.0.89 | Media | Media VMs (VMIDs 380-389) |
+| 192.168.0.80 to 192.168.0.89 | Media | Media services, one container each (VMIDs 381-389); .80 was the first version's VM, deleted 2026-11-27 |
 | 192.168.0.100 to 192.168.0.200 |  | DHCP pool (pfSense), as stated in the k3s root; leases seen between .101 and .130 on 2026-11-20, the limits are not read from pfSense |
 
 ## Virtual machines and containers
@@ -118,7 +120,12 @@ Serial numbers and hardware addresses are in NetBox only. "(to verify)" marks a 
 | pg-02 | 362 | pve-lab | PostgreSQL | Debian 13 | 2 | 4 GB | 56 GB | 192.168.0.62/24 | Active | terraform/stacks/postgresql |
 | pg-03 | 363 | pve-compute | PostgreSQL | Debian 13 | 2 | 2 GB | 56 GB | 192.168.0.63/24 | Active | terraform/stacks/postgresql |
 | dns-01 | 370 | pve-core | DNS | Debian 13 | 1 | 1 GB | 16 GB | 192.168.0.70/24 | Active | terraform/stacks/dns |
-| media-01 | 380 | pve-infra | Media | Debian 13 | 4 | 5.5 GB | 156 GB | 192.168.0.80/24 | Active | terraform/stacks/media |
+| dns-02 | 371 | pve-lab | DNS | Debian 13 | 1 | 1 GB | 16 GB | 192.168.0.71/24 | Active | terraform/stacks/dns |
+| jellyfin | 381 | pve-infra | Media | Debian 13 | 4 | 3 GB | 32 GB | 192.168.0.81/24 | Active | terraform/stacks/media |
+| seerr | 382 | pve-infra | Media | Debian 13 | 2 | 2 GB | 12 GB | 192.168.0.82/24 | Active | terraform/stacks/media |
+| radarr | 383 | pve-infra | Media | Debian 13 | 2 | 1 GB | 8 GB | 192.168.0.83/24 | Active | terraform/stacks/media |
+| sonarr | 384 | pve-infra | Media | Debian 13 | 2 | 1 GB | 8 GB | 192.168.0.84/24 | Active | terraform/stacks/media |
+| prowlarr | 385 | pve-infra | Media | Debian 13 | 1 | 0.75 GB | 6 GB | 192.168.0.85/24 | Active | terraform/stacks/media |
 
 4 desktop and template machines of this cluster are in NetBox and not listed here.
 
@@ -158,7 +165,7 @@ The names of the Wi-Fi networks and the addresses inside the tailnet are in NetB
 | 192.168.0.14/24 | pve-compute vmbr0 |  |  | pve-compute |
 | 192.168.0.15/24 | pbs net0 |  | Reserved | pbs |
 | 192.168.0.16/24 | pve-lab vmbr0 |  |  | pve-lab |
-| 192.168.0.20/24 | dns-01 net0 | adguard.doku-lab.net | Secondary | LAN DNS service address (ansible/vars/dns.yml) |
+| 192.168.0.20/24 | dns-01 net0 | adguard.doku-lab.net | Secondary | LAN DNS service address, shared by dns-01 and dns-02 through keepalived; recorded on the primary (ansible/vars/dns.yml) |
 | 192.168.0.32/24 | deploy-runner-01 net0 |  |  | deploy-runner-01 |
 | 192.168.0.33/24 | ci-runner-01 net0 |  |  | ci-runner-01 |
 | 192.168.0.36/24 | ts-router-01 net0 |  |  | ts-router-01 |
@@ -174,7 +181,12 @@ The names of the Wi-Fi networks and the addresses inside the tailnet are in NetB
 | 192.168.0.62/24 | pg-02 net0 |  |  | pg-02 |
 | 192.168.0.63/24 | pg-03 net0 |  |  | pg-03 |
 | 192.168.0.70/24 | dns-01 net0 |  |  | dns-01 |
-| 192.168.0.80/24 | media-01 net0 |  |  | media-01 |
+| 192.168.0.71/24 | dns-02 net0 |  |  | dns-02 |
+| 192.168.0.81/24 | jellyfin net0 |  |  | jellyfin |
+| 192.168.0.82/24 | seerr net0 |  |  | seerr |
+| 192.168.0.83/24 | radarr net0 |  |  | radarr |
+| 192.168.0.84/24 | sonarr net0 |  |  | sonarr |
+| 192.168.0.85/24 | prowlarr net0 |  |  | prowlarr |
 | 192.168.0.90/24 |  |  | Reserved | Reserved for the Windows service VM 700 (moved from the old host, kept off); the Traefik route dropper.doku-lab.net forwards to it |
 
 ## Services
@@ -184,20 +196,38 @@ The names of the Wi-Fi networks and the addresses inside the tailnet are in NetB
 | access-point | Web interface | TCP | 443 |  |
 | dns-01 | AdGuard Home web interface | TCP | 80 |  |
 | dns-01 | DNS | UDP | 53 |  |
+| dns-02 | AdGuard Home web interface | TCP | 80 |  |
+| dns-02 | DNS | UDP | 53 |  |
+| jellyfin | BitTorrent | TCP | 6881 |  |
+| jellyfin | Jellyfin | TCP | 8096 | jellyfin.doku-lab.net through Traefik on k3s |
+| jellyfin | Media tools | TCP | 7878, 8989, 9696 | Radarr, Sonarr, Prowlarr: media.doku-lab.net behind Authentik; Traefik, the other media containers and the workstation only |
+| jellyfin | Seerr | TCP | 5055 | seerr.doku-lab.net through Traefik on k3s |
 | k3s-server-01 | Ingress (Traefik) | TCP | 80, 443 |  |
 | k3s-server-01 | Kubernetes API | TCP | 6443 |  |
 | k3s-server-02 | Ingress (Traefik) | TCP | 80, 443 |  |
 | k3s-server-02 | Kubernetes API | TCP | 6443 |  |
 | k3s-server-03 | Ingress (Traefik) | TCP | 80, 443 |  |
 | k3s-server-03 | Kubernetes API | TCP | 6443 |  |
-| media-01 | BitTorrent | TCP | 6881 |  |
-| media-01 | Jellyfin | TCP | 8096 | jellyfin.doku-lab.net through Traefik on k3s |
-| media-01 | Media tools | TCP | 7878, 8080, 8989, 9696 | Radarr, Sonarr, Prowlarr, qBittorrent: media.doku-lab.net behind Authentik; the k3s nodes only |
-| media-01 | Seerr | TCP | 5055 | seerr.doku-lab.net through Traefik on k3s |
 | pfsense | Web interface | TCP | 443 | pfsense.doku-lab.net, through Traefik on k3s, from the LAN only |
 | pg-01 | PostgreSQL | TCP | 5432 | Clients use the virtual IP 192.168.0.60 |
 | pg-02 | PostgreSQL | TCP | 5432 | Clients use the virtual IP 192.168.0.60 |
 | pg-03 | PostgreSQL | TCP | 5432 | Clients use the virtual IP 192.168.0.60 |
+| prowlarr | BitTorrent | TCP | 6881 |  |
+| prowlarr | Jellyfin | TCP | 8096 | jellyfin.doku-lab.net through Traefik on k3s |
+| prowlarr | Media tools | TCP | 7878, 8989, 9696 | Radarr, Sonarr, Prowlarr: media.doku-lab.net behind Authentik; Traefik, the other media containers and the workstation only |
+| prowlarr | Seerr | TCP | 5055 | seerr.doku-lab.net through Traefik on k3s |
+| radarr | BitTorrent | TCP | 6881 |  |
+| radarr | Jellyfin | TCP | 8096 | jellyfin.doku-lab.net through Traefik on k3s |
+| radarr | Media tools | TCP | 7878, 8989, 9696 | Radarr, Sonarr, Prowlarr: media.doku-lab.net behind Authentik; Traefik, the other media containers and the workstation only |
+| radarr | Seerr | TCP | 5055 | seerr.doku-lab.net through Traefik on k3s |
+| seerr | BitTorrent | TCP | 6881 |  |
+| seerr | Jellyfin | TCP | 8096 | jellyfin.doku-lab.net through Traefik on k3s |
+| seerr | Media tools | TCP | 7878, 8989, 9696 | Radarr, Sonarr, Prowlarr: media.doku-lab.net behind Authentik; Traefik, the other media containers and the workstation only |
+| seerr | Seerr | TCP | 5055 | seerr.doku-lab.net through Traefik on k3s |
+| sonarr | BitTorrent | TCP | 6881 |  |
+| sonarr | Jellyfin | TCP | 8096 | jellyfin.doku-lab.net through Traefik on k3s |
+| sonarr | Media tools | TCP | 7878, 8989, 9696 | Radarr, Sonarr, Prowlarr: media.doku-lab.net behind Authentik; Traefik, the other media containers and the workstation only |
+| sonarr | Seerr | TCP | 5055 | seerr.doku-lab.net through Traefik on k3s |
 | storage-01 | NFS | TCP | 2049 |  |
 | switch | Web interface | TCP | 80, 443 | switch.doku-lab.net, through Traefik on k3s, from the LAN only |
 | truenas | Forgejo | TCP | 30142, 30143 | git.doku-lab.net, through Traefik on k3s (services/ingress/legacy-routes.yaml) |
