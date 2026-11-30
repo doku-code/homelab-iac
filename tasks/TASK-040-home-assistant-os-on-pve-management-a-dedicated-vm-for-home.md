@@ -67,7 +67,8 @@ Apple Home and Siri), independent of k3s, the shared PostgreSQL, Argo CD and the
 - [x] Fixed address, DNS answer, reachable on the name and the address.
 - [x] IPv6 link-local and multicast discovery work from the VM.
 - [x] NetBox record, offline tests, guide.
-- [ ] `homeassistant.doku-lab.net`: route, DNS answer (in Git; live after the push and `make dns-configure`).
+- [ ] `homeassistant.doku-lab.net`: route and DNS answer are live (2026-11-30); the name answers 400 until an
+      administrator trusts the three k3s servers as proxies in Home Assistant's settings (2026.11 ignores YAML for it).
 - [ ] Homepage card and availability probe live (in Git; deployed by the push and `make observability-deploy`).
 - [ ] Backups: none exists. The cluster has no Proxmox Backup Server storage or job (M012); Home Assistant's own
       backups need the owner account. Operator, 2026-11-30: not now, it comes with the backup work.
