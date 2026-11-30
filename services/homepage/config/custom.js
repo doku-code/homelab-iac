@@ -50,7 +50,7 @@
   };
 
   /* cards that hold a widget under their title: they are laid out as tall cards */
-  var TALL_CARDS = ["k3s-service", "postgres-service", "truenas-service", "plex-service", "qbit-service"];
+  var TALL_CARDS = ["k3s-service", "postgres-service", "truenas-service", "jellyfin-service", "plex-service", "qbit-service"];
   var REMOTE_CARDS = ["win11-dev-service", "win11-game-service"];
 
   var ICONS = {
@@ -391,13 +391,8 @@
     dropSlot(card, "storage-note");
     var box = slot(card, "storage");
     box.className = "nith-truenas-content";
-    var system = data.system || {};
-    setStats(statRow(box, "nith-node-stats nith-truenas-system", ["Load", "Uptime", "Threads", "RAM"]), [
-      Number(system.load1 || 0).toFixed(2),
-      fmtUptime(system.uptime_seconds),
-      missing(system.cores) ? "-" : String(system.cores),
-      fmtBytes(system.ram_total_bytes)
-    ]);
+    var old = box.querySelector(".nith-truenas-system");
+    if (old) old.remove();
     var pools = Array.isArray(data.disks) ? data.disks : [];
     var signature = pools.map(function (pool) { return pool.label; }).join("|");
     var column = box.querySelector(".nith-truenas-pools");
@@ -516,20 +511,20 @@
     });
   }
 
-  /* ── Plex ───────────────────────────────────────────────────────────────────────────────────────────── */
+  /* ── Plex and Jellyfin: the same widget ───────────────────────────────────────────────────────────────────────────────────────────── */
 
-  function renderPlex(data) {
-    var card = findCard("plex-service");
+  function renderPlayer(id, name, credential, data) {
+    var card = findCard(id);
     if (!card) return;
     if (!data || !data.configured || data.online === false) {
-      dropSlot(card, "plex");
-      note(card, "plex-note", !data || !data.configured
-        ? "Streams and library figures appear once the Plex token is in the secret store"
-        : "Plex API not answering" + (data.error ? " · " + data.error : ""));
+      dropSlot(card, "player");
+      note(card, "player-note", !data || !data.configured
+        ? "Streams and library figures appear once the " + credential + " is in the secret store"
+        : name + " API not answering" + (data.error ? " · " + data.error : ""));
       return;
     }
-    dropSlot(card, "plex-note");
-    var box = slot(card, "plex");
+    dropSlot(card, "player-note");
+    var box = slot(card, "player");
     box.className = "nith-node-content";
     var library = data.library || {};
     setStats(statRow(box, "nith-node-stats", ["Active streams", "Movies", "TV shows"]), [
@@ -594,6 +589,24 @@
       var item = document.getElementById(id);
       if (item) item.setAttribute("data-nith-card", "remote");
     });
+    /* Two-column groups: short cards first, cards with a widget after them. A card that would sit alone on its
+       row, or beside a card of the other kind, takes the whole row instead. */
+    Array.prototype.forEach.call(document.querySelectorAll(".services-list"), function (list) {
+      var items = Array.prototype.filter.call(list.children, function (item) { return item.classList.contains("service"); });
+      var remote = items.some(function (item) { return item.getAttribute("data-nith-card") === "remote"; });
+      var run = [];
+      function close() {
+        if (run.length % 2 && !remote) run[run.length - 1].setAttribute("data-nith-span", "full");
+        run = [];
+      }
+      items.forEach(function (item) {
+        item.removeAttribute("data-nith-span");
+        var short = !item.hasAttribute("data-nith-card");
+        if (run.length && short !== !run[0].hasAttribute("data-nith-card")) close();
+        run.push(item);
+      });
+      close();
+    });
   }
 
   /* ── refresh loop ───────────────────────────────────────────────────────────────────────────────────── */
@@ -611,7 +624,8 @@
     renderHealth(data.services || {});
     renderTruenas(data.truenas);
     renderQbit(data.qbit);
-    renderPlex(data.plex);
+    renderPlayer("plex-service", "Plex", "Plex token", data.plex);
+    renderPlayer("jellyfin-service", "Jellyfin", "Jellyfin API key", data.jellyfin);
     renderRemote(data.remote);
   }
 

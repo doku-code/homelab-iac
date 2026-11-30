@@ -1820,7 +1820,7 @@ proxmox-sso:
 # ─────────────────────────────────────────────
 HOMEPAGE_PVE_HOST ?= 192.168.0.10
 
-.PHONY: homepage-k3s-check homepage-pve-token homepage-deploy
+.PHONY: homepage-k3s-check homepage-pve-token homepage-jellyfin-key homepage-deploy
 
 # Offline: renders the manifests and checks cards, widgets, route, sign-in and the widget API on canned data.
 homepage-k3s-check:
@@ -1837,11 +1837,20 @@ homepage-pve-token:
 	  | $(VENV)/bin/python -c 'import json, sys; t = json.load(sys.stdin); print("HOMEPAGE_PVE_TOKEN=%s=%s" % (t["full-tokenid"], t["value"]))' \
 	  | scripts/secrets.py set /homepage
 
+# The dashboard's API key in Jellyfin for the Jellyfin card (streams, library figures), written to the store
+# (HOMEPAGE_JELLYFIN_API_KEY at /homepage) without being printed. Does nothing when the store already holds one.
+#   scripts/secrets.py run /media -- make homepage-jellyfin-key HOMEPAGE_JELLYFIN_KEY_APPROVED=yes
+homepage-jellyfin-key:
+	@test "$(HOMEPAGE_JELLYFIN_KEY_APPROVED)" = yes || (echo "Approve the dashboard's API key in Jellyfin with HOMEPAGE_JELLYFIN_KEY_APPROVED=yes" >&2; exit 1)
+	@set -euo pipefail; \
+	if scripts/secrets.py run /homepage -- bash -c 'test -n "$${HOMEPAGE_JELLYFIN_API_KEY:-}"' 2>/dev/null; then echo "HOMEPAGE_JELLYFIN_API_KEY is already in the store: nothing created"; exit 0; fi; \
+	MEDIA_ADMIN_USER=admin $(VENV)/bin/python scripts/homepage-jellyfin-key.py | scripts/secrets.py set /homepage
+
 # Writes the two Secrets of the dashboard from the environment (never printed), hands it to Argo CD and
 # restarts it when a Secret changed. Every value is optional; a widget without its credential says so on the
 # page. Read from the environment:
 #   HOMEPAGE_PVE_TOKEN (make homepage-pve-token); PVE_EXPORTER_USER, _TOKEN_NAME, _TOKEN_VALUE (old host, path /);
-#   HOMEPAGE_PLEX_TOKEN, HOMEPAGE_QBIT_USERNAME, HOMEPAGE_QBIT_PASSWORD;
+#   HOMEPAGE_PLEX_TOKEN, HOMEPAGE_QBIT_USERNAME, HOMEPAGE_QBIT_PASSWORD, HOMEPAGE_JELLYFIN_API_KEY (make homepage-jellyfin-key);
 #   HOMEPAGE_PERSONAL_SERVICES_B64, HOMEPAGE_PERSONAL_WIDGETS_B64: base64 of the YAML added to services.yaml
 #   and widgets.yaml (links and location that do not belong in a public repository).
 #   scripts/secrets.py run / /homepage -- make homepage-deploy HOMEPAGE_DEPLOY_APPROVED=yes
@@ -1853,8 +1862,8 @@ homepage-deploy:
 	before="$$(version)"; legacy=""; \
 	if [ -n "$${PVE_EXPORTER_TOKEN_VALUE:-}" ]; then legacy="$${PVE_EXPORTER_USER}!$${PVE_EXPORTER_TOKEN_NAME}=$${PVE_EXPORTER_TOKEN_VALUE}"; fi; \
 	$$k create secret generic homepage-metrics --dry-run=client -o yaml \
-	  --from-env-file=<(printf 'PVE_TOKEN=%s\nPVE_LEGACY_TOKEN=%s\nPLEX_TOKEN=%s\nQBIT_USERNAME=%s\nQBIT_PASSWORD=%s\n' \
-	    "$${HOMEPAGE_PVE_TOKEN:-}" "$$legacy" "$${HOMEPAGE_PLEX_TOKEN:-}" "$${HOMEPAGE_QBIT_USERNAME:-}" "$${HOMEPAGE_QBIT_PASSWORD:-}") \
+	  --from-env-file=<(printf 'PVE_TOKEN=%s\nPVE_LEGACY_TOKEN=%s\nPLEX_TOKEN=%s\nQBIT_USERNAME=%s\nQBIT_PASSWORD=%s\nJELLYFIN_API_KEY=%s\n' \
+	    "$${HOMEPAGE_PVE_TOKEN:-}" "$$legacy" "$${HOMEPAGE_PLEX_TOKEN:-}" "$${HOMEPAGE_QBIT_USERNAME:-}" "$${HOMEPAGE_QBIT_PASSWORD:-}" "$${HOMEPAGE_JELLYFIN_API_KEY:-}") \
 	  | $$k apply -f - >/dev/null; echo "secret/homepage-metrics applied"; \
 	$$k create secret generic homepage-personal --dry-run=client -o yaml \
 	  --from-file=services.yaml=<(printf '%s' "$${HOMEPAGE_PERSONAL_SERVICES_B64:-}" | base64 -d) \

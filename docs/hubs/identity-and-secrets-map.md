@@ -60,7 +60,7 @@ The table lists paths, never values.
 | `/homepage` | `make homepage-deploy`, `make media-connect` |
 | `/ingress` | `make ingress-certs-deploy`, `make ingress-tls-deploy` |
 | `/k3s` | `make k3s-cluster-configure` |
-| `/media` | `make media-configure`, `make media-connect` |
+| `/media` | `make homepage-jellyfin-key`, `make media-configure`, `make media-connect` |
 | `/monitoring` | `make observability-deploy` |
 | `/netbox` | `make netbox-apply`, `make netbox-autosync`, `make netbox-deploy`, `make netbox-docs`, `make netbox-export`, `make netbox-identities`, `make netbox-inventory`, `make netbox-plan`, `make netbox-prune`, `make windmill-bootstrap` |
 | `/postgresql` | `make authentik-deploy`, `make media-configure`, `make netbox-deploy`, `make observability-deploy`, `make postgresql-configure`, `make postgresql-upgrade`, `make vaultwarden-deploy`, `make wiki-deploy`, `make windmill-deploy` |

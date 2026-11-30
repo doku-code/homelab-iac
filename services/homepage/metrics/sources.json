@@ -1,5 +1,5 @@
 {
-  "intervals": {"proxmox": 10, "k3s": 30, "postgres": 30, "services": 30, "truenas": 30, "plex": 10, "qbit": 5},
+  "intervals": {"proxmox": 10, "k3s": 30, "postgres": 30, "services": 30, "truenas": 30, "plex": 10, "jellyfin": 10, "qbit": 5},
   "prometheus": "http://victoria-metrics.monitoring.svc:8428",
   "proxmox": [
     {
@@ -49,5 +49,6 @@
   },
   "truenas": {"from": "prometheus"},
   "plex": {"url": "http://192.168.0.13:32400"},
+  "jellyfin": {"url": "http://192.168.0.81:8096"},
   "qbit": {"url": "https://qbit.doku-lab.net"}
 }

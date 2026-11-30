@@ -144,6 +144,9 @@ def cards_and_widgets():
     settings = yaml.safe_load((DIR / "config/settings.yaml").read_text())
     groups = [name for group in services for name in group]
     assert set(groups) <= set(settings["layout"]), "every group has a layout"
+    # Short cards first, cards with a widget last: that is what lets custom.js pair them up two by two.
+    kinds = [card[name]["id"] in listing("TALL_CARDS") for cards in services[0].values() for card in cards for name in card]
+    assert groups[0] == "Services" and kinds == sorted(kinds) and kinds[-3:] == [True, True, True]
     # Nothing personal in a public repository: links and the weather location come from the Secret.
     public = "".join(p.read_text() for p in files()).lower()
     for word in ("linkedin", "latitude", "openmeteo:", "gmail", "d2jsp"):
@@ -190,6 +193,10 @@ def widget_api():
                                                    "viewOffset": 500, "User": {"title": "someone"}, "Player": {"title": "TV", "state": "playing"}}]})
     assert sessions == [{"title": "Pilot", "subtitle": "Show · S1E2", "user": "someone", "player": "TV", "state": "playing",
                          "elapsed_ms": 500, "duration_ms": 2000, "percent": 25.0}]
+    playing = server.jellyfin_sessions([{"UserName": "someone", "DeviceName": "TV", "PlayState": {"PositionTicks": 5000000, "IsPaused": False},
+                                         "NowPlayingItem": {"Name": "Pilot", "SeriesName": "Show", "ParentIndexNumber": 1, "IndexNumber": 2, "RunTimeTicks": 20000000}},
+                                        {"UserName": "idle", "DeviceName": "Phone"}])
+    assert playing == sessions, "Jellyfin's sessions take the shape of Plex's: the two cards share one widget"
     assert server.rdp_file({"host": "192.168.0.51"}).startswith(b"full address:s:192.168.0.51\r\n")
 
     # Without credentials every source says so and nothing is contacted.
@@ -218,10 +225,11 @@ def widget_api():
     state = server.State()
     server.collect_proxmox(state, sources)
     server.collect_plex(state, sources)
+    server.collect_jellyfin(state, sources)
     server.Qbit().collect(state, sources)
     snapshot = state.snapshot()
     assert all(node["error"] == "not connected yet" for node in snapshot["nodes"].values()) and len(snapshot["nodes"]) == 5
-    assert snapshot["plex"] == snapshot["qbit"] == {"configured": False} and "truenas" not in snapshot
+    assert snapshot["plex"] == snapshot["jellyfin"] == snapshot["qbit"] == {"configured": False} and "truenas" not in snapshot
     assert snapshot["summary"]["compute"]["cores"] == 0
 
     # The server answers three kinds of address and nothing else, and never anything but GET.

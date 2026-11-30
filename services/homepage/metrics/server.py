@@ -417,6 +417,45 @@ def collect_plex(state, sources):
         state.put("plex", {"configured": True, "online": False, "error": error_name(error), "sessions": []})
 
 
+def jellyfin_sessions(items):
+    """Jellyfin's sessions in the shape of plex_sessions: only what is being played. Times are in 100 ns ticks."""
+    sessions = []
+    for item in items:
+        playing = item.get("NowPlayingItem")
+        if not playing:
+            continue
+        duration, offset = int(playing.get("RunTimeTicks") or 0) // 10000, int((item.get("PlayState") or {}).get("PositionTicks") or 0) // 10000
+        subtitle = playing.get("SeriesName")
+        if subtitle and playing.get("ParentIndexNumber") is not None and playing.get("IndexNumber") is not None:
+            subtitle += f" · S{playing['ParentIndexNumber']}E{playing['IndexNumber']}"
+        sessions.append({"title": playing.get("Name"), "subtitle": subtitle, "user": item.get("UserName"),
+                         "player": item.get("DeviceName") or item.get("Client"),
+                         "state": "paused" if (item.get("PlayState") or {}).get("IsPaused") else "playing",
+                         "elapsed_ms": offset, "duration_ms": duration, "percent": percent(offset, duration)})
+    return sessions
+
+
+def collect_jellyfin(state, sources):
+    spec, key = sources.get("jellyfin"), os.environ.get("JELLYFIN_API_KEY")
+    if not spec:
+        return
+    if not key:
+        state.put("jellyfin", {"configured": False})
+        return
+    headers = {"Authorization": f'MediaBrowser Token="{key}"', "Accept": "application/json"}
+    try:
+        sessions = jellyfin_sessions(fetch_json(f"{spec['url']}/Sessions", headers=headers))
+        previous = state.get("jellyfin") or {}
+        library, library_at = previous.get("library"), previous.get("library_at", 0)
+        if library is None or time.time() - library_at >= 600:
+            counts = fetch_json(f"{spec['url']}/Items/Counts", headers=headers)
+            library, library_at = {"movies": int(counts.get("MovieCount") or 0), "shows": int(counts.get("SeriesCount") or 0)}, time.time()
+        state.put("jellyfin", {"configured": True, "online": True, "count": len(sessions), "sessions": sessions,
+                               "library": library, "library_at": library_at})
+    except Exception as error:  # noqa: BLE001
+        state.put("jellyfin", {"configured": True, "online": False, "error": error_name(error), "sessions": []})
+
+
 def qbit_login_accepted(status, body, cookies):
     """200 "Ok." until qBittorrent 5.1, 204 without a body since; a refusal is 200 "Fails.", 401 or 403. The
     session cookie is what proves the login either way."""
@@ -534,6 +573,7 @@ def main():
     every(intervals["services"], collect_services, state, sources)
     every(intervals["truenas"], collect_truenas, state, sources)
     every(intervals["plex"], collect_plex, state, sources)
+    every(intervals["jellyfin"], collect_jellyfin, state, sources)
     every(intervals["qbit"], qbit.collect, state, sources)
     port = int(os.environ.get("PORT", "9101"))
     print(f"homelab-metrics listening on :{port}", flush=True)

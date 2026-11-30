@@ -559,6 +559,11 @@ body {
   max-width: 56%;
 }
 
+/* A card alone on its row (custom.js markLayout). */
+.service[data-nith-span="full"] {
+  grid-column: 1 / -1;
+}
+
 .service[data-nith-card] .service-card > .nith-service-health {
   order: 9;
   margin-top: auto;

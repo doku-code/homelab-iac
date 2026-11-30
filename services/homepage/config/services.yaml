@@ -1,7 +1,7 @@
 # Cards of the dashboard. The "id" of a card is what custom.js and custom.css attach widgets and placement
 # to; services/homepage/metrics/sources.json says what each widget reads. Personal links are not in Git: the
 # Secret homepage-personal adds its own groups at the end of this file when the pod starts.
-- Platform:
+- Services:
     - AdGuard DNS:
         id: adguard-service
         icon: adguard-home.png
@@ -62,13 +62,6 @@
         icon: wikijs.png
         href: https://wiki.doku-lab.net
         description: Homelab documentation
-
-- Media:
-    - Jellyfin:
-        id: jellyfin-service
-        icon: jellyfin.png
-        href: https://jellyfin.doku-lab.net
-        description: Streaming · container on pve-infra
     - Seerr:
         id: seerr-service
         icon: seerr.png
@@ -89,6 +82,17 @@
         icon: prowlarr.png
         href: https://media.doku-lab.net/prowlarr
         description: Indexers for Radarr and Sonarr
+    - Home Assistant:
+        id: homeassistant-service
+        icon: home-assistant.png
+        href: https://homeassistant.doku-lab.net
+        description: Home automation · lights · Apple Home
+    # The three cards with a widget come last (custom.js TALL_CARDS), so the short ones pair up above them.
+    - Jellyfin:
+        id: jellyfin-service
+        icon: jellyfin.png
+        href: https://jellyfin.doku-lab.net
+        description: Streaming · media library · on trial beside Plex
     - Plex:
         id: plex-service
         icon: plex.png
@@ -151,11 +155,6 @@
         icon: truenas.png
         href: https://truenas.doku-lab.net
         description: ZFS · SMB · NFS · apps
-    - Home Assistant:
-        id: homeassistant-service
-        icon: home-assistant.png
-        href: https://homeassistant.doku-lab.net
-        description: Lights · Apple Home · VM on pve-management
 
 - Remote desktop:
     - Remote Desktop:
