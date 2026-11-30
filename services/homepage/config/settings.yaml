@@ -12,6 +12,7 @@ disableCollapse: true
 # A plain charcoal page (custom.css): no background image.
 layout:
   Platform: {style: row, columns: 2, header: true}
+  Media: {style: row, columns: 2, header: true}
   Infrastructure: {style: row, columns: 2, header: true}
   Remote desktop: {style: row, columns: 3, header: true}
   Links: {style: row, columns: 5, header: true}

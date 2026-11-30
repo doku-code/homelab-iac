@@ -62,6 +62,33 @@
         icon: wikijs.png
         href: https://wiki.doku-lab.net
         description: Homelab documentation
+
+- Media:
+    - Jellyfin:
+        id: jellyfin-service
+        icon: jellyfin.png
+        href: https://jellyfin.doku-lab.net
+        description: Streaming · container on pve-infra
+    - Seerr:
+        id: seerr-service
+        icon: seerr.png
+        href: https://seerr.doku-lab.net
+        description: Requests for films and series
+    - Radarr:
+        id: radarr-service
+        icon: radarr.png
+        href: https://media.doku-lab.net/radarr
+        description: Films · finds and files them
+    - Sonarr:
+        id: sonarr-service
+        icon: sonarr.png
+        href: https://media.doku-lab.net/sonarr
+        description: Series · finds and files them
+    - Prowlarr:
+        id: prowlarr-service
+        icon: prowlarr.png
+        href: https://media.doku-lab.net/prowlarr
+        description: Indexers for Radarr and Sonarr
     - Plex:
         id: plex-service
         icon: plex.png

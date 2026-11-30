@@ -70,7 +70,7 @@ Apple Home and Siri), independent of k3s, the shared PostgreSQL, Argo CD and the
 - [ ] `homeassistant.doku-lab.net`: route, DNS answer (in Git; live after the push and `make dns-configure`).
 - [ ] Homepage card and availability probe live (in Git; deployed by the push and `make observability-deploy`).
 - [ ] Backups: none exists. The cluster has no Proxmox Backup Server storage or job (M012); Home Assistant's own
-      backups need the owner account.
+      backups need the owner account. Operator, 2026-11-30: not now, it comes with the backup work.
 - [ ] Owner's steps: account, companion app, backups, Matter, Govee, WLED, HomeKit Bridge (guide).
 
 ## Verification
@@ -101,10 +101,11 @@ make home-assistant-status
 | HTTP | port 80: `/manifest.json` 200, `/api/states` 401 without a login, onboarding not done; port 8123 answers 307 to port 80 on the same name | `curl` | 2026-11-30 |
 | Discovery | the VM receives mDNS answers from Apple devices on the LAN (`_airplay._tcp`, `_companion-link._tcp`); no `_wled._tcp` answer: the controller was not found | `resolvectl query -p mdns` in the guest | 2026-11-30 |
 | NetBox | `home-assistant-01` active, role home-assistant, tag iac; plan 0 to create, 0 to update | `make netbox-plan` | 2026-11-30 |
+| Homepage | group Media (Jellyfin, Seerr, Radarr, Sonarr, Prowlarr, Plex, qBittorrent) and the Home Assistant card, each with its health source | `make homepage-k3s-check` | 2026-11-30 |
 | First boot | setting the address during the first-boot downloads stalled the Supervisor update for about 4 minutes; it resumed alone. The script now waits for those jobs | `ha supervisor logs` | 2026-11-30 |
 
 ## Completion summary
 
 _Not completed._ Remaining: push (Homepage card through Argo CD) and `make observability-deploy` for the probe;
 backups (none: no Proxmox Backup Server storage on the cluster, Home Assistant's own backups after the owner
-account); the owner's steps of the guide; the WLED controller was not discoverable on 2026-11-30.
+account); the owner's steps of the guide; the WLED controller is not set up yet (operator, 2026-11-30).
