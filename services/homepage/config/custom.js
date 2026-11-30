@@ -34,6 +34,7 @@
     "forgejo-service": "forgejo",
     "wiki-service": "wiki",
     "adguard-service": "adguard",
+    "homeassistant-service": "homeassistant",
     "nextcloud-service": "nextcloud",
     "vaultwarden-service": "vaultwarden",
     "router-service": "router",

@@ -53,6 +53,7 @@ flowchart TB
   subgraph pve_management["pve-management · 192.168.0.10"]
     mgmt_control_01["mgmt-control-01<br/>Admin workstation"]
     ts_router_02["ts-router-02<br/>Tailscale router"]
+    home_assistant_01["home-assistant-01<br/>Home automation"]
   end
   switch["switch · 192.168.0.3<br/>Switch"]
   subgraph truenas["truenas · 192.168.0.13"]
@@ -81,7 +82,7 @@ flowchart TB
 | `pve-core` | Hypervisor | Lenovo ThinkStation P350 Tiny | 192.168.0.11 | ts-router-01, k3s-server-02, pg-01, dns-01 | Intel Core i7-11700, 32 GB RAM, 1 TB NVMe, a 25 Gb SFP28 card |
 | `pve-infra` | Hypervisor | Beelink Mini S | 192.168.0.12 | jellyfin, seerr, radarr, sonarr, prowlarr | Intel Celeron N5095A, 8 GB RAM, 256 GB SATA SSD |
 | `pve-lab` | Hypervisor | ORIGIMAGIC Nebula Series | 192.168.0.16 | k3s-server-03, pg-02, dns-02 | AMD Ryzen 7 6800H, 28 GB usable RAM, 512 GB NVMe |
-| `pve-management` | Hypervisor | Lenovo ThinkCentre M90q | 192.168.0.10 | mgmt-control-01, ts-router-02 | Intel Core i5-10500T, 32 GB RAM, 256 GB NVMe; hosts the admin workstation (ADR-002) |
+| `pve-management` | Hypervisor | Lenovo ThinkCentre M90q | 192.168.0.10 | mgmt-control-01, ts-router-02, home-assistant-01 | Intel Core i5-10500T, 32 GB RAM, 256 GB NVMe; hosts the admin workstation (ADR-002) |
 | `switch` | Switch | QNAP QSW-M3216R-8S8T | 192.168.0.3 |  | Core switch; every Proxmox host of doku-lab is plugged into it |
 | `truenas` | NAS | Custom build NAS, ASRock N100M mainboard | 192.168.0.13 | pbs | TrueNAS: Forgejo, Nextcloud, Plex, qBittorrent; pools tank (2 x 8 TB mirror), fastpool (1 TB), apps-pool (180 GB). Not built from this repository |
 <!-- map:hosts:end -->
@@ -114,6 +115,7 @@ other hosts are kept as stable as possible. `pve-management` hosts the operator 
 | `radarr` | 383 | pve-infra | Media | 192.168.0.83 | 2 | 1 GB | 8 GB | Active | [`terraform/stacks/media`](../../terraform/stacks/media) |
 | `sonarr` | 384 | pve-infra | Media | 192.168.0.84 | 2 | 1 GB | 8 GB | Active | [`terraform/stacks/media`](../../terraform/stacks/media) |
 | `prowlarr` | 385 | pve-infra | Media | 192.168.0.85 | 1 | 0.75 GB | 6 GB | Active | [`terraform/stacks/media`](../../terraform/stacks/media) |
+| `home-assistant-01` | 390 | pve-management | Home automation | 192.168.0.91 | 2 | 4 GB | 64 GB | Active | [`terraform/stacks/home-assistant`](../../terraform/stacks/home-assistant) |
 | `pbs` |  | truenas | Backup server | 192.168.0.15 | 2 | 4 GB |  | Offline | Proxmox Backup Server, a VM on TrueNAS. Stopped: its backup disk failed in November 2026 |
 <!-- map:guests:end -->
 

@@ -53,6 +53,7 @@ ranges:
   - {start: 192.168.0.60, end: 192.168.0.69, role: postgresql, description: "PostgreSQL: .60 virtual IP, .61-.69 members (VMIDs 360-369)"}
   - {start: 192.168.0.70, end: 192.168.0.79, role: dns, description: "DNS VMs (VMIDs 370-379)"}
   - {start: 192.168.0.80, end: 192.168.0.89, role: media, description: "Media services, one container each (VMIDs 381-389); .80 was the first version's VM, deleted 2026-11-27"}
+  - {start: 192.168.0.91, end: 192.168.0.99, role: home-assistant, description: "Home automation (VMIDs 390-399); .90 next to it is reserved for VM 700"}
   - {start: 192.168.0.100, end: 192.168.0.200, description: "DHCP pool (pfSense), as stated in the k3s root; leases seen between .101 and .130 on 2026-11-20, the limits are not read from pfSense", review: true}
 
 platforms:
@@ -66,6 +67,7 @@ platforms:
   - {name: pfSense, slug: pfsense}
   - {name: QNAP QSS, slug: qnap-qss}
   - {name: Proxmox Backup Server, slug: proxmox-backup-server}
+  - {name: Home Assistant OS, slug: home-assistant-os}
 
 # What Proxmox says about a guest's system, as a platform. Only used while NetBox has none for the guest.
 ostypes: {win11: windows-11, debian: debian, l26: linux}
@@ -83,6 +85,7 @@ roles:
   - {name: Storage, slug: storage, color: 009688}
   - {name: DNS, slug: dns, color: 9c27b0}
   - {name: Media, slug: media, color: e91e63}
+  - {name: Home automation, slug: home-assistant, color: 03a9f4}
   - {name: Deployment runner, slug: deploy-runner, color: ffc107}
   - {name: CI runner, slug: ci-runner, color: ffeb3b}
   - {name: Admin workstation, slug: admin-workstation, color: 00bcd4}
@@ -408,6 +411,7 @@ iac_roots:
   - {root: postgresql, group: postgresql, role: postgresql, platform: debian-13}
   - {root: dns, group: dns, role: dns, platform: debian-13}
   - {root: media, group: media, role: media, platform: debian-13}
+  - {root: home-assistant, group: home_assistant, role: home-assistant, platform: home-assistant-os}
 
 # Configuration contexts: the parameters automation reads from NetBox (GET /api/virtualization/virtual-machines/
 # returns them merged per machine as "config_context"). Git owns them: the script creates and updates them,
@@ -479,6 +483,15 @@ config_contexts:
         vmid_range: [380, 389]
         proxmox_hosts: [pve-infra, pve-lab]
         minimum: {cores: 2, memory_mb: 4096, disk_gb: 12}
+  - name: role-home-assistant
+    description: "Provisioning rules of the home automation VM (terraform/stacks/home-assistant)"
+    roles: [home-assistant]
+    data:
+      provisioning:
+        opentofu_root: terraform/stacks/home-assistant
+        vmid_range: [390, 399]
+        proxmox_hosts: [pve-management]
+        minimum: {cores: 2, memory_mb: 2048, disk_gb: 32}
 
 # What each kind of machine serves, recorded on every VM of the role that a root defines.
 services:
@@ -492,6 +505,8 @@ services:
     - {name: AdGuard Home web interface, protocol: tcp, ports: [80]}
   storage:
     - {name: NFS, protocol: tcp, ports: [2049]}
+  home-assistant:
+    - {name: Home Assistant, protocol: tcp, ports: [80, 8123], description: "http://homeassistant.home.arpa, direct: no ingress in between; port 8123 redirects to port 80 (Home Assistant 2026.11)"}
   media:
     - {name: Jellyfin, protocol: tcp, ports: [8096], description: "jellyfin.doku-lab.net through Traefik on k3s"}
     - {name: Seerr, protocol: tcp, ports: [5055], description: "seerr.doku-lab.net through Traefik on k3s"}

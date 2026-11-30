@@ -1193,6 +1193,75 @@ dns-configure:
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-dns.yml --diff $(if $(DNS_SERVICE_ADDRESS),-e adguard_service_address=$(DNS_SERVICE_ADDRESS))
 
 # ─────────────────────────────────────────────
+# Home Assistant OS (TASK-040): home-assistant-01 on pve-management, the home automation hub. An appliance:
+# no cloud-init, no SSH user, no Ansible. Order of a first deployment:
+#   make home-assistant-image HOME_ASSISTANT_IMAGE_APPROVED=yes      the pinned image on the node, checksum verified
+#   scripts/secrets.py run /pve-management -- make home-assistant-plan MGMT_INPUT_SOURCE=env HOME_ASSISTANT_ALLOCATION_REVIEWED=yes HOME_ASSISTANT_NEW_STATE=yes
+#   scripts/secrets.py run /pve-management -- make home-assistant-apply MGMT_INPUT_SOURCE=env HOME_ASSISTANT_APPLY_APPROVED=yes HOME_ASSISTANT_PLAN_SHA256=...
+#   make home-assistant-network HOME_ASSISTANT_NETWORK_APPROVED=yes  the fixed address, set inside the guest
+#   make home-assistant-status                                       read-only
+# The image version is used once, at creation: afterwards Home Assistant updates itself, and a new HAOS_VERSION
+# never touches the running VM.
+# ─────────────────────────────────────────────
+
+HOME_ASSISTANT_DIR := terraform/stacks/home-assistant
+HOME_ASSISTANT_PLAN := home-assistant.tfplan
+HOME_ASSISTANT_NODE := 192.168.0.10
+# Stable channel, generic x86-64 KVM image; the SHA256 is the digest GitHub publishes for the release asset
+# haos_ova-$(HAOS_VERSION).qcow2.xz. Keep haos_version in terraform.tfvars equal to HAOS_VERSION.
+HAOS_VERSION := 18.4
+HAOS_SHA256 := 756ec485b1b153099ca53e88a5eebd63a801d56b791afe5c6d63ef94a35dc02d
+
+.PHONY: home-assistant-check home-assistant-image home-assistant-plan home-assistant-apply home-assistant-network home-assistant-status
+
+# Offline only: no credentials, no backend, mocked provider.
+home-assistant-check:
+	@set -euo pipefail; d="$(DEPLOY_RUNNER_CHECK_DATA)/home-assistant"; mkdir -p "$$d"; \
+	$(TOFU) -chdir=$(HOME_ASSISTANT_DIR) fmt -check -recursive; \
+	TF_DATA_DIR="$$d" $(TOFU) -chdir=$(HOME_ASSISTANT_DIR) init -backend=false -input=false -lockfile=readonly -no-color >/dev/null; \
+	TF_DATA_DIR="$$d" $(TOFU) -chdir=$(HOME_ASSISTANT_DIR) validate -no-color >/dev/null; \
+	TF_DATA_DIR="$$d" $(TOFU) -chdir=$(HOME_ASSISTANT_DIR) test -no-color | tail -n 1
+	bash -n scripts/haos-image.sh
+	bash -n scripts/haos-network.sh
+	$(VENV)/bin/python tests/home-assistant.py
+
+# Writes one file on pve-management (its import directory); nothing else changes.
+home-assistant-image:
+	@test "$(HOME_ASSISTANT_IMAGE_APPROVED)" = yes || (echo "Approve the download of Home Assistant OS $(HAOS_VERSION) to pve-management with HOME_ASSISTANT_IMAGE_APPROVED=yes" >&2; exit 1)
+	@scripts/haos-image.sh $(HOME_ASSISTANT_NODE) $(HAOS_VERSION) $(HAOS_SHA256)
+
+home-assistant-plan:
+	@test "$(HOME_ASSISTANT_ALLOCATION_REVIEWED)" = yes || (echo "Confirm the allocation in $(HOME_ASSISTANT_DIR)/terraform.tfvars, then set HOME_ASSISTANT_ALLOCATION_REVIEWED=yes" >&2; exit 1)
+	$(MGMT_REQUIRE_SOURCE)
+	@test -f "$(HOME_ASSISTANT_DIR)/terraform.tfvars" || (echo "Create the private $(HOME_ASSISTANT_DIR)/terraform.tfvars from terraform.tfvars.example" >&2; exit 1)
+	@grep -Eq '^haos_version *= *"$(HAOS_VERSION)"' "$(HOME_ASSISTANT_DIR)/terraform.tfvars" || (echo "haos_version in terraform.tfvars is not HAOS_VERSION ($(HAOS_VERSION)): the checksum would be another release's" >&2; exit 1)
+	@test -f "$(HOME_ASSISTANT_DIR)/terraform.tfstate" || test "$(HOME_ASSISTANT_NEW_STATE)" = yes || (echo "No $(HOME_ASSISTANT_DIR)/terraform.tfstate here. Only the first creation starts from an empty state (HOME_ASSISTANT_NEW_STATE=yes); otherwise copy the state from the workstation that holds it." >&2; exit 1)
+	@test ! -e "$(HOME_ASSISTANT_DIR)/$(HOME_ASSISTANT_PLAN)" || mv -f "$(HOME_ASSISTANT_DIR)/$(HOME_ASSISTANT_PLAN)" "$(HOME_ASSISTANT_DIR)/home-assistant.previous.tfplan"
+	$(TOFU) -chdir=$(HOME_ASSISTANT_DIR) init -input=false -lockfile=readonly
+	$(call MGMT_RUN,$(TOFU) -chdir=$(HOME_ASSISTANT_DIR) plan -input=false -out=$(HOME_ASSISTANT_PLAN))
+	$(call NETBOX_ALLOCATION,home-assistant,$(HOME_ASSISTANT_PLAN))
+	@shasum -a 256 "$(HOME_ASSISTANT_DIR)/$(HOME_ASSISTANT_PLAN)"
+
+# Mutates the doku-lab cluster (home-assistant-01 on pve-management): only with explicit approval of the exact saved plan.
+home-assistant-apply:
+	@test "$(HOME_ASSISTANT_APPLY_APPROVED)" = yes || (echo "Explicit approval of the exact saved plan required: HOME_ASSISTANT_APPLY_APPROVED=yes" >&2; exit 1)
+	@test -n "$(HOME_ASSISTANT_PLAN_SHA256)" || (echo "Supply HOME_ASSISTANT_PLAN_SHA256 as printed by make home-assistant-plan" >&2; exit 1)
+	$(MGMT_REQUIRE_SOURCE)
+	@printf '%s  %s\n' '$(HOME_ASSISTANT_PLAN_SHA256)' '$(HOME_ASSISTANT_DIR)/$(HOME_ASSISTANT_PLAN)' | shasum -a 256 -c
+	$(call MGMT_RUN,$(TOFU) -chdir=$(HOME_ASSISTANT_DIR) apply -input=false $(HOME_ASSISTANT_PLAN))
+	@mv -f "$(HOME_ASSISTANT_DIR)/$(HOME_ASSISTANT_PLAN)" "$(HOME_ASSISTANT_DIR)/home-assistant.applied.tfplan"
+	@chmod 0600 "$(HOME_ASSISTANT_DIR)/terraform.tfstate"
+	@echo "State updated locally: $(HOME_ASSISTANT_DIR)/terraform.tfstate (this workstation only, never in Git)"
+
+# Sets the VM's fixed address through the guest agent and Home Assistant's own network command. Idempotent.
+home-assistant-network:
+	@test "$(HOME_ASSISTANT_NETWORK_APPROVED)" = yes || (echo "Approve the fixed address of home-assistant-01 with HOME_ASSISTANT_NETWORK_APPROVED=yes" >&2; exit 1)
+	@$(TOFU) -chdir=$(HOME_ASSISTANT_DIR) output -json network | scripts/haos-network.sh apply
+
+home-assistant-status:
+	@$(TOFU) -chdir=$(HOME_ASSISTANT_DIR) output -json network | scripts/haos-network.sh status
+
+# ─────────────────────────────────────────────
 # TrueNAS (TASK-037): the NAS's apps as files in services/truenas/apps, compared with and applied to TrueNAS
 # through its API by scripts/truenas-apps.py. The API key comes from the store path /truenas:
 #   scripts/secrets.py run /truenas -- make truenas-plan

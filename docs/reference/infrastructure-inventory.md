@@ -6,7 +6,7 @@ type: reference
 status: current
 importance: 3
 created: 2026-11-21
-updated: 2026-11-28
+updated: 2026-11-30
 tags: [reference, netbox, inventory, hardware, network]
 related: [ARCH-platform, M013, TASK-030]
 related_decisions: [ADR-016]
@@ -97,6 +97,7 @@ Serial numbers and hardware addresses are in NetBox only. "(to verify)" marks a 
 | 192.168.0.60 to 192.168.0.69 | PostgreSQL | PostgreSQL: .60 virtual IP, .61-.69 members (VMIDs 360-369) |
 | 192.168.0.70 to 192.168.0.79 | DNS | DNS VMs (VMIDs 370-379) |
 | 192.168.0.80 to 192.168.0.89 | Media | Media services, one container each (VMIDs 381-389); .80 was the first version's VM, deleted 2026-11-27 |
+| 192.168.0.91 to 192.168.0.99 | Home automation | Home automation (VMIDs 390-399); .90 next to it is reserved for VM 700 |
 | 192.168.0.100 to 192.168.0.200 |  | DHCP pool (pfSense), as stated in the k3s root; leases seen between .101 and .130 on 2026-11-20, the limits are not read from pfSense |
 
 ## Virtual machines and containers
@@ -124,6 +125,7 @@ Serial numbers and hardware addresses are in NetBox only. "(to verify)" marks a 
 | radarr | 383 | pve-infra | Media | Debian 13 | 2 | 1 GB | 8 GB | 192.168.0.83/24 | Active | terraform/stacks/media |
 | sonarr | 384 | pve-infra | Media | Debian 13 | 2 | 1 GB | 8 GB | 192.168.0.84/24 | Active | terraform/stacks/media |
 | prowlarr | 385 | pve-infra | Media | Debian 13 | 1 | 0.75 GB | 6 GB | 192.168.0.85/24 | Active | terraform/stacks/media |
+| home-assistant-01 | 390 | pve-management | Home automation | Home Assistant OS | 2 | 4 GB | 64 GB | 192.168.0.91/24 | Active | terraform/stacks/home-assistant |
 
 4 desktop and template machines of this cluster are in NetBox and not listed here.
 
@@ -186,6 +188,7 @@ The names of the Wi-Fi networks and the addresses inside the tailnet are in NetB
 | 192.168.0.84/24 | sonarr net0 |  |  | sonarr |
 | 192.168.0.85/24 | prowlarr net0 |  |  | prowlarr |
 | 192.168.0.90/24 |  |  | Reserved | Reserved for the Windows service VM 700 (moved from the old host, kept off); the Traefik route dropper.doku-lab.net forwards to it |
+| 192.168.0.91/24 | home-assistant-01 net0 |  |  | home-assistant-01 |
 
 ## Services
 
@@ -196,6 +199,7 @@ The names of the Wi-Fi networks and the addresses inside the tailnet are in NetB
 | dns-01 | DNS | UDP | 53 |  |
 | dns-02 | AdGuard Home web interface | TCP | 80 |  |
 | dns-02 | DNS | UDP | 53 |  |
+| home-assistant-01 | Home Assistant | TCP | 8123 | http://homeassistant.home.arpa:8123, direct: no ingress in between |
 | jellyfin | BitTorrent | TCP | 6881 |  |
 | jellyfin | Jellyfin | TCP | 8096 | jellyfin.doku-lab.net through Traefik on k3s |
 | jellyfin | Media tools | TCP | 7878, 8989, 9696 | Radarr, Sonarr, Prowlarr: media.doku-lab.net behind Authentik; Traefik, the other media containers and the workstation only |

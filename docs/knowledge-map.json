@@ -244,6 +244,10 @@
         {
           "from": "TASK-015",
           "field": "related_decisions"
+        },
+        {
+          "from": "TASK-040",
+          "field": "related_decisions"
         }
       ]
     },
@@ -644,6 +648,10 @@
         {
           "from": "TASK-033",
           "field": "related_decisions"
+        },
+        {
+          "from": "TASK-040",
+          "field": "related_decisions"
         }
       ]
     },
@@ -921,6 +929,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-map-architecture",
           "field": "related_decisions"
         },
@@ -1006,6 +1018,10 @@
         },
         {
           "from": "TASK-029",
+          "field": "related_decisions"
+        },
+        {
+          "from": "TASK-040",
           "field": "related_decisions"
         }
       ]
@@ -1537,6 +1553,10 @@
           "field": "related_decisions"
         },
         {
+          "from": "GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-map-infrastructure",
           "field": "related_decisions"
         },
@@ -1562,6 +1582,10 @@
         },
         {
           "from": "TASK-030",
+          "field": "related_decisions"
+        },
+        {
+          "from": "TASK-040",
           "field": "related_decisions"
         }
       ]
@@ -1626,6 +1650,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-map-dependencies",
           "field": "related_decisions"
         },
@@ -1659,6 +1687,10 @@
         },
         {
           "from": "TASK-036",
+          "field": "related_decisions"
+        },
+        {
+          "from": "TASK-040",
           "field": "related_decisions"
         }
       ]
@@ -2583,6 +2615,53 @@
       "backrefs": [
         {
           "from": "TASK-035",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest",
+      "title": "Home Assistant: the VM, first sign-in, devices, backups and restore",
+      "summary": "Operate home-assistant-01: how it was built, the owner's first steps, Matter, Govee, WLED and Apple Home, backups and how to restore",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/home-assistant-the-vm-first-sign-in-devices-backups-and-rest.md",
+      "tags": [
+        "guide",
+        "home-assistant",
+        "smart-home"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Home Assistant",
+        "What is in Git and what is not",
+        "Operate",
+        "First steps for the owner",
+        "Backups and restore"
+      ],
+      "relations": {
+        "related": [
+          "TASK-040",
+          "ADR-011",
+          "ADR-016",
+          "ADR-017"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "TASK-040",
           "field": "related"
         }
       ]
@@ -4551,6 +4630,10 @@
         },
         {
           "from": "TASK-039",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-040",
           "field": "milestone"
         }
       ]
@@ -7744,6 +7827,68 @@
           "field": "related"
         }
       ]
+    },
+    {
+      "id": "TASK-040",
+      "title": "Home Assistant OS on pve-management: a dedicated VM for home automation",
+      "summary": "home-assistant-01 (VM 390, 192.168.0.91) from the pinned HAOS image, OpenTofu root, DNS name, Homepage, monitoring, NetBox",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "in-progress",
+      "path": "tasks/TASK-040-home-assistant-os-on-pve-management-a-dedicated-vm-for-home.md",
+      "tags": [
+        "home-assistant",
+        "smart-home",
+        "pve-management"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "medium",
+      "milestone": "M010",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Home Assistant OS on pve-management: a dedicated VM for home automation",
+        "Goal",
+        "Context",
+        "Decisions taken in this task",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest"
+        ],
+        "related_decisions": [
+          "ADR-003",
+          "ADR-008",
+          "ADR-011",
+          "ADR-016",
+          "ADR-017"
+        ],
+        "related_tests": [
+          "tests/home-assistant.py",
+          "terraform/stacks/home-assistant/tests/home-assistant.tftest.hcl"
+        ],
+        "milestone": [
+          "M010"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest",
+          "field": "related"
+        }
+      ]
     }
   ],
   "by_type": {
@@ -7777,6 +7922,7 @@
       "GUIDE-charcoal-titanium-the-shared-design-system-and-each-service",
       "GUIDE-handoff",
       "GUIDE-home",
+      "GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest",
       "GUIDE-map-architecture",
       "GUIDE-map-ci-cd",
       "GUIDE-map-decisions",
@@ -7865,7 +8011,8 @@
       "TASK-036",
       "TASK-037",
       "TASK-038",
-      "TASK-039"
+      "TASK-039",
+      "TASK-040"
     ]
   },
   "by_tag": {
@@ -8049,6 +8196,7 @@
     "guide": [
       "GUIDE-charcoal-titanium-the-shared-design-system-and-each-service",
       "GUIDE-handoff",
+      "GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest",
       "GUIDE-media-stack",
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
       "GUIDE-truenas-metrics-alerts-and-apps-as-files"
@@ -8074,6 +8222,10 @@
     ],
     "home": [
       "GUIDE-home"
+    ],
+    "home-assistant": [
+      "GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest",
+      "TASK-040"
     ],
     "homepage": [
       "TASK-027",
@@ -8297,7 +8449,8 @@
       "INV-pve-management-bootstrap",
       "M001",
       "TASK-007",
-      "TASK-008"
+      "TASK-008",
+      "TASK-040"
     ],
     "rebuild": [
       "ARCH-platform",
@@ -8355,6 +8508,10 @@
     ],
     "services": [
       "GUIDE-map-services"
+    ],
+    "smart-home": [
+      "GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest",
+      "TASK-040"
     ],
     "sops": [
       "ADR-004",

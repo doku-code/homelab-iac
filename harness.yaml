@@ -94,6 +94,11 @@ verification:
     detected: false
     verified: true
     description: OpenTofu root media (fmt, validate, mocked tofu test), playbook syntax, Compose project, NAS protection, firewall, routes and Make guard tests; offline
+  - name: home-assistant-check
+    run: make home-assistant-check
+    detected: false
+    verified: true
+    description: Home Assistant OS root, pinned image, guest network script and Make guards; offline
   - name: phase-check
     run: make phase-check
     detected: false

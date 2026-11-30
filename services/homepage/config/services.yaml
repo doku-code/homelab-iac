@@ -124,6 +124,11 @@
         icon: truenas.png
         href: https://truenas.doku-lab.net
         description: ZFS · SMB · NFS · apps
+    - Home Assistant:
+        id: homeassistant-service
+        icon: home-assistant.png
+        href: http://homeassistant.home.arpa
+        description: Lights · Apple Home · VM on pve-management
 
 - Remote desktop:
     - Remote Desktop:
