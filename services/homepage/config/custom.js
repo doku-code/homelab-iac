@@ -45,12 +45,11 @@
     "radarr-service": "radarr",
     "sonarr-service": "sonarr",
     "prowlarr-service": "prowlarr",
-    "plex-service": "plex",
     "qbit-service": "qbit"
   };
 
   /* cards that hold a widget under their title: they are laid out as tall cards */
-  var TALL_CARDS = ["k3s-service", "postgres-service", "truenas-service", "jellyfin-service", "plex-service", "qbit-service"];
+  var TALL_CARDS = ["k3s-service", "postgres-service", "truenas-service", "jellyfin-service", "qbit-service"];
   var REMOTE_CARDS = ["win11-dev-service", "win11-game-service"];
 
   var ICONS = {
@@ -624,7 +623,6 @@
     renderHealth(data.services || {});
     renderTruenas(data.truenas);
     renderQbit(data.qbit);
-    renderPlayer("plex-service", "Plex", "Plex token", data.plex);
     renderPlayer("jellyfin-service", "Jellyfin", "Jellyfin API key", data.jellyfin);
     renderRemote(data.remote);
   }

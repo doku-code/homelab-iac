@@ -87,17 +87,12 @@
         icon: home-assistant.png
         href: https://homeassistant.doku-lab.net
         description: Home automation · lights · Apple Home
-    # The three cards with a widget come last (custom.js TALL_CARDS), so the short ones pair up above them.
+    # The two cards with a widget come last (custom.js TALL_CARDS), so the short ones pair up above them.
     - Jellyfin:
         id: jellyfin-service
         icon: jellyfin.png
         href: https://jellyfin.doku-lab.net
-        description: Streaming · media library · on trial beside Plex
-    - Plex:
-        id: plex-service
-        icon: plex.png
-        href: https://plex.doku-lab.net/web
-        description: Local streaming · media library
+        description: Streaming · media library
     - qBittorrent VPN:
         id: qbit-service
         icon: qbittorrent.png

@@ -146,7 +146,7 @@ def cards_and_widgets():
     assert set(groups) <= set(settings["layout"]), "every group has a layout"
     # Short cards first, cards with a widget last: that is what lets custom.js pair them up two by two.
     kinds = [card[name]["id"] in listing("TALL_CARDS") for cards in services[0].values() for card in cards for name in card]
-    assert groups[0] == "Services" and kinds == sorted(kinds) and kinds[-3:] == [True, True, True]
+    assert groups[0] == "Services" and kinds == sorted(kinds) and kinds[-2:] == [True, True]
     # Nothing personal in a public repository: links and the weather location come from the Secret.
     public = "".join(p.read_text() for p in files()).lower()
     for word in ("linkedin", "latitude", "openmeteo:", "gmail", "d2jsp"):
