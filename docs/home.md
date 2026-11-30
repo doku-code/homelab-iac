@@ -83,6 +83,7 @@ flowchart TB
   subgraph pve_management["pve-management · 192.168.0.10"]
     mgmt_control_01["mgmt-control-01<br/>Admin workstation"]
     ts_router_02["ts-router-02<br/>Tailscale router"]
+    home_assistant_01["home-assistant-01<br/>Home automation"]
   end
   switch["switch · 192.168.0.3<br/>Switch"]
   subgraph truenas["truenas · 192.168.0.13"]

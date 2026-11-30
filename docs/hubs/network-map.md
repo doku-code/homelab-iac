@@ -49,6 +49,8 @@ is the file that names the host for Traefik.
 | `grafana.doku-lab.net` | 192.168.0.45 | Traefik on k3s (shared address) | [`services/observability/access.yaml`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/observability/access.yaml) |
 | `headlamp.doku-lab.net` | 192.168.0.45 | Traefik on k3s (shared address) | [`services/headlamp/values.yaml`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/headlamp/values.yaml) |
 | `home.doku-lab.net` | 192.168.0.45 | Traefik on k3s (shared address) | [`services/homepage/access.yaml`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/homepage/access.yaml) |
+| `homeassistant.doku-lab.net` | 192.168.0.45 | Traefik on k3s (shared address) | [`services/ingress/legacy-routes.yaml`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/ingress/legacy-routes.yaml) |
+| `homeassistant.home.arpa` | 192.168.0.91 | home-assistant-01 |  |
 | `homepage.doku-lab.net` | 192.168.0.45 | Traefik on k3s (shared address) | [`services/homepage/access.yaml`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/homepage/access.yaml) |
 | `jellyfin.doku-lab.net` | 192.168.0.45 | Traefik on k3s (shared address) | [`services/media/access.yaml`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/media/access.yaml) |
 | `media.doku-lab.net` | 192.168.0.45 | Traefik on k3s (shared address) | [`services/media/access.yaml`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/media/access.yaml) |

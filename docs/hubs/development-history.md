@@ -40,6 +40,7 @@ Git is the history; milestones and tasks record why and with what evidence. Prog
 | TASK-036 | [Media services on pve-infra: Jellyfin, Seerr, Radarr, Sonarr and Prowlarr, one container each](/tasks/task-036-media-stack-on-pve-infra-jellyfin-seerr-radarr-sonarr-prowla) | in-progress | M010 | 2026-11-27 |
 | TASK-037 | [TrueNAS under management: metrics in Grafana, apps as code, housekeeping](/tasks/task-037-truenas-under-management-metrics-in-grafana-apps-as-code-hou) | in-progress | M010 | 2026-11-27 |
 | TASK-039 | [Charcoal Titanium: one design system for the services' interfaces](/tasks/task-039-charcoal-titanium-one-design-system-for-the-services-interfa) | in-progress | M010 | 2026-11-27 |
+| TASK-040 | [Home Assistant OS on pve-management: a dedicated VM for home automation](/tasks/task-040-home-assistant-os-on-pve-management-a-dedicated-vm-for-home) | in-progress | M010 | 2026-11-30 |
 <!-- map:tasks:end -->
 
 ## Milestones

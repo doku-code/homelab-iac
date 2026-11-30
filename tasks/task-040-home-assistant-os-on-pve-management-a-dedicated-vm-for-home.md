@@ -1,0 +1,95 @@
+---
+title: 'TASK-040 — Home Assistant OS on pve-management: a dedicated VM for home automation'
+description: home-assistant-01 (VM 390, 192.168.0.91) from the pinned HAOS image, OpenTofu root, DNS name, Homepage, monitoring, NetBox
+published: true
+tags:
+- task
+- in-progress
+- home-assistant
+- smart-home
+- pve-management
+editor: markdown
+date: '2026-11-30T00:00:00.000Z'
+dateCreated: '2026-11-30T00:00:00.000Z'
+---
+
+# TASK-040 — Home Assistant OS on pve-management: a dedicated VM for home automation
+
+> **ID:** TASK-040 · **Type:** task · **Status:** in-progress · **Updated:** 2026-11-30 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-040-home-assistant-os-on-pve-management-a-dedicated-vm-for-home.md)
+
+## Goal
+
+One Home Assistant OS VM on `pve-management` as the home automation hub (Govee bulbs, the WLED rack controller,
+Apple Home and Siri), independent of k3s, the shared PostgreSQL, Argo CD and the secret store at run time.
+
+## Context
+
+- Roots to copy the shape from: `terraform/stacks/dns` (VM from an image, local state, plan/apply targets).
+- Allocation convention: one decade of VMIDs and addresses per role (`services/netbox/inventory.yaml`, `ranges`).
+- Guide: [Home Assistant](/docs/guides/home-assistant-the-vm-first-sign-in-devices-backups-and-rest).
+
+## Decisions taken in this task
+
+- VMID 390, `192.168.0.91`: the next free decade (390-399, .91-.99; .90 is reserved for VM 700).
+- The image is `.qcow2.xz`, which Proxmox cannot unpack: `scripts/haos-image.sh` downloads it on the node,
+  checks the release's SHA256, unpacks it into `local:import`; the root imports it with `import_from`.
+- GitHub's "latest" release (18.5) has no generic x86-64 image; the stable channel for it is 18.4, which is pinned.
+- No cloud-init on an appliance: the fixed address is set once with `ha network update` through the guest agent
+  (`scripts/haos-network.sh`), not by a DHCP reservation on the router.
+- The port has no Proxmox firewall (multicast discovery); no Authentik (no OpenID Connect in Home Assistant, the
+  companion app and Apple Home connect directly).
+- Two names: `homeassistant.doku-lab.net` through Traefik (LAN only, the operator's choice of 2026-11-30) and
+  `homeassistant.home.arpa` straight to the VM, so the cluster is never needed to reach it.
+- `prevent_destroy`, `protection` and `ignore_changes` on the image: the system updates itself, the VM is never
+  rebuilt for an update. Renovate is not used in this repository; a newer `HAOS_VERSION` would not touch the VM.
+
+## Acceptance criteria
+
+- [x] VM 390 `home-assistant-01` on `pve-management` with the requested shape, created by a reviewed plan.
+- [x] Home Assistant OS boots, Supervisor and Core healthy, guest agent answers, disk 64 GiB.
+- [x] Fixed address, DNS answer, reachable on the name and the address.
+- [x] IPv6 link-local and multicast discovery work from the VM.
+- [x] NetBox record, offline tests, guide.
+- [ ] `homeassistant.doku-lab.net`: route and DNS answer are live (2026-11-30); the name answers 400 until an
+      administrator trusts the three k3s servers as proxies in Home Assistant's settings (2026.11 ignores YAML for it).
+- [ ] Homepage card and availability probe live (in Git; deployed by the push and `make observability-deploy`).
+- [ ] Backups: none exists. The cluster has no Proxmox Backup Server storage or job (M012); Home Assistant's own
+      backups need the owner account. Operator, 2026-11-30: not now, it comes with the backup work.
+- [ ] Owner's steps: account, companion app, backups, Matter, Govee, WLED, HomeKit Bridge (guide).
+
+## Verification
+
+```
+make home-assistant-check
+make dns-check homepage-k3s-check observability-check netbox-check
+make home-assistant-status
+```
+
+## Tests
+
+| Test file | Covers | Command | Result |
+|-----------|--------|---------|--------|
+| `terraform/stacks/home-assistant/tests/home-assistant.tftest.hcl` | VM shape, refusal of the old environment, of other hosts and ranges, of development builds | `make home-assistant-check` | 4 passed |
+| `tests/home-assistant.py` | pinned version and checksum agree, verify-before-unpack, script and Make guards, DNS answer, probes and NetBox entries name the same address | `make home-assistant-check` | ok |
+
+## Evidence
+
+| Check | Result | Reference (commit / output / doc) | Date |
+|-------|--------|-----------------------------------|------|
+| Image | `haos_ova-18.4.qcow2.xz` matched SHA256 `756ec485…5dc02d` (GitHub release asset digest), imported as `local:import/haos_ova-18.4.qcow2` | `make home-assistant-image` | 2026-11-30 |
+| Plan | 1 to add, 0 to change, 0 to destroy; NetBox: VMID 390 free | `make home-assistant-plan`, plan SHA256 `371c929e…109986` | 2026-11-30 |
+| Apply | VM 390 created: ovmf, q35, 2 cores, 4096 MiB, balloon 0, scsi0 64G on local-lvm, onboot 1, protection 1, agent on | `qm config 390` | 2026-11-30 |
+| System | Home Assistant OS 18.4, Supervisor 2026.11.0, Core 2026.11.3, supported, no unhealthy or unsupported reason; data disk 62.3 GB | `ha info`, `ha resolution info`, `ha host info` | 2026-11-30 |
+| Network | static 192.168.0.91/24, gateway .1, resolvers .20 and 9.9.9.9; IPv6 link-local answers ping from the workstation | `make home-assistant-status` | 2026-11-30 |
+| DNS | `homeassistant.home.arpa` answers 192.168.0.91 on .20, .70 and .71 | `make dns-configure`, `dig` | 2026-11-30 |
+| HTTP | port 80: `/manifest.json` 200, `/api/states` 401 without a login, onboarding not done; port 8123 answers 307 to port 80 on the same name | `curl` | 2026-11-30 |
+| Discovery | the VM receives mDNS answers from Apple devices on the LAN (`_airplay._tcp`, `_companion-link._tcp`); no `_wled._tcp` answer: the controller was not found | `resolvectl query -p mdns` in the guest | 2026-11-30 |
+| NetBox | `home-assistant-01` active, role home-assistant, tag iac; plan 0 to create, 0 to update | `make netbox-plan` | 2026-11-30 |
+| Homepage | group Media (Jellyfin, Seerr, Radarr, Sonarr, Prowlarr, Plex, qBittorrent) and the Home Assistant card, each with its health source | `make homepage-k3s-check` | 2026-11-30 |
+| First boot | setting the address during the first-boot downloads stalled the Supervisor update for about 4 minutes; it resumed alone. The script now waits for those jobs | `ha supervisor logs` | 2026-11-30 |
+
+## Completion summary
+
+_Not completed._ Remaining: push (Homepage card through Argo CD) and `make observability-deploy` for the probe;
+backups (none: no Proxmox Backup Server storage on the cluster, Home Assistant's own backups after the owner
+account); the owner's steps of the guide; the WLED controller is not set up yet (operator, 2026-11-30).
