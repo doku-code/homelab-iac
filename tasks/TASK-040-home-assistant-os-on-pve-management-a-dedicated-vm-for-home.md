@@ -54,7 +54,9 @@ Apple Home and Siri), independent of k3s, the shared PostgreSQL, Argo CD and the
 - No cloud-init on an appliance: the fixed address is set once with `ha network update` through the guest agent
   (`scripts/haos-network.sh`), not by a DHCP reservation on the router.
 - The port has no Proxmox firewall (multicast discovery); no Authentik (no OpenID Connect in Home Assistant, the
-  companion app and Apple Home connect directly); not published through Traefik, so it needs no ingress.
+  companion app and Apple Home connect directly).
+- Two names: `homeassistant.doku-lab.net` through Traefik (LAN only, the operator's choice of 2026-11-30) and
+  `homeassistant.home.arpa` straight to the VM, so the cluster is never needed to reach it.
 - `prevent_destroy`, `protection` and `ignore_changes` on the image: the system updates itself, the VM is never
   rebuilt for an update. Renovate is not used in this repository; a newer `HAOS_VERSION` would not touch the VM.
 
@@ -65,6 +67,7 @@ Apple Home and Siri), independent of k3s, the shared PostgreSQL, Argo CD and the
 - [x] Fixed address, DNS answer, reachable on the name and the address.
 - [x] IPv6 link-local and multicast discovery work from the VM.
 - [x] NetBox record, offline tests, guide.
+- [ ] `homeassistant.doku-lab.net`: route, DNS answer (in Git; live after the push and `make dns-configure`).
 - [ ] Homepage card and availability probe live (in Git; deployed by the push and `make observability-deploy`).
 - [ ] Backups: none exists. The cluster has no Proxmox Backup Server storage or job (M012); Home Assistant's own
       backups need the owner account.

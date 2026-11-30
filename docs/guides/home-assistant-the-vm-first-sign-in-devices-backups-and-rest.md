@@ -14,9 +14,16 @@ related: [TASK-040, ADR-011, ADR-016, ADR-017]
 # Home Assistant
 
 `home-assistant-01` is the home automation hub: VM 390 on `pve-management`, Home Assistant OS, at
-`192.168.0.91`. Open it at <http://homeassistant.home.arpa> (or `http://192.168.0.91`). Home Assistant 2026.11
-serves on port 80; the usual port 8123 still answers and redirects there, so
-`http://homeassistant.home.arpa:8123` works too.
+`192.168.0.91`.
+
+| Address | Path | Use |
+|---|---|---|
+| <https://homeassistant.doku-lab.net> | Traefik on k3s, the platform's certificate, LAN only | Every day, and in the companion app |
+| <http://homeassistant.home.arpa> or `http://192.168.0.91` | Straight to the VM | When the cluster is down |
+
+Home Assistant 2026.11 serves on port 80; the usual port 8123 still answers and redirects there. Its
+`configuration.yaml` (on the VM, not in Git) trusts the three k3s servers, 192.168.0.40 to .42, as proxies: add
+an address there if a fourth server joins, or the name answers 400.
 
 It is outside k3s on purpose. Lights and Apple Home keep working while the application platform is under
 maintenance: at run time the VM needs only its own disk, the LAN and (for updates and cloud integrations) the
@@ -52,13 +59,13 @@ IPv6 link-local). Do not move the VM to an isolated VLAN without an mDNS and IPv
 
 No Authentik sign-in (exception to ADR-017): Home Assistant has no OpenID Connect login of its own and the
 companion app and Apple Home talk to it directly. It uses its own accounts; turn on two-factor authentication in
-the owner's profile. It is not published on `doku-lab.net` and not reachable from the internet.
+the owner's profile. Its route accepts the LAN only (`admin-lan`): it is not reachable from the internet.
 
 ## First steps for the owner
 
 Nothing below was done by automation: no account, pairing or device exists yet.
 
-1. **Owner account.** Open <http://homeassistant.home.arpa>, choose "Create my smart home", create the
+1. **Owner account.** Open <https://homeassistant.doku-lab.net>, choose "Create my smart home", create the
    account, set the home's location and time zone. Then profile > Security > enable multi-factor authentication.
 2. **iPhone.** Install "Home Assistant" from the App Store on the home Wi-Fi; it finds the server by itself.
    Sign in with the owner account and allow local network access and notifications.

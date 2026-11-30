@@ -48,7 +48,8 @@ def main():
         assert refused.returncode != 0 and gate in refused.stderr, target
 
     rewrites = {r["domain"]: r["answer"] for r in yaml.safe_load((ROOT / "ansible/vars/dns.yml").read_text())["adguard_rewrites"]}
-    assert rewrites["homeassistant.home.arpa"] == address, "its own address, not the k3s ingress: it works without the cluster"
+    assert rewrites["homeassistant.home.arpa"] == address, "a name straight to the VM: it works without the cluster"
+    assert rewrites["homeassistant.doku-lab.net"] == "192.168.0.45", "the usual name, through the ingress"
     sources = json.loads((ROOT / "services/homepage/metrics/sources.json").read_text())
     assert any(s.get("url") == f"http://{address}/manifest.json" for s in sources["services"].values())
     assert f'address = "http://{address}/manifest.json"' in (ROOT / "services/observability/cluster.alloy").read_text()

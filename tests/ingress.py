@@ -34,7 +34,7 @@ def legacy_routes():
         (address,) = endpoint["addresses"]
         assert slices[name]["metadata"]["labels"] == {"kubernetes.io/service-name": name}
         assert slices[name]["ports"][0]["port"] == service["spec"]["ports"][0]["port"]
-        assert re.fullmatch(r"192\.168\.0\.(1|3|13|15|2[0-9]|90)", address), f"{name}: backend outside k3s expected, got {address}"
+        assert re.fullmatch(r"192\.168\.0\.(1|3|13|15|2[0-9]|90|91)", address), f"{name}: backend outside k3s expected, got {address}"
     hosts = set()
     for name, route in kinds["IngressRoute"].items():
         assert route["spec"]["entryPoints"] == ["websecure"] and route["spec"]["tls"] == {}, name
@@ -50,6 +50,9 @@ def legacy_routes():
         assert slices[name]["endpoints"][0]["addresses"] == [address] and f"{name}.doku-lab.net" in hosts
         assert [m["name"] for m in kinds["IngressRoute"][name]["spec"]["routes"][0]["middlewares"]] == ["admin-lan", "hsts"]
     assert kinds["Middleware"]["admin-lan"]["spec"]["ipAllowList"]["sourceRange"] == ["192.168.0.0/24"]
+    # Home Assistant: its own VM, LAN only; it must never be reachable through the public tunnel.
+    assert slices["homeassistant"]["endpoints"][0]["addresses"] == ["192.168.0.91"] and "homeassistant.doku-lab.net" in hosts
+    assert [m["name"] for m in kinds["IngressRoute"]["homeassistant"]["spec"]["routes"][0]["middlewares"]] == ["admin-lan", "hsts"]
     assert slices["dropper"]["endpoints"][0]["addresses"] == ["192.168.0.90"], "the address reserved for VM 700, not a k3s node"
     # The public tunnel: one pinned connector, token from a Secret, nothing else granted.
     (tunnel,) = [d for d in yaml.safe_load_all((DIR / "tunnel.yaml").read_text()) if d and d["kind"] == "Deployment"]

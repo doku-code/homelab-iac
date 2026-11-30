@@ -127,7 +127,7 @@
     - Home Assistant:
         id: homeassistant-service
         icon: home-assistant.png
-        href: http://homeassistant.home.arpa
+        href: https://homeassistant.doku-lab.net
         description: Lights · Apple Home · VM on pve-management
 
 - Remote desktop:

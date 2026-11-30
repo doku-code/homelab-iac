@@ -47,6 +47,7 @@ is the file that names the host for Traefik.
 | `grafana.doku-lab.net` | 192.168.0.45 | Traefik on k3s (shared address) | [`services/observability/access.yaml`](../../services/observability/access.yaml) |
 | `headlamp.doku-lab.net` | 192.168.0.45 | Traefik on k3s (shared address) | [`services/headlamp/values.yaml`](../../services/headlamp/values.yaml) |
 | `home.doku-lab.net` | 192.168.0.45 | Traefik on k3s (shared address) | [`services/homepage/access.yaml`](../../services/homepage/access.yaml) |
+| `homeassistant.doku-lab.net` | 192.168.0.45 | Traefik on k3s (shared address) | [`services/ingress/legacy-routes.yaml`](../../services/ingress/legacy-routes.yaml) |
 | `homeassistant.home.arpa` | 192.168.0.91 | home-assistant-01 |  |
 | `homepage.doku-lab.net` | 192.168.0.45 | Traefik on k3s (shared address) | [`services/homepage/access.yaml`](../../services/homepage/access.yaml) |
 | `jellyfin.doku-lab.net` | 192.168.0.45 | Traefik on k3s (shared address) | [`services/media/access.yaml`](../../services/media/access.yaml) |

@@ -452,3 +452,52 @@ spec:
     - name: admin-lan
     - name: hsts
   tls: {}
+---
+# Home Assistant (TASK-040), VM 390 on pve-management: the name with the platform's certificate, from the LAN
+# only. The VM also answers directly (homeassistant.home.arpa), so it stays reachable when the cluster is down.
+apiVersion: v1
+kind: Service
+metadata:
+  name: homeassistant
+  namespace: legacy-edge
+spec:
+  ports:
+  - name: backend
+    port: 80
+    targetPort: 80
+    protocol: TCP
+---
+apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
+metadata:
+  name: homeassistant
+  namespace: legacy-edge
+  labels:
+    kubernetes.io/service-name: homeassistant
+addressType: IPv4
+ports:
+- name: backend
+  port: 80
+  protocol: TCP
+endpoints:
+- addresses:
+  - 192.168.0.91
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: homeassistant
+  namespace: legacy-edge
+spec:
+  entryPoints:
+  - websecure
+  routes:
+  - match: Host(`homeassistant.doku-lab.net`)
+    kind: Rule
+    services:
+    - name: homeassistant
+      port: 80
+    middlewares:
+    - name: admin-lan
+    - name: hsts
+  tls: {}

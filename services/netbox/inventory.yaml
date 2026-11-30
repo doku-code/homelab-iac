@@ -506,7 +506,7 @@ services:
   storage:
     - {name: NFS, protocol: tcp, ports: [2049]}
   home-assistant:
-    - {name: Home Assistant, protocol: tcp, ports: [80, 8123], description: "http://homeassistant.home.arpa, direct: no ingress in between; port 8123 redirects to port 80 (Home Assistant 2026.11)"}
+    - {name: Home Assistant, protocol: tcp, ports: [80, 8123], description: "homeassistant.doku-lab.net through Traefik on k3s, LAN only; http://homeassistant.home.arpa goes straight to the VM; port 8123 redirects to port 80 (Home Assistant 2026.11)"}
   media:
     - {name: Jellyfin, protocol: tcp, ports: [8096], description: "jellyfin.doku-lab.net through Traefik on k3s"}
     - {name: Seerr, protocol: tcp, ports: [5055], description: "seerr.doku-lab.net through Traefik on k3s"}
