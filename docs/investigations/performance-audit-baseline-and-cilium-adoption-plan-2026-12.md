@@ -100,7 +100,7 @@ last pod Running; the rollback (three VM snapshots taken with k3s stopped) was r
 etcd is bound by the drives (M1), not by the network, and the figures say so: mean WAL fsync 2.4 and 2.3 ms on
 servers 01 and 02 before and after, API-to-etcd requests 2.1 → 2.2 ms. Server 03 rose from 5.8 to 8.2 ms in the
 first 15 minutes, with the restart's writes and its VM snapshot still in place (copy-on-write on the slowest
-drive): to measure again once the snapshots are deleted. The agents use 275 to 420 MB per node, more than the
+drive), and was back at 5.3 ms later the same day with the snapshot still there: the restart, not Cilium. The agents use 275 to 420 MB per node, more than the
 150–300 MB estimated in part D.
 
 ## A. Infrastructure assessment
