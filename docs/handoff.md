@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 5
 created: 2026-11-14
-updated: 2026-11-24
+updated: 2026-12-01
 tags: [guide, handoff, workstation, pve-management]
 related: [DOC-project-overview, ARCH-platform, ADR-009, ADR-010, ADR-012, ADR-014, INV-new-proxmox-cluster-inventory, INV-legacy-inventory, INV-pve-management-bootstrap, M001, M003]
 topics: [handoff, current-work, workstation, state, next-task]
@@ -114,6 +114,13 @@ These need the operator at the keyboard (logins, tokens); do them once, in this 
   held by one server at a time (kube-vip v1.3.2, ARP, manifest from `ansible/roles/k3s`; the Traefik Service has
   it as an external IP so the client address survives). Takeover measured without a failed request. Still on
   `.40`: the `*.192.168.0.40.sslip.io` names the VMs push metrics and logs to (their certificate names that address).
+  **Since 2026-12-01 the pod network is Cilium 1.20.5** ([TASK-041](../tasks/TASK-041-cilium-replaces-flannel-and-kube-proxy-on-the-k3s-cluster-wi.md),
+  [ADR-019](decisions/ADR-019-cilium-is-the-pod-network-of-the-k3s-cluster-native-routing.md)): native routing, no
+  Flannel, no kube-proxy, Hubble for flows; the chart is a manifest written by `ansible/roles/k3s` and installed by
+  k3s itself, never by Argo CD. Inspect with `kubectl -n kube-system exec ds/cilium -c cilium-agent -- cilium-dbg status`
+  (`service list` for Services). Never change the pod network node by node: the stop–write–reboot procedure and
+  the rollback are in TASK-041. The VM snapshots `pre_cilium` of VMs 310 to 312 exist until the operator says to
+  delete them. Hubble's interface: <https://hubble.doku-lab.net> (LAN, Authentik).
 - **M005 completed** 2026-11-17: Headlamp at `https://headlamp.doku-lab.net/` (LAN only); sign in through Authentik, or with `HEADLAMP_ADMIN_TOKEN` (store path `/headlamp`) when Authentik is down. Redeploy: `scripts/secrets.py run /authentik -- make headlamp-deploy HEADLAMP_DEPLOY_APPROVED=yes`.
 - **M006 completed** 2026-11-17 ([TASK-017](../tasks/TASK-017-shared-nfs-storage-vm-on-pve-core-and-nvme-shared-storagecla.md)):
   `storage-01` (VM 350, 192.168.0.50; on `pve-compute` since 2026-11-24, both disks on its storage `lab-vms`, the 2 TB

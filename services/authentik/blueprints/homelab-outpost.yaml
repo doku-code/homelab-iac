@@ -13,6 +13,10 @@ entries:
       required: true
   - model: authentik_blueprints.metaapplyblueprint
     attrs:
+      identifiers: {name: Homelab - Hubble}
+      required: true
+  - model: authentik_blueprints.metaapplyblueprint
+    attrs:
       identifiers: {name: Homelab - Media}
       required: true
 
@@ -21,4 +25,5 @@ entries:
     attrs:
       providers:
         - !Find [authentik_providers_proxy.proxyprovider, [name, homepage]]
+        - !Find [authentik_providers_proxy.proxyprovider, [name, hubble]]
         - !Find [authentik_providers_proxy.proxyprovider, [name, media]]

@@ -44,6 +44,7 @@ adguard_rewrites:
   - {domain: jellyfin.doku-lab.net, answer: 192.168.0.45}
   - {domain: seerr.doku-lab.net, answer: 192.168.0.45}
   - {domain: media.doku-lab.net, answer: 192.168.0.45}
+  - {domain: hubble.doku-lab.net, answer: 192.168.0.45}
   # Home Assistant (TASK-040): the usual name through the ingress, and a second name straight to the VM
   # (port 80; 8123 redirects there) that works when the cluster is down.
   - {domain: homeassistant.doku-lab.net, answer: 192.168.0.45}

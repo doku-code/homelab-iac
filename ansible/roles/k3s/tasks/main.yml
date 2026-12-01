@@ -13,6 +13,7 @@
   ansible.builtin.assert:
     that:
       - k3s_token is match('^[0-9a-f]{64}$')
+      - k3s_cni in ['flannel', 'cilium']
     fail_msg: Set K3S_TOKEN (64 hex) from the store path /k3s.
   no_log: true
 
@@ -118,6 +119,15 @@
     mode: "0600"
   when: k3s_role == 'server' and k3s_vip | length > 0
 
+- name: Hand the pod network to k3s' Helm controller (Cilium)
+  ansible.builtin.template:
+    src: cilium.yaml.j2
+    dest: /var/lib/rancher/k3s/server/manifests/cilium.yaml
+    owner: root
+    group: root
+    mode: "0600"
+  when: k3s_role == 'server' and k3s_cni == 'cilium'
+
 - name: Install the k3s service
   ansible.builtin.template:
     src: k3s.service.j2
@@ -133,6 +143,7 @@
     enabled: true
     state: started
     daemon_reload: true
+  when: not k3s_files_only
 
 - name: Apply a pending restart before checking readiness
   ansible.builtin.meta: flush_handlers
@@ -145,7 +156,7 @@
   until: k3s_readyz.rc == 0 and k3s_readyz.stdout == 'ok'
   retries: 60
   delay: 5
-  when: k3s_role == 'server'
+  when: k3s_role == 'server' and not k3s_files_only
 
 - name: Wait until this node is Ready
   ansible.builtin.command:
@@ -156,3 +167,4 @@
   until: k3s_node_ready.rc == 0
   retries: 12
   delay: 10
+  when: not k3s_files_only

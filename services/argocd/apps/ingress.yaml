@@ -34,6 +34,12 @@ spec:
       path: services/media
       directory:
         include: 'access.yaml'
+    # Hubble, the flow log of the pod network (TASK-041): the route to its interface and the Authentik check.
+    - repoURL: https://git.doku-lab.net/Homelab/homelab-iac.git
+      targetRevision: main
+      path: services/hubble
+      directory:
+        include: 'access.yaml'
   syncPolicy:
     # A change merged on main is applied; a change made by hand in the cluster is reverted. Nothing is
     # deleted automatically: removing an object from Git leaves it in the cluster until a person prunes it.

@@ -792,13 +792,15 @@ k3s-cluster-hostkeys:
 
 # Configures k3s. The token comes from the environment only, e.g.
 #   scripts/secrets.py run /k3s -- make k3s-cluster-configure K3S_CLUSTER_CONFIGURE_APPROVED=yes
+# K3S_CLUSTER_FILES_ONLY=yes writes the files without starting, restarting or waiting for k3s: for a change every
+# server must take at the same moment (the pod network), on servers the operator stopped and then reboots.
 k3s-cluster-configure:
 	@test "$(K3S_CLUSTER_CONFIGURE_APPROVED)" = yes || (echo "Approve configuration of the k3s nodes with K3S_CLUSTER_CONFIGURE_APPROVED=yes" >&2; exit 1)
 	@test -n "$${K3S_TOKEN:-}" || { echo "Set K3S_TOKEN in the environment (Infisical dev:/k3s)" >&2; exit 1; }
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
 	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/k3s-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
 	$(TOFU) -chdir=$(K3S_CLUSTER_DIR) output -json ansible_inventory > "$$inventory"; \
-	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-k3s.yml --diff
+	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-k3s.yml --diff $(if $(filter yes,$(K3S_CLUSTER_FILES_ONLY)),-e k3s_files_only=true)
 
 # ─────────────────────────────────────────────
 # Headlamp, the Kubernetes UI (M005, ADR-011). Official chart, pinned; deployed from the workstation with
@@ -1733,7 +1735,7 @@ AUTHENTIK_REPO := https://charts.goauthentik.io
 # One OIDC client secret per application that signs in through Authentik: SSO_<NAME>_CLIENT_SECRET.
 AUTHENTIK_CLIENTS := ARGOCD GRAFANA HEADLAMP NETBOX PROXMOX WIKI WINDMILL
 # Applications without a login of their own, protected by forward authentication at Traefik (no secret to share).
-AUTHENTIK_FORWARD_AUTH := HOMEPAGE MEDIA
+AUTHENTIK_FORWARD_AUTH := HOMEPAGE HUBBLE MEDIA
 AUTHENTIK_SECRET_INPUTS := AUTHENTIK_SECRET_KEY AUTHENTIK_BOOTSTRAP_PASSWORD AUTHENTIK_BOOTSTRAP_TOKEN $(foreach c,$(AUTHENTIK_CLIENTS),SSO_$(c)_CLIENT_SECRET)
 AUTHENTIK_ADMIN := $(VENV)/bin/python scripts/authentik-admin.py
 

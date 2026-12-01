@@ -31,6 +31,7 @@ with a web interface gets its blueprint in the change that deploys it; every ser
 | [`homelab-grafana.yaml`](../../services/authentik/blueprints/homelab-grafana.yaml) | <https://grafana.doku-lab.net> | OpenID Connect client |
 | [`homelab-headlamp.yaml`](../../services/authentik/blueprints/homelab-headlamp.yaml) | <https://headlamp.doku-lab.net> | OpenID Connect client |
 | [`homelab-homepage.yaml`](../../services/authentik/blueprints/homelab-homepage.yaml) | <https://home.doku-lab.net> | Authentik in front of the service (forward auth) |
+| [`homelab-hubble.yaml`](../../services/authentik/blueprints/homelab-hubble.yaml) | <https://hubble.doku-lab.net> | Authentik in front of the service (forward auth) |
 | [`homelab-media.yaml`](../../services/authentik/blueprints/homelab-media.yaml) | <https://media.doku-lab.net> | Authentik in front of the service (forward auth) |
 | [`homelab-netbox.yaml`](../../services/authentik/blueprints/homelab-netbox.yaml) | <https://netbox.doku-lab.net> | OpenID Connect client |
 | [`homelab-outpost.yaml`](../../services/authentik/blueprints/homelab-outpost.yaml) |  | shared: groups, outpost |

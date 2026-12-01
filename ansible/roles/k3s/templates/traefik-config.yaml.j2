@@ -16,8 +16,13 @@ spec:
     service:
       spec:
         externalTrafficPolicy: Local
+        # Also for clients inside the cluster: every node has its own Traefik (DaemonSet), and Cilium needs both
+        # policies to agree to serve the shared address on the server that holds it. With only the external one
+        # Local, pods and the API server on that node were refused on it (rehearsal of 2026-12-01): sign-in
+        # callbacks and probes through the published names would fail from one node in three.
+        internalTrafficPolicy: Local
 {% if k3s_vip %}
-        # The shared address is one of the Service's own: kube-proxy answers on it directly and the client
+        # The shared address is one of the Service's own: the node answers on it directly and the client
         # address survives. Through ServiceLB's host port alone, Traefik saw a pod address (403 on LAN-only names).
         externalIPs:
           - {{ k3s_vip }}

@@ -4,3 +4,4 @@
     name: k3s
     state: restarted
     daemon_reload: true
+  when: not k3s_files_only

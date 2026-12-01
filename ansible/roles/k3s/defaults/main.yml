@@ -18,6 +18,23 @@ k3s_vip: 192.168.0.45
 k3s_vip_interface: eth0
 k3s_vip_image: ghcr.io/kube-vip/kube-vip:v1.3.2
 
+# Pod network (ADR-019). `cilium`: Flannel, k3s' own policy controller and kube-proxy are off, and this role
+# hands Cilium to k3s' Helm controller as a manifest (templates/cilium.yaml.j2), which installs it on the host
+# network before any pod network exists. Cilium then also does kube-proxy's work (Services, host ports of
+# ServiceLB, the shared address) in eBPF: keeping kube-proxy would need the standalone `portmap` plugin on the
+# nodes, which neither k3s nor Cilium installs in this mode (rehearsal of 2026-12-01). `flannel`: what k3s
+# bundles. Never switch a running cluster node by node: stop k3s everywhere, write the files with
+# K3S_CLUSTER_FILES_ONLY=yes, reboot the servers (procedure and rollback: tasks/TASK-041-*.md).
+k3s_cni: cilium
+k3s_cilium_version: 1.20.5
+k3s_cilium_cluster_name: doku-lab
+# Hubble: the flow log of the cluster (relay and web interface; the route to it is services/cilium).
+k3s_cilium_hubble: true
+
+# Write the files and stop there: no start, no restart, no wait. For a change every server must take at the
+# same moment (the pod network); the operator restarts the servers, and a normal run afterwards proves it.
+k3s_files_only: false
+
 # Ingress and load balancing (M004 decision): keep the bundled Traefik and ServiceLB for now.
 k3s_disable: []
 k3s_cluster_cidr: 10.42.0.0/16

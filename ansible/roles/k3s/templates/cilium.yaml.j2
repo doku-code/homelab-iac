@@ -1,0 +1,58 @@
+# Managed by Ansible (role k3s). The pod network of the cluster (ADR-019): k3s' Helm controller installs this
+# chart on the host network before any pod has an address (bootstrap). Argo CD never manages it.
+apiVersion: helm.cattle.io/v1
+kind: HelmChart
+metadata:
+  name: cilium
+  namespace: kube-system
+spec:
+  repo: https://helm.cilium.io/
+  chart: cilium
+  version: {{ k3s_cilium_version }}
+  targetNamespace: kube-system
+  bootstrap: true
+  valuesContent: |-
+    cluster:
+      name: {{ k3s_cilium_cluster_name }}
+    # The agents reach the API through k3s' own load balancer on every node, so neither the shared address
+    # nor a Service has to work first.
+    k8sServiceHost: 127.0.0.1
+    k8sServicePort: 6444
+    # Services, host ports and external addresses in eBPF; k3s starts no kube-proxy (disable-kube-proxy).
+    kubeProxyReplacement: true
+    # Every node is on one L2 segment: each node routes the others' pod ranges directly, no encapsulation.
+    routingMode: native
+    autoDirectNodeRoutes: true
+    ipv4NativeRoutingCIDR: {{ k3s_cluster_cidr }}
+    enableIPv4Masquerade: true
+    bpf:
+      masquerade: true
+    ipam:
+      mode: cluster-pool
+      operator:
+        clusterPoolIPv4PodCIDRList: ["{{ k3s_cluster_cidr }}"]
+        clusterPoolIPv4MaskSize: 24
+    operator:
+      replicas: 1
+      prometheus:
+        enabled: true
+    prometheus:
+      enabled: true
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+    rollOutCiliumPods: true
+    hubble:
+      enabled: {{ k3s_cilium_hubble | bool | lower }}
+{% if k3s_cilium_hubble %}
+      relay:
+        enabled: true
+      ui:
+        enabled: true
+      tls:
+        auto:
+          method: cronJob
+      metrics:
+        enabled: [dns, drop, tcp, flow, port-distribution, icmp]
+{% endif %}

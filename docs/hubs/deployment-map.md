@@ -64,7 +64,7 @@ changes: it writes the Secrets from the secret store, then hands the application
 | [authentik](../../services/argocd/apps/authentik.yaml) | [`services/authentik`](../../services/authentik) | `make authentik-deploy` | `/authentik`, `/postgresql` |
 | [headlamp](../../services/argocd/apps/headlamp.yaml) | [`services/headlamp`](../../services/headlamp) | `make headlamp-deploy` | `/authentik` |
 | [homepage](../../services/argocd/apps/homepage.yaml) | [`services/homepage`](../../services/homepage) | `make homepage-deploy` | `/`, `/homepage` |
-| [ingress](../../services/argocd/apps/ingress.yaml) | [`services/ingress`](../../services/ingress) | nothing: Argo CD needs no Secret for it |  |
+| [ingress](../../services/argocd/apps/ingress.yaml) | [`services/hubble`](../../services/hubble) | nothing: Argo CD needs no Secret for it |  |
 | [monitoring](../../services/argocd/apps/monitoring.yaml) | [`services/observability`](../../services/observability) | `make observability-deploy` | `/`, `/monitoring`, `/postgresql`, `/authentik`, `/switch`, `/truenas` |
 | [netbox](../../services/argocd/apps/netbox.yaml) | [`services/netbox`](../../services/netbox) | `make netbox-deploy` | `/netbox`, `/postgresql`, `/authentik` |
 | [phase](../../services/argocd/apps/phase.yaml) | [`services/phase`](../../services/phase) | `make phase-deploy` |  |

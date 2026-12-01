@@ -1,0 +1,49 @@
+# Hubble, the flow log of the cluster's pod network (Cilium, ADR-019, TASK-041): who talks to whom, what was
+# dropped and why. The relay and the web interface are installed by the k3s role with the Cilium chart; this
+# file only publishes the interface, hubble.doku-lab.net. It has no sign-in of its own, so it is reachable from
+# the LAN only and Traefik asks Authentik before every request (forward authentication); never through the tunnel.
+# The objects live in kube-system because a route may only name a Service of its own namespace.
+#
+# Needs the real client address: the k3s role sets externalTrafficPolicy: Local on Traefik.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: admin-lan
+  namespace: kube-system
+spec:
+  ipAllowList:
+    sourceRange:
+      - 192.168.0.0/24
+---
+# The paths under /outpost.goauthentik.io/ of the name are routed to Authentik by services/authentik/access.yaml.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: hubble-authentik
+  namespace: kube-system
+spec:
+  forwardAuth:
+    address: http://authentik-server.authentik.svc.cluster.local/outpost.goauthentik.io/auth/traefik
+    trustForwardHeader: true
+    authResponseHeaders:
+      - X-authentik-username
+      - X-authentik-groups
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: hubble-ui
+  namespace: kube-system
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    - match: Host(`hubble.doku-lab.net`)
+      kind: Rule
+      middlewares:
+        - name: admin-lan
+        - name: hubble-authentik
+      services:
+        - name: hubble-ui
+          port: 80
+  tls: {}

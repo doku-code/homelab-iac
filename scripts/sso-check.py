@@ -205,6 +205,19 @@ def media(browser, password):
     return ok, f"HTTP {anonymous} without a session; signed in: " + ", ".join(f"{name} HTTP {status}" for name, status in answers.items())
 
 
+def hubble(browser, password):
+    """Forward authentication in front of Hubble's interface, which has no sign-in of its own."""
+    base = "https://hubble.doku-lab.net"
+    outpost = f"{base}/outpost.goauthentik.io/"
+    anonymous, _, _ = browser.request("GET", f"{base}/")
+    if anonymous == 200:
+        return False, "the interface answers without a session"
+    callback = browser.sign_in(f"{base}/", password, f"{outpost}callback")
+    browser.follow(callback, lambda u: not u.startswith(outpost))
+    page, _, text = browser.request("GET", f"{base}/")
+    return page == 200 and "hubble" in text.lower(), f"HTTP {anonymous} without a session; signed in: page HTTP {page}"
+
+
 def headlamp(browser, password):
     """Headlamp keeps the identity token in a cookie and hands it to the Kubernetes API, which is asked who it sees."""
     base = "https://headlamp.doku-lab.net"
@@ -267,7 +280,7 @@ def wiki(browser, password):
 
 
 CHECKS = {"argocd": argocd, "grafana": grafana, "netbox": netbox, "windmill": windmill, "homepage": homepage, "proxmox": proxmox, "wiki": wiki,
-          "headlamp": headlamp, "media": media}
+          "headlamp": headlamp, "media": media, "hubble": hubble}
 
 
 def main(argv):

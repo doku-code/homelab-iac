@@ -208,3 +208,24 @@ server:
               for: 15m
               labels: {severity: warning}
               annotations: {summary: "Volume {{ $labels.namespace }}/{{ $labels.persistentvolumeclaim }} is over 85% full"}
+            # The pod network (Cilium, ADR-019): an agent that is down takes its node's pods off the network.
+            - alert: CiliumAgentDown
+              expr: 'up{job="cilium", component="prometheus"} == 0'
+              for: 5m
+              labels: {severity: critical}
+              annotations: {summary: "The Cilium agent on {{ $labels.node }} does not answer: pods on that node may have no network"}
+            - alert: CiliumNodeUnreachable
+              expr: 'cilium_unreachable_nodes > 0'
+              for: 10m
+              labels: {severity: warning}
+              annotations: {summary: "Cilium on {{ $labels.node }} cannot reach {{ $value | humanize }} other node(s)"}
+            - alert: CiliumMapAlmostFull
+              expr: 'cilium_bpf_map_pressure > 0.9'
+              for: 15m
+              labels: {severity: warning}
+              annotations: {summary: "Cilium map {{ $labels.map_name }} on {{ $labels.node }} is over 90% full"}
+            - alert: CiliumPolicyDrops
+              expr: 'sum by (node) (rate(cilium_drop_count_total{reason=~"Policy denied.*"}[10m])) > 1'
+              for: 30m
+              labels: {severity: warning}
+              annotations: {summary: "Cilium on {{ $labels.node }} drops {{ $value | humanize }} packets per second by policy"}

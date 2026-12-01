@@ -50,6 +50,7 @@ is the file that names the host for Traefik.
 | `homeassistant.doku-lab.net` | 192.168.0.45 | Traefik on k3s (shared address) | [`services/ingress/legacy-routes.yaml`](../../services/ingress/legacy-routes.yaml) |
 | `homeassistant.home.arpa` | 192.168.0.91 | home-assistant-01 |  |
 | `homepage.doku-lab.net` | 192.168.0.45 | Traefik on k3s (shared address) | [`services/homepage/access.yaml`](../../services/homepage/access.yaml) |
+| `hubble.doku-lab.net` | 192.168.0.45 | Traefik on k3s (shared address) | [`services/hubble/access.yaml`](../../services/hubble/access.yaml) |
 | `jellyfin.doku-lab.net` | 192.168.0.45 | Traefik on k3s (shared address) | [`services/media/access.yaml`](../../services/media/access.yaml) |
 | `media.doku-lab.net` | 192.168.0.45 | Traefik on k3s (shared address) | [`services/media/access.yaml`](../../services/media/access.yaml) |
 | `netbox.doku-lab.net` | 192.168.0.45 | Traefik on k3s (shared address) | [`services/netbox/access.yaml`](../../services/netbox/access.yaml) |

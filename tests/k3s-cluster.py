@@ -75,12 +75,56 @@ def test_config_template():
 
     traefik = yaml.safe_load(yaml.safe_load(render("traefik-config.yaml.j2", base))["spec"]["valuesContent"])
     assert traefik["service"]["spec"]["externalTrafficPolicy"] == "Local", "ingress allow-lists need the client address"
+    assert traefik["service"]["spec"]["internalTrafficPolicy"] == "Local", "Cilium serves the shared address on its holder only when both policies agree"
     assert traefik["service"]["spec"]["externalIPs"] == ["192.168.0.45"], "also on the shared address"
     assert traefik["deployment"]["kind"] == "DaemonSet", "with the Local policy every node needs its own Traefik"
     assert traefik["ports"]["websecure"]["transport"]["respondingTimeouts"]["readTimeout"] == "1800s", "uploads longer than a minute must pass"
 
     unit = render("k3s.service.j2", base)
     assert "ExecStart=/usr/local/bin/k3s server --config /etc/rancher/k3s/config.yaml" in unit and "Type=notify" in unit
+
+
+def test_pod_network():
+    """Cilium is the pod network (ADR-019): k3s brings neither Flannel nor its policy controller, the chart is
+    pinned and installed by k3s itself, and both files agree on the ranges and on who does kube-proxy's work."""
+    base = {"ansible_host": "192.168.0.40", "k3s_init_node": "localhost", "k3s_role": "server"}
+    defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
+    assert defaults["k3s_cni"] == "cilium" and re.fullmatch(r"\d+\.\d+\.\d+", defaults["k3s_cilium_version"]), "pinned release"
+    assert defaults["k3s_files_only"] is False
+
+    config = yaml.safe_load(render("config.yaml.j2", base))
+    assert config["flannel-backend"] == "none" and config["disable-network-policy"] is True, "never two pod networks"
+    assert config["disable-kube-proxy"] is True, "Cilium does kube-proxy's work: k3s must not start one beside it"
+    chart = yaml.safe_load(render("cilium.yaml.j2", base))
+    assert chart["kind"] == "HelmChart" and chart["metadata"] == {"name": "cilium", "namespace": "kube-system"}
+    spec = chart["spec"]
+    assert spec["bootstrap"] is True, "installed on the host network, before any pod has an address"
+    assert spec["repo"] == "https://helm.cilium.io/" and spec["version"] == defaults["k3s_cilium_version"]
+    values = yaml.safe_load(spec["valuesContent"])
+    assert (values["k8sServiceHost"], values["k8sServicePort"]) == ("127.0.0.1", 6444), "k3s' own API load balancer"
+    assert values["routingMode"] == "native" and values["autoDirectNodeRoutes"] is True
+    assert values["ipv4NativeRoutingCIDR"] == config["cluster-cidr"] == values["ipam"]["operator"]["clusterPoolIPv4PodCIDRList"][0]
+    assert values["ipam"]["mode"] == "cluster-pool" and values["ipam"]["operator"]["clusterPoolIPv4MaskSize"] == 24
+    assert values["kubeProxyReplacement"] is True and values["bpf"] == {"masquerade": True}
+    assert "cni" not in values, "no port-mapping plugin: it is not on the nodes (rehearsal of 2026-12-01)"
+    assert values["operator"]["replicas"] == 1, "one replica per service"
+    assert values["hubble"]["relay"]["enabled"] is values["hubble"]["ui"]["enabled"] is True
+    assert values["hubble"]["tls"]["auto"]["method"] == "cronJob", "certificates renew without cert-manager"
+
+    # Flannel remains selectable (a rebuild from an old revision): then k3s is left exactly as bundled.
+    flannel = yaml.safe_load(render("config.yaml.j2", {**base, "k3s_cni": "flannel"}))
+    assert not {"flannel-backend", "disable-network-policy", "disable-kube-proxy"} & set(flannel)
+
+    tasks = yaml.safe_load((ROLE / "tasks/main.yml").read_text())
+    by_name = {t["name"]: t for t in tasks}
+    manifest = by_name["Hand the pod network to k3s' Helm controller (Cilium)"]
+    assert manifest["ansible.builtin.template"]["dest"] == "/var/lib/rancher/k3s/server/manifests/cilium.yaml"
+    assert manifest["when"] == "k3s_role == 'server' and k3s_cni == 'cilium'"
+    # Files only: nothing starts, restarts or waits, so every server can take the change at the same moment.
+    for name in ("Enable and start k3s", "Wait for the API and the datastore", "Wait until this node is Ready"):
+        assert "not k3s_files_only" in by_name[name]["when"], name
+    handler = yaml.safe_load((ROLE / "handlers/main.yml").read_text())[0]
+    assert handler["name"] == "Restart k3s" and handler["when"] == "not k3s_files_only"
 
 
 def test_role():
@@ -198,15 +242,19 @@ def test_make_guards():
         result = make("k3s-cluster-configure", "K3S_CLUSTER_CONFIGURE_APPROVED=yes", env={"K3S_TOKEN": TOKEN})
         assert "ansible -i" in calls() and "configure-k3s.yml" in calls(), result.stderr
         assert TOKEN not in result.stdout + result.stderr
+        assert "k3s_files_only" not in calls(), "a normal run starts and checks k3s"
+        make("k3s-cluster-configure", "K3S_CLUSTER_CONFIGURE_APPROVED=yes", "K3S_CLUSTER_FILES_ONLY=yes", env={"K3S_TOKEN": TOKEN})
+        assert calls().rstrip().endswith("-e k3s_files_only=true")
 
 
 def main():
     test_config_template()
+    test_pod_network()
     test_role()
     test_playbook()
     test_hostkey_script_refuses_other_hosts()
     test_make_guards()
-    print("PASS: k3s config/unit templates, pinned binary and no_log, kubeconfig hand-off, host-key refusals, Make guards")
+    print("PASS: k3s config/unit templates, pod network (Cilium), pinned binary and no_log, kubeconfig hand-off, host-key refusals, Make guards")
 
 
 if __name__ == "__main__":

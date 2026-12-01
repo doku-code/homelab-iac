@@ -59,9 +59,41 @@ below describe the state **before** these changes.
 Not done, and why: C1 and H2 (backups, not approved yet); M2 corosync (after H1 is fixed); M3, M6, L1 (hands on
 the hardware, the BIOS, and a restart of the workstation this work runs from); L6 (needs a reboot of
 `pve-compute`); the thin-pool and SMART series and the new alerts of M4/M5; `pg_stat_statements`; the k3s patch
-release; `deploy-runner-01` and the guests built from the shared module; the Cilium migration (part D: rehearsal
-first, then its own window). The pre-Cilium baseline of section B must be re-run before that migration, since
-the nodes now have several NIC queues.
+release; `deploy-runner-01` and the guests built from the shared module.
+
+### Cilium, the same day
+
+The operator gave the word for part D in the afternoon. It was rehearsed on two throwaway VMs on `pve-lab`
+(built from a copy of the k3s root, converted from Flannel with the real playbook, destroyed afterwards), then
+applied to the three servers ([TASK-041](../../tasks/TASK-041-cilium-replaces-flannel-and-kube-proxy-on-the-k3s-cluster-wi.md),
+[ADR-019](../decisions/ADR-019-cilium-is-the-pod-network-of-the-k3s-cluster-native-routing.md)). The rehearsal
+changed two things in the plan of part D, which is kept below as written:
+
+- **One step, not two.** With kube-proxy kept, ServiceLB's host ports need the standalone `portmap` plugin in
+  `/opt/cni/bin`; nothing installs it in this mode and no pod got a sandbox. Cilium replaces kube-proxy from
+  the first boot (`disable-kube-proxy`, `kubeProxyReplacement: true`, `bpf.masquerade: true`).
+- **Traefik's Service needs `internalTrafficPolicy: Local`.** With only the external policy `Local`, the node
+  holding the shared address refused its own pods and its own API server on that address.
+
+| | Flannel + kube-proxy (same morning, NIC queues on) | Cilium, native routing |
+| --- | --- | --- |
+| pod ↔ pod, 10 GbE path, one stream | 5.71 Gbit/s | 8.96 Gbit/s |
+| four streams | 8.68 Gbit/s | 9.32 Gbit/s |
+| reverse direction | 5.58 Gbit/s | 8.01 Gbit/s |
+| through a Service | 5.59 Gbit/s | 8.98 Gbit/s |
+| same node | 46.1 Gbit/s | 60.0 Gbit/s |
+| ping between pods, average | 0.29 ms | 0.21 ms |
+| largest unfragmented payload | 1422 bytes | 1472 bytes |
+
+Retransmissions per 10-second run rose with the throughput (about 2 k → 20 k on one stream): the path now runs
+at the line rate of the hot ConnectX card (M3). The interruption lasted 4 min 16 s from the stop of k3s to the
+last pod Running; the rollback (three VM snapshots taken with k3s stopped) was rehearsed and took 39 s.
+
+etcd is bound by the drives (M1), not by the network, and the figures say so: mean WAL fsync 2.4 and 2.3 ms on
+servers 01 and 02 before and after, API-to-etcd requests 2.1 → 2.2 ms. Server 03 rose from 5.8 to 8.2 ms in the
+first 15 minutes, with the restart's writes and its VM snapshot still in place (copy-on-write on the slowest
+drive): to measure again once the snapshots are deleted. The agents use 275 to 420 MB per node, more than the
+150–300 MB estimated in part D.
 
 ## A. Infrastructure assessment
 

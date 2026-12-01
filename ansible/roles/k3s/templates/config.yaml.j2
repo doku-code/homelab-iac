@@ -16,6 +16,12 @@ tls-san:
 cluster-cidr: {{ k3s_cluster_cidr }}
 service-cidr: {{ k3s_service_cidr }}
 write-kubeconfig-mode: "0600"
+{% if k3s_cni == 'cilium' %}
+# The pod network, the network policies and kube-proxy's work are Cilium's (manifests/cilium.yaml).
+flannel-backend: "none"
+disable-network-policy: true
+disable-kube-proxy: true
+{% endif %}
 {% if k3s_etcd_expose_metrics %}
 # etcd's own metrics on every address of the node (port 2381), for the scrape of fsync and commit latency.
 etcd-expose-metrics: true
