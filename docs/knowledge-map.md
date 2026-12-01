@@ -133,6 +133,7 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 
 - **INV-legacy-inventory** [Legacy homelab inventory (archived repository, operator corrections, state review)](/docs/investigations/legacy-inventory) (needs-review) — inventory `investigation, inventory, legacy` — Legacy hosts, guests, services and local Terraform states, with retired hosts, stale state and endpoint hazards; starting point for the M000 live inventory.
 - **INV-new-proxmox-cluster-inventory** [New Proxmox cluster inventory](/docs/investigations/new-proxmox-cluster-inventory) (current) `investigation, inventory, proxmox, cluster, hardware` — Authoritative read-only audit of the new doku-lab cluster (pve-management, pve-core, pve-infra, new pve-lab .16): membership, hardware, NVMe, network, guests, capacity, placement.
+- **INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12** [Performance audit, baseline and Cilium adoption plan (2026-12-01)](/docs/investigations/performance-audit-baseline-and-cilium-adoption-plan-2026-12) (current) `investigation, audit, performance, baseline, cilium, hubble, k3s, proxmox, network, storage, postgresql` — Measured audit of hosts, Proxmox, network, storage, PostgreSQL, k3s and monitoring on 2026-12-01: findings by severity, the performance baseline to compare against, and the plan to replace Flannel with Cilium and Hubble.
 - **INV-pve-management-bootstrap** [pve-management bootstrap — readiness and implementation plan](/docs/investigations/pve-management-bootstrap) (current) — pve-management `investigation, bootstrap, pve-management, plan` — Readiness, exact API privileges, SSH/TLS/state decisions, proposed VM values and the next step for provisioning mgmt-control-01 on pve-management; nothing applied.
 
 ### Known issue
@@ -178,15 +179,18 @@ _No commit records. Generate with `harness history sync`._
 - **architecture**: ARCH-platform, GUIDE-map-architecture
 - **archive**: ADR-007
 - **argocd**: ADR-006, ADR-011, GUIDE-map-deployment, TASK-024, TASK-026
+- **audit**: INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12
 - **authentication**: ADR-017
 - **authentik**: ADR-017, GUIDE-map-identity, M014, TASK-026, TASK-027, TASK-029
 - **automation**: TASK-025
 - **backup**: ADR-012, TASK-003, TASK-004, TASK-010
+- **baseline**: INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12
 - **bootstrap**: ADR-002, ADR-008, GUIDE-map-dependencies, INV-pve-management-bootstrap, M001
 - **caddy**: TASK-022
 - **ceph**: ADR-012
 - **cert-manager**: TASK-022
 - **ci**: ADR-008, ADR-014, GUIDE-map-ci-cd, TASK-014, TASK-033
+- **cilium**: INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12
 - **cluster**: ADR-010, INV-new-proxmox-cluster-inventory, TASK-013
 - **compose**: ADR-006
 - **compute**: TASK-013
@@ -219,16 +223,17 @@ _No commit records. Generate with `harness history sync`._
 - **home**: GUIDE-home
 - **home-assistant**: GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest, TASK-040
 - **homepage**: TASK-027, TASK-039
+- **hubble**: INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12
 - **identity**: GUIDE-map-identity
 - **infisical**: ADR-004, TASK-019
 - **infrastructure**: GUIDE-map-infrastructure
 - **ingress**: GUIDE-map-network, TASK-022
 - **inventory**: ADR-016, ADR-018, DOC-infrastructure-inventory, INV-legacy-inventory, INV-new-proxmox-cluster-inventory, M000, M013, TASK-002, TASK-003, TASK-023, TASK-030
-- **investigation**: INV-legacy-inventory, INV-new-proxmox-cluster-inventory, INV-pve-management-bootstrap
+- **investigation**: INV-legacy-inventory, INV-new-proxmox-cluster-inventory, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, INV-pve-management-bootstrap
 - **ipam**: ADR-016, TASK-023
 - **issue**: ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte
 - **jellyfin**: GUIDE-media-stack, TASK-036
-- **k3s**: ADR-006, ADR-011, GUIDE-map-services, TASK-015, TASK-016, TASK-017, TASK-019, TASK-021
+- **k3s**: ADR-006, ADR-011, GUIDE-map-services, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, TASK-015, TASK-016, TASK-017, TASK-019, TASK-021
 - **kubernetes**: ADR-006, ADR-011
 - **layout**: TASK-006
 - **legacy**: ADR-007, INV-legacy-inventory
@@ -243,7 +248,7 @@ _No commit records. Generate with `harness history sync`._
 - **migration**: ADR-001, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, TASK-005, TASK-019, TASK-027, TASK-029, TASK-032, TASK-033
 - **monitoring**: TASK-037
 - **netbox**: ADR-016, ADR-018, DOC-infrastructure-inventory, M013, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, TASK-023, TASK-025, TASK-026, TASK-030
-- **network**: DOC-infrastructure-inventory, GUIDE-map-network, ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte, TASK-031
+- **network**: DOC-infrastructure-inventory, GUIDE-map-network, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte, TASK-031
 - **nfs**: TASK-017
 - **nvme**: ADR-012
 - **observability**: TASK-020, TASK-031, TASK-034
@@ -252,14 +257,14 @@ _No commit records. Generate with `harness history sync`._
 - **overview**: DOC-project-overview
 - **patroni**: ADR-013, ADR-015, GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move, TASK-018, TASK-038
 - **pbs**: TASK-004
-- **performance**: TASK-028
+- **performance**: INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, TASK-028
 - **phase**: ADR-004, GUIDE-map-identity, TASK-019
 - **plan**: INV-pve-management-bootstrap
 - **planning**: M000, TASK-005
 - **platform**: ARCH-platform
-- **postgresql**: ADR-013, ADR-015, GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move, TASK-018, TASK-038
+- **postgresql**: ADR-013, ADR-015, GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, TASK-018, TASK-038
 - **prometheus**: TASK-020
-- **proxmox**: ADR-002, ADR-010, GUIDE-map-infrastructure, INV-new-proxmox-cluster-inventory, ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte, TASK-002, TASK-013, TASK-021, TASK-028
+- **proxmox**: ADR-002, ADR-010, GUIDE-map-infrastructure, INV-new-proxmox-cluster-inventory, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte, TASK-002, TASK-013, TASK-021, TASK-028
 - **pve-core**: ADR-010, TASK-013
 - **pve-management**: ADR-009, ADR-010, GUIDE-handoff, INV-pve-management-bootstrap, M001, TASK-007, TASK-008, TASK-040
 - **rebuild**: ARCH-platform, DOC-project-overview
@@ -278,7 +283,7 @@ _No commit records. Generate with `harness history sync`._
 - **sso**: ADR-017, M014, TASK-026
 - **state**: ADR-007, TASK-010
 - **status**: DOC-project-overview
-- **storage**: ADR-012, TASK-017
+- **storage**: ADR-012, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, TASK-017
 - **strategy**: ADR-001
 - **terraform**: ADR-003
 - **theme**: GUIDE-charcoal-titanium-the-shared-design-system-and-each-service, TASK-039
