@@ -17,7 +17,22 @@ variable "nodes" {
     cores   = number
     memory  = number
     disk_gb = number
+    # Per node, so a change rolls through the cluster one restart at a time (audit of 2026-12-01).
+    # x86-64-v3 gives the guest AVX2/BMI/FMA; every host that may run a k3s VM has it except pve-infra.
+    cpu_type = optional(string, "x86-64-v2-AES")
+    # virtio queues of the NIC; 0 leaves the single queue. Use the number of cores.
+    nic_queues = optional(number, 0)
+    # The Proxmox firewall is off cluster-wide: true only adds a bridge and a veth pair per guest.
+    nic_firewall = optional(bool, true)
   }))
+  validation {
+    condition     = alltrue([for n in values(var.nodes) : contains(["x86-64-v2-AES", "x86-64-v3"], n.cpu_type) && n.nic_queues >= 0 && n.nic_queues <= n.cores])
+    error_message = "cpu_type is x86-64-v2-AES or x86-64-v3; nic_queues is between 0 and the number of cores."
+  }
+  validation {
+    condition     = alltrue([for n in values(var.nodes) : n.cpu_type == "x86-64-v2-AES" || n.node != "pve-infra"])
+    error_message = "pve-infra has no AVX: a VM there keeps x86-64-v2-AES."
+  }
   validation {
     condition     = length([for n in values(var.nodes) : n if n.role == "server"]) >= 1
     error_message = "At least one k3s server is required."

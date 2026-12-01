@@ -17,6 +17,10 @@ global:
     - {name: AUTHENTIK_POSTGRESQL__NAME, value: authentik}
     - {name: AUTHENTIK_POSTGRESQL__USER, value: authentik}
     - {name: AUTHENTIK_POSTGRESQL__SSLMODE, value: require}
+    # Audit of 2026-12-01: 0.83 new database sessions per second, each a TLS handshake of 7-14 ms. Keep a
+    # connection for a minute and check it before reuse (a Patroni switchover closes them).
+    - {name: AUTHENTIK_POSTGRESQL__CONN_MAX_AGE, value: "60"}
+    - {name: AUTHENTIK_POSTGRESQL__CONN_HEALTH_CHECKS, value: "true"}
     - {name: AUTHENTIK_BOOTSTRAP_EMAIL, value: admin@doku-lab.net}
     # Nothing leaves the LAN: no version check, no usage report, no error report, no Gravatar lookups.
     - {name: AUTHENTIK_DISABLE_UPDATE_CHECK, value: "true"}

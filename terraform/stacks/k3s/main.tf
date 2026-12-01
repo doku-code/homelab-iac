@@ -46,7 +46,7 @@ resource "proxmox_virtual_environment_vm" "node" {
   }
   cpu {
     cores = each.value.cores
-    type  = "x86-64-v2-AES"
+    type  = each.value.cpu_type
   }
   memory {
     dedicated = each.value.memory
@@ -63,7 +63,8 @@ resource "proxmox_virtual_environment_vm" "node" {
   network_device {
     bridge   = var.bridge
     model    = "virtio"
-    firewall = true
+    firewall = each.value.nic_firewall
+    queues   = each.value.nic_queues
   }
   initialization {
     datastore_id = var.disk_datastore

@@ -38,6 +38,16 @@
     reload: true
   loop: [net.ipv4.ip_forward, net.bridge.bridge-nf-call-iptables]
 
+- name: Raise the inotify limits for pods that watch files
+  ansible.posix.sysctl:
+    name: "{{ item.name }}"
+    value: "{{ item.value }}"
+    sysctl_file: /etc/sysctl.d/90-k3s.conf
+    reload: true
+  loop:
+    - {name: fs.inotify.max_user_instances, value: "{{ k3s_inotify_max_user_instances }}"}
+    - {name: fs.inotify.max_user_watches, value: "{{ k3s_inotify_max_user_watches }}"}
+
 - name: Install the pinned k3s binary, verified by SHA256 (no upstream install script)
   ansible.builtin.get_url:
     url: "https://github.com/k3s-io/k3s/releases/download/{{ k3s_version }}/k3s"

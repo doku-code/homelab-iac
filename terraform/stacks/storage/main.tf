@@ -36,7 +36,8 @@ resource "proxmox_virtual_environment_vm" "storage" {
   }
   cpu {
     cores = var.profile.cores
-    type  = "x86-64-v2-AES"
+    # AVX2/BMI/FMA for checksums and crypto; every host that may run this VM has x86-64-v3 (not pve-infra).
+    type = "x86-64-v3"
   }
   memory {
     dedicated = var.profile.memory
@@ -62,9 +63,11 @@ resource "proxmox_virtual_environment_vm" "storage" {
     iothread     = true
   }
   network_device {
-    bridge   = var.bridge
-    model    = "virtio"
-    firewall = true
+    bridge = var.bridge
+    model  = "virtio"
+    # The Proxmox firewall is off cluster-wide: true only adds a bridge and a veth pair. One queue per core.
+    firewall = false
+    queues   = var.profile.cores
   }
   initialization {
     datastore_id = var.disk_datastore

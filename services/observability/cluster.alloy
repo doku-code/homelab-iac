@@ -436,3 +436,126 @@ loki.relabel "pods" {
 		action = "labeldrop"
 	}
 }
+
+// The control plane (audit of 2026-12-01: its latency was invisible). Four scrapes of endpoints that already
+// exist, each cut down to the series the Kubernetes dashboard and the alerts read.
+// etcd of each server on the node address, port 2381 (k3s: etcd-expose-metrics, ansible/roles/k3s).
+discovery.relabel "etcd" {
+	targets = discovery.kubernetes.nodes.targets
+
+	rule {
+		source_labels = ["__meta_kubernetes_node_address_InternalIP"]
+		replacement   = "$1:2381"
+		target_label  = "__address__"
+	}
+
+	rule {
+		source_labels = ["__meta_kubernetes_node_name"]
+		target_label  = "node"
+	}
+}
+
+prometheus.scrape "etcd" {
+	targets         = discovery.relabel.etcd.output
+	job_name        = "etcd"
+	scrape_interval = "60s"
+	forward_to      = [prometheus.relabel.etcd.receiver]
+}
+
+prometheus.relabel "etcd" {
+	forward_to = [prometheus.remote_write.default.receiver]
+
+	rule {
+		source_labels = ["__name__"]
+		regex         = "up|etcd_disk_(wal_fsync|backend_commit)_duration_seconds_(bucket|sum|count)|etcd_server_(has_leader|is_leader|leader_changes_seen_total|proposals_failed_total|slow_apply_total|heartbeat_send_failures_total)|etcd_mvcc_db_total_size_in_bytes|etcd_network_peer_round_trip_time_seconds_(sum|count)"
+		action        = "keep"
+	}
+}
+
+// The API server through its Service: request counts by verb and code, and total time (no histograms: they
+// are thousands of series).
+prometheus.scrape "apiserver" {
+	targets           = [{"__address__" = "kubernetes.default.svc:443"}]
+	job_name          = "apiserver"
+	scheme            = "https"
+	scrape_interval   = "60s"
+	bearer_token_file = "/var/run/secrets/kubernetes.io/serviceaccount/token"
+
+	tls_config {
+		ca_file     = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
+		server_name = "kubernetes.default.svc"
+	}
+	forward_to = [prometheus.relabel.apiserver.receiver]
+}
+
+prometheus.relabel "apiserver" {
+	forward_to = [prometheus.remote_write.default.receiver]
+
+	rule {
+		source_labels = ["__name__"]
+		regex         = "up|apiserver_request_total|apiserver_request_duration_seconds_(sum|count)|etcd_request_duration_seconds_(sum|count)|apiserver_current_inflight_requests"
+		action        = "keep"
+	}
+
+	rule {
+		regex  = "component|dry_run|group|scope|subresource|version"
+		action = "labeldrop"
+	}
+}
+
+// CoreDNS on its metrics port.
+prometheus.scrape "coredns" {
+	targets         = [{"__address__" = "kube-dns.kube-system.svc:9153"}]
+	job_name        = "coredns"
+	scrape_interval = "60s"
+	forward_to      = [prometheus.relabel.coredns.receiver]
+}
+
+prometheus.relabel "coredns" {
+	forward_to = [prometheus.remote_write.default.receiver]
+
+	rule {
+		source_labels = ["__name__"]
+		regex         = "up|coredns_dns_(requests|responses)_total|coredns_dns_request_duration_seconds_(bucket|sum|count)|coredns_cache_(hits|misses)_total|coredns_forward_request_duration_seconds_(sum|count)|coredns_panics_total"
+		action        = "keep"
+	}
+}
+
+// Traefik, one pod per server, on its metrics entry point (9100): requests and time per service and code.
+discovery.relabel "traefik" {
+	targets = discovery.kubernetes.pods.targets
+
+	rule {
+		source_labels = ["__meta_kubernetes_namespace", "__meta_kubernetes_pod_label_app_kubernetes_io_name"]
+		regex         = "kube-system;traefik"
+		action        = "keep"
+	}
+
+	rule {
+		source_labels = ["__meta_kubernetes_pod_container_port_number"]
+		regex         = "9100"
+		action        = "keep"
+	}
+
+	rule {
+		source_labels = ["__meta_kubernetes_pod_node_name"]
+		target_label  = "node"
+	}
+}
+
+prometheus.scrape "traefik" {
+	targets         = discovery.relabel.traefik.output
+	job_name        = "traefik"
+	scrape_interval = "60s"
+	forward_to      = [prometheus.relabel.traefik.receiver]
+}
+
+prometheus.relabel "traefik" {
+	forward_to = [prometheus.remote_write.default.receiver]
+
+	rule {
+		source_labels = ["__name__"]
+		regex         = "up|traefik_service_requests_total|traefik_service_request_duration_seconds_(sum|count)|traefik_entrypoint_requests_total|traefik_open_connections|traefik_tls_certs_not_after"
+		action        = "keep"
+	}
+}

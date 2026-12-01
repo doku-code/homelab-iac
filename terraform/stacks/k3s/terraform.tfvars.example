@@ -5,7 +5,7 @@
 proxmox_endpoint = "https://192.168.0.10:8006/" # cluster API via pve-management; TLS verified against the cluster CA
 
 nodes = {
-  "k3s-server-01" = { node = "pve-lab", vm_id = 310, role = "server", ipv4 = "192.168.0.40/24", cores = 6, memory = 12288, disk_gb = 64 }
+  "k3s-server-01" = { node = "pve-lab", vm_id = 310, role = "server", ipv4 = "192.168.0.40/24", cores = 6, memory = 8192, disk_gb = 64, cpu_type = "x86-64-v3", nic_queues = 6, nic_firewall = false }
   "k3s-server-02" = { node = "pve-core", vm_id = 311, role = "server", ipv4 = "192.168.0.41/24", cores = 4, memory = 8192, disk_gb = 64 }
   # Operator decision 2026-11-18: the third etcd member also runs on pve-lab for now. Losing pve-lab then
   # stops the Kubernetes API (two of three members) until it is back; losing pve-core is tolerated.

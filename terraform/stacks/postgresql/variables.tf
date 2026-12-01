@@ -18,7 +18,15 @@ variable "nodes" {
     os_disk_gb        = number
     data_disk_gb      = number
     failover_priority = optional(number, 1)
+    # Per member, so a change rolls through the cluster one restart at a time (audit of 2026-12-01).
+    cpu_type     = optional(string, "x86-64-v2-AES") # or x86-64-v3 (AVX2/BMI/FMA); the three hosts have it
+    nic_queues   = optional(number, 0)               # virtio queues; 0 leaves the single queue
+    nic_firewall = optional(bool, true)              # the Proxmox firewall is off cluster-wide
   }))
+  validation {
+    condition     = alltrue([for n in values(var.nodes) : contains(["x86-64-v2-AES", "x86-64-v3"], n.cpu_type) && n.nic_queues >= 0 && n.nic_queues <= n.cores])
+    error_message = "cpu_type is x86-64-v2-AES or x86-64-v3; nic_queues is between 0 and the number of cores."
+  }
   validation {
     condition     = length(var.nodes) == 3 && length(distinct([for n in values(var.nodes) : n.node])) == 3
     error_message = "Exactly three members on three different Proxmox hosts (etcd quorum survives one host)."

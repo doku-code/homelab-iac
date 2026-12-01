@@ -16,7 +16,7 @@ alloy:
     key: config.alloy
   resources:
     requests: {cpu: 25m, memory: 128Mi}
-    limits: {cpu: 500m, memory: 384Mi}
+    limits: {cpu: 500m, memory: 512Mi} # 384Mi until the control-plane scrapes of 2026-12-01
   # The switch's SNMPv3 sign-in (Secret switch-snmp, written by `make observability-deploy` from the secret store).
   mounts:
     extra:

@@ -60,6 +60,14 @@ patroni_dcs:
       log_min_duration_statement: 1000
       log_checkpoints: "on"
       log_lock_waits: "on"
+      # Audit of 2026-12-01 (all take effect on reload). I/O and WAL timings feed pg_stat_io and
+      # pg_stat_database; without them the storage latency of the database is invisible.
+      track_io_timing: "on"
+      track_wal_io_timing: "on"
+      # Full-page images are most of the WAL here (307k images in 2.3 GB): compress them.
+      wal_compression: lz4
+      # NVMe everywhere: a random page costs about what a sequential one does.
+      random_page_cost: 1.1
 
 # Applications: one database and one login role of the same name each (ansible/vars/postgresql-apps.yml);
 # `extra_databases` names further databases the same role owns (the Arr tools keep their logs in a second one).

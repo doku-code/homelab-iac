@@ -40,6 +40,29 @@ needs first. Four things are:
 4. **The Flannel VXLAN overlay costs 12–33 % of throughput on the 10 GbE path** and the Kubernetes control
    plane has no metrics at all. Cilium with native routing and Hubble addresses both: **GO**, plan in part D.
 
+## Applied on 2026-12-01
+
+The operator approved everything except backups and opened a 30-minute window the same day. Sections A to F
+below describe the state **before** these changes.
+
+| Finding | Done | Observed |
+| --- | --- | --- |
+| M1 | PostgreSQL leader moved to `pg-01` (planned switchovers); `failover_priority` 3 / 1 / 2 for `pg-01` / `pg-02` / `pg-03` | timeline 7, both standbys streaming, lag 0, address `.60` on `pg-01` |
+| L2, L3, L4, L5 | `k3s-server-01..03`, `pg-01..03`, `storage-01`: CPU model `x86-64-v3`, one virtio queue per core, `firewall=0` on the NIC; `k3s-server-01` 12 → 8 GB, `pg-03` 2 → 4 GB. One VM at a time: plan, apply, reboot | AVX2 and the queues visible in every guest; nodes Ready, members streaming, NFS export back |
+| M4 | etcd metrics exposed on the three servers (`etcd-expose-metrics`); Alloy scrapes etcd, the API server, CoreDNS and Traefik with keep-lists | `:2381/metrics` answers on the three nodes |
+| M5 (part) | thin-pool metadata on `pve-compute` grown online from 112 / 116 MiB to 1.1 GiB each | metadata usage 12.9 % → 1.7 % and 10.6 % → 1.5 % |
+| L9 | Authentik keeps its database connections for 60 s, with health checks | – |
+| L10 (part) | `track_io_timing`, `track_wal_io_timing`, `wal_compression = lz4`, `random_page_cost = 1.1`, by reload | no restart, no failover |
+| L11 (part) | inotify limits raised on the k3s nodes | 8192 instances, 524288 watches |
+| H1 | tried at runtime on the NIC: `disable-k1`, EEE off, link renegotiation, receive ring 4096 — **no effect** (21–37 Mbit/s inbound to the workstation before and after), all reverted | the cable or the switch port remains: a physical step |
+
+Not done, and why: C1 and H2 (backups, not approved yet); M2 corosync (after H1 is fixed); M3, M6, L1 (hands on
+the hardware, the BIOS, and a restart of the workstation this work runs from); L6 (needs a reboot of
+`pve-compute`); the thin-pool and SMART series and the new alerts of M4/M5; `pg_stat_statements`; the k3s patch
+release; `deploy-runner-01` and the guests built from the shared module; the Cilium migration (part D: rehearsal
+first, then its own window). The pre-Cilium baseline of section B must be re-run before that migration, since
+the nodes now have several NIC queues.
+
 ## A. Infrastructure assessment
 
 ### Discovered infrastructure [M]

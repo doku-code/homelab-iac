@@ -30,3 +30,12 @@ k3s_service_cidr: 10.43.0.0/16
 k3s_oidc_issuer: https://auth.doku-lab.net/application/o/headlamp/
 k3s_oidc_client_id: headlamp
 k3s_oidc_prefix: "oidc:"
+
+# Audit of 2026-12-01: the datastore's latency was invisible. With this, etcd serves its metrics on the node
+# address (port 2381, plain HTTP, read-only figures) so Alloy in the cluster can scrape them.
+k3s_etcd_expose_metrics: true
+
+# inotify limits of the nodes. The distribution's 128 instances run out with a few dozen pods that watch
+# files (Cilium's own guide names it); these are the values upstream Kubernetes installers set.
+k3s_inotify_max_user_instances: 8192
+k3s_inotify_max_user_watches: 524288

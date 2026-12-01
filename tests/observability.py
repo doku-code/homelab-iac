@@ -155,7 +155,10 @@ def main():
     assert {u for rule in role_rules for u in rule.get("nonResourceURLs", [])} <= {"/metrics"}
     assert all(set(rule["verbs"]) <= {"get", "list", "watch"} for rule in role_rules), "read-only"
     cluster = (OBS / "cluster.alloy").read_text()
-    assert "/proxy/" not in cluster and len(keep_regexes(cluster)) == 6
+    assert "/proxy/" not in cluster and len(keep_regexes(cluster)) == 12
+    # Control plane (audit of 2026-12-01): etcd on the node port, API server, CoreDNS and Traefik, each with a keep-list and no histogram of the API server.
+    assert all(f'job_name        = "{job}"' in cluster or f'job_name          = "{job}"' in cluster for job in ("etcd", "apiserver", "coredns", "traefik"))
+    assert 'replacement   = "$1:2381"' in cluster and "apiserver_request_duration_seconds_bucket" not in cluster
     truenas(cluster, rules)
     pfsense(cluster)
     assert set(re.findall(r'scrape_interval\s*=\s*"(\w+)"', cluster)) == {"60s", "15s"}, "the switch is read more often: its byte counters are 32-bit"
