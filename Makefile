@@ -1195,6 +1195,78 @@ dns-configure:
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-dns.yml --diff $(if $(DNS_SERVICE_ADDRESS),-e adguard_service_address=$(DNS_SERVICE_ADDRESS))
 
 # ─────────────────────────────────────────────
+# Edge proxy pair (ADR-020, TASK-042): infra-edge-01 and infra-edge-02, two containers on two nodes with one
+# shared address (192.168.0.21, keepalived). They serve every name whose backend is outside k3s
+# (ansible/vars/edge.yml), so those names answer while the cluster is down. Same gates as the other
+# workstation roots. Order of a first deployment:
+#   make edge-plan EDGE_ALLOCATION_REVIEWED=yes EDGE_NEW_STATE=yes
+#   make edge-apply EDGE_APPLY_APPROVED=yes EDGE_PLAN_SHA256=<printed by the plan>
+#   make edge-hostkeys
+#   scripts/secrets.py run /ingress -- make edge-configure EDGE_CONFIGURE_APPROVED=yes
+#   make edge-status
+# A name moves to the edge when its answer in ansible/vars/dns.yml becomes the shared address.
+# ─────────────────────────────────────────────
+
+EDGE_DIR := terraform/stacks/edge
+EDGE_PLAN := edge.tfplan
+
+.PHONY: edge-check edge-plan edge-apply edge-hostkeys edge-configure edge-status
+
+# Offline only: no credentials, no backend, mocked provider.
+edge-check:
+	@set -euo pipefail; d="$(DEPLOY_RUNNER_CHECK_DATA)/edge"; mkdir -p "$$d"; \
+	$(TOFU) -chdir=$(EDGE_DIR) fmt -check -recursive; \
+	TF_DATA_DIR="$$d" $(TOFU) -chdir=$(EDGE_DIR) init -backend=false -input=false -lockfile=readonly -no-color >/dev/null; \
+	TF_DATA_DIR="$$d" $(TOFU) -chdir=$(EDGE_DIR) validate -no-color >/dev/null; \
+	TF_DATA_DIR="$$d" $(TOFU) -chdir=$(EDGE_DIR) test -no-color | tail -n 1
+	$(ANSIBLE) ansible/playbooks/configure-edge.yml --syntax-check -i ansible/inventories/homelab.yml
+	$(VENV)/bin/python tests/edge.py
+
+edge-plan:
+	@test "$(EDGE_ALLOCATION_REVIEWED)" = yes || (echo "Confirm the allocation in $(EDGE_DIR)/terraform.tfvars, then set EDGE_ALLOCATION_REVIEWED=yes" >&2; exit 1)
+	$(MGMT_REQUIRE_SOURCE)
+	@test -f "$(EDGE_DIR)/terraform.tfvars" || (echo "Create the private $(EDGE_DIR)/terraform.tfvars from terraform.tfvars.example" >&2; exit 1)
+	@test -f "$(EDGE_DIR)/terraform.tfstate" || test "$(EDGE_NEW_STATE)" = yes || (echo "No $(EDGE_DIR)/terraform.tfstate here. Only the first creation starts from an empty state (EDGE_NEW_STATE=yes); otherwise copy the state from the workstation that holds it." >&2; exit 1)
+	@test ! -e "$(EDGE_DIR)/$(EDGE_PLAN)" || mv -f "$(EDGE_DIR)/$(EDGE_PLAN)" "$(EDGE_DIR)/edge.previous.tfplan"
+	$(TOFU) -chdir=$(EDGE_DIR) init -input=false -lockfile=readonly
+	$(call MGMT_RUN,$(TOFU) -chdir=$(EDGE_DIR) plan -input=false -out=$(EDGE_PLAN))
+	$(call NETBOX_ALLOCATION,edge,$(EDGE_PLAN))
+	@shasum -a 256 "$(EDGE_DIR)/$(EDGE_PLAN)"
+
+# Mutates the doku-lab cluster (the two edge containers): only with explicit approval of the exact saved plan.
+edge-apply:
+	@test "$(EDGE_APPLY_APPROVED)" = yes || (echo "Explicit approval of the exact saved plan required: EDGE_APPLY_APPROVED=yes" >&2; exit 1)
+	@test -n "$(EDGE_PLAN_SHA256)" || (echo "Supply EDGE_PLAN_SHA256 as printed by make edge-plan" >&2; exit 1)
+	$(MGMT_REQUIRE_SOURCE)
+	@printf '%s  %s\n' '$(EDGE_PLAN_SHA256)' '$(EDGE_DIR)/$(EDGE_PLAN)' | shasum -a 256 -c
+	$(call MGMT_RUN,$(TOFU) -chdir=$(EDGE_DIR) apply -input=false $(EDGE_PLAN))
+	@mv -f "$(EDGE_DIR)/$(EDGE_PLAN)" "$(EDGE_DIR)/edge.applied.tfplan"
+	@chmod 0600 "$(EDGE_DIR)/terraform.tfstate"
+	@echo "State updated locally: $(EDGE_DIR)/terraform.tfstate (this workstation only, never in Git)"
+
+edge-hostkeys:
+	@set -euo pipefail; \
+	$(TOFU) -chdir=$(EDGE_DIR) output -json ansible_inventory | \
+	jq -r '{"pve-management":"192.168.0.10","pve-core":"192.168.0.11","pve-infra":"192.168.0.12","pve-compute":"192.168.0.14","pve-lab":"192.168.0.16"} as $$pve | .all.children.edge.hosts | to_entries[] | "\($$pve[.value.proxmox_node]) \(.value.vm_id) \(.value.ansible_host)"' | \
+	while read -r node vmid ip; do scripts/pin-guest-hostkey.sh "$$node" "$$vmid" "$$ip"; done
+
+# Installs the proxy, its routes (ansible/vars/edge.yml), the firewall and keepalived, one container at a time.
+# The Cloudflare token for the certificate comes from the environment:
+#   scripts/secrets.py run /ingress -- make edge-configure EDGE_CONFIGURE_APPROVED=yes
+# EDGE_ANSIBLE_ARGS passes extra arguments to ansible-playbook, e.g. --check or --limit infra-edge-02.
+edge-configure:
+	@test "$(EDGE_CONFIGURE_APPROVED)" = yes || (echo "Approve configuration of the edge containers with EDGE_CONFIGURE_APPROVED=yes" >&2; exit 1)
+	@test -n "$${CLOUDFLARE_API_TOKEN:-}" || { echo "Set CLOUDFLARE_API_TOKEN in the environment (store path /ingress)" >&2; exit 1; }
+	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
+	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/edge-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
+	$(TOFU) -chdir=$(EDGE_DIR) output -json ansible_inventory > "$$inventory"; \
+	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-edge.yml --diff $(EDGE_ANSIBLE_ARGS)
+
+# Read-only: which container holds the shared address, the proxy's version and the certificate each one serves.
+edge-status:
+	@$(TOFU) -chdir=$(EDGE_DIR) output -json ansible_inventory | $(VENV)/bin/python scripts/edge-status.py
+
+# ─────────────────────────────────────────────
 # Home Assistant OS (TASK-040): home-assistant-01 on pve-management, the home automation hub. An appliance:
 # no cloud-init, no SSH user, no Ansible. Order of a first deployment:
 #   make home-assistant-image HOME_ASSISTANT_IMAGE_APPROVED=yes      the pinned image on the node, checksum verified

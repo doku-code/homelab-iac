@@ -41,7 +41,7 @@ replaces it, it is not rewritten. New one: `.venv/bin/harness new decision "<tit
 | ADR-017 | [Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](../decisions/ADR-017-authentik-is-the-single-sign-on-of-the-platform-declared-in.md) | accepted | 2026-11-18 |  |
 | ADR-018 | [NetBox holds the physical inventory: Git says what a device is, machines report their hardware, people place it](../decisions/ADR-018-netbox-holds-the-physical-inventory-git-says-what-a-device-i.md) | accepted | 2026-11-21 |  |
 | ADR-019 | [Cilium is the pod network of the k3s cluster: native routing, kube-proxy replaced, installed by the k3s role](../decisions/ADR-019-cilium-is-the-pod-network-of-the-k3s-cluster-native-routing.md) | accepted | 2026-12-01 |  |
-| ADR-020 | [Recovery-critical services run on their own guests outside k3s, behind an edge proxy pair](../decisions/ADR-020-recovery-critical-services-run-on-their-own-guests-outside-k.md) | proposed | 2026-12-01 |  |
+| ADR-020 | [Recovery-critical services run on their own guests outside k3s, behind an edge proxy pair](../decisions/ADR-020-recovery-critical-services-run-on-their-own-guests-outside-k.md) | accepted | 2026-12-01 |  |
 <!-- map:decisions:end -->
 
 Which decision governs which concern: [architecture map](architecture-map.md), "Responsibilities".

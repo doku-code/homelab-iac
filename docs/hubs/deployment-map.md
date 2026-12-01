@@ -45,6 +45,7 @@ listed here describe guests that are gone: never apply them.
 | [`terraform/stacks/storage`](../../terraform/stacks/storage) | storage-01 | `make storage-check`, `make storage-plan`, `make storage-apply`, `make storage-configure` | [`configure-storage.yml`](../../ansible/playbooks/configure-storage.yml) |
 | [`terraform/stacks/postgresql`](../../terraform/stacks/postgresql) | pg-01, pg-02, pg-03 | `make postgresql-check`, `make postgresql-plan`, `make postgresql-apply`, `make postgresql-configure` | [`configure-postgresql.yml`](../../ansible/playbooks/configure-postgresql.yml) |
 | [`terraform/stacks/dns`](../../terraform/stacks/dns) | dns-01, dns-02 | `make dns-check`, `make dns-plan`, `make dns-apply`, `make dns-configure` | [`configure-dns.yml`](../../ansible/playbooks/configure-dns.yml) |
+| [`terraform/stacks/edge`](../../terraform/stacks/edge) |  | `make edge-check`, `make edge-plan`, `make edge-apply`, `make edge-configure` | [`configure-edge.yml`](../../ansible/playbooks/configure-edge.yml) |
 | [`terraform/stacks/media`](../../terraform/stacks/media) | jellyfin, seerr, radarr, sonarr, prowlarr | `make media-check`, `make media-plan`, `make media-apply`, `make media-configure` | [`configure-media.yml`](../../ansible/playbooks/configure-media.yml) |
 | [`terraform/stacks/home-assistant`](../../terraform/stacks/home-assistant) | home-assistant-01 | `make home-assistant-check`, `make home-assistant-plan`, `make home-assistant-apply` |  |
 <!-- map:roots:end -->
@@ -64,7 +65,7 @@ changes: it writes the Secrets from the secret store, then hands the application
 | [authentik](../../services/argocd/apps/authentik.yaml) | [`services/authentik`](../../services/authentik) | `make authentik-deploy` | `/authentik`, `/postgresql` |
 | [headlamp](../../services/argocd/apps/headlamp.yaml) | [`services/headlamp`](../../services/headlamp) | `make headlamp-deploy` | `/authentik` |
 | [homepage](../../services/argocd/apps/homepage.yaml) | [`services/homepage`](../../services/homepage) | `make homepage-deploy` | `/`, `/homepage` |
-| [ingress](../../services/argocd/apps/ingress.yaml) | [`services/hubble`](../../services/hubble) | nothing: Argo CD needs no Secret for it |  |
+| [ingress](../../services/argocd/apps/ingress.yaml) | [`services/ingress`](../../services/ingress) | nothing: Argo CD needs no Secret for it |  |
 | [monitoring](../../services/argocd/apps/monitoring.yaml) | [`services/observability`](../../services/observability) | `make observability-deploy` | `/`, `/monitoring`, `/postgresql`, `/authentik`, `/switch`, `/truenas` |
 | [netbox](../../services/argocd/apps/netbox.yaml) | [`services/netbox`](../../services/netbox) | `make netbox-deploy` | `/netbox`, `/postgresql`, `/authentik` |
 | [phase](../../services/argocd/apps/phase.yaml) | [`services/phase`](../../services/phase) | `make phase-deploy` |  |

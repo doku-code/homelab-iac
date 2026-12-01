@@ -4,6 +4,9 @@
 #   media.doku-lab.net                          the tools, behind Authentik (forward authentication):
 #                                               /radarr, /sonarr, /prowlarr
 # qBittorrent is the NAS's own app (qbit.doku-lab.net) and has no route here.
+# Since 2026-12-01 jellyfin and seerr answer the edge proxy pair (192.168.0.21, ansible/vars/edge.yml, ADR-020):
+# their two routes here are idle and kept a few days as the way back (TASK-042). media.doku-lab.net stays here
+# until Authentik, which checks its access, moves out of k3s.
 apiVersion: v1
 kind: Namespace
 metadata:

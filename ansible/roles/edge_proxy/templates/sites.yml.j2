@@ -1,0 +1,40 @@
+# Managed by Ansible (role edge_proxy) from ansible/vars/edge.yml. Reloaded by the proxy when it changes.
+http:
+  middlewares:
+    lan-only:
+      ipAllowList:
+        sourceRange:
+          - {{ edge_lan }}
+    hsts:
+      headers:
+        customResponseHeaders:
+          Strict-Transport-Security: max-age=15552000
+  serversTransports:
+    insecure:
+      insecureSkipVerify: true
+{% for site in edge_sites if site.tls | default('') == 'pve' %}
+    {{ site.name }}:
+      serverName: "{{ site.backend | urlsplit('hostname') }}"
+      rootCAs:
+        - /etc/traefik/pve-ca.crt
+{% endfor %}
+  routers:
+{% for site in edge_sites %}
+    {{ site.name }}:
+      rule: Host(`{{ site.name }}.{{ edge_domain }}`)
+      entryPoints: [websecure]
+      service: {{ site.name }}
+{% if site.lan_only | default(false) or site.hsts | default(false) %}
+      middlewares: {{ ((['lan-only'] if site.lan_only | default(false) else []) + (['hsts'] if site.hsts | default(false) else [])) | to_json }}
+{% endif %}
+{% endfor %}
+  services:
+{% for site in edge_sites %}
+    {{ site.name }}:
+      loadBalancer:
+        servers:
+          - url: "{{ site.backend }}"
+{% if site.tls is defined %}
+        serversTransport: {{ 'insecure' if site.tls == 'insecure' else site.name }}
+{% endif %}
+{% endfor %}

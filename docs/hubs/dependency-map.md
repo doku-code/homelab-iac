@@ -80,6 +80,7 @@ flowchart LR
   M012["M012<br/>Backups and finalization"]
   M013["M013<br/>NetBox inventory and IPAM"]
   M014["M014<br/>Single sign-on with Authentik"]
+  M015["M015<br/>Recovery-critical services outside k3s"]
   M001 --> M002
   M002 --> M003
   M002 --> M004
@@ -101,6 +102,6 @@ flowchart LR
   classDef completed fill:#1f5f3a,stroke:#2ea043,color:#fff
   class M001,M002,M003,M004,M005,M006,M007,M008 completed
   classDef active fill:#1f4b7a,stroke:#388bfd,color:#fff
-  class M000,M009,M013,M014 active
+  class M000,M009,M013,M014,M015 active
 ```
 <!-- map:milestone-graph:end -->

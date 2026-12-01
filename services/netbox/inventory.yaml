@@ -51,7 +51,8 @@ ranges:
   - {start: 192.168.0.40, end: 192.168.0.49, role: k3s-server, description: "k3s nodes (VMIDs 310-349)"}
   - {start: 192.168.0.50, end: 192.168.0.59, role: storage, description: "Storage VMs (VMIDs 350-359)"}
   - {start: 192.168.0.60, end: 192.168.0.69, role: postgresql, description: "PostgreSQL: .60 virtual IP, .61-.69 members (VMIDs 360-369)"}
-  - {start: 192.168.0.70, end: 192.168.0.79, role: dns, description: "DNS VMs (VMIDs 370-379)"}
+  - {start: 192.168.0.70, end: 192.168.0.71, role: dns, description: "DNS VMs (VMIDs 370-371); their shared address is 192.168.0.20"}
+  - {start: 192.168.0.72, end: 192.168.0.79, role: edge, description: "Edge proxy containers (VMIDs 372-379); their shared address is 192.168.0.21"}
   - {start: 192.168.0.80, end: 192.168.0.89, role: media, description: "Media services, one container each (VMIDs 381-389); .80 was the first version's VM, deleted 2026-11-27"}
   - {start: 192.168.0.91, end: 192.168.0.99, role: home-assistant, description: "Home automation (VMIDs 390-399); .90 next to it is reserved for VM 700"}
   - {start: 192.168.0.100, end: 192.168.0.200, description: "DHCP pool (pfSense), as stated in the k3s root; leases seen between .101 and .130 on 2026-11-20, the limits are not read from pfSense", review: true}
@@ -84,6 +85,7 @@ roles:
   - {name: PostgreSQL, slug: postgresql, color: 3f51b5}
   - {name: Storage, slug: storage, color: 009688}
   - {name: DNS, slug: dns, color: 9c27b0}
+  - {name: Edge proxy, slug: edge, color: 673ab7}
   - {name: Media, slug: media, color: e91e63}
   - {name: Home automation, slug: home-assistant, color: 03a9f4}
   - {name: Deployment runner, slug: deploy-runner, color: ffc107}
@@ -252,7 +254,7 @@ devices:
     platform: pfsense
     description: "AMD Ryzen 3, 8 GB RAM. pfSense, LAN gateway and DHCP; never changed or signed in to by automation"
     ports:
-      # pfsense.doku-lab.net and switch.doku-lab.net answer the ingress (192.168.0.45) since 2026-11-24, not these ports.
+      # pfsense.doku-lab.net and switch.doku-lab.net answer the edge proxy pair (192.168.0.21) since 2026-12-01, not these ports.
       - {name: lan, address: 192.168.0.1/24, primary: true, dns_name: ""}
   - name: switch
     type: qnap-qsw-m3216r-8s8t
@@ -312,19 +314,20 @@ virtual_machines:
 device_services:
   truenas:
     - {name: TrueNAS web interface, protocol: tcp, ports: [81, 444]}
-    - {name: Forgejo, protocol: tcp, ports: [30142, 30143], description: "git.doku-lab.net, through Traefik on k3s (services/ingress/legacy-routes.yaml)"}
-    - {name: Nextcloud, protocol: tcp, ports: [30027], description: "cloud.doku-lab.net, through Traefik on k3s (services/ingress/legacy-routes.yaml)"}
+    - {name: Forgejo, protocol: tcp, ports: [30142, 30143], description: "git.doku-lab.net, through the edge proxy pair (ansible/vars/edge.yml)"}
+    - {name: Nextcloud, protocol: tcp, ports: [30027], description: "cloud.doku-lab.net, through the edge proxy pair (ansible/vars/edge.yml)"}
   switch:
-    - {name: Web interface, protocol: tcp, ports: [80, 443], description: "switch.doku-lab.net, through Traefik on k3s, from the LAN only"}
+    - {name: Web interface, protocol: tcp, ports: [80, 443], description: "switch.doku-lab.net, through the edge proxy pair, from the LAN only"}
   pfsense:
-    - {name: Web interface, protocol: tcp, ports: [443], description: "pfsense.doku-lab.net, through Traefik on k3s, from the LAN only"}
+    - {name: Web interface, protocol: tcp, ports: [443], description: "pfsense.doku-lab.net, through the edge proxy pair, from the LAN only"}
   access-point:
     - {name: Web interface, protocol: tcp, ports: [443]}
 
 # Addresses that belong to no port listed above. "iac: true": owned by Git; the others are written once.
 addresses:
-  - {address: 192.168.0.90/24, status: reserved, dns_name: "", iac: true, description: "Reserved for the Windows service VM 700 (moved from the old host, kept off); the Traefik route dropper.doku-lab.net forwards to it"}
+  - {address: 192.168.0.90/24, status: reserved, dns_name: "", iac: true, description: "Reserved for the Windows service VM 700 (moved from the old host, kept off); the edge route dropper.doku-lab.net forwards to it"}
   - {address: 192.168.0.45/24, role: vip, iac: true, description: "k3s shared address: API and ingress, held by one server at a time (kube-vip, ansible/roles/k3s); the published names answer it"}
+  - {address: 192.168.0.21/24, role: vip, iac: true, description: "Edge proxy pair's shared address, held by one container at a time (keepalived, ansible/roles/edge_proxy); the names whose backend is outside k3s answer it"}
   - {address: 192.168.0.60/24, role: vip, iac: true, description: "PostgreSQL primary (Patroni virtual IP, terraform/stacks/postgresql)"}
   - {address: 192.168.0.20/24, role: secondary, iac: true, vm: dns-01, dns_name: adguard.doku-lab.net, description: "LAN DNS service address, shared by dns-01 and dns-02 through keepalived; recorded on the primary (ansible/vars/dns.yml)"}
 
@@ -410,6 +413,7 @@ iac_roots:
   - {root: storage, group: storage, role: storage, platform: debian-13}
   - {root: postgresql, group: postgresql, role: postgresql, platform: debian-13}
   - {root: dns, group: dns, role: dns, platform: debian-13}
+  - {root: edge, group: edge, role: edge, platform: debian-13}
   - {root: media, group: media, role: media, platform: debian-13}
   - {root: home-assistant, group: home_assistant, role: home-assistant, platform: home-assistant-os}
 
@@ -470,9 +474,19 @@ config_contexts:
       provisioning:
         opentofu_root: terraform/stacks/dns
         ansible_group: dns
-        vmid_range: [370, 379]
+        vmid_range: [370, 371]
         proxmox_hosts: [pve-core, pve-infra, pve-lab, pve-compute]
         minimum: {cores: 1, memory_mb: 1024, disk_gb: 10}
+  - name: role-edge
+    description: "Provisioning rules of the edge proxy containers (terraform/stacks/edge)"
+    roles: [edge]
+    data:
+      provisioning:
+        opentofu_root: terraform/stacks/edge
+        ansible_group: edge
+        vmid_range: [372, 379]
+        proxmox_hosts: [pve-core, pve-infra, pve-lab, pve-compute, pve-management]
+        minimum: {cores: 1, memory_mb: 256, disk_gb: 4}
   - name: role-media
     description: "Provisioning rules of media VMs (terraform/stacks/media)"
     roles: [media]
@@ -503,11 +517,14 @@ services:
   dns:
     - {name: DNS, protocol: udp, ports: [53]}
     - {name: AdGuard Home web interface, protocol: tcp, ports: [80]}
+  edge:
+    - {name: Reverse proxy (Traefik), protocol: tcp, ports: [80, 443], description: "The names whose backend is outside k3s (ansible/vars/edge.yml); clients use the shared address 192.168.0.21"}
+    - {name: Health and metrics, protocol: tcp, ports: [8082], description: "LAN only"}
   storage:
     - {name: NFS, protocol: tcp, ports: [2049]}
   home-assistant:
     - {name: Home Assistant, protocol: tcp, ports: [80, 8123], description: "homeassistant.doku-lab.net through Traefik on k3s, LAN only; http://homeassistant.home.arpa goes straight to the VM; port 8123 redirects to port 80 (Home Assistant 2026.11)"}
   media:
-    - {name: Jellyfin, protocol: tcp, ports: [8096], description: "jellyfin.doku-lab.net through Traefik on k3s"}
-    - {name: Seerr, protocol: tcp, ports: [5055], description: "seerr.doku-lab.net through Traefik on k3s"}
+    - {name: Jellyfin, protocol: tcp, ports: [8096], description: "jellyfin.doku-lab.net through the edge proxy pair"}
+    - {name: Seerr, protocol: tcp, ports: [5055], description: "seerr.doku-lab.net through the edge proxy pair"}
     - {name: Media tools, protocol: tcp, ports: [7878, 8989, 9696], description: "Radarr, Sonarr, Prowlarr: media.doku-lab.net behind Authentik; Traefik, the other media containers and the workstation only"}

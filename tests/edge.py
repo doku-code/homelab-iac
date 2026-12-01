@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""Edge proxy pair (ADR-020, TASK-042): the role, its routes from Git, the DNS answers and the Make guards. Offline."""
+import json
+import os
+import subprocess
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import jinja2
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+ROLE = ROOT / "ansible/roles/edge_proxy"
+SHARED = "192.168.0.21"
+CLUSTER = "192.168.0.45"
+TOKEN = "synthetic-" + "a" * 30  # shape of a token, not one
+
+
+def render(name, **extra):
+    env = jinja2.Environment(undefined=jinja2.StrictUndefined, trim_blocks=True)
+    env.filters["to_json"] = json.dumps
+    env.filters["urlsplit"] = lambda url, part: getattr(urlsplit(url), part)
+    values = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
+    values.update(yaml.safe_load((ROOT / "ansible/vars/edge.yml").read_text()))
+    values.update({"edge_service_address": SHARED, "edge_cloudflare_token": TOKEN, "inventory_hostname": "infra-edge-02",
+                   "ansible_host": "192.168.0.73", "edge_peers": ["192.168.0.72"],
+                   "ansible_facts": {"default_ipv4": {"interface": "eth0"}}}, **extra)
+    return env.from_string((ROLE / "templates" / name).read_text()).render(**values)
+
+
+def main():
+    defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
+    assert defaults["edge_traefik_version"].startswith("3.") and len(defaults["edge_traefik_sha256"]) == 64
+    assert "lookup('ansible.builtin.env', 'CLOUDFLARE_API_TOKEN')" in defaults["edge_cloudflare_token"], "the token is never in Git"
+    assert defaults["edge_service_address"] == "", "the shared address comes from the inventory"
+    dns_defaults = yaml.safe_load((ROOT / "ansible/roles/adguard_home/defaults/main.yml").read_text())
+    assert defaults["edge_vrrp_router_id"] != dns_defaults["adguard_vrrp_router_id"], "two pairs on one LAN, two router ids"
+    assert defaults["edge_internal_port"] != 9100, "9100 is node_exporter's"
+
+    # The sites: unique names, a backend outside k3s each, and exactly the names DNS answers with the shared address.
+    sites = yaml.safe_load((ROOT / "ansible/vars/edge.yml").read_text())["edge_sites"]
+    names = [s["name"] for s in sites]
+    assert len(names) == len(set(names)) >= 16
+    cluster_addresses = {f"192.168.0.{n}" for n in range(40, 46)}
+    for site in sites:
+        backend = urlsplit(site["backend"])
+        assert backend.scheme in ("http", "https") and backend.port, site
+        assert backend.hostname.startswith("192.168.0.") and backend.hostname not in cluster_addresses, f"{site['name']}: the edge never forwards to the cluster"
+        assert site.get("tls") in (None, "insecure", "pve") and (site.get("tls") is None or backend.scheme == "https"), site
+        assert set(site) <= {"name", "backend", "tls", "lan_only", "hsts"}, site
+    assert "media" not in names, "media.doku-lab.net is checked by Authentik and moves with it"
+    assert "homeassistant" not in names, "Home Assistant must trust the edge's addresses first (operator's step in its settings)"
+    for name in ("pfsense", "switch", "jellyfin", "seerr", "pve-management", "pve-core", "pve-infra", "pve-compute", "pve-lab"):
+        assert next(s for s in sites if s["name"] == name).get("lan_only") is True, f"{name} is for the LAN only"
+    rewrites = {r["domain"]: r["answer"] for r in yaml.safe_load((ROOT / "ansible/vars/dns.yml").read_text())["adguard_rewrites"]}
+    at_edge = {d.removesuffix(".doku-lab.net") for d, a in rewrites.items() if a == SHARED}
+    assert at_edge == set(names), f"DNS and the edge disagree: {sorted(at_edge ^ set(names))}"
+    for name in ("auth", "argocd", "netbox", "home", "hubble", "media", "homeassistant"):
+        assert rewrites[f"{name}.doku-lab.net"] == CLUSTER, f"{name} is served in k3s"
+
+    # Routes: one router and one service per site, the middlewares it asks for, the backend's certificate checked as declared.
+    routes = yaml.safe_load(render("sites.yml.j2"))["http"]
+    assert set(routes["routers"]) == set(routes["services"]) == set(names)
+    assert routes["middlewares"]["lan-only"]["ipAllowList"]["sourceRange"] == ["192.168.0.0/24"]
+    for site in sites:
+        router, service = routes["routers"][site["name"]], routes["services"][site["name"]]["loadBalancer"]
+        assert router["rule"] == f"Host(`{site['name']}.doku-lab.net`)" and router["entryPoints"] == ["websecure"] and router["service"] == site["name"]
+        wanted = (["lan-only"] if site.get("lan_only") else []) + (["hsts"] if site.get("hsts") else [])
+        assert router.get("middlewares", []) == wanted, site["name"]
+        assert service["servers"] == [{"url": site["backend"]}]
+        if site.get("tls") == "pve":
+            transport = routes["serversTransports"][site["name"]]
+            assert service["serversTransport"] == site["name"] and transport["rootCAs"] == ["/etc/traefik/pve-ca.crt"]
+            assert transport["serverName"] == urlsplit(site["backend"]).hostname and "insecureSkipVerify" not in transport
+        elif site.get("tls") == "insecure":
+            assert service["serversTransport"] == "insecure"
+        else:
+            assert "serversTransport" not in service
+    assert routes["serversTransports"]["insecure"] == {"insecureSkipVerify": True}
+    assert (ROOT / "keys/pve-management-root-ca.crt").read_text().startswith("-----BEGIN CERTIFICATE-----")
+
+    # The proxy: HTTP redirected, the wildcard from Let's Encrypt by DNS-01, no dashboard, health and metrics apart.
+    static = yaml.safe_load(render("traefik.yml.j2"))
+    assert static["entryPoints"]["web"]["http"]["redirections"]["entryPoint"] == {"to": "websecure", "scheme": "https", "permanent": True}
+    secure = static["entryPoints"]["websecure"]
+    assert secure["address"] == ":443" and secure["http"]["tls"] == {"certResolver": "letsencrypt", "domains": [{"main": "*.doku-lab.net"}]}
+    acme = static["certificatesResolvers"]["letsencrypt"]["acme"]
+    assert acme["dnsChallenge"]["provider"] == "cloudflare" and acme["storage"] == "/var/lib/traefik/acme.json"
+    assert acme["caServer"] == "https://acme-v02.api.letsencrypt.org/directory" and "email" not in acme, "no personal address in a public repository"
+    assert "api" not in static and static["ping"] == {"entryPoint": "internal"} and static["metrics"]["prometheus"]["entryPoint"] == "internal"
+    assert static["entryPoints"]["internal"]["address"] == ":8082"
+    assert static["providers"]["file"] == {"directory": "/etc/traefik/dynamic", "watch": True}
+    assert static["global"] == {"checkNewVersion": False, "sendAnonymousUsage": False}
+
+    unit = render("traefik.service.j2")
+    assert "User=traefik" in unit and "AmbientCapabilities=CAP_NET_BIND_SERVICE" in unit and "NoNewPrivileges=true" in unit
+    assert "EnvironmentFile=/etc/traefik/traefik.env" in unit and "StateDirectoryMode=0700" in unit and TOKEN not in unit
+
+    firewall = render("firewall.nft.j2")
+    assert "policy drop;" in firewall and "tcp dport { 80, 443 } accept" in firewall
+    assert "ip saddr 192.168.0.0/24 tcp dport { 22, 8082 } accept" in firewall
+    assert "ip saddr { 192.168.0.72 } ip protocol vrrp accept" in firewall, "announcements only from the other container"
+
+    # The shared address: unicast, a failing proxy loses its rank but a lone container keeps the address.
+    shared = render("keepalived.conf.j2", edge_vrrp_priority=100)
+    assert f"{SHARED}/24" in shared and "unicast_src_ip 192.168.0.73" in shared and "    192.168.0.72\n" in shared
+    assert "state BACKUP" in shared and "priority 100" in shared and "virtual_router_id 21" in shared
+    assert 'script "/usr/local/sbin/edge-answers"' in shared and "weight -60" in shared and "auth_pass" not in shared
+    primary, standby = 150, 100
+    assert primary - 60 < standby, "a primary whose proxy fails must rank below a healthy standby"
+
+    text = (ROLE / "tasks/main.yml").read_text()
+    tasks = {t["name"]: t for t in yaml.safe_load(text)}
+    order = list(tasks)
+    for name in ("Check the inputs", "Write the DNS provider's token"):
+        assert tasks[name].get("no_log") is True, name
+    assert tasks["Download the pinned release"]["ansible.builtin.get_url"]["checksum"] == "sha256:{{ edge_traefik_sha256 }}"
+    assert tasks["Write the DNS provider's token"]["ansible.builtin.copy"]["mode"] == "0600"
+    assert "--resolve edge-check.{{ edge_domain }}:443:127.0.0.1" in text and " -k" not in text, "the health check verifies the certificate"
+    assert order.index("Write the health check of the shared address") < order.index("Wait for the certificate") < order.index("Enable and start keepalived"), \
+        "a container takes the shared address only once it serves a certificate"
+    play = yaml.safe_load((ROOT / "ansible/playbooks/configure-edge.yml").read_text())[0]
+    assert play["serial"] == 1 and play["any_errors_fatal"] is True, "one container at a time, stop at the first failure"
+
+    def make(*args, env=None):
+        return subprocess.run(["make", *args], cwd=ROOT, capture_output=True, text=True,
+                              env={k: v for k, v in {**os.environ, **(env or {})}.items() if k != "CLOUDFLARE_API_TOKEN" or env})
+    for target, variable in (("edge-plan", "EDGE_ALLOCATION_REVIEWED"), ("edge-apply", "EDGE_APPLY_APPROVED"), ("edge-configure", "EDGE_CONFIGURE_APPROVED")):
+        refused = make(target)
+        assert refused.returncode != 0 and variable in refused.stderr, target
+    refused = make("edge-apply", "EDGE_APPLY_APPROVED=yes")
+    assert refused.returncode != 0 and "EDGE_PLAN_SHA256" in refused.stderr
+    refused = make("edge-configure", "EDGE_CONFIGURE_APPROVED=yes")
+    assert refused.returncode != 0 and "CLOUDFLARE_API_TOKEN" in refused.stderr
+    print(f"PASS: Traefik pinned, {len(sites)} sites outside k3s matching the DNS answers, certificate by DNS-01 with the token from the "
+          "environment, firewall, shared address by keepalived, one container at a time, Make guards")
+
+
+if __name__ == "__main__":
+    main()

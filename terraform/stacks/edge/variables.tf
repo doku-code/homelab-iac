@@ -1,0 +1,98 @@
+variable "proxmox_endpoint" {
+  description = "doku-lab cluster API endpoint (pve-management .10 or pve-core .11). TLS is always verified."
+  type        = string
+  validation {
+    condition     = can(regex("^https://192\\.168\\.0\\.(10|11):8006/$", var.proxmox_endpoint)) || can(regex("\\.invalid:8006/$", var.proxmox_endpoint))
+    error_message = "Use https://192.168.0.10:8006/ or https://192.168.0.11:8006/ (new cluster, by IP); never the old environment."
+  }
+}
+
+variable "image_datastore" {
+  type    = string
+  default = "local"
+}
+
+variable "disk_datastore" {
+  type    = string
+  default = "local-lvm"
+}
+
+variable "bridge" {
+  type    = string
+  default = "vmbr0"
+}
+
+variable "gateway" {
+  type    = string
+  default = "192.168.0.1"
+}
+
+variable "dns_servers" {
+  description = "Resolvers of the containers: the two DNS VMs by their own addresses, then a public one. Not the shared DNS address alone: the edge must start while it moves."
+  type        = list(string)
+  default     = ["192.168.0.70", "192.168.0.71", "9.9.9.9"]
+}
+
+variable "ssh_public_key" {
+  type    = string
+  default = null
+}
+
+variable "service_address" {
+  description = "The shared address keepalived moves between the containers; every name outside k3s resolves to it."
+  type        = string
+  default     = "192.168.0.21"
+  validation {
+    condition     = can(regex("^192\\.168\\.0\\.2[1-3]$", var.service_address))
+    error_message = "The edge's shared address is one of 192.168.0.21-23 (outside the DHCP range, next to the DNS address)."
+  }
+}
+
+variable "containers" {
+  description = "The edge containers: name, node, VMID, address and size. The first name in order holds the shared address when both answer. memory and swap in MiB."
+  type = map(object({
+    node    = string
+    vm_id   = number
+    ipv4    = string
+    cores   = number
+    memory  = number
+    swap    = number
+    disk_gb = number
+  }))
+  validation {
+    condition     = alltrue([for name, c in var.containers : can(regex("^infra-edge-0[1-9]$", name))])
+    error_message = "Edge containers are named infra-edge-01 to infra-edge-09 (ADR-020)."
+  }
+  validation {
+    condition     = alltrue([for c in values(var.containers) : c.vm_id >= 372 && c.vm_id <= 379 && can(regex("^192\\.168\\.0\\.7[2-9]/24$", c.ipv4))])
+    error_message = "Edge containers use VMIDs 372-379 and static 192.168.0.72-79/24."
+  }
+  validation {
+    condition     = alltrue([for c in values(var.containers) : contains(["pve-core", "pve-infra", "pve-compute", "pve-lab", "pve-management"], c.node)])
+    error_message = "Nodes of doku-lab only."
+  }
+  validation {
+    condition = (
+      length(distinct([for c in values(var.containers) : c.vm_id])) == length(var.containers) &&
+      length(distinct([for c in values(var.containers) : c.ipv4])) == length(var.containers) &&
+      length(distinct([for c in values(var.containers) : c.node])) == length(var.containers)
+    )
+    error_message = "One VMID, one address and one Proxmox node per container: two edge containers on one node fail together."
+  }
+  validation {
+    condition     = alltrue([for c in values(var.containers) : c.cores >= 1 && c.memory >= 256 && c.disk_gb >= 4])
+    error_message = "Need >= 1 core, 256 MiB and a 4 GiB disk per container."
+  }
+}
+
+variable "template" {
+  description = "Debian 13 container template from download.proxmox.com and its SHA512 (pveam's index)."
+  type = object({
+    url    = string
+    sha512 = string
+  })
+  validation {
+    condition     = can(regex("^http://download\\.proxmox\\.com/images/system/debian-13-standard_[0-9.]+-[0-9]+_amd64\\.tar\\.zst$", var.template.url)) && can(regex("^[0-9a-f]{128}$", var.template.sha512))
+    error_message = "Use a debian-13-standard amd64 template of download.proxmox.com and its 128-hex SHA512."
+  }
+}

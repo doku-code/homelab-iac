@@ -1,0 +1,22 @@
+#!/usr/sbin/nft -f
+# Managed by Ansible (role edge_proxy). Everything out; in: the proxy, SSH and metrics from the LAN, and the
+# other edge container's announcements for the shared address.
+flush ruleset
+
+table inet filter {
+  chain input {
+    type filter hook input priority filter; policy drop;
+    iif lo accept
+    ct state established,related accept
+    ct state invalid drop
+    meta l4proto { icmp, ipv6-icmp } accept
+    tcp dport { 80, 443 } accept
+    ip saddr {{ edge_lan }} tcp dport { 22, {{ edge_internal_port }} } accept
+{% if edge_peers %}
+    ip saddr { {{ edge_peers | join(', ') }} } ip protocol vrrp accept
+{% endif %}
+  }
+  chain forward {
+    type filter hook forward priority filter; policy drop;
+  }
+}

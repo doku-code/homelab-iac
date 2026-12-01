@@ -1,3 +1,5 @@
+# IDLE since 2026-12-01: these names answer the edge proxy pair (192.168.0.21, ansible/vars/edge.yml, ADR-020).
+# Kept a few days as the way back, then removed and pruned (TASK-042).
 # Web interfaces of the four doku-lab Proxmox hosts under their current names (operator direction
 # 2026-11-18; the legacy Caddy still had three names pointing at addresses that changed owner).
 # Administration LAN only. Traefik verifies each host against the cluster CA (public certificate, also in

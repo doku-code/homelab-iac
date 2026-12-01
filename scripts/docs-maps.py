@@ -193,7 +193,9 @@ def applications():
                 folders.append(source["path"])
             for values in (source.get("helm") or {}).get("valueFiles") or []:
                 folders.append(values.replace("$values/", "").rsplit("/", 1)[0])
-        folder = sorted(set(folders))[0] if folders else None
+        # An application that also delivers routes for other folders (ingress: media, hubble) is described by its own.
+        own = f"services/{app['metadata']['name']}"
+        folder = own if own in folders else sorted(set(folders))[0] if folders else None
         sites, database = [], False
         if folder:
             for file in sorted((ROOT / folder).rglob("*.yaml")):

@@ -29,6 +29,11 @@ Settings > System > Network > HTTP server: turn on "X-Forwarded-For" and enter t
 `192.168.0.40`, `192.168.0.41` and `192.168.0.42` (the three k3s servers). Home Assistant restarts; open it again
 and confirm the change within 5 minutes, or it goes back. Add an address there if a fourth server joins.
 
+**To do once (since 2026-12-01):** add `192.168.0.72` and `192.168.0.73`, the two edge proxy containers
+([ADR-020](../decisions/ADR-020-recovery-critical-services-run-on-their-own-guests-outside-k.md)), to the same
+list and keep the three servers for now. The name then moves from the cluster to the edge pair like the other
+names outside k3s (the two lines are described in `ansible/vars/edge.yml`), and answers while the cluster is down.
+
 It is outside k3s on purpose. Lights and Apple Home keep working while the application platform is under
 maintenance: at run time the VM needs only its own disk, the LAN and (for updates and cloud integrations) the
 internet. Its database is the built-in SQLite recorder on the VM's disk.

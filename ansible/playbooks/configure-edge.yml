@@ -1,0 +1,35 @@
+---
+# The edge proxy pair (ADR-020, TASK-042). Run through `make edge-configure` from the operator workstation; the
+# inventory comes from the OpenTofu outputs of terraform/stacks/edge. One container at a time, and the run
+# stops at the first failure: the other container keeps the shared address and its working configuration.
+# The containers are reached as root with the workstation's key, as Proxmox creates them.
+- name: Configure the edge proxy pair
+  hosts: edge
+  serial: 1
+  any_errors_fatal: true
+  gather_facts: true
+  force_handlers: true
+  vars_files:
+    - ../vars/edge.yml
+  roles:
+    - edge_proxy
+  post_tasks:
+    - name: Keep SSH key-only
+      ansible.builtin.copy:
+        dest: /etc/ssh/sshd_config.d/10-homelab.conf
+        content: |
+          # Managed by Ansible (configure-edge.yml)
+          PasswordAuthentication no
+          KbdInteractiveAuthentication no
+          PermitRootLogin prohibit-password
+        owner: root
+        group: root
+        mode: "0644"
+        validate: /usr/sbin/sshd -t -f %s
+      notify: Reload SSH
+  handlers:
+    # In a container SSH is started by its socket, and such a server cannot reload: it is stopped (open sessions
+    # stay) and the socket starts it again, with the new settings, at the next connection.
+    - name: Reload SSH
+      ansible.builtin.shell: systemctl is-active --quiet ssh.socket && systemctl stop ssh.service || systemctl reload ssh.service
+      changed_when: true

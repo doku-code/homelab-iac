@@ -23,8 +23,8 @@ variable "profile" {
     error_message = "The DNS VM runs on pve-core, pve-infra, pve-lab or pve-compute."
   }
   validation {
-    condition     = var.profile.vm_id >= 370 && var.profile.vm_id <= 379 && can(regex("^192\\.168\\.0\\.7[0-9]/24$", var.profile.ipv4))
-    error_message = "DNS VMs use VMIDs 370-379 and static 192.168.0.70-79/24."
+    condition     = var.profile.vm_id >= 370 && var.profile.vm_id <= 371 && can(regex("^192\\.168\\.0\\.7[01]/24$", var.profile.ipv4))
+    error_message = "DNS VMs use VMIDs 370-371 and static 192.168.0.70-71/24; 372-379 and .72-.79 belong to the edge pair (terraform/stacks/edge)."
   }
   validation {
     condition     = var.profile.cores >= 1 && var.profile.memory >= 1024 && var.profile.os_disk_gb >= 10
@@ -49,8 +49,8 @@ variable "standby" {
     error_message = "The standby DNS VM runs on pve-core, pve-infra, pve-lab or pve-compute."
   }
   validation {
-    condition     = var.standby == null || (try(var.standby.vm_id, 0) >= 370 && try(var.standby.vm_id, 0) <= 379 && can(regex("^192\\.168\\.0\\.7[0-9]/24$", try(var.standby.ipv4, ""))))
-    error_message = "DNS VMs use VMIDs 370-379 and static 192.168.0.70-79/24."
+    condition     = var.standby == null || (try(var.standby.vm_id, 0) >= 370 && try(var.standby.vm_id, 0) <= 371 && can(regex("^192\\.168\\.0\\.7[01]/24$", try(var.standby.ipv4, ""))))
+    error_message = "DNS VMs use VMIDs 370-371 and static 192.168.0.70-71/24; 372-379 and .72-.79 belong to the edge pair (terraform/stacks/edge)."
   }
   validation {
     condition     = var.standby == null || (try(var.standby.cores, 0) >= 1 && try(var.standby.memory, 0) >= 1024 && try(var.standby.os_disk_gb, 0) >= 10)

@@ -188,6 +188,10 @@ jobs:
       - name: Validate the shared design tokens and the theme adapters
         run: make theme-check
 
+      # Offline only: mocked provider, rendered templates; no credentials.
+      - name: Validate OpenTofu root terraform/stacks/edge, the edge proxy role, its routes against the DNS answers and Make guards offline
+        run: make edge-check
+
       # Offline only: mocked provider, rendered templates; synthetic credentials.
       - name: Validate OpenTofu root terraform/stacks/media, the media stack role, routes and Make guards offline
         run: make media-check

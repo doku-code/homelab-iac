@@ -9,26 +9,28 @@ adguard_filters:
 # The LAN's DNS address, held by dns-01 next to its own address since the cutover of 2026-11-18.
 adguard_service_address: 192.168.0.20
 
-# Local answers. 192.168.0.45 is the k3s ingress (Traefik) on the cluster's shared address, held by one of
-# the three servers at a time (kube-vip, ansible/roles/k3s): a name is served there when
-# services/ingress/legacy-routes.yaml has its route. The legacy Caddy (192.168.0.24) no longer exists. git and cloud (hosted on TrueNAS) moved on 2026-11-23 by the operator's decision; the public
-# tunnel in the Caddy container follows these names, so it reaches them through Traefik too. dropper is the
-# operator's own service on the Windows VM 700 (route in legacy-routes.yaml; answers when that VM runs).
+# Local answers. Every name has one front door (ADR-020):
+#   192.168.0.45  the k3s ingress (Traefik) on the cluster's shared address (kube-vip, ansible/roles/k3s): the
+#                 names whose application runs in k3s.
+#   192.168.0.21  the edge proxy pair's shared address (keepalived, ansible/roles/edge_proxy): the names whose
+#                 backend is outside k3s, listed in ansible/vars/edge.yml; they answer while the cluster is down.
+# git and cloud (hosted on TrueNAS) are also what the public tunnel publishes: its connector follows these
+# answers. dropper is the operator's own service on the Windows VM 700 (answers when that VM runs).
 adguard_rewrites:
-  - {domain: plex.doku-lab.net, answer: 192.168.0.45}
+  - {domain: plex.doku-lab.net, answer: 192.168.0.21}
   - {domain: adguard.doku-lab.net, answer: 192.168.0.20}
-  - {domain: qbit.doku-lab.net, answer: 192.168.0.45}
+  - {domain: qbit.doku-lab.net, answer: 192.168.0.21}
   - {domain: wiki.doku-lab.net, answer: 192.168.0.45}
   - {domain: home.doku-lab.net, answer: 192.168.0.45}
-  - {domain: truenas.doku-lab.net, answer: 192.168.0.45}
-  - {domain: cloud.doku-lab.net, answer: 192.168.0.45}
-  - {domain: pve-lab.doku-lab.net, answer: 192.168.0.45}
+  - {domain: truenas.doku-lab.net, answer: 192.168.0.21}
+  - {domain: cloud.doku-lab.net, answer: 192.168.0.21}
+  - {domain: pve-lab.doku-lab.net, answer: 192.168.0.21}
   - {domain: vault.doku-lab.net, answer: 192.168.0.45}
-  - {domain: git.doku-lab.net, answer: 192.168.0.45}
-  - {domain: pbs.doku-lab.net, answer: 192.168.0.45}
-  - {domain: dropper.doku-lab.net, answer: 192.168.0.45}
-  - {domain: pfsense.doku-lab.net, answer: 192.168.0.45}
-  - {domain: switch.doku-lab.net, answer: 192.168.0.45}
+  - {domain: git.doku-lab.net, answer: 192.168.0.21}
+  - {domain: pbs.doku-lab.net, answer: 192.168.0.21}
+  - {domain: dropper.doku-lab.net, answer: 192.168.0.21}
+  - {domain: pfsense.doku-lab.net, answer: 192.168.0.21}
+  - {domain: switch.doku-lab.net, answer: 192.168.0.21}
   - {domain: homepage.doku-lab.net, answer: 192.168.0.45}
   - {domain: phase.doku-lab.net, answer: 192.168.0.45}
   - {domain: grafana.doku-lab.net, answer: 192.168.0.45}
@@ -37,15 +39,16 @@ adguard_rewrites:
   - {domain: argocd.doku-lab.net, answer: 192.168.0.45}
   - {domain: windmill.doku-lab.net, answer: 192.168.0.45}
   - {domain: auth.doku-lab.net, answer: 192.168.0.45}
-  - {domain: pve-management.doku-lab.net, answer: 192.168.0.45}
-  - {domain: pve-core.doku-lab.net, answer: 192.168.0.45}
-  - {domain: pve-infra.doku-lab.net, answer: 192.168.0.45}
-  - {domain: pve-compute.doku-lab.net, answer: 192.168.0.45}
-  - {domain: jellyfin.doku-lab.net, answer: 192.168.0.45}
-  - {domain: seerr.doku-lab.net, answer: 192.168.0.45}
+  - {domain: pve-management.doku-lab.net, answer: 192.168.0.21}
+  - {domain: pve-core.doku-lab.net, answer: 192.168.0.21}
+  - {domain: pve-infra.doku-lab.net, answer: 192.168.0.21}
+  - {domain: pve-compute.doku-lab.net, answer: 192.168.0.21}
+  - {domain: jellyfin.doku-lab.net, answer: 192.168.0.21}
+  - {domain: seerr.doku-lab.net, answer: 192.168.0.21}
   - {domain: media.doku-lab.net, answer: 192.168.0.45}
   - {domain: hubble.doku-lab.net, answer: 192.168.0.45}
-  # Home Assistant (TASK-040): the usual name through the ingress, and a second name straight to the VM
-  # (port 80; 8123 redirects there) that works when the cluster is down.
+  # Home Assistant (TASK-040): the usual name through the k3s ingress until Home Assistant trusts the edge's
+  # addresses (see ansible/vars/edge.yml), and a second name straight to the VM (port 80; 8123 redirects there)
+  # that works when the cluster is down.
   - {domain: homeassistant.doku-lab.net, answer: 192.168.0.45}
   - {domain: homeassistant.home.arpa, answer: 192.168.0.91}

@@ -1,0 +1,13 @@
+# Copy to terraform.tfvars (git-ignored). Two small containers on two different nodes; the first in name order
+# holds the shared address when both answer.
+proxmox_endpoint = "https://192.168.0.10:8006/"
+
+containers = {
+  infra-edge-01 = { node = "pve-infra", vm_id = 372, ipv4 = "192.168.0.72/24", cores = 2, memory = 512, swap = 256, disk_gb = 4 }
+  infra-edge-02 = { node = "pve-core", vm_id = 373, ipv4 = "192.168.0.73/24", cores = 2, memory = 512, swap = 256, disk_gb = 4 }
+}
+
+template = {
+  url    = "http://download.proxmox.com/images/system/debian-13-standard_13.6-1_amd64.tar.zst"
+  sha512 = "4c0c27ca6ceab5ef0b84db57825a00f26157ef1854bafe97297813e1cbe8ecb8cc9c453cab6b3b0efe1ba193a50c47ece1e41d950e411b8730b835b71e9e754b"
+}

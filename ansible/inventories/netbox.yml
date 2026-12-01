@@ -23,6 +23,7 @@ groups:
   storage: role == 'storage'
   postgresql: role == 'postgresql'
   dns: role == 'dns'
+  edge: role == 'edge'
   media: role == 'media'
   # An appliance without SSH: listed so the inventory shows it, no playbook targets this group.
   home_assistant: role == 'home-assistant'

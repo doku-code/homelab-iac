@@ -1,0 +1,40 @@
+---
+# The names the edge proxy pair serves (ADR-020, TASK-042): every name whose backend is outside k3s. A name
+# listed here answers 192.168.0.21 in ansible/vars/dns.yml; a name whose backend is in k3s is not listed and
+# keeps the cluster's address. Edit here, then run `make edge-configure`: the proxies reload the routes
+# without a restart.
+#   name      <name>.doku-lab.net
+#   backend   where the service listens
+#   tls       insecure: the backend's own certificate is not checked (appliances with a self-signed one)
+#             pve:      checked against the Proxmox cluster's authority (keys/pve-management-root-ca.crt)
+#   lan_only  answered only for clients of the LAN
+#   hsts      the browser is told to keep using HTTPS for the name
+# Not here yet:
+#   media.doku-lab.net          its access check is Authentik's; it moves with Authentik.
+#   homeassistant.doku-lab.net  Home Assistant refuses a proxy it does not know (HTTP 400). It moves once an
+#                               administrator has added 192.168.0.72 and 192.168.0.73 to its trusted proxies
+#                               (docs/guides/home-assistant-…): then add
+#                               {name: homeassistant, backend: "http://192.168.0.91:80", lan_only: true, hsts: true}
+#                               here and give the name the shared address in ansible/vars/dns.yml.
+edge_sites:
+  # Hosted on TrueNAS; git and cloud are also what the public tunnel publishes.
+  - {name: git, backend: "http://192.168.0.13:30142"}
+  - {name: cloud, backend: "http://192.168.0.13:30027", hsts: true}
+  - {name: truenas, backend: "https://192.168.0.13:444", tls: insecure, hsts: true}
+  - {name: plex, backend: "http://192.168.0.13:32400"}
+  - {name: qbit, backend: "http://192.168.0.13:8080"}
+  # Not running at the moment: the backup server and the operator's own service on a Windows VM.
+  - {name: pbs, backend: "https://192.168.0.15:8007", tls: insecure}
+  - {name: dropper, backend: "http://192.168.0.90:666"}
+  # Network devices: their administration pages, from the LAN only.
+  - {name: pfsense, backend: "https://192.168.0.1:443", tls: insecure, lan_only: true, hsts: true}
+  - {name: switch, backend: "https://192.168.0.3:443", tls: insecure, lan_only: true, hsts: true}
+  # The Proxmox hosts.
+  - {name: pve-management, backend: "https://192.168.0.10:8006", tls: pve, lan_only: true}
+  - {name: pve-core, backend: "https://192.168.0.11:8006", tls: pve, lan_only: true}
+  - {name: pve-infra, backend: "https://192.168.0.12:8006", tls: pve, lan_only: true}
+  - {name: pve-compute, backend: "https://192.168.0.14:8006", tls: pve, lan_only: true}
+  - {name: pve-lab, backend: "https://192.168.0.16:8006", tls: pve, lan_only: true}
+  # Media services with their own sign-in (TV and phone apps cannot pass Authentik).
+  - {name: jellyfin, backend: "http://192.168.0.81:8096", lan_only: true}
+  - {name: seerr, backend: "http://192.168.0.82:5055", lan_only: true}

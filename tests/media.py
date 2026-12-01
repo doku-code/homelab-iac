@@ -141,7 +141,9 @@ def test_databases_routes_and_names():
     open_names = {re.search(r"Host\(`([^`]+)`\)", r["match"]).group(1) for r in routes if {"name": "authentik"} not in r["middlewares"]}
     assert open_names == {"jellyfin.doku-lab.net", "seerr.doku-lab.net"}
     dns = (ROOT / "ansible/vars/dns.yml").read_text()
-    assert all(f"domain: {name}.doku-lab.net, answer: 192.168.0.45" in dns for name in ("jellyfin", "seerr", "media"))
+    # Jellyfin and Seerr have their own sign-in and answer the edge proxy pair (ADR-020); the tools stay behind Authentik in k3s.
+    assert all(f"domain: {name}.doku-lab.net, answer: 192.168.0.21" in dns for name in ("jellyfin", "seerr"))
+    assert "domain: media.doku-lab.net, answer: 192.168.0.45" in dns
 
 
 def test_make_guards():

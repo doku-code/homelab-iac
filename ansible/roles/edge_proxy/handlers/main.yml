@@ -1,0 +1,15 @@
+---
+- name: Reload the firewall
+  ansible.builtin.command: /usr/sbin/nft -f /etc/nftables.conf
+  changed_when: true
+
+- name: Restart Traefik
+  ansible.builtin.systemd_service:
+    name: traefik
+    state: restarted
+    daemon_reload: true
+
+- name: Reload keepalived
+  ansible.builtin.systemd_service:
+    name: keepalived
+    state: reloaded

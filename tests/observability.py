@@ -155,13 +155,21 @@ def main():
     assert {u for rule in role_rules for u in rule.get("nonResourceURLs", [])} <= {"/metrics"}
     assert all(set(rule["verbs"]) <= {"get", "list", "watch"} for rule in role_rules), "read-only"
     cluster = (OBS / "cluster.alloy").read_text()
-    assert "/proxy/" not in cluster and len(keep_regexes(cluster)) == 15
+    assert "/proxy/" not in cluster and len(keep_regexes(cluster)) == 16
     # Control plane (audit of 2026-12-01): etcd on the node port, API server, CoreDNS and Traefik, each with a keep-list and no histogram of the API server.
     assert all(f'job_name        = "{job}"' in cluster or f'job_name          = "{job}"' in cluster for job in ("etcd", "apiserver", "coredns", "traefik"))
     assert 'replacement   = "$1:2381"' in cluster and "apiserver_request_duration_seconds_bucket" not in cluster
     # The pod network (Cilium, ADR-019): agents, flow metrics and operator on the node address, state and drops only (no histogram).
-    assert 'job_name        = "cilium"' in cluster and 'regex         = "9962|9963|9965"' in cluster and "_bucket" not in keep_regexes(cluster)[-1]
+    assert 'job_name        = "cilium"' in cluster and 'regex         = "9962|9963|9965"' in cluster and "_bucket" not in keep_regexes(cluster)[-2]
     assert {"CiliumAgentDown", "CiliumNodeUnreachable", "CiliumMapAlmostFull", "CiliumPolicyDrops"} <= {r["alert"] for r in rules}
+    # The edge proxy pair (ADR-020), outside k3s: both containers scraped by name, the shared address and each container probed, three alerts.
+    assert 'job_name        = "edge"' in cluster and "_bucket" not in keep_regexes(cluster)[-1] and "traefik_tls_certs_not_after" in keep_regexes(cluster)[-1]
+    for address, instance in (("192.168.0.72:8082", "infra-edge-01"), ("192.168.0.73:8082", "infra-edge-02")):
+        assert f'{{"__address__" = "{address}", "instance" = "{instance}"}}' in cluster
+    for name, address in (("edge-shared-address", "192.168.0.21:443"), ("edge-01", "192.168.0.72:443"), ("edge-02", "192.168.0.73:443")):
+        assert re.search(rf'name\s*=\s*"{name}"\s*address\s*=\s*"{re.escape(address)}"\s*module\s*=\s*"tcp"', cluster), name
+    edge_alerts = {r["alert"]: r for r in rules if r["alert"].startswith("Edge")}
+    assert set(edge_alerts) == {"EdgeDown", "EdgeNotRedundant", "EdgeCertificateExpiring"} and edge_alerts["EdgeDown"]["labels"]["severity"] == "critical"
     truenas(cluster, rules)
     pfsense(cluster)
     assert set(re.findall(r'scrape_interval\s*=\s*"(\w+)"', cluster)) == {"60s", "15s"}, "the switch is read more often: its byte counters are 32-bit"

@@ -231,6 +231,25 @@ prometheus.exporter.blackbox "net" {
 		address = "192.168.0.71:53"
 		module  = "dns"
 	}
+
+	// The edge proxy pair (ADR-020): the shared address the names outside k3s answer, then each container.
+	target {
+		name    = "edge-shared-address"
+		address = "192.168.0.21:443"
+		module  = "tcp"
+	}
+
+	target {
+		name    = "edge-01"
+		address = "192.168.0.72:443"
+		module  = "tcp"
+	}
+
+	target {
+		name    = "edge-02"
+		address = "192.168.0.73:443"
+		module  = "tcp"
+	}
 }
 
 prometheus.exporter.blackbox "web" {
@@ -601,6 +620,28 @@ prometheus.relabel "cilium" {
 	rule {
 		source_labels = ["__name__"]
 		regex         = "up|cilium_version|cilium_unreachable_nodes|cilium_unreachable_health_endpoints|cilium_node_health_connectivity_status|cilium_endpoint_state|cilium_controllers_failing|cilium_errors_warnings_total|cilium_bpf_map_pressure|cilium_drop_count_total|cilium_forward_count_total|cilium_policy|cilium_policy_endpoint_enforcement_status|cilium_ip_addresses|cilium_ipam_capacity|cilium_process_resident_memory_bytes|cilium_operator_(errors_warnings_total|unmanaged_pods|process_resident_memory_bytes)|hubble_(flows_processed_total|drop_total|tcp_flags_total|icmp_total|dns_.+|port_distribution_total|lost_events_total)"
+		action        = "keep"
+	}
+}
+
+// The edge proxy pair (ADR-020, terraform/stacks/edge): Traefik on two containers outside k3s, on their health
+// and metrics port. Requests and time per service and code, and the end date of the certificate each one holds.
+prometheus.scrape "edge" {
+	targets = [
+		{"__address__" = "192.168.0.72:8082", "instance" = "infra-edge-01"},
+		{"__address__" = "192.168.0.73:8082", "instance" = "infra-edge-02"},
+	]
+	job_name        = "edge"
+	scrape_interval = "60s"
+	forward_to      = [prometheus.relabel.edge.receiver]
+}
+
+prometheus.relabel "edge" {
+	forward_to = [prometheus.remote_write.default.receiver]
+
+	rule {
+		source_labels = ["__name__"]
+		regex         = "up|traefik_service_requests_total|traefik_service_request_duration_seconds_(sum|count)|traefik_entrypoint_requests_total|traefik_open_connections|traefik_tls_certs_not_after"
 		action        = "keep"
 	}
 }

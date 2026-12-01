@@ -155,10 +155,22 @@ These need the operator at the keyboard (logins, tokens); do them once, in this 
   since 2026-11-27 after `pve-core` froze and took the LAN's only DNS with it): AdGuard Home from
   `ansible/vars/dns.yml` on both; keepalived gives `192.168.0.20` to the one that answers DNS (the primary when both do)
   and moves it in about five seconds: change a name there, then
-  `scripts/secrets.py run /dns -- make dns-configure DNS_CONFIGURE_APPROVED=yes`. Eleven names go through
-  Traefik (`services/ingress/legacy-routes.yaml` for the legacy backends); `git`, `cloud` and the public
-  tunnel are still on the legacy Caddy (CT204). The legacy AdGuard (CT200) and the legacy monitoring VM
-  (208) are stopped, not deleted. Operator rule of the day: one replica per k3s service for now.
+  `scripts/secrets.py run /dns -- make dns-configure DNS_CONFIGURE_APPROVED=yes`. The legacy AdGuard (CT200),
+  Caddy (CT204) and monitoring VM (208) no longer exist. Operator rule: one replica per k3s service for now.
+- **Edge proxy pair** since 2026-12-01 ([ADR-020](decisions/ADR-020-recovery-critical-services-run-on-their-own-guests-outside-k.md),
+  [TASK-042](../tasks/TASK-042-edge-proxy-pair-outside-k3s-infra-edge-01-and-infra-edge-02.md),
+  [M015](../milestones/M015-recovery-critical-services-outside-k3s.md)): **every name has one front door**. A name
+  whose application runs in k3s answers `192.168.0.45` (Traefik in the cluster); a name whose backend is outside
+  k3s answers `192.168.0.21`, the shared address of `infra-edge-01` (CT 372, `pve-infra`, `.72`) and
+  `infra-edge-02` (CT 373, `pve-core`, `.73`): Traefik 3.7 as a binary, its own wildcard certificate on each,
+  keepalived. Sixteen names are there (Git, cloud, TrueNAS, Plex, qBittorrent, PBS, dropper, pfSense, the
+  switch, the five Proxmox hosts, Jellyfin, Seerr): they answer while the cluster is down. Routes:
+  `ansible/vars/edge.yml`, then `scripts/secrets.py run /ingress -- make edge-configure EDGE_CONFIGURE_APPROVED=yes`
+  (no restart); state: `make edge-status`. The root's state is on this workstation only, like the others.
+  Not moved yet: `homeassistant` (operator's step in Home Assistant first, see its guide) and `media` (with
+  Authentik). The moved names' old routes in `services/ingress` and `services/media` are idle and are the way
+  back (answer `.45` again) until they are removed. The public tunnel's connector still runs in k3s. Next in
+  M015: Phase, observability, Forgejo, Authentik, Vaultwarden, each on its own guest.
 - **NetBox deployed** 2026-11-18 ([TASK-023](../tasks/TASK-023-netbox-on-k3s-initial-inventory-reconciliation-and-ansible-i.md),
   [ADR-016](decisions/ADR-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f.md)):
   `https://netbox.doku-lab.net` (LAN only; user `admin`, password at `/netbox` in the secret store), NetBox

@@ -147,6 +147,21 @@ server:
               for: 10m
               labels: {severity: warning}
               annotations: {summary: "{{ $labels.job }} answers no lookup for 10 minutes: the LAN's DNS runs on one server"}
+            - alert: EdgeDown
+              expr: 'probe_success{job="integrations/blackbox/edge-shared-address"} == 0'
+              for: 2m
+              labels: {severity: critical}
+              annotations: {summary: "192.168.0.21 accepts no connection for 2 minutes: the names outside k3s (Git, Proxmox, TrueNAS, media) do not answer"}
+            - alert: EdgeNotRedundant
+              expr: 'probe_success{job=~"integrations/blackbox/edge-0."} == 0 or up{job="edge"} == 0'
+              for: 10m
+              labels: {severity: warning}
+              annotations: {summary: "{{ $labels.job }} {{ $labels.instance }} does not answer for 10 minutes: the edge runs on one container"}
+            - alert: EdgeCertificateExpiring
+              expr: 'min by (instance) (traefik_tls_certs_not_after{job="edge"}) - time() < 14 * 86400'
+              for: 1h
+              labels: {severity: warning}
+              annotations: {summary: "The certificate {{ $labels.instance }} serves ends in {{ $value | humanizeDuration }}: its renewal fails (make edge-status, journalctl -u traefik)"}
             - alert: ServiceNotAnswering
               expr: 'probe_success{instance="prometheus.exporter.blackbox.web"} == 0'
               for: 5m

@@ -1,3 +1,6 @@
+# IDLE since 2026-12-01 except homeassistant: these names answer the edge proxy pair (192.168.0.21,
+# ansible/vars/edge.yml, ADR-020). The routes stay a few days as the way back (give a name the answer
+# 192.168.0.45 again in ansible/vars/dns.yml), then they are removed and pruned (TASK-042).
 # Sites of the legacy Caddy (CT204, 192.168.0.24) that are still in use, served by Traefik instead: same
 # names, same backends outside k3s, same headers. A name moves here when its DNS answer changes from
 # 192.168.0.24 to the cluster; until then these routes are idle. Remove a block when its service has

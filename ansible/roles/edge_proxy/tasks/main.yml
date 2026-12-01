@@ -1,0 +1,188 @@
+---
+- name: Check the inputs
+  ansible.builtin.assert:
+    that:
+      - edge_service_address is match('^192[.]168[.]0[.][0-9]+$')
+      - edge_sites | length > 0
+      - edge_sites | map(attribute='name') | unique | length == edge_sites | length
+      - edge_sites | selectattr('tls', 'defined') | map(attribute='tls') | difference(['insecure', 'pve']) | length == 0
+      - edge_cloudflare_token | length >= 20
+    fail_msg: "Shared address, sites (unique names, tls insecure or pve) or the Cloudflare token (CLOUDFLARE_API_TOKEN, store path /ingress) missing"
+    quiet: true
+  no_log: true
+
+- name: Find the other edge containers
+  ansible.builtin.set_fact:
+    edge_peers: "{{ groups['edge'] | difference([inventory_hostname]) | map('extract', hostvars, 'ansible_host') | list }}"
+
+- name: Install the base packages
+  ansible.builtin.apt:
+    name: [ca-certificates, curl, nftables, keepalived]
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Write the firewall
+  ansible.builtin.template:
+    src: firewall.nft.j2
+    dest: /etc/nftables.conf
+    owner: root
+    group: root
+    mode: "0600"
+    validate: /usr/sbin/nft -c -f %s
+  notify: Reload the firewall
+
+- name: Start the firewall at boot
+  ansible.builtin.systemd_service:
+    name: nftables
+    enabled: true
+    state: started
+
+- name: Write the health check of the shared address
+  ansible.builtin.copy:
+    dest: /usr/local/sbin/edge-answers
+    content: |
+      #!/bin/sh
+      # Managed by Ansible (role edge_proxy). Succeeds when the proxy on this container answers a name of the
+      # domain over TLS with a certificate the system trusts (any HTTP status counts: the name has no route).
+      exec /usr/bin/curl -sS -o /dev/null --max-time 2 --resolve edge-check.{{ edge_domain }}:443:127.0.0.1 https://edge-check.{{ edge_domain }}/
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Create the user the proxy runs as
+  ansible.builtin.user:
+    name: traefik
+    system: true
+    shell: /usr/sbin/nologin
+    home: /var/lib/traefik
+    create_home: false
+
+- name: Create the directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - /opt/traefik/{{ edge_traefik_version }}
+    - /etc/traefik
+    - /etc/traefik/dynamic
+
+- name: Download the pinned release
+  ansible.builtin.get_url:
+    url: "https://github.com/traefik/traefik/releases/download/v{{ edge_traefik_version }}/traefik_v{{ edge_traefik_version }}_linux_amd64.tar.gz"
+    dest: /opt/traefik/{{ edge_traefik_version }}/traefik.tar.gz
+    checksum: "sha256:{{ edge_traefik_sha256 }}"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Unpack the binary
+  ansible.builtin.unarchive:
+    src: /opt/traefik/{{ edge_traefik_version }}/traefik.tar.gz
+    dest: /opt/traefik/{{ edge_traefik_version }}
+    remote_src: true
+    include: [traefik]
+    creates: /opt/traefik/{{ edge_traefik_version }}/traefik
+    owner: root
+    group: root
+
+- name: Point the command at the pinned release
+  ansible.builtin.file:
+    src: /opt/traefik/{{ edge_traefik_version }}/traefik
+    dest: /usr/local/bin/traefik
+    state: link
+  notify: Restart Traefik
+
+- name: Install the authority of the Proxmox cluster
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../keys/pve-management-root-ca.crt"
+    dest: /etc/traefik/pve-ca.crt
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart Traefik
+
+- name: Write the DNS provider's token
+  ansible.builtin.copy:
+    dest: /etc/traefik/traefik.env
+    content: |
+      CF_DNS_API_TOKEN={{ edge_cloudflare_token }}
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  notify: Restart Traefik
+
+- name: Write the proxy's configuration
+  ansible.builtin.template:
+    src: traefik.yml.j2
+    dest: /etc/traefik/traefik.yml
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart Traefik
+
+# Read again by the running proxy; a file that does not parse never reaches it.
+- name: Write the routes
+  ansible.builtin.template:
+    src: sites.yml.j2
+    dest: /etc/traefik/dynamic/sites.yml
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install the service
+  ansible.builtin.template:
+    src: traefik.service.j2
+    dest: /etc/systemd/system/traefik.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart Traefik
+
+- name: Enable and start the proxy
+  ansible.builtin.systemd_service:
+    name: traefik
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Restart the proxy now when its configuration changed
+  ansible.builtin.meta: flush_handlers
+
+- name: Wait until the proxy answers
+  ansible.builtin.uri:
+    url: http://127.0.0.1:{{ edge_internal_port }}/ping
+  register: edge_ping
+  until: edge_ping.status == 200
+  retries: 30
+  delay: 2
+
+# The first start asks Let's Encrypt for the wildcard certificate (DNS-01, one to three minutes). The shared
+# address prefers a container that already holds it, so a new container never serves a name without one.
+- name: Wait for the certificate
+  ansible.builtin.command:
+    cmd: /usr/local/sbin/edge-answers
+  register: edge_certificate
+  until: edge_certificate.rc == 0
+  retries: 60
+  delay: 5
+  changed_when: false
+
+- name: Configure keepalived for the shared address
+  ansible.builtin.template:
+    src: keepalived.conf.j2
+    dest: /etc/keepalived/keepalived.conf
+    owner: root
+    group: root
+    mode: "0640"
+  notify: Reload keepalived
+
+- name: Enable and start keepalived
+  ansible.builtin.systemd_service:
+    name: keepalived
+    enabled: true
+    state: started
