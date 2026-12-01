@@ -32,6 +32,10 @@ One owner per concern; never let two tools write the same object.
 - **k3s + Argo CD**: application topology from the start (ADR-011); Docker Compose only for bootstrap
   services and documented exceptions. Persistent data on NVMe-backed storage outside k3s via CSI; TrueNAS
   is the backup destination, never live PVC storage (ADR-012).
+- **Outside k3s** (ADR-020): what is needed to repair the cluster or must survive its outage runs on its own
+  Proxmox guest (OpenTofu root + Ansible role), one service per guest. Every name has one front door: Traefik
+  in k3s for applications in k3s, the edge proxy pair (`ansible/vars/edge.yml`) for backends outside it; a
+  name's DNS answer and its route change together (`tests/edge.py`).
 - **Forgejo**: source of truth and CI; **Windmill**: forms/schedules that call versioned
   workflows, never an infrastructure engine or a recovery dependency (ADR-005).
 - **Secrets**: Phase (`scripts/secrets.py`, store selected in `.local/secret-store`); an age-encrypted

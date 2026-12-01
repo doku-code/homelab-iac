@@ -42,6 +42,7 @@ Git is the history; milestones and tasks record why and with what evidence. Prog
 | TASK-039 | [Charcoal Titanium: one design system for the services' interfaces](/tasks/task-039-charcoal-titanium-one-design-system-for-the-services-interfa) | in-progress | M010 | 2026-11-27 |
 | TASK-040 | [Home Assistant OS on pve-management: a dedicated VM for home automation](/tasks/task-040-home-assistant-os-on-pve-management-a-dedicated-vm-for-home) | in-progress | M010 | 2026-11-30 |
 | TASK-041 | [Cilium replaces Flannel and kube-proxy on the k3s cluster, with Hubble](/tasks/task-041-cilium-replaces-flannel-and-kube-proxy-on-the-k3s-cluster-wi) | in-progress | M004 | 2026-12-01 |
+| TASK-042 | [Edge proxy pair outside k3s: infra-edge-01 and infra-edge-02 with a shared address](/tasks/task-042-edge-proxy-pair-outside-k3s-infra-edge-01-and-infra-edge-02) | in-progress | M015 | 2026-12-01 |
 <!-- map:tasks:end -->
 
 ## Milestones
@@ -64,4 +65,5 @@ Git is the history; milestones and tasks record why and with what evidence. Prog
 | M012 | [Backups and finalization](/milestones/m012-backups-and-finalization) | planned | M010 | [TASK-004](/tasks/task-004-pbs-representative-restore) (planned), [TASK-011](/tasks/task-011-sops-age-bootstrap-secrets) (planned), [TASK-012](/tasks/task-012-bootstrap-and-recovery-runbook) (planned) |
 | M013 | [NetBox inventory and IPAM](/milestones/m013-netbox-inventory-and-ipam) | active | M004, M006, M007 | [TASK-023](/tasks/task-023-netbox-on-k3s-initial-inventory-reconciliation-and-ansible-i) (completed), [TASK-025](/tasks/task-025-windmill-on-k3s-reading-its-data-from-netbox) (completed), [TASK-030](/tasks/task-030-netbox-as-the-full-inventory-real-hardware-ports-cables-gues) (in-progress) |
 | M014 | [Single sign-on with Authentik](/milestones/m014-single-sign-on-with-authentik) | active | M004, M007, M009 | [TASK-026](/tasks/task-026-authentik-on-k3s-and-single-sign-on-for-argo-cd-grafana-netb) (completed) |
+| M015 | [Recovery-critical services outside k3s](/milestones/m015-recovery-critical-services-outside-k3s) | active |  | [TASK-042](/tasks/task-042-edge-proxy-pair-outside-k3s-infra-edge-01-and-infra-edge-02) (in-progress) |
 <!-- map:milestones:end -->

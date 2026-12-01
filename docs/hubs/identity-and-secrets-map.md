@@ -62,7 +62,7 @@ The table lists paths, never values.
 | `/forgejo-runner/connections` | `make ci-runner-configure` |
 | `/forgejo-runner/registry` | `make ci-runner-configure` |
 | `/homepage` | `make homepage-deploy`, `make media-connect` |
-| `/ingress` | `make ingress-certs-deploy`, `make ingress-tls-deploy` |
+| `/ingress` | `make edge-configure`, `make ingress-certs-deploy`, `make ingress-tls-deploy` |
 | `/k3s` | `make k3s-cluster-configure` |
 | `/media` | `make homepage-jellyfin-key`, `make media-configure`, `make media-connect` |
 | `/monitoring` | `make observability-deploy` |

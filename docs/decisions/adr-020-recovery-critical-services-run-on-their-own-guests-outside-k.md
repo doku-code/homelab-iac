@@ -4,7 +4,7 @@ description: Phase, observability, Forgejo, Authentik and Vaultwarden move to on
 published: true
 tags:
 - decision
-- proposed
+- accepted
 - recovery
 - edge
 - proxmox
@@ -16,7 +16,7 @@ dateCreated: '2026-12-01T00:00:00.000Z'
 
 # ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair
 
-> **ID:** ADR-020 · **Type:** decision · **Status:** proposed · **Updated:** 2026-12-01 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-020-recovery-critical-services-run-on-their-own-guests-outside-k.md)
+> **ID:** ADR-020 · **Type:** decision · **Status:** accepted · **Updated:** 2026-12-01 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-020-recovery-critical-services-run-on-their-own-guests-outside-k.md)
 
 ## Context
 
@@ -31,8 +31,8 @@ the recovery-critical services out, one guest each.
 
 ## Decision
 
-**Status: proposed.** The direction and the list are agreed; the edge topology below is the recommendation
-given to the operator's question (fallback proxy, or a pair like the DNS servers) and waits for their word.
+Accepted by the operator on 2026-12-01, with the edge topology below (their second option: "2 proxies … just
+like the dns ones").
 
 1. **A service that is needed to repair the cluster, or that must survive its outage, runs on its own Proxmox
    guest**, created by an OpenTofu root and configured by Ansible from this repository. k3s and Argo CD keep the
@@ -57,12 +57,16 @@ given to the operator's question (fallback proxy, or a pair like the DNS servers
 3. **Every name has exactly one front door, all the time.** A name whose backend is in k3s resolves to the
    cluster's shared address and Traefik, as today. A name whose backend is outside k3s resolves to the edge
    pair. Neither proxy is the other's fallback and neither forwards to the other, so an outage of one side
-   takes only its own names.
+   takes only its own names. A name follows its hard dependency: one whose access check is Authentik's stays
+   with Authentik.
 4. **The edge is a pair with a shared address**, on two Proxmox nodes, moved by keepalived: the pattern
    `dns-01`/`dns-02` already use. A browser has one address per name and does not fail over by itself the way
    a resolver list does, so the shared address is what makes the second proxy useful. The proxy holds no state:
    its routes come from Git, each instance obtains the wildcard certificate itself (DNS-01), and the Authentik
-   check for interfaces without a login of their own becomes a forward-auth call from the edge.
+   check for interfaces without a login of their own becomes a forward-auth call from the edge. One address,
+   one active container: sharing the load between the two (a second address, both in DNS) is possible later
+   without a redesign and buys nothing at this traffic; what keeps the standby honest is that both are probed
+   and alerted on separately.
 5. **DNS stays on `dns-01`/`dns-02`**, separate from the edge: a mistake in a route must not take name
    resolution with it.
 6. **Order:** edge pair, Phase, observability, Forgejo, Authentik, Vaultwarden. Each move follows the rolling
