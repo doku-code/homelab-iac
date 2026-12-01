@@ -945,6 +945,10 @@
           "field": "related_decisions"
         },
         {
+          "from": "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
+          "field": "related"
+        },
+        {
           "from": "M004",
           "field": "related_decisions"
         },
@@ -1115,6 +1119,10 @@
         },
         {
           "from": "INV-new-proxmox-cluster-inventory",
+          "field": "related"
+        },
+        {
+          "from": "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
           "field": "related"
         },
         {
@@ -1435,6 +1443,10 @@
         },
         {
           "from": "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
+          "field": "related"
+        },
+        {
+          "from": "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
           "field": "related"
         },
         {
@@ -1951,6 +1963,10 @@
         },
         {
           "from": "INV-new-proxmox-cluster-inventory",
+          "field": "related"
+        },
+        {
+          "from": "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
           "field": "related"
         },
         {
@@ -2522,6 +2538,10 @@
         },
         {
           "from": "INV-new-proxmox-cluster-inventory",
+          "field": "related"
+        },
+        {
+          "from": "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
           "field": "related"
         },
         {
@@ -3541,6 +3561,10 @@
           "field": "related"
         },
         {
+          "from": "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
+          "field": "related"
+        },
+        {
           "from": "M002",
           "field": "related"
         },
@@ -3577,6 +3601,104 @@
           "field": "related"
         }
       ]
+    },
+    {
+      "id": "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
+      "title": "Performance audit, baseline and Cilium adoption plan (2026-12-01)",
+      "summary": "Measured audit of hosts, Proxmox, network, storage, PostgreSQL, k3s and monitoring on 2026-12-01: findings by severity, the performance baseline to compare against, and the plan to replace Flannel with Cilium and Hubble.",
+      "importance": 4,
+      "lifecycle": "active",
+      "topics": [
+        "performance",
+        "baseline",
+        "cilium",
+        "hubble",
+        "cni",
+        "flannel",
+        "kube-proxy",
+        "etcd",
+        "fsync",
+        "corosync",
+        "iperf3",
+        "fio",
+        "backups",
+        "monitoring"
+      ],
+      "applies_to": [
+        "proxmox",
+        "k3s",
+        "postgresql",
+        "storage",
+        "observability"
+      ],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "investigation",
+      "status": "current",
+      "path": "docs/investigations/performance-audit-baseline-and-cilium-adoption-plan-2026-12.md",
+      "tags": [
+        "investigation",
+        "audit",
+        "performance",
+        "baseline",
+        "cilium",
+        "hubble",
+        "k3s",
+        "proxmox",
+        "network",
+        "storage",
+        "postgresql"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Performance audit, baseline and Cilium adoption plan (2026-12-01)",
+        "Verdict",
+        "A. Infrastructure assessment",
+        "Discovered infrastructure [M]",
+        "Already configured correctly — leave alone",
+        "B. Performance baseline",
+        "Network",
+        "Storage",
+        "Control plane and database",
+        "C. Prioritized findings",
+        "Critical",
+        "High",
+        "Medium",
+        "Low",
+        "Informational",
+        "D. Cilium adoption plan",
+        "Recommendation: GO",
+        "Compatibility [M/D]",
+        "Architecture decisions",
+        "Proposed Helm values (final state)",
+        "Cilium 1.20.5 for k3s-server-01..03. Rendered by ansible/roles/k3s into a k3s HelmChart manifest.",
+        "Required k3s configuration (`/etc/rancher/k3s/config.yaml`, from the role)",
+        "Migration strategy",
+        "Procedure",
+        "Post-migration validation",
+        "Hubble and monitoring integration",
+        "Infrastructure as Code integration",
+        "Components Cilium replaces, and what stays",
+        "E. Optimization roadmap",
+        "F. Audit limitations"
+      ],
+      "relations": {
+        "related": [
+          "GUIDE-handoff",
+          "ARCH-platform",
+          "INV-new-proxmox-cluster-inventory",
+          "ADR-011",
+          "ADR-012",
+          "ADR-015"
+        ]
+      },
+      "backrefs": []
     },
     {
       "id": "INV-pve-management-bootstrap",
@@ -7941,6 +8063,7 @@
     "investigation": [
       "INV-legacy-inventory",
       "INV-new-proxmox-cluster-inventory",
+      "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "INV-pve-management-bootstrap"
     ],
     "known-issue": [
@@ -8051,6 +8174,9 @@
       "TASK-024",
       "TASK-026"
     ],
+    "audit": [
+      "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12"
+    ],
     "authentication": [
       "ADR-017"
     ],
@@ -8070,6 +8196,9 @@
       "TASK-003",
       "TASK-004",
       "TASK-010"
+    ],
+    "baseline": [
+      "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12"
     ],
     "bootstrap": [
       "ADR-002",
@@ -8093,6 +8222,9 @@
       "GUIDE-map-ci-cd",
       "TASK-014",
       "TASK-033"
+    ],
+    "cilium": [
+      "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12"
     ],
     "cluster": [
       "ADR-010",
@@ -8231,6 +8363,9 @@
       "TASK-027",
       "TASK-039"
     ],
+    "hubble": [
+      "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12"
+    ],
     "identity": [
       "GUIDE-map-identity"
     ],
@@ -8261,6 +8396,7 @@
     "investigation": [
       "INV-legacy-inventory",
       "INV-new-proxmox-cluster-inventory",
+      "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "INV-pve-management-bootstrap"
     ],
     "ipam": [
@@ -8278,6 +8414,7 @@
       "ADR-006",
       "ADR-011",
       "GUIDE-map-services",
+      "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "TASK-015",
       "TASK-016",
       "TASK-017",
@@ -8359,6 +8496,7 @@
     "network": [
       "DOC-infrastructure-inventory",
       "GUIDE-map-network",
+      "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte",
       "TASK-031"
     ],
@@ -8400,6 +8538,7 @@
       "TASK-004"
     ],
     "performance": [
+      "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "TASK-028"
     ],
     "phase": [
@@ -8421,6 +8560,7 @@
       "ADR-013",
       "ADR-015",
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
+      "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "TASK-018",
       "TASK-038"
     ],
@@ -8432,6 +8572,7 @@
       "ADR-010",
       "GUIDE-map-infrastructure",
       "INV-new-proxmox-cluster-inventory",
+      "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte",
       "TASK-002",
       "TASK-013",
@@ -8531,6 +8672,7 @@
     ],
     "storage": [
       "ADR-012",
+      "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "TASK-017"
     ],
     "strategy": [
