@@ -54,9 +54,8 @@ description of the result ([ADR-019](../docs/decisions/ADR-019-cilium-is-the-pod
       the shared address, also after the address moved to another server.
 - [x] Pods reach PostgreSQL with their node's address; the existing network policies are enforced.
 - [x] Pod-to-pod throughput measured before and after.
-- [ ] Hubble's interface published at `hubble.doku-lab.net` behind Authentik, LAN only (in Git; needs the push,
-      `make authentik-deploy`, `make dns-configure`, then `scripts/sso-check.py hubble`).
-- [ ] Cilium and Hubble metrics in VictoriaMetrics with four alerts (in Git; needs the push).
+- [x] Hubble's interface published at `hubble.doku-lab.net` behind Authentik, LAN only.
+- [x] Cilium and Hubble metrics in VictoriaMetrics with four alerts.
 - [ ] VM snapshots `pre_cilium` deleted once the operator has used the services for a day.
 - [ ] Grafana dashboard for the pod network; DNS visibility policy; first restricting policies.
 
@@ -88,10 +87,13 @@ scripts/secrets.py run /k3s -- make k3s-cluster-configure K3S_CLUSTER_CONFIGURE_
 | Convergence | `make k3s-cluster-configure`: `changed=0` on the three servers | | 2026-12-01 |
 | Monitoring | no scrape target down, no alert firing | VictoriaMetrics | 2026-12-01 |
 | Throughput | 5.71 → 8.96 Gbit/s pod to pod, 46.1 → 60.0 on one node, MTU 1450 → 1500 | table in the audit report | 2026-12-01 |
+| Hubble published | pushed; `make authentik-deploy`: application `hubble` (Proxy Provider, open to `homelab-admins`); `make dns-configure`: `changed=5` on both resolvers; the `ingress` Application object applied by hand (`kubectl apply -f services/argocd/apps/ingress.yaml`, the diff showed the Hubble source only); `scripts/sso-check.py hubble`: HTTP 302 without a session, page HTTP 200 signed in | `aa4b885` | 2026-12-01 |
+| Cilium metrics and alerts | seven targets up (agent and Hubble on three nodes, operator), 334 series under 25 names, about 196 flows/s; the four `Cilium*` rules loaded and healthy, none firing | VictoriaMetrics, vmalert | 2026-12-01 |
+| etcd WAL fsync, later the same day | mean 2.3 / 2.1 / 5.3 ms on servers 01 / 02 / 03, snapshots still in place: server 03 is back at its level from before the conversion (5.8 ms) | VictoriaMetrics, 15-minute rate | 2026-12-01 |
 | Cilium CLI (`cilium connectivity test`) | not run: downloading the binary was not permitted in this session; the rehearsal's own checks stood in | | 2026-12-01 |
 
 ## Completion summary
 
-Remaining: publish Hubble (push, `make authentik-deploy`, `make dns-configure`, sign-in check); confirm the Cilium
-series and alerts after the push; delete the three `pre_cilium` snapshots on the operator's word; dashboard and
-policies as follow-up work.
+Remaining: delete the three `pre_cilium` snapshots on the operator's word (planned for 2026-12-02, after a day
+of use); Grafana dashboard for the pod network, DNS visibility policy and first restricting policies as follow-up
+work.

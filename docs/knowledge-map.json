@@ -311,6 +311,10 @@
           "field": "related"
         },
         {
+          "from": "ADR-020",
+          "field": "related"
+        },
+        {
           "from": "ARCH-platform",
           "field": "related_decisions"
         },
@@ -921,6 +925,10 @@
           "field": "related"
         },
         {
+          "from": "ADR-020",
+          "field": "related"
+        },
+        {
           "from": "ARCH-platform",
           "field": "related_decisions"
         },
@@ -1107,6 +1115,10 @@
         },
         {
           "from": "ADR-016",
+          "field": "related"
+        },
+        {
+          "from": "ADR-020",
           "field": "related"
         },
         {
@@ -1438,6 +1450,10 @@
           "field": "related"
         },
         {
+          "from": "ADR-020",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-map-dependencies",
           "field": "related_decisions"
         },
@@ -1662,6 +1678,10 @@
       },
       "backrefs": [
         {
+          "from": "ADR-020",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-charcoal-titanium-the-shared-design-system-and-each-service",
           "field": "related"
         },
@@ -1818,10 +1838,72 @@
       },
       "backrefs": [
         {
+          "from": "ADR-020",
+          "field": "related"
+        },
+        {
           "from": "TASK-041",
           "field": "related_decisions"
         }
       ]
+    },
+    {
+      "id": "ADR-020",
+      "title": "Recovery-critical services run on their own guests outside k3s, behind an edge proxy pair",
+      "summary": "Phase, observability, Forgejo, Authentik and Vaultwarden move to one guest each on Proxmox; an edge proxy pair with a shared address fronts every name outside k3s; Traefik in k3s keeps the names of k3s applications. Narrows ADR-011.",
+      "importance": 5,
+      "lifecycle": "active",
+      "topics": [
+        "recovery",
+        "edge-proxy",
+        "keepalived",
+        "phase",
+        "observability",
+        "forgejo",
+        "authentik",
+        "vaultwarden"
+      ],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "decision",
+      "status": "proposed",
+      "path": "docs/decisions/ADR-020-recovery-critical-services-run-on-their-own-guests-outside-k.md",
+      "tags": [
+        "decision",
+        "recovery",
+        "edge",
+        "proxmox",
+        "k3s"
+      ],
+      "component": "platform",
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair",
+        "Context",
+        "Decision",
+        "Alternatives considered",
+        "Consequences"
+      ],
+      "relations": {
+        "related": [
+          "ADR-011",
+          "ADR-004",
+          "ADR-012",
+          "ADR-015",
+          "ADR-017",
+          "ADR-019"
+        ],
+        "related_milestones": [
+          "M012"
+        ]
+      },
+      "backrefs": []
     },
     {
       "id": "ARCH-platform",
@@ -4964,6 +5046,10 @@
       "backrefs": [
         {
           "from": "ADR-012",
+          "field": "related_milestones"
+        },
+        {
+          "from": "ADR-020",
           "field": "related_milestones"
         },
         {
@@ -8195,7 +8281,8 @@
       "ADR-016",
       "ADR-017",
       "ADR-018",
-      "ADR-019"
+      "ADR-019",
+      "ADR-020"
     ],
     "guide": [
       "GUIDE-charcoal-titanium-the-shared-design-system-and-each-service",
@@ -8424,7 +8511,8 @@
       "ADR-014",
       "ADR-015",
       "ADR-016",
-      "ADR-017"
+      "ADR-017",
+      "ADR-020"
     ],
     "decisions": [
       "GUIDE-map-decisions"
@@ -8454,6 +8542,9 @@
     "documentation": [
       "TASK-029",
       "TASK-035"
+    ],
+    "edge": [
+      "ADR-020"
     ],
     "etcd": [
       "TASK-018",
@@ -8576,6 +8667,7 @@
       "ADR-006",
       "ADR-011",
       "ADR-019",
+      "ADR-020",
       "GUIDE-map-services",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "TASK-015",
@@ -8736,6 +8828,7 @@
     "proxmox": [
       "ADR-002",
       "ADR-010",
+      "ADR-020",
       "GUIDE-map-infrastructure",
       "INV-new-proxmox-cluster-inventory",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
@@ -8764,6 +8857,7 @@
       "DOC-project-overview"
     ],
     "recovery": [
+      "ADR-020",
       "TASK-004",
       "TASK-012"
     ],

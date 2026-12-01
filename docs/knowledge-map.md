@@ -104,6 +104,7 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 | ADR-017 | accepted | [Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](decisions/ADR-017-authentik-is-the-single-sign-on-of-the-platform-declared-in.md) | identity | Authentik on k3s signs people in to the web interfaces; applications and groups are blueprints in Git, people live in Authentik, and each service keeps a local administrator. |
 | ADR-018 | accepted | [NetBox holds the physical inventory: Git says what a device is, machines report their hardware, people place it](decisions/ADR-018-netbox-holds-the-physical-inventory-git-says-what-a-device-i.md) | netbox | Device identity comes from inventory.yaml, hardware and cabling from what hosts and the switch report, placement stays with people in NetBox; diagram plugins are installed on a volume. |
 | ADR-019 | accepted | [Cilium is the pod network of the k3s cluster: native routing, kube-proxy replaced, installed by the k3s role](decisions/ADR-019-cilium-is-the-pod-network-of-the-k3s-cluster-native-routing.md) | k3s | Cilium 1.20 replaces Flannel, k3s' policy controller and kube-proxy on doku-lab; the k3s role owns the chart, Argo CD only what needs a working network |
+| ADR-020 | proposed | [Recovery-critical services run on their own guests outside k3s, behind an edge proxy pair](decisions/ADR-020-recovery-critical-services-run-on-their-own-guests-outside-k.md) | platform | Phase, observability, Forgejo, Authentik and Vaultwarden move to one guest each on Proxmox; an edge proxy pair with a shared address fronts every name outside k3s; Traefik in k3s keeps the names of k3s applications. Narrows ADR-011. |
 
 ## External references
 
@@ -197,7 +198,7 @@ _No commit records. Generate with `harness history sync`._
 - **csi**: ADR-012
 - **dashboard**: TASK-027
 - **database**: ADR-013, ADR-015
-- **decision**: ADR-001, ADR-002, ADR-003, ADR-004, ADR-005, ADR-006, ADR-007, ADR-008, ADR-009, ADR-010, ADR-011, ADR-012, ADR-013, ADR-014, ADR-015, ADR-016, ADR-017
+- **decision**: ADR-001, ADR-002, ADR-003, ADR-004, ADR-005, ADR-006, ADR-007, ADR-008, ADR-009, ADR-010, ADR-011, ADR-012, ADR-013, ADR-014, ADR-015, ADR-016, ADR-017, ADR-020
 - **decisions**: GUIDE-map-decisions
 - **dependencies**: GUIDE-map-dependencies, TASK-003
 - **deployment**: ADR-014, GUIDE-map-deployment
@@ -206,6 +207,7 @@ _No commit records. Generate with `harness history sync`._
 - **dns**: GUIDE-map-network, TASK-022
 - **docker-compose**: TASK-036
 - **documentation**: TASK-029, TASK-035
+- **edge**: ADR-020
 - **etcd**: TASK-018, TASK-021
 - **external**: REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr
 - **flux**: ADR-006
@@ -233,7 +235,7 @@ _No commit records. Generate with `harness history sync`._
 - **ipam**: ADR-016, TASK-023
 - **issue**: ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte
 - **jellyfin**: GUIDE-media-stack, TASK-036
-- **k3s**: ADR-006, ADR-011, ADR-019, GUIDE-map-services, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, TASK-015, TASK-016, TASK-017, TASK-019, TASK-021, TASK-041
+- **k3s**: ADR-006, ADR-011, ADR-019, ADR-020, GUIDE-map-services, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, TASK-015, TASK-016, TASK-017, TASK-019, TASK-021, TASK-041
 - **kubernetes**: ADR-006, ADR-011
 - **layout**: TASK-006
 - **legacy**: ADR-007, INV-legacy-inventory
@@ -264,11 +266,11 @@ _No commit records. Generate with `harness history sync`._
 - **platform**: ARCH-platform
 - **postgresql**: ADR-013, ADR-015, GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, TASK-018, TASK-038
 - **prometheus**: TASK-020
-- **proxmox**: ADR-002, ADR-010, GUIDE-map-infrastructure, INV-new-proxmox-cluster-inventory, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte, TASK-002, TASK-013, TASK-021, TASK-028
+- **proxmox**: ADR-002, ADR-010, ADR-020, GUIDE-map-infrastructure, INV-new-proxmox-cluster-inventory, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte, TASK-002, TASK-013, TASK-021, TASK-028
 - **pve-core**: ADR-010, TASK-013
 - **pve-management**: ADR-009, ADR-010, GUIDE-handoff, INV-pve-management-bootstrap, M001, TASK-007, TASK-008, TASK-040
 - **rebuild**: ARCH-platform, DOC-project-overview
-- **recovery**: TASK-004, TASK-012
+- **recovery**: ADR-020, TASK-004, TASK-012
 - **reference**: DOC-infrastructure-inventory, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr
 - **repository**: TASK-001
 - **roadmap**: GUIDE-map-history, M002, M003, M004, M005, M006, M007, M008, M009, M010, M011, M012, M013, M014
@@ -309,7 +311,7 @@ _No commit records. Generate with `harness history sync`._
 - **netbox**: ADR-018
 - **network**: ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte
 - **orchestration**: ADR-005
-- **platform**: ADR-001, ARCH-platform
+- **platform**: ADR-001, ADR-020, ARCH-platform
 - **proxmox**: ADR-010
 - **pve-management**: ADR-002, ADR-009, INV-pve-management-bootstrap
 - **repository**: ADR-007
