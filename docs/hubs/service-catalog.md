@@ -29,7 +29,7 @@ on <https://argocd.doku-lab.net>.
 | [authentik](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/authentik/) | <https://auth.doku-lab.net> | `authentik` | authentik 2026.8.5 | its own | shared PostgreSQL |
 | [headlamp](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/headlamp/) | <https://headlamp.doku-lab.net> | `headlamp` | headlamp 0.46.0 | Authentik (OpenID Connect) |  |
 | [homepage](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/homepage/) | <https://homepage.doku-lab.net>, <https://home.doku-lab.net> | `homepage` | manifests of this repository | Authentik, in front of the service |  |
-| [ingress](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/ingress/) |  | `cert-manager` | cert-manager v1.21.3 |  |  |
+| [ingress](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/hubble/) | <https://hubble.doku-lab.net> | `cert-manager` | cert-manager v1.21.3 | Authentik, in front of the service |  |
 | [monitoring](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/observability/) | <https://grafana.doku-lab.net> | `monitoring` | victoria-metrics-single 0.52.0, victoria-metrics-alert 0.54.0, kube-state-metrics 9.1.0, loki 7.6.0, alloy 1.16.0, grafana 14.5.0 | Authentik (OpenID Connect) | shared PostgreSQL |
 | [netbox](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/netbox/) | <https://netbox.doku-lab.net> | `netbox` | netbox 8.3.107 | Authentik (OpenID Connect) | shared PostgreSQL |
 | [phase](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/phase/) | <https://phase.doku-lab.net> | `phase` | manifests of this repository | its own | shared PostgreSQL |

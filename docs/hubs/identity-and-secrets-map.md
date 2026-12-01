@@ -34,6 +34,7 @@ with a web interface gets its blueprint in the change that deploys it; every ser
 | [`homelab-grafana.yaml`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/authentik/blueprints/homelab-grafana.yaml) | <https://grafana.doku-lab.net> | OpenID Connect client |
 | [`homelab-headlamp.yaml`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/authentik/blueprints/homelab-headlamp.yaml) | <https://headlamp.doku-lab.net> | OpenID Connect client |
 | [`homelab-homepage.yaml`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/authentik/blueprints/homelab-homepage.yaml) | <https://home.doku-lab.net> | Authentik in front of the service (forward auth) |
+| [`homelab-hubble.yaml`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/authentik/blueprints/homelab-hubble.yaml) | <https://hubble.doku-lab.net> | Authentik in front of the service (forward auth) |
 | [`homelab-media.yaml`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/authentik/blueprints/homelab-media.yaml) | <https://media.doku-lab.net> | Authentik in front of the service (forward auth) |
 | [`homelab-netbox.yaml`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/authentik/blueprints/homelab-netbox.yaml) | <https://netbox.doku-lab.net> | OpenID Connect client |
 | [`homelab-outpost.yaml`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/authentik/blueprints/homelab-outpost.yaml) |  | shared: groups, outpost |

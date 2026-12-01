@@ -41,6 +41,7 @@ Git is the history; milestones and tasks record why and with what evidence. Prog
 | TASK-037 | [TrueNAS under management: metrics in Grafana, apps as code, housekeeping](/tasks/task-037-truenas-under-management-metrics-in-grafana-apps-as-code-hou) | in-progress | M010 | 2026-11-27 |
 | TASK-039 | [Charcoal Titanium: one design system for the services' interfaces](/tasks/task-039-charcoal-titanium-one-design-system-for-the-services-interfa) | in-progress | M010 | 2026-11-27 |
 | TASK-040 | [Home Assistant OS on pve-management: a dedicated VM for home automation](/tasks/task-040-home-assistant-os-on-pve-management-a-dedicated-vm-for-home) | in-progress | M010 | 2026-11-30 |
+| TASK-041 | [Cilium replaces Flannel and kube-proxy on the k3s cluster, with Hubble](/tasks/task-041-cilium-replaces-flannel-and-kube-proxy-on-the-k3s-cluster-wi) | in-progress | M004 | 2026-12-01 |
 <!-- map:tasks:end -->
 
 ## Milestones
