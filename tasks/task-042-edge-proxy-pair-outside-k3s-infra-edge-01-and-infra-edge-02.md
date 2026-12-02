@@ -55,8 +55,8 @@ It is also the front door the next guests of [M015](/milestones/m015-recovery-cr
 - [x] Failover measured: the proxy stopped on the primary, and the primary container restarted.
 - [x] Argo CD still reads Git, and the public tunnel still reaches Git, through the edge.
 - [x] Offline tests in `make edge-check`, in the validation workflow and in the harness verification commands.
-- [ ] Metrics, probes and three alerts live in VictoriaMetrics (in Git; confirmed after the push).
-- [ ] The two containers and the shared address in NetBox (next run of the synchronisation).
+- [x] Metrics, probes and three alerts live in VictoriaMetrics.
+- [x] The two containers, their role and range and the shared address in NetBox.
 - [ ] `homeassistant.doku-lab.net` moved: Home Assistant answers HTTP 400 to a proxy it does not trust; an
       administrator adds `192.168.0.72` and `192.168.0.73` in its settings first
       ([guide](/docs/guides/home-assistant-the-vm-first-sign-in-devices-backups-and-rest)).
@@ -98,10 +98,12 @@ make edge-status
 | Failover, primary container restarted | 150 requests at 0.4 s, none failed; proxy, keepalived and firewall active after the restart | `pct reboot 372` | 2026-12-01 |
 | DNS | `changed=4` on both resolvers; `.20`, `.70` and `.71` answer `.21` for the moved names and `.45` for the k3s names | `make dns-configure`, `dig` | 2026-12-01 |
 | After the switch | every published name answers as before, 16 of them from `.21`; Argo CD's repository server resolves Git to `.21` and reads it, 11 applications Synced and Healthy; Git through the public tunnel: HTTP 200 | `curl`, `kubectl`, `git ls-remote` | 2026-12-01 |
+| Monitoring | `up{job="edge"}` 1 for both containers, the three probes succeed, certificates end in 89.9 days on both; `EdgeDown`, `EdgeNotRedundant`, `EdgeCertificateExpiring` loaded and healthy, nothing firing | VictoriaMetrics, vmalert, after `89e86ce` | 2026-12-01 |
+| NetBox | first run refused: the new ranges overlapped the old `.70-.79` (ranges were matched by both ends); now matched by their first address, so the old range is shortened. `applied: 8 to create, 21 to update, nothing deleted`, second plan empty | `netbox-autosync`, `make netbox-plan` | 2026-12-01 |
+| Map generator | `make wiki-check` failed since the Hubble source joined the `ingress` application (the first folder in alphabetical order described it); it now prefers the application's own folder | `make wiki-check` PASS | 2026-12-01 |
 
 ## Completion summary
 
-Remaining: confirm the edge metrics, probes and alerts after the push and the two containers in NetBox; the
-operator adds `192.168.0.72` and `192.168.0.73` to Home Assistant's trusted proxies, then `homeassistant` moves
+Remaining: the operator adds `192.168.0.72` and `192.168.0.73` to Home Assistant's trusted proxies, then `homeassistant` moves
 (two lines, in `ansible/vars/edge.yml` and `ansible/vars/dns.yml`); remove and prune the idle k3s routes after a
 few days; decide on a tunnel connector on the edge; `media` moves with Authentik.
