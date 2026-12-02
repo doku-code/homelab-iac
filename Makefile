@@ -1605,11 +1605,28 @@ wiki-deploy:
 	$(call ARGOCD_WAIT,wiki)
 
 # ─────────────────────────────────────────────
-# Vaultwarden, the password manager (TASK-032): one pinned container on k3s, vault in the shared PostgreSQL.
+# Vaultwarden, the password manager (TASK-032), in its own container outside k3s (ADR-020, TASK-044):
+# mgmt-vault-01, the publisher's pinned image under Podman, vault in the shared PostgreSQL. The edge proxy pair
+# serves https://vault.doku-lab.net (ansible/vars/edge.yml). Order of a first deployment:
+#   make vaultwarden-plan VAULTWARDEN_ALLOCATION_REVIEWED=yes VAULTWARDEN_NEW_STATE=yes
+#   make vaultwarden-apply VAULTWARDEN_APPLY_APPROVED=yes VAULTWARDEN_PLAN_SHA256=<printed by the plan>
+#   make vaultwarden-hostkeys
+#   scripts/secrets.py run /postgresql -- make vaultwarden-configure VAULTWARDEN_CONFIGURE_APPROVED=yes
 # ─────────────────────────────────────────────
-.PHONY: vaultwarden-check vaultwarden-secrets vaultwarden-deploy
 
+VAULTWARDEN_DIR := terraform/stacks/vaultwarden
+VAULTWARDEN_PLAN := vaultwarden.tfplan
+
+.PHONY: vaultwarden-check vaultwarden-secrets vaultwarden-plan vaultwarden-apply vaultwarden-hostkeys vaultwarden-configure
+
+# Offline only: no credentials, no backend, mocked provider.
 vaultwarden-check:
+	@set -euo pipefail; d="$(DEPLOY_RUNNER_CHECK_DATA)/vaultwarden"; mkdir -p "$$d"; \
+	$(TOFU) -chdir=$(VAULTWARDEN_DIR) fmt -check -recursive; \
+	TF_DATA_DIR="$$d" $(TOFU) -chdir=$(VAULTWARDEN_DIR) init -backend=false -input=false -lockfile=readonly -no-color >/dev/null; \
+	TF_DATA_DIR="$$d" $(TOFU) -chdir=$(VAULTWARDEN_DIR) validate -no-color >/dev/null; \
+	TF_DATA_DIR="$$d" $(TOFU) -chdir=$(VAULTWARDEN_DIR) test -no-color | tail -n 1
+	$(ANSIBLE) ansible/playbooks/configure-vaultwarden.yml --syntax-check -i ansible/inventories/homelab.yml
 	$(VENV)/bin/python tests/vaultwarden.py
 
 # Creates the database password when it is missing (never shown, never replaced).
@@ -1617,18 +1634,45 @@ vaultwarden-secrets:
 	@test "$(VAULTWARDEN_SECRETS_APPROVED)" = yes || (echo "Approve the creation of the missing Vaultwarden secret with VAULTWARDEN_SECRETS_APPROVED=yes" >&2; exit 1)
 	scripts/ensure-secrets.py /postgresql PG_APP_VAULTWARDEN_PASSWORD
 
-# Writes the database address with its password into the Secret (environment only, never printed), then hands
-# Vaultwarden to Argo CD and waits until it is in sync and healthy.
-#   scripts/secrets.py run /postgresql -- make vaultwarden-deploy VAULTWARDEN_DEPLOY_APPROVED=yes
-vaultwarden-deploy:
-	@test "$(VAULTWARDEN_DEPLOY_APPROVED)" = yes || (echo "Approve the Vaultwarden deployment with VAULTWARDEN_DEPLOY_APPROVED=yes" >&2; exit 1)
+vaultwarden-plan:
+	@test "$(VAULTWARDEN_ALLOCATION_REVIEWED)" = yes || (echo "Confirm the allocation in $(VAULTWARDEN_DIR)/terraform.tfvars, then set VAULTWARDEN_ALLOCATION_REVIEWED=yes" >&2; exit 1)
+	$(MGMT_REQUIRE_SOURCE)
+	@test -f "$(VAULTWARDEN_DIR)/terraform.tfvars" || (echo "Create the private $(VAULTWARDEN_DIR)/terraform.tfvars from terraform.tfvars.example" >&2; exit 1)
+	@test -f "$(VAULTWARDEN_DIR)/terraform.tfstate" || test "$(VAULTWARDEN_NEW_STATE)" = yes || (echo "No $(VAULTWARDEN_DIR)/terraform.tfstate here. Only the first creation starts from an empty state (VAULTWARDEN_NEW_STATE=yes); otherwise copy the state from the workstation that holds it." >&2; exit 1)
+	@test ! -e "$(VAULTWARDEN_DIR)/$(VAULTWARDEN_PLAN)" || mv -f "$(VAULTWARDEN_DIR)/$(VAULTWARDEN_PLAN)" "$(VAULTWARDEN_DIR)/vaultwarden.previous.tfplan"
+	$(TOFU) -chdir=$(VAULTWARDEN_DIR) init -input=false -lockfile=readonly
+	$(call MGMT_RUN,$(TOFU) -chdir=$(VAULTWARDEN_DIR) plan -input=false -out=$(VAULTWARDEN_PLAN))
+	$(call NETBOX_ALLOCATION,vaultwarden,$(VAULTWARDEN_PLAN))
+	@shasum -a 256 "$(VAULTWARDEN_DIR)/$(VAULTWARDEN_PLAN)"
+
+# Mutates the doku-lab cluster (mgmt-vault-01): only with explicit approval of the exact saved plan.
+vaultwarden-apply:
+	@test "$(VAULTWARDEN_APPLY_APPROVED)" = yes || (echo "Explicit approval of the exact saved plan required: VAULTWARDEN_APPLY_APPROVED=yes" >&2; exit 1)
+	@test -n "$(VAULTWARDEN_PLAN_SHA256)" || (echo "Supply VAULTWARDEN_PLAN_SHA256 as printed by make vaultwarden-plan" >&2; exit 1)
+	$(MGMT_REQUIRE_SOURCE)
+	@printf '%s  %s\n' '$(VAULTWARDEN_PLAN_SHA256)' '$(VAULTWARDEN_DIR)/$(VAULTWARDEN_PLAN)' | shasum -a 256 -c
+	$(call MGMT_RUN,$(TOFU) -chdir=$(VAULTWARDEN_DIR) apply -input=false $(VAULTWARDEN_PLAN))
+	@mv -f "$(VAULTWARDEN_DIR)/$(VAULTWARDEN_PLAN)" "$(VAULTWARDEN_DIR)/vaultwarden.applied.tfplan"
+	@chmod 0600 "$(VAULTWARDEN_DIR)/terraform.tfstate"
+	@echo "State updated locally: $(VAULTWARDEN_DIR)/terraform.tfstate (this workstation only, never in Git)"
+
+vaultwarden-hostkeys:
+	@set -euo pipefail; \
+	$(TOFU) -chdir=$(VAULTWARDEN_DIR) output -json ansible_inventory | \
+	jq -r '{"pve-management":"192.168.0.10","pve-core":"192.168.0.11","pve-infra":"192.168.0.12","pve-compute":"192.168.0.14","pve-lab":"192.168.0.16"} as $$pve | .all.children.vaultwarden.hosts | to_entries[] | "\($$pve[.value.proxmox_node]) \(.value.vm_id) \(.value.ansible_host)"' | \
+	while read -r node vmid ip; do scripts/pin-guest-hostkey.sh "$$node" "$$vmid" "$$ip"; done
+
+# Installs Podman and the service with its firewall. The database password comes from the environment only
+# (never printed, written root-only in the container):
+#   scripts/secrets.py run /postgresql -- make vaultwarden-configure VAULTWARDEN_CONFIGURE_APPROVED=yes
+# VAULTWARDEN_ANSIBLE_ARGS passes extra arguments to ansible-playbook, e.g. --check.
+vaultwarden-configure:
+	@test "$(VAULTWARDEN_CONFIGURE_APPROVED)" = yes || (echo "Approve configuration of the password manager's container with VAULTWARDEN_CONFIGURE_APPROVED=yes" >&2; exit 1)
 	@test -n "$${PG_APP_VAULTWARDEN_PASSWORD:-}" || { echo "Set PG_APP_VAULTWARDEN_PASSWORD in the environment (store path /postgresql; make vaultwarden-secrets creates it)" >&2; exit 1; }
-	@kubectl --context doku-lab create namespace vaultwarden --dry-run=client -o yaml | kubectl --context doku-lab apply -f - >/dev/null
-	@set -euo pipefail; kubectl --context doku-lab -n vaultwarden create secret generic vaultwarden-secrets --dry-run=client -o yaml \
-	  --from-env-file=<(printf 'database-url=postgresql://vaultwarden:%s@192.168.0.60:5432/vaultwarden?sslmode=require\n' "$$PG_APP_VAULTWARDEN_PASSWORD") \
-	  | kubectl --context doku-lab apply -f - >/dev/null; echo "secret/vaultwarden-secrets applied"
-	kubectl --context doku-lab apply -f services/argocd/apps/vaultwarden.yaml
-	$(call ARGOCD_WAIT,vaultwarden)
+	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
+	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/vaultwarden-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
+	$(TOFU) -chdir=$(VAULTWARDEN_DIR) output -json ansible_inventory > "$$inventory"; \
+	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-vaultwarden.yml --diff $(VAULTWARDEN_ANSIBLE_ARGS)
 
 # Site name, Git storage and sign-in through Authentik, written through the wiki's API as its local
 # administrator; then one pull of the whole tree. Changes only what differs.

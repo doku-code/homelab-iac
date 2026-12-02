@@ -21,6 +21,8 @@ edge_sites:
     lan_only: true
     paths:
       - {prefix: /service, backend: "http://192.168.0.38:8000", strip: true}
+  # The password manager on mgmt-vault-01 (terraform/stacks/vaultwarden).
+  - {name: vault, backend: "http://192.168.0.31:8080", lan_only: true, hsts: true}
   # Hosted on TrueNAS; git and cloud are also what the public tunnel publishes.
   - {name: git, backend: "http://192.168.0.13:30142"}
   - {name: cloud, backend: "http://192.168.0.13:30027", hsts: true}

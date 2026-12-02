@@ -171,7 +171,10 @@ These need the operator at the keyboard (logins, tokens); do them once, in this 
   Jellyfin, Seerr, Home Assistant and Phase are there: they answer while the cluster is down. Routes:
   `ansible/vars/edge.yml`, then `scripts/secrets.py run /ingress -- make edge-configure EDGE_CONFIGURE_APPROVED=yes`
   (no restart); state: `make edge-status`. The root's state is on this workstation only, like the others.
-  Home Assistant and Phase joined on 2026-12-02 (18 names). The old routes in `services/ingress` are removed.
+  Home Assistant, Phase and Vaultwarden joined on 2026-12-02 (19 names). **Vaultwarden** runs in its own
+  container `mgmt-vault-01` (CT 309, `192.168.0.31`, `pve-compute`; Podman, vault in the shared PostgreSQL;
+  [TASK-044](../tasks/TASK-044-vaultwarden-in-its-own-container-mgmt-vault-01-behind-the-ed.md)): redeploy with
+  `scripts/secrets.py run /postgresql -- make vaultwarden-configure VAULTWARDEN_CONFIGURE_APPROVED=yes`. The old routes in `services/ingress` are removed.
   **The public tunnel's connector (cloudflared) runs on both edge containers** since 2026-12-02, with the token
   of the store path `/ingress`: public Git and cloud no longer pass through k3s.
 - **NetBox deployed** 2026-11-18 ([TASK-023](../tasks/TASK-023-netbox-on-k3s-initial-inventory-reconciliation-and-ansible-i.md),

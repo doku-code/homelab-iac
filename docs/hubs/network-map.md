@@ -67,7 +67,7 @@ is the file that names the host for Traefik.
 | `seerr.doku-lab.net` | 192.168.0.21 |  | [`services/media/access.yaml`](../../services/media/access.yaml) |
 | `switch.doku-lab.net` | 192.168.0.21 |  |  |
 | `truenas.doku-lab.net` | 192.168.0.21 |  |  |
-| `vault.doku-lab.net` | 192.168.0.45 | Traefik on k3s (shared address) | [`services/vaultwarden/vaultwarden.yaml`](../../services/vaultwarden/vaultwarden.yaml) |
+| `vault.doku-lab.net` | 192.168.0.21 |  |  |
 | `wiki.doku-lab.net` | 192.168.0.45 | Traefik on k3s (shared address) | [`services/wiki/access.yaml`](../../services/wiki/access.yaml) |
 | `windmill.doku-lab.net` | 192.168.0.45 | Traefik on k3s (shared address) | [`services/windmill/access.yaml`](../../services/windmill/access.yaml) |
 <!-- map:names:end -->

@@ -54,6 +54,7 @@ The verification commands of [`harness.yaml`](../../harness.yaml): all offline, 
 | `truenas-check` |  |
 | `theme-check` | The NAS's apps as files, placeholders for secrets, gated apply; offline |
 | `edge-check` | OpenTofu root edge (fmt, validate, mocked tofu test), playbook syntax, routes matching the DNS answers, certificate, firewall, shared address and Make guard tests; offline |
+| `vaultwarden-check` | OpenTofu root vaultwarden (fmt, validate, mocked tofu test), playbook syntax, the service's unit, firewall, edge route and Make guard tests; offline |
 | `media-check` | OpenTofu root media (fmt, validate, mocked tofu test), playbook syntax, Compose project, NAS protection, firewall, routes and Make guard tests; offline |
 | `home-assistant-check` | Home Assistant OS root, pinned image, guest network script and Make guards; offline |
 | `phase-check` | OpenTofu root phase (fmt, validate, mocked tofu test), its playbook, the Compose project, the edge route and Make guards, and scripts/secrets.py with fake stores (workstation only; needs age) |

@@ -1,0 +1,18 @@
+# Copy to terraform.tfvars (git-ignored).
+proxmox_endpoint = "https://192.168.0.10:8006/"
+
+container = {
+  node    = "pve-compute"
+  vm_id   = 309
+  name    = "mgmt-vault-01"
+  ipv4    = "192.168.0.31/24"
+  cores   = 1
+  memory  = 512
+  swap    = 256
+  disk_gb = 6
+}
+
+template = {
+  url    = "http://download.proxmox.com/images/system/debian-13-standard_13.6-1_amd64.tar.zst"
+  sha512 = "4c0c27ca6ceab5ef0b84db57825a00f26157ef1854bafe97297813e1cbe8ecb8cc9c453cab6b3b0efe1ba193a50c47ece1e41d950e411b8730b835b71e9e754b"
+}

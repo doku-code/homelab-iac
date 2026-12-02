@@ -1,0 +1,19 @@
+#!/usr/sbin/nft -f
+# Managed by Ansible (role vaultwarden). Everything out; in: SSH from the LAN, the service from the edge proxy
+# pair and the workstation. The container image uses this container's network, so these rules are the whole firewall.
+flush ruleset
+
+table inet filter {
+  chain input {
+    type filter hook input priority filter; policy drop;
+    iif lo accept
+    ct state established,related accept
+    ct state invalid drop
+    meta l4proto { icmp, ipv6-icmp } accept
+    ip saddr {{ vaultwarden_lan }} tcp dport 22 accept
+    ip saddr { {{ vaultwarden_clients | join(', ') }} } tcp dport {{ vaultwarden_port }} accept
+  }
+  chain forward {
+    type filter hook forward priority filter; policy drop;
+  }
+}

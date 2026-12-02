@@ -1536,6 +1536,10 @@
         {
           "from": "TASK-043",
           "field": "related_decisions"
+        },
+        {
+          "from": "TASK-044",
+          "field": "related_decisions"
         }
       ]
     },
@@ -1946,6 +1950,10 @@
         },
         {
           "from": "TASK-043",
+          "field": "related_decisions"
+        },
+        {
+          "from": "TASK-044",
           "field": "related_decisions"
         }
       ]
@@ -5307,7 +5315,8 @@
       "relations": {
         "related_tasks": [
           "TASK-042",
-          "TASK-043"
+          "TASK-043",
+          "TASK-044"
         ],
         "related_decisions": [
           "ADR-020",
@@ -5327,6 +5336,10 @@
         },
         {
           "from": "TASK-043",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-044",
           "field": "milestone"
         }
       ]
@@ -8444,6 +8457,10 @@
         {
           "from": "TASK-043",
           "field": "depends_on"
+        },
+        {
+          "from": "TASK-044",
+          "field": "depends_on"
         }
       ]
     },
@@ -8513,6 +8530,78 @@
         "related_tests": [
           "tests/phase-vm.py",
           "terraform/stacks/phase/tests/phase.tftest.hcl",
+          "tests/edge.py"
+        ],
+        "milestone": [
+          "M015"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "M015",
+          "field": "related_tasks"
+        }
+      ]
+    },
+    {
+      "id": "TASK-044",
+      "title": "Vaultwarden in its own container: mgmt-vault-01 behind the edge pair",
+      "summary": "The password manager leaves k3s: the pinned image under Podman in an unprivileged container, vault still in the shared PostgreSQL, served by the edge proxy pair (ADR-020).",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "in-progress",
+      "path": "tasks/TASK-044-vaultwarden-in-its-own-container-mgmt-vault-01-behind-the-ed.md",
+      "tags": [
+        "vaultwarden",
+        "podman",
+        "edge",
+        "recovery"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "medium",
+      "milestone": "M015",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Vaultwarden in its own container: mgmt-vault-01 behind the edge pair",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related_decisions": [
+          "ADR-020",
+          "ADR-015"
+        ],
+        "depends_on": [
+          "TASK-042"
+        ],
+        "related_implementations": [
+          "terraform/stacks/vaultwarden/main.tf",
+          "terraform/stacks/vaultwarden/variables.tf",
+          "ansible/roles/vaultwarden/tasks/main.yml",
+          "ansible/roles/vaultwarden/templates/vaultwarden.container.j2",
+          "ansible/roles/vaultwarden/templates/firewall.nft.j2",
+          "ansible/playbooks/configure-vaultwarden.yml",
+          "ansible/vars/edge.yml",
+          "ansible/vars/dns.yml",
+          "ansible/roles/patroni_postgresql/defaults/main.yml",
+          "Makefile"
+        ],
+        "related_tests": [
+          "tests/vaultwarden.py",
+          "terraform/stacks/vaultwarden/tests/vaultwarden.tftest.hcl",
           "tests/edge.py"
         ],
         "milestone": [
@@ -8655,7 +8744,8 @@
       "TASK-040",
       "TASK-041",
       "TASK-042",
-      "TASK-043"
+      "TASK-043",
+      "TASK-044"
     ]
   },
   "by_tag": {
@@ -8824,7 +8914,8 @@
       "ADR-020",
       "M015",
       "TASK-042",
-      "TASK-043"
+      "TASK-043",
+      "TASK-044"
     ],
     "etcd": [
       "TASK-018",
@@ -9098,6 +9189,9 @@
     "platform": [
       "ARCH-platform"
     ],
+    "podman": [
+      "TASK-044"
+    ],
     "postgresql": [
       "ADR-013",
       "ADR-015",
@@ -9147,7 +9241,8 @@
       "TASK-004",
       "TASK-012",
       "TASK-042",
-      "TASK-043"
+      "TASK-043",
+      "TASK-044"
     ],
     "reference": [
       "DOC-infrastructure-inventory",
@@ -9248,7 +9343,8 @@
       "TASK-038"
     ],
     "vaultwarden": [
-      "TASK-032"
+      "TASK-032",
+      "TASK-044"
     ],
     "victoriametrics": [
       "TASK-034"

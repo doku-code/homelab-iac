@@ -25,7 +25,7 @@ adguard_rewrites:
   - {domain: truenas.doku-lab.net, answer: 192.168.0.21}
   - {domain: cloud.doku-lab.net, answer: 192.168.0.21}
   - {domain: pve-lab.doku-lab.net, answer: 192.168.0.21}
-  - {domain: vault.doku-lab.net, answer: 192.168.0.45}
+  - {domain: vault.doku-lab.net, answer: 192.168.0.21}
   - {domain: git.doku-lab.net, answer: 192.168.0.21}
   - {domain: pbs.doku-lab.net, answer: 192.168.0.21}
   - {domain: dropper.doku-lab.net, answer: 192.168.0.21}

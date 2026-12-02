@@ -54,7 +54,7 @@ def test_templates():
     firewall = render("firewall.nft.j2")
     members = ", ".join(MEMBERS.values())
     assert f"ip saddr {{ {members} }} tcp dport {{ 2379, 2380, 5432, 8008 }} accept" in firewall
-    assert "ip saddr { 192.168.0.40/29, 192.168.0.48/31, 192.168.0.82/31, 192.168.0.84/31, 192.168.0.38/32 } tcp dport 5432 accept" in firewall, \
+    assert "ip saddr { 192.168.0.40/29, 192.168.0.48/31, 192.168.0.82/31, 192.168.0.84/31, 192.168.0.38/32, 192.168.0.31/32, 192.168.0.54/31 } tcp dport 5432 accept" in firewall, \
         "k3s nodes, the media containers with a database and the secret store's VM"
     assert "tcp dport { 2379, 2380, 5432, 8008 } drop" in firewall and "flush ruleset" not in firewall
 
@@ -80,7 +80,8 @@ def test_templates():
     clients = [rule for rule in network if "sameuser" in rule and "192.168.0." in rule]
     assert clients == ["hostssl sameuser +app 192.168.0.40/29 scram-sha-256", "hostssl sameuser +app 192.168.0.48/31 scram-sha-256",
                        "hostssl sameuser +app 192.168.0.82/31 scram-sha-256", "hostssl sameuser +app 192.168.0.84/31 scram-sha-256",
-                       "hostssl sameuser +app 192.168.0.38/32 scram-sha-256"]
+                       "hostssl sameuser +app 192.168.0.38/32 scram-sha-256", "hostssl sameuser +app 192.168.0.31/32 scram-sha-256",
+                       "hostssl sameuser +app 192.168.0.54/31 scram-sha-256"]
     assert {tuple(rule.split()[1:3]) for rule in network} == {
         ("replication", "replicator"), ("postgres", "rewinder"), ("sameuser", "+app")}
     # A further database of an application (the Arr tools' logs) is opened to its own role only, by name.

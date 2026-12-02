@@ -1,0 +1,18 @@
+---
+# Vaultwarden in its own container outside k3s (ADR-020): the publisher's image, pinned, run by Podman as a
+# systemd service (quadlet). Same release and database as the deployment in k3s it replaced.
+vaultwarden_image: docker.io/vaultwarden/server:1.37.2
+vaultwarden_domain: https://vault.doku-lab.net
+vaultwarden_port: 8080
+vaultwarden_data: /var/lib/vaultwarden
+# The image's unprivileged user; the signing key and the attachments belong to it.
+vaultwarden_uid: 1000
+vaultwarden_gid: 1000
+# The shared PostgreSQL (ADR-015), through its virtual address.
+vaultwarden_database_host: 192.168.0.60
+vaultwarden_database_name: vaultwarden
+vaultwarden_database_user: vaultwarden
+vaultwarden_database_password: "{{ lookup('ansible.builtin.env', 'PG_APP_VAULTWARDEN_PASSWORD') }}"
+# Who may reach the service: the edge proxy pair and the workstation. People use https://vault.doku-lab.net.
+vaultwarden_lan: 192.168.0.0/24
+vaultwarden_clients: [192.168.0.72, 192.168.0.73, 192.168.0.39]

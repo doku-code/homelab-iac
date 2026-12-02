@@ -47,6 +47,7 @@ listed here describe guests that are gone: never apply them.
 | [`terraform/stacks/dns`](../../terraform/stacks/dns) | dns-01, dns-02 | `make dns-check`, `make dns-plan`, `make dns-apply`, `make dns-configure` | [`configure-dns.yml`](../../ansible/playbooks/configure-dns.yml) |
 | [`terraform/stacks/edge`](../../terraform/stacks/edge) |  | `make edge-check`, `make edge-plan`, `make edge-apply`, `make edge-configure` | [`configure-edge.yml`](../../ansible/playbooks/configure-edge.yml) |
 | [`terraform/stacks/phase`](../../terraform/stacks/phase) |  | `make phase-check`, `make phase-plan`, `make phase-apply`, `make phase-configure` | [`configure-phase.yml`](../../ansible/playbooks/configure-phase.yml) |
+| [`terraform/stacks/vaultwarden`](../../terraform/stacks/vaultwarden) |  | `make vaultwarden-check`, `make vaultwarden-plan`, `make vaultwarden-apply`, `make vaultwarden-configure` | [`configure-vaultwarden.yml`](../../ansible/playbooks/configure-vaultwarden.yml) |
 | [`terraform/stacks/media`](../../terraform/stacks/media) | jellyfin, seerr, radarr, sonarr, prowlarr | `make media-check`, `make media-plan`, `make media-apply`, `make media-configure` | [`configure-media.yml`](../../ansible/playbooks/configure-media.yml) |
 | [`terraform/stacks/home-assistant`](../../terraform/stacks/home-assistant) | home-assistant-01 | `make home-assistant-check`, `make home-assistant-plan`, `make home-assistant-apply` |  |
 <!-- map:roots:end -->
@@ -70,7 +71,6 @@ changes: it writes the Secrets from the secret store, then hands the application
 | [monitoring](../../services/argocd/apps/monitoring.yaml) | [`services/observability`](../../services/observability) | `make observability-deploy` | `/`, `/monitoring`, `/postgresql`, `/authentik`, `/switch`, `/truenas` |
 | [netbox](../../services/argocd/apps/netbox.yaml) | [`services/netbox`](../../services/netbox) | `make netbox-deploy` | `/netbox`, `/postgresql`, `/authentik` |
 | [storage](../../services/argocd/apps/storage.yaml) | [`services/storage`](../../services/storage) | nothing: Argo CD needs no Secret for it |  |
-| [vaultwarden](../../services/argocd/apps/vaultwarden.yaml) | [`services/vaultwarden`](../../services/vaultwarden) | `make vaultwarden-deploy` | `/postgresql` |
 | [wiki](../../services/argocd/apps/wiki.yaml) | [`services/wiki`](../../services/wiki) | `make wiki-deploy` | `/wiki`, `/postgresql` |
 | [windmill](../../services/argocd/apps/windmill.yaml) | [`services/windmill`](../../services/windmill) | `make windmill-deploy` | `/postgresql` |
 <!-- map:applications:end -->

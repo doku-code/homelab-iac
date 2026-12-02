@@ -49,7 +49,7 @@ address_roles:
 # "role" ties a range to the machines that use it (an IPAM role with the slug of the machine role).
 ranges:
   - {start: 192.168.0.40, end: 192.168.0.49, role: k3s-server, description: "k3s nodes (VMIDs 310-349)"}
-  - {start: 192.168.0.50, end: 192.168.0.59, role: storage, description: "Storage VMs (VMIDs 350-359)"}
+  - {start: 192.168.0.50, end: 192.168.0.53, role: storage, description: "Storage VMs (VMIDs 350-353)"}
   - {start: 192.168.0.60, end: 192.168.0.69, role: postgresql, description: "PostgreSQL: .60 virtual IP, .61-.69 members (VMIDs 360-369)"}
   - {start: 192.168.0.70, end: 192.168.0.71, role: dns, description: "DNS VMs (VMIDs 370-371); their shared address is 192.168.0.20"}
   - {start: 192.168.0.72, end: 192.168.0.79, role: edge, description: "Edge proxy containers (VMIDs 372-379); their shared address is 192.168.0.21"}
@@ -87,6 +87,7 @@ roles:
   - {name: DNS, slug: dns, color: 9c27b0}
   - {name: Edge proxy, slug: edge, color: 673ab7}
   - {name: Secret store, slug: secrets, color: f44336}
+  - {name: Password manager, slug: vault, color: ff9800}
   - {name: Media, slug: media, color: e91e63}
   - {name: Home automation, slug: home-assistant, color: 03a9f4}
   - {name: Deployment runner, slug: deploy-runner, color: ffc107}
@@ -416,6 +417,7 @@ iac_roots:
   - {root: dns, group: dns, role: dns, platform: debian-13}
   - {root: edge, group: edge, role: edge, platform: debian-13}
   - {root: phase, group: phase, role: secrets, platform: debian-13}
+  - {root: vaultwarden, group: vaultwarden, role: vault, platform: debian-13}
   - {root: media, group: media, role: media, platform: debian-13}
   - {root: home-assistant, group: home_assistant, role: home-assistant, platform: home-assistant-os}
 
@@ -499,6 +501,16 @@ config_contexts:
         vmid_range: [308, 308]
         proxmox_hosts: [pve-management, pve-core, pve-infra, pve-lab, pve-compute]
         minimum: {cores: 2, memory_mb: 3072, disk_gb: 16}
+  - name: role-vault
+    description: "Provisioning rules of the password manager's container (terraform/stacks/vaultwarden)"
+    roles: [vault]
+    data:
+      provisioning:
+        opentofu_root: terraform/stacks/vaultwarden
+        ansible_group: vaultwarden
+        vmid_range: [309, 309]
+        proxmox_hosts: [pve-management, pve-core, pve-infra, pve-lab, pve-compute]
+        minimum: {cores: 1, memory_mb: 512, disk_gb: 6}
   - name: role-media
     description: "Provisioning rules of media VMs (terraform/stacks/media)"
     roles: [media]
@@ -534,6 +546,8 @@ services:
     - {name: Health and metrics, protocol: tcp, ports: [8082], description: "LAN only"}
   secrets:
     - {name: Phase Console, protocol: tcp, ports: [3000, 8000], description: "phase.doku-lab.net through the edge proxy pair, LAN only; frontend and API, reachable from the edge containers and the workstation"}
+  vault:
+    - {name: Vaultwarden, protocol: tcp, ports: [8080], description: "vault.doku-lab.net through the edge proxy pair, LAN only"}
   storage:
     - {name: NFS, protocol: tcp, ports: [2049]}
   home-assistant:

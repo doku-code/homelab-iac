@@ -8,7 +8,7 @@ priority: high
 created: 2026-12-01
 updated: 2026-12-01
 tags: [recovery, edge, proxmox]
-related_tasks: [TASK-042, TASK-043]
+related_tasks: [TASK-042, TASK-043, TASK-044]
 related_decisions: [ADR-020, ADR-011, ADR-015, ADR-017]
 related: []
 depends_on: []
@@ -31,7 +31,7 @@ In scope, in this order:
 3. VictoriaMetrics, vmalert, Alertmanager, Loki and Grafana on `infra-observability-01` (VM).
 4. Forgejo on `mgmt-git-01` (container), from the TrueNAS app.
 5. Authentik on `infra-identity-01` (VM, Compose); `media.doku-lab.net` moves to the edge with it.
-6. Vaultwarden on `mgmt-vault-01` (container).
+6. Vaultwarden on `mgmt-vault-01` (container) ([TASK-044](../tasks/TASK-044-vaultwarden-in-its-own-container-mgmt-vault-01-behind-the-ed.md)).
 
 Out of scope:
 
@@ -56,7 +56,7 @@ Out of scope:
 - [ ] Metrics, logs, alerts and dashboards outside k3s.
 - [ ] Forgejo on a Proxmox guest under IaC.
 - [ ] Authentik outside k3s.
-- [ ] Vaultwarden outside k3s.
+- [x] Vaultwarden outside k3s.
 - [ ] With the three k3s servers stopped, every service above answers under its name.
 
 ## Verification evidence
@@ -65,6 +65,7 @@ Out of scope:
 |-----------|-----------------|--------|------|
 | Edge pair | see TASK-042 | 16 names served from `192.168.0.21`; failover measured | 2026-12-01 |
 | Phase | see TASK-043 | served from `mgmt-secrets-01` through the edge since 2026-12-02; reads verified; the proof with the cluster stopped is still owed | 2026-12-02 |
+| Vaultwarden | see TASK-044 | served from `mgmt-vault-01` through the edge since 2026-12-02 | 2026-12-02 |
 | Others | | not verified | |
 
 ## Completion summary

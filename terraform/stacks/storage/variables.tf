@@ -24,8 +24,8 @@ variable "profile" {
     error_message = "The shared storage VM lives on pve-compute (its 2 TB NVMe, storage lab-vms; operator decision 2026-11-24) or on pve-core, where it was built."
   }
   validation {
-    condition     = var.profile.vm_id >= 350 && var.profile.vm_id <= 359 && can(regex("^192\\.168\\.0\\.5[0-9]/24$", var.profile.ipv4))
-    error_message = "Storage VMs use VMIDs 350-359 and static 192.168.0.50-59/24."
+    condition     = var.profile.vm_id >= 350 && var.profile.vm_id <= 353 && can(regex("^192\\.168\\.0\\.5[0-3]/24$", var.profile.ipv4))
+    error_message = "Storage VMs use VMIDs 350-353 and static 192.168.0.50-53/24; 354-359 and .54-.59 belong to the infrastructure services outside k3s (ADR-020)."
   }
   validation {
     condition     = var.profile.cores >= 1 && var.profile.memory >= 1024 && var.profile.os_disk_gb >= 10 && var.profile.data_disk_gb >= 50 && var.profile.data_disk_gb <= 700

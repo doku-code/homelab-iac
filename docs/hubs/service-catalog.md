@@ -32,7 +32,6 @@ on <https://argocd.doku-lab.net>.
 | [monitoring](../../services/observability) | <https://grafana.doku-lab.net> | `monitoring` | victoria-metrics-single 0.52.0, victoria-metrics-alert 0.54.0, kube-state-metrics 9.1.0, loki 7.6.0, alloy 1.16.0, grafana 14.5.0 | Authentik (OpenID Connect) | shared PostgreSQL |
 | [netbox](../../services/netbox) | <https://netbox.doku-lab.net> | `netbox` | netbox 8.3.107 | Authentik (OpenID Connect) | shared PostgreSQL |
 | [storage](../../services/storage) |  | `kube-system` | csi-driver-nfs 4.13.6 |  |  |
-| [vaultwarden](../../services/vaultwarden) | <https://vault.doku-lab.net> | `vaultwarden` | manifests of this repository | its own | shared PostgreSQL |
 | [wiki](../../services/wiki) | <https://wiki.doku-lab.net> | `wiki` | wiki 3.5.0 | Authentik (OpenID Connect) | shared PostgreSQL |
 | [windmill](../../services/windmill) | <https://windmill.doku-lab.net> | `windmill` | windmill 4.0.324 | Authentik (OpenID Connect) | shared PostgreSQL |
 <!-- map:services:end -->

@@ -1,0 +1,88 @@
+---
+- name: Check that the database password is in the environment
+  ansible.builtin.assert:
+    that:
+      - vaultwarden_database_password | length >= 16
+    fail_msg: "PG_APP_VAULTWARDEN_PASSWORD missing (store path /postgresql; make vaultwarden-secrets creates it)"
+    quiet: true
+  no_log: true
+
+- name: Install Podman and the firewall
+  ansible.builtin.apt:
+    name: [podman, nftables, ca-certificates, curl]
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Write the firewall
+  ansible.builtin.template:
+    src: firewall.nft.j2
+    dest: /etc/nftables.conf
+    owner: root
+    group: root
+    mode: "0600"
+    validate: /usr/sbin/nft -c -f %s
+  notify: Reload the firewall
+
+- name: Start the firewall at boot
+  ansible.builtin.systemd_service:
+    name: nftables
+    enabled: true
+    state: started
+
+- name: Create the data directory
+  ansible.builtin.file:
+    path: "{{ vaultwarden_data }}"
+    state: directory
+    owner: "{{ vaultwarden_uid }}"
+    group: "{{ vaultwarden_gid }}"
+    mode: "0700"
+
+- name: Create the settings directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - /etc/vaultwarden
+    - /etc/containers/systemd
+
+- name: Write the database address with its password
+  ansible.builtin.copy:
+    dest: /etc/vaultwarden/vaultwarden.env
+    content: |
+      DATABASE_URL=postgresql://{{ vaultwarden_database_user }}:{{ vaultwarden_database_password }}@{{ vaultwarden_database_host }}:5432/{{ vaultwarden_database_name }}?sslmode=require
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  notify: Restart Vaultwarden
+
+- name: Describe the service to systemd
+  ansible.builtin.template:
+    src: vaultwarden.container.j2
+    dest: /etc/containers/systemd/vaultwarden.container
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart Vaultwarden
+
+# A quadlet's unit is generated at daemon-reload and cannot be "enabled": its [Install] section starts it at boot.
+- name: Start Vaultwarden
+  ansible.builtin.systemd_service:
+    name: vaultwarden
+    state: started
+    daemon_reload: true
+
+- name: Apply changed settings now
+  ansible.builtin.meta: flush_handlers
+
+- name: Wait until Vaultwarden answers
+  ansible.builtin.uri:
+    url: http://127.0.0.1:{{ vaultwarden_port }}/alive
+  register: vaultwarden_alive
+  until: vaultwarden_alive.status == 200
+  retries: 60
+  delay: 5
