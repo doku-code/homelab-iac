@@ -119,8 +119,7 @@ These need the operator at the keyboard (logins, tokens); do them once, in this 
   Flannel, no kube-proxy, Hubble for flows; the chart is a manifest written by `ansible/roles/k3s` and installed by
   k3s itself, never by Argo CD. Inspect with `kubectl -n kube-system exec ds/cilium -c cilium-agent -- cilium-dbg status`
   (`service list` for Services). Never change the pod network node by node: the stop–write–reboot procedure and
-  the rollback are in TASK-041. The VM snapshots `pre_cilium` of VMs 310 to 312 exist until the operator says to
-  delete them. Hubble's interface: <https://hubble.doku-lab.net> (LAN, Authentik).
+  the way back are in TASK-041 (the `pre_cilium` VM snapshots were deleted on 2026-12-01). Hubble's interface: <https://hubble.doku-lab.net> (LAN, Authentik).
 - **M005 completed** 2026-11-17: Headlamp at `https://headlamp.doku-lab.net/` (LAN only); sign in through Authentik, or with `HEADLAMP_ADMIN_TOKEN` (store path `/headlamp`) when Authentik is down. Redeploy: `scripts/secrets.py run /authentik -- make headlamp-deploy HEADLAMP_DEPLOY_APPROVED=yes`.
 - **M006 completed** 2026-11-17 ([TASK-017](../tasks/TASK-017-shared-nfs-storage-vm-on-pve-core-and-nvme-shared-storagecla.md)):
   `storage-01` (VM 350, 192.168.0.50; on `pve-compute` since 2026-11-24, both disks on its storage `lab-vms`, the 2 TB

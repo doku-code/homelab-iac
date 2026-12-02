@@ -521,7 +521,9 @@ def reconcile(seed, machines, snapshots, api, apply, facts=None, overlay=None):
             fields["role"] = address_role(entry["role"], next(e["name"] for e in seed["roles"] if e["slug"] == entry["role"]))
         if entry.get("review"):
             fields["tags"] = tagged("needs-review")
-        r.ensure(f"range {entry['start']}-{entry['end'].rsplit('.', 1)[1]}", "ipam/ip-ranges", {"start_address": start, "end_address": end}, fields)
+        # Found by its first address: a range that Git shortens or extends is resized, not created a second time
+        # beside the old one (NetBox refuses the overlap). List a range that takes over the tail of another after it.
+        r.ensure(f"range {entry['start']}-{entry['end'].rsplit('.', 1)[1]}", "ipam/ip-ranges", {"start_address": start}, fields)
 
     # Parameters for automation, per site, platform or role. Git owns them.
     for entry in seed.get("config_contexts", []):

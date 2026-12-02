@@ -56,7 +56,7 @@ description of the result ([ADR-019](../docs/decisions/ADR-019-cilium-is-the-pod
 - [x] Pod-to-pod throughput measured before and after.
 - [x] Hubble's interface published at `hubble.doku-lab.net` behind Authentik, LAN only.
 - [x] Cilium and Hubble metrics in VictoriaMetrics with four alerts.
-- [ ] VM snapshots `pre_cilium` deleted once the operator has used the services for a day.
+- [x] VM snapshots `pre_cilium` deleted (operator's word, 2026-12-01).
 - [ ] Grafana dashboard for the pod network; DNS visibility policy; first restricting policies.
 
 ## Verification
@@ -90,10 +90,11 @@ scripts/secrets.py run /k3s -- make k3s-cluster-configure K3S_CLUSTER_CONFIGURE_
 | Hubble published | pushed; `make authentik-deploy`: application `hubble` (Proxy Provider, open to `homelab-admins`); `make dns-configure`: `changed=5` on both resolvers; the `ingress` Application object applied by hand (`kubectl apply -f services/argocd/apps/ingress.yaml`, the diff showed the Hubble source only); `scripts/sso-check.py hubble`: HTTP 302 without a session, page HTTP 200 signed in | `aa4b885` | 2026-12-01 |
 | Cilium metrics and alerts | seven targets up (agent and Hubble on three nodes, operator), 334 series under 25 names, about 196 flows/s; the four `Cilium*` rules loaded and healthy, none firing | VictoriaMetrics, vmalert | 2026-12-01 |
 | etcd WAL fsync, later the same day | mean 2.3 / 2.1 / 5.3 ms on servers 01 / 02 / 03, snapshots still in place: server 03 is back at its level from before the conversion (5.8 ms) | VictoriaMetrics, 15-minute rate | 2026-12-01 |
+| Snapshots deleted | `qm delsnapshot <vmid> pre_cilium` on VMs 310, 311 and 312, three nodes Ready; mean etcd WAL fsync afterwards 2.5 / 2.0 / 4.1 ms on servers 01 / 02 / 03 (5.8 ms on server 03 before the conversion) | Proxmox, VictoriaMetrics | 2026-12-01 |
 | Cilium CLI (`cilium connectivity test`) | not run: downloading the binary was not permitted in this session; the rehearsal's own checks stood in | | 2026-12-01 |
 
 ## Completion summary
 
-Remaining: delete the three `pre_cilium` snapshots on the operator's word (planned for 2026-12-02, after a day
-of use); Grafana dashboard for the pod network, DNS visibility policy and first restricting policies as follow-up
-work.
+Remaining: Grafana dashboard for the pod network, DNS visibility policy and first restricting policies as
+follow-up work. There is no snapshot to roll back to any more: the way back is the role with `k3s_cni: flannel`
+and the procedure above.
