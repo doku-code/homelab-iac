@@ -59,8 +59,9 @@ Metrics, logs, alerts and dashboards answer while the k3s cluster is down, and t
 2. [x] Alert rules in one plain file; dashboards and data sources provisioned from Git.
 3. [x] History copied: VictoriaMetrics snapshot (95 MB, 13,286 series, 14 days) and Loki's store (169 MB).
 4. [x] Writers switched: Services in k3s, agents on the 11 VMs and the 5 Proxmox hosts, Grafana's name, Homepage.
-5. [x] The four charts, their routes, settings and secrets removed from k3s. The old VictoriaMetrics volume (and
-       Loki's, Vaultwarden's) is not deleted: the deletion was refused in the session, it waits for the operator.
+5. [x] The four charts, their routes, settings and secrets removed from k3s. Loki's old volume went with its
+       StatefulSet (the chart deletes its volume with it), after the copy was verified. The old VictoriaMetrics
+       volume and Vaultwarden's are kept: deleting them was refused in the session, it waits for the operator.
 6. [x] A test alert reached Discord; Grafana sign-in through Authentik.
 
 ## Acceptance criteria
@@ -103,5 +104,5 @@ make observability-check && make edge-check && make dns-check && make argocd-che
 
 ## Completion summary
 
-Remaining: delete the old volumes in k3s (`server-volume-victoria-metrics-0`, Loki's, and the `vaultwarden`
-namespace with its volume) on the operator's word.
+Remaining: delete the two old volumes in k3s (`monitoring/server-volume-victoria-metrics-0`, and the
+`vaultwarden` namespace with its volume) on the operator's word.
