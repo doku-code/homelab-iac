@@ -1540,6 +1540,10 @@
         {
           "from": "TASK-044",
           "field": "related_decisions"
+        },
+        {
+          "from": "TASK-045",
+          "field": "related_decisions"
         }
       ]
     },
@@ -1764,6 +1768,10 @@
         {
           "from": "TASK-042",
           "field": "related_decisions"
+        },
+        {
+          "from": "TASK-045",
+          "field": "related_decisions"
         }
       ]
     },
@@ -1954,6 +1962,10 @@
         },
         {
           "from": "TASK-044",
+          "field": "related_decisions"
+        },
+        {
+          "from": "TASK-045",
           "field": "related_decisions"
         }
       ]
@@ -5316,7 +5328,8 @@
         "related_tasks": [
           "TASK-042",
           "TASK-043",
-          "TASK-044"
+          "TASK-044",
+          "TASK-045"
         ],
         "related_decisions": [
           "ADR-020",
@@ -5340,6 +5353,10 @@
         },
         {
           "from": "TASK-044",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-045",
           "field": "milestone"
         }
       ]
@@ -8461,6 +8478,10 @@
         {
           "from": "TASK-044",
           "field": "depends_on"
+        },
+        {
+          "from": "TASK-045",
+          "field": "depends_on"
         }
       ]
     },
@@ -8614,6 +8635,83 @@
           "field": "related_tasks"
         }
       ]
+    },
+    {
+      "id": "TASK-045",
+      "title": "Authentik on its own VM: infra-identity-01 under Docker Compose behind the edge pair",
+      "summary": "Single sign-on leaves k3s: same release, keys, database and blueprints on a VM, served by the edge proxy pair; the cluster keeps a Service that names the VM for forward authentication (ADR-020).",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "in-progress",
+      "path": "tasks/TASK-045-authentik-on-its-own-vm-infra-identity-01-under-docker-compo.md",
+      "tags": [
+        "authentik",
+        "sso",
+        "docker-compose",
+        "edge",
+        "recovery"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M015",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Authentik on its own VM: infra-identity-01 under Docker Compose behind the edge pair",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related_decisions": [
+          "ADR-020",
+          "ADR-017",
+          "ADR-015"
+        ],
+        "depends_on": [
+          "TASK-042"
+        ],
+        "related_implementations": [
+          "terraform/stacks/authentik/main.tf",
+          "terraform/stacks/authentik/variables.tf",
+          "ansible/roles/authentik/tasks/main.yml",
+          "ansible/roles/authentik/templates/compose.yml.j2",
+          "ansible/roles/authentik/templates/authentik.env.j2",
+          "ansible/roles/authentik/templates/firewall.nft.j2",
+          "ansible/playbooks/configure-authentik.yml",
+          "services/authentik/access.yaml",
+          "services/argocd/apps/authentik.yaml",
+          "ansible/vars/edge.yml",
+          "ansible/vars/dns.yml",
+          "Makefile"
+        ],
+        "related_tests": [
+          "tests/authentik.py",
+          "terraform/stacks/authentik/tests/authentik.tftest.hcl",
+          "tests/edge.py",
+          "tests/argocd.py"
+        ],
+        "milestone": [
+          "M015"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "M015",
+          "field": "related_tasks"
+        }
+      ]
     }
   ],
   "by_type": {
@@ -8745,7 +8843,8 @@
       "TASK-041",
       "TASK-042",
       "TASK-043",
-      "TASK-044"
+      "TASK-044",
+      "TASK-045"
     ]
   },
   "by_tag": {
@@ -8796,7 +8895,8 @@
       "M014",
       "TASK-026",
       "TASK-027",
-      "TASK-029"
+      "TASK-029",
+      "TASK-045"
     ],
     "automation": [
       "TASK-025"
@@ -8904,7 +9004,8 @@
     ],
     "docker-compose": [
       "TASK-036",
-      "TASK-043"
+      "TASK-043",
+      "TASK-045"
     ],
     "documentation": [
       "TASK-029",
@@ -8915,7 +9016,8 @@
       "M015",
       "TASK-042",
       "TASK-043",
-      "TASK-044"
+      "TASK-044",
+      "TASK-045"
     ],
     "etcd": [
       "TASK-018",
@@ -9242,7 +9344,8 @@
       "TASK-012",
       "TASK-042",
       "TASK-043",
-      "TASK-044"
+      "TASK-044",
+      "TASK-045"
     ],
     "reference": [
       "DOC-infrastructure-inventory",
@@ -9305,7 +9408,8 @@
     "sso": [
       "ADR-017",
       "M014",
-      "TASK-026"
+      "TASK-026",
+      "TASK-045"
     ],
     "state": [
       "ADR-007",

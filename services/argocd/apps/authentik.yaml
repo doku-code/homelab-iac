@@ -23,3 +23,6 @@ spec:
     automated:
       prune: false
       selfHeal: true
+    syncOptions:
+      # An EndpointSlice written by hand compares cleanly only when the server applies it (as in ingress.yaml).
+      - ServerSideApply=true

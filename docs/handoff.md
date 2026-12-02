@@ -171,7 +171,12 @@ These need the operator at the keyboard (logins, tokens); do them once, in this 
   Jellyfin, Seerr, Home Assistant and Phase are there: they answer while the cluster is down. Routes:
   `ansible/vars/edge.yml`, then `scripts/secrets.py run /ingress -- make edge-configure EDGE_CONFIGURE_APPROVED=yes`
   (no restart); state: `make edge-status`. The root's state is on this workstation only, like the others.
-  Home Assistant, Phase and Vaultwarden joined on 2026-12-02 (19 names). **Vaultwarden** runs in its own
+  Home Assistant, Phase, Vaultwarden and Authentik joined on 2026-12-02 (20 names). **Authentik** runs on its
+  own VM `infra-identity-01` (VM 354, `192.168.0.54`, `pve-lab`; Docker Compose in `/opt/authentik`, database on
+  the shared PostgreSQL; [TASK-045](../tasks/TASK-045-authentik-on-its-own-vm-infra-identity-01-under-docker-compo.md)).
+  `scripts/secrets.py run /authentik /postgresql -- make authentik-deploy AUTHENTIK_DEPLOY_APPROVED=yes` configures
+  the VM and applies the blueprints, without the cluster. In k3s only the Service `authentik-server` (it names the
+  VM) and the sign-in paths of the cluster's names remain (`services/authentik/access.yaml`). **Vaultwarden** runs in its own
   container `mgmt-vault-01` (CT 309, `192.168.0.31`, `pve-compute`; Podman, vault in the shared PostgreSQL;
   [TASK-044](../tasks/TASK-044-vaultwarden-in-its-own-container-mgmt-vault-01-behind-the-ed.md)): redeploy with
   `scripts/secrets.py run /postgresql -- make vaultwarden-configure VAULTWARDEN_CONFIGURE_APPROVED=yes`. The old routes in `services/ingress` are removed.
