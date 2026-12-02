@@ -150,9 +150,9 @@ These need the operator at the keyboard (logins, tokens); do them once, in this 
   since 2026-11-18, not deleted.
 - **Observability deployed** 2026-11-17 ([TASK-020](../tasks/TASK-020-lean-observability-prometheus-loki-grafana-and-alloy.md)):
   Grafana at `https://grafana.doku-lab.net/` (LAN only; `admin` with `GRAFANA_ADMIN_PASSWORD` from
-  store path `/monitoring`), dashboard "Homelab overview". VictoriaMetrics (since 2026-11-24, [TASK-034](../tasks/TASK-034-victoriametrics-replaces-prometheus-vmalert-evaluates-the-ru.md); 90 days), vmalert and Loki on k3s; Alloy in the cluster
-  and on every VM, allow-listed metrics only (about 3,900 series). Redeploy: `make observability-deploy`;
-  new VM: `make observability-agents`. Grafana has one dashboard per platform since 2026-11-27 (`Proxmox hosts`, `pfSense and Internet`, `PostgreSQL`, `Kubernetes (k3s)`, `Virtual machines`, `Service health`, beside `Homelab overview`, `Switch` and `TrueNAS`); the five generated ones are written by `scripts/grafana-dashboards.py` (a panel is one line there). Probes in `cluster.alloy` time the Internet, pfSense and each DNS server every 15 s and ask 21 services every minute. The agent with hardware sensors runs on the five Proxmox hosts (`make observability-hosts`). Alerts are posted to the operator's Discord channel by Alertmanager (webhook from the store, `DISCORD_ALERT_WEBHOOK`).
+  store path `/monitoring`), dashboard "Homelab overview". VictoriaMetrics (since 2026-11-24, [TASK-034](../tasks/TASK-034-victoriametrics-replaces-prometheus-vmalert-evaluates-the-ru.md); 90 days), vmalert and Loki on `infra-observability-01` since 2026-12-02 (see the edge paragraph); Alloy in the
+  cluster and on every VM, allow-listed metrics only. Redeploy: `make observability-configure` (the VM) and
+  `make observability-deploy` (the cluster's collectors); new VM: `make observability-agents`. Grafana has one dashboard per platform since 2026-11-27 (`Proxmox hosts`, `pfSense and Internet`, `PostgreSQL`, `Kubernetes (k3s)`, `Virtual machines`, `Service health`, beside `Homelab overview`, `Switch` and `TrueNAS`); the five generated ones are written by `scripts/grafana-dashboards.py` (a panel is one line there). Probes in `cluster.alloy` time the Internet, pfSense and each DNS server every 15 s and ask 21 services every minute. The agent with hardware sensors runs on the five Proxmox hosts (`make observability-hosts`). Alerts are posted to the operator's Discord channel by Alertmanager (webhook from the store, `DISCORD_ALERT_WEBHOOK`).
 - **Edge migration in progress** 2026-11-18 ([TASK-022](../tasks/TASK-022-edge-migration-certificates-caddy-sites-on-traefik-adguard-a.md)):
   Traefik serves a Let's Encrypt wildcard for `*.doku-lab.net` (cert-manager, Cloudflare DNS-01:
   `make ingress-certs-deploy`). **LAN DNS is `dns-01`** (VM 370, `192.168.0.70`, pve-core) **with the standby `dns-02`** (VM 371, `192.168.0.71`, pve-lab,
@@ -176,7 +176,14 @@ These need the operator at the keyboard (logins, tokens); do them once, in this 
   the shared PostgreSQL; [TASK-045](../tasks/TASK-045-authentik-on-its-own-vm-infra-identity-01-under-docker-compo.md)).
   `scripts/secrets.py run /authentik /postgresql -- make authentik-deploy AUTHENTIK_DEPLOY_APPROVED=yes` configures
   the VM and applies the blueprints, without the cluster. In k3s only the Service `authentik-server` (it names the
-  VM) and the sign-in paths of the cluster's names remain (`services/authentik/access.yaml`). **Vaultwarden** runs in its own
+  VM) and the sign-in paths of the cluster's names remain (`services/authentik/access.yaml`). **Observability** runs on its own VM
+  `infra-observability-01` (VM 355, `192.168.0.55`, `pve-management`; VictoriaMetrics, vmalert, Alertmanager, Loki
+  and Grafana under Compose in `/opt/observability`;
+  [TASK-046](../tasks/TASK-046-observability-on-its-own-vm-infra-observability-01-with-vict.md)). Rules:
+  `services/observability/alerts.yml`; dashboards: `services/observability/dashboards`; apply either with
+  `scripts/secrets.py run / /monitoring /postgresql /authentik -- make observability-configure OBSERVABILITY_CONFIGURE_APPROVED=yes`.
+  Agents push to `metrics.doku-lab.net` / `logs.doku-lab.net` on the edge (write paths, managed hosts only). In k3s
+  only the collectors remain, with Services `victoria-metrics` and `loki` that lead to the VM. **Vaultwarden** runs in its own
   container `mgmt-vault-01` (CT 309, `192.168.0.31`, `pve-compute`; Podman, vault in the shared PostgreSQL;
   [TASK-044](../tasks/TASK-044-vaultwarden-in-its-own-container-mgmt-vault-01-behind-the-ed.md)): redeploy with
   `scripts/secrets.py run /postgresql -- make vaultwarden-configure VAULTWARDEN_CONFIGURE_APPROVED=yes`. The old routes in `services/ingress` are removed.

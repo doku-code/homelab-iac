@@ -5341,7 +5341,8 @@
           "TASK-042",
           "TASK-043",
           "TASK-044",
-          "TASK-045"
+          "TASK-045",
+          "TASK-046"
         ],
         "related_decisions": [
           "ADR-020",
@@ -8770,6 +8771,7 @@
         "Observability on its own VM: infra-observability-01",
         "Goal",
         "Context",
+        "What exists",
         "Plan and checkpoints",
         "Acceptance criteria",
         "Verification",
@@ -8787,11 +8789,39 @@
           "TASK-042",
           "TASK-045"
         ],
+        "related_implementations": [
+          "terraform/stacks/observability/main.tf",
+          "terraform/stacks/observability/variables.tf",
+          "ansible/roles/observability/tasks/main.yml",
+          "ansible/roles/observability/templates/compose.yml.j2",
+          "ansible/roles/observability/templates/loki.yml.j2",
+          "ansible/roles/observability/templates/grafana.ini.j2",
+          "ansible/playbooks/configure-observability.yml",
+          "services/observability/alerts.yml",
+          "services/observability/access.yaml",
+          "services/argocd/apps/monitoring.yaml",
+          "ansible/roles/alloy_agent/defaults/main.yml",
+          "ansible/vars/edge.yml",
+          "ansible/roles/edge_proxy/templates/sites.yml.j2",
+          "Makefile"
+        ],
+        "related_tests": [
+          "tests/observability.py",
+          "terraform/stacks/observability/tests/observability.tftest.hcl",
+          "tests/edge.py",
+          "tests/argocd.py",
+          "tests/authentik.py"
+        ],
         "milestone": [
           "M015"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "M015",
+          "field": "related_tasks"
+        }
+      ]
     }
   ],
   "by_type": {

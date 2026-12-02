@@ -59,15 +59,13 @@ It is also the front door the next guests of [M015](../milestones/M015-recovery-
 - [x] Offline tests in `make edge-check`, in the validation workflow and in the harness verification commands.
 - [x] Metrics, probes and three alerts live in VictoriaMetrics.
 - [x] The two containers, their role and range and the shared address in NetBox.
-- [ ] `homeassistant.doku-lab.net` moved: Home Assistant answers HTTP 400 to a proxy it does not trust; an
-      administrator adds `192.168.0.72` and `192.168.0.73` in its settings first
-      ([guide](../docs/guides/home-assistant-the-vm-first-sign-in-devices-backups-and-rest.md)).
-- [ ] The idle routes of the moved names removed from `services/ingress/legacy-routes.yaml`,
-      `services/ingress/proxmox-routes.yaml` and `services/media/access.yaml` and pruned in the cluster, after
-      a few days of use. Until then they are the way back: give a name the answer `192.168.0.45` again.
+- [x] `homeassistant.doku-lab.net` moved, after the operator added `192.168.0.72` and `192.168.0.73` to Home
+      Assistant's trusted proxies (2026-12-02).
+- [x] The idle routes removed from Git and the namespaces `legacy-edge` and `proxmox-ui` deleted (operator's word,
+      2026-12-02: "cleanup right now").
 - [ ] `media.doku-lab.net` moved, with Authentik (its access check).
-- [ ] Decision on a second connector of the public tunnel on the edge pair: today the connector runs in k3s,
-      so public access to Git and the cloud still needs the cluster.
+- [x] The public tunnel's connector runs on both edge containers (cloudflared 2026.11.2, 4 connections each); the
+      connector and the namespace `tunnel` in k3s are removed.
 
 ## Verification
 
@@ -103,9 +101,10 @@ make edge-status
 | Monitoring | `up{job="edge"}` 1 for both containers, the three probes succeed, certificates end in 89.9 days on both; `EdgeDown`, `EdgeNotRedundant`, `EdgeCertificateExpiring` loaded and healthy, nothing firing | VictoriaMetrics, vmalert, after `89e86ce` | 2026-12-01 |
 | NetBox | first run refused: the new ranges overlapped the old `.70-.79` (ranges were matched by both ends); now matched by their first address, so the old range is shortened. `applied: 8 to create, 21 to update, nothing deleted`, second plan empty | `netbox-autosync`, `make netbox-plan` | 2026-12-01 |
 | Map generator | `make wiki-check` failed since the Hubble source joined the `ingress` application (the first folder in alphabetical order described it); it now prefers the application's own folder | `make wiki-check` PASS | 2026-12-01 |
+| Tunnel | `changed=11` on each container, `cloudflared_tunnel_ha_connections 4` on both; with the k3s connector gone, public Git 200 six times out of six and public cloud 302 | `make edge-configure`, `curl` through Cloudflare | 2026-12-02 |
+| Home Assistant | HTTP 200 through the edge once its trusted proxies held the two containers; DNS switched, 200 from `.21` | `curl`, `make dns-configure` | 2026-12-02 |
+| Cleanup | Argo CD's `ingress` application reduced to certificates; namespaces `tunnel`, `legacy-edge`, `proxmox-ui` deleted; 11 applications healthy | `kubectl` | 2026-12-02 |
 
 ## Completion summary
 
-Remaining: the operator adds `192.168.0.72` and `192.168.0.73` to Home Assistant's trusted proxies, then `homeassistant` moves
-(two lines, in `ansible/vars/edge.yml` and `ansible/vars/dns.yml`); remove and prune the idle k3s routes after a
-few days; decide on a tunnel connector on the edge; `media` moves with Authentik.
+Remaining: `media.doku-lab.net` once the edge proxy can ask Authentik (forward authentication on the edge).

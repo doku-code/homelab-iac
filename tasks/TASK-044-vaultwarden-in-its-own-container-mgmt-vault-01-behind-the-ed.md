@@ -50,7 +50,7 @@ The password manager answers while the k3s cluster is down
 - [x] Signing key and attachments carried over (same checksum), so sessions and devices stay signed in.
 - [x] `vault.doku-lab.net` served by the edge from the container; the k3s deployment and its Argo CD application removed.
 - [x] The container's firewall admits only the edge pair and the workstation.
-- [ ] Container in NetBox (next run of the synchronisation).
+- [x] Container in NetBox.
 - [ ] The old volume in k3s deleted on the operator's word.
 - [ ] The operator confirms a sign-in from a device.
 
