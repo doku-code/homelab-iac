@@ -8,7 +8,7 @@ priority: high
 created: 2026-12-01
 updated: 2026-12-01
 tags: [recovery, edge, proxmox]
-related_tasks: [TASK-042]
+related_tasks: [TASK-042, TASK-043]
 related_decisions: [ADR-020, ADR-011, ADR-015, ADR-017]
 related: []
 depends_on: []
@@ -27,7 +27,7 @@ What is needed to repair the k3s cluster, or must survive its outage, runs on it
 In scope, in this order:
 
 1. Edge proxy pair `infra-edge-01`/`infra-edge-02` ([TASK-042](../tasks/TASK-042-edge-proxy-pair-outside-k3s-infra-edge-01-and-infra-edge-02.md)).
-2. Phase on `mgmt-secrets-01` (VM, Compose), database on the shared PostgreSQL.
+2. Phase on `mgmt-secrets-01` (VM, Compose), database on the shared PostgreSQL ([TASK-043](../tasks/TASK-043-phase-on-its-own-vm-mgmt-secrets-01-under-docker-compose-beh.md)).
 3. VictoriaMetrics, vmalert, Alertmanager, Loki and Grafana on `infra-observability-01` (VM).
 4. Forgejo on `mgmt-git-01` (container), from the TrueNAS app.
 5. Authentik on `infra-identity-01` (VM, Compose); `media.doku-lab.net` moves to the edge with it.
@@ -52,7 +52,7 @@ Out of scope:
 ## Acceptance criteria
 
 - [x] Edge pair in service and the names outside k3s moved to it.
-- [ ] Phase outside k3s; the cluster can be rebuilt with the secret store up.
+- [x] Phase outside k3s; the cluster can be rebuilt with the secret store up.
 - [ ] Metrics, logs, alerts and dashboards outside k3s.
 - [ ] Forgejo on a Proxmox guest under IaC.
 - [ ] Authentik outside k3s.
@@ -64,6 +64,7 @@ Out of scope:
 | Criterion | Command / check | Result | Date |
 |-----------|-----------------|--------|------|
 | Edge pair | see TASK-042 | 16 names served from `192.168.0.21`; failover measured | 2026-12-01 |
+| Phase | see TASK-043 | served from `mgmt-secrets-01` through the edge since 2026-12-02; reads verified; the proof with the cluster stopped is still owed | 2026-12-02 |
 | Others | | not verified | |
 
 ## Completion summary

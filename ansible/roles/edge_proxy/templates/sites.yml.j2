@@ -9,6 +9,14 @@ http:
       headers:
         customResponseHeaders:
           Strict-Transport-Security: max-age=15552000
+{% for site in edge_sites %}
+{% for path in site.paths | default([]) if path.strip | default(false) %}
+    {{ site.name }}-{{ path.prefix | replace('/', '') }}-strip:
+      stripPrefix:
+        prefixes:
+          - {{ path.prefix }}
+{% endfor %}
+{% endfor %}
   serversTransports:
     insecure:
       insecureSkipVerify: true
@@ -27,6 +35,17 @@ http:
 {% if site.lan_only | default(false) or site.hsts | default(false) %}
       middlewares: {{ ((['lan-only'] if site.lan_only | default(false) else []) + (['hsts'] if site.hsts | default(false) else [])) | to_json }}
 {% endif %}
+{% for path in site.paths | default([]) %}
+{% set slug = site.name ~ '-' ~ (path.prefix | replace('/', '')) %}
+    # A part of the name served by another backend; the longer rule wins over the name's own.
+    {{ slug }}:
+      rule: Host(`{{ site.name }}.{{ edge_domain }}`) && (Path(`{{ path.prefix }}`) || PathPrefix(`{{ path.prefix }}/`))
+      entryPoints: [websecure]
+      service: {{ slug }}
+{% if site.lan_only | default(false) or site.hsts | default(false) or path.strip | default(false) %}
+      middlewares: {{ ((['lan-only'] if site.lan_only | default(false) else []) + ([slug ~ '-strip'] if path.strip | default(false) else []) + (['hsts'] if site.hsts | default(false) else [])) | to_json }}
+{% endif %}
+{% endfor %}
 {% endfor %}
   services:
 {% for site in edge_sites %}
@@ -37,4 +56,10 @@ http:
 {% if site.tls is defined %}
         serversTransport: {{ 'insecure' if site.tls == 'insecure' else site.name }}
 {% endif %}
+{% for path in site.paths | default([]) %}
+    {{ site.name }}-{{ path.prefix | replace('/', '') }}:
+      loadBalancer:
+        servers:
+          - url: "{{ path.backend }}"
+{% endfor %}
 {% endfor %}

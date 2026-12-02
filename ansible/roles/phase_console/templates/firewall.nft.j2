@@ -1,0 +1,20 @@
+#!/usr/sbin/nft -f
+# Managed by Ansible (role phase_console). Everything out; in: SSH from the LAN, the Console's two ports from
+# the edge proxy pair and the workstation. The containers use the VM's own network (no Docker bridge, no NAT),
+# so these rules are the whole firewall; Redis listens on the loopback only.
+flush ruleset
+
+table inet filter {
+  chain input {
+    type filter hook input priority filter; policy drop;
+    iif lo accept
+    ct state established,related accept
+    ct state invalid drop
+    meta l4proto { icmp, ipv6-icmp } accept
+    ip saddr {{ phase_lan }} tcp dport 22 accept
+    ip saddr { {{ phase_clients | join(', ') }} } tcp dport { 3000, 8000 } accept
+  }
+  chain forward {
+    type filter hook forward priority filter; policy drop;
+  }
+}

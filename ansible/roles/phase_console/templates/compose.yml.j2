@@ -1,0 +1,89 @@
+# Managed by Ansible (role phase_console). Phase Console {{ phase_version }}, after the publisher's
+# docker-compose.yml with three differences: the database is the shared PostgreSQL (no postgres service), the
+# containers use the VM's network (the VM's firewall decides who reaches them, Redis stays on the loopback),
+# and the edge proxy pair does what the publisher's nginx does (TLS, /service to the backend).
+name: phase
+
+x-phase: &phase
+  restart: unless-stopped
+  network_mode: host
+  env_file: phase.env
+
+services:
+  # A job queue and cache only; it gets its own password and none of Phase's keys.
+  redis:
+    restart: unless-stopped
+    network_mode: host
+    env_file: redis.env
+    image: {{ phase_redis_image }}
+    command: ["sh", "-c", "exec redis-server --bind 127.0.0.1 --port 6379 --requirepass \"$$REDIS_PASSWORD\""]
+
+  migrations:
+    <<: *phase
+    restart: "no"
+    image: docker.io/phasehq/backend:{{ phase_version }}
+    command: python manage.py migrate
+    environment: &backend
+      OAUTH_REDIRECT_URI: "https://{{ phase_host }}"
+      ALLOWED_HOSTS: "{{ phase_host }},127.0.0.1,localhost"
+      ALLOWED_ORIGINS: "https://{{ phase_host }}"
+    depends_on:
+      redis:
+        condition: service_started
+
+  backend:
+    <<: *phase
+    image: docker.io/phasehq/backend:{{ phase_version }}
+    environment:
+      <<: *backend
+      EXTERNAL_MIGRATION: "true"
+    depends_on:
+      migrations:
+        condition: service_completed_successfully
+
+  worker:
+    <<: *phase
+    image: docker.io/phasehq/backend:{{ phase_version }}
+    command: python manage.py rqworker default
+    environment: *backend
+    depends_on:
+      migrations:
+        condition: service_completed_successfully
+
+  # Phase has no setting for the minimum password length: the rule lives only in the compiled frontend (the
+  # backend receives a hash derived in the browser). The container rewrites the rule in its own files and then
+  # starts as usual; it stops instead when the expected code is not found, so an upgrade that changes it fails
+  # visibly instead of silently restoring 16. The password still protects the account's keys: prefer a long
+  # passphrase whatever the minimum is.
+  frontend:
+    <<: *phase
+    image: docker.io/phasehq/frontend:{{ phase_version }}
+    environment:
+      NEXTAUTH_URL: "https://{{ phase_host }}"
+      BACKEND_API_BASE: "http://127.0.0.1:8000"
+      NEXT_PUBLIC_BACKEND_API_BASE: "https://{{ phase_host }}/service"
+      NEXT_PUBLIC_NEXTAUTH_PROVIDERS: ""
+    depends_on:
+      backend:
+        condition: service_started
+    entrypoint: ["/bin/bash", "-euc"]
+    command:
+      - |
+        min={{ phase_password_minimum }}
+        root=/app/.next
+        rule='minLength:16|at least 16 characters'
+        if ! grep -rqE "$$rule" "$$root"; then
+          if grep -rqF "Password must be at least $$min characters" "$$root"; then exec /app/scripts/start.sh; fi
+          echo "password rule not found in $$root: review the role phase_console for this Phase version" >&2
+          exit 1
+        fi
+        grep -rlE "$$rule" "$$root" | xargs sed -E -i \
+          -e "s/minLength:16/minLength:$$min/g" \
+          -e "s/\.length<16(\)return void [A-Za-z0-9_$$]+\.toast\.error\(\"Password must be at least )16 characters/.length<$$min\1$$min characters/g" \
+          -e "s/\.length>=16(,[A-Za-z0-9_$$]+=[A-Za-z0-9_$$]+\?\.feedback\?\.suggestions\?\?\[\],[A-Za-z0-9_$$]+=[A-Za-z0-9_$$]+\?[A-Za-z0-9_$$]+:\[.Use at least )16 characters/.length>=$$min\1$$min characters/g"
+        if grep -rqE "$$rule" "$$root"; then
+          echo "password rule only partly rewritten: review the role phase_console for this Phase version" >&2
+          exit 1
+        fi
+        grep -rqF "Password must be at least $$min characters" "$$root"
+        exec /app/scripts/start.sh

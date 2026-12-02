@@ -86,6 +86,7 @@ roles:
   - {name: Storage, slug: storage, color: 009688}
   - {name: DNS, slug: dns, color: 9c27b0}
   - {name: Edge proxy, slug: edge, color: 673ab7}
+  - {name: Secret store, slug: secrets, color: f44336}
   - {name: Media, slug: media, color: e91e63}
   - {name: Home automation, slug: home-assistant, color: 03a9f4}
   - {name: Deployment runner, slug: deploy-runner, color: ffc107}
@@ -414,6 +415,7 @@ iac_roots:
   - {root: postgresql, group: postgresql, role: postgresql, platform: debian-13}
   - {root: dns, group: dns, role: dns, platform: debian-13}
   - {root: edge, group: edge, role: edge, platform: debian-13}
+  - {root: phase, group: phase, role: secrets, platform: debian-13}
   - {root: media, group: media, role: media, platform: debian-13}
   - {root: home-assistant, group: home_assistant, role: home-assistant, platform: home-assistant-os}
 
@@ -487,6 +489,16 @@ config_contexts:
         vmid_range: [372, 379]
         proxmox_hosts: [pve-core, pve-infra, pve-lab, pve-compute, pve-management]
         minimum: {cores: 1, memory_mb: 256, disk_gb: 4}
+  - name: role-secrets
+    description: "Provisioning rules of the secret store's VM (terraform/stacks/phase)"
+    roles: [secrets]
+    data:
+      provisioning:
+        opentofu_root: terraform/stacks/phase
+        ansible_group: phase
+        vmid_range: [308, 308]
+        proxmox_hosts: [pve-management, pve-core, pve-infra, pve-lab, pve-compute]
+        minimum: {cores: 2, memory_mb: 3072, disk_gb: 16}
   - name: role-media
     description: "Provisioning rules of media VMs (terraform/stacks/media)"
     roles: [media]
@@ -520,6 +532,8 @@ services:
   edge:
     - {name: Reverse proxy (Traefik), protocol: tcp, ports: [80, 443], description: "The names whose backend is outside k3s (ansible/vars/edge.yml); clients use the shared address 192.168.0.21"}
     - {name: Health and metrics, protocol: tcp, ports: [8082], description: "LAN only"}
+  secrets:
+    - {name: Phase Console, protocol: tcp, ports: [3000, 8000], description: "phase.doku-lab.net through the edge proxy pair, LAN only; frontend and API, reachable from the edge containers and the workstation"}
   storage:
     - {name: NFS, protocol: tcp, ports: [2049]}
   home-assistant:

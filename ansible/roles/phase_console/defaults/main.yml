@@ -1,0 +1,26 @@
+---
+# Phase Console under Docker Compose on its own VM (ADR-020). Same release as the chart it replaces; review
+# the password-policy rewrite in compose.yml.j2 with every version change.
+phase_version: v2.79.0
+phase_redis_image: docker.io/library/redis:alpine3.19
+phase_host: phase.doku-lab.net
+phase_directory: /opt/phase
+phase_gunicorn_workers: 2
+# Operator decision 2026-11-18: account passwords need 10 characters instead of Phase's built-in 16.
+phase_password_minimum: 10
+# The shared PostgreSQL (ADR-015), through its virtual address.
+phase_database_host: 192.168.0.60
+phase_database_port: 5432
+phase_database_name: phase
+phase_database_user: phase
+# Who may reach the frontend (3000) and the backend (8000): the edge proxy pair and the workstation. People
+# use https://phase.doku-lab.net, which the edge serves to the LAN only.
+phase_lan: 192.168.0.0/24
+phase_clients: [192.168.0.72, 192.168.0.73, 192.168.0.39]
+# The four values Phase cannot start without, from the controller's environment (store paths /phase and
+# /postgresql; the recovery bundle holds both). PHASE_SERVER_SECRET decrypts the stored secrets: losing it
+# loses them.
+phase_secret_key: "{{ lookup('ansible.builtin.env', 'PHASE_SECRET_KEY') }}"
+phase_server_secret: "{{ lookup('ansible.builtin.env', 'PHASE_SERVER_SECRET') }}"
+phase_redis_password: "{{ lookup('ansible.builtin.env', 'PHASE_REDIS_PASSWORD') }}"
+phase_database_password: "{{ lookup('ansible.builtin.env', 'PG_APP_PHASE_PASSWORD') }}"

@@ -1,0 +1,34 @@
+---
+# mgmt-secrets-01, the secret store's VM (ADR-020, TASK-043). Run through `make phase-vm-configure` from the
+# operator workstation; the inventory comes from the OpenTofu outputs of terraform/stacks/phase. The four
+# bootstrap secrets come from the controller's environment (store paths /phase and /postgresql while the store
+# is up, the recovery bundle when it is not).
+- name: Configure the secret store's VM
+  hosts: phase
+  become: true
+  gather_facts: true
+  force_handlers: true
+  vars:
+    stage_a_hostname: "{{ inventory_hostname }}"
+  roles:
+    - headless_baseline
+    - phase_console
+  tasks:
+    - name: Keep SSH key-only and without root login
+      ansible.builtin.copy:
+        dest: /etc/ssh/sshd_config.d/10-homelab.conf
+        content: |
+          # Managed by Ansible (configure-phase.yml)
+          PasswordAuthentication no
+          KbdInteractiveAuthentication no
+          PermitRootLogin no
+        owner: root
+        group: root
+        mode: "0644"
+        validate: /usr/sbin/sshd -t -f %s
+      notify: Reload SSH
+  handlers:
+    - name: Reload SSH
+      ansible.builtin.systemd_service:
+        name: ssh
+        state: reloaded

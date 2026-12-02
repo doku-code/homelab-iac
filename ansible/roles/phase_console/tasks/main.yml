@@ -1,0 +1,120 @@
+---
+- name: Check that the four bootstrap secrets are in the environment
+  ansible.builtin.assert:
+    that:
+      - phase_secret_key | length >= 32
+      - phase_server_secret | length >= 32
+      - phase_redis_password | length >= 16
+      - phase_database_password | length >= 16
+    fail_msg: "PHASE_SECRET_KEY, PHASE_SERVER_SECRET, PHASE_REDIS_PASSWORD or PG_APP_PHASE_PASSWORD missing (store paths /phase and /postgresql, or the recovery bundle)"
+    quiet: true
+  no_log: true
+
+- name: Install Docker, Compose and the firewall
+  ansible.builtin.apt:
+    name: [docker.io, docker-compose, nftables]
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Write the firewall
+  ansible.builtin.template:
+    src: firewall.nft.j2
+    dest: /etc/nftables.conf
+    owner: root
+    group: root
+    mode: "0600"
+    validate: /usr/sbin/nft -c -f %s
+  notify: Reload the firewall
+
+- name: Start the firewall at boot
+  ansible.builtin.systemd_service:
+    name: nftables
+    enabled: true
+    state: started
+
+# No bridge and no packet rules of Docker's own: the containers use the VM's network and the VM's firewall.
+- name: Configure Docker
+  ansible.builtin.template:
+    src: daemon.json.j2
+    dest: /etc/docker/daemon.json
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart Docker
+
+- name: Start Docker at boot
+  ansible.builtin.systemd_service:
+    name: docker
+    enabled: true
+    state: started
+
+- name: Apply the firewall and Docker settings now
+  ansible.builtin.meta: flush_handlers
+
+- name: Create the project directory
+  ansible.builtin.file:
+    path: "{{ phase_directory }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Write Phase's settings and keys
+  ansible.builtin.template:
+    src: phase.env.j2
+    dest: "{{ phase_directory }}/phase.env"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
+- name: Write Redis' password
+  ansible.builtin.copy:
+    dest: "{{ phase_directory }}/redis.env"
+    content: |
+      REDIS_PASSWORD={{ phase_redis_password }}
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
+- name: Write the Compose project
+  ansible.builtin.template:
+    src: compose.yml.j2
+    dest: "{{ phase_directory }}/compose.yml"
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Check the project before touching what runs
+  ansible.builtin.command:
+    cmd: docker compose config --quiet
+    chdir: "{{ phase_directory }}"
+  changed_when: false
+
+# Compose compares the project with what runs and touches only what differs (an image, a setting, a key).
+- name: Bring the project to the state of its files
+  ansible.builtin.command:
+    cmd: docker compose up --detach --remove-orphans
+    chdir: "{{ phase_directory }}"
+  register: phase_up
+  changed_when: "phase_up.stderr is search('Created|Recreated|Started|Pulled')"
+
+- name: Wait until the backend answers
+  ansible.builtin.uri:
+    url: http://127.0.0.1:8000/493c5048-99f9-4eac-ad0d-98c3740b491f/health
+    headers:
+      Host: "{{ phase_host }}"
+  register: phase_backend
+  until: phase_backend.status == 200
+  retries: 60
+  delay: 5
+
+- name: Wait until the frontend answers
+  ansible.builtin.uri:
+    url: http://127.0.0.1:3000/api/health
+  register: phase_frontend
+  until: phase_frontend.status == 200
+  retries: 60
+  delay: 5

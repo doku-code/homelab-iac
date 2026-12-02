@@ -42,6 +42,7 @@ Git is the history; milestones and tasks record why and with what evidence. Prog
 | TASK-040 | [Home Assistant OS on pve-management: a dedicated VM for home automation](../../tasks/TASK-040-home-assistant-os-on-pve-management-a-dedicated-vm-for-home.md) | in-progress | M010 | 2026-11-30 |
 | TASK-041 | [Cilium replaces Flannel and kube-proxy on the k3s cluster, with Hubble](../../tasks/TASK-041-cilium-replaces-flannel-and-kube-proxy-on-the-k3s-cluster-wi.md) | in-progress | M004 | 2026-12-01 |
 | TASK-042 | [Edge proxy pair outside k3s: infra-edge-01 and infra-edge-02 with a shared address](../../tasks/TASK-042-edge-proxy-pair-outside-k3s-infra-edge-01-and-infra-edge-02.md) | in-progress | M015 | 2026-12-01 |
+| TASK-043 | [Phase on its own VM: mgmt-secrets-01 under Docker Compose behind the edge pair](../../tasks/TASK-043-phase-on-its-own-vm-mgmt-secrets-01-under-docker-compose-beh.md) | in-progress | M015 | 2026-12-02 |
 <!-- map:tasks:end -->
 
 ## Milestones
@@ -64,5 +65,5 @@ Git is the history; milestones and tasks record why and with what evidence. Prog
 | M012 | [Backups and finalization](../../milestones/M012-backups-and-finalization.md) | planned | M010 | [TASK-004](../../tasks/TASK-004-pbs-representative-restore.md) (planned), [TASK-011](../../tasks/TASK-011-sops-age-bootstrap-secrets.md) (planned), [TASK-012](../../tasks/TASK-012-bootstrap-and-recovery-runbook.md) (planned) |
 | M013 | [NetBox inventory and IPAM](../../milestones/M013-netbox-inventory-and-ipam.md) | active | M004, M006, M007 | [TASK-023](../../tasks/TASK-023-netbox-on-k3s-initial-inventory-reconciliation-and-ansible-i.md) (completed), [TASK-025](../../tasks/TASK-025-windmill-on-k3s-reading-its-data-from-netbox.md) (completed), [TASK-030](../../tasks/TASK-030-netbox-as-the-full-inventory-real-hardware-ports-cables-gues.md) (in-progress) |
 | M014 | [Single sign-on with Authentik](../../milestones/M014-single-sign-on-with-authentik.md) | active | M004, M007, M009 | [TASK-026](../../tasks/TASK-026-authentik-on-k3s-and-single-sign-on-for-argo-cd-grafana-netb.md) (completed) |
-| M015 | [Recovery-critical services outside k3s](../../milestones/M015-recovery-critical-services-outside-k3s.md) | active |  | [TASK-042](../../tasks/TASK-042-edge-proxy-pair-outside-k3s-infra-edge-01-and-infra-edge-02.md) (in-progress) |
+| M015 | [Recovery-critical services outside k3s](../../milestones/M015-recovery-critical-services-outside-k3s.md) | active |  | [TASK-042](../../tasks/TASK-042-edge-proxy-pair-outside-k3s-infra-edge-01-and-infra-edge-02.md) (in-progress), [TASK-043](../../tasks/TASK-043-phase-on-its-own-vm-mgmt-secrets-01-under-docker-compose-beh.md) (in-progress) |
 <!-- map:milestones:end -->

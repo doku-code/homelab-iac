@@ -1,3 +1,7 @@
+# IDLE since 2026-12-02: phase.doku-lab.net is served by mgmt-secrets-01 (terraform/stacks/phase,
+# ansible/roles/phase_console, ADR-020), with the same release, keys and database. This deployment stays a few
+# days as the way back (give the name the answer 192.168.0.45 again in ansible/vars/dns.yml), then it is removed
+# (TASK-043). Do not upgrade one without the other: both run migrations on the same database.
 # Phase Console (M008, ADR-004): official chart phase/phase, pinned in the Makefile. The database is the
 # shared PostgreSQL outside k3s (ADR-015); Redis is only a job queue and cache and stays in the cluster.
 global:

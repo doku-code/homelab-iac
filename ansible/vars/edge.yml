@@ -9,6 +9,8 @@
 #             pve:      checked against the Proxmox cluster's authority (keys/pve-management-root-ca.crt)
 #   lan_only  answered only for clients of the LAN
 #   hsts      the browser is told to keep using HTTPS for the name
+#   paths     parts of the name served by another backend: prefix, backend, strip (the prefix is removed
+#             before the request reaches that backend)
 # Not here yet:
 #   media.doku-lab.net          its access check is Authentik's; it moves with Authentik.
 #   homeassistant.doku-lab.net  Home Assistant refuses a proxy it does not know (HTTP 400). It moves once an
@@ -17,6 +19,12 @@
 #                               {name: homeassistant, backend: "http://192.168.0.91:80", lan_only: true, hsts: true}
 #                               here and give the name the shared address in ansible/vars/dns.yml.
 edge_sites:
+  # The secret store on mgmt-secrets-01 (terraform/stacks/phase): the Console's frontend, and its API under /service.
+  - name: phase
+    backend: "http://192.168.0.38:3000"
+    lan_only: true
+    paths:
+      - {prefix: /service, backend: "http://192.168.0.38:8000", strip: true}
   # Hosted on TrueNAS; git and cloud are also what the public tunnel publishes.
   - {name: git, backend: "http://192.168.0.13:30142"}
   - {name: cloud, backend: "http://192.168.0.13:30027", hsts: true}

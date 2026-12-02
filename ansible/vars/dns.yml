@@ -32,7 +32,7 @@ adguard_rewrites:
   - {domain: pfsense.doku-lab.net, answer: 192.168.0.21}
   - {domain: switch.doku-lab.net, answer: 192.168.0.21}
   - {domain: homepage.doku-lab.net, answer: 192.168.0.45}
-  - {domain: phase.doku-lab.net, answer: 192.168.0.45}
+  - {domain: phase.doku-lab.net, answer: 192.168.0.21}
   - {domain: grafana.doku-lab.net, answer: 192.168.0.45}
   - {domain: headlamp.doku-lab.net, answer: 192.168.0.45}
   - {domain: netbox.doku-lab.net, answer: 192.168.0.45}

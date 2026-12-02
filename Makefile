@@ -851,13 +851,23 @@ PHASE_CHART_VERSION := 1.0.2
 PHASE_REPO := https://helm.phase.dev
 PHASE_SECRET_INPUTS := PHASE_SECRET_KEY PHASE_SERVER_SECRET PHASE_REDIS_PASSWORD PG_APP_PHASE_PASSWORD
 
-.PHONY: phase-check phase-deploy
+.PHONY: phase-check phase-vm-check phase-deploy
 
 # Offline: renders the pinned chart with our values and checks the routes (needs the chart download), and
 # tests scripts/secrets.py with fake stores and a throw-away age key.
-phase-check:
+phase-check: phase-vm-check
 	$(VENV)/bin/python tests/phase.py
 	$(VENV)/bin/python tests/secrets.py
+
+# Offline, and what the validation workflow runs: the VM's root (mocked provider), its playbook and its role.
+phase-vm-check:
+	@set -euo pipefail; d="$(DEPLOY_RUNNER_CHECK_DATA)/phase"; mkdir -p "$$d"; \
+	$(TOFU) -chdir=terraform/stacks/phase fmt -check -recursive; \
+	TF_DATA_DIR="$$d" $(TOFU) -chdir=terraform/stacks/phase init -backend=false -input=false -lockfile=readonly -no-color >/dev/null; \
+	TF_DATA_DIR="$$d" $(TOFU) -chdir=terraform/stacks/phase validate -no-color >/dev/null; \
+	TF_DATA_DIR="$$d" $(TOFU) -chdir=terraform/stacks/phase test -no-color | tail -n 1
+	$(ANSIBLE) ansible/playbooks/configure-phase.yml --syntax-check -i ansible/inventories/homelab.yml
+	$(VENV)/bin/python tests/phase-vm.py
 
 # Writes the Secret Phase needs, then hands Phase to Argo CD (services/argocd/apps/phase.yaml) and waits. The
 # four values come from the environment only and go straight into the Kubernetes Secret (never printed):
@@ -873,6 +883,63 @@ phase-deploy:
 	  | kubectl --context doku-lab apply -f - >/dev/null; echo "secret/phase-console-secret applied"
 	kubectl --context doku-lab apply -f services/argocd/apps/phase.yaml
 	$(call ARGOCD_WAIT,phase)
+
+# ─────────────────────────────────────────────
+# Phase on its own VM (ADR-020, TASK-043): mgmt-secrets-01, Phase Console under Docker Compose, so that the
+# secret store is up while the k3s cluster is repaired. Same release, same keys and same database as the
+# deployment in k3s it replaces (phase-deploy above, kept until the VM has served for a few days). The edge
+# proxy pair serves https://phase.doku-lab.net (ansible/vars/edge.yml). Order of a first deployment:
+#   make phase-plan PHASE_ALLOCATION_REVIEWED=yes PHASE_NEW_STATE=yes
+#   make phase-apply PHASE_APPLY_APPROVED=yes PHASE_PLAN_SHA256=<printed by the plan>
+#   make phase-hostkeys
+#   scripts/secrets.py run /phase /postgresql -- make phase-configure PHASE_CONFIGURE_APPROVED=yes
+# With the store down, the same four values come from the recovery bundle (scripts/secrets.py, ADR-004).
+# ─────────────────────────────────────────────
+
+PHASE_DIR := terraform/stacks/phase
+PHASE_PLAN := phase.tfplan
+
+.PHONY: phase-plan phase-apply phase-hostkeys phase-configure
+
+phase-plan:
+	@test "$(PHASE_ALLOCATION_REVIEWED)" = yes || (echo "Confirm the allocation in $(PHASE_DIR)/terraform.tfvars, then set PHASE_ALLOCATION_REVIEWED=yes" >&2; exit 1)
+	$(MGMT_REQUIRE_SOURCE)
+	@test -f "$(PHASE_DIR)/terraform.tfvars" || (echo "Create the private $(PHASE_DIR)/terraform.tfvars from terraform.tfvars.example" >&2; exit 1)
+	@test -f "$(PHASE_DIR)/terraform.tfstate" || test "$(PHASE_NEW_STATE)" = yes || (echo "No $(PHASE_DIR)/terraform.tfstate here. Only the first creation starts from an empty state (PHASE_NEW_STATE=yes); otherwise copy the state from the workstation that holds it." >&2; exit 1)
+	@test ! -e "$(PHASE_DIR)/$(PHASE_PLAN)" || mv -f "$(PHASE_DIR)/$(PHASE_PLAN)" "$(PHASE_DIR)/phase.previous.tfplan"
+	$(TOFU) -chdir=$(PHASE_DIR) init -input=false -lockfile=readonly
+	$(call MGMT_RUN,$(TOFU) -chdir=$(PHASE_DIR) plan -input=false -out=$(PHASE_PLAN))
+	$(call NETBOX_ALLOCATION,phase,$(PHASE_PLAN))
+	@shasum -a 256 "$(PHASE_DIR)/$(PHASE_PLAN)"
+
+# Mutates the doku-lab cluster (mgmt-secrets-01): only with explicit approval of the exact saved plan.
+phase-apply:
+	@test "$(PHASE_APPLY_APPROVED)" = yes || (echo "Explicit approval of the exact saved plan required: PHASE_APPLY_APPROVED=yes" >&2; exit 1)
+	@test -n "$(PHASE_PLAN_SHA256)" || (echo "Supply PHASE_PLAN_SHA256 as printed by make phase-plan" >&2; exit 1)
+	$(MGMT_REQUIRE_SOURCE)
+	@printf '%s  %s\n' '$(PHASE_PLAN_SHA256)' '$(PHASE_DIR)/$(PHASE_PLAN)' | shasum -a 256 -c
+	$(call MGMT_RUN,$(TOFU) -chdir=$(PHASE_DIR) apply -input=false $(PHASE_PLAN))
+	@mv -f "$(PHASE_DIR)/$(PHASE_PLAN)" "$(PHASE_DIR)/phase.applied.tfplan"
+	@chmod 0600 "$(PHASE_DIR)/terraform.tfstate"
+	@echo "State updated locally: $(PHASE_DIR)/terraform.tfstate (this workstation only, never in Git)"
+
+phase-hostkeys:
+	@set -euo pipefail; \
+	$(TOFU) -chdir=$(PHASE_DIR) output -json ansible_inventory | \
+	jq -r '{"pve-management":"192.168.0.10","pve-core":"192.168.0.11","pve-infra":"192.168.0.12","pve-compute":"192.168.0.14","pve-lab":"192.168.0.16"} as $$pve | .all.children.phase.hosts | to_entries[] | "\($$pve[.value.proxmox_node]) \(.value.vm_id) \(.value.ansible_host)"' | \
+	while read -r node vmid ip; do scripts/pin-guest-hostkey.sh "$$node" "$$vmid" "$$ip"; done
+
+# Installs Docker and the Compose project of Phase Console on the VM, with its firewall. The four bootstrap
+# secrets come from the environment only (never printed, written root-only on the VM):
+#   scripts/secrets.py run /phase /postgresql -- make phase-configure PHASE_CONFIGURE_APPROVED=yes
+# PHASE_ANSIBLE_ARGS passes extra arguments to ansible-playbook, e.g. --check.
+phase-configure:
+	@test "$(PHASE_CONFIGURE_APPROVED)" = yes || (echo "Approve configuration of the secret store's VM with PHASE_CONFIGURE_APPROVED=yes" >&2; exit 1)
+	@for v in $(PHASE_SECRET_INPUTS); do test -n "$${!v:-}" || { echo "Set $$v in the environment (store paths /phase and /postgresql, or the recovery bundle)" >&2; exit 1; }; done
+	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
+	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/phase-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
+	$(TOFU) -chdir=$(PHASE_DIR) output -json ansible_inventory > "$$inventory"; \
+	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-phase.yml --diff $(PHASE_ANSIBLE_ARGS)
 
 # ─────────────────────────────────────────────
 # Ingress certificate: Traefik's default certificate for *.192.168.0.40.sslip.io (services/ingress).
@@ -1073,7 +1140,7 @@ OBS_VM_REPO := https://victoriametrics.github.io/helm-charts/
 OBS_PROMETHEUS_REPO := https://prometheus-community.github.io/helm-charts
 OBS_GRAFANA_LABS_REPO := https://grafana.github.io/helm-charts
 OBS_GRAFANA_REPO := https://grafana-community.github.io/helm-charts
-OBS_AGENT_ROOTS := k3s postgresql storage deploy-runner
+OBS_AGENT_ROOTS := k3s postgresql storage deploy-runner phase
 
 .PHONY: observability-check observability-deploy observability-agents observability-hosts
 

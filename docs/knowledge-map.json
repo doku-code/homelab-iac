@@ -361,6 +361,10 @@
         {
           "from": "TASK-027",
           "field": "related_decisions"
+        },
+        {
+          "from": "TASK-043",
+          "field": "related_decisions"
         }
       ]
     },
@@ -1528,6 +1532,10 @@
         {
           "from": "TASK-038",
           "field": "related_decisions"
+        },
+        {
+          "from": "TASK-043",
+          "field": "related_decisions"
         }
       ]
     },
@@ -1934,6 +1942,10 @@
         },
         {
           "from": "TASK-042",
+          "field": "related_decisions"
+        },
+        {
+          "from": "TASK-043",
           "field": "related_decisions"
         }
       ]
@@ -5294,7 +5306,8 @@
       ],
       "relations": {
         "related_tasks": [
-          "TASK-042"
+          "TASK-042",
+          "TASK-043"
         ],
         "related_decisions": [
           "ADR-020",
@@ -5310,6 +5323,10 @@
         },
         {
           "from": "TASK-042",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-043",
           "field": "milestone"
         }
       ]
@@ -8424,6 +8441,90 @@
         {
           "from": "M015",
           "field": "related_tasks"
+        },
+        {
+          "from": "TASK-043",
+          "field": "depends_on"
+        }
+      ]
+    },
+    {
+      "id": "TASK-043",
+      "title": "Phase on its own VM: mgmt-secrets-01 under Docker Compose behind the edge pair",
+      "summary": "The secret store leaves k3s: same release, keys and database on a VM, served by the edge proxy pair, so it is up while the cluster is repaired (ADR-020).",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "in-progress",
+      "path": "tasks/TASK-043-phase-on-its-own-vm-mgmt-secrets-01-under-docker-compose-beh.md",
+      "tags": [
+        "phase",
+        "secrets",
+        "docker-compose",
+        "edge",
+        "recovery"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M015",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Phase on its own VM: mgmt-secrets-01 under Docker Compose behind the edge pair",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related_decisions": [
+          "ADR-020",
+          "ADR-004",
+          "ADR-015"
+        ],
+        "depends_on": [
+          "TASK-042"
+        ],
+        "related_implementations": [
+          "terraform/stacks/phase/main.tf",
+          "terraform/stacks/phase/variables.tf",
+          "terraform/stacks/phase/outputs.tf",
+          "ansible/roles/phase_console/tasks/main.yml",
+          "ansible/roles/phase_console/templates/compose.yml.j2",
+          "ansible/roles/phase_console/templates/phase.env.j2",
+          "ansible/roles/phase_console/templates/firewall.nft.j2",
+          "ansible/roles/phase_console/templates/daemon.json.j2",
+          "ansible/playbooks/configure-phase.yml",
+          "ansible/roles/edge_proxy/templates/sites.yml.j2",
+          "ansible/vars/edge.yml",
+          "ansible/vars/dns.yml",
+          "ansible/roles/patroni_postgresql/defaults/main.yml",
+          "services/observability/cluster.alloy",
+          "Makefile"
+        ],
+        "related_tests": [
+          "tests/phase-vm.py",
+          "terraform/stacks/phase/tests/phase.tftest.hcl",
+          "tests/edge.py",
+          "tests/phase.py"
+        ],
+        "milestone": [
+          "M015"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "M015",
+          "field": "related_tasks"
         }
       ]
     }
@@ -8555,7 +8656,8 @@
       "TASK-039",
       "TASK-040",
       "TASK-041",
-      "TASK-042"
+      "TASK-042",
+      "TASK-043"
     ]
   },
   "by_tag": {
@@ -8713,7 +8815,8 @@
       "TASK-042"
     ],
     "docker-compose": [
-      "TASK-036"
+      "TASK-036",
+      "TASK-043"
     ],
     "documentation": [
       "TASK-029",
@@ -8722,7 +8825,8 @@
     "edge": [
       "ADR-020",
       "M015",
-      "TASK-042"
+      "TASK-042",
+      "TASK-043"
     ],
     "etcd": [
       "TASK-018",
@@ -8983,7 +9087,8 @@
     "phase": [
       "ADR-004",
       "GUIDE-map-identity",
-      "TASK-019"
+      "TASK-019",
+      "TASK-043"
     ],
     "plan": [
       "INV-pve-management-bootstrap"
@@ -9043,7 +9148,8 @@
       "M015",
       "TASK-004",
       "TASK-012",
-      "TASK-042"
+      "TASK-042",
+      "TASK-043"
     ],
     "reference": [
       "DOC-infrastructure-inventory",
@@ -9083,7 +9189,8 @@
       "ADR-004",
       "GUIDE-map-identity",
       "TASK-011",
-      "TASK-019"
+      "TASK-019",
+      "TASK-043"
     ],
     "security": [
       "ADR-008"

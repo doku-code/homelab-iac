@@ -56,7 +56,7 @@ is the file that names the host for Traefik.
 | `netbox.doku-lab.net` | 192.168.0.45 | Traefik on k3s (shared address) | [`services/netbox/access.yaml`](../../services/netbox/access.yaml) |
 | `pbs.doku-lab.net` | 192.168.0.21 |  | [`services/ingress/legacy-routes.yaml`](../../services/ingress/legacy-routes.yaml) |
 | `pfsense.doku-lab.net` | 192.168.0.21 |  | [`services/ingress/legacy-routes.yaml`](../../services/ingress/legacy-routes.yaml) |
-| `phase.doku-lab.net` | 192.168.0.45 | Traefik on k3s (shared address) | [`services/phase/access.yaml`](../../services/phase/access.yaml) |
+| `phase.doku-lab.net` | 192.168.0.21 |  | [`services/phase/access.yaml`](../../services/phase/access.yaml) |
 | `plex.doku-lab.net` | 192.168.0.21 |  | [`services/ingress/legacy-routes.yaml`](../../services/ingress/legacy-routes.yaml) |
 | `pve-compute.doku-lab.net` | 192.168.0.21 |  | [`services/ingress/proxmox-routes.yaml`](../../services/ingress/proxmox-routes.yaml) |
 | `pve-core.doku-lab.net` | 192.168.0.21 |  | [`services/ingress/proxmox-routes.yaml`](../../services/ingress/proxmox-routes.yaml) |

@@ -293,7 +293,7 @@ prometheus.exporter.blackbox "web" {
 
 	target {
 		name    = "phase"
-		address = "http://phase-console-frontend.phase.svc:3000/"
+		address = "https://phase.doku-lab.net/api/health"
 		module  = "http"
 	}
 
