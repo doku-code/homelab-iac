@@ -108,7 +108,7 @@ verification:
     run: make phase-check
     detected: false
     verified: true
-    description: Renders the pinned Phase chart, tests scripts/secrets.py with fake stores, and checks the OpenTofu root phase, its playbook, the Compose project and the edge route (workstation only; needs helm, the chart download and age)
+    description: OpenTofu root phase (fmt, validate, mocked tofu test), its playbook, the Compose project, the edge route and Make guards, and scripts/secrets.py with fake stores (workstation only; needs age)
   - name: observability-check
     run: make observability-check
     detected: false

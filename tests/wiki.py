@@ -85,8 +85,7 @@ def access_and_database(service, port):
     assert rule["services"] == [{"name": service, "port": port}], "the route points at the chart's Service"
     apps = yaml.safe_load((ROOT / "ansible/vars/postgresql-apps.yml").read_text())["postgresql_apps"]
     assert "wiki" in [a["name"] for a in apps]
-    legacy = (ROOT / "services/ingress/legacy-routes.yaml").read_text()
-    assert HOST not in legacy and "192.168.0.22" not in legacy, "the route to the old container is gone"
+    assert not (ROOT / "services/ingress/legacy-routes.yaml").exists(), "the route to the old container is gone"
     project = (ROOT / "services/argocd/access.yaml").read_text()
     assert "namespace: wiki}" in project and "ghcr.io/requarks/charts" in project
     assert "wiki-chart" in (ROOT / "services/argocd/values.yaml").read_text()

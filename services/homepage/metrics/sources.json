@@ -27,7 +27,7 @@
     "grafana": {"label": "Grafana", "url": "http://grafana.monitoring.svc/api/health", "kind": "json-version"},
     "netbox": {"label": "NetBox", "url": "https://netbox.doku-lab.net/login/"},
     "windmill": {"label": "Windmill", "url": "http://windmill-app.windmill.svc:8000/api/version", "kind": "text-version"},
-    "phase": {"label": "Phase", "url": "http://phase-console-frontend.phase.svc:3000/"},
+    "phase": {"label": "Phase", "url": "https://phase.doku-lab.net/api/health"},
     "headlamp": {"label": "Headlamp", "url": "http://headlamp.headlamp.svc/"},
     "prometheus": {"label": "VictoriaMetrics", "url": "http://victoria-metrics.monitoring.svc:8428/health"},
     "forgejo": {"label": "Forgejo", "url": "https://git.doku-lab.net/api/v1/version", "kind": "forgejo"},

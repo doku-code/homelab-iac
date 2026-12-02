@@ -13,7 +13,7 @@ depends_on: [TASK-042]
 related: []
 related_decisions: [ADR-020, ADR-004, ADR-015]
 related_implementations: [terraform/stacks/phase/main.tf, terraform/stacks/phase/variables.tf, terraform/stacks/phase/outputs.tf, ansible/roles/phase_console/tasks/main.yml, ansible/roles/phase_console/templates/compose.yml.j2, ansible/roles/phase_console/templates/phase.env.j2, ansible/roles/phase_console/templates/firewall.nft.j2, ansible/roles/phase_console/templates/daemon.json.j2, ansible/playbooks/configure-phase.yml, ansible/roles/edge_proxy/templates/sites.yml.j2, ansible/vars/edge.yml, ansible/vars/dns.yml, ansible/roles/patroni_postgresql/defaults/main.yml, services/observability/cluster.alloy, Makefile]
-related_tests: [tests/phase-vm.py, terraform/stacks/phase/tests/phase.tftest.hcl, tests/edge.py, tests/phase.py]
+related_tests: [tests/phase-vm.py, terraform/stacks/phase/tests/phase.tftest.hcl, tests/edge.py]
 tests_justification: ""
 verification_commands: [make phase-check, make edge-check, make dns-check, make observability-check, make netbox-check]
 evidence: []

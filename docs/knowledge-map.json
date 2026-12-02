@@ -6800,15 +6800,14 @@
           "TASK-018"
         ],
         "related_implementations": [
-          "services/phase",
-          "services/phase/frontend-password-policy.yaml",
+          "ansible/roles/phase_console",
           "scripts/secrets.py",
           "ansible/vars/postgresql-apps.yml",
           "ansible/roles/admin_workstation/defaults/main.yml",
           "Makefile"
         ],
         "related_tests": [
-          "tests/phase.py",
+          "tests/phase-vm.py",
           "tests/secrets.py"
         ],
         "milestone": [
@@ -8514,8 +8513,7 @@
         "related_tests": [
           "tests/phase-vm.py",
           "terraform/stacks/phase/tests/phase.tftest.hcl",
-          "tests/edge.py",
-          "tests/phase.py"
+          "tests/edge.py"
         ],
         "milestone": [
           "M015"

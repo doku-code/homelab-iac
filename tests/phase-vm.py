@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Phase on its own VM (ADR-020, TASK-043): the role, its Compose project, the edge route and the Make guards. Offline."""
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -24,11 +25,10 @@ def main():
     for name, variable in (("phase_secret_key", "PHASE_SECRET_KEY"), ("phase_server_secret", "PHASE_SERVER_SECRET"),
                            ("phase_redis_password", "PHASE_REDIS_PASSWORD"), ("phase_database_password", "PG_APP_PHASE_PASSWORD")):
         assert f"lookup('ansible.builtin.env', '{variable}')" in defaults[name], f"{name} is never in Git"
-    # The same release, name and database as the chart it replaces: the two can serve the same data side by side.
-    chart = yaml.safe_load((ROOT / "services/phase/values.yaml").read_text())
-    assert defaults["phase_version"] == chart["global"]["version"] and defaults["phase_host"] == chart["global"]["host"]
-    assert (defaults["phase_database_host"], defaults["phase_database_name"], defaults["phase_database_user"]) == \
-        (chart["database"]["host"], chart["database"]["name"], chart["database"]["user"])
+    # The release is pinned; the name and the database are the ones the chart in k3s used until 2026-12-02.
+    assert re.fullmatch(r"v\d+\.\d+\.\d+", defaults["phase_version"]) and defaults["phase_host"] == "phase.doku-lab.net"
+    assert (defaults["phase_database_host"], defaults["phase_database_name"], defaults["phase_database_user"]) == ("192.168.0.60", "phase", "phase")
+    assert not (ROOT / "services/phase").exists() and not (ROOT / "services/argocd/apps/phase.yaml").exists(), "one deployment of the store, not two"
     patroni = yaml.safe_load((ROOT / "ansible/roles/patroni_postgresql/defaults/main.yml").read_text())
     assert "192.168.0.38/32" in patroni["patroni_clients"], "the PostgreSQL servers admit the VM, and only its address"
     example = (ROOT / "terraform/stacks/phase/terraform.tfvars.example").read_text()
@@ -97,7 +97,7 @@ def main():
         assert refused.returncode != 0 and variable in refused.stderr, target
     refused = make("phase-configure", "PHASE_CONFIGURE_APPROVED=yes")
     assert refused.returncode != 0 and "PHASE_SECRET_KEY" in refused.stderr
-    print("PASS: Phase on its VM with the release, name and database of the chart, containers on the VM's network behind its firewall, "
+    print("PASS: Phase on its VM, pinned release, containers on the VM's network behind its firewall, "
           "keys only from the environment, password rule kept, edge route with /service, Make guards")
 
 

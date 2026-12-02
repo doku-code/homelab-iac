@@ -7,13 +7,13 @@ status: in-progress
 priority: high
 milestone: M008
 created: 2026-11-17
-updated: 2026-11-18
+updated: 2026-12-02
 tags: [phase, secrets, infisical, k3s, migration]
 depends_on: [TASK-018]
 related: [ARCH-platform, GUIDE-handoff]
 related_decisions: [ADR-004, ADR-015, ADR-011]
-related_implementations: [services/phase, services/phase/frontend-password-policy.yaml, scripts/secrets.py, ansible/vars/postgresql-apps.yml, ansible/roles/admin_workstation/defaults/main.yml, Makefile]
-related_tests: [tests/phase.py, tests/secrets.py]
+related_implementations: [ansible/roles/phase_console, scripts/secrets.py, ansible/vars/postgresql-apps.yml, ansible/roles/admin_workstation/defaults/main.yml, Makefile]
+related_tests: [tests/phase-vm.py, tests/secrets.py]
 tests_justification: ""
 verification_commands: [make phase-check]
 evidence: []
@@ -142,7 +142,9 @@ scripts/secrets.py migrate --dry-run
 
 ## Completion summary
 
-In progress. **Phase is the only store** since 2026-11-18: Infisical (VM 207 on the old host) is shut down,
+In progress. Since 2026-12-02 Phase runs on its own VM instead of the chart in k3s this task deployed
+([TASK-043](TASK-043-phase-on-its-own-vm-mgmt-secrets-01-under-docker-compose-beh.md)); the chart, its routes and its test are
+removed. **Phase is the only store** since 2026-11-18: Infisical (VM 207 on the old host) is shut down,
 autostart off, not deleted. Legacy targets with `*_INPUT_SOURCE=infisical` need `*_INPUT_SOURCE=env` under
 `scripts/secrets.py run`.
 

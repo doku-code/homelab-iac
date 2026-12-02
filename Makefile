@@ -843,52 +843,10 @@ headlamp-token:
 	  | $(VENV)/bin/python scripts/secrets.py set /headlamp
 
 # ─────────────────────────────────────────────
-# Phase Console, the secret store that replaces Infisical (M008, ADR-004). Official chart, pinned; database
-# "phase" on the shared PostgreSQL (ADR-015). Installed and kept in sync by Argo CD.
-# ─────────────────────────────────────────────
-
-PHASE_CHART_VERSION := 1.0.2
-PHASE_REPO := https://helm.phase.dev
-PHASE_SECRET_INPUTS := PHASE_SECRET_KEY PHASE_SERVER_SECRET PHASE_REDIS_PASSWORD PG_APP_PHASE_PASSWORD
-
-.PHONY: phase-check phase-vm-check phase-deploy
-
-# Offline: renders the pinned chart with our values and checks the routes (needs the chart download), and
-# tests scripts/secrets.py with fake stores and a throw-away age key.
-phase-check: phase-vm-check
-	$(VENV)/bin/python tests/phase.py
-	$(VENV)/bin/python tests/secrets.py
-
-# Offline, and what the validation workflow runs: the VM's root (mocked provider), its playbook and its role.
-phase-vm-check:
-	@set -euo pipefail; d="$(DEPLOY_RUNNER_CHECK_DATA)/phase"; mkdir -p "$$d"; \
-	$(TOFU) -chdir=terraform/stacks/phase fmt -check -recursive; \
-	TF_DATA_DIR="$$d" $(TOFU) -chdir=terraform/stacks/phase init -backend=false -input=false -lockfile=readonly -no-color >/dev/null; \
-	TF_DATA_DIR="$$d" $(TOFU) -chdir=terraform/stacks/phase validate -no-color >/dev/null; \
-	TF_DATA_DIR="$$d" $(TOFU) -chdir=terraform/stacks/phase test -no-color | tail -n 1
-	$(ANSIBLE) ansible/playbooks/configure-phase.yml --syntax-check -i ansible/inventories/homelab.yml
-	$(VENV)/bin/python tests/phase-vm.py
-
-# Writes the Secret Phase needs, then hands Phase to Argo CD (services/argocd/apps/phase.yaml) and waits. The
-# four values come from the environment only and go straight into the Kubernetes Secret (never printed):
-# PHASE_SERVER_SECRET decrypts the stored secrets; losing it loses them. Chart, routes and the patch that
-# lowers the minimum password length are in services/phase/kustomization.yaml. The pods read host and
-# settings only when they start: after changing them, `kubectl -n phase rollout restart deployment`.
-phase-deploy:
-	@test "$(PHASE_DEPLOY_APPROVED)" = yes || (echo "Approve the Phase deployment with PHASE_DEPLOY_APPROVED=yes" >&2; exit 1)
-	@for v in $(PHASE_SECRET_INPUTS); do test -n "$${!v:-}" || { echo "Set $$v in the environment (bootstrap secrets of Phase and the database password of the application phase)" >&2; exit 1; }; done
-	@kubectl --context doku-lab create namespace phase --dry-run=client -o yaml | kubectl --context doku-lab apply -f - >/dev/null
-	@set -euo pipefail; kubectl --context doku-lab -n phase create secret generic phase-console-secret --dry-run=client -o yaml \
-	  --from-env-file=<(printf 'SECRET_KEY=%s\nSERVER_SECRET=%s\nREDIS_PASSWORD=%s\nDATABASE_PASSWORD=%s\n' "$$PHASE_SECRET_KEY" "$$PHASE_SERVER_SECRET" "$$PHASE_REDIS_PASSWORD" "$$PG_APP_PHASE_PASSWORD") \
-	  | kubectl --context doku-lab apply -f - >/dev/null; echo "secret/phase-console-secret applied"
-	kubectl --context doku-lab apply -f services/argocd/apps/phase.yaml
-	$(call ARGOCD_WAIT,phase)
-
-# ─────────────────────────────────────────────
-# Phase on its own VM (ADR-020, TASK-043): mgmt-secrets-01, Phase Console under Docker Compose, so that the
-# secret store is up while the k3s cluster is repaired. Same release, same keys and same database as the
-# deployment in k3s it replaces (phase-deploy above, kept until the VM has served for a few days). The edge
-# proxy pair serves https://phase.doku-lab.net (ansible/vars/edge.yml). Order of a first deployment:
+# Phase Console, the secret store (M008, ADR-004), on its own VM (ADR-020, TASK-043): mgmt-secrets-01, Docker
+# Compose, database "phase" on the shared PostgreSQL (ADR-015), so that the store is up while the k3s cluster is
+# repaired. It replaced the chart in k3s on 2026-12-02 with the same release, keys and database. The edge proxy
+# pair serves https://phase.doku-lab.net (ansible/vars/edge.yml). Order of a first deployment:
 #   make phase-plan PHASE_ALLOCATION_REVIEWED=yes PHASE_NEW_STATE=yes
 #   make phase-apply PHASE_APPLY_APPROVED=yes PHASE_PLAN_SHA256=<printed by the plan>
 #   make phase-hostkeys
@@ -898,8 +856,23 @@ phase-deploy:
 
 PHASE_DIR := terraform/stacks/phase
 PHASE_PLAN := phase.tfplan
+PHASE_SECRET_INPUTS := PHASE_SECRET_KEY PHASE_SERVER_SECRET PHASE_REDIS_PASSWORD PG_APP_PHASE_PASSWORD
 
-.PHONY: phase-plan phase-apply phase-hostkeys phase-configure
+.PHONY: phase-check phase-vm-check phase-plan phase-apply phase-hostkeys phase-configure
+
+# Offline: the VM's root, playbook and role, and scripts/secrets.py with fake stores and a throw-away age key.
+phase-check: phase-vm-check
+	$(VENV)/bin/python tests/secrets.py
+
+# Offline, and what the validation workflow runs: the VM's root (mocked provider), its playbook and its role.
+phase-vm-check:
+	@set -euo pipefail; d="$(DEPLOY_RUNNER_CHECK_DATA)/phase"; mkdir -p "$$d"; \
+	$(TOFU) -chdir=$(PHASE_DIR) fmt -check -recursive; \
+	TF_DATA_DIR="$$d" $(TOFU) -chdir=$(PHASE_DIR) init -backend=false -input=false -lockfile=readonly -no-color >/dev/null; \
+	TF_DATA_DIR="$$d" $(TOFU) -chdir=$(PHASE_DIR) validate -no-color >/dev/null; \
+	TF_DATA_DIR="$$d" $(TOFU) -chdir=$(PHASE_DIR) test -no-color | tail -n 1
+	$(ANSIBLE) ansible/playbooks/configure-phase.yml --syntax-check -i ansible/inventories/homelab.yml
+	$(VENV)/bin/python tests/phase-vm.py
 
 phase-plan:
 	@test "$(PHASE_ALLOCATION_REVIEWED)" = yes || (echo "Confirm the allocation in $(PHASE_DIR)/terraform.tfvars, then set PHASE_ALLOCATION_REVIEWED=yes" >&2; exit 1)
@@ -957,19 +930,15 @@ INGRESS_CERT_MANAGER_REPO := https://charts.jetstack.io
 ingress-check:
 	$(VENV)/bin/python tests/ingress.py
 
-# Writes the Cloudflare token and the public tunnel's token, then hands the tunnel connector, cert-manager, the Let's Encrypt issuer (Cloudflare DNS-01), the
-# *.doku-lab.net wildcard, Traefik's certificate store and the routes to services outside k3s to Argo CD
-# (services/argocd/apps/ingress.yaml).
+# Writes the Cloudflare token, then hands cert-manager, the Let's Encrypt issuer (Cloudflare DNS-01), the
+# *.doku-lab.net wildcard and Traefik's certificate store to Argo CD (services/argocd/apps/ingress.yaml).
 #   scripts/secrets.py run /ingress -- make ingress-certs-deploy INGRESS_CERTS_DEPLOY_APPROVED=yes
 ingress-certs-deploy:
 	@test "$(INGRESS_CERTS_DEPLOY_APPROVED)" = yes || (echo "Approve cert-manager and the certificate issuer with INGRESS_CERTS_DEPLOY_APPROVED=yes" >&2; exit 1)
-	@for v in CLOUDFLARE_API_TOKEN CLOUDFLARE_TUNNEL_TOKEN; do test -n "$${!v:-}" || { echo "Set $$v in the environment (store path /ingress)" >&2; exit 1; }; done
+	@test -n "$${CLOUDFLARE_API_TOKEN:-}" || { echo "Set CLOUDFLARE_API_TOKEN in the environment (store path /ingress)" >&2; exit 1; }
 	@kubectl --context doku-lab create namespace cert-manager --dry-run=client -o yaml | kubectl --context doku-lab apply -f - >/dev/null
 	@set -euo pipefail; kubectl --context doku-lab -n cert-manager create secret generic cloudflare-api-token --dry-run=client -o yaml \
 	  --from-env-file=<(printf 'api-token=%s\n' "$$CLOUDFLARE_API_TOKEN") | kubectl --context doku-lab apply -f - >/dev/null; echo "secret/cloudflare-api-token applied"
-	@kubectl --context doku-lab create namespace tunnel --dry-run=client -o yaml | kubectl --context doku-lab apply -f - >/dev/null
-	@set -euo pipefail; kubectl --context doku-lab -n tunnel create secret generic cloudflare-tunnel --dry-run=client -o yaml \
-	  --from-env-file=<(printf 'token=%s\n' "$$CLOUDFLARE_TUNNEL_TOKEN") | kubectl --context doku-lab apply -f - >/dev/null; echo "secret/cloudflare-tunnel applied"
 	kubectl --context doku-lab apply -f services/argocd/apps/ingress.yaml
 	$(call ARGOCD_WAIT,ingress)
 	kubectl --context doku-lab -n kube-system wait certificate/doku-lab-wildcard --for=condition=Ready --timeout=600s
@@ -1317,13 +1286,13 @@ edge-hostkeys:
 	jq -r '{"pve-management":"192.168.0.10","pve-core":"192.168.0.11","pve-infra":"192.168.0.12","pve-compute":"192.168.0.14","pve-lab":"192.168.0.16"} as $$pve | .all.children.edge.hosts | to_entries[] | "\($$pve[.value.proxmox_node]) \(.value.vm_id) \(.value.ansible_host)"' | \
 	while read -r node vmid ip; do scripts/pin-guest-hostkey.sh "$$node" "$$vmid" "$$ip"; done
 
-# Installs the proxy, its routes (ansible/vars/edge.yml), the firewall and keepalived, one container at a time.
-# The Cloudflare token for the certificate comes from the environment:
+# Installs the proxy, its routes (ansible/vars/edge.yml), the firewall, keepalived and the public tunnel's
+# connector, one container at a time. The two Cloudflare tokens (certificate, tunnel) come from the environment:
 #   scripts/secrets.py run /ingress -- make edge-configure EDGE_CONFIGURE_APPROVED=yes
 # EDGE_ANSIBLE_ARGS passes extra arguments to ansible-playbook, e.g. --check or --limit infra-edge-02.
 edge-configure:
 	@test "$(EDGE_CONFIGURE_APPROVED)" = yes || (echo "Approve configuration of the edge containers with EDGE_CONFIGURE_APPROVED=yes" >&2; exit 1)
-	@test -n "$${CLOUDFLARE_API_TOKEN:-}" || { echo "Set CLOUDFLARE_API_TOKEN in the environment (store path /ingress)" >&2; exit 1; }
+	@for v in CLOUDFLARE_API_TOKEN CLOUDFLARE_TUNNEL_TOKEN; do test -n "$${!v:-}" || { echo "Set $$v in the environment (store path /ingress)" >&2; exit 1; }; done
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
 	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/edge-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
 	$(TOFU) -chdir=$(EDGE_DIR) output -json ansible_inventory > "$$inventory"; \

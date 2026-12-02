@@ -38,8 +38,7 @@ def main():
     assert rule["services"] == [{"name": "vaultwarden", "port": 8080}]
 
     # The old route to the container on the old host is gone: one owner of the name.
-    legacy = (ROOT / "services/ingress/legacy-routes.yaml").read_text()
-    assert "vault.doku-lab.net" not in legacy and "192.168.0.26" not in legacy
+    assert not (ROOT / "services/ingress/legacy-routes.yaml").exists()
 
     application = yaml.safe_load((ROOT / "services/argocd/apps/vaultwarden.yaml").read_text())["spec"]
     assert application["project"] == "platform" and application["destination"]["namespace"] == "vaultwarden"

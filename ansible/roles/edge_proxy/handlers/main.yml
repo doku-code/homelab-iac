@@ -13,3 +13,9 @@
   ansible.builtin.systemd_service:
     name: keepalived
     state: reloaded
+
+- name: Restart the tunnel connector
+  ansible.builtin.systemd_service:
+    name: cloudflared
+    state: restarted
+    daemon_reload: true

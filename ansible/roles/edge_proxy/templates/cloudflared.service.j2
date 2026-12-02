@@ -1,0 +1,21 @@
+# Managed by Ansible (role edge_proxy). The public tunnel's connector: the one way in from the internet. Which
+# names it publishes and where it sends them is set in the Cloudflare dashboard (remotely managed tunnel); it
+# sends them to https://<name>.{{ edge_domain }}, which the LAN's DNS answers with this edge pair. One connector
+# per edge container: Cloudflare uses whichever is connected.
+[Unit]
+Description=Cloudflare Tunnel connector
+After=network-online.target traefik.service
+Wants=network-online.target
+
+[Service]
+User=cloudflared
+Group=cloudflared
+EnvironmentFile=/etc/cloudflared/tunnel.env
+ExecStart=/usr/local/bin/cloudflared tunnel --no-autoupdate --metrics 0.0.0.0:{{ edge_tunnel_metrics_port }} run
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

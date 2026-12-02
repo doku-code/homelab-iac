@@ -7,7 +7,8 @@
       - edge_sites | map(attribute='name') | unique | length == edge_sites | length
       - edge_sites | selectattr('tls', 'defined') | map(attribute='tls') | difference(['insecure', 'pve']) | length == 0
       - edge_cloudflare_token | length >= 20
-    fail_msg: "Shared address, sites (unique names, tls insecure or pve) or the Cloudflare token (CLOUDFLARE_API_TOKEN, store path /ingress) missing"
+      - edge_tunnel_token | length >= 20
+    fail_msg: "Shared address, sites (unique names, tls insecure or pve) or the Cloudflare tokens (CLOUDFLARE_API_TOKEN, CLOUDFLARE_TUNNEL_TOKEN, store path /ingress) missing"
     quiet: true
   no_log: true
 
@@ -186,3 +187,77 @@
     name: keepalived
     enabled: true
     state: started
+
+# The public tunnel's connector, after the proxy it sends to. Outbound only: nothing listens for the internet.
+- name: Create the user the connector runs as
+  ansible.builtin.user:
+    name: cloudflared
+    system: true
+    shell: /usr/sbin/nologin
+    home: /nonexistent
+    create_home: false
+
+- name: Create the connector's directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - /opt/cloudflared/{{ edge_cloudflared_version }}
+    - /etc/cloudflared
+
+- name: Download the pinned connector
+  ansible.builtin.get_url:
+    url: "https://github.com/cloudflare/cloudflared/releases/download/{{ edge_cloudflared_version }}/cloudflared-linux-amd64"
+    dest: /opt/cloudflared/{{ edge_cloudflared_version }}/cloudflared
+    checksum: "sha256:{{ edge_cloudflared_sha256 }}"
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Point the command at the pinned connector
+  ansible.builtin.file:
+    src: /opt/cloudflared/{{ edge_cloudflared_version }}/cloudflared
+    dest: /usr/local/bin/cloudflared
+    state: link
+  notify: Restart the tunnel connector
+
+- name: Write the tunnel's token
+  ansible.builtin.copy:
+    dest: /etc/cloudflared/tunnel.env
+    content: |
+      TUNNEL_TOKEN={{ edge_tunnel_token }}
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  notify: Restart the tunnel connector
+
+- name: Install the connector's service
+  ansible.builtin.template:
+    src: cloudflared.service.j2
+    dest: /etc/systemd/system/cloudflared.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart the tunnel connector
+
+- name: Enable and start the connector
+  ansible.builtin.systemd_service:
+    name: cloudflared
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Restart the connector now when its configuration changed
+  ansible.builtin.meta: flush_handlers
+
+- name: Wait until the connector is connected to Cloudflare
+  ansible.builtin.uri:
+    url: http://127.0.0.1:{{ edge_tunnel_metrics_port }}/ready
+  register: edge_tunnel
+  until: edge_tunnel.status == 200
+  retries: 30
+  delay: 4

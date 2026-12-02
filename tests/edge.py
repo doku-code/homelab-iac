@@ -2,6 +2,7 @@
 """Edge proxy pair (ADR-020, TASK-042): the role, its routes from Git, the DNS answers and the Make guards. Offline."""
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -53,13 +54,12 @@ def main():
             assert path["prefix"].startswith("/") and not path["prefix"].endswith("/") and set(path) <= {"prefix", "backend", "strip"}, path
             assert part.hostname.startswith("192.168.0.") and part.hostname not in cluster_addresses and part.port, path
     assert "media" not in names, "media.doku-lab.net is checked by Authentik and moves with it"
-    assert "homeassistant" not in names, "Home Assistant must trust the edge's addresses first (operator's step in its settings)"
-    for name in ("phase", "pfsense", "switch", "jellyfin", "seerr", "pve-management", "pve-core", "pve-infra", "pve-compute", "pve-lab"):
+    for name in ("phase", "pfsense", "switch", "homeassistant", "jellyfin", "seerr", "pve-management", "pve-core", "pve-infra", "pve-compute", "pve-lab"):
         assert next(s for s in sites if s["name"] == name).get("lan_only") is True, f"{name} is for the LAN only"
     rewrites = {r["domain"]: r["answer"] for r in yaml.safe_load((ROOT / "ansible/vars/dns.yml").read_text())["adguard_rewrites"]}
     at_edge = {d.removesuffix(".doku-lab.net") for d, a in rewrites.items() if a == SHARED}
     assert at_edge == set(names), f"DNS and the edge disagree: {sorted(at_edge ^ set(names))}"
-    for name in ("auth", "argocd", "netbox", "home", "hubble", "media", "homeassistant"):
+    for name in ("auth", "argocd", "netbox", "home", "hubble", "media"):
         assert rewrites[f"{name}.doku-lab.net"] == CLUSTER, f"{name} is served in k3s"
 
     # Routes: one router and one service per site, the middlewares it asks for, the backend's certificate checked as declared.
@@ -114,7 +114,7 @@ def main():
 
     firewall = render("firewall.nft.j2")
     assert "policy drop;" in firewall and "tcp dport { 80, 443 } accept" in firewall
-    assert "ip saddr 192.168.0.0/24 tcp dport { 22, 8082 } accept" in firewall
+    assert "ip saddr 192.168.0.0/24 tcp dport { 22, 8082, 2000 } accept" in firewall
     assert "ip saddr { 192.168.0.72 } ip protocol vrrp accept" in firewall, "announcements only from the other container"
 
     # The shared address: unicast, a failing proxy loses its rank but a lone container keeps the address.
@@ -125,13 +125,25 @@ def main():
     primary, standby = 150, 100
     assert primary - 60 < standby, "a primary whose proxy fails must rank below a healthy standby"
 
+    # The public tunnel's connector: pinned, unprivileged, its token from the environment, started after the proxy.
+    assert re.fullmatch(r"\d{4}\.\d+\.\d+", defaults["edge_cloudflared_version"]) and len(defaults["edge_cloudflared_sha256"]) == 64
+    assert "lookup('ansible.builtin.env', 'CLOUDFLARE_TUNNEL_TOKEN')" in defaults["edge_tunnel_token"], "the tunnel's token is never in Git"
+    connector = render("cloudflared.service.j2")
+    assert "User=cloudflared" in connector and "CapabilityBoundingSet=\n" in connector and "NoNewPrivileges=true" in connector
+    assert "ExecStart=/usr/local/bin/cloudflared tunnel --no-autoupdate --metrics 0.0.0.0:2000 run" in connector
+    assert "EnvironmentFile=/etc/cloudflared/tunnel.env" in connector and "After=network-online.target traefik.service" in connector
+    assert not (ROOT / "services/ingress/tunnel.yaml").exists(), "one place runs the connector: the edge pair, not the cluster"
+
     text = (ROLE / "tasks/main.yml").read_text()
     tasks = {t["name"]: t for t in yaml.safe_load(text)}
     order = list(tasks)
-    for name in ("Check the inputs", "Write the DNS provider's token"):
+    for name in ("Check the inputs", "Write the DNS provider's token", "Write the tunnel's token"):
         assert tasks[name].get("no_log") is True, name
     assert tasks["Download the pinned release"]["ansible.builtin.get_url"]["checksum"] == "sha256:{{ edge_traefik_sha256 }}"
     assert tasks["Write the DNS provider's token"]["ansible.builtin.copy"]["mode"] == "0600"
+    assert tasks["Write the tunnel's token"]["ansible.builtin.copy"]["mode"] == "0600"
+    assert tasks["Download the pinned connector"]["ansible.builtin.get_url"]["checksum"] == "sha256:{{ edge_cloudflared_sha256 }}"
+    assert order.index("Wait for the certificate") < order.index("Enable and start the connector")
     assert "--resolve edge-check.{{ edge_domain }}:443:127.0.0.1" in text and " -k" not in text, "the health check verifies the certificate"
     assert order.index("Write the health check of the shared address") < order.index("Wait for the certificate") < order.index("Enable and start keepalived"), \
         "a container takes the shared address only once it serves a certificate"
@@ -140,7 +152,7 @@ def main():
 
     def make(*args, env=None):
         return subprocess.run(["make", *args], cwd=ROOT, capture_output=True, text=True,
-                              env={k: v for k, v in {**os.environ, **(env or {})}.items() if k != "CLOUDFLARE_API_TOKEN" or env})
+                              env={k: v for k, v in {**os.environ, **(env or {})}.items() if k not in ("CLOUDFLARE_API_TOKEN", "CLOUDFLARE_TUNNEL_TOKEN") or env})
     for target, variable in (("edge-plan", "EDGE_ALLOCATION_REVIEWED"), ("edge-apply", "EDGE_APPLY_APPROVED"), ("edge-configure", "EDGE_CONFIGURE_APPROVED")):
         refused = make(target)
         assert refused.returncode != 0 and variable in refused.stderr, target
@@ -148,8 +160,10 @@ def main():
     assert refused.returncode != 0 and "EDGE_PLAN_SHA256" in refused.stderr
     refused = make("edge-configure", "EDGE_CONFIGURE_APPROVED=yes")
     assert refused.returncode != 0 and "CLOUDFLARE_API_TOKEN" in refused.stderr
+    refused = make("edge-configure", "EDGE_CONFIGURE_APPROVED=yes", env={"CLOUDFLARE_API_TOKEN": TOKEN, "CLOUDFLARE_TUNNEL_TOKEN": ""})
+    assert refused.returncode != 0 and "CLOUDFLARE_TUNNEL_TOKEN" in refused.stderr
     print(f"PASS: Traefik pinned, {len(sites)} sites outside k3s matching the DNS answers, certificate by DNS-01 with the token from the "
-          "environment, firewall, shared address by keepalived, one container at a time, Make guards")
+          "environment, firewall, shared address by keepalived, public tunnel connector, one container at a time, Make guards")
 
 
 if __name__ == "__main__":

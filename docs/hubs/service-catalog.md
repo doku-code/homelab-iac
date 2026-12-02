@@ -31,7 +31,6 @@ on <https://argocd.doku-lab.net>.
 | [ingress](../../services/ingress) |  | `cert-manager` | cert-manager v1.21.3 |  |  |
 | [monitoring](../../services/observability) | <https://grafana.doku-lab.net> | `monitoring` | victoria-metrics-single 0.52.0, victoria-metrics-alert 0.54.0, kube-state-metrics 9.1.0, loki 7.6.0, alloy 1.16.0, grafana 14.5.0 | Authentik (OpenID Connect) | shared PostgreSQL |
 | [netbox](../../services/netbox) | <https://netbox.doku-lab.net> | `netbox` | netbox 8.3.107 | Authentik (OpenID Connect) | shared PostgreSQL |
-| [phase](../../services/phase) | <https://phase.doku-lab.net> | `phase` | manifests of this repository | its own | shared PostgreSQL |
 | [storage](../../services/storage) |  | `kube-system` | csi-driver-nfs 4.13.6 |  |  |
 | [vaultwarden](../../services/vaultwarden) | <https://vault.doku-lab.net> | `vaultwarden` | manifests of this repository | its own | shared PostgreSQL |
 | [wiki](../../services/wiki) | <https://wiki.doku-lab.net> | `wiki` | wiki 3.5.0 | Authentik (OpenID Connect) | shared PostgreSQL |
@@ -47,7 +46,7 @@ on <https://argocd.doku-lab.net>.
 | DNS for the LAN, AdGuard Home | `dns-01`, 192.168.0.20 | The cluster needs names to start |
 | Forgejo runners | `ci-runner-01` (validation, no credentials), `deploy-runner-01` (gated deployments) | Separated by trust ([ADR-014](../decisions/ADR-014-dedicated-forgejo-deployment-runner.md)) |
 | Tailscale subnet routers | `ts-router-01`, `ts-router-02` | Remote access must outlive the cluster |
-| Forgejo, Nextcloud, Plex, qBittorrent | TrueNAS applications | Not part of the migration; reached through Traefik ([`legacy-routes.yaml`](../../services/ingress/legacy-routes.yaml)) |
+| Forgejo, Nextcloud, Plex, qBittorrent | TrueNAS applications | Not part of the migration; reached through the edge proxy pair ([`edge.yml`](../../ansible/vars/edge.yml)) |
 
 Which name leads where: [network and names](network-map.md). How a service is deployed:
 [deployment map](deployment-map.md).

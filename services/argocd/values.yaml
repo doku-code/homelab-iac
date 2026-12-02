@@ -365,7 +365,7 @@ configs:
   cm:
     # No shell into pods from the web interface.
     exec.enabled: false
-    # services/phase/kustomization.yaml renders a Helm chart and patches it.
+    # Kustomizations that render a Helm chart and patch it (services/*/kustomization.yaml with helmCharts).
     kustomize.buildOptions: --enable-helm
     # Object kinds Argo CD does not track. This is the chart's default list without EndpointSlice: the routes
     # to services outside k3s (services/ingress) are Services with hand-written EndpointSlices, which Argo CD

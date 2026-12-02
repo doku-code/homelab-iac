@@ -142,9 +142,8 @@ These need the operator at the keyboard (logins, tokens); do them once, in this 
   project in `/opt/phase` from `ansible/roles/phase_console`, served by the edge pair, database on the shared
   PostgreSQL, so the store is up while k3s is down. Redeploy:
   `scripts/secrets.py run /phase /postgresql -- make phase-configure PHASE_CONFIGURE_APPROVED=yes` (with the store
-  down: the same four values from the recovery bundle). The deployment in k3s (`services/phase`) still runs idle
-  as the way back, same keys and database: upgrade both or neither. Minimum password length 10, rewritten at the
-  frontend's start in both (review it at every Console upgrade). **Phase is the active
+  down: the same four values from the recovery bundle). The chart in k3s was removed on 2026-12-02 (operator's
+  word). Minimum password length 10, rewritten at the frontend's start (review it at every Console upgrade). **Phase is the active
   secret store** since 2026-11-18 (`.local/secret-store`; 42 keys migrated and verified):
   `scripts/secrets.py run /path… -- command`, `set /path`, `recovery-export`. Open: the operator opens the
   recovery bundle once and keeps a copy outside the homelab. Infisical (VM 207, old host) is shut down
@@ -168,14 +167,13 @@ These need the operator at the keyboard (logins, tokens); do them once, in this 
   whose application runs in k3s answers `192.168.0.45` (Traefik in the cluster); a name whose backend is outside
   k3s answers `192.168.0.21`, the shared address of `infra-edge-01` (CT 372, `pve-infra`, `.72`) and
   `infra-edge-02` (CT 373, `pve-core`, `.73`): Traefik 3.7 as a binary, its own wildcard certificate on each,
-  keepalived. Sixteen names are there (Git, cloud, TrueNAS, Plex, qBittorrent, PBS, dropper, pfSense, the
-  switch, the five Proxmox hosts, Jellyfin, Seerr): they answer while the cluster is down. Routes:
+  keepalived. Git, cloud, TrueNAS, Plex, qBittorrent, PBS, dropper, pfSense, the switch, the five Proxmox hosts,
+  Jellyfin, Seerr, Home Assistant and Phase are there: they answer while the cluster is down. Routes:
   `ansible/vars/edge.yml`, then `scripts/secrets.py run /ingress -- make edge-configure EDGE_CONFIGURE_APPROVED=yes`
   (no restart); state: `make edge-status`. The root's state is on this workstation only, like the others.
-  Not moved yet: `homeassistant` (operator's step in Home Assistant first, see its guide) and `media` (with
-  Authentik). The moved names' old routes in `services/ingress` and `services/media` are idle and are the way
-  back (answer `.45` again) until they are removed. The public tunnel's connector still runs in k3s. Next in
-  M015: Phase, observability, Forgejo, Authentik, Vaultwarden, each on its own guest.
+  Home Assistant and Phase joined on 2026-12-02 (18 names). The old routes in `services/ingress` are removed.
+  **The public tunnel's connector (cloudflared) runs on both edge containers** since 2026-12-02, with the token
+  of the store path `/ingress`: public Git and cloud no longer pass through k3s.
 - **NetBox deployed** 2026-11-18 ([TASK-023](../tasks/TASK-023-netbox-on-k3s-initial-inventory-reconciliation-and-ansible-i.md),
   [ADR-016](decisions/ADR-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f.md)):
   `https://netbox.doku-lab.net` (LAN only; user `admin`, password at `/netbox` in the secret store), NetBox

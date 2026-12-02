@@ -47,8 +47,7 @@ adguard_rewrites:
   - {domain: seerr.doku-lab.net, answer: 192.168.0.21}
   - {domain: media.doku-lab.net, answer: 192.168.0.45}
   - {domain: hubble.doku-lab.net, answer: 192.168.0.45}
-  # Home Assistant (TASK-040): the usual name through the k3s ingress until Home Assistant trusts the edge's
-  # addresses (see ansible/vars/edge.yml), and a second name straight to the VM (port 80; 8123 redirects there)
-  # that works when the cluster is down.
-  - {domain: homeassistant.doku-lab.net, answer: 192.168.0.45}
+  # Home Assistant (TASK-040): the usual name through the edge pair, and a second name straight to the VM
+  # (port 80; 8123 redirects there) that needs no proxy at all.
+  - {domain: homeassistant.doku-lab.net, answer: 192.168.0.21}
   - {domain: homeassistant.home.arpa, answer: 192.168.0.91}

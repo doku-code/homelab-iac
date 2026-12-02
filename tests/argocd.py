@@ -43,7 +43,7 @@ def chart():
     maps = {d["metadata"]["name"]: d.get("data") or {} for d in docs if d["kind"] == "ConfigMap"}
     assert maps["argocd-cmd-params-cm"]["server.insecure"] == "true", "TLS ends at Traefik"
     assert maps["argocd-cm"]["exec.enabled"] == "false" and maps["argocd-cm"]["url"] == f"https://{HOST}"
-    assert maps["argocd-cm"]["kustomize.buildOptions"] == "--enable-helm", "services/phase renders a chart through kustomize"
+    assert maps["argocd-cm"]["kustomize.buildOptions"] == "--enable-helm", "some services render a chart through kustomize"
     excluded = {kind for entry in yaml.safe_load(maps["argocd-cm"]["resource.exclusions"]) for kind in entry["kinds"]}
     assert "EndpointSlice" not in excluded and {"Endpoints", "Lease"} <= excluded, "the routes to outside services need EndpointSlices"
     # Repository entries are rendered as Secrets by the chart: they must carry addresses only, no credentials.
@@ -66,7 +66,6 @@ PINS = {
     "grafana": ("OBS_GRAFANA_REPO", "OBS_GRAFANA_CHART"),
     "cert-manager": ("INGRESS_CERT_MANAGER_REPO", "INGRESS_CERT_MANAGER_CHART"),
     "csi-driver-nfs": ("STORAGE_CSI_REPO", "STORAGE_CSI_CHART_VERSION"),
-    "phase-console": ("PHASE_REPO", "PHASE_CHART_VERSION"),
     "windmill": ("WINDMILL_K3S_REPO", "WINDMILL_K3S_CHART_VERSION"),
     "authentik": ("AUTHENTIK_REPO", "AUTHENTIK_CHART_VERSION"),
 }
@@ -122,7 +121,7 @@ def access_and_applications(registries):
     assert oci == registries, "every OCI chart registry of a project is declared to Argo CD"
 
     applications = sorted((DIR / "apps").glob("*.yaml"))
-    assert {p.stem for p in applications} == {"netbox", "headlamp", "monitoring", "phase", "ingress", "storage", "windmill", "authentik", "homepage", "wiki", "vaultwarden"}
+    assert {p.stem for p in applications} == {"netbox", "headlamp", "monitoring", "ingress", "storage", "windmill", "authentik", "homepage", "wiki", "vaultwarden"}
     used_repos, used_namespaces = set(), set()
     for path in applications:
         (application,) = [d for d in yaml.safe_load_all(path.read_text()) if d]

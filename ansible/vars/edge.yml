@@ -11,13 +11,9 @@
 #   hsts      the browser is told to keep using HTTPS for the name
 #   paths     parts of the name served by another backend: prefix, backend, strip (the prefix is removed
 #             before the request reaches that backend)
-# Not here yet:
-#   media.doku-lab.net          its access check is Authentik's; it moves with Authentik.
-#   homeassistant.doku-lab.net  Home Assistant refuses a proxy it does not know (HTTP 400). It moves once an
-#                               administrator has added 192.168.0.72 and 192.168.0.73 to its trusted proxies
-#                               (docs/guides/home-assistant-…): then add
-#                               {name: homeassistant, backend: "http://192.168.0.91:80", lan_only: true, hsts: true}
-#                               here and give the name the shared address in ansible/vars/dns.yml.
+# Not here yet: media.doku-lab.net, whose access check is Authentik's; it moves with Authentik.
+# The public tunnel's connector runs on the edge containers too: what the Cloudflare dashboard publishes
+# (git and cloud) arrives here like a request from the LAN.
 edge_sites:
   # The secret store on mgmt-secrets-01 (terraform/stacks/phase): the Console's frontend, and its API under /service.
   - name: phase
@@ -34,7 +30,9 @@ edge_sites:
   # Not running at the moment: the backup server and the operator's own service on a Windows VM.
   - {name: pbs, backend: "https://192.168.0.15:8007", tls: insecure}
   - {name: dropper, backend: "http://192.168.0.90:666"}
-  # Network devices: their administration pages, from the LAN only.
+  # Network devices and Home Assistant: their administration pages, from the LAN only. Home Assistant refuses
+  # a proxy it does not know (HTTP 400): 192.168.0.72 and 192.168.0.73 are in its trusted proxies (its guide).
+  - {name: homeassistant, backend: "http://192.168.0.91:80", lan_only: true, hsts: true}
   - {name: pfsense, backend: "https://192.168.0.1:443", tls: insecure, lan_only: true, hsts: true}
   - {name: switch, backend: "https://192.168.0.3:443", tls: insecure, lan_only: true, hsts: true}
   # The Proxmox hosts.
