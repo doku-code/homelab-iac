@@ -238,7 +238,8 @@ def documentation_maps():
     assert apps["ingress"]["sites"] == [], "the routes to machines outside k3s are not sites of the ingress"
     assert maps.blueprints()[HOST] == "Authentik (OpenID Connect)"
     assert maps.secret_paths()["wiki-deploy"] == ["/wiki", "/postgresql"]
-    assert "/switch" in maps.secret_paths()["observability-deploy"], "paths named in a sentence count too"
+    assert maps.secret_paths()["observability-deploy"] == ["/truenas"], "paths named in a sentence count too"
+    assert "/switch" in maps.secret_paths()["observability-agents"], "a command on its own comment line counts"
     assert maps.cell("a | b\n c") == "a \\| b c" and maps.table(["A"], [("x",)]) == "| A |\n|---|\n| x |"
     diagram = maps.view_infrastructure_diagram("docs/home.md")
     assert diagram.startswith("```mermaid\nflowchart TB\n") and diagram.endswith("\n```") and 'subgraph pve_core["pve-core' in diagram

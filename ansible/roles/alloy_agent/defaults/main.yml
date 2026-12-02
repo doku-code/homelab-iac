@@ -13,6 +13,14 @@ alloy_agent_metrics_host: metrics.doku-lab.net
 alloy_agent_logs_host: logs.doku-lab.net
 alloy_agent_tls_verify: true
 
+# The observability VM also runs what must keep reporting while k3s is down (the switch, pfSense, the edge pair,
+# the network and service probes: services/observability/infrastructure.alloy), and writes to its own
+# VictoriaMetrics and Loki rather than through the edge pair it watches.
+alloy_agent_infrastructure: "{{ 'observability' in group_names }}"
+alloy_agent_infrastructure_dir: "{{ role_path }}/../../../services/observability"
+alloy_agent_metrics_url: "{{ 'http://127.0.0.1:8428/api/v1/write' if alloy_agent_infrastructure | bool else 'https://' ~ alloy_agent_metrics_host ~ '/api/v1/write' }}"
+alloy_agent_logs_url: "{{ 'http://127.0.0.1:3100/loki/api/v1/push' if alloy_agent_infrastructure | bool else 'https://' ~ alloy_agent_logs_host ~ '/loki/api/v1/push' }}"
+
 alloy_agent_scrape_interval: 60s
 # node_exporter collectors that answer "is this host healthy": nothing per-process, no hardware sensors.
 alloy_agent_collectors: [cpu, meminfo, filesystem, diskstats, netdev, loadavg, pressure, uname, time]

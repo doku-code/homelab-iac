@@ -42,9 +42,10 @@ def render_agent(host):
     with tempfile.TemporaryDirectory() as directory:
         base = Path(directory)
         defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
-        (base / "inventory.json").write_text(json.dumps({"all": {"vars": {**defaults, "ansible_connection": "local"}, "children": {
+        (base / "inventory.json").write_text(json.dumps({"all": {"vars": {**defaults, "ansible_connection": "local", "role_path": str(ROLE)}, "children": {
             "postgresql": {"hosts": {"pg-01": {"ansible_host": "192.168.0.61"}}},
-            "storage": {"hosts": {"storage-01": {"ansible_host": "192.168.0.50"}}}}}}))
+            "storage": {"hosts": {"storage-01": {"ansible_host": "192.168.0.50"}}},
+            "observability": {"hosts": {"infra-observability-01": {"ansible_host": "192.168.0.55"}}}}}}))
         (base / "render.yml").write_text(yaml.safe_dump([{"hosts": host, "gather_facts": False, "tasks": [
             {"ansible.builtin.template": {"src": str(ROLE / "templates/config.alloy.j2"), "dest": str(base / "out")}}]}]))
         result = subprocess.run([str(ROOT / ".venv/bin/ansible-playbook"), "-i", str(base / "inventory.json"), str(base / "render.yml")],
@@ -64,10 +65,10 @@ def keep_regexes(text):
     return [m.group(1) for m in re.finditer(r'regex\s*=\s*"([^"]+)"\s*\n\s*action\s*=\s*"keep"', text)]
 
 
-def pfsense(cluster):
+def pfsense(infra):
     """The firewall is only read: one scrape of its own exporter, a short list of metric families."""
-    assert '{"__address__" = "192.168.0.1:9100", "instance" = "pfsense"}' in cluster and 'job_name        = "pfsense"' in cluster
-    block = cluster.split('prometheus.relabel "pfsense"')[1].split("}\n}")[0]
+    assert '{"__address__" = "192.168.0.1:9100", "instance" = "pfsense"}' in infra and 'job_name        = "pfsense"' in infra
+    block = infra.split('prometheus.relabel "pfsense"')[1].split("}\n}")[0]
     assert 'action        = "keep"' in block and "node_(network|cpu|memory|load|boot_time|uname|filesystem)_.+" in block
 
 
@@ -111,7 +112,7 @@ def truenas(cluster, rules):
     used = {name for query in queries + [rule["expr"] for rule in own] for name in re.findall(r"\btruenas_[a-z0-9_]+", query)}
     assert used <= known, sorted(used - known)
     assert all('job="truenas"' in query for query in queries + [rule["expr"] for rule in own])
-    assert keep_regexes(cluster)[3] == "up|truenas_.+" and cluster.count('"instance" = "truenas"') == 2 and "truenas-graphite.monitoring.svc:9108" in cluster and "truenas-exporter.monitoring.svc:9110" in cluster
+    assert keep_regexes(cluster)[2] == "up|truenas_.+" and cluster.count('"instance" = "truenas"') == 2 and "truenas-graphite.monitoring.svc:9108" in cluster and "truenas-exporter.monitoring.svc:9110" in cluster
     generator = {g["name"]: g["files"] for g in yaml.safe_load((OBS / "kustomization.yaml").read_text())["configMapGenerator"]}
     assert generator["truenas-graphite-mapping"] == ["truenas-mapping.yml"] and generator["truenas-exporter"] == ["truenas-exporter.py"]
     assert (OBS / "dashboards/truenas.json").is_file()
@@ -177,24 +178,35 @@ def main():
     assert {u for rule in role_rules for u in rule.get("nonResourceURLs", [])} <= {"/metrics"}
     assert all(set(rule["verbs"]) <= {"get", "list", "watch"} for rule in role_rules), "read-only"
     cluster = (OBS / "cluster.alloy").read_text()
-    assert "/proxy/" not in cluster and len(keep_regexes(cluster)) == 16
+    # What needs no Kubernetes runs on the observability VM (outage proof of 2026-12-02): the switch, pfSense, the
+    # edge pair and every probe of an address outside the cluster.
+    infra = (OBS / "infrastructure.alloy").read_text()
+    assert "/proxy/" not in cluster and len(keep_regexes(cluster)) == 13 and len(keep_regexes(infra)) == 4
+    for moved in ('prometheus.exporter.snmp "switch"', 'prometheus.scrape "pfsense"', 'prometheus.scrape "edge"', 'prometheus.exporter.blackbox "net"'):
+        assert moved in infra and moved not in cluster, moved
+    in_cluster = set(re.findall(r'name\s*=\s*"([^"]+)"\s*\n\s*address\s*=\s*"([^"]+)"', cluster))
+    # The cluster probes its own Services, and the three media apps whose containers admit only its nodes.
+    assert {name for name, address in in_cluster if ".svc" not in address} == {"radarr", "sonarr", "prowlarr"}, in_cluster
+    assert not any(".svc" in address for _, address in re.findall(r'name\s*=\s*"([^"]+)"\s*\n\s*address\s*=\s*"([^"]+)"', infra))
+    assert 'prometheus.remote_write "' not in infra and 'loki.write "' not in infra, "the agent's own writers carry it"
     # Control plane (audit of 2026-12-01): etcd on the node port, API server, CoreDNS and Traefik, each with a keep-list and no histogram of the API server.
     assert all(f'job_name        = "{job}"' in cluster or f'job_name          = "{job}"' in cluster for job in ("etcd", "apiserver", "coredns", "traefik"))
     assert 'replacement   = "$1:2381"' in cluster and "apiserver_request_duration_seconds_bucket" not in cluster
     # The pod network (Cilium, ADR-019): agents, flow metrics and operator on the node address, state and drops only (no histogram).
-    assert 'job_name        = "cilium"' in cluster and 'regex         = "9962|9963|9965"' in cluster and "_bucket" not in keep_regexes(cluster)[-2]
+    assert 'job_name        = "cilium"' in cluster and 'regex         = "9962|9963|9965"' in cluster and "_bucket" not in keep_regexes(cluster)[-1]
     assert {"CiliumAgentDown", "CiliumNodeUnreachable", "CiliumMapAlmostFull", "CiliumPolicyDrops"} <= {r["alert"] for r in rules}
     # The edge proxy pair (ADR-020), outside k3s: both containers scraped by name, the shared address and each container probed, three alerts.
-    assert 'job_name        = "edge"' in cluster and "_bucket" not in keep_regexes(cluster)[-1] and "traefik_tls_certs_not_after" in keep_regexes(cluster)[-1]
+    assert 'job_name        = "edge"' in infra and "_bucket" not in keep_regexes(infra)[-1] and "traefik_tls_certs_not_after" in keep_regexes(infra)[-1]
     for address, instance in (("192.168.0.72:8082", "infra-edge-01"), ("192.168.0.73:8082", "infra-edge-02")):
-        assert f'{{"__address__" = "{address}", "instance" = "{instance}"}}' in cluster
+        assert f'{{"__address__" = "{address}", "instance" = "{instance}"}}' in infra
     for name, address in (("edge-shared-address", "192.168.0.21:443"), ("edge-01", "192.168.0.72:443"), ("edge-02", "192.168.0.73:443")):
-        assert re.search(rf'name\s*=\s*"{name}"\s*address\s*=\s*"{re.escape(address)}"\s*module\s*=\s*"tcp"', cluster), name
+        assert re.search(rf'name\s*=\s*"{name}"\s*address\s*=\s*"{re.escape(address)}"\s*module\s*=\s*"tcp"', infra), name
     edge_alerts = {r["alert"]: r for r in rules if r["alert"].startswith("Edge")}
     assert set(edge_alerts) == {"EdgeDown", "EdgeNotRedundant", "EdgeCertificateExpiring"} and edge_alerts["EdgeDown"]["labels"]["severity"] == "critical"
     truenas(cluster, rules)
-    pfsense(cluster)
-    assert set(re.findall(r'scrape_interval\s*=\s*"(\w+)"', cluster)) == {"60s", "15s"}, "the switch is read more often: its byte counters are 32-bit"
+    pfsense(infra)
+    assert set(re.findall(r'scrape_interval\s*=\s*"(\w+)"', cluster)) == {"60s"}
+    assert set(re.findall(r'scrape_interval\s*=\s*"(\w+)"', infra)) == {"60s", "15s"}, "the switch is read more often: its byte counters are 32-bit"
     # The switch: asked over SNMPv3 for the columns it has; the sign-in is a mounted Secret, never in Git.
     snmp = yaml.safe_load((OBS / "snmp.yml").read_text())
     module = snmp["modules"]["qsw_if"]
@@ -203,14 +215,16 @@ def main():
     assert "1.3.6.1.2.1.2.2.1.2" not in module["walk"], "the port descriptions are not asked: the switch does not answer 25 at once"
     assert {m["oid"] for m in module["metrics"]} - {"1.3.6.1.2.1.1.3"} == set(module["walk"])
     switch_metrics = {m["name"] for m in module["metrics"]}
-    switch_keep = keep_regexes(cluster)[2]
+    switch_keep = keep_regexes(infra)[0]
     assert all(re.fullmatch(switch_keep, name) for name in switch_metrics), "everything the module reads is kept"
-    assert 'config_files = ["/etc/alloy/snmp.yml", "/etc/alloy-snmp/auth.yml"]' in cluster and 'auth    = "switch_v3"' in cluster
-    pod = next(d for d in docs if d["kind"] == "Deployment")["spec"]["template"]["spec"]
-    assert {"name": "switch-snmp", "secret": {"secretName": "switch-snmp"}} in pod["volumes"]
-    assert any(m["mountPath"] == "/etc/alloy-snmp" and m["readOnly"] for c in pod["containers"] for m in c.get("volumeMounts", []))
+    assert 'config_files = ["/etc/alloy/snmp.yml", "/etc/alloy-snmp/auth.yml"]' in infra and 'auth    = "switch_v3"' in infra
+    assert "switch-snmp" not in text and "switch-snmp" not in MAKEFILE, "the cluster no longer holds the switch's sign-in"
     generator = yaml.safe_load((OBS / "kustomization.yaml").read_text())["configMapGenerator"]
-    assert "snmp.yml" in generator[0]["files"] and (OBS / "dashboards/switch.json").is_file()
+    assert "snmp.yml" not in generator[0]["files"] and (OBS / "dashboards/switch.json").is_file()
+    agent_tasks = {t["name"]: t for t in yaml.safe_load((ROLE / "tasks/main.yml").read_text())}
+    sign_in = agent_tasks["Write the switch's sign-in"]
+    assert sign_in["no_log"] is True and sign_in["ansible.builtin.copy"]["mode"] == "0640" and "switch-snmp-auth.py" in sign_in["ansible.builtin.copy"]["content"]
+    assert all(agent_tasks[n]["when"] == "alloy_agent_infrastructure | bool" for n in ("Require the switch's sign-in for the infrastructure probes", "Copy what is asked of the switch", "Write the switch's sign-in"))
     assert not any(g["name"] == "grafana-dashboards" for g in generator), "the dashboards go to the VM, not into a ConfigMap"
     auth_env = {"SWITCH_SNMP_USERNAME": "synthetic", "SWITCH_SNMP_AUTH_PASSWORD": "synthetic-auth: \"x\"", "SWITCH_SNMP_PRIVACY_PASSWORD": "synthetic-priv"}
     made = subprocess.run([sys.executable, str(ROOT / "scripts/switch-snmp-auth.py")], capture_output=True, text=True, env=auth_env)
@@ -258,6 +272,12 @@ def main():
     plain, member = render_agent("storage-01"), render_agent("pg-01")
     assert "prometheus.exporter.postgres" not in plain and "patroni" not in plain
     assert 'replacement  = "storage-01"' in plain and "https://metrics.doku-lab.net/api/v1/write" in plain and "insecure_skip_verify = false" in plain
+    assert "https://logs.doku-lab.net/loki/api/v1/push" in plain and "exporter.snmp" not in plain and "blackbox" not in plain
+    # The observability VM: the infrastructure jobs appended, written to its own databases, not through the edge it watches.
+    watcher = render_agent("infra-observability-01")
+    assert infra.strip() in watcher and 'replacement  = "infra-observability-01"' in watcher
+    assert 'url = "http://127.0.0.1:8428/api/v1/write"' in watcher and 'url = "http://127.0.0.1:3100/loki/api/v1/push"' in watcher
+    assert "doku-lab.net/api/v1/write" not in watcher
     assert "host=/var/run/postgresql&user=alloy" in member and '"__address__" = "192.168.0.61:8008"' in member
     dsn = re.search(r'data_source_names = \["([^"]+)"\]', member).group(1)
     assert dsn.startswith("postgresql:///postgres?") and "password" not in dsn and "@" not in dsn, "local socket, no password"
@@ -300,7 +320,8 @@ def main():
     generated = ["pfsense", "postgresql", "kubernetes", "virtual-machines", "service-health"]
     check = subprocess.run([sys.executable, str(ROOT / "scripts/grafana-dashboards.py"), "--check"], capture_output=True, text=True)
     assert check.returncode == 0, check.stderr
-    probes = re.search(r'prometheus.relabel "probes".*?regex\s*=\s*"([^"]+)"', cluster, re.S).group(1)
+    probes = re.search(r'prometheus.relabel "probes".*?regex\s*=\s*"([^"]+)"', infra, re.S).group(1)
+    assert probes == re.search(r'prometheus.relabel "probes".*?regex\s*=\s*"([^"]+)"', cluster, re.S).group(1), "same allow-list in both"
     for name in generated:
         assert (OBS / f"dashboards/{name}.json").is_file(), name
         board = json.loads((OBS / f"dashboards/{name}.json").read_text())
@@ -316,7 +337,8 @@ def main():
                 else:
                     assert any(re.fullmatch(regex, metric) for regex in kubelet_keep), f"{name}: {metric} is dropped by the kubelet allow-lists"
     # A probe asks a service where it answers itself: a route's 403 must never count as the service being up.
-    assert "403" not in re.search(r'prometheus.exporter.blackbox "web" \{\n\s*config = "([^\n]+)"\n', cluster).group(1)
+    for collector in (cluster, infra):
+        assert "403" not in re.search(r'prometheus.exporter.blackbox "web" \{\n\s*config = "([^\n]+)"\n', collector).group(1)
 
     # The switch dashboard and the network alerts only ask for what the SNMP module reads.
     switch = json.loads((OBS / "dashboards/switch.json").read_text())

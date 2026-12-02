@@ -3,7 +3,7 @@
 # table, no neighbour table, and it returns an error for anything else. So this module walks the columns it
 # needs one by one instead of using the exporter's own if_mib module, and leaves the port descriptions out
 # (the switch does not answer when 25 of them are asked at once; ifIndex 1 to 16 is the port number). The sign-in (SNMPv3 user and passwords)
-# is not here: `make observability-deploy` writes it from the secret store into the Secret switch-snmp.
+# is not here: the alloy_agent role writes it from the secret store (path /switch) on the observability VM.
 modules:
   qsw_if:
     max_repetitions: 25

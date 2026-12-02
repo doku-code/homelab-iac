@@ -12,7 +12,7 @@ tags: [k3s, cilium, hubble, network]
 depends_on: []
 related: [INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12]
 related_decisions: [ADR-019, ADR-011, ADR-017]
-related_implementations: [ansible/roles/k3s/templates/cilium.yaml.j2, ansible/roles/k3s/templates/config.yaml.j2, ansible/roles/k3s/templates/traefik-config.yaml.j2, ansible/roles/k3s/tasks/main.yml, ansible/roles/k3s/defaults/main.yml, services/hubble/access.yaml, services/authentik/blueprints/homelab-hubble.yaml, services/observability/cluster.alloy, services/observability/vmalert.yaml]
+related_implementations: [ansible/roles/k3s/templates/cilium.yaml.j2, ansible/roles/k3s/templates/config.yaml.j2, ansible/roles/k3s/templates/traefik-config.yaml.j2, ansible/roles/k3s/tasks/main.yml, ansible/roles/k3s/defaults/main.yml, services/hubble/access.yaml, services/authentik/blueprints/homelab-hubble.yaml, services/observability/cluster.alloy]
 related_tests: [tests/k3s-cluster.py, tests/authentik.py, tests/observability.py]
 tests_justification: ""
 verification_commands: [make k3s-cluster-check, make authentik-check, make observability-check, make argocd-check, make dns-check]

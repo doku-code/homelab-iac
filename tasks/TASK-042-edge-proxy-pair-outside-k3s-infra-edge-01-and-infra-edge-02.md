@@ -12,7 +12,7 @@ tags: [edge, traefik, keepalived, dns, recovery]
 depends_on: []
 related: []
 related_decisions: [ADR-020, ADR-011, ADR-017]
-related_implementations: [terraform/stacks/edge/main.tf, terraform/stacks/edge/variables.tf, terraform/stacks/edge/outputs.tf, ansible/roles/edge_proxy/tasks/main.yml, ansible/roles/edge_proxy/templates/sites.yml.j2, ansible/roles/edge_proxy/templates/traefik.yml.j2, ansible/roles/edge_proxy/templates/keepalived.conf.j2, ansible/roles/edge_proxy/templates/firewall.nft.j2, ansible/playbooks/configure-edge.yml, ansible/vars/edge.yml, ansible/vars/dns.yml, scripts/edge-status.py, services/observability/cluster.alloy, services/observability/vmalert.yaml, services/netbox/inventory.yaml, Makefile]
+related_implementations: [terraform/stacks/edge/main.tf, terraform/stacks/edge/variables.tf, terraform/stacks/edge/outputs.tf, ansible/roles/edge_proxy/tasks/main.yml, ansible/roles/edge_proxy/templates/sites.yml.j2, ansible/roles/edge_proxy/templates/traefik.yml.j2, ansible/roles/edge_proxy/templates/keepalived.conf.j2, ansible/roles/edge_proxy/templates/firewall.nft.j2, ansible/playbooks/configure-edge.yml, ansible/vars/edge.yml, ansible/vars/dns.yml, scripts/edge-status.py, services/observability/cluster.alloy, services/netbox/inventory.yaml, Makefile]
 related_tests: [tests/edge.py, terraform/stacks/edge/tests/edge.tftest.hcl, tests/dns.py, tests/observability.py, tests/netbox.py]
 tests_justification: ""
 verification_commands: [make edge-check, make dns-check, make observability-check, make netbox-check, make edge-status]

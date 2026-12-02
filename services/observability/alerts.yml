@@ -77,7 +77,7 @@ groups:
         for: 2m
         labels: {severity: critical}
         annotations: {summary: "{{ $labels.instance }} has sent no metrics for 5 minutes (frozen, off, or off the network)"}
-  # The probes of cluster.alloy: what a person at home notices first.
+  # The probes of infrastructure.alloy (observability VM): what a person at home notices first.
   - name: probes
     rules:
       - alert: InternetSlow

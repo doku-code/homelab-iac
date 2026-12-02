@@ -1,12 +1,12 @@
 ---
 id: ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte
 title: Bursts of full-size frames are lost on the way into the Intel I219 hosts
-summary: pve-core and pve-management lose 3 to 5 % of back-to-back full-size frames they receive; TCP from faster hosts falls to 20-60 Mbit/s. Cause not fixed yet.
+summary: pve-management's Intel I219 port loses 3-7 % of back-to-back full-size frames it receives; a new cable changed nothing (2026-12-02); next step another adapter
 type: known-issue
 status: open
 severity: medium
 created: 2026-11-21
-updated: 2026-11-22
+updated: 2026-12-02
 tags: [issue, network, proxmox]
 component: network
 related_tasks: []
@@ -59,6 +59,22 @@ About 790 frames left the switch and never reached the driver: they are lost in 
 port (or on the wire without damaging the frame, which the absence of any CRC error makes unlikely). Since
 its restart the switch has counted no error and no discard on any port.
 
+**A new patch cable changed nothing (2026-12-02).** The operator replaced the cable between the patch panel and
+switch port 5 (`pve-management`). The same test as the audit of 2026-12-01 (iperf3 from `pve-core`, 10 s each):
+
+| Into `pve-management` | Before (2026-12-01) | After the new cable |
+|---|---|---|
+| TCP, one stream | 0.03 Gbit/s, 1,798 retransmits | 0.03 Gbit/s, 1,849 retransmits |
+| TCP, four streams | 0.34 Gbit/s | 0.22 Gbit/s, 8,694 retransmits |
+| UDP 500 / 900 Mbit/s | 7.2 % / 2.5 % lost | 7.5 % / 2.7 % lost |
+| UDP 100 Mbit/s | 0.01 % | 0.001 % |
+| Out of the host: TCP / UDP 900 Mbit/s | 0.93 Gbit/s, 0 retransmits / 0 % | same |
+
+The NIC still counts no CRC, missed or receive error over the 1.57 million frames of the run. With the cable, the
+switch's port and its firmware ruled out, and `disable-k1`, EEE off, a link renegotiation and a 4096-entry
+receive ring already tried without effect (audit of 2026-12-01), what is left is the I219 port itself. `pve-core`,
+which had the same port and the same symptom, no longer shows it since it uses its SFP+ adapter.
+
 ## Impact
 
 Everything received by guests and services on those two hosts from a faster or burstier sender: `storage-01`
@@ -75,7 +91,11 @@ Throughput collapses rather than connections failing, so nothing reports an erro
 
 ## Resolution plan
 
-Open, the operator decides. In order of cost:
+Open, the operator decides. Since 2026-12-02 the recommended step is the third one: give `pve-management` another
+network adapter (a 2.5 GbE PCIe or USB adapter with a Realtek RTL8125/8156 or Intel i226 chip, like the one in
+`pve-lab`, which receives 2.3 Gbit/s without loss), move `vmbr0` onto it, keep the I219 unplugged or for
+corosync only. Moving the cable to another switch port is cheap and still possible, but the switch is cleared by
+its counters. In order of cost:
 
 1. Done: the switch's counters clear it (see above); its port settings (flow control, energy saving) are still
    worth a look in its interface. The firmware update of 2026-11-22 changed nothing. The switch can serve its counters over SNMP

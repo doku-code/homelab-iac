@@ -145,14 +145,14 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 
 ### Known issue
 
-- **ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte** [Bursts of full-size frames are lost on the way into the Intel I219 hosts](issues/bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte.md) (open) — network `issue, network, proxmox` — pve-core and pve-management lose 3 to 5 % of back-to-back full-size frames they receive; TCP from faster hosts falls to 20-60 Mbit/s. Cause not fixed yet.
+- **ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte** [Bursts of full-size frames are lost on the way into the Intel I219 hosts](issues/bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte.md) (open) — network `issue, network, proxmox` — pve-management's Intel I219 port loses 3-7 % of back-to-back full-size frames it receives; a new cable changed nothing (2026-12-02); next step another adapter
 
 ### Guide
 
 - **GUIDE-charcoal-titanium-the-shared-design-system-and-each-service** [Charcoal Titanium: the shared design system and each service's theme adapter](guides/charcoal-titanium-the-shared-design-system-and-each-service.md) (current) `guide, theme, design-system` — The design tokens, the preview, what each service takes from them and how, how to change, deploy and undo a theme.
 - **GUIDE-handoff** [Current handoff and next steps](handoff.md) (current) `guide, handoff, workstation, pve-management` — Read first in a new session: what exists, where the state lives, how to work from mgmt-control-01, the current and next task.
 - **GUIDE-home** [homelab-iac](home.md) (current) `map, home` — Entry page of the documentation: what the platform is, the cluster at a glance and the maps that answer one question each.
-- **GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest** [Home Assistant: the VM, first sign-in, devices, backups and restore](guides/home-assistant-the-vm-first-sign-in-devices-backups-and-rest.md) (current) `guide, home-assistant, smart-home` — Operate home-assistant-01: how it was built, the owner's first steps, Matter, Govee, WLED and Apple Home, backups and how to restore
+- **GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest** [Home Assistant: the VM, first sign-in, devices, backups and restore](guides/home-assistant-the-vm-first-sign-in-devices-backups-and-rest.md) (current) `guide, home-assistant, smart-home` — Operate home-assistant-01: how it was built, the owner's steps, the Matter-first smart home (Govee bulbs by native Matter, WLED by HomeKit Bridge, Apple Home by multi-admin), backups and restore
 - **GUIDE-map-architecture** [Architecture map](hubs/architecture-map.md) (current) `map, architecture` — How the pieces fit: the layers from the hardware to the applications, and which tool owns which concern.
 - **GUIDE-map-ci-cd** [CI/CD map](hubs/ci-cd-map.md) (current) `map, ci, forgejo` — The Forgejo workflows, what starts them, which runner executes them and the checks they run.
 - **GUIDE-map-decisions** [Architecture decisions](hubs/architecture-decisions.md) (current) `map, decisions` — Every decision record, its status and what it replaced.

@@ -2865,7 +2865,7 @@
     {
       "id": "GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest",
       "title": "Home Assistant: the VM, first sign-in, devices, backups and restore",
-      "summary": "Operate home-assistant-01: how it was built, the owner's first steps, Matter, Govee, WLED and Apple Home, backups and how to restore",
+      "summary": "Operate home-assistant-01: how it was built, the owner's steps, the Matter-first smart home (Govee bulbs by native Matter, WLED by HomeKit Bridge, Apple Home by multi-admin), backups and restore",
       "importance": 3,
       "lifecycle": "active",
       "topics": [],
@@ -2892,6 +2892,10 @@
         "What is in Git and what is not",
         "Operate",
         "First steps for the owner",
+        "Smart home: Matter first",
+        "What is ready (checked 2026-12-02)",
+        "Owner's steps",
+        "If something goes wrong",
         "Backups and restore"
       ],
       "relations": {
@@ -4038,7 +4042,7 @@
     {
       "id": "ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte",
       "title": "Bursts of full-size frames are lost on the way into the Intel I219 hosts",
-      "summary": "pve-core and pve-management lose 3 to 5 % of back-to-back full-size frames they receive; TCP from faster hosts falls to 20-60 Mbit/s. Cause not fixed yet.",
+      "summary": "pve-management's Intel I219 port loses 3-7 % of back-to-back full-size frames it receives; a new cable changed nothing (2026-12-02); next step another adapter",
       "importance": null,
       "lifecycle": "active",
       "topics": [],
@@ -8388,8 +8392,7 @@
           "ansible/roles/k3s/defaults/main.yml",
           "services/hubble/access.yaml",
           "services/authentik/blueprints/homelab-hubble.yaml",
-          "services/observability/cluster.alloy",
-          "services/observability/vmalert.yaml"
+          "services/observability/cluster.alloy"
         ],
         "related_tests": [
           "tests/k3s-cluster.py",
@@ -8464,7 +8467,6 @@
           "ansible/vars/dns.yml",
           "scripts/edge-status.py",
           "services/observability/cluster.alloy",
-          "services/observability/vmalert.yaml",
           "services/netbox/inventory.yaml",
           "Makefile"
         ],

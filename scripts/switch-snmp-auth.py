@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Prints the snmp_exporter sign-in for the switch (its `auths` section) from the environment, as JSON, which is
-also YAML. `make observability-deploy` pipes it into the Kubernetes Secret switch-snmp; nothing is written to
-disk or shown. Values come from the secret store, path /switch."""
+also YAML. The alloy_agent role writes it to /etc/alloy-snmp/auth.yml on the observability VM (make
+observability-agents); nothing is written on the workstation or shown. Values come from the secret store, path /switch."""
 import json
 import os
 import sys

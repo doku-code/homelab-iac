@@ -49,10 +49,12 @@ def main():
 
     rewrites = {r["domain"]: r["answer"] for r in yaml.safe_load((ROOT / "ansible/vars/dns.yml").read_text())["adguard_rewrites"]}
     assert rewrites["homeassistant.home.arpa"] == address, "a name straight to the VM: it works without the cluster"
-    assert rewrites["homeassistant.doku-lab.net"] == "192.168.0.45", "the usual name, through the ingress"
+    assert rewrites["homeassistant.doku-lab.net"] == "192.168.0.21", "the usual name, through the edge pair (ADR-020), not the cluster"
+    edge = {s["name"]: s for s in yaml.safe_load((ROOT / "ansible/vars/edge.yml").read_text())["edge_sites"]}
+    assert edge["homeassistant"]["backend"] == f"http://{address}:80" and edge["homeassistant"].get("lan_only") is True
     sources = json.loads((ROOT / "services/homepage/metrics/sources.json").read_text())
     assert any(s.get("url") == f"http://{address}/manifest.json" for s in sources["services"].values())
-    assert f'address = "http://{address}/manifest.json"' in (ROOT / "services/observability/cluster.alloy").read_text()
+    assert f'address = "http://{address}/manifest.json"' in (ROOT / "services/observability/infrastructure.alloy").read_text()
     inventory = yaml.safe_load((ROOT / "services/netbox/inventory.yaml").read_text())
     assert {"root": "home-assistant", "group": "home_assistant", "role": "home-assistant", "platform": "home-assistant-os"} in inventory["iac_roots"]
     assert any(r.get("role") == "home-assistant" and r["start"] == "192.168.0.91" and r["end"] == "192.168.0.99" for r in inventory["ranges"])

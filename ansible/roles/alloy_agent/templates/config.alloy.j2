@@ -4,7 +4,7 @@ prometheus.remote_write "default" {
   external_labels = {cluster = "doku-lab"}
 
   endpoint {
-    url = "https://{{ alloy_agent_metrics_host }}/api/v1/write"
+    url = "{{ alloy_agent_metrics_url }}"
 
     tls_config {
       insecure_skip_verify = {{ (not alloy_agent_tls_verify) | lower }}
@@ -16,7 +16,7 @@ loki.write "default" {
   external_labels = {cluster = "doku-lab"}
 
   endpoint {
-    url = "https://{{ alloy_agent_logs_host }}/loki/api/v1/push"
+    url = "{{ alloy_agent_logs_url }}"
 
     tls_config {
       insecure_skip_verify = {{ (not alloy_agent_tls_verify) | lower }}
@@ -122,3 +122,7 @@ loki.process "journal" {
     expression = "no action\\. I am"
   }
 }
+{% if alloy_agent_infrastructure | bool %}
+
+{{ lookup('ansible.builtin.file', alloy_agent_infrastructure_dir ~ '/infrastructure.alloy') }}
+{% endif %}

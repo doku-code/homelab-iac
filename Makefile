@@ -1122,16 +1122,15 @@ observability-check: observability-vm-check
 	$(ANSIBLE) ansible/playbooks/configure-observability-agents.yml --syntax-check -i ansible/inventories/homelab.yml
 	$(VENV)/bin/python tests/observability.py
 
-# The cluster's collectors: writes the switch's SNMPv3 sign-in and the NAS's API key (environment only: store
-# paths /switch and /truenas), then hands the two charts, the Alloy configuration, the TrueNAS exporters and the
-# Services that name the observability VM to Argo CD (services/argocd/apps/monitoring.yaml).
+# The cluster's collectors: writes the NAS's API key (environment only: store path /truenas), then hands the two
+# charts, the Alloy configuration, the TrueNAS exporters and the Services that name the observability VM to Argo CD
+# (services/argocd/apps/monitoring.yaml).
 observability-deploy:
 	@test "$(OBSERVABILITY_DEPLOY_APPROVED)" = yes || (echo "Approve the observability deployment with OBSERVABILITY_DEPLOY_APPROVED=yes" >&2; exit 1)
-	@for v in SWITCH_SNMP_USERNAME SWITCH_SNMP_AUTH_PASSWORD SWITCH_SNMP_PRIVACY_PASSWORD TRUENAS_API_KEY; do test -n "$${!v:-}" || { echo "Set $$v in the environment (store paths /, /monitoring, /postgresql, /authentik, /switch and /truenas)" >&2; exit 1; }; done
+	@test -n "$${TRUENAS_API_KEY:-}" || { echo "Set TRUENAS_API_KEY in the environment (store path /truenas)" >&2; exit 1; }
 	@kubectl --context doku-lab create namespace monitoring --dry-run=client -o yaml | kubectl --context doku-lab apply -f - >/dev/null
 	@set -euo pipefail; k="kubectl --context doku-lab -n monitoring"; \
 	$$k create secret generic truenas-api --dry-run=client -o yaml --from-file=api-key=<(printf '%s' "$$TRUENAS_API_KEY") | $$k apply -f - >/dev/null; \
-	$$k create secret generic switch-snmp --dry-run=client -o yaml --from-file=auth.yml=<($(VENV)/bin/python scripts/switch-snmp-auth.py) | $$k apply -f - >/dev/null; \
 	echo "secrets applied"
 	kubectl --context doku-lab apply -f services/argocd/apps/monitoring.yaml
 	$(call ARGOCD_WAIT,monitoring)
@@ -1187,7 +1186,10 @@ observability-configure:
 	$(TOFU) -chdir=$(OBSERVABILITY_DIR) output -json ansible_inventory > "$$inventory"; \
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-observability.yml --diff $(OBSERVABILITY_ANSIBLE_ARGS)
 
-# Installs and configures Alloy on every VM of the listed roots (inventories from their OpenTofu outputs).
+# Installs and configures Alloy on every VM of the listed roots (inventories from their OpenTofu outputs). On the
+# observability VM it also runs services/observability/infrastructure.alloy, which asks the switch over SNMPv3,
+# so it runs with the switch's sign-in in the environment:
+#   scripts/secrets.py run /switch -- make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes
 # OBS_INVENTORY=netbox reads the same hosts from NetBox instead (ansible/inventories/netbox.yml, read-only
 # token, no OpenTofu state needed): scripts/secrets.py run /netbox -- make observability-agents OBS_INVENTORY=netbox …
 # OBS_ANSIBLE_ARGS passes extra arguments to ansible-playbook, e.g. --check.

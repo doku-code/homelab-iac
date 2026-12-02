@@ -105,6 +105,45 @@
     - alloy_agent_postgresql | bool
     - alloy_agent_patroni_primary.status == 200
 
+# The observability VM only: what infrastructure.alloy asks the switch, and the switch's SNMPv3 sign-in from the
+# controller's environment (store path /switch), readable by Alloy alone.
+- name: Require the switch's sign-in for the infrastructure probes
+  ansible.builtin.assert:
+    that: lookup('ansible.builtin.env', 'SWITCH_SNMP_USERNAME') | length > 0
+    fail_msg: "Run with the switch's sign-in: scripts/secrets.py run /switch -- make observability-agents ..."
+    quiet: true
+  when: alloy_agent_infrastructure | bool
+
+- name: Copy what is asked of the switch
+  ansible.builtin.copy:
+    src: "{{ alloy_agent_infrastructure_dir }}/snmp.yml"
+    dest: /etc/alloy/snmp.yml
+    owner: root
+    group: root
+    mode: "0644"
+  when: alloy_agent_infrastructure | bool
+  notify: Restart Alloy
+
+- name: Create the directory of the switch's sign-in
+  ansible.builtin.file:
+    path: /etc/alloy-snmp
+    state: directory
+    owner: root
+    group: alloy
+    mode: "0750"
+  when: alloy_agent_infrastructure | bool
+
+- name: Write the switch's sign-in
+  ansible.builtin.copy:
+    dest: /etc/alloy-snmp/auth.yml
+    content: "{{ lookup('ansible.builtin.pipe', ansible_playbook_python ~ ' ' ~ (alloy_agent_infrastructure_dir ~ '/../../scripts/switch-snmp-auth.py') | quote) }}\n"
+    owner: root
+    group: alloy
+    mode: "0640"
+  when: alloy_agent_infrastructure | bool
+  no_log: true
+  notify: Restart Alloy
+
 - name: Write the Alloy configuration
   ansible.builtin.template:
     src: config.alloy.j2

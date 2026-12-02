@@ -2,8 +2,8 @@
 # the values from this repository, plus services/observability/kustomization.yaml (the Alloy configuration, the
 # TrueNAS exporters, and the Services that name infra-observability-01 inside the cluster). VictoriaMetrics,
 # vmalert, Alertmanager, Loki and Grafana run on that VM since 2026-12-02 (ADR-020, `make observability-configure`).
-# The Secrets `switch-snmp` and `truenas-api` are not in Git: `make observability-deploy` writes them from the
-# secret store before applying this file.
+# The Secret `truenas-api` is not in Git: `make observability-deploy` writes it from the secret store before
+# applying this file.
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:

@@ -97,7 +97,9 @@ def make_targets():
 def secret_paths():
     """Make target -> the paths of the secret store it reads, as the comment above the target says: either the
     command to type (`scripts/secrets.py run /a /b -- make target`) or the sentence "store paths /a, /b and /c"."""
-    found = {target: paths.split() for paths, target in SECRETS_RUN.findall(makefile())}
+    found = {}
+    for paths, target in SECRETS_RUN.findall(makefile()):  # a target may be shown with several commands
+        found.setdefault(target, []).extend(p for p in paths.split() if p not in found.get(target, []))
     for comment, target in re.findall(r"((?:^#.*\n)+)([a-z0-9][a-z0-9-]*):", makefile(), re.M):
         prose = re.search(r"store paths? ([^)]*?)\)", comment.replace("\n# ", " "))
         if prose and target not in found:
