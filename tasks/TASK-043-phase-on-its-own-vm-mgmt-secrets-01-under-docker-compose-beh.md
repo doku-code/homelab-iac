@@ -60,8 +60,8 @@ The secret store answers while the k3s cluster is down, because it no longer run
 - [x] `phase.doku-lab.net` served by the edge from the VM; the store's reads work through it.
 - [x] The VM's firewall admits only the edge pair and the workstation; Redis is not reachable from the LAN.
 - [x] Host metrics and logs of the VM collected (Alloy agent).
-- [ ] The probe of Phase in VictoriaMetrics follows the new path (in Git; confirmed after the push).
-- [ ] VM in NetBox (next run of the synchronisation).
+- [x] The probe of Phase in VictoriaMetrics follows the new path.
+- [x] VM in NetBox.
 - [ ] The deployment in k3s removed (Argo CD application, namespace, `services/phase`, `make phase-deploy`),
       after a few days of use.
 - [ ] VM moved to `pve-management` after its network port is repaired.
@@ -94,9 +94,12 @@ scripts/secrets.py run /phase -- sh -c 'test -n "$PHASE_SERVER_SECRET"'
 | Same answers | `/` 307, `/login` 200, `/api/health` 200, `/service/…/health` 200 and `/service/public/` 200 through the cluster and through the edge | `curl --resolve` | 2026-12-02 |
 | Switch | `changed=4` on both resolvers; the name answers `192.168.0.21`; three paths read through `scripts/secrets.py` (values present, never printed); Console `/login` 200 from `.21` | `make dns-configure`, `scripts/secrets.py run` | 2026-12-02 |
 | Monitoring agent | Alloy installed on the VM, `changed=9`, active | `make observability-agents` (limited to the VM) | 2026-12-02 |
+| Probe | `probe_success` 1 and HTTP 200 for `https://phase.doku-lab.net/api/health`, asked from the cluster through the edge | VictoriaMetrics, after `b4289d7` | 2026-12-02 |
+| Host metrics | the agent's writes were refused (HTTP 403): the write routes admit a list of senders; `192.168.0.38/32` added, then metrics write 204, no agent error, memory and disk series of `mgmt-secrets-01` present (3.9 GiB, root 19 % used) | `services/observability/access.yaml`, `1e17a5c` | 2026-12-02 |
+| NetBox | `mgmt-secrets-01` with its role, both edge containers and the shared address present; plan empty | `netbox-autosync`, API | 2026-12-02 |
 
 ## Completion summary
 
-Remaining: confirm the probe and NetBox after the push; remove the idle deployment in k3s after a few days;
+Remaining: remove the idle deployment in k3s after a few days;
 move the VM to `pve-management` once its network port is repaired; prove the store with the cluster stopped at
 the next planned cluster stop.
