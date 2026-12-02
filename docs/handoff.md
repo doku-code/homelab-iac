@@ -139,9 +139,15 @@ These need the operator at the keyboard (logins, tokens); do them once, in this 
   store `PG_APP_<NAME>_PASSWORD` in the secret store path `/postgresql`, run `make postgresql-configure`.
   State of the cluster: `make postgresql-status`. No database backups yet (M012).
 - **M008 in progress** ([TASK-019](/tasks/task-019-phase-on-k3s-with-the-shared-postgresql-and-migration-from-i)):
-  Phase Console v2.79.0 runs at `https://phase.doku-lab.net/` (LAN only),
-  database on the shared PostgreSQL; minimum password length 10 through
-  `services/phase/frontend-password-policy.yaml` (review it at every Console upgrade). **Phase is the active
+  Phase Console v2.79.0 runs at `https://phase.doku-lab.net/` (LAN only), **since 2026-12-02 on its own VM**
+  `mgmt-secrets-01` (VM 308, `192.168.0.38`, `pve-compute` until the network port of `pve-management` is repaired;
+  [TASK-043](/tasks/task-043-phase-on-its-own-vm-mgmt-secrets-01-under-docker-compose-beh)): Docker Compose
+  project in `/opt/phase` from `ansible/roles/phase_console`, served by the edge pair, database on the shared
+  PostgreSQL, so the store is up while k3s is down. Redeploy:
+  `scripts/secrets.py run /phase /postgresql -- make phase-configure PHASE_CONFIGURE_APPROVED=yes` (with the store
+  down: the same four values from the recovery bundle). The deployment in k3s (`services/phase`) still runs idle
+  as the way back, same keys and database: upgrade both or neither. Minimum password length 10, rewritten at the
+  frontend's start in both (review it at every Console upgrade). **Phase is the active
   secret store** since 2026-11-18 (`.local/secret-store`; 42 keys migrated and verified):
   `scripts/secrets.py run /path… -- command`, `set /path`, `recovery-export`. Open: the operator opens the
   recovery bundle once and keeps a copy outside the homelab. Infisical (VM 207, old host) is shut down

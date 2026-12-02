@@ -57,7 +57,7 @@ The verification commands of [`harness.yaml`](https://git.doku-lab.net/Homelab/h
 | `edge-check` | OpenTofu root edge (fmt, validate, mocked tofu test), playbook syntax, routes matching the DNS answers, certificate, firewall, shared address and Make guard tests; offline |
 | `media-check` | OpenTofu root media (fmt, validate, mocked tofu test), playbook syntax, Compose project, NAS protection, firewall, routes and Make guard tests; offline |
 | `home-assistant-check` | Home Assistant OS root, pinned image, guest network script and Make guards; offline |
-| `phase-check` | Renders the pinned Phase chart and tests scripts/secrets.py with fake stores (workstation only; needs helm, the chart download and age) |
+| `phase-check` | Renders the pinned Phase chart, tests scripts/secrets.py with fake stores, and checks the OpenTofu root phase, its playbook, the Compose project and the edge route (workstation only; needs helm, the chart download and age) |
 | `observability-check` | Renders the four pinned observability charts, checks allow-lists against dashboard and alert queries, routes and agent templates (workstation only; needs helm and the chart downloads) |
 | `ingress-check` | Renders the pinned cert-manager chart and checks issuer, wildcard certificate, Traefik store and the routes carried over from the legacy Caddy (workstation only; needs helm and the chart download) |
 | `argocd-check` | Renders the pinned Argo CD chart and checks route, project limits and every Application (workstation only; needs helm and the chart download) |
