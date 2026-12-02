@@ -8752,7 +8752,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "completed",
       "path": "tasks/TASK-046-observability-on-its-own-vm-infra-observability-01-with-vict.md",
       "tags": [
         "observability",
@@ -8805,14 +8805,20 @@
           "ansible/roles/alloy_agent/defaults/main.yml",
           "ansible/vars/edge.yml",
           "ansible/roles/edge_proxy/templates/sites.yml.j2",
-          "Makefile"
+          "Makefile",
+          "services/observability/infrastructure.alloy",
+          "services/observability/cluster.alloy",
+          "ansible/roles/alloy_agent/tasks/main.yml",
+          "ansible/roles/alloy_agent/templates/config.alloy.j2"
         ],
         "related_tests": [
           "tests/observability.py",
           "terraform/stacks/observability/tests/observability.tftest.hcl",
           "tests/edge.py",
           "tests/argocd.py",
-          "tests/authentik.py"
+          "tests/authentik.py",
+          "tests/home-assistant.py",
+          "tests/wiki.py"
         ],
         "milestone": [
           "M015"

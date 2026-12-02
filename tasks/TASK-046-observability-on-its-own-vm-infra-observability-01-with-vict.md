@@ -3,7 +3,7 @@ id: TASK-046
 title: "Observability on its own VM: infra-observability-01 with VictoriaMetrics, vmalert, Alertmanager, Loki and Grafana"
 summary: Metrics, logs, alerts and dashboards leave k3s for a VM behind the edge pair; the cluster keeps only its collectors (ADR-020).
 type: task
-status: in-progress
+status: completed
 priority: high
 milestone: M015
 created: 2026-12-02
@@ -12,8 +12,8 @@ tags: [observability, victoriametrics, loki, grafana, docker-compose, edge, reco
 depends_on: [TASK-042, TASK-045]
 related: []
 related_decisions: [ADR-020, ADR-015, ADR-017]
-related_implementations: [terraform/stacks/observability/main.tf, terraform/stacks/observability/variables.tf, ansible/roles/observability/tasks/main.yml, ansible/roles/observability/templates/compose.yml.j2, ansible/roles/observability/templates/loki.yml.j2, ansible/roles/observability/templates/grafana.ini.j2, ansible/playbooks/configure-observability.yml, services/observability/alerts.yml, services/observability/access.yaml, services/argocd/apps/monitoring.yaml, ansible/roles/alloy_agent/defaults/main.yml, ansible/vars/edge.yml, ansible/roles/edge_proxy/templates/sites.yml.j2, Makefile]
-related_tests: [tests/observability.py, terraform/stacks/observability/tests/observability.tftest.hcl, tests/edge.py, tests/argocd.py, tests/authentik.py]
+related_implementations: [terraform/stacks/observability/main.tf, terraform/stacks/observability/variables.tf, ansible/roles/observability/tasks/main.yml, ansible/roles/observability/templates/compose.yml.j2, ansible/roles/observability/templates/loki.yml.j2, ansible/roles/observability/templates/grafana.ini.j2, ansible/playbooks/configure-observability.yml, services/observability/alerts.yml, services/observability/access.yaml, services/argocd/apps/monitoring.yaml, ansible/roles/alloy_agent/defaults/main.yml, ansible/vars/edge.yml, ansible/roles/edge_proxy/templates/sites.yml.j2, Makefile, services/observability/infrastructure.alloy, services/observability/cluster.alloy, ansible/roles/alloy_agent/tasks/main.yml, ansible/roles/alloy_agent/templates/config.alloy.j2]
+related_tests: [tests/observability.py, terraform/stacks/observability/tests/observability.tftest.hcl, tests/edge.py, tests/argocd.py, tests/authentik.py, tests/home-assistant.py, tests/wiki.py]
 tests_justification: ""
 verification_commands: [make observability-check, make edge-check, make dns-check, make argocd-check]
 evidence: []
@@ -61,8 +61,10 @@ Metrics, logs, alerts and dashboards answer while the k3s cluster is down, and t
 4. [x] Writers switched: Services in k3s, agents on the 11 VMs and the 5 Proxmox hosts, Grafana's name, Homepage.
 5. [x] The four charts, their routes, settings and secrets removed from k3s. Loki's old volume went with its
        StatefulSet (the chart deletes its volume with it), after the copy was verified. The old VictoriaMetrics
-       volume and Vaultwarden's are kept: deleting them was refused in the session, it waits for the operator.
+       volume and Vaultwarden's were deleted on the operator's word on 2026-12-02.
 6. [x] A test alert reached Discord; Grafana sign-in through Authentik.
+7. [x] Outage proof (M015): the collector jobs that need no Kubernetes moved to the VM's agent
+       (`services/observability/infrastructure.alloy`), proven by a second stop.
 
 ## Acceptance criteria
 
@@ -70,7 +72,9 @@ Metrics, logs, alerts and dashboards answer while the k3s cluster is down, and t
 - [x] Grafana on the VM shows the nine dashboards with data, signed in through Authentik.
 - [x] Nothing of the metrics, logs, alerting or dashboards path runs in k3s except collectors.
 - [x] etcd WAL fsync on `k3s-server-01` measured after the move.
-- [ ] Old volumes deleted on the operator's word.
+- [x] Old volumes deleted on the operator's word.
+- [x] With the k3s cluster stopped, the switch, pfSense, the edge pair and the network and service probes keep
+      reporting and alerting (2026-12-02).
 
 ## Verification
 
@@ -101,8 +105,14 @@ make observability-check && make edge-check && make dns-check && make argocd-che
 | Alerting end to end | a test alert posted to Alertmanager; 17 Discord notifications sent since the start, 0 failed | Alertmanager metrics | 2026-12-02 |
 | Sign-in | Grafana and Homepage checks pass through Authentik on its VM | `scripts/sso-check.py grafana homepage` | 2026-12-02 |
 | etcd after the move | mean WAL fsync 2.3 / 2.0 / 5.7 ms, 96.1 / 99.6 / 93.4 % under 8 ms; `k3s-server-01` still about 45 writes/s, as before: VictoriaMetrics and Loki were not what weighed on its journal | VictoriaMetrics, 30-minute rate | 2026-12-02 |
+| Old volumes | operator's word 2026-12-02: `monitoring/server-volume-victoria-metrics-0` (local-path, deleted with its claim) and Vaultwarden's (see TASK-044) deleted; only NetBox's two claims remain in the cluster | `kubectl get pv,pvc -A` | 2026-12-02 |
+| Outage proof, first stop | with the three k3s servers down, 13 hosts outside k3s kept writing metrics and logs, `HostSilent` for the servers reached Discord (0 failed); but pfSense, the switch and TrueNAS went silent too: their scrapes ran in the cluster's collector | `qm shutdown` of the three k3s servers 22:37-22:49 (M015) | 2026-12-02 |
+| Infrastructure collector | `infrastructure.alloy` on the VM's agent (writes to `127.0.0.1`), the switch's sign-in in `/etc/alloy-snmp/auth.yml` (0640 root:alloy); 20 components healthy; the switch answers SNMPv3 from `.55`. Radarr, Sonarr and Prowlarr answered the VM `000` (their firewall admits only the cluster's nodes): their probes stay in `cluster.alloy`. After Argo CD synced `e118cd1`: one sample per source (switch 4 per minute, pfSense 1, each edge container 1), 22 web and 9 network probes, none failing; Secret `switch-snmp` deleted | `make observability-agents` (limit), Alloy `/api/v0/web/components`, VictoriaMetrics queries | 2026-12-02 |
+| Outage proof, second stop | scoped silences for what must break (pod and Cilium alerts, the servers' `HostSilent`, probes of k3s-fronted apps, TrueNAS). After 11 min down: switch 20 samples in 5 min, pfSense 5, each edge container 5, no network probe failing, only NetBox and Wiki not answering; no unsilenced alert. After the start: 0 probes failing, nothing pending or firing, Discord 25 sent and 0 failed | second stop 23:22-23:35 (M015) | 2026-12-02 |
 
 ## Completion summary
 
-Remaining: delete the two old volumes in k3s (`monitoring/server-volume-victoria-metrics-0`, and the
-`vaultwarden` namespace with its volume) on the operator's word.
+Completed 2026-12-02. Metrics, logs, alerts and dashboards run on `infra-observability-01`; the cluster keeps
+its own collectors. Follow-up in M015, outside this task: TrueNAS's two exporters still run in k3s, so TrueNAS
+goes silent with the cluster; Radarr, Sonarr and Prowlarr are probed from the cluster because their containers
+admit only its nodes.
