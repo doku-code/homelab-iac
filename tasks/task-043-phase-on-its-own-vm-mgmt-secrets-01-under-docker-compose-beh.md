@@ -44,8 +44,7 @@ The secret store answers while the k3s cluster is down, because it no longer run
   (finding H1 of the [performance audit](/docs/investigations/performance-audit-baseline-and-cilium-adoption-plan-2026-12)).
   The VM moves next to the workstation once that port is repaired (change `node` in the root's variables; the
   CPU type is one every node offers).
-- The deployment in k3s (`services/phase`, Argo CD application `phase`) still runs, idle, with the same keys and
-  database: it is the way back. Never upgrade one without the other.
+- The chart in k3s it replaced was removed on 2026-12-02.
 - **Rebuilding the VM with the store down:** the four values are in the recovery bundle
   ([ADR-004](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap), `scripts/secrets.py`); with them
   in the environment, `make phase-plan`, `phase-apply`, `phase-hostkeys` and `phase-configure` need neither k3s nor
@@ -60,8 +59,8 @@ The secret store answers while the k3s cluster is down, because it no longer run
 - [x] Host metrics and logs of the VM collected (Alloy agent).
 - [x] The probe of Phase in VictoriaMetrics follows the new path.
 - [x] VM in NetBox.
-- [ ] The deployment in k3s removed (Argo CD application, namespace, `services/phase`, `make phase-deploy`),
-      after a few days of use.
+- [x] The deployment in k3s removed: Argo CD application, namespace, `services/phase`, `make phase-deploy`
+      (operator's word, 2026-12-02).
 - [ ] VM moved to `pve-management` after its network port is repaired.
 - [ ] Proof by outage: with the three k3s servers stopped, `scripts/secrets.py` reads a path. Not done: stopping
       the cluster is its own operation.
@@ -98,6 +97,5 @@ scripts/secrets.py run /phase -- sh -c 'test -n "$PHASE_SERVER_SECRET"'
 
 ## Completion summary
 
-Remaining: remove the idle deployment in k3s after a few days;
-move the VM to `pve-management` once its network port is repaired; prove the store with the cluster stopped at
+Remaining: move the VM to `pve-management` once its network port is repaired; prove the store with the cluster stopped at
 the next planned cluster stop.

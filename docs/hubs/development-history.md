@@ -33,7 +33,7 @@ Git is the history; milestones and tasks record why and with what evidence. Prog
 | TASK-006 | [Target repository layout, OpenTofu toolchain and management Make targets](/tasks/task-006-target-layout-and-service-contract) | in-progress | M001 | 2026-11-12 |
 | TASK-011 | [SOPS + age bootstrap secrets](/tasks/task-011-sops-age-bootstrap-secrets) | planned | M012 | 2026-11-14 |
 | TASK-012 | [Independent bootstrap and recovery runbook](/tasks/task-012-bootstrap-and-recovery-runbook) | planned | M012 | 2026-11-14 |
-| TASK-019 | [Phase on k3s with the shared PostgreSQL and migration from Infisical](/tasks/task-019-phase-on-k3s-with-the-shared-postgresql-and-migration-from-i) | in-progress | M008 | 2026-11-18 |
+| TASK-019 | [Phase on k3s with the shared PostgreSQL and migration from Infisical](/tasks/task-019-phase-on-k3s-with-the-shared-postgresql-and-migration-from-i) | in-progress | M008 | 2026-12-02 |
 | TASK-022 | [Edge migration: certificates, Caddy sites on Traefik, AdGuard as code](/tasks/task-022-edge-migration-certificates-caddy-sites-on-traefik-adguard-a) | in-progress | M010 | 2026-11-23 |
 | TASK-030 | [NetBox as the full inventory: real hardware, ports, cables, guests and diagram plugins](/tasks/task-030-netbox-as-the-full-inventory-real-hardware-ports-cables-gues) | in-progress | M013 | 2026-11-22 |
 | TASK-035 | [Documentation maps: hub pages generated from the repository and a wiki with a curated sidebar](/tasks/task-035-documentation-maps-hub-pages-generated-from-the-repository-a) | in-progress | M010 | 2026-11-25 |
@@ -44,6 +44,9 @@ Git is the history; milestones and tasks record why and with what evidence. Prog
 | TASK-041 | [Cilium replaces Flannel and kube-proxy on the k3s cluster, with Hubble](/tasks/task-041-cilium-replaces-flannel-and-kube-proxy-on-the-k3s-cluster-wi) | in-progress | M004 | 2026-12-01 |
 | TASK-042 | [Edge proxy pair outside k3s: infra-edge-01 and infra-edge-02 with a shared address](/tasks/task-042-edge-proxy-pair-outside-k3s-infra-edge-01-and-infra-edge-02) | in-progress | M015 | 2026-12-01 |
 | TASK-043 | [Phase on its own VM: mgmt-secrets-01 under Docker Compose behind the edge pair](/tasks/task-043-phase-on-its-own-vm-mgmt-secrets-01-under-docker-compose-beh) | in-progress | M015 | 2026-12-02 |
+| TASK-044 | [Vaultwarden in its own container: mgmt-vault-01 behind the edge pair](/tasks/task-044-vaultwarden-in-its-own-container-mgmt-vault-01-behind-the-ed) | in-progress | M015 | 2026-12-02 |
+| TASK-045 | [Authentik on its own VM: infra-identity-01 under Docker Compose behind the edge pair](/tasks/task-045-authentik-on-its-own-vm-infra-identity-01-under-docker-compo) | in-progress | M015 | 2026-12-02 |
+| TASK-046 | [Observability on its own VM: infra-observability-01 with VictoriaMetrics, vmalert, Alertmanager, Loki and Grafana](/tasks/task-046-observability-on-its-own-vm-infra-observability-01-with-vict) | in-progress | M015 | 2026-12-02 |
 <!-- map:tasks:end -->
 
 ## Milestones
@@ -66,5 +69,5 @@ Git is the history; milestones and tasks record why and with what evidence. Prog
 | M012 | [Backups and finalization](/milestones/m012-backups-and-finalization) | planned | M010 | [TASK-004](/tasks/task-004-pbs-representative-restore) (planned), [TASK-011](/tasks/task-011-sops-age-bootstrap-secrets) (planned), [TASK-012](/tasks/task-012-bootstrap-and-recovery-runbook) (planned) |
 | M013 | [NetBox inventory and IPAM](/milestones/m013-netbox-inventory-and-ipam) | active | M004, M006, M007 | [TASK-023](/tasks/task-023-netbox-on-k3s-initial-inventory-reconciliation-and-ansible-i) (completed), [TASK-025](/tasks/task-025-windmill-on-k3s-reading-its-data-from-netbox) (completed), [TASK-030](/tasks/task-030-netbox-as-the-full-inventory-real-hardware-ports-cables-gues) (in-progress) |
 | M014 | [Single sign-on with Authentik](/milestones/m014-single-sign-on-with-authentik) | active | M004, M007, M009 | [TASK-026](/tasks/task-026-authentik-on-k3s-and-single-sign-on-for-argo-cd-grafana-netb) (completed) |
-| M015 | [Recovery-critical services outside k3s](/milestones/m015-recovery-critical-services-outside-k3s) | active |  | [TASK-042](/tasks/task-042-edge-proxy-pair-outside-k3s-infra-edge-01-and-infra-edge-02) (in-progress), [TASK-043](/tasks/task-043-phase-on-its-own-vm-mgmt-secrets-01-under-docker-compose-beh) (in-progress) |
+| M015 | [Recovery-critical services outside k3s](/milestones/m015-recovery-critical-services-outside-k3s) | active |  | [TASK-042](/tasks/task-042-edge-proxy-pair-outside-k3s-infra-edge-01-and-infra-edge-02) (in-progress), [TASK-043](/tasks/task-043-phase-on-its-own-vm-mgmt-secrets-01-under-docker-compose-beh) (in-progress), [TASK-044](/tasks/task-044-vaultwarden-in-its-own-container-mgmt-vault-01-behind-the-ed) (in-progress), [TASK-045](/tasks/task-045-authentik-on-its-own-vm-infra-identity-01-under-docker-compo) (in-progress), [TASK-046](/tasks/task-046-observability-on-its-own-vm-infra-observability-01-with-vict) (in-progress) |
 <!-- map:milestones:end -->

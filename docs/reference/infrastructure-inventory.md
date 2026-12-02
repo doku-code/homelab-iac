@@ -234,7 +234,7 @@ The names of the Wi-Fi networks and the addresses inside the tailnet are in NetB
 | sonarr | Seerr | TCP | 5055 | seerr.doku-lab.net through Traefik on k3s |
 | storage-01 | NFS | TCP | 2049 |  |
 | switch | Web interface | TCP | 80, 443 | switch.doku-lab.net, through Traefik on k3s, from the LAN only |
-| truenas | Forgejo | TCP | 30142, 30143 | git.doku-lab.net, through Traefik on k3s (services/ingress/legacy-routes.yaml) |
-| truenas | Nextcloud | TCP | 30027 | cloud.doku-lab.net, through Traefik on k3s (services/ingress/legacy-routes.yaml) |
+| truenas | Forgejo | TCP | 30142, 30143 | git.doku-lab.net, through the edge proxy pair (ansible/vars/edge.yml) |
+| truenas | Nextcloud | TCP | 30027 | cloud.doku-lab.net, through the edge proxy pair (ansible/vars/edge.yml) |
 | truenas | TrueNAS web interface | TCP | 81, 444 |  |
 <!-- netbox:generated:end -->

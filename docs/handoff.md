@@ -145,18 +145,17 @@ These need the operator at the keyboard (logins, tokens); do them once, in this 
   project in `/opt/phase` from `ansible/roles/phase_console`, served by the edge pair, database on the shared
   PostgreSQL, so the store is up while k3s is down. Redeploy:
   `scripts/secrets.py run /phase /postgresql -- make phase-configure PHASE_CONFIGURE_APPROVED=yes` (with the store
-  down: the same four values from the recovery bundle). The deployment in k3s (`services/phase`) still runs idle
-  as the way back, same keys and database: upgrade both or neither. Minimum password length 10, rewritten at the
-  frontend's start in both (review it at every Console upgrade). **Phase is the active
+  down: the same four values from the recovery bundle). The chart in k3s was removed on 2026-12-02 (operator's
+  word). Minimum password length 10, rewritten at the frontend's start (review it at every Console upgrade). **Phase is the active
   secret store** since 2026-11-18 (`.local/secret-store`; 42 keys migrated and verified):
   `scripts/secrets.py run /path… -- command`, `set /path`, `recovery-export`. Open: the operator opens the
   recovery bundle once and keeps a copy outside the homelab. Infisical (VM 207, old host) is shut down
   since 2026-11-18, not deleted.
 - **Observability deployed** 2026-11-17 ([TASK-020](/tasks/task-020-lean-observability-prometheus-loki-grafana-and-alloy)):
   Grafana at `https://grafana.doku-lab.net/` (LAN only; `admin` with `GRAFANA_ADMIN_PASSWORD` from
-  store path `/monitoring`), dashboard "Homelab overview". VictoriaMetrics (since 2026-11-24, [TASK-034](/tasks/task-034-victoriametrics-replaces-prometheus-vmalert-evaluates-the-ru); 90 days), vmalert and Loki on k3s; Alloy in the cluster
-  and on every VM, allow-listed metrics only (about 3,900 series). Redeploy: `make observability-deploy`;
-  new VM: `make observability-agents`. Grafana has one dashboard per platform since 2026-11-27 (`Proxmox hosts`, `pfSense and Internet`, `PostgreSQL`, `Kubernetes (k3s)`, `Virtual machines`, `Service health`, beside `Homelab overview`, `Switch` and `TrueNAS`); the five generated ones are written by `scripts/grafana-dashboards.py` (a panel is one line there). Probes in `cluster.alloy` time the Internet, pfSense and each DNS server every 15 s and ask 21 services every minute. The agent with hardware sensors runs on the five Proxmox hosts (`make observability-hosts`). Alerts are posted to the operator's Discord channel by Alertmanager (webhook from the store, `DISCORD_ALERT_WEBHOOK`).
+  store path `/monitoring`), dashboard "Homelab overview". VictoriaMetrics (since 2026-11-24, [TASK-034](/tasks/task-034-victoriametrics-replaces-prometheus-vmalert-evaluates-the-ru); 90 days), vmalert and Loki on `infra-observability-01` since 2026-12-02 (see the edge paragraph); Alloy in the
+  cluster and on every VM, allow-listed metrics only. Redeploy: `make observability-configure` (the VM) and
+  `make observability-deploy` (the cluster's collectors); new VM: `make observability-agents`. Grafana has one dashboard per platform since 2026-11-27 (`Proxmox hosts`, `pfSense and Internet`, `PostgreSQL`, `Kubernetes (k3s)`, `Virtual machines`, `Service health`, beside `Homelab overview`, `Switch` and `TrueNAS`); the five generated ones are written by `scripts/grafana-dashboards.py` (a panel is one line there). Probes in `cluster.alloy` time the Internet, pfSense and each DNS server every 15 s and ask 21 services every minute. The agent with hardware sensors runs on the five Proxmox hosts (`make observability-hosts`). Alerts are posted to the operator's Discord channel by Alertmanager (webhook from the store, `DISCORD_ALERT_WEBHOOK`).
 - **Edge migration in progress** 2026-11-18 ([TASK-022](/tasks/task-022-edge-migration-certificates-caddy-sites-on-traefik-adguard-a)):
   Traefik serves a Let's Encrypt wildcard for `*.doku-lab.net` (cert-manager, Cloudflare DNS-01:
   `make ingress-certs-deploy`). **LAN DNS is `dns-01`** (VM 370, `192.168.0.70`, pve-core) **with the standby `dns-02`** (VM 371, `192.168.0.71`, pve-lab,
@@ -171,14 +170,28 @@ These need the operator at the keyboard (logins, tokens); do them once, in this 
   whose application runs in k3s answers `192.168.0.45` (Traefik in the cluster); a name whose backend is outside
   k3s answers `192.168.0.21`, the shared address of `infra-edge-01` (CT 372, `pve-infra`, `.72`) and
   `infra-edge-02` (CT 373, `pve-core`, `.73`): Traefik 3.7 as a binary, its own wildcard certificate on each,
-  keepalived. Sixteen names are there (Git, cloud, TrueNAS, Plex, qBittorrent, PBS, dropper, pfSense, the
-  switch, the five Proxmox hosts, Jellyfin, Seerr): they answer while the cluster is down. Routes:
+  keepalived. Git, cloud, TrueNAS, Plex, qBittorrent, PBS, dropper, pfSense, the switch, the five Proxmox hosts,
+  Jellyfin, Seerr, Home Assistant and Phase are there: they answer while the cluster is down. Routes:
   `ansible/vars/edge.yml`, then `scripts/secrets.py run /ingress -- make edge-configure EDGE_CONFIGURE_APPROVED=yes`
   (no restart); state: `make edge-status`. The root's state is on this workstation only, like the others.
-  Not moved yet: `homeassistant` (operator's step in Home Assistant first, see its guide) and `media` (with
-  Authentik). The moved names' old routes in `services/ingress` and `services/media` are idle and are the way
-  back (answer `.45` again) until they are removed. The public tunnel's connector still runs in k3s. Next in
-  M015: Phase, observability, Forgejo, Authentik, Vaultwarden, each on its own guest.
+  Home Assistant, Phase, Vaultwarden and Authentik joined on 2026-12-02 (20 names). **Authentik** runs on its
+  own VM `infra-identity-01` (VM 354, `192.168.0.54`, `pve-lab`; Docker Compose in `/opt/authentik`, database on
+  the shared PostgreSQL; [TASK-045](/tasks/task-045-authentik-on-its-own-vm-infra-identity-01-under-docker-compo)).
+  `scripts/secrets.py run /authentik /postgresql -- make authentik-deploy AUTHENTIK_DEPLOY_APPROVED=yes` configures
+  the VM and applies the blueprints, without the cluster. In k3s only the Service `authentik-server` (it names the
+  VM) and the sign-in paths of the cluster's names remain (`services/authentik/access.yaml`). **Observability** runs on its own VM
+  `infra-observability-01` (VM 355, `192.168.0.55`, `pve-management`; VictoriaMetrics, vmalert, Alertmanager, Loki
+  and Grafana under Compose in `/opt/observability`;
+  [TASK-046](/tasks/task-046-observability-on-its-own-vm-infra-observability-01-with-vict)). Rules:
+  `services/observability/alerts.yml`; dashboards: `services/observability/dashboards`; apply either with
+  `scripts/secrets.py run / /monitoring /postgresql /authentik -- make observability-configure OBSERVABILITY_CONFIGURE_APPROVED=yes`.
+  Agents push to `metrics.doku-lab.net` / `logs.doku-lab.net` on the edge (write paths, managed hosts only). In k3s
+  only the collectors remain, with Services `victoria-metrics` and `loki` that lead to the VM. **Vaultwarden** runs in its own
+  container `mgmt-vault-01` (CT 309, `192.168.0.31`, `pve-compute`; Podman, vault in the shared PostgreSQL;
+  [TASK-044](/tasks/task-044-vaultwarden-in-its-own-container-mgmt-vault-01-behind-the-ed)): redeploy with
+  `scripts/secrets.py run /postgresql -- make vaultwarden-configure VAULTWARDEN_CONFIGURE_APPROVED=yes`. The old routes in `services/ingress` are removed.
+  **The public tunnel's connector (cloudflared) runs on both edge containers** since 2026-12-02, with the token
+  of the store path `/ingress`: public Git and cloud no longer pass through k3s.
 - **NetBox deployed** 2026-11-18 ([TASK-023](/tasks/task-023-netbox-on-k3s-initial-inventory-reconciliation-and-ansible-i),
   [ADR-016](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f)):
   `https://netbox.doku-lab.net` (LAN only; user `admin`, password at `/netbox` in the secret store), NetBox

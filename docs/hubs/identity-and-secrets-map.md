@@ -55,8 +55,8 @@ The table lists paths, never values.
 <!-- map:secret-paths:start -->
 | Path in the secret store | Read by |
 |---|---|
-| `/` | `make homepage-deploy`, `make netbox-discover`, `make observability-deploy` |
-| `/authentik` | `make argocd-deploy`, `make authentik-deploy`, `make authentik-status`, `make headlamp-deploy`, `make netbox-deploy`, `make observability-deploy`, `make proxmox-sso`, `make sso-check`, `make wiki-configure`, `make windmill-sso` |
+| `/` | `make homepage-deploy`, `make netbox-discover`, `make observability-configure` |
+| `/authentik` | `make argocd-deploy`, `make authentik-deploy`, `make authentik-status`, `make headlamp-deploy`, `make netbox-deploy`, `make observability-configure`, `make proxmox-sso`, `make sso-check`, `make wiki-configure`, `make windmill-sso` |
 | `/deploy-runner` | `make deploy-runner-configure` |
 | `/dns` | `make dns-configure` |
 | `/forgejo-runner/connections` | `make ci-runner-configure` |
@@ -65,10 +65,10 @@ The table lists paths, never values.
 | `/ingress` | `make edge-configure`, `make ingress-certs-deploy`, `make ingress-tls-deploy` |
 | `/k3s` | `make k3s-cluster-configure` |
 | `/media` | `make homepage-jellyfin-key`, `make media-configure`, `make media-connect` |
-| `/monitoring` | `make observability-deploy` |
+| `/monitoring` | `make observability-configure` |
 | `/netbox` | `make netbox-apply`, `make netbox-autosync`, `make netbox-deploy`, `make netbox-docs`, `make netbox-export`, `make netbox-identities`, `make netbox-inventory`, `make netbox-plan`, `make netbox-prune`, `make windmill-bootstrap` |
 | `/phase` | `make phase-configure` |
-| `/postgresql` | `make authentik-deploy`, `make media-configure`, `make netbox-deploy`, `make observability-deploy`, `make phase-configure`, `make postgresql-configure`, `make postgresql-upgrade`, `make vaultwarden-deploy`, `make wiki-deploy`, `make windmill-deploy` |
+| `/postgresql` | `make authentik-deploy`, `make media-configure`, `make netbox-deploy`, `make observability-configure`, `make phase-configure`, `make postgresql-configure`, `make postgresql-upgrade`, `make vaultwarden-configure`, `make wiki-deploy`, `make windmill-deploy` |
 | `/pve-management` | `make home-assistant-apply`, `make home-assistant-plan`, `make netbox-autosync` |
 | `/switch` | `make observability-deploy` |
 | `/truenas` | `make observability-deploy`, `make truenas-apply`, `make truenas-plan` |

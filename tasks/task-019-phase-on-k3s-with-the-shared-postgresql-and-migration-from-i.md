@@ -11,13 +11,13 @@ tags:
 - k3s
 - migration
 editor: markdown
-date: '2026-11-18T00:00:00.000Z'
+date: '2026-12-02T00:00:00.000Z'
 dateCreated: '2026-11-17T00:00:00.000Z'
 ---
 
 # TASK-019 — Phase on k3s with the shared PostgreSQL and migration from Infisical
 
-> **ID:** TASK-019 · **Type:** task · **Status:** in-progress · **Updated:** 2026-11-18 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-019-phase-on-k3s-with-the-shared-postgresql-and-migration-from-i.md)
+> **ID:** TASK-019 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-02 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-019-phase-on-k3s-with-the-shared-postgresql-and-migration-from-i.md)
 
 ## Goal
 
@@ -140,7 +140,9 @@ scripts/secrets.py migrate --dry-run
 
 ## Completion summary
 
-In progress. **Phase is the only store** since 2026-11-18: Infisical (VM 207 on the old host) is shut down,
+In progress. Since 2026-12-02 Phase runs on its own VM instead of the chart in k3s this task deployed
+([TASK-043](/tasks/task-043-phase-on-its-own-vm-mgmt-secrets-01-under-docker-compose-beh)); the chart, its routes and its test are
+removed. **Phase is the only store** since 2026-11-18: Infisical (VM 207 on the old host) is shut down,
 autostart off, not deleted. Legacy targets with `*_INPUT_SOURCE=infisical` need `*_INPUT_SOURCE=env` under
 `scripts/secrets.py run`.
 
