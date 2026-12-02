@@ -1,0 +1,34 @@
+---
+- name: Reload the firewall
+  ansible.builtin.command: /usr/sbin/nft -f /etc/nftables.conf
+  changed_when: true
+
+- name: Restart Docker
+  ansible.builtin.systemd_service:
+    name: docker
+    state: restarted
+
+# A file mounted into a container is replaced by a new one: the container must start again to see it.
+- name: Restart vmalert
+  ansible.builtin.command:
+    cmd: docker compose restart vmalert
+    chdir: "{{ observability_directory }}"
+  changed_when: true
+
+- name: Restart Alertmanager
+  ansible.builtin.command:
+    cmd: docker compose restart alertmanager
+    chdir: "{{ observability_directory }}"
+  changed_when: true
+
+- name: Restart Loki
+  ansible.builtin.command:
+    cmd: docker compose restart loki
+    chdir: "{{ observability_directory }}"
+  changed_when: true
+
+- name: Restart Grafana
+  ansible.builtin.command:
+    cmd: docker compose restart grafana
+    chdir: "{{ observability_directory }}"
+  changed_when: true

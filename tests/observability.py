@@ -4,6 +4,7 @@ access rules and that every dashboard and alert query uses a metric that is actu
 
 Needs `helm` and the chart downloads; no cluster access.
 """
+import configparser
 import json
 import os
 import re
@@ -12,11 +13,13 @@ import sys
 import tempfile
 from pathlib import Path
 
+import jinja2
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 OBS = ROOT / "services/observability"
 ROLE = ROOT / "ansible/roles/alloy_agent"
+VM_ROLE = ROOT / "ansible/roles/observability"
 MAKEFILE = (ROOT / "Makefile").read_text()
 
 
@@ -48,6 +51,13 @@ def render_agent(host):
                                 capture_output=True, text=True, env={**os.environ, "ANSIBLE_NOCOLOR": "1"})
         assert result.returncode == 0, result.stdout + result.stderr
         return (base / "out").read_text()
+
+
+def render_vm(name):
+    env = jinja2.Environment(undefined=jinja2.StrictUndefined, trim_blocks=True)
+    values = yaml.safe_load((VM_ROLE / "defaults/main.yml").read_text())
+    values["ansible_facts"] = {"default_ipv4": {"interface": "eth0"}}
+    return env.from_string((VM_ROLE / "templates" / name).read_text()).render(**values)
 
 
 def keep_regexes(text):
@@ -104,34 +114,44 @@ def truenas(cluster, rules):
     assert keep_regexes(cluster)[3] == "up|truenas_.+" and cluster.count('"instance" = "truenas"') == 2 and "truenas-graphite.monitoring.svc:9108" in cluster and "truenas-exporter.monitoring.svc:9110" in cluster
     generator = {g["name"]: g["files"] for g in yaml.safe_load((OBS / "kustomization.yaml").read_text())["configMapGenerator"]}
     assert generator["truenas-graphite-mapping"] == ["truenas-mapping.yml"] and generator["truenas-exporter"] == ["truenas-exporter.py"]
-    assert "dashboards/truenas.json" in generator["grafana-dashboards"]
+    assert (OBS / "dashboards/truenas.json").is_file()
 
 
 def main():
-    # VictoriaMetrics: storage and queries only, one StatefulSet that scrapes nothing; 90 days.
-    docs, text = render("victoria-metrics", "victoria-metrics-single", "OBS_VM_REPO", "OBS_VM_CHART", "victoriametrics.yaml")
-    assert [d["kind"] for d in docs].count("StatefulSet") == 1 and not any(d["kind"] in ("Deployment", "DaemonSet", "ConfigMap") for d in docs)
-    assert "promscrape" not in text, "Alloy collects; VictoriaMetrics scrapes nothing"
-    for flag in ("--retentionPeriod=90d", "--search.maxStalenessInterval=5m", "--httpListenAddr=:8428", "storageClassName: local-path"):
-        assert flag in text, flag
-    assert next(d for d in docs if d["kind"] == "Service")["metadata"]["name"] == "victoria-metrics"
+    # On the VM (ADR-020): the releases are pinned, the five services are one Compose project, nothing scrapes.
+    vm_defaults = yaml.safe_load((VM_ROLE / "defaults/main.yml").read_text())
+    assert set(vm_defaults["observability_images"]) == {"victoria-metrics", "vmalert", "alertmanager", "loki", "grafana"}
+    assert all(re.fullmatch(r"docker\.io/[a-z/-]+:v?\d+\.\d+\.\d+", image) for image in vm_defaults["observability_images"].values()), "pinned releases"
+    project = yaml.safe_load(render_vm("compose.yml.j2"))
+    services = project["services"]
+    assert set(services) == set(vm_defaults["observability_images"]) and all(s["restart"] == "unless-stopped" for s in services.values())
+    text = render_vm("compose.yml.j2")
+    assert "promscrape" not in text and "docker.sock" not in text, "Alloy collects; VictoriaMetrics scrapes nothing"
+    for flag in ("-retentionPeriod=90d", "-search.maxStalenessInterval=5m", "-httpListenAddr=:8428"):
+        assert flag in services["victoria-metrics"]["command"], flag
+    assert services["victoria-metrics"]["volumes"] == ["/var/lib/observability/victoria-metrics:/storage"]
     # vmalert: the rules, evaluated once a minute, their state written back; firing alerts go to Alertmanager,
-    # which posts to Discord with a webhook read from a mounted Secret, never from Git.
-    docs, text = render("vmalert", "victoria-metrics-alert", "OBS_VM_REPO", "OBS_VMALERT_CHART", "vmalert.yaml")
-    assert "--notifier.url=http://alertmanager.monitoring.svc" in text and "--evaluationInterval=1m" in text
-    alerting = yaml.safe_load((OBS / "vmalert.yaml").read_text())["alertmanager"]
-    (receiver,) = alerting["config"]["receivers"]
-    assert alerting["config"]["route"]["receiver"] == receiver["name"] == "discord"
-    assert receiver["discord_configs"] == [{"webhook_url_file": "/etc/alertmanager-discord/url", "send_resolved": True}]
-    assert "discord.com" not in text and "webhook_url:" not in text, "the webhook address is not in Git"
-    assert alerting["extraVolumes"] == [{"name": "discord", "secret": {"secretName": "alertmanager-discord"}}]
-    assert "alertmanager-discord" in MAKEFILE and "DISCORD_ALERT_WEBHOOK" in MAKEFILE
+    # which posts to Discord with a webhook read from a file only its user can read, never from Git.
     for flag in ("datasource", "remoteWrite", "remoteRead"):
-        assert f"--{flag}.url=http://victoria-metrics.monitoring.svc:8428" in text, flag
-    config = next(d for d in docs if d["kind"] == "ConfigMap" and "alert-rules.yaml" in d["data"])["data"]
-    rules = [rule for group in yaml.safe_load(config["alert-rules.yaml"])["groups"] for rule in group["rules"]]
-    assert len(rules) >= 8 and all(r["labels"]["severity"] in ("warning", "critical") and r["annotations"]["summary"] and r["for"] for r in rules)
+        assert f"-{flag}.url=http://victoria-metrics:8428" in services["vmalert"]["command"], flag
+    assert "-notifier.url=http://alertmanager:9093" in services["vmalert"]["command"] and "-evaluationInterval=1m" in services["vmalert"]["command"]
+    alerting = yaml.safe_load(render_vm("alertmanager.yml.j2"))
+    (receiver,) = alerting["receivers"]
+    assert alerting["route"]["receiver"] == receiver["name"] == "discord"
+    assert receiver["discord_configs"] == [{"webhook_url_file": "/etc/alertmanager/discord-url", "send_resolved": True}]
+    assert "discord.com" not in text + render_vm("alertmanager.yml.j2") and "webhook_url:" not in render_vm("alertmanager.yml.j2"), "the webhook address is not in Git"
+    vm_tasks = {t["name"]: t for t in yaml.safe_load((VM_ROLE / "tasks/main.yml").read_text())}
+    webhook = vm_tasks["Write the alerts' Discord webhook"]
+    assert webhook["no_log"] is True and webhook["ansible.builtin.copy"]["mode"] == "0400" and "DISCORD_ALERT_WEBHOOK" in MAKEFILE
+    assert vm_tasks["Write Grafana's passwords"]["no_log"] is True and vm_tasks["Write Grafana's passwords"]["ansible.builtin.copy"]["mode"] == "0600"
+    rules = [rule for group in yaml.safe_load((OBS / "alerts.yml").read_text())["groups"] for rule in group["rules"]]
+    assert len(rules) >= 35 and all(r["labels"]["severity"] in ("warning", "critical") and r["annotations"]["summary"] and r["for"] for r in rules)
     assert not any("timestamp(" in r["expr"] for r in rules), "a silent host is found with lag(): timestamp() never exceeds the staleness interval"
+    assert "services/observability/alerts.yml" in vm_tasks["Copy the alert rules"]["ansible.builtin.copy"]["src"]
+    firewall = render_vm("firewall.nft.j2")
+    assert "flush ruleset" not in firewall and "policy drop;" in firewall
+    assert 'iifname "eth0" ct state new ip saddr != { 192.168.0.72, 192.168.0.73, 192.168.0.40/29, 192.168.0.39 } drop' in firewall, \
+        "the published ports are for the edge pair, the k3s servers and the workstation"
     # kube-state-metrics: only the allow-list.
     docs, text = render("kube-state-metrics", "kube-state-metrics", "OBS_PROMETHEUS_REPO", "OBS_KSM_CHART", "kube-state-metrics.yaml")
     values = yaml.safe_load((OBS / "kube-state-metrics.yaml").read_text())
@@ -139,10 +159,12 @@ def main():
     assert "--metric-allowlist=" + ",".join(values["metricAllowlist"]) in text
     assert next(d for d in docs if d["kind"] == "Service")["metadata"]["name"] == "kube-state-metrics"
 
-    # Loki: one process, no caches, canary or gateway; seven days.
-    docs, text = render("loki", "loki", "OBS_GRAFANA_LABS_REPO", "OBS_LOKI_CHART", "loki.yaml")
-    assert [d["kind"] for d in docs].count("StatefulSet") == 1 and not any(d["kind"] in ("Deployment", "DaemonSet") for d in docs)
-    assert "memcached" not in text and "canary" not in text and "retention_period: 168h" in text
+    # Loki: one process on the VM's disk, the schema of the history it took over; seven days.
+    loki = yaml.safe_load(render_vm("loki.yml.j2"))
+    assert loki["limits_config"]["retention_period"] == "168h" and loki["compactor"]["retention_enabled"] is True
+    assert loki["schema_config"]["configs"] == [{"from": "2026-01-01", "index": {"period": "24h", "prefix": "index_"},
+                                                 "object_store": "filesystem", "schema": "v13", "store": "tsdb"}]
+    assert loki["common"]["storage"]["filesystem"]["chunks_directory"] == "/var/loki/chunks" and loki["analytics"]["reporting_enabled"] is False
 
     # Alloy in the cluster: one Deployment, no host access, least-privilege rules.
     docs, text = render("alloy", "alloy", "OBS_GRAFANA_LABS_REPO", "OBS_ALLOY_CHART", "alloy.yaml")
@@ -188,7 +210,8 @@ def main():
     assert {"name": "switch-snmp", "secret": {"secretName": "switch-snmp"}} in pod["volumes"]
     assert any(m["mountPath"] == "/etc/alloy-snmp" and m["readOnly"] for c in pod["containers"] for m in c.get("volumeMounts", []))
     generator = yaml.safe_load((OBS / "kustomization.yaml").read_text())["configMapGenerator"]
-    assert "snmp.yml" in generator[0]["files"] and "dashboards/switch.json" in generator[1]["files"]
+    assert "snmp.yml" in generator[0]["files"] and (OBS / "dashboards/switch.json").is_file()
+    assert not any(g["name"] == "grafana-dashboards" for g in generator), "the dashboards go to the VM, not into a ConfigMap"
     auth_env = {"SWITCH_SNMP_USERNAME": "synthetic", "SWITCH_SNMP_AUTH_PASSWORD": "synthetic-auth: \"x\"", "SWITCH_SNMP_PRIVACY_PASSWORD": "synthetic-priv"}
     made = subprocess.run([sys.executable, str(ROOT / "scripts/switch-snmp-auth.py")], capture_output=True, text=True, env=auth_env)
     auth = yaml.safe_load(made.stdout)["auths"]["switch_v3"]
@@ -197,30 +220,36 @@ def main():
     assert subprocess.run([sys.executable, str(ROOT / "scripts/switch-snmp-auth.py")], capture_output=True, env={}).returncode != 0
     assert "http://victoria-metrics.monitoring.svc:8428/api/v1/write" in cluster and "kube-state-metrics.monitoring.svc:8080" in cluster and "loki.source.kubernetes" in cluster
 
-    # Grafana: state in the shared PostgreSQL over TLS, passwords from Kubernetes Secrets, no volume.
-    docs, text = render("grafana", "grafana", "OBS_GRAFANA_REPO", "OBS_GRAFANA_CHART", "grafana.yaml")
-    assert not any(d["kind"] in ("PersistentVolumeClaim", "Ingress", "StatefulSet") for d in docs)
-    grafana = yaml.safe_load((OBS / "grafana.yaml").read_text())
-    database = grafana["grafana.ini"]["database"]
+    # Grafana: state in the shared PostgreSQL over TLS, passwords from a root-only file, dashboards and data sources from Git.
+    grafana = configparser.RawConfigParser()
+    grafana.read_string(render_vm("grafana.ini.j2"))
+    database = grafana["database"]
     assert (database["type"], database["host"], database["name"], database["ssl_mode"]) == ("postgres", "192.168.0.60:5432", "grafana", "require")
-    assert "password" not in database and grafana["envValueFrom"]["GF_DATABASE_PASSWORD"]["secretKeyRef"]["name"] == "grafana-db"
-    assert grafana["admin"]["existingSecret"] == "grafana-admin" and grafana["grafana.ini"]["users"]["allow_sign_up"] is False
-    assert {d["uid"] for d in grafana["datasources"]["datasources.yaml"]["datasources"]} == {"prometheus", "loki"}
+    assert "password" not in database and "client_secret" not in grafana["auth.generic_oauth"] and grafana["users"]["allow_sign_up"] == "false"
+    assert grafana["server"]["root_url"] == "https://grafana.doku-lab.net/" and grafana["auth.generic_oauth"]["role_attribute_strict"] == "true"
+    sources = yaml.safe_load(render_vm("datasources.yml.j2"))["datasources"]
+    assert {d["uid"]: d["url"] for d in sources} == {"prometheus": "http://victoria-metrics:8428", "loki": "http://loki:3100"}
+    assert services["grafana"]["env_file"] == "grafana.env" and "./dashboards:/var/lib/grafana/dashboards/homelab:ro" in services["grafana"]["volumes"]
     apps = yaml.safe_load((ROOT / "ansible/vars/postgresql-apps.yml").read_text())["postgresql_apps"]
     assert {"name": "grafana"} in apps
 
-    # Routes: Grafana for the administration LAN; ingestion only for managed VMs and only the two write paths.
+    # In the cluster: no route and no chart of the stack, only two Services without selector that name the VM.
     access = {(d["kind"], d["metadata"]["name"]): d for d in yaml.safe_load_all((OBS / "access.yaml").read_text())}
-    assert access[("Middleware", "admin-lan")]["spec"]["ipAllowList"]["sourceRange"] == ["192.168.0.0/24"]
-    managed = access[("Middleware", "managed-vms")]["spec"]["ipAllowList"]["sourceRange"]
-    assert "192.168.0.0/24" not in managed and "192.168.0.40/29" in managed
-    ingest = access[("IngressRoute", "ingest")]["spec"]
-    assert ingest["entryPoints"] == ["websecure"] and len(ingest["routes"]) == 2
-    assert ingest["routes"][0]["services"] == [{"name": "victoria-metrics", "port": 8428}]
-    assert all([m["name"] for m in route["middlewares"]] == ["managed-vms"] for route in ingest["routes"])
-    assert {route["match"].split(" && ")[1] for route in ingest["routes"]} == {"Path(`/api/v1/write`)", "Path(`/loki/api/v1/push`)"}
-    assert [m["name"] for m in access[("IngressRoute", "grafana")]["spec"]["routes"][0]["middlewares"]] == ["admin-lan"]
-    assert not any(kind == "Secret" for kind, _ in access), "no secret values in Git"
+    assert {kind for kind, _ in access} == {"Namespace", "Service", "EndpointSlice"}, "no route, no secret"
+    for name, port in (("victoria-metrics", 8428), ("loki", 3100)):
+        assert "selector" not in access[("Service", name)]["spec"] and access[("Service", name)]["spec"]["ports"][0]["port"] == port
+        slices = access[("EndpointSlice", name)]
+        assert slices["endpoints"] == [{"addresses": ["192.168.0.55"]}] and slices["ports"][0]["port"] == port
+        assert slices["metadata"]["labels"] == {"kubernetes.io/service-name": name}
+    application = yaml.safe_load((ROOT / "services/argocd/apps/monitoring.yaml").read_text())
+    assert sorted(s["chart"] for s in application["spec"]["sources"] if "chart" in s) == ["alloy", "kube-state-metrics"], "collectors only"
+    for gone in ("victoriametrics.yaml", "vmalert.yaml", "loki.yaml", "grafana.yaml"):
+        assert not (OBS / gone).exists(), gone
+    # Agents write through the edge pair: one exact path each, for the managed hosts only (tests/edge.py checks the routes).
+    edge = {s["name"]: s for s in yaml.safe_load((ROOT / "ansible/vars/edge.yml").read_text())["edge_sites"]}
+    managed = edge["metrics"]["sources"]
+    assert "192.168.0.0/24" not in managed and "192.168.0.40/29" in managed and edge["logs"]["sources"] == managed
+    assert edge["grafana"] == {"name": "grafana", "backend": "http://192.168.0.55:3000", "lan_only": True}
 
     # Agent on the VMs: pinned package and key, short collector list, PostgreSQL part only on the members.
     defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
@@ -228,7 +257,7 @@ def main():
     assert len(defaults["alloy_agent_collectors"]) <= 10 and "processes" not in defaults["alloy_agent_collectors"]
     plain, member = render_agent("storage-01"), render_agent("pg-01")
     assert "prometheus.exporter.postgres" not in plain and "patroni" not in plain
-    assert 'replacement  = "storage-01"' in plain and "https://metrics.192.168.0.40.sslip.io/api/v1/write" in plain
+    assert 'replacement  = "storage-01"' in plain and "https://metrics.doku-lab.net/api/v1/write" in plain and "insecure_skip_verify = false" in plain
     assert "host=/var/run/postgresql&user=alloy" in member and '"__address__" = "192.168.0.61:8008"' in member
     dsn = re.search(r'data_source_names = \["([^"]+)"\]', member).group(1)
     assert dsn.startswith("postgresql:///postgres?") and "password" not in dsn and "@" not in dsn, "local socket, no password"
@@ -264,7 +293,7 @@ def main():
     asked = [t["expr"] for panel in hardware["panels"] for t in panel.get("targets", [])] + [r["expr"] for r in rules if r["alert"].startswith("Proxmox")]
     families = {name.split("_")[1] for query in asked for name in re.findall(r"\bnode_[a-z0-9_]+", query)}
     assert families <= {"hwmon", "cpu", "memory", "load1", "pressure", "network"}, sorted(families)
-    assert len([r for r in rules if r["alert"].startswith("Proxmox")]) == 3 and "dashboards/proxmox-hosts.json" in (OBS / "kustomization.yaml").read_text()
+    assert len([r for r in rules if r["alert"].startswith("Proxmox")]) == 3 and (OBS / "dashboards/proxmox-hosts.json").is_file()
     assert "observability-hosts" in (ROOT / "Makefile").read_text() and "OBSERVABILITY_HOSTS_APPROVED" in (ROOT / "Makefile").read_text()
     # The per-platform dashboards are written by scripts/grafana-dashboards.py: the committed files are what it
     # writes, each is handed to Grafana, and none asks for a PostgreSQL, Kubernetes or container metric we drop.
@@ -273,7 +302,7 @@ def main():
     assert check.returncode == 0, check.stderr
     probes = re.search(r'prometheus.relabel "probes".*?regex\s*=\s*"([^"]+)"', cluster, re.S).group(1)
     for name in generated:
-        assert f"dashboards/{name}.json" in (OBS / "kustomization.yaml").read_text(), name
+        assert (OBS / f"dashboards/{name}.json").is_file(), name
         board = json.loads((OBS / f"dashboards/{name}.json").read_text())
         assert board["uid"] == name and len(board["panels"]) >= 10
         for query in [t["expr"] for panel in board["panels"] for t in panel.get("targets", [])]:

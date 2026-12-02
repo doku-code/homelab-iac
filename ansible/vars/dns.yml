@@ -33,7 +33,10 @@ adguard_rewrites:
   - {domain: switch.doku-lab.net, answer: 192.168.0.21}
   - {domain: homepage.doku-lab.net, answer: 192.168.0.45}
   - {domain: phase.doku-lab.net, answer: 192.168.0.21}
-  - {domain: grafana.doku-lab.net, answer: 192.168.0.45}
+  - {domain: grafana.doku-lab.net, answer: 192.168.0.21}
+  # Where the agents of the managed hosts push (they also pin these two names in /etc/hosts).
+  - {domain: metrics.doku-lab.net, answer: 192.168.0.21}
+  - {domain: logs.doku-lab.net, answer: 192.168.0.21}
   - {domain: headlamp.doku-lab.net, answer: 192.168.0.45}
   - {domain: netbox.doku-lab.net, answer: 192.168.0.45}
   - {domain: argocd.doku-lab.net, answer: 192.168.0.45}

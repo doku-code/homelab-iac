@@ -1,16 +1,17 @@
 ---
 # Alloy on a VM (lean observability, TASK-020): host metrics from a short list of collectors and the systemd
-# journal, pushed to Prometheus and Loki on k3s. On PostgreSQL members also database and Patroni metrics.
+# journal, pushed to VictoriaMetrics and Loki on infra-observability-01. On PostgreSQL members also database and Patroni metrics.
 alloy_agent_version: "1.22.0-1"
 alloy_agent_apt_signing_url: https://apt.grafana.com/gpg.key
 alloy_agent_apt_signing_sha256: 3d4029689bc7e4444ec00abafa07f21e9c812b41f1123ab5bbe6f8c3e3f7ff8c
 
-# Ingestion endpoints behind Traefik on the first k3s server; pinned in /etc/hosts so that shipping metrics
-# does not depend on DNS. The certificate is Traefik's self-signed one until the platform has a trusted one.
-alloy_agent_ingest_address: 192.168.0.40
-alloy_agent_metrics_host: metrics.192.168.0.40.sslip.io
-alloy_agent_logs_host: logs.192.168.0.40.sslip.io
-alloy_agent_tls_verify: false
+# Ingestion endpoints on the edge proxy pair (ADR-020, ansible/vars/edge.yml), which forwards the two write
+# paths to infra-observability-01: nothing of it runs in k3s. Pinned in /etc/hosts so that shipping metrics does
+# not depend on DNS. The certificate is the platform's (Let's Encrypt) and is verified.
+alloy_agent_ingest_address: 192.168.0.21
+alloy_agent_metrics_host: metrics.doku-lab.net
+alloy_agent_logs_host: logs.doku-lab.net
+alloy_agent_tls_verify: true
 
 alloy_agent_scrape_interval: 60s
 # node_exporter collectors that answer "is this host healthy": nothing per-process, no hardware sensors.

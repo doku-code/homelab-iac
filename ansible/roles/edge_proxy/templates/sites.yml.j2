@@ -9,6 +9,11 @@ http:
       headers:
         customResponseHeaders:
           Strict-Transport-Security: max-age=15552000
+{% for site in edge_sites if site.sources is defined %}
+    {{ site.name }}-sources:
+      ipAllowList:
+        sourceRange: {{ site.sources | to_json }}
+{% endfor %}
 {% for site in edge_sites %}
 {% for path in site.paths | default([]) if path.strip | default(false) %}
     {{ site.name }}-{{ path.prefix | replace('/', '') }}-strip:
@@ -29,11 +34,11 @@ http:
   routers:
 {% for site in edge_sites %}
     {{ site.name }}:
-      rule: Host(`{{ site.name }}.{{ edge_domain }}`)
+      rule: Host(`{{ site.name }}.{{ edge_domain }}`){{ ' && Path(`' ~ site.path ~ '`)' if site.path is defined else '' }}
       entryPoints: [websecure]
       service: {{ site.name }}
-{% if site.lan_only | default(false) or site.hsts | default(false) %}
-      middlewares: {{ ((['lan-only'] if site.lan_only | default(false) else []) + (['hsts'] if site.hsts | default(false) else [])) | to_json }}
+{% if site.lan_only | default(false) or site.hsts | default(false) or site.sources is defined %}
+      middlewares: {{ ((['lan-only'] if site.lan_only | default(false) else []) + ([site.name ~ '-sources'] if site.sources is defined else []) + (['hsts'] if site.hsts | default(false) else [])) | to_json }}
 {% endif %}
 {% for path in site.paths | default([]) %}
 {% set slug = site.name ~ '-' ~ (path.prefix | replace('/', '')) %}

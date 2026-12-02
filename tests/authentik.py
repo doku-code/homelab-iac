@@ -5,6 +5,7 @@ entry, the blueprints and that every application signing in through Authentik is
 No cluster or Authentik access.
 """
 import importlib.util
+import configparser
 import re
 import subprocess
 from pathlib import Path
@@ -221,15 +222,20 @@ def clients():
     deploy = recipe("argocd-deploy")
     assert "argocd-sso" in deploy and "app.kubernetes.io/part-of=argocd" in deploy and "SSO_ARGOCD_CLIENT_SECRET" in deploy
 
-    grafana = yaml.safe_load((ROOT / "services/observability/grafana.yaml").read_text())
-    oauth = grafana["grafana.ini"]["auth.generic_oauth"]
-    assert oauth["enabled"] is True and oauth["client_id"] == "grafana" and "client_secret" not in oauth
+    # Grafana runs on the observability VM (ansible/roles/observability): its settings file, and the secret in a root-only file.
+    vm_role = ROOT / "ansible/roles/observability"
+    env = jinja2.Environment(undefined=jinja2.StrictUndefined, trim_blocks=True)
+    rendered = env.from_string((vm_role / "templates/grafana.ini.j2").read_text()).render(**yaml.safe_load((vm_role / "defaults/main.yml").read_text()))
+    grafana = configparser.RawConfigParser()
+    grafana.read_string(rendered)
+    oauth = grafana["auth.generic_oauth"]
+    assert oauth["enabled"] == "true" and oauth["client_id"] == "grafana" and "client_secret" not in oauth
     assert (oauth["auth_url"], oauth["token_url"], oauth["api_url"]) == (f"{ISSUER}/authorize/", f"{ISSUER}/token/", f"{ISSUER}/userinfo/")
-    assert oauth["role_attribute_path"] == "contains(groups[*], 'homelab-admins') && 'GrafanaAdmin'" and oauth["role_attribute_strict"] is True
-    assert "oauth_auto_login" not in oauth and "disable_login_form" not in grafana["grafana.ini"].get("auth", {}), "the login form stays"
-    reference = grafana["envValueFrom"]["GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET"]["secretKeyRef"]
-    assert reference == {"name": "grafana-sso", "key": "clientSecret", "optional": True}, "Grafana starts without single sign-on"
-    assert "grafana-sso" in recipe("observability-deploy")
+    assert oauth["role_attribute_path"] == "contains(groups[*], 'homelab-admins') && 'GrafanaAdmin'" and oauth["role_attribute_strict"] == "true"
+    assert "oauth_auto_login" not in oauth and "disable_login_form" not in grafana["auth"], "the login form stays"
+    passwords = next(t for t in yaml.safe_load((vm_role / "tasks/main.yml").read_text()) if t["name"] == "Write Grafana's passwords")
+    assert "GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET={{ observability_grafana_client_secret }}" in passwords["ansible.builtin.copy"]["content"]
+    assert "SSO_GRAFANA_CLIENT_SECRET" in recipe("observability-configure") or "OBSERVABILITY_VM_SECRETS" in recipe("observability-configure")
 
     netbox = yaml.safe_load((ROOT / "services/netbox/values.yaml").read_text())
     assert netbox["remoteAuth"] == {"enabled": True, "backends": ["social_core.backends.open_id_connect.OpenIdConnectAuth"]}

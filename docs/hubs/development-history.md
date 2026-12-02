@@ -45,6 +45,7 @@ Git is the history; milestones and tasks record why and with what evidence. Prog
 | TASK-043 | [Phase on its own VM: mgmt-secrets-01 under Docker Compose behind the edge pair](../../tasks/TASK-043-phase-on-its-own-vm-mgmt-secrets-01-under-docker-compose-beh.md) | in-progress | M015 | 2026-12-02 |
 | TASK-044 | [Vaultwarden in its own container: mgmt-vault-01 behind the edge pair](../../tasks/TASK-044-vaultwarden-in-its-own-container-mgmt-vault-01-behind-the-ed.md) | in-progress | M015 | 2026-12-02 |
 | TASK-045 | [Authentik on its own VM: infra-identity-01 under Docker Compose behind the edge pair](../../tasks/TASK-045-authentik-on-its-own-vm-infra-identity-01-under-docker-compo.md) | in-progress | M015 | 2026-12-02 |
+| TASK-046 | [Observability on its own VM: infra-observability-01 with VictoriaMetrics, vmalert, Alertmanager, Loki and Grafana](../../tasks/TASK-046-observability-on-its-own-vm-infra-observability-01-with-vict.md) | in-progress | M015 | 2026-12-02 |
 <!-- map:tasks:end -->
 
 ## Milestones

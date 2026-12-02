@@ -11,10 +11,31 @@
 #   hsts      the browser is told to keep using HTTPS for the name
 #   paths     parts of the name served by another backend: prefix, backend, strip (the prefix is removed
 #             before the request reaches that backend)
+#   path      the name answers this one path only (a write endpoint, nothing to read or administer)
+#   sources   the name answers these addresses only, instead of the whole LAN
 # Not here yet: media.doku-lab.net, whose access check is Authentik's; it moves with Authentik.
 # The public tunnel's connector runs on the edge containers too: what the Cloudflare dashboard publishes
 # (git and cloud) arrives here like a request from the LAN.
+# The hosts that push their metrics and logs: the Proxmox hosts (.10, .11, .12, .14, .16) and the VMs with an
+# agent (runner .32, secret store .38, k3s .40-.47, storage and infrastructure services .48-.63, PostgreSQL .64-.69).
+edge_managed_hosts: &managed_hosts
+  - 192.168.0.10/31
+  - 192.168.0.12/32
+  - 192.168.0.14/32
+  - 192.168.0.16/32
+  - 192.168.0.32/32
+  - 192.168.0.38/32
+  - 192.168.0.40/29
+  - 192.168.0.48/28
+  - 192.168.0.64/30
+  - 192.168.0.68/31
+
 edge_sites:
+  # Observability on infra-observability-01 (terraform/stacks/observability): Grafana for people, and the two
+  # write paths the agents of the managed hosts push to (ansible/roles/alloy_agent).
+  - {name: grafana, backend: "http://192.168.0.55:3000", lan_only: true}
+  - {name: metrics, backend: "http://192.168.0.55:8428", path: /api/v1/write, sources: *managed_hosts}
+  - {name: logs, backend: "http://192.168.0.55:3100", path: /loki/api/v1/push, sources: *managed_hosts}
   # The secret store on mgmt-secrets-01 (terraform/stacks/phase): the Console's frontend, and its API under /service.
   - name: phase
     backend: "http://192.168.0.38:3000"

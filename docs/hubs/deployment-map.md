@@ -49,6 +49,7 @@ listed here describe guests that are gone: never apply them.
 | [`terraform/stacks/phase`](../../terraform/stacks/phase) |  | `make phase-check`, `make phase-plan`, `make phase-apply`, `make phase-configure` | [`configure-phase.yml`](../../ansible/playbooks/configure-phase.yml) |
 | [`terraform/stacks/vaultwarden`](../../terraform/stacks/vaultwarden) |  | `make vaultwarden-check`, `make vaultwarden-plan`, `make vaultwarden-apply`, `make vaultwarden-configure` | [`configure-vaultwarden.yml`](../../ansible/playbooks/configure-vaultwarden.yml) |
 | [`terraform/stacks/authentik`](../../terraform/stacks/authentik) |  | `make authentik-check`, `make authentik-plan`, `make authentik-apply` |  |
+| [`terraform/stacks/observability`](../../terraform/stacks/observability) |  | `make observability-check`, `make observability-plan`, `make observability-apply`, `make observability-configure` | [`configure-observability.yml`](../../ansible/playbooks/configure-observability.yml) |
 | [`terraform/stacks/media`](../../terraform/stacks/media) | jellyfin, seerr, radarr, sonarr, prowlarr | `make media-check`, `make media-plan`, `make media-apply`, `make media-configure` | [`configure-media.yml`](../../ansible/playbooks/configure-media.yml) |
 | [`terraform/stacks/home-assistant`](../../terraform/stacks/home-assistant) | home-assistant-01 | `make home-assistant-check`, `make home-assistant-plan`, `make home-assistant-apply` |  |
 <!-- map:roots:end -->
@@ -69,7 +70,7 @@ changes: it writes the Secrets from the secret store, then hands the application
 | [headlamp](../../services/argocd/apps/headlamp.yaml) | [`services/headlamp`](../../services/headlamp) | `make headlamp-deploy` | `/authentik` |
 | [homepage](../../services/argocd/apps/homepage.yaml) | [`services/homepage`](../../services/homepage) | `make homepage-deploy` | `/`, `/homepage` |
 | [ingress](../../services/argocd/apps/ingress.yaml) | [`services/ingress`](../../services/ingress) | nothing: Argo CD needs no Secret for it |  |
-| [monitoring](../../services/argocd/apps/monitoring.yaml) | [`services/observability`](../../services/observability) | `make observability-deploy` | `/`, `/monitoring`, `/postgresql`, `/authentik`, `/switch`, `/truenas` |
+| [monitoring](../../services/argocd/apps/monitoring.yaml) | [`services/observability`](../../services/observability) | `make observability-deploy` | `/switch`, `/truenas` |
 | [netbox](../../services/argocd/apps/netbox.yaml) | [`services/netbox`](../../services/netbox) | `make netbox-deploy` | `/netbox`, `/postgresql`, `/authentik` |
 | [storage](../../services/argocd/apps/storage.yaml) | [`services/storage`](../../services/storage) | nothing: Argo CD needs no Secret for it |  |
 | [wiki](../../services/argocd/apps/wiki.yaml) | [`services/wiki`](../../services/wiki) | `make wiki-deploy` | `/wiki`, `/postgresql` |

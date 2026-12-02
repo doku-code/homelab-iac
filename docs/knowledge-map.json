@@ -1544,6 +1544,10 @@
         {
           "from": "TASK-045",
           "field": "related_decisions"
+        },
+        {
+          "from": "TASK-046",
+          "field": "related_decisions"
         }
       ]
     },
@@ -1772,6 +1776,10 @@
         {
           "from": "TASK-045",
           "field": "related_decisions"
+        },
+        {
+          "from": "TASK-046",
+          "field": "related_decisions"
         }
       ]
     },
@@ -1966,6 +1974,10 @@
         },
         {
           "from": "TASK-045",
+          "field": "related_decisions"
+        },
+        {
+          "from": "TASK-046",
           "field": "related_decisions"
         }
       ]
@@ -5358,6 +5370,10 @@
         {
           "from": "TASK-045",
           "field": "milestone"
+        },
+        {
+          "from": "TASK-046",
+          "field": "milestone"
         }
       ]
     },
@@ -8482,6 +8498,10 @@
         {
           "from": "TASK-045",
           "field": "depends_on"
+        },
+        {
+          "from": "TASK-046",
+          "field": "depends_on"
         }
       ]
     },
@@ -8710,8 +8730,68 @@
         {
           "from": "M015",
           "field": "related_tasks"
+        },
+        {
+          "from": "TASK-046",
+          "field": "depends_on"
         }
       ]
+    },
+    {
+      "id": "TASK-046",
+      "title": "Observability on its own VM: infra-observability-01 with VictoriaMetrics, vmalert, Alertmanager, Loki and Grafana",
+      "summary": "Metrics, logs, alerts and dashboards leave k3s for a VM behind the edge pair; the cluster keeps only its collectors (ADR-020).",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "in-progress",
+      "path": "tasks/TASK-046-observability-on-its-own-vm-infra-observability-01-with-vict.md",
+      "tags": [
+        "observability",
+        "victoriametrics",
+        "loki",
+        "grafana",
+        "docker-compose",
+        "edge",
+        "recovery"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M015",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Observability on its own VM: infra-observability-01",
+        "Goal",
+        "Context",
+        "Plan and checkpoints",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related_decisions": [
+          "ADR-020",
+          "ADR-015",
+          "ADR-017"
+        ],
+        "depends_on": [
+          "TASK-042",
+          "TASK-045"
+        ],
+        "milestone": [
+          "M015"
+        ]
+      },
+      "backrefs": []
     }
   ],
   "by_type": {
@@ -8844,7 +8924,8 @@
       "TASK-042",
       "TASK-043",
       "TASK-044",
-      "TASK-045"
+      "TASK-045",
+      "TASK-046"
     ]
   },
   "by_tag": {
@@ -9005,7 +9086,8 @@
     "docker-compose": [
       "TASK-036",
       "TASK-043",
-      "TASK-045"
+      "TASK-045",
+      "TASK-046"
     ],
     "documentation": [
       "TASK-029",
@@ -9017,7 +9099,8 @@
       "TASK-042",
       "TASK-043",
       "TASK-044",
-      "TASK-045"
+      "TASK-045",
+      "TASK-046"
     ],
     "etcd": [
       "TASK-018",
@@ -9047,7 +9130,8 @@
     ],
     "grafana": [
       "TASK-020",
-      "TASK-026"
+      "TASK-026",
+      "TASK-046"
     ],
     "guide": [
       "GUIDE-charcoal-titanium-the-shared-design-system-and-each-service",
@@ -9165,7 +9249,8 @@
       "INV-legacy-inventory"
     ],
     "loki": [
-      "TASK-020"
+      "TASK-020",
+      "TASK-046"
     ],
     "lxc": [
       "GUIDE-media-stack"
@@ -9243,7 +9328,8 @@
     "observability": [
       "TASK-020",
       "TASK-031",
-      "TASK-034"
+      "TASK-034",
+      "TASK-046"
     ],
     "opentofu": [
       "ADR-003",
@@ -9345,7 +9431,8 @@
       "TASK-042",
       "TASK-043",
       "TASK-044",
-      "TASK-045"
+      "TASK-045",
+      "TASK-046"
     ],
     "reference": [
       "DOC-infrastructure-inventory",
@@ -9451,7 +9538,8 @@
       "TASK-044"
     ],
     "victoriametrics": [
-      "TASK-034"
+      "TASK-034",
+      "TASK-046"
     ],
     "vision": [
       "DOC-project-overview"

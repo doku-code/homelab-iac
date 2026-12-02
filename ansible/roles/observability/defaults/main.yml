@@ -1,0 +1,27 @@
+---
+# Metrics, logs, alerts and dashboards under Docker Compose on their own VM (ADR-020). The releases the charts
+# in k3s ran; alert rules (services/observability/alerts.yml) and dashboards (services/observability/dashboards)
+# come from Git.
+observability_directory: /opt/observability
+observability_data: /var/lib/observability
+observability_images:
+  victoria-metrics: docker.io/victoriametrics/victoria-metrics:v1.157.0
+  vmalert: docker.io/victoriametrics/vmalert:v1.157.0
+  alertmanager: docker.io/prom/alertmanager:v0.35.0
+  loki: docker.io/grafana/loki:3.6.11
+  grafana: docker.io/grafana/grafana:13.3.1
+observability_metrics_retention: 90d
+observability_logs_retention: 168h
+observability_grafana_url: https://grafana.doku-lab.net/
+observability_auth_url: https://auth.doku-lab.net
+# Grafana keeps users, preferences and sessions in the shared PostgreSQL (ADR-015).
+observability_database_host: 192.168.0.60:5432
+# From the controller's environment only (store paths /, /monitoring, /postgresql and /authentik).
+observability_grafana_admin_password: "{{ lookup('ansible.builtin.env', 'GRAFANA_ADMIN_PASSWORD') }}"
+observability_grafana_database_password: "{{ lookup('ansible.builtin.env', 'PG_APP_GRAFANA_PASSWORD') }}"
+observability_grafana_client_secret: "{{ lookup('ansible.builtin.env', 'SSO_GRAFANA_CLIENT_SECRET') }}"
+observability_discord_webhook: "{{ lookup('ansible.builtin.env', 'DISCORD_ALERT_WEBHOOK') }}"
+# Who may reach the published ports: the edge proxy pair (Grafana for people, the two write paths for the
+# agents), the k3s servers (the cluster's collector writes, the Homepage reads) and the workstation.
+observability_lan: 192.168.0.0/24
+observability_clients: [192.168.0.72, 192.168.0.73, 192.168.0.40/29, 192.168.0.39]

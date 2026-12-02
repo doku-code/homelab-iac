@@ -1099,43 +1099,93 @@ postgresql-upgrade:
 # ─────────────────────────────────────────────
 
 OBS_DIR := services/observability
-OBS_VM_CHART := 0.52.0
-OBS_VMALERT_CHART := 0.54.0
 OBS_KSM_CHART := 9.1.0
-OBS_LOKI_CHART := 7.6.0
 OBS_ALLOY_CHART := 1.16.0
-OBS_GRAFANA_CHART := 14.5.0
-OBS_VM_REPO := https://victoriametrics.github.io/helm-charts/
 OBS_PROMETHEUS_REPO := https://prometheus-community.github.io/helm-charts
 OBS_GRAFANA_LABS_REPO := https://grafana.github.io/helm-charts
-OBS_GRAFANA_REPO := https://grafana-community.github.io/helm-charts
-OBS_AGENT_ROOTS := k3s postgresql storage deploy-runner phase authentik
+OBS_AGENT_ROOTS := k3s postgresql storage deploy-runner phase authentik observability
 
-.PHONY: observability-check observability-deploy observability-agents observability-hosts
+.PHONY: observability-check observability-vm-check observability-deploy observability-agents observability-hosts observability-plan observability-apply observability-hostkeys observability-configure
 
-# Offline: renders the pinned charts with our values, checks the allow-lists and routes (needs the chart downloads).
-observability-check:
+# Offline, and what the validation workflow runs: the VM's root (mocked provider) and its playbook.
+observability-vm-check:
+	@set -euo pipefail; d="$(DEPLOY_RUNNER_CHECK_DATA)/observability"; mkdir -p "$$d"; \
+	$(TOFU) -chdir=terraform/stacks/observability fmt -check -recursive; \
+	TF_DATA_DIR="$$d" $(TOFU) -chdir=terraform/stacks/observability init -backend=false -input=false -lockfile=readonly -no-color >/dev/null; \
+	TF_DATA_DIR="$$d" $(TOFU) -chdir=terraform/stacks/observability validate -no-color >/dev/null; \
+	TF_DATA_DIR="$$d" $(TOFU) -chdir=terraform/stacks/observability test -no-color | tail -n 1
+	$(ANSIBLE) ansible/playbooks/configure-observability.yml --syntax-check -i ansible/inventories/homelab.yml
+
+# Offline: the VM's root and role, the collectors' pinned charts with our values, the allow-lists of every
+# collector against the dashboards and the alert rules (needs the chart downloads).
+observability-check: observability-vm-check
 	$(ANSIBLE) ansible/playbooks/configure-observability-agents.yml --syntax-check -i ansible/inventories/homelab.yml
 	$(VENV)/bin/python tests/observability.py
 
-# Writes Grafana's passwords, the switch's SNMPv3 sign-in, the NAS's API key and the Discord webhook of the alerts
-# (environment only: store paths /, /monitoring, /postgresql, /authentik, /switch and /truenas), then hands the
-# four charts, the routes, the Alloy configuration and the dashboards to Argo CD
-# (services/argocd/apps/monitoring.yaml).
+# The cluster's collectors: writes the switch's SNMPv3 sign-in and the NAS's API key (environment only: store
+# paths /switch and /truenas), then hands the two charts, the Alloy configuration, the TrueNAS exporters and the
+# Services that name the observability VM to Argo CD (services/argocd/apps/monitoring.yaml).
 observability-deploy:
 	@test "$(OBSERVABILITY_DEPLOY_APPROVED)" = yes || (echo "Approve the observability deployment with OBSERVABILITY_DEPLOY_APPROVED=yes" >&2; exit 1)
-	@for v in GRAFANA_ADMIN_PASSWORD PG_APP_GRAFANA_PASSWORD SSO_GRAFANA_CLIENT_SECRET SWITCH_SNMP_USERNAME SWITCH_SNMP_AUTH_PASSWORD SWITCH_SNMP_PRIVACY_PASSWORD DISCORD_ALERT_WEBHOOK TRUENAS_API_KEY; do test -n "$${!v:-}" || { echo "Set $$v in the environment (store paths /, /monitoring, /postgresql, /authentik, /switch and /truenas)" >&2; exit 1; }; done
+	@for v in SWITCH_SNMP_USERNAME SWITCH_SNMP_AUTH_PASSWORD SWITCH_SNMP_PRIVACY_PASSWORD TRUENAS_API_KEY; do test -n "$${!v:-}" || { echo "Set $$v in the environment (store paths /, /monitoring, /postgresql, /authentik, /switch and /truenas)" >&2; exit 1; }; done
 	@kubectl --context doku-lab create namespace monitoring --dry-run=client -o yaml | kubectl --context doku-lab apply -f - >/dev/null
 	@set -euo pipefail; k="kubectl --context doku-lab -n monitoring"; \
-	$$k create secret generic grafana-admin --dry-run=client -o yaml --from-env-file=<(printf 'admin-user=admin\nadmin-password=%s\n' "$$GRAFANA_ADMIN_PASSWORD") | $$k apply -f - >/dev/null; \
-	$$k create secret generic grafana-db --dry-run=client -o yaml --from-env-file=<(printf 'password=%s\n' "$$PG_APP_GRAFANA_PASSWORD") | $$k apply -f - >/dev/null; \
-	$$k create secret generic grafana-sso --dry-run=client -o yaml --from-env-file=<(printf 'clientSecret=%s\n' "$$SSO_GRAFANA_CLIENT_SECRET") | $$k apply -f - >/dev/null; \
 	$$k create secret generic truenas-api --dry-run=client -o yaml --from-file=api-key=<(printf '%s' "$$TRUENAS_API_KEY") | $$k apply -f - >/dev/null; \
-	$$k create secret generic alertmanager-discord --dry-run=client -o yaml --from-file=url=<(printf '%s' "$$DISCORD_ALERT_WEBHOOK") | $$k apply -f - >/dev/null; \
 	$$k create secret generic switch-snmp --dry-run=client -o yaml --from-file=auth.yml=<($(VENV)/bin/python scripts/switch-snmp-auth.py) | $$k apply -f - >/dev/null; \
 	echo "secrets applied"
 	kubectl --context doku-lab apply -f services/argocd/apps/monitoring.yaml
 	$(call ARGOCD_WAIT,monitoring)
+
+# infra-observability-01 (ADR-020, TASK-046): the VM of VictoriaMetrics, vmalert, Alertmanager, Loki and Grafana,
+# outside k3s. Order of a first deployment:
+#   make observability-plan OBSERVABILITY_ALLOCATION_REVIEWED=yes OBSERVABILITY_NEW_STATE=yes
+#   make observability-apply OBSERVABILITY_APPLY_APPROVED=yes OBSERVABILITY_PLAN_SHA256=<printed by the plan>
+#   make observability-hostkeys
+#   scripts/secrets.py run / /monitoring /postgresql /authentik -- make observability-configure OBSERVABILITY_CONFIGURE_APPROVED=yes
+OBSERVABILITY_DIR := terraform/stacks/observability
+OBSERVABILITY_PLAN := observability.tfplan
+OBSERVABILITY_VM_SECRETS := GRAFANA_ADMIN_PASSWORD PG_APP_GRAFANA_PASSWORD SSO_GRAFANA_CLIENT_SECRET DISCORD_ALERT_WEBHOOK
+
+observability-plan:
+	@test "$(OBSERVABILITY_ALLOCATION_REVIEWED)" = yes || (echo "Confirm the allocation in $(OBSERVABILITY_DIR)/terraform.tfvars, then set OBSERVABILITY_ALLOCATION_REVIEWED=yes" >&2; exit 1)
+	$(MGMT_REQUIRE_SOURCE)
+	@test -f "$(OBSERVABILITY_DIR)/terraform.tfvars" || (echo "Create the private $(OBSERVABILITY_DIR)/terraform.tfvars from terraform.tfvars.example" >&2; exit 1)
+	@test -f "$(OBSERVABILITY_DIR)/terraform.tfstate" || test "$(OBSERVABILITY_NEW_STATE)" = yes || (echo "No $(OBSERVABILITY_DIR)/terraform.tfstate here. Only the first creation starts from an empty state (OBSERVABILITY_NEW_STATE=yes); otherwise copy the state from the workstation that holds it." >&2; exit 1)
+	@test ! -e "$(OBSERVABILITY_DIR)/$(OBSERVABILITY_PLAN)" || mv -f "$(OBSERVABILITY_DIR)/$(OBSERVABILITY_PLAN)" "$(OBSERVABILITY_DIR)/observability.previous.tfplan"
+	$(TOFU) -chdir=$(OBSERVABILITY_DIR) init -input=false -lockfile=readonly
+	$(call MGMT_RUN,$(TOFU) -chdir=$(OBSERVABILITY_DIR) plan -input=false -out=$(OBSERVABILITY_PLAN))
+	$(call NETBOX_ALLOCATION,observability,$(OBSERVABILITY_PLAN))
+	@shasum -a 256 "$(OBSERVABILITY_DIR)/$(OBSERVABILITY_PLAN)"
+
+# Mutates the doku-lab cluster (infra-observability-01): only with explicit approval of the exact saved plan.
+observability-apply:
+	@test "$(OBSERVABILITY_APPLY_APPROVED)" = yes || (echo "Explicit approval of the exact saved plan required: OBSERVABILITY_APPLY_APPROVED=yes" >&2; exit 1)
+	@test -n "$(OBSERVABILITY_PLAN_SHA256)" || (echo "Supply OBSERVABILITY_PLAN_SHA256 as printed by make observability-plan" >&2; exit 1)
+	$(MGMT_REQUIRE_SOURCE)
+	@printf '%s  %s\n' '$(OBSERVABILITY_PLAN_SHA256)' '$(OBSERVABILITY_DIR)/$(OBSERVABILITY_PLAN)' | shasum -a 256 -c
+	$(call MGMT_RUN,$(TOFU) -chdir=$(OBSERVABILITY_DIR) apply -input=false $(OBSERVABILITY_PLAN))
+	@mv -f "$(OBSERVABILITY_DIR)/$(OBSERVABILITY_PLAN)" "$(OBSERVABILITY_DIR)/observability.applied.tfplan"
+	@chmod 0600 "$(OBSERVABILITY_DIR)/terraform.tfstate"
+	@echo "State updated locally: $(OBSERVABILITY_DIR)/terraform.tfstate (this workstation only, never in Git)"
+
+observability-hostkeys:
+	@set -euo pipefail; \
+	$(TOFU) -chdir=$(OBSERVABILITY_DIR) output -json ansible_inventory | \
+	jq -r '{"pve-management":"192.168.0.10","pve-core":"192.168.0.11","pve-infra":"192.168.0.12","pve-compute":"192.168.0.14","pve-lab":"192.168.0.16"} as $$pve | .all.children.observability.hosts | to_entries[] | "\($$pve[.value.proxmox_node]) \(.value.vm_id) \(.value.ansible_host)"' | \
+	while read -r node vmid ip; do scripts/pin-guest-hostkey.sh "$$node" "$$vmid" "$$ip"; done
+
+# Installs Docker and the Compose project on the VM with the alert rules and the dashboards of this checkout
+# (Grafana's passwords and the alerts' Discord webhook from the environment only, never printed, written
+# root-only or for one service on the VM). Run again after a change of a rule, a dashboard or a setting.
+#   scripts/secrets.py run / /monitoring /postgresql /authentik -- make observability-configure OBSERVABILITY_CONFIGURE_APPROVED=yes
+# OBSERVABILITY_ANSIBLE_ARGS passes extra arguments to ansible-playbook, e.g. --check.
+observability-configure:
+	@test "$(OBSERVABILITY_CONFIGURE_APPROVED)" = yes || (echo "Approve configuration of the observability VM with OBSERVABILITY_CONFIGURE_APPROVED=yes" >&2; exit 1)
+	@for v in $(OBSERVABILITY_VM_SECRETS); do test -n "$${!v:-}" || { echo "Set $$v in the environment (store paths /, /monitoring, /postgresql and /authentik)" >&2; exit 1; }; done
+	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
+	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/observability-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
+	$(TOFU) -chdir=$(OBSERVABILITY_DIR) output -json ansible_inventory > "$$inventory"; \
+	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-observability.yml --diff $(OBSERVABILITY_ANSIBLE_ARGS)
 
 # Installs and configures Alloy on every VM of the listed roots (inventories from their OpenTofu outputs).
 # OBS_INVENTORY=netbox reads the same hosts from NetBox instead (ansible/inventories/netbox.yml, read-only

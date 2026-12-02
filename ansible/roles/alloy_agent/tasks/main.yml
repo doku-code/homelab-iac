@@ -53,6 +53,12 @@
     - "{{ alloy_agent_metrics_host }}"
     - "{{ alloy_agent_logs_host }}"
 
+- name: Forget the ingestion names of the time the stack ran in k3s
+  ansible.builtin.lineinfile:
+    path: /etc/hosts
+    regexp: '\.192\.168\.0\.40\.sslip\.io$'
+    state: absent
+
 - name: Run Alloy without usage reporting
   ansible.builtin.copy:
     dest: /etc/default/alloy

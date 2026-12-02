@@ -27,6 +27,7 @@ groups:
   phase: role == 'secrets'
   vaultwarden: role == 'vault'
   authentik: role == 'identity'
+  observability: role == 'observability'
   media: role == 'media'
   # An appliance without SSH: listed so the inventory shows it, no playbook targets this group.
   home_assistant: role == 'home-assistant'

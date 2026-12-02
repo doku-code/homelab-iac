@@ -1,84 +1,69 @@
-# Applied by `make observability-deploy`. Namespace, network restrictions and Traefik routes.
+# Applied by Argo CD (services/argocd/apps/monitoring.yaml). Metrics, logs, alerts and dashboards run outside k3s
+# since 2026-12-02, on infra-observability-01 (terraform/stacks/observability, ansible/roles/observability,
+# ADR-020); the edge proxy pair serves https://grafana.doku-lab.net and the two write paths of the agents
+# (ansible/vars/edge.yml). What is left in this namespace are the collectors, and two names inside the cluster
+# for the VM, so that the collector (cluster.alloy) and the Homepage's queries keep their addresses:
+#   victoria-metrics.monitoring.svc:8428   measurements: written by Alloy, read by the Homepage
+#   loki.monitoring.svc:3100               logs: written by Alloy
+# The VM's firewall admits the k3s servers; pods leave their node with the node's address.
 apiVersion: v1
 kind: Namespace
 metadata:
   name: monitoring
 ---
-# Grafana: administration LAN only. Needs the real client address: the k3s role sets
-# externalTrafficPolicy: Local on Traefik (ansible/roles/k3s/templates/traefik-config.yaml.j2).
-apiVersion: traefik.io/v1alpha1
-kind: Middleware
+# No selector: the address is the VM's, in the EndpointSlice below.
+apiVersion: v1
+kind: Service
 metadata:
-  name: admin-lan
+  name: victoria-metrics
   namespace: monitoring
 spec:
-  ipAllowList:
-    sourceRange:
-      - 192.168.0.0/24
+  ports:
+    - name: http
+      port: 8428
+      targetPort: 8428
+      protocol: TCP
 ---
-# Ingestion: only the VMs this repository manages (runner .32, secret store .38, k3s .40-.49, storage .50-.59,
-# PostgreSQL .60-.69) and the five Proxmox hosts (.10, .11, .12, .14, .16) may push, and only to the two write paths below.
-apiVersion: traefik.io/v1alpha1
-kind: Middleware
+apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
 metadata:
-  name: managed-vms
+  name: victoria-metrics
   namespace: monitoring
-spec:
-  ipAllowList:
-    sourceRange:
-      - 192.168.0.10/31
-      - 192.168.0.12/32
-      - 192.168.0.14/32
-      - 192.168.0.16/32
-      - 192.168.0.32/32
-      - 192.168.0.38/32
-      - 192.168.0.40/29
-      - 192.168.0.48/28
-      - 192.168.0.64/30
-      - 192.168.0.68/31
-      # A k3s node reaching its own Traefik arrives from the pod network. Pods can reach both services
-      # directly inside the cluster anyway, so this opens nothing new.
-      - 10.42.0.0/16
+  labels:
+    kubernetes.io/service-name: victoria-metrics
+addressType: IPv4
+ports:
+  - name: http
+    port: 8428
+    protocol: TCP
+endpoints:
+  - addresses:
+      - 192.168.0.55
 ---
-apiVersion: traefik.io/v1alpha1
-kind: IngressRoute
+apiVersion: v1
+kind: Service
 metadata:
-  name: grafana
+  name: loki
   namespace: monitoring
 spec:
-  entryPoints:
-    - websecure
-  routes:
-    - kind: Rule
-      match: Host(`grafana.doku-lab.net`)
-      middlewares:
-        - name: admin-lan
-      services:
-        - name: grafana
-          port: 80
-  tls: {}
+  ports:
+    - name: http
+      port: 3100
+      targetPort: 3100
+      protocol: TCP
 ---
-apiVersion: traefik.io/v1alpha1
-kind: IngressRoute
+apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
 metadata:
-  name: ingest
+  name: loki
   namespace: monitoring
-spec:
-  entryPoints:
-    - websecure
-  routes:
-    - kind: Rule
-      match: Host(`metrics.192.168.0.40.sslip.io`) && Path(`/api/v1/write`)
-      middlewares:
-        - name: managed-vms
-      services:
-        - name: victoria-metrics
-          port: 8428
-    - kind: Rule
-      match: Host(`logs.192.168.0.40.sslip.io`) && Path(`/loki/api/v1/push`)
-      middlewares:
-        - name: managed-vms
-      services:
-        - name: loki
-          port: 3100
-  tls: {}
+  labels:
+    kubernetes.io/service-name: loki
+addressType: IPv4
+ports:
+  - name: http
+    port: 3100
+    protocol: TCP
+endpoints:
+  - addresses:
+      - 192.168.0.55

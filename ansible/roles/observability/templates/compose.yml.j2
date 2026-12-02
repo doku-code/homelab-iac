@@ -1,0 +1,74 @@
+# Managed by Ansible (role observability). What the four charts ran in k3s until 2026-12-02, with the same
+# releases and settings; the services find each other by name on the project's network.
+name: observability
+
+services:
+  # 90 days of measurements. Rebuildable runtime data: nothing else exists only here.
+  victoria-metrics:
+    image: {{ observability_images['victoria-metrics'] }}
+    restart: unless-stopped
+    command:
+      - -storageDataPath=/storage
+      - -retentionPeriod={{ observability_metrics_retention }}
+      - -search.maxStalenessInterval=5m
+      - -httpListenAddr=:8428
+    volumes:
+      - {{ observability_data }}/victoria-metrics:/storage
+    ports:
+      - "8428:8428"
+
+  # Evaluates services/observability/alerts.yml every minute; an alert keeps its "for" state across a restart.
+  vmalert:
+    image: {{ observability_images['vmalert'] }}
+    restart: unless-stopped
+    command:
+      - -rule=/etc/vmalert/alerts.yml
+      - -datasource.url=http://victoria-metrics:8428
+      - -remoteWrite.url=http://victoria-metrics:8428
+      - -remoteRead.url=http://victoria-metrics:8428
+      - -notifier.url=http://alertmanager:9093
+      - -evaluationInterval=1m
+      - -httpListenAddr=:8880
+    volumes:
+      - ./alerts.yml:/etc/vmalert/alerts.yml:ro
+    ports:
+      - "8880:8880"
+    depends_on: [victoria-metrics, alertmanager]
+
+  alertmanager:
+    image: {{ observability_images['alertmanager'] }}
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+      - --data.retention=120h
+    volumes:
+      - ./alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - ./discord-url:/etc/alertmanager/discord-url:ro
+      - {{ observability_data }}/alertmanager:/alertmanager
+    ports:
+      - "9093:9093"
+
+  loki:
+    image: {{ observability_images['loki'] }}
+    restart: unless-stopped
+    command:
+      - -config.file=/etc/loki/loki.yml
+    volumes:
+      - ./loki.yml:/etc/loki/loki.yml:ro
+      - {{ observability_data }}/loki:/var/loki
+    ports:
+      - "3100:3100"
+
+  # Users, preferences and sessions are in PostgreSQL; dashboards and data sources come from Git.
+  grafana:
+    image: {{ observability_images['grafana'] }}
+    restart: unless-stopped
+    env_file: grafana.env
+    volumes:
+      - ./grafana.ini:/etc/grafana/grafana.ini:ro
+      - ./provisioning:/etc/grafana/provisioning:ro
+      - ./dashboards:/var/lib/grafana/dashboards/homelab:ro
+    ports:
+      - "3000:3000"
+    depends_on: [victoria-metrics, loki]

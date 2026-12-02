@@ -196,6 +196,10 @@ jobs:
       - name: Validate OpenTofu root terraform/stacks/phase, the secret store's role, its Compose project and Make guards offline
         run: make phase-vm-check
 
+      # Offline only: mocked provider and playbook syntax; the role's templates are checked on the workstation with the charts.
+      - name: Validate OpenTofu root terraform/stacks/observability and its playbook offline
+        run: make observability-vm-check
+
       # Offline only: mocked provider, rendered templates, blueprints; synthetic values
       - name: Validate OpenTofu root terraform/stacks/authentik, the single sign-on role, blueprints, client wiring and Make guards offline
         run: make authentik-check

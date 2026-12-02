@@ -1,7 +1,9 @@
-# VictoriaMetrics, vmalert, kube-state-metrics, Loki, Alloy and Grafana under Argo CD (TASK-020, TASK-034, M009): six pinned charts with the values
-# from this repository, plus services/observability/kustomization.yaml (routes, the Alloy configuration
-# and the dashboards as ConfigMaps). The Secrets `grafana-admin` and `grafana-db` are not in Git:
-# `make observability-deploy` writes them from the secret store before applying this file.
+# The cluster's collectors under Argo CD (TASK-020, M009): the pinned charts of kube-state-metrics and Alloy with
+# the values from this repository, plus services/observability/kustomization.yaml (the Alloy configuration, the
+# TrueNAS exporters, and the Services that name infra-observability-01 inside the cluster). VictoriaMetrics,
+# vmalert, Alertmanager, Loki and Grafana run on that VM since 2026-12-02 (ADR-020, `make observability-configure`).
+# The Secrets `switch-snmp` and `truenas-api` are not in Git: `make observability-deploy` writes them from the
+# secret store before applying this file.
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
@@ -13,20 +15,6 @@ spec:
     server: https://kubernetes.default.svc
     namespace: monitoring
   sources:
-    - repoURL: https://victoriametrics.github.io/helm-charts/
-      chart: victoria-metrics-single
-      targetRevision: 0.52.0
-      helm:
-        releaseName: victoria-metrics
-        valueFiles:
-          - $values/services/observability/victoriametrics.yaml
-    - repoURL: https://victoriametrics.github.io/helm-charts/
-      chart: victoria-metrics-alert
-      targetRevision: 0.54.0
-      helm:
-        releaseName: vmalert
-        valueFiles:
-          - $values/services/observability/vmalert.yaml
     - repoURL: https://prometheus-community.github.io/helm-charts
       chart: kube-state-metrics
       targetRevision: 9.1.0
@@ -35,26 +23,12 @@ spec:
         valueFiles:
           - $values/services/observability/kube-state-metrics.yaml
     - repoURL: https://grafana.github.io/helm-charts
-      chart: loki
-      targetRevision: 7.6.0
-      helm:
-        releaseName: loki
-        valueFiles:
-          - $values/services/observability/loki.yaml
-    - repoURL: https://grafana.github.io/helm-charts
       chart: alloy
       targetRevision: 1.16.0
       helm:
         releaseName: alloy
         valueFiles:
           - $values/services/observability/alloy.yaml
-    - repoURL: https://grafana-community.github.io/helm-charts
-      chart: grafana
-      targetRevision: 14.5.0
-      helm:
-        releaseName: grafana
-        valueFiles:
-          - $values/services/observability/grafana.yaml
     - repoURL: https://git.doku-lab.net/Homelab/homelab-iac.git
       targetRevision: main
       ref: values
@@ -67,3 +41,6 @@ spec:
     automated:
       prune: false
       selfHeal: true
+    syncOptions:
+      # An EndpointSlice written by hand compares cleanly only when the server applies it (as in ingress.yaml).
+      - ServerSideApply=true

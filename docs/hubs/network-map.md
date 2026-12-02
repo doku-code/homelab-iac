@@ -44,7 +44,7 @@ is the file that names the host for Traefik.
 | `cloud.doku-lab.net` | 192.168.0.21 |  |  |
 | `dropper.doku-lab.net` | 192.168.0.21 |  |  |
 | `git.doku-lab.net` | 192.168.0.21 |  |  |
-| `grafana.doku-lab.net` | 192.168.0.45 | Traefik on k3s (shared address) | [`services/observability/access.yaml`](../../services/observability/access.yaml) |
+| `grafana.doku-lab.net` | 192.168.0.21 |  |  |
 | `headlamp.doku-lab.net` | 192.168.0.45 | Traefik on k3s (shared address) | [`services/headlamp/values.yaml`](../../services/headlamp/values.yaml) |
 | `home.doku-lab.net` | 192.168.0.45 | Traefik on k3s (shared address) | [`services/homepage/access.yaml`](../../services/homepage/access.yaml) |
 | `homeassistant.doku-lab.net` | 192.168.0.21 |  |  |
@@ -52,7 +52,9 @@ is the file that names the host for Traefik.
 | `homepage.doku-lab.net` | 192.168.0.45 | Traefik on k3s (shared address) | [`services/homepage/access.yaml`](../../services/homepage/access.yaml) |
 | `hubble.doku-lab.net` | 192.168.0.45 | Traefik on k3s (shared address) | [`services/hubble/access.yaml`](../../services/hubble/access.yaml) |
 | `jellyfin.doku-lab.net` | 192.168.0.21 |  | [`services/media/access.yaml`](../../services/media/access.yaml) |
+| `logs.doku-lab.net` | 192.168.0.21 |  |  |
 | `media.doku-lab.net` | 192.168.0.45 | Traefik on k3s (shared address) | [`services/media/access.yaml`](../../services/media/access.yaml) |
+| `metrics.doku-lab.net` | 192.168.0.21 |  |  |
 | `netbox.doku-lab.net` | 192.168.0.45 | Traefik on k3s (shared address) | [`services/netbox/access.yaml`](../../services/netbox/access.yaml) |
 | `pbs.doku-lab.net` | 192.168.0.21 |  |  |
 | `pfsense.doku-lab.net` | 192.168.0.21 |  |  |

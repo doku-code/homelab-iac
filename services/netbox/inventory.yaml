@@ -90,6 +90,7 @@ roles:
   - {name: Secret store, slug: secrets, color: f44336}
   - {name: Password manager, slug: vault, color: ff9800}
   - {name: Single sign-on, slug: identity, color: 8bc34a}
+  - {name: Observability, slug: observability, color: 00bcd4}
   - {name: Media, slug: media, color: e91e63}
   - {name: Home automation, slug: home-assistant, color: 03a9f4}
   - {name: Deployment runner, slug: deploy-runner, color: ffc107}
@@ -421,6 +422,7 @@ iac_roots:
   - {root: phase, group: phase, role: secrets, platform: debian-13}
   - {root: vaultwarden, group: vaultwarden, role: vault, platform: debian-13}
   - {root: authentik, group: authentik, role: identity, platform: debian-13}
+  - {root: observability, group: observability, role: observability, platform: debian-13}
   - {root: media, group: media, role: media, platform: debian-13}
   - {root: home-assistant, group: home_assistant, role: home-assistant, platform: home-assistant-os}
 
@@ -524,6 +526,16 @@ config_contexts:
         vmid_range: [354, 354]
         proxmox_hosts: [pve-management, pve-core, pve-infra, pve-lab, pve-compute]
         minimum: {cores: 2, memory_mb: 3072, disk_gb: 16}
+  - name: role-observability
+    description: "Provisioning rules of the observability VM (terraform/stacks/observability)"
+    roles: [observability]
+    data:
+      provisioning:
+        opentofu_root: terraform/stacks/observability
+        ansible_group: observability
+        vmid_range: [355, 355]
+        proxmox_hosts: [pve-management, pve-core, pve-infra, pve-lab, pve-compute]
+        minimum: {cores: 2, memory_mb: 4096, disk_gb: 40}
   - name: role-media
     description: "Provisioning rules of media VMs (terraform/stacks/media)"
     roles: [media]
@@ -563,6 +575,11 @@ services:
     - {name: Vaultwarden, protocol: tcp, ports: [8080], description: "vault.doku-lab.net through the edge proxy pair, LAN only"}
   identity:
     - {name: Authentik, protocol: tcp, ports: [9000], description: "auth.doku-lab.net through the edge proxy pair, LAN only; reachable from the edge containers, the k3s servers (forward authentication) and the workstation"}
+  observability:
+    - {name: Grafana, protocol: tcp, ports: [3000], description: "grafana.doku-lab.net through the edge proxy pair, LAN only"}
+    - {name: VictoriaMetrics, protocol: tcp, ports: [8428], description: "Written through metrics.doku-lab.net (edge, managed hosts, write path only) and by the cluster's collector; read by Grafana, vmalert and the Homepage"}
+    - {name: Loki, protocol: tcp, ports: [3100], description: "Written through logs.doku-lab.net (edge, managed hosts, write path only) and by the cluster's collector"}
+    - {name: vmalert and Alertmanager, protocol: tcp, ports: [8880, 9093], description: "Alert rules from Git, notifications to Discord"}
   storage:
     - {name: NFS, protocol: tcp, ports: [2049]}
   home-assistant:

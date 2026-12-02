@@ -58,12 +58,8 @@ def chart():
 # Chart pins also used by the offline tests of each service: release -> Makefile variables (repository, version).
 PINS = {
     "headlamp": ("HEADLAMP_REPO", "HEADLAMP_CHART_VERSION"),
-    "victoria-metrics": ("OBS_VM_REPO", "OBS_VM_CHART"),
-    "vmalert": ("OBS_VM_REPO", "OBS_VMALERT_CHART"),
     "kube-state-metrics": ("OBS_PROMETHEUS_REPO", "OBS_KSM_CHART"),
-    "loki": ("OBS_GRAFANA_LABS_REPO", "OBS_LOKI_CHART"),
     "alloy": ("OBS_GRAFANA_LABS_REPO", "OBS_ALLOY_CHART"),
-    "grafana": ("OBS_GRAFANA_REPO", "OBS_GRAFANA_CHART"),
     "cert-manager": ("INGRESS_CERT_MANAGER_REPO", "INGRESS_CERT_MANAGER_CHART"),
     "csi-driver-nfs": ("STORAGE_CSI_REPO", "STORAGE_CSI_CHART_VERSION"),
     "windmill": ("WINDMILL_K3S_REPO", "WINDMILL_K3S_CHART_VERSION"),
@@ -153,10 +149,9 @@ def access_and_applications(registries):
                             namespace = item["metadata"].get("namespace")
                             assert namespace is None or namespace in namespaces[app["project"]], f"{applied}: {namespace}"
     assert used_repos == {repo for spec in projects.values() for repo in spec["sourceRepos"]}, "no unused source in a project"
-    dashboards = {p.name for p in (ROOT / "services/observability/dashboards").glob("*.json")}
+    # The dashboards go to the observability VM as files (ansible/roles/observability), not into the cluster.
     generated = yaml.safe_load((ROOT / "services/observability/kustomization.yaml").read_text())["configMapGenerator"]
-    listed = {Path(f).name for g in generated if g["name"] == "grafana-dashboards" for f in g["files"]}
-    assert listed == dashboards, "every dashboard file is listed in the kustomization"
+    assert not any(g["name"] == "grafana-dashboards" for g in generated) and list((ROOT / "services/observability/dashboards").glob("*.json"))
 
 
 def make_guards():

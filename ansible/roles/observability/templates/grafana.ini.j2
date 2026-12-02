@@ -1,0 +1,37 @@
+; Managed by Ansible (role observability). No secret here: the passwords come from the environment file.
+[analytics]
+check_for_plugin_updates = false
+check_for_updates = false
+reporting_enabled = false
+[auth]
+signout_redirect_url = {{ observability_auth_url }}/application/o/grafana/end-session/
+[auth.generic_oauth]
+allow_assign_grafana_admin = true
+allow_sign_up = true
+api_url = {{ observability_auth_url }}/application/o/userinfo/
+auth_url = {{ observability_auth_url }}/application/o/authorize/
+client_id = grafana
+enabled = true
+login_attribute_path = preferred_username
+name = Authentik
+role_attribute_path = contains(groups[*], 'homelab-admins') && 'GrafanaAdmin'
+role_attribute_strict = true
+scopes = openid profile email
+token_url = {{ observability_auth_url }}/application/o/token/
+use_pkce = true
+[database]
+host = {{ observability_database_host }}
+name = grafana
+ssl_mode = require
+type = postgres
+user = grafana
+[log]
+mode = console
+[news]
+news_feed_enabled = false
+[plugins]
+preinstall_auto_update = false
+[server]
+root_url = {{ observability_grafana_url }}
+[users]
+allow_sign_up = false

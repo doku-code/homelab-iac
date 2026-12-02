@@ -13,18 +13,6 @@ configMapGenerator:
     files:
       - config.alloy=cluster.alloy
       - snmp.yml
-  - name: grafana-dashboards
-    namespace: monitoring
-    files:
-      - dashboards/homelab-overview.json
-      - dashboards/switch.json
-      - dashboards/truenas.json
-      - dashboards/proxmox-hosts.json
-      - dashboards/pfsense.json
-      - dashboards/postgresql.json
-      - dashboards/kubernetes.json
-      - dashboards/virtual-machines.json
-      - dashboards/service-health.json
   - name: truenas-graphite-mapping
     namespace: monitoring
     files:

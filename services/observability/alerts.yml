@@ -1,0 +1,199 @@
+# Alert rules of the platform, evaluated every minute by vmalert on infra-observability-01
+# (ansible/roles/observability). Every query asks only for series the collectors keep: tests/observability.py
+# checks each one against their allow-lists. Apply a change with `make observability-configure`.
+groups:
+  - name: hosts
+    rules:
+      - alert: HostSilent
+        expr: 'max by (instance) (lag(node_load1[1h])) > 300'
+        for: 5m
+        labels: {severity: critical}
+        annotations: {summary: "{{ $labels.instance }} has sent no metrics for 5 minutes"}
+      - alert: DiskAlmostFull
+        expr: '(1 - node_filesystem_avail_bytes / node_filesystem_size_bytes) > 0.85'
+        for: 15m
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.instance }} {{ $labels.mountpoint }} is over 85% full"}
+      - alert: MemoryPressure
+        expr: '(1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) > 0.92'
+        for: 15m
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.instance }} has under 8% memory available"}
+  - name: postgresql
+    rules:
+      - alert: PostgresNoPrimary
+        expr: 'sum(patroni_primary) != 1'
+        for: 2m
+        labels: {severity: critical}
+        annotations: {summary: "The PostgreSQL cluster has {{ $value }} primaries (expected 1)"}
+      - alert: PostgresMemberMissing
+        expr: 'count(patroni_postgres_running == 1) < 3'
+        for: 10m
+        labels: {severity: warning}
+        annotations: {summary: "Only {{ $value }} of 3 PostgreSQL members are running"}
+      - alert: PostgresReplicationLag
+        expr: 'pg_replication_lag_seconds > 120 and on (instance) patroni_replica == 1'
+        for: 10m
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.instance }} is {{ $value | humanizeDuration }} behind the primary"}
+  - name: network
+    rules:
+      - alert: SwitchSilent
+        expr: 'absent(sysUpTime{job="switch"})'
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "The switch has not answered SNMP for 5 minutes"}
+      - alert: SwitchPortErrors
+        expr: 'increase(ifInErrors{job="switch"}[15m]) + increase(ifOutErrors{job="switch"}[15m]) > 0'
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "Switch port {{ $labels.ifIndex }} counted {{ $value | humanize }} frame errors in 15 minutes"}
+      - alert: SwitchPortDiscards
+        expr: 'increase(ifInDiscards{job="switch"}[15m]) + increase(ifOutDiscards{job="switch"}[15m]) > 100'
+        for: 10m
+        labels: {severity: warning}
+        annotations: {summary: "Switch port {{ $labels.ifIndex }} discarded {{ $value | humanize }} frames in 15 minutes"}
+      - alert: SwitchRestarted
+        expr: 'sysUpTime{job="switch"} < 60000'
+        for: 1m
+        labels: {severity: warning}
+        annotations: {summary: "The switch restarted less than 10 minutes ago"}
+  # The Proxmox hosts' own sensors (the agent of ansible/inventories/proxmox-hosts.yml). The SFP28 adapters report a
+  # critical limit of 105 °C; a host that froze on 2026-11-27 had shown nothing in its log before it stopped.
+  - name: proxmox-hosts
+    rules:
+      - alert: ProxmoxNetworkAdapterHot
+        expr: 'node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name="mlx5"} > 90'
+        for: 10m
+        labels: {severity: warning}
+        annotations: {summary: "The SFP28 adapter of {{ $labels.instance }} is at {{ $value }} °C (limit 105 °C)"}
+      - alert: ProxmoxNetworkAdapterNearLimit
+        expr: 'node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name="mlx5"} > 100'
+        for: 2m
+        labels: {severity: critical}
+        annotations: {summary: "The SFP28 adapter of {{ $labels.instance }} is at {{ $value }} °C, close to its limit of 105 °C"}
+      - alert: ProxmoxHostSilent
+        expr: 'count_over_time(node_load1{instance=~"pve-.+"}[1h] offset 5m) unless count_over_time(node_load1{instance=~"pve-.+"}[5m])'
+        for: 2m
+        labels: {severity: critical}
+        annotations: {summary: "{{ $labels.instance }} has sent no metrics for 5 minutes (frozen, off, or off the network)"}
+  # The probes of cluster.alloy: what a person at home notices first.
+  - name: probes
+    rules:
+      - alert: InternetSlow
+        expr: 'min(probe_duration_seconds{job=~"integrations/blackbox/internet-.+"}) > 0.5'
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "Reaching the Internet takes {{ $value | humanizeDuration }} for 5 minutes (saturated line or provider trouble)"}
+      - alert: InternetUnreachable
+        expr: 'max(probe_success{job=~"integrations/blackbox/internet-.+"}) == 0'
+        for: 3m
+        labels: {severity: critical}
+        annotations: {summary: "Neither public server answers for 3 minutes: the Internet is down"}
+      - alert: LanDnsDown
+        expr: 'probe_success{job="integrations/blackbox/dns-shared-address"} == 0'
+        for: 2m
+        labels: {severity: critical}
+        annotations: {summary: "192.168.0.20 answers no lookup for 2 minutes: the LAN has no DNS"}
+      - alert: LanDnsNotRedundant
+        expr: 'probe_success{job=~"integrations/blackbox/dns-0."} == 0'
+        for: 10m
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.job }} answers no lookup for 10 minutes: the LAN's DNS runs on one server"}
+      - alert: EdgeDown
+        expr: 'probe_success{job="integrations/blackbox/edge-shared-address"} == 0'
+        for: 2m
+        labels: {severity: critical}
+        annotations: {summary: "192.168.0.21 accepts no connection for 2 minutes: the names outside k3s (Git, Proxmox, TrueNAS, media) do not answer"}
+      - alert: EdgeNotRedundant
+        expr: 'probe_success{job=~"integrations/blackbox/edge-0."} == 0 or up{job="edge"} == 0'
+        for: 10m
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.job }} {{ $labels.instance }} does not answer for 10 minutes: the edge runs on one container"}
+      - alert: EdgeCertificateExpiring
+        expr: 'min by (instance) (traefik_tls_certs_not_after{job="edge"}) - time() < 14 * 86400'
+        for: 1h
+        labels: {severity: warning}
+        annotations: {summary: "The certificate {{ $labels.instance }} serves ends in {{ $value | humanizeDuration }}: its renewal fails (make edge-status, journalctl -u traefik)"}
+      - alert: ServiceNotAnswering
+        expr: 'probe_success{instance="prometheus.exporter.blackbox.web"} == 0'
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.job }} has not answered for 5 minutes"}
+  - name: truenas
+    rules:
+      - alert: TrueNASSilent
+        expr: 'absent(truenas_exporter_up{job="truenas"}) or truenas_exporter_up{job="truenas"} == 0'
+        for: 10m
+        labels: {severity: critical}
+        annotations: {summary: "TrueNAS has not answered its API for 10 minutes"}
+      - alert: TrueNASMetricsMissing
+        expr: 'absent(truenas_uptime_seconds{job="truenas"})'
+        for: 10m
+        labels: {severity: warning}
+        annotations: {summary: "TrueNAS has pushed no metrics for 10 minutes (Reporting, Exporters)"}
+      # pve-pool: its only disk died in November 2026 and the pool waits to be removed.
+      - alert: TrueNASPoolUnhealthy
+        expr: 'truenas_pool_healthy{job="truenas",pool!="pve-pool"} == 0'
+        for: 5m
+        labels: {severity: critical}
+        annotations: {summary: "Pool {{ $labels.pool }} on TrueNAS is not healthy"}
+      - alert: TrueNASPoolAlmostFull
+        expr: 'truenas_pool_allocated_bytes{job="truenas"} / truenas_pool_size_bytes{job="truenas"} > 0.85'
+        for: 30m
+        labels: {severity: warning}
+        annotations: {summary: "Pool {{ $labels.pool }} on TrueNAS is over 85% full"}
+      - alert: TrueNASDiskHot
+        expr: 'truenas_disk_temperature_celsius{job="truenas"} > 50'
+        for: 15m
+        labels: {severity: warning}
+        annotations: {summary: "Disk {{ $labels.disk }} on TrueNAS is at {{ $value | humanize }} degrees"}
+      - alert: TrueNASAppDown
+        expr: 'truenas_app_running{job="truenas"} == 0'
+        for: 10m
+        labels: {severity: warning}
+        annotations: {summary: "The app {{ $labels.app }} on TrueNAS is not running"}
+      # Fires when the count rises, so the alerts already known do not ring forever.
+      - alert: TrueNASNewCriticalAlert
+        expr: 'sum(truenas_alerts{job="truenas",level=~"CRITICAL|ALERT|EMERGENCY"}) > sum(truenas_alerts{job="truenas",level=~"CRITICAL|ALERT|EMERGENCY"} offset 1h)'
+        for: 1m
+        labels: {severity: warning}
+        annotations: {summary: "TrueNAS shows a new critical alert in its interface"}
+  - name: kubernetes
+    rules:
+      - alert: PodRestarting
+        expr: 'increase(kube_pod_container_status_restarts_total[30m]) > 3'
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.namespace }}/{{ $labels.pod }} restarted {{ $value | humanize }} times in 30 minutes"}
+      - alert: PodNotReady
+        expr: 'sum by (namespace, pod) (kube_pod_status_phase{phase=~"Pending|Failed|Unknown"}) > 0'
+        for: 15m
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.namespace }}/{{ $labels.pod }} is not running"}
+      - alert: VolumeAlmostFull
+        expr: 'kubelet_volume_stats_used_bytes / kubelet_volume_stats_capacity_bytes > 0.85'
+        for: 15m
+        labels: {severity: warning}
+        annotations: {summary: "Volume {{ $labels.namespace }}/{{ $labels.persistentvolumeclaim }} is over 85% full"}
+      # The pod network (Cilium, ADR-019): an agent that is down takes its node's pods off the network.
+      - alert: CiliumAgentDown
+        expr: 'up{job="cilium", component="prometheus"} == 0'
+        for: 5m
+        labels: {severity: critical}
+        annotations: {summary: "The Cilium agent on {{ $labels.node }} does not answer: pods on that node may have no network"}
+      - alert: CiliumNodeUnreachable
+        expr: 'cilium_unreachable_nodes > 0'
+        for: 10m
+        labels: {severity: warning}
+        annotations: {summary: "Cilium on {{ $labels.node }} cannot reach {{ $value | humanize }} other node(s)"}
+      - alert: CiliumMapAlmostFull
+        expr: 'cilium_bpf_map_pressure > 0.9'
+        for: 15m
+        labels: {severity: warning}
+        annotations: {summary: "Cilium map {{ $labels.map_name }} on {{ $labels.node }} is over 90% full"}
+      - alert: CiliumPolicyDrops
+        expr: 'sum by (node) (rate(cilium_drop_count_total{reason=~"Policy denied.*"}[10m])) > 1'
+        for: 30m
+        labels: {severity: warning}
+        annotations: {summary: "Cilium on {{ $labels.node }} drops {{ $value | humanize }} packets per second by policy"}

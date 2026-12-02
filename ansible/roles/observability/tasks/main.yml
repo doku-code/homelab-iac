@@ -1,0 +1,213 @@
+---
+- name: Check that the secrets are in the environment and fit their files
+  ansible.builtin.assert:
+    that:
+      - observability_grafana_admin_password is match('^[A-Za-z0-9_.~+/=@!%^*-]{12,}$')
+      - observability_grafana_database_password is match('^[A-Za-z0-9_.~+/=-]{16,}$')
+      - observability_grafana_client_secret is match('^[A-Za-z0-9_.~+/=-]{16,}$')
+      - observability_discord_webhook is match('^https://[^ ]+$')
+    fail_msg: "GRAFANA_ADMIN_PASSWORD, PG_APP_GRAFANA_PASSWORD, SSO_GRAFANA_CLIENT_SECRET or DISCORD_ALERT_WEBHOOK missing or unusable (store paths /, /monitoring, /postgresql and /authentik)"
+    quiet: true
+  no_log: true
+
+- name: Install Docker, Compose and the firewall
+  ansible.builtin.apt:
+    name: [docker.io, docker-compose, nftables]
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Write the firewall
+  ansible.builtin.template:
+    src: firewall.nft.j2
+    dest: /etc/nftables.conf
+    owner: root
+    group: root
+    mode: "0600"
+    validate: /usr/sbin/nft -c -f %s
+  notify: Reload the firewall
+
+- name: Start the firewall at boot
+  ansible.builtin.systemd_service:
+    name: nftables
+    enabled: true
+    state: started
+
+- name: Configure Docker
+  ansible.builtin.template:
+    src: daemon.json.j2
+    dest: /etc/docker/daemon.json
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart Docker
+
+- name: Start Docker at boot
+  ansible.builtin.systemd_service:
+    name: docker
+    enabled: true
+    state: started
+
+- name: Apply the firewall and Docker settings now
+  ansible.builtin.meta: flush_handlers
+
+- name: Create the project directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ observability_directory }}"
+    - "{{ observability_directory }}/provisioning"
+    - "{{ observability_directory }}/provisioning/datasources"
+    - "{{ observability_directory }}/provisioning/dashboards"
+    - "{{ observability_directory }}/dashboards"
+    - "{{ observability_data }}"
+    - "{{ observability_data }}/victoria-metrics"
+
+# Each image runs as its own unprivileged user: Alertmanager as 65534, Loki as 10001.
+- name: Create the data directories of Alertmanager and Loki
+  ansible.builtin.file:
+    path: "{{ observability_data }}/{{ item.name }}"
+    state: directory
+    owner: "{{ item.uid }}"
+    group: "{{ item.uid }}"
+    mode: "0750"
+  loop:
+    - {name: alertmanager, uid: 65534}
+    - {name: loki, uid: 10001}
+
+- name: Copy the alert rules
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../services/observability/alerts.yml"
+    dest: "{{ observability_directory }}/alerts.yml"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart vmalert
+
+- name: Write Alertmanager's configuration
+  ansible.builtin.template:
+    src: alertmanager.yml.j2
+    dest: "{{ observability_directory }}/alertmanager.yml"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart Alertmanager
+
+- name: Write the alerts' Discord webhook
+  ansible.builtin.copy:
+    dest: "{{ observability_directory }}/discord-url"
+    content: "{{ observability_discord_webhook }}"
+    owner: "65534"
+    group: "65534"
+    mode: "0400"
+  no_log: true
+  notify: Restart Alertmanager
+
+- name: Write Loki's configuration
+  ansible.builtin.template:
+    src: loki.yml.j2
+    dest: "{{ observability_directory }}/loki.yml"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart Loki
+
+- name: Write Grafana's settings
+  ansible.builtin.template:
+    src: grafana.ini.j2
+    dest: "{{ observability_directory }}/grafana.ini"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart Grafana
+
+- name: Write Grafana's passwords
+  ansible.builtin.copy:
+    dest: "{{ observability_directory }}/grafana.env"
+    content: |
+      GF_SECURITY_ADMIN_USER=admin
+      GF_SECURITY_ADMIN_PASSWORD={{ observability_grafana_admin_password }}
+      GF_DATABASE_PASSWORD={{ observability_grafana_database_password }}
+      GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET={{ observability_grafana_client_secret }}
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
+- name: Describe the data sources and the dashboard folder to Grafana
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ observability_directory }}/provisioning/{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - {src: datasources.yml.j2, dest: datasources/datasources.yml}
+    - {src: dashboards.yml.j2, dest: dashboards/dashboards.yml}
+  notify: Restart Grafana
+
+# Grafana reads the folder again by itself: a changed dashboard needs no restart.
+- name: Copy the dashboards
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../services/observability/dashboards/"
+    dest: "{{ observability_directory }}/dashboards/"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: List the dashboards on the VM
+  ansible.builtin.find:
+    paths: "{{ observability_directory }}/dashboards"
+    patterns: "*"
+  register: observability_dashboards_present
+
+- name: Remove a dashboard that left Git
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: "{{ observability_dashboards_present.files | map(attribute='path') | reject('in', query('ansible.builtin.fileglob', playbook_dir ~ '/../../services/observability/dashboards/*') | map('basename') | map('regex_replace', '^', observability_directory ~ '/dashboards/') | list) | list }}"
+
+- name: Write the Compose project
+  ansible.builtin.template:
+    src: compose.yml.j2
+    dest: "{{ observability_directory }}/compose.yml"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Check the project before touching what runs
+  ansible.builtin.command:
+    cmd: docker compose config --quiet
+    chdir: "{{ observability_directory }}"
+  changed_when: false
+
+# Compose compares the project with what runs and touches only what differs (an image, a setting).
+- name: Bring the project to the state of its files
+  ansible.builtin.command:
+    cmd: docker compose up --detach --remove-orphans
+    chdir: "{{ observability_directory }}"
+  register: observability_up
+  changed_when: "observability_up.stderr is search('Created|Recreated|Started|Pulled')"
+
+- name: Restart what a changed file belongs to
+  ansible.builtin.meta: flush_handlers
+
+- name: Wait until the five services answer
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ item.port }}{{ item.path }}"
+  register: observability_health
+  until: observability_health.status == 200
+  retries: 60
+  delay: 5
+  loop:
+    - {port: 8428, path: /health}
+    - {port: 8880, path: /health}
+    - {port: 9093, path: /-/ready}
+    - {port: 3100, path: /ready}
+    - {port: 3000, path: /api/health}
+  loop_control:
+    label: "{{ item.port }}"

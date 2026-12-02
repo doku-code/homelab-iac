@@ -47,15 +47,12 @@ spec:
     - ghcr.io/requarks/charts
     - https://kubernetes-sigs.github.io/headlamp/
     - https://prometheus-community.github.io/helm-charts
-    - https://victoriametrics.github.io/helm-charts/
     - https://grafana.github.io/helm-charts
-    - https://grafana-community.github.io/helm-charts
     - https://windmill-labs.github.io/windmill-helm-charts/
   destinations:
     - {server: https://kubernetes.default.svc, namespace: netbox}
     - {server: https://kubernetes.default.svc, namespace: headlamp}
     - {server: https://kubernetes.default.svc, namespace: monitoring}
-    - {server: https://kubernetes.default.svc, namespace: phase}
     - {server: https://kubernetes.default.svc, namespace: authentik}
     - {server: https://kubernetes.default.svc, namespace: windmill}
     - {server: https://kubernetes.default.svc, namespace: homepage}
