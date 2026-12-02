@@ -58,9 +58,9 @@ groups ([ADR-017](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the
 - [x] Every sign-in check passes with Authentik only on the VM.
 - [x] The VM's firewall refuses a LAN host that is not the edge, a k3s server or the workstation.
 - [x] Host metrics and logs of the VM collected.
-- [ ] VM in NetBox (next run of the synchronisation).
+- [x] VM in NetBox.
 - [ ] `media.doku-lab.net` on the edge with forward authentication there.
-- [ ] Proof by outage, at the next planned cluster stop: sign in to Proxmox and Grafana with the cluster down.
+- [x] Proof by outage: sign in to Proxmox and Grafana with the cluster down (2026-12-02).
 
 ## Verification
 
@@ -88,8 +88,9 @@ scripts/secrets.py run /authentik -- make sso-check
 | Switch | `changed=4` on both resolvers; the name answers from `192.168.0.21`; ten of ten sign-in checks pass (Argo CD answered 500 once while CoreDNS restarted, then passed) | `make dns-configure`, `make sso-check` | 2026-12-02 |
 | Cluster | Deployments, ConfigMap, Secret and the stale endpoint objects removed; `authentik-server` has one endpoint, `192.168.0.54:9000`; application Synced and Healthy with server-side apply; ten of ten sign-in checks pass again, 13 blueprints successful | `kubectl`, `make sso-check`, `make authentik-status` | 2026-12-02 |
 | Monitoring agent | Alloy installed on the VM, `changed=9`, active, no write error | `make observability-agents` (limited to the VM) | 2026-12-02 |
+| NetBox | `infra-identity-01` active with `192.168.0.54/24`; sync plan 0 to create, 0 to update | `make netbox-plan` | 2026-12-02 |
+| Outage proof | first stop: health 200, login page 200, Grafana's sign-in redirects to Authentik. Second stop, cluster down: real sign-ins through Authentik, `grafana` "signed in as akadmin, server administrator", `proxmox` "signed in as akadmin@authentik, 47 privileges on /". After each start, 10 of 10 checks pass | `qm shutdown` of the three k3s servers 22:37-22:49 (M015); second stop 23:22-23:35 (M015); `scripts/sso-check.py grafana proxmox` | 2026-12-02 |
 
 ## Completion summary
 
-Remaining: NetBox after the push; `media.doku-lab.net` on the edge once the edge proxy can ask Authentik;
-the proof with the cluster stopped.
+Remaining: `media.doku-lab.net` on the edge once the edge proxy can ask Authentik.

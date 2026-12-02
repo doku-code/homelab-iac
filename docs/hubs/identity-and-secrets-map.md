@@ -69,8 +69,8 @@ The table lists paths, never values.
 | `/netbox` | `make netbox-apply`, `make netbox-autosync`, `make netbox-deploy`, `make netbox-docs`, `make netbox-export`, `make netbox-identities`, `make netbox-inventory`, `make netbox-plan`, `make netbox-prune`, `make windmill-bootstrap` |
 | `/phase` | `make phase-configure` |
 | `/postgresql` | `make authentik-deploy`, `make media-configure`, `make netbox-deploy`, `make observability-configure`, `make phase-configure`, `make postgresql-configure`, `make postgresql-upgrade`, `make vaultwarden-configure`, `make wiki-deploy`, `make windmill-deploy` |
-| `/pve-management` | `make home-assistant-apply`, `make home-assistant-plan`, `make netbox-autosync` |
-| `/switch` | `make observability-deploy` |
+| `/pve-management` | `make home-assistant-apply`, `make home-assistant-plan`, `make netbox-autosync`, `make netbox-discover` |
+| `/switch` | `make observability-agents` |
 | `/truenas` | `make observability-deploy`, `make truenas-apply`, `make truenas-plan` |
 | `/wiki` | `make wiki-configure`, `make wiki-deploy`, `make wiki-sync` |
 | `/windmill` | `make windmill-bootstrap`, `make windmill-push`, `make windmill-sso` |

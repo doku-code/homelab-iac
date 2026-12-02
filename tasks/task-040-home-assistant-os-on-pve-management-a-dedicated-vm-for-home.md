@@ -9,13 +9,13 @@ tags:
 - smart-home
 - pve-management
 editor: markdown
-date: '2026-11-30T00:00:00.000Z'
+date: '2026-12-02T00:00:00.000Z'
 dateCreated: '2026-11-30T00:00:00.000Z'
 ---
 
 # TASK-040 — Home Assistant OS on pve-management: a dedicated VM for home automation
 
-> **ID:** TASK-040 · **Type:** task · **Status:** in-progress · **Updated:** 2026-11-30 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-040-home-assistant-os-on-pve-management-a-dedicated-vm-for-home.md)
+> **ID:** TASK-040 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-02 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-040-home-assistant-os-on-pve-management-a-dedicated-vm-for-home.md)
 
 ## Goal
 
@@ -50,12 +50,16 @@ Apple Home and Siri), independent of k3s, the shared PostgreSQL, Argo CD and the
 - [x] Fixed address, DNS answer, reachable on the name and the address.
 - [x] IPv6 link-local and multicast discovery work from the VM.
 - [x] NetBox record, offline tests, guide.
-- [ ] `homeassistant.doku-lab.net`: route and DNS answer are live (2026-11-30); the name answers 400 until an
-      administrator trusts the three k3s servers as proxies in Home Assistant's settings (2026.11 ignores YAML for it).
-- [ ] Homepage card and availability probe live (in Git; deployed by the push and `make observability-deploy`).
+- [x] `homeassistant.doku-lab.net` answers through the edge proxy pair since 2026-12-02 (the owner trusts
+      `192.168.0.72` and `.73` as proxies), also with the k3s cluster stopped.
+- [x] Homepage card and availability probe live.
 - [ ] Backups: none exists. The cluster has no Proxmox Backup Server storage or job (M012); Home Assistant's own
       backups need the owner account. Operator, 2026-11-30: not now, it comes with the backup work.
-- [ ] Owner's steps: account, companion app, backups, Matter, Govee, WLED, HomeKit Bridge (guide).
+- [x] Matter-first design (operator, 2026-12-02): the six Govee bulbs by native Matter, Apple Home by Matter
+      multi-admin, HomeKit Bridge only for WLED and other non-Matter entities, nothing Govee-specific deployed.
+      The official Matter Server app is installed and healthy; IPv6 and mDNS checked from the VM (guide).
+- [ ] Owner's steps: companion app, backups, Matter integration (one click), commissioning of the six bulbs,
+      sharing with Apple Home, WLED, HomeKit Bridge (guide, "Owner's steps").
 
 ## Verification
 
@@ -86,10 +90,14 @@ make home-assistant-status
 | Discovery | the VM receives mDNS answers from Apple devices on the LAN (`_airplay._tcp`, `_companion-link._tcp`); no `_wled._tcp` answer: the controller was not found | `resolvectl query -p mdns` in the guest | 2026-11-30 |
 | NetBox | `home-assistant-01` active, role home-assistant, tag iac; plan 0 to create, 0 to update | `make netbox-plan` | 2026-11-30 |
 | Homepage | group Media (Jellyfin, Seerr, Radarr, Sonarr, Prowlarr, Plex, qBittorrent) and the Home Assistant card, each with its health source | `make homepage-k3s-check` | 2026-11-30 |
+| Matter Server | official app `core_matter_server` 9.3.0 installed, started, boot auto, watchdog on, host network; log: "Matter Controller started", 0 nodes, attestation certificates (182) and 906 vendors fetched from the Matter ledger | `ha apps install`, `ha apps info`, `ha apps logs` through the guest agent | 2026-12-02 |
+| IPv6 for Matter | VM: method automatic, link-local only, no router advertisement on the LAN (pfSense LAN `ramode` disabled, no IPv6 address); workstation to VM link-local ping 0 % loss | `ha network info`, pfSense `config.xml` (read), `ping -6` | 2026-12-02 |
+| mDNS for Matter | browse from inside the Home Assistant container over 224.0.0.251 and ff02::fb: answers from the Apple TV home hub (`_airplay._tcp`, `_companion-link._tcp`, `_sleep-proxy._udp`) and from Home Assistant itself on both families; no Thread border router advertised (not needed for Wi-Fi bulbs) | stdlib mDNS PTR browse run in the `homeassistant` container | 2026-12-02 |
+| Integrations | owner onboarding done; no Matter, HomeKit Bridge or WLED entry yet | `core.config_entries` (domains only) | 2026-12-02 |
 | First boot | setting the address during the first-boot downloads stalled the Supervisor update for about 4 minutes; it resumed alone. The script now waits for those jobs | `ha supervisor logs` | 2026-11-30 |
 
 ## Completion summary
 
-_Not completed._ Remaining: push (Homepage card through Argo CD) and `make observability-deploy` for the probe;
-backups (none: no Proxmox Backup Server storage on the cluster, Home Assistant's own backups after the owner
-account); the owner's steps of the guide; the WLED controller is not set up yet (operator, 2026-11-30).
+_Not completed._ Remaining: backups (none: no Proxmox Backup Server storage on the cluster; Home Assistant's own
+backups are an owner's step); the owner's steps of the guide: Matter integration, the six bulbs, Apple Home
+sharing, WLED, HomeKit Bridge. Then check the six Matter nodes in the Matter Server's log.

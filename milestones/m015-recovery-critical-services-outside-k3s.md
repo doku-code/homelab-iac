@@ -9,13 +9,13 @@ tags:
 - edge
 - proxmox
 editor: markdown
-date: '2026-12-01T00:00:00.000Z'
+date: '2026-12-02T00:00:00.000Z'
 dateCreated: '2026-12-01T00:00:00.000Z'
 ---
 
 # M015 — Recovery-critical services outside k3s
 
-> **ID:** M015 · **Type:** milestone · **Status:** active · **Updated:** 2026-12-01 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M015-recovery-critical-services-outside-k3s.md)
+> **ID:** M015 · **Type:** milestone · **Status:** active · **Updated:** 2026-12-02 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M015-recovery-critical-services-outside-k3s.md)
 
 ## Objective
 
@@ -57,19 +57,24 @@ Out of scope:
 - [ ] Forgejo on a Proxmox guest under IaC.
 - [x] Authentik outside k3s.
 - [x] Vaultwarden outside k3s.
-- [ ] With the three k3s servers stopped, every service above answers under its name.
+- [x] With the three k3s servers stopped, every service above answers under its name (Forgejo still on TrueNAS,
+      which answered too).
 
 ## Verification evidence
 
 | Criterion | Command / check | Result | Date |
 |-----------|-----------------|--------|------|
 | Edge pair | see TASK-042 | 16 names served from `192.168.0.21`; failover measured | 2026-12-01 |
-| Phase | see TASK-043 | served from `mgmt-secrets-01` through the edge since 2026-12-02; reads verified; the proof with the cluster stopped is still owed | 2026-12-02 |
+| Phase | see TASK-043 | served from `mgmt-secrets-01` through the edge since 2026-12-02; reads verified, also with the cluster stopped (below) | 2026-12-02 |
 | Vaultwarden | see TASK-044 | served from `mgmt-vault-01` through the edge since 2026-12-02 | 2026-12-02 |
 | Authentik | see TASK-045 | served from `infra-identity-01` through the edge since 2026-12-02; ten sign-in checks pass | 2026-12-02 |
 | Observability | see TASK-046 | on `infra-observability-01` since 2026-12-02; 16 hosts write to it; a test alert reached Discord | 2026-12-02 |
-| Forgejo, outage proof | | not verified | |
+| Outage proof | `qm shutdown` of VMs 310, 311, 312 (all three k3s servers) at 22:37, started again at 22:49; a read-only probe before, at +1, +6 and +10 min, and after (DNS on .20/.70/.71, each name through the edge with a verified certificate, a Phase read from the workstation, fresh metrics and logs, Alertmanager, Patroni) | with the cluster down: 17 of 17 checks pass at +1 and +6 min. Authentik health and login page, Grafana and its redirect to Authentik, Vaultwarden, Phase console and a secret read, Forgejo, Nextcloud, Home Assistant, Proxmox, Jellyfin all answer; 13 hosts outside k3s keep writing metrics and logs; PostgreSQL leader with 2 streaming replicas. `HostSilent` fired for the three servers and reached Discord (2 notifications, 0 failed). After the start: 3 nodes Ready in 57 s, 9 Argo CD applications Synced and Healthy in 92 s, 10 sign-in checks ok, every alert resolved | 2026-12-02 |
+| Finding of the proof | same run | pfSense, the switch and TrueNAS went silent with the cluster (`HostSilent pfsense`, `SwitchSilent`, `TrueNASSilent` pending): their scrapes, and every network and service probe, ran in the cluster's collector. Fixed the same day: `services/observability/infrastructure.alloy` runs on the observability VM's agent, which writes there locally (TASK-046). TrueNAS's two exporters are still in k3s | 2026-12-02 |
+| Second outage proof | second stop 23:22-23:35 (M015), with scoped Alertmanager silences for what must break | Grafana and Proxmox signed in through Authentik with the cluster down; after 11 min the switch, pfSense, the edge pair and every network probe still fresh, no unsilenced alert. Back in 62 s (nodes) and 103 s (9 applications), 10 of 10 sign-in checks | 2026-12-02 |
+| Forgejo | | not moved: data on TrueNAS, no backup approved yet | |
 
 ## Completion summary
 
-_Not completed._
+_Not completed._ Remaining: Forgejo on `mgmt-git-01` (needs a second copy of its data first);
+`media.doku-lab.net` to the edge (forward authentication on the edge proxy); TrueNAS's exporters off k3s.

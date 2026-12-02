@@ -62,8 +62,7 @@ The secret store answers while the k3s cluster is down, because it no longer run
 - [x] The deployment in k3s removed: Argo CD application, namespace, `services/phase`, `make phase-deploy`
       (operator's word, 2026-12-02).
 - [ ] VM moved to `pve-management` after its network port is repaired.
-- [ ] Proof by outage: with the three k3s servers stopped, `scripts/secrets.py` reads a path. Not done: stopping
-      the cluster is its own operation.
+- [x] Proof by outage: with the three k3s servers stopped, `scripts/secrets.py` reads a path (2026-12-02).
 
 ## Verification
 
@@ -94,8 +93,9 @@ scripts/secrets.py run /phase -- sh -c 'test -n "$PHASE_SERVER_SECRET"'
 | Probe | `probe_success` 1 and HTTP 200 for `https://phase.doku-lab.net/api/health`, asked from the cluster through the edge | VictoriaMetrics, after `b4289d7` | 2026-12-02 |
 | Host metrics | the agent's writes were refused (HTTP 403): the write routes admit a list of senders; `192.168.0.38/32` added, then metrics write 204, no agent error, memory and disk series of `mgmt-secrets-01` present (3.9 GiB, root 19 % used) | `services/observability/access.yaml`, `1e17a5c` | 2026-12-02 |
 | NetBox | `mgmt-secrets-01` with its role, both edge containers and the shared address present; plan empty | `netbox-autosync`, API | 2026-12-02 |
+| Outage proof | with all three k3s servers stopped: `scripts/secrets.py run /ingress` reads its value (not printed), the console answers 307 to its login page through the edge, at +1, +6 and +10 min | `qm shutdown` of the three k3s servers 22:37-22:49 (M015), `.local` probe | 2026-12-02 |
 
 ## Completion summary
 
-Remaining: move the VM to `pve-management` once its network port is repaired; prove the store with the cluster stopped at
-the next planned cluster stop.
+Remaining: move the VM to `pve-management` once its network port is repaired (the new cable changed nothing; another
+network adapter is the next step, see the known issue).

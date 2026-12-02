@@ -38,8 +38,8 @@ The password manager answers while the k3s cluster is down
   | Name | `https://vault.doku-lab.net` on the edge (`192.168.0.21`), LAN only |
 
 - A VM was not needed: Podman runs in an unprivileged Debian 13 container with nesting, first try.
-- The 2 GiB volume of the k3s deployment (`vaultwarden-data`, namespace `vaultwarden`) still exists: its two
-  files are copied and compared, deleting it waits for the operator's word.
+- The 2 GiB volume of the k3s deployment was deleted on the operator's word on 2026-12-02, after one more
+  comparison with the container's copy.
 
 ## Acceptance criteria
 
@@ -48,7 +48,7 @@ The password manager answers while the k3s cluster is down
 - [x] `vault.doku-lab.net` served by the edge from the container; the k3s deployment and its Argo CD application removed.
 - [x] The container's firewall admits only the edge pair and the workstation.
 - [x] Container in NetBox.
-- [ ] The old volume in k3s deleted on the operator's word.
+- [x] The old volume in k3s deleted on the operator's word (2026-12-02).
 - [ ] The operator confirms a sign-in from a device.
 
 ## Verification
@@ -75,7 +75,10 @@ curl -s https://vault.doku-lab.net/alive
 | Configuration | `changed=10`, service active, `/alive` 200, 41 of 512 MiB used, no error in the journal | `make vaultwarden-configure` | 2026-12-02 |
 | Same answers | `/` 200, `/alive` 200, `/api/config` and the pre-login API identical through the cluster and through the edge | `curl --resolve` | 2026-12-02 |
 | Switch | `changed=4` on both resolvers; `/alive` 200 from `192.168.0.21`; Argo CD application, Deployment, Service, routes and Secret removed from k3s, the volume kept | `make dns-configure`, `kubectl` | 2026-12-02 |
+| Old volume | operator's word 2026-12-02. SHA256 over the signing key and every attachment identical on the k3s volume and on `mgmt-vault-01` (`4bbb8e3e…a682`); then the claim, the namespace `vaultwarden`, the retained volume object and its directory on `storage-01` (`/srv/k3s/vaultwarden`, 244 KB) deleted | `kubectl delete`, `sha256sum`, `rm` on the export | 2026-12-02 |
+| NetBox | `mgmt-vault-01` active with `192.168.0.31/24`; sync plan 0 to create, 0 to update | `make netbox-plan` | 2026-12-02 |
+| Outage proof | `vault.doku-lab.net/alive` 200 through the edge with the three k3s servers stopped | `qm shutdown` of the three k3s servers 22:37-22:49 (M015) | 2026-12-02 |
 
 ## Completion summary
 
-Remaining: NetBox after the push; the operator confirms a sign-in; the old k3s volume is deleted on their word.
+Remaining: the operator confirms a sign-in from a device.
