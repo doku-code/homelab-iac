@@ -1,0 +1,24 @@
+# Managed by Ansible (role authentik). Authentik {{ authentik_version }}, after the publisher's compose file
+# with three differences: the database is the shared PostgreSQL (no postgresql service), the worker gets no
+# Docker socket (no outpost is deployed by Authentik: the embedded one serves forward authentication), and TLS
+# is the edge proxy pair's (only the HTTP port is published).
+name: authentik
+
+services:
+  server:
+    image: ghcr.io/goauthentik/server:{{ authentik_version }}
+    command: server
+    restart: unless-stopped
+    env_file: authentik.env
+    ports:
+      - "{{ authentik_port }}:9000"
+
+  # Applies the blueprints. They sit where the chart mounted its ConfigMap, so Authentik sees the same
+  # blueprint instances as before the move.
+  worker:
+    image: ghcr.io/goauthentik/server:{{ authentik_version }}
+    command: worker
+    restart: unless-stopped
+    env_file: authentik.env
+    volumes:
+      - ./blueprints:/blueprints/mounted/cm-authentik-blueprints:ro

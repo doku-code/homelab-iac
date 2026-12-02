@@ -1109,7 +1109,7 @@ OBS_VM_REPO := https://victoriametrics.github.io/helm-charts/
 OBS_PROMETHEUS_REPO := https://prometheus-community.github.io/helm-charts
 OBS_GRAFANA_LABS_REPO := https://grafana.github.io/helm-charts
 OBS_GRAFANA_REPO := https://grafana-community.github.io/helm-charts
-OBS_AGENT_ROOTS := k3s postgresql storage deploy-runner phase
+OBS_AGENT_ROOTS := k3s postgresql storage deploy-runner phase authentik
 
 .PHONY: observability-check observability-deploy observability-agents observability-hosts
 
@@ -1882,8 +1882,8 @@ windmill-push:
 # administrator: nothing needs Authentik to be rebuilt or repaired.
 # ─────────────────────────────────────────────
 
-AUTHENTIK_CHART_VERSION := 2026.8.5
-AUTHENTIK_REPO := https://charts.goauthentik.io
+AUTHENTIK_DIR := terraform/stacks/authentik
+AUTHENTIK_PLAN := authentik.tfplan
 # One OIDC client secret per application that signs in through Authentik: SSO_<NAME>_CLIENT_SECRET.
 AUTHENTIK_CLIENTS := ARGOCD GRAFANA HEADLAMP NETBOX PROXMOX WIKI WINDMILL
 # Applications without a login of their own, protected by forward authentication at Traefik (no secret to share).
@@ -1891,10 +1891,16 @@ AUTHENTIK_FORWARD_AUTH := HOMEPAGE HUBBLE MEDIA
 AUTHENTIK_SECRET_INPUTS := AUTHENTIK_SECRET_KEY AUTHENTIK_BOOTSTRAP_PASSWORD AUTHENTIK_BOOTSTRAP_TOKEN $(foreach c,$(AUTHENTIK_CLIENTS),SSO_$(c)_CLIENT_SECRET)
 AUTHENTIK_ADMIN := $(VENV)/bin/python scripts/authentik-admin.py
 
-.PHONY: authentik-check authentik-secrets authentik-deploy authentik-status sso-check proxmox-sso
+.PHONY: authentik-check authentik-secrets authentik-plan authentik-apply authentik-hostkeys authentik-deploy authentik-status sso-check proxmox-sso
 
-# Offline: renders the pinned chart with our values and checks route, blueprints and client wiring (needs the chart download).
+# Offline: the VM's root (mocked provider), its playbook and role, the blueprints and the client wiring.
 authentik-check:
+	@set -euo pipefail; d="$(DEPLOY_RUNNER_CHECK_DATA)/authentik"; mkdir -p "$$d"; \
+	$(TOFU) -chdir=$(AUTHENTIK_DIR) fmt -check -recursive; \
+	TF_DATA_DIR="$$d" $(TOFU) -chdir=$(AUTHENTIK_DIR) init -backend=false -input=false -lockfile=readonly -no-color >/dev/null; \
+	TF_DATA_DIR="$$d" $(TOFU) -chdir=$(AUTHENTIK_DIR) validate -no-color >/dev/null; \
+	TF_DATA_DIR="$$d" $(TOFU) -chdir=$(AUTHENTIK_DIR) test -no-color | tail -n 1
+	$(ANSIBLE) ansible/playbooks/configure-authentik.yml --syntax-check -i ansible/inventories/homelab.yml
 	$(VENV)/bin/python tests/authentik.py
 
 # Generates the values the store does not hold yet (never replaces one, never prints one). Run again after
@@ -1904,29 +1910,46 @@ authentik-secrets:
 	scripts/ensure-secrets.py /postgresql PG_APP_AUTHENTIK_PASSWORD
 	scripts/ensure-secrets.py /authentik $(AUTHENTIK_SECRET_INPUTS)
 
-# Writes the Secret Authentik reads its configuration and the client secrets from (environment only, never
-# printed), hands Authentik to Argo CD, restarts the worker when a client secret was added, and waits until
-# every blueprint is applied.
+authentik-plan:
+	@test "$(AUTHENTIK_ALLOCATION_REVIEWED)" = yes || (echo "Confirm the allocation in $(AUTHENTIK_DIR)/terraform.tfvars, then set AUTHENTIK_ALLOCATION_REVIEWED=yes" >&2; exit 1)
+	$(MGMT_REQUIRE_SOURCE)
+	@test -f "$(AUTHENTIK_DIR)/terraform.tfvars" || (echo "Create the private $(AUTHENTIK_DIR)/terraform.tfvars from terraform.tfvars.example" >&2; exit 1)
+	@test -f "$(AUTHENTIK_DIR)/terraform.tfstate" || test "$(AUTHENTIK_NEW_STATE)" = yes || (echo "No $(AUTHENTIK_DIR)/terraform.tfstate here. Only the first creation starts from an empty state (AUTHENTIK_NEW_STATE=yes); otherwise copy the state from the workstation that holds it." >&2; exit 1)
+	@test ! -e "$(AUTHENTIK_DIR)/$(AUTHENTIK_PLAN)" || mv -f "$(AUTHENTIK_DIR)/$(AUTHENTIK_PLAN)" "$(AUTHENTIK_DIR)/authentik.previous.tfplan"
+	$(TOFU) -chdir=$(AUTHENTIK_DIR) init -input=false -lockfile=readonly
+	$(call MGMT_RUN,$(TOFU) -chdir=$(AUTHENTIK_DIR) plan -input=false -out=$(AUTHENTIK_PLAN))
+	$(call NETBOX_ALLOCATION,authentik,$(AUTHENTIK_PLAN))
+	@shasum -a 256 "$(AUTHENTIK_DIR)/$(AUTHENTIK_PLAN)"
+
+# Mutates the doku-lab cluster (infra-identity-01): only with explicit approval of the exact saved plan.
+authentik-apply:
+	@test "$(AUTHENTIK_APPLY_APPROVED)" = yes || (echo "Explicit approval of the exact saved plan required: AUTHENTIK_APPLY_APPROVED=yes" >&2; exit 1)
+	@test -n "$(AUTHENTIK_PLAN_SHA256)" || (echo "Supply AUTHENTIK_PLAN_SHA256 as printed by make authentik-plan" >&2; exit 1)
+	$(MGMT_REQUIRE_SOURCE)
+	@printf '%s  %s\n' '$(AUTHENTIK_PLAN_SHA256)' '$(AUTHENTIK_DIR)/$(AUTHENTIK_PLAN)' | shasum -a 256 -c
+	$(call MGMT_RUN,$(TOFU) -chdir=$(AUTHENTIK_DIR) apply -input=false $(AUTHENTIK_PLAN))
+	@mv -f "$(AUTHENTIK_DIR)/$(AUTHENTIK_PLAN)" "$(AUTHENTIK_DIR)/authentik.applied.tfplan"
+	@chmod 0600 "$(AUTHENTIK_DIR)/terraform.tfstate"
+	@echo "State updated locally: $(AUTHENTIK_DIR)/terraform.tfstate (this workstation only, never in Git)"
+
+authentik-hostkeys:
+	@set -euo pipefail; \
+	$(TOFU) -chdir=$(AUTHENTIK_DIR) output -json ansible_inventory | \
+	jq -r '{"pve-management":"192.168.0.10","pve-core":"192.168.0.11","pve-infra":"192.168.0.12","pve-compute":"192.168.0.14","pve-lab":"192.168.0.16"} as $$pve | .all.children.authentik.hosts | to_entries[] | "\($$pve[.value.proxmox_node]) \(.value.vm_id) \(.value.ansible_host)"' | \
+	while read -r node vmid ip; do scripts/pin-guest-hostkey.sh "$$node" "$$vmid" "$$ip"; done
+
+# Installs Docker and the Compose project of Authentik on its VM with the blueprints of this checkout (settings
+# and client secrets from the environment only, never printed, written root-only on the VM), then waits until
+# every blueprint is applied. Run again after a change of a blueprint or of a secret.
 #   scripts/secrets.py run /authentik /postgresql -- make authentik-deploy AUTHENTIK_DEPLOY_APPROVED=yes
+# AUTHENTIK_ANSIBLE_ARGS passes extra arguments to ansible-playbook, e.g. --check.
 authentik-deploy:
 	@test "$(AUTHENTIK_DEPLOY_APPROVED)" = yes || (echo "Approve the Authentik deployment with AUTHENTIK_DEPLOY_APPROVED=yes" >&2; exit 1)
 	@for v in $(AUTHENTIK_SECRET_INPUTS) PG_APP_AUTHENTIK_PASSWORD; do test -n "$${!v:-}" || { echo "Set $$v in the environment (store paths /authentik and /postgresql; make authentik-secrets creates what is missing)" >&2; exit 1; }; done
-	@kubectl --context doku-lab create namespace authentik --dry-run=client -o yaml | kubectl --context doku-lab apply -f - >/dev/null
-	@set -euo pipefail; k="kubectl --context doku-lab -n authentik"; \
-	before="$$($$k get secret authentik-secrets -o jsonpath='{.metadata.resourceVersion}' 2>/dev/null || true)"; \
-	$$k create secret generic authentik-secrets --dry-run=client -o yaml \
-	  --from-env-file=<(printf 'AUTHENTIK_POSTGRESQL__PASSWORD=%s\n' "$$PG_APP_AUTHENTIK_PASSWORD"; for v in $(AUTHENTIK_SECRET_INPUTS); do printf '%s=%s\n' "$$v" "$${!v}"; done) \
-	  | $$k apply -f - >/dev/null; echo "secret/authentik-secrets applied"; \
-	after="$$($$k get secret authentik-secrets -o jsonpath='{.metadata.resourceVersion}')"; \
-	if [ -n "$$before" ] && [ "$$before" != "$$after" ]; then $$k rollout restart deployment/authentik-server deployment/authentik-worker; fi
-	kubectl --context doku-lab apply -f services/argocd/apps/authentik.yaml
-	$(call ARGOCD_WAIT,authentik)
-	kubectl --context doku-lab -n authentik rollout status deployment/authentik-server deployment/authentik-worker --timeout=900s
-	@set -euo pipefail; want="$$(cat services/authentik/blueprints/*.yaml | sha256sum)"; have=; \
-	for i in $$(seq 1 48); do \
-	  have="$$(kubectl --context doku-lab -n authentik exec deploy/authentik-worker -- sh -c 'cat /blueprints/mounted/cm-authentik-blueprints/*.yaml' 2>/dev/null | sha256sum)"; \
-	  [ "$$want" = "$$have" ] && break; sleep 5; done; \
-	[ "$$want" = "$$have" ] || { echo "The worker does not see the blueprints of this checkout after four minutes: is main pushed?" >&2; exit 1; }
+	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
+	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/authentik-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
+	$(TOFU) -chdir=$(AUTHENTIK_DIR) output -json ansible_inventory > "$$inventory"; \
+	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-authentik.yml --diff -e 'authentik_clients="$(AUTHENTIK_CLIENTS)"' $(AUTHENTIK_ANSIBLE_ARGS)
 	AUTHENTIK_EXPECTED_BLUEPRINTS=$(words $(wildcard services/authentik/blueprints/*.yaml)) $(AUTHENTIK_ADMIN) status --apply
 
 # Blueprints, applications and who may open them, as Authentik reports them (read-only).

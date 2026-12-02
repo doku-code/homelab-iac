@@ -1,12 +1,16 @@
-# Applied by Argo CD (services/argocd/apps/authentik.yaml): namespace and the Traefik route.
+# Applied by Argo CD (services/argocd/apps/authentik.yaml). Authentik itself runs outside k3s since 2026-12-02,
+# on infra-identity-01 (terraform/stacks/authentik, ansible/roles/authentik, ADR-020), and the edge proxy pair
+# serves https://auth.doku-lab.net. What is left here is what the names served by the cluster need from it:
+#   - the Service authentik-server, a name inside the cluster for the VM, which the forward-authentication
+#     middlewares of the applications without a login call (services/<name>/access.yaml);
+#   - the sign-in paths of those names, which belong to Authentik's embedded outpost.
+# The VM's firewall admits the k3s servers; pods leave their node with the node's address.
 apiVersion: v1
 kind: Namespace
 metadata:
   name: authentik
 ---
-# The administration LAN signs in here; the pod network is allowed too because every application that uses
-# single sign-on calls Authentik from its pod (token exchange, signing keys). Needs the real client address:
-# the k3s role sets externalTrafficPolicy: Local on Traefik.
+# Needs the real client address: the k3s role sets externalTrafficPolicy: Local on Traefik.
 apiVersion: traefik.io/v1alpha1
 kind: Middleware
 metadata:
@@ -18,6 +22,35 @@ spec:
       - 192.168.0.0/24
       - 10.42.0.0/16
 ---
+# No selector: the address is the VM's, in the EndpointSlice below.
+apiVersion: v1
+kind: Service
+metadata:
+  name: authentik-server
+  namespace: authentik
+spec:
+  ports:
+    - name: http
+      port: 80
+      targetPort: 9000
+      protocol: TCP
+---
+apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
+metadata:
+  name: authentik-server
+  namespace: authentik
+  labels:
+    kubernetes.io/service-name: authentik-server
+addressType: IPv4
+ports:
+  - name: http
+    port: 9000
+    protocol: TCP
+endpoints:
+  - addresses:
+      - 192.168.0.54
+---
 apiVersion: traefik.io/v1alpha1
 kind: IngressRoute
 metadata:
@@ -27,15 +60,9 @@ spec:
   entryPoints:
     - websecure
   routes:
-    - kind: Rule
-      match: Host(`auth.doku-lab.net`)
-      middlewares:
-        - name: admin-lan
-      services:
-        - name: authentik-server
-          port: 80
-    # Forward authentication (ADR-017): on every name of the domain, the paths under /outpost.goauthentik.io/
-    # belong to Authentik's embedded outpost (sign-in start, callback, sign-out of the protected application).
+    # Forward authentication (ADR-017): on every name of the domain served here, the paths under
+    # /outpost.goauthentik.io/ belong to Authentik's embedded outpost (sign-in start, callback, sign-out of the
+    # protected application).
     - kind: Rule
       match: HostRegexp(`^[a-z0-9-]+\.doku-lab\.net$`) && PathPrefix(`/outpost.goauthentik.io/`)
       priority: 1000

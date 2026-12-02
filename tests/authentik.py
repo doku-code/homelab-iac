@@ -2,17 +2,19 @@
 """Authentik (M014, ADR-017): render the pinned official chart with our values, check the route, the database
 entry, the blueprints and that every application signing in through Authentik is wired on both sides.
 
-Needs `helm` and the chart download; no cluster or Authentik access.
+No cluster or Authentik access.
 """
 import importlib.util
 import re
 import subprocess
 from pathlib import Path
 
+import jinja2
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 DIR = ROOT / "services/authentik"
+ROLE = ROOT / "ansible/roles/authentik"
 HOST = "auth.doku-lab.net"
 ISSUER = f"https://{HOST}/application/o"
 DEFAULTS = {"Default - Provider authorization flow (implicit consent)", "Default - Provider invalidation flow",
@@ -55,58 +57,90 @@ def recipe(target):
     return re.search(rf"^{target}:.*?(?=^\S)", (ROOT / "Makefile").read_text() + "\nend:\n", re.M | re.S).group(0)
 
 
-def chart():
-    result = subprocess.run(["helm", "template", "authentik", "authentik", "--repo", make_var("AUTHENTIK_REPO"), "--version",
-                             make_var("AUTHENTIK_CHART_VERSION"), "--namespace", "authentik", "-f", str(DIR / "values.yaml")],
-                            capture_output=True, text=True)
-    assert result.returncode == 0, result.stderr
-    docs = [d for d in yaml.safe_load_all(result.stdout) if d]
-    kinds = {d["kind"] for d in docs}
-    assert kinds == {"Deployment", "Service"}, f"no Secret, no bundled database, no rights in the cluster, no chart ingress: {kinds}"
-    deployments = {d["metadata"]["name"]: d for d in docs if d["kind"] == "Deployment"}
-    assert set(deployments) == {"authentik-server", "authentik-worker"}
-    for name, deployment in deployments.items():
-        assert deployment["spec"]["replicas"] == 1, f"{name}: one replica per service for now"
-        pod = deployment["spec"]["template"]["spec"]
-        assert pod["automountServiceAccountToken"] is False, f"{name}: Authentik gets no Kubernetes credentials"
-        (container,) = pod["containers"]
-        assert re.fullmatch(r"ghcr\.io/goauthentik/server:\d+\.\d+\.\d+", container["image"]), container["image"]
-        assert container["resources"]["requests"]["memory"] and container["resources"]["limits"]["memory"]
-        assert container["envFrom"] == [{"secretRef": {"name": "authentik-secrets"}}], "every secret comes from one Secret outside Git"
-        env = {e["name"]: e.get("value") for e in container["env"]}
-        assert env["AUTHENTIK_POSTGRESQL__HOST"] == "192.168.0.60" and env["AUTHENTIK_POSTGRESQL__SSLMODE"] == "require"
-        assert env["AUTHENTIK_DISABLE_UPDATE_CHECK"] == "true" and env["AUTHENTIK_AVATARS"] == "initials", "nothing calls out of the LAN"
-        assert not [n for n in env if re.search(r"PASSWORD|SECRET|TOKEN", n)], "no secret among the plain values"
-    worker = deployments["authentik-worker"]["spec"]["template"]["spec"]
-    assert {"name": "blueprints-cm-authentik-blueprints", "configMap": {"name": "authentik-blueprints"}} in worker["volumes"]
+def render(name):
+    env = jinja2.Environment(undefined=jinja2.StrictUndefined, trim_blocks=True)
+    env.filters["dictsort"] = lambda value: sorted(value.items())
+    values = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
+    values.update({"authentik_secret_names": ["AUTHENTIK_SECRET_KEY", "SSO_GRAFANA_CLIENT_SECRET"], "authentik_database_password": "d" * 40,
+                   "lookup": lambda plugin, name: f"<{name}>", "ansible_facts": {"default_ipv4": {"interface": "eth0"}}})
+    return env.from_string((ROLE / "templates" / name).read_text()).render(**values)
+
+
+def role():
+    """Authentik on its own VM: pinned release, no Docker socket, shared PostgreSQL over TLS, every secret from the environment."""
+    defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
+    assert re.fullmatch(r"\d{4}\.\d+\.\d+", defaults["authentik_version"]), "pinned release"
+    settings = defaults["authentik_settings"]
+    assert settings["AUTHENTIK_POSTGRESQL__HOST"] == "192.168.0.60" and settings["AUTHENTIK_POSTGRESQL__SSLMODE"] == "require"
+    assert settings["AUTHENTIK_DISABLE_UPDATE_CHECK"] == "true" and settings["AUTHENTIK_AVATARS"] == "initials", "nothing calls out of the LAN"
+    assert not [n for n in settings if re.search(r"PASSWORD|SECRET|TOKEN|KEY", n)], "no secret among the plain values"
+    assert "lookup('ansible.builtin.env', 'PG_APP_AUTHENTIK_PASSWORD')" in defaults["authentik_database_password"]
+    assert defaults["authentik_clients"] == "", "the list of clients has one home: the Makefile"
+    project = yaml.safe_load(render("compose.yml.j2"))
+    assert set(project["services"]) == {"server", "worker"}, "no bundled database"
+    for name, service in project["services"].items():
+        assert service["image"] == f"ghcr.io/goauthentik/server:{defaults['authentik_version']}" and service["command"] == name
+        assert service["env_file"] == "authentik.env" and service["restart"] == "unless-stopped"
+        assert "docker.sock" not in str(service), f"{name}: Authentik gets no rights over the VM's containers"
+    assert project["services"]["server"]["ports"] == ["9000:9000"] and "ports" not in project["services"]["worker"]
+    assert project["services"]["worker"]["volumes"] == ["./blueprints:/blueprints/mounted/cm-authentik-blueprints:ro"], \
+        "the blueprints sit where the chart mounted them: same blueprint instances after the move"
+    environment = render("authentik.env.j2")
+    assert "AUTHENTIK_POSTGRESQL__PASSWORD=" + "d" * 40 in environment and "AUTHENTIK_SECRET_KEY=<AUTHENTIK_SECRET_KEY>" in environment
+    assert "SSO_GRAFANA_CLIENT_SECRET=<SSO_GRAFANA_CLIENT_SECRET>" in environment and "AUTHENTIK_POSTGRESQL__HOST=192.168.0.60" in environment
+    firewall = render("firewall.nft.j2")
+    assert "flush ruleset" not in firewall and "delete table inet homelab" in firewall, "Docker's own rules stay"
+    assert "policy drop;" in firewall and "ip saddr 192.168.0.0/24 tcp dport 22 accept" in firewall
+    assert 'iifname "eth0" ct state new ip saddr != { 192.168.0.72, 192.168.0.73, 192.168.0.40/29, 192.168.0.39 } drop' in firewall, \
+        "the published port is for the edge pair, the k3s servers and the workstation"
+    tasks = {t["name"]: t for t in yaml.safe_load((ROLE / "tasks/main.yml").read_text())}
+    for name in ("Check the inputs", "Check that every secret is in the environment and fits an environment file", "Write Authentik's settings and keys"):
+        assert tasks[name].get("no_log") is True, name
+    assert tasks["Write Authentik's settings and keys"]["ansible.builtin.template"]["mode"] == "0600"
+    assert "services/authentik/blueprints/" in tasks["Copy the blueprints"]["ansible.builtin.copy"]["src"]
+    assert "Remove a blueprint that left Git" in tasks, "the VM holds exactly the blueprints of the checkout"
+    patroni = yaml.safe_load((ROOT / "ansible/roles/patroni_postgresql/defaults/main.yml").read_text())
+    assert "192.168.0.54/31" in patroni["patroni_clients"]
+    assert not (DIR / "values.yaml").exists() and not (DIR / "kustomization.yaml").exists(), "one deployment of Authentik, not two"
 
 
 def access_database_and_make():
     docs = [d for d in yaml.safe_load_all((DIR / "access.yaml").read_text()) if d]
-    (route,) = [d for d in docs if d["kind"] == "IngressRoute"]
-    rule, _outpost = route["spec"]["routes"]  # the second route is checked by forward_auth()
-    assert rule["match"] == f"Host(`{HOST}`)" and rule["middlewares"] == [{"name": "admin-lan"}] and route["spec"]["tls"] == {}
-    assert rule["services"] == [{"name": "authentik-server", "port": 80}]
+    assert {d["kind"] for d in docs} == {"Namespace", "Middleware", "Service", "EndpointSlice", "IngressRoute"}
+    # Inside the cluster the old name of the Service now leads to the VM.
+    (service,) = [d for d in docs if d["kind"] == "Service"]
+    (endpoints,) = [d for d in docs if d["kind"] == "EndpointSlice"]
+    assert service["metadata"]["name"] == "authentik-server" and "selector" not in service["spec"] and service["spec"]["ports"][0]["port"] == 80
+    assert endpoints["metadata"]["labels"] == {"kubernetes.io/service-name": "authentik-server"}
+    assert endpoints["endpoints"] == [{"addresses": ["192.168.0.54"]}] and endpoints["ports"][0]["port"] == 9000
+    assert endpoints["ports"][0]["name"] == service["spec"]["ports"][0]["name"]
     (allow,) = [d for d in docs if d["kind"] == "Middleware"]
-    assert allow["spec"]["ipAllowList"]["sourceRange"] == ["192.168.0.0/24", "10.42.0.0/16"], "the LAN, and the pods that exchange tokens"
+    assert allow["spec"]["ipAllowList"]["sourceRange"] == ["192.168.0.0/24", "10.42.0.0/16"], "the LAN, and the pods of the node that holds the shared address"
+    # The name itself is served by the edge pair, for the LAN only.
     rewrites = {r["domain"]: r["answer"] for r in yaml.safe_load((ROOT / "ansible/vars/dns.yml").read_text())["adguard_rewrites"]}
-    assert rewrites[HOST] == "192.168.0.45"
+    assert rewrites[HOST] == "192.168.0.21"
+    site = next(s for s in yaml.safe_load((ROOT / "ansible/vars/edge.yml").read_text())["edge_sites"] if s["name"] == "auth")
+    assert site == {"name": "auth", "backend": "http://192.168.0.54:9000", "lan_only": True}
+    application = yaml.safe_load((ROOT / "services/argocd/apps/authentik.yaml").read_text())
+    assert application["spec"]["sources"] == [{"repoURL": "https://git.doku-lab.net/Homelab/homelab-iac.git", "targetRevision": "main",
+                                               "path": "services/authentik", "directory": {"include": "access.yaml"}}], "no chart in the cluster any more"
     apps = {a["name"] for a in yaml.safe_load((ROOT / "ansible/vars/postgresql-apps.yml").read_text())["postgresql_apps"]}
     assert "authentik" in apps
     deploy = recipe("authentik-deploy")
-    assert 'test "$(AUTHENTIK_DEPLOY_APPROVED)" = yes' in deploy and "helm " not in deploy, "Argo CD installs the chart"
-    assert "AUTHENTIK_POSTGRESQL__PASSWORD=%s" in deploy and "--from-env-file=<(" in deploy, "values go from the environment into the Secret"
+    assert 'test "$(AUTHENTIK_DEPLOY_APPROVED)" = yes' in deploy and "kubectl" not in deploy, "nothing of the deployment needs the cluster"
+    assert """-e 'authentik_clients="$(AUTHENTIK_CLIENTS)"'""" in deploy and "status --apply" in deploy
+    assert "PG_APP_AUTHENTIK_PASSWORD" in deploy and "$(AUTHENTIK_SECRET_INPUTS)" in deploy, "a missing value is named before Ansible starts"
     assert 'test "$(AUTHENTIK_SECRETS_APPROVED)" = yes' in recipe("authentik-secrets")
+    for target, variable in (("authentik-plan", "AUTHENTIK_ALLOCATION_REVIEWED"), ("authentik-apply", "AUTHENTIK_APPLY_APPROVED")):
+        refused = subprocess.run(["make", "--no-print-directory", target], cwd=ROOT, capture_output=True, text=True)
+        assert refused.returncode != 0 and variable in refused.stderr, target
 
 
 def blueprints():
-    """Every file is in the ConfigMap; every application has a confidential client whose secret comes from the
+    """The role copies the whole directory; every application has a confidential client whose secret comes from the
     environment, exact https redirect addresses on our domain, and is open to named groups only."""
-    kustomization = yaml.safe_load((DIR / "kustomization.yaml").read_text())
-    (generator,) = kustomization["configMapGenerator"]
     files = sorted(DIR.glob("blueprints/*.yaml"))
-    assert sorted(generator["files"]) == [str(f.relative_to(DIR)) for f in files], "kustomization.yaml lists every blueprint"
-    assert generator["name"] == "authentik-blueprints" and kustomization["generatorOptions"]["disableNameSuffixHash"] is True
+    assert len(files) >= 13 and sorted(DIR.glob("blueprints/*")) == files, "nothing but blueprints in the directory the VM receives"
     clients, forward = set(make_var("AUTHENTIK_CLIENTS").split()), set(make_var("AUTHENTIK_FORWARD_AUTH").split())
     declared, protected, names = set(), set(), set()
     for file in files:
@@ -255,7 +289,7 @@ def forward_auth():
     paths of every name of the domain reach the embedded outpost, from the LAN only."""
     documents = [d for d in yaml.safe_load_all((DIR / "access.yaml").read_text()) if d]
     (route,) = [d for d in documents if d["kind"] == "IngressRoute"]
-    (outpost,) = [r for r in route["spec"]["routes"] if "outpost.goauthentik.io" in r["match"]]
+    (outpost,) = route["spec"]["routes"]
     assert outpost["match"] == "HostRegexp(`^[a-z0-9-]+\\.doku-lab\\.net$`) && PathPrefix(`/outpost.goauthentik.io/`)"
     assert outpost["middlewares"] == [{"name": "admin-lan"}] and outpost["services"] == [{"name": "authentik-server", "port": 80}]
     assert outpost["priority"] >= 1000, "wins over the application's own routes"
@@ -324,14 +358,14 @@ def tools():
 
 
 def main():
-    chart()
+    role()
     access_database_and_make()
     blueprints()
     clients()
     forward_auth()
     tools()
-    print("PASS: Authentik chart pinned with single replicas, no Kubernetes credentials, shared PostgreSQL over TLS, LAN and pod "
-          "network route, blueprints with client secrets from the environment and group-restricted applications, six "
+    print("PASS: Authentik pinned on its own VM without a Docker socket, shared PostgreSQL over TLS, firewall, LAN-only edge "
+          "route, blueprints with client secrets from the environment and group-restricted applications, six "
           "applications wired on both sides with their local administrator kept, forward authentication on every route of "
           "the applications without a login")
 

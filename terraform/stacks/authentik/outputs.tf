@@ -1,0 +1,24 @@
+output "addresses" {
+  value = { (var.vm.name) = split("/", var.vm.ipv4)[0] }
+}
+
+# Consumed by `make authentik-deploy` and `make authentik-hostkeys` (written to .local/, never committed).
+output "ansible_inventory" {
+  value = {
+    all = {
+      children = {
+        authentik = {
+          hosts = {
+            (var.vm.name) = {
+              ansible_host               = split("/", var.vm.ipv4)[0]
+              ansible_user               = var.admin_username
+              ansible_python_interpreter = "/usr/bin/python3"
+              proxmox_node               = var.vm.node
+              vm_id                      = var.vm.vm_id
+            }
+          }
+        }
+      }
+    }
+  }
+}

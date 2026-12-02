@@ -1,0 +1,131 @@
+---
+- name: Check the inputs
+  ansible.builtin.assert:
+    that:
+      - authentik_clients | length > 0
+      - authentik_database_password is match('^[A-Za-z0-9_.~+/=-]{16,}$')
+    fail_msg: "The list of clients (make authentik-deploy passes it) or PG_APP_AUTHENTIK_PASSWORD (store path /postgresql) is missing"
+    quiet: true
+  no_log: true
+
+# `make authentik-deploy` names a missing value before Ansible starts; this refuses one an environment file cannot carry.
+- name: Check that every secret is in the environment and fits an environment file
+  ansible.builtin.assert:
+    that:
+      - lookup('ansible.builtin.env', item) is match('^[A-Za-z0-9_.~+/=@!%^*-]{12,}$')
+    quiet: true
+  loop: "{{ authentik_secret_names }}"
+  no_log: true
+
+- name: Install Docker, Compose and the firewall
+  ansible.builtin.apt:
+    name: [docker.io, docker-compose, nftables]
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Write the firewall
+  ansible.builtin.template:
+    src: firewall.nft.j2
+    dest: /etc/nftables.conf
+    owner: root
+    group: root
+    mode: "0600"
+    validate: /usr/sbin/nft -c -f %s
+  notify: Reload the firewall
+
+- name: Start the firewall at boot
+  ansible.builtin.systemd_service:
+    name: nftables
+    enabled: true
+    state: started
+
+- name: Configure Docker
+  ansible.builtin.template:
+    src: daemon.json.j2
+    dest: /etc/docker/daemon.json
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart Docker
+
+- name: Start Docker at boot
+  ansible.builtin.systemd_service:
+    name: docker
+    enabled: true
+    state: started
+
+- name: Apply the firewall and Docker settings now
+  ansible.builtin.meta: flush_handlers
+
+- name: Create the project directory
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ authentik_directory }}"
+    - "{{ authentik_directory }}/blueprints"
+
+# Git owns applications, clients and groups (ADR-017): the directory holds exactly the blueprints of this checkout.
+- name: Copy the blueprints
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../services/authentik/blueprints/"
+    dest: "{{ authentik_directory }}/blueprints/"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: List the blueprints on the VM
+  ansible.builtin.find:
+    paths: "{{ authentik_directory }}/blueprints"
+    patterns: "*"
+  register: authentik_blueprints_present
+
+- name: Remove a blueprint that left Git
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: "{{ authentik_blueprints_present.files | map(attribute='path') | reject('in', query('ansible.builtin.fileglob', playbook_dir ~ '/../../services/authentik/blueprints/*') | map('basename') | map('regex_replace', '^', authentik_directory ~ '/blueprints/') | list) | list }}"
+
+- name: Write Authentik's settings and keys
+  ansible.builtin.template:
+    src: authentik.env.j2
+    dest: "{{ authentik_directory }}/authentik.env"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
+- name: Write the Compose project
+  ansible.builtin.template:
+    src: compose.yml.j2
+    dest: "{{ authentik_directory }}/compose.yml"
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Check the project before touching what runs
+  ansible.builtin.command:
+    cmd: docker compose config --quiet
+    chdir: "{{ authentik_directory }}"
+  changed_when: false
+
+# Compose compares the project with what runs and touches only what differs (an image, a setting, a key).
+- name: Bring the project to the state of its files
+  ansible.builtin.command:
+    cmd: docker compose up --detach --remove-orphans
+    chdir: "{{ authentik_directory }}"
+  register: authentik_up
+  changed_when: "authentik_up.stderr is search('Created|Recreated|Started|Pulled')"
+
+- name: Wait until Authentik answers
+  ansible.builtin.uri:
+    url: http://127.0.0.1:{{ authentik_port }}/-/health/ready/
+    status_code: [200, 204]
+  register: authentik_ready
+  until: authentik_ready.status in [200, 204]
+  retries: 90
+  delay: 5

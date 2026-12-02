@@ -21,6 +21,9 @@ edge_sites:
     lan_only: true
     paths:
       - {prefix: /service, backend: "http://192.168.0.38:8000", strip: true}
+  # Single sign-on on infra-identity-01 (terraform/stacks/authentik): people sign in here, and every
+  # application that uses it exchanges tokens through this name.
+  - {name: auth, backend: "http://192.168.0.54:9000", lan_only: true}
   # The password manager on mgmt-vault-01 (terraform/stacks/vaultwarden).
   - {name: vault, backend: "http://192.168.0.31:8080", lan_only: true, hsts: true}
   # Hosted on TrueNAS; git and cloud are also what the public tunnel publishes.

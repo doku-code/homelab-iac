@@ -25,7 +25,7 @@ on <https://argocd.doku-lab.net>.
 <!-- map:services:start -->
 | Service | Site | Namespace | Chart | Sign-in | Database |
 |---|---|---|---|---|---|
-| [authentik](../../services/authentik) | <https://auth.doku-lab.net> | `authentik` | authentik 2026.8.5 | its own | shared PostgreSQL |
+| [authentik](../../services/authentik) |  | `authentik` | manifests of this repository |  | shared PostgreSQL |
 | [headlamp](../../services/headlamp) | <https://headlamp.doku-lab.net> | `headlamp` | headlamp 0.46.0 | Authentik (OpenID Connect) |  |
 | [homepage](../../services/homepage) | <https://homepage.doku-lab.net>, <https://home.doku-lab.net> | `homepage` | manifests of this repository | Authentik, in front of the service |  |
 | [ingress](../../services/ingress) |  | `cert-manager` | cert-manager v1.21.3 |  |  |

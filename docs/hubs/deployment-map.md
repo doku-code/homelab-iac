@@ -48,6 +48,7 @@ listed here describe guests that are gone: never apply them.
 | [`terraform/stacks/edge`](../../terraform/stacks/edge) |  | `make edge-check`, `make edge-plan`, `make edge-apply`, `make edge-configure` | [`configure-edge.yml`](../../ansible/playbooks/configure-edge.yml) |
 | [`terraform/stacks/phase`](../../terraform/stacks/phase) |  | `make phase-check`, `make phase-plan`, `make phase-apply`, `make phase-configure` | [`configure-phase.yml`](../../ansible/playbooks/configure-phase.yml) |
 | [`terraform/stacks/vaultwarden`](../../terraform/stacks/vaultwarden) |  | `make vaultwarden-check`, `make vaultwarden-plan`, `make vaultwarden-apply`, `make vaultwarden-configure` | [`configure-vaultwarden.yml`](../../ansible/playbooks/configure-vaultwarden.yml) |
+| [`terraform/stacks/authentik`](../../terraform/stacks/authentik) |  | `make authentik-check`, `make authentik-plan`, `make authentik-apply` |  |
 | [`terraform/stacks/media`](../../terraform/stacks/media) | jellyfin, seerr, radarr, sonarr, prowlarr | `make media-check`, `make media-plan`, `make media-apply`, `make media-configure` | [`configure-media.yml`](../../ansible/playbooks/configure-media.yml) |
 | [`terraform/stacks/home-assistant`](../../terraform/stacks/home-assistant) | home-assistant-01 | `make home-assistant-check`, `make home-assistant-plan`, `make home-assistant-apply` |  |
 <!-- map:roots:end -->

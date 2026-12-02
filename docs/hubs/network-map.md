@@ -40,7 +40,7 @@ is the file that names the host for Traefik.
 |---|---|---|---|
 | `adguard.doku-lab.net` | 192.168.0.20 | dns-01 or dns-02 (AdGuard Home, shared address) |  |
 | `argocd.doku-lab.net` | 192.168.0.45 | Traefik on k3s (shared address) | [`services/argocd/access.yaml`](../../services/argocd/access.yaml) |
-| `auth.doku-lab.net` | 192.168.0.45 | Traefik on k3s (shared address) | [`services/authentik/access.yaml`](../../services/authentik/access.yaml) |
+| `auth.doku-lab.net` | 192.168.0.21 |  |  |
 | `cloud.doku-lab.net` | 192.168.0.21 |  |  |
 | `dropper.doku-lab.net` | 192.168.0.21 |  |  |
 | `git.doku-lab.net` | 192.168.0.21 |  |  |

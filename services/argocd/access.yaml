@@ -51,7 +51,6 @@ spec:
     - https://grafana.github.io/helm-charts
     - https://grafana-community.github.io/helm-charts
     - https://windmill-labs.github.io/windmill-helm-charts/
-    - https://charts.goauthentik.io
   destinations:
     - {server: https://kubernetes.default.svc, namespace: netbox}
     - {server: https://kubernetes.default.svc, namespace: headlamp}

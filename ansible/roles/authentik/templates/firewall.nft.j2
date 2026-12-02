@@ -1,0 +1,20 @@
+#!/usr/sbin/nft -f
+# Managed by Ansible (role authentik). Own table only: Docker keeps its own rules for the containers' network.
+# In: SSH from the LAN. Authentik's published port reaches its container through forwarding, where only the
+# edge proxy pair, the k3s servers and the workstation pass.
+table inet homelab
+delete table inet homelab
+table inet homelab {
+  chain input {
+    type filter hook input priority filter; policy drop;
+    iif lo accept
+    ct state established,related accept
+    ct state invalid drop
+    meta l4proto { icmp, ipv6-icmp } accept
+    ip saddr {{ authentik_lan }} tcp dport 22 accept
+  }
+  chain forward {
+    type filter hook forward priority -10; policy accept;
+    iifname "{{ ansible_facts.default_ipv4.interface }}" ct state new ip saddr != { {{ authentik_clients_allowed | join(', ') }} } drop
+  }
+}

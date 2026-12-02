@@ -1,0 +1,30 @@
+---
+# Authentik under Docker Compose on its own VM (ADR-020). Same release as the chart it replaced; its
+# applications, clients and groups are the blueprints of services/authentik/blueprints (ADR-017).
+authentik_version: 2026.8.5
+authentik_directory: /opt/authentik
+authentik_port: 9000
+# Plain settings, as the chart had them. Nothing here calls out of the LAN.
+authentik_settings:
+  AUTHENTIK_POSTGRESQL__HOST: "192.168.0.60"
+  AUTHENTIK_POSTGRESQL__NAME: authentik
+  AUTHENTIK_POSTGRESQL__USER: authentik
+  AUTHENTIK_POSTGRESQL__SSLMODE: require
+  AUTHENTIK_POSTGRESQL__CONN_MAX_AGE: "60"
+  AUTHENTIK_POSTGRESQL__CONN_HEALTH_CHECKS: "true"
+  AUTHENTIK_BOOTSTRAP_EMAIL: admin@doku-lab.net
+  AUTHENTIK_DISABLE_UPDATE_CHECK: "true"
+  AUTHENTIK_DISABLE_STARTUP_ANALYTICS: "true"
+  AUTHENTIK_ERROR_REPORTING__ENABLED: "false"
+  AUTHENTIK_AVATARS: initials
+# The applications with a client secret: `make authentik-deploy` passes the Makefile's AUTHENTIK_CLIENTS, so
+# the list has one home. Each one's secret is read from the controller's environment as SSO_<NAME>_CLIENT_SECRET.
+authentik_clients: ""
+# Read from the controller's environment (store paths /authentik and /postgresql), never from Git.
+authentik_secret_names: "{{ ['AUTHENTIK_SECRET_KEY', 'AUTHENTIK_BOOTSTRAP_PASSWORD', 'AUTHENTIK_BOOTSTRAP_TOKEN'] + (authentik_clients.split() | map('regex_replace', '^(.*)$', 'SSO_\\1_CLIENT_SECRET') | list) }}"
+authentik_database_password: "{{ lookup('ansible.builtin.env', 'PG_APP_AUTHENTIK_PASSWORD') }}"
+# Who may reach Authentik's port: the edge proxy pair (people, and applications exchanging tokens through
+# https://auth.doku-lab.net), the k3s servers (Traefik's forward authentication and the sign-in paths of the
+# names served in the cluster) and the workstation.
+authentik_lan: 192.168.0.0/24
+authentik_clients_allowed: [192.168.0.72, 192.168.0.73, 192.168.0.40/29, 192.168.0.39]
