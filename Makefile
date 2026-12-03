@@ -1362,6 +1362,9 @@ edge-status:
 #   scripts/secrets.py run /pve-management -- make home-assistant-apply MGMT_INPUT_SOURCE=env HOME_ASSISTANT_APPLY_APPROVED=yes HOME_ASSISTANT_PLAN_SHA256=...
 #   make home-assistant-network HOME_ASSISTANT_NETWORK_APPROVED=yes  the fixed address, set inside the guest
 #   make home-assistant-status                                       read-only
+# Configuration from Git (services/home-assistant/packages: lighting looks and automations), deployed and reloaded:
+#   scripts/secrets.py run /home-assistant -- make home-assistant-config HOME_ASSISTANT_CONFIG_APPROVED=yes
+#   scripts/secrets.py run /home-assistant -- make home-assistant-config-status   read-only
 # The image version is used once, at creation: afterwards Home Assistant updates itself, and a new HAOS_VERSION
 # never touches the running VM.
 # ─────────────────────────────────────────────
@@ -1374,7 +1377,7 @@ HOME_ASSISTANT_NODE := 192.168.0.10
 HAOS_VERSION := 18.4
 HAOS_SHA256 := 756ec485b1b153099ca53e88a5eebd63a801d56b791afe5c6d63ef94a35dc02d
 
-.PHONY: home-assistant-check home-assistant-image home-assistant-plan home-assistant-apply home-assistant-network home-assistant-status
+.PHONY: home-assistant-check home-assistant-image home-assistant-plan home-assistant-apply home-assistant-network home-assistant-status home-assistant-config home-assistant-config-status
 
 # Offline only: no credentials, no backend, mocked provider.
 home-assistant-check:
@@ -1385,6 +1388,7 @@ home-assistant-check:
 	TF_DATA_DIR="$$d" $(TOFU) -chdir=$(HOME_ASSISTANT_DIR) test -no-color | tail -n 1
 	bash -n scripts/haos-image.sh
 	bash -n scripts/haos-network.sh
+	$(VENV)/bin/python -m py_compile scripts/home-assistant-config.py
 	$(VENV)/bin/python tests/home-assistant.py
 
 # Writes one file on pve-management (its import directory); nothing else changes.
@@ -1422,6 +1426,15 @@ home-assistant-network:
 
 home-assistant-status:
 	@$(TOFU) -chdir=$(HOME_ASSISTANT_DIR) output -json network | scripts/haos-network.sh status
+
+# Copies the packages into the VM and reloads them. HOME_ASSISTANT_RESTART_APPROVED=yes only for the first run, when
+# configuration.yaml must start loading the packages (one restart of Home Assistant Core).
+home-assistant-config:
+	@test "$(HOME_ASSISTANT_CONFIG_APPROVED)" = yes || (echo "Approve the Home Assistant configuration push with HOME_ASSISTANT_CONFIG_APPROVED=yes" >&2; exit 1)
+	@$(VENV)/bin/python scripts/home-assistant-config.py push $(if $(filter yes,$(HOME_ASSISTANT_RESTART_APPROVED)),--restart-approved)
+
+home-assistant-config-status:
+	@$(VENV)/bin/python scripts/home-assistant-config.py status
 
 # ─────────────────────────────────────────────
 # TrueNAS (TASK-037): the NAS's apps as files in services/truenas/apps, compared with and applied to TrueNAS

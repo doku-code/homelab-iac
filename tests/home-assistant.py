@@ -58,7 +58,45 @@ def main():
     inventory = yaml.safe_load((ROOT / "services/netbox/inventory.yaml").read_text())
     assert {"root": "home-assistant", "group": "home_assistant", "role": "home-assistant", "platform": "home-assistant-os"} in inventory["iac_roots"]
     assert any(r.get("role") == "home-assistant" and r["start"] == "192.168.0.91" and r["end"] == "192.168.0.99" for r in inventory["ranges"])
+    packages()
     print("home-assistant: ok")
+
+
+def packages():
+    """The lighting package: valid, manual control wins, nobody named, and the deploy script keeps its guards."""
+    files = sorted((ROOT / "services/home-assistant/packages").glob("*.yaml"))
+    assert files, "at least one package"
+    entities = set()
+    for path in files:
+        text = path.read_text()
+        assert not re.search(r"\b(person|device_tracker)\.", text), f"{path.name}: presence is zone.home, no person or phone in Git"
+        assert "!secret" not in text, f"{path.name}: packages carry no secrets"
+        data = yaml.safe_load(text)
+        for automation in data.get("automation", []):
+            assert re.fullmatch(r"[a-z_]+", automation["id"]) and automation["alias"] and automation["description"], automation.get("id")
+            assert automation.get("mode") in ("single", "restart", "queued", "parallel"), automation["id"]
+            turns_on = "light.turn_on" in json.dumps(automation["actions"])
+            assert not turns_on or automation.get("conditions") or "choose" in json.dumps(automation["actions"]), \
+                f"{automation['id']}: an automation that turns lights on has conditions"
+        for name, script in data.get("script", {}).items():
+            assert re.fullmatch(r"[a-z_]+", name) and script["alias"] and script.get("mode") == "restart", name
+        entities |= set(re.findall(r"\b((?:light|media_player|input_boolean|scene|script)\.[a-z0-9_]+)\b", text))
+    lighting = yaml.safe_load((ROOT / "services/home-assistant/packages/lighting.yaml").read_text())
+    welcome = next(a for a in lighting["automation"] if a["id"] == "lighting_welcome_home")
+    assert {"condition": "state", "entity_id": "light.entrance", "state": "off"} in welcome["conditions"], "never overrides a light already on"
+    evening = next(a for a in lighting["automation"] if a["id"] == "lighting_evening")
+    assert "'is_state', 'on'" in json.dumps(evening["actions"]), "sunset only changes lights that are on"
+    assert entities <= {"light.entrance", "media_player.living_room_apple_tv", "input_boolean.lighting_movie_mode",
+                        "scene.lighting_before_movie", "script.movie_time", "light.turn_on", "light.turn_off",
+                        "script.reload", "input_boolean.turn_on", "input_boolean.turn_off", "scene.create",
+                        "scene.turn_on"}, entities
+
+    script = (ROOT / "scripts/home-assistant-config.py").read_text()
+    assert 'NODE, VMID, URL = "192.168.0.10", "390", "http://192.168.0.91"' in script
+    assert script.index('guest("ha", "core", "check")') < script.index('guest("ha", "core", "restart")'), "checked before any restart"
+    assert "if not restart_approved" in script and "HOME_ASSISTANT_TOKEN" in script and "print(token" not in script
+    makefile = (ROOT / "Makefile").read_text()
+    assert 'test "$(HOME_ASSISTANT_CONFIG_APPROVED)" = yes' in makefile
 
 
 if __name__ == "__main__":

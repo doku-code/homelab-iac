@@ -58,6 +58,7 @@ The table lists paths, never values.
 | `/dns` | `make dns-configure` |
 | `/forgejo-runner/connections` | `make ci-runner-configure` |
 | `/forgejo-runner/registry` | `make ci-runner-configure` |
+| `/home-assistant` | `make home-assistant-config`, `make home-assistant-config-status` |
 | `/homepage` | `make homepage-deploy`, `make media-connect` |
 | `/ingress` | `make edge-configure`, `make ingress-certs-deploy`, `make ingress-tls-deploy` |
 | `/k3s` | `make k3s-cluster-configure` |

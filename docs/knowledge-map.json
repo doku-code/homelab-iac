@@ -2897,6 +2897,7 @@
         "Owner's steps",
         "If something goes wrong",
         "Apple devices in Home Assistant",
+        "Lighting",
         "Backups and restore"
       ],
       "relations": {
@@ -8323,6 +8324,10 @@
           "ADR-011",
           "ADR-016",
           "ADR-017"
+        ],
+        "related_implementations": [
+          "services/home-assistant/packages/lighting.yaml",
+          "scripts/home-assistant-config.py"
         ],
         "related_tests": [
           "tests/home-assistant.py",

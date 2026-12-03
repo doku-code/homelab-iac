@@ -1,0 +1,254 @@
+# Lighting (TASK-040). Loaded by Home Assistant as a package: `homeassistant: packages: !include_dir_named packages`
+# in configuration.yaml; deployed by `make home-assistant-config` (scripts/home-assistant-config.py), never edited on
+# the VM. Automations made in the interface stay in automations.yaml and are not touched.
+#
+# Rules (guide, "Lighting"):
+# - Manual control wins: nothing here turns a light on that is off, except the entrance on arrival after dark, and
+#   nothing undoes a change made by hand.
+# - Few triggers: arrival, departure, sunset, the Apple TV. No motion sensors.
+# - Presence is `zone.home` (how many people are home), so no person or phone is named in Git.
+# - Rooms are targeted by area: a new bulb in an area follows its looks without editing this file.
+#
+# The Govee H6008 bulbs take 2700 to 6500 K; warmer looks use a colour instead of a temperature.
+
+input_boolean:
+  lighting_movie_mode:
+    name: Movie mode
+    icon: mdi:movie-open
+
+script:
+  # Looks, one per room and moment. Exposed to Assist and usable from Siri through the app's Shortcuts actions.
+  living_room_bright:
+    alias: Living room bright
+    icon: mdi:brightness-7
+    mode: restart
+    sequence:
+      - action: light.turn_on
+        target: {area_id: living_room}
+        data: {brightness_pct: 100, color_temp_kelvin: 4000, transition: 2}
+
+  living_room_evening:
+    alias: Living room evening
+    icon: mdi:weather-sunset
+    mode: restart
+    sequence:
+      - action: light.turn_on
+        target: {area_id: living_room}
+        data: {brightness_pct: 60, color_temp_kelvin: 2700, transition: 2}
+
+  movie_time:
+    alias: Movie time
+    icon: mdi:movie-open
+    mode: restart
+    sequence:
+      - action: light.turn_on
+        target: {area_id: living_room}
+        data: {brightness_pct: 12, color_temp_kelvin: 2700, transition: 3}
+
+  bedroom_focus:
+    alias: Bedroom focus
+    description: Bright neutral light for working at the desk.
+    icon: mdi:desk-lamp
+    mode: restart
+    sequence:
+      - action: light.turn_on
+        target: {area_id: bedroom}
+        data: {brightness_pct: 100, color_temp_kelvin: 4500, transition: 2}
+
+  bedroom_evening:
+    alias: Bedroom evening
+    icon: mdi:lamp
+    mode: restart
+    sequence:
+      - action: light.turn_on
+        target: {area_id: bedroom}
+        data: {brightness_pct: 45, color_temp_kelvin: 2700, transition: 3}
+
+  bedroom_ambiance:
+    alias: Bedroom ambiance
+    description: Low warm amber.
+    icon: mdi:candle
+    mode: restart
+    sequence:
+      - action: light.turn_on
+        target: {area_id: bedroom}
+        data: {brightness_pct: 15, hs_color: [22, 90], transition: 5}
+
+  good_night:
+    alias: Good night
+    description: Every light fades out; the bedroom last and slowly.
+    icon: mdi:weather-night
+    mode: restart
+    sequence:
+      - action: input_boolean.turn_off
+        target: {entity_id: input_boolean.lighting_movie_mode}
+      - action: light.turn_off
+        target:
+          entity_id: >-
+            {{ states.light | selectattr('state', 'eq', 'on') | map(attribute='entity_id')
+               | reject('in', area_entities('bedroom')) | list }}
+        data: {transition: 5}
+      - action: light.turn_off
+        target: {area_id: bedroom}
+        data: {transition: 30}
+
+automation:
+  - id: lighting_welcome_home
+    alias: "Lighting: welcome home"
+    description: >-
+      Someone arrives home in the dark: the entrance lights up warm. It turns off after 15 minutes unless someone
+      changed it in the meantime.
+    mode: restart
+    triggers:
+      - trigger: state
+        entity_id: zone.home
+    conditions:
+      - condition: template
+        value_template: >-
+          {{ trigger.from_state is not none and trigger.to_state is not none
+             and trigger.to_state.state | int(0) > trigger.from_state.state | int(0) }}
+      - condition: sun
+        after: sunset
+        after_offset: "-00:30:00"
+        before: sunrise
+        before_offset: "00:30:00"
+      - condition: state
+        entity_id: light.entrance
+        state: "off"
+    actions:
+      - action: light.turn_on
+        target: {entity_id: light.entrance}
+        data: {brightness_pct: 80, color_temp_kelvin: 2700, transition: 1}
+      - delay: "00:15:00"
+      - condition: template
+        value_template: >-
+          {{ is_state('light.entrance', 'on')
+             and ((state_attr('light.entrance', 'brightness') or 0) - 204) | abs <= 3 }}
+      - action: light.turn_off
+        target: {entity_id: light.entrance}
+        data: {transition: 5}
+
+  - id: lighting_nobody_home
+    alias: "Lighting: nobody home"
+    description: Everyone has been away for 5 minutes; every light turns off.
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: zone.home
+        to: "0"
+        for: "00:05:00"
+    actions:
+      - action: input_boolean.turn_off
+        target: {entity_id: input_boolean.lighting_movie_mode}
+      - action: light.turn_off
+        target: {entity_id: all}
+        data: {transition: 2}
+
+  - id: lighting_evening
+    alias: "Lighting: evening"
+    description: >-
+      Half an hour before sunset, the living room lights that are on turn warm over two minutes. Nothing turns on,
+      and the bedroom (a desk) is left alone.
+    mode: single
+    triggers:
+      - trigger: sun
+        event: sunset
+        offset: "-00:30:00"
+    conditions:
+      - condition: numeric_state
+        entity_id: zone.home
+        above: 0
+      - condition: template
+        value_template: >-
+          {{ area_entities('living_room') | select('match', 'light\.') | select('is_state', 'on') | list | count > 0 }}
+    actions:
+      - action: light.turn_on
+        target:
+          entity_id: >-
+            {{ area_entities('living_room') | select('match', 'light\.') | select('is_state', 'on') | list }}
+        data: {brightness_pct: 60, color_temp_kelvin: 2700, transition: 120}
+
+  - id: lighting_movie
+    alias: "Lighting: movie"
+    description: >-
+      In the dark, with living room lights on: the Apple TV plays something other than music, the lights that are on
+      dim; a pause raises them to 30 %; when playback stops, the lights go back to how they were. Lights that are
+      off stay off.
+    mode: queued
+    triggers:
+      - trigger: state
+        entity_id: media_player.living_room_apple_tv
+        to: playing
+        for: "00:00:03"
+        id: play
+      - trigger: state
+        entity_id: media_player.living_room_apple_tv
+        to: paused
+        for: "00:00:05"
+        id: pause
+      - trigger: state
+        entity_id: media_player.living_room_apple_tv
+        to: [idle, standby, "off"]
+        for: "00:00:15"
+        id: stop
+    actions:
+      - choose:
+          - conditions:
+              - condition: trigger
+                id: play
+              - condition: template
+                value_template: "{{ state_attr('media_player.living_room_apple_tv', 'media_content_type') != 'music' }}"
+              - condition: or
+                conditions:
+                  - condition: state
+                    entity_id: input_boolean.lighting_movie_mode
+                    state: "on"
+                  - condition: and
+                    conditions:
+                      - condition: sun
+                        after: sunset
+                        after_offset: "-00:30:00"
+                        before: sunrise
+                      - condition: template
+                        value_template: >-
+                          {{ area_entities('living_room') | select('match', 'light\.') | select('is_state', 'on')
+                             | list | count > 0 }}
+            sequence:
+              - if:
+                  - condition: state
+                    entity_id: input_boolean.lighting_movie_mode
+                    state: "off"
+                then:
+                  - action: scene.create
+                    data:
+                      scene_id: lighting_before_movie
+                      snapshot_entities: "{{ area_entities('living_room') | select('match', 'light\\.') | list }}"
+                  - action: input_boolean.turn_on
+                    target: {entity_id: input_boolean.lighting_movie_mode}
+              - action: light.turn_on
+                target:
+                  entity_id: "{{ area_entities('living_room') | select('match', 'light\\.') | select('is_state', 'on') | list }}"
+                data: {brightness_pct: 12, color_temp_kelvin: 2700, transition: 3}
+          - conditions:
+              - condition: trigger
+                id: pause
+              - condition: state
+                entity_id: input_boolean.lighting_movie_mode
+                state: "on"
+            sequence:
+              - action: light.turn_on
+                target:
+                  entity_id: "{{ area_entities('living_room') | select('match', 'light\\.') | select('is_state', 'on') | list }}"
+                data: {brightness_pct: 30, transition: 2}
+          - conditions:
+              - condition: trigger
+                id: stop
+              - condition: state
+                entity_id: input_boolean.lighting_movie_mode
+                state: "on"
+            sequence:
+              - action: scene.turn_on
+                target: {entity_id: scene.lighting_before_movie}
+                data: {transition: 3}
+              - action: input_boolean.turn_off
+                target: {entity_id: input_boolean.lighting_movie_mode}
