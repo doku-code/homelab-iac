@@ -46,6 +46,7 @@ edge pair. Its database is the built-in SQLite recorder on the VM's disk.
 | The VM (`terraform/stacks/home-assistant`): 2 cores, 4 GiB without ballooning, 64 GiB on `local-lvm`, UEFI without Secure Boot, q35, VirtIO, guest agent, starts with the host, protected against deletion | Everything Home Assistant holds: accounts, devices, automations, history, add-ons |
 | The image it was created from: Home Assistant OS 18.4, SHA256 in the `Makefile` | The versions it runs today: it updates itself (Settings > System > Updates) |
 | Its fixed address, DNS answer, Homepage card, availability probe and NetBox record | Pairing codes, tokens and the backup encryption key: never in Git |
+| The lighting looks and automations (`services/home-assistant/packages/lighting.yaml`), copied to `/config/packages` by `make home-assistant-config` | Automations, scenes and dashboards made in the interface (`automations.yaml`, `.storage`) |
 
 The image version is used once. Raising `HAOS_VERSION` later changes nothing on the running VM, and the root
 refuses to destroy it (`prevent_destroy`). Never rebuild the VM to update Home Assistant.
@@ -185,6 +186,58 @@ Useful next steps, all in the interface:
 - **Thread.** The Apple TV can be a Thread border router only for Apple Home, and none is advertised on the LAN.
   The bulbs use Wi-Fi and need no Thread; a Thread device later would need a border router of Home
   Assistant's own (a Thread USB stick on the VM, a separate decision).
+
+## Lighting
+
+Since 2026-12-03 the lighting comes from Git: `services/home-assistant/packages/lighting.yaml`, a Home Assistant
+package that `configuration.yaml` loads (`homeassistant: packages: !include_dir_named packages`, the previous file
+kept as `configuration.yaml.before-packages`). Edit it in Git, never on the VM; automations made in the interface
+stay in `automations.yaml` and are not touched.
+
+Rules: the switch and the app always win (nothing turns on a light that is off, except the entrance on arrival
+after dark, and nothing undoes a manual change); a few triggers (arrival, departure, sunset, the Apple TV), no
+motion sensors; presence is `zone.home`, the number of people home, so nobody is named in Git; rooms are targeted
+by area, so a new bulb follows its room's looks.
+
+| Look (script) | Room | Light |
+|---|---|---|
+| Living room bright | living room | 100 %, 4000 K |
+| Living room evening | living room | 60 %, 2700 K |
+| Movie time | living room | 12 %, 2700 K |
+| Bedroom focus | bedroom (the desk) | 100 %, 4500 K |
+| Bedroom evening | bedroom | 45 %, 2700 K |
+| Bedroom ambiance | bedroom | 15 %, warm amber |
+| Good night | every light | the others fade out in 5 s, the bedroom in 30 s |
+
+| Automation | When | Guard |
+|---|---|---|
+| Welcome home | the number of people home goes up | between 30 min before sunset and 30 min after sunrise, the entrance off; it turns off after 15 min unless someone changed it |
+| Nobody home | nobody home for 5 min | none: every light off |
+| Evening | 30 min before sunset | someone home; only the living room lights already on turn warm, over 2 min |
+| Movie | the Apple TV plays something other than music (3 s), pauses (5 s), stops (15 s) | in the dark with living room lights on; dims only those lights, 30 % on pause, back to the state before on stop |
+
+The bulbs (Govee H6008) take 2700 to 6500 K; warmer looks use a colour. Deploy and check:
+
+```
+scripts/secrets.py run /home-assistant -- make home-assistant-config HOME_ASSISTANT_CONFIG_APPROVED=yes
+scripts/secrets.py run /home-assistant -- make home-assistant-config-status
+```
+
+The push copies the packages through the guest agent, runs `ha core check`, then reloads scripts, automations and
+helpers through the API with the token at `/home-assistant` (`HOME_ASSISTANT_TOKEN`). Only the first push, which
+added the include line, restarted Core.
+
+**Siri, without Apple Home**: in the Shortcuts app, a new shortcut > Add action > Home Assistant > "Run script" >
+the look, and name the shortcut as it will be spoken ("Movie time", "Good night"). Assist in the app understands
+"turn on Good night" and the lights by name and room.
+
+**Known issue (2026-12-03): a Core restart can hang the VM.** The first push restarted Core; the old Core process
+did not exit (a zombie in `io_ring_exit_work`, the kernel's io_uring teardown), the kernel reported an RCU stall
+and every Docker command blocked: Home Assistant was down until the VM was reset (`qm reboot` could not finish,
+`qm reset 390`; back in 35 s, all four bulbs reconnected, the recorder noted an unclean shutdown). Kernel
+`6.18.58-haos`. If Settings > System > Restart or an update ever leaves the interface down for more than five
+minutes and `qm guest exec 390 -- ha core info` times out, the same applies: `qm reset 390` on `pve-management`.
+Pushes now only reload; watch the next Home Assistant OS release notes.
 
 ## Backups and restore
 

@@ -61,6 +61,11 @@ controller), independent of k3s, the shared PostgreSQL, Argo CD and the secret s
       The official Matter Server app is installed and healthy; IPv6 and mDNS checked from the VM (guide).
 - [x] Apple devices in Home Assistant, not Apple Home (operator, 2026-12-03): the Apple TV integration and the
       companion app on two iPhones, added by the owner; the Matter integration added.
+- [x] Lighting from Git (operator's go, 2026-12-03): looks per room, welcome home, nobody home, evening and
+      movie automations in a package, deployed by `make home-assistant-config`.
+- [ ] Names and rooms: the bulbs and the Apple TV under short entity IDs (`light.entrance`,
+      `media_player.living_room_apple_tv`, ...), the Salon area merged into Living Room, an Entrance area; needs
+      the API token at `/home-assistant` (creating it was refused to the agent; the operator creates it).
 - [ ] Owner's steps: backups, the bulbs' codes in Vaultwarden, commissioning of the six bulbs (guide, "Owner's steps"); WLED once the controller is built.
 
 ## Verification
@@ -97,10 +102,12 @@ make home-assistant-status
 | mDNS for Matter | browse from inside the Home Assistant container over 224.0.0.251 and ff02::fb: answers from the Apple TV home hub (`_airplay._tcp`, `_companion-link._tcp`, `_sleep-proxy._udp`) and from Home Assistant itself on both families; no Thread border router advertised (not needed for Wi-Fi bulbs) | stdlib mDNS PTR browse run in the `homeassistant` container | 2026-12-02 |
 | Integrations | owner onboarding done; no Matter, HomeKit Bridge or WLED entry yet | `core.config_entries` (domains only) | 2026-12-02 |
 | Apple devices | entries `matter`, `apple_tv` (zeroconf) and two `mobile_app` registrations; Apple TV 4K (3rd gen.) with a media player, a remote and a binary sensor; 0 Matter devices; no Apple TV, Matter or Mobile App error in the Core log. mDNS from the `homeassistant` container: only the Apple TV announces AirPlay, RAOP and Companion link | `.storage` registries (domains, models, counts), `ha core logs`, mDNS browse | 2026-12-03 |
+| Lighting package | `make home-assistant-config` (first push, restart approved): copied, `configuration.yaml` loads `/config/packages`, `ha core check` valid; after the restart 4 automations, 7 scripts and `input_boolean.lighting_movie_mode` exist; Matter Server: 4 of 4 nodes registered | `core.restore_state` (entity IDs), `ha apps logs core_matter_server` | 2026-12-03 |
+| Core restart hang | the restart left the old Core process a zombie in `io_ring_exit_work`; kernel RCU stall, every Docker command blocked, Home Assistant down about 15 min; `qm reboot` failed, `qm reset 390`: answers in 35 s, no unhealthy or unsupported state, Matter 4 of 4 nodes | `ps`, `dmesg` through the guest agent, `ha resolution info` | 2026-12-03 |
 | First boot | setting the address during the first-boot downloads stalled the Supervisor update for about 4 minutes; it resumed alone. The script now waits for those jobs | `ha supervisor logs` | 2026-11-30 |
 
 ## Completion summary
 
 _Not completed._ Remaining: backups (none: no Proxmox Backup Server storage on the cluster; Home Assistant's own
-backups are an owner's step); the owner's steps of the guide: the six bulbs; WLED once
+backups are an owner's step); the names and rooms (API token at `/home-assistant`, created by the operator); the owner's steps of the guide: the last bulbs; WLED once
 the controller is built. Then check the six Matter nodes in the Matter Server's log.
