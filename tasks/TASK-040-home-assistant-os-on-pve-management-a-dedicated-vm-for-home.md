@@ -36,8 +36,8 @@ Rules:
 
 ## Goal
 
-One Home Assistant OS VM on `pve-management` as the home automation hub (Govee bulbs, the WLED rack controller,
-Apple Home and Siri), independent of k3s, the shared PostgreSQL, Argo CD and the secret store at run time.
+One Home Assistant OS VM on `pve-management` as the home automation hub (Govee bulbs by Matter, later the WLED rack
+controller), independent of k3s, the shared PostgreSQL, Argo CD and the secret store at run time.
 
 ## Context
 
@@ -54,7 +54,7 @@ Apple Home and Siri), independent of k3s, the shared PostgreSQL, Argo CD and the
 - No cloud-init on an appliance: the fixed address is set once with `ha network update` through the guest agent
   (`scripts/haos-network.sh`), not by a DHCP reservation on the router.
 - The port has no Proxmox firewall (multicast discovery); no Authentik (no OpenID Connect in Home Assistant, the
-  companion app and Apple Home connect directly).
+  companion app connects directly).
 - Two names: `homeassistant.doku-lab.net` through Traefik (LAN only, the operator's choice of 2026-11-30) and
   `homeassistant.home.arpa` straight to the VM, so the cluster is never needed to reach it.
 - `prevent_destroy`, `protection` and `ignore_changes` on the image: the system updates itself, the VM is never
@@ -72,11 +72,12 @@ Apple Home and Siri), independent of k3s, the shared PostgreSQL, Argo CD and the
 - [x] Homepage card and availability probe live.
 - [ ] Backups: none exists. The cluster has no Proxmox Backup Server storage or job (M012); Home Assistant's own
       backups need the owner account. Operator, 2026-11-30: not now, it comes with the backup work.
-- [x] Matter-first design (operator, 2026-12-02): the six Govee bulbs by native Matter, Apple Home by Matter
-      multi-admin, HomeKit Bridge only for WLED and other non-Matter entities, nothing Govee-specific deployed.
+- [x] Matter-first design (operator, 2026-12-02): the six Govee bulbs by native Matter, nothing Govee-specific
+      deployed. Operator, 2026-12-03: Home Assistant is the only controller, no Apple Home and no HomeKit Bridge;
+      WLED waits until the controller is built.
       The official Matter Server app is installed and healthy; IPv6 and mDNS checked from the VM (guide).
-- [ ] Owner's steps: companion app, backups, Matter integration (one click), commissioning of the six bulbs,
-      sharing with Apple Home, WLED, HomeKit Bridge (guide, "Owner's steps").
+- [ ] Owner's steps: companion app, backups, Matter integration (one click), the bulbs' codes in Vaultwarden,
+      commissioning of the six bulbs (guide, "Owner's steps"); WLED once the controller is built.
 
 ## Verification
 
@@ -116,5 +117,5 @@ make home-assistant-status
 ## Completion summary
 
 _Not completed._ Remaining: backups (none: no Proxmox Backup Server storage on the cluster; Home Assistant's own
-backups are an owner's step); the owner's steps of the guide: Matter integration, the six bulbs, Apple Home
-sharing, WLED, HomeKit Bridge. Then check the six Matter nodes in the Matter Server's log.
+backups are an owner's step); the owner's steps of the guide: Matter integration, the six bulbs; WLED once
+the controller is built. Then check the six Matter nodes in the Matter Server's log.

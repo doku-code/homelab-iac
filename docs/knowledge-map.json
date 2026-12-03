@@ -2865,7 +2865,7 @@
     {
       "id": "GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest",
       "title": "Home Assistant: the VM, first sign-in, devices, backups and restore",
-      "summary": "Operate home-assistant-01: how it was built, the owner's steps, the Matter-first smart home (Govee bulbs by native Matter, WLED by HomeKit Bridge, Apple Home by multi-admin), backups and restore",
+      "summary": "Operate home-assistant-01: how it was built, the owner's steps, the Matter-first smart home (Govee bulbs by native Matter, Home Assistant the only controller), backups and restore",
       "importance": 3,
       "lifecycle": "active",
       "topics": [],
