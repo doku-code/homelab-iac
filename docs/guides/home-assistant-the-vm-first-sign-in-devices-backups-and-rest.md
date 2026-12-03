@@ -71,14 +71,13 @@ the owner's profile. Its route accepts the LAN only (`admin-lan`): it is not rea
 
 ## First steps for the owner
 
-Done by the owner: the account (onboarding finished), the trusted proxies. Still to do, in this order:
+Done by the owner: the account (onboarding finished), the trusted proxies, the companion app on two iPhones,
+the Apple TV integration and the Matter integration (checked 2026-12-03). Still to do, in this order:
 
 1. **Multi-factor authentication** on the owner's profile (profile > Security), if not on yet.
-2. **iPhone.** Install "Home Assistant" from the App Store on the home Wi-Fi; it finds the server by itself.
-   Sign in with the owner account and allow local network access, Bluetooth and notifications.
-3. **Backups.** Settings > System > Backups > set up automatic backups; download the emergency kit (the
+2. **Backups.** Settings > System > Backups > set up automatic backups; download the emergency kit (the
    encryption key) and keep it in the password manager. See "Backups and restore".
-4. **Smart home devices**: the Matter-first steps in the next section.
+3. **Smart home devices**: the Matter-first steps in the next section; the Apple devices after it.
 
 ## Smart home: Matter first
 
@@ -110,7 +109,7 @@ Rules:
 | Item | State |
 |---|---|
 | Matter Server app (official, `core_matter_server`) | installed 9.3.0, running, starts at boot, Supervisor watchdog on, host network; controller started with 0 devices; device attestation certificates and the vendor list fetched from the Matter ledger |
-| Matter integration | **not added yet** (owner's step 1 below): it needs an administrator in the interface |
+| Matter integration | added by the owner (2026-12-03), 0 devices yet |
 | IPv6 on the VM | on (automatic). Link-local address only: the LAN has no IPv6 prefix (pfSense LAN: no IPv6 address, router advertisements off). Home Assistant's Matter page needs IPv6 enabled on the host, not internet IPv6 or DHCPv6 |
 | IPv6 between hosts | the workstation reaches the VM's link-local address, 0 % loss |
 | mDNS and multicast | from inside Home Assistant, a browse over IPv4 (224.0.0.251) and IPv6 (ff02::fb) gets answers from the Apple TV and from Home Assistant itself on both |
@@ -121,8 +120,8 @@ Repeat the checks: `make home-assistant-status` (address and IPv6);
 
 ### Owner's steps
 
-1. **Matter integration.** Settings > Devices & services: under "Discovered", Matter > Configure > Submit (it
-   connects to the installed Matter Server app). If it is not listed: Add integration > Matter > Submit.
+1. **Matter integration** (done 2026-12-03). For a new installation: Settings > Devices & services, under
+   "Discovered", Matter > Configure > Submit; it connects to the installed Matter Server app.
 2. **Before the bulbs.** iPhone on the home Wi-Fi with its 2.4 GHz band available (the bulbs are 2.4 GHz only;
    not a guest network, no client isolation), Bluetooth on. The phone talks to a new bulb over Bluetooth, gives
    it the Wi-Fi network and hands it to Home Assistant; after that the bulb and Home Assistant talk over Wi-Fi and
@@ -154,6 +153,35 @@ Repeat the checks: `make home-assistant-status` (address and IPv6);
   step 4 with its saved code.
 - **Firmware**: Home Assistant's Matter update entity checks the Matter ledger every 12 hours, but only vendors
   that publish there are updated that way; for the bulbs, Govee Home is the way (optional).
+
+## Apple devices in Home Assistant
+
+The Apple devices are integrated into Home Assistant directly, not through Apple Home (operator, 2026-12-03).
+From inside Home Assistant, the only Apple device that announces itself on the LAN is the Apple TV "Salon"
+(AirPlay and Companion protocol over IPv4 and IPv6); no HomePod, no Mac awake at the time of the check.
+
+| Device | Integration | State 2026-12-03 | What it gives |
+|---|---|---|---|
+| Apple TV 4K (3rd generation), "Salon" | Apple TV (built in, local, found by mDNS) | added by the owner: a media player, a remote and a binary sensor; no error in the log | what plays and in which app, play/pause, power, app launch, remote keys; automations such as dimming the bulbs when a film starts |
+| The two iPhones | Mobile App (the Home Assistant companion app) | both registered; 4 of their 67 entities enabled | presence, notifications (actionable), widgets, Control Center and Lock Screen controls, Siri Shortcuts and Assist by voice, Apple Watch, CarPlay |
+| A Mac, later | the Home Assistant app for macOS (Mobile App) | not installed | same as an iPhone, plus the menu bar |
+| A HomePod, later | Apple TV integration (media player) | none on the LAN | what plays, play/pause, volume |
+
+Useful next steps, all in the interface:
+
+- **iPhone sensors.** Settings > Devices & services > Mobile App > the phone > the disabled entities: enable
+  what an automation needs (battery level and state, Focus, connection type, geocoded location); keep the rest
+  off to spare the battery and the recorder. The app's own Settings > Companion App > Sensors lists the same.
+- **Presence.** Each phone's `device_tracker` gives home or away (Settings > People: attach each phone to its
+  person), which turns lights off when everyone has left.
+- **Siri without Apple Home.** The Shortcuts app offers the Home Assistant app's actions (Assist, run a script,
+  perform an action); a shortcut named for example "Movie time" then runs by voice through Siri and controls the
+  bulbs through Home Assistant.
+- **The Apple TV's address** (`.101`) comes from DHCP; the integration follows the device by its identifier and
+  mDNS, not by the address, so no reservation is needed.
+- **Thread.** The Apple TV can be a Thread border router only for Apple Home, and none is advertised on the LAN.
+  The bulbs use Wi-Fi and need no Thread; a Thread device later would need a border router of Home
+  Assistant's own (a Thread USB stick on the VM, a separate decision).
 
 ## Backups and restore
 
