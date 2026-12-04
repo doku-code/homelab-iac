@@ -21,3 +21,51 @@ agent_worker_mise_tools:
   claude: latest
 # Claude Code user settings for the worker: the repository's worker profile (deny rules as a second layer).
 agent_worker_claude_settings: "{{ playbook_dir }}/../../.claude/worker-settings.json"
+
+# Merge gate (TASK-064, tasks/merge_gate.yml). The gate validates merge candidates as its own account, never as the
+# worker: claude-worker cannot write its home, its code, its candidates or its tools. Not in the work group, no sudo.
+agent_gate_user: claude-gate
+agent_gate_home: /var/lib/claude-gate
+# Lead-owned, group claude-gate, 2750: the trusted gate code copies and candidates.git (scripts/lead-integrate.sh).
+agent_gate_root: /srv/merge-gate
+# Lead-owned, group agent-work, 2750: the bare repository for worker verification (formerly /srv/agent-work/.lead.git).
+agent_review_root: /srv/agent-review
+# Root-owned tools with the CI pins of .forgejo/workflows/validate.yml; scripts/merge-gate-steps.py (TOOLS) checks
+# every archive and installed file against the same sha256 before a gate runs. Keep the three in step
+# (tests/merge-gate.py compares them).
+agent_gate_tools_dir: /opt/merge-gate-tools
+agent_gate_tools:
+  gitleaks:
+    version: "8.30.1"
+    url: https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+    archive: gitleaks_8.30.1_linux_x64.tar.gz
+    sha256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+    member: gitleaks
+  docker-compose:
+    version: "2.39.4"
+    url: https://github.com/docker/compose/releases/download/v2.39.4/docker-compose-linux-x86_64
+    archive: docker-compose-linux-x86_64
+    sha256: 7af95166a730b87e172d4fc9aefea8725d3c6c7327d59149267b452114ddb7d4
+  terraform:
+    version: "1.16.1"
+    url: https://releases.hashicorp.com/terraform/1.16.1/terraform_1.16.1_linux_amd64.zip
+    archive: terraform_1.16.1_linux_amd64.zip
+    sha256: 745d33b4b02b7980c62a38ec1beea24ee084ea8caf3f503c200554bd9a0cbe49
+    member: terraform
+  tofu:
+    version: "1.13.9"
+    url: https://github.com/opentofu/opentofu/releases/download/v1.13.9/tofu_1.13.9_linux_amd64.zip
+    archive: tofu_1.13.9_linux_amd64.zip
+    sha256: bc44eb6b06446ba83bd4072114891987f590f66cca712737a7f1147c50c539ce
+    member: tofu
+  kubectl:
+    version: "1.35.8"
+    url: https://dl.k8s.io/release/v1.35.8/bin/linux/amd64/kubectl
+    archive: kubectl
+    sha256: 874d5e72dbb819f43cff16bcd1e4f8bac5b7f2361fe1e55049b0a6c676fb0cbf
+  python:
+    version: "3.14.0"
+    url: https://github.com/astral-sh/python-build-standalone/releases/download/20251014/cpython-3.14.0%2B20251014-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz
+    archive: cpython-3.14.0+20251014-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz
+    sha256: 493c477b4a88bb1ea2f6c6f57fa0e88ffbe55d9e7b1405c4699f2d41c04eb154
+    tree: python

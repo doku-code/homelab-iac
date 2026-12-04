@@ -1,0 +1,177 @@
+---
+# The merge gate's identity, directories and tools (TASK-064, docs/guides/engineering-orchestration.md "Integrating a
+# change"). scripts/lead-integrate.sh runs main's trusted scripts/merge-gate.sh as this account with `sudo -n -u
+# claude-gate env -i ...`: the lead's own (operator) sudo right covers it, as it covers claude-worker; the role adds
+# no sudo right to anyone. claude-worker can write none of what the gate reads: not its home, not
+# agent_gate_root (lead-owned, group claude-gate), not the tools (root-owned).
+
+- name: Create the merge gate's group
+  ansible.builtin.group:
+    name: "{{ agent_gate_user }}"
+    system: true
+
+# groups/append false: the gate is in its own group only, never in the work group or a privileged one.
+- name: Create the merge gate's account (system account, password locked, no login shell, no other group)
+  ansible.builtin.user:
+    name: "{{ agent_gate_user }}"
+    comment: Merge gate for homelab-iac candidates (TASK-064)
+    system: true
+    shell: /usr/sbin/nologin
+    home: "{{ agent_gate_home }}"
+    create_home: false
+    group: "{{ agent_gate_user }}"
+    groups: []
+    append: false
+    password: "!"
+    password_lock: true
+
+# Not writable by the gate itself either: a candidate's steps run as claude-gate and must not leave a profile or
+# configuration for the next run. Each run gets a fresh HOME under runs/ that lead-integrate.sh removes afterwards.
+- name: Create the gate's home (root-owned, read-only for the gate)
+  ansible.builtin.file:
+    path: "{{ agent_gate_home }}"
+    state: directory
+    owner: root
+    group: "{{ agent_gate_user }}"
+    mode: "0750"
+
+- name: Create the directory for the per-run homes
+  ansible.builtin.file:
+    path: "{{ agent_gate_home }}/runs"
+    state: directory
+    owner: "{{ agent_gate_user }}"
+    group: "{{ agent_gate_user }}"
+    mode: "0700"
+
+# Nothing may outlive a run: lead-integrate.sh kills the account's processes before and after; no cron or at job.
+- name: Deny the gate cron and at jobs
+  ansible.builtin.lineinfile:
+    path: "{{ item }}"
+    line: "{{ agent_gate_user }}"
+    create: true
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [/etc/cron.deny, /etc/at.deny]
+
+# The lead creates the code copies and candidates.git below agent_gate_root; keeping the setgid group on what it
+# creates there needs the membership.
+- name: Add the lead to the gate's group
+  ansible.builtin.user:
+    name: "{{ agent_worker_lead }}"
+    groups: ["{{ agent_gate_user }}"]
+    append: true
+
+- name: Create the gate's lead-owned tree (code copies, candidates.git)
+  ansible.builtin.file:
+    path: "{{ agent_gate_root }}"
+    state: directory
+    owner: "{{ agent_worker_lead }}"
+    group: "{{ agent_gate_user }}"
+    mode: "2750"
+
+# Worker verification (fetching a lead branch as claude-worker) reads it; only the lead writes it.
+- name: Create the lead-owned review tree for worker verification
+  ansible.builtin.file:
+    path: "{{ agent_review_root }}"
+    state: directory
+    owner: "{{ agent_worker_lead }}"
+    group: "{{ agent_worker_group }}"
+    mode: "2750"
+
+- name: Create the gate's tool directories (root-owned)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ agent_gate_tools_dir }}"
+    - "{{ agent_gate_tools_dir }}/archives"
+    - "{{ agent_gate_tools_dir }}/bin"
+
+- name: Download the gate's tools, each checked against its CI sha256
+  ansible.builtin.get_url:
+    url: "{{ item.value.url }}"
+    dest: "{{ agent_gate_tools_dir }}/archives/{{ item.value.archive }}"
+    checksum: "sha256:{{ item.value.sha256 }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ agent_gate_tools | dict2items }}"
+  loop_control:
+    label: "{{ item.key }} {{ item.value.version }}"
+
+# Check mode downloads nothing, so there is nothing to unpack: these tasks only run for real.
+- name: Install the single-file tools
+  ansible.builtin.copy:
+    src: "{{ agent_gate_tools_dir }}/archives/{{ item.value.archive }}"
+    dest: "{{ agent_gate_tools_dir }}/bin/{{ item.key }}"
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0755"
+  loop: "{{ agent_gate_tools | dict2items | rejectattr('value.member', 'defined') | rejectattr('value.tree', 'defined') }}"
+  loop_control:
+    label: "{{ item.key }}"
+  when: not ansible_check_mode
+
+- name: Unpack the tools shipped in an archive
+  ansible.builtin.unarchive:
+    src: "{{ agent_gate_tools_dir }}/archives/{{ item.value.archive }}"
+    dest: "{{ agent_gate_tools_dir }}/bin"
+    remote_src: true
+    include: ["{{ item.value.member }}"]
+    owner: root
+    group: root
+    mode: "0755"
+    creates: "{{ agent_gate_tools_dir }}/bin/{{ item.value.member }}"
+  loop: "{{ agent_gate_tools | dict2items | selectattr('value.member', 'defined') }}"
+  loop_control:
+    label: "{{ item.key }}"
+  when: not ansible_check_mode
+
+- name: Unpack the pinned Python (root-owned, umask permissions)
+  ansible.builtin.unarchive:
+    src: "{{ agent_gate_tools_dir }}/archives/{{ item.value.archive }}"
+    dest: "{{ agent_gate_tools_dir }}"
+    remote_src: true
+    extra_opts: [--no-same-owner, --no-same-permissions]
+    creates: "{{ agent_gate_tools_dir }}/{{ item.value.tree }}/bin/python3.14"
+  loop: "{{ agent_gate_tools | dict2items | selectattr('value.tree', 'defined') }}"
+  loop_control:
+    label: "{{ item.key }} {{ item.value.version }}"
+  when: not ansible_check_mode
+
+- name: Read the gate's groups
+  ansible.builtin.command:
+    argv: [id, -nG, "{{ agent_gate_user }}"]
+  register: agent_gate_groups
+  changed_when: false
+  check_mode: false
+  failed_when: false
+
+- name: Read the gate's sudo rights
+  ansible.builtin.command:
+    argv: [sudo, -n, -l, -U, "{{ agent_gate_user }}"]
+  register: agent_gate_sudo
+  changed_when: false
+  check_mode: false
+  failed_when: false
+
+- name: Require the gate in its own group only, with no sudo right
+  ansible.builtin.assert:
+    that:
+      - agent_gate_groups.stdout.split() == [agent_gate_user]
+      - "'is not allowed to run sudo' in agent_gate_sudo.stdout"
+    fail_msg: "{{ agent_gate_user }} must be in its own group only (not {{ agent_worker_group }}) and have no sudo entry."
+  when: not ansible_check_mode
+
+- name: Prove the lead can run a command as the gate without a password
+  become: true
+  become_user: "{{ agent_worker_lead }}"
+  ansible.builtin.command:
+    argv: [sudo, -n, -u, "{{ agent_gate_user }}", /usr/bin/true]
+  changed_when: false
+  when: not ansible_check_mode

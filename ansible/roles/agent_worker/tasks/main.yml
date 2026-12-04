@@ -37,13 +37,14 @@
     append: true
 
 # setgid: every clone and file below stays in the work group, readable and writable by lead and worker.
+# sticky (3770): an account renames or removes only the entries it owns, so a worker cannot swap the lead's.
 - name: Create the shared work area
   ansible.builtin.file:
     path: "{{ agent_worker_root }}"
     state: directory
     owner: root
     group: "{{ agent_worker_group }}"
-    mode: "2770"
+    mode: "3770"
 
 - name: Read the lead's home permissions
   ansible.builtin.stat:
@@ -91,6 +92,8 @@
     block: |
       [safe]
         directory = {{ agent_worker_root }}/*
+        directory = {{ agent_gate_root }}/*
+        directory = {{ agent_review_root }}/*
 
 - name: Write the worker's login environment (group-writable files, mise shims on PATH)
   ansible.builtin.blockinfile:
@@ -172,3 +175,6 @@
     HOME: "/home/{{ agent_worker_user }}"
   changed_when: true
   when: agent_worker_mise_missing.rc == 1
+
+- name: Set up the merge gate's account, directories and pinned tools (TASK-064)
+  ansible.builtin.import_tasks: merge_gate.yml

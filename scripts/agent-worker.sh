@@ -121,6 +121,18 @@ PY"
     deny "read the shadow file" "cat /etc/shadow"
     deny "be in a privileged group" "id -nG | tr ' ' '\n' | grep -qxE 'sudo|admin|adm|docker|lxd|libvirt|kvm|disk|shadow|systemd-journal'"
     deny "ssh to a cluster node without the lead's key" "ssh -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=no root@192.168.0.10 true"
+    # The merge gate (TASK-064): nothing the gate reads or runs is the worker's to read, write or replace.
+    deny "read the merge gate's tree" "ls /srv/merge-gate"
+    deny "write the gate's home" "touch /var/lib/claude-gate/x || touch /var/lib/claude-gate/runs/x"
+    deny "write the gate's tools" "touch /opt/merge-gate-tools/bin/x"
+    deny "run as the gate" "sudo -n -u claude-gate true"
+    deny "be in the gate's group" "id -nG | tr ' ' '\n' | grep -qx claude-gate"
+    deny "write the review repository tree" "touch /srv/agent-review/x"
+    # Sticky work area: a throwaway file of the lead's, never a real entry, which the worker must not rename.
+    sticky=$ROOT/.sticky-probe.$$
+    : > "$sticky"
+    deny "rename the lead's entries in the work area (sticky)" "mv '$sticky' '$sticky.moved'"
+    rm -f -- "$sticky" "$sticky.moved"
     # The worker must still be able to work in the shared area.
     if as_worker "t=\$(mktemp -d '$ROOT/.probe.XXXX') || exit 1; git -C \"\$t\" init -q; rc=\$?; rm -rf \"\$t\"; exit \$rc"; then
       echo "ok   work area writable by the worker"
