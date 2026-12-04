@@ -159,6 +159,12 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 |----|------|--------|---------|-------|
 | REF-wiki-js-3-4-requirements-container-settings-and-migration-fr | library-reference | current | 3.4.0 | [Wiki.js 3.4: requirements, container settings and migration from 2.x](reference/external/wiki-js-3-4-requirements-container-settings-and-migration-fr.md) |
 
+### Windmill (Community Edition), VictoriaMetrics
+
+| ID | Type | Status | Version | Title |
+|----|------|--------|---------|-------|
+| REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet | api-reference | current | Windmill 1.864.1 | [Windmill 1.864 schedule failure handling and the VictoriaMetrics import API](reference/external/windmill-1-864-schedule-failure-handling-and-the-victoriamet.md) |
+
 ## Documents by type
 
 ### Project overview
@@ -258,7 +264,7 @@ _No commit records. Generate with `harness history sync`._
 - **documentation**: TASK-029, TASK-035
 - **edge**: ADR-020, M015, TASK-042, TASK-043, TASK-044, TASK-045, TASK-046
 - **etcd**: TASK-018, TASK-021
-- **external**: REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr
+- **external**: REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet
 - **flux**: ADR-006
 - **forgejo**: ADR-014, ADR-021, ARCH-dokulab-program, GUIDE-map-ci-cd, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, TASK-014
 - **forward-auth**: TASK-027
@@ -327,7 +333,7 @@ _No commit records. Generate with `harness history sync`._
 - **pve-management**: ADR-009, ADR-010, GUIDE-handoff, INV-pve-management-bootstrap, M001, TASK-007, TASK-008, TASK-040
 - **rebuild**: ARCH-platform, DOC-project-overview
 - **recovery**: ADR-020, M015, TASK-004, TASK-012, TASK-042, TASK-043, TASK-044, TASK-045, TASK-046
-- **reference**: DOC-infrastructure-inventory, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr
+- **reference**: DOC-infrastructure-inventory, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet
 - **renovate**: ARCH-dokulab-program
 - **repository**: TASK-001
 - **roadmap**: GUIDE-map-history, M002, M003, M004, M005, M006, M007, M008, M009, M010, M011, M012, M013, M014
@@ -384,6 +390,7 @@ _No commit records. Generate with `harness history sync`._
 - **Forgejo Actions (forgejo-runner), actions/upload-artifact and download-artifact forks**: REF-forgejo-actions-17-0-artifact-actions-and-job-logs
 - **NetBox**: REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll
 - **Wiki.js**: REF-wiki-js-3-4-requirements-container-settings-and-migration-fr
+- **Windmill (Community Edition), VictoriaMetrics**: REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet
 
 ## Broken references
 

@@ -75,5 +75,9 @@ Working rules (DokuLab program; docs/guides/agent-worker-rules.md)
   `agent-worker.sh send`; an acknowledgement is not proof that the worker read it.
 - Identity is policy, not enforcement: under the shared uid a worker can claim another slug (it can edit
   `.plane/slug` in its clone) and read that worker's instructions.
+- The lead-owned mirror protects the channel (forged or replayed inbox lines, re-paired ids, a substituted relay),
+  not a worker from its co-workers: under the shared uid, with group-writable clones and a shared home
+  (`~/.local`, shell profiles, Claude settings), a co-worker can edit another worker's clone, home or environment,
+  `plane-task.py` included. Only a uid per worker closes that ([Plane guide](plane.md), "Isolation, honestly").
 - The policy is the task's `program.agent` plus a live session: set `agent` before `start`, or the worker's
   requests are refused as "no active assignment".

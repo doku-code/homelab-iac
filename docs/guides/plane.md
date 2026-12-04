@@ -331,7 +331,7 @@ outside its namespaces; under `git` (the local default until the switch) it sets
 every apply. Items people file in Plane (no external id of this source) are never touched. A second run has nothing to do. The result also
 goes to `.local/plane-sync/report.json`. A write Plane refused (`failed`, the SDK's name) or one not made because the
 item changed between the plan's read and the write (`conflicts` found while applying) fails the run with exit 1, so
-the scheduled job fails (a failed Windmill job; **no alert is routed from it yet**, see Failure visibility); the
+the scheduled job fails (a failed Windmill job, which reaches Discord as described in Failure visibility); the
 next run retries from a fresh read.
 
 Both live targets run through `doku-secrets run /plane`: `PLANE_API_KEY` is in the process environment only, never
@@ -503,7 +503,12 @@ its assignment and operations, and records worker and session: attribution and p
 isolation. A uid per worker would close it; until then the lead does not rely on a message having been read
 because it was acknowledged, and repeats an instruction that matters in the brief or with `agent-worker.sh send`.
 Identity is policy, not enforcement: under the shared uid a worker can claim another slug (it can edit `.plane/slug`
-in its clone) and read that worker's instructions.
+in its clone) and read that worker's instructions. **What the mirror protects, and what it does not**: it protects
+the channel, against forged or replayed inbox lines, re-paired message ids and a substituted relay (the relay's
+place and owner are constants in `scripts/plane_broker.py` and `agent-worker.sh`, never read from the environment).
+It does **not** protect a worker against a co-worker that edits its clone, its home or its environment: they share
+one uid, the clones are group-writable (`g+rwX`) and `~/.local`, `~/.bashrc` and the Claude settings are shared, so
+a co-worker can change the code a worker runs, including `plane-task.py` itself. Only a uid per worker closes that.
 
 **Deployment** (the SDK's requirements): the relay root `/srv/plane-relay` is root's (0755) and **must stay
 root-owned and closed**: the SDK writes the mirror and the spool's copies by path, which no worker can race only
@@ -514,7 +519,9 @@ layout before it clones, and creates nothing but the worker's directory. The bro
 spool and refuses a worker directory on another filesystem. Nothing of the relay lives under `/srv/agent-work` (the
 workers' area, 2770 without a sticky bit, where a worker could rename and replace a directory): the role **removes**
 the former `/srv/agent-work/.plane-spool` and `.plane-mirror` (`state: absent`) without migrating them; outboxes left
-there are not relayed, workers send again what still matters. Where the relay does not exist the broker relays
+there are not relayed. **Rollout**: before applying the role, run `make plane-broker` once with the code from before this
+change (main before the merge, whose spool is still under `/srv/agent-work`) so outboxes waiting there are relayed; what a worker appends after that run is
+lost with the old directory, so do it while no worker is reporting. Where the relay does not exist the broker relays
 nothing (a warning, no status recorded); a relay that exists but is not as the role made it fails the run.
 
 **Runs**: `make plane-board`, every event, and the systemd **user** timer of the lead's account
@@ -527,14 +534,35 @@ no assignment. Before writing, and again right before the export, the broker che
 link, closed; `lead-uid` naming the lead) and opens the mirror root without following a link, refusing it (a
 failure, exit 1) unless it is the lead's and not writable by group or others; `prepare` checks the same.
 
-**Failure visibility.** No alert route exists for the broker timer or the Windmill job (the alert rules cover
-metrics only; TASK-056 records alerting as an open item). Until one exists every failure is a non-zero exit, never a
-quiet "Plane unavailable": no key (the secret store failed), a refused root, a local error (OSError), Plane refusing,
-an aborted run, and Plane unreachable for 5 runs in a row (`PLANE_BROKER_UNREACHABLE_RUNS`; fewer runs only wait).
-Each run writes `.local/plane-sync/broker-status.json` (0600: last run, last success, consecutive unreachable runs,
-last error); `make plane-board` reports `broker_stale` drift (exit 3) when no run succeeded for 15 minutes
-(`PLANE_BROKER_STALE_SECONDS`), whenever a status file exists. A bad value of either setting is a failure with its
-name (exit 1), not a traceback. The failed user unit shows in `systemctl --user --failed` and its journal.
+**Failure visibility and alerting.** Every failure is a non-zero exit, never a quiet "Plane unavailable": no key (the
+secret store failed), a refused root, a local error (OSError), Plane refusing, an aborted run, and Plane unreachable
+for 5 runs in a row (`PLANE_BROKER_UNREACHABLE_RUNS`; fewer runs only wait). Each run writes
+`.local/plane-sync/broker-status.json` (0600: last run, last success, consecutive unreachable runs, last error, last
+exit code, failures in a row); `make plane-board` reports `broker_stale` drift (exit 3) when no run succeeded for 15
+minutes (`PLANE_BROKER_STALE_SECONDS`), whenever a status file exists. A bad value of either setting is a failure
+with its name (exit 1), not a traceback. The failed user unit shows in `systemctl --user --failed` and its journal.
+
+The **alert route** is the platform's: vmalert on `infra-observability-01` → Alertmanager → the operator's Discord
+channel (`DISCORD_ALERT_WEBHOOK`, written to Alertmanager only). mgmt-control-01 runs no Alloy agent, and none is
+needed: the observability VM's firewall admits the workstation and the k3s servers, so both jobs push their status
+after each run to VictoriaMetrics' import API (`http://192.168.0.55:8428/api/v1/import/prometheus`, Prometheus text
+format) as `homelab_job_last_run_timestamp_seconds`, `homelab_job_last_success_timestamp_seconds`,
+`homelab_job_last_exit_code` and `homelab_job_consecutive_failures`:
+
+| Job (`job` label) | Who pushes | Failures in a row kept in |
+|---|---|---|
+| `plane-broker` (`instance="mgmt-control-01"`) | `plane-task.py broker`, every timer or `make plane-broker` run; not a dry run, not a run that waited for the lock (exit 5); `PLANE_BROKER_METRICS_URL=off` disables it | the status file |
+| `plane-reconcile` (`instance="windmill"`) | `f/plane/reconcile`, scheduled runs only (`WM_SCHEDULE_PATH`); manual runs push nothing | the script's Windmill state (`wmill.get_state`) |
+
+vmalert's group `automation` (`services/observability/alerts.yml`) fires **AutomationJobFailing** when a job failed
+3 runs in a row and **AutomationJobStale** when it has not succeeded for 30 minutes (including a job that stopped
+running: `last_over_time` over a week keeps its last success in view). A failed push is a warning in the job's
+output and never changes its outcome. Windmill's own schedule error handler (`on_failure`) is an Enterprise
+Edition feature and this Windmill is the Community Edition: the script reports itself, and needs no webhook. A
+retried Windmill run counts each attempt (the schedule retries twice), so one failing tick can reach 3. Limits: the
+import API takes no credential, so anything that reaches it (a worker on the workstation, a pod on the k3s servers)
+could also write these series; disabling the schedule on purpose makes the reconciliation stale until its alert is
+silenced in Alertmanager.
 
 ### Messages
 

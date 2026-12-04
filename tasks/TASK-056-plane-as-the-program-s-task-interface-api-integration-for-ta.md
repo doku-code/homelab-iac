@@ -93,12 +93,13 @@ Commands are fixed when the work is assigned; the release and consumer checks ar
 
 ## Open items
 
-- **Alerting** (review of 3de4d09, item 5): no alert route exists for the Plane reconciliation's Windmill job or the
-  broker's user timer; the repository's alert rules (`services/observability/alerts.yml`, vmalert) cover metrics
-  only, and the NetBox autosync timer has none either. Until a route exists, failures are visible only: a failed
-  Windmill job, a failed user unit (`systemctl --user --failed`, journal), `broker_stale` drift on `make plane-board`
-  (`.local/plane-sync/broker-status.json`). Needed: a route (for example a log-based rule on the units' journal in
-  Loki, or a textfile metric of the last success) and the Windmill job's failure handler.
+- **Alerting: implemented, not deployed** (review of a202321, item 4). The route is the platform's (vmalert →
+  Alertmanager → Discord). The broker and the scheduled reconciliation push their status to VictoriaMetrics' import
+  API after each run (`homelab_job_*`), and vmalert's group `automation` (`services/observability/alerts.yml`)
+  alerts on 3 failures in a row or 30 minutes without a success (docs/guides/plane.md "Failure visibility and
+  alerting"). Missing: applying the rules (`make observability-configure`), publishing the script
+  (`make windmill-push`), installing the broker unit, and one live proof that an induced failure reaches Discord.
+  The NetBox autosync timer still has no alert.
 
 ## Completion summary
 

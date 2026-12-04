@@ -7024,6 +7024,55 @@
       ]
     },
     {
+      "id": "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet",
+      "title": "Windmill 1.864 schedule failure handling and the VictoriaMetrics import API",
+      "summary": "Windmill CE has no schedule error handler (Enterprise only); wmill script state; VictoriaMetrics /api/v1/import/prometheus for pushed job status.",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "api-reference",
+      "status": "current",
+      "path": "docs/reference/external/windmill-1-864-schedule-failure-handling-and-the-victoriamet.md",
+      "tags": [
+        "reference",
+        "external"
+      ],
+      "component": null,
+      "technology": "Windmill (Community Edition), VictoriaMetrics",
+      "priority": null,
+      "milestone": null,
+      "source": "https://www.windmill.dev/docs/core_concepts/scheduling",
+      "version": "Windmill 1.864.1",
+      "headings": [
+        "Windmill 1.864 schedule failure handling and the VictoriaMetrics import API",
+        "Purpose",
+        "Endpoint or function",
+        "Parameters",
+        "Request",
+        "Response",
+        "Usage example",
+        "Windmill: schedule error handler",
+        "VictoriaMetrics: import API",
+        "Known limitations",
+        "Verification"
+      ],
+      "relations": {
+        "related_tasks": [
+          "TASK-056"
+        ],
+        "related_implementations": [
+          "windmill/f/plane/reconcile.py",
+          "scripts/plane_broker.py",
+          "services/observability/alerts.yml"
+        ]
+      },
+      "backrefs": []
+    },
+    {
       "id": "TASK-001",
       "title": "Reset repository to the agent harness and record the rebuild direction",
       "summary": "Install the agent harness, archive the legacy Codex workflow, and document vision, architecture, decisions and roadmap.",
@@ -11136,6 +11185,10 @@
           "field": "related_tasks"
         },
         {
+          "from": "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet",
+          "field": "related_tasks"
+        },
+        {
           "from": "TASK-063",
           "field": "related"
         }
@@ -11599,7 +11652,8 @@
   "by_type": {
     "api-reference": [
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
-      "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll"
+      "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
+      "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet"
     ],
     "architecture": [
       "ARCH-dokulab-program",
@@ -11968,7 +12022,8 @@
     "external": [
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
-      "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr"
+      "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
+      "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet"
     ],
     "flux": [
       "ADR-006"
@@ -12356,7 +12411,8 @@
       "DOC-infrastructure-inventory",
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
-      "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr"
+      "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
+      "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet"
     ],
     "renovate": [
       "ARCH-dokulab-program"
