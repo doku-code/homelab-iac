@@ -48,7 +48,12 @@ Commands are fixed when the work is assigned; the release and consumer checks ar
 
 | Check | Result | Reference (commit / output / doc) | Date |
 |-------|--------|-----------------------------------|------|
-| | not verified | | |
+| Worker result | 5 commits (aae854c): package, offline tests, CI and release workflows, README/AGENTS/CHANGELOG | branch `task/TASK-050-doku-secrets` | 2026-12-04 |
+| Lead verification (fresh clone, run as claude-worker) | `ruff check`, `ruff format --check` clean; `pytest`: 39 passed; `python -m build`: sdist and wheel 0.1.0 | | 2026-12-04 |
+| Independent review (review-050) | 2 blocking (secret echoed in input-line errors; checkout not pinned), 3 should-fix (twine beside test tools; any v* tag publishes; plaintext import file in /tmp), 4 nits; all fixed in c4d1060..d161b01 | review report | 2026-12-04 |
+| Lead re-verification (fresh clone, as claude-worker) | ruff clean; pytest 44 passed; build ok; a base64 token piped to `set` yields only "standard input line 1 is not KEY=VALUE" | | 2026-12-04 |
+| CI and merge | `ci / test` success on d161b01; PR #1 merged fast-forward; protected tags `v*` (doku-code only) | Forgejo | 2026-12-04 |
+| Publication and adoption | not verified | | |
 
 ## Completion summary
 
