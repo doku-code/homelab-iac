@@ -1238,6 +1238,10 @@
           "field": "related_decisions"
         },
         {
+          "from": "M023",
+          "field": "related"
+        },
+        {
           "from": "TASK-013",
           "field": "related_decisions"
         },
@@ -1272,6 +1276,34 @@
         {
           "from": "TASK-055",
           "field": "related_decisions"
+        },
+        {
+          "from": "TASK-065",
+          "field": "related"
+        },
+        {
+          "from": "TASK-066",
+          "field": "related"
+        },
+        {
+          "from": "TASK-067",
+          "field": "related"
+        },
+        {
+          "from": "TASK-068",
+          "field": "related"
+        },
+        {
+          "from": "TASK-069",
+          "field": "related"
+        },
+        {
+          "from": "TASK-070",
+          "field": "related"
+        },
+        {
+          "from": "TASK-071",
+          "field": "related"
         }
       ]
     },
@@ -2065,6 +2097,10 @@
           "field": "related_decisions"
         },
         {
+          "from": "M023",
+          "field": "related"
+        },
+        {
           "from": "TASK-042",
           "field": "related_decisions"
         },
@@ -2190,6 +2226,10 @@
           "field": "related"
         },
         {
+          "from": "M023",
+          "field": "related"
+        },
+        {
           "from": "TASK-049",
           "field": "related"
         },
@@ -2243,6 +2283,34 @@
         },
         {
           "from": "TASK-064",
+          "field": "related"
+        },
+        {
+          "from": "TASK-065",
+          "field": "related"
+        },
+        {
+          "from": "TASK-066",
+          "field": "related"
+        },
+        {
+          "from": "TASK-067",
+          "field": "related"
+        },
+        {
+          "from": "TASK-068",
+          "field": "related"
+        },
+        {
+          "from": "TASK-069",
+          "field": "related"
+        },
+        {
+          "from": "TASK-070",
+          "field": "related"
+        },
+        {
+          "from": "TASK-071",
           "field": "related"
         }
       ]
@@ -2406,6 +2474,10 @@
           "field": "related"
         },
         {
+          "from": "M023",
+          "field": "related"
+        },
+        {
           "from": "TASK-049",
           "field": "related"
         },
@@ -2459,6 +2531,34 @@
         },
         {
           "from": "TASK-062",
+          "field": "related"
+        },
+        {
+          "from": "TASK-065",
+          "field": "related"
+        },
+        {
+          "from": "TASK-066",
+          "field": "related"
+        },
+        {
+          "from": "TASK-067",
+          "field": "related"
+        },
+        {
+          "from": "TASK-068",
+          "field": "related"
+        },
+        {
+          "from": "TASK-069",
+          "field": "related"
+        },
+        {
+          "from": "TASK-070",
+          "field": "related"
+        },
+        {
+          "from": "TASK-071",
           "field": "related"
         }
       ]
@@ -6672,6 +6772,91 @@
         {
           "from": "ARCH-dokulab-program",
           "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "M023",
+      "title": "P0 storage: backup-pool, Proxmox Backup Server, shared installation media, Garage and centralized data services",
+      "summary": "backup-pool carries the PBS datastore, shared Proxmox installation media and Garage S3; data services centralized, PostgreSQL first; backups proven by restores.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "milestone",
+      "status": "active",
+      "path": "milestones/M023-p0-storage-backup-pool-proxmox-backup-server-shared-installa.md",
+      "tags": [
+        "storage",
+        "backup",
+        "recovery",
+        "truenas",
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "critical",
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "P0 storage: backup-pool, Proxmox Backup Server, shared installation media, Garage and centralized data services",
+        "Objective",
+        "Scope",
+        "Expected deliverables",
+        "Dependencies",
+        "Acceptance criteria",
+        "Verification evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ADR-021",
+          "ADR-012",
+          "ADR-020"
+        ],
+        "related_tasks": [
+          "TASK-065",
+          "TASK-066",
+          "TASK-067",
+          "TASK-068",
+          "TASK-069",
+          "TASK-070",
+          "TASK-071"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "TASK-065",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-066",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-067",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-068",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-069",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-070",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-071",
+          "field": "milestone"
         }
       ]
     },
@@ -11388,6 +11573,401 @@
           "field": "related_tasks"
         }
       ]
+    },
+    {
+      "id": "TASK-065",
+      "title": "Storage foundation on backup-pool: datasets, zvols and quotas as code, capacity monitoring",
+      "summary": "TrueNAS datasets, zvols, quotas and NFS shares described as files with plan/apply over the supported API; backup-pool laid out as allocated; capacity alerts.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "critical",
+      "milestone": "M023",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Storage foundation on backup-pool: datasets, zvols and quotas as code, capacity monitoring",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ADR-021",
+          "ADR-012"
+        ],
+        "milestone": [
+          "M023"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "M023",
+          "field": "related_tasks"
+        },
+        {
+          "from": "TASK-066",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-067",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-068",
+          "field": "depends_on"
+        }
+      ]
+    },
+    {
+      "id": "TASK-066",
+      "title": "Proxmox Backup Server on TrueNAS through IaC: datastore, retention, verification, Proxmox registration, restore test",
+      "summary": "A PBS VM on TrueNAS from code, its datastore on a backup-pool zvol, schedules and retention for every recovery-critical guest, registered on the cluster, proven by a real restore.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-066-proxmox-backup-server-on-truenas-through-iac-datastore-reten.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "critical",
+      "milestone": "M023",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Proxmox Backup Server on TrueNAS through IaC: datastore, retention, verification, Proxmox registration, restore test",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ADR-021",
+          "ADR-012"
+        ],
+        "depends_on": [
+          "TASK-065"
+        ],
+        "milestone": [
+          "M023"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "M023",
+          "field": "related_tasks"
+        },
+        {
+          "from": "TASK-070",
+          "field": "depends_on"
+        }
+      ]
+    },
+    {
+      "id": "TASK-067",
+      "title": "Shared Proxmox installation media on TrueNAS NFS: storage on every node, audit and consolidation, consumers",
+      "summary": "One NFS dataset on backup-pool holds ISOs, templates, import images and snippets for every Proxmox node; existing copies audited and consolidated; provisioning consumes it.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-067-shared-proxmox-installation-media-on-truenas-nfs-storage-on.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M023",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Shared Proxmox installation media on TrueNAS NFS: storage on every node, audit and consolidation, consumers",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ADR-021",
+          "ADR-012"
+        ],
+        "depends_on": [
+          "TASK-065"
+        ],
+        "milestone": [
+          "M023"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "M023",
+          "field": "related_tasks"
+        }
+      ]
+    },
+    {
+      "id": "TASK-068",
+      "title": "Garage on TrueNAS: s3.doku-lab.net, scoped buckets and keys, compatibility and negative-access tests",
+      "summary": "Garage from the TrueNAS catalog as code, data and metadata on backup-pool datasets, TLS endpoint s3.doku-lab.net, one bucket and key per consumer, proven by S3 and negative-access tests.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-068-garage-on-truenas-s3-doku-lab-net-scoped-buckets-and-keys-co.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M023",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Garage on TrueNAS: s3.doku-lab.net, scoped buckets and keys, compatibility and negative-access tests",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ADR-021",
+          "ADR-012"
+        ],
+        "depends_on": [
+          "TASK-065"
+        ],
+        "milestone": [
+          "M023"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "M023",
+          "field": "related_tasks"
+        },
+        {
+          "from": "TASK-070",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-071",
+          "field": "depends_on"
+        }
+      ]
+    },
+    {
+      "id": "TASK-069",
+      "title": "Data-service audit and the PostgreSQL-first contract: inventory, ADR, validation of new deployments",
+      "summary": "Every database, cache, broker and object store in the homelab inventoried; a PostgreSQL-first, centralized data-service ADR; a test that refuses unapproved bundled data services.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-069-data-service-audit-and-the-postgresql-first-contract-invento.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M023",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Data-service audit and the PostgreSQL-first contract: inventory, ADR, validation of new deployments",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ADR-021",
+          "ADR-012"
+        ],
+        "milestone": [
+          "M023"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "M023",
+          "field": "related_tasks"
+        },
+        {
+          "from": "TASK-071",
+          "field": "depends_on"
+        }
+      ]
+    },
+    {
+      "id": "TASK-070",
+      "title": "Backup and recovery integration: PostgreSQL, Plane, Forgejo, Phase, Authentik, Vaultwarden, NetBox, state",
+      "summary": "Native, application-consistent backups of the critical services into Garage or PBS, each with a verified restore, an independent recovery path for keys, and the shared failure domain documented.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M023",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Backup and recovery integration: PostgreSQL, Plane, Forgejo, Phase, Authentik, Vaultwarden, NetBox, state",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ADR-021",
+          "ADR-012"
+        ],
+        "depends_on": [
+          "TASK-066",
+          "TASK-068"
+        ],
+        "milestone": [
+          "M023"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "M023",
+          "field": "related_tasks"
+        }
+      ]
+    },
+    {
+      "id": "TASK-071",
+      "title": "Object-storage consolidation: Plane's bundled MinIO and other S3 consumers move to Garage",
+      "summary": "Per consumer: compatibility, backup, bucket and key, migration, integrity check, configuration, functional check, rollback; old storage retired only after verification.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-071-object-storage-consolidation-plane-s-bundled-minio-and-other.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "medium",
+      "milestone": "M023",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Object-storage consolidation: Plane's bundled MinIO and other S3 consumers move to Garage",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ADR-021",
+          "ADR-012"
+        ],
+        "depends_on": [
+          "TASK-068",
+          "TASK-069"
+        ],
+        "milestone": [
+          "M023"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "M023",
+          "field": "related_tasks"
+        }
+      ]
     }
   ],
   "by_type": {
@@ -11482,7 +12062,8 @@
       "M019",
       "M020",
       "M021",
-      "M022"
+      "M022",
+      "M023"
     ],
     "overview": [
       "DOC-project-overview"
@@ -11554,7 +12135,14 @@
       "TASK-061",
       "TASK-062",
       "TASK-063",
-      "TASK-064"
+      "TASK-064",
+      "TASK-065",
+      "TASK-066",
+      "TASK-067",
+      "TASK-068",
+      "TASK-069",
+      "TASK-070",
+      "TASK-071"
     ]
   },
   "by_tag": {
@@ -11626,6 +12214,7 @@
     ],
     "backup": [
       "ADR-012",
+      "M023",
       "TASK-003",
       "TASK-004",
       "TASK-010"
@@ -12080,6 +12669,7 @@
       "M020",
       "M021",
       "M022",
+      "M023",
       "TASK-049",
       "TASK-050",
       "TASK-051",
@@ -12093,7 +12683,14 @@
       "TASK-059",
       "TASK-060",
       "TASK-061",
-      "TASK-062"
+      "TASK-062",
+      "TASK-065",
+      "TASK-066",
+      "TASK-067",
+      "TASK-068",
+      "TASK-069",
+      "TASK-070",
+      "TASK-071"
     ],
     "prometheus": [
       "TASK-020"
@@ -12133,6 +12730,7 @@
     "recovery": [
       "ADR-020",
       "M015",
+      "M023",
       "TASK-004",
       "TASK-012",
       "TASK-042",
@@ -12227,6 +12825,7 @@
     "storage": [
       "ADR-012",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
+      "M023",
       "TASK-017"
     ],
     "strategy": [
@@ -12246,6 +12845,7 @@
     ],
     "truenas": [
       "ADR-012",
+      "M023",
       "TASK-037"
     ],
     "upgrade": [

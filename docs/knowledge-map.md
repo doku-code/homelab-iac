@@ -29,6 +29,7 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 | M017 | active | high | [Engineering infrastructure: Forgejo organizations, package publication, Renovate and Plane](../milestones/M017-engineering-infrastructure-forgejo-organizations-package-pub.md) | in-progress: 5 | Program M02: organizations and repository conventions, native package publication from CI, Renovate proposing pull requests, Plane operational with API-driven task management. |
 | M018 | active | high | [Automation SDK foundation](../milestones/M018-automation-sdk-foundation.md) | cancelled: 1, completed: 2, in-progress: 3 | Program M03: independently versioned secrets and NetBox SDKs, reusable OpenTofu modules, an Ansible collection, a reusable automation runtime and a deployment engine. |
 | M019 | active | high | [First operational workflow: a disposable Linux VM end to end](../milestones/M019-first-operational-workflow-a-disposable-linux-vm-end-to-end.md) | in-progress: 1 | Program M04: one documented CLI (later Windmill) provisions a disposable VM with inventory-based allocation, Phase credentials, OpenTofu, Ansible, monitoring and post-deployment verification. |
+| M023 | active | critical | [P0 storage: backup-pool, Proxmox Backup Server, shared installation media, Garage and centralized data services](../milestones/M023-p0-storage-backup-pool-proxmox-backup-server-shared-installa.md) | planned: 7 | backup-pool carries the PBS datastore, shared Proxmox installation media and Garage S3; data services centralized, PostgreSQL first; backups proven by restores. |
 | M011 | planned | medium | [Ceph and infrastructure expansion](../milestones/M011-ceph-and-expansion.md) | none | With enough hosts and NVMe devices, Ceph (RBD, CephFS) provides distributed storage through CSI, selected PVCs migrate to it and PostgreSQL replicas spread across hosts. |
 | M012 | planned | medium | [Backups and finalization](../milestones/M012-backups-and-finalization.md) | planned: 3 | Persistent data is inventoried and backed up to TrueNAS with tested, database-aware restores, and the obsolete infrastructure is retired. |
 | M020 | planned | high | [Independent sandbox consumer](../milestones/M020-independent-sandbox-consumer.md) | planned: 1 | Program M05: a separate infrastructure repository consumes only published SDK artifacts, never homelab-iac internals. |
@@ -80,6 +81,13 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 | TASK-011 | planned | medium | M012 | [SOPS + age bootstrap secrets](../tasks/TASK-011-sops-age-bootstrap-secrets.md) | Introduce .sops.yaml, an encrypted secrets/bootstrap/ file for the Proxmox token and SSH material, and decryption in Ansible/OpenTofu workflows. |
 | TASK-012 | planned | medium | M012 | [Independent bootstrap and recovery runbook](../tasks/TASK-012-bootstrap-and-recovery-runbook.md) | Write and exercise the runbook that rebuilds the management VM from a clean workstation. |
 | TASK-059 | planned | medium | M020 | [Independent sandbox consumer repository using only published artifacts](../tasks/TASK-059-independent-sandbox-consumer-repository-using-only-published.md) | doku-platform/dokulab-sandbox provisions and configures disposable resources with pinned SDK packages and module tags, without importing homelab-iac. |
+| TASK-065 | planned | critical | M023 | [Storage foundation on backup-pool: datasets, zvols and quotas as code, capacity monitoring](../tasks/TASK-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas.md) | TrueNAS datasets, zvols, quotas and NFS shares described as files with plan/apply over the supported API; backup-pool laid out as allocated; capacity alerts. |
+| TASK-066 | planned | critical | M023 | [Proxmox Backup Server on TrueNAS through IaC: datastore, retention, verification, Proxmox registration, restore test](../tasks/TASK-066-proxmox-backup-server-on-truenas-through-iac-datastore-reten.md) | A PBS VM on TrueNAS from code, its datastore on a backup-pool zvol, schedules and retention for every recovery-critical guest, registered on the cluster, proven by a real restore. |
+| TASK-067 | planned | high | M023 | [Shared Proxmox installation media on TrueNAS NFS: storage on every node, audit and consolidation, consumers](../tasks/TASK-067-shared-proxmox-installation-media-on-truenas-nfs-storage-on.md) | One NFS dataset on backup-pool holds ISOs, templates, import images and snippets for every Proxmox node; existing copies audited and consolidated; provisioning consumes it. |
+| TASK-068 | planned | high | M023 | [Garage on TrueNAS: s3.doku-lab.net, scoped buckets and keys, compatibility and negative-access tests](../tasks/TASK-068-garage-on-truenas-s3-doku-lab-net-scoped-buckets-and-keys-co.md) | Garage from the TrueNAS catalog as code, data and metadata on backup-pool datasets, TLS endpoint s3.doku-lab.net, one bucket and key per consumer, proven by S3 and negative-access tests. |
+| TASK-069 | planned | high | M023 | [Data-service audit and the PostgreSQL-first contract: inventory, ADR, validation of new deployments](../tasks/TASK-069-data-service-audit-and-the-postgresql-first-contract-invento.md) | Every database, cache, broker and object store in the homelab inventoried; a PostgreSQL-first, centralized data-service ADR; a test that refuses unapproved bundled data services. |
+| TASK-070 | planned | high | M023 | [Backup and recovery integration: PostgreSQL, Plane, Forgejo, Phase, Authentik, Vaultwarden, NetBox, state](../tasks/TASK-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha.md) | Native, application-consistent backups of the critical services into Garage or PBS, each with a verified restore, an independent recovery path for keys, and the shared failure domain documented. |
+| TASK-071 | planned | medium | M023 | [Object-storage consolidation: Plane's bundled MinIO and other S3 consumers move to Garage](../tasks/TASK-071-object-storage-consolidation-plane-s-bundled-minio-and-other.md) | Per consumer: compatibility, backup, bucket and key, migration, integrity check, configuration, functional check, rollback; old storage retired only after verification. |
 | TASK-007 | completed | critical | M001 | [Scoped Proxmox API token and SSH access for pve-management](../tasks/TASK-007-pve-management-access.md) | Define and verify the dedicated automation identity, role and token on pve-management, and SSH access for Ansible. |
 | TASK-008 | completed | critical | M001 | [Reusable OpenTofu guest module and management VM root](../tasks/TASK-008-proxmox-guest-module-and-management-vm.md) | Write modules/opentofu/proxmox-guest (bpg/proxmox, cloud-init) and the stacks/management root that creates the Ubuntu management VM. |
 | TASK-009 | completed | high | M001 | [Ansible baseline for the management VM (toolchain and runner)](../tasks/TASK-009-management-vm-ansible-baseline.md) | Configure the management VM with Ansible: SSH hardening, guest agent, OpenTofu, Ansible environment, SOPS/age. No runner in M001 (ADR-008). |
@@ -230,7 +238,7 @@ _No commit records. Generate with `harness history sync`._
 - **authentik**: ADR-017, GUIDE-map-identity, M014, TASK-026, TASK-027, TASK-029, TASK-045
 - **authorization**: ADR-021
 - **automation**: TASK-025
-- **backup**: ADR-012, TASK-003, TASK-004, TASK-010
+- **backup**: ADR-012, M023, TASK-003, TASK-004, TASK-010
 - **baseline**: INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12
 - **bootstrap**: ADR-002, ADR-008, GUIDE-map-dependencies, INV-pve-management-bootstrap, M001
 - **caddy**: TASK-022
@@ -319,13 +327,13 @@ _No commit records. Generate with `harness history sync`._
 - **platform**: ARCH-platform
 - **podman**: TASK-044
 - **postgresql**: ADR-013, ADR-015, GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, TASK-018, TASK-038
-- **program**: ADR-022, ARCH-dokulab-program, M017, M018, M019, M020, M021, M022, TASK-049, TASK-050, TASK-051, TASK-052, TASK-053, TASK-054, TASK-055, TASK-056, TASK-057, TASK-058, TASK-059, TASK-060, TASK-061, TASK-062
+- **program**: ADR-022, ARCH-dokulab-program, M017, M018, M019, M020, M021, M022, M023, TASK-049, TASK-050, TASK-051, TASK-052, TASK-053, TASK-054, TASK-055, TASK-056, TASK-057, TASK-058, TASK-059, TASK-060, TASK-061, TASK-062, TASK-065, TASK-066, TASK-067, TASK-068, TASK-069, TASK-070, TASK-071
 - **prometheus**: TASK-020
 - **proxmox**: ADR-002, ADR-010, ADR-020, GUIDE-map-infrastructure, INV-new-proxmox-cluster-inventory, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte, M015, TASK-002, TASK-013, TASK-021, TASK-028
 - **pve-core**: ADR-010, TASK-013
 - **pve-management**: ADR-009, ADR-010, GUIDE-handoff, INV-pve-management-bootstrap, M001, TASK-007, TASK-008, TASK-040
 - **rebuild**: ARCH-platform, DOC-project-overview
-- **recovery**: ADR-020, M015, TASK-004, TASK-012, TASK-042, TASK-043, TASK-044, TASK-045, TASK-046
+- **recovery**: ADR-020, M015, M023, TASK-004, TASK-012, TASK-042, TASK-043, TASK-044, TASK-045, TASK-046
 - **reference**: DOC-infrastructure-inventory, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr
 - **renovate**: ARCH-dokulab-program
 - **repository**: TASK-001
@@ -343,12 +351,12 @@ _No commit records. Generate with `harness history sync`._
 - **sso**: ADR-017, M014, TASK-026, TASK-045
 - **state**: ADR-007, TASK-010
 - **status**: DOC-project-overview
-- **storage**: ADR-012, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, TASK-017
+- **storage**: ADR-012, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, M023, TASK-017
 - **strategy**: ADR-001
 - **terraform**: ADR-003
 - **theme**: GUIDE-charcoal-titanium-the-shared-design-system-and-each-service, TASK-039
 - **traefik**: TASK-021, TASK-022, TASK-042
-- **truenas**: ADR-012, TASK-037
+- **truenas**: ADR-012, M023, TASK-037
 - **upgrade**: GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move, TASK-038
 - **vaultwarden**: TASK-032, TASK-044
 - **victoriametrics**: TASK-034, TASK-046

@@ -88,6 +88,7 @@ flowchart LR
   M020["M020<br/>Independent sandbox consumer"]
   M021["M021<br/>Incremental homelab adoption of the SDKs"]
   M022["M022<br/>Advanced infrastructure engineering"]
+  M023["M023<br/>P0 storage: backup-pool, Proxmox Backup Server, shared installation media, Garage and centralized data services"]
   M001 --> M002
   M002 --> M003
   M002 --> M004
@@ -114,6 +115,6 @@ flowchart LR
   classDef completed fill:#1f5f3a,stroke:#2ea043,color:#fff
   class M001,M002,M003,M004,M005,M006,M007,M008 completed
   classDef active fill:#1f4b7a,stroke:#388bfd,color:#fff
-  class M000,M009,M010,M013,M014,M015,M016,M017,M018,M019 active
+  class M000,M009,M010,M013,M014,M015,M016,M017,M018,M019,M023 active
 ```
 <!-- map:milestone-graph:end -->

@@ -34,6 +34,12 @@ You are the primary agent: you read the documentation path, pick the task, imple
   writes the main checkout, pushes, and runs credentialed or live operations. Backlog: `tasks/`
   with an optional `program` block (`make program-board`). A new request is an additional workstream unless the
   operator says it replaces one. On resume, follow the recovery procedure: [orchestration guide](docs/guides/engineering-orchestration.md).
+- Models and effort (operator, 2026-12-04; Claude Code 2.1.335, all verified to answer under both accounts):
+  lead `claude-fable-5-2` at medium (the operator switches the lead with `/model` and `/effort`); worker sessions
+  `claude-opus-5-5` at medium, passed explicitly as `--model`/`--effort` on `claude --bg` start and resume
+  (`AGENT_WORKER_MODEL`/`AGENT_WORKER_EFFORT` override); in-process reviewers and debugging agents `opus` at medium,
+  `high` only for security-sensitive, credential, concurrency, ownership, destructive-safeguard, migration or recovery
+  work (Agent tool `model`/`effort`). Check a session's effective model in its transcript, not by assumption.
 - Standing authorization and the operator's decision list: ADR-021. Program roadmap, milestones, repository and
   package registry: `docs/architecture/dokulab-program.md`. Workers run as `claude-worker` in clones under
   `/srv/agent-work` via `scripts/agent-worker.sh` (TASK-048); never give a worker a credential.
