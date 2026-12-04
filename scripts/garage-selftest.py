@@ -4,7 +4,7 @@
   scripts/secrets.py run /garage-selftest -- .venv/bin/python scripts/garage-selftest.py
 
 With key A on bucket A: upload, download with checksum comparison, list, a multipart upload (two parts) whose
-download matches, delete. Then the refusals: key A cannot write, read or list bucket B, and does not see it in its
+download matches, delete. Then the refusals: key A cannot write, read or list bucket B, and sees only its own in its
 bucket list (and the same for key B on bucket A). Each check prints PASS or FAIL; exit 0 only when all pass. Objects
 live under a prefix unique to the run and are deleted at the end, also after a failure.
 
@@ -139,13 +139,17 @@ class S3:
 
 
 def refused(call):
-    """True when the call is refused for lack of permission (HTTP 403); any other answer, a 404 included, means
-    the request got past the permission check."""
+    """(ok, what happened): ok only when Garage refuses the request for lack of permission, HTTP 403 with the S3
+    error code AccessDenied. Anything else is not that proof: a success or a 404 (the request got past the permission
+    check), SignatureDoesNotMatch or InvalidAccessKeyId (the key itself is wrong), a proxy's 403 without an S3
+    error, a connection error."""
     try:
         call()
     except S3Error as error:
-        return error.status == 403
-    return False
+        return error.status == 403 and error.code == "AccessDenied", f"HTTP {error.status} {error.code or 'without an S3 error code'}"
+    except (urllib.error.URLError, OSError) as error:
+        return False, f"no answer: {error}"
+    return False, "accepted"
 
 
 def run(clients, report, created):
@@ -181,10 +185,12 @@ def run(clients, report, created):
     for one, other in (("a", "b"), ("b", "a")):
         client, bucket = clients[one], BUCKETS[other]
         created.append((one, bucket, prefix + "intruder.bin"))  # only there if the refusal fails
-        report(f"key {one.upper()} cannot write bucket {other.upper()}", refused(lambda: client.put(bucket, prefix + "intruder.bin", b"x")), "403")
-        report(f"key {one.upper()} cannot list bucket {other.upper()}", refused(lambda: client.list(bucket, "")), "403")
-        report(f"key {one.upper()} cannot read bucket {other.upper()}", refused(lambda: client.get(bucket, existing[other])), "403")
-        report(f"key {one.upper()} does not see bucket {other.upper()}", bucket not in client.buckets(), "ListBuckets")
+        report(f"key {one.upper()} cannot write bucket {other.upper()}", *refused(lambda: client.put(bucket, prefix + "intruder.bin", b"x")))
+        report(f"key {one.upper()} cannot list bucket {other.upper()}", *refused(lambda: client.list(bucket, "")))
+        report(f"key {one.upper()} cannot read bucket {other.upper()}", *refused(lambda: client.get(bucket, existing[other])))
+        listed = client.buckets()
+        report(f"key {one.upper()} sees its own bucket and not bucket {other.upper()}", BUCKETS[one] in listed and bucket not in listed,
+               f"ListBuckets: {', '.join(listed) or 'nothing'}")
 
 
 def main():

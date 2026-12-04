@@ -265,6 +265,8 @@ class FakeS3:
     def __init__(self, keys, grants):
         self.keys, self.grants = keys, grants  # access key -> secret; access key -> set of buckets
         self.objects, self.uploads = {}, {}
+        self.denial = "AccessDenied"  # the S3 error code of a refusal; None: a bare 403 as a proxy would give
+        self.listed = {}  # access key -> buckets ListBuckets shows instead of its grants
 
     def authorize(self, handler, method, path, query, body):
         header = handler.headers.get("Authorization", "")
@@ -293,10 +295,10 @@ def s3_handler(s3):
             path = urllib.parse.unquote(parts.path).lstrip("/")
             bucket, _, key = path.partition("/")
             if not bucket:
-                names = "".join(f"<Bucket><Name>{b}</Name></Bucket>" for b in sorted(s3.grants[access]))
+                names = "".join(f"<Bucket><Name>{b}</Name></Bucket>" for b in sorted(s3.listed.get(access, s3.grants[access])))
                 return self.reply(200, f"<ListAllMyBucketsResult><Buckets>{names}</Buckets></ListAllMyBucketsResult>".encode())
             if bucket not in s3.grants[access]:
-                return self.error(403, "AccessDenied")
+                return self.error(403, s3.denial) if s3.denial else self.reply(403, b"Forbidden")
             store = s3.objects.setdefault(bucket, {})
             if method == "PUT" and "uploadId" in query:
                 s3.uploads[query["uploadId"]][int(query["partNumber"])] = body
@@ -391,9 +393,25 @@ def selftests():
     # A key that reaches the other consumer's bucket fails the run.
     s3.grants["GKa"].add("garage-selftest-b")
     result = subprocess.run(script, capture_output=True, text=True, env={**base, **env, "GARAGE_S3_URL": url}, timeout=120)
-    assert result.returncode == 1 and "FAIL  key A cannot write bucket B" in result.stdout and "FAIL  key A does not see bucket B" in result.stdout, result.stdout
+    assert result.returncode == 1 and "FAIL  key A cannot write bucket B (accepted)" in result.stdout and "FAIL  key A sees its own bucket and not bucket B" in result.stdout, result.stdout
     assert not any(s3.objects.values()), "even the object a leaking key wrote is deleted"
     s3.grants["GKa"].discard("garage-selftest-b")
+
+    # Only AccessDenied proves the permission check: another 403 (a bad signature, a proxy's page) does not.
+    for denial, shown in (("SignatureDoesNotMatch", "HTTP 403 SignatureDoesNotMatch"), ("InvalidAccessKeyId", "HTTP 403 InvalidAccessKeyId"),
+                          (None, "HTTP 403 without an S3 error code")):
+        s3.denial = denial
+        result = subprocess.run(script, capture_output=True, text=True, env={**base, **env, "GARAGE_S3_URL": url}, timeout=120)
+        assert result.returncode == 1 and f"FAIL  key A cannot write bucket B ({shown})" in result.stdout, result.stdout
+        assert result.stdout.count("FAIL  key") == 6, result.stdout
+    s3.denial = "AccessDenied"
+    # A key that does not see its own bucket fails the listing check.
+    s3.listed["GKb"] = set()
+    result = subprocess.run(script, capture_output=True, text=True, env={**base, **env, "GARAGE_S3_URL": url}, timeout=120)
+    assert result.returncode == 1 and "FAIL  key B sees its own bucket and not bucket A (ListBuckets: nothing)" in result.stdout, result.stdout
+    s3.listed.clear()
+    # A connection error during a refusal check is a failure of that check, not a pass.
+    assert selftest.refused(lambda: (_ for _ in ()).throw(ConnectionRefusedError("refused")))[0] is False
 
     # A wrong secret is refused by the server's signature check: the run fails, without a traceback, and cleans nothing it did not create.
     result = subprocess.run(script, capture_output=True, text=True, env={**base, **env, "GARAGE_SELFTEST_A_SECRET_ACCESS_KEY": "wrong", "GARAGE_S3_URL": url}, timeout=120)
