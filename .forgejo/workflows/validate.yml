@@ -236,6 +236,9 @@ jobs:
       - name: Test VM profiles with mocked providers
         run: .venv/bin/python tests/vm-profiles.py
 
+      - name: Test the disposable-VM orchestrator, its plan guard and Make guards offline
+        run: .venv/bin/python tests/disposable-vm.py
+
       - name: Test Recovery Kit verifier with synthetic fixtures
         run: make recovery-check
 
