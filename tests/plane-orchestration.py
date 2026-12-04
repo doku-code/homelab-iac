@@ -328,12 +328,29 @@ def test_queue():
     w.edit(lambda s: s.update(fail_events=True))
     result, out = w.event("message", "TASK-907", "--text", "a lead message")
     assert result.returncode == 0 and out["status"] == "queued" and [e["event"] for e in w.queue()] == ["message"]
-    assert "Plane did not take the event" in result.stderr
+    assert "Plane did not take the event (503" in result.stderr
+    for transient in (429, 502, "none"):  # no answer, throttled, a server error: queued, never rejected
+        w.edit(lambda s, status=transient: s.update(fail_events=status))
+        result, out = w.event("replay")
+        assert result.returncode == 0 and [e["event"] for e in w.queue()] == ["message"], transient
+        assert not any(r["event"] == "message" for r in w.queue("rejected.jsonl")), transient
     w.edit(lambda s: s.update(fail_events=False))
     result, out = w.event("replay")
     assert out["status"] == "replayed" and w.queue() == []
     message = w.item("TASK-907")["comments"][-1]
     assert message["text"].startswith("**Lead message** (doku-plane:lead)") and w.item("TASK-907")["state"] == before, "a message moves nothing"
+    # A 4xx `failed` is Plane refusing the request: reported (exit 3), never queued; on replay it is rejected.
+    w.edit(lambda s: s.update(fail_events=409))
+    result, out = w.event("message", "TASK-907", "--text", "refused")
+    assert result.returncode == 3 and out["status"] == "refused" and "Plane refused (409)" in out["detail"]
+    assert w.queue() == [], "a refusal is not queued"
+    w.edit(lambda s: s.update(fail_events=False))
+    w.event("--queue-only", "message", "TASK-907", "--text", "queued, then refused")
+    w.edit(lambda s: s.update(fail_events=400))
+    rejected = len(w.queue("rejected.jsonl"))
+    result, out = w.event("replay")
+    assert w.queue() == [] and len(w.queue("rejected.jsonl")) == rejected + 1
+    w.edit(lambda s: s.update(fail_events=False))
 
 
 def test_board():

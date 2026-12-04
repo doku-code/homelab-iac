@@ -386,7 +386,10 @@ key from `/plane` when it is not in the environment.
 Every event is a compare-and-set transition with an **event key** (new per invocation, or `--event-key`); a queued
 event keeps its key, so a replay applies it once. An event that finds the item already where it would put it is
 `unchanged`. A conflict (exit 4) writes nothing, so two agents are never assigned one item. `--dry-run` checks and
-writes nothing. doku-plane reports a write that failed after the read as `failed`: it is queued like an outage.
+writes nothing. doku-plane does not raise for Plane's errors: after its bounded retries it answers `failed` with the
+HTTP status. No answer, 429 or 5xx is queued like an outage (and stays queued on replay, never rejected); any other
+status (a 4xx: Plane refused the request) is a refusal (exit 3), never queued, and moved to `rejected.jsonl` when
+met on replay.
 Every event that is not a dry run is followed by a broker run (where the spool area exists); a broker failure never
 fails the event. Exit codes: 0 applied, unchanged or queued; 1 Plane refused; 2 usage; 3 refused; 4 conflict;
 5 another broker run holds the lock (broker, refresh).

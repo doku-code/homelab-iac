@@ -57,6 +57,11 @@ def sdk():
     return module
 
 
+def transient(status: int | None) -> bool:
+    """An HTTP status (None: no answer) worth retrying later: no answer, 429 or 5xx."""
+    return status is None or status == 429 or status >= 500
+
+
 def classify(error: BaseException) -> RuntimeError:
     """An SDK or network error as Unreachable (transient) or PlaneFailure (permanent)."""
     if isinstance(error, (Unreachable, PlaneFailure)):
@@ -64,7 +69,7 @@ def classify(error: BaseException) -> RuntimeError:
     status = getattr(error, "status", None)
     reason = getattr(error, "reason", "") or str(error)
     if isinstance(error, (OSError, TimeoutError)) or (
-            type(error).__name__ == "PlaneError" and (status is None or status == 429 or status >= 500)):
+            type(error).__name__ == "PlaneError" and transient(status)):
         return Unreachable(f"Plane unreachable ({status or 'no answer'}): {reason}")
     return PlaneFailure(f"Plane refused ({status or type(error).__name__}): {reason}")
 
@@ -132,9 +137,12 @@ def transition(session: Session, external_source: str, external_id: str, *, to_s
                expect_states: list[str] | None, add_labels=(), remove_labels=(), comment: str | None = None,
                event_key: str, dry_run: bool = False) -> dict:
     """One guarded, compare-and-set change (doku_plane.events.transition); to_state None changes only labels and
-    adds the comment. Returns {status: applied|unchanged|conflict|refused, before, after, detail}; the SDK's
-    `failed` (Plane unreachable or an error during the write) raises Unreachable, so the caller queues the event
-    and replays it (the event key keeps the replay idempotent)."""
+    adds the comment. Returns {status: applied|unchanged|conflict|refused, before, after, detail}.
+
+    The SDK does not raise for Plane's errors: after its bounded retries it answers `failed` with
+    `error.status`. No answer (None), 429 or 5xx raises Unreachable, so the caller queues the event and replays it
+    (the event key keeps the replay idempotent); any other status (4xx: Plane refused the request, e.g. 409 for an
+    event key used on another item) is returned as `refused`, never queued."""
     sdk()
     events = importlib.import_module("doku_plane.events")
     try:
@@ -145,7 +153,11 @@ def transition(session: Session, external_source: str, external_id: str, *, to_s
     except Exception as error:  # noqa: BLE001
         raise classify(error) from error
     if result.status == "failed":
-        raise Unreachable(f"Plane did not take the event ({_plain(result.detail)})")
+        status = (getattr(result, "error", None) or {}).get("status")
+        if transient(status):
+            raise Unreachable(f"Plane did not take the event ({status or 'no answer'}: {_plain(result.detail)})")
+        return {"status": "refused", "before": _plain(result.before), "after": _plain(result.after),
+                "detail": f"Plane refused ({status}): {_plain(result.detail)}"}
     return {"status": result.status, "before": _plain(result.before), "after": _plain(result.after),
             "detail": _plain(result.detail)}
 

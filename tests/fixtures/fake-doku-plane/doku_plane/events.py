@@ -12,6 +12,7 @@ class EventResult:
     before: dict | None
     after: dict | None
     detail: str
+    error: dict | None = None  # {"op", "status", "reason"} when status is "failed"
 
 
 def _view(item: dict) -> dict:
@@ -25,9 +26,11 @@ def transition(api, project_id, external_source, external_id, *, to_state, expec
     item = store["items"].get(external_id)
     if item is not None and not in_project(item, project_ident(store, project_id)):
         item = None
-    if store.get("fail_events"):  # the write failed after the read (0.2.0 reports it as `failed`)
+    if store.get("fail_events"):  # the write failed after the SDK's retries (0.2.0 answers `failed`, never raises)
+        status = None if store["fail_events"] == "none" else 503 if store["fail_events"] is True else store["fail_events"]
         save(store)
-        return EventResult("failed", None, None, "HTTP 503 while writing")
+        return EventResult("failed", None, None, f"update_work_item failed ({status})",
+                           error={"op": "update_work_item", "status": status, "reason": "injected"})
     if item is None:
         save(store)
         return EventResult("refused", None, None, f"no work item {external_id}")
