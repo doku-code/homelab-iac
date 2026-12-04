@@ -35,6 +35,7 @@ program:
   blockers:
   - 'routine doku-code token: Forgejo refuses to mint tokens with token auth (password only); the operator creates it, then the superadmin token can be revoked'
   authorization: 'granted 2026-12-04: ADR-021 (bot account and tokens for approved services)'
+  workstream: Engineering Platform
 ---
 
 # Forgejo program conventions: organization CI runners, branch protection, package and bot credentials
