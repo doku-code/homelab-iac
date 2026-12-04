@@ -2369,6 +2369,10 @@
         {
           "from": "TASK-061",
           "field": "related"
+        },
+        {
+          "from": "TASK-062",
+          "field": "related"
         }
       ]
     },
@@ -6170,6 +6174,10 @@
         {
           "from": "TASK-056",
           "field": "milestone"
+        },
+        {
+          "from": "TASK-062",
+          "field": "milestone"
         }
       ]
     },
@@ -9401,6 +9409,10 @@
         {
           "from": "GUIDE-charcoal-titanium-the-shared-design-system-and-each-service",
           "field": "related"
+        },
+        {
+          "from": "TASK-062",
+          "field": "related"
         }
       ]
     },
@@ -10486,6 +10498,10 @@
         {
           "from": "M017",
           "field": "related_tasks"
+        },
+        {
+          "from": "TASK-062",
+          "field": "related"
         }
       ]
     },
@@ -10516,6 +10532,7 @@
         "Plane Community Edition on k3s: deployment, data services, authentication and backups",
         "Goal",
         "Context",
+        "Operational finding (2026-12-04)",
         "Acceptance criteria",
         "Design (implementation 2026-12-04)",
         "Verification",
@@ -10563,6 +10580,10 @@
         {
           "from": "TASK-056",
           "field": "depends_on"
+        },
+        {
+          "from": "TASK-062",
+          "field": "related"
         }
       ]
     },
@@ -10578,7 +10599,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-056-plane-as-the-program-s-task-interface-api-integration-for-ta.md",
       "tags": [
         "program"
@@ -10908,6 +10929,53 @@
           "field": "depends_on"
         }
       ]
+    },
+    {
+      "id": "TASK-062",
+      "title": "Service integration contract: Homepage, catalog and platform integration for every deployed service",
+      "summary": "Every deployed service gets its Homepage entry, DNS, TLS, auth, Phase, NetBox, monitoring, backup and documentation integrations, checked by a test; Plane and Renovate first",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "in-progress",
+      "path": "tasks/TASK-062-service-integration-contract-homepage-catalog-and-platform-i.md",
+      "tags": [
+        "program",
+        "homepage"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "medium",
+      "milestone": "M017",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Service integration contract: Homepage, catalog and platform integration for every deployed service",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "TASK-055",
+          "TASK-054",
+          "TASK-039",
+          "ARCH-dokulab-program"
+        ],
+        "milestone": [
+          "M017"
+        ]
+      },
+      "backrefs": []
     }
   ],
   "by_type": {
@@ -11069,7 +11137,8 @@
       "TASK-058",
       "TASK-059",
       "TASK-060",
-      "TASK-061"
+      "TASK-061",
+      "TASK-062"
     ]
   },
   "by_tag": {
@@ -11342,7 +11411,8 @@
     ],
     "homepage": [
       "TASK-027",
-      "TASK-039"
+      "TASK-039",
+      "TASK-062"
     ],
     "hubble": [
       "ADR-019",
@@ -11599,7 +11669,8 @@
       "TASK-058",
       "TASK-059",
       "TASK-060",
-      "TASK-061"
+      "TASK-061",
+      "TASK-062"
     ],
     "prometheus": [
       "TASK-020"
