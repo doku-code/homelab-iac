@@ -27,7 +27,7 @@ evidence: []
 program:
   repo: Homelab/homelab-iac
   stage: implementation
-  agent: task-058b-inventory (claude-worker session pending)
+  agent: task-058b-inventory (package B, done); packages A and C next
   workspace: /srv/agent-work/task-058b-inventory
   branch: task/task-058b-inventory
   pr: ''
@@ -100,7 +100,8 @@ Commands are fixed when the work is assigned; the release and consumer checks ar
 | Check | Result | Reference (commit / output / doc) | Date |
 |-------|--------|-----------------------------------|------|
 | Slots free (read-only) | VMIDs 900–909 absent from the cluster resources; pfSense DHCP pool .100–.199 and no static mapping in .240/29; .241–.244 do not answer; NetBox has no address in .240/29 and no `lab-disp` record; Debian 13 cloud image present in pve-lab `local:import` | Proxmox API, pfSense configuration, NetBox read token | 2026-12-04 |
-| Implementation | not verified | | |
+| Package B (slots, edge, monitoring) | 1f75c72 edge sources += 192.168.0.240/29 (used only by the metrics and logs write routes); af10703 `alloy_agent_external_labels` (rendering unchanged without it), HostSilent skips lifecycle="disposable"; 90e0f73 NetBox prefix, role and four reserved slot addresses. Verified as claude-worker: tests edge, observability, netbox and 6 others pass, check-quality, harness check, gitleaks on history clean. Not applied live yet (edge-configure and NetBox sync come with the first run) | integrate/task-058b | 2026-12-04 |
+| Packages A (root) and C (orchestrator) | not verified | | |
 
 ## Completion summary
 
