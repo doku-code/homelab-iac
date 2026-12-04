@@ -2,7 +2,7 @@
 // lives in the presets of doku-platform/renovate-config; this file says where Renovate runs, as whom, and on
 // which repositories. No secret here: RENOVATE_TOKEN comes from the Secret renovate-token.
 const forgejo = 'git.doku-lab.net';
-const token = process.env.RENOVATE_TOKEN;
+const token = process.env.RENOVATE_TOKEN; // harness:allow-secret-pattern (a name: the value comes from the Secret)
 
 module.exports = {
   platform: 'forgejo',
