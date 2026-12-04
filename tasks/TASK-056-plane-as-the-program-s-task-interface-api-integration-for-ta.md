@@ -24,10 +24,10 @@ verification_commands: []
 evidence: []
 program:
   repo: doku-automation/doku-plane-sdk + Homelab/homelab-iac
-  stage: operational-verification
-  agent: task-056-plane
-  workspace: /srv/agent-work/task-056-plane
-  branch: task/task-056-plane
+  stage: implementation
+  agent: task-056c-orch (claude-worker)
+  workspace: /srv/agent-work/task-056c-orch
+  branch: task/task-056c-orch
   pr: ''
   ci: none
   artifacts: []
@@ -54,6 +54,13 @@ Agents and the operator manage the program in Plane through its API, with one au
 - [ ] Package `doku-plane` with typed operations for work items, states, relations (blocked by), labels, assignees and comments; offline tests (0.1.0: work items, states, relations, labels; assignees and comments not yet)
 - [x] One-way sync from `tasks/` program blocks to a Plane project, idempotent, dry-run first
 - [x] A proposal ADR for the ownership switch (what Plane owns, what Git keeps) with the validation evidence (ADR-022, proposed)
+- [ ] Workspace clean and organized: demo items, modules and cycles removed after verification; SYNCTEST archived; project renamed DokuLab Engineering; milestones as modules; workstream labels (operator's directive, 2026-12-04)
+- [ ] The actionable backlog is in Plane: every task triaged; actionable ones carry a program block
+- [ ] Engineering states (Backlog, Ready, Implementation, Review, Waiting for CI, Blocked / Waiting for Approval, Integration / Operational Verification, Done, Cancelled), reconciled with the real work
+- [ ] Read path (`make plane-board`) and event write path (`scripts/plane-task.py`, `agent-worker.sh --task`) used by the lead at start, recovery and every transition
+- [ ] Scheduled reconciliation in Windmill: dry-run, idempotent, one run at a time, bounded retries, failure visible
+- [ ] End to end: a real worker's assignment moves its item; review, CI and integration evidence appear; Done only after validation; a human priority or cycle change is picked up; a repeated reconciliation changes nothing; recovery rebuilds assignments without running anything twice; the schedule runs unattended
+- [ ] ADR-022 accepted with field-level ownership, after the reconciliation and recovery tests
 
 ## Verification
 
