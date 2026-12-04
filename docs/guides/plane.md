@@ -1,16 +1,16 @@
 ---
 id: GUIDE-plane
 title: "Plane Community Edition on k3s: deployment, sign-in, backups and operation"
-summary: "Plane CE in k3s (chart, shared PostgreSQL, Valkey, RabbitMQ, MinIO): deployment, sign-in, backups, and the program's board: states, ownership, reconciliation, events, recovery."
+summary: "Plane CE in k3s: deployment, sign-in, backups, and the program in Plane: projects, states, ownership, reconciliation, events, the worker broker, messages, promotion, recovery."
 type: guide
 status: current
 importance: 3
 created: 2026-12-04
 updated: 2026-12-04
 tags: [guide, plane, k3s, argocd]
-topics: [plane, project-management, program-sync, orchestration, reconciliation, windmill, postgresql, minio, rabbitmq, valkey, backup, authentik]
-source_paths: [services/plane, scripts/plane-sync.py, scripts/plane_api.py, scripts/plane-board.py, scripts/plane-task.py, windmill/f/plane, tests/plane-sync.py, tests/plane-orchestration.py, services/plane/access.yaml, services/plane/redirects.yaml, services/plane/patches/signup.yaml, services/argocd/apps/plane.yaml, ansible/vars/postgresql-apps.yml, ansible/vars/dns.yml, tests/plane.py]
-related: [TASK-055, TASK-056, ADR-005, ADR-011, ADR-012, ADR-015, ADR-017, ADR-021, ADR-022, GUIDE-engineering-orchestration]
+topics: [plane, project-management, program-sync, orchestration, reconciliation, worker-broker, promotion, windmill, postgresql, minio, rabbitmq, valkey, backup, authentik]
+source_paths: [services/plane, services/plane/projects.yaml, services/plane/broker, scripts/plane-sync.py, scripts/plane_api.py, scripts/plane_projects.py, scripts/plane_broker.py, scripts/plane-board.py, scripts/plane-task.py, scripts/agent-worker.sh, windmill/f/plane, tests/plane-sync.py, tests/plane-orchestration.py, tests/plane-broker.py, services/plane/access.yaml, services/plane/redirects.yaml, services/plane/patches/signup.yaml, services/argocd/apps/plane.yaml, ansible/vars/postgresql-apps.yml, ansible/vars/dns.yml, tests/plane.py]
+related: [TASK-055, TASK-056, ADR-005, ADR-011, ADR-012, ADR-015, ADR-017, ADR-021, ADR-022, GUIDE-engineering-orchestration, GUIDE-agent-worker-rules, ARCH-dokulab-program]
 ---
 
 # Plane Community Edition on k3s
@@ -163,8 +163,26 @@ dump taken on a database host or an allowed client (above).
 Plane is the operational interface of the engineering program: the board people and the lead read, where planning
 decisions are taken. `tasks/` stays the record: definition, evidence and completion
 ([ADR-022](../decisions/ADR-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d.md), proposed).
-Everything lives in the one project **HOMEL** of workspace `homelab-iac` (to be renamed "DokuLab Engineering" by
-the operator; the identifier HOMEL and the item ids stay).
+Workers take part without any Plane credential, through the lead's broker (see "Worker operations").
+
+### Projects
+
+One workspace, `homelab-iac`; a project only where the work justifies a board. The configuration is
+`services/plane/projects.yaml` (validated by `scripts/plane_projects.py` and `tests/plane-broker.py`):
+
+| Project | Kind | Holds |
+|---|---|---|
+| **HOMEL**, "Program Management" | program | the TASK-xxx program items: objectives, milestones as modules, cross-repository dependencies, global priorities, integration and release coordination. The existing project, renamed by the reconciliation; the identifier HOMEL and every item id stay (Plane CE cannot change an identifier without the sequence ids) |
+| **IAC** homelab-iac, **PSDK** doku-plane-sdk, **NSDK** doku-netbox-sdk | repository | concrete implementation work: bugs, improvements, tests, technical debt found while working |
+| **ASDK** "Automation SDKs" | repository | doku-secrets-sdk, doku-tofu-modules, doku-ansible-collection, one module each, until one's volume justifies its own project |
+
+The lead creates the repository projects in the UI with these identifiers; the reconciliation, the broker and the
+mirror skip a configured project that does not exist yet. Engineering Platform, Observability and Security and
+Recovery stay workstream labels (no empty domain projects). A sandbox project is created only for the synthetic
+coordination test and archived afterwards. The file also lists the **worker projects** (where a worker may file a
+discovery; never the program project) and the **trusted authors** (members whose comments are instructions).
+Nothing is duplicated across boards: one authoritative item, linked from elsewhere (`relates_to`); cross-project
+relations are reported by the reconciliation (`cross_project`), not written, until they are verified live.
 
 | Piece | What it does |
 |---|---|
@@ -173,7 +191,10 @@ the operator; the identifier HOMEL and the item ids stay).
 | `scripts/plane-task.py` | Sends the orchestration events (assign, review, ci, integrate, blocked, release, done) |
 | `scripts/agent-worker.sh … --task TASK-x` | Sends `assign` on `start` and `release` on `stop` and `remove` |
 | `windmill/f/plane/reconcile.py` and its schedule | The reconciliation every 15 minutes (committed disabled) |
-| `scripts/plane_api.py` | The only module that calls the `doku-plane` SDK (0.2.0 interface) |
+| `scripts/plane-task.py broker`, `make plane-broker`, the systemd user timer | The worker broker: relays requests, delivers messages, exports the mirror |
+| `scripts/plane-task.py promote PROJECT-n` | Turns a Plane item into `tasks/TASK-xxx` and adopts it |
+| `scripts/plane-task.py mine`, `report`, … | The worker commands (no key; delegated to `doku-plane worker`) |
+| `scripts/plane_api.py` | The only module that calls the `doku-plane` SDK (0.2.0 as built) |
 
 The live targets need `doku-plane` 0.2.0 (TASK-063); until it is pinned in `requirements-doku.txt` they stop with
 "doku-plane 0.2.0 or newer is required". The offline tests use a fake SDK (`tests/fixtures/fake-doku-plane`).
@@ -311,12 +332,18 @@ Windmill job, not a service: no route, card or backup of its own; its health is 
 
 ### Board
 
-`make plane-board` (read-only, through `doku-secrets run /plane`) prints:
+`make plane-board` (through `doku-secrets run /plane`) first runs the broker (`--no-broker` skips it; a broker run
+already holding the lock is a note), then reads the program items (in HOMEL and, for promoted tasks, in their own
+projects) and prints:
 
 - **Ready**: the assignable items in assignment order (priority urgent > high > medium > low > none, then the
   active cycle, then the task id), without an `agent:` label;
 - **In flight**: items in an event state or with an `agent:` label, each agent with its session status from
   `scripts/agent-worker.sh list`;
+- **Worker reports ready**: items carrying `worker:ready` (a worker's `ready-for-review`); the lead verifies and
+  then sends `review`, which moves the item and clears the mark;
+- **Unblocked**: Blocked items a trusted member answered since (a lead or operator comment the broker delivered),
+  or that Git no longer blocks; the lead resumes or reassigns;
 - **Drift** (exit 3): an item in Implementation without a busy session; an `agent:` label whose session is gone
   (neither busy, waiting nor idle); a busy session without an item; a Done Git does not back; a Ready item with an
   open dependency; a change of priority, cycle or planning state since the last snapshot
@@ -325,7 +352,7 @@ Windmill job, not a service: no route, card or backup of its own; its health is 
 - **Notes** (not drift): leftover `stage:` labels, events waiting in the queue.
 
 Exit codes: 0 clean, 1 Plane or the sessions cannot be read, 3 drift. Options: `--json`, `--sessions FILE`,
-`--no-snapshot`.
+`--no-snapshot`, `--no-broker`.
 
 ### Events
 
@@ -335,21 +362,99 @@ key from `/plane` when it is not in the environment.
 | Event | Expected state | Result |
 |---|---|---|
 | `assign --agent S [--repo R] [--branch B]` | Ready, Blocked | Implementation, `agent:S` added, comment |
-| `review --agent S` | Implementation, Waiting for CI | Review |
+| `review --agent S` | Implementation, Waiting for CI | Review; `worker:ready` removed |
 | `ci --pr REF --sha SHA` | Implementation, Review | Waiting for CI, comment |
 | `integrate --evidence TEXT` | Review, Waiting for CI | Integration / Operational Verification |
 | `blocked --reason TEXT [--waiting-on X] [--agent S]` | any but Done, Cancelled | Blocked / Waiting for Approval; the agent label (every `agent:` label without `--agent`) removed, the slot is free |
 | `release --agent S` | any but Done, Cancelled | `agent:S` removed, the state Git derives; after Done or Cancelled only the label goes |
 | `done` | any but Cancelled | Done with an evidence comment; refused (exit 3) unless the Git task is completed and `harness check` is clean |
+| `message --text TEXT` | any | a lead message on the item (marker `doku-plane:lead`), delivered to its worker as an instruction |
 | `replay` | | sends the queued events |
 
 Every event is a compare-and-set transition with an **event key** (new per invocation, or `--event-key`); a queued
 event keeps its key, so a replay applies it once. An event that finds the item already where it would put it is
 `unchanged`. A conflict (exit 4) writes nothing, so two agents are never assigned one item. `--dry-run` checks and
-writes nothing. Exit codes: 0 applied, unchanged or queued; 1 Plane refused; 2 usage; 3 refused; 4 conflict.
+writes nothing. doku-plane reports a write that failed after the read as `failed`: it is queued like an outage.
+Every event that is not a dry run is followed by a broker run (where the spool area exists); a broker failure never
+fails the event. Exit codes: 0 applied, unchanged or queued; 1 Plane refused; 2 usage; 3 refused; 4 conflict;
+5 another broker run holds the lock (broker, refresh).
 
 `scripts/agent-worker.sh start <slug> <brief> --task TASK-x` sends `assign` (agent = slug, branch = the clone's
 branch); `stop|remove <slug> --task TASK-x` sends `release`. Without `--task` nothing changes.
+
+### Worker operations (the broker)
+
+Plane CE has no permission finer than a project role, and API tokens are per user, so **no Plane token reaches a
+worker**. Every worker runs as the one Unix account `claude-worker`. Workers read a mirror and write requests to a
+spool; the **broker** (`scripts/plane_broker.py`), run by the lead's account, is the only writer on their behalf.
+
+| Path | Owner, mode | Content |
+|---|---|---|
+| `/srv/agent-work/.plane-spool/<slug>/` | claude-worker, group agent-work, 2770 (`agent-worker.sh prepare`) | `outbox.jsonl` (the worker appends requests), `relayed.jsonl` and `rejected.jsonl` (the broker records each request, the latter with the reason), `inbox.jsonl` (the broker writes the unacknowledged messages and rejections). `remove` keeps it |
+| `/srv/agent-work/.plane-mirror/` | the lead, group agent-work, 2750 | `generated.json` (time, Plane status, assignments), `projects/<ID>.json` (open items with state, priority, labels, relations), `items/TASK-x.json` (the comments of each assigned item), `assignments/<slug>.json` (the assigned item: Plane id and state, acceptance criteria, verification, references, dependencies with their state). Regenerated each run, files 0640 |
+| `<clone>/.plane/slug` | written by `prepare`, git-ignored | the slug the worker commands use |
+
+Worker commands (offline, no key: `plane-task.py` removes `PLANE_API_KEY` from their environment and delegates to
+`doku-plane worker --slug S --spool <spool>/S --mirror <mirror>`): `mine`, `backlog [--project P]`, `show ITEM`,
+`comments ITEM`, `inbox`, and `report <op> …`. The rules workers receive: [worker rules](agent-worker-rules.md).
+
+Requests (one JSON line, `v: 1`, `op`, `slug`, `item`, optional `session` and `at`):
+
+| op | Fields | Effect |
+|---|---|---|
+| `progress`, `evidence` | `text` (+ `ref`; evidence: `commit`, `command`, `result`) | a framed comment |
+| `clarify`, `review-request` | `question` / `text`, `ref` | a framed comment |
+| `ready-for-review` | `text`, `ref` | comment + `worker:ready`; **the state stays** until the lead verifies and sends `review` |
+| `blocker` | `reason` (+ `decision`) | Blocked / Waiting for Approval (from an event state; otherwise only the comment), `worker:ready` removed |
+| `create` | `project` (a worker project), `title`, `context`, `acceptance` (+ suggested `priority`) | a Plane-owned item in Backlog with label `proposed`, `relates_to` the assignment, priority none; filed once |
+| `propose-dependency` | `blocked_by` (+ `reason`) | a comment and the label `proposed-dep`; the relation is created only when the lead accepts |
+| `ack` | `message` (an id from the inbox) | the message leaves the inbox |
+
+The **policy** comes from homelab-iac: a slug's assignment is the one open task whose `program.agent` is the slug
+and which has a session in `agent-worker.sh list` (a slug named by two open tasks gets none). A request is refused,
+into `rejected.jsonl` and the worker's inbox, when its `item` is not that assignment (task id or `plane:` ref), its
+`slug` is not the spool's, the slug has no assignment, the operation or a field is not in the table (Done,
+priority, cycle, assignees, state, Git-owned fields, deletions), the project is not a worker project, a field is
+over its limit (16 KiB per line, 4000 characters of text, 200 otherwise), or it is not JSON. Control and format
+characters (escapes, bidi overrides) are stripped. Relayed text is HTML-escaped and quoted in a fixed frame
+(`doku-relay`, the agent, the session the lead knows and the one reported) with `doku-plane`/`doku-relay` markers
+broken, so it cannot imitate the lead's or the operator's. Each line's event key is slug + line hash: a line is
+relayed once, even after a lost cursor. Without Plane the lines wait, in order; the Git part of the mirror is still
+written.
+
+**Isolation is attribution and policy, not credentials**: all workers share a uid, so one worker could write into
+another's spool or the inbox files. The broker enforces the slug's assignment and allowed operations and records
+the slug and session of every request; it never executes anything from request or comment text.
+
+**Runs**: `make plane-board`, every event, and the systemd **user** timer of the lead's account
+(`services/plane/broker/`, every two minutes; `make plane-broker-install` installs it, `systemctl --user disable
+--now plane-broker.timer` removes it from service). Each run takes `.local/plane-sync/broker.lock` and refuses
+(exit 5, a success for the timer) while another run holds it. `plane-task.py refresh <slug>` is a run that fails
+(exit 3) when the slug has no assignment.
+
+### Messages
+
+Instructions to a worker are comments on its assigned item: a lead message (`plane-task.py message`, marker
+`doku-plane:lead`) or an operator comment. The broker copies new comments on each active assignment into the
+worker's `inbox.jsonl`, keyed by the Plane comment id; `.local/plane-sync/cursors.json` keeps per item the last
+comment id and time and the processed ids, so each message is delivered once, and stays in the inbox until the
+worker sends `ack`. Each message carries `instruction`: true only when its author is one of the `trusted_authors`
+members and it is not a relayed worker comment; it is read only from the worker's own item. Relayed worker comments
+are not delivered. Comment text is data: no comment grants approval for a credentialed, privileged or
+infrastructure operation; those stay under ADR-021 and the operator's explicit go. Not mirrored: conversations and
+terminal logs. The lead nudges an idle worker (`agent-worker.sh send`) only when something is actionable.
+
+### Work originating in Plane
+
+An item a person (or a worker's `create`) files in Plane is Plane-owned: no Git document, its identifier is its
+Plane reference (PROJECT-n). When it needs a design, a contract or durable evidence, the lead **promotes** it:
+`scripts/plane-task.py --secrets "…" promote PROJECT-n` runs `harness new task` with the item's title and the first
+line of its description, adds `plane: PROJECT-n` and a `program` block (`repo` from the project's repositories,
+stage planned) to the frontmatter, and **adopts** the item: external source `homelab-iac/tasks` and external id
+TASK-xxx are set on it; it is not recreated and stays in its project. From then on Git owns its title and
+description. A second `promote` finds the task and only confirms the adoption; if Plane was down, the next
+reconciliation adopts it; `program-board` refuses two tasks naming one item. Small bugs and clarifications are never
+promoted. Orphaned dependencies (relations to archived or deleted items) are reported by the reconciliation.
 
 ### Outage and recovery
 

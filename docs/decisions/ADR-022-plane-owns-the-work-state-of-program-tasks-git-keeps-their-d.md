@@ -1,7 +1,7 @@
 ---
 id: ADR-022
 title: Plane owns the work state of program tasks; Git keeps their definition (proposal)
-summary: "Proposal: Plane owns the work state of program tasks under a guard (people plan, events move work, Git backs Done); tasks/ keeps definition and evidence."
+summary: "Proposal: Plane owns the work state of program tasks under a guard; tasks/ keeps definition and evidence; work may start in Plane and be promoted; workers act only through the lead's broker."
 type: decision
 status: proposed
 importance: 3
@@ -9,7 +9,7 @@ created: 2026-12-04
 updated: 2026-12-04
 tags: [plane, program, ownership]
 component: plane
-related: [ADR-005, ADR-021, ARCH-dokulab-program, GUIDE-plane, GUIDE-engineering-orchestration]
+related: [ADR-005, ADR-021, ARCH-dokulab-program, GUIDE-plane, GUIDE-engineering-orchestration, GUIDE-agent-worker-rules]
 related_tasks: [TASK-055, TASK-056]
 related_milestones: []
 supersedes: []
@@ -91,6 +91,46 @@ cycles and comments come back from the backup).
 
 Then the schedule's argument and `PLANE_OWNERSHIP` switch to `plane`.
 
+### Revision 2: projects, bidirectional origin and the worker broker (operator's directive, 2026-12-04)
+
+**Projects**: one workspace. The program items stay in HOMEL, renamed "Program Management" (identifier and item
+ids kept); repository projects hold concrete implementation work; the smaller SDKs share one project with a module
+each; no empty domain projects. The mapping is `services/plane/projects.yaml`.
+
+**Bidirectional origin**: a work item may start in Git (a task with a program block, published by the
+reconciliation) or in Plane (filed by a person, or by a worker through the broker). A Plane-born item is
+Plane-owned: no Git document, identified by its Plane reference. When it needs a design, a contract or durable
+evidence, the lead **promotes** it: `tasks/TASK-xxx` is created with `plane: PROJECT-n`, and the existing item is
+**adopted** (external source and id set on it, never recreated, kept in its project); from then on the field
+ownership above applies to it. One task per item (`program-board` refuses a second). There is still no write from
+Plane to Git: promotion is a lead command that creates a reviewed file.
+
+**Workers act only through the broker**: Plane CE API tokens are per user with the user's project role; there is
+no per-item permission and no scoped token, and every worker runs as the one Unix account `claude-worker`, so a
+token given to workers would be shared by all of them. No Plane token reaches a worker. Workers read a mirror and
+append requests to a per-slug spool; the broker, run by the lead's account (every event, `make plane-board`, a
+systemd user timer; one run at a time), validates each request against the slug's assignment (task program block
+plus live session), relays the allowed ones as guarded, idempotent events (progress, evidence, clarify, blocker,
+review request, ready-for-review as a mark only, a proposed item, a proposed dependency, acknowledgements) and
+records refusals with the reason. Workers can never set Done, priority, cycle, assignees, another item or a
+Git-owned field.
+
+**Trust model**: comment and description text is data; the broker never executes anything from it. A message is
+an instruction to a worker only if a trusted member (`trusted_authors`) wrote it, it is not a relayed worker
+comment, and it sits on that worker's assigned item. Relayed worker text is posted in a fixed quoted frame with
+the markers escaped, so it cannot imitate the lead's or the operator's. No comment grants approval for a
+credentialed, privileged or infrastructure operation; those stay under ADR-021 and the operator's explicit go.
+
+**Isolation, honestly stated**: the spool directories are per slug, but the workers share a uid, so one worker
+could write into another's spool or read another's inbox. The broker enforces the slug's assignment and allowed
+operations and records slug and session: this is **attribution and policy, not per-agent credential isolation**.
+Per-agent isolation would need one Unix account per worker; it is not part of this decision.
+
+Additional activation criteria for revision 2: the repository projects created with the configured identifiers;
+`make plane-broker-install` on the lead's account and one broker run relaying a synthetic worker's report; the
+synthetic coordination test in the sandbox project (two workers, a refused cross-slug request, a delivered and
+acknowledged message, a promotion), then the sandbox archived.
+
 ## Alternatives considered
 
 - **Git keeps everything (today).** This is simple and keeps a single audit trail. Plane is then only a view, and
@@ -112,5 +152,7 @@ state is detected by comparison with the last board snapshot, not attributed: Pl
 operator's account, so `updated_by` cannot tell the operator from the automation.
 
 Done in TASK-056 (part 3), before acceptance: the guarded reconciliation behind `PLANE_OWNERSHIP`, the board and
-the events, the scheduled reconciliation (committed disabled), the `stage:` labels retired in favour of the state.
+the events, the scheduled reconciliation (committed disabled), the `stage:` labels retired in favour of the state;
+then the projects configuration, promotion with adoption, the worker broker and its timer, and the worker
+commands (revision 2).
 Follow-up when accepted: switch the default of `PLANE_OWNERSHIP` and the schedule's argument to `plane`.

@@ -2162,6 +2162,10 @@
           "field": "related_decisions"
         },
         {
+          "from": "GUIDE-agent-worker-rules",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-disposable-vm",
           "field": "related"
         },
@@ -2254,7 +2258,7 @@
     {
       "id": "ADR-022",
       "title": "Plane owns the work state of program tasks; Git keeps their definition (proposal)",
-      "summary": "Proposal: Plane owns the work state of program tasks under a guard (people plan, events move work, Git backs Done); tasks/ keeps definition and evidence.",
+      "summary": "Proposal: Plane owns the work state of program tasks under a guard; tasks/ keeps definition and evidence; work may start in Plane and be promoted; workers act only through the lead's broker.",
       "importance": 3,
       "lifecycle": "active",
       "topics": [],
@@ -2280,6 +2284,7 @@
         "Plane owns the work state of program tasks; Git keeps their definition (proposal)",
         "Context",
         "Decision",
+        "Revision 2: projects, bidirectional origin and the worker broker (operator's directive, 2026-12-04)",
         "Alternatives considered",
         "Consequences"
       ],
@@ -2289,7 +2294,8 @@
           "ADR-021",
           "ARCH-dokulab-program",
           "GUIDE-plane",
-          "GUIDE-engineering-orchestration"
+          "GUIDE-engineering-orchestration",
+          "GUIDE-agent-worker-rules"
         ],
         "related_tasks": [
           "TASK-055",
@@ -2297,6 +2303,14 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "ARCH-dokulab-program",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-agent-worker-rules",
+          "field": "related"
+        },
         {
           "from": "GUIDE-engineering-orchestration",
           "field": "related"
@@ -2345,6 +2359,7 @@
         "Overview",
         "Operating model",
         "Architecture",
+        "Projects and collaboration in Plane",
         "Structure",
         "Repository conventions",
         "Registry",
@@ -2362,7 +2377,10 @@
       "relations": {
         "related": [
           "ADR-021",
+          "ADR-022",
           "GUIDE-engineering-orchestration",
+          "GUIDE-plane",
+          "GUIDE-agent-worker-rules",
           "ARCH-platform",
           "M016",
           "M017",
@@ -2389,6 +2407,10 @@
         },
         {
           "from": "GUIDE-engineering-orchestration",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-plane",
           "field": "related"
         },
         {
@@ -3158,6 +3180,81 @@
       "backrefs": []
     },
     {
+      "id": "GUIDE-agent-worker-rules",
+      "title": "Worker rules: how a delegated worker discovers work, reports and acknowledges",
+      "summary": "The working rules every worker brief includes: no credentials, plane-task.py mine and report through the broker, inbox and ack, discoveries never pull a worker off its assignment.",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [
+        "worker-rules",
+        "brief-template",
+        "worker-broker",
+        "messages",
+        "reporting"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "scripts/plane-task.py",
+        "scripts/plane_broker.py",
+        "scripts/agent-worker.sh"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/agent-worker-rules.md",
+      "tags": [
+        "guide",
+        "agents",
+        "orchestration",
+        "plane"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Worker rules: how a delegated worker discovers work, reports and acknowledges",
+        "Brief block",
+        "Notes for the lead"
+      ],
+      "relations": {
+        "related": [
+          "GUIDE-engineering-orchestration",
+          "GUIDE-plane",
+          "ADR-021",
+          "ADR-022",
+          "TASK-048",
+          "TASK-056"
+        ],
+        "source_paths": [
+          "scripts/plane-task.py",
+          "scripts/plane_broker.py",
+          "scripts/agent-worker.sh"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ADR-022",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-dokulab-program",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-engineering-orchestration",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-plane",
+          "field": "related"
+        }
+      ]
+    },
+    {
       "id": "GUIDE-charcoal-titanium-the-shared-design-system-and-each-service",
       "title": "Charcoal Titanium: the shared design system and each service's theme adapter",
       "summary": "The design tokens, the preview, what each service takes from them and how, how to change, deploy and undo a theme.",
@@ -3311,7 +3408,10 @@
         "background-sessions",
         "worktrees",
         "backlog",
-        "session-recovery"
+        "session-recovery",
+        "intake",
+        "worker-broker",
+        "messages"
       ],
       "applies_to": [],
       "source_paths": [
@@ -3322,7 +3422,8 @@
         "ansible/roles/agent_worker",
         "scripts/program-board.py",
         "scripts/plane-board.py",
-        "scripts/plane-task.py"
+        "scripts/plane-task.py",
+        "scripts/plane_broker.py"
       ],
       "last_verified": "2026-12-04",
       "review_after": null,
@@ -3348,6 +3449,7 @@
         "Workspaces",
         "Program backlog",
         "Assigning work",
+        "Message loop",
         "Session recovery",
         "Security boundaries",
         "Harness compatibility"
@@ -3360,6 +3462,7 @@
           "TASK-056",
           "GUIDE-handoff",
           "GUIDE-plane",
+          "GUIDE-agent-worker-rules",
           "ADR-021",
           "ADR-022",
           "ARCH-dokulab-program"
@@ -3372,7 +3475,8 @@
           "ansible/roles/agent_worker",
           "scripts/program-board.py",
           "scripts/plane-board.py",
-          "scripts/plane-task.py"
+          "scripts/plane-task.py",
+          "scripts/plane_broker.py"
         ]
       },
       "backrefs": [
@@ -3386,6 +3490,10 @@
         },
         {
           "from": "ARCH-dokulab-program",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-agent-worker-rules",
           "field": "related"
         },
         {
@@ -4241,7 +4349,7 @@
     {
       "id": "GUIDE-plane",
       "title": "Plane Community Edition on k3s: deployment, sign-in, backups and operation",
-      "summary": "Plane CE in k3s (chart, shared PostgreSQL, Valkey, RabbitMQ, MinIO): deployment, sign-in, backups, and the program's board: states, ownership, reconciliation, events, recovery.",
+      "summary": "Plane CE in k3s: deployment, sign-in, backups, and the program in Plane: projects, states, ownership, reconciliation, events, the worker broker, messages, promotion, recovery.",
       "importance": 3,
       "lifecycle": "active",
       "topics": [
@@ -4250,6 +4358,8 @@
         "program-sync",
         "orchestration",
         "reconciliation",
+        "worker-broker",
+        "promotion",
         "windmill",
         "postgresql",
         "minio",
@@ -4261,13 +4371,19 @@
       "applies_to": [],
       "source_paths": [
         "services/plane",
+        "services/plane/projects.yaml",
+        "services/plane/broker",
         "scripts/plane-sync.py",
         "scripts/plane_api.py",
+        "scripts/plane_projects.py",
+        "scripts/plane_broker.py",
         "scripts/plane-board.py",
         "scripts/plane-task.py",
+        "scripts/agent-worker.sh",
         "windmill/f/plane",
         "tests/plane-sync.py",
         "tests/plane-orchestration.py",
+        "tests/plane-broker.py",
         "services/plane/access.yaml",
         "services/plane/redirects.yaml",
         "services/plane/patches/signup.yaml",
@@ -4302,6 +4418,7 @@
         "Deployment",
         "Backups",
         "Program tasks in Plane",
+        "Projects",
         "What is published",
         "States",
         "Ownership",
@@ -4309,6 +4426,9 @@
         "Scheduled reconciliation (Windmill)",
         "Board",
         "Events",
+        "Worker operations (the broker)",
+        "Messages",
+        "Work originating in Plane",
         "Outage and recovery",
         "Troubleshooting: blank admin page",
         "Operating notes"
@@ -4324,17 +4444,25 @@
           "ADR-017",
           "ADR-021",
           "ADR-022",
-          "GUIDE-engineering-orchestration"
+          "GUIDE-engineering-orchestration",
+          "GUIDE-agent-worker-rules",
+          "ARCH-dokulab-program"
         ],
         "source_paths": [
           "services/plane",
+          "services/plane/projects.yaml",
+          "services/plane/broker",
           "scripts/plane-sync.py",
           "scripts/plane_api.py",
+          "scripts/plane_projects.py",
+          "scripts/plane_broker.py",
           "scripts/plane-board.py",
           "scripts/plane-task.py",
+          "scripts/agent-worker.sh",
           "windmill/f/plane",
           "tests/plane-sync.py",
           "tests/plane-orchestration.py",
+          "tests/plane-broker.py",
           "services/plane/access.yaml",
           "services/plane/redirects.yaml",
           "services/plane/patches/signup.yaml",
@@ -4347,6 +4475,14 @@
       "backrefs": [
         {
           "from": "ADR-022",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-dokulab-program",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-agent-worker-rules",
           "field": "related"
         },
         {
@@ -10331,6 +10467,10 @@
           "field": "related_tasks"
         },
         {
+          "from": "GUIDE-agent-worker-rules",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-engineering-orchestration",
           "field": "related"
         },
@@ -10868,6 +11008,10 @@
           "field": "related_tasks"
         },
         {
+          "from": "GUIDE-agent-worker-rules",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-engineering-orchestration",
           "field": "related"
         },
@@ -11256,6 +11400,7 @@
     ],
     "guide": [
       "GUIDE-adding-a-service",
+      "GUIDE-agent-worker-rules",
       "GUIDE-charcoal-titanium-the-shared-design-system-and-each-service",
       "GUIDE-disposable-vm",
       "GUIDE-engineering-orchestration",
@@ -11399,6 +11544,7 @@
     ],
     "agents": [
       "ADR-021",
+      "GUIDE-agent-worker-rules",
       "GUIDE-engineering-orchestration",
       "M016",
       "TASK-047",
@@ -11619,6 +11765,7 @@
     ],
     "guide": [
       "GUIDE-adding-a-service",
+      "GUIDE-agent-worker-rules",
       "GUIDE-charcoal-titanium-the-shared-design-system-and-each-service",
       "GUIDE-disposable-vm",
       "GUIDE-engineering-orchestration",
@@ -11839,6 +11986,7 @@
     ],
     "orchestration": [
       "ADR-021",
+      "GUIDE-agent-worker-rules",
       "GUIDE-engineering-orchestration",
       "M016",
       "TASK-047"
@@ -11880,6 +12028,7 @@
     "plane": [
       "ADR-022",
       "ARCH-dokulab-program",
+      "GUIDE-agent-worker-rules",
       "GUIDE-plane"
     ],
     "planning": [
