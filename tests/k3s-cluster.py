@@ -192,6 +192,10 @@ def test_make_guards():
     with tempfile.TemporaryDirectory(prefix="k3s-make-") as directory:
         base = Path(directory)
         shutil.copyfile(ROOT / "Makefile", base / "Makefile")
+        # The live target reinstalls the verified doku.infra release first (make collections, offline here: a stub
+        # that records the call; GNU make takes the later recipe).
+        with open(base / "Makefile", "a") as makefile:
+            makefile.write(f'\ncollections:\n\t@echo "make collections" >> "{base}/calls.log"\n')
         (base / "services/windmill").mkdir(parents=True)
         shutil.copyfile(ROOT / "services/windmill/targets.mk", base / "services/windmill/targets.mk")
         (base / "scripts").mkdir()
@@ -241,6 +245,7 @@ def test_make_guards():
         assert result.returncode != 0 and "K3S_TOKEN" in result.stderr and "ansible" not in calls()
         result = make("k3s-cluster-configure", "K3S_CLUSTER_CONFIGURE_APPROVED=yes", env={"K3S_TOKEN": TOKEN})
         assert "ansible -i" in calls() and "configure-k3s.yml" in calls(), result.stderr
+        assert calls().index("make collections") < calls().index("configure-k3s.yml"), "verified collection first"
         assert TOKEN not in result.stdout + result.stderr
         assert "k3s_files_only" not in calls(), "a normal run starts and checks k3s"
         make("k3s-cluster-configure", "K3S_CLUSTER_CONFIGURE_APPROVED=yes", "K3S_CLUSTER_FILES_ONLY=yes", env={"K3S_TOKEN": TOKEN})

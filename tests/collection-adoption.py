@@ -108,18 +108,55 @@ def test_install_matches_pin():
     pin = pins[0]
     assert pin["type"] == "url" and pin["name"].startswith("https://"), pin
     assert re.fullmatch(r"[0-9a-f]{64}", pin["sha256"]), "a full SHA-256, checked by make collections"
+    assert re.fullmatch(r"[0-9a-f]{64}", pin["files_sha256"]), "the release's FILES.json, pinned"
     assert pin["name"].endswith(f"/releases/download/v{pin['version']}/doku-infra-{pin['version']}.tar.gz"), pin
     assert NEW.is_dir(), "run `make collections` first"
     info = json.loads((NEW / "MANIFEST.json").read_text())["collection_info"]
     assert (info["namespace"], info["name"], info["version"]) == ("doku", "infra", pin["version"])
-    # The installed tree is the release's, file by file (FILES.json lists each file's SHA-256).
-    for entry in json.loads((NEW / "FILES.json").read_text())["files"]:
+    # The installed tree is the release's: its FILES.json is the release's (pinned digest, deterministic per
+    # release, so a 0.1.0 built from changed sources fails here) and every installed file matches it.
+    files_json = (NEW / "FILES.json").read_bytes()
+    assert hashlib.sha256(files_json).hexdigest() == pin["files_sha256"], \
+        "installed doku.infra is not the pinned release: run `make collections`"
+    for entry in json.loads(files_json)["files"]:
         if entry["ftype"] == "file":
             digest = hashlib.sha256((NEW / entry["name"]).read_bytes()).hexdigest()
             assert digest == entry["chksum_sha256"], f"installed file changed: {entry['name']}"
     cfg = (ROOT / "ansible.cfg").read_text()
     assert re.search(r"^collections_path = \./ansible/collections:", cfg, re.M), "repository copy searched first"
     assert "ansible/collections/" in (ROOT / ".gitignore").read_text().splitlines()
+    # Only verified DokuLab releases in the first search path; nothing that would shadow it.
+    installed = ROOT / "ansible/collections/ansible_collections"
+    assert sorted(p.name for p in installed.iterdir() if p.is_dir()) == ["doku"], "third-party: ~/.ansible/collections"
+    assert sorted(p.name for p in (installed / "doku").iterdir() if p.is_dir()) == ["infra"]
+    # ansible-playbook searches a collections/ directory beside the playbook before collections_path.
+    assert not (PLAYBOOKS / "collections").exists(), "ansible/playbooks/collections would shadow the verified copy"
+
+
+def test_live_targets_reinstall_the_verified_release():
+    """Every Make target that runs a playbook using doku.infra reinstalls the pinned release first."""
+    makefile = (ROOT / "Makefile").read_text()
+    step = "\t@$(MAKE) --no-print-directory collections"
+    users = {p.name for p in PLAYBOOKS.glob("*.yml")
+             if any(str(r if isinstance(r, str) else r.get("role")).startswith("doku.infra.")
+                    for play in load(p) or [] for r in play.get("roles") or [])}
+    runners = {"$(GUEST_PLAYBOOK)": "configure-guests.yml", "$(DISPOSABLE_VM) up": "configure-disposable-vm.yml"}
+    assert re.search(r"^GUEST_PLAYBOOK := ansible/playbooks/configure-guests\.yml$", makefile, re.M)
+    covered = set()
+    for block in re.split(r"\n(?=[A-Za-z0-9_.-]+:(?!=))", makefile):
+        target = block.split(":", 1)[0]
+        recipe = [line for line in block.splitlines()[1:] if line.startswith("\t") or line.startswith("  ")]
+        for index, line in enumerate(recipe):
+            names = [n for n in users if f"ansible/playbooks/{n}" in line and "$(ANSIBLE)" in line]
+            names += [n for marker, n in runners.items() if marker in line and ("$(ANSIBLE)" in line or "up" in marker)]
+            if not names or "--syntax-check" in line:
+                continue
+            assert any(r.startswith(step) for r in recipe[:index]), f"{target} runs {names} without `make collections` first"
+            covered.update(names)
+    assert covered == users, f"no live target found for {sorted(users - covered)}"
+    setup = re.search(r"^setup-controller:\n((?:\t.*\n)+)", makefile, re.M).group(1)
+    assert '-r collections/requirements.yml -p "$(THIRD_PARTY_COLLECTIONS_DIR)"' in setup
+    assert "--proto-redir '=https'" in makefile
 
 
 def test_nfs_server_files_byte_identical():
@@ -196,11 +233,12 @@ def test_playbooks_use_the_collection():
 
 def main():
     test_install_matches_pin()
+    test_live_targets_reinstall_the_verified_release()
     test_nfs_server_files_byte_identical()
     test_headless_baseline_equivalent()
     test_guest_base_equivalent()
     test_playbooks_use_the_collection()
-    print("PASS: doku.infra pinned and installed as released; nfs_server files byte-identical, "
+    print("PASS: doku.infra pinned and installed as released, reinstalled by every live target; nfs_server files byte-identical, "
           "headless_baseline and guest_base equivalent; playbooks use the collection")
 
 

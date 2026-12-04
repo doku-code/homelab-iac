@@ -174,6 +174,10 @@ def test_make_guards():
     with tempfile.TemporaryDirectory(prefix="postgresql-make-") as directory:
         base = Path(directory)
         shutil.copyfile(ROOT / "Makefile", base / "Makefile")
+        # The live target reinstalls the verified doku.infra release first (make collections, offline here: a stub
+        # that records the call; GNU make takes the later recipe).
+        with open(base / "Makefile", "a") as makefile:
+            makefile.write(f'\ncollections:\n\t@echo "make collections" >> "{base}/calls.log"\n')
         (base / "services/windmill").mkdir(parents=True)
         shutil.copyfile(ROOT / "services/windmill/targets.mk", base / "services/windmill/targets.mk")
         (base / "scripts").mkdir()
@@ -220,6 +224,7 @@ def test_make_guards():
         result = make("postgresql-configure", "POSTGRESQL_CONFIGURE_APPROVED=yes",
                       env={"PG_SUPERUSER_PASSWORD": SYNTHETIC["SUPERUSER"]})
         assert "ansible -i" in calls() and "configure-postgresql.yml" in calls(), result.stderr
+        assert calls().index("make collections") < calls().index("configure-postgresql.yml"), "verified collection first"
         assert SYNTHETIC["SUPERUSER"] not in result.stdout + result.stderr
 
 
