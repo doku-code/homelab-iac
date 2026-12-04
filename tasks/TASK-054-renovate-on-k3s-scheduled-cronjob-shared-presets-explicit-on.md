@@ -1,9 +1,9 @@
 ---
 id: TASK-054
 title: 'Renovate on k3s: scheduled CronJob, shared presets, explicit onboarding, pull requests only'
-summary: "Renovate as a k3s CronJob (Forbid) from homelab-iac, bot token from Phase, presets in doku-platform/renovate-config, explicit onboarding, PRs only."
+summary: Renovate as a k3s CronJob (Forbid) from homelab-iac, bot token from Phase, presets in doku-platform/renovate-config, explicit onboarding, PRs only.
 type: task
-status: planned
+status: in-progress
 priority: high
 milestone: M017
 created: 2026-12-04
@@ -23,10 +23,10 @@ verification_commands: []
 evidence: []
 program:
   repo: Homelab/homelab-iac + doku-platform/renovate-config
-  stage: planned
-  agent: ''
-  workspace: ''
-  branch: ''
+  stage: implementation
+  agent: task-054-renovate (claude-worker session 00ea26c9)
+  workspace: /srv/agent-work/task-054-renovate
+  branch: task/task-054-renovate
   pr: ''
   ci: none
   artifacts: []

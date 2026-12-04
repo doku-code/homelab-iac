@@ -6,7 +6,7 @@
 #   agent-worker.sh prepare <slug> <source-repo> [<base-ref>]  clone into the work area on branch task/<slug>
 #   agent-worker.sh start <slug> <brief-file>                  start a background Claude session there
 #   agent-worker.sh send <slug> <message>                      continue the worker's session with a message
-#   agent-worker.sh list | logs <slug>                         worker sessions / recent output
+#   agent-worker.sh list | logs <slug> | wait <slug> [sec]     worker sessions / recent output / until idle
 #   agent-worker.sh fetch <slug> [<repo>]                      fetch task/<slug> into <repo> as worker/<slug>
 #   agent-worker.sh stop <slug> | remove <slug>                stop the session / stop and delete the clone
 #   agent-worker.sh probe                                      negative-access tests: exit 1 if one access works
@@ -24,6 +24,12 @@ fi
 die() { echo "agent-worker: $*" >&2; exit 2; }
 slug_ok() { [[ $1 =~ ^[a-z0-9][a-z0-9._-]{0,62}$ ]] || die "invalid slug '$1'"; }
 as_worker() { sudo -n -u "$WORKER" -H bash -lc "$1"; }
+session_status() {
+  as_worker "claude agents --json --all" | python3 -c '
+import json, sys
+rows = [r for r in json.load(sys.stdin) if r.get("name") == sys.argv[1]]
+print(rows[-1].get("status", "") if rows else "")' "$1"
+}
 session_id() {
   as_worker "claude agents --json --all" | python3 -c '
 import json, sys
@@ -48,15 +54,32 @@ case "$cmd" in
     slug=${1:?slug}; brief=${2:?brief file}; slug_ok "$slug"
     dir="$ROOT/$slug"; [[ -d $dir/.git ]] || die "prepare $slug first"
     install -m 0660 "$brief" "$ROOT/.$slug.brief.md"
+    # The lead prepared this clone from a program repository: record the workspace trust Claude Code asks for.
+    as_worker "python3 - '$dir' <<'PY'
+import json, os, sys
+p = os.path.expanduser('~/.claude.json')
+d = json.load(open(p)) if os.path.exists(p) else {}
+d.setdefault('projects', {}).setdefault(sys.argv[1], {})['hasTrustDialogAccepted'] = True
+tmp = p + '.tmp'; json.dump(d, open(tmp, 'w'), indent=2); os.chmod(tmp, 0o600); os.replace(tmp, p)
+PY"
     as_worker "cd '$dir' && claude --bg --name '$slug' --permission-mode auto \"\$(cat '$ROOT/.$slug.brief.md')\" </dev/null"
     ;;
   send)
     slug=${1:?slug}; msg=${2:?message}; slug_ok "$slug"
     id=$(session_id "$slug"); [[ -n $id ]] || die "no session named $slug"
+    # Resuming a busy session starts a copy instead of delivering the message: only idle workers get follow-ups.
+    [[ $(session_status "$slug") != busy ]] || die "$slug is busy; send when it is idle (agent-worker.sh wait $slug)"
     printf '%s\n' "$msg" | install -m 0660 /dev/stdin "$ROOT/.$slug.msg.md"
     as_worker "cd '$ROOT/$slug' && claude --bg --resume '$id' \"\$(cat '$ROOT/.$slug.msg.md')\" </dev/null"
     ;;
   list) as_worker "claude agents --json --all" ;;
+  wait)  # wait <slug> [<seconds>]: return when the worker's session is no longer busy
+    slug=${1:?slug}; limit=${2:-7200}; slug_ok "$slug"; waited=0
+    while [[ $(session_status "$slug") == busy ]]; do
+      (( waited >= limit )) && die "$slug still busy after ${limit}s"; sleep 20; waited=$((waited + 20))
+    done
+    echo "$slug: $(session_status "$slug")"
+    ;;
   logs)
     slug=${1:?slug}; slug_ok "$slug"; id=$(session_id "$slug"); [[ -n $id ]] || die "no session named $slug"
     as_worker "claude logs '$id'" | sed -E 's/\x1b\[[0-9;?]*[A-Za-z]//g'

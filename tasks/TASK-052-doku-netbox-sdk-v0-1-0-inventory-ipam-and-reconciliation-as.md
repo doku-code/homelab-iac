@@ -3,7 +3,7 @@ id: TASK-052
 title: 'doku-netbox-sdk v0.1.0: inventory, IPAM and reconciliation as a package'
 summary: Extract the NetBox sync (plan before apply, never deletes, Proxmox observation, allocation checks) into the doku-netbox Python package with a CLI, offline tests, PR CI and a tag release.
 type: task
-status: planned
+status: in-progress
 priority: high
 milestone: M018
 created: 2026-12-04
@@ -22,10 +22,10 @@ verification_commands: []
 evidence: []
 program:
   repo: doku-automation/doku-netbox-sdk
-  stage: planned
-  agent: ''
-  workspace: ''
-  branch: ''
+  stage: implementation
+  agent: task-052-netbox (claude-worker session 5c523fd6)
+  workspace: /srv/agent-work/task-052-netbox
+  branch: task/task-052-netbox
   pr: ''
   ci: none
   artifacts: []

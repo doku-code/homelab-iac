@@ -1,9 +1,9 @@
 ---
 id: TASK-050
 title: 'doku-secrets-sdk v0.1.0: the secret-store client as a package'
-summary: "scripts/secrets.py becomes the doku-secrets Python package with a CLI, offline tests, PR CI and a tag release to the doku-automation PyPI registry."
+summary: scripts/secrets.py becomes the doku-secrets Python package with a CLI, offline tests, PR CI and a tag release to the doku-automation PyPI registry.
 type: task
-status: planned
+status: in-progress
 priority: high
 milestone: M018
 created: 2026-12-04
@@ -22,10 +22,10 @@ verification_commands: []
 evidence: []
 program:
   repo: doku-automation/doku-secrets-sdk
-  stage: planned
-  agent: ''
-  workspace: ''
-  branch: ''
+  stage: implementation
+  agent: task-050-secrets (claude-worker session 77ae1911)
+  workspace: /srv/agent-work/task-050-secrets
+  branch: task/task-050-secrets
   pr: ''
   ci: none
   artifacts: []

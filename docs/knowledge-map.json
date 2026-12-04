@@ -9955,7 +9955,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-050-doku-secrets-sdk-v0-1-0-the-secret-store-client-as-a-package.md",
       "tags": [
         "program"
@@ -10069,7 +10069,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-052-doku-netbox-sdk-v0-1-0-inventory-ipam-and-reconciliation-as.md",
       "tags": [
         "program"
@@ -10183,7 +10183,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-054-renovate-on-k3s-scheduled-cronjob-shared-presets-explicit-on.md",
       "tags": [
         "program"
