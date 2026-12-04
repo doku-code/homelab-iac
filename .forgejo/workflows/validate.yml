@@ -266,6 +266,9 @@ jobs:
       - name: Test fresh stateless Homepage offline
         run: .venv/bin/python tests/homepage.py
 
+      - name: Test Renovate manifests and configuration offline
+        run: .venv/bin/python tests/renovate.py
+
       - name: Parse configuration and check script syntax
         run: .venv/bin/python scripts/check-quality.py
 
