@@ -120,44 +120,64 @@ results, open points). It names the commit convention: Conventional Commits, no 
 `scripts/lead-integrate.sh <worker-ref|branch> [--message M] [--no-push] [--accept-gate-change]
 [--accept-removed-steps]`, run in `~/homelab-iac` on `main`, is the lead's only path to `main` in homelab-iac
 ([TASK-064](../../tasks/TASK-064-enforced-pre-merge-validation-of-homelab-iac-merge-candidate.md)). It stops at the
-first failure, before `main` moves:
+first failure, before `main` moves. **Nothing of the candidate runs as the lead**: no hook, no generator, no script.
 
 1. A fresh worktree under `.local/integrate/` from the current `origin/main`; `git merge --no-ff` of the ref. A
-   conflict stops it and leaves the worktree for the lead. No hook of the candidate ever runs: every git command
-   on the candidate runs with `core.hooksPath=/dev/null`.
-2. A candidate that touches the gate (`scripts/merge-gate*`, `scripts/lead-integrate.sh`,
-   `scripts/install-hooks.sh`, `.githooks/`, the Makefile's `install-hooks` target) is refused unless
-   `--accept-gate-change`; then main's gate runs first and the candidate's second, and both must pass.
-3. `harness docs index` (the lead's own venv). What it writes must lie in the generated-docs allowlist
-   (`docs/home.md`, `docs/hubs/*`, `docs/knowledge-map.*`, `docs/dashboard.md`) and is folded into the merge commit.
-   Candidate code never runs as the lead: `make docs-maps` runs inside the gate.
-4. The merge commit is pushed to `/srv/merge-gate/candidates.git` and gated by **main's trusted copy** of
-   `scripts/merge-gate.sh` and `scripts/merge-gate-steps.py`, copied into `/srv/merge-gate/code.*` (lead-owned, group
-   `claude-gate`, 2750, files 0640, checked with `stat` right before the run, never through a link), as the dedicated
-   account **`claude-gate`**:
-   `sudo -n -u claude-gate env -i PATH=/usr/bin:/bin HOME=<fresh per run> LANG=C.UTF-8 TMPDIR=... MERGE_GATE_...=...
-   /bin/bash --noprofile --norc <code>/merge-gate.sh`. Every `MERGE_GATE_*` option is on that command line; no
-   profile, rc file, exported function or `PYTHONPATH` reaches it. `pkill -KILL -u claude-gate` runs before and after
-   each gate, and the gate refuses to start while any process of the account remains. The run's HOME is removed
-   after a pass and kept (readable as `claude-gate`) after a failure.
-5. Stale docs maps end the gate with exit 3 and a patch (`.local/merge-gate/<sha>.maps.patch`); it is applied only
-   when every path is in the allowlist and it creates, links or re-modes nothing, committed into the merge, and the
-   candidate is gated again.
-6. Only on PASS (a line naming that sha, tree and base, with `tools=verified`): the stamp `.local/merge-gate/<sha>.ok`
-   (sha, tree, the gates' summary lines), a fast-forward of `main`, and `git push origin main` (with `--no-push` the
-   push is left to the lead; the stamp still covers it). While `origin/main` has no gate yet (the integration that
-   introduces it), the candidate's gate runs with a warning and the stamp records `gate=bootstrap`.
+   conflict stops it and leaves the worktree for the lead. Every git command on the candidate runs with
+   `core.hooksPath=/dev/null` and `core.fsmonitor=false`.
+2. A candidate that touches the gate is refused unless `--accept-gate-change`; then main's gate runs first and the
+   candidate's second, and both must pass. The gate is `scripts/merge-gate*`, `scripts/lead-integrate.sh`,
+   `scripts/install-hooks.sh`, `.githooks/`, the Makefile's `install-hooks` target, `harness.yaml` (a change of its
+   `paths` or `documents`, which decide where the harness reads and writes, is named separately) and the workflows
+   the gate does not run (`deploy.yml`, `harness-wiki-publish.yml`, `publish-ci-base.yml`).
+3. The merge commit is pushed to `/srv/merge-gate/candidates.git` and gated by **main's trusted copy** of
+   `scripts/merge-gate.sh`, `scripts/merge-gate-steps.py` and `tools/agent-harness`, copied from `origin/main` into
+   `/srv/merge-gate/code.*` (lead-owned, group `claude-gate`, directories 2750, files 0640; `stat` and `find` check
+   every entry right before the run, and refuse a link). It runs as **`claude-gate`** in a transient system unit:
+
+   ```text
+   sudo -n systemd-run --wait --pipe --collect --quiet --expand-environment=no --unit=merge-gate-<sha>-<label>-...
+     -p User=claude-gate -p Group=claude-gate
+     -p PrivateTmp=yes -p PrivateDevices=yes -p NoNewPrivileges=yes -p RestrictSUIDSGID=yes -p RemoveIPC=yes
+     -p ProtectSystem=strict -p ProtectHome=yes -p ReadWritePaths=/srv/merge-gate/runs/run.<sha>.<label>.<time>.<pid>
+     -p KillMode=control-group -p RuntimeMaxSec=2h -p MemoryMax=8G -p TasksMax=4096 -p UMask=0027
+     -p WorkingDirectory=<run> -p Environment=PATH=/usr/bin:/bin -p Environment=HOME=<run>/home ...
+     -p Environment=MERGE_GATE_...=... /bin/bash --noprofile --norc <code>/merge-gate.sh <candidates.git> <sha>
+   ```
+
+   The unit's environment is exactly that list; nothing of the lead's session reaches it. Only its run directory is
+   writable; it cannot create setuid or setgid files, `/tmp` and `/dev` are private, IPC objects go with it, and the
+   whole cgroup is killed when it ends. The Docker socket is not needed: `docker compose config` works without the
+   daemon. Before and after each run, the gate is refused while a process of `claude-gate` runs or a file of
+   `claude-gate` exists outside `/srv/merge-gate/runs` (`find / /tmp /var/tmp /dev/shm /run -xdev -user
+   claude-gate`). The run directory is removed after a pass and kept after a failure; failed runs and `gate/<sha>`
+   refs older than 14 days are removed by the next integration.
+4. The gate's own step after "Rebuild controller environment" runs main's `harness docs index` and the candidate's
+   `make docs-maps`. Stale generated docs end it with exit 3 and a patch (`.local/merge-gate/<sha>.maps.patch`).
+   The lead checks it with main's parser before `git apply`: only modifications of existing 100644 files that main's
+   harness writes or main's `docs-maps.py` pages name, and new 100644 files under exactly the harness's generated
+   names; any deletion, rename, copy, mode change, link (`120000`), binary or unparsable header is refused. The
+   diffstat is printed and recorded in the stamp; the patch is committed into the merge and the candidate gated again.
+5. Only on PASS (a line naming that sha, tree and base, with `tools=verified`): the stamp `.local/merge-gate/<sha>.ok`
+   (sha, tree, the gates' summary lines, gate changes, changed CI steps, the generated-docs diffstat), a fast-forward
+   of `main`, and `git push origin main` (with `--no-push` the push is left to the lead; the stamp still covers it).
+   While `origin/main` has no gate yet (the integration that introduces it), the candidate's gate and parser run
+   with a warning and the stamp records `gate=bootstrap`.
 
 **The gate** (`scripts/merge-gate.sh <git-dir> <ref>`) checks out the exact commit with its full history in a fresh
 directory, prints its sha and tree, verifies its tools, and runs **every** `run:` step of `validate.yml` and then of
-`harness-docs-validate.yml`, in order, as the parser beside it derives them from the candidate's YAML, plus
-`make docs-maps` right after the controller environment exists. It also plans the base (`origin/main`) with the same
-parser: a run step the candidate removes is printed as `REMOVED RUN STEP` and refused without
-`--accept-removed-steps`; changed steps are listed. It refuses an unlisted workflow that runs on a push, step
-conditions, expressions, unknown actions, workflow `defaults:`, a plan in which nothing ran, and
-`ran + skipped != total`. The only steps it does not run set up the CI machine; each is listed in `SKIPS` keyed on its
+`harness-docs-validate.yml`, in order, as the parser beside it derives them from the candidate's YAML, plus the
+generated-docs step. It also plans the base (`origin/main`) with the same parser: a run step the candidate removes is
+printed as `REMOVED RUN STEP` and refused without `--accept-removed-steps`; a step with the same name and another
+body is printed as `CHANGED RUN STEP` and recorded in the stamp (steps of the same name are compared in order). It
+refuses step conditions, expressions, unknown actions, workflow `defaults:`, a plan in which nothing ran, and
+`ran + skipped != total` (the counts are workflow steps; the gate's own step is not among them). Every other workflow
+is listed in `NOT_GATED` with the triggers it may have (`workflow_dispatch` only; the wiki publication's exact `on:`
+by sha256); an unlisted workflow that runs on `push` (branch globs and negations included), `workflow_run` or
+`schedule` is refused. The only steps it does not run set up the CI machine; each is listed in `SKIPS` keyed on its
 name and the sha256 of its text (`run`/`uses`, `env`, `with`), so an edited install step is refused until the
-trusted table is reviewed. A failing step ends the gate:
+trusted table is reviewed. `python3` is the distribution's, as in CI; the controller step gets the pinned 3.14 by
+name. A failing step ends the gate:
 
 ```text
 merge-gate: FAIL step 5/8 validate.yml: breaks on purpose (exit 3, 0s)
@@ -169,16 +189,16 @@ merge-gate: candidate <sha> tree <tree> NOT validated; work directory kept: <wor
 ```
 
 **The gate's environment** (`ansible/roles/agent_worker`, `tasks/merge_gate.yml`): the system account `claude-gate`
-(own group only, not in `agent-work`, no sudo, password locked, no login shell, no cron or at); its home
-`/var/lib/claude-gate` is root-owned and read-only to it, with per-run homes under `runs/`. The lead reaches it through
-its own operator sudo right, as it reaches `claude-worker`; the role grants no sudo right and proves the lead can.
-Tools come from `/opt/merge-gate-tools` (root-owned), downloaded with the CI pins (gitleaks 8.30.1, Compose 2.39.4
-standalone, terraform 1.16.1, tofu 1.13.9, kubectl 1.35.8, Python 3.14.0); before any step the gate checks every
-archive against its sha256 and every installed file against the archive's content (`TOOLS` in the parser;
-`tests/merge-gate.py` keeps it, the role and `validate.yml` in step). `/srv/agent-work` is 3770 (sticky): a worker
-cannot rename or replace what the lead owns there. The bare repository for verifying a worker's result moves from
-`/srv/agent-work/.lead.git` to `/srv/agent-review/` (lead-owned, group `agent-work`, 2750): workers read it, only
-the lead writes it.
+(own group only, not in `agent-work`, no sudo, password locked, no login shell, no cron or at job); its home
+`/var/lib/claude-gate` is root-owned and read-only to it. The lead starts the unit with its own operator sudo right;
+the role grants no sudo right and proves, with the same unit properties, that the lead can start one as
+`claude-gate`. Tools come from `/opt/merge-gate-tools` (root-owned), downloaded with the CI pins (gitleaks 8.30.1,
+Compose 2.39.4 standalone, terraform 1.16.1, tofu 1.13.9, kubectl 1.35.8, Python 3.14.0) and reinstalled when a pin
+changes (a version marker per tool); before any step the gate checks every archive against its sha256 and every
+installed file against the archive's content (`TOOLS` in the parser; `tests/merge-gate.py` keeps it, the role and
+`validate.yml` in step). `/srv/agent-work` is 3770 (sticky): a worker cannot rename or replace what the lead owns
+there. The bare repository for verifying a worker's result moves from `/srv/agent-work/.lead.git` to
+`/srv/agent-review/` (lead-owned, group `agent-work`, 2750): workers read it, only the lead writes it.
 
 Apply the role on the workstation, check mode first, then for real, then probe:
 
@@ -186,13 +206,15 @@ Apply the role on the workstation, check mode first, then for real, then probe:
 make agent-worker-configure AGENT_WORKER_CONFIGURE_APPROVED=yes AGENT_WORKER_ARGS=--check   # diff only
 make agent-worker-configure AGENT_WORKER_CONFIGURE_APPROVED=yes
 make agent-worker-probe
-sudo -n -u claude-gate /usr/bin/true && id claude-gate   # one group, claude-gate
+id claude-gate                                                 # one group, claude-gate
 git init -q --bare --shared=0640 /srv/agent-review/lead.git   # then re-point worker verification there
 ```
 
-Check mode lists the account, directories and downloads; it skips unpacking, the group and sudo assertions, and
-the lead's sudo proof, which need the real run. Log in again afterwards: `lead-integrate.sh` refuses to run until
-the lead's session is in group `claude-gate`.
+Check mode runs through on a machine without any of it: it reports the account, directories and downloads, prints
+"would install" per tool, and skips what needs the group, the downloads or the account (adding the lead to the
+group, unpacking, the group and sudo assertions, the unit proof). Log in again afterwards: `lead-integrate.sh`
+refuses to run until the lead's session is in group `claude-gate`. A leftover `/var/lib/claude-gate/runs` from the
+previous design is owned by `claude-gate` and makes the gate refuse; remove it.
 
 **The hook.** `make install-hooks` installs a 0755 copy of `origin/main:.githooks/pre-push` into the checkout's
 hooks directory (re-run it after a reviewed change of the hook reaches `origin/main`); it coexists with
@@ -202,6 +224,13 @@ overrides it for an emergency only: the push is printed as bypassed and logged w
 `.local/merge-gate/bypass.log`; record the reason in the task and gate that commit afterwards. The hook is
 **advisory**: `git push --no-verify` or a force push from any other clone skips it. The backstop is Forgejo branch
 protection on `main`.
+
+**Worker clones.** A clone's `.git/config` is the worker's to write, and `safe.directory` lets the lead's git read
+it. `scripts/agent-worker.sh` runs every git command of the lead's in a clone with `core.fsmonitor=false`,
+`core.hooksPath=/dev/null` and `protocol.file.allow=always`; `fetch` refuses, and `agent-worker.sh configs` and the
+probe report, a clone whose config sets an option that runs a program (`core.fsmonitor`, `core.hooksPath`,
+`core.sshCommand`, `core.pager`, `core.editor`, `core.askPass`, `uploadpack.*`, `include.*`, `includeIf.*`,
+`filter.*`, `diff.*.command`, `credential.*` and the like).
 
 ## Session recovery
 
