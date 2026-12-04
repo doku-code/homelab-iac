@@ -73,25 +73,40 @@ def tasks(role_dir, name="main.yml"):
     return load(role_dir / "tasks" / name)
 
 
-def module_args(task_list, module, variables):
-    """Resolved arguments of every run of `module` (conditions applied, loops expanded), in task order."""
+def module_runs(task_list, module, variables):
+    """(task, resolved arguments) of every run of `module` (conditions applied, loops expanded), in task order."""
     found = []
     for task in task_list:
         if module not in task or ("when" in task and not condition(task["when"], variables)):
             continue
         items = resolve(task["loop"], variables) if "loop" in task else [None]
         for item in items:
-            found.append(resolve(task[module], {**variables, "item": item}))
+            found.append((task, resolve(task[module], {**variables, "item": item})))
     return found
 
 
+def module_args(task_list, module, variables):
+    return [args for _, args in module_runs(task_list, module, variables)]
+
+
+def notified(task, handlers):
+    """The handlers a task notifies (task keyword, not a module argument); each must exist in the role."""
+    names = task.get("notify") or []
+    names = [names] if isinstance(names, str) else list(names)
+    missing = [n for n in names if n not in handlers]
+    assert not missing, f"task {task.get('name')!r} notifies unknown handlers {missing}"
+    return sorted(names)
+
+
 def written_files(role, variables):
-    """Every file the role writes: destination -> owner, group, mode, validation, state and content."""
+    """Every file the role writes: destination -> owner, group, mode, validation, state, handlers notified, content."""
+    handlers = {h["name"] for h in load(role / "handlers/main.yml")} if (role / "handlers/main.yml").exists() else set()
     written = {}
     for module in ("ansible.builtin.template", "ansible.builtin.copy", "ansible.builtin.file"):
-        for args in module_args(tasks(role), module, variables):
+        for task, args in module_runs(tasks(role), module, variables):
             dest = args.get("dest") or args["path"]
             entry = {k: args.get(k) for k in ("owner", "group", "mode", "validate", "state")}
+            entry["notify"] = notified(task, handlers)
             if module == "ansible.builtin.template":
                 entry["content"] = (role / "templates" / args["src"]).read_text()
                 entry["content"] = ENV.from_string(entry["content"]).render(**variables)
@@ -174,6 +189,9 @@ def test_nfs_server_files_byte_identical():
     for dest in ("/etc/exports.d/k3s.exports", "/etc/nftables.conf", "/etc/nfs.conf.d/10-homelab.conf"):
         assert new_files[dest]["content"].encode() == old_files[dest]["content"].encode(), dest
     assert "no_root_squash" in new_files["/etc/exports.d/k3s.exports"]["content"]
+    assert {d: e["notify"] for d, e in new_files.items() if e["notify"]} == {
+        "/etc/nfs.conf.d/10-homelab.conf": ["Restart NFS server"], "/etc/exports.d/k3s.exports": ["Reload exports"],
+        "/etc/nftables.conf": ["Reload firewall"]}, "each written file triggers its own handler"
 
     # Disk check, filesystem, mount, packages, services: same arguments, same handlers.
     for module in ("ansible.builtin.stat", "community.general.filesystem", "ansible.posix.mount",
