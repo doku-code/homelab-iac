@@ -29,7 +29,7 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 | M017 | active | high | [Engineering infrastructure: Forgejo organizations, package publication, Renovate and Plane](../milestones/M017-engineering-infrastructure-forgejo-organizations-package-pub.md) | in-progress: 5 | Program M02: organizations and repository conventions, native package publication from CI, Renovate proposing pull requests, Plane operational with API-driven task management. |
 | M018 | active | high | [Automation SDK foundation](../milestones/M018-automation-sdk-foundation.md) | cancelled: 1, completed: 2, in-progress: 3 | Program M03: independently versioned secrets and NetBox SDKs, reusable OpenTofu modules, an Ansible collection, a reusable automation runtime and a deployment engine. |
 | M019 | active | high | [First operational workflow: a disposable Linux VM end to end](../milestones/M019-first-operational-workflow-a-disposable-linux-vm-end-to-end.md) | in-progress: 1 | Program M04: one documented CLI (later Windmill) provisions a disposable VM with inventory-based allocation, Phase credentials, OpenTofu, Ansible, monitoring and post-deployment verification. |
-| M023 | active | critical | [P0 storage: backup-pool, Proxmox Backup Server, shared installation media, Garage and centralized data services](../milestones/M023-p0-storage-backup-pool-proxmox-backup-server-shared-installa.md) | in-progress: 2, planned: 10 | backup-pool carries the PBS datastore, shared Proxmox installation media and Garage S3; data services centralized, PostgreSQL first; backups proven by restores. |
+| M023 | active | critical | [P0 storage: backup-pool, Proxmox Backup Server, shared installation media, Garage and centralized data services](../milestones/M023-p0-storage-backup-pool-proxmox-backup-server-shared-installa.md) | completed: 2, in-progress: 3, planned: 7 | backup-pool carries the PBS datastore, shared Proxmox installation media and Garage S3; data services centralized, PostgreSQL first; backups proven by restores. |
 | M011 | planned | medium | [Ceph and infrastructure expansion](../milestones/M011-ceph-and-expansion.md) | none | With enough hosts and NVMe devices, Ceph (RBD, CephFS) provides distributed storage through CSI, selected PVCs migrate to it and PostgreSQL replicas spread across hosts. |
 | M012 | planned | medium | [Backups and finalization](../milestones/M012-backups-and-finalization.md) | planned: 3 | Persistent data is inventoried and backed up to TrueNAS with tested, database-aware restores, and the obsolete infrastructure is retired. |
 | M020 | planned | high | [Independent sandbox consumer](../milestones/M020-independent-sandbox-consumer.md) | planned: 1 | Program M05: a separate infrastructure repository consumes only published SDK artifacts, never homelab-iac internals. |
@@ -71,8 +71,9 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 | TASK-062 | in-progress | medium | M017 | [Service integration contract: Homepage, catalog and platform integration for every deployed service](../tasks/TASK-062-service-integration-contract-homepage-catalog-and-platform-i.md) | Every deployed service gets its Homepage entry, DNS, TLS, auth, Phase, NetBox, monitoring, backup and documentation integrations, checked by a test; Plane and Renovate first |
 | TASK-063 | in-progress | medium | M018 | [doku-plane 0.2.0: orchestration capabilities of the Plane SDK](../tasks/TASK-063-doku-plane-0-2-0-orchestration-capabilities-of-the-plane-sdk.md) | Ready-work queries, assignment labels, comments, guarded state and priority transitions, modules and cycles, field ownership and conflict detection; reviewed release. |
 | TASK-064 | in-progress | medium | M016 | [Enforced pre-merge validation of homelab-iac merge candidates](../tasks/TASK-064-enforced-pre-merge-validation-of-homelab-iac-merge-candidate.md) | One lead integration command runs the complete Validate suite on the exact merge candidate and refuses to merge or push on any failure; a pre-push hook enforces it for main. |
-| TASK-065 | in-progress | critical | M023 | [Storage foundation on backup-pool: datasets, zvols and quotas as code, capacity monitoring](../tasks/TASK-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas.md) | TrueNAS datasets, zvols, quotas and NFS shares described as files with plan/apply over the supported API; backup-pool laid out as allocated; capacity alerts. |
-| TASK-069 | in-progress | high | M023 | [Data-service audit and the PostgreSQL-first contract: inventory, ADR, validation of new deployments](../tasks/TASK-069-data-service-audit-and-the-postgresql-first-contract-invento.md) | Every database, cache, broker and object store in the homelab inventoried; a PostgreSQL-first, centralized data-service ADR; a test that refuses unapproved bundled data services. |
+| TASK-066 | in-progress | critical | M023 | [Proxmox Backup Server on TrueNAS through IaC: datastore, retention, verification, Proxmox registration, restore test](../tasks/TASK-066-proxmox-backup-server-on-truenas-through-iac-datastore-reten.md) | A PBS VM on TrueNAS from code, its datastore on a backup-pool zvol, schedules and retention for every recovery-critical guest, registered on the cluster, proven by a real restore. |
+| TASK-067 | in-progress | high | M023 | [Shared Proxmox installation media on TrueNAS NFS: storage on every node, audit and consolidation, consumers](../tasks/TASK-067-shared-proxmox-installation-media-on-truenas-nfs-storage-on.md) | One NFS dataset on backup-pool holds ISOs, templates, import images and snippets for every Proxmox node; existing copies audited and consolidated; provisioning consumes it. |
+| TASK-068 | in-progress | high | M023 | [Garage on TrueNAS: s3.doku-lab.net, scoped buckets and keys, compatibility and negative-access tests](../tasks/TASK-068-garage-on-truenas-s3-doku-lab-net-scoped-buckets-and-keys-co.md) | Garage from the TrueNAS catalog as code, data and metadata on backup-pool datasets, TLS endpoint s3.doku-lab.net, one bucket and key per consumer, proven by S3 and negative-access tests. |
 | TASK-019 | blocked | high | M008 | [Phase on k3s with the shared PostgreSQL and migration from Infisical](../tasks/TASK-019-phase-on-k3s-with-the-shared-postgresql-and-migration-from-i.md) | Phase Console v2.79.0 runs on k3s with its database on the shared PostgreSQL; scripts/secrets.py selects the store, migrates and verifies; cutover waits for the operator's Phase account. |
 | TASK-030 | blocked | medium | M013 | [NetBox as the full inventory: real hardware, ports, cables, guests and diagram plugins](../tasks/TASK-030-netbox-as-the-full-inventory-real-hardware-ports-cables-gues.md) | NetBox holds named hardware models, ports, hardware facts, the cables the switch announces and what every guest is, draws diagrams through plugins, and the roots check their plans against it. |
 | TASK-040 | blocked | medium | M010 | [Home Assistant OS on pve-management: a dedicated VM for home automation](../tasks/TASK-040-home-assistant-os-on-pve-management-a-dedicated-vm-for-home.md) | home-assistant-01 (VM 390, 192.168.0.91) from the pinned HAOS image, OpenTofu root, DNS name, Homepage, monitoring, NetBox |
@@ -83,9 +84,6 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 | TASK-011 | planned | medium | M012 | [SOPS + age bootstrap secrets](../tasks/TASK-011-sops-age-bootstrap-secrets.md) | Introduce .sops.yaml, an encrypted secrets/bootstrap/ file for the Proxmox token and SSH material, and decryption in Ansible/OpenTofu workflows. |
 | TASK-012 | planned | medium | M012 | [Independent bootstrap and recovery runbook](../tasks/TASK-012-bootstrap-and-recovery-runbook.md) | Write and exercise the runbook that rebuilds the management VM from a clean workstation. |
 | TASK-059 | planned | medium | M020 | [Independent sandbox consumer repository using only published artifacts](../tasks/TASK-059-independent-sandbox-consumer-repository-using-only-published.md) | doku-platform/dokulab-sandbox provisions and configures disposable resources with pinned SDK packages and module tags, without importing homelab-iac. |
-| TASK-066 | planned | critical | M023 | [Proxmox Backup Server on TrueNAS through IaC: datastore, retention, verification, Proxmox registration, restore test](../tasks/TASK-066-proxmox-backup-server-on-truenas-through-iac-datastore-reten.md) | A PBS VM on TrueNAS from code, its datastore on a backup-pool zvol, schedules and retention for every recovery-critical guest, registered on the cluster, proven by a real restore. |
-| TASK-067 | planned | high | M023 | [Shared Proxmox installation media on TrueNAS NFS: storage on every node, audit and consolidation, consumers](../tasks/TASK-067-shared-proxmox-installation-media-on-truenas-nfs-storage-on.md) | One NFS dataset on backup-pool holds ISOs, templates, import images and snippets for every Proxmox node; existing copies audited and consolidated; provisioning consumes it. |
-| TASK-068 | planned | high | M023 | [Garage on TrueNAS: s3.doku-lab.net, scoped buckets and keys, compatibility and negative-access tests](../tasks/TASK-068-garage-on-truenas-s3-doku-lab-net-scoped-buckets-and-keys-co.md) | Garage from the TrueNAS catalog as code, data and metadata on backup-pool datasets, TLS endpoint s3.doku-lab.net, one bucket and key per consumer, proven by S3 and negative-access tests. |
 | TASK-070 | planned | high | M023 | [Backup and recovery integration: PostgreSQL, Plane, Forgejo, Phase, Authentik, Vaultwarden, NetBox, state](../tasks/TASK-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha.md) | Native, application-consistent backups of the critical services into Garage or PBS, each with a verified restore, an independent recovery path for keys, and the shared failure domain documented. |
 | TASK-071 | planned | medium | M023 | [Object-storage consolidation: Plane's bundled MinIO and other S3 consumers move to Garage](../tasks/TASK-071-object-storage-consolidation-plane-s-bundled-minio-and-other.md) | Per consumer: compatibility, backup, bucket and key, migration, integrity check, configuration, functional check, rollback; old storage retired only after verification. |
 | TASK-072 | planned | low | M023 | [Central Valkey for k3s applications: NetBox and Plane leave their own instances](../tasks/TASK-072-central-valkey-for-k3s-applications-netbox-and-plane-leave-t.md) | One Valkey in k3s with an ACL user per application; NetBox's queue and cache and Plane's cache move to it, or a recorded incompatibility keeps an application instance. |
@@ -122,6 +120,8 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 | TASK-050 | completed | high | M018 | [doku-secrets-sdk v0.1.0: the secret-store client as a package](../tasks/TASK-050-doku-secrets-sdk-v0-1-0-the-secret-store-client-as-a-package.md) | scripts/secrets.py becomes the doku-secrets Python package with a CLI, offline tests, PR CI and a tag release to the doku-automation PyPI registry. |
 | TASK-051 | completed | high | M021 | [homelab-iac adopts doku-secrets: scripts/secrets.py becomes a thin consumer of the pinned package](../tasks/TASK-051-homelab-iac-adopts-doku-secrets-scripts-secrets-py-becomes-a.md) | homelab-iac installs doku-secrets at an exact version from the private registry and keeps its command line and Make targets working unchanged. |
 | TASK-060 | completed | medium | M018 | [Ansible collection doku.infra: generic roles as a versioned collection](../tasks/TASK-060-ansible-collection-doku-infra-generic-roles-as-a-versioned-c.md) | Generic roles move to the doku.infra collection with environment values out of defaults, tests and a release. |
+| TASK-065 | completed | critical | M023 | [Storage foundation on backup-pool: datasets, zvols and quotas as code, capacity monitoring](../tasks/TASK-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas.md) | TrueNAS datasets, zvols, quotas and NFS shares described as files with plan/apply over the supported API; backup-pool laid out as allocated; capacity alerts. |
+| TASK-069 | completed | high | M023 | [Data-service audit and the PostgreSQL-first contract: inventory, ADR, validation of new deployments](../tasks/TASK-069-data-service-audit-and-the-postgresql-first-contract-invento.md) | Every database, cache, broker and object store in the homelab inventoried; a PostgreSQL-first, centralized data-service ADR; a test that refuses unapproved bundled data services. |
 | TASK-002 | cancelled | critical | M000 | [Live read-only inventory of Proxmox hosts, guests and storage](../tasks/TASK-002-live-proxmox-inventory.md) | Verify hosts, cluster membership, VMs/LXCs, storage and capacity on every node; correct the legacy inventory. |
 | TASK-052 | cancelled | high | M018 | [doku-netbox-sdk v0.1.0: inventory, IPAM and reconciliation as a package](../tasks/TASK-052-doku-netbox-sdk-v0-1-0-inventory-ipam-and-reconciliation-as.md) | Extract the NetBox sync (plan before apply, never deletes, Proxmox observation, allocation checks) into the doku-netbox Python package with a CLI, offline tests, PR CI and a tag release. |
 
@@ -150,7 +150,7 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 | ADR-019 | accepted | [Cilium is the pod network of the k3s cluster: native routing, kube-proxy replaced, installed by the k3s role](decisions/ADR-019-cilium-is-the-pod-network-of-the-k3s-cluster-native-routing.md) | k3s | Cilium 1.20 replaces Flannel, k3s' policy controller and kube-proxy on doku-lab; the k3s role owns the chart, Argo CD only what needs a working network |
 | ADR-020 | accepted | [Recovery-critical services run on their own guests outside k3s, behind an edge proxy pair](decisions/ADR-020-recovery-critical-services-run-on-their-own-guests-outside-k.md) | platform | Phase, observability, Forgejo, Authentik and Vaultwarden move to one guest each on Proxmox; an edge proxy pair with a shared address fronts every name outside k3s; Traefik in k3s keeps the names of k3s applications. Narrows ADR-011. |
 | ADR-021 | accepted | [Autonomous engineering program: standing authorization, approval boundaries and repository organizations](decisions/ADR-021-autonomous-engineering-program-standing-authorization-approv.md) | program | The lead session runs the DokuLab program under a standing authorization with a short operator decision list; SDKs in doku-automation, platform in doku-platform; homelab-iac stays the consumer. |
-| ADR-022 | proposed | [Plane owns the work state of program tasks; Git keeps their definition (proposal)](decisions/ADR-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d.md) | plane | Proposal: Plane owns the work state of program tasks (sync with create-only state); tasks/ keeps definition, evidence and the program block. |
+| ADR-022 | proposed | [Plane owns the work state of program tasks; Git keeps their definition (proposal)](decisions/ADR-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d.md) | plane | Proposal: Plane owns the work state of program tasks under a guard; tasks/ keeps definition and evidence; work may start in Plane and be promoted; workers act only through the lead's broker. |
 | ADR-023 | accepted | [Data services: PostgreSQL first on the shared cluster, Garage for S3, centralized caches and brokers, explicit exceptions](decisions/ADR-023-data-services-postgresql-first-on-the-shared-cluster-garage.md) | data-services | Applications use the shared PostgreSQL, Garage and central caches and brokers; a bundled data server needs a listed exception with reason and task; embedded engines are fine. |
 
 ## External references
@@ -185,6 +185,12 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 |----|------|--------|---------|-------|
 | REF-wiki-js-3-4-requirements-container-settings-and-migration-fr | library-reference | current | 3.4.0 | [Wiki.js 3.4: requirements, container settings and migration from 2.x](reference/external/wiki-js-3-4-requirements-container-settings-and-migration-fr.md) |
 
+### Windmill (Community Edition), VictoriaMetrics
+
+| ID | Type | Status | Version | Title |
+|----|------|--------|---------|-------|
+| REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet | api-reference | current | Windmill 1.864.1 | [Windmill 1.864 schedule failure handling and the VictoriaMetrics import API](reference/external/windmill-1-864-schedule-failure-handling-and-the-victoriamet.md) |
+
 ## Documents by type
 
 ### Project overview
@@ -211,6 +217,7 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 ### Guide
 
 - **GUIDE-adding-a-service** [Adding a service](guides/adding-a-service.md) (current) `guide, service, homepage` — Where a new service's deployment goes, and the service integration contract as the checklist its change and its task must meet
+- **GUIDE-agent-worker-rules** [Worker rules: how a delegated worker discovers work, reports and acknowledges](guides/agent-worker-rules.md) (current) `guide, agents, orchestration, plane` — The working rules every worker brief includes: no credentials, plane-task.py mine and report through the broker, inbox and ack, discoveries never pull a worker off its assignment.
 - **GUIDE-charcoal-titanium-the-shared-design-system-and-each-service** [Charcoal Titanium: the shared design system and each service's theme adapter](guides/charcoal-titanium-the-shared-design-system-and-each-service.md) (current) `guide, theme, design-system` — The design tokens, the preview, what each service takes from them and how, how to change, deploy and undo a theme.
 - **GUIDE-disposable-vm** [Disposable VM: one command for a verified, monitored Linux VM on pve-lab, and its removal](guides/disposable-vm.md) (current) `guide, disposable-vm, opentofu, ansible, netbox` — How make disposable-vm-up|down|list|check claim a NetBox slot, plan and guard one VM, apply, configure and verify it, and remove it again; exit codes, state, guards and recovery.
 - **GUIDE-engineering-orchestration** [Engineering orchestration: lead session, delegated agents, program backlog and recovery](guides/engineering-orchestration.md) (current) `guide, agents, orchestration, claude-code` — How the lead Claude Code session delegates, isolates and tracks work across repositories, how many agents run at once, what a worker may touch, and how a resumed session reconciles state.
@@ -230,9 +237,9 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 - **GUIDE-map-operations** [Operations](hubs/operations.md) (current) `map, operations` — Day-to-day procedures: where the commands are, how to take a host down, what is known to be broken.
 - **GUIDE-map-services** [Service catalog](hubs/service-catalog.md) (current) `map, services, k3s` — Every service of the platform: its site, where it runs, what signs people in and where its data lives.
 - **GUIDE-media-stack** [Media services: Jellyfin, Seerr, Radarr, Sonarr and Prowlarr, one container each on pve-infra](guides/media-stack.md) (current) `guide, media, jellyfin, lxc` — What runs where, how a request travels, how the NAS is protected, and how to operate, test, back up and restore the media services.
-- **GUIDE-plane** [Plane Community Edition on k3s: deployment, sign-in, backups and operation](guides/plane.md) (current) `guide, plane, k3s, argocd` — How Plane CE runs in k3s (chart plane-ce, shared PostgreSQL, bundled Valkey, RabbitMQ and MinIO), its deployment, local accounts, backups, and the one-way sync of the program tasks.
+- **GUIDE-plane** [Plane Community Edition on k3s: deployment, sign-in, backups and operation](guides/plane.md) (current) `guide, plane, k3s, argocd` — Plane CE in k3s: deployment, sign-in, backups, and the program in Plane: projects, states, ownership, reconciliation, events, the worker broker, messages, promotion, recovery.
 - **GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move** [PostgreSQL major-version upgrade: how the shared cluster moves to a new version and back](guides/postgresql-major-version-upgrade-how-the-shared-cluster-move.md) (current) `guide, postgresql, patroni, upgrade` — What make postgresql-upgrade does, what it leaves behind, how to go back, and what the move from 17 to 18 on 2026-11-27 showed.
-- **GUIDE-truenas-metrics-alerts-and-apps-as-files** [TrueNAS: metrics, alerts and apps as files](guides/truenas-metrics-alerts-and-apps-as-files.md) (current) `guide` — How the NAS is watched and how its apps are described, compared and applied from the repository
+- **GUIDE-truenas-metrics-alerts-and-apps-as-files** [TrueNAS: metrics, alerts, apps and storage as files](guides/truenas-metrics-alerts-and-apps-as-files.md) (current) `guide` — How the NAS is watched, and how its apps and its datasets, zvols and NFS shares are described, compared and applied from the repository
 
 ### Project reference
 
@@ -247,7 +254,7 @@ _No commit records. Generate with `harness history sync`._
 - **access**: TASK-007
 - **adguard**: TASK-022
 - **age**: ADR-004, TASK-011
-- **agents**: ADR-021, GUIDE-engineering-orchestration, M016, TASK-047, TASK-048
+- **agents**: ADR-021, GUIDE-agent-worker-rules, GUIDE-engineering-orchestration, M016, TASK-047, TASK-048
 - **alloy**: TASK-020
 - **ansible**: GUIDE-disposable-vm, GUIDE-map-deployment, TASK-009, TASK-014, TASK-015, TASK-017, TASK-018
 - **architecture**: ARCH-data-services, ARCH-dokulab-program, ARCH-platform, GUIDE-map-architecture
@@ -286,7 +293,7 @@ _No commit records. Generate with `harness history sync`._
 - **documentation**: TASK-029, TASK-035
 - **edge**: ADR-020, M015, TASK-042, TASK-043, TASK-044, TASK-045, TASK-046
 - **etcd**: TASK-018, TASK-021
-- **external**: REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-garage-v2-admin-api, REF-helm-charts-bundled-data-services, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr
+- **external**: REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-garage-v2-admin-api, REF-helm-charts-bundled-data-services, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet
 - **flux**: ADR-006
 - **forgejo**: ADR-014, ADR-021, ARCH-dokulab-program, GUIDE-map-ci-cd, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, TASK-014
 - **forward-auth**: TASK-027
@@ -294,7 +301,7 @@ _No commit records. Generate with `harness history sync`._
 - **gitops**: ADR-005, TASK-024
 - **gpu**: TASK-028
 - **grafana**: TASK-020, TASK-026, TASK-046
-- **guide**: GUIDE-adding-a-service, GUIDE-charcoal-titanium-the-shared-design-system-and-each-service, GUIDE-disposable-vm, GUIDE-engineering-orchestration, GUIDE-garage, GUIDE-handoff, GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest, GUIDE-media-stack, GUIDE-plane, GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move, GUIDE-truenas-metrics-alerts-and-apps-as-files
+- **guide**: GUIDE-adding-a-service, GUIDE-agent-worker-rules, GUIDE-charcoal-titanium-the-shared-design-system-and-each-service, GUIDE-disposable-vm, GUIDE-engineering-orchestration, GUIDE-garage, GUIDE-handoff, GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest, GUIDE-media-stack, GUIDE-plane, GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move, GUIDE-truenas-metrics-alerts-and-apps-as-files
 - **handoff**: GUIDE-handoff
 - **hardware**: ADR-018, DOC-infrastructure-inventory, INV-new-proxmox-cluster-inventory, TASK-030
 - **harness**: TASK-001
@@ -337,7 +344,7 @@ _No commit records. Generate with `harness history sync`._
 - **observability**: TASK-020, TASK-031, TASK-034, TASK-046
 - **opentofu**: ADR-003, GUIDE-disposable-vm, GUIDE-map-deployment, TASK-006, TASK-008, TASK-014, TASK-015, TASK-017, TASK-018
 - **operations**: GUIDE-map-operations
-- **orchestration**: ADR-021, GUIDE-engineering-orchestration, M016, TASK-047
+- **orchestration**: ADR-021, GUIDE-agent-worker-rules, GUIDE-engineering-orchestration, M016, TASK-047
 - **overview**: DOC-project-overview
 - **ownership**: ADR-022
 - **packages**: ADR-021, ARCH-dokulab-program, M016
@@ -346,7 +353,7 @@ _No commit records. Generate with `harness history sync`._
 - **performance**: INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, TASK-028
 - **phase**: ADR-004, GUIDE-map-identity, REF-helm-charts-bundled-data-services, TASK-019, TASK-043
 - **plan**: INV-pve-management-bootstrap
-- **plane**: ADR-022, ARCH-dokulab-program, GUIDE-plane
+- **plane**: ADR-022, ARCH-dokulab-program, GUIDE-agent-worker-rules, GUIDE-plane
 - **planning**: M000, TASK-005
 - **platform**: ARCH-platform
 - **podman**: TASK-044
@@ -360,7 +367,7 @@ _No commit records. Generate with `harness history sync`._
 - **rebuild**: ARCH-platform, DOC-project-overview
 - **recovery**: ADR-020, M015, M023, TASK-004, TASK-012, TASK-042, TASK-043, TASK-044, TASK-045, TASK-046
 - **redis**: ADR-023, ARCH-data-services
-- **reference**: DOC-infrastructure-inventory, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-garage-v2-admin-api, REF-helm-charts-bundled-data-services, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr
+- **reference**: DOC-infrastructure-inventory, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-garage-v2-admin-api, REF-helm-charts-bundled-data-services, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet
 - **renovate**: ARCH-dokulab-program
 - **repository**: TASK-001
 - **roadmap**: GUIDE-map-history, M002, M003, M004, M005, M006, M007, M008, M009, M010, M011, M012, M013, M014
@@ -422,6 +429,7 @@ _No commit records. Generate with `harness history sync`._
 - **Helm charts, TrueNAS apps, Phase**: REF-helm-charts-bundled-data-services
 - **NetBox**: REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll
 - **Wiki.js**: REF-wiki-js-3-4-requirements-container-settings-and-migration-fr
+- **Windmill (Community Edition), VictoriaMetrics**: REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet
 
 ## Broken references
 

@@ -3,7 +3,7 @@ id: TASK-067
 title: 'Shared Proxmox installation media on TrueNAS NFS: storage on every node, audit and consolidation, consumers'
 summary: One NFS dataset on backup-pool holds ISOs, templates, import images and snippets for every Proxmox node; existing copies audited and consolidated; provisioning consumes it.
 type: task
-status: planned
+status: in-progress
 priority: high
 milestone: M023
 created: 2026-12-04
@@ -24,10 +24,10 @@ verification_commands: []
 evidence: []
 program:
   repo: homelab-iac
-  stage: planned
-  agent: none
-  workspace: ''
-  branch: ''
+  stage: implementation
+  agent: task-067-media (claude-worker, claude-opus-5-5, medium)
+  workspace: /srv/agent-work/task-067-media
+  branch: task/task-067-media
   pr: ''
   ci: none
   artifacts: []

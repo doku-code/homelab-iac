@@ -851,64 +851,128 @@ disposable-vm-list:
 	$(DOKU_SECRETS) run /netbox -- $(DISPOSABLE_VM) list
 
 # ─────────────────────────────────────────────
-# Program tasks in Plane (TASK-056): scripts/plane-sync.py turns the tasks/ program blocks into doku-plane's items
-# file; doku-plane (requirements-doku.txt) plans or applies it to the project HOMEL. One-way: tasks/ is authoritative,
-# so the state and the labels in the owned namespaces are overwritten by every apply (--state-policy own) until an
-# ADR moves state ownership to Plane. PLANE_API_KEY comes from Phase /plane through doku-secrets, in the
-# environment only. Runs are serialised by a lock (two concurrent applies could create an item twice).
+# Program tasks in Plane (TASK-056): scripts/plane-sync.py derives the desired Plane document from tasks/ and
+# milestones/ (states, milestone modules, items) and reconciles project HOMEL through the doku-plane SDK
+# (scripts/plane_api.py, the only module that calls it). PLANE_OWNERSHIP=git (default until ADR-022's switch) sets
+# state and priority from Git as before; plane guards the state and sets the priority only at creation.
+# scripts/plane-board.py reads the board against the worker sessions; scripts/plane-task.py sends the
+# orchestration events. PLANE_API_KEY comes from Phase /plane through doku-secrets, in the environment only.
+# Local runs are serialised by a lock and refused while the Windmill schedule is enabled.
 # Guide: docs/guides/plane.md "Program tasks in Plane".
 # ─────────────────────────────────────────────
-DOKU_PLANE ?= $(VENV)/bin/doku-plane
 PLANE_SYNC := $(VENV)/bin/python scripts/plane-sync.py
-# := not ?=: doku-plane itself reads PLANE_URL and PLANE_WORKSPACE, so a value left exported in the shell must not
-# retarget a run; a command-line override (make … PLANE_PROJECT=X) still applies.
+PLANE_BOARD := $(VENV)/bin/python scripts/plane-board.py
+PLANE_TASK := $(VENV)/bin/python scripts/plane-task.py
+# := not ?=: a value left exported in the shell must not retarget a run (doku-plane itself reads PLANE_URL and
+# PLANE_WORKSPACE); a command-line override (make … PLANE_PROJECT=X) still applies.
 PLANE_URL := https://plane.doku-lab.net
 PLANE_WORKSPACE := homelab-iac
 PLANE_PROJECT := HOMEL
 # Fixed forever after the first apply: it is how the sync recognises its items (namespaced by repository).
 PLANE_SYNC_SOURCE := homelab-iac/tasks
-PLANE_SYNC_ITEMS := .local/plane-sync/items.json
-# plane-sync-items writes here, never the file a locked plan or apply is reading.
+# Who owns state and priority (ADR-022): git until the switch, then plane. := for the same reason as the targets.
+PLANE_OWNERSHIP := git
+PLANE_SYNC_REPORT := .local/plane-sync/report.json
+# plane-sync-items writes here, never a file a locked run is reading.
 PLANE_SYNC_PREVIEW := .local/plane-sync/preview.json
 PLANE_SYNC_LOCK := .local/plane-sync.lock
 PLANE_SYNC_LOCK_WAIT ?= 300
 # Operator input reaches the recipes only as quoted environment variables, checked whole by bash before use.
-export PLANE_URL PLANE_WORKSPACE PLANE_PROJECT PLANE_SYNC_LOCK_WAIT
-PLANE_SYNC_FLAGS := --items $(PLANE_SYNC_ITEMS) --url "$$PLANE_URL" --workspace "$$PLANE_WORKSPACE" \
-	--project "$$PLANE_PROJECT" --external-source $(PLANE_SYNC_SOURCE) --owned-label-prefix repo: --owned-label-prefix stage: \
-	--owned-label-prefix milestone: --state-policy own --create-labels
-# $(1): plan or apply. The lock (fd 9, inherited) is held from writing the items file to the end of doku-plane.
-define PLANE_SYNC_RUN
+export PLANE_URL PLANE_WORKSPACE PLANE_PROJECT PLANE_OWNERSHIP PLANE_SYNC_LOCK PLANE_SYNC_LOCK_WAIT PLANE_SYNC_LOCAL
+PLANE_SYNC_FLAGS := --url "$$PLANE_URL" --workspace "$$PLANE_WORKSPACE" --project "$$PLANE_PROJECT" \
+	--source $(PLANE_SYNC_SOURCE) --ownership "$$PLANE_OWNERSHIP" --report $(PLANE_SYNC_REPORT)
+define PLANE_INPUT_CHECK
 	@[[ "$$PLANE_URL" =~ ^https://[a-z0-9.-]+(:[0-9]{1,5})?$$ ]] || { echo "PLANE_URL is https://<host>, without a path" >&2; exit 1; }
 	@[[ "$$PLANE_WORKSPACE" =~ ^[a-z0-9][a-z0-9_-]{0,47}$$ ]] || { echo "PLANE_WORKSPACE is a workspace slug" >&2; exit 1; }
 	@[[ "$$PLANE_PROJECT" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$$ ]] || { echo "PLANE_PROJECT is a project identifier, e.g. HOMEL" >&2; exit 1; }
+	@[[ "$$PLANE_OWNERSHIP" =~ ^(git|plane)$$ ]] || { echo "PLANE_OWNERSHIP is git or plane" >&2; exit 1; }
 	@[[ "$$PLANE_SYNC_LOCK_WAIT" =~ ^[0-9]{1,4}$$ ]] || { echo "PLANE_SYNC_LOCK_WAIT is seconds" >&2; exit 1; }
-	@mkdir -p $(dir $(PLANE_SYNC_ITEMS))
-	set -euo pipefail; exec 9>>$(PLANE_SYNC_LOCK); \
-	flock -w "$$PLANE_SYNC_LOCK_WAIT" 9 || { echo "another plane-sync run holds $(PLANE_SYNC_LOCK)" >&2; exit 1; }; \
-	$(PLANE_SYNC) --output $(PLANE_SYNC_ITEMS); \
-	$(DOKU_SECRETS) run /plane -- $(DOKU_PLANE) $(1) $(PLANE_SYNC_FLAGS)
+endef
+# $(1): empty (dry run) or --apply; $(2): the store paths. The script takes the writer lock PLANE_SYNC_LOCK itself (scripts/plane_lock.py,
+# shared with plane-task.py and the broker), waiting PLANE_SYNC_LOCK_WAIT seconds.
+define PLANE_SYNC_RUN
+	$(PLANE_INPUT_CHECK)
+	@mkdir -p $(dir $(PLANE_SYNC_REPORT))
+	$(DOKU_SECRETS) run $(2) -- $(PLANE_SYNC) reconcile $(1) $(PLANE_SYNC_FLAGS)
 endef
 
-.PHONY: plane-sync-check plane-sync-items plane-sync-plan plane-sync-apply
+.PHONY: plane-sync-check plane-contract-check plane-sync-items plane-sync-plan plane-sync-apply plane-board plane-task-replay \
+	plane-broker plane-broker-install plane-trusted-ids
 
-# Offline only: mapping, determinism, the package's validation, Make guards; nothing contacted.
+# Offline only: mapping, state table, determinism, the SDK adapter against a fake SDK, events, board drift, Make
+# guards; nothing contacted.
 plane-sync-check:
 	$(VENV)/bin/python tests/plane-sync.py
+	$(VENV)/bin/python tests/plane-orchestration.py
+	$(VENV)/bin/python tests/plane-broker.py
 
-# Offline: write a preview of the items file (not the one plan and apply use, so no lock); prints the item count
-# and the state and label distribution.
+# Contract: scripts/plane_api.py and plane_broker.py against the pinned doku-plane release (requirements-doku.txt,
+# --require-hashes) in .local/plane-contract/venv, with the SDK's own fake Plane (tests/fakeplane.py, read from the
+# pinned sdist, hash checked) on a loopback port. Reads the DokuLab index (anonymous) and the public one (nh3 and
+# lxml at the versions Plane pins, PyYAML); offline with DOKU_PLANE_DIST=<a directory with the release's wheel and
+# sdist> (the hashes are checked all the same). The public dependencies are hash-pinned too
+# (tests/requirements-plane-contract.txt). Nothing else is contacted.
+DOKU_PLANE_DIST ?=
+PLANE_CONTRACT_DIR := .local/plane-contract
+PLANE_CONTRACT_VENV := $(PLANE_CONTRACT_DIR)/venv
+plane-contract-check:
+	rm -rf $(PLANE_CONTRACT_DIR) && mkdir -p $(PLANE_CONTRACT_DIR)
+	python3 scripts/doku-pin.py requirement doku-plane > $(PLANE_CONTRACT_DIR)/requirements.txt
+	python3 scripts/doku-pin.py sdist-member doku-plane tests/fakeplane.py $(PLANE_CONTRACT_DIR)/fake \
+	  $(if $(DOKU_PLANE_DIST),--dist "$(DOKU_PLANE_DIST)")
+	"$(CONTROLLER_PYTHON)" -m venv $(PLANE_CONTRACT_VENV)
+	$(PLANE_CONTRACT_VENV)/bin/python -m pip install --quiet --disable-pip-version-check --require-hashes --no-deps \
+	  $(if $(DOKU_PLANE_DIST),--no-index --find-links "$(DOKU_PLANE_DIST)") -r $(PLANE_CONTRACT_DIR)/requirements.txt
+	$(PLANE_CONTRACT_VENV)/bin/python -m pip install --quiet --disable-pip-version-check --require-hashes --no-deps \
+	  -r tests/requirements-plane-contract.txt
+	PLANE_CONTRACT_REQUIRED=yes DOKU_PLANE_FAKEPLANE="$(CURDIR)/$(PLANE_CONTRACT_DIR)/fake" \
+	  $(PLANE_CONTRACT_VENV)/bin/python tests/plane-contract.py
+
+# Offline: write a preview of the desired document (no lock); prints the counts and the state distribution.
 plane-sync-items:
 	@mkdir -p $(dir $(PLANE_SYNC_PREVIEW))
 	$(PLANE_SYNC) --output $(PLANE_SYNC_PREVIEW)
 
-# Read-only against Plane: the operations an apply would run, as JSON.
+# Read-only against Plane: the reconciliation's operations, drift and conflicts, as JSON (also in the report file).
 plane-sync-plan:
-	$(call PLANE_SYNC_RUN,plan)
+	$(call PLANE_SYNC_RUN,,/plane)
 
 plane-sync-apply:
 	@test "$(PLANE_SYNC_APPROVED)" = yes || (echo "Writing the program tasks to Plane needs PLANE_SYNC_APPROVED=yes (look at plane-sync-plan first)" >&2; exit 1)
-	$(call PLANE_SYNC_RUN,apply)
+	$(call PLANE_SYNC_RUN,--apply,/plane $(if $(filter 1,$(PLANE_SYNC_LOCAL)),,/windmill))
+
+# The board against scripts/agent-worker.sh list (ready work, in flight, worker reports, unblocked, drift), after a
+# broker run (relays the worker outboxes, delivers messages, exports the mirror). Exit 3 on drift.
+# Board, broker and events use the fixed targets of scripts/plane-sync.py (no overrides).
+plane-board:
+	$(DOKU_SECRETS) run /plane -- $(PLANE_BOARD)
+
+# Send the orchestration events queued while Plane was unreachable (each is compare-and-set, applied once).
+plane-task-replay:
+	$(PLANE_TASK) --secrets "$(DOKU_SECRETS)" replay
+
+# Read-only: the key's own Plane user id (automation) and the workspace members (id, display name), to record in
+# services/plane/projects.yaml trusted_authors. Ids are configuration, not secrets.
+plane-trusted-ids:
+	$(PLANE_TASK) --secrets "$(DOKU_SECRETS)" members
+
+# One broker run now (the systemd user timer runs it every two minutes). Exit 5: another run holds the lock.
+plane-broker:
+	$(PLANE_TASK) --secrets "$(DOKU_SECRETS)" broker
+
+# Installs the broker's systemd user timer on this (the lead's) account: the unit files of services/plane/broker
+# with this checkout's path, then daemon-reload and enable --now. Additive and reversible (guide: "Broker").
+PLANE_BROKER_UNITS := services/plane/broker
+SYSTEMD_USER_DIR ?= $(HOME)/.config/systemd/user
+SYSTEMCTL_USER ?= systemctl --user
+AGENT_WORKER_USER ?= claude-worker
+plane-broker-install:
+	@test "$$(id -un)" != "$(AGENT_WORKER_USER)" || { echo "The broker runs on the lead's account, never the worker's" >&2; exit 1; }
+	@mkdir -p $(SYSTEMD_USER_DIR)
+	@for unit in plane-broker.service plane-broker.timer; do \
+	  sed -e 's|@REPO@|$(CURDIR)|g' -e 's|@DOKU_SECRETS@|$(DOKU_SECRETS)|g' $(PLANE_BROKER_UNITS)/$$unit > $(SYSTEMD_USER_DIR)/$$unit; done
+	$(SYSTEMCTL_USER) daemon-reload
+	$(SYSTEMCTL_USER) enable --now plane-broker.timer
 
 # ─────────────────────────────────────────────
 # k3s cluster on doku-lab (M004, ADR-011, OpenTofu + Ansible)
@@ -1679,6 +1743,23 @@ garage-buckets-apply:
 garage-selftest:
 	$(VENV)/bin/python scripts/garage-selftest.py
 
+# The NAS's storage objects (TASK-065): datasets, zvols, quotas and NFS shares in services/truenas/storage.yaml,
+# compared with and applied to TrueNAS by scripts/truenas-storage.py. Apply creates and updates only: it never
+# deletes, never shrinks a zvol, never sets a quota below what is used, and leaves alone what the file does not name.
+#   scripts/secrets.py run /truenas -- make truenas-storage-plan
+#   scripts/secrets.py run /truenas -- make truenas-storage-apply TRUENAS_STORAGE_APPROVED=yes
+.PHONY: truenas-storage-check truenas-storage-plan truenas-storage-apply
+
+truenas-storage-check:
+	$(VENV)/bin/python tests/truenas-storage.py
+
+truenas-storage-plan:
+	@$(VENV)/bin/python scripts/truenas-storage.py plan; rc=$$?; test $$rc -eq 0 -o $$rc -eq 2
+
+truenas-storage-apply:
+	@test "$(TRUENAS_STORAGE_APPROVED)" = yes || (echo "Read 'make truenas-storage-plan' first, then approve with TRUENAS_STORAGE_APPROVED=yes" >&2; exit 1)
+	@TRUENAS_STORAGE_APPROVED=yes $(VENV)/bin/python scripts/truenas-storage.py apply
+
 # ─────────────────────────────────────────────
 # Media services (TASK-036): one container per service on pve-infra, outside k3s (operator's choice): Jellyfin,
 # Seerr, Radarr, Sonarr and Prowlarr; qBittorrent is the NAS's own. Databases on the shared PostgreSQL where the
@@ -2239,7 +2320,7 @@ windmill-deploy:
 
 # Once after the first deployment: replaces the built-in administrator password, creates the workspace and the
 # automation token (stored at /windmill, never printed) and gives the workspace its read-only NetBox access.
-#   scripts/secrets.py run /windmill /netbox -- make windmill-bootstrap WINDMILL_BOOTSTRAP_APPROVED=yes
+#   scripts/secrets.py run /windmill /netbox /plane -- make windmill-bootstrap WINDMILL_BOOTSTRAP_APPROVED=yes
 windmill-bootstrap:
 	@test "$(WINDMILL_BOOTSTRAP_APPROVED)" = yes || (echo "Approve the Windmill bootstrap with WINDMILL_BOOTSTRAP_APPROVED=yes" >&2; exit 1)
 	$(WINDMILL_ADMIN) bootstrap

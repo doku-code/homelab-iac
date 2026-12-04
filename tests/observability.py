@@ -108,7 +108,13 @@ def truenas(cluster, rules):
     dashboard = json.loads((OBS / "dashboards/truenas.json").read_text())
     queries = [t["expr"] for panel in dashboard["panels"] for t in panel.get("targets", [])]
     own = [rule for rule in rules if rule["alert"].startswith("TrueNAS")]
-    assert len(own) == 7 and len(queries) >= 15
+    assert len(own) == 10 and len(queries) >= 15
+    capacity = {rule["alert"]: rule for rule in own if re.fullmatch(r"TrueNAS(Pool|Quota)(Filling|NearlyFull)", rule["alert"])}
+    assert {name: (rule["expr"].rsplit("> ", 1)[1], rule["labels"]["severity"]) for name, rule in capacity.items()} == {
+        "TrueNASPoolFilling": ("0.8", "warning"), "TrueNASPoolNearlyFull": ("0.9", "critical"),
+        "TrueNASQuotaFilling": ("0.8", "warning"), "TrueNASQuotaNearlyFull": ("0.9", "critical")}, "TASK-065: 80 % and 90 %"
+    assert all("truenas_dataset_available_bytes" in rule["expr"] for name, rule in capacity.items() if "Pool" in name), "reservations count"
+    assert 'd["id"] in quotas' in source, "every dataset with a quota is exported, whatever its depth"
     used = {name for query in queries + [rule["expr"] for rule in own] for name in re.findall(r"\btruenas_[a-z0-9_]+", query)}
     assert used <= known, sorted(used - known)
     assert all('job="truenas"' in query for query in queries + [rule["expr"] for rule in own])
