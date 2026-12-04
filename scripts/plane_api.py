@@ -22,6 +22,7 @@ import datetime
 import dataclasses
 import importlib
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -368,26 +369,51 @@ def _when(value) -> datetime.datetime | None:
     return when if when.tzinfo else when.replace(tzinfo=datetime.timezone.utc)
 
 
+EVENT_SOURCE = "doku-plane:event"  # doku_plane.events: the external_source of every event comment, the lead's and relays
+RELAY_PREFIX = "relay:"            # doku_plane.broker: a relayed worker comment's external_id is relay:<worker>:<request id>
+MESSAGE_KEY = re.compile(r"^(TASK-[0-9]+)/message/[0-9a-f]{6,64}$")
+
+
+def is_answer(row: dict, external_id: str, trusted: set[str]) -> bool:
+    """A comment that answers a Blocked item: by a trusted author (created_by in `trusted`, actor agreeing), and either
+    a person's comment (no external source or id) or the lead's `message` event on this task (external_source
+    doku-plane:event, external_id `<task>/message/<hex>`). A relayed worker comment has the same source with the
+    external id relay:<worker>:<request id>; the request id is the worker's choice but has no `/` and the prefix
+    is the SDK's, so it never matches; it is excluded by name all the same."""
+    author, actor = str(row.get("created_by") or ""), row.get("actor")
+    if author not in trusted or (actor not in (None, "") and str(actor) != author):
+        return False
+    source, ext = row.get("external_source"), row.get("external_id")
+    if not source and not ext:
+        return True
+    if source != EVENT_SOURCE or not isinstance(ext, str) or ext.startswith(RELAY_PREFIX):
+        return False
+    match = MESSAGE_KEY.match(ext)
+    return bool(match and match.group(1) == external_id)
+
+
 def block_evidence(session: Session, item_id: str, external_id: str, blocked_state: str, trusted: set[str]) -> dict:
     """Whether a Blocked item was answered: {blocked_at, answered_at}. blocked_at is the newest state activity into
-    `blocked_state` (None when Plane has none yet: nothing counts as an answer then). An answer is a comment after it
-    by a trusted author (created_by in `trusted`, actor agreeing) that is either a person's comment (no external id)
-    or the lead's `message` event (external id `<task>/message/…`); the lead's other event comments (blocked,
-    integrate, ci, assign…) and relayed worker text never count. Reads only from Plane, never from the spool."""
+    `blocked_state`; an item created in that state has none, and then it is the item's created_at (only when the item
+    is in that state now). An answer is a comment after it that is_answer accepts; the lead's other event comments
+    (blocked, integrate, ci, assign…) and relayed worker text never count. Reads only from Plane, never the spool."""
     blocked_at = None
     for activity in _call(session.api.list_activities, session.project_id, item_id) or []:
         if isinstance(activity, dict) and activity.get("field") == "state" and activity.get("new_value") == blocked_state:
             when = _when(activity.get("created_at"))
             if when and (blocked_at is None or when > blocked_at):
                 blocked_at = when
+    if blocked_at is None:
+        record = _call(session.api.get_work_item, session.project_id, item_id) or {}
+        states = {str(s.get("id")): s.get("name") for s in _call(session.api.list_states, session.project_id) or []}
+        state = record.get("state")
+        name = state.get("name") if isinstance(state, dict) else states.get(str(state), state)
+        if name == blocked_state:
+            blocked_at = _when(record.get("created_at"))
     answered = None
     if blocked_at is not None:
         for row in _call(session.api.list_comments, session.project_id, item_id) or []:
-            author, actor = str(row.get("created_by") or ""), row.get("actor")
-            if author not in trusted or (actor not in (None, "") and str(actor) != author):
-                continue
-            ext = row.get("external_id")
-            if ext and not str(ext).startswith(f"{external_id}/message/"):
+            if not isinstance(row, dict) or not is_answer(row, external_id, trusted):
                 continue
             when = _when(row.get("created_at"))
             if when and when > blocked_at and (answered is None or when > answered):

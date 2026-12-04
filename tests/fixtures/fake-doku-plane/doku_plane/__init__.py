@@ -35,8 +35,8 @@ def load() -> dict:
     store.setdefault("project", {"id": "p-1", "identifier": "HOMEL"})
     store.setdefault("projects", {ident: {"id": "p-1" if ident == "HOMEL" else f"p-{ident.lower()}", "identifier": ident,
                                           "name": ident} for ident in PROJECTS})
-    store.setdefault("members", [{"member": {"id": "u-admin", "display_name": "admin"}},
-                                 {"member": {"id": "u-guest", "display_name": "visitor"}}])
+    store.setdefault("members", [{"member": {"id": "aaaaaaaa-0000-4000-8000-000000000001", "display_name": "admin"}},
+                                 {"member": {"id": "aaaaaaaa-0000-4000-8000-000000000002", "display_name": "visitor"}}])
     store.setdefault("seq", {})
     store.setdefault("label_defs", [])
     store.setdefault("states", [{"name": n, "group": g} for n, g in (
@@ -76,10 +76,10 @@ def stamp(clock: int) -> str:
 def record_state(store: dict, item: dict, state: str) -> None:
     """A state activity, as Plane writes one for every state change (list_activities)."""
     item.setdefault("activities", []).append({"field": "state", "verb": "updated", "new_value": state,
-                                              "actor": "u-admin", "created_at": stamp(store["clock"])})
+                                              "actor": "aaaaaaaa-0000-4000-8000-000000000001", "created_at": stamp(store["clock"])})
 
 
-def new_comment(store: dict, item: dict, text: str, *, key=None, actor="u-admin") -> dict:
+def new_comment(store: dict, item: dict, text: str, *, key=None, actor="aaaaaaaa-0000-4000-8000-000000000001") -> dict:
     comment = {"key": key, "text": text, "id": f"c-{store['clock']}-{len(item['comments'])}", "actor": actor,
                "at": f"2026-12-04T00:{store['clock'] // 60:02d}:{store['clock'] % 60:02d}Z"}
     item["comments"].append(comment)
@@ -123,7 +123,7 @@ class Plane:
         return cls(url, workspace)
 
     def me_id(self) -> str:
-        return "u-admin"  # the key's user: the lead
+        return "aaaaaaaa-0000-4000-8000-000000000001"  # the key's user: the lead
 
     def resolve_project(self, project: str) -> dict:
         store = load()
@@ -183,7 +183,7 @@ class Plane:
                     "description": body.get("description_html", ""), "state": body.get("state", "s-Backlog")[2:],
                     "priority": "none", "labels": [lb[2:] for lb in body.get("labels", [])], "modules": [],
                     "blocked_by": [], "comments": [], "cycle": None, "assignees": [], "updated_at": st["clock"],
-                    "updated_by": "admin", "external_source": body.get("external_source"),
+                    "updated_by": "admin", "created": st["clock"], "external_source": body.get("external_source"),
                     "external_id": body.get("external_id")}
             st["items"][f"#{ident}-{seq}"] = item
             return record(item, f"#{ident}-{seq}")
@@ -201,10 +201,20 @@ class Plane:
     def list_comments(self, project_id, item_id):
         def run(st):
             _, item = find(st, item_id=item_id)
-            return [{"id": c["id"], "actor": c.get("actor", "u-admin"), "created_by": c.get("actor", "u-admin"),
-                     "created_at": c.get("at", ""), "comment_html": c.get("text") or "", "external_id": c.get("key")}
+            # Event comments (the lead's and relays) carry the SDK's source doku-plane:event, a person's none.
+            return [{"id": c["id"], "actor": c.get("actor", "aaaaaaaa-0000-4000-8000-000000000001"), "created_by": c.get("actor", "aaaaaaaa-0000-4000-8000-000000000001"),
+                     "created_at": c.get("at", ""), "comment_html": c.get("text") or "", "external_id": c.get("key"),
+                     "external_source": "doku-plane:event" if c.get("key") else None}
                     for c in item["comments"]]
         return self._do(f"list_comments {item_id}", run)
+
+    def get_work_item(self, project_id, item_id):
+        def run(st):
+            key, item = find(st, item_id=item_id)
+            if item is None:
+                raise PlaneError("not found", status=404)
+            return {**record(item, key), "state": item["state"], "created_at": stamp(item.get("created", 0))}
+        return self._do(f"get_work_item {item_id}", run)
 
     def list_activities(self, project_id, item_id, *, order_by="created_at"):
         def run(st):
@@ -216,7 +226,7 @@ class Plane:
         def run(st):
             _, item = find(st, item_id=item_id)
             st["clock"] += 1
-            return new_comment(st, item, body["comment_html"], actor=body.get("actor", "u-admin"))
+            return new_comment(st, item, body["comment_html"], actor=body.get("actor", "aaaaaaaa-0000-4000-8000-000000000001"))
         return self._do(f"create_comment {item_id}", run)
 
     def list_relations(self, project_id, item_id):

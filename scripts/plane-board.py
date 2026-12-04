@@ -236,7 +236,12 @@ def main(argv: list[str] | None = None) -> int:
     report = analyse(board, sessions, git, snapshot, evidence, args.ownership)
     if broker_note:
         report["notes"].append(broker_note)
-    stale = plane_broker.staleness(state_dir()) if plane_broker.spool_root().is_dir() else None
+    try:  # whenever the broker has run here (a status file) or could run (the spool exists)
+        known = plane_broker.status_path(state_dir()).exists() or plane_broker.spool_root().is_dir()
+        stale = plane_broker.staleness(state_dir()) if known else None
+    except plane_broker.SettingError as error:
+        print(f"plane-board: {error}", file=sys.stderr)
+        return EXIT_ERROR
     if stale:  # no successful broker run lately: shown as drift (exit 3), never silently
         report["drift"].append(stale)
     pending = state_dir() / "pending.jsonl"

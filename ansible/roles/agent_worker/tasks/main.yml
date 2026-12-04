@@ -173,16 +173,47 @@
   changed_when: true
   when: agent_worker_mise_missing.rc == 1
 
-# The Plane worker interface (TASK-056, docs/guides/plane.md "Worker operations"). The doku-plane broker runs as the
-# lead and refuses a spool root that is not its own or that group or others can write: the root and the mirror are
-# the lead's, 2750 in the work group (workers traverse and read, never create, rename or replace). The worker
-# directories below the spool (2770) are created by agent-worker.sh prepare; the broker's ledger stays in the lead's
-# .local/plane-sync/broker/ (0700), outside the work area.
+# The Plane worker interface (TASK-056, docs/guides/plane.md "Worker operations"). The relay lives outside the work
+# area: /srv/agent-work is the workers' (2770, no sticky bit), so a worker could rename and replace anything in it.
+# The relay root is root's, 0755: nothing in it can be renamed or replaced by a worker, and the SDK's writes by path
+# below it cannot be raced. lead-uid records the lead's uid for readers (the workers' inbox and ack checks verify
+# every link against it, never against their own uid). The spool root and the mirror are the lead's, 2750 in the
+# work group; the worker directories below the spool (2770) come from agent-worker.sh prepare; the broker's ledger
+# stays in the lead's .local/plane-sync/broker/ (0700).
+- name: Look up the lead's uid for the Plane relay
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ agent_worker_lead }}"
+
+- name: Create the Plane relay root (root's, outside the work area)
+  ansible.builtin.file:
+    path: "{{ agent_worker_relay_root }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Record the lead's uid in the Plane relay
+  ansible.builtin.copy:
+    dest: "{{ agent_worker_relay_root }}/lead-uid"
+    content: "{{ ansible_facts.getent_passwd[agent_worker_lead][1] }}\n"
+    owner: root
+    group: root
+    mode: "0644"
+
 - name: Create the Plane spool root and mirror (the lead's, closed to the workers)
   ansible.builtin.file:
-    path: "{{ agent_worker_root }}/{{ item }}"
+    path: "{{ agent_worker_relay_root }}/{{ item }}"
     state: directory
     owner: "{{ agent_worker_lead }}"
     group: "{{ agent_worker_group }}"
     mode: "2750"
+  loop: [spool, mirror]
+
+# The former places in the work area are not migrated: the broker never reads them again (outboxes left there are
+# not relayed; workers re-send what still matters).
+- name: Remove the former Plane spool and mirror from the work area
+  ansible.builtin.file:
+    path: "{{ agent_worker_root }}/{{ item }}"
+    state: absent
   loop: [.plane-spool, .plane-mirror]

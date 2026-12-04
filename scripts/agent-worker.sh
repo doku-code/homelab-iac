@@ -16,10 +16,11 @@
 # .local/plane-sync/pending.jsonl and a warning is printed.
 #
 # prepare also creates the Plane worker interface (docs/guides/plane.md "Worker operations"): the slug's directory
-# <root>/.plane-spool/<slug>/ (the lead's, group agent-work, 2770: the worker appends its outbox, the lead's broker
+# /srv/plane-relay/spool/<slug>/ (the lead's, group agent-work, 2770: the worker appends its outbox, the lead's broker
 # publishes inbox, rejected and status 0640) and <clone>/.plane/slug (git-ignored), from which the worker's commands
-# learn the slug. The spool root and the mirror <root>/.plane-mirror/ are the lead's, 2750, closed to the workers:
-# the agent_worker role creates them, prepare only when they are missing; the broker refuses a root a worker can write.
+# learn the slug. The relay lives outside the work area and only the agent_worker role creates it: the relay root
+# root's 0755 with lead-uid (the lead's uid), the spool root and the mirror the lead's, 2750 in the work group.
+# prepare refuses any other layout before it clones anything.
 set -euo pipefail
 # Nothing this script starts needs the Plane key or an event spec (plane_event fetches the key itself).
 unset PLANE_API_KEY PLANE_TASK_SPEC PLANE_TASK_CHILD
@@ -29,8 +30,10 @@ ROOT=${AGENT_WORKER_ROOT:-/srv/agent-work}
 LEAD_HOME=$(getent passwd "$(id -un)" | cut -d: -f6)
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 GROUP=${AGENT_WORKER_GROUP:-agent-work}
-SPOOL=${PLANE_SPOOL_ROOT:-$ROOT/.plane-spool}
-MIRROR=${PLANE_MIRROR_ROOT:-$ROOT/.plane-mirror}
+RELAY=${PLANE_RELAY_ROOT:-/srv/plane-relay}
+RELAY_OWNER=${PLANE_RELAY_OWNER_UID:-0}   # root; the offline tests, which cannot create root's directories, set it
+SPOOL=$RELAY/spool
+MIRROR=$RELAY/mirror
 umask 007
 # A lead session started before it joined the work group does not have it yet: re-run with it.
 if ! id -nG | tr ' ' '\n' | grep -qx agent-work && [[ -z ${AGENT_WORKER_REEXEC:-} ]]; then
@@ -85,11 +88,16 @@ case "$cmd" in
   prepare)
     slug=${1:?slug}; src=${2:?source repository}; base=${3:-HEAD}; slug_ok "$slug"
     dir="$ROOT/$slug"; [[ -e $dir ]] && die "$dir exists"
-    # Spool root and mirror: the lead's, not a link, not writable by group or others (the broker refuses them too).
+    # The relay as the agent_worker role makes it, or nothing: the root root's 0755 with lead-uid naming this account;
+    # the spool root and the mirror the lead's, 2750 in the work group; no link anywhere (the broker refuses them too).
+    [[ ! -L $RELAY && -d $RELAY && $(stat -c '%u %a' "$RELAY") == "$RELAY_OWNER 755" ]] \
+      || die "$RELAY must be root's directory with mode 0755, not a link (apply the agent_worker role)"
+    [[ ! -L $RELAY/lead-uid && -f $RELAY/lead-uid && $(stat -c '%u %a' "$RELAY/lead-uid") == "$RELAY_OWNER 644" \
+       && $(cat "$RELAY/lead-uid") == "$(id -u)" ]] \
+      || die "$RELAY/lead-uid must be root's, mode 0644, naming this account's uid $(id -u) (apply the agent_worker role)"
     for root in "$SPOOL" "$MIRROR"; do
-      [[ -e $root || -L $root ]] || install -d -m 2750 -g "$GROUP" "$root"
-      [[ ! -L $root && -d $root && -O $root && $(stat -c %a "$root") == 2750 ]] \
-        || die "$root must be the lead's directory with mode 2750, not a link (apply the agent_worker role)"
+      [[ ! -L $root && -d $root && -O $root && $(stat -c '%a %G' "$root") == "2750 $GROUP" ]] \
+        || die "$root must be the lead's directory, group $GROUP, mode 2750, not a link (apply the agent_worker role)"
     done
     git clone --quiet --no-hardlinks --config core.sharedRepository=group "$src" "$dir"
     git -C "$dir" checkout --quiet -b "task/$slug" "$base"

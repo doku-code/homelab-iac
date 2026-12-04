@@ -57,8 +57,7 @@ class World:
         self.state = tmp / "state"
         self.env = {"PATH": os.environ["PATH"], "HOME": str(tmp), "PYTHONPATH": str(FAKE_SDK),
                     "FAKE_PLANE_STORE": str(self.store), "PLANE_API_KEY": PLACEHOLDER, "PLANE_SYNC_LOCAL": "1", "PLANE_SYNC_DIR": str(self.state),
-                    "PLANE_SYNC_HARNESS": "true", "PLANE_SPOOL_ROOT": str(tmp / "spool"),
-                    "PLANE_MIRROR_ROOT": str(tmp / "mirror")}
+                    "PLANE_SYNC_HARNESS": "true", "PLANE_RELAY_ROOT": str(tmp / "relay")}
 
     def run(self, script, *args, env=None):
         result = subprocess.run([sys.executable, str(ROOT / "scripts" / script), *args], capture_output=True, text=True,

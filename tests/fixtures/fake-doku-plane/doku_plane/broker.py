@@ -147,7 +147,7 @@ def deliver_messages(api, assignments, trusted_authors, *, spool_dir, ledger_dir
                     continue
                 entry["seen"].append(comment["id"])
                 trusted = comment.get("actor") in set(trusted_authors)
-                message = {"message_id": f"m-{comment['id']}", "comment_id": comment["id"],
+                message = {"message_id": f"m-{comment['id']}", "comment_id": comment["id"], "version": 1,
                            "item": spec["assignment"]["external_id"],  # the fake's item key is its external id
                            "kind": "instruction" if trusted else "comment", "trusted": trusted,
                            "created_at": comment.get("at"), "text": comment.get("text")}
@@ -185,9 +185,9 @@ def export_mirror(api, projects, assignments, out_dir, *, trusted_authors=(), no
         comments = []
         for c in (item or {}).get("comments", []):
             relayed = str(c.get("key") or "").startswith("relay:")
-            trusted = c.get("actor", "u-admin") in set(trusted_authors) and not relayed
-            comments.append({"id": c["id"], "created_at": c.get("at"), "author": c.get("actor", "u-admin"),
-                             "author_name": c.get("actor", "u-admin"), "relayed": relayed,
+            trusted = c.get("actor", "aaaaaaaa-0000-4000-8000-000000000001") in set(trusted_authors) and not relayed
+            comments.append({"id": c["id"], "created_at": c.get("at"), "author": c.get("actor", "aaaaaaaa-0000-4000-8000-000000000001"),
+                             "author_name": c.get("actor", "aaaaaaaa-0000-4000-8000-000000000001"), "relayed": relayed,
                              "trusted_for": workers if trusted else [], "event_key": c.get("key"), "text": c.get("text")})
         path = out / "comments" / f"{key}.json"
         path.write_text(json.dumps({"item": key, "comments": comments}))

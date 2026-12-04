@@ -15,16 +15,22 @@ this program:
 - the trusted authors: the Plane user ids pinned in projects.yaml (operator, automation: the key's own user);
   the SDK marks only their comments on a worker's own item as instructions (`trusted_for` in the mirror). An
   UNSET placeholder trusts nobody: no instructions, a warning in every run;
-- the places: the spool `/srv/agent-work/.plane-spool/<slug>/` (the workers', written by them), the mirror
-  `/srv/agent-work/.plane-mirror/` (written here only when it exists: the agent_worker role and agent-worker.sh
-  prepare create it), and the ledger `.local/plane-sync/broker/` (0700, the broker's own records: handled lines,
-  relayed, rejected, delivery state; with the SDK broker's lock `broker.lock` inside it). The SDK refuses a spool
-  root, ledger or lock directory not owned by this account or writable by group or others, a worker directory on
-  another filesystem, and links; it sets worker directories to 2770 and publishes copies 0640 in their group;
+- the places: the relay `/srv/plane-relay/` (root's, 0755, outside the work area, so no worker can rename or
+  replace what is in it; `lead-uid` there records the lead's uid), with the spool `spool/<slug>/` (the root the
+  lead's, 2750; each worker's directory 2770, written by the workers) and the mirror `mirror/` (the lead's, 2750),
+  all created by the agent_worker role; and the ledger `.local/plane-sync/broker/` (0700, the broker's own records:
+  handled lines, relayed, rejected, delivery state; with the SDK broker's lock `broker.lock` inside it). The SDK
+  refuses a spool root, ledger or lock directory not owned by this account or writable by group or others, a
+  worker directory on another filesystem, and links; it sets worker directories to 2770 and publishes copies 0640
+  in their group. This module checks the relay root (root's, closed) and the mirror before writing and again right
+  before the export: the SDK writes the mirror by path, which is safe only while the parent stays root-owned;
 - the budgets per worker and run (LIMITS): what is left waits for the next run;
 - the locks: the writer lock of plane_lock.py, shared with the events and the reconciliation (Busy, exit 5), then
   the SDK's own lock in the ledger;
-- the worker's inbox view (inbox_view): trust from the lead-owned mirror only, never from the spool's copy.
+- the pending index `mirror/pending.json` (written here from the ledger after each run): per worker, the message
+  ids still pending with their comment ids and versions;
+- the worker's inbox view (inbox_view) and its ack check (pending_ids): the relay chain verified link by link (root,
+  lead-uid, mirror, comments/, each file) and trust from the lead-owned mirror only, never from the spool's copy.
 
 Isolation is attribution and policy, not credentials: the workers share one Unix account, so a worker could write
 into another slug's spool; the SDK checks that every request names its directory's worker and acts only within that
@@ -64,12 +70,45 @@ def now() -> str:
     return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
 
 
+RELAY_ROOT = "/srv/plane-relay"
+LEAD_UID_FILE = "lead-uid"            # written by the agent_worker role: the lead's numeric uid, root's, 0644
+PENDING_FILE = "pending.json"         # in the mirror: per worker, the pending message ids (write_pending)
+PENDING_FORMAT = "homelab-iac-pending/1"
+
+
+class SettingError(ValueError):
+    """An environment setting with a value that is not usable."""
+
+
+def env_int(name: str, default: int, minimum: int = 1) -> int:
+    raw = os.environ.get(name)
+    if raw is None or raw == "":
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        value = None
+    if value is None or value < minimum:
+        raise SettingError(f"{name}={raw!r} is not an integer of at least {minimum}")
+    return value
+
+
+def relay_root() -> Path:
+    return Path(os.environ.get("PLANE_RELAY_ROOT") or RELAY_ROOT)
+
+
+def relay_owner() -> int:
+    """The relay root's owner: root, as the agent_worker role makes it. PLANE_RELAY_OWNER_UID exists for the offline
+    tests, which cannot create root-owned directories; it changes only the view of the process that sets it."""
+    return env_int("PLANE_RELAY_OWNER_UID", 0, minimum=0)
+
+
 def spool_root() -> Path:
-    return Path(os.environ.get("PLANE_SPOOL_ROOT") or "/srv/agent-work/.plane-spool")
+    return relay_root() / "spool"
 
 
 def mirror_root() -> Path:
-    return Path(os.environ.get("PLANE_MIRROR_ROOT") or "/srv/agent-work/.plane-mirror")
+    return relay_root() / "mirror"
 
 
 def ledger_dir(state: Path) -> Path:
@@ -163,22 +202,33 @@ def write_private(path: Path, text: str) -> None:
     os.replace(tmp, path)
 
 
-MESSAGE_EVENT = re.compile(r"^TASK-[0-9]+/message/[0-9a-f]{6,64}$")  # keep in step with plane-task.py build_spec  # the lead's `message` events (plane-task.py)
+MESSAGE_EVENT = re.compile(r"^TASK-[0-9]+/message/[0-9a-f]{6,64}$")  # the lead's `message` events; keep in step with plane-task.py build_spec
 READ_LIMIT = 4 * 1024 * 1024
+_DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
+_FILE_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0)
 
 
-def read_bounded(path: Path, limit: int = READ_LIMIT) -> bytes:
-    """A spool or mirror file as the SDK reads one: opened without following a link and without blocking (a FIFO
-    never hangs the reader), used only if it is a regular file with one link, at most `limit` bytes. b"" when it
-    does not exist; OSError otherwise."""
+class ChainRefused(OSError):
+    """A link of the relay chain (root, lead-uid, mirror, its directories and files) is not as the role made it."""
+
+
+def _read_at(name, what: str, *, dir_fd: int | None = None, owner: int | None = None, limit: int = READ_LIMIT) -> bytes:
+    """A file read as the SDK reads one: opened without following a link and without blocking (a FIFO never hangs
+    the reader), used only if it is a regular file with one link, at most `limit` bytes; with `owner`, it must
+    belong to that uid and not be writable by group or others. b"" when it does not exist; ChainRefused otherwise."""
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0))
+        fd = os.open(name, _FILE_FLAGS, dir_fd=dir_fd)
     except FileNotFoundError:
         return b""
+    except OSError as error:
+        raise ChainRefused(f"{what}: a symbolic link or unreadable ({error.strerror}); not read") from None
     try:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-            raise OSError(f"{path}: not a regular file with one link; not read")
+            raise ChainRefused(f"{what}: not a regular file with one link; not read")
+        if owner is not None and (info.st_uid != owner or info.st_mode & 0o022):
+            raise ChainRefused(f"{what}: owner uid {info.st_uid}, mode {stat.S_IMODE(info.st_mode):o}; must be uid "
+                               f"{owner} and not writable by group or others; not read")
         chunks, left = [], limit
         while left > 0:
             chunk = os.read(fd, min(left, 65536))
@@ -189,6 +239,85 @@ def read_bounded(path: Path, limit: int = READ_LIMIT) -> bytes:
         return b"".join(chunks)
     finally:
         os.close(fd)
+
+
+def _open_dir(name, what: str, *, owner: int, dir_fd: int | None = None, group_writable: bool = False) -> int:
+    """A directory of the chain, opened without following a link (relative to `dir_fd`): it must belong to `owner`
+    and not be writable by others (nor by its group, unless `group_writable`: a worker's spool directory).
+    FileNotFoundError when it does not exist; ChainRefused otherwise."""
+    try:
+        fd = os.open(name, _DIR_FLAGS, dir_fd=dir_fd)
+    except FileNotFoundError:
+        raise
+    except OSError as error:
+        raise ChainRefused(f"{what}: a symbolic link or not a directory ({error.strerror}); not used") from None
+    info = os.fstat(fd)
+    if info.st_uid != owner or info.st_mode & (0o002 if group_writable else 0o022):
+        os.close(fd)
+        raise ChainRefused(f"{what}: owner uid {info.st_uid}, mode {stat.S_IMODE(info.st_mode):o}; must be uid {owner} "
+                           f"and not writable by {'others' if group_writable else 'group or others'}; not used")
+    return fd
+
+
+def read_bounded(path: Path, limit: int = READ_LIMIT) -> bytes:
+    """A spool file by path (an outbox for the report's count): bounded, no link, no FIFO; b"" when missing."""
+    return _read_at(path, str(path), limit=limit)
+
+
+class Relay:
+    """The relay chain opened for reading by anyone (a worker's inbox and ack check): the root, owned by root
+    (relay_owner) and closed; `lead-uid` in it, root's, holding the lead's uid; below it every directory and file
+    the lead's, by that recorded uid (never the caller's), opened relative to its parent without following a link.
+    Only a worker's own spool directory may be group-writable, and the spool's files are hints, not checked."""
+
+    def __init__(self, root: Path | None = None):
+        self.root = root or relay_root()
+        self.fd: int | None = None
+        self.lead: int | None = None
+
+    def __enter__(self) -> "Relay":
+        owner = relay_owner()
+        try:
+            self.fd = _open_dir(self.root, f"relay root {self.root}", owner=owner)
+        except FileNotFoundError:
+            raise ChainRefused(f"relay root {self.root}: missing (the agent_worker role creates it)") from None
+        raw = _read_at(LEAD_UID_FILE, f"{self.root}/{LEAD_UID_FILE}", dir_fd=self.fd, owner=owner, limit=32)
+        try:
+            self.lead = int(raw.decode("ascii").strip())
+        except (UnicodeDecodeError, ValueError):
+            os.close(self.fd)
+            raise ChainRefused(f"{self.root}/{LEAD_UID_FILE}: missing or not a uid (the agent_worker role writes it)") from None
+        return self
+
+    def __exit__(self, *exc) -> None:
+        if self.fd is not None:
+            os.close(self.fd)
+            self.fd = None
+
+    def _walk(self, parts: tuple[str, ...], *, group_writable_last: bool = False, check_file: bool = True) -> bytes:
+        fds: list[int] = []
+        try:
+            parent = self.fd
+            for n, name in enumerate(parts[:-1]):
+                what = f"{self.root}/{'/'.join(parts[:n + 1])}"
+                last_dir = n == len(parts) - 2
+                try:
+                    parent = _open_dir(name, what, owner=self.lead, dir_fd=parent, group_writable=group_writable_last and last_dir)
+                except FileNotFoundError:
+                    return b""
+                fds.append(parent)
+            return _read_at(parts[-1], f"{self.root}/{'/'.join(parts)}", dir_fd=parent,
+                            owner=self.lead if check_file else None)
+        finally:
+            for fd in fds:
+                os.close(fd)
+
+    def mirror_file(self, *parts: str) -> bytes:
+        return self._walk(("mirror", *parts))
+
+    def spool_file(self, slug: str, name: str) -> bytes:
+        """A worker's published copy (a hint only): the spool root and the worker's directory checked, the file not."""
+        return self._walk(("spool", slug, name), group_writable_last=True, check_file=False)
 
 
 def pending_lines(spool: Path, workers) -> int:
@@ -211,50 +340,114 @@ def is_instruction(comment: dict, slug: str) -> bool:
     return slug in (comment.get("trusted_for") or []) and (not event_key or bool(MESSAGE_EVENT.match(str(event_key))))
 
 
-def inbox_view(slug: str, spool: Path | None = None, mirror: Path | None = None) -> dict:
-    """The worker's inbox with trust taken from the mirror only (the lead's, read-only to workers). The spool's
-    inbox.jsonl is a copy any worker under the shared uid could rewrite: its lines only say which messages are
-    pending; their `kind`/`trusted` fields are ignored, and a message the mirror does not confirm is a notice."""
-    spool, mirror = spool or spool_root(), mirror or mirror_root()
+def _json_of(data: bytes) -> dict:
+    value = json.loads(data or b"{}")
+    return value if isinstance(value, dict) else {}
+
+
+def _pending_of(document: dict, slug: str) -> list[dict]:
+    if document.get("format") != PENDING_FORMAT:
+        return []
+    entry = (document.get("workers") or {}).get(slug) or {}
+    return [m for m in entry.get("messages") or [] if isinstance(m, dict) and m.get("message_id")]
+
+
+def pending_ids(slug: str, relay: Path | None = None) -> set[str]:
+    """The message ids pending for `slug` according to the lead's mirror (what `report ack` may acknowledge).
+    ChainRefused or ValueError when the chain or the file is not the lead's."""
+    with Relay(relay) as chain:
+        return {str(m["message_id"]) for m in _pending_of(_json_of(chain.mirror_file(PENDING_FILE)), slug)}
+
+
+def inbox_view(slug: str, relay: Path | None = None) -> dict:
+    """The worker's inbox from the lead's mirror only. Instructions are exactly the messages `pending.json` lists for
+    the slug whose comment the mirror's comments/<KEY>.json confirms as an instruction (is_instruction), on the slug's
+    assignment, with the mirror's text. The spool's inbox.jsonl is a copy any worker under the shared uid could
+    rewrite: at most a hint; a line the mirror does not list, or whose message id and comment id do not match the
+    mirror's pairing, is a notice. When a link of the chain is not the lead's (Relay), nothing is an instruction."""
     out = {"worker": slug, "assignment": None, "instructions": [], "notices": [], "rejected": 0, "problems": []}
-    try:
-        index = json.loads(read_bounded(mirror / "index.json") or b"{}")
-        out["assignment"] = (index.get("assignments") or {}).get(slug)
-    except (OSError, ValueError) as error:
-        out["problems"].append(f"mirror index: {error}")
-        index = {}
+    messages: list[dict] = []
     confirmed: dict[str, dict] = {}
-    if out["assignment"] and re.fullmatch(r"[A-Z0-9]{1,12}-[1-9][0-9]{0,9}", str(out["assignment"])):
-        try:
-            data = json.loads(read_bounded(mirror / "comments" / f"{out['assignment']}.json") or b"{}")
-            confirmed = {str(c.get("id")): c for c in data.get("comments") or [] if isinstance(c, dict)}
-        except (OSError, ValueError) as error:
-            out["problems"].append(f"mirror comments: {error}")
+    lines: list[bytes] = []
     try:
-        lines = read_bounded(spool / slug / "inbox.jsonl").splitlines()
-        out["rejected"] = sum(1 for line in read_bounded(spool / slug / "rejected.jsonl").splitlines() if line.strip())
-    except OSError as error:
-        out["problems"].append(f"spool: {error}")
-        lines = []
-    for line in lines:
+        with Relay(relay) as chain:
+            index = _json_of(chain.mirror_file("index.json"))
+            out["assignment"] = (index.get("assignments") or {}).get(slug)
+            messages = _pending_of(_json_of(chain.mirror_file(PENDING_FILE)), slug)
+            if out["assignment"] and re.fullmatch(r"[A-Z0-9]{1,12}-[1-9][0-9]{0,9}", str(out["assignment"])):
+                data = _json_of(chain.mirror_file("comments", f"{out['assignment']}.json"))
+                confirmed = {str(c.get("id")): c for c in data.get("comments") or [] if isinstance(c, dict)}
+            try:
+                lines = chain.spool_file(slug, "inbox.jsonl").splitlines()
+                out["rejected"] = sum(1 for line in chain.spool_file(slug, "rejected.jsonl").splitlines() if line.strip())
+            except OSError as error:
+                out["problems"].append(f"spool: {error}")
+    except (OSError, ValueError) as error:
+        out["problems"].append(f"the relay chain is not the lead's ({error}): nothing is an instruction")
+        out["assignment"], messages, confirmed = None, [], {}
         try:
-            message = json.loads(line)
-        except ValueError:
-            continue
-        if not isinstance(message, dict):
-            continue
+            lines = read_bounded(spool_root() / slug / "inbox.jsonl").splitlines()
+        except OSError:
+            lines = []
+    paired = {str(m["message_id"]): m for m in messages}
+    for message in messages:
         comment = confirmed.get(str(message.get("comment_id")))
-        base = {"message_id": str(message.get("message_id") or ""), "item": message.get("item")}
+        base = {"message_id": str(message["message_id"]), "comment_id": str(message.get("comment_id")),
+                "version": message.get("version"), "item": message.get("item")}
         if comment is not None and message.get("item") == out["assignment"] and is_instruction(comment, slug):
             out["instructions"].append({**base, "author": comment.get("author_name"), "created_at": comment.get("created_at"),
                                         "text": clean(str(comment.get("text") or ""))})
         else:
-            why = ("not in the mirror (unconfirmed)" if comment is None else
+            why = ("not in the mirror's comments (unconfirmed)" if comment is None else
+                   "not on this worker's assignment" if message.get("item") != out["assignment"] else
                    "not an instruction for this worker" if slug not in (comment.get("trusted_for") or []) else
                    "a lead event notice")
-            text = comment.get("text") if comment is not None else message.get("text")
+            text = comment.get("text") if comment is not None else ""
             out["notices"].append({**base, "why": why, "text": clean(str(text or ""))[:MAX_TEXT]})
+    for line in lines:
+        try:
+            hint = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(hint, dict):
+            continue
+        mid, cid = str(hint.get("message_id") or ""), str(hint.get("comment_id") or "")
+        known = paired.get(mid)
+        if known is not None and str(known.get("comment_id")) == cid:
+            continue  # listed above, from the mirror
+        why = ("message id and comment id do not match the mirror's pairing" if known is not None else
+               "not pending for this worker in the mirror (unconfirmed)")
+        out["notices"].append({"message_id": mid, "comment_id": cid, "version": hint.get("version"), "item": hint.get("item"),
+                               "why": why, "text": clean(str(hint.get("text") or ""))[:MAX_TEXT]})
     return out
+
+
+def write_pending(mirror: Path, delivery: dict, workers, at: str) -> None:
+    """The pending index in the mirror (the lead's, 0640): per worker of the policy, the messages still pending in
+    the ledger's delivery state, as {message_id, comment_id, version, item}. Written relative to the mirror's
+    directory descriptor, after the same root check as the export."""
+    document = {"format": PENDING_FORMAT, "generated_at": at, "workers": {}}
+    for slug in sorted(workers):
+        entry = (delivery.get("workers") or {}).get(slug) or {}
+        document["workers"][slug] = {"messages": [
+            {"message_id": str(m["message_id"]), "comment_id": str(m.get("comment_id")), "version": m.get("version", 1),
+             "item": m.get("item")}
+            for m in entry.get("pending") or [] if isinstance(m, dict) and m.get("message_id")]}
+    data = (json.dumps(document, indent=1, sort_keys=True) + "\n").encode()
+    fd = _open_dir(mirror, f"mirror {mirror}", owner=os.geteuid())
+    try:
+        tmp = f".{PENDING_FILE}.tmp"
+        out = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0), 0o640, dir_fd=fd)
+        try:
+            os.fchmod(out, 0o640)
+            view = memoryview(data)
+            while view:
+                view = view[os.write(out, view):]
+        finally:
+            os.close(out)
+        os.replace(tmp, PENDING_FILE, src_dir_fd=fd, dst_dir_fd=fd)
+    finally:
+        os.close(fd)
 
 
 class RootRefused(RuntimeError):
@@ -275,10 +468,23 @@ def check_root(path: Path, what: str) -> bool:
         info = os.fstat(fd)
     finally:
         os.close(fd)
-    if info.st_uid not in (os.geteuid(), 0) or info.st_mode & 0o022:
+    if info.st_uid != os.geteuid() or info.st_mode & 0o022:
         raise RootRefused(f"{what} {path}: must belong to the lead and not be writable by group or others "
                           f"(owner uid {info.st_uid}, mode {stat.S_IMODE(info.st_mode):o}); not used")
     return True
+
+
+def check_relay(relay: Path) -> None:
+    """The relay root as the agent_worker role makes it: root's (relay_owner), not a link, closed to group and others,
+    with `lead-uid` naming this account. The SDK writes the mirror and the spool's copies by path; no worker can
+    race those writes only while this parent stays root-owned. RootRefused otherwise (a failure, exit 1)."""
+    try:
+        with Relay(relay) as chain:
+            lead = chain.lead
+    except OSError as error:
+        raise RootRefused(str(error)) from None
+    if lead != os.geteuid():
+        raise RootRefused(f"{relay}/{LEAD_UID_FILE} names uid {lead}, not this account ({os.geteuid()}): not used")
 
 
 STATUS_FORMAT = "homelab-iac-broker-status/1"
@@ -313,16 +519,21 @@ def record_status(state: Path, report: dict) -> None:
     else:
         status["last_success"] = report["at"]
         status["last_error"] = None
-    limit = int(os.environ.get("PLANE_BROKER_UNREACHABLE_RUNS") or UNREACHABLE_RUNS)
+    try:
+        limit = env_int("PLANE_BROKER_UNREACHABLE_RUNS", UNREACHABLE_RUNS)
+    except SettingError as error:
+        limit = UNREACHABLE_RUNS
+        report["failure"] = report["failure"] or f"setting: {error}"
     if unreachable and status["consecutive_unreachable"] >= limit and not report["failure"]:
         report["failure"] = f"Plane unreachable for {status['consecutive_unreachable']} runs in a row: {report['plane']}"
     write_private(status_path(state), json.dumps(status, indent=1, sort_keys=True) + "\n")
 
 
 def staleness(state: Path, now_at: datetime.datetime | None = None) -> dict | None:
-    """None when the last successful run is recent; otherwise what plane-board reports."""
+    """None when the last successful run is recent; otherwise what plane-board reports. SettingError for a bad
+    PLANE_BROKER_STALE_SECONDS."""
     status = read_status(state)
-    limit = int(os.environ.get("PLANE_BROKER_STALE_SECONDS") or STALE_SECONDS)
+    limit = env_int("PLANE_BROKER_STALE_SECONDS", STALE_SECONDS, minimum=0)
     last = status.get("last_success")
     try:
         when = datetime.datetime.fromisoformat(str(last).replace("Z", "+00:00")) if last else None
@@ -345,7 +556,7 @@ def run(root: Path, tasks: list[dict], rows: list[dict], *, state: Path, connect
     - `aborted`: the SDK stopped on a 401, 403 or 404 off the item (exit 1, nothing rejected).
     A dry run builds and reports the policy, writes nothing. Raises Busy when another writer holds the lock."""
     config = config or plane_projects.load()
-    spool, mirror, ledger = spool_root(), mirror_root(), ledger_dir(state)
+    relay, ledger = relay_root(), ledger_dir(state)
     sessions = sessions_of(rows)
     current, warnings = assignments(tasks, sessions, config)
     policy = policy_of(current, sessions, config, source)
@@ -357,24 +568,30 @@ def run(root: Path, tasks: list[dict], rows: list[dict], *, state: Path, connect
               "aborted": None, "assignments": {slug: a["task"] for slug, a in current.items()}, "policy": policy}
     if not apply:
         return report
+    if not os.path.lexists(relay):
+        # Not deployed here (the agent_worker role creates the relay): nothing to relay, no status recorded. A relay
+        # that exists but is not as the role made it is a failure (check_relay).
+        report["warnings"].append(f"{relay} does not exist (the agent_worker role creates it): nothing relayed")
+        return report
     try:
         with plane_lock.writer(wait=0):
-            _apply(report, policy, config, spool, mirror, ledger, state, connect)
+            _apply(report, policy, config, relay, ledger, state, connect)
             record_status(state, report)
     except plane_lock.Busy as error:
         raise Busy(str(error)) from None
     return report
 
 
-def _apply(report: dict, policy: dict, config: dict, spool: Path, mirror: Path, ledger: Path, state: Path,
-           connect: Callable) -> None:
+def _apply(report: dict, policy: dict, config: dict, relay: Path, ledger: Path, state: Path, connect: Callable) -> None:
     """Under the writer lock; the SDK broker also takes its own lock in the ledger (one run at a time)."""
+    spool, mirror = relay / "spool", relay / "mirror"
     try:
         write_private(state / "broker-policy.json", json.dumps(policy, indent=1, sort_keys=True) + "\n")
         ledger.mkdir(parents=True, exist_ok=True, mode=0o700)
         os.chmod(ledger, 0o700)
         lock = ledger_lock(state)
-        mirror_ok = check_root(mirror, "mirror")  # before anything is written: a refused root fails the run
+        check_relay(relay)  # before anything is written: a refused root fails the run
+        mirror_ok = check_root(mirror, "mirror")
         base = connect()
         trusted = sorted(plane_projects.trusted_ids(config))
         if policy["workers"]:
@@ -390,10 +607,13 @@ def _apply(report: dict, policy: dict, config: dict, spool: Path, mirror: Path, 
             delivered = plane_api.broker_deliver(base, policy, trusted, spool=spool, ledger=ledger, lock=lock)
             report["delivered"] = len(delivered.get("delivered", []))
             report["problems"] += delivered.get("problems", [])
-        if mirror_ok and check_root(mirror, "mirror"):  # checked again right before the export
+        if mirror_ok:
+            check_relay(relay)  # checked again right before the export: owner and mode of the root and the mirror
+            check_root(mirror, "mirror")
             exported = plane_api.broker_mirror(base, policy, mirror, trusted)
             report["problems"] += exported.get("problems", [])
-        elif not mirror_ok:
+            write_pending(mirror, plane_api.delivery_state(ledger), policy["workers"], report["at"])
+        else:
             report["warnings"].append(f"{mirror} does not exist (the agent_worker role creates it): no mirror written")
     except plane_api.Busy as error:
         raise Busy(str(error)) from None
@@ -401,6 +621,6 @@ def _apply(report: dict, policy: dict, config: dict, spool: Path, mirror: Path, 
         report["failure"] = f"no Plane key: {error}"
     except plane_api.Unreachable as error:
         report["plane"] = f"unavailable: {error}"
-    except (plane_api.PlaneFailure, plane_api.LocalFailure, RootRefused, OSError) as error:
+    except (plane_api.PlaneFailure, plane_api.LocalFailure, RootRefused, SettingError, OSError) as error:
         report["failure"] = f"{type(error).__name__}: {error}"
     report["pending"] = pending_lines(spool, policy["workers"]) if report["plane"] != "ok" else len(report["failed"])

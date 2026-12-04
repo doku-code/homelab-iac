@@ -21,7 +21,7 @@ KINDS = ("program", "repository", "sandbox")
 IDENTIFIER = re.compile(r"^[A-Z][A-Z0-9]{1,11}$")
 REF = re.compile(r"^([A-Z][A-Z0-9]{1,11})-([1-9][0-9]{0,8})$")
 REPOSITORY = re.compile(r"^[a-z0-9][a-z0-9._-]{0,62}$")
-USER_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{2,63}$")  # a Plane user id (a UUID in Plane)
+USER_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")  # a Plane user id: a UUID, lower case
 UNSET = "UNSET"
 ROLE = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 
@@ -88,7 +88,7 @@ def problems(data) -> list[str]:
             if not isinstance(role, str) or not ROLE.match(role):
                 out.append(f"trusted_authors: {role!r} is not a role name")
             elif not isinstance(uid, str) or not (uid.startswith(UNSET) or USER_ID.match(uid)):
-                out.append(f"trusted_authors.{role}: a Plane user id (or an {UNSET}… placeholder)")
+                out.append(f"trusted_authors.{role}: a Plane user id, a lower-case UUID (or an {UNSET}… placeholder)")
     return out
 
 

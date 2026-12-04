@@ -11,7 +11,7 @@ owned modules, guarded state, create-only priority), `ensure_states`, `read_live
 State lives in the JSON file named by `FAKE_PLANE_STORE` (or in a file of that name beside the package), so several
 processes (Make, plane-task.py, plane-board.py) see one Plane. Projects HOMEL, IAC, PSDK, NSDK and ASDK exist;
 `items` holds the synced items keyed by external id (`project` defaults to HOMEL) and Plane-owned items keyed
-`#PROJECT-n`. Members: `u-admin` (admin) and `u-guest` (visitor). Switches: `"down": true` makes every call fail
+`#PROJECT-n`. Members: `aaaaaaaa-0000-4000-8000-000000000001` (admin) and `aaaaaaaa-0000-4000-8000-000000000002` (visitor). Switches: `"down": true` makes every call fail
 like an unreachable server; `"fail_events": true` makes `transition` answer `failed`; `"race": ["TASK-x"]` moves the
 item's `updated_at` between the read and the write of the next transition (a concurrent edit); `"apply_trouble":
 {"TASK-x": "failed" | "conflict"}` makes `apply_plan` record that item's operations as refused or as a

@@ -42,5 +42,5 @@ worker_projects: [IAC, PSDK, NSDK, ASDK]
 # and the workspace members; the lead records them here. A value starting with UNSET is ignored: with none set,
 # no comment is an instruction (fails closed).
 trusted_authors:
-  operator: UNSET-run-make-plane-trusted-ids
+  operator: 6f4dc0f3-97fc-4c7e-9187-c14a013e566a   # the operator's Plane account
   automation: UNSET-run-make-plane-trusted-ids

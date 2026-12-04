@@ -551,6 +551,21 @@ def child_env() -> dict:
     return {k: v for k, v in os.environ.items() if k not in SENSITIVE_ENV}
 
 
+def ack_refusal(slug: str, args: list[str]) -> str | None:
+    """`report ack X` only for a message the lead's mirror lists as pending for this worker (pending.json, read
+    through the verified relay chain): an id taken from a rewritten inbox copy never reaches the outbox."""
+    ids = [a for a in args if not a.startswith("-")]
+    if len(ids) != 1:
+        return "report ack needs exactly one message id (from `plane-task.py inbox`)"
+    try:
+        pending = plane_broker.pending_ids(slug)
+    except (OSError, ValueError) as error:
+        return f"ack refused: the mirror cannot be verified ({error})"
+    if ids[0] not in pending:
+        return f"ack refused: {ids[0]!r} is not pending for {slug} in the lead's mirror (plane-task.py inbox lists what is)"
+    return None
+
+
 def worker_command(argv: list[str]) -> int | None:
     """A worker command: delegated to `doku-plane worker` with the slug's spool and the mirror; None otherwise.
     Offline: never a key (PLANE_API_KEY is removed from the environment), never a network call from here."""
@@ -584,6 +599,11 @@ def worker_command(argv: list[str]) -> int | None:
             warn("report needs an operation (progress, evidence, blocker, clarify, review-request, ready-for-review, ack, "
                  "create, propose-dependency)")
             return EXIT_USAGE
+        if rest[0] == "ack":
+            refused = ack_refusal(slug, rest[1:])
+            if refused:
+                warn(refused)
+                return EXIT_REFUSED
     # The SDK's worker CLI: the worker id, the spool root (its own directory is <spool>/<worker>) and the mirror.
     command = [*shlex.split(cli), "worker", "--worker", slug, "--spool", str(plane_broker.spool_root()),
                "--mirror", str(plane_broker.mirror_root()), *rest]
