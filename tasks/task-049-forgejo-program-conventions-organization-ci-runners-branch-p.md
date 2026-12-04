@@ -4,7 +4,7 @@ description: CI runners for the new organizations, protected main with required 
 published: true
 tags:
 - task
-- planned
+- in-progress
 - program
 editor: markdown
 date: '2026-12-04T00:00:00.000Z'
@@ -13,7 +13,7 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # TASK-049 — Forgejo program conventions: organization CI runners, branch protection, package and bot credentials
 
-> **ID:** TASK-049 · **Type:** task · **Status:** planned · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-049-forgejo-program-conventions-organization-ci-runners-branch-p.md)
+> **ID:** TASK-049 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-049-forgejo-program-conventions-organization-ci-runners-branch-p.md)
 
 ## Goal
 
@@ -46,7 +46,9 @@ Commands are fixed when the work is assigned; the release and consumer checks ar
 
 | Check | Result | Reference (commit / output / doc) | Date |
 |-------|--------|-----------------------------------|------|
-| | not verified | | |
+| Organization runner registrations | `POST /orgs/{doku-automation,doku-platform}/actions/runners`, UUID/token piped into Phase `/forgejo-runner/connections` (never printed); `make ci-runner-configure`: ok=37 changed=3 failed=0; both runners `idle` (online) in Forgejo | `.local/ci-runner-configure-task049.log` | 2026-12-04 |
+| Protected main | branch protection `main` (no direct push, block on rejected reviews, dismiss stale approvals, block outdated branch) on doku-secrets-sdk, doku-netbox-sdk, renovate-config; required checks added once CI exists | Forgejo API | 2026-12-04 |
+| Lost registrations | a quoting error lost the first two registrations' credentials before storage (nothing printed); both runner records deleted and recreated | | 2026-12-04 |
 
 ## Completion summary
 
