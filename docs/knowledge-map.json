@@ -4150,12 +4150,13 @@
     {
       "id": "GUIDE-plane",
       "title": "Plane Community Edition on k3s: deployment, sign-in, backups and operation",
-      "summary": "How Plane CE runs in k3s (chart plane-ce through kustomize, shared PostgreSQL, bundled Valkey, RabbitMQ and MinIO), how it is deployed, why it has local accounts only, and what to back up.",
+      "summary": "How Plane CE runs in k3s (chart plane-ce, shared PostgreSQL, bundled Valkey, RabbitMQ and MinIO), its deployment, local accounts, backups, and the one-way sync of the program tasks.",
       "importance": 3,
       "lifecycle": "active",
       "topics": [
         "plane",
         "project-management",
+        "program-sync",
         "postgresql",
         "minio",
         "rabbitmq",
@@ -4166,6 +4167,8 @@
       "applies_to": [],
       "source_paths": [
         "services/plane",
+        "scripts/plane-sync.py",
+        "tests/plane-sync.py",
         "services/plane/access.yaml",
         "services/plane/redirects.yaml",
         "services/plane/patches/signup.yaml",
@@ -4199,6 +4202,7 @@
         "Sign-up: invitations only",
         "Deployment",
         "Backups",
+        "Program tasks in Plane",
         "Troubleshooting: blank admin page",
         "Operating notes"
       ],
@@ -4214,6 +4218,8 @@
         ],
         "source_paths": [
           "services/plane",
+          "scripts/plane-sync.py",
+          "tests/plane-sync.py",
           "services/plane/access.yaml",
           "services/plane/redirects.yaml",
           "services/plane/patches/signup.yaml",
