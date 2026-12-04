@@ -26,9 +26,9 @@ Agents and the operator manage the program in Plane through its API, with one au
 
 ## Acceptance criteria
 
-- [ ] Package `doku-plane` with typed operations for work items, states, relations (blocked by), labels, assignees and comments; offline tests
-- [ ] One-way sync from `tasks/` program blocks to a Plane project, idempotent, dry-run first
-- [ ] A proposal ADR for the ownership switch (what Plane owns, what Git keeps) with the validation evidence
+- [ ] Package `doku-plane` with typed operations for work items, states, relations (blocked by), labels, assignees and comments; offline tests (0.1.0: work items, states, relations, labels; assignees and comments not yet)
+- [x] One-way sync from `tasks/` program blocks to a Plane project, idempotent, dry-run first
+- [x] A proposal ADR for the ownership switch (what Plane owns, what Git keeps) with the validation evidence (ADR-022, proposed)
 
 ## Verification
 
@@ -47,6 +47,8 @@ Commands are fixed when the work is assigned; the release and consumer checks ar
 | doku-plane 0.1.0 (part 1) | 6 commits on task/task-056-plane: stdlib client (work-items, states, labels, relations, comments, cycles, modules; cursor paging; 429/5xx retry, never re-POST), generic sync by external_source+external_id, plan/apply CLI, docs/plane-api.md (verified against v1.5.1 source and developers.plane.so) | verified as claude-worker in a fresh clone: 60 passed, ruff clean, sdist+wheel built, gitleaks clean; independent review running | 2026-12-04 |
 | Release | doku-plane-sdk#1 (155 tests; review in three rounds, every finding closed, ship) verified as claude-worker, merged fast-forward; tag v0.1.0 on 7002047; release job published by doku-ci: wheel sha256 c5b5ad71e7dae170db3191cdda6e2e6766366f8c7e350134f523860a8c0d8f88, sdist aeb79bbeae015e4bf757acc690af924f13be97a23c8e07682fc55d72e6bc1128 | installed from the Forgejo index with --require-hashes --only-binary, `doku-plane --version` 0.1.0 | 2026-12-04 |
 | Live double-apply | plane.doku-lab.net, workspace homelab-iac, throw-away project SYNCTEST, external source `verify`, the SDK's examples/items.json: plan 8 operations, apply 8 applied 0 failed, **second apply 0 operations (unchanged 2)**, plan after it empty; the blocked-by relation stored; a description edited through the API → plan shows exactly one update of `description`, apply, plan empty again; a third item with three links (one with a code span), code and bold: stored as `<a>`, `<code>`, `<strong>`, no NUL, second apply 0 operations | live API; the web UI view of SYNCTEST is the operator's | 2026-12-04 |
+| Part 2: adapter | scripts/plane-sync.py turns the program blocks into the items file (status/stage table, fail-closed contradictions, priorities, repo:/stage:/milestone: labels, blocked_by from depends_on), Make targets plane-sync-plan and plane-sync-apply (PLANE_SYNC_APPROVED=yes, flock, fixed targets with :=, external source homelab-iac/tasks), tests/plane-sync.py in CI; review (review-056b) 2 should-fix + 6 nits fixed; a '/' in the external source probed on SYNCTEST (stored unchanged, second apply 0); verified as claude-worker, main 2378b9b, CI green | 2378b9b | 2026-12-04 |
+| Live: HOMEL | plan 47 operations, 0 problems; apply: 16 work items, 21 labels, 10 relation sets created, 0 failed; second apply: **0 operations (16 unchanged)**; plan after it empty, so the real task descriptions round-trip through Plane's sanitiser | make plane-sync-plan / plane-sync-apply | 2026-12-04 |
 
 ## Completion summary
 
