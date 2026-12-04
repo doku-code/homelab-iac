@@ -763,7 +763,9 @@ deploy-runner-approve:
 # routine under ADR-021; guide: docs/guides/disposable-vm.md.
 # ─────────────────────────────────────────────
 DISPOSABLE_VM := $(VENV)/bin/python scripts/disposable-vm.py
-DOKU_SECRETS ?= $(if $(wildcard $(VENV)/bin/doku-secrets),$(VENV)/bin/doku-secrets,doku-secrets)
+# The pinned doku-secrets CLI with this repository's settings (doku-secrets.toml) and store selection, the same
+# .local/secret-store file the operator's entry point reads (TASK-051).
+DOKU_SECRETS ?= $(VENV)/bin/doku-secrets --config $(CURDIR)/doku-secrets.toml --store-file $(CURDIR)/.local/secret-store
 DISPOSABLE_OWNER ?=
 DISPOSABLE_NAME ?=
 DISPOSABLE_SIZE ?= small

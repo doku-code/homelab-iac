@@ -246,6 +246,22 @@ def delegation():
         os.execvpe, sys.stdin = saved_exec, saved_stdin
 
 
+def cli_settings():
+    """The Make targets' doku-secrets CLI (doku-secrets.toml) and scripts/secrets.py read the same Phase and recovery
+    settings, and the CLI takes the store from the same file."""
+    import doku_secrets
+    spec = importlib.util.spec_from_file_location("homelab_secrets_cli", SCRIPT)
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    toml = doku_secrets.load_config(ROOT / "doku-secrets.toml", environ={})
+    ours = script.config()
+    for name in ("phase_host", "phase_app", "phase_env", "bootstrap_paths", "recovery_bundle"):
+        assert getattr(toml, name) == getattr(ours, name), name
+    makefile = (ROOT / "Makefile").read_text()
+    (line,) = [l for l in makefile.splitlines() if l.startswith("DOKU_SECRETS ?=")]
+    assert "--config $(CURDIR)/doku-secrets.toml" in line and "--store-file $(CURDIR)/.local/secret-store" in line
+
+
 def pinned_install():
     """The package comes from the Forgejo index only, pinned by hash; a file that does not match is refused."""
     text = "\n".join(line for line in REQUIREMENTS.read_text().splitlines() if not line.lstrip().startswith("#"))
@@ -277,6 +293,7 @@ if __name__ == "__main__":
     main()
     with __import__("contextlib").redirect_stdout(__import__("io").StringIO()):  # the commands' own lines
         delegation()
+    cli_settings()
     pinned_install()
     print("PASS: Phase, run, set and recovery-export delegate to doku-secrets with the homelab configuration; "
           "Infisical stays local; the package installs from the Forgejo index only, hash-pinned")
