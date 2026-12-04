@@ -56,7 +56,7 @@ def main():
             assert path["prefix"].startswith("/") and not path["prefix"].endswith("/") and set(path) <= {"prefix", "backend", "strip"}, path
             assert part.hostname.startswith("192.168.0.") and part.hostname not in cluster_addresses and part.port, path
     assert "media" not in names, "media.doku-lab.net is checked by Authentik and moves with it"
-    for name in ("grafana", "auth", "phase", "vault", "pfsense", "switch", "homeassistant", "jellyfin", "seerr", "pve-management", "pve-core", "pve-infra", "pve-compute", "pve-lab"):
+    for name in ("grafana", "auth", "phase", "vault", "pfsense", "switch", "homeassistant", "jellyfin", "seerr", "pve-management", "pve-core", "pve-infra", "pve-compute", "pve-lab", "pbs"):
         assert next(s for s in sites if s["name"] == name).get("lan_only") is True, f"{name} is for the LAN only"
     rewrites = {r["domain"]: r["answer"] for r in yaml.safe_load((ROOT / "ansible/vars/dns.yml").read_text())["adguard_rewrites"]}
     at_edge = {d.removesuffix(".doku-lab.net") for d, a in rewrites.items() if a == SHARED}

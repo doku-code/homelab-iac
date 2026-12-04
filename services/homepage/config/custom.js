@@ -43,6 +43,7 @@
     "router-service": "router",
     "switch-service": "switch",
     "truenas-service": "truenas",
+    "pbs-service": "pbs",
     "jellyfin-service": "jellyfin",
     "seerr-service": "seerr",
     "radarr-service": "radarr",

@@ -179,7 +179,8 @@ def blueprints():
         assert attrs["grant_types"] == ["authorization_code", "refresh_token"], "no grant is allowed unless listed (2026.5+)"
         assert attrs["redirect_uris"], slug
         # Proxmox sends the browser's own address without a path: its four names and its four node addresses.
-        allowed = {"proxmox": r"https://(pve-(management|core|infra|lab)\.doku-lab\.net|192\.168\.0\.1[0126]:8006)"}.get(
+        allowed = {"proxmox": r"https://(pve-(management|core|infra|lab)\.doku-lab\.net|192\.168\.0\.1[0126]:8006)",
+                   "pbs": r"https://(pbs\.doku-lab\.net|192\.168\.0\.15:8007)"}.get(
             slug, rf"https://{slug}\.doku-lab\.net/[\w/.-]*")
         # The wiki generates the identifier in its callback address: one anchored pattern, this host and path only.
         patterns = {"wiki": r"^https://wiki\.doku-lab\.net/_api/auth/[0-9a-f-]{36}/callback$"}
@@ -286,7 +287,19 @@ def clients():
     assert [b["subjects"][0]["name"] for b in bound] == [k3s["k3s_oidc_prefix"] + "homelab-admins"]
     assert "headlamp-admin-token" in (ROOT / "services/headlamp/access.yaml").read_text(), "the token login stays"
 
-    checked = {"ARGOCD", "GRAFANA", "HEADLAMP", "NETBOX", "PROXMOX", "WIKI", "WINDMILL"}
+    # Proxmox Backup Server (TASK-066): realm written by the role pbs through its helper, the secret from the
+    # environment, the username from preferred_username; root@pam stays, and no group claim exists to grant rights.
+    pbs_role = ROOT / "ansible/roles/pbs"
+    pbs = yaml.safe_load((pbs_role / "defaults/main.yml").read_text())
+    assert pbs["pbs_oidc"]["issuer-url"] == f"{ISSUER}/pbs/" and pbs["pbs_oidc"]["client-id"] == "pbs"
+    assert pbs["pbs_oidc"]["username-claim"] == "preferred_username" and "default" not in pbs["pbs_oidc"], "the sign-in page keeps its default realm"
+    assert pbs["pbs_oidc_client_key"] == "{{ lookup('ansible.builtin.env', 'SSO_PBS_CLIENT_SECRET') }}"
+    pbs_tasks = {t["name"]: t for t in yaml.safe_load((pbs_role / "tasks/main.yml").read_text())}
+    assert pbs_tasks["Make the configuration match"]["no_log"] is True
+    assert pbs_tasks["Make the configuration match"]["environment"] == {"PBS_OIDC_CLIENT_KEY": "{{ pbs_oidc_client_key }}"}
+    assert "SSO_PBS_CLIENT_SECRET" in recipe("pbs-configure") and "@pam" not in (pbs_role / "templates/identities.yml.j2").read_text()
+
+    checked = {"ARGOCD", "GRAFANA", "HEADLAMP", "NETBOX", "PBS", "PROXMOX", "WIKI", "WINDMILL"}
     assert set(make_var("AUTHENTIK_CLIENTS").split()) == checked, "add the new client's own side to this test"
 
 

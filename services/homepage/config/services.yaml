@@ -170,6 +170,11 @@
         icon: truenas.png
         href: https://truenas.doku-lab.net
         description: ZFS · SMB · NFS · apps
+    - Proxmox Backup Server:
+        id: pbs-service
+        icon: proxmox.png
+        href: https://pbs.doku-lab.net
+        description: Backups of the cluster's guests · VM on TrueNAS
 
 - Remote desktop:
     - Remote Desktop:
