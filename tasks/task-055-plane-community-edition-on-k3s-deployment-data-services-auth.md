@@ -4,7 +4,7 @@ description: 'Plane CE in k3s via Argo CD: shared PostgreSQL if supported, cache
 published: true
 tags:
 - task
-- planned
+- in-progress
 - program
 editor: markdown
 date: '2026-12-04T00:00:00.000Z'
@@ -13,7 +13,7 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # TASK-055 — Plane Community Edition on k3s: deployment, data services, authentication and backups
 
-> **ID:** TASK-055 · **Type:** task · **Status:** planned · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-055-plane-community-edition-on-k3s-deployment-data-services-auth.md)
+> **ID:** TASK-055 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-055-plane-community-edition-on-k3s-deployment-data-services-auth.md)
 
 ## Goal
 
