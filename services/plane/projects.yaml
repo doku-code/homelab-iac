@@ -1,0 +1,46 @@
+# Plane projects of the DokuLab program (TASK-056, ADR-022, docs/guides/plane.md "Projects"). Not applied by
+# Argo CD (the kustomization lists its resources): read by scripts/plane_projects.py for the reconciliation
+# (plane-sync.py), promotion and the worker broker (plane-task.py). Validated by tests/plane-broker.py.
+#
+# One workspace; a project only where the work justifies a board. The program project is the existing HOMEL,
+# renamed "Program Management" and kept (no item is recreated or moved; the identifier stays HOMEL because
+# Plane CE cannot change it without the sequence ids). Repository projects are created by the lead in the UI
+# with the identifiers below; the smaller SDK repositories share one project with a module each until their
+# volume justifies their own. Domain projects (Engineering Platform, Observability, Security and Recovery)
+# stay workstream labels until real items need a board.
+program: HOMEL
+projects:
+  HOMEL:
+    name: Program Management
+    kind: program
+  IAC:
+    name: homelab-iac
+    kind: repository
+  PSDK:
+    name: doku-plane-sdk
+    kind: repository
+  NSDK:
+    name: doku-netbox-sdk
+    kind: repository
+  ASDK:
+    name: Automation SDKs
+    kind: repository
+# Repository → project (and module, where several repositories share a project).
+repositories:
+  homelab-iac: {project: IAC}
+  doku-plane-sdk: {project: PSDK}
+  doku-netbox-sdk: {project: NSDK}
+  doku-secrets-sdk: {project: ASDK, module: doku-secrets-sdk}
+  doku-tofu-modules: {project: ASDK, module: doku-tofu-modules}
+  doku-ansible-collection: {project: ASDK, module: doku-ansible-collection}
+# Where a worker may file a discovery (`report create --project P`); never the program project.
+worker_projects: [IAC, PSDK, NSDK, ASDK]
+# Trusted authors, pinned by Plane user id (a display name can be changed by its owner; an id cannot): their
+# comments on a worker's assigned item are instructions to that worker, and their `message` comments answer a
+# Blocked item on the board. A relayed worker comment never is, whoever posted it (docs/guides/plane.md
+# "Messages"). Ids are configuration, not secrets. `make plane-trusted-ids` prints the key's own id (automation)
+# and the workspace members; the lead records them here. A value starting with UNSET is ignored: with none set,
+# no comment is an instruction (fails closed).
+trusted_authors:
+  operator: 6f4dc0f3-97fc-4c7e-9187-c14a013e566a   # the operator's Plane account
+  automation: 1d13ce47-f4b7-44e0-96dd-1e76893d8707   # dokulab-automation, enrolled 2026-12-04

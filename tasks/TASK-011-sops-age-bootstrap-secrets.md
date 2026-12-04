@@ -4,10 +4,10 @@ title: "SOPS + age bootstrap secrets"
 summary: "Introduce .sops.yaml, an encrypted secrets/bootstrap/ file for the Proxmox token and SSH material, and decryption in Ansible/OpenTofu workflows."
 type: task
 status: planned
-priority: critical
+priority: medium
 milestone: M012
 created: 2026-11-12
-updated: 2026-11-14
+updated: 2026-12-04
 tags: [secrets, sops, age]
 depends_on: [TASK-006]
 related: [ARCH-platform]
@@ -17,6 +17,14 @@ related_tests: []
 tests_justification: ""
 verification_commands: []
 evidence: []
+program:
+  repo: Homelab/homelab-iac
+  stage: planned
+  agent: none
+  ci: none
+  blockers: []
+  authorization: OFFLINE_CODE; key generation by the operator
+  workstream: Security and Recovery
 ---
 
 # TASK-011 — SOPS + age bootstrap secrets

@@ -1,0 +1,12 @@
+# The central data services (ADR-023): what a new service uses instead of bundling its own. Read by
+# tests/data-services.py: an entry is the (service, component) under which the scanner finds the central instance
+# (the Ansible role, the directory under services/ or the TrueNAS app). The full inventory, with every consumer,
+# is docs/architecture/data-services.md.
+# Garage (TASK-068) adds its entry in the change that deploys it: an entry nothing deploys yet fails the test.
+centralized:
+  - service: patroni_postgresql
+    component: postgresql
+    instance: doku-pg (pg-01..03, Patroni) at 192.168.0.60:5432; a database and a role per application (ansible/vars/postgresql-apps.yml)
+  - service: patroni_postgresql
+    component: etcd
+    instance: Patroni's consensus store on pg-01..03, internal to the PostgreSQL cluster; not offered to applications

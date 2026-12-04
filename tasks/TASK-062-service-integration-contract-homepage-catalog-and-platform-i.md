@@ -34,6 +34,7 @@ program:
   artifacts: []
   blockers: []
   authorization: 'granted 2026-12-04: operator (mandatory service integration contract; Homepage changes are pushed directly)'
+  workstream: Engineering Platform
 ---
 
 <!--

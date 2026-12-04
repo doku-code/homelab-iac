@@ -7,9 +7,9 @@ status: planned
 priority: high
 milestone: M010
 created: 2026-11-12
-updated: 2026-11-14
+updated: 2026-12-04
 tags: [inventory, dependencies, backup]
-depends_on: [TASK-002]
+depends_on: []
 related: [ARCH-platform]
 related_decisions: []
 related_implementations: []
@@ -17,6 +17,14 @@ related_tests: []
 tests_justification: ""
 verification_commands: []
 evidence: []
+program:
+  repo: Homelab/homelab-iac
+  stage: planned
+  agent: none
+  ci: none
+  blockers: []
+  authorization: 'required: LIVE_READ (read-only review of live configuration)'
+  workstream: Security and Recovery
 ---
 
 # TASK-003 — Service dependency, network/DNS and data/backup map

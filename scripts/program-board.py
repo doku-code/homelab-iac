@@ -10,6 +10,8 @@ Usage: program-board.py [--all] [--check] [--root DIR]
 from __future__ import annotations
 
 import argparse
+import collections
+import re
 import sys
 from pathlib import Path
 
@@ -20,7 +22,15 @@ STAGES = ("planned", "implementation", "review", "ci", "publication", "consumer-
 CI_STATES = ("none", "pending", "passed", "failed")
 OPEN = ("planned", "in-progress", "blocked")
 KEYS = ("repo", "stage", "agent", "workspace", "branch", "pr", "ci", "artifacts", "blockers",
-        "authorization")
+        "authorization", "workstream")
+# Optional program.workstream: one of these names, exactly (the child labels of Plane's `workstream` label group,
+# docs/guides/plane.md). A task without one is not yet triaged.
+WORKSTREAMS = ("Infrastructure", "Automation SDK", "Engineering Platform", "Operational Workflows", "Observability",
+               "Security and Recovery", "Experiments", "Home Services")
+
+# Optional task frontmatter key `plane: PROJECT-n`: the Plane item this task was promoted from and adopted
+# (plane-task.py promote, docs/guides/plane.md "Work originating in Plane"). One task per item.
+PLANE_REF = re.compile(r"^[A-Z][A-Z0-9]{1,11}-[1-9][0-9]{0,8}$")
 
 
 def frontmatter(path: Path) -> dict:
@@ -36,13 +46,16 @@ def load(root: Path) -> list[dict]:
 
 
 def problems(task: dict) -> list[str]:
+    tid = task["id"]
+    out_plane = []
+    if "plane" in task and not (isinstance(task["plane"], str) and PLANE_REF.match(task["plane"])):
+        out_plane.append(f"{tid}: plane {task['plane']!r} is not a Plane item reference (PROJECT-n)")
     prog = task.get("program")
     if prog is None:
-        return []
-    tid = task["id"]
+        return out_plane
     if not isinstance(prog, dict):
-        return [f"{tid}: program must be a mapping"]
-    out = [f"{tid}: unknown program key {k!r}" for k in prog if k not in KEYS]
+        return out_plane + [f"{tid}: program must be a mapping"]
+    out = out_plane + [f"{tid}: unknown program key {k!r}" for k in prog if k not in KEYS]
     if not prog.get("repo"):
         out.append(f"{tid}: program.repo is required")
     stage = prog.get("stage", "planned")
@@ -51,10 +64,13 @@ def problems(task: dict) -> list[str]:
     ci = prog.get("ci", "none")
     if not str(ci or "").split() or str(ci).split()[0] not in CI_STATES:
         out.append(f"{tid}: program.ci must start with one of {list(CI_STATES)}")
+    if "workstream" in prog and prog["workstream"] not in WORKSTREAMS:
+        out.append(f"{tid}: program.workstream {prog['workstream']!r} not in {list(WORKSTREAMS)}")
     for key in ("artifacts", "blockers"):
         if not isinstance(prog.get(key, []), list):
             out.append(f"{tid}: program.{key} must be a list")
-    if prog.get("agent") and prog.get("agent") != "lead" and not prog.get("workspace"):
+    # agent: none (or empty) means nobody is assigned; any other name but the lead needs its workspace.
+    if prog.get("agent") not in (None, "", "none", "lead") and not prog.get("workspace"):
         out.append(f"{tid}: a delegated assignment needs program.workspace")
     if stage == "done" and task.get("status") in OPEN:
         out.append(f"{tid}: program.stage done but status {task.get('status')}")
@@ -63,14 +79,23 @@ def problems(task: dict) -> list[str]:
     return out
 
 
+def duplicate_refs(tasks: list[dict]) -> list[str]:
+    """A Plane item is adopted by one task at most."""
+    seen = collections.defaultdict(list)
+    for t in tasks:
+        if isinstance(t.get("plane"), str):
+            seen[t["plane"]].append(str(t["id"]))
+    return [f"{ref}: adopted by {', '.join(ids)}" for ref, ids in sorted(seen.items()) if len(ids) > 1]
+
+
 def board(tasks: list[dict], show_all: bool) -> str:
-    rows = [("TASK", "STATUS", "REPO", "STAGE", "AGENT", "BRANCH", "PR", "CI", "BLOCKERS", "AUTH")]
+    rows = [("TASK", "STATUS", "REPO", "WORKSTREAM", "STAGE", "AGENT", "BRANCH", "PR", "CI", "BLOCKERS", "AUTH")]
     for t in tasks:
         prog = t.get("program") if isinstance(t.get("program"), dict) else None
         if prog is None or (not show_all and t.get("status") not in OPEN):
             continue
         rows.append((t["id"], str(t.get("status", "")), str(prog.get("repo", "")),
-                     str(prog.get("stage", "planned")), str(prog.get("agent") or "-"),
+                     str(prog.get("workstream") or "-"), str(prog.get("stage", "planned")), str(prog.get("agent") or "-"),
                      str(prog.get("branch") or "-"), str(prog.get("pr") or "-"),
                      str(prog.get("ci", "none")), str(len(prog.get("blockers") or [])),
                      str(prog.get("authorization") or "none")))
@@ -85,7 +110,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--root", type=Path, default=Path(__file__).resolve().parent.parent)
     args = ap.parse_args(argv)
     tasks = load(args.root)
-    errors = [e for t in tasks for e in problems(t)]
+    errors = [e for t in tasks for e in problems(t)] + duplicate_refs(tasks)
     if args.check:
         for e in errors:
             print(f"ERROR {e}", file=sys.stderr)

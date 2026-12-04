@@ -3,12 +3,12 @@ id: M010
 title: "Rolling application migration"
 summary: "Applications move one at a time to k3s with their data, secrets and databases, are validated, cut over, and the old workloads retired; freed hosts join the cluster."
 type: milestone
-status: planned
+status: active
 priority: high
 created: 2026-11-12
-updated: 2026-11-14
+updated: 2026-12-04
 tags: [roadmap]
-related_tasks: [TASK-003, TASK-005]
+related_tasks: [TASK-003, TASK-005, TASK-020, TASK-022, TASK-027, TASK-029, TASK-031, TASK-032, TASK-033, TASK-034, TASK-035, TASK-036, TASK-037, TASK-039, TASK-040]
 related_decisions: [ADR-001, ADR-011, ADR-012]
 related: [ARCH-platform, DOC-project-overview]
 depends_on: [M009]

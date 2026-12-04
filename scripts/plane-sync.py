@@ -1,67 +1,120 @@
 #!/usr/bin/env python3
-"""Plane items file from the program tasks: tasks/TASK-*.md with a `program` block, as doku-plane's input.
+"""Plane reconciliation of the program tasks: tasks/TASK-*.md with a `program` block → Program Management (HOMEL).
 
-One-way, read-only: reads tasks/ through scripts/program-board.py's loader and writes a JSON items file for
-`doku-plane plan|apply` (doku-plane 0.1.0, README "Items file"); it never contacts Plane. tasks/ stays the
-authoritative registry (TASK-056, docs/guides/plane.md "Program tasks in Plane").
+Two modes (TASK-056, docs/guides/plane.md "Program tasks in Plane", ADR-022):
 
-- Published: every task whose frontmatter has a `program` mapping (the program's opt-in, as on the program board).
-  Tasks without one, or with `program: null`, are skipped: they predate the program and carry no repo or stage, and the sync never deletes,
-  so publishing them now would leave dozens of items in Plane that no later decision could take back.
-- Every value is mapped through an explicit table; an unknown status, stage, priority or repository name, a
-  status/stage pair the table does not admit (STATUS_STAGES) or a value of the wrong type is an error line
-  (exit 1, nothing written), never a silent default or a traceback. The program-board check runs first.
-- Deterministic: items sorted by task number, keys in a fixed order, so an unchanged tasks/ gives the same bytes.
+  plane-sync.py [--root DIR] [--output FILE] [--no-harness-check]
+      Offline: the desired document (states, milestone modules, items) as JSON; never contacts Plane.
+  plane-sync.py reconcile [--apply] [--ownership git|plane] [--url U --workspace W --project P --source S]
+                          [--root DIR] [--report FILE]
+      Plans (dry run, the default) or applies the document through the doku-plane SDK (scripts/plane_api.py).
+      PLANE_API_KEY comes from the environment only. Exit 0 done, 1 error (nothing or not everything written).
 
-Usage: plane-sync.py [--root DIR] [--output FILE]   (default: standard output)
+The desired document:
+- states: the nine states of the design, Todo and In Progress renamed in place (ids kept);
+- modules: one per milestones/M*.md, "<id> <title>", its status from the milestone's status;
+- items: every task whose frontmatter has a `program` mapping. State from status, stage, blockers and
+  dependencies (state_of, STATE_TABLE in the guide); labels `repo:*`, `milestone:*`, `workstream/<name>`;
+  modules from `milestone` and `related_milestones`; `done_backed` = status completed and `harness check` clean.
+  `stage:` labels are no longer written: the state carries the stage (stale ones are reported, never removed).
+- projects (services/plane/projects.yaml, plane_projects.py): the items live in the program project (HOMEL,
+  renamed "Program Management" by the reconciliation, identifier and ids kept); a task promoted from a Plane
+  item (`plane: PROJECT-n` in its frontmatter) stays in that item's project and is adopted there, never
+  recreated. Milestone modules exist in the program project only; a dependency on an item of another project is
+  reported (`cross_project`), not written.
+
+Ownership (PLANE_OWNERSHIP / --ownership): `git` (default until ADR-022's switch) sets state and priority from
+Git on every apply, as before; `plane` sets the priority only at creation and guards the state: a planning state
+moves to the one Git derives only while it is the state the sync wrote last (doku-plane's sync-state provenance),
+otherwise it is a person's and is kept (people_state drift); an event state set by a person is reported as drift;
+an unbacked Done is reverted.
+
+Every value is mapped through an explicit table; an unknown or contradictory value is an error line (exit 1,
+nothing written), never a silent default or a traceback. Output is deterministic (sorted, fixed key order).
 """
 from __future__ import annotations
 
 import argparse
 import collections
+import contextlib
 import importlib.util
 import json
 import os
 import re
+import shlex
+import shutil
+import subprocess
 import sys
 import tempfile
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 TASK_URL = "https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 _spec = importlib.util.spec_from_file_location("program_board", Path(__file__).resolve().parent / "program-board.py")
 program_board = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(program_board)
+import plane_lock  # noqa: E402
+import plane_projects  # noqa: E402
 
-# Task status → Plane state (the default states of the HOMEL project; the sync never creates states).
-STATES = {
-    "planned": "Todo",
-    "in-progress": "In Progress",
-    "blocked": "In Progress",  # started but waiting; the reason is in metadata.blockers and the blocked-by relations
-    "completed": "Done",
-    "cancelled": "Cancelled",
-}
-# Where program.stage refines the status: a task marked in progress whose program work has not started yet.
-STAGE_STATES = {("in-progress", "planned"): "Todo"}
-# The program stages each status admits; any other pair contradicts itself and is an error (fails closed), as
-# program-board already treats completed without done and an open task with done.
+# The fixed targets (also in the Makefile and the Windmill script; tests/plane-sync.py keeps them equal).
+PLANE_URL = "https://plane.doku-lab.net"
+PLANE_WORKSPACE = "homelab-iac"
+PLANE_PROJECT = "HOMEL"
+SOURCE = "homelab-iac/tasks"
+
+# The states of project HOMEL (name, group, renamed from): the design's table, in board order.
+BACKLOG, READY, BLOCKED = "Backlog", "Ready", "Blocked / Waiting for Approval"
+IMPLEMENTATION, REVIEW, WAITING_CI = "Implementation", "Review", "Waiting for CI"
+INTEGRATION, DONE, CANCELLED = "Integration / Operational Verification", "Done", "Cancelled"
+STATES = (
+    {"name": BACKLOG, "group": "backlog"},
+    {"name": READY, "group": "unstarted", "rename_from": "Todo"},
+    {"name": BLOCKED, "group": "unstarted"},
+    {"name": IMPLEMENTATION, "group": "started", "rename_from": "In Progress"},
+    {"name": REVIEW, "group": "started"},
+    {"name": WAITING_CI, "group": "started"},
+    {"name": INTEGRATION, "group": "started"},
+    {"name": DONE, "group": "completed"},
+    {"name": CANCELLED, "group": "cancelled"},
+)
+# People's planning decisions (kept under the guard), the orchestrator's event states (a person setting one is
+# drift, not reverted), and Done (reverted when Git does not back it).
+PEOPLE_STATES = (BACKLOG, READY, BLOCKED, CANCELLED)
+EVENT_STATES = (IMPLEMENTATION, REVIEW, WAITING_CI, INTEGRATION)
+GUARD = {"people_states": list(PEOPLE_STATES), "event_states": list(EVENT_STATES), "done_state": DONE}
+# program.stage past planned → the state that carries it.
+STAGE_STATES = {"implementation": IMPLEMENTATION, "review": REVIEW, "ci": WAITING_CI, "publication": INTEGRATION,
+                "consumer-integration": INTEGRATION, "operational-verification": INTEGRATION}
+# The program stages each status admits; any other pair contradicts itself and is an error (fails closed).
 _WORKING = set(program_board.STAGES) - {"done"}
 STATUS_STAGES = {
     "planned": {"planned"},                        # not started: no stage past planned
     "in-progress": _WORKING,                       # planned = assigned, program work not started yet (Todo)
-    "blocked": _WORKING - {"planned"},             # blocked means work started and stopped
+    "blocked": _WORKING,                           # blocked before or after work started (waiting for approval included)
     "completed": {"done"},
     "cancelled": _WORKING,                         # stopped at any stage short of delivery
 }
 # Harness priority → Plane priority.
 PRIORITIES = {"critical": "urgent", "high": "high", "medium": "medium", "low": "low"}
+# Milestone status → Plane module status.
+MODULE_STATUS = {"planned": "planned", "active": "in-progress", "blocked": "paused", "completed": "completed",
+                 "cancelled": "cancelled"}
 # The program block, in this order, as the item's metadata (workspace is a local path of the lead's machine: left out).
 METADATA_KEYS = ("repo", "stage", "agent", "branch", "pr", "ci", "artifacts", "blockers", "authorization")
-# program-board's defaults for an absent key.
 METADATA_DEFAULTS = {"stage": "planned", "ci": "none", "artifacts": [], "blockers": []}
-# The label namespaces this sync owns (doku-plane --owned-label-prefix): every label it writes starts with one.
-LABEL_PREFIXES = ("repo:", "stage:", "milestone:")
+# The label namespaces this sync owns: two prefixes and the `workstream` label group (its children, written
+# `workstream/<name>`); `stage:` is retired (reported as stale, removed by the lead).
+LABEL_PREFIXES = ("repo:", "milestone:")
+LABEL_GROUPS = ("workstream",)
+RETIRED_LABEL_PREFIXES = ("stage:",)
+OWNERSHIPS = {
+    "git": {"state_policy": "own", "priority_policy": "own"},
+    "plane": {"state_policy": "guarded", "priority_policy": "create-only"},
+}
 _LABEL_VALUE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,62}$")
 _MILESTONE = re.compile(r"^M[0-9]{3,}$")
 
@@ -95,17 +148,32 @@ def _value(value):
     return "" if value is None else str(value)
 
 
-def state_of(task: dict) -> str:
+def state_of(task: dict, statuses: dict[str, str]) -> str:
+    """The Plane state Git derives for a task (the design's state table). statuses: task id → status of every
+    task in tasks/ (a dependency that is not there counts as open)."""
     status = task.get("status")
-    if not isinstance(status, str) or status not in STATES:
-        raise MappingError(f"status {status!r} has no Plane state (known: {', '.join(STATES)})")
-    stage = task["program"].get("stage", "planned")
+    if not isinstance(status, str) or status not in STATUS_STAGES:
+        raise MappingError(f"status {status!r} has no Plane state (known: {', '.join(STATUS_STAGES)})")
+    prog = task["program"]
+    stage = prog.get("stage", "planned")
     if not isinstance(stage, str) or stage not in program_board.STAGES:
         raise MappingError(f"program.stage {stage!r} is not a program stage")
     if stage not in STATUS_STAGES[status]:
         raise MappingError(f"status {status} contradicts program.stage {stage} "
                            f"(allowed: {', '.join(s for s in program_board.STAGES if s in STATUS_STAGES[status])})")
-    return STAGE_STATES.get((status, stage), STATES[status])
+    if status == "completed":
+        return DONE
+    if status == "cancelled":
+        return CANCELLED
+    if status == "blocked" or (prog.get("blockers") and not prog.get("agent")):
+        return BLOCKED  # blocked, or waiting on something with no agent working
+    if stage != "planned":
+        return STAGE_STATES[stage]
+    if any(statuses.get(str(d)) != "completed" for d in task.get("depends_on") or []):
+        return BACKLOG  # a dependency is still open
+    if not prog.get("workstream"):
+        return BACKLOG  # not yet triaged
+    return READY
 
 
 _SCALAR = (str, int, float)
@@ -121,9 +189,10 @@ def shape_errors(task: dict) -> list[str]:
     for key in ("summary", "milestone"):
         if task.get(key) is not None and not isinstance(task.get(key), str):
             out.append(f"{key} must be a string")
-    depends = task.get("depends_on")
-    if depends is not None and not (isinstance(depends, list) and all(isinstance(d, str) for d in depends)):
-        out.append("depends_on must be a list of task ids")
+    for key in ("depends_on", "related_milestones"):
+        value = task.get(key)
+        if value is not None and not (isinstance(value, list) and all(isinstance(d, str) for d in value)):
+            out.append(f"{key} must be a list of ids")
     prog = task["program"]
     for key in ("repo", "stage"):
         if key in prog and not isinstance(prog[key], str):
@@ -138,7 +207,16 @@ def shape_errors(task: dict) -> list[str]:
     return out
 
 
-def item_of(task: dict, path: str, published: set[str]) -> dict:
+def milestone_ids(task: dict) -> list[str]:
+    ids = ([task["milestone"]] if task.get("milestone") else []) + list(task.get("related_milestones") or [])
+    for mid in ids:
+        if not _MILESTONE.match(str(mid)):
+            raise MappingError(f"milestone {mid!r} is not a milestone id")
+    return sorted(set(map(str, ids)))
+
+
+def item_of(task: dict, path: str, published: set[str], statuses: dict[str, str], modules: dict[str, str],
+            harness_clean: bool) -> dict:
     prog = task["program"]
     priority = task.get("priority")
     if priority not in PRIORITIES:
@@ -146,34 +224,68 @@ def item_of(task: dict, path: str, published: set[str]) -> dict:
     title = str(task.get("title") or "").strip()
     if not title:
         raise MappingError("title is required")
-    stage = prog.get("stage", "planned")
-    labels = [f"repo:{name}" for name in repo_names(str(prog.get("repo") or ""))] + [f"stage:{stage}"]
-    milestone = task.get("milestone")
-    if milestone:
-        if not _MILESTONE.match(str(milestone)):
-            raise MappingError(f"milestone {milestone!r} is not a milestone id")
-        labels.append(f"milestone:{milestone}")
+    labels = [f"repo:{name}" for name in repo_names(str(prog.get("repo") or ""))]
+    milestones = milestone_ids(task)
+    labels += [f"milestone:{mid}" for mid in milestones]
+    if prog.get("workstream"):
+        labels.append(f"workstream/{prog['workstream']}")
+    unknown = [mid for mid in milestones if mid not in modules]
+    if unknown:
+        raise MappingError(f"milestone {unknown[0]} has no file milestones/{unknown[0]}-*.md")
     summary = str(task.get("summary") or "").strip()
     description = (f"{summary}\n\n" if summary else "") + f"Task file: [{path}]({TASK_URL}{path})"
     metadata = {key: _value(prog.get(key, METADATA_DEFAULTS.get(key, ""))) for key in METADATA_KEYS}
-    depends = task.get("depends_on") or []
-    if not isinstance(depends, list):
-        raise MappingError("depends_on must be a list")
+    state = state_of(task, statuses)
     return {
         "external_id": task["id"],
         "title": title,
         "description": description,
-        "state": state_of(task),
+        "state": state,
         "priority": PRIORITIES[priority],
         "labels": sorted(labels),
-        "blocked_by": sorted({str(d) for d in depends if str(d) in published and str(d) != task["id"]}, key=task_number),
+        "modules": sorted(modules[mid] for mid in milestones),
+        "blocked_by": sorted({str(d) for d in task.get("depends_on") or [] if str(d) in published and str(d) != task["id"]},
+                             key=task_number),
+        "done_backed": task.get("status") == "completed" and harness_clean,
         "metadata": metadata,
     }
 
 
-def build(root: Path) -> tuple[dict, list[str]]:
-    """The items file for root/tasks and the errors found (the file is only meaningful without errors)."""
-    tasks, errors = [], []
+def module_specs(root: Path) -> tuple[list[dict], dict[str, str], list[str]]:
+    """One module per milestones/M*.md: (specs, milestone id → module name, errors)."""
+    specs, names, errors = [], {}, []
+    for path in sorted((root / "milestones").glob("M*.md")):
+        relative = path.relative_to(root).as_posix()
+        try:
+            meta = program_board.frontmatter(path)
+        except Exception as error:  # noqa: BLE001 - reported per file
+            errors.append(f"{relative}: frontmatter cannot be read ({type(error).__name__})")
+            continue
+        mid, title, status = meta.get("id"), meta.get("title"), meta.get("status")
+        if not (isinstance(mid, str) and _MILESTONE.match(mid) and isinstance(title, str) and title.strip()):
+            errors.append(f"{relative}: a milestone needs an id M<nnn> and a title")
+            continue
+        if status not in MODULE_STATUS:
+            errors.append(f"{mid}: milestone status {status!r} has no module status (known: {', '.join(MODULE_STATUS)})")
+            continue
+        name = f"{mid} {title.strip()}"
+        names[mid] = name
+        summary = str(meta.get("summary") or "").strip()
+        specs.append({"name": name, "status": MODULE_STATUS[status],
+                      "description": (f"{summary}\n\n" if summary else "") + f"Milestone file: [{relative}]({TASK_URL}{relative})"})
+    return specs, names, errors
+
+
+def build(root: Path, harness_clean: bool = False, config: dict | None = None) -> tuple[dict, list[str]]:
+    """The desired document for root and the errors found (meaningful only without errors). An item promoted
+    from Plane carries `plane` (PROJECT-n): its project is checked against the projects configuration."""
+    modules, module_names, errors = module_specs(root)
+    if config is None:
+        try:
+            config = plane_projects.load()
+        except plane_projects.ConfigError as error:
+            return {"states": [dict(s) for s in STATES], "modules": modules, "items": []}, errors + [str(error)]
+    tasks, statuses = [], {}
     for path in sorted((root / "tasks").glob("TASK-*.md")):
         relative = path.relative_to(root).as_posix()
         try:
@@ -183,6 +295,8 @@ def build(root: Path) -> tuple[dict, list[str]]:
             continue
         if not isinstance(meta, dict) or not meta.get("id"):
             continue
+        if isinstance(meta["id"], str):
+            statuses[meta["id"]] = meta.get("status")
         # As program-board: a missing or null program block is no program block (not published, not on the board).
         if meta.get("program") is None:
             continue
@@ -198,7 +312,7 @@ def build(root: Path) -> tuple[dict, list[str]]:
         if not found:
             try:
                 found = program_board.problems(meta)
-            except Exception as error:  # a value program-board cannot read (e.g. an empty program.ci)
+            except Exception as error:  # noqa: BLE001 - a value program-board cannot read (e.g. an empty program.ci)
                 found = [f"{meta['id']}: program block cannot be checked ({type(error).__name__}: {error})"]
         errors += found
         if not found:
@@ -207,12 +321,67 @@ def build(root: Path) -> tuple[dict, list[str]]:
     items = []
     for meta, path in sorted(checked, key=lambda t: task_number(t[0]["id"])):
         try:
-            items.append(item_of(meta, path, published))
-        except MappingError as error:
+            item = item_of(meta, path, published, statuses, module_names, harness_clean)
+            if meta.get("plane"):
+                project, _ = plane_projects.parse_ref(meta["plane"], config)
+                if project != config["program"] and item["modules"]:
+                    item["modules"] = []  # milestone modules exist in the program project only
+                item["plane"] = meta["plane"]
+            items.append(item)
+        except (MappingError, plane_projects.ConfigError) as error:
             errors.append(f"{meta['id']}: {error}")
     seen = collections.Counter(item["external_id"] for item in items)
     errors += [f"{tid}: task id used by {n} files" for tid, n in sorted(seen.items()) if n > 1]
-    return {"items": items}, errors
+    errors += program_board.duplicate_refs([meta for meta, _ in tasks])
+    return {"states": [dict(s) for s in STATES], "modules": modules, "items": items}, errors
+
+
+def project_of(item: dict, config: dict) -> str:
+    return plane_projects.parse_ref(item["plane"], config)[0] if item.get("plane") else config["program"]
+
+
+def split(document: dict, config: dict) -> tuple[dict[str, dict], list[dict]]:
+    """One document per project ({project: document}, the program project first) and the dependencies that
+    cross projects (reported, not written: cross-project relations are not verified)."""
+    program = config["program"]
+    where = {item["external_id"]: project_of(item, config) for item in document["items"]}
+    out: dict[str, dict] = {program: {"states": document["states"], "modules": document["modules"], "items": []}}
+    crossing = []
+    for item in document["items"]:
+        project = where[item["external_id"]]
+        kept = [d for d in item["blocked_by"] if where.get(d) == project]
+        crossing += [{"external_id": item["external_id"], "blocked_by": d, "project": where[d]}
+                     for d in item["blocked_by"] if d not in kept]
+        target = out.setdefault(project, {"states": document["states"], "modules": [], "items": []})
+        target["items"].append({**item, "blocked_by": kept})
+    return out, crossing
+
+
+def harness_check(root: Path) -> tuple[bool, str]:
+    """`harness check` in root: (clean, last line). PLANE_SYNC_HARNESS overrides the command (a shell word list)."""
+    command = shlex.split(os.environ.get("PLANE_SYNC_HARNESS", "")) or [
+        str(ROOT / ".venv/bin/harness") if (ROOT / ".venv/bin/harness").exists() else (shutil.which("harness") or "harness")]
+    try:
+        env = {k: v for k, v in os.environ.items() if k not in ("PLANE_API_KEY", "PLANE_TASK_SPEC", "PLANE_TASK_CHILD")}
+        result = subprocess.run([*command, "check"], cwd=root, capture_output=True, text=True, timeout=600, env=env)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return False, f"harness check could not run: {error}"
+    lines = (result.stdout + result.stderr).strip().splitlines()
+    return result.returncode == 0, (lines[-1] if lines else f"exit {result.returncode}")
+
+
+def policy(ownership: str, source: str = SOURCE) -> dict:
+    if ownership not in OWNERSHIPS:
+        raise MappingError(f"ownership must be one of {', '.join(OWNERSHIPS)}, not {ownership!r}")
+    return {"external_source": source, "owned_label_prefixes": list(LABEL_PREFIXES),
+            "owned_label_groups": list(LABEL_GROUPS), **OWNERSHIPS[ownership],
+            "guard": GUARD if ownership == "plane" else None}
+
+
+def stale_labels(board: list[dict]) -> list[dict]:
+    """Labels of a retired namespace still on an item: reported for the lead to remove, never removed here."""
+    return [{"external_id": item["external_id"], "label": label} for item in board for label in item["labels"]
+            if label.startswith(RETIRED_LABEL_PREFIXES)]
 
 
 def render(document: dict) -> str:
@@ -222,38 +391,185 @@ def render(document: dict) -> str:
 def summary(document: dict) -> str:
     items = document["items"]
     states = collections.Counter(item["state"] for item in items)
-    labels = collections.Counter(label.split(":", 1)[0] + ":" for item in items for label in item["labels"])
-    return (f"plane-sync: {len(items)} items; states " + ", ".join(f"{k} {v}" for k, v in sorted(states.items()))
+    labels = collections.Counter(re.split(r"(?<=[:/])", label, maxsplit=1)[0] for item in items for label in item["labels"])
+    return (f"plane-sync: {len(items)} items, {len(document['modules'])} modules; states "
+            + ", ".join(f"{k} {v}" for k, v in sorted(states.items()))
             + "; labels " + ", ".join(f"{k} {v}" for k, v in sorted(labels.items())))
 
 
-def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+def write_atomic(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle = tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False, prefix=f".{path.name}.")
+    try:
+        with handle:
+            handle.write(text)
+        os.replace(handle.name, path)
+    except BaseException:
+        Path(handle.name).unlink(missing_ok=True)
+        raise
+
+
+# The scheduled reconciliation in Windmill (windmill/f/plane/reconcile_every_15min.schedule.yaml): while it is
+# enabled it owns the writes, and a local apply refuses. Checked live, never from the committed file.
+WINDMILL_URL = "https://windmill.doku-lab.net"
+WINDMILL_WORKSPACE = "homelab"
+SCHEDULE_PATH = "f/plane/reconcile_every_15min"
+
+
+SCHEDULE_SCRIPT = "f/plane/reconcile"
+
+
+def schedule_refusal() -> str | None:
+    """None when a local apply may write; else why not. Fails closed: a local apply runs only when Windmill's API
+    (WINDMILL_TOKEN, store path /windmill) finds the schedule, it is the reconciliation's (path and script match)
+    and it is disabled, or with the explicit override PLANE_SYNC_LOCAL=1, which the output names. A 404 is a refusal
+    too (the schedule may live under another path or workspace). Windmill and a local writer are not serialised by a
+    lock (they run on different hosts): only by this check and the SDK's compare-and-set. The scheduled job itself
+    (PLANE_SYNC_RUNNER=windmill, set by windmill/f/plane/reconcile.py) is not checked: one run at a time by its own
+    concurrency limit."""
+    if os.environ.get("PLANE_SYNC_RUNNER") == "windmill":
+        return None
+    if os.environ.get("PLANE_SYNC_LOCAL") == "1":
+        print("plane-sync: WARNING PLANE_SYNC_LOCAL=1: the Windmill schedule is not checked; only compare-and-set "
+              "separates this apply from a scheduled run", file=sys.stderr)
+        return None
+    force = "; set PLANE_SYNC_LOCAL=1 to write anyway"
+    token = os.environ.get("WINDMILL_TOKEN")
+    if not token:
+        return f"cannot tell whether the Windmill schedule {SCHEDULE_PATH} is enabled (no WINDMILL_TOKEN, store path /windmill){force}"
+    url = f"{os.environ.get('WINDMILL_URL') or WINDMILL_URL}/api/w/{WINDMILL_WORKSPACE}/schedules/get/{SCHEDULE_PATH}"
+    request = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}", "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=20) as response:
+            answer = json.loads(response.read() or b"{}")
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            return f"Windmill has no schedule {SCHEDULE_PATH} in workspace {WINDMILL_WORKSPACE}: cannot tell where it runs{force}"
+        return f"Windmill answered {error.code} for the schedule {SCHEDULE_PATH}: cannot tell whether it is enabled{force}"
+    except (OSError, ValueError) as error:
+        return f"Windmill cannot be asked about the schedule {SCHEDULE_PATH} ({type(error).__name__}){force}"
+    if not isinstance(answer, dict):
+        return f"Windmill's answer for {SCHEDULE_PATH} is not a schedule: cannot tell{force}"
+    if answer.get("path") != SCHEDULE_PATH or answer.get("script_path") != SCHEDULE_SCRIPT:
+        return (f"Windmill's schedule {SCHEDULE_PATH} does not match (path {answer.get('path')!r}, script "
+                f"{answer.get('script_path')!r}, expected {SCHEDULE_SCRIPT!r}): cannot tell{force}")
+    if answer.get("enabled") is True:
+        return f"the scheduled reconciliation {SCHEDULE_PATH} is enabled in Windmill: it owns the writes{force}"
+    if answer.get("enabled") is False:
+        return None
+    return f"Windmill's answer for {SCHEDULE_PATH} has no enabled flag: cannot tell{force}"
+
+
+def errors_out(errors: list[str], what: str) -> int:
+    for error in errors:
+        print(f"ERROR {error}", file=sys.stderr)
+    print(f"plane-sync: {len(errors)} error(s), {what}", file=sys.stderr)
+    return 1
+
+
+def main_items(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(description="Offline: the desired Plane document of the program tasks, as JSON.")
     ap.add_argument("--root", type=Path, default=ROOT)
-    ap.add_argument("--output", type=Path, help="items file to write (default: standard output)")
+    ap.add_argument("--output", type=Path, help="file to write (default: standard output)")
+    ap.add_argument("--no-harness-check", action="store_true", help="do not run harness check (done_backed is false)")
     args = ap.parse_args(argv)
-    document, errors = build(args.root)
+    clean = False
+    if not args.no_harness_check:
+        clean, line = harness_check(args.root)
+        print(f"plane-sync: harness check {'clean' if clean else 'NOT clean'} ({line})", file=sys.stderr)
+    document, errors = build(args.root, clean)
     if errors:
-        for error in errors:
-            print(f"ERROR {error}", file=sys.stderr)
-        print(f"plane-sync: {len(errors)} error(s), no items file written", file=sys.stderr)
-        return 1
+        return errors_out(errors, "no file written")
     text = render(document)
     if args.output is None:
         sys.stdout.write(text)
     else:
-        args.output.parent.mkdir(parents=True, exist_ok=True)
-        handle = tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=args.output.parent, delete=False,
-                                             prefix=f".{args.output.name}.")
-        try:
-            with handle:
-                handle.write(text)
-            os.replace(handle.name, args.output)
-        except BaseException:
-            Path(handle.name).unlink(missing_ok=True)
-            raise
+        write_atomic(args.output, text)
     print(summary(document), file=sys.stderr)
     return 0
+
+
+def main_reconcile(argv: list[str]) -> int:
+    import plane_api
+
+    ap = argparse.ArgumentParser(prog="plane-sync.py reconcile", description="Plan or apply the reconciliation.")
+    ap.add_argument("--apply", action="store_true", help="write (default: dry run, nothing written)")
+    ap.add_argument("--ownership", default=os.environ.get("PLANE_OWNERSHIP") or "git", help="git (default) or plane")
+    ap.add_argument("--url", default=PLANE_URL)
+    ap.add_argument("--workspace", default=PLANE_WORKSPACE)
+    ap.add_argument("--project", default=PLANE_PROJECT)
+    ap.add_argument("--source", default=SOURCE)
+    ap.add_argument("--root", type=Path, default=ROOT)
+    ap.add_argument("--report", type=Path, help="also write the result JSON here")
+    args = ap.parse_args(argv)
+    try:
+        rules = policy(args.ownership, args.source)
+    except MappingError as error:
+        print(f"plane-sync: {error}", file=sys.stderr)
+        return 2
+    if args.apply:
+        refusal = schedule_refusal()
+        if refusal:
+            return errors_out([refusal], "nothing sent to Plane")
+    clean, line = harness_check(args.root)
+    print(f"plane-sync: harness check {'clean' if clean else 'NOT clean'} ({line})", file=sys.stderr)
+    document, errors = build(args.root, clean)
+    if errors:
+        return errors_out(errors, "nothing sent to Plane")
+    if args.ownership == "plane" and not clean:
+        # Under the guard an unbacked Done is reverted: with harness check failing every Done would look
+        # unbacked. Refuse instead of reverting the whole board; the failing job makes it visible.
+        return errors_out([f"harness check is not clean ({line}): Done cannot be judged"], "nothing sent to Plane")
+    print(summary(document), file=sys.stderr)
+    config = plane_projects.load()
+    documents, crossing = split(document, config)
+    result = {"project": None, "states": {}, "labels": {}, "adopted": [], "summary": {}, "operations": [], "drift": [],
+              "conflicts": [], "failed": []}
+    board: list[dict] = []
+    held = contextlib.ExitStack()
+    try:
+        held.enter_context(plane_lock.writer())
+    except plane_lock.Busy as error:
+        return errors_out([str(error)], "nothing sent to Plane")
+    try:
+        session = plane_api.connect(args.url, args.workspace, args.project)
+        result["project"] = plane_api.rename_project(session, config["projects"][config["program"]]["name"], apply=args.apply)
+        for project, part in documents.items():
+            here = plane_api.project(session, project)
+            if not part["items"] and project != config["program"]:
+                continue
+            board += plane_api.read_board(here, args.source, ready_state=READY)
+            done = plane_api.reconcile(here, part, rules, apply=args.apply)
+            result["states"][project] = done["states"]
+            result["labels"][project] = done["labels"]
+            for key in ("adopted", "operations", "drift", "conflicts", "failed"):
+                result[key] += [{**entry, "project": project} if isinstance(entry, dict) else entry for entry in done[key]]
+            for op, n in done["summary"].items():
+                result["summary"][op] = result["summary"].get(op, 0) + n
+    except (plane_api.Unreachable, plane_api.PlaneFailure) as error:
+        return errors_out([str(error)], "reconciliation not completed")
+    finally:
+        held.close()
+    report = {"mode": "apply" if args.apply else "dry-run", "ownership": args.ownership, "harness_clean": clean,
+              "items": len(document["items"]), "modules": len(document["modules"]), **result,
+              "cross_project": crossing, "stale_labels": stale_labels(board)}
+    text = json.dumps(report, indent=1, ensure_ascii=False) + "\n"
+    sys.stdout.write(text)
+    if args.report:
+        write_atomic(args.report, text)
+    print(f"plane-sync: {report['mode']} ({args.ownership}): {len(report['operations'])} operation(s), "
+          f"{len(report['drift'])} drift, {len(report['conflicts'])} conflict(s), {len(report['failed'])} failed, "
+          f"{len(report['stale_labels'])} stale label(s)", file=sys.stderr)
+    # A refused operation, or (apply) a write not made because the item changed meanwhile: the job fails, so the
+    # Windmill alert fires; the next run retries from a fresh read.
+    return 1 if report["failed"] or (args.apply and report["conflicts"]) else 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["reconcile"]:
+        return main_reconcile(argv[1:])
+    return main_items(argv)
 
 
 if __name__ == "__main__":

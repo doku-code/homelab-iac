@@ -24,7 +24,7 @@ evidence: []
 program:
   repo: doku-automation/doku-tofu-modules
   stage: consumer-integration
-  agent: task-057-tofu (claude-worker)
+  agent: none
   workspace: /srv/agent-work/task-057-tofu
   branch: task/task-057-tofu
   pr: doku-automation/doku-tofu-modules#1 (merged fast-forward, main a13b0a5)
@@ -33,6 +33,7 @@ program:
   - git tag v1.0.0 (modules/headless-vm, modules/headless-vm-disposable)
   blockers: []
   authorization: none
+  workstream: Automation SDK
 ---
 
 # doku-tofu-modules: the headless-vm OpenTofu module as a versioned Git-tagged module

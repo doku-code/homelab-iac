@@ -1,0 +1,9 @@
+- name: Install the server and its consensus store
+  block:
+    - name: Packages
+      ansible.builtin.apt:
+        name:
+          - "postgresql-{{ db_version }}"
+          - postgresql-client
+          - etcd-server
+          - etcd-client

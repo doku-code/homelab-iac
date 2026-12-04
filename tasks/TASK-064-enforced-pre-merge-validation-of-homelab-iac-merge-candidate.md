@@ -19,15 +19,17 @@ verification_commands: []
 evidence: []
 program:
   repo: homelab-iac
-  stage: implementation
-  agent: task-064-merge-gate (claude-worker)
+  stage: review
+  agent: task-064-merge-gate (claude-worker, claude-opus-5-5, medium); lead integrates
   workspace: /srv/agent-work/task-064-merge-gate
   branch: task/task-064-merge-gate
   pr: none
   ci: none
   artifacts: []
-  blockers: []
+  blockers:
+  - 'operator: approve the live apply of the agent_worker role on mgmt-control-01 (creates the claude-gate account and /opt/merge-gate-tools; the permission system refused it on 2026-12-04; check mode passes: ok=54 failed=0)'
   authorization: none
+  workstream: Engineering Platform
 ---
 
 <!--

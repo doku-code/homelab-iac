@@ -3,7 +3,7 @@ id: TASK-050
 title: 'doku-secrets-sdk v0.1.0: the secret-store client as a package'
 summary: scripts/secrets.py becomes the doku-secrets Python package with a CLI, offline tests, PR CI and a tag release to the doku-automation PyPI registry.
 type: task
-status: in-progress
+status: completed
 priority: high
 milestone: M018
 created: 2026-12-04
@@ -22,17 +22,17 @@ verification_commands: []
 evidence: []
 program:
   repo: doku-automation/doku-secrets-sdk
-  stage: consumer-integration
-  agent: task-050-secrets (claude-worker session 77ae1911)
+  stage: done
+  agent: none
   workspace: /srv/agent-work/task-050-secrets
   branch: task/TASK-050-doku-secrets
   pr: doku-automation/doku-secrets-sdk#1 (merged fast-forward, main d161b01)
   ci: passed
   artifacts:
   - 'PyPI doku-secrets 0.1.0 (doku-automation registry): wheel sha256 cd72f087ef1e2a45f5729dd7099e5b3dc455b109dd176c26c52cf5286bc36f04, sdist sha256 e519127c427445734b4269d1a0b21478d20528b3cd956ac57c46d23e4144083c'
-  blockers:
-  - 'consumer adoption TASK-051 (worker task-051-secrets running)'
+  blockers: []
   authorization: none
+  workstream: Automation SDK
 ---
 
 # doku-secrets-sdk v0.1.0: the secret-store client as a package
@@ -75,10 +75,11 @@ Commands are fixed when the work is assigned; the release and consumer checks ar
 | Independent review (review-050) | 2 blocking (secret echoed in input-line errors; checkout not pinned), 3 should-fix (twine beside test tools; any v* tag publishes; plaintext import file in /tmp), 4 nits; all fixed in c4d1060..d161b01 | review report | 2026-12-04 |
 | Lead re-verification (fresh clone, as claude-worker) | ruff clean; pytest 44 passed; build ok; a base64 token piped to `set` yields only "standard input line 1 is not KEY=VALUE" | | 2026-12-04 |
 | CI and merge | `ci / test` success on d161b01; PR #1 merged fast-forward; protected tags `v*` (doku-code only) | Forgejo | 2026-12-04 |
-| Publication and adoption | not verified | | |
+| Publication and adoption | 0.1.0 published to the doku-automation registry (wheel and sdist hashes pinned in requirements-doku.txt); consumed by scripts/secrets.py (TASK-051) | requirements-doku.txt | 2026-12-04 |
 | Publication | tag v0.1.0 on d161b01 (main, CI green); release job published by doku-ci through the org secrets; wheel and sdist in the registry | anonymous install as claude-worker in a clean venv from the Forgejo index only: `doku-secrets --version` 0.1.0, import ok; downloaded wheel digest equals the index digest | 2026-12-04 |
 | Renovate | first dependency pull request doku-secrets-sdk#3 (doku-renovate: pin test tools build, pytest, ruff), CI green, reviewed and merged fast-forward (main 2895b91) | merged | 2026-12-04 |
+| Completion | published 0.1.0, consumed by homelab-iac through requirements-doku.txt (hash-pinned) and scripts/secrets.py; TASK-051 completed with a live autosync cycle | TASK-051 | 2026-12-04 |
 
 ## Completion summary
 
-_Not completed._
+doku-secrets 0.1.0 is published to the doku-automation registry and consumed by homelab-iac: `scripts/secrets.py` delegates Phase and the recovery bundle to it, installed hash-pinned (TASK-051, completed). Triaged for Plane on 2026-12-04.

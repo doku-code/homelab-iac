@@ -3,11 +3,11 @@ id: TASK-043
 title: "Phase on its own VM: mgmt-secrets-01 under Docker Compose behind the edge pair"
 summary: "The secret store leaves k3s: same release, keys and database on a VM, served by the edge proxy pair, so it is up while the cluster is repaired (ADR-020)."
 type: task
-status: in-progress
+status: blocked
 priority: high
 milestone: M015
 created: 2026-12-02
-updated: 2026-12-02
+updated: 2026-12-04
 tags: [phase, secrets, docker-compose, edge, recovery]
 depends_on: [TASK-042]
 related: []
@@ -17,6 +17,15 @@ related_tests: [tests/phase-vm.py, terraform/stacks/phase/tests/phase.tftest.hcl
 tests_justification: ""
 verification_commands: [make phase-check, make edge-check, make dns-check, make observability-check, make netbox-check]
 evidence: []
+program:
+  repo: Homelab/homelab-iac
+  stage: planned
+  agent: none
+  ci: none
+  blockers:
+  - 'operator: another network adapter for pve-management (frame loss on its I219 port, known issue) before the VM moves there'
+  authorization: none
+  workstream: Security and Recovery
 ---
 
 # Phase on its own VM: mgmt-secrets-01 under Docker Compose behind the edge pair

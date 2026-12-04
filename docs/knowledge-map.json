@@ -437,6 +437,10 @@
           "field": "related"
         },
         {
+          "from": "ADR-022",
+          "field": "related"
+        },
+        {
           "from": "ARCH-dokulab-program",
           "field": "related_decisions"
         },
@@ -446,6 +450,10 @@
         },
         {
           "from": "GUIDE-disposable-vm",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-plane",
           "field": "related"
         },
         {
@@ -969,6 +977,10 @@
           "field": "related"
         },
         {
+          "from": "ADR-023",
+          "field": "related"
+        },
+        {
           "from": "ARCH-dokulab-program",
           "field": "related_decisions"
         },
@@ -1186,6 +1198,18 @@
           "field": "related"
         },
         {
+          "from": "ADR-023",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-data-services",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-data-services",
+          "field": "related_decisions"
+        },
+        {
           "from": "ARCH-platform",
           "field": "related_decisions"
         },
@@ -1238,6 +1262,10 @@
           "field": "related_decisions"
         },
         {
+          "from": "M023",
+          "field": "related"
+        },
+        {
           "from": "TASK-013",
           "field": "related_decisions"
         },
@@ -1272,6 +1300,34 @@
         {
           "from": "TASK-055",
           "field": "related_decisions"
+        },
+        {
+          "from": "TASK-065",
+          "field": "related"
+        },
+        {
+          "from": "TASK-066",
+          "field": "related"
+        },
+        {
+          "from": "TASK-067",
+          "field": "related"
+        },
+        {
+          "from": "TASK-068",
+          "field": "related"
+        },
+        {
+          "from": "TASK-069",
+          "field": "related"
+        },
+        {
+          "from": "TASK-070",
+          "field": "related"
+        },
+        {
+          "from": "TASK-071",
+          "field": "related"
         }
       ]
     },
@@ -1524,6 +1580,18 @@
         {
           "from": "ADR-020",
           "field": "related"
+        },
+        {
+          "from": "ADR-023",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-data-services",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-data-services",
+          "field": "related_decisions"
         },
         {
           "from": "GUIDE-map-dependencies",
@@ -2053,6 +2121,18 @@
       },
       "backrefs": [
         {
+          "from": "ADR-023",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-data-services",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-data-services",
+          "field": "related_decisions"
+        },
+        {
           "from": "ARCH-dokulab-program",
           "field": "related_decisions"
         },
@@ -2063,6 +2143,10 @@
         {
           "from": "M015",
           "field": "related_decisions"
+        },
+        {
+          "from": "M023",
+          "field": "related"
         },
         {
           "from": "TASK-042",
@@ -2154,6 +2238,10 @@
           "field": "related_decisions"
         },
         {
+          "from": "GUIDE-agent-worker-rules",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-disposable-vm",
           "field": "related"
         },
@@ -2187,6 +2275,10 @@
         },
         {
           "from": "M022",
+          "field": "related"
+        },
+        {
+          "from": "M023",
           "field": "related"
         },
         {
@@ -2244,13 +2336,61 @@
         {
           "from": "TASK-064",
           "field": "related"
+        },
+        {
+          "from": "TASK-065",
+          "field": "related"
+        },
+        {
+          "from": "TASK-066",
+          "field": "related"
+        },
+        {
+          "from": "TASK-067",
+          "field": "related"
+        },
+        {
+          "from": "TASK-068",
+          "field": "related"
+        },
+        {
+          "from": "TASK-069",
+          "field": "related"
+        },
+        {
+          "from": "TASK-070",
+          "field": "related"
+        },
+        {
+          "from": "TASK-071",
+          "field": "related"
+        },
+        {
+          "from": "TASK-072",
+          "field": "related"
+        },
+        {
+          "from": "TASK-073",
+          "field": "related"
+        },
+        {
+          "from": "TASK-074",
+          "field": "related"
+        },
+        {
+          "from": "TASK-075",
+          "field": "related"
+        },
+        {
+          "from": "TASK-076",
+          "field": "related"
         }
       ]
     },
     {
       "id": "ADR-022",
       "title": "Plane owns the work state of program tasks; Git keeps their definition (proposal)",
-      "summary": "Proposal: Plane owns the work state of program tasks (sync with create-only state); tasks/ keeps definition, evidence and the program block.",
+      "summary": "Proposal: Plane owns the work state of program tasks under a guard; tasks/ keeps definition and evidence; work may start in Plane and be promoted; workers act only through the lead's broker.",
       "importance": 3,
       "lifecycle": "active",
       "topics": [],
@@ -2276,14 +2416,18 @@
         "Plane owns the work state of program tasks; Git keeps their definition (proposal)",
         "Context",
         "Decision",
+        "Revision 2: projects, bidirectional origin and the worker broker (operator's directive, 2026-12-04)",
         "Alternatives considered",
         "Consequences"
       ],
       "relations": {
         "related": [
+          "ADR-005",
           "ADR-021",
           "ARCH-dokulab-program",
-          "GUIDE-plane"
+          "GUIDE-plane",
+          "GUIDE-engineering-orchestration",
+          "GUIDE-agent-worker-rules"
         ],
         "related_tasks": [
           "TASK-055",
@@ -2292,11 +2436,264 @@
       },
       "backrefs": [
         {
+          "from": "ARCH-dokulab-program",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-agent-worker-rules",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-engineering-orchestration",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-plane",
+          "field": "related"
+        },
+        {
           "from": "TASK-056",
           "field": "related_decisions"
         },
         {
           "from": "TASK-063",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "ADR-023",
+      "title": "Data services: PostgreSQL first on the shared cluster, Garage for S3, centralized caches and brokers, explicit exceptions",
+      "summary": "Applications use the shared PostgreSQL, Garage and central caches and brokers; a bundled data server needs a listed exception with reason and task; embedded engines are fine.",
+      "importance": 4,
+      "lifecycle": "active",
+      "topics": [
+        "postgresql",
+        "garage",
+        "s3",
+        "cache",
+        "broker",
+        "bundled-database",
+        "exceptions"
+      ],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "decision",
+      "status": "accepted",
+      "path": "docs/decisions/ADR-023-data-services-postgresql-first-on-the-shared-cluster-garage.md",
+      "tags": [
+        "decision",
+        "postgresql",
+        "garage",
+        "s3",
+        "valkey",
+        "redis",
+        "rabbitmq",
+        "data-services"
+      ],
+      "component": "data-services",
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "ADR-023: data services — PostgreSQL first, Garage for S3, central caches and brokers, explicit exceptions",
+        "Context",
+        "Decision",
+        "Alternatives considered",
+        "Consequences"
+      ],
+      "relations": {
+        "related": [
+          "ADR-012",
+          "ADR-015",
+          "ADR-020",
+          "ADR-011",
+          "ARCH-data-services",
+          "GUIDE-adding-a-service"
+        ],
+        "related_tasks": [
+          "TASK-069",
+          "TASK-068",
+          "TASK-070",
+          "TASK-071",
+          "TASK-072",
+          "TASK-073",
+          "TASK-074",
+          "TASK-075",
+          "TASK-076"
+        ],
+        "related_milestones": [
+          "M023"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ARCH-data-services",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-data-services",
+          "field": "related_decisions"
+        },
+        {
+          "from": "GUIDE-adding-a-service",
+          "field": "related"
+        },
+        {
+          "from": "TASK-072",
+          "field": "related"
+        },
+        {
+          "from": "TASK-072",
+          "field": "related_decisions"
+        },
+        {
+          "from": "TASK-073",
+          "field": "related"
+        },
+        {
+          "from": "TASK-073",
+          "field": "related_decisions"
+        },
+        {
+          "from": "TASK-074",
+          "field": "related"
+        },
+        {
+          "from": "TASK-074",
+          "field": "related_decisions"
+        },
+        {
+          "from": "TASK-075",
+          "field": "related"
+        },
+        {
+          "from": "TASK-075",
+          "field": "related_decisions"
+        },
+        {
+          "from": "TASK-076",
+          "field": "related"
+        },
+        {
+          "from": "TASK-076",
+          "field": "related_decisions"
+        }
+      ]
+    },
+    {
+      "id": "ARCH-data-services",
+      "title": "Data services: inventory and consolidation",
+      "summary": "Every database, cache, broker and object store in the homelab: version, owner, consumers, data, backup, external-service support, security boundary and the ADR-023 recommendation.",
+      "importance": 4,
+      "lifecycle": "active",
+      "topics": [
+        "postgresql",
+        "s3",
+        "cache",
+        "broker",
+        "bundled-database",
+        "backup"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "services/data-services.yaml",
+        "services/data-services-exceptions.yaml",
+        "tests/data-services.py"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "architecture",
+      "status": "current",
+      "path": "docs/architecture/data-services.md",
+      "tags": [
+        "architecture",
+        "data-services",
+        "postgresql",
+        "garage",
+        "valkey",
+        "redis",
+        "rabbitmq",
+        "minio"
+      ],
+      "component": "data-services",
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Data services: inventory and consolidation",
+        "Overview",
+        "Structure",
+        "Central services (the targets)",
+        "Application instances and bundled services",
+        "Embedded engines (not violations, ADR-023 §5)",
+        "Services with no data service of their own",
+        "Constraints",
+        "Repository leftovers",
+        "Key flows",
+        "How the check works"
+      ],
+      "relations": {
+        "related": [
+          "ADR-023",
+          "ADR-015",
+          "ADR-012",
+          "ADR-020",
+          "ARCH-platform",
+          "M023",
+          "TASK-069"
+        ],
+        "related_decisions": [
+          "ADR-023",
+          "ADR-015",
+          "ADR-012",
+          "ADR-020"
+        ],
+        "related_implementations": [
+          "services/data-services.yaml",
+          "services/data-services-exceptions.yaml",
+          "tests/data-services.py",
+          "ansible/vars/postgresql-apps.yml"
+        ],
+        "source_paths": [
+          "services/data-services.yaml",
+          "services/data-services-exceptions.yaml",
+          "tests/data-services.py"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ADR-023",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-adding-a-service",
+          "field": "related"
+        },
+        {
+          "from": "TASK-072",
+          "field": "related"
+        },
+        {
+          "from": "TASK-073",
+          "field": "related"
+        },
+        {
+          "from": "TASK-074",
+          "field": "related"
+        },
+        {
+          "from": "TASK-075",
+          "field": "related"
+        },
+        {
+          "from": "TASK-076",
           "field": "related"
         }
       ]
@@ -2335,6 +2732,7 @@
         "Overview",
         "Operating model",
         "Architecture",
+        "Projects and collaboration in Plane",
         "Structure",
         "Repository conventions",
         "Registry",
@@ -2352,7 +2750,10 @@
       "relations": {
         "related": [
           "ADR-021",
+          "ADR-022",
           "GUIDE-engineering-orchestration",
+          "GUIDE-plane",
+          "GUIDE-agent-worker-rules",
           "ARCH-platform",
           "M016",
           "M017",
@@ -2382,6 +2783,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-plane",
+          "field": "related"
+        },
+        {
           "from": "M017",
           "field": "related"
         },
@@ -2403,6 +2808,10 @@
         },
         {
           "from": "M022",
+          "field": "related"
+        },
+        {
+          "from": "M023",
           "field": "related"
         },
         {
@@ -2459,6 +2868,54 @@
         },
         {
           "from": "TASK-062",
+          "field": "related"
+        },
+        {
+          "from": "TASK-065",
+          "field": "related"
+        },
+        {
+          "from": "TASK-066",
+          "field": "related"
+        },
+        {
+          "from": "TASK-067",
+          "field": "related"
+        },
+        {
+          "from": "TASK-068",
+          "field": "related"
+        },
+        {
+          "from": "TASK-069",
+          "field": "related"
+        },
+        {
+          "from": "TASK-070",
+          "field": "related"
+        },
+        {
+          "from": "TASK-071",
+          "field": "related"
+        },
+        {
+          "from": "TASK-072",
+          "field": "related"
+        },
+        {
+          "from": "TASK-073",
+          "field": "related"
+        },
+        {
+          "from": "TASK-074",
+          "field": "related"
+        },
+        {
+          "from": "TASK-075",
+          "field": "related"
+        },
+        {
+          "from": "TASK-076",
           "field": "related"
         }
       ]
@@ -2615,6 +3072,10 @@
         },
         {
           "from": "ADR-019",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-data-services",
           "field": "related"
         },
         {
@@ -3103,6 +3564,8 @@
       "applies_to": [],
       "source_paths": [
         "tests/service-integration.py",
+        "tests/data-services.py",
+        "services/data-services-exceptions.yaml",
         "services/homepage/config/services.yaml",
         "services/homepage/metrics/sources.json",
         "AGENTS.md"
@@ -3132,6 +3595,8 @@
       "relations": {
         "related": [
           "TASK-062",
+          "ADR-023",
+          "ARCH-data-services",
           "ADR-011",
           "ADR-017",
           "ADR-020",
@@ -3140,12 +3605,94 @@
         ],
         "source_paths": [
           "tests/service-integration.py",
+          "tests/data-services.py",
+          "services/data-services-exceptions.yaml",
           "services/homepage/config/services.yaml",
           "services/homepage/metrics/sources.json",
           "AGENTS.md"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "ADR-023",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "GUIDE-agent-worker-rules",
+      "title": "Worker rules: how a delegated worker discovers work, reports and acknowledges",
+      "summary": "The working rules every worker brief includes: no credentials, plane-task.py mine and report through the broker, inbox and ack, discoveries never pull a worker off its assignment.",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [
+        "worker-rules",
+        "brief-template",
+        "worker-broker",
+        "messages",
+        "reporting"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "scripts/plane-task.py",
+        "scripts/plane_broker.py",
+        "scripts/agent-worker.sh"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/agent-worker-rules.md",
+      "tags": [
+        "guide",
+        "agents",
+        "orchestration",
+        "plane"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Worker rules: how a delegated worker discovers work, reports and acknowledges",
+        "Brief block",
+        "Notes for the lead"
+      ],
+      "relations": {
+        "related": [
+          "GUIDE-engineering-orchestration",
+          "GUIDE-plane",
+          "ADR-021",
+          "ADR-022",
+          "TASK-048",
+          "TASK-056"
+        ],
+        "source_paths": [
+          "scripts/plane-task.py",
+          "scripts/plane_broker.py",
+          "scripts/agent-worker.sh"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ADR-022",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-dokulab-program",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-engineering-orchestration",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-plane",
+          "field": "related"
+        }
+      ]
     },
     {
       "id": "GUIDE-charcoal-titanium-the-shared-design-system-and-each-service",
@@ -3235,6 +3782,7 @@
       "applies_to": [],
       "source_paths": [
         "scripts/disposable-vm.py",
+        "services/netbox/doku-netbox.yaml",
         "ansible/playbooks/configure-disposable-vm.yml",
         "terraform/stacks/disposable-vm/README.md",
         "tests/disposable-vm.py",
@@ -3279,6 +3827,7 @@
         ],
         "source_paths": [
           "scripts/disposable-vm.py",
+          "services/netbox/doku-netbox.yaml",
           "ansible/playbooks/configure-disposable-vm.yml",
           "terraform/stacks/disposable-vm/README.md",
           "tests/disposable-vm.py",
@@ -3301,7 +3850,11 @@
         "background-sessions",
         "worktrees",
         "backlog",
-        "session-recovery"
+        "session-recovery",
+        "intake",
+        "worker-broker",
+        "messages",
+        "merge-gate"
       ],
       "applies_to": [],
       "source_paths": [
@@ -3311,6 +3864,9 @@
         "scripts/agent-worker.sh",
         "ansible/roles/agent_worker",
         "scripts/program-board.py",
+        "scripts/plane-board.py",
+        "scripts/plane-task.py",
+        "scripts/plane_broker.py",
         "scripts/lead-integrate.sh",
         "scripts/merge-gate.sh",
         "scripts/merge-gate-steps.py",
@@ -3341,6 +3897,7 @@
         "Workspaces",
         "Program backlog",
         "Assigning work",
+        "Message loop",
         "Integrating a change",
         "Session recovery",
         "Security boundaries",
@@ -3351,9 +3908,13 @@
           "M016",
           "TASK-047",
           "TASK-048",
+          "TASK-056",
           "TASK-064",
           "GUIDE-handoff",
+          "GUIDE-plane",
+          "GUIDE-agent-worker-rules",
           "ADR-021",
+          "ADR-022",
           "ARCH-dokulab-program"
         ],
         "source_paths": [
@@ -3363,6 +3924,9 @@
           "scripts/agent-worker.sh",
           "ansible/roles/agent_worker",
           "scripts/program-board.py",
+          "scripts/plane-board.py",
+          "scripts/plane-task.py",
+          "scripts/plane_broker.py",
           "scripts/lead-integrate.sh",
           "scripts/merge-gate.sh",
           "scripts/merge-gate-steps.py",
@@ -3376,7 +3940,19 @@
           "field": "related"
         },
         {
+          "from": "ADR-022",
+          "field": "related"
+        },
+        {
           "from": "ARCH-dokulab-program",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-agent-worker-rules",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-plane",
           "field": "related"
         },
         {
@@ -4228,13 +4804,18 @@
     {
       "id": "GUIDE-plane",
       "title": "Plane Community Edition on k3s: deployment, sign-in, backups and operation",
-      "summary": "How Plane CE runs in k3s (chart plane-ce, shared PostgreSQL, bundled Valkey, RabbitMQ and MinIO), its deployment, local accounts, backups, and the one-way sync of the program tasks.",
+      "summary": "Plane CE in k3s: deployment, sign-in, backups, and the program in Plane: projects, states, ownership, reconciliation, events, the worker broker, messages, promotion, recovery.",
       "importance": 3,
       "lifecycle": "active",
       "topics": [
         "plane",
         "project-management",
         "program-sync",
+        "orchestration",
+        "reconciliation",
+        "worker-broker",
+        "promotion",
+        "windmill",
         "postgresql",
         "minio",
         "rabbitmq",
@@ -4245,8 +4826,19 @@
       "applies_to": [],
       "source_paths": [
         "services/plane",
+        "services/plane/projects.yaml",
+        "services/plane/broker",
         "scripts/plane-sync.py",
+        "scripts/plane_api.py",
+        "scripts/plane_projects.py",
+        "scripts/plane_broker.py",
+        "scripts/plane-board.py",
+        "scripts/plane-task.py",
+        "scripts/agent-worker.sh",
+        "windmill/f/plane",
         "tests/plane-sync.py",
+        "tests/plane-orchestration.py",
+        "tests/plane-broker.py",
         "services/plane/access.yaml",
         "services/plane/redirects.yaml",
         "services/plane/patches/signup.yaml",
@@ -4281,6 +4873,18 @@
         "Deployment",
         "Backups",
         "Program tasks in Plane",
+        "Projects",
+        "What is published",
+        "States",
+        "Ownership",
+        "Reconciliation",
+        "Scheduled reconciliation (Windmill)",
+        "Board",
+        "Events",
+        "Worker operations (the broker)",
+        "Messages",
+        "Work originating in Plane",
+        "Outage and recovery",
         "Troubleshooting: blank admin page",
         "Operating notes"
       ],
@@ -4288,16 +4892,32 @@
         "related": [
           "TASK-055",
           "TASK-056",
+          "ADR-005",
           "ADR-011",
           "ADR-012",
           "ADR-015",
           "ADR-017",
-          "ADR-021"
+          "ADR-021",
+          "ADR-022",
+          "GUIDE-engineering-orchestration",
+          "GUIDE-agent-worker-rules",
+          "ARCH-dokulab-program"
         ],
         "source_paths": [
           "services/plane",
+          "services/plane/projects.yaml",
+          "services/plane/broker",
           "scripts/plane-sync.py",
+          "scripts/plane_api.py",
+          "scripts/plane_projects.py",
+          "scripts/plane_broker.py",
+          "scripts/plane-board.py",
+          "scripts/plane-task.py",
+          "scripts/agent-worker.sh",
+          "windmill/f/plane",
           "tests/plane-sync.py",
+          "tests/plane-orchestration.py",
+          "tests/plane-broker.py",
           "services/plane/access.yaml",
           "services/plane/redirects.yaml",
           "services/plane/patches/signup.yaml",
@@ -4310,6 +4930,18 @@
       "backrefs": [
         {
           "from": "ADR-022",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-dokulab-program",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-agent-worker-rules",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-engineering-orchestration",
           "field": "related"
         },
         {
@@ -4385,8 +5017,8 @@
     },
     {
       "id": "GUIDE-truenas-metrics-alerts-and-apps-as-files",
-      "title": "TrueNAS: metrics, alerts and apps as files",
-      "summary": "How the NAS is watched and how its apps are described, compared and applied from the repository",
+      "title": "TrueNAS: metrics, alerts, apps and storage as files",
+      "summary": "How the NAS is watched, and how its apps and its datasets, zvols and NFS shares are described, compared and applied from the repository",
       "importance": 3,
       "lifecycle": "active",
       "topics": [],
@@ -4407,13 +5039,21 @@
       "source": null,
       "version": null,
       "headings": [
-        "TrueNAS: metrics, alerts and apps as files",
+        "TrueNAS: metrics, alerts, apps and storage as files",
         "Access",
         "Metrics, dashboard and alerts",
         "Apps as files",
+        "Storage as files",
+        "Layout (operator, 2026-12-04)",
+        "Failure domain: one USB disk",
+        "Expansion path: a real backup disk",
         "Verification"
       ],
-      "relations": {},
+      "relations": {
+        "related": [
+          "TASK-065"
+        ]
+      },
       "backrefs": []
     },
     {
@@ -5006,7 +5646,8 @@
           "TASK-007",
           "TASK-008",
           "TASK-009",
-          "TASK-010"
+          "TASK-010",
+          "TASK-028"
         ],
         "related_decisions": [
           "ADR-009",
@@ -5276,7 +5917,9 @@
           "INV-new-proxmox-cluster-inventory"
         ],
         "related_tasks": [
-          "TASK-015"
+          "TASK-015",
+          "TASK-021",
+          "TASK-041"
         ],
         "related_decisions": [
           "ADR-011"
@@ -5510,7 +6153,8 @@
           "DOC-project-overview"
         ],
         "related_tasks": [
-          "TASK-018"
+          "TASK-018",
+          "TASK-038"
         ],
         "related_decisions": [
           "ADR-015",
@@ -5709,7 +6353,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "milestone",
-      "status": "planned",
+      "status": "active",
       "path": "milestones/M010-rolling-application-migration.md",
       "tags": [
         "roadmap"
@@ -5737,7 +6381,20 @@
         ],
         "related_tasks": [
           "TASK-003",
-          "TASK-005"
+          "TASK-005",
+          "TASK-020",
+          "TASK-022",
+          "TASK-027",
+          "TASK-029",
+          "TASK-031",
+          "TASK-032",
+          "TASK-033",
+          "TASK-034",
+          "TASK-035",
+          "TASK-036",
+          "TASK-037",
+          "TASK-039",
+          "TASK-040"
         ],
         "related_decisions": [
           "ADR-001",
@@ -6241,7 +6898,8 @@
         ],
         "related_tasks": [
           "TASK-047",
-          "TASK-048"
+          "TASK-048",
+          "TASK-064"
         ]
       },
       "backrefs": [
@@ -6333,7 +6991,8 @@
           "TASK-049",
           "TASK-054",
           "TASK-055",
-          "TASK-056"
+          "TASK-056",
+          "TASK-062"
         ]
       },
       "backrefs": [
@@ -6405,7 +7064,9 @@
           "TASK-050",
           "TASK-052",
           "TASK-057",
-          "TASK-060"
+          "TASK-060",
+          "TASK-061",
+          "TASK-063"
         ],
         "depends_on": [
           "M016"
@@ -6454,7 +7115,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "milestone",
-      "status": "planned",
+      "status": "active",
       "path": "milestones/M019-first-operational-workflow-a-disposable-linux-vm-end-to-end.md",
       "tags": [
         "program"
@@ -6665,6 +7326,123 @@
       ]
     },
     {
+      "id": "M023",
+      "title": "P0 storage: backup-pool, Proxmox Backup Server, shared installation media, Garage and centralized data services",
+      "summary": "backup-pool carries the PBS datastore, shared Proxmox installation media and Garage S3; data services centralized, PostgreSQL first; backups proven by restores.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "milestone",
+      "status": "active",
+      "path": "milestones/M023-p0-storage-backup-pool-proxmox-backup-server-shared-installa.md",
+      "tags": [
+        "storage",
+        "backup",
+        "recovery",
+        "truenas",
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "critical",
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "P0 storage: backup-pool, Proxmox Backup Server, shared installation media, Garage and centralized data services",
+        "Objective",
+        "Scope",
+        "Expected deliverables",
+        "Dependencies",
+        "Acceptance criteria",
+        "Verification evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ADR-021",
+          "ADR-012",
+          "ADR-020"
+        ],
+        "related_tasks": [
+          "TASK-065",
+          "TASK-066",
+          "TASK-067",
+          "TASK-068",
+          "TASK-069",
+          "TASK-070",
+          "TASK-071"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ADR-023",
+          "field": "related_milestones"
+        },
+        {
+          "from": "ARCH-data-services",
+          "field": "related"
+        },
+        {
+          "from": "REF-helm-charts-bundled-data-services",
+          "field": "related_milestones"
+        },
+        {
+          "from": "TASK-065",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-066",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-067",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-068",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-069",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-070",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-071",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-072",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-073",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-074",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-075",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-076",
+          "field": "milestone"
+        }
+      ]
+    },
+    {
       "id": "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
       "title": "Forgejo 17.0.1: which workflow files Actions reads",
       "summary": "Forgejo runs every *.yml/*.yaml found recursively in the first existing of .forgejo/workflows, .gitea/workflows, .github/workflows; IsWorkflow matches by plain path prefix",
@@ -6746,6 +7524,63 @@
         "Verification"
       ],
       "relations": {},
+      "backrefs": []
+    },
+    {
+      "id": "REF-helm-charts-bundled-data-services",
+      "title": "Helm charts and TrueNAS apps: bundled data services and external-service settings",
+      "summary": "Chart values that switch on bundled databases, caches, brokers and object stores, their defaults and external settings; what the TrueNAS apps and Phase bundle.",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "library-reference",
+      "status": "current",
+      "path": "docs/reference/external/helm-charts-and-truenas-apps-bundled-data-services.md",
+      "tags": [
+        "reference",
+        "external",
+        "helm",
+        "truenas",
+        "phase",
+        "data-services"
+      ],
+      "component": null,
+      "technology": "Helm charts, TrueNAS apps, Phase",
+      "priority": null,
+      "milestone": null,
+      "source": "https://github.com/makeplane/helm-charts/blob/master/charts/plane-ce/README.md",
+      "version": "argo-cd 10.18.1, netbox 8.3.107, plane-ce 1.9.2, windmill 4.0.324, wiki 3.5.0; TrueNAS apps forgejo 1.2.61, nextcloud 2.3.98; Phase v2.79.0",
+      "headings": [
+        "Helm charts and TrueNAS apps: bundled data services and external-service settings",
+        "Purpose",
+        "Key APIs",
+        "Helm charts",
+        "TrueNAS catalog apps",
+        "Phase (self-hosted)",
+        "Usage in this project",
+        "Gotchas",
+        "Verification"
+      ],
+      "relations": {
+        "related_tasks": [
+          "TASK-069",
+          "TASK-071",
+          "TASK-072",
+          "TASK-073",
+          "TASK-074"
+        ],
+        "related_milestones": [
+          "M023"
+        ],
+        "related_implementations": [
+          "tests/data-services.py",
+          "services/data-services-exceptions.yaml"
+        ]
+      },
       "backrefs": []
     },
     {
@@ -6860,6 +7695,55 @@
       ]
     },
     {
+      "id": "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet",
+      "title": "Windmill 1.864 schedule failure handling and the VictoriaMetrics import API",
+      "summary": "Windmill CE has no schedule error handler (Enterprise only); wmill script state; VictoriaMetrics /api/v1/import/prometheus for pushed job status.",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "api-reference",
+      "status": "current",
+      "path": "docs/reference/external/windmill-1-864-schedule-failure-handling-and-the-victoriamet.md",
+      "tags": [
+        "reference",
+        "external"
+      ],
+      "component": null,
+      "technology": "Windmill (Community Edition), VictoriaMetrics",
+      "priority": null,
+      "milestone": null,
+      "source": "https://www.windmill.dev/docs/core_concepts/scheduling",
+      "version": "Windmill 1.864.1",
+      "headings": [
+        "Windmill 1.864 schedule failure handling and the VictoriaMetrics import API",
+        "Purpose",
+        "Endpoint or function",
+        "Parameters",
+        "Request",
+        "Response",
+        "Usage example",
+        "Windmill: schedule error handler",
+        "VictoriaMetrics: import API",
+        "Known limitations",
+        "Verification"
+      ],
+      "relations": {
+        "related_tasks": [
+          "TASK-056"
+        ],
+        "related_implementations": [
+          "windmill/f/plane/reconcile.py",
+          "scripts/plane_broker.py",
+          "services/observability/alerts.yml"
+        ]
+      },
+      "backrefs": []
+    },
+    {
       "id": "TASK-001",
       "title": "Reset repository to the agent harness and record the rebuild direction",
       "summary": "Install the agent harness, archive the legacy Codex workflow, and document vision, architecture, decisions and roadmap.",
@@ -6935,14 +7819,14 @@
       "title": "Live read-only inventory of Proxmox hosts, guests and storage",
       "summary": "Verify hosts, cluster membership, VMs/LXCs, storage and capacity on every node; correct the legacy inventory.",
       "importance": null,
-      "lifecycle": "active",
+      "lifecycle": "archived",
       "topics": [],
       "applies_to": [],
       "source_paths": [],
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "cancelled",
       "path": "tasks/TASK-002-live-proxmox-inventory.md",
       "tags": [
         "inventory",
@@ -6986,10 +7870,6 @@
         {
           "from": "M000",
           "field": "related_tasks"
-        },
-        {
-          "from": "TASK-003",
-          "field": "depends_on"
         },
         {
           "from": "TASK-005",
@@ -7036,9 +7916,6 @@
         "related": [
           "ARCH-platform"
         ],
-        "depends_on": [
-          "TASK-002"
-        ],
         "milestone": [
           "M010"
         ]
@@ -7083,7 +7960,7 @@
       ],
       "component": null,
       "technology": null,
-      "priority": "high",
+      "priority": "medium",
       "milestone": "M012",
       "source": null,
       "version": null,
@@ -7594,7 +8471,7 @@
       ],
       "component": null,
       "technology": null,
-      "priority": "critical",
+      "priority": "medium",
       "milestone": "M012",
       "source": null,
       "version": null,
@@ -7665,7 +8542,7 @@
       ],
       "component": null,
       "technology": null,
-      "priority": "high",
+      "priority": "medium",
       "milestone": "M012",
       "source": null,
       "version": null,
@@ -8041,7 +8918,7 @@
         ],
         "related_implementations": [
           "terraform/stacks/storage",
-          "ansible/roles/nfs_server",
+          "ansible/vars/storage.yml",
           "ansible/playbooks/configure-storage.yml",
           "services/storage",
           "Makefile"
@@ -8176,7 +9053,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "blocked",
       "path": "tasks/TASK-019-phase-on-k3s-with-the-shared-postgresql-and-migration-from-i.md",
       "tags": [
         "phase",
@@ -8304,6 +9181,10 @@
       },
       "backrefs": [
         {
+          "from": "M010",
+          "field": "related_tasks"
+        },
+        {
           "from": "TASK-034",
           "field": "related"
         }
@@ -8371,6 +9252,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "M004",
+          "field": "related_tasks"
+        },
         {
           "from": "TASK-022",
           "field": "depends_on"
@@ -8446,6 +9331,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "M010",
+          "field": "related_tasks"
+        },
         {
           "from": "TASK-023",
           "field": "depends_on"
@@ -8889,6 +9778,10 @@
           "field": "related"
         },
         {
+          "from": "M010",
+          "field": "related_tasks"
+        },
+        {
           "from": "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
           "field": "related_tasks"
         },
@@ -8958,7 +9851,12 @@
           "M001"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "M001",
+          "field": "related_tasks"
+        }
+      ]
     },
     {
       "id": "TASK-029",
@@ -9034,6 +9932,10 @@
       },
       "backrefs": [
         {
+          "from": "M010",
+          "field": "related_tasks"
+        },
+        {
           "from": "TASK-035",
           "field": "related"
         }
@@ -9051,7 +9953,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "blocked",
       "path": "tasks/TASK-030-netbox-as-the-full-inventory-real-hardware-ports-cables-gues.md",
       "tags": [
         "netbox",
@@ -9181,6 +10083,10 @@
       },
       "backrefs": [
         {
+          "from": "M010",
+          "field": "related_tasks"
+        },
+        {
           "from": "TASK-034",
           "field": "related"
         }
@@ -9232,7 +10138,12 @@
           "M010"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "M010",
+          "field": "related_tasks"
+        }
+      ]
     },
     {
       "id": "TASK-033",
@@ -9287,7 +10198,12 @@
           "M010"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "M010",
+          "field": "related_tasks"
+        }
+      ]
     },
     {
       "id": "TASK-034",
@@ -9343,7 +10259,12 @@
           "M010"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "M010",
+          "field": "related_tasks"
+        }
+      ]
     },
     {
       "id": "TASK-035",
@@ -9401,7 +10322,12 @@
           "M010"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "M010",
+          "field": "related_tasks"
+        }
+      ]
     },
     {
       "id": "TASK-036",
@@ -9460,6 +10386,10 @@
         {
           "from": "GUIDE-media-stack",
           "field": "related"
+        },
+        {
+          "from": "M010",
+          "field": "related_tasks"
         }
       ]
     },
@@ -9507,6 +10437,10 @@
         {
           "from": "GUIDE-media-stack",
           "field": "related"
+        },
+        {
+          "from": "M010",
+          "field": "related_tasks"
         }
       ]
     },
@@ -9569,6 +10503,10 @@
         {
           "from": "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
           "field": "related"
+        },
+        {
+          "from": "M007",
+          "field": "related_tasks"
         }
       ]
     },
@@ -9641,6 +10579,10 @@
           "field": "related"
         },
         {
+          "from": "M010",
+          "field": "related_tasks"
+        },
+        {
           "from": "TASK-062",
           "field": "related"
         }
@@ -9658,7 +10600,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "blocked",
       "path": "tasks/TASK-040-home-assistant-os-on-pve-management-a-dedicated-vm-for-home.md",
       "tags": [
         "home-assistant",
@@ -9709,6 +10651,10 @@
         {
           "from": "GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest",
           "field": "related"
+        },
+        {
+          "from": "M010",
+          "field": "related_tasks"
         }
       ]
     },
@@ -9780,6 +10726,10 @@
       "backrefs": [
         {
           "from": "ADR-019",
+          "field": "related_tasks"
+        },
+        {
+          "from": "M004",
           "field": "related_tasks"
         }
       ]
@@ -9894,7 +10844,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "blocked",
       "path": "tasks/TASK-043-phase-on-its-own-vm-mgmt-secrets-01-under-docker-compose-beh.md",
       "tags": [
         "phase",
@@ -10346,6 +11296,10 @@
           "field": "related_tasks"
         },
         {
+          "from": "GUIDE-agent-worker-rules",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-engineering-orchestration",
           "field": "related"
         },
@@ -10447,7 +11401,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "completed",
       "path": "tasks/TASK-050-doku-secrets-sdk-v0-1-0-the-secret-store-client-as-a-package.md",
       "tags": [
         "program"
@@ -10562,14 +11516,14 @@
       "title": "doku-netbox-sdk v0.1.0: inventory, IPAM and reconciliation as a package",
       "summary": "Extract the NetBox sync (plan before apply, never deletes, Proxmox observation, allocation checks) into the doku-netbox Python package with a CLI, offline tests, PR CI and a tag release.",
       "importance": null,
-      "lifecycle": "active",
+      "lifecycle": "archived",
       "topics": [],
       "applies_to": [],
       "source_paths": [],
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "cancelled",
       "path": "tasks/TASK-052-doku-netbox-sdk-v0-1-0-inventory-ipam-and-reconciliation-as.md",
       "tags": [
         "program"
@@ -10634,7 +11588,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-053-homelab-iac-adopts-doku-netbox-netbox-sync-and-the-autosync.md",
       "tags": [
         "program"
@@ -10662,7 +11616,8 @@
         ],
         "depends_on": [
           "TASK-052",
-          "TASK-049"
+          "TASK-049",
+          "TASK-061"
         ],
         "milestone": [
           "M021"
@@ -10860,6 +11815,7 @@
         "Verification",
         "Tests",
         "Evidence",
+        "Open items",
         "Completion summary"
       ],
       "relations": {
@@ -10871,7 +11827,8 @@
           "ADR-022"
         ],
         "depends_on": [
-          "TASK-055"
+          "TASK-055",
+          "TASK-063"
         ],
         "milestone": [
           "M017"
@@ -10883,11 +11840,23 @@
           "field": "related_tasks"
         },
         {
+          "from": "GUIDE-agent-worker-rules",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-engineering-orchestration",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-plane",
           "field": "related"
         },
         {
           "from": "M017",
+          "field": "related_tasks"
+        },
+        {
+          "from": "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet",
           "field": "related_tasks"
         },
         {
@@ -11061,7 +12030,8 @@
         "depends_on": [
           "TASK-050",
           "TASK-052",
-          "TASK-057"
+          "TASK-057",
+          "TASK-061"
         ],
         "milestone": [
           "M020"
@@ -11086,7 +12056,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "completed",
       "path": "tasks/TASK-060-ansible-collection-doku-infra-generic-roles-as-a-versioned-c.md",
       "tags": [
         "program"
@@ -11114,6 +12084,10 @@
         ],
         "depends_on": [
           "TASK-049"
+        ],
+        "related_tests": [
+          "tests/collection-adoption.py",
+          "tests/stage-a.py"
         ],
         "milestone": [
           "M018"
@@ -11178,7 +12152,19 @@
           "field": "related"
         },
         {
+          "from": "M018",
+          "field": "related_tasks"
+        },
+        {
+          "from": "TASK-053",
+          "field": "depends_on"
+        },
+        {
           "from": "TASK-058",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-059",
           "field": "depends_on"
         }
       ]
@@ -11232,6 +12218,10 @@
         {
           "from": "GUIDE-adding-a-service",
           "field": "related"
+        },
+        {
+          "from": "M017",
+          "field": "related_tasks"
         }
       ]
     },
@@ -11276,7 +12266,16 @@
           "M018"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "M018",
+          "field": "related_tasks"
+        },
+        {
+          "from": "TASK-056",
+          "field": "depends_on"
+        }
+      ]
     },
     {
       "id": "TASK-064",
@@ -11323,7 +12322,772 @@
           "field": "related"
         },
         {
+          "from": "M016",
+          "field": "related_tasks"
+        },
+        {
           "from": "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
+          "field": "related_tasks"
+        }
+      ]
+    },
+    {
+      "id": "TASK-065",
+      "title": "Storage foundation on backup-pool: datasets, zvols and quotas as code, capacity monitoring",
+      "summary": "TrueNAS datasets, zvols, quotas and NFS shares described as files with plan/apply over the supported API; backup-pool laid out as allocated; capacity alerts.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "completed",
+      "path": "tasks/TASK-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "critical",
+      "milestone": "M023",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Storage foundation on backup-pool: datasets, zvols and quotas as code, capacity monitoring",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ADR-021",
+          "ADR-012"
+        ],
+        "related_tests": [
+          "tests/truenas-storage.py",
+          "tests/observability.py"
+        ],
+        "milestone": [
+          "M023"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-truenas-metrics-alerts-and-apps-as-files",
+          "field": "related"
+        },
+        {
+          "from": "M023",
+          "field": "related_tasks"
+        },
+        {
+          "from": "TASK-066",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-067",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-068",
+          "field": "depends_on"
+        }
+      ]
+    },
+    {
+      "id": "TASK-066",
+      "title": "Proxmox Backup Server on TrueNAS through IaC: datastore, retention, verification, Proxmox registration, restore test",
+      "summary": "A PBS VM on TrueNAS from code, its datastore on a backup-pool zvol, schedules and retention for every recovery-critical guest, registered on the cluster, proven by a real restore.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "in-progress",
+      "path": "tasks/TASK-066-proxmox-backup-server-on-truenas-through-iac-datastore-reten.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "critical",
+      "milestone": "M023",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Proxmox Backup Server on TrueNAS through IaC: datastore, retention, verification, Proxmox registration, restore test",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ADR-021",
+          "ADR-012"
+        ],
+        "depends_on": [
+          "TASK-065"
+        ],
+        "milestone": [
+          "M023"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "M023",
+          "field": "related_tasks"
+        },
+        {
+          "from": "TASK-070",
+          "field": "depends_on"
+        }
+      ]
+    },
+    {
+      "id": "TASK-067",
+      "title": "Shared Proxmox installation media on TrueNAS NFS: storage on every node, audit and consolidation, consumers",
+      "summary": "One NFS dataset on backup-pool holds ISOs, templates, import images and snippets for every Proxmox node; existing copies audited and consolidated; provisioning consumes it.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "in-progress",
+      "path": "tasks/TASK-067-shared-proxmox-installation-media-on-truenas-nfs-storage-on.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M023",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Shared Proxmox installation media on TrueNAS NFS: storage on every node, audit and consolidation, consumers",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ADR-021",
+          "ADR-012"
+        ],
+        "depends_on": [
+          "TASK-065"
+        ],
+        "milestone": [
+          "M023"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "M023",
+          "field": "related_tasks"
+        }
+      ]
+    },
+    {
+      "id": "TASK-068",
+      "title": "Garage on TrueNAS: s3.doku-lab.net, scoped buckets and keys, compatibility and negative-access tests",
+      "summary": "Garage from the TrueNAS catalog as code, data and metadata on backup-pool datasets, TLS endpoint s3.doku-lab.net, one bucket and key per consumer, proven by S3 and negative-access tests.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "in-progress",
+      "path": "tasks/TASK-068-garage-on-truenas-s3-doku-lab-net-scoped-buckets-and-keys-co.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M023",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Garage on TrueNAS: s3.doku-lab.net, scoped buckets and keys, compatibility and negative-access tests",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ADR-021",
+          "ADR-012"
+        ],
+        "depends_on": [
+          "TASK-065"
+        ],
+        "milestone": [
+          "M023"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ADR-023",
+          "field": "related_tasks"
+        },
+        {
+          "from": "M023",
+          "field": "related_tasks"
+        },
+        {
+          "from": "TASK-070",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-071",
+          "field": "depends_on"
+        }
+      ]
+    },
+    {
+      "id": "TASK-069",
+      "title": "Data-service audit and the PostgreSQL-first contract: inventory, ADR, validation of new deployments",
+      "summary": "Every database, cache, broker and object store in the homelab inventoried; a PostgreSQL-first, centralized data-service ADR; a test that refuses unapproved bundled data services.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "completed",
+      "path": "tasks/TASK-069-data-service-audit-and-the-postgresql-first-contract-invento.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M023",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Data-service audit and the PostgreSQL-first contract: inventory, ADR, validation of new deployments",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ADR-021",
+          "ADR-012"
+        ],
+        "related_tests": [
+          "tests/data-services.py"
+        ],
+        "milestone": [
+          "M023"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ADR-023",
+          "field": "related_tasks"
+        },
+        {
+          "from": "ARCH-data-services",
+          "field": "related"
+        },
+        {
+          "from": "M023",
+          "field": "related_tasks"
+        },
+        {
+          "from": "REF-helm-charts-bundled-data-services",
+          "field": "related_tasks"
+        },
+        {
+          "from": "TASK-071",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-072",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-073",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-074",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-075",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-076",
+          "field": "depends_on"
+        }
+      ]
+    },
+    {
+      "id": "TASK-070",
+      "title": "Backup and recovery integration: PostgreSQL, Plane, Forgejo, Phase, Authentik, Vaultwarden, NetBox, state",
+      "summary": "Native, application-consistent backups of the critical services into Garage or PBS, each with a verified restore, an independent recovery path for keys, and the shared failure domain documented.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M023",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Backup and recovery integration: PostgreSQL, Plane, Forgejo, Phase, Authentik, Vaultwarden, NetBox, state",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ADR-021",
+          "ADR-012"
+        ],
+        "depends_on": [
+          "TASK-066",
+          "TASK-068"
+        ],
+        "milestone": [
+          "M023"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ADR-023",
+          "field": "related_tasks"
+        },
+        {
+          "from": "M023",
+          "field": "related_tasks"
+        },
+        {
+          "from": "TASK-073",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-074",
+          "field": "depends_on"
+        }
+      ]
+    },
+    {
+      "id": "TASK-071",
+      "title": "Object-storage consolidation: Plane's bundled MinIO and other S3 consumers move to Garage",
+      "summary": "Per consumer: compatibility, backup, bucket and key, migration, integrity check, configuration, functional check, rollback; old storage retired only after verification.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-071-object-storage-consolidation-plane-s-bundled-minio-and-other.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "medium",
+      "milestone": "M023",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Object-storage consolidation: Plane's bundled MinIO and other S3 consumers move to Garage",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ADR-021",
+          "ADR-012"
+        ],
+        "depends_on": [
+          "TASK-068",
+          "TASK-069"
+        ],
+        "milestone": [
+          "M023"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ADR-023",
+          "field": "related_tasks"
+        },
+        {
+          "from": "M023",
+          "field": "related_tasks"
+        },
+        {
+          "from": "REF-helm-charts-bundled-data-services",
+          "field": "related_tasks"
+        }
+      ]
+    },
+    {
+      "id": "TASK-072",
+      "title": "Central Valkey for k3s applications: NetBox and Plane leave their own instances",
+      "summary": "One Valkey in k3s with an ACL user per application; NetBox's queue and cache and Plane's cache move to it, or a recorded incompatibility keeps an application instance.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-072-central-valkey-for-k3s-applications-netbox-and-plane-leave-t.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "low",
+      "milestone": "M023",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Central Valkey for k3s applications: NetBox and Plane leave their own instances",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ARCH-data-services",
+          "ADR-023",
+          "ADR-021"
+        ],
+        "related_decisions": [
+          "ADR-023"
+        ],
+        "depends_on": [
+          "TASK-069"
+        ],
+        "milestone": [
+          "M023"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ADR-023",
+          "field": "related_tasks"
+        },
+        {
+          "from": "REF-helm-charts-bundled-data-services",
+          "field": "related_tasks"
+        }
+      ]
+    },
+    {
+      "id": "TASK-073",
+      "title": "Forgejo's database moves from the TrueNAS app's bundled PostgreSQL to the shared cluster",
+      "summary": "Dump, restore into database forgejo on doku-pg, switch, verify, rollback kept; done with or before Forgejo's move to its own guest (ADR-020).",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-073-forgejo-s-database-moves-from-the-truenas-app-s-bundled-post.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "medium",
+      "milestone": "M023",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Forgejo's database moves from the TrueNAS app's bundled PostgreSQL to the shared cluster",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ARCH-data-services",
+          "ADR-023",
+          "ADR-021"
+        ],
+        "related_decisions": [
+          "ADR-023"
+        ],
+        "depends_on": [
+          "TASK-069",
+          "TASK-070"
+        ],
+        "milestone": [
+          "M023"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ADR-023",
+          "field": "related_tasks"
+        },
+        {
+          "from": "REF-helm-charts-bundled-data-services",
+          "field": "related_tasks"
+        }
+      ]
+    },
+    {
+      "id": "TASK-074",
+      "title": "Nextcloud's database moves from the TrueNAS app's bundled PostgreSQL to the shared cluster",
+      "summary": "Nextcloud described as a TrueNAS app file, its PostgreSQL moved to doku-pg with a verified rollback; its bundled Redis assessed.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-074-nextcloud-s-database-moves-from-the-truenas-app-s-bundled-po.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "medium",
+      "milestone": "M023",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Nextcloud's database moves from the TrueNAS app's bundled PostgreSQL to the shared cluster",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ARCH-data-services",
+          "ADR-023",
+          "ADR-021"
+        ],
+        "related_decisions": [
+          "ADR-023"
+        ],
+        "depends_on": [
+          "TASK-069",
+          "TASK-070"
+        ],
+        "milestone": [
+          "M023"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ADR-023",
+          "field": "related_tasks"
+        },
+        {
+          "from": "REF-helm-charts-bundled-data-services",
+          "field": "related_tasks"
+        }
+      ]
+    },
+    {
+      "id": "TASK-075",
+      "title": "Retire legacy definitions of deleted data servers: Windmill Compose, tfstate and Garage roles",
+      "summary": "services/windmill/compose.yml (CT210), ansible/roles/tfstate (CT300) and ansible/roles/garage (CT209) describe deleted guests; remove them with their CI steps and tests once nothing reads them.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-075-retire-legacy-definitions-of-deleted-data-servers-windmill-c.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "low",
+      "milestone": "M023",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Retire legacy definitions of deleted data servers: Windmill Compose, tfstate and Garage roles",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ARCH-data-services",
+          "ADR-023",
+          "ADR-021"
+        ],
+        "related_decisions": [
+          "ADR-023"
+        ],
+        "depends_on": [
+          "TASK-069"
+        ],
+        "milestone": [
+          "M023"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ADR-023",
+          "field": "related_tasks"
+        }
+      ]
+    },
+    {
+      "id": "TASK-076",
+      "title": "Per-application connection limits on the shared PostgreSQL",
+      "summary": "postgresql-apps.yml gains a connection limit per role (ALTER ROLE ... CONNECTION LIMIT), sized from observed use, so that one application cannot exhaust max_connections for the others.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-076-per-application-connection-limits-on-the-shared-postgresql.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "low",
+      "milestone": "M023",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Per-application connection limits on the shared PostgreSQL",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ARCH-data-services",
+          "ADR-023",
+          "ADR-021"
+        ],
+        "related_decisions": [
+          "ADR-023"
+        ],
+        "depends_on": [
+          "TASK-069"
+        ],
+        "milestone": [
+          "M023"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ADR-023",
           "field": "related_tasks"
         }
       ]
@@ -11333,9 +13097,11 @@
     "api-reference": [
       "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
-      "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll"
+      "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
+      "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet"
     ],
     "architecture": [
+      "ARCH-data-services",
       "ARCH-dokulab-program",
       "ARCH-platform"
     ],
@@ -11361,10 +13127,12 @@
       "ADR-019",
       "ADR-020",
       "ADR-021",
-      "ADR-022"
+      "ADR-022",
+      "ADR-023"
     ],
     "guide": [
       "GUIDE-adding-a-service",
+      "GUIDE-agent-worker-rules",
       "GUIDE-charcoal-titanium-the-shared-design-system-and-each-service",
       "GUIDE-disposable-vm",
       "GUIDE-engineering-orchestration",
@@ -11397,6 +13165,7 @@
       "ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte"
     ],
     "library-reference": [
+      "REF-helm-charts-bundled-data-services",
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr"
     ],
     "milestone": [
@@ -11422,7 +13191,8 @@
       "M019",
       "M020",
       "M021",
-      "M022"
+      "M022",
+      "M023"
     ],
     "overview": [
       "DOC-project-overview"
@@ -11494,7 +13264,19 @@
       "TASK-061",
       "TASK-062",
       "TASK-063",
-      "TASK-064"
+      "TASK-064",
+      "TASK-065",
+      "TASK-066",
+      "TASK-067",
+      "TASK-068",
+      "TASK-069",
+      "TASK-070",
+      "TASK-071",
+      "TASK-072",
+      "TASK-073",
+      "TASK-074",
+      "TASK-075",
+      "TASK-076"
     ]
   },
   "by_tag": {
@@ -11510,6 +13292,7 @@
     ],
     "agents": [
       "ADR-021",
+      "GUIDE-agent-worker-rules",
       "GUIDE-engineering-orchestration",
       "M016",
       "TASK-047",
@@ -11528,6 +13311,7 @@
       "TASK-018"
     ],
     "architecture": [
+      "ARCH-data-services",
       "ARCH-dokulab-program",
       "ARCH-platform",
       "GUIDE-map-architecture"
@@ -11566,6 +13350,7 @@
     ],
     "backup": [
       "ADR-012",
+      "M023",
       "TASK-003",
       "TASK-004",
       "TASK-010"
@@ -11624,6 +13409,11 @@
     "dashboard": [
       "TASK-027"
     ],
+    "data-services": [
+      "ADR-023",
+      "ARCH-data-services",
+      "REF-helm-charts-bundled-data-services"
+    ],
     "database": [
       "ADR-013",
       "ADR-015"
@@ -11647,7 +13437,8 @@
       "ADR-016",
       "ADR-017",
       "ADR-020",
-      "ADR-021"
+      "ADR-021",
+      "ADR-023"
     ],
     "decisions": [
       "GUIDE-map-decisions"
@@ -11701,8 +13492,10 @@
     "external": [
       "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
+      "REF-helm-charts-bundled-data-services",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
-      "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr"
+      "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
+      "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet"
     ],
     "flux": [
       "ADR-006"
@@ -11719,6 +13512,10 @@
     "forward-auth": [
       "TASK-027"
     ],
+    "garage": [
+      "ADR-023",
+      "ARCH-data-services"
+    ],
     "gitops": [
       "ADR-005",
       "TASK-024"
@@ -11733,6 +13530,7 @@
     ],
     "guide": [
       "GUIDE-adding-a-service",
+      "GUIDE-agent-worker-rules",
       "GUIDE-charcoal-titanium-the-shared-design-system-and-each-service",
       "GUIDE-disposable-vm",
       "GUIDE-engineering-orchestration",
@@ -11758,6 +13556,9 @@
     "headlamp": [
       "ADR-011",
       "TASK-016"
+    ],
+    "helm": [
+      "REF-helm-charts-bundled-data-services"
     ],
     "history": [
       "GUIDE-map-history"
@@ -11901,6 +13702,9 @@
       "TASK-032",
       "TASK-033"
     ],
+    "minio": [
+      "ARCH-data-services"
+    ],
     "monitoring": [
       "TASK-037"
     ],
@@ -11953,6 +13757,7 @@
     ],
     "orchestration": [
       "ADR-021",
+      "GUIDE-agent-worker-rules",
       "GUIDE-engineering-orchestration",
       "M016",
       "TASK-047"
@@ -11985,6 +13790,7 @@
     "phase": [
       "ADR-004",
       "GUIDE-map-identity",
+      "REF-helm-charts-bundled-data-services",
       "TASK-019",
       "TASK-043"
     ],
@@ -11994,6 +13800,7 @@
     "plane": [
       "ADR-022",
       "ARCH-dokulab-program",
+      "GUIDE-agent-worker-rules",
       "GUIDE-plane"
     ],
     "planning": [
@@ -12009,6 +13816,8 @@
     "postgresql": [
       "ADR-013",
       "ADR-015",
+      "ADR-023",
+      "ARCH-data-services",
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "TASK-018",
@@ -12023,6 +13832,7 @@
       "M020",
       "M021",
       "M022",
+      "M023",
       "TASK-049",
       "TASK-050",
       "TASK-051",
@@ -12036,7 +13846,19 @@
       "TASK-059",
       "TASK-060",
       "TASK-061",
-      "TASK-062"
+      "TASK-062",
+      "TASK-065",
+      "TASK-066",
+      "TASK-067",
+      "TASK-068",
+      "TASK-069",
+      "TASK-070",
+      "TASK-071",
+      "TASK-072",
+      "TASK-073",
+      "TASK-074",
+      "TASK-075",
+      "TASK-076"
     ],
     "prometheus": [
       "TASK-020"
@@ -12069,6 +13891,10 @@
       "TASK-008",
       "TASK-040"
     ],
+    "rabbitmq": [
+      "ADR-023",
+      "ARCH-data-services"
+    ],
     "rebuild": [
       "ARCH-platform",
       "DOC-project-overview"
@@ -12076,6 +13902,7 @@
     "recovery": [
       "ADR-020",
       "M015",
+      "M023",
       "TASK-004",
       "TASK-012",
       "TASK-042",
@@ -12084,12 +13911,18 @@
       "TASK-045",
       "TASK-046"
     ],
+    "redis": [
+      "ADR-023",
+      "ARCH-data-services"
+    ],
     "reference": [
       "DOC-infrastructure-inventory",
       "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
+      "REF-helm-charts-bundled-data-services",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
-      "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr"
+      "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
+      "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet"
     ],
     "renovate": [
       "ARCH-dokulab-program"
@@ -12122,6 +13955,9 @@
       "TASK-009",
       "TASK-014",
       "TASK-033"
+    ],
+    "s3": [
+      "ADR-023"
     ],
     "sdk": [
       "ARCH-dokulab-program",
@@ -12171,6 +14007,7 @@
     "storage": [
       "ADR-012",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
+      "M023",
       "TASK-017"
     ],
     "strategy": [
@@ -12190,11 +14027,17 @@
     ],
     "truenas": [
       "ADR-012",
+      "M023",
+      "REF-helm-charts-bundled-data-services",
       "TASK-037"
     ],
     "upgrade": [
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
       "TASK-038"
+    ],
+    "valkey": [
+      "ADR-023",
+      "ARCH-data-services"
     ],
     "vaultwarden": [
       "TASK-032",

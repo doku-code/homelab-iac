@@ -6,9 +6,9 @@ type: milestone
 status: completed
 priority: high
 created: 2026-11-12
-updated: 2026-11-17
+updated: 2026-12-04
 tags: [roadmap]
-related_tasks: [TASK-018]
+related_tasks: [TASK-018, TASK-038]
 related_decisions: [ADR-015, ADR-013, ADR-012]
 related: [ARCH-platform, DOC-project-overview]
 depends_on: [M006]

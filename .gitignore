@@ -101,6 +101,8 @@ tools/agent-harness/build/
 # Defense in depth only: sensitive staging belongs outside synced directories.
 recovery-private/
 *.age
+# The Plane worker interface's per-clone files (the slug; agent-worker.sh prepare, docs/guides/plane.md).
+.plane/
 
 # >>> harness managed block (do not edit inside) >>>
 # Local sensitive and ephemeral artifacts (agent harness convention)

@@ -4,10 +4,10 @@ title: "Independent bootstrap and recovery runbook"
 summary: "Write and exercise the runbook that rebuilds the management VM from a clean workstation."
 type: task
 status: planned
-priority: high
+priority: medium
 milestone: M012
 created: 2026-11-12
-updated: 2026-11-14
+updated: 2026-12-04
 tags: [recovery, runbook]
 depends_on: [TASK-008, TASK-009, TASK-010, TASK-011]
 related: [ARCH-platform]
@@ -17,6 +17,14 @@ related_tests: []
 tests_justification: ""
 verification_commands: []
 evidence: []
+program:
+  repo: Homelab/homelab-iac
+  stage: planned
+  agent: none
+  ci: none
+  blockers: []
+  authorization: 'required: LIVE_CHANGE with the operator''s approval'
+  workstream: Security and Recovery
 ---
 
 # TASK-012 — Independent bootstrap and recovery runbook

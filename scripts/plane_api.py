@@ -1,0 +1,547 @@
+"""The only module of homelab-iac that calls the doku-plane SDK (TASK-056, docs/guides/plane.md).
+
+Written against doku-plane 0.2.0 as built (TASK-063): `doku_plane.board` (BoardItem with title, cycle_active and
+state {name, group}), `doku_plane.events.transition` (EventResult status applied|unchanged|conflict|refused|failed;
+to_state=None for a label- or comment-only event), the guarded sync options (owned_modules, owned_label_groups,
+priority_policy, state_policy guarded), `ensure_states` with renames, the output formats doku-plane-plan/2 and
+doku-plane-apply/2 (SyncResult `failed` and apply-time `conflicts`), and the 0.1.0 client primitives (work
+items, comments, relations, members, projects). When the SDK changes, adapt the calls here and nowhere else: the
+scripts (plane-sync.py, plane-board.py, plane-task.py, plane_broker.py) see only plain dictionaries and the two
+exceptions below.
+
+- `Unreachable`: Plane cannot be reached or is overloaded (no connection, timeout, HTTP 429 or 5xx after the
+  SDK's own bounded retries, an event the SDK reports `failed`), or no API key is in the environment. Callers
+  queue (events, broker requests) or fail visibly (reconciliation).
+- `PlaneFailure`: Plane answered and refused (4xx), or the SDK is missing or too old. Never queued.
+
+The API key is read by the SDK from PLANE_API_KEY (environment only); this module never reads its value.
+"""
+from __future__ import annotations
+
+import datetime
+import dataclasses
+import importlib
+import os
+import re
+import sys
+from pathlib import Path
+from typing import Any
+
+# 0.3.0: exclusive_label_prefix (assign), sync-state provenance (the guard), events that never raise.
+REQUIRED = (0, 3, 0)
+
+
+class Unreachable(RuntimeError):
+    """Plane is not reachable now; the operation may be retried later."""
+
+
+class NoKey(Unreachable):
+    """PLANE_API_KEY is not in the environment: an event is queued (as for an outage), a broker run fails."""
+
+
+class LocalFailure(RuntimeError):
+    """A local refusal (a spool root, ledger or lock the SDK refuses): the deployment's to fix, never an outage."""
+
+
+class PlaneFailure(RuntimeError):
+    """Plane (or the SDK) refused the operation; retrying will not help."""
+
+
+@dataclasses.dataclass
+class Session:
+    api: Any
+    project_id: str
+    project: str
+
+
+def _version(text: str) -> tuple[int, ...]:
+    return tuple(int("".join(c for c in part if c.isdigit()) or 0) for part in str(text).split(".")[:3])
+
+
+HERE = Path(__file__).resolve().parent
+
+
+def _import_without_scripts(name: str):
+    """Import a package with this directory off sys.path: every script here runs with scripts/ first on the path,
+    where scripts/secrets.py would shadow the standard library's `secrets` (doku-plane's broker imports it). A
+    `secrets` already taken from here is dropped first, so the package gets the standard library's."""
+    if name in sys.modules:
+        return sys.modules[name]
+    shadow = sys.modules.get("secrets")
+    if shadow is not None and Path(getattr(shadow, "__file__", "") or "/").resolve().parent == HERE:
+        del sys.modules["secrets"]
+    saved = list(sys.path)
+    sys.path[:] = [p for p in sys.path if Path(p or os.getcwd()).resolve() != HERE]
+    try:
+        importlib.import_module("secrets")
+        return importlib.import_module(name)
+    finally:
+        sys.path[:] = saved
+        if shadow is not None and "secrets" not in sys.modules:
+            sys.modules["secrets"] = shadow
+
+
+def sdk():
+    """The doku_plane package, at least REQUIRED (the pinned version is requirements-doku.txt's)."""
+    try:
+        module = _import_without_scripts("doku_plane")
+    except ImportError as error:
+        raise PlaneFailure("doku-plane is not installed (make setup-controller)") from error
+    installed = getattr(module, "__version__", "0")
+    if _version(installed) < REQUIRED:
+        raise PlaneFailure(f"doku-plane {'.'.join(map(str, REQUIRED))} or newer is required (installed {installed})")
+    return module
+
+
+def transient(status: int | None) -> bool:
+    """An HTTP status (None: no answer) worth retrying later: no answer, 429 or 5xx."""
+    return status is None or status == 429 or status >= 500
+
+
+def classify(error: BaseException) -> RuntimeError:
+    """An SDK or network error as Unreachable (transient) or PlaneFailure (permanent)."""
+    if isinstance(error, (Unreachable, PlaneFailure)):
+        return error
+    status = getattr(error, "status", None)
+    reason = getattr(error, "reason", "") or str(error)
+    # A PlaneError of a request carries its method; one without (no key, an unknown project, a refused URL) is the
+    # SDK refusing locally: permanent, whatever its status.
+    sent = bool(getattr(error, "method", ""))
+    if isinstance(error, (OSError, TimeoutError)) or (
+            type(error).__name__ == "PlaneError" and sent and transient(status)):
+        return Unreachable(f"Plane unreachable ({status or 'no answer'}): {reason}")
+    return PlaneFailure(f"Plane refused ({status or type(error).__name__}): {reason}")
+
+
+def connect(url: str, workspace: str, project: str) -> Session:
+    if not os.environ.get("PLANE_API_KEY"):
+        raise NoKey("PLANE_API_KEY is not in the environment (run through doku-secrets run /plane)")
+    dp = sdk()
+    try:
+        api = dp.Plane.from_environment(url, workspace)
+        record = api.resolve_project(project)
+    except Exception as error:  # noqa: BLE001 - every SDK error is classified, none is swallowed
+        raise classify(error) from error
+    return Session(api=api, project_id=str(record["id"]), project=project)
+
+
+def group_labels(items: list[dict], groups) -> list[dict]:
+    """The setup spec of the owned label groups: each group, and as its children the labels `<group>/<name>` the
+    items carry."""
+    spec = []
+    for group in groups:
+        children = sorted({lb for item in items for lb in item.get("labels") or () if lb.startswith(f"{group}/")})
+        spec += [{"name": group}] + [{"name": lb, "parent": group} for lb in children]
+    return spec
+
+
+def _setup_dict(value: Any) -> dict:
+    """A SetupPlan or SetupResult (doku-plane-setup/1) as a plain dict."""
+    return _plain(value.to_dict() if hasattr(value, "to_dict") else value)
+
+
+def _plain(value: Any) -> Any:
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        return {k: _plain(v) for k, v in dataclasses.asdict(value).items()}
+    if isinstance(value, dict):
+        return {k: _plain(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_plain(v) for v in value]
+    return value
+
+
+def _state(value: Any) -> tuple[str | None, str | None]:
+    """BoardItem.state is (name, group): a pair, a mapping or an object with both."""
+    if value is None:
+        return None, None
+    if isinstance(value, dict):
+        return value.get("name"), value.get("group")
+    if isinstance(value, (list, tuple)):
+        return (value[0] if value else None), (value[1] if len(value) > 1 else None)
+    return getattr(value, "name", str(value)), getattr(value, "group", None)
+
+
+def read_board(session: Session, external_source: str, *, ready_state: str) -> list[dict]:
+    """Every item of the external source as a plain dict, sorted by external id. `ready_rank` is the position in
+    the SDK's assignment order (`ready()`: priority, active cycle, external id) for the assignable items, else None."""
+    sdk()
+    board = _import_without_scripts("doku_plane.board")
+    try:
+        items = board.read_board(session.api, session.project_id, external_source)
+        ready = board.ready(items, ready_state=ready_state, agent_prefix="agent:")
+    except Exception as error:  # noqa: BLE001
+        raise classify(error) from error
+    rank = {item.external_id: n for n, item in enumerate(ready)}
+    out = []
+    for item in items:
+        name, group = _state(item.state)
+        out.append({
+            "external_id": item.external_id, "id": str(item.id), "sequence_id": item.sequence_id,
+            "ref": f"{session.project}-{item.sequence_id}", "title": getattr(item, "title", None) or "",
+            "state": name, "state_group": group, "priority": item.priority or "none", "cycle": item.cycle,
+            "cycle_active": bool(getattr(item, "cycle_active", False)),
+            "modules": sorted(item.modules or ()), "assignees": sorted(item.assignees or ()),
+            "labels": sorted(item.labels or ()), "updated_at": str(item.updated_at or ""),
+            "updated_by": item.updated_by, "ready_rank": rank.get(item.external_id),
+        })
+    return sorted(out, key=lambda i: str(i["external_id"]))
+
+
+def transition(session: Session, external_source: str, external_id: str, *, to_state: str | None,
+               expect_states: list[str] | None, add_labels=(), remove_labels=(), comment: str | None = None,
+               event_key: str, dry_run: bool = False, exclusive_label_prefix: str | None = None) -> dict:
+    """One guarded, compare-and-set change (doku_plane.events.transition); to_state None changes only labels and
+    adds the comment. `exclusive_label_prefix` ("agent:" for assign): a `conflict` when the item already carries
+    another label with that prefix, so a held item is never taken by a second agent. Returns {status: applied|unchanged|conflict|refused, before, after, detail}.
+
+    The SDK does not raise for Plane's errors: after its bounded retries it answers `failed` with
+    `error.status`. No answer (None), 429 or 5xx raises Unreachable, so the caller queues the event and replays it
+    (the event key keeps the replay idempotent); any other status (4xx: Plane refused the request, e.g. 409 for an
+    event key used on another item) is returned as `refused`, never queued."""
+    sdk()
+    events = _import_without_scripts("doku_plane.events")
+    try:
+        result = events.transition(session.api, session.project_id, external_source, external_id, to_state=to_state,
+                                   expect_states=list(expect_states) if expect_states is not None else None,
+                                   add_labels=tuple(add_labels), remove_labels=tuple(remove_labels), comment=comment,
+                                   event_key=event_key, dry_run=dry_run, exclusive_label_prefix=exclusive_label_prefix)
+    except Exception as error:  # noqa: BLE001
+        raise classify(error) from error
+    if result.status == "failed":
+        status = (getattr(result, "error", None) or {}).get("status")
+        if transient(status):
+            raise Unreachable(f"Plane did not take the event ({status or 'no answer'}: {_plain(result.detail)})")
+        return {"status": "refused", "before": _plain(result.before), "after": _plain(result.after),
+                "detail": f"Plane refused ({status}): {_plain(result.detail)}"}
+    return {"status": result.status, "before": _plain(result.before), "after": _plain(result.after),
+            "detail": _plain(result.detail)}
+
+
+# The SDK names its output formats doku-plane-plan/N and doku-plane-apply/N.
+FORMATS = {"plan": "doku-plane-plan/2", "apply": "doku-plane-apply/2"}
+
+
+def reconcile(session: Session, document: dict, policy: dict, *, apply: bool) -> dict:
+    """Plan (with apply: also run) the reconciliation of one project's desired document under the policy
+    {external_source, owned_label_prefixes, owned_label_groups, state_policy own|guarded, priority_policy
+    own|create-only, guard}.
+
+    Setup first: the states (renames keep their ids) and the owned label groups with the children the items use
+    (`workstream` and `workstream/<name>`: the SDK owns a group's label only when its parent is the group, and never
+    creates a label outside its prefixes). Setup failures of an applied run, and setup problems, are in `failed`
+    (op `setup:<kind>`). In a dry run, the sync's "does not exist" problems for states and labels the setup would
+    create (or rename) are dropped: the apply sets them up first. Items carrying `plane` (a promoted Plane item, PROJECT-n)
+    whose external id is not on the board yet are adopted first: the existing item gets the external source and
+    id, it is never recreated. Then the items are planned with the SDK's sync; module membership is managed only
+    inside the document's modules. Returns {states, adopted, summary, operations, drift, conflicts, failed}: `failed`
+    is the SDK's SyncResult.failed (with apply: the plan's problems and every operation Plane refused), `conflicts`
+    the plan's and, with apply, the compare-and-set mismatches found while writing (nothing written for them)."""
+    dp = sdk()
+    desired = [{k: v for k, v in item.items() if k != "plane"} for item in document["items"]]
+    guard = policy.get("guard")
+    try:
+        adopted = _adopt_pending(session, document["items"], policy["external_source"], apply=apply)
+        items = dp.load_items({"modules": document["modules"], "items": desired})
+        options = dp.SyncOptions(
+            external_source=policy["external_source"], create_labels=True,
+            owned_label_prefixes=tuple(policy["owned_label_prefixes"]),
+            owned_label_groups=tuple(policy.get("owned_label_groups") or ()),
+            owned_modules=tuple(m["name"] for m in document["modules"]),
+            state_policy=policy["state_policy"], priority_policy=policy["priority_policy"],
+            guard=dp.StateGuard.from_dict(guard) if guard is not None else None, remove_relations=False)
+        options.validate(items)
+        states = _setup_dict(dp.ensure_states(session.api, session.project_id, document["states"], dry_run=not apply))
+        labels = _setup_dict(dp.ensure_labels(session.api, session.project_id, group_labels(desired, options.owned_label_groups),
+                                              dry_run=not apply))
+        live = dp.read_live(session.api, session.project_id, items, options)
+        plan = dp.compute_plan(items, live, options)
+        result = dp.apply_plan(session.api, items, live, plan, options) if apply else None
+    except (ValueError, TypeError) as error:  # ItemsError, OptionsError: the input is wrong, nothing was written
+        raise PlaneFailure(f"the SDK refused the reconciliation input: {error}") from error
+    except Exception as error:  # noqa: BLE001
+        raise classify(error) from error
+    planned = _plain(plan.to_dict())
+    applied = _plain(result.to_dict()) if result is not None else {}
+    for what, data in (("plan", planned), ("apply", applied)):
+        if data and data.get("format") != FORMATS[what]:
+            raise PlaneFailure(f"doku-plane {what} output format {data.get('format')} is not {FORMATS[what]}")
+    setup_failed = [{**entry, "op": f"setup:{entry.get('op') or entry.get('kind')}"}
+                    for data in (states, labels) for entry in (data.get("failed") or data.get("problems") or [])]
+    failed = applied.get("failed", []) if result is not None else planned.get("problems", [])
+    if result is None:
+        coming = {("label", op.get("name")) for op in labels.get("operations", []) if op.get("op") in ("create_label", "update_label")}
+        coming |= {("state", op.get("name")) for op in states.get("operations", []) if op.get("op") in ("create_state", "rename_state")}
+        failed = [p for p in failed if (p.get("op"), p.get("name")) not in coming]
+    return {
+        "states": states,
+        "labels": labels,
+        "adopted": adopted,
+        "summary": planned.get("summary", {}),
+        "operations": planned.get("operations", []),
+        "drift": planned.get("drift", []),
+        "conflicts": applied.get("conflicts", []) if result is not None else planned.get("conflicts", []),
+        "failed": setup_failed + failed,
+    }
+
+
+# Work-item primitives of the client (doku_plane.Plane, unchanged since 0.1.0) for promotion and the broker.
+
+def _call(function, *args):
+    try:
+        return function(*args)
+    except Exception as error:  # noqa: BLE001
+        raise classify(error) from error
+
+
+def project(session: Session, identifier: str) -> Session:
+    """A session for another project of the same workspace (same client, same key)."""
+    if identifier == session.project:
+        return session
+    record = _call(session.api.resolve_project, identifier)
+    return Session(api=session.api, project_id=str(record["id"]), project=identifier)
+
+
+def rename_project(session: Session, name: str, *, apply: bool) -> dict:
+    """Give the project its configured name (the identifier and every item's id stay)."""
+    record = _call(session.api.get_project, session.project_id)
+    if record.get("name") == name:
+        return {"status": "unchanged", "name": name}
+    if apply:
+        _call(session.api.update_project, session.project_id, {"name": name})
+    return {"status": "renamed" if apply else "would rename", "from": record.get("name"), "name": name}
+
+
+def _item(record: dict, project: str) -> dict:
+    state = record.get("state_detail") or record.get("state")
+    return {"id": str(record.get("id")), "sequence_id": record.get("sequence_id"),
+            "ref": f"{project}-{record.get('sequence_id')}", "title": record.get("name") or "",
+            "description": record.get("description_stripped") or "", "state": _state(state)[0] if isinstance(state, dict) else state,
+            "priority": record.get("priority") or "none", "external_source": record.get("external_source"),
+            "external_id": record.get("external_id"), "archived": bool(record.get("archived_at")),
+            "labels": list(record.get("labels") or ())}
+
+
+def work_items(session: Session) -> list[dict]:
+    """Every work item of the project, plain."""
+    return [_item(r, session.project) for r in _call(session.api.list_work_items, session.project_id)]
+
+
+def item_by_sequence(session: Session, sequence_id: int) -> dict | None:
+    return next((i for i in work_items(session) if i["sequence_id"] == sequence_id), None)
+
+
+def item_by_external_id(session: Session, external_source: str, external_id: str) -> dict | None:
+    record = _call(session.api.find_work_item, session.project_id, external_source, external_id)
+    return _item(record, session.project) if record else None
+
+
+def adopt(session: Session, item: dict, external_source: str, external_id: str, *, apply: bool) -> dict:
+    """Set the external source and id on an existing Plane item (promotion): the item is kept, never recreated."""
+    if item.get("external_source") == external_source and item.get("external_id") == external_id:
+        return {"status": "unchanged", "ref": item["ref"], "external_id": external_id}
+    if item.get("external_id"):
+        if item.get("external_source") == external_source:
+            raise PlaneFailure(f"{item['ref']} is already {item['external_id']}, not {external_id}")
+    if apply:
+        _call(session.api.update_work_item, session.project_id, item["id"],
+              {"external_source": external_source, "external_id": external_id})
+    return {"status": "adopted" if apply else "would adopt", "ref": item["ref"], "external_id": external_id}
+
+
+def _adopt_pending(session: Session, items: list[dict], external_source: str, *, apply: bool) -> list[dict]:
+    out = []
+    for item in items:
+        ref = item.get("plane")
+        if not ref or item_by_external_id(session, external_source, item["external_id"]):
+            continue
+        found = item_by_sequence(session, int(str(ref).rsplit("-", 1)[1]))
+        if found is None:
+            raise PlaneFailure(f"{item['external_id']}: plane: {ref} is not an item of project {session.project}")
+        out.append(adopt(session, found, external_source, item["external_id"], apply=apply))
+    return out
+
+
+def _when(value) -> datetime.datetime | None:
+    try:
+        when = datetime.datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return when if when.tzinfo else when.replace(tzinfo=datetime.timezone.utc)
+
+
+EVENT_SOURCE = "doku-plane:event"  # doku_plane.events: the external_source of every event comment, the lead's and relays
+RELAY_PREFIX = "relay:"            # doku_plane.broker: a relayed worker comment's external_id is relay:<worker>:<request id>
+MESSAGE_KEY = re.compile(r"^(TASK-[0-9]+)/message/[0-9a-f]{6,64}$")
+
+
+def is_answer(row: dict, external_id: str, trusted: set[str]) -> bool:
+    """A comment that answers a Blocked item: by a trusted author (created_by in `trusted`, actor agreeing), and either
+    a person's comment (no external source or id) or the lead's `message` event on this task (external_source
+    doku-plane:event, external_id `<task>/message/<hex>`). A relayed worker comment has the same source with the
+    external id relay:<worker>:<request id>; the request id is the worker's choice but has no `/` and the prefix
+    is the SDK's, so it never matches; it is excluded by name all the same."""
+    author, actor = str(row.get("created_by") or ""), row.get("actor")
+    if author not in trusted or (actor not in (None, "") and str(actor) != author):
+        return False
+    source, ext = row.get("external_source"), row.get("external_id")
+    if not source and not ext:
+        return True
+    if source != EVENT_SOURCE or not isinstance(ext, str) or ext.startswith(RELAY_PREFIX):
+        return False
+    match = MESSAGE_KEY.match(ext)
+    return bool(match and match.group(1) == external_id)
+
+
+def block_evidence(session: Session, item_id: str, external_id: str, blocked_state: str, trusted: set[str]) -> dict:
+    """Whether a Blocked item was answered: {blocked_at, answered_at}. blocked_at is the newest state activity into
+    `blocked_state`; an item created in that state has none, and then it is the item's created_at (only when the item
+    is in that state now). An answer is a comment after it that is_answer accepts; the lead's other event comments
+    (blocked, integrate, ci, assign…) and relayed worker text never count. Reads only from Plane, never the spool."""
+    blocked_at = None
+    for activity in _call(session.api.list_activities, session.project_id, item_id) or []:
+        if isinstance(activity, dict) and activity.get("field") == "state" and activity.get("new_value") == blocked_state:
+            when = _when(activity.get("created_at"))
+            if when and (blocked_at is None or when > blocked_at):
+                blocked_at = when
+    if blocked_at is None:
+        record = _call(session.api.get_work_item, session.project_id, item_id) or {}
+        states = {str(s.get("id")): s.get("name") for s in _call(session.api.list_states, session.project_id) or []}
+        state = record.get("state")
+        name = state.get("name") if isinstance(state, dict) else states.get(str(state), state)
+        if name == blocked_state:
+            blocked_at = _when(record.get("created_at"))
+    answered = None
+    if blocked_at is not None:
+        for row in _call(session.api.list_comments, session.project_id, item_id) or []:
+            if not isinstance(row, dict) or not is_answer(row, external_id, trusted):
+                continue
+            when = _when(row.get("created_at"))
+            if when and when > blocked_at and (answered is None or when > answered):
+                answered = when
+    iso = lambda w: w.isoformat().replace("+00:00", "Z") if w else None  # noqa: E731
+    return {"blocked_at": iso(blocked_at), "answered_at": iso(answered)}
+
+
+def comments(session: Session, item_id: str) -> list[dict]:
+    """The item's comments, oldest first: {id, author_id, created_at, html, external_source, external_id}."""
+    rows = _call(session.api.list_comments, session.project_id, item_id)
+    out = [{"id": str(r.get("id")), "author_id": str(r.get("actor") or r.get("created_by") or ""),
+            "created_at": str(r.get("created_at") or ""), "html": r.get("comment_html") or "",
+            "external_source": r.get("external_source"), "external_id": r.get("external_id")} for r in rows]
+    return sorted(out, key=lambda c: (c["created_at"], c["id"]))
+
+
+def members(session: Session) -> dict[str, str]:
+    """Workspace members: user id → display name."""
+    out = {}
+    for row in _call(session.api.list_workspace_members):
+        member = row.get("member") if isinstance(row.get("member"), dict) else row
+        out[str(member.get("id") or row.get("member"))] = str(member.get("display_name") or "")
+    return out
+
+
+def relations(session: Session, item_id: str) -> dict[str, list[str]]:
+    """Relation type → related item ids."""
+    data = _call(session.api.list_relations, session.project_id, item_id) or {}
+    return {kind: sorted(str(r.get("issue_id") or r.get("id")) for r in rows) for kind, rows in data.items()
+            if isinstance(rows, list) and rows}
+
+
+def create_item(session: Session, *, name: str, description_html: str, state: str, labels: list[str],
+                source: str, key: str, apply: bool) -> dict:
+    """Create a Plane-owned item once per key (external source and id: Plane answers 409 for a second create)."""
+    existing = item_by_external_id(session, source, key)
+    if existing:
+        return {"status": "unchanged", **existing}
+    if not apply:
+        return {"status": "would create", "ref": None, "title": name}
+    state_ids = {s["name"]: s["id"] for s in _call(session.api.list_states, session.project_id)}
+    label_ids = {lb["name"]: lb["id"] for lb in _call(session.api.list_labels, session.project_id)}
+    for label in labels:
+        if label not in label_ids:
+            label_ids[label] = _call(session.api.create_label, session.project_id, {"name": label})["id"]
+    body = {"name": name, "description_html": description_html, "external_source": source, "external_id": key,
+            "labels": [label_ids[lb] for lb in labels]}
+    if state in state_ids:
+        body["state"] = state_ids[state]
+    record = _call(session.api.create_work_item, session.project_id, body)
+    return {"status": "created", **_item(record, session.project)}
+
+
+def relate(session: Session, item_id: str, relation: str, other_ids: list[str]) -> None:
+    _call(session.api.create_relation, session.project_id, item_id, relation, other_ids)
+
+
+# The SDK's worker broker (doku_plane.broker, 0.3.0): the outbox relay, message delivery and the mirror. The policy
+# (doku-plane-policy/1) and the places come from scripts/plane_broker.py.
+
+class Busy(RuntimeError):
+    """Another broker run (another Plane writer) holds the lock."""
+
+
+def _broker():
+    sdk()
+    return _import_without_scripts("doku_plane.broker")
+
+
+def _run_broker(function, *args, **kwargs) -> dict:
+    try:
+        result = function(*args, **kwargs)
+    except Exception as error:  # noqa: BLE001
+        if type(error).__name__ == "BrokerBusy":
+            raise Busy(str(error)) from None
+        if type(error).__name__ == "SpoolError":  # a root, ledger or lock the SDK refuses: the deployment's to fix
+            raise LocalFailure(f"the broker refused its directories: {error}") from error
+        if type(error).__name__ == "PolicyError":
+            raise PlaneFailure(f"the broker policy is invalid: {error}") from error
+        if isinstance(error, OSError):  # the SDK wraps every network error in PlaneError: a raw OSError is local
+            raise LocalFailure(f"the broker's files: {error}") from error
+        raise classify(error) from error
+    return _plain(result.to_dict() if hasattr(result, "to_dict") else result)
+
+
+def broker_process(session: Session, policy: dict, *, spool: Path, ledger: Path, lock: Path) -> dict:
+    """Validate and relay the workers' outbox requests (doku_plane.broker.process_outbox); doku-plane-broker/1:
+    {relayed, rejected, failed (retried next run), deferred (past a budget), skipped, unknown_workers, problems,
+    aborted (401, 403 or a 404 off the item: the run stopped, nothing recorded)}. The ledger and its lock are
+    always passed: never the SDK's defaults."""
+    broker = _broker()
+    return _run_broker(broker.process_outbox, str(spool), _policy(broker, policy), session.api, ledger_dir=str(ledger),
+                       lock=str(lock))
+
+
+def broker_deliver(session: Session, policy: dict, trusted: list[str], *, spool: Path, ledger: Path, lock: Path) -> dict:
+    """Copy new comments on each worker's item into its inbox, once (doku_plane.broker.deliver_messages)."""
+    broker = _broker()
+    return _run_broker(broker.deliver_messages, session.api, _policy(broker, policy), trusted,
+                       spool_dir=str(spool), ledger_dir=str(ledger), lock=str(lock))
+
+
+def broker_mirror(session: Session, policy: dict, out: Path, trusted: list[str]) -> dict:
+    """The read-only mirror the workers read (doku_plane.broker.export_mirror; reads only from Plane). Directories
+    2750 (setgid: the files keep the workers' group), files 0640: workers read, only the lead writes."""
+    broker = _broker()
+    assignments = _policy(broker, policy) if policy["workers"] else {}
+    return _run_broker(broker.export_mirror, session.api, list(policy["mirror_projects"]), assignments, str(out),
+                       trusted_authors=list(trusted), dir_mode=0o2750, file_mode=0o640)
+
+
+def _policy(broker, policy: dict):
+    try:
+        return broker.Policy.from_dict(policy)
+    except ValueError as error:
+        raise PlaneFailure(f"the broker policy is invalid: {error}") from error
+
+
+def delivery_state(ledger: Path) -> dict:
+    """The broker's delivery state from its ledger (no network): pending messages per worker."""
+    broker = _broker()
+    try:
+        return _plain(broker.load_delivery_state(str(ledger)))
+    except ValueError as error:
+        raise PlaneFailure(str(error)) from error
+
+
+def whoami(session: Session) -> dict:
+    """The key's own user id and the workspace members (id → display name): what `make plane-trusted-ids` prints."""
+    return {"automation": str(_call(session.api.me_id)), "members": members(session)}

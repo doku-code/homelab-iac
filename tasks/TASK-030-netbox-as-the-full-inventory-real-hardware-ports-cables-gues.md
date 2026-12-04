@@ -3,11 +3,11 @@ id: TASK-030
 title: "NetBox as the full inventory: real hardware, ports, cables, guests and diagram plugins"
 summary: NetBox holds named hardware models, ports, hardware facts, the cables the switch announces and what every guest is, draws diagrams through plugins, and the roots check their plans against it.
 type: task
-status: in-progress
+status: blocked
 priority: medium
 milestone: M013
 created: 2026-11-20
-updated: 2026-11-22
+updated: 2026-12-04
 tags: [netbox, inventory, hardware]
 depends_on: [TASK-023]
 related: [ARCH-platform, DOC-infrastructure-inventory, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll]
@@ -27,6 +27,15 @@ verification_commands:
   - make netbox-check
   - scripts/secrets.py run /netbox -- make netbox-plan
 evidence: []
+program:
+  repo: Homelab/homelab-iac
+  stage: planned
+  agent: none
+  ci: none
+  blockers:
+  - 'operator: rack positions, the Wi-Fi network names and what sits between switch port 3 and the access point'
+  authorization: none
+  workstream: Infrastructure
 ---
 
 # NetBox as the full inventory: real hardware, ports, cables, guests and diagram plugins

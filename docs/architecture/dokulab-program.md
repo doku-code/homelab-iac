@@ -9,7 +9,7 @@ created: 2026-12-04
 updated: 2026-12-04
 tags: [architecture, program, sdk, packages, forgejo, renovate, plane]
 component: program
-related: [ADR-021, GUIDE-engineering-orchestration, ARCH-platform, M016, M017, M018, M019, M020, M021, M022]
+related: [ADR-021, ADR-022, GUIDE-engineering-orchestration, GUIDE-plane, GUIDE-agent-worker-rules, ARCH-platform, M016, M017, M018, M019, M020, M021, M022]
 related_decisions: [ADR-021, ADR-004, ADR-005, ADR-011, ADR-016, ADR-017, ADR-020]
 related_implementations: []
 ---
@@ -75,6 +75,49 @@ flowchart LR
 - **Platform** (`doku-platform`): what the engineering process itself needs (Renovate presets, sandbox).
   Services (Renovate, Plane) are deployed from homelab-iac like every other service (ADR-011).
 
+## Projects and collaboration in Plane
+
+Plane (workspace `homelab-iac`) is the operational interface; `tasks/` keeps definition and evidence
+([ADR-022](../decisions/ADR-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d.md), proposed;
+mechanics in the [Plane guide](../guides/plane.md#program-tasks-in-plane)). Projects, from
+`services/plane/projects.yaml`:
+
+| Project | Holds |
+|---|---|
+| HOMEL "Program Management" | the TASK-xxx program items: objectives, milestones (modules), cross-repository dependencies, global priorities, integration and release coordination |
+| IAC (homelab-iac), PSDK (doku-plane-sdk), NSDK (doku-netbox-sdk) | implementation work of one repository: bugs, improvements, tests, technical debt |
+| ASDK "Automation SDKs" | doku-secrets-sdk, doku-tofu-modules, doku-ansible-collection, a module each |
+
+Workstreams (Infrastructure, Automation SDK, Engineering Platform, Operational Workflows, Observability, Security
+and Recovery, Experiments, Home Services) are labels, not projects. One authoritative item per piece of work,
+referenced elsewhere.
+
+```mermaid
+flowchart LR
+  T[tasks/ in Git] -->|reconciliation| P[(Plane: Program Management + repository projects)]
+  L[lead session] -->|events, messages, promote| P
+  P -->|board| L
+  W[worker, no credentials] -->|outbox request| S[spool per slug]
+  S --> B[broker on the lead's account]
+  B -->|guarded events| P
+  P -->|comments| B
+  B -->|inbox, mirror| W
+  P -.promote: task with plane: ref.-> T
+```
+
+Collaboration model:
+- Work starts in Git (a task with a program block) or in Plane (an item a person or a worker filed). A Plane item
+  that needs a design, a contract or durable evidence is promoted into a task and adopted, never duplicated.
+- The lead schedules, prioritises, coordinates across repositories, approves reviews, reconciles CI, publishes and
+  completes. Workers implement one assigned item each.
+- Workers never hold a Plane credential. They read a mirror and send requests (progress, evidence, questions,
+  blockers, ready-for-review, discoveries, acknowledgements) through their spool; the lead's broker relays what the
+  slug's assignment allows and refuses the rest with a reason. All workers share one Unix account: this is
+  attribution and policy, not per-agent isolation.
+- Instructions reach a worker as comments on its own item from the lead or the operator; only those count as
+  instructions, and none authorizes a credentialed or infrastructure operation. Discoveries never pull a worker
+  off its assignment: the lead decides. Worker rules: [agent-worker-rules](../guides/agent-worker-rules.md).
+
 ## Structure
 
 Two organizations and one consumer, described under Architecture; conventions follow.
@@ -98,7 +141,7 @@ Actual state; update with each release and adoption. Forgejo host: the project's
 |---|---|---|---|---|---|---|
 | `Homelab/homelab-iac` | authoritative infrastructure consumer | none | n/a | operator | live, public | |
 | `doku-automation/doku-secrets-sdk` | secret-store client (Phase, recovery bundle) | PyPI `doku-secrets` | 0.1.0 merged, not published (publishing bot) | homelab-iac (planned) | public | TASK-050, TASK-051 |
-| `doku-automation/doku-netbox-sdk` | inventory, IPAM, reconciliation, disposable leases | PyPI `doku-netbox` | 0.2.0 merged, not published (publishing bot) | homelab-iac (planned) | public | TASK-052, TASK-053, TASK-061 |
+| `doku-automation/doku-netbox-sdk` | inventory, IPAM, reconciliation, disposable leases | PyPI `doku-netbox` | 0.2.1 published (tag v0.2.1; wheel and sdist pinned by hash) | homelab-iac (`requirements-doku.txt`: `scripts/netbox-sync.py`, `scripts/disposable-vm.py`) | public | TASK-052, TASK-053, TASK-061 |
 | `doku-platform/renovate-config` | shared Renovate presets, onboarded repositories | presets | v1.0.0 | Renovate | public | TASK-054 |
 | `doku-automation/doku-tofu-modules` | OpenTofu modules (headless-vm, headless-vm-disposable) | Git tags | v1.0.0 | homelab-iac (disposable-vm root, in progress) | public | TASK-057 |
 | `doku-automation/doku-ansible-collection` | `doku.infra` collection | collection archive (release asset) | v0.1.0 | homelab-iac (planned) | public | TASK-060 |

@@ -1,0 +1,367 @@
+{
+  "states": [
+    {
+      "name": "Backlog",
+      "group": "backlog"
+    },
+    {
+      "name": "Ready",
+      "group": "unstarted",
+      "rename_from": "Todo"
+    },
+    {
+      "name": "Blocked / Waiting for Approval",
+      "group": "unstarted"
+    },
+    {
+      "name": "Implementation",
+      "group": "started",
+      "rename_from": "In Progress"
+    },
+    {
+      "name": "Review",
+      "group": "started"
+    },
+    {
+      "name": "Waiting for CI",
+      "group": "started"
+    },
+    {
+      "name": "Integration / Operational Verification",
+      "group": "started"
+    },
+    {
+      "name": "Done",
+      "group": "completed"
+    },
+    {
+      "name": "Cancelled",
+      "group": "cancelled"
+    }
+  ],
+  "modules": [
+    {
+      "name": "M017 Engineering infrastructure",
+      "status": "in-progress",
+      "description": "Forges and registries.\n\nMilestone file: [milestones/M017-x.md](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M017-x.md)"
+    },
+    {
+      "name": "M018 Automation SDK foundation",
+      "status": "planned",
+      "description": "Milestone file: [milestones/M018-x.md](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M018-x.md)"
+    },
+    {
+      "name": "M019 First operational workflow",
+      "status": "completed",
+      "description": "A disposable VM end to end.\n\nMilestone file: [milestones/M019-x.md](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M019-x.md)"
+    }
+  ],
+  "items": [
+    {
+      "external_id": "TASK-901",
+      "title": "Every field of a program task",
+      "description": "A fixture with each field the adapter reads, `code` and **bold** included.\n\nTask file: [tasks/TASK-901-every-field.md](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-901-every-field.md)",
+      "state": "Implementation",
+      "priority": "urgent",
+      "labels": [
+        "milestone:M017",
+        "milestone:M018",
+        "repo:doku-example-sdk",
+        "repo:homelab-iac",
+        "workstream/Automation SDK"
+      ],
+      "modules": [
+        "M017 Engineering infrastructure",
+        "M018 Automation SDK foundation"
+      ],
+      "blocked_by": [
+        "TASK-902"
+      ],
+      "done_backed": false,
+      "metadata": {
+        "repo": "doku-automation/doku-example-sdk + Homelab/homelab-iac",
+        "stage": "implementation",
+        "agent": "task-901-worker",
+        "branch": "task/task-901",
+        "pr": "https://git.doku-lab.net/Homelab/homelab-iac/pulls/901",
+        "ci": "pending",
+        "artifacts": [
+          "doku-example 0.1.0"
+        ],
+        "blockers": [
+          "waits for a review"
+        ],
+        "authorization": "granted 2026-12-04: ADR-021"
+      }
+    },
+    {
+      "external_id": "TASK-902",
+      "title": "A completed program task",
+      "description": "Completed, stage done.\n\nTask file: [tasks/TASK-902-done.md](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-902-done.md)",
+      "state": "Done",
+      "priority": "low",
+      "labels": [
+        "repo:homelab-iac"
+      ],
+      "modules": [],
+      "blocked_by": [],
+      "done_backed": true,
+      "metadata": {
+        "repo": "homelab-iac",
+        "stage": "done",
+        "agent": "",
+        "branch": "",
+        "pr": "",
+        "ci": "none",
+        "artifacts": [],
+        "blockers": [],
+        "authorization": ""
+      }
+    },
+    {
+      "external_id": "TASK-903",
+      "title": "A blocked program task",
+      "description": "Blocked during review.\n\nTask file: [tasks/TASK-903-blocked.md](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-903-blocked.md)",
+      "state": "Blocked / Waiting for Approval",
+      "priority": "high",
+      "labels": [
+        "milestone:M018",
+        "repo:forgejo",
+        "repo:homelab-iac"
+      ],
+      "modules": [
+        "M018 Automation SDK foundation"
+      ],
+      "blocked_by": [
+        "TASK-901"
+      ],
+      "done_backed": false,
+      "metadata": {
+        "repo": "forgejo (doku-automation, doku-platform) + homelab-iac",
+        "stage": "review",
+        "agent": "lead",
+        "branch": "",
+        "pr": "",
+        "ci": "none",
+        "artifacts": [],
+        "blockers": [
+          "needs an operator login"
+        ],
+        "authorization": ""
+      }
+    },
+    {
+      "external_id": "TASK-904",
+      "title": "In progress, program work not started",
+      "description": "Status in-progress, program stage planned.\n\nTask file: [tasks/TASK-904-not-started.md](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-904-not-started.md)",
+      "state": "Ready",
+      "priority": "medium",
+      "labels": [
+        "milestone:M018",
+        "repo:homelab-iac",
+        "workstream/Engineering Platform"
+      ],
+      "modules": [
+        "M018 Automation SDK foundation"
+      ],
+      "blocked_by": [],
+      "done_backed": false,
+      "metadata": {
+        "repo": "Homelab/homelab-iac",
+        "stage": "planned",
+        "agent": "",
+        "branch": "",
+        "pr": "",
+        "ci": "none",
+        "artifacts": [],
+        "blockers": [],
+        "authorization": ""
+      }
+    },
+    {
+      "external_id": "TASK-905",
+      "title": "A planned program task",
+      "description": "Task file: [tasks/TASK-905-planned.md](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-905-planned.md)",
+      "state": "Backlog",
+      "priority": "medium",
+      "labels": [
+        "milestone:M019",
+        "repo:dokulab-sandbox"
+      ],
+      "modules": [
+        "M019 First operational workflow"
+      ],
+      "blocked_by": [],
+      "done_backed": false,
+      "metadata": {
+        "repo": "doku-platform/dokulab-sandbox",
+        "stage": "planned",
+        "agent": "",
+        "branch": "",
+        "pr": "",
+        "ci": "none",
+        "artifacts": [],
+        "blockers": [],
+        "authorization": ""
+      }
+    },
+    {
+      "external_id": "TASK-906",
+      "title": "A cancelled program task",
+      "description": "Cancelled after implementation started.\n\nTask file: [tasks/TASK-906-cancelled.md](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-906-cancelled.md)",
+      "state": "Cancelled",
+      "priority": "high",
+      "labels": [
+        "milestone:M019",
+        "repo:homelab-iac"
+      ],
+      "modules": [
+        "M019 First operational workflow"
+      ],
+      "blocked_by": [],
+      "done_backed": false,
+      "metadata": {
+        "repo": "homelab-iac",
+        "stage": "implementation",
+        "agent": "lead",
+        "branch": "",
+        "pr": "",
+        "ci": "none",
+        "artifacts": [],
+        "blockers": [],
+        "authorization": ""
+      }
+    },
+    {
+      "external_id": "TASK-907",
+      "title": "Planned, dependencies done, triaged",
+      "description": "Planned, dependencies done, triaged.\n\nTask file: [tasks/TASK-907-ready.md](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-907-ready.md)",
+      "state": "Ready",
+      "priority": "medium",
+      "labels": [
+        "repo:homelab-iac",
+        "workstream/Infrastructure"
+      ],
+      "modules": [],
+      "blocked_by": [
+        "TASK-902"
+      ],
+      "done_backed": false,
+      "metadata": {
+        "repo": "homelab-iac",
+        "stage": "planned",
+        "agent": "",
+        "branch": "",
+        "pr": "",
+        "ci": "none",
+        "artifacts": [],
+        "blockers": [],
+        "authorization": ""
+      }
+    },
+    {
+      "external_id": "TASK-908",
+      "title": "Waiting for its CI run",
+      "description": "Waiting for its CI run.\n\nTask file: [tasks/TASK-908-ci.md](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-908-ci.md)",
+      "state": "Waiting for CI",
+      "priority": "medium",
+      "labels": [
+        "repo:homelab-iac",
+        "workstream/Infrastructure"
+      ],
+      "modules": [],
+      "blocked_by": [],
+      "done_backed": false,
+      "metadata": {
+        "repo": "homelab-iac",
+        "stage": "ci",
+        "agent": "lead",
+        "branch": "",
+        "pr": "",
+        "ci": "pending 412",
+        "artifacts": [],
+        "blockers": [],
+        "authorization": ""
+      }
+    },
+    {
+      "external_id": "TASK-909",
+      "title": "Being published",
+      "description": "Being published.\n\nTask file: [tasks/TASK-909-publication.md](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-909-publication.md)",
+      "state": "Integration / Operational Verification",
+      "priority": "medium",
+      "labels": [
+        "repo:homelab-iac",
+        "workstream/Automation SDK"
+      ],
+      "modules": [],
+      "blocked_by": [],
+      "done_backed": false,
+      "metadata": {
+        "repo": "homelab-iac",
+        "stage": "publication",
+        "agent": "lead",
+        "branch": "",
+        "pr": "",
+        "ci": "none",
+        "artifacts": [],
+        "blockers": [],
+        "authorization": ""
+      }
+    },
+    {
+      "external_id": "TASK-910",
+      "title": "Planned, waiting on the operator",
+      "description": "Planned, waiting on the operator.\n\nTask file: [tasks/TASK-910-waiting.md](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-910-waiting.md)",
+      "state": "Blocked / Waiting for Approval",
+      "priority": "medium",
+      "labels": [
+        "repo:homelab-iac",
+        "workstream/Security and Recovery"
+      ],
+      "modules": [],
+      "blocked_by": [],
+      "done_backed": false,
+      "metadata": {
+        "repo": "homelab-iac",
+        "stage": "planned",
+        "agent": "",
+        "branch": "",
+        "pr": "",
+        "ci": "none",
+        "artifacts": [],
+        "blockers": [
+          "operator login"
+        ],
+        "authorization": ""
+      }
+    },
+    {
+      "external_id": "TASK-911",
+      "title": "Planned, a dependency still open",
+      "description": "Planned, a dependency still open.\n\nTask file: [tasks/TASK-911-dependency-open.md](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-911-dependency-open.md)",
+      "state": "Backlog",
+      "priority": "medium",
+      "labels": [
+        "repo:homelab-iac",
+        "workstream/Experiments"
+      ],
+      "modules": [],
+      "blocked_by": [
+        "TASK-901"
+      ],
+      "done_backed": false,
+      "metadata": {
+        "repo": "homelab-iac",
+        "stage": "planned",
+        "agent": "",
+        "branch": "",
+        "pr": "",
+        "ci": "none",
+        "artifacts": [],
+        "blockers": [],
+        "authorization": ""
+      }
+    }
+  ]
+}

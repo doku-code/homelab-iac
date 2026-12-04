@@ -7,10 +7,13 @@ Usage (through the Make targets, which wrap it in `doku-secrets run ... -- ...`)
   disposable-vm.py down --name lab-disp-0N [--owner WHO]
   disposable-vm.py list
 
-Secrets reach this script only as environment variables set by `doku-secrets run` (PROXMOX_VE_API_TOKEN for the
-read-only preflight and for OpenTofu, the NetBox token for doku-netbox). Only OpenTofu and doku-netbox inherit them;
-ssh, ssh-keygen, Ansible and the host-key script run without them. They are never put on a command line and never
-printed. JSON result on stdout, log on stderr.
+Secrets reach this script only as environment variables set by `doku-secrets run`: PROXMOX_VE_API_TOKEN (/pve-management)
+for the read-only preflight and for OpenTofu, NETBOX_SYNC_TOKEN (/netbox) for doku-netbox. OpenTofu gets the Proxmox
+token; doku-netbox gets the NetBox token as DOKU_NETBOX_TOKEN, the only name it reads, with DOKU_NETBOX_CONFIG
+(services/netbox/doku-netbox.yaml) and DOKU_NETBOX_URL. Every child's environment is built from an allowlist (the
+session: PATH, HOME, locale, terminal, SSH agent...) plus what that child needs, so nothing else the store injects
+(NetBox's own secret key, its administrator password, any value under any name) reaches any child. Secrets are never
+put on a command line and never printed. JSON result on stdout, log on stderr.
 
 Exit codes: 0 done, 1 tool failure, 2 refused by a guard, 3 conflict (lock, lease, slot), 4 verification failed.
 """
@@ -40,6 +43,7 @@ PIN_HOSTKEY = ROOT / "scripts/pin-guest-hostkey.sh"
 EXIT_OK, EXIT_ERROR, EXIT_GUARD, EXIT_CONFLICT, EXIT_VERIFY = 0, 1, 2, 3, 4
 
 NODE = "pve-lab"
+CLUSTER = "doku-lab"  # the NetBox cluster of the slots' VM records (the allocation check's --cluster)
 NODE_ADDRESS = "192.168.0.16"
 TAG = "disposable"
 # The four slots of TASK-058 (192.168.0.240/29 above the DHCP pool): NetBox hands them out, this table checks them.
@@ -51,7 +55,19 @@ OWNER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}\Z")
 TTL_RE = re.compile(r"^[1-9][0-9]{0,2}[hd]\Z")
 IMAGE_RE = re.compile(r"^local:import/[A-Za-z0-9._-]*debian-13-genericcloud-amd64[A-Za-z0-9._-]*\.qcow2\Z")
 LEASE_ID_RE = re.compile(r"^[A-Za-z0-9-]{8,64}\Z")
-SECRET_NAME_RE = re.compile(r"(_TOKEN|_SECRET|_PASSWORD)\Z")
+SECRET_NAME_RE = re.compile(r"(_TOKEN|_SECRET|_PASSWORD|_KEY|_PEPPER)\Z")  # never set through `extra`
+# All a child inherits from this process: the session. The secret store injects values under names no pattern can
+# predict (NETBOX_SECRET_KEY, NETBOX_API_TOKEN_PEPPER, ...), so the environment is allowed, not filtered.
+SESSION_VARIABLES = ("PATH", "HOME", "LANG", "TERM", "TMPDIR", "SSH_AUTH_SOCK", "USER", "SSL_CERT_FILE", "SSL_CERT_DIR")
+SESSION_PREFIXES = ("LC_", "XDG_")
+# The secrets a child gets, as {name it reads: name this process holds it under}; nothing else that looks like a
+# secret reaches any child. There is no DOKU_NETBOX_TOKEN in the store: the NetBox write token is NETBOX_SYNC_TOKEN.
+TOFU_SECRETS = {"PROXMOX_VE_API_TOKEN": "PROXMOX_VE_API_TOKEN"}
+NETBOX_SECRETS = {"DOKU_NETBOX_TOKEN": "NETBOX_SYNC_TOKEN"}
+NETBOX_URL = "https://netbox.doku-lab.net"
+# Generated from services/netbox/inventory.yaml (scripts/netbox-sync.py doku-config): the lease pool and max_ttl.
+NETBOX_CONFIG = ROOT / "services/netbox/doku-netbox.yaml"
+MAX_TTL = "7d"  # leases.max_ttl of that file: a longer --ttl is refused here, before anything runs
 SERVICES = ["qemu-guest-agent", "systemd-timesyncd", "alloy", "ssh"]
 MEMORY_HEADROOM = 1024 ** 3  # free memory the node keeps after the VM starts
 METRICS_WAIT = 180
@@ -82,19 +98,24 @@ def log(message):
     print(f"[{stamp}] {message}", file=sys.stderr, flush=True)
 
 
-def child_env(extra=None, secrets=False):
-    """The environment of a child process: without any token, secret or password unless it needs them."""
-    base = dict(os.environ) if secrets else {k: v for k, v in os.environ.items() if not SECRET_NAME_RE.search(k)}
-    return {**base, **(extra or {})}
+def child_env(extra=None, secrets=None):
+    """The environment of a child process: the session variables, `extra` (non-secret, named by the caller) and the
+    secrets `secrets` grants it ({name in the child: name here}); nothing else of this process's environment."""
+    if any(SECRET_NAME_RE.search(name) for name in extra or {}):
+        raise ValueError("a secret is granted through `secrets`, never through `extra`")
+    base = {k: v for k, v in os.environ.items() if k in SESSION_VARIABLES or k.startswith(SESSION_PREFIXES)}
+    granted = {child: os.environ[name] for child, name in (secrets or {}).items() if os.environ.get(name)}
+    return {**base, **(extra or {}), **granted}
 
 
 # ── Interfaces the tests fake ──────────────────────────────────────────────────────────────────────────────────
 
 
 class Runner:
-    """Child processes. `secrets=True` only for OpenTofu and doku-netbox; `env` adds non-secret variables."""
+    """Child processes. `secrets` only for OpenTofu (TOFU_SECRETS) and doku-netbox (NETBOX_SECRETS); `env` adds
+    non-secret variables."""
 
-    def run(self, argv, env=None, capture=False, secrets=False):
+    def run(self, argv, env=None, capture=False, secrets=None):
         argv = [str(a) for a in argv]
         log("$ " + " ".join(argv))
         try:
@@ -307,7 +328,7 @@ class Workflow:
     def tofu(self, name, *args, capture=False):
         # One TF_DATA_DIR and one state per lease: nothing shared between slots, no workspaces.
         env = {"TF_DATA_DIR": str(self.lease_dir(name) / "tf-data"), "PROXMOX_VE_ENDPOINT": self.endpoint, "TF_IN_AUTOMATION": "1"}
-        code, out = self.d.runner.run([self.d.tofu, f"-chdir={STACK}", *args], env=env, capture=capture, secrets=True)
+        code, out = self.d.runner.run([self.d.tofu, f"-chdir={STACK}", *args], env=env, capture=capture, secrets=TOFU_SECRETS)
         if code != 0:
             raise Failure(EXIT_ERROR, f"tofu {args[0]} failed with exit code {code}")
         return out
@@ -316,7 +337,12 @@ class Workflow:
         self.tofu(name, "init", "-input=false", "-lockfile=readonly", f"-backend-config=path={self.lease_dir(name) / 'terraform.tfstate'}")
 
     def netbox(self, *args, capture=True):
-        return self.d.runner.run([self.d.doku_netbox, *args], capture=capture, secrets=True)
+        # doku-netbox reads its token from DOKU_NETBOX_TOKEN only: the store's NETBOX_SYNC_TOKEN, mapped in its
+        # environment alone. Configuration and address are not secret.
+        if not os.environ.get(NETBOX_SECRETS["DOKU_NETBOX_TOKEN"]):
+            raise Failure(EXIT_GUARD, "NETBOX_SYNC_TOKEN missing: run through doku-secrets run /netbox")
+        env = {"DOKU_NETBOX_CONFIG": str(NETBOX_CONFIG), "DOKU_NETBOX_URL": NETBOX_URL}
+        return self.d.runner.run([self.d.doku_netbox, *args], env=env, capture=capture, secrets=NETBOX_SECRETS)
 
     def vm_present(self, vmid):
         return any(r.get("vmid") == vmid for r in self.d.proxmox.vms())
@@ -451,7 +477,7 @@ class Workflow:
         if problems:
             raise Failure(EXIT_GUARD, "plan refused: " + "; ".join(problems))
         if action == "create":
-            code, _ = self.netbox("allocation-check", "--plan-json", str(plan_json), capture=False)
+            code, _ = self.netbox("allocation-check", "--cluster", CLUSTER, "--plan-json", str(plan_json), capture=False)
             if code != 0:
                 raise Failure(EXIT_CONFLICT if code == 3 else EXIT_GUARD, f"NetBox allocation check failed with exit code {code}")
         write_private(directory / f"{plan.stem}.sha256", f"{digest}  {plan.name}\n")
@@ -459,15 +485,13 @@ class Workflow:
         return digest
 
     def lease_entry(self, name):
-        """NetBox's view of one slot: `lease show`, or `lease list` filtered by name where show does not exist."""
+        """NetBox's view of one slot (`lease show`). Any failure stops the run: since doku-netbox 0.2.0, exit 2 is a
+        configuration or usage error, never a missing command, so there is no fallback."""
         code, out = self.netbox("lease", "show", name)
-        if code == 0:
-            entry = json.loads(out)
-            return entry if isinstance(entry, dict) and entry.get("name") == name else None
-        if code != 2:  # 2: argparse, no such subcommand in this doku-netbox
+        if code != 0:
             raise Failure(EXIT_CONFLICT if code == 3 else EXIT_ERROR, f"lease show failed with exit code {code}")
-        matches = [e for e in self.leases() if isinstance(e, dict) and e.get("name") == name]
-        return matches[0] if len(matches) == 1 else None
+        entry = json.loads(out)
+        return entry if isinstance(entry, dict) and entry.get("name") == name else None
 
     def confirm_lease(self, lease, states=CREATE_STATES):
         """Right before an apply: NetBox holds this slot under our lease id in one of `states`, or exit 3.
@@ -675,9 +699,17 @@ class Workflow:
 # ── Entry point ─────────────────────────────────────────────────────────────────────────────────────────────────
 
 
-def tool(name):
+def tool(name, override):
+    """The program the environment variable `override` names (an operator's or a test's choice), else the one in
+    the repository environment, else the one on PATH."""
+    if os.environ.get(override):
+        return os.environ[override]
     candidate = ROOT / ".venv/bin" / name
     return str(candidate) if candidate.exists() else name
+
+
+def ttl_seconds(ttl):
+    return int(ttl[:-1]) * {"h": 3600, "d": 86400}[ttl[-1]]
 
 
 def parse(argv):
@@ -715,6 +747,8 @@ def execute(args, deps):
         raise Failure(EXIT_GUARD, "--owner: letters, digits and . _ @ - only, at most 64 characters")
     if not TTL_RE.match(args.ttl):
         raise Failure(EXIT_GUARD, "--ttl: a number of hours or days, e.g. 24h or 3d")
+    if ttl_seconds(args.ttl) > ttl_seconds(MAX_TTL):
+        raise Failure(EXIT_GUARD, f"--ttl: at most {MAX_TTL} (leases.max_ttl of {NETBOX_CONFIG.relative_to(ROOT)})")
     if args.image_id and not IMAGE_RE.match(args.image_id):
         raise Failure(EXIT_GUARD, f"--image-id must be a Debian 13 cloud image in local:import, not {args.image_id}")
     key_file = Path(args.ssh_public_key_file)
@@ -731,8 +765,8 @@ def main(argv=None, deps=None):
         if deps is None:
             # The Proxmox client reads its token at the first request: `list` (run with /netbox only) needs none.
             deps = Deps(Runner(), Proxmox(args.pve_endpoint, args.cafile), Metrics(args.metrics_url), args.state_dir,
-                        args.known_hosts, doku_netbox=tool("doku-netbox"), tofu=os.environ.get("TOFU", "tofu"),
-                        ansible=tool("ansible-playbook"))
+                        args.known_hosts, doku_netbox=tool("doku-netbox", "DISPOSABLE_DOKU_NETBOX"),
+                        tofu=os.environ.get("TOFU", "tofu"), ansible=tool("ansible-playbook", "DISPOSABLE_ANSIBLE_PLAYBOOK"))
         code, result = execute(args, deps)
     except (Failure, *TOOL_ERRORS) as error:
         failure = as_failure(error)

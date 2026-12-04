@@ -1,0 +1,9 @@
+exceptions:
+  - {service: cache-app, component: redis, reason: example, task: TASK-1}
+  - {service: chart-app, component: object-storage, reason: example, task: TASK-1}
+  - {service: chart-app, component: rabbitmq, reason: example, task: TASK-1}
+  - {service: argocd, component: redis, reason: example, task: ADR-1}
+  - {service: queue, component: redis, reason: example, task: TASK-1}
+  - {service: nextcloud, component: postgresql, reason: example, task: TASK-1}
+  - {service: nextcloud, component: redis, reason: example, task: TASK-1}
+  - {service: downloads, component: mysql, reason: example, task: TASK-1}

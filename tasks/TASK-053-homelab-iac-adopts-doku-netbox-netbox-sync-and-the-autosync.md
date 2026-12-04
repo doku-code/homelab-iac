@@ -3,7 +3,7 @@ id: TASK-053
 title: 'homelab-iac adopts doku-netbox: netbox-sync and the autosync timer use the pinned package'
 summary: homelab-iac pins doku-netbox and keeps make netbox-* targets and netbox-autosync.timer working with identical plans.
 type: task
-status: planned
+status: in-progress
 priority: medium
 milestone: M021
 created: 2026-12-04
@@ -13,6 +13,7 @@ tags:
 depends_on:
 - TASK-052
 - TASK-049
+- TASK-061
 related:
 - ARCH-dokulab-program
 - ADR-021
@@ -24,8 +25,8 @@ verification_commands: []
 evidence: []
 program:
   repo: Homelab/homelab-iac
-  stage: planned
-  agent: ''
+  stage: operational-verification
+  agent: none
   workspace: ''
   branch: ''
   pr: ''
@@ -33,6 +34,7 @@ program:
   artifacts: []
   blockers: []
   authorization: none
+  workstream: Automation SDK
 ---
 
 # homelab-iac adopts doku-netbox: netbox-sync and the autosync timer use the pinned package
@@ -67,6 +69,7 @@ Commands are fixed when the work is assigned; the release and consumer checks ar
 | Check | Result | Reference (commit / output / doc) | Date |
 |-------|--------|-----------------------------------|------|
 | | not verified | | |
+| Live adoption | before: `make netbox-plan` with the old script 0/0; after the switch: 4 to create (tag disposable, custom fields lease_id/lease_owner/lease_expires), 1 to update (defined_in description), as accepted; the unattended 18:30 autosync applied exactly those (4 created, 1 updated, nothing deleted); the next plan 0/0. Review (review-053): 3 should-fix (child environments from an allowlist, one shared planner, golden file bound to d846c79) and 3 nits fixed; verified as claude-worker; main 6596214, CI green | 6596214 | 2026-12-04 |
 
 ## Completion summary
 

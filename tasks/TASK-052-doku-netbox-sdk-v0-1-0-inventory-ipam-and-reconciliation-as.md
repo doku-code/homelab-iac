@@ -3,7 +3,7 @@ id: TASK-052
 title: 'doku-netbox-sdk v0.1.0: inventory, IPAM and reconciliation as a package'
 summary: Extract the NetBox sync (plan before apply, never deletes, Proxmox observation, allocation checks) into the doku-netbox Python package with a CLI, offline tests, PR CI and a tag release.
 type: task
-status: in-progress
+status: cancelled
 priority: high
 milestone: M018
 created: 2026-12-04
@@ -23,7 +23,7 @@ evidence: []
 program:
   repo: doku-automation/doku-netbox-sdk
   stage: consumer-integration
-  agent: task-052-netbox (claude-worker session 5c523fd6)
+  agent: none
   workspace: /srv/agent-work/task-052-netbox
   branch: task/task-052-netbox
   pr: ''
@@ -32,6 +32,7 @@ program:
   blockers:
   - '0.1.0 not published separately; its interface ships in 0.2.0 (TASK-061); homelab-iac adoption TASK-053'
   authorization: none
+  workstream: Automation SDK
 ---
 
 # doku-netbox-sdk v0.1.0: inventory, IPAM and reconciliation as a package
@@ -68,6 +69,7 @@ Commands are fixed when the work is assigned; the release and consumer checks ar
 | Check | Result | Reference (commit / output / doc) | Date |
 |-------|--------|-----------------------------------|------|
 | | not verified | | |
+| Cancelled | superseded by TASK-061: doku-netbox was released as 0.2.0, so the criterion 'v0.1.0 published' can never be met; the consumer adoption is TASK-053 | TASK-061 | 2026-12-04 |
 
 ## Completion summary
 

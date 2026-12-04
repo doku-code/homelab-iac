@@ -1,0 +1,5 @@
+services:
+  app:
+    image: ghcr.io/example/queue:{{ queue_version }}
+  cache:
+    image: docker.io/valkey/valkey:8.1-alpine

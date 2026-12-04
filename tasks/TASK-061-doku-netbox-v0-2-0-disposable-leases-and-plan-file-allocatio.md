@@ -7,7 +7,7 @@ status: in-progress
 priority: high
 milestone: M018
 created: 2026-12-04
-updated: '2026-12-04'
+updated: 2026-12-04
 tags:
 - program
 depends_on:
@@ -25,17 +25,18 @@ evidence: []
 program:
   repo: doku-automation/doku-netbox-sdk
   stage: consumer-integration
-  agent: task-061-leases (claude-worker session pending)
+  agent: none
   workspace: /srv/agent-work/task-061-leases
   branch: task/task-061-leases
-  pr: doku-netbox-sdk#2 (merged)
+  pr: doku-netbox-sdk#2, doku-netbox-sdk#5 (merged)
   ci: passed
   artifacts:
+  - 'PyPI doku-netbox 0.2.1 (doku-automation registry): wheel sha256 79ed59c2c024695ee393a3f26f2b1755dbbbb396d5cf64a9dd48a87126c27afd, sdist 09e9cbf51a74984dcf3b3318a34f075950b88d6de056b3ca8ad8943ca059f41c'
   - 'PyPI doku-netbox 0.2.0 (doku-automation registry): wheel sha256 6e14892d504d69053c2e239f8538282edf304fb5d13d9f89facabc4c6862a86d (0.1.0 was never published: main moved to 0.2.0 before the publishing bot existed)'
   blockers:
-  - 'follow-up 0.2.1: apply.py:154 prints the lookup (a MAC address for dcim/mac-addresses) in the "N objects match" refusal; hardware addresses must never be printed (review-053 nit 5)'
-  - 'consumer adoption in homelab-iac (TASK-053) and the first live disposable-VM run (TASK-058)'
+  - 'the first uninterrupted live disposable-VM run (TASK-058), which waits on the operator''s go'
   authorization: none
+  workstream: Automation SDK
 ---
 
 <!--
@@ -93,6 +94,8 @@ Tests added or updated for this change (paths also listed in `related_tests`):
 |-------|--------|-----------------------------------|------|
 | Implementation and review | lease acquire/release/show/list, allocation-check --plan-json; independent review round 1: 1 blocker (two acquires could both exit 0: the decision and the plan came from different reads), 3 should-fix, 3 nits; all closed (decide and plan from one read, release checks holder and assignment before writing, duplicate first-use record = conflict, documented residual: no conditional writes in NetBox, callers serialise and confirm with `lease show`); re-review: ship. Verified as claude-worker: ruff, 125 tests, build; PR CI success on 3fd4817; fast-forward merged | doku-netbox-sdk#2 | 2026-12-04 |
 | Publication | tag v0.2.0 on 3fd4817 (main, CI green); release job published wheel and sdist through doku-ci | anonymous install as claude-worker in a clean venv: `doku-netbox --version` 0.2.0, `doku-netbox lease --help` lists acquire/release/show/list | 2026-12-04 |
+| 0.2.1: no hardware address in any output, public extension hook | review: no blockers, 5 should-fix and 4 nits, all fixed (redact before cutting, review lines stored redacted, redacted reprs, `discover` refuses a terminal without `--stdout`, `apply_plan(extra_paths=)`); the new leak tests fail against the old code. Lead in a clean clone as claude-worker: 185 tests, ruff, build. PR CI green, fast-forward merged, tag v0.2.1, release job green; the registry wheel matches the tagged source | doku-netbox-sdk#5, tag v0.2.1 | 2026-12-04 |
+| Consumer on 0.2.1 | homelab-iac pins 0.2.1 by hash; `scripts/netbox-sync.py` uses only the public API (`planner_factory`, `Planner.key`, `extra_paths`), and `tests/netbox.py` fails on any private name; human text redacted with `redact_text`. Every Validate test as claude-worker, including collection-adoption and stage-a; `netbox-equivalence` unchanged. Live, read-only: `make netbox-plan` with 0.2.1 installed, before and after the merge: 0 to create, 0 to update, nothing deleted | a74bda7, 3ca858c | 2026-12-04 |
 
 ## Completion summary
 

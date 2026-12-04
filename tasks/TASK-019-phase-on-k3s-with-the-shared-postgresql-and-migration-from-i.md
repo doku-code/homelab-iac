@@ -3,11 +3,11 @@ id: TASK-019
 title: Phase on k3s with the shared PostgreSQL and migration from Infisical
 summary: Phase Console v2.79.0 runs on k3s with its database on the shared PostgreSQL; scripts/secrets.py selects the store, migrates and verifies; cutover waits for the operator's Phase account.
 type: task
-status: in-progress
+status: blocked
 priority: high
 milestone: M008
 created: 2026-11-17
-updated: 2026-12-02
+updated: 2026-12-04
 tags: [phase, secrets, infisical, k3s, migration]
 depends_on: [TASK-018]
 related: [ARCH-platform, GUIDE-handoff]
@@ -17,6 +17,16 @@ related_tests: [tests/phase-vm.py, tests/secrets.py]
 tests_justification: ""
 verification_commands: [make phase-check]
 evidence: []
+program:
+  repo: Homelab/homelab-iac
+  stage: operational-verification
+  agent: none
+  ci: none
+  blockers:
+  - 'operator: open the recovery bundle once and keep a copy of it and of the Phase recovery kit outside the homelab'
+  - 'lead: Phase redeployed from the recovery bundle, or the procedure exercised without a rebuild (live, needs the operator''s go)'
+  authorization: none
+  workstream: Security and Recovery
 ---
 
 # TASK-019 — Phase on k3s with the shared PostgreSQL and migration from Infisical

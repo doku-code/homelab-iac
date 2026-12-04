@@ -42,7 +42,24 @@ def check_fetch():
         (stubs / "sudo").chmod(0o755)
         area = tmp / "area"
         area.mkdir()
+        # prepare needs the Plane relay as the role makes it: a copy of the helper with its two fixed relay lines
+        # pointed at a temporary relay owned by the test's uid (as tests/plane-broker.py does).
+        relay = tmp / "relay"
+        for path, mode in ((relay, 0o755), (relay / "spool", 0o2750), (relay / "mirror", 0o2750)):
+            path.mkdir()
+            os.chmod(path, mode)
+        (relay / "lead-uid").write_text(f"{os.getuid()}\n")
+        os.chmod(relay / "lead-uid", 0o644)
+        script = tmp / "scripts/agent-worker.sh"
+        script.parent.mkdir()
+        original = (ROOT / "scripts/agent-worker.sh").read_text()
+        fixed = "\nRELAY=/srv/plane-relay\nRELAY_OWNER=0\n"
+        assert fixed in original
+        script.write_text(original.replace(fixed, f"\nRELAY={relay}\nRELAY_OWNER={os.getuid()}\n"))
+        script.chmod(0o755)
+        group = subprocess.run(["id", "-gn"], capture_output=True, text=True, check=True).stdout.strip()
         env = {**os.environ, "HOME": str(home), "GIT_CONFIG_NOSYSTEM": "1", "AGENT_WORKER_ROOT": str(area),
+               "AGENT_WORKER_GROUP": group,
                "AGENT_WORKER_REEXEC": "1", "PATH": f"{stubs}:{os.environ['PATH']}", "SUDO_LOG": str(tmp / "sudo.log"),
                "SUDO_JUNK": str(tmp / "junk"), "TMPDIR": str(tmp)}
         git = lambda *a, cwd=tmp: subprocess.run(["git", *a], cwd=cwd, env=env, check=True,  # noqa: E731
@@ -53,7 +70,7 @@ def check_fetch():
         (lead / "a.txt").write_text("a\n")
         git("add", "-A", cwd=lead)
         git("commit", "-q", "-m", "base", cwd=lead)
-        helper = lambda *a: subprocess.run([str(ROOT / "scripts/agent-worker.sh"), *a], cwd=lead, env=env,  # noqa: E731
+        helper = lambda *a: subprocess.run([str(script), *a], cwd=lead, env=env,  # noqa: E731
                                            capture_output=True, text=True)
         # prepare: whatever a worker put in the work area under the slug first never becomes the clone.
         (area / "raced").mkdir()
@@ -69,6 +86,8 @@ def check_fetch():
         result = helper("prepare", "one", str(lead))
         assert result.returncode == 0, result
         clone = area / "one"
+        assert (clone / ".plane/slug").read_text() == "one\n" and (relay / "spool/one").is_dir()
+        assert git("status", "--porcelain", cwd=clone) == "", ".plane/ is excluded in the clone"
         assert git("remote", cwd=clone) == "" and git("config", "core.sharedRepository", cwd=clone) == "group"
         (clone / "b.txt").write_text("b\n")
         git("add", "-A", cwd=clone)
@@ -91,7 +110,7 @@ def check_fetch():
         (clone / "e.txt").write_text("e\n")
         git("add", "-A", cwd=clone)
         git("commit", "-q", "-m", "too big for the cap", cwd=clone)
-        result = subprocess.run([str(ROOT / "scripts/agent-worker.sh"), "fetch", "one", str(lead)], cwd=lead,
+        result = subprocess.run([str(script), "fetch", "one", str(lead)], cwd=lead,
                                 env={**env, "AGENT_WORKER_BUNDLE_MAX_MIB": "0"}, capture_output=True, text=True)
         assert result.returncode != 0 and "larger than 0 MiB: refused" in result.stderr, result
         assert git("rev-parse", "refs/remotes/worker/one", cwd=lead) == worker_head
@@ -147,6 +166,16 @@ def check_role_check_mode():
     tasks = {t["name"]: t for t in yaml.safe_load((ROLE / "tasks/main.yml").read_text())}
     assert "agent_worker_account_exists" in tasks["Require no privileged group and no sudo right"]["when"]
     assert "agent_worker_account_exists" in tasks["Find the worker's declared tools that are not installed yet"]["when"]
+    # The Plane relay (TASK-056): its lookup is a read that runs in check mode, before the task that consumes it; the
+    # relay's file and copy tasks are check-mode aware themselves and stay unguarded, so --check reports them.
+    names = [t["name"] for t in yaml.safe_load((ROLE / "tasks/main.yml").read_text())]
+    relay_read, relay_uid = "Look up the lead's uid for the Plane relay", "Record the lead's uid in the Plane relay"
+    assert relay_read in seen and names.index(relay_read) < names.index(relay_uid)
+    for name in (relay_uid, "Create the Plane relay root (root's, outside the work area)",
+                 "Create the Plane spool root and mirror (the lead's, closed to the workers)"):
+        assert "when" not in tasks[name] and "check_mode" not in tasks[name], name
+    # The gate's tasks come after the relay: their getent lookups replace getent_passwd, which the relay consumes.
+    assert names.index(relay_uid) < names.index("Set up the merge gate's account, directories and pinned tools (TASK-064)")
 
 
 def main():

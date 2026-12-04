@@ -1,0 +1,65 @@
+# Bundled data services that are allowed for now (ADR-023). Read by tests/data-services.py: every bundled database,
+# cache, broker or object store found in the repository must be central (services/data-services.yaml) or listed
+# here, and every entry here must still be found.
+#   service:   the directory under services/, the Ansible role or the TrueNAS app where the scanner finds it
+#   component: postgresql, mysql, mongodb, redis (Redis, Valkey, KeyDB), memcached, rabbitmq, kafka, nats,
+#              object-storage (MinIO, Silo, SeaweedFS, Garage), etcd
+#   reason:    why it is not on the central service today
+#   task:      the consolidation task, or ADR-023 for a permanent exception
+#   unmanaged: (optional) why the deployment is not described in this repository yet; the test cannot see it
+# Inventory, versions and recommendations: docs/architecture/data-services.md.
+exceptions:
+  - service: plane
+    component: object-storage
+    reason: the chart's bundled Silo (a MinIO fork) holds Plane's attachments; Garage does not exist yet
+    task: TASK-071
+  - service: plane
+    component: redis
+    reason: the chart's bundled Valkey (cache, transient); no central cache exists yet
+    task: TASK-072
+  - service: netbox
+    component: redis
+    reason: a pinned Valkey of its own (services/netbox/access.yaml) for NetBox's job queue and cache; no central cache exists yet
+    task: TASK-072
+  - service: plane
+    component: rabbitmq
+    reason: >-
+      Plane's Celery broker; it is the only AMQP consumer of the homelab, so a central broker would be this instance
+      with one tenant. Reconsider when a second consumer appears.
+    task: ADR-023
+  - service: argocd
+    component: redis
+    reason: >-
+      Argo CD's cache of rendered manifests and cluster state, part of the deployment tool that holds cluster-wide
+      write access; it stays in the argocd namespace, versioned and secured with the chart, rather than on an instance
+      other applications can reach.
+    task: ADR-023
+  - service: phase_console
+    component: redis
+    reason: >-
+      Phase's job queue and cache on mgmt-secrets-01, bound to the loopback. The secret store must survive a k3s
+      outage (ADR-020), so it cannot depend on a central cache in the cluster.
+    task: ADR-023
+  - service: windmill
+    component: postgresql
+    reason: services/windmill/compose.yml describes the deleted CT210 (Windmill runs in k3s on the shared PostgreSQL); kept only because a CI step and tests/windmill.py still read it
+    task: TASK-075
+  - service: tfstate
+    component: postgresql
+    reason: ansible/roles/tfstate installs PostgreSQL 17 for the old OpenTofu pg backend on CT300, deleted before 2026-11-24; OpenTofu state is local on the workstation now (handoff); kept only because tests/tfstate-backups.py and the Makefile still read it
+    task: TASK-075
+  - service: forgejo
+    component: postgresql
+    reason: the TrueNAS catalog app's bundled PostgreSQL (apps-pool/apps/forgejo/postgres); against ADR-012 (no live PostgreSQL on TrueNAS) until Forgejo's database moves
+    task: TASK-073
+    unmanaged: the Forgejo TrueNAS app is not described in services/truenas/apps yet
+  - service: nextcloud
+    component: postgresql
+    reason: the TrueNAS catalog app's bundled PostgreSQL (apps-pool/apps/nextcloud/postgres_data); against ADR-012 until it moves
+    task: TASK-074
+    unmanaged: the Nextcloud TrueNAS app is not described in services/truenas/apps yet (TASK-037)
+  - service: nextcloud
+    component: redis
+    reason: the TrueNAS catalog app always deploys its Redis (file locking and cache, no volume); decided with the database move
+    task: TASK-074
+    unmanaged: the Nextcloud TrueNAS app is not described in services/truenas/apps yet (TASK-037)

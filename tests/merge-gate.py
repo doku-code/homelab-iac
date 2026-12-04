@@ -118,6 +118,9 @@ def check_real_workflows():
             assert entry["action"] == "skip" and len(entry["reason"]) > 20, key
             # A skip only ever covers machine setup: a checkout action, or a run that installs into the system.
             text = raw.get("run", "")
+            if (workflow, raw["name"]) in M.LOOPBACK_SKIPS:  # a check the steps unit cannot run: it needs loopback
+                assert "loopback" in entry["reason"] and "localhost" in M.GATE_NETWORK["deny"], key
+                continue
             assert "uses" in raw or any(m in text for m in ("apt-get install", "/usr/local/bin", "/opt/")), key
         else:
             assert entry["action"] == "run", key  # every step not explicitly skipped is run, with its own script
@@ -126,6 +129,12 @@ def check_real_workflows():
                 script = script.replace(old, new)
             assert entry["script"] == script, key
     assert used_skips == set(M.SKIPS), f"stale skips: {set(M.SKIPS) - used_skips}"
+    # The steps unit denies localhost: a test the gate runs that listens on loopback must skip that case there.
+    for entry in workflow_steps:
+        for test in sorted(set(re.findall(r"tests/[\w.-]+\.py", entry.get("script") or ""))):
+            text = (ROOT / test).read_text()
+            if re.search(r"\(\s*[\"']127\.0\.0\.1[\"']\s*,\s*0\s*\)", text):
+                assert f'os.environ.get("{M.NO_LOOPBACK_ENV}") == "1"' in text, f"{test} listens on loopback"
     for workflow, pairs in M.SUBSTITUTIONS.items():
         for old, _new in pairs:
             assert any(old in raw.get("run", "") for wf, raw in expected if wf == workflow), f"stale substitution {old}"
@@ -1077,7 +1086,8 @@ def expected_unit_argv(env, run_dir, code_dir, base, sha, mode):
             *(["-p", "PrivateNetwork=yes", "-p", "RestrictAddressFamilies=AF_UNIX"] if mode == "checks" else
               ["-p", f"IPAddressDeny={' '.join(M.GATE_NETWORK['deny'])}",
                "-p", "IPAddressAllow=127.0.0.53/32 192.0.2.31/32 2001:db8::31/128",
-               "-p", "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK"]),
+               "-p", "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK",
+               "-p", f"Environment={M.NO_LOOPBACK_ENV}=1"]),
             "-p", f"ReadWritePaths={run_dir}",
             "-p", "KillMode=control-group", "-p", "RuntimeMaxSec=2h", "-p", "MemoryMax=8G", "-p", "TasksMax=4096",
             "-p", "UMask=0077", "-p", f"WorkingDirectory={run_dir}",
@@ -1176,7 +1186,7 @@ def check_integration(tmp: Path):
         assert set(gate_env) - {"PWD", "SHLVL", "_", "OLDPWD"} == {
             "PATH", "HOME", "LANG", "TMPDIR", "MERGE_GATE_TMPDIR", "MERGE_GATE_MODE", "MERGE_GATE_PYTHON",
             "MERGE_GATE_TOOLS", "MERGE_GATE_HARNESS", "MERGE_GATE_PLAN", "MERGE_GATE_GITLEAKSIGNORE",
-            "MERGE_GATE_BASE", "MERGE_GATE_TAIL"}, gate_env
+            "MERGE_GATE_BASE", "MERGE_GATE_TAIL"} | ({M.NO_LOOPBACK_ENV} if unit_mode == "steps" else set()), gate_env
         assert gate_env["PATH"] == env["MERGE_GATE_PATH"] and gate_env["HOME"].startswith(str(runs)), gate_env
         assert gate_env["MERGE_GATE_MODE"] == unit_mode
     drop_worktrees(lead, env)

@@ -1,0 +1,17 @@
+# Committed disabled: the lead enables it (enabled: true, then make windmill-push) after the live tests. While it
+# is enabled in Windmill (checked live through the API, never from this file), a local apply refuses unless
+# PLANE_SYNC_LOCAL=1; it fails closed when it cannot tell.
+summary: "Plane reconciliation every 15 minutes"
+script_path: f/plane/reconcile
+schedule: "0 */15 * * * *"
+timezone: "UTC"
+enabled: false
+args:
+  dry_run: false
+  ownership: plane
+# Bounded: the SDK retries each call (at most 3 attempts); a failed run is retried twice, then the job stays failed.
+retry:
+  constant:
+    attempts: 2
+    seconds: 120
+no_flow_overlap: true
