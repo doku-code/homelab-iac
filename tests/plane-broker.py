@@ -957,7 +957,7 @@ def test_agent_worker_prepare():
         os.chmod(relay, 0o775)
         refused("w3", "root's directory with mode 0755")
         os.chmod(relay, 0o755)
-        relay_at(relay, 0)
+        relay_at(relay, os.getuid() + 1)  # another owner than the directory's (CI runs this test as root: not 0)
         refused("w3", "root's directory with mode 0755")
         relay_at(relay, os.getuid())
         # lead-uid naming another account, or missing.
