@@ -126,27 +126,39 @@ so it can never fall back to its public example keys. `make plane-check` runs th
 
 Nothing is backed up automatically yet (database backups are M012). What to keep:
 
-- **Database `plane`.** It is covered by the full dump of the cluster that `make postgresql-upgrade` takes. On its own:
-  `scripts/secrets.py run /postgresql -- sh -c 'PGPASSWORD="$PG_APP_PLANE_PASSWORD" pg_dump -Fc -d "postgresql://plane@192.168.0.60:5432/plane?sslmode=require" -f .local/postgresql-backups/plane-$(date +%F).dump'`,
-  then copy the file to TrueNAS. Restore with `pg_restore --clean --if-exists -d …` into the empty database, Plane stopped.
+- **Database `plane`.** It is covered by the full dump of the cluster that `make postgresql-upgrade` takes (on the
+  database hosts, as `postgres`). The workstation is **not** one of the database's allowed clients
+  (`patroni_clients` in `ansible/roles/patroni_postgresql`), so a `pg_dump` against `192.168.0.60` from it times out;
+  a dump of `plane` alone has to run on a database host (`pg_dump -Fc plane` as `postgres`) or from an allowed
+  client. Restore with `pg_restore --clean --if-exists -d …` into the empty database, Plane stopped, together with
+  the `SECRET_KEY` it was taken with (below).
 - **The `uploads` bucket**, through MinIO's API (not the volume: MinIO stores each object as `xl.meta` and parts,
   not as a plain file tree). In one shell `kubectl --context doku-lab -n plane port-forward svc/plane-minio 9000`, in
   another:
 
+  The `minio/mc` image is no longer published on Docker Hub; rclone takes the S3 settings from the environment (`-e NAME`
+  without a value passes it on), so the root password stays out of files and command lines:
+
   ```sh
-  scripts/secrets.py run /plane -- sh -c 'mc alias set plane http://localhost:9000 plane "$PLANE_MINIO_ROOT_PASSWORD"'
-  mc mirror plane/uploads <backup dir>/plane-uploads-$(date +%F)
-  mc alias remove plane   # the alias keeps the root password in ~/.mc/config.json
+  scripts/secrets.py run /plane -- sh -c 'export RCLONE_CONFIG_PLANE_TYPE=s3 RCLONE_CONFIG_PLANE_PROVIDER=Minio \
+      RCLONE_CONFIG_PLANE_ENDPOINT=http://127.0.0.1:9000 RCLONE_CONFIG_PLANE_ACCESS_KEY_ID=plane \
+      RCLONE_CONFIG_PLANE_SECRET_ACCESS_KEY="$PLANE_MINIO_ROOT_PASSWORD"
+    docker run --rm --network host --user "$(id -u):$(id -g)" -e HOME=/tmp -e RCLONE_CONFIG_PLANE_TYPE \
+      -e RCLONE_CONFIG_PLANE_PROVIDER -e RCLONE_CONFIG_PLANE_ENDPOINT -e RCLONE_CONFIG_PLANE_ACCESS_KEY_ID \
+      -e RCLONE_CONFIG_PLANE_SECRET_ACCESS_KEY -v "<backup dir>:/out" docker.io/rclone/rclone:1.71 \
+      copy plane:uploads /out/plane-uploads-$(date +%F)'
   ```
 
-  Restore with `mc mirror <backup dir>/… plane/uploads` (not verified). The volume itself stays on `storage-01` under
+  Restore is the same command with source and target swapped (`copy /out/… plane:uploads`). The volume itself stays on `storage-01` under
   `/srv/k3s/plane/` (the `nvme-shared` class retains it when the claim is deleted).
 - **The keys** `SECRET_KEY` and `LIVE_SERVER_SECRET_KEY` (`PLANE_SECRET_KEY`, `PLANE_LIVE_SERVER_SECRET_KEY` at
   `/plane`, part of the store's own backup). `SECRET_KEY` encrypts settings stored in the database (SMTP password,
   OAuth secrets): never rotate it, and restore a dump only together with the key it was taken with.
 - Valkey and RabbitMQ hold nothing to keep.
 
-Neither restore (database nor bucket) is verified yet; the restore test is still to be recorded (TASK-055).
+Restore test, 2026-12-04 (TASK-055): the bucket held no object yet (Plane has no attachment); the copy out and back
+into a throw-away server of the same image ran and compared empty. The database restore test is open: it needs a
+dump taken on a database host or an allowed client (above).
 
 ## Troubleshooting: blank admin page
 
