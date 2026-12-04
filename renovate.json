@@ -1,0 +1,125 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "local>doku-platform/renovate-config"
+  ],
+  "argocd": {
+    "managerFilePatterns": [
+      "/^services/argocd/apps/[^/]+\\.yaml$/"
+    ]
+  },
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Pins in Ansible defaults and vars annotated with '# renovate: datasource=... depName=...' on the line above",
+      "managerFilePatterns": [
+        "/^ansible/roles/[^/]+/defaults/main\\.ya?ml$/",
+        "/^ansible/vars/[^/]+\\.ya?ml$/"
+      ],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)(?: versioning=(?<versioning>\\S+))?(?: extractVersion=(?<extractVersion>\\S+))?\\s*\\n\\s*[a-z0-9_]+: \"?(?<currentValue>[^\"\\s]+)\"?"
+      ]
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "OpenTofu roots (lock files on registry.opentofu.org) and the shared module: providers and modules from the OpenTofu registry",
+      "matchFileNames": [
+        "terraform/stacks/authentik/**",
+        "terraform/stacks/ci-disposable/**",
+        "terraform/stacks/ci-runner/**",
+        "terraform/stacks/deploy-runner/**",
+        "terraform/stacks/dns/**",
+        "terraform/stacks/edge/**",
+        "terraform/stacks/home-assistant/**",
+        "terraform/stacks/k3s/**",
+        "terraform/stacks/media/**",
+        "terraform/stacks/observability/**",
+        "terraform/stacks/phase/**",
+        "terraform/stacks/postgresql/**",
+        "terraform/stacks/pve-management-control/**",
+        "terraform/stacks/storage/**",
+        "terraform/stacks/vaultwarden/**",
+        "terraform/modules/**"
+      ],
+      "matchDatasources": [
+        "terraform-provider",
+        "terraform-module"
+      ],
+      "registryUrls": [
+        "https://registry.opentofu.org"
+      ]
+    },
+    {
+      "description": "One pull request for the Proxmox provider across the OpenTofu roots and the shared module, whose pins must stay equal",
+      "matchFileNames": [
+        "terraform/stacks/authentik/**",
+        "terraform/stacks/ci-disposable/**",
+        "terraform/stacks/ci-runner/**",
+        "terraform/stacks/deploy-runner/**",
+        "terraform/stacks/dns/**",
+        "terraform/stacks/edge/**",
+        "terraform/stacks/home-assistant/**",
+        "terraform/stacks/k3s/**",
+        "terraform/stacks/media/**",
+        "terraform/stacks/observability/**",
+        "terraform/stacks/phase/**",
+        "terraform/stacks/postgresql/**",
+        "terraform/stacks/pve-management-control/**",
+        "terraform/stacks/storage/**",
+        "terraform/stacks/vaultwarden/**",
+        "terraform/modules/**"
+      ],
+      "matchPackageNames": [
+        "bpg/proxmox"
+      ],
+      "groupName": "bpg/proxmox provider"
+    },
+    {
+      "description": "required_version is a range for the engine; Renovate would resolve it against Terraform releases, not OpenTofu",
+      "matchManagers": [
+        "terraform"
+      ],
+      "matchDepTypes": [
+        "required_version"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Legacy Terraform roots (lock files on registry.terraform.io): their guests are gone, never init or apply them (ADR-003, AGENTS.md)",
+      "matchFileNames": [
+        "terraform/stacks/deb13-monitoring/**",
+        "terraform/stacks/pve-compute-forgejo-runner-migration/**",
+        "terraform/stacks/pve-compute-forgejo-runner/**",
+        "terraform/stacks/pve-core-garage/**",
+        "terraform/stacks/pve-core-tfstate/**",
+        "terraform/stacks/pve-core-windmill/**",
+        "terraform/stacks/pve-lab-controller/**",
+        "terraform/stacks/pve-lab-k3s/**",
+        "terraform/stacks/pve-lab-workstations/**",
+        "terraform/stacks/pve-tailscale-routers/**",
+        "terraform/examples/cloud-image-vm/**"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Infisical is being replaced by Phase (ADR-004): no updates for its SDK and collection",
+      "matchPackageNames": [
+        "/^infisical/"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Annotated Ansible pins: most have a checksum beside them that the pull request must update too",
+      "matchManagers": [
+        "custom.regex"
+      ],
+      "matchFileNames": [
+        "ansible/**"
+      ],
+      "prBodyNotes": [
+        "Pins in Ansible defaults often have a `*_sha256` beside them (k3s, OpenTofu, Traefik, cloudflared): update it in this pull request from the publisher's checksum file before merging; the offline tests of the role check the pair."
+      ]
+    }
+  ]
+}
