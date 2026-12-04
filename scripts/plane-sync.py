@@ -362,7 +362,8 @@ def harness_check(root: Path) -> tuple[bool, str]:
     command = shlex.split(os.environ.get("PLANE_SYNC_HARNESS", "")) or [
         str(ROOT / ".venv/bin/harness") if (ROOT / ".venv/bin/harness").exists() else (shutil.which("harness") or "harness")]
     try:
-        result = subprocess.run([*command, "check"], cwd=root, capture_output=True, text=True, timeout=600)
+        env = {k: v for k, v in os.environ.items() if k not in ("PLANE_API_KEY", "PLANE_TASK_SPEC", "PLANE_TASK_CHILD")}
+        result = subprocess.run([*command, "check"], cwd=root, capture_output=True, text=True, timeout=600, env=env)
     except (OSError, subprocess.TimeoutExpired) as error:
         return False, f"harness check could not run: {error}"
     lines = (result.stdout + result.stderr).strip().splitlines()
@@ -415,17 +416,24 @@ WINDMILL_WORKSPACE = "homelab"
 SCHEDULE_PATH = "f/plane/reconcile_every_15min"
 
 
+SCHEDULE_SCRIPT = "f/plane/reconcile"
+
+
 def schedule_refusal() -> str | None:
-    """None when a local apply may write; else why not. Asks Windmill's API whether the schedule is enabled
-    (WINDMILL_TOKEN, store path /windmill) and fails closed when it cannot tell, unless PLANE_SYNC_FORCE_LOCAL=yes.
-    The scheduled job itself (PLANE_SYNC_RUNNER=windmill, set by windmill/f/plane/reconcile.py) is not checked: it
-    is one run at a time by its own concurrency limit."""
+    """None when a local apply may write; else why not. Fails closed: a local apply runs only when Windmill's API
+    (WINDMILL_TOKEN, store path /windmill) finds the schedule, it is the reconciliation's (path and script match)
+    and it is disabled, or with the explicit override PLANE_SYNC_LOCAL=1, which the output names. A 404 is a refusal
+    too (the schedule may live under another path or workspace). Windmill and a local writer are not serialised by a
+    lock (they run on different hosts): only by this check and the SDK's compare-and-set. The scheduled job itself
+    (PLANE_SYNC_RUNNER=windmill, set by windmill/f/plane/reconcile.py) is not checked: one run at a time by its own
+    concurrency limit."""
     if os.environ.get("PLANE_SYNC_RUNNER") == "windmill":
         return None
-    if os.environ.get("PLANE_SYNC_FORCE_LOCAL") == "yes":
-        print("plane-sync: WARNING PLANE_SYNC_FORCE_LOCAL=yes: the Windmill schedule is not checked", file=sys.stderr)
+    if os.environ.get("PLANE_SYNC_LOCAL") == "1":
+        print("plane-sync: WARNING PLANE_SYNC_LOCAL=1: the Windmill schedule is not checked; only compare-and-set "
+              "separates this apply from a scheduled run", file=sys.stderr)
         return None
-    force = "; set PLANE_SYNC_FORCE_LOCAL=yes to write anyway"
+    force = "; set PLANE_SYNC_LOCAL=1 to write anyway"
     token = os.environ.get("WINDMILL_TOKEN")
     if not token:
         return f"cannot tell whether the Windmill schedule {SCHEDULE_PATH} is enabled (no WINDMILL_TOKEN, store path /windmill){force}"
@@ -433,16 +441,21 @@ def schedule_refusal() -> str | None:
     request = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}", "Accept": "application/json"})
     try:
         with urllib.request.urlopen(request, timeout=20) as response:
-            enabled = json.loads(response.read() or b"{}").get("enabled")
+            answer = json.loads(response.read() or b"{}")
     except urllib.error.HTTPError as error:
         if error.code == 404:
-            return None  # not deployed: nothing scheduled
+            return f"Windmill has no schedule {SCHEDULE_PATH} in workspace {WINDMILL_WORKSPACE}: cannot tell where it runs{force}"
         return f"Windmill answered {error.code} for the schedule {SCHEDULE_PATH}: cannot tell whether it is enabled{force}"
-    except (OSError, ValueError, AttributeError) as error:
+    except (OSError, ValueError) as error:
         return f"Windmill cannot be asked about the schedule {SCHEDULE_PATH} ({type(error).__name__}){force}"
-    if enabled is True:
+    if not isinstance(answer, dict):
+        return f"Windmill's answer for {SCHEDULE_PATH} is not a schedule: cannot tell{force}"
+    if answer.get("path") != SCHEDULE_PATH or answer.get("script_path") != SCHEDULE_SCRIPT:
+        return (f"Windmill's schedule {SCHEDULE_PATH} does not match (path {answer.get('path')!r}, script "
+                f"{answer.get('script_path')!r}, expected {SCHEDULE_SCRIPT!r}): cannot tell{force}")
+    if answer.get("enabled") is True:
         return f"the scheduled reconciliation {SCHEDULE_PATH} is enabled in Windmill: it owns the writes{force}"
-    if enabled is False:
+    if answer.get("enabled") is False:
         return None
     return f"Windmill's answer for {SCHEDULE_PATH} has no enabled flag: cannot tell{force}"
 

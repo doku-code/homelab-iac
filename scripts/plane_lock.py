@@ -6,8 +6,11 @@ The reconciliation (scripts/plane-sync.py reconcile, run by Make), the orchestra
 is `PLANE_SYNC_LOCK`, else `plane-sync.lock` beside the state directory (`PLANE_SYNC_DIR`, default
 `.local/plane-sync`): `.local/plane-sync.lock`.
 
-Windmill runs on another host and cannot see this file: its scheduled reconciliation is one run at a time by its
-own concurrency limit, and a local apply refuses while that schedule is enabled (plane-sync.py's schedule check).
+Windmill runs on another host and cannot see this file: **Windmill and the local writers are not serialised by a
+lock**, only by the SDK's compare-and-set (an item changed between a run's read and its write is not written and is
+reported as a conflict). The scheduled reconciliation is one run at a time by its own concurrency limit, and a local
+apply runs only when Windmill confirms that schedule is disabled, or with PLANE_SYNC_LOCAL=1 (plane-sync.py's
+schedule check); events and the broker do not check the schedule.
 """
 from __future__ import annotations
 

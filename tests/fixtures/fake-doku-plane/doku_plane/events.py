@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import dataclasses
 
-from . import call, in_project, load, new_comment, project_ident, save
+from . import call, in_project, load, new_comment, project_ident, save, record_state
 
 
 @dataclasses.dataclass
@@ -62,6 +62,8 @@ def transition(api, project_id, external_source, external_id, *, to_state, expec
         return EventResult("applied", before, None, "dry run: nothing written")
     store["clock"] += 1
     if to_state is not None:
+        if to_state != item["state"]:
+            record_state(store, item, to_state)
         item["state"] = to_state
     item["labels"] = sorted((set(item["labels"]) | set(add_labels)) - set(remove_labels))
     new_comment(store, item, comment, key=event_key)

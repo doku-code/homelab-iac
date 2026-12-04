@@ -21,6 +21,8 @@
 # learn the slug. The spool root and the mirror <root>/.plane-mirror/ are the lead's, 2750, closed to the workers:
 # the agent_worker role creates them, prepare only when they are missing; the broker refuses a root a worker can write.
 set -euo pipefail
+# Nothing this script starts needs the Plane key or an event spec (plane_event fetches the key itself).
+unset PLANE_API_KEY PLANE_TASK_SPEC PLANE_TASK_CHILD
 
 WORKER=${AGENT_WORKER_USER:-claude-worker}
 ROOT=${AGENT_WORKER_ROOT:-/srv/agent-work}
@@ -83,15 +85,18 @@ case "$cmd" in
   prepare)
     slug=${1:?slug}; src=${2:?source repository}; base=${3:-HEAD}; slug_ok "$slug"
     dir="$ROOT/$slug"; [[ -e $dir ]] && die "$dir exists"
+    # Spool root and mirror: the lead's, not a link, not writable by group or others (the broker refuses them too).
+    for root in "$SPOOL" "$MIRROR"; do
+      [[ -e $root || -L $root ]] || install -d -m 2750 -g "$GROUP" "$root"
+      [[ ! -L $root && -d $root && -O $root && $(stat -c %a "$root") == 2750 ]] \
+        || die "$root must be the lead's directory with mode 2750, not a link (apply the agent_worker role)"
+    done
     git clone --quiet --no-hardlinks --config core.sharedRepository=group "$src" "$dir"
     git -C "$dir" checkout --quiet -b "task/$slug" "$base"
     # The clone points at the lead's checkout; the worker cannot read it, and must not push anywhere.
     git -C "$dir" remote remove origin
     # The Plane worker interface: spool (the worker's), mirror (the lead's), and the slug for the worker's commands.
-    [[ -d $SPOOL ]] || install -d -m 2750 -g "$GROUP" "$SPOOL"
-    [[ -O $SPOOL && $(stat -c %a "$SPOOL") == 2750 ]] || die "$SPOOL must be the lead's with mode 2750 (apply the agent_worker role)"
     [[ -d $SPOOL/$slug ]] || install -d -m 2770 -g "$GROUP" "$SPOOL/$slug"
-    [[ -d $MIRROR ]] || install -d -m 2750 -g "$GROUP" "$MIRROR"
     mkdir -p "$dir/.plane"; printf '%s\n' "$slug" > "$dir/.plane/slug"
     grep -qxF '.plane/' "$dir/.git/info/exclude" 2>/dev/null || printf '.plane/\n' >> "$dir/.git/info/exclude"
     chmod -R g+rwX "$dir"

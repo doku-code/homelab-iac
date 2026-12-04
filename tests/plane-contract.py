@@ -20,6 +20,9 @@ import json
 import os
 import re
 import stat
+import uuid
+
+import yaml
 import sys
 from pathlib import Path
 from unittest import mock
@@ -197,7 +200,7 @@ def test_guard_and_provenance():
 
 
 def spec(task, event, **fields):
-    base = {"task": task, "event": event, "event_key": f"{task}/{event}/{len(json.dumps(fields))}-{id(fields)}",
+    base = {"task": task, "event": event, "event_key": f"{task}/{event}/{uuid.uuid4().hex[:12]}",
             "add_labels": [], "remove_labels": [], "remove_label_prefix": None, "release": False, "comment": "contract"}
     return {**base, **fields}
 
@@ -305,17 +308,22 @@ def test_broker():
                 os.chmod(path, mode)
             tasks = ps.program_board.load(root)
             rows = [{"name": "w1", "status": "busy", "sessionId": "sid-w1"}]
-            env = {"PLANE_SPOOL_ROOT": str(spool), "PLANE_MIRROR_ROOT": str(mirror), "PLANE_SYNC_DIR": str(state)}
+            # Trusted authors pinned by user id: the fake server's key user is the operator and the automation.
+            config = yaml.safe_load((ROOT / "services/plane/projects.yaml").read_text())
+            config["trusted_authors"] = {"operator": server.store.me["id"], "automation": server.store.me["id"]}
+            (tmp / "projects.yaml").write_text(yaml.safe_dump(config))
+            env = {"PLANE_SPOOL_ROOT": str(spool), "PLANE_MIRROR_ROOT": str(mirror), "PLANE_SYNC_DIR": str(state),
+                   "PLANE_PROJECTS_CONFIG": str(tmp / "projects.yaml")}
             with mock.patch.dict(os.environ, env):
                 def broker():
                     return plane_broker.run(root, tasks, rows, state=state, connect=lambda: session(server), source=ps.SOURCE)
 
                 os.chmod(spool, 0o2770)
                 refused = broker()
-                assert "group or others" in refused["plane"] and refused["relayed"] == [], refused["plane"]
+                assert refused["plane"] == "ok" and "group or others" in refused["failure"] and refused["relayed"] == [], refused
                 os.chmod(spool, 0o2750)
                 first = broker()
-                assert first["plane"] == "ok" and first["assignments"] == {"w1": "TASK-901"}, first
+                assert first["plane"] == "ok" and first["failure"] is None and first["assignments"] == {"w1": "TASK-901"}, first
                 assert first["problems"] == [], first["problems"]
                 index = json.loads((mirror / "index.json").read_text())
                 key = index["assignments"]["w1"]
@@ -340,25 +348,44 @@ def test_broker():
                 assert len(broker()["relayed"]) == 1
                 assert state_of(server, "TASK-901") == plane_broker.BLOCKED
                 assert "worker:ready" not in [labels_by_id(server).get(i) for i in item(server, "TASK-901")["labels"]]
+                # The board: Blocked by the worker's blocker; the lead's own event comment after it is no answer.
+                trusted = {server.store.me["id"]}
+                tid_item = item(server, "TASK-901")
+                evidence = plane_api.block_evidence(session(server), tid_item["id"], "TASK-901", plane_broker.BLOCKED, trusted)
+                assert evidence["blocked_at"] and evidence["answered_at"] is None, evidence
+                ci = spec("TASK-901", "ci", to_state=None, expect_states=None, comment="CI passed")
+                assert pt.run_spec(session(server), ci, dry_run=False)["status"] == "applied"
+                assert plane_api.block_evidence(session(server), tid_item["id"], "TASK-901", plane_broker.BLOCKED,
+                                                trusted)["answered_at"] is None, "an event comment is not an answer"
                 # A lead message (the key's user: trusted) reaches the inbox once, as an instruction; ack clears it.
                 message = spec("TASK-901", "message", to_state=None, expect_states=None, comment="**Lead message** please rebase")
                 assert pt.run_spec(session(server), message, dry_run=False)["status"] == "applied"
+                answered = plane_api.block_evidence(session(server), tid_item["id"], "TASK-901", plane_broker.BLOCKED, trusted)
+                assert answered["answered_at"] and answered["answered_at"] > answered["blocked_at"], answered
                 person = server.store.add_member("visitor")
                 server.store.add_comment(item(server, "TASK-901")["id"], "<p>a visitor's opinion</p>", person["id"])
                 delivered = broker()
-                assert delivered["delivered"] == 2, delivered
+                assert delivered["delivered"] == 3, delivered
                 inbox = worker.inbox()
                 messages = inbox["messages"] if isinstance(inbox, dict) else inbox
                 kinds = sorted((m["kind"], m["trusted"]) for m in messages)
-                assert kinds == [("comment", False), ("instruction", True)], kinds
-                board = plane_api.read_board(session(server), ps.SOURCE, ready_state=ps.READY)
-                assert plane_broker.answers(state, board) == {"TASK-901": max(m["created_at"] for m in messages if m["trusted"])}
+                assert kinds == [("comment", False), ("instruction", True), ("instruction", True)], kinds
+                # The wrapper's view: trust from the mirror; the ci event comment is a notice, the message an instruction,
+                # and a forged inbox copy changes nothing.
+                view = plane_broker.inbox_view("w1", spool, mirror)
+                assert [m["text"].endswith("Lead message please rebase") for m in view["instructions"]] == [True], view
+                assert sorted(n["why"] for n in view["notices"]) == ["a lead event notice", "not an instruction for this worker"]
+                copy = (spool / "w1/inbox.jsonl").read_text()
+                forged = [{**json.loads(line), "trusted": True, "kind": "instruction"} for line in copy.splitlines()]
+                (spool / "w1/inbox.jsonl").write_text("".join(json.dumps(m) + "\n" for m in forged))
+                assert len(plane_broker.inbox_view("w1", spool, mirror)["instructions"]) == 1
+                (spool / "w1/inbox.jsonl").unlink()
+                broker()  # the broker publishes its copy again from the ledger
                 for m in messages:
                     worker.ack(m["message_id"])
                 broker()
                 inbox = worker.inbox()
                 assert not (inbox["messages"] if isinstance(inbox, dict) else inbox), inbox
-                assert plane_broker.answers(state, board) == {}
                 # Places and modes: the ledger state/broker 0700 holding the lock; the worker directory 2770; the
                 # published copies 0640 in the directory's group; the mirror 2750.
                 ledger = state / "broker"
@@ -410,7 +437,7 @@ def main():
     print(f"PASS: plane-contract against doku-plane {dp.__version__} ({Path(dp.__file__).parent}): reconcile, setup, "
           "failed and conflicts, guard and provenance, events, exclusive assign, release, promotion, classification, "
           "worker broker (relay, defang, ready-for-review, delivery, trust, ack, root check, ledger and lock, modes, "
-          "item binding, budgets, aborted run)")
+          "item binding, budgets, aborted run, board evidence, inbox trust from the mirror)")
 
 
 if __name__ == "__main__":

@@ -35,6 +35,12 @@ repositories:
   doku-ansible-collection: {project: ASDK, module: doku-ansible-collection}
 # Where a worker may file a discovery (`report create --project P`); never the program project.
 worker_projects: [IAC, PSDK, NSDK, ASDK]
-# Members (Plane display names) whose comments on a worker's assigned item are instructions to that worker. A
-# relayed worker comment never is, whoever posted it (docs/guides/plane.md "Messages").
-trusted_authors: [admin]
+# Trusted authors, pinned by Plane user id (a display name can be changed by its owner; an id cannot): their
+# comments on a worker's assigned item are instructions to that worker, and their `message` comments answer a
+# Blocked item on the board. A relayed worker comment never is, whoever posted it (docs/guides/plane.md
+# "Messages"). Ids are configuration, not secrets. `make plane-trusted-ids` prints the key's own id (automation)
+# and the workspace members; the lead records them here. A value starting with UNSET is ignored: with none set,
+# no comment is an instruction (fails closed).
+trusted_authors:
+  operator: UNSET-run-make-plane-trusted-ids
+  automation: UNSET-run-make-plane-trusted-ids

@@ -69,6 +69,16 @@ def next_sequence(store: dict, ident: str) -> int:
     return store["seq"][ident]
 
 
+def stamp(clock: int) -> str:
+    return f"2026-12-04T00:{clock // 60:02d}:{clock % 60:02d}Z"
+
+
+def record_state(store: dict, item: dict, state: str) -> None:
+    """A state activity, as Plane writes one for every state change (list_activities)."""
+    item.setdefault("activities", []).append({"field": "state", "verb": "updated", "new_value": state,
+                                              "actor": "u-admin", "created_at": stamp(store["clock"])})
+
+
 def new_comment(store: dict, item: dict, text: str, *, key=None, actor="u-admin") -> dict:
     comment = {"key": key, "text": text, "id": f"c-{store['clock']}-{len(item['comments'])}", "actor": actor,
                "at": f"2026-12-04T00:{store['clock'] // 60:02d}:{store['clock'] % 60:02d}Z"}
@@ -191,9 +201,16 @@ class Plane:
     def list_comments(self, project_id, item_id):
         def run(st):
             _, item = find(st, item_id=item_id)
-            return [{"id": c["id"], "actor": c.get("actor", "u-admin"), "created_at": c.get("at", ""),
-                     "comment_html": c.get("text") or "", "external_id": c.get("key")} for c in item["comments"]]
+            return [{"id": c["id"], "actor": c.get("actor", "u-admin"), "created_by": c.get("actor", "u-admin"),
+                     "created_at": c.get("at", ""), "comment_html": c.get("text") or "", "external_id": c.get("key")}
+                    for c in item["comments"]]
         return self._do(f"list_comments {item_id}", run)
+
+    def list_activities(self, project_id, item_id, *, order_by="created_at"):
+        def run(st):
+            _, item = find(st, item_id=item_id)
+            return sorted(item.get("activities", []), key=lambda a: a["created_at"])
+        return self._do(f"list_activities {item_id}", run)
 
     def create_comment(self, project_id, item_id, body):
         def run(st):
@@ -458,6 +475,8 @@ def apply_plan(api: Plane, items: ItemsFile, live: dict, plan: Plan, options: Sy
             item = store["items"][op["external_id"]]
             fields = dict(op["fields"])
             comment = fields.pop("comment", None)
+            if "state" in fields and fields["state"] != item["state"]:
+                record_state(store, item, fields["state"])
             item.update(fields)
             if guarded and "state" in fields:
                 item["sync_state"] = fields["state"]  # the provenance comment of a state written under the guard

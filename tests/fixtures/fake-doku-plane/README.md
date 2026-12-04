@@ -30,3 +30,8 @@ refuses a spool root, ledger or lock directory not owned by the user or writable
 required argument. `"broker_abort": "<reason>"` makes `process_outbox` answer `aborted` (a 401, 403 or 404 off the
 item). It tests the deployment around the broker (`scripts/plane_broker.py`); the SDK's own validation, framing,
 budgets and trust rule are checked against the release by `tests/plane-contract.py`.
+
+Since the review of 3de4d09: `list_activities` (a state activity, stamped with the fake's clock, for every state
+change by an event, the sync or the broker; `stamp(clock)` is the time format), comments carry `created_by`, the
+fake mirror writes `comments/<KEY>.json` (`trusted_for`, `event_key`) for each assigned item, and inbox lines carry
+`comment_id`: enough for the board's block evidence and the worker's inbox view.

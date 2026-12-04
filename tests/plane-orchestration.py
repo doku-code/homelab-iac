@@ -15,6 +15,7 @@ Nothing is contacted: the fake SDK keeps its state in a JSON file (tests/fixture
 """
 import importlib.util
 import json
+import re as ps_re
 import os
 import shutil
 import subprocess
@@ -55,7 +56,7 @@ class World:
         self.store = tmp / "store.json"
         self.state = tmp / "state"
         self.env = {"PATH": os.environ["PATH"], "HOME": str(tmp), "PYTHONPATH": str(FAKE_SDK),
-                    "FAKE_PLANE_STORE": str(self.store), "PLANE_API_KEY": PLACEHOLDER, "PLANE_SYNC_FORCE_LOCAL": "yes", "PLANE_SYNC_DIR": str(self.state),
+                    "FAKE_PLANE_STORE": str(self.store), "PLANE_API_KEY": PLACEHOLDER, "PLANE_SYNC_LOCAL": "1", "PLANE_SYNC_DIR": str(self.state),
                     "PLANE_SYNC_HARNESS": "true", "PLANE_SPOOL_ROOT": str(tmp / "spool"),
                     "PLANE_MIRROR_ROOT": str(tmp / "mirror")}
 
@@ -224,7 +225,7 @@ def test_reconcile():
     assert result.returncode == 0 and w.item("TASK-907")["priority"] == "medium", "the next run retries"
     # Run directly (not through Make), an apply asks Windmill too: without WINDMILL_TOKEN it cannot tell and refuses.
     calls = len(w.plane()["calls"])
-    result, report = w.sync("--apply", env={"PLANE_SYNC_FORCE_LOCAL": ""})
+    result, report = w.sync("--apply", env={"PLANE_SYNC_LOCAL": ""})
     assert result.returncode == 1 and "no WINDMILL_TOKEN" in result.stderr and len(w.plane()["calls"]) == calls
     # Plane down: the run fails visibly.
     w.edit(lambda s: s.update(down=True))
@@ -257,11 +258,11 @@ def test_events():
     w.edit(lambda s: s["items"]["TASK-904"]["labels"].remove("agent:held-elsewhere"))
 
     # Idempotent by event key: the same key twice is applied once, even if the state moved since.
-    result, out = w.event("--event-key", "k-1", "review", "TASK-907", "--agent", "task-907-w")
+    result, out = w.event("--event-key", "TASK-907/review/abc123", "review", "TASK-907", "--agent", "task-907-w")
     assert out["status"] == "applied" and w.item("TASK-907")["state"] == "Review"
     w.edit(lambda s: s["items"]["TASK-907"].update(state="Implementation"))
-    result, out = w.event("--event-key", "k-1", "review", "TASK-907", "--agent", "task-907-w")
-    assert out["status"] == "unchanged" and [c["key"] for c in w.item("TASK-907")["comments"]].count("k-1") == 1
+    result, out = w.event("--event-key", "TASK-907/review/abc123", "review", "TASK-907", "--agent", "task-907-w")
+    assert out["status"] == "unchanged" and [c["key"] for c in w.item("TASK-907")["comments"]].count("TASK-907/review/abc123") == 1
     w.edit(lambda s: s["items"]["TASK-907"].update(state="Review"))
 
     # Compare-and-set: a person edits between the read and the write: conflict, nothing written.
@@ -404,7 +405,10 @@ def test_queue():
     result, out = w.event("replay")
     assert out["status"] == "replayed" and w.queue() == []
     message = w.item("TASK-907")["comments"][-1]
-    assert message["text"].startswith("**Lead message** (doku-plane:lead)") and w.item("TASK-907")["state"] == before, "a message moves nothing"
+    assert message["text"].startswith("**Lead message**") and w.item("TASK-907")["state"] == before, "a message moves nothing"
+    assert ps_re.fullmatch(r"TASK-907/message/[0-9a-f]{12}", message["key"]), "the event key marks a message, not its text"
+    result, out = w.event("--event-key", "TASK-907/blocked/abc123", "message", "TASK-907", "--text", "x")
+    assert result.returncode == 3 and "--event-key must be TASK-907/message/" in out["detail"], "a key never lies about its event"
     # A 4xx `failed` is Plane refusing the request: reported (exit 3), never queued; on replay it is rejected.
     w.edit(lambda s: s.update(fail_events=409))
     result, out = w.event("message", "TASK-907", "--text", "refused")
@@ -417,6 +421,26 @@ def test_queue():
     result, out = w.event("replay")
     assert w.queue() == [] and len(w.queue("rejected.jsonl")) == rejected + 1
     w.edit(lambda s: s.update(fail_events=False))
+    # A poisoned entry (an unknown project: a deterministic failure) is rejected with the reason; the entries after
+    # it and a new event are still applied. A transient failure keeps its entry queued.
+    w.event("--queue-only", "message", "TASK-907", "--text", "poisoned")
+    w.event("--queue-only", "message", "TASK-907", "--text", "after the poisoned one")
+    entries = w.queue()
+    entries[0]["project"] = "NOPE"
+    (w.state / "pending.jsonl").write_text("".join(json.dumps(e) + "\n" for e in entries))
+    rejected = len(w.queue("rejected.jsonl"))
+    result, out = w.event("message", "TASK-907", "--text", "a new event")
+    assert result.returncode == 0 and out["status"] == "applied", (result.stderr, out)
+    assert w.queue() == [] and len(w.queue("rejected.jsonl")) == rejected + 1
+    assert "NOPE" in json.dumps(w.queue("rejected.jsonl")[-1]["result"]), "rejected with the reason"
+    texts = [c["text"] for c in w.item("TASK-907")["comments"]]
+    assert any("after the poisoned one" in x for x in texts) and any("a new event" in x for x in texts)
+    w.event("--queue-only", "message", "TASK-907", "--text", "waits for Plane")
+    w.edit(lambda s: s.update(fail_events=True))
+    result, out = w.event("replay")
+    assert [e["event"] for e in w.queue()] == ["message"], "a transient failure keeps its entry"
+    w.edit(lambda s: s.update(fail_events=False))
+    w.event("replay")
 
 
 def test_board():

@@ -2,9 +2,13 @@
 
 load(path) validates and returns {program, projects, repositories, worker_projects, trusted_authors}; every
 problem is a ConfigError line (fails closed: no Plane operation runs on a configuration with an error).
+trusted_authors maps a role (operator, automation) to a Plane user id; trusted_ids(config) is the set of ids that
+are set (an UNSET… placeholder is ignored, so an unconfigured file trusts nobody). PLANE_PROJECTS_CONFIG names
+another file (the offline tests).
 """
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 
@@ -17,6 +21,9 @@ KINDS = ("program", "repository", "sandbox")
 IDENTIFIER = re.compile(r"^[A-Z][A-Z0-9]{1,11}$")
 REF = re.compile(r"^([A-Z][A-Z0-9]{1,11})-([1-9][0-9]{0,8})$")
 REPOSITORY = re.compile(r"^[a-z0-9][a-z0-9._-]{0,62}$")
+USER_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{2,63}$")  # a Plane user id (a UUID in Plane)
+UNSET = "UNSET"
+ROLE = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 
 
 class ConfigError(ValueError):
@@ -74,12 +81,28 @@ def problems(data) -> list[str]:
             if not isinstance(spec, dict) or spec.get("kind") != "repository":
                 out.append(f"worker_projects: {ident!r} is not a repository project")
     trusted = data["trusted_authors"]
-    if not isinstance(trusted, list) or not trusted or not all(isinstance(a, str) and a.strip() for a in trusted):
-        out.append("trusted_authors must be a non-empty list of member display names")
+    if not isinstance(trusted, dict) or not trusted:
+        out.append("trusted_authors must be a mapping, role → Plane user id")
+    else:
+        for role, uid in trusted.items():
+            if not isinstance(role, str) or not ROLE.match(role):
+                out.append(f"trusted_authors: {role!r} is not a role name")
+            elif not isinstance(uid, str) or not (uid.startswith(UNSET) or USER_ID.match(uid)):
+                out.append(f"trusted_authors.{role}: a Plane user id (or an {UNSET}… placeholder)")
     return out
 
 
-def load(path: Path = PATH) -> dict:
+def trusted_ids(config: dict) -> set[str]:
+    """The Plane user ids whose comments are instructions; placeholders are left out (an empty set trusts nobody)."""
+    return {uid for uid in config["trusted_authors"].values() if not uid.startswith(UNSET)}
+
+
+def unset_roles(config: dict) -> list[str]:
+    return sorted(role for role, uid in config["trusted_authors"].items() if uid.startswith(UNSET))
+
+
+def load(path: Path | None = None) -> dict:
+    path = path or Path(os.environ.get("PLANE_PROJECTS_CONFIG") or PATH)
     try:
         data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as error:

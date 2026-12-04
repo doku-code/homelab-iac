@@ -878,7 +878,7 @@ PLANE_SYNC_PREVIEW := .local/plane-sync/preview.json
 PLANE_SYNC_LOCK := .local/plane-sync.lock
 PLANE_SYNC_LOCK_WAIT ?= 300
 # Operator input reaches the recipes only as quoted environment variables, checked whole by bash before use.
-export PLANE_URL PLANE_WORKSPACE PLANE_PROJECT PLANE_OWNERSHIP PLANE_SYNC_LOCK PLANE_SYNC_LOCK_WAIT PLANE_SYNC_FORCE_LOCAL
+export PLANE_URL PLANE_WORKSPACE PLANE_PROJECT PLANE_OWNERSHIP PLANE_SYNC_LOCK PLANE_SYNC_LOCK_WAIT PLANE_SYNC_LOCAL
 PLANE_SYNC_FLAGS := --url "$$PLANE_URL" --workspace "$$PLANE_WORKSPACE" --project "$$PLANE_PROJECT" \
 	--source $(PLANE_SYNC_SOURCE) --ownership "$$PLANE_OWNERSHIP" --report $(PLANE_SYNC_REPORT)
 define PLANE_INPUT_CHECK
@@ -897,7 +897,7 @@ define PLANE_SYNC_RUN
 endef
 
 .PHONY: plane-sync-check plane-contract-check plane-sync-items plane-sync-plan plane-sync-apply plane-board plane-task-replay \
-	plane-broker plane-broker-install
+	plane-broker plane-broker-install plane-trusted-ids
 
 # Offline only: mapping, state table, determinism, the SDK adapter against a fake SDK, events, board drift, Make
 # guards; nothing contacted.
@@ -910,7 +910,8 @@ plane-sync-check:
 # --require-hashes) in .local/plane-contract/venv, with the SDK's own fake Plane (tests/fakeplane.py, read from the
 # pinned sdist, hash checked) on a loopback port. Reads the DokuLab index (anonymous) and the public one (nh3 and
 # lxml at the versions Plane pins, PyYAML); offline with DOKU_PLANE_DIST=<a directory with the release's wheel and
-# sdist> (the hashes are checked all the same). Nothing else is contacted.
+# sdist> (the hashes are checked all the same). The public dependencies are hash-pinned too
+# (tests/requirements-plane-contract.txt). Nothing else is contacted.
 DOKU_PLANE_DIST ?=
 PLANE_CONTRACT_DIR := .local/plane-contract
 PLANE_CONTRACT_VENV := $(PLANE_CONTRACT_DIR)/venv
@@ -922,7 +923,8 @@ plane-contract-check:
 	python3 -m venv $(PLANE_CONTRACT_VENV)
 	$(PLANE_CONTRACT_VENV)/bin/python -m pip install --quiet --disable-pip-version-check --require-hashes --no-deps \
 	  $(if $(DOKU_PLANE_DIST),--no-index --find-links "$(DOKU_PLANE_DIST)") -r $(PLANE_CONTRACT_DIR)/requirements.txt
-	$(PLANE_CONTRACT_VENV)/bin/python -m pip install --quiet --disable-pip-version-check PyYAML nh3==0.2.18 lxml==6.1.0
+	$(PLANE_CONTRACT_VENV)/bin/python -m pip install --quiet --disable-pip-version-check --require-hashes --no-deps \
+	  -r tests/requirements-plane-contract.txt
 	PLANE_CONTRACT_REQUIRED=yes DOKU_PLANE_FAKEPLANE="$(CURDIR)/$(PLANE_CONTRACT_DIR)/fake" \
 	  $(PLANE_CONTRACT_VENV)/bin/python tests/plane-contract.py
 
@@ -937,7 +939,7 @@ plane-sync-plan:
 
 plane-sync-apply:
 	@test "$(PLANE_SYNC_APPROVED)" = yes || (echo "Writing the program tasks to Plane needs PLANE_SYNC_APPROVED=yes (look at plane-sync-plan first)" >&2; exit 1)
-	$(call PLANE_SYNC_RUN,--apply,/plane $(if $(filter yes,$(PLANE_SYNC_FORCE_LOCAL)),,/windmill))
+	$(call PLANE_SYNC_RUN,--apply,/plane $(if $(filter 1,$(PLANE_SYNC_LOCAL)),,/windmill))
 
 # The board against scripts/agent-worker.sh list (ready work, in flight, worker reports, unblocked, drift), after a
 # broker run (relays the worker outboxes, delivers messages, exports the mirror). Exit 3 on drift.
@@ -948,6 +950,11 @@ plane-board:
 # Send the orchestration events queued while Plane was unreachable (each is compare-and-set, applied once).
 plane-task-replay:
 	$(PLANE_TASK) --secrets "$(DOKU_SECRETS)" replay
+
+# Read-only: the key's own Plane user id (automation) and the workspace members (id, display name), to record in
+# services/plane/projects.yaml trusted_authors. Ids are configuration, not secrets.
+plane-trusted-ids:
+	$(PLANE_TASK) --secrets "$(DOKU_SECRETS)" members
 
 # One broker run now (the systemd user timer runs it every two minutes). Exit 5: another run holds the lock.
 plane-broker:

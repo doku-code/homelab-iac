@@ -18,6 +18,7 @@ The API key is read by the SDK from PLANE_API_KEY (environment only); this modul
 """
 from __future__ import annotations
 
+import datetime
 import dataclasses
 import importlib
 import os
@@ -31,6 +32,14 @@ REQUIRED = (0, 3, 0)
 
 class Unreachable(RuntimeError):
     """Plane is not reachable now; the operation may be retried later."""
+
+
+class NoKey(Unreachable):
+    """PLANE_API_KEY is not in the environment: an event is queued (as for an outage), a broker run fails."""
+
+
+class LocalFailure(RuntimeError):
+    """A local refusal (a spool root, ledger or lock the SDK refuses): the deployment's to fix, never an outage."""
 
 
 class PlaneFailure(RuntimeError):
@@ -105,7 +114,7 @@ def classify(error: BaseException) -> RuntimeError:
 
 def connect(url: str, workspace: str, project: str) -> Session:
     if not os.environ.get("PLANE_API_KEY"):
-        raise Unreachable("PLANE_API_KEY is not in the environment (run through doku-secrets run /plane)")
+        raise NoKey("PLANE_API_KEY is not in the environment (run through doku-secrets run /plane)")
     dp = sdk()
     try:
         api = dp.Plane.from_environment(url, workspace)
@@ -351,6 +360,42 @@ def _adopt_pending(session: Session, items: list[dict], external_source: str, *,
     return out
 
 
+def _when(value) -> datetime.datetime | None:
+    try:
+        when = datetime.datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return when if when.tzinfo else when.replace(tzinfo=datetime.timezone.utc)
+
+
+def block_evidence(session: Session, item_id: str, external_id: str, blocked_state: str, trusted: set[str]) -> dict:
+    """Whether a Blocked item was answered: {blocked_at, answered_at}. blocked_at is the newest state activity into
+    `blocked_state` (None when Plane has none yet: nothing counts as an answer then). An answer is a comment after it
+    by a trusted author (created_by in `trusted`, actor agreeing) that is either a person's comment (no external id)
+    or the lead's `message` event (external id `<task>/message/…`); the lead's other event comments (blocked,
+    integrate, ci, assign…) and relayed worker text never count. Reads only from Plane, never from the spool."""
+    blocked_at = None
+    for activity in _call(session.api.list_activities, session.project_id, item_id) or []:
+        if isinstance(activity, dict) and activity.get("field") == "state" and activity.get("new_value") == blocked_state:
+            when = _when(activity.get("created_at"))
+            if when and (blocked_at is None or when > blocked_at):
+                blocked_at = when
+    answered = None
+    if blocked_at is not None:
+        for row in _call(session.api.list_comments, session.project_id, item_id) or []:
+            author, actor = str(row.get("created_by") or ""), row.get("actor")
+            if author not in trusted or (actor not in (None, "") and str(actor) != author):
+                continue
+            ext = row.get("external_id")
+            if ext and not str(ext).startswith(f"{external_id}/message/"):
+                continue
+            when = _when(row.get("created_at"))
+            if when and when > blocked_at and (answered is None or when > answered):
+                answered = when
+    iso = lambda w: w.isoformat().replace("+00:00", "Z") if w else None  # noqa: E731
+    return {"blocked_at": iso(blocked_at), "answered_at": iso(answered)}
+
+
 def comments(session: Session, item_id: str) -> list[dict]:
     """The item's comments, oldest first: {id, author_id, created_at, html, external_source, external_id}."""
     rows = _call(session.api.list_comments, session.project_id, item_id)
@@ -420,9 +465,11 @@ def _run_broker(function, *args, **kwargs) -> dict:
         if type(error).__name__ == "BrokerBusy":
             raise Busy(str(error)) from None
         if type(error).__name__ == "SpoolError":  # a root, ledger or lock the SDK refuses: the deployment's to fix
-            raise PlaneFailure(f"the broker refused its directories: {error}") from error
+            raise LocalFailure(f"the broker refused its directories: {error}") from error
         if type(error).__name__ == "PolicyError":
             raise PlaneFailure(f"the broker policy is invalid: {error}") from error
+        if isinstance(error, OSError):  # the SDK wraps every network error in PlaneError: a raw OSError is local
+            raise LocalFailure(f"the broker's files: {error}") from error
         raise classify(error) from error
     return _plain(result.to_dict() if hasattr(result, "to_dict") else result)
 
@@ -469,9 +516,6 @@ def delivery_state(ledger: Path) -> dict:
         raise PlaneFailure(str(error)) from error
 
 
-def trusted_ids(session: Session, names: list[str]) -> list[str]:
-    """The user ids of the trusted members (projects.yaml names them by display name) and of the key's own user."""
-    people = members(session)
-    ids = sorted(uid for uid, name in people.items() if name in set(names))
-    me = _call(session.api.me_id)
-    return sorted(set(ids) | ({str(me)} if me else set()))
+def whoami(session: Session) -> dict:
+    """The key's own user id and the workspace members (id → display name): what `make plane-trusted-ids` prints."""
+    return {"automation": str(_call(session.api.me_id)), "members": members(session)}

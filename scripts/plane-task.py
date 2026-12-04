@@ -80,11 +80,10 @@ READY_LABEL = plane_broker.READY_LABEL
 # The planning states release may move an item to (from an event state only); never Done or Cancelled.
 PLANNING_STATES = (ps.BACKLOG, ps.READY, ps.BLOCKED)
 EVENTS = ("assign", "review", "ci", "integrate", "blocked", "release", "done", "message")
-LEAD_COMMANDS = ("broker", "refresh", "promote")
+LEAD_COMMANDS = ("broker", "refresh", "promote", "members")
 WORKER_COMMANDS = ("mine", "backlog", "show", "comments", "inbox", "report")
-# A lead message carries this marker; the SDK broker defangs every `doku-plane:` marker in relayed worker text, so a
-# worker cannot imitate it.
-LEAD_MARKER = "doku-plane:lead"
+# Only `message` events are instructions to a worker: its event key (<task>/message/<hex>, the comment's external
+# id, which no worker can set) marks it, not its text. The other event comments reach a worker as notices.
 
 
 class Refused(Exception):
@@ -119,6 +118,9 @@ def build_spec(args: argparse.Namespace, root: Path) -> dict:
     task, statuses = git_task(root, args.task)
     tid, prog = args.task, task["program"]
     key = args.event_key or f"{tid}/{args.event}/{uuid.uuid4().hex[:12]}"
+    # The key says which event a comment is (a `message` key makes it an instruction): <task>/<event>/<hex> only.
+    if not ps.re.fullmatch(rf"{tid}/{args.event}/[0-9a-f]{{6,64}}", key):
+        raise Refused(f"--event-key must be {tid}/{args.event}/<6 to 64 hex digits>, not {key!r}")
     spec = {"task": tid, "event": args.event, "event_key": key, "add_labels": [], "remove_labels": [],
             "remove_label_prefix": None, "release": False}
     if task.get("plane"):  # promoted from a Plane item: the item stays in its own project
@@ -159,7 +161,7 @@ def build_spec(args: argparse.Namespace, root: Path) -> dict:
         text = plane_broker.clean(args.text).strip()
         if not text or len(text) > plane_broker.MAX_TEXT:
             raise Refused(f"a message is 1 to {plane_broker.MAX_TEXT} characters")
-        spec.update(to_state=None, expect_states=None, comment=f"**Lead message** ({LEAD_MARKER})\n\n{text}")
+        spec.update(to_state=None, expect_states=None, comment=f"**Lead message**\n\n{text}")
     elif args.event == "done":
         if task.get("status") != "completed":
             raise Refused(f"{tid}: Git status is {task.get('status')!r}, not completed: Done refused")
@@ -261,14 +263,19 @@ def update_snapshot(spec: dict, result: dict) -> None:
 
 
 def replay(session, *, dry_run: bool) -> bool:
-    """Send the queued events in order. False if Plane became unreachable (the rest stays queued)."""
+    """Send the queued events in order. False if Plane became unreachable (the rest stays queued). An entry Plane
+    or the configuration refuses deterministically (a 4xx, an unknown project, an invalid entry) is moved to
+    rejected.jsonl with the reason and the replay goes on: one poisoned entry never blocks the queue or new events."""
     queue = read_queue()
     if not queue:
         return True
     remaining = list(queue)
     try:
         for entry in queue:
-            result = run_spec(session, entry, dry_run=dry_run)
+            try:
+                result = run_spec(session, entry, dry_run=dry_run)
+            except (plane_api.PlaneFailure, Refused, ps.MappingError, plane_projects.ConfigError, KeyError, TypeError) as error:
+                result = {"status": "failed", "exit": EXIT_ERROR, "detail": f"{type(error).__name__}: {error}"}
             remaining.pop(0)
             if result["exit"] == EXIT_OK:
                 warn(f"replayed {entry['event']} {entry['task']}: {result['status']}")
@@ -353,6 +360,7 @@ def parser() -> argparse.ArgumentParser:
     refresh.add_argument("slug")
     for p in (broker, refresh):
         p.add_argument("--sessions", help="a file with `agent-worker.sh list` JSON instead of running it")
+    sub.add_parser("members", help="read-only: the key's own user id and the workspace members")
     promote = sub.add_parser("promote")
     promote.add_argument("ref", help="the Plane item, PROJECT-n")
     return ap
@@ -373,7 +381,7 @@ def session_rows(sessions_file: str | None) -> list[dict]:
     if path:
         return json.loads(Path(path).read_text())
     command = os.environ.get("PLANE_SESSIONS_COMMAND") or f"{HERE / 'agent-worker.sh'} list"
-    result = subprocess.run(shlex.split(command), capture_output=True, text=True, timeout=120)
+    result = subprocess.run(shlex.split(command), capture_output=True, text=True, timeout=120, env=child_env())
     if result.returncode != 0:
         raise RuntimeError(f"{command}: exit {result.returncode}: {result.stderr.strip()[-300:]}")
     return json.loads(result.stdout or "[]")
@@ -392,8 +400,8 @@ def after_event(args) -> None:
         return
     try:
         report = broker_run(args.root, dry_run=False)
-        if report["aborted"]:
-            warn(f"WARNING broker run after the event aborted: {report['aborted']}")
+        if report["aborted"] or report["failure"]:
+            warn(f"WARNING broker run after the event failed: {report['aborted'] or report['failure']}")
         elif report["relayed"] or report["rejected"] or report["delivered"]:
             warn(f"broker: {len(report['relayed'])} relayed, {len(report['rejected'])} rejected, {report['delivered']} delivered")
     except plane_broker.Busy:
@@ -423,6 +431,11 @@ def broker_main(args, argv: list[str]) -> int:
             # The key, the workspace or the project refused: nothing was rejected; fix the deployment, then rerun.
             warn(f"ERROR broker run aborted: {report['aborted']}; the requests stay in the outboxes")
             return emit({"status": "failed", "exit": EXIT_ERROR, "detail": report["aborted"], "report": report})
+        if report["failure"]:
+            # No key (the secret store failed), a refused root, a local error, Plane refusing, or Plane unreachable
+            # for several runs in a row: a failed run (the timer's unit fails; the board shows the broker stale).
+            warn(f"ERROR broker run failed: {report['failure']}")
+            return emit({"status": "failed", "exit": EXIT_ERROR, "detail": report["failure"], "report": report})
         if args.event == "refresh" and args.slug not in report["assignments"]:
             warn(f"REFUSED {args.slug} has no active assignment (task program block and a worker session)")
             code = EXIT_REFUSED
@@ -431,6 +444,20 @@ def broker_main(args, argv: list[str]) -> int:
     if args.secrets and not os.environ.get("PLANE_API_KEY") and not os.environ.get("PLANE_TASK_CHILD"):
         return via_secrets(args.secrets, None, strip_secrets(argv), fallback=local)
     return local()
+
+
+def members_main(args, argv: list[str]) -> int:
+    """Read-only: the ids to pin in services/plane/projects.yaml trusted_authors (make plane-trusted-ids)."""
+    if args.secrets and not os.environ.get("PLANE_API_KEY") and not os.environ.get("PLANE_TASK_CHILD"):
+        return via_secrets(args.secrets, None, strip_secrets(argv))
+    try:
+        found = plane_api.whoami(plane_api.connect(ps.PLANE_URL, ps.PLANE_WORKSPACE, ps.PLANE_PROJECT))
+    except (plane_api.Unreachable, plane_api.PlaneFailure) as error:
+        warn(f"ERROR {error}")
+        return emit({"status": "failed", "exit": EXIT_ERROR, "detail": str(error)})
+    configured = plane_projects.load()["trusted_authors"]
+    return emit({"status": "members", "exit": EXIT_OK, "detail": "", "automation": found["automation"],
+                 "members": found["members"], "configured": configured})
 
 
 def promote_main(args, argv: list[str]) -> int:
@@ -483,14 +510,25 @@ def promote_locked(args, root: Path, config: dict, project: str, number: int, ex
         return emit({"status": "failed", "exit": EXIT_ERROR, "detail": str(error)})
 
 
+TITLE_MAX = 120
+
+
+def one_line(text: str, limit: int) -> str:
+    """Control and format characters removed, whitespace collapsed to single spaces, at most `limit` characters."""
+    flat = " ".join(plane_broker.clean(text).split())
+    return flat if len(flat) <= limit else flat[: limit - 3].rstrip() + "..."
+
+
 def new_task(root: Path, item: dict, ref: str, project: str, config: dict) -> tuple[str, str]:
     """`harness new task` for the item, then `plane:` and a program block in its frontmatter."""
     harness = shlex.split(os.environ.get("PLANE_HARNESS", "")) or [
         str(ROOT / ".venv/bin/harness") if (ROOT / ".venv/bin/harness").exists() else "harness"]
     first = plane_broker.clean(item.get("description") or "").strip().split("\n")[0]
     summary = (first[:177] + "...") if len(first) > 180 else (first or f"Promoted from the Plane item {ref}.")
-    result = subprocess.run([*harness, "new", "task", item["title"], "--summary", summary, "--no-index"], cwd=root,
-                            capture_output=True, text=True, timeout=300)
+    title = one_line(item.get("title") or "", TITLE_MAX) or f"Plane item {ref}"
+    # `--` ends the options: a title starting with "-" stays a title.
+    result = subprocess.run([*harness, "new", "task", f"--summary={summary}", "--no-index", "--", title], cwd=root,
+                            capture_output=True, text=True, timeout=300, env=child_env())
     found = ps.re.search(r"created (TASK-[0-9]+): (\S+)", result.stdout)
     if result.returncode != 0 or not found:
         raise Refused(f"harness new task failed (exit {result.returncode}): {(result.stderr or result.stdout).strip()[-300:]}")
@@ -502,6 +540,15 @@ def new_task(root: Path, item: dict, ref: str, project: str, config: dict) -> tu
     block = f"\nplane: {ref}\nprogram:\n  repo: {' + '.join(repos)}\n  stage: planned"
     file.write_text(text[:end] + block + text[end:], encoding="utf-8")
     return tid, relative
+
+
+SENSITIVE_ENV = ("PLANE_API_KEY", "PLANE_TASK_SPEC", "PLANE_TASK_CHILD")
+
+
+def child_env() -> dict:
+    """The environment for a child that needs neither the key nor the event spec (the worker CLI, harness,
+    agent-worker.sh): PLANE_API_KEY, PLANE_TASK_SPEC and PLANE_TASK_CHILD removed."""
+    return {k: v for k, v in os.environ.items() if k not in SENSITIVE_ENV}
 
 
 def worker_command(argv: list[str]) -> int | None:
@@ -525,7 +572,12 @@ def worker_command(argv: list[str]) -> int | None:
     if not cli:
         warn("doku-plane is not installed (make setup-controller)")
         return EXIT_ERROR
-    env = {k: v for k, v in os.environ.items() if k != "PLANE_API_KEY"}
+    if rest[0] == "inbox":
+        # Trust comes from the lead-owned mirror, never from the spool's inbox copy (another worker under the shared
+        # uid could rewrite it); the SDK's own `worker inbox` shows that copy as is.
+        print(json.dumps(plane_broker.inbox_view(slug), indent=1, ensure_ascii=False))
+        return EXIT_OK
+    env = child_env()
     if rest[0] == "report":  # `report OP ...` is the SDK's `OP ...` (progress, evidence, blocker, ...)
         rest = rest[1:]
         if not rest:
@@ -548,6 +600,8 @@ def main(argv: list[str] | None = None) -> int:
         return broker_main(args, argv)
     if args.event == "promote":
         return promote_main(args, argv)
+    if args.event == "members":
+        return members_main(args, argv)
     code = event_main(args, argv)
     if args.event != "replay" and (os.environ.get("PLANE_API_KEY") or os.environ.get("PLANE_TASK_CHILD")):
         after_event(args)

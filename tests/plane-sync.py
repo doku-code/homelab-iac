@@ -283,6 +283,10 @@ def test_errors():
         assert list((root / "out").iterdir()) == [], list((root / "out").iterdir())
 
 
+DISABLED = {"path": "f/plane/reconcile_every_15min", "script_path": "f/plane/reconcile", "enabled": False}
+ENABLED = {**DISABLED, "enabled": True}
+
+
 class FakeWindmill:
     """Windmill's schedules/get for f/plane/reconcile_every_15min: `answer` is (HTTP status, JSON body)."""
 
@@ -290,7 +294,7 @@ class FakeWindmill:
         import http.server
         import threading
         owner = self
-        self.answer, self.requests = (200, {"enabled": False}), []
+        self.answer, self.requests = (200, DISABLED), []
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def log_message(self, *args):
@@ -321,20 +325,24 @@ def test_schedule_check():
     base = {"WINDMILL_URL": windmill.url, "WINDMILL_TOKEN": "placeholder-windmill-token"}
     try:
         def refusal(**env):
-            values = {"PLANE_SYNC_RUNNER": "", "PLANE_SYNC_FORCE_LOCAL": "", **base, **env}
+            values = {"PLANE_SYNC_RUNNER": "", "PLANE_SYNC_LOCAL": "", **base, **env}
             with mock.patch.dict(os.environ, values):
                 return ps.schedule_refusal()
 
         assert refusal() is None and windmill.requests[-1] == (
             "/api/w/homelab/schedules/get/f/plane/reconcile_every_15min", "Bearer placeholder-windmill-token")
-        windmill.answer = (200, {"enabled": True})
-        assert "is enabled in Windmill" in refusal() and "PLANE_SYNC_FORCE_LOCAL=yes" in refusal()
-        assert refusal(PLANE_SYNC_FORCE_LOCAL="yes") is None, "the operator's override"
+        windmill.answer = (200, ENABLED)
+        assert "is enabled in Windmill" in refusal() and "PLANE_SYNC_LOCAL=1" in refusal()
+        assert refusal(PLANE_SYNC_LOCAL="1") is None, "the operator's override"
+        assert refusal(PLANE_SYNC_LOCAL="yes") is not None, "only the explicit 1"
         calls = len(windmill.requests)
         assert refusal(PLANE_SYNC_RUNNER="windmill") is None and len(windmill.requests) == calls, "the job itself"
         windmill.answer = (404, {"error": "not found"})
-        assert refusal() is None, "not deployed: nothing scheduled"
-        for status, body in ((401, {}), (500, {}), (200, {"other": 1})):
+        assert "no schedule" in refusal(), "not found: fails closed (it may live elsewhere)"
+        for other in ({"path": "f/other/x"}, {"script_path": "f/plane/other"}):
+            windmill.answer = (200, {**DISABLED, **other})
+            assert "does not match" in refusal(), other
+        for status, body in ((401, {}), (500, {}), (200, {"path": "f/plane/reconcile_every_15min", "script_path": "f/plane/reconcile"})):
             windmill.answer = (status, body)
             assert "cannot tell" in refusal(), (status, body)
         assert "no WINDMILL_TOKEN" in refusal(WINDMILL_TOKEN="")
@@ -426,18 +434,18 @@ def test_make_targets():
             assert result.returncode != 0 and calls == [], bad
 
         # The scheduled reconciliation owns the writes while it is enabled in Windmill (asked live, through
-        # /windmill); PLANE_SYNC_FORCE_LOCAL=yes overrides and then needs no /windmill.
+        # /windmill); PLANE_SYNC_LOCAL=1 overrides and then needs no /windmill.
         result, calls = make("-n", "plane-sync-apply", "PLANE_SYNC_APPROVED=yes")
         assert f"{secrets} run /plane /windmill -- " in result.stdout, result.stdout
-        windmill.answer = (200, {"enabled": True})
+        windmill.answer = (200, ENABLED)
         sent = len(fake_plane()["calls"])
         result, calls = make("plane-sync-apply", "PLANE_SYNC_APPROVED=yes")
         assert result.returncode != 0 and "is enabled in Windmill" in result.stderr and len(fake_plane()["calls"]) == sent
         result, _ = make("plane-sync-plan")
         assert result.returncode == 0, "a plan is read-only and stays allowed"
-        result, calls = make("plane-sync-apply", "PLANE_SYNC_APPROVED=yes", "PLANE_SYNC_FORCE_LOCAL=yes")
+        result, calls = make("plane-sync-apply", "PLANE_SYNC_APPROVED=yes", "PLANE_SYNC_LOCAL=1")
         assert result.returncode == 0 and calls[:3] == ["run", "/plane", "--"], (calls, result.stderr)
-        windmill.answer = (200, {"enabled": False})
+        windmill.answer = (200, DISABLED)
 
         # Two runs never overlap: with the lock held, a run fails without calling anything.
         with open(lock, "a") as held:

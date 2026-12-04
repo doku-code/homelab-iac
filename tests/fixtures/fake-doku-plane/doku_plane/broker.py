@@ -9,7 +9,7 @@ import json
 import os
 from pathlib import Path
 
-from . import call, find, load, new_comment, save
+from . import call, find, load, new_comment, record_state, save
 
 POLICY_FORMAT = "doku-plane-policy/1"
 
@@ -119,7 +119,8 @@ def process_outbox(spool_dir, policy, api, *, ledger_dir, lock, now=None):
                     for label in transition.get("remove_labels", []):
                         if label in item["labels"]:
                             item["labels"].remove(label)
-                    if transition.get("to_state"):
+                    if transition.get("to_state") and transition["to_state"] != item["state"]:
+                        record_state(store, item, transition["to_state"])
                         item["state"] = transition["to_state"]
                 relayed.append({"worker": worker, "op": request["op"]})
             positions[worker] = len(lines)
@@ -146,7 +147,8 @@ def deliver_messages(api, assignments, trusted_authors, *, spool_dir, ledger_dir
                     continue
                 entry["seen"].append(comment["id"])
                 trusted = comment.get("actor") in set(trusted_authors)
-                message = {"message_id": f"m-{comment['id']}", "item": f"{item.get('project', 'HOMEL')}-{item['sequence_id']}",
+                message = {"message_id": f"m-{comment['id']}", "comment_id": comment["id"],
+                           "item": spec["assignment"]["external_id"],  # the fake's item key is its external id
                            "kind": "instruction" if trusted else "comment", "trusted": trusted,
                            "created_at": comment.get("at"), "text": comment.get("text")}
                 entry["pending"].append(message)
@@ -173,6 +175,23 @@ def export_mirror(api, projects, assignments, out_dir, *, trusted_authors=(), no
     (out / "index.json").write_text(json.dumps({"projects": list(projects), "assignments": {
         w: (a or {}).get("external_id") for w, a in assignments.items()}, "trusted": sorted(trusted_authors)}))
     os.chmod(out / "index.json", file_mode)
+    # comments/<KEY>.json of each assigned item, as the SDK writes them: trusted_for lists the workers assigned to the
+    # item when the author is trusted and the comment is not relayed text; event_key is the comment's external id.
+    (out / "comments").mkdir(exist_ok=True)
+    os.chmod(out / "comments", dir_mode)
+    for key in sorted({a["external_id"] for a in assignments.values() if a}):
+        item = _item(store, next(a for a in assignments.values() if a and a["external_id"] == key))
+        workers = sorted(w for w, a in assignments.items() if a and a["external_id"] == key)
+        comments = []
+        for c in (item or {}).get("comments", []):
+            relayed = str(c.get("key") or "").startswith("relay:")
+            trusted = c.get("actor", "u-admin") in set(trusted_authors) and not relayed
+            comments.append({"id": c["id"], "created_at": c.get("at"), "author": c.get("actor", "u-admin"),
+                             "author_name": c.get("actor", "u-admin"), "relayed": relayed,
+                             "trusted_for": workers if trusted else [], "event_key": c.get("key"), "text": c.get("text")})
+        path = out / "comments" / f"{key}.json"
+        path.write_text(json.dumps({"item": key, "comments": comments}))
+        os.chmod(path, file_mode)
     return {"format": "doku-plane-mirror/1", "projects": list(projects), "problems": []}
 
 
