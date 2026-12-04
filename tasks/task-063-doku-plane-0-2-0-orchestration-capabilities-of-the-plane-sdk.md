@@ -53,7 +53,8 @@ Tests added or updated for this change (paths also listed in `related_tests`):
 
 | Check | Result | Reference (commit / output / doc) | Date |
 |-------|--------|-----------------------------------|------|
-| | not verified | | |
+| Reviews | four independent rounds: 0.2.0 (5 findings), the broker three times. Round 2 blocker: the broker appended to worker-owned spool files and followed symlinks (a planted link to ~/.bashrc), fixed with a lead-owned ledger, O_NOFOLLOW reads of the outbox only, O_EXCL publication. Round 3 blocker: an unbounded scan of an oversized line held the lock (sparse 16 TiB outbox), fixed with bounded reads and per-worker budgets; 401/403 and outages no longer reject requests. All should-fix items fixed; the shared-uid ack limit is documented | review-plane2, review-plane3; lead read of the bounded reader | 2026-12-04 |
+| Release | lead in a clean clone as claude-worker: 333 tests, ruff check and format, build; PR CI green on 0ce9d76, fast-forward merged, tag v0.3.0, release job green; the registry wheel matches the tagged source | doku-plane-sdk#4, tag v0.3.0 | 2026-12-04 |
 
 ## Completion summary
 
