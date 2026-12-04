@@ -31,6 +31,7 @@ on <https://argocd.doku-lab.net>.
 | [ingress](../../services/ingress) |  | `cert-manager` | cert-manager v1.21.3 |  |  |
 | [monitoring](../../services/observability) |  | `monitoring` | kube-state-metrics 9.1.0, alloy 1.16.0 |  |  |
 | [netbox](../../services/netbox) | <https://netbox.doku-lab.net> | `netbox` | netbox 8.3.107 | Authentik (OpenID Connect) | shared PostgreSQL |
+| [renovate](../../services/renovate) |  | `renovate` | manifests of this repository |  |  |
 | [storage](../../services/storage) |  | `kube-system` | csi-driver-nfs 4.13.6 |  |  |
 | [wiki](../../services/wiki) | <https://wiki.doku-lab.net> | `wiki` | wiki 3.5.0 | Authentik (OpenID Connect) | shared PostgreSQL |
 | [windmill](../../services/windmill) | <https://windmill.doku-lab.net> | `windmill` | windmill 4.0.324 | Authentik (OpenID Connect) | shared PostgreSQL |
