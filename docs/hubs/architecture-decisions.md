@@ -43,6 +43,7 @@ replaces it, it is not rewritten. New one: `.venv/bin/harness new decision "<tit
 | ADR-019 | [Cilium is the pod network of the k3s cluster: native routing, kube-proxy replaced, installed by the k3s role](../decisions/ADR-019-cilium-is-the-pod-network-of-the-k3s-cluster-native-routing.md) | accepted | 2026-12-01 |  |
 | ADR-020 | [Recovery-critical services run on their own guests outside k3s, behind an edge proxy pair](../decisions/ADR-020-recovery-critical-services-run-on-their-own-guests-outside-k.md) | accepted | 2026-12-01 |  |
 | ADR-021 | [Autonomous engineering program: standing authorization, approval boundaries and repository organizations](../decisions/ADR-021-autonomous-engineering-program-standing-authorization-approv.md) | accepted | 2026-12-04 |  |
+| ADR-022 | [Plane owns the work state of program tasks; Git keeps their definition (proposal)](../decisions/ADR-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d.md) | proposed | 2026-12-04 |  |
 <!-- map:decisions:end -->
 
 Which decision governs which concern: [architecture map](architecture-map.md), "Responsibilities".

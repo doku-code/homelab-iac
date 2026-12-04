@@ -135,6 +135,7 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 | ADR-019 | accepted | [Cilium is the pod network of the k3s cluster: native routing, kube-proxy replaced, installed by the k3s role](decisions/ADR-019-cilium-is-the-pod-network-of-the-k3s-cluster-native-routing.md) | k3s | Cilium 1.20 replaces Flannel, k3s' policy controller and kube-proxy on doku-lab; the k3s role owns the chart, Argo CD only what needs a working network |
 | ADR-020 | accepted | [Recovery-critical services run on their own guests outside k3s, behind an edge proxy pair](decisions/ADR-020-recovery-critical-services-run-on-their-own-guests-outside-k.md) | platform | Phase, observability, Forgejo, Authentik and Vaultwarden move to one guest each on Proxmox; an edge proxy pair with a shared address fronts every name outside k3s; Traefik in k3s keeps the names of k3s applications. Narrows ADR-011. |
 | ADR-021 | accepted | [Autonomous engineering program: standing authorization, approval boundaries and repository organizations](decisions/ADR-021-autonomous-engineering-program-standing-authorization-approv.md) | program | The lead session runs the DokuLab program under a standing authorization with a short operator decision list; SDKs in doku-automation, platform in doku-platform; homelab-iac stays the consumer. |
+| ADR-022 | proposed | [Plane owns the work state of program tasks; Git keeps their definition (proposal)](decisions/ADR-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d.md) | plane | Proposal: after the validated one-way sync, Plane becomes authoritative for the state of program tasks (state-policy create-only) while tasks/ keeps definition, evidence and the program block; awaiting the operator's decision. |
 
 ## External references
 
@@ -304,18 +305,19 @@ _No commit records. Generate with `harness history sync`._
 - **operations**: GUIDE-map-operations
 - **orchestration**: ADR-021, GUIDE-engineering-orchestration, M016, TASK-047
 - **overview**: DOC-project-overview
+- **ownership**: ADR-022
 - **packages**: ADR-021, ARCH-dokulab-program, M016
 - **patroni**: ADR-013, ADR-015, GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move, TASK-018, TASK-038
 - **pbs**: TASK-004
 - **performance**: INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, TASK-028
 - **phase**: ADR-004, GUIDE-map-identity, TASK-019, TASK-043
 - **plan**: INV-pve-management-bootstrap
-- **plane**: ARCH-dokulab-program, GUIDE-plane
+- **plane**: ADR-022, ARCH-dokulab-program, GUIDE-plane
 - **planning**: M000, TASK-005
 - **platform**: ARCH-platform
 - **podman**: TASK-044
 - **postgresql**: ADR-013, ADR-015, GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, TASK-018, TASK-038
-- **program**: ARCH-dokulab-program, M017, M018, M019, M020, M021, M022, TASK-049, TASK-050, TASK-051, TASK-052, TASK-053, TASK-054, TASK-055, TASK-056, TASK-057, TASK-058, TASK-059, TASK-060, TASK-061, TASK-062
+- **program**: ADR-022, ARCH-dokulab-program, M017, M018, M019, M020, M021, M022, TASK-049, TASK-050, TASK-051, TASK-052, TASK-053, TASK-054, TASK-055, TASK-056, TASK-057, TASK-058, TASK-059, TASK-060, TASK-061, TASK-062
 - **prometheus**: TASK-020
 - **proxmox**: ADR-002, ADR-010, ADR-020, GUIDE-map-infrastructure, INV-new-proxmox-cluster-inventory, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte, M015, TASK-002, TASK-013, TASK-021, TASK-028
 - **pve-core**: ADR-010, TASK-013
@@ -365,6 +367,7 @@ _No commit records. Generate with `harness history sync`._
 - **netbox**: ADR-018
 - **network**: ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte
 - **orchestration**: ADR-005
+- **plane**: ADR-022
 - **platform**: ADR-001, ADR-020, ARCH-platform
 - **program**: ADR-021, ARCH-dokulab-program
 - **proxmox**: ADR-010

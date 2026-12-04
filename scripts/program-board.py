@@ -49,7 +49,7 @@ def problems(task: dict) -> list[str]:
     if stage not in STAGES:
         out.append(f"{tid}: program.stage {stage!r} not in {list(STAGES)}")
     ci = prog.get("ci", "none")
-    if str(ci).split()[0] not in CI_STATES:
+    if not str(ci or "").split() or str(ci).split()[0] not in CI_STATES:
         out.append(f"{tid}: program.ci must start with one of {list(CI_STATES)}")
     for key in ("artifacts", "blockers"):
         if not isinstance(prog.get(key, []), list):

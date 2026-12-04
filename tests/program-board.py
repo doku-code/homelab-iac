@@ -44,6 +44,8 @@ def main():
             ({"stage": "implementation"}, "program.repo is required"),
             ({"repo": "x", "stage": "merged"}, "not in"),
             ({"repo": "x", "ci": "green"}, "program.ci"),
+            ({"repo": "x", "ci": ""}, "program.ci"),
+            ({"repo": "x", "ci": None}, "program.ci"),
             ({"repo": "x", "blockers": "one"}, "must be a list"),
             ({"repo": "x", "agent": "worker-1"}, "needs program.workspace"),
             ({"repo": "x", "owner": "me"}, "unknown program key"),

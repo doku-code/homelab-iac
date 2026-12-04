@@ -2142,6 +2142,10 @@
       },
       "backrefs": [
         {
+          "from": "ADR-022",
+          "field": "related"
+        },
+        {
           "from": "ARCH-dokulab-program",
           "field": "related"
         },
@@ -2240,6 +2244,56 @@
       ]
     },
     {
+      "id": "ADR-022",
+      "title": "Plane owns the work state of program tasks; Git keeps their definition (proposal)",
+      "summary": "Proposal: after the validated one-way sync, Plane becomes authoritative for the state of program tasks (state-policy create-only) while tasks/ keeps definition, evidence and the program block; awaiting the operator's decision.",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "decision",
+      "status": "proposed",
+      "path": "docs/decisions/ADR-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d.md",
+      "tags": [
+        "plane",
+        "program",
+        "ownership"
+      ],
+      "component": "plane",
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Plane owns the work state of program tasks; Git keeps their definition (proposal)",
+        "Context",
+        "Decision",
+        "Alternatives considered",
+        "Consequences"
+      ],
+      "relations": {
+        "related": [
+          "ADR-021",
+          "ARCH-dokulab-program",
+          "GUIDE-plane"
+        ],
+        "related_tasks": [
+          "TASK-055",
+          "TASK-056"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "TASK-056",
+          "field": "related_decisions"
+        }
+      ]
+    },
+    {
       "id": "ARCH-dokulab-program",
       "title": "DokuLab engineering program: roadmap, repositories and package registry",
       "summary": "Roadmap, repositories, package contracts, milestones, acceptance scenarios and the registry of actual repositories, packages, versions and consumers of the DokuLab program.",
@@ -2311,6 +2365,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "ADR-022",
+          "field": "related"
+        },
         {
           "from": "GUIDE-engineering-orchestration",
           "field": "related"
@@ -4229,7 +4287,12 @@
           "tests/plane.py"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "ADR-022",
+          "field": "related"
+        }
+      ]
     },
     {
       "id": "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
@@ -10669,6 +10732,10 @@
       },
       "backrefs": [
         {
+          "from": "ADR-022",
+          "field": "related_tasks"
+        },
+        {
           "from": "GUIDE-plane",
           "field": "related"
         },
@@ -10724,6 +10791,9 @@
           "ARCH-dokulab-program",
           "ADR-021"
         ],
+        "related_decisions": [
+          "ADR-022"
+        ],
         "depends_on": [
           "TASK-055"
         ],
@@ -10732,6 +10802,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "ADR-022",
+          "field": "related_tasks"
+        },
         {
           "from": "GUIDE-plane",
           "field": "related"
@@ -11112,7 +11186,8 @@
       "ADR-018",
       "ADR-019",
       "ADR-020",
-      "ADR-021"
+      "ADR-021",
+      "ADR-022"
     ],
     "guide": [
       "GUIDE-adding-a-service",
@@ -11706,6 +11781,9 @@
     "overview": [
       "DOC-project-overview"
     ],
+    "ownership": [
+      "ADR-022"
+    ],
     "packages": [
       "ADR-021",
       "ARCH-dokulab-program",
@@ -11735,6 +11813,7 @@
       "INV-pve-management-bootstrap"
     ],
     "plane": [
+      "ADR-022",
       "ARCH-dokulab-program",
       "GUIDE-plane"
     ],
@@ -11757,6 +11836,7 @@
       "TASK-038"
     ],
     "program": [
+      "ADR-022",
       "ARCH-dokulab-program",
       "M017",
       "M018",
