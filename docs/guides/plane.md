@@ -9,7 +9,7 @@ created: 2026-12-04
 updated: 2026-12-04
 tags: [guide, plane, k3s, argocd]
 topics: [plane, project-management, postgresql, minio, rabbitmq, valkey, backup, authentik]
-source_paths: [services/plane, services/argocd/apps/plane.yaml, ansible/vars/postgresql-apps.yml, ansible/vars/dns.yml, tests/plane.py]
+source_paths: [services/plane, services/plane/access.yaml, services/argocd/apps/plane.yaml, ansible/vars/postgresql-apps.yml, ansible/vars/dns.yml, tests/plane.py]
 related: [TASK-055, TASK-056, ADR-011, ADR-012, ADR-015, ADR-017, ADR-021]
 ---
 
@@ -43,11 +43,22 @@ Pins: chart `plane-ce` 1.9.2 from `https://helm.plane.so` (also `PLANE_CHART_VER
   which Kubernetes refuses. As hooks they are deleted and created again at every sync. `Sync` rather than
   `PreSync`, because the Jobs read the chart's ConfigMaps, which exist only once the sync phase has applied them.
   The annotations go on the Jobs alone: the chart's own `api.annotations` would also mark the api Deployment.
+  Both are bounded (`activeDeadlineSeconds: 900`, `backoffLimit` 3 and 2), so a stuck hook fails the sync instead
+  of holding it.
+- **The bucket Job's script is replaced.** The chart's ends with `exit 0` whatever happened and grants anonymous
+  download (anyone who reaches `/uploads` could list and read every attachment). Ours waits for MinIO (60 × 5 s),
+  runs `mc mb --ignore-existing`, sets `mc anonymous set none` and fails on any error. Plane hands out files through
+  presigned URLs only.
 - Resources of Valkey, RabbitMQ, MinIO and the two Jobs.
 - The route: the chart's IngressRoute on `websecure` gets `tls: {}` (the wildcard certificate of the default TLS
   store) and the LAN-only middleware `admin-lan` (`services/plane/access.yaml`) on every path. `ssl.externalTermination`
   makes Plane write `https://plane.doku-lab.net` addresses. MinIO is served under `/uploads` on the same name; the
   MinIO and RabbitMQ consoles have no route.
+
+Network policies (`services/plane/access.yaml`, enforced by Cilium) deny all incoming connections to the namespace's
+pods except from pods of the same namespace and from Traefik (`kube-system`, `app.kubernetes.io/name: traefik`) to
+web, space, admin and live on 3000, api on 8000 and MinIO on 9000. Valkey, RabbitMQ, the workers and the Jobs admit
+nothing from outside the namespace. Outgoing traffic is not restricted.
 
 `plane.doku-lab.net` answers with the cluster's ingress (`ansible/vars/dns.yml`).
 
@@ -62,7 +73,9 @@ route is LAN-only instead. Revisit this if Plane adds OIDC to the Community Edit
 
 ## Deployment
 
-1. Values in the store, generated if missing (never replaced, never printed):
+1. Values in the store, generated if missing (never replaced, never printed). **This comes first:** the role's check
+   in `make postgresql-configure` requires the password of every application listed in
+   `ansible/vars/postgresql-apps.yml`, so once `plane` is on `main` that run fails until `PG_APP_PLANE_PASSWORD` exists.
    `make plane-secrets-init PLANE_SECRETS_INIT_APPROVED=yes` (`PG_APP_PLANE_PASSWORD` at `/postgresql`;
    `PLANE_SECRET_KEY`, `PLANE_LIVE_SERVER_SECRET_KEY`, `PLANE_MINIO_ROOT_PASSWORD`, `PLANE_RABBITMQ_PASSWORD` at `/plane`).
 2. Database and role: `scripts/secrets.py run /postgresql -- make postgresql-configure POSTGRESQL_CONFIGURE_APPROVED=yes`.
@@ -74,6 +87,12 @@ route is LAN-only instead. Revisit this if Plane adds OIDC to the Community Edit
 4. **First administrator (operator's step):** open `https://plane.doku-lab.net/god-mode/` at once and sign up: the
    first account to sign up there becomes the instance administrator. Then create the workspace and turn off open
    sign-up in the instance settings.
+5. **Checks once after the first deployment:**
+   - upload an attachment to a work item and open it again (presigned upload and download through `/uploads`), and
+     check that `https://plane.doku-lab.net/uploads/` without a signature is refused (no anonymous listing);
+   - the worker's memory: Celery starts as many processes as the node has CPUs (Plane sets no concurrency and the
+     chart passes no extra environment). Compare `kubectl --context doku-lab -n plane top pod` for `plane-worker-wl`
+     with its 1 GiB limit; if it is near, patch the worker's command in the kustomization to add `--concurrency=2`.
 
 The chart fails to render if a Secret name is removed (`env.requireExplicitSecrets: true` and empty keys in Git),
 so it can never fall back to its public example keys. `make plane-check` runs the offline test.
@@ -85,16 +104,24 @@ Nothing is backed up automatically yet (database backups are M012). What to keep
 - **Database `plane`.** It is covered by the full dump of the cluster that `make postgresql-upgrade` takes. On its own:
   `scripts/secrets.py run /postgresql -- sh -c 'PGPASSWORD="$PG_APP_PLANE_PASSWORD" pg_dump -Fc -d "postgresql://plane@192.168.0.60:5432/plane?sslmode=require" -f .local/postgresql-backups/plane-$(date +%F).dump'`,
   then copy the file to TrueNAS. Restore with `pg_restore --clean --if-exists -d …` into the empty database, Plane stopped.
-- **The `uploads` bucket.** `kubectl --context doku-lab -n plane port-forward svc/plane-minio 9000` and, with the
-  root credentials from `/plane` (user `plane`, `PLANE_MINIO_ROOT_PASSWORD`), `mc mirror plane/uploads <backup dir>`;
-  restore with `mc mirror` the other way. The volume is also a plain directory on `storage-01` under
+- **The `uploads` bucket**, through MinIO's API (not the volume: MinIO stores each object as `xl.meta` and parts,
+  not as a plain file tree). In one shell `kubectl --context doku-lab -n plane port-forward svc/plane-minio 9000`, in
+  another:
+
+  ```sh
+  scripts/secrets.py run /plane -- sh -c 'mc alias set plane http://localhost:9000 plane "$PLANE_MINIO_ROOT_PASSWORD"'
+  mc mirror plane/uploads <backup dir>/plane-uploads-$(date +%F)
+  mc alias remove plane   # the alias keeps the root password in ~/.mc/config.json
+  ```
+
+  Restore with `mc mirror <backup dir>/… plane/uploads` (not verified). The volume itself stays on `storage-01` under
   `/srv/k3s/plane/` (the `nvme-shared` class retains it when the claim is deleted).
 - **The keys** `SECRET_KEY` and `LIVE_SERVER_SECRET_KEY` (`PLANE_SECRET_KEY`, `PLANE_LIVE_SERVER_SECRET_KEY` at
   `/plane`, part of the store's own backup). `SECRET_KEY` encrypts settings stored in the database (SMTP password,
   OAuth secrets): never rotate it, and restore a dump only together with the key it was taken with.
 - Valkey and RabbitMQ hold nothing to keep.
 
-A restore test is still to be recorded (TASK-055).
+Neither restore (database nor bucket) is verified yet; the restore test is still to be recorded (TASK-055).
 
 ## Operating notes
 
@@ -102,6 +129,10 @@ A restore test is still to be recorded (TASK-055).
   migrator hook again.
 - The shared cluster runs PostgreSQL 18; Plane documents PostgreSQL 15 and has not been seen tested on 18 (its
   Django 5.2 needs 14 or newer). Watch the migrator Job's log on the first sync.
-- The bucket Job creates `uploads` and sets anonymous download on it, as the chart does; the route keeps it LAN-only.
-- Valkey has no password (the chart has no option for one); only pods in the namespace use it.
+- Valkey has no password (the chart has no option for one); the network policies admit only the namespace's own pods.
+- Valkey and RabbitMQ keep their volumes on `local-path`, on the node where they first started: if that node is lost
+  or drained for good, their pods stay Pending. Their data is transient, so delete the claim and the pod and let the
+  StatefulSet create both again on another node, e.g.
+  `kubectl --context doku-lab -n plane delete pvc pvc-plane-redis-vol-plane-redis-wl-0 && kubectl --context doku-lab -n plane delete pod plane-redis-wl-0`
+  (RabbitMQ: `pvc-plane-rabbitmq-vol-plane-rabbitmq-wl-0`, `plane-rabbitmq-wl-0`). Queued jobs are lost, nothing else.
 - Images are pulled with `IfNotPresent` (tags are pinned), so a restart does not depend on `artifacts.plane.so`.

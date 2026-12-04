@@ -83,6 +83,11 @@ Guide: [Plane](../docs/guides/plane.md).
   `make plane-secrets` into the Secret `plane-app-env` (`app_env_existingSecret`). All five Secrets are existing
   Secrets; `env.requireExplicitSecrets: true` with empty keys in Git; the chart renders no Secret.
 - Valkey and RabbitMQ bundled on `local-path` (transient), MinIO bundled on `nvme-shared` (10 GiB). No Garage.
+- Review round 1: the bucket Job's script is replaced (waits for MinIO, `mc mb --ignore-existing`,
+  `mc anonymous set none`, fails on error; the chart granted anonymous download and always exited 0); both hook
+  Jobs are bounded (`activeDeadlineSeconds: 900`); network policies deny ingress except within the namespace and
+  from Traefik to web/space/admin/live:3000, api:8000, MinIO:9000. Celery concurrency is not configurable in Plane or
+  the chart: checked after deployment (guide).
 - Route: the chart's IngressRoute on `websecure`, patched with `tls: {}` and the `admin-lan` middleware on every
   path; DNS `plane.doku-lab.net` answers 192.168.0.45.
 - **Exception to ADR-017**: Plane CE has no OIDC or SAML (paid plans), so local Plane accounts only, no blueprint,

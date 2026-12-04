@@ -1811,8 +1811,8 @@ PLANE_DATABASE_HOST := 192.168.0.60:5432
 
 .PHONY: plane-check plane-secrets-init plane-secrets plane-deploy
 
-# Offline: renders the kustomization (pinned chart and patches; needs the chart download) and runs plane-secrets
-# against a stand-in kubectl.
+# No cluster and no secret store: needs helm, kubectl (its kustomize) and the download of the pinned chart from
+# helm.plane.so; renders the kustomization and runs plane-secrets against a stand-in kubectl.
 plane-check:
 	$(VENV)/bin/python tests/plane.py
 

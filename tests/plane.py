@@ -171,8 +171,16 @@ def rendered():
         annotations = job["metadata"].get("annotations", {})
         assert annotations.get("argocd.argoproj.io/hook") == "Sync", name
         assert annotations.get("argocd.argoproj.io/hook-delete-policy") == "BeforeHookCreation", name
+        assert 0 < job["spec"]["activeDeadlineSeconds"] <= 900 and job["spec"]["backoffLimit"] <= 3, f"{name}: a hook cannot hold the sync"
     (migrator,) = jobs["plane-api-migrate-1"]["spec"]["template"]["spec"]["containers"]
     assert migrator["command"] == ["./bin/docker-entrypoint-migrator.sh"]
+    # The bucket: no anonymous access (Plane serves files by presigned URL), and a failure fails the Job.
+    (bucket,) = jobs["plane-minio-bucket-1"]["spec"]["template"]["spec"]["containers"]
+    script = "\n".join(bucket["command"] + bucket["args"])
+    assert not re.search(r"anonymous set (download|public|upload)|policy set", script), "the uploads are not readable without an account"
+    assert "mc anonymous set none" in script and "mc mb --ignore-existing" in script
+    assert "set -eu" in script and "exit 0" not in script, "an error fails the Job"
+    assert re.search(r"until /usr/bin/mc alias set .*\n(.*\n)*.*-ge 60 \].*exit 1", script), "waits for MinIO, bounded"
     for name, deployment in deployments.items():
         assert "argocd.argoproj.io/hook" not in deployment["metadata"].get("annotations", {}), f"{name} stays a tracked resource"
 
@@ -195,6 +203,61 @@ def rendered():
     config = by("ConfigMap")["plane-app-vars"]["data"]
     assert config["WEB_URL"] == f"https://{HOST}" and config["DEBUG"] == "0"
     assert ("Namespace", NAMESPACE) in {(d["kind"], d["metadata"]["name"]) for d in docs}
+    network_policies(docs)
+
+
+def selects(selector, labels):
+    """Kubernetes label-selector semantics for matchLabels and the In operator (all the policies here use)."""
+    if any(labels.get(k) != v for k, v in (selector.get("matchLabels") or {}).items()):
+        return False
+    for expression in selector.get("matchExpressions") or []:
+        assert expression["operator"] == "In", expression
+        if labels.get(expression["key"]) not in expression["values"]:
+            return False
+    return True
+
+
+def admitted(policies, pod_labels, source_namespace, source_labels):
+    """Ports on which a pod of the namespace admits a source under these policies ("all" for every port)."""
+    selecting = [p for p in policies if selects(p["spec"]["podSelector"], pod_labels)]
+    assert selecting, f"{pod_labels}: no policy selects this pod"
+    ports = set()
+    for policy in selecting:
+        for rule in policy["spec"].get("ingress", []):
+            for peer in rule.get("from", []):
+                assert "ipBlock" not in peer, "no address-based exceptions"
+                if "namespaceSelector" in peer:
+                    namespace_ok = selects(peer["namespaceSelector"], {"kubernetes.io/metadata.name": source_namespace})
+                else:
+                    namespace_ok = source_namespace == NAMESPACE
+                if namespace_ok and selects(peer.get("podSelector", {}), source_labels):
+                    ports |= {p["port"] for p in rule["ports"]} if rule.get("ports") else {"all"}
+    return ports
+
+
+def network_policies(docs):
+    policies = [d for d in docs if d["kind"] == "NetworkPolicy"]
+    deny = [p for p in policies if p["spec"]["podSelector"] == {} and not p["spec"].get("ingress")]
+    assert deny and all(p["spec"]["policyTypes"] == ["Ingress"] for p in policies), "default deny for ingress"
+    pods = {d["metadata"]["name"]: d["spec"]["template"]["metadata"].get("labels", {})
+            for d in docs if d["kind"] in ("Deployment", "StatefulSet", "Job")}
+    traefik = ("kube-system", {"app.kubernetes.io/name": "traefik", "app.kubernetes.io/instance": "traefik-kube-system"})
+    others = [("kube-system", {"k8s-app": "kube-dns"}), ("homepage", {"app.kubernetes.io/name": "homepage"}),
+              ("windmill", {"app": "windmill-workers"}), ("default", {})]
+    expected = {"plane-web-wl": {3000}, "plane-space-wl": {3000}, "plane-admin-wl": {3000}, "plane-live-wl": {3000},
+                "plane-api-wl": {8000}, "plane-minio-wl": {9000}}
+    for name, labels in pods.items():
+        assert admitted(policies, labels, NAMESPACE, {"app.name": "plane-plane-api"}) == {"all"}, f"{name}: Plane's own pods connect"
+        # Valkey, RabbitMQ, the workers and the Jobs (the PostgreSQL clients apart from api) admit nothing from outside.
+        assert admitted(policies, labels, *traefik) == expected.get(name, set()), f"{name}: Traefik on the service port only"
+        for source in others:
+            assert admitted(policies, labels, *source) == set(), f"{name}: {source[0]} cannot connect"
+    assert {"plane-redis-wl", "plane-rabbitmq-wl", "plane-worker-wl", "plane-beat-worker-wl", "plane-api-migrate-1"} <= set(pods)
+    services = {d["metadata"]["name"]: d["spec"] for d in docs if d["kind"] == "Service"}
+    for name, ports in expected.items():
+        service = services[name.removesuffix("-wl")]
+        assert ports == {p["targetPort"] for p in service["ports"]} & ports, f"{name}: the admitted port is the service's"
+        assert selects({"matchLabels": service["selector"]}, pods[name]), name
 
 
 def explicit_secrets():
@@ -287,8 +350,9 @@ def main():
     documentation()
     print(f"PASS: Plane {VERSION} (chart plane-ce {make_var('PLANE_CHART_VERSION')}) rendered through kustomize: one replica each, "
           "resources on every container within 2 GiB requested, no Secret and no public default key, every credential by "
-          "reference, shared PostgreSQL with sslmode=require, MinIO on nvme-shared, migrator and bucket Jobs as Sync hooks "
-          "(BeforeHookCreation), LAN-only route on websecure with the wildcard certificate; plane-secrets writes five Secrets "
+          "reference, shared PostgreSQL with sslmode=require, MinIO on nvme-shared, migrator and bucket Jobs as bounded Sync "
+          "hooks (BeforeHookCreation), bucket without anonymous access, ingress denied except within the namespace and "
+          "from Traefik on the service ports, LAN-only route on websecure with the wildcard certificate; plane-secrets writes five Secrets "
           "without printing a value")
 
 
