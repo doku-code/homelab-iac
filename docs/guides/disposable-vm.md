@@ -1,0 +1,122 @@
+---
+id: GUIDE-disposable-vm
+title: "Disposable VM: one command for a verified, monitored Linux VM on pve-lab, and its removal"
+summary: "How make disposable-vm-up|down|list|check claim a NetBox slot, plan and guard one VM, apply, configure and verify it, and remove it again; exit codes, state, guards and recovery."
+type: guide
+status: current
+importance: 3
+created: 2026-12-04
+updated: 2026-12-04
+tags: [guide, disposable-vm, opentofu, ansible, netbox]
+topics: [disposable-vm, leases, plan-guard, pve-lab, monitoring, teardown]
+source_paths: [scripts/disposable-vm.py, ansible/playbooks/configure-disposable-vm.yml, terraform/stacks/disposable-vm/README.md, tests/disposable-vm.py, tests/fixtures/disposable-vm, Makefile]
+related: [TASK-058, TASK-061, ADR-005, ADR-008, ADR-016, ADR-021]
+---
+
+# Disposable VM
+
+The first operational workflow of the program (TASK-058): a person or an agent at the operator workstation gets
+a Debian 13 VM on `pve-lab` that is configured, monitored and verified, in one command, and removes it with
+another. Nothing about it is permanent: four fixed slots, a lease in NetBox, a state per lease on the workstation.
+
+## Commands
+
+```sh
+make disposable-vm-up   DISPOSABLE_VM_APPROVED=yes DISPOSABLE_OWNER=<who> [DISPOSABLE_SIZE=small|medium] [DISPOSABLE_TTL=24h] [DISPOSABLE_KEEP_ON_FAILURE=yes]
+make disposable-vm-down DISPOSABLE_VM_APPROVED=yes DISPOSABLE_NAME=lab-disp-0N [DISPOSABLE_OWNER=<who>]
+make disposable-vm-list                      # leases in NetBox and lease directories on this workstation
+make disposable-vm-check                     # offline: tests/disposable-vm.py and the playbook syntax check
+```
+
+`up`, `down` and `list` wrap `scripts/disposable-vm.py` in `doku-secrets run` (`/pve-management /netbox` for up and
+down, `/netbox` for list): the Proxmox token and the NetBox token exist only in that process's environment. They
+are never on a command line, in a file or in the output; the script never calls `scripts/secrets.py`. The result
+is one JSON document on stdout (name, vmid, node, address, lease, owner, expires, plan SHA256, checks, status,
+exit code); the log goes to stderr.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | done and verified |
+| 1 | a tool failed (OpenTofu, Ansible, doku-netbox) |
+| 2 | refused by a guard: input, preflight, plan policy, ownership |
+| 3 | conflict: the lock is held, no slot or the lease was lost, the slot's VMID exists, an unarchived lease directory |
+| 4 | verification failed (after up or after down) |
+
+When `up` fails after the lease, it tears down what it created (guarded destroy if anything was applied, then the
+lease release) and reports the outcome under `teardown`; `DISPOSABLE_KEEP_ON_FAILURE=yes` keeps the VM, the lease
+and the directory for inspection, to be removed later with `disposable-vm-down`.
+
+## Slots and sizes
+
+| Slot | VMID | Address |
+|---|---|---|
+| lab-disp-01 | 901 | 192.168.0.241 |
+| lab-disp-02 | 902 | 192.168.0.242 |
+| lab-disp-03 | 903 | 192.168.0.243 |
+| lab-disp-04 | 904 | 192.168.0.244 |
+
+`pve-lab` only; `small` is 1 core, 1 GiB, 8 GB, `medium` 2 cores, 2 GiB, 16 GB. The image is the Debian 13 cloud
+image already in `pve-lab` `local:import` (the newest `…debian-13-genericcloud-amd64….qcow2`, or `DISPOSABLE_IMAGE_ID`);
+nothing is downloaded. No DNS name in v1: use the address.
+
+## What `up` does
+
+1. Takes `.local/disposable/.lock` (flock; another run waits up to five minutes, then exit 3).
+2. Preflight, read-only through the Proxmox API: `pve-lab` online, enough free memory (VM plus 1 GiB), the image
+   present, at least one slot VMID free.
+3. `doku-netbox lease acquire --role disposable --owner … --ttl …`: the slot's address becomes `active`, its VM
+   record `active` with the lease fields. The lease must match the slot table above, and its VMID must not exist.
+4. Creates `.local/disposable/<name>/` (0700) with `lease.json` and `disposable.tfvars.json` (0600), and releases the
+   claim lock; the rest of the run holds the slot's own lock.
+5. `tofu init` with `TF_DATA_DIR` and `-backend-config=path=` in that directory, `tofu plan -out up.tfplan`.
+6. Records the plan's SHA256, then the **policy guard** on `tofu show -json`: exactly one managed resource, a
+   `proxmox_virtual_environment_vm` with action `create`, node `pve-lab`, the lease's VMID, name and address, tag
+   `disposable`, the lease id in the description; anything else (update, replace, a second VM, another resource,
+   a data source that writes) is exit 2. Then `doku-netbox allocation-check --plan-json`.
+7. Re-checks the SHA256 and applies exactly that plan file.
+8. Pins the host key (`scripts/pin-guest-hostkey.sh`: network key and on-disk key must agree), writes the root's
+   `ansible_inventory` output and runs `configure-disposable-vm.yml` (`headless_baseline`, `alloy_agent` with
+   `alloy_agent_external_labels: {lifecycle: disposable}`, key-only SSH) with strict host key checking.
+9. Verifies: VM running and the guest agent reporting the address; SSH with the pinned key (hostname, `cloud-init
+   status` done, `qemu-guest-agent`, `systemd-timesyncd`, `alloy`, `ssh` active); `node_load1{instance="<name>"}`
+   in VictoriaMetrics within three minutes; the lease active in NetBox.
+
+## What `down` does
+
+1. Ownership guards, all of which must hold, or exit 2 before anything is planned: the name is one of the four
+   slots; `.local/disposable/<name>/lease.json` exists and matches the slot table (and `DISPOSABLE_OWNER`, if given);
+   the live VM is on `pve-lab`, has the slot's name and VMID (901–904), the `disposable` tag and the lease id in its
+   description. A VM that is absent while the state still holds it is refused too (resolve by hand).
+2. `tofu plan -destroy -out down.tfplan`, guarded to exactly one `delete` of that VM, SHA256 recorded and re-checked,
+   applied.
+3. `ssh-keygen -R <address>`, `doku-netbox lease release <name> --lease-id <id>` (record offline, address reserved,
+   nothing deleted in NetBox).
+4. Verifies: state empty, VMID absent, no `vm-<id>-*` volume on any image storage of `pve-lab`, no lease on the
+   slot in NetBox, and no `node_load1` sample of the VM in the last scrape interval two intervals after the destroy.
+5. Moves the lease directory to `.local/disposable/archive/<name>-<timestamp>/`.
+
+Destroying the workflow's own VM once these guards pass is routine under ADR-021 (disposable sandbox resources).
+It never touches a VM the guards do not identify as its own.
+
+## State and recovery
+
+- Everything local lives in `.local/disposable/` (git-ignored): one directory per active lease with its state,
+  plan files, plan JSON, SHA256 files and inventory, plus `archive/`. The workstation is the only place that runs
+  the workflow in v1 (ADR-008); running it from `deploy-runner-01` is an operator decision for later.
+- A run that died midway: `make disposable-vm-list` shows the NetBox lease and the local directory; `disposable-vm-down`
+  removes the VM and releases the lease. If the VM never got created, `down` releases the lease and archives the
+  directory without a destroy.
+- A lease directory whose lease NetBox no longer holds makes `up` of that slot exit 3; archive it by hand after
+  checking that no VM 90N exists.
+- Monitoring: the series carry `lifecycle="disposable"`, so `HostSilent` does not fire once the VM is gone.
+
+## Files
+
+- `scripts/disposable-vm.py`: the orchestrator. The Proxmox client sends GET requests only, with verified TLS
+  (`PVE_CA_FILE` for a private CA). Overrides: `DISPOSABLE_PVE_ENDPOINT` (default `https://192.168.0.16:8006/`),
+  `DISPOSABLE_METRICS_URL` (default `http://192.168.0.55:8428`), `KNOWN_HOSTS`, `DISPOSABLE_IMAGE_ID`, `TOFU`.
+- `terraform/stacks/disposable-vm/`: the root (contract in its README).
+- `ansible/playbooks/configure-disposable-vm.yml`: the configuration.
+- `tests/disposable-vm.py` and `tests/fixtures/disposable-vm/`: plan-guard fixtures, the workflow against a fake
+  Proxmox, doku-netbox, OpenTofu and SSH, ownership refusals, exit codes, the lock, Make guards, no secret on any
+  command line or output.
