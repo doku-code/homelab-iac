@@ -38,8 +38,9 @@ make setup-controller
 ```
 
 `make setup-controller` also installs the DokuLab packages listed in `requirements-doku.txt` (today
-`doku-secrets`, the secret-store client) from the `doku-automation` Forgejo package registry, which allows anonymous
-reads, so no token is needed. They are pinned to an exact version and to the sha256 of the published wheel and sdist,
+`doku-secrets`, the secret-store client, and `doku-netbox`, the NetBox reconciliation that `scripts/netbox-sync.py`
+runs on) from the `doku-automation` Forgejo package registry, which allows anonymous reads, so no token is needed.
+They are pinned to an exact version and to the sha256 of the published wheel and sdist,
 and installed with `--require-hashes --no-deps`, so a file that differs from the release is refused. The registry is the
 only index in that file (`--index-url`). Never install a `doku-*` package with `--extra-index-url` or from
 `requirements-controller.txt`: pip takes the highest version from every index it is given, including a name squatted
