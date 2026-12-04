@@ -195,6 +195,7 @@ class World:
         self.acquire_codes = []  # exit codes of the next acquires, then 0
         self.acquire_output = None
         self.show_missing = False  # an older doku-netbox without `lease show`
+        self.now_iso = "2026-12-04T12:00:00Z"  # NetBox's clock; the fixture lease expires 2026-12-05T12:00:00Z
         self.lease = dict(LEASE)
         self.up_plan = fixture("accept-create.json")
         self.down_plan = fixture("accept-delete.json")
@@ -262,15 +263,19 @@ class World:
         if args[:2] == ["lease", "show"]:
             if self.show_missing:
                 return 2, ""
-            entry = self.leases.get(args[2], {"name": args[2], "state": "reserved", "lease_id": None})
-            return 0, json.dumps(entry)
+            entry = self.leases.get(args[2])
+            return 0, json.dumps(self.with_state(entry) if entry else {"name": args[2], "state": "free", "lease_id": None})
         if args[:2] == ["lease", "list"]:
-            return 0, json.dumps(list(self.leases.values()))
+            return 0, json.dumps([self.with_state(e) for e in self.leases.values()])
         if args[0] == "allocation-check":
             assert args[1] == "--plan-json" and Path(args[2]).is_file()
             self.hooks.get("allocation-check", lambda: None)()
             return 0, ""
         raise AssertionError(args)
+
+    def with_state(self, entry):
+        # As doku-netbox 0.2.0: a lease past its expiry reports "expired" with the same lease id.
+        return {**entry, "state": "expired" if entry["expires"] < self.now_iso else "leased"}
 
     def tofu(self, args, env):
         assert env["TF_DATA_DIR"].startswith(str(self.base / "state" / self.lease["name"]))
@@ -417,6 +422,17 @@ def test_up_and_down():
         assert ["doku-netbox", "lease", "list"] in w.commands("doku-netbox")
         assert run(w, "down", "--name", "lab-disp-02")[0] == 0
 
+    # A lease past its expiry is still ours (same lease id): down removes the VM, with `lease show` and with the
+    # `lease list` fallback.
+    for missing in (False, True):
+        with world() as w:
+            w.show_missing = missing
+            assert run(w, "up", "--owner", "fixture-owner")[0] == 0
+            w.now_iso = "2026-12-06T00:00:00Z"
+            code, result = run(w, "down", "--name", "lab-disp-02")
+            assert code == 0, result
+            assert w.applies() == ["up.tfplan", "down.tfplan"] and 902 not in w.proxmox.vm and not w.leases
+
 
 def test_up_refusals_and_failures():
     # Preflight refusals: nothing claimed, nothing planned.
@@ -516,8 +532,16 @@ def test_up_refusals_and_failures():
     with world() as w:
         w.hooks["allocation-check"] = lambda: w.leases["lab-disp-02"].update(lease_id="stolen-lease-0000")
         code, result = run(w, "up", "--owner", "fixture-owner")
-        assert code == 3 and "no longer holds" in result["error"] and not w.applies(), result
+        assert code == 3 and "does not hold" in result["error"] and not w.applies(), result
         assert result["teardown"]["status"] == "failed" and w.leases["lab-disp-02"]["lease_id"] == "stolen-lease-0000"
+
+    # The lease expired between the guard and the apply: a create needs state "leased", so nothing is applied (exit 3);
+    # the expired lease is still ours and goes back.
+    with world() as w:
+        w.hooks["allocation-check"] = lambda: setattr(w, "now_iso", "2026-12-06T00:00:00Z")
+        code, result = run(w, "up", "--owner", "fixture-owner")
+        assert code == 3 and "state 'expired'" in result["error"] and not w.applies(), result
+        assert result["teardown"]["status"] == "ok" and not w.leases
 
     # Tool failures after the apply (Proxmox API error, malformed inventory): exit 1 with JSON, torn down.
     for setup in (lambda w: w.proxmox.fail.update(vm_status=urllib.error.HTTPError("u", 500, "Internal", {}, None)),
@@ -604,6 +628,14 @@ def test_down_refusals():
             assert code == 2 and "plan refused" in result["error"] and reason in result["error"], (name, result)
             assert not w.applies() and 902 in w.proxmox.vm and "lab-disp-02" in w.leases
         w.down_plan = fixture("accept-delete.json")
+        # Any state but leased/expired is refused even with our lease id (fake answers through `lease show`).
+        real_netbox = w.netbox
+        for state in ("free", "missing", "inconsistent"):
+            w.netbox = lambda args, state=state: (0, json.dumps({**LEASE, "state": state})) if args[:2] == ["lease", "show"] else real_netbox(args)
+            w.calls.clear()
+            code, result = run(w, "down", "--name", "lab-disp-02")
+            assert code == 3 and not w.applies() and 902 in w.proxmox.vm, (state, result)
+        w.netbox = real_netbox
         # NetBox no longer holds our lease: the destroy is not applied (exit 3).
         w.leases["lab-disp-02"]["lease_id"] = "stolen-lease-0000"
         w.calls.clear()

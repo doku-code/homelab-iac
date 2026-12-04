@@ -57,6 +57,9 @@ MEMORY_HEADROOM = 1024 ** 3  # free memory the node keeps after the VM starts
 METRICS_WAIT = 180
 SCRAPE_INTERVAL = 60  # alloy_agent_scrape_interval
 SSH_USER = "debian"
+# doku-netbox lease states (free, leased, expired, missing, inconsistent): what an apply accepts for our lease id.
+CREATE_STATES = ("leased",)
+DESTROY_STATES = ("leased", "expired")
 ACQUIRE_ATTEMPTS = 3  # doku-netbox exit 3 (slot taken meanwhile) is retried; any other failure is not
 # What a malformed answer from a tool or an API raises: turned into a Failure at the boundaries, never a traceback.
 TOOL_ERRORS = (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError)
@@ -466,16 +469,18 @@ class Workflow:
         matches = [e for e in self.leases() if isinstance(e, dict) and e.get("name") == name]
         return matches[0] if len(matches) == 1 else None
 
-    def confirm_lease(self, lease):
-        """Right before an apply: NetBox still holds this slot under our lease id, or exit 3."""
+    def confirm_lease(self, lease, states=CREATE_STATES):
+        """Right before an apply: NetBox holds this slot under our lease id in one of `states`, or exit 3.
+        Ownership is the lease id; expiry only marks a slot for reclaim, so a destroy accepts "expired" too."""
         entry = self.lease_entry(lease["name"])
-        if not entry or entry.get("state") != "leased" or entry.get("lease_id") != lease["lease_id"]:
-            raise Failure(EXIT_CONFLICT, f"NetBox no longer holds {lease['name']} under lease {lease['lease_id']}: not applied")
+        if not entry or entry.get("state") not in states or entry.get("lease_id") != lease["lease_id"]:
+            raise Failure(EXIT_CONFLICT, f"NetBox does not hold {lease['name']} under lease {lease['lease_id']} "
+                                         f"(state {entry.get('state') if entry else None!r}, needs {'/'.join(states)}): not applied")
         return True
 
-    def ready_to_apply(self, lease, plan_name, digest):
+    def ready_to_apply(self, lease, plan_name, digest, states=CREATE_STATES):
         """Right before an apply: the lease is still ours and the plan file is the one that was guarded."""
-        self.confirm_lease(lease)
+        self.confirm_lease(lease, states)
         if sha256(self.lease_dir(lease["name"]) / plan_name) != digest:
             raise Failure(EXIT_GUARD, f"{plan_name} changed after the guard: not applied")
 
@@ -612,7 +617,7 @@ class Workflow:
                 self.tofu(name, "plan", "-destroy", "-input=false",
                           f"-var-file={self.lease_dir(name) / 'disposable.tfvars.json'}", f"-out={plan}")
                 result["plan_sha256"] = digest = self.guard_plan(lease, plan, "delete")
-                self.ready_to_apply(lease, "down.tfplan", digest)
+                self.ready_to_apply(lease, "down.tfplan", digest, DESTROY_STATES)
                 self.tofu(name, "apply", "-input=false", str(plan))
             destroyed = self.d.clock()
             result["checks"]["known_hosts_cleaned"] = self.forget_host_key(host(lease["address"]))

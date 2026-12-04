@@ -97,8 +97,9 @@ nothing is downloaded. No DNS name in v1: use the address.
    the live VM is on `pve-lab`, has the slot's name and VMID (901–904), the `disposable` tag and the lease id in its
    description. A VM that is absent while the state still holds it is refused too (resolve by hand).
 2. `tofu plan -destroy -out down.tfplan`, guarded to exactly one `delete` of that VM (judged by its values before
-   the destroy), the lease confirmed in NetBox as for up (exit 3 otherwise: a VM whose lease NetBox no longer holds
-   is resolved by hand), SHA256 recorded and re-checked, applied.
+   the destroy), the lease confirmed in NetBox: our lease id in state `leased` or `expired` (ownership is the lease
+   id, expiry only marks the slot for reclaim; up's apply needs `leased`). Any other answer is exit 3 and a VM whose
+   lease NetBox no longer holds is resolved by hand. SHA256 recorded and re-checked, applied.
 3. `ssh-keygen -R <address>` (a failure is a failed check), `doku-netbox lease release <name> --lease-id <id>` (record offline, address reserved,
    nothing deleted in NetBox).
 4. Verifies: state empty, VMID absent, no `vm-<id>-*` volume on any image storage of `pve-lab`, no lease on the
