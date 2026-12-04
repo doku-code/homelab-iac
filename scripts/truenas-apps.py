@@ -111,7 +111,9 @@ def differences(wanted, live, path=""):
 
 
 def shown(path, value, secret_paths):
-    if path in secret_paths:
+    # A difference can land on the parent of a secret (a list of another length, a key missing on one side): the
+    # whole value is then hidden, since it would carry the secret inside.
+    if any(secret == path or secret.startswith((path + ".", path + "[")) for secret in secret_paths):
         return "<secret>"
     text = json.dumps(value)
     return text if len(text) <= 100 else text[:97] + "…"

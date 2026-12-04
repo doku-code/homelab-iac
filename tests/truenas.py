@@ -270,6 +270,18 @@ def main():
     assert hidden == {"services.vpn.environment[1]", "plex.claim_token"}
     assert [apps.shown(path, value, hidden) for path, value, _ in listed] == ["<secret>", '"example/vpn:1.2.4"']
     assert not list(apps.differences(live, live))
+    # A list of another length, or a key missing on one side, is reported at the parent path: hidden as a whole
+    # when a secret lives below it (the whole list would otherwise be printed, secret included).
+    longer = apps.render(template, set())
+    longer["services"]["vpn"]["environment"].append("EXTRA=1")
+    listed = list(apps.differences(longer, live))
+    assert [path for path, _, _ in listed] == ["services.vpn.environment"], listed
+    assert all(apps.shown(path, side, hidden) == "<secret>" for path, one, other in listed for side in (one, other))
+    gone = apps.render(template, set())
+    del gone["services"]["vpn"]["environment"]
+    listed = list(apps.differences(gone, live))
+    assert [apps.shown(path, other, hidden) for path, _, other in listed] == ["<secret>"], listed
+    assert "synthetic" not in json.dumps([apps.shown(p, v, hidden) for p, a, b in listed for v in (a, b)])
 
     # The gates: nothing is applied without the approval, and a key is needed before any connection.
     script = [sys.executable, str(ROOT / "scripts/truenas-apps.py")]
