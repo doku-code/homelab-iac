@@ -8,6 +8,11 @@
       "/^services/argocd/apps/[^/]+\\.yaml$/"
     ]
   },
+  "kubernetes": {
+    "managerFilePatterns": [
+      "/^services/.+\\.yaml$/"
+    ]
+  },
   "customManagers": [
     {
       "customType": "regex",
@@ -23,7 +28,18 @@
   ],
   "packageRules": [
     {
-      "description": "OpenTofu roots (lock files on registry.opentofu.org) and the shared module: providers and modules from the OpenTofu registry",
+      "description": "Plain manifests only: Argo CD applications and Helm values belong to the argocd and helm-values managers",
+      "matchManagers": [
+        "kubernetes"
+      ],
+      "matchFileNames": [
+        "services/argocd/apps/**",
+        "**/values.yaml"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "OpenTofu roots (lock files on registry.opentofu.org): providers and modules from the OpenTofu registry",
       "matchFileNames": [
         "terraform/stacks/authentik/**",
         "terraform/stacks/ci-disposable/**",
@@ -39,8 +55,7 @@
         "terraform/stacks/postgresql/**",
         "terraform/stacks/pve-management-control/**",
         "terraform/stacks/storage/**",
-        "terraform/stacks/vaultwarden/**",
-        "terraform/modules/**"
+        "terraform/stacks/vaultwarden/**"
       ],
       "matchDatasources": [
         "terraform-provider",
@@ -51,7 +66,7 @@
       ]
     },
     {
-      "description": "One pull request for the Proxmox provider across the OpenTofu roots and the shared module, whose pins must stay equal",
+      "description": "One pull request for the Proxmox provider across the OpenTofu roots",
       "matchFileNames": [
         "terraform/stacks/authentik/**",
         "terraform/stacks/ci-disposable/**",
@@ -67,13 +82,29 @@
         "terraform/stacks/postgresql/**",
         "terraform/stacks/pve-management-control/**",
         "terraform/stacks/storage/**",
-        "terraform/stacks/vaultwarden/**",
-        "terraform/modules/**"
+        "terraform/stacks/vaultwarden/**"
       ],
       "matchPackageNames": [
         "bpg/proxmox"
       ],
       "groupName": "bpg/proxmox provider"
+    },
+    {
+      "description": "OpenTofu roots that use terraform/modules/headless-vm, which pins bpg/proxmox exactly: their provider moves with the module (doku-tofu-modules, TASK-057), never alone",
+      "matchFileNames": [
+        "terraform/stacks/deploy-runner/**"
+      ],
+      "matchPackageNames": [
+        "bpg/proxmox"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "The shared module moves to doku-tofu-modules (TASK-057), which has its own Renovate configuration; legacy roots use it too",
+      "matchFileNames": [
+        "terraform/modules/**"
+      ],
+      "enabled": false
     },
     {
       "description": "required_version is a range for the engine; Renovate would resolve it against Terraform releases, not OpenTofu",
@@ -110,7 +141,7 @@
       "enabled": false
     },
     {
-      "description": "Annotated Ansible pins: most have a checksum beside them that the pull request must update too",
+      "description": "Annotated Ansible pins: no digest to pin, a checksum beside most of them, and no CI before merge",
       "matchManagers": [
         "custom.regex"
       ],
@@ -118,8 +149,9 @@
         "ansible/**"
       ],
       "prBodyNotes": [
-        "Pins in Ansible defaults often have a `*_sha256` beside them (k3s, OpenTofu, Traefik, cloudflared): update it in this pull request from the publisher's checksum file before merging; the offline tests of the role check the pair."
-      ]
+        "This pull request runs no CI before merge. Most Ansible pins have a `*_sha256` beside them (k3s, OpenTofu, Traefik, cloudflared): add the publisher's checksum to this pull request, then run the role's offline check (`make <role>-check` or the matching `tests/<role>.py`) on the branch before merging."
+      ],
+      "pinDigests": false
     }
   ]
 }

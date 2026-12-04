@@ -172,17 +172,38 @@ def repository_config():
     apps = re.compile(pattern.strip("/"))
     assert all(apps.search(p.relative_to(ROOT).as_posix()) for p in (ROOT / "services/argocd/apps").glob("*.yaml"))
 
+    # Plain manifests (the Renovate image itself among them): kubernetes manager, not the files of other managers.
+    (pattern,) = config["kubernetes"]["managerFilePatterns"]
+    manifests = re.compile(pattern.strip("/"))
+    assert manifests.search("services/renovate/cronjob.yaml") and manifests.search("services/homepage/deployment.yaml")
+    assert not manifests.search("services/monitoring/compose.yml"), "Compose files belong to docker-compose"
+    (owned,) = [r for r in config["packageRules"] if r.get("matchManagers") == ["kubernetes"]]
+    assert owned["enabled"] is False and set(owned["matchFileNames"]) == {"services/argocd/apps/**", "**/values.yaml"}, \
+        "Argo CD applications and Helm values belong to the argocd and helm-values managers"
+
     rules = config["packageRules"]
     tofu, legacy = lock_registries()
     (registry,) = [r for r in rules if r.get("registryUrls")]
     assert registry["registryUrls"] == ["https://registry.opentofu.org"]
     assert registry["matchDatasources"] == ["terraform-provider", "terraform-module"]
-    assert sorted(registry["matchFileNames"]) == sorted(tofu + ["terraform/modules/**"]), "every OpenTofu root, no legacy root"
+    assert sorted(registry["matchFileNames"]) == sorted(tofu), "every OpenTofu root, no legacy root, not the shared module"
     disabled = [r for r in rules if r.get("enabled") is False]
-    (legacy_rule,) = [r for r in disabled if r.get("matchFileNames")]
+    (legacy_rule,) = [r for r in disabled if r.get("matchFileNames") and r["matchFileNames"][0].startswith("terraform/stacks/")
+                      and not r.get("matchPackageNames")]
     assert sorted(legacy_rule["matchFileNames"]) == sorted(legacy), "every legacy Terraform root is left alone"
+    # The shared module pins the provider exactly and is used by legacy roots too: Renovate leaves it, and the
+    # provider of every OpenTofu root that uses it (it moves with the module, TASK-057).
+    (module,) = [r for r in disabled if r.get("matchFileNames") == ["terraform/modules/**"]]
+    assert rules.index(module) > rules.index(registry), "the module rule wins over the registry rule"
+    uses_module = re.compile(r'^\s*source\s*=\s*"[./]*modules/headless-vm"', re.M)
+    consumers = sorted(root for root in tofu
+                       if any(uses_module.search(tf.read_text()) for tf in (ROOT / root[:-3]).glob("*.tf")))
+    (held,) = [r for r in disabled if r.get("matchPackageNames") == ["bpg/proxmox"]]
+    assert sorted(held["matchFileNames"]) == consumers and consumers, "every OpenTofu root using the shared module"
+    (group,) = [r for r in rules if r.get("groupName") == "bpg/proxmox provider"]
+    assert rules.index(held) > rules.index(group) and "terraform/modules/**" not in group["matchFileNames"]
     assert any(r.get("matchDepTypes") == ["required_version"] for r in disabled), "engine ranges are not Terraform releases"
-    (infisical,) = [r for r in disabled if r.get("matchPackageNames")]
+    (infisical,) = [r for r in disabled if r.get("matchPackageNames") and not r.get("matchFileNames")]
     names = re.compile(infisical["matchPackageNames"][0].strip("/"))
     assert names.search("infisicalsdk") and names.search("infisical.vault") and not names.search("ansible.posix")
     assert rules.index(legacy_rule) > rules.index(registry), "the legacy rule wins over the registry rule"
@@ -208,6 +229,9 @@ def repository_config():
     for name in ("k3s-io/k3s", "opentofu/opentofu", "traefik/traefik", "ghcr.io/goauthentik/server"):
         assert name in found, f"{name}: pin not annotated"
     assert len(found["k3s-io/k3s"]) == 1, "both k3s pins move together (tests/k3s-cluster.py)"
+    (notes,) = [r for r in rules if r.get("matchManagers") == ["custom.regex"]]
+    assert notes["pinDigests"] is False, "the annotated pins have no digest"
+    assert "no CI" in notes["prBodyNotes"][0] and "-check" in notes["prBodyNotes"][0], "the reviewer runs the offline check"
 
 
 def main():
