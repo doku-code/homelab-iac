@@ -25,7 +25,7 @@ The management VM can run IaC workflows itself.
 ## Context
 
 - TASK-008
-- Legacy `ansible/roles/guest_base` and `forgejo_runner` as references
+- Legacy `guest_base` role (since TASK-060 `doku.infra.guest_base`) and `forgejo_runner` as references
 
 ## Acceptance criteria
 
