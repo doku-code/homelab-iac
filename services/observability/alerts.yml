@@ -4,8 +4,9 @@
 groups:
   - name: hosts
     rules:
+      # Disposable VMs (TASK-058, label lifecycle="disposable") are destroyed on purpose: their silence is not an alert.
       - alert: HostSilent
-        expr: 'max by (instance) (lag(node_load1[1h])) > 300'
+        expr: 'max by (instance) (lag(node_load1{lifecycle!="disposable"}[1h])) > 300'
         for: 5m
         labels: {severity: critical}
         annotations: {summary: "{{ $labels.instance }} has sent no metrics for 5 minutes"}

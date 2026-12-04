@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Edge proxy pair (ADR-020, TASK-042): the role, its routes from Git, the DNS answers and the Make guards. Offline."""
+import ipaddress
 import json
 import os
 import re
@@ -79,6 +80,11 @@ def main():
         site = next(s for s in sites if s["name"] == name)
         assert site["path"] == path and site["backend"] == f"http://192.168.0.55:{port}" and "lan_only" not in site
         assert "192.168.0.0/24" not in site["sources"] and "192.168.0.40/29" in site["sources"] and "192.168.0.10/31" in site["sources"]
+        # The slots of the disposable-VM workflow (TASK-058, 192.168.0.241-.244) write too; the DHCP pool does not.
+        assert "192.168.0.240/29" in site["sources"]
+        allowed = [ipaddress.ip_network(cidr) for cidr in site["sources"]]
+        assert all(any(ipaddress.ip_address(f"192.168.0.{n}") in net for net in allowed) for n in range(241, 245))
+        assert not any(ipaddress.ip_address(f"192.168.0.{n}") in net for n in range(100, 201) for net in allowed)
     # The secret store: the Console's frontend at the name, its API under /service without the prefix, LAN only.
     phase = next(s for s in sites if s["name"] == "phase")
     assert phase["lan_only"] is True and phase["backend"] == "http://192.168.0.38:3000"

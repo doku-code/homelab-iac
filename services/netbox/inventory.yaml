@@ -40,6 +40,7 @@ prefixes:
   - {prefix: 10.42.0.0/16, site: false, role: kubernetes, description: "k3s pod network (ansible/roles/k3s/defaults); exists only inside the cluster"}
   - {prefix: 10.43.0.0/16, site: false, role: kubernetes, description: "k3s service network (ansible/roles/k3s/defaults); exists only inside the cluster"}
   - {prefix: 100.64.0.0/10, site: false, role: overlay, status: container, description: "Tailscale addresses (tailnet); ts-router-01 and ts-router-02 route the LAN to it"}
+  - {prefix: 192.168.0.240/29, status: reserved, description: "Disposable-VM workflow (TASK-058): slots lab-disp-01..04 at .241-.244 (VMIDs 901-904, pve-lab), above the DHCP pool; agents may write metrics and logs (ansible/vars/edge.yml)"}
 
 address_roles:
   - {name: Kubernetes, slug: kubernetes}
@@ -100,6 +101,7 @@ roles:
   - {name: Tailscale router, slug: tailscale-router, color: 8bc34a}
   - {name: Desktop, slug: desktop, color: 673ab7}
   - {name: Template, slug: template, color: cddc39}
+  - {name: Disposable VM, slug: disposable, color: b0bec5}
 
 # Hardware models. Manufacturer and model are what the firmware reports (scripts/host-facts.py) or what the
 # device announces; "u_height: 0" is a machine that sits on a shelf. `ports` are created on the type and on
@@ -335,6 +337,12 @@ addresses:
   - {address: 192.168.0.21/24, role: vip, iac: true, description: "Edge proxy pair's shared address, held by one container at a time (keepalived, ansible/roles/edge_proxy); the names whose backend is outside k3s answer it"}
   - {address: 192.168.0.60/24, role: vip, iac: true, description: "PostgreSQL primary (Patroni virtual IP, terraform/stacks/postgresql)"}
   - {address: 192.168.0.20/24, role: secondary, iac: true, vm: dns-01, dns_name: adguard.doku-lab.net, description: "LAN DNS service address, shared by dns-01 and dns-02 through keepalived; recorded on the primary (ansible/vars/dns.yml)"}
+  # Slots of the disposable-VM workflow (TASK-058), one VM each at most. Written once, reserved: a lease sets its
+  # slot active while the VM exists and back to reserved afterwards, so Git does not own the status.
+  - {address: 192.168.0.241/24, status: reserved, description: "lab-disp-01 (VMID 901, pve-lab), disposable-VM workflow, TASK-058"}
+  - {address: 192.168.0.242/24, status: reserved, description: "lab-disp-02 (VMID 902, pve-lab), disposable-VM workflow, TASK-058"}
+  - {address: 192.168.0.243/24, status: reserved, description: "lab-disp-03 (VMID 903, pve-lab), disposable-VM workflow, TASK-058"}
+  - {address: 192.168.0.244/24, status: reserved, description: "lab-disp-04 (VMID 904, pve-lab), disposable-VM workflow, TASK-058"}
 
 # Wi-Fi networks: name (`ssid`), `description`, optional `group`, `auth_type` (open, wep, wpa-personal,
 # wpa-enterprise), `auth_cipher` (auto, tkip, aes) and the `radios` that carry them as [device, port]. The real

@@ -22,6 +22,9 @@ alloy_agent_metrics_url: "{{ 'http://127.0.0.1:8428/api/v1/write' if alloy_agent
 alloy_agent_logs_url: "{{ 'http://127.0.0.1:3100/loki/api/v1/push' if alloy_agent_infrastructure | bool else 'https://' ~ alloy_agent_logs_host ~ '/loki/api/v1/push' }}"
 
 alloy_agent_scrape_interval: 60s
+# Labels added to every series and log line this host sends, after cluster="doku-lab". A disposable VM of the
+# workflow of TASK-058 sets {lifecycle: disposable}: the per-host absence alerts (HostSilent) leave it out.
+alloy_agent_external_labels: {}
 # node_exporter collectors that answer "is this host healthy": nothing per-process, no hardware sensors.
 alloy_agent_collectors: [cpu, meminfo, filesystem, diskstats, netdev, loadavg, pressure, uname, time]
 # A Proxmox host adds its hardware sensors (ansible/inventories/proxmox-hosts.yml): temperatures of the processor,

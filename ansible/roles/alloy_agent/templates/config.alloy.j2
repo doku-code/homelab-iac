@@ -1,7 +1,8 @@
 // Managed by Ansible (role alloy_agent). Host metrics and journal of {{ inventory_hostname }}.
+{% set external_labels = {'cluster': 'doku-lab'} | combine(alloy_agent_external_labels) %}
 
 prometheus.remote_write "default" {
-  external_labels = {cluster = "doku-lab"}
+  external_labels = {{ '{' }}{% for name, value in external_labels.items() %}{{ ', ' if not loop.first else '' }}{{ name }} = {{ value | string | to_json }}{% endfor %}}
 
   endpoint {
     url = "{{ alloy_agent_metrics_url }}"
@@ -13,7 +14,7 @@ prometheus.remote_write "default" {
 }
 
 loki.write "default" {
-  external_labels = {cluster = "doku-lab"}
+  external_labels = {{ '{' }}{% for name, value in external_labels.items() %}{{ ', ' if not loop.first else '' }}{{ name }} = {{ value | string | to_json }}{% endfor %}}
 
   endpoint {
     url = "{{ alloy_agent_logs_url }}"
