@@ -3169,6 +3169,7 @@
       "applies_to": [],
       "source_paths": [
         "scripts/disposable-vm.py",
+        "services/netbox/doku-netbox.yaml",
         "ansible/playbooks/configure-disposable-vm.yml",
         "terraform/stacks/disposable-vm/README.md",
         "tests/disposable-vm.py",
@@ -3213,6 +3214,7 @@
         ],
         "source_paths": [
           "scripts/disposable-vm.py",
+          "services/netbox/doku-netbox.yaml",
           "ansible/playbooks/configure-disposable-vm.yml",
           "terraform/stacks/disposable-vm/README.md",
           "tests/disposable-vm.py",
