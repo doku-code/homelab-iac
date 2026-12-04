@@ -34,7 +34,6 @@ removes only what inventory.yaml retires). Credentials come from the environment
 (discover), NETBOX_SYNC_TOKEN (plan, apply), NETBOX_READ_TOKEN (check-plan, export, document),
 NETBOX_SUPERUSER_PASSWORD (identities, prune).
 """
-import contextlib
 import datetime
 import ipaddress
 import json
@@ -48,15 +47,14 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-import doku_netbox.apply
-import doku_netbox.plan
 import yaml
-from doku_netbox import Config, ConfigError, IntendedMachine, NetBox, NetBoxError, Operation, Plan, PlanError, Ref, apply_plan, compute_plan
+from doku_netbox import (Config, ConfigError, IntendedMachine, NetBox, NetBoxError, Operation, Plan, PlanError, Planner, Ref, apply_plan,
+                         compute_plan, redact_text)
 from doku_netbox.allocation import allocation_check, planned_machines
 from doku_netbox.intended import machines_from_tofu_output
 from doku_netbox.observe import ObservationError, load_snapshot, parse_disk, parse_nic  # noqa: F401 - parse_* are used by tests/netbox.py
 from doku_netbox.observe import discover as observe
-from doku_netbox.plan import SENSITIVE, Planner, _key, device_ports, guest_note, host, norm, ref, retired_records, slugify, sort_key
+from doku_netbox.plan import SENSITIVE, device_ports, guest_note, host, norm, ref, retired_records, slugify, sort_key
 
 ROOT = Path(__file__).resolve().parents[1]
 SEED = ROOT / "services/netbox/inventory.yaml"
@@ -82,7 +80,7 @@ TAG_PURPOSES = {"iac": "iac", "discovered": "discovered", "needs_review": "needs
 PACKAGE_KEYS = ("site", "sources", "roles", "platforms", "clusters", "address_roles", "prefixes", "ranges", "config_contexts", "device_types",
                 "racks", "devices", "cables", "virtual_machines", "addresses", "retired", "services", "device_services", "guests", "ostypes",
                 "leases")
-# The records only this script writes; the package's apply accepts them in this script's plan (see `writable`).
+# The records only this script writes; the package's apply accepts them in this script's plan (`extra_paths`).
 LOCAL_PATHS = frozenset({"dcim/inventory-items", "dcim/inventory-item-roles", "wireless/wireless-lan-groups", "wireless/wireless-lans",
                          "vpn/tunnel-groups", "vpn/tunnels", "vpn/tunnel-terminations"})
 ITEM_ROLES = {"processor": ("Processor", "607d8b"), "memory": ("Memory", "3f51b5"), "disk": ("Disk", "795548")}
@@ -115,7 +113,7 @@ def session_env():
 
 
 def die(message):
-    print(f"netbox-sync: {message}", file=sys.stderr)
+    print(f"netbox-sync: {redact_text(message)}", file=sys.stderr)
     sys.exit(2)
 
 
@@ -280,7 +278,7 @@ class Journal:
 
 
 class SharedPlanner(Planner):
-    """The planner compute_plan builds, kept for this script's additions (see `package_planner`), so that both share
+    """The planner compute_plan builds (`planner_factory`), kept for this script's additions, so that both share
     one cache (an object asked for twice keeps the fields of the first request), the claimed addresses and the
     cabled ports. `requested` remembers which fields each request named. The cables inventory.yaml states are held
     back while `deferred` is a list: the ones a host heard (LLDP) are planned first, as the script always did, and a
@@ -289,10 +287,6 @@ class SharedPlanner(Planner):
     def __init__(self, api):
         super().__init__(api)
         self.requested, self.deferred = {}, []
-
-    @staticmethod
-    def key(path, query):
-        return path, tuple(sorted(((name, _key(value)) for name, value in query.items()), key=str))
 
     def ensure(self, label, path, query, fields, update=True, fill=None, **options):
         self.requested.setdefault(self.key(path, query), set()).update(fields, fill or {})
@@ -314,25 +308,6 @@ class SharedPlanner(Planner):
             self.cable(*cable)
 
 
-@contextlib.contextmanager
-def package_planner():
-    """compute_plan does not return its planner: it is built from this subclass while the plan is computed."""
-    made = []
-
-    class Recorded(SharedPlanner):
-        def __init__(self, api):
-            super().__init__(api)
-            made.append(self)
-
-    original = doku_netbox.plan.Planner
-    assert original is Planner, "doku_netbox.plan.Planner is no longer the planner compute_plan builds"
-    doku_netbox.plan.Planner = Recorded
-    try:
-        yield made
-    finally:
-        doku_netbox.plan.Planner = original
-
-
 def reconcile(seed, machines, snapshots, api, apply, facts=None, overlay=None):
     """The package's plan for what inventory.yaml, the roots and Proxmox say, completed with what only this script
     reads (hardware facts, Wi-Fi, tunnel ends); with `apply`, that one plan is applied by the package."""
@@ -344,8 +319,9 @@ def reconcile(seed, machines, snapshots, api, apply, facts=None, overlay=None):
     config = package_config(seed)
     try:
         intended = [m if isinstance(m, IntendedMachine) else IntendedMachine.from_mapping(m) for m in machines]
-        with package_planner() as made:
-            plan = compute_plan(config, intended, snapshots, api, netbox_url=netbox_url)
+        made = []  # compute_plan does not return its planner: the factory keeps the one it builds
+        plan = compute_plan(config, intended, snapshots, api, netbox_url=netbox_url,
+                            planner_factory=lambda reader: made.append(SharedPlanner(reader)) or made[-1])
         (planner,) = made
         assert planner.operations is plan.operations and planner.review is plan.review
         Local(seed, config, plan, planner).complete(intended, snapshots, facts or {}, overlay)
@@ -354,8 +330,10 @@ def reconcile(seed, machines, snapshots, api, apply, facts=None, overlay=None):
         if apply:
             journal = Journal(api)
             try:
-                with writable(LOCAL_PATHS):
-                    applied = apply_plan(Plan.from_json(plan.to_json()), journal, netbox_url=netbox_url, max_age_hours=SNAPSHOT_MAX_AGE_HOURS)
+                # The package applies only the paths its planner writes, and this script's records (inventory items,
+                # Wi-Fi, tunnels) for this one apply.
+                applied = apply_plan(Plan.from_json(plan.to_json()), journal, netbox_url=netbox_url, max_age_hours=SNAPSHOT_MAX_AGE_HOURS,
+                                     extra_paths=LOCAL_PATHS)
             except (PlanError, NetBoxError):
                 if journal.lines:  # stopped halfway (ApplyRefused writes nothing): what is in NetBox now
                     print("\n".join(journal.lines))
@@ -376,26 +354,9 @@ def operator_hint(line):
     return line
 
 
-@contextlib.contextmanager
-def writable(paths):
-    """The package applies only the paths its planner writes. This script's plan also holds the records it adds
-    (inventory items, Wi-Fi, tunnels): they are accepted for the time of this one apply, nothing else is."""
-    allowed = doku_netbox.apply.WRITABLE_PATHS
-    assert isinstance(allowed, frozenset), "doku_netbox.apply.WRITABLE_PATHS is no longer the allowlist this script extends"
-    doku_netbox.apply.WRITABLE_PATHS = allowed | paths
-    try:
-        yield
-    finally:
-        doku_netbox.apply.WRITABLE_PATHS = allowed
-
-
 def frozen(path, query):
-    """A lookup as a key: the same query, whether it names planned objects or ones NetBox has."""
-    def value(item):
-        if isinstance(item, Ref):
-            return ("ref", item.op_id)
-        return tuple(value(i) for i in item) if isinstance(item, list) else item
-    return path, tuple(sorted(((key, value(item)) for key, item in query.items()), key=str))
+    """A lookup as a key: the same query, whether it names planned objects or ones NetBox has (the planner's key)."""
+    return Planner.key(path, query)
 
 
 class Local:
@@ -416,7 +377,7 @@ class Local:
         """Fields the plan already asked for on the same object stay as the first request set them (a memory maker
         spelled otherwise than the device type's manufacturer of the same slug does not rename it); the others are
         added: to the plan's create, or as an update of the object NetBox has."""
-        key = SharedPlanner.key(path, query)
+        key = Planner.key(path, query)
         asked = self.r.requested.get(key, set())
         op = self.created.get(frozen(path, query))
         if op is not None:
@@ -535,8 +496,8 @@ class Local:
                 far = managed_at.get(neighbour.get("management_address"))
                 far_port = ports.get((far, neighbour.get("port_id")))
                 if ports.get((name, local)) is None or far_port is None:
-                    r.review.append(f"device {name}: port {local} hears {neighbour.get('system_name') or 'a neighbour'} "
-                                    f"(port {neighbour.get('port_id')}) which is not a device and port of inventory.yaml; no cable recorded")
+                    r.review.append(redact_text(f"device {name}: port {local} hears {neighbour.get('system_name') or 'a neighbour'} "
+                                                f"(port {neighbour.get('port_id')}) which is not a device and port of inventory.yaml; no cable recorded"))
                     continue
                 r.heard_cable(f"cable {name} {local} - {far} {neighbour['port_id']}", ports[(name, local)], far_port,
                         {"tags": [observed_tag], "description": f"As announced by {neighbour.get('system_name') or far} (LLDP)"})
@@ -662,14 +623,15 @@ def cmd_discover_hardware(seed, args):
             read = json.loads(result.stdout)
         except ValueError:
             failed += 1
-            print(f"{device['name']}: no facts ({result.stderr.decode(errors='replace').strip()[:200]})")
+            print(f"{device['name']}: no facts ({redact_text(result.stderr.decode(errors='replace').strip())[:200]})")
             continue
         target = SNAPSHOTS / f"hardware-{address}.json"
         target.write_text(json.dumps(read, indent=1) + "\n")
         target.chmod(0o600)
         neighbours = ", ".join(f"{port} on {n.get('system_name')} port {n.get('port_id')}" for port, n in sorted(read["neighbours"].items()))
-        print(f"{device['name']}: {read['system'].get('manufacturer')} {read['system'].get('version') or read['system'].get('product')}, "
-              f"{len(read['interfaces'])} port(s), {len(read['disks'])} disk(s); {neighbours or 'no neighbour heard'} -> {target.relative_to(ROOT)}")
+        # A switch may name its port by a hardware address (LLDP port id subtype MAC): shortened, as everywhere.
+        print(redact_text(f"{device['name']}: {read['system'].get('manufacturer')} {read['system'].get('version') or read['system'].get('product')}, "
+                          f"{len(read['interfaces'])} port(s), {len(read['disks'])} disk(s); {neighbours or 'no neighbour heard'} -> {target.relative_to(ROOT)}"))
     sys.exit(1 if failed else 0)
 
 
@@ -703,7 +665,7 @@ def cmd_discover_tailscale(seed):
             own = status["Self"]
         except (ValueError, KeyError):
             failed += 1
-            print(f"{label}: no answer ({result.stderr.decode(errors='replace').strip()[:200]})")
+            print(f"{label}: no answer ({redact_text(result.stderr.decode(errors='replace').strip())[:200]})")
             continue
         addresses = [a for a in own.get("TailscaleIPs") or [] if ":" not in a]
         routes = sorted(a for a in own.get("AllowedIPs") or [] if not a.endswith(("/32", "/128")))
@@ -742,7 +704,7 @@ def report(r, notes, apply):
         creates = sum(1 for line in r.operations if line.startswith("create"))
         print(f"\nplan: {creates} to create, {len(r.operations) - creates} to update, nothing deleted")
     for line in notes + r.review:
-        print(f"review: {line}")
+        print(f"review: {redact_text(line)}")
 
 
 def cmd_reconcile(seed, apply):
@@ -779,12 +741,12 @@ def cmd_check_plan(seed, args):
     try:
         conflicts, notes = allocation(machines, NetBox(NETBOX_URL, token), cluster)
     except (OSError, RuntimeError) as error:
-        print(f"allocation check skipped: NetBox did not answer ({str(error)[:120]})")
+        print(f"allocation check skipped: NetBox did not answer ({redact_text(str(error))[:120]})")
         return
     for line in notes:
-        print(f"allocation: {line}")
+        print(f"allocation: {redact_text(line)}")
     for line in conflicts:
-        print(f"allocation CONFLICT: {line}", file=sys.stderr)
+        print(f"allocation CONFLICT: {redact_text(line)}", file=sys.stderr)
     if conflicts:
         print("The plan uses a VMID or an address NetBox gives to another machine. Correct terraform.tfvars or the record in NetBox, "
               "then plan again.", file=sys.stderr)
@@ -1033,7 +995,7 @@ def document(api):
     out += ["", "## Services", "", table(["Machine", "Service", "Protocol", "Ports", "Description"],
                                          [[named(x.get("parent")), x["name"], named(x.get("protocol"), "label"), ", ".join(str(port) for port in x.get("ports") or []),
                                            x.get("description", "")] for x in services])]
-    return "\n".join(out) + "\n"
+    return redact_text("\n".join(out)) + "\n"  # a hardware address a person typed into a description stays out too
 
 
 def cmd_document(args):
@@ -1092,7 +1054,7 @@ def main(argv):
     except (PlanError, ConfigError, ObservationError) as error:
         die(str(error))
     except NetBoxError as error:
-        print(f"netbox-sync: {error}", file=sys.stderr)
+        print(f"netbox-sync: {redact_text(str(error))}", file=sys.stderr)
         sys.exit(1)
 
 

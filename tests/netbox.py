@@ -477,6 +477,12 @@ def reconciliation():
     stranger = facts()
     stranger["pve-core"]["neighbours"]["nic0"]["management_address"] = "192.168.0.250"
     assert any("not a device and port of inventory.yaml" in line for line in run(False, seen=stranger).review)
+    # TASK-061: a switch that names its port by a hardware address (LLDP port id subtype MAC): the lines this script
+    # formats show it shortened, as the package shows every one (doku_netbox.redact_text).
+    stranger["pve-core"]["neighbours"]["nic0"]["port_id"] = "24:5e:be:00:00:09"
+    heard = run(False, seen=stranger).review
+    assert "device pve-core: port nic0 hears QSW-M3216R-8S8T (port 24:5e:be:…) which is not a device and port of inventory.yaml; " \
+        "no cable recorded" in heard and not any("00:00:09" in line for line in heard)
 
     # Guests no root defines: created once, on the right cluster and host; containers marked as such. What
     # inventory.yaml describes has a role and is not flagged; what nobody described is.
@@ -934,6 +940,11 @@ def documentation():
 
     text = sync.document(Api())
     assert text == sync.document(Api()) and text.endswith("\n")
+    # TASK-061: a hardware address a person typed into a description is shown shortened on the page.
+    data["ipam/ip-addresses"][2]["description"] = "printer 00:00:5e:00:53:af"
+    page = sync.document(Api())
+    assert "| printer 00:00:5e:… |" in page and "53:af" not in page
+    data["ipam/ip-addresses"][2]["description"] = "free text"
     assert "| pve-core | Hypervisor | Lenovo ThinkStation P350 Tiny |" in text and text.index("| pve-core |") < text.index("| switch | Switch |"), "sorted by name"
     assert "| switch | Switch | QNAP QSW-M3216R-8S8T | 192.168.0.116/24 | rack-01 U3 | Active (to verify) | Core \\| switch |" in text
     assert "| pve-core nic0 | switch 8 |  | announced by the switch (LLDP) |" in text
@@ -958,7 +969,9 @@ def package():
     index and pinned by hash; the script keeps what the package does not do, and adds no way to delete."""
     import importlib.metadata
 
+    import doku_netbox
     import doku_netbox.apply
+    import doku_netbox.plan
     text = (ROOT / "requirements-doku.txt").read_text()
     pins = dict(re.findall(r"^(doku-[a-z]+)==(\S+) \\\n\s+--hash=sha256:[0-9a-f]{64} \\\n\s+--hash=sha256:[0-9a-f]{64}$", text, re.M))
     assert pins.get("doku-netbox") == "0.2.1" and importlib.metadata.version("doku-netbox") == pins["doku-netbox"]
@@ -970,16 +983,37 @@ def package():
     assert not re.search(r"^class (NetBox|Reconciler|Pending)\b|^def (differs|norm|parse_nic|parse_disk|planned_machines|retired_query)\b", source, re.M), \
         "what the package implements is not implemented a second time"
     assert not re.search(r"\.delete\(|\"DELETE\"", source.replace('http("DELETE", f"{api.url}/api/{path}/{object_id}/", headers)', "")), "only prune deletes"
-    # The package applies only its own paths; the script's records (hardware, Wi-Fi, tunnels) for the time of one apply.
-    allowed = doku_netbox.apply.WRITABLE_PATHS
-    with sync.writable(sync.LOCAL_PATHS):
-        assert doku_netbox.apply.WRITABLE_PATHS == allowed | sync.LOCAL_PATHS
-    assert doku_netbox.apply.WRITABLE_PATHS is allowed and not sync.LOCAL_PATHS & allowed
-    assert all(path.split("/")[0] in ("dcim", "wireless", "vpn") for path in sync.LOCAL_PATHS)
+    # The package applies only its own paths; the script's records (hardware, Wi-Fi, tunnels) through `extra_paths`
+    # of that one apply: a plan holding them is refused without it, and the package's allowlist is never changed.
+    allowed = doku_netbox.plan.WRITABLE_PATHS
+    assert not sync.LOCAL_PATHS & allowed and all(path.split("/")[0] in ("dcim", "wireless", "vpn") for path in sync.LOCAL_PATHS)
     api = FakeNetBox()
     observed = snapshots()
-    sync.reconcile(second_environment(yaml.safe_load((DIR / "inventory.yaml").read_text())), MACHINES, observed, api, True, facts())
+    inventory = second_environment(yaml.safe_load((DIR / "inventory.yaml").read_text()))
+    planned = sync.reconcile(inventory, MACHINES, observed, FakeNetBox(), False, facts()).plan
+    planned = sync.Plan.from_json(planned.to_json())  # as apply_plan is given it
+    assert {op.path for op in planned.operations} & sync.LOCAL_PATHS, "the fixture plans the script's own records"
+    try:
+        doku_netbox.apply.check_plan(planned, netbox_url=planned.netbox_url)
+    except doku_netbox.ApplyRefused:
+        pass
+    else:
+        raise AssertionError("the package refuses the script's paths unless the caller names them")
+    doku_netbox.apply.check_plan(planned, netbox_url=planned.netbox_url, extra_paths=sync.LOCAL_PATHS)
+    sync.reconcile(inventory, MACHINES, observed, api, True, facts())
     assert {action for action, _, _ in api.writes} == {"create", "update"} and {path for _, path, _ in api.writes} <= allowed | sync.LOCAL_PATHS
+    assert doku_netbox.plan.WRITABLE_PATHS is allowed and doku_netbox.apply.WRITABLE_PATHS is allowed
+    public_api(source)
+    # Its own messages too: a refusal that names a hardware address shows it shortened.
+    import contextlib
+    import io
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        try:
+            sync.die("port BC:24:11:00:01:36 is unknown")
+        except SystemExit:
+            pass
+    assert err.getvalue() == "netbox-sync: port BC:24:11:… is unknown\n"
     # A token the package cannot send is refused without being shown.
     try:
         sync.NetBox("https://netbox.doku-lab.net", "synthetic-token\n")
@@ -987,6 +1021,37 @@ def package():
         assert "synthetic-token" not in str(error) and "synthetic-token" not in repr(error)
     else:
         raise AssertionError("a token with a newline must be refused")
+
+
+def public_api(source):
+    """TASK-061: the script uses only doku-netbox's public interface: no `_`-prefixed name of the package, no
+    package module bound to patch one of its globals, nothing of the package assigned to."""
+    import ast
+    tree = ast.parse(source)
+    package_names = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            assert not any(alias.name.split(".")[0] == "doku_netbox" for alias in node.names), \
+                "no package module is bound (`import doku_netbox...`): nothing to patch its globals through"
+        elif isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == "doku_netbox":
+            private = [alias.name for alias in node.names if alias.name.startswith("_")]
+            assert not private, f"private names of doku-netbox imported: {private}"
+            package_names |= {alias.asname or alias.name for alias in node.names}
+    assert {"Planner", "apply_plan", "compute_plan", "redact_text"} <= package_names
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and node.attr.startswith("_") and not node.attr.startswith("__"):
+            base = node.value
+            assert isinstance(base, ast.Name) and base.id == "ssl", f"line {node.lineno}: private attribute {node.attr}"
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, (ast.AugAssign, ast.AnnAssign)) else []
+        for target in targets:
+            root = target
+            while isinstance(root, ast.Attribute):
+                root = root.value
+            assert not (target is not root and isinstance(root, ast.Name) and root.id in package_names), \
+                f"line {node.lineno}: assigns to an attribute of the package's {root.id}"
+    # The planner's key is the package's own (`Planner.key`), and the plan is extended through `planner_factory`.
+    assert "planner_factory=" in source and "extra_paths=LOCAL_PATHS" in source and "key" not in vars(sync.SharedPlanner)
+    assert sync.frozen("dcim/devices", {"name": "a", "site_id": sync.Ref("op1", "site")}) == sync.Planner.key("dcim/devices", {"name": "a", "site_id": sync.Ref("op1", "site")})
 
 
 def apply_journal():
