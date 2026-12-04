@@ -594,7 +594,7 @@ def check_gate(tmp: Path):
     (marks / "expected").write_text(sha + "\n")
     gate = repo / "scripts/merge-gate.sh"
 
-    result = run(["bash", str(gate), str(repo), "main"], tmp, env, check=False)
+    result = run(["bash", str(gate), ".", "main"], repo, env, check=False)  # as AGENTS.md runs it: relative
     out = result.stdout + result.stderr
     assert result.returncode == 0, out
     assert f"merge-gate: candidate {sha} tree {tree}" in out, out

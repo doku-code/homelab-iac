@@ -46,6 +46,7 @@ die() { echo "merge-gate: $*" >&2; exit 2; }
 [[ $# -eq 2 ]] || die "usage: merge-gate.sh <git-dir> <ref>"
 src=$1 ref=$2
 [[ -d $src ]] || die "$src is not a directory"
+src=$(cd "$src" && pwd)  # the fetches run inside the gate's own directories
 mode=${MERGE_GATE_MODE:-local}
 [[ $mode == checks || $mode == steps || $mode == local ]] || die "MERGE_GATE_MODE must be checks, steps or local"
 plan_python=${MERGE_GATE_PYTHON:-/usr/bin/python3}
@@ -57,7 +58,7 @@ steps_parser=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/merge-gate-steps.py
 harness_dir=${MERGE_GATE_HARNESS:-}
 # The gate's own git: no configuration but its own, no hook, no external diff, no LFS filter.
 # (Only for the gate's own commands: the steps get the environment CI gives them.)
-safe=(-c "safe.directory=$(cd "$src" && pwd)" -c core.hooksPath=/dev/null -c core.fsmonitor=false)
+safe=(-c "safe.directory=$src" -c core.hooksPath=/dev/null -c core.fsmonitor=false)
 ggit() { GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git "${safe[@]}" "$@"; }
 
 parent=${MERGE_GATE_TMPDIR:-${TMPDIR:-/tmp}}
