@@ -301,7 +301,8 @@ def cronjob_run(name, job_name):
 
 def cronjob_state(check, failed, phases, now):
     """The last run of a CronJob: failed (the Job counts a failed pod, or its pod failed), running, or succeeded;
-    late when it is older than max_age_hours (a run was missed). failed: Job name -> failed pods;
+    late when it is older than max_age_hours, the schedule's interval plus the Job's deadline (one missed run
+    shows). failed: Job name -> failed pods;
     phases: pod name -> phase (a Job's pod is named <job>-<five characters>)."""
     name = check["cronjob"]
     pods = {}
@@ -331,8 +332,13 @@ def cronjob_state(check, failed, phases, now):
     return result
 
 
+KUBERNETES_NAME = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
+
+
 def check_cronjob(check, base, now=None):
-    namespace = check["namespace"]
+    namespace = check.get("namespace", "")
+    if not all(KUBERNETES_NAME.fullmatch(str(value)) for value in (namespace, check.get("cronjob", ""))):
+        return {"label": check["label"], "kind": "cronjob", "online": False, "error": "invalid namespace or CronJob name"}
     try:
         failed = {r["metric"]["job_name"]: float(r["value"][1])
                   for r in prom(base, f'sum by (job_name) (kube_job_status_failed{{namespace="{namespace}"}})') if "job_name" in r["metric"]}

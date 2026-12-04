@@ -37,6 +37,7 @@
         icon: headlamp.png
         href: https://headlamp.doku-lab.net
         description: Kubernetes console
+    # Hubble's status line checks the web interface (hubble-ui) only, not the relay behind it.
     - Hubble:
         id: hubble-service
         icon: cilium.png
@@ -47,6 +48,8 @@
         icon: argo-cd.png
         href: https://argocd.doku-lab.net
         description: GitOps · keeps every k3s service in sync with Git
+    # Plane's status line asks its API (/api/instances/, plane-api and its database) through Traefik: Plane's
+    # network policy admits only Traefik.
     - Plane:
         id: plane-service
         icon: plane.png
