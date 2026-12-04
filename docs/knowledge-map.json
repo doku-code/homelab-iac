@@ -8001,7 +8001,7 @@
         ],
         "related_implementations": [
           "terraform/stacks/storage",
-          "ansible/roles/nfs_server",
+          "ansible/vars/storage.yml",
           "ansible/playbooks/configure-storage.yml",
           "services/storage",
           "Makefile"

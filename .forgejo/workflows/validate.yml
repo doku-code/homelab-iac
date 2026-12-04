@@ -147,8 +147,9 @@ jobs:
               "$playbook"
           done
 
-      # Offline only: renders the collection's and the former roles' templates with Jinja; no host, no localhost run.
-      - name: Test the doku.infra adoption (byte-identical nfs_server files, equivalent roles) offline
+      # Offline only: renders the collection's templates and the former roles' (git archive of the pinned commit: needs the
+      # full history, fetch-depth 0 above) with Jinja; no host, no localhost run.
+      - name: Test the doku.infra adoption against the former roles of 876a533 (byte-identical nfs_server files, equivalent roles) offline
         run: .venv/bin/python tests/collection-adoption.py
 
       - name: Install pinned OpenTofu

@@ -12,7 +12,7 @@ tags: [storage, nfs, k3s, opentofu, ansible]
 depends_on: []
 related: [ARCH-platform, INV-new-proxmox-cluster-inventory, GUIDE-handoff]
 related_decisions: [ADR-012, ADR-011]
-related_implementations: [terraform/stacks/storage, ansible/roles/nfs_server, ansible/playbooks/configure-storage.yml, services/storage, Makefile]
+related_implementations: [terraform/stacks/storage, ansible/vars/storage.yml, ansible/playbooks/configure-storage.yml, services/storage, Makefile]
 related_tests: [tests/storage.py, terraform/stacks/storage/tests/storage.tftest.hcl]
 tests_justification: ""
 verification_commands: [make storage-check]
