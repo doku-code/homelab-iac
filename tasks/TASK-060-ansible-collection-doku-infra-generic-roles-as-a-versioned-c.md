@@ -7,7 +7,7 @@ status: in-progress
 priority: medium
 milestone: M018
 created: 2026-12-04
-updated: 2026-12-04
+updated: '2026-12-04'
 tags:
 - program
 depends_on:
@@ -23,12 +23,12 @@ verification_commands: []
 evidence: []
 program:
   repo: doku-automation/doku-ansible-collection
-  stage: implementation
+  stage: review
   agent: task-060-collection (claude-worker session pending)
   workspace: /srv/agent-work/task-060-collection
   branch: task/task-060-collection
-  pr: ''
-  ci: none
+  pr: doku-ansible-collection#1
+  ci: pending
   artifacts: []
   blockers: []
   authorization: none

@@ -7,7 +7,7 @@ status: in-progress
 priority: high
 milestone: M018
 created: 2026-12-04
-updated: 2026-12-04
+updated: '2026-12-04'
 tags:
 - program
 depends_on:
@@ -24,12 +24,12 @@ verification_commands: []
 evidence: []
 program:
   repo: doku-automation/doku-netbox-sdk
-  stage: implementation
+  stage: review
   agent: task-061-leases (claude-worker session pending)
   workspace: /srv/agent-work/task-061-leases
   branch: task/task-061-leases
-  pr: ''
-  ci: none
+  pr: doku-netbox-sdk#2
+  ci: passed
   artifacts: []
   blockers: []
   authorization: none

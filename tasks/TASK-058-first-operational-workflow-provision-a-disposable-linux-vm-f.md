@@ -7,7 +7,7 @@ status: in-progress
 priority: high
 milestone: M019
 created: 2026-12-04
-updated: 2026-12-04
+updated: '2026-12-04'
 tags:
 - program
 depends_on:
@@ -26,7 +26,7 @@ verification_commands: []
 evidence: []
 program:
   repo: Homelab/homelab-iac
-  stage: implementation
+  stage: review
   agent: task-058c-orchestrator (claude-worker session pending)
   workspace: /srv/agent-work/task-058c-orchestrator
   branch: task/task-058c-orchestrator
