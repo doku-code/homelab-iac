@@ -310,7 +310,7 @@ compare-and-set, and nothing writes back to Git.
 
 ```sh
 make plane-sync-check                        # offline: plane-sync, plane-orchestration, plane-broker (fake SDK)
-make plane-contract-check DOKU_PLANE_SRC=../doku-plane   # offline: the adapter against the real SDK and its fake Plane
+make plane-contract-check                    # the adapter and broker against the pinned release and its fake Plane
 make plane-sync-items                        # offline: write .local/plane-sync/preview.json, print counts
 make plane-sync-plan                         # read-only: operations, drift, conflicts, stale labels (JSON)
 make plane-sync-apply PLANE_SYNC_APPROVED=yes
@@ -342,10 +342,15 @@ cannot tell (no token, an error, no answer); a 404 (not deployed) allows the app
 consulted. The plan stays allowed; the scheduled job itself (`PLANE_SYNC_RUNNER=windmill`) is not checked.
 
 The offline tests run against a fake SDK (`tests/fixtures/fake-doku-plane`); `tests/plane-contract.py` checks the
-adapter (`scripts/plane_api.py`, and `plane-task.py`'s transitions) against the real doku-plane and the SDK's own
-HTTP fake of Plane CE v1.5.1: result names, the guard, setup, `failed` classification, exclusive assignment, release,
-provenance and promotion. The adapter needs doku-plane **0.3.0** or newer and imports it with `scripts/` off the
-path (a module there is named like the standard library's module the SDK's broker imports).
+adapter (`scripts/plane_api.py`, `plane-task.py`'s transitions and `scripts/plane_broker.py`) against the pinned
+doku-plane release and the SDK's own HTTP fake of Plane CE v1.5.1 on a loopback port: result names, the guard, setup,
+`failed` classification, exclusive assignment, release, provenance, promotion, and the worker broker (relay, item
+binding, budgets, aborted runs, delivery and trust, ack, the root check, the ledger, lock and modes).
+`make plane-contract-check` (also a CI step) installs the release from `requirements-doku.txt` with
+`--require-hashes` into `.local/plane-contract/venv` and reads the fake from the pinned sdist, used only when its
+hash is pinned (`scripts/doku-pin.py`: the sdist is read, never built); `DOKU_PLANE_DIST=<dir>` runs it offline from
+the release files. The adapter needs doku-plane **0.3.0** or newer and imports it with `scripts/` off the path (a
+module there is named like the standard library's module the SDK's broker imports).
 
 ### Scheduled reconciliation (Windmill)
 
@@ -427,64 +432,85 @@ branch); `stop|remove <slug> --task TASK-x` sends `release`. Without `--task` no
 ### Worker operations (the broker)
 
 Plane CE has no permission finer than a project role, and API tokens are per user, so **no Plane token reaches a
-worker**. Every worker runs as the one Unix account `claude-worker`. Workers read a mirror and write requests to a
-spool; the **broker** (`scripts/plane_broker.py`), run by the lead's account, is the only writer on their behalf.
+worker**. Every worker runs as the one Unix account `claude-worker`. Workers read a mirror and append requests to an
+outbox; the **broker** of doku-plane (`process_outbox`, `deliver_messages`, `export_mirror`), run by the lead's
+account through `scripts/plane_broker.py`, is the only writer on their behalf. homelab-iac supplies the policy, the
+trusted authors and the places; the validation, framing, idempotence and trust rule are the SDK's (its README,
+"Workers and the broker").
 
 | Path | Owner, mode | Content |
 |---|---|---|
-| `/srv/agent-work/.plane-spool/<slug>/` | claude-worker, group agent-work, 2770 (`agent-worker.sh prepare`) | `outbox.jsonl` (the worker appends requests), `relayed.jsonl` and `rejected.jsonl` (the broker records each request, the latter with the reason), `inbox.jsonl` (the broker writes the unacknowledged messages and rejections). `remove` keeps it |
-| `/srv/agent-work/.plane-mirror/` | the lead, group agent-work, 2750 | `generated.json` (time, Plane status, assignments), `projects/<ID>.json` (open items with state, priority, labels, relations), `items/TASK-x.json` (the comments of each assigned item), `assignments/<slug>.json` (the assigned item: Plane id and state, acceptance criteria, verification, references, dependencies with their state). Regenerated each run, files 0640 |
+| `/srv/agent-work/.plane-spool/` | the lead, group agent-work, 2750 (the `agent_worker` role) | the spool root: workers traverse it, never create, rename or replace in it. The broker refuses a root that is not the lead's or that group or others can write |
+| `/srv/agent-work/.plane-spool/<slug>/` | the lead, group agent-work, 2770 (`agent-worker.sh prepare`; the broker keeps it 2770) | `outbox.jsonl` (the worker appends requests); copies the broker publishes, 0640 in the group: `inbox.jsonl` (pending messages), `rejected.jsonl` (the latest refusals), `status.json` (outbox position, totals). Only the outbox is read. `remove` keeps it |
+| `/srv/agent-work/.plane-mirror/` | the lead, group agent-work, 2750 (the role) | `index.json` (projects, each worker's assignment key), `projects/<ID>.json` (open items with state, priority, labels, relations), `items/<KEY>.json` (each assigned item with its description), `comments/<KEY>.json` (comments on the assigned items and their related items). Regenerated whole each run, directories 2750, files 0640 |
+| `.local/plane-sync/broker/` | the lead, 0700 | the **ledger**: handled lines (a request runs once, whatever happens to the spool), relayed and rejected records, outbox positions and attempts, the delivery state; the broker's lock `broker.lock`. `.local/plane-sync/broker-policy.json` (0600) is the last policy |
 | `<clone>/.plane/slug` | written by `prepare`, git-ignored | the slug the worker commands use |
 
 Worker commands (offline, no key: `plane-task.py` removes `PLANE_API_KEY` from their environment and delegates to
-`doku-plane worker --slug S --spool <spool>/S --mirror <mirror>`): `mine`, `backlog [--project P]`, `show ITEM`,
-`comments ITEM`, `inbox`, and `report <op> …`. The rules workers receive: [worker rules](agent-worker-rules.md).
+`doku-plane worker --worker S --spool /srv/agent-work/.plane-spool --mirror /srv/agent-work/.plane-mirror`):
+`mine`, `backlog [--project P]`, `show ITEM`, `comments ITEM`, `inbox`, and `report <op> …` (the SDK's `<op> …`).
+The rules workers receive: [worker rules](agent-worker-rules.md).
 
-Requests (one JSON line, `v: 1`, `op`, `slug`, `item`, optional `session` and `at`):
+Requests are `doku-plane-request/1` lines (`request_id`, `worker`, `session`, `op`, `item`, `fields`); the worker CLI
+stamps `item` with the assignment's key from the mirror, and every operation but `ack` needs it:
 
 | op | Fields | Effect |
 |---|---|---|
-| `progress`, `evidence` | `text` (+ `ref`; evidence: `commit`, `command`, `result`) | a framed comment |
-| `clarify`, `review-request` | `question` / `text`, `ref` | a framed comment |
-| `ready-for-review` | `text`, `ref` | comment + `worker:ready`; **the state stays** until the lead verifies and sends `review` |
-| `blocker` | `reason` (+ `decision`) | Blocked / Waiting for Approval (from an event state; otherwise only the comment), `worker:ready` removed |
-| `create` | `project` (a worker project), `title`, `context`, `acceptance` (+ suggested `priority`) | a Plane-owned item in Backlog with label `proposed`, `relates_to` the assignment, priority none; filed once |
-| `propose-dependency` | `blocked_by` (+ `reason`) | a comment and the label `proposed-dep`; the relation is created only when the lead accepts |
-| `ack` | `message` (an id from the inbox) | the message leaves the inbox |
+| `progress`, `evidence` | `text`; evidence: `commit`, `command`, `result` (+ `text`) | a framed comment |
+| `clarify`, `review-request` | `question` / `text` (+ `reference`) | a framed comment |
+| `ready-for-review` | (`text`) | comment + label `worker:ready` (the policy's transition); **the state stays** until the lead verifies and sends `review` |
+| `blocker` | `reason`, `decision` | Blocked / Waiting for Approval and `worker:ready` removed (from an event state; otherwise only the comment, with the reason) |
+| `create` | `project` (a worker project), `title`, `context`, `acceptance` (+ suggested `priority`) | an item in Backlog with label `proposed`, `relates_to` the assignment; the priority is only written into the description |
+| `propose-dependency` | `blocked_by`, `reason` | a comment and the label `proposed-dep`; the relation is created only when the lead accepts |
+| `ack` | `message_id` (from the inbox) | the message leaves the inbox |
 
-The **policy** comes from homelab-iac: a slug's assignment is the one open task whose `program.agent` is the slug
-and which has a session in `agent-worker.sh list` (a slug named by two open tasks gets none). A request is refused,
-into `rejected.jsonl` and the worker's inbox, when its `item` is not that assignment (task id or `plane:` ref), its
-`slug` is not the spool's, the slug has no assignment, the operation or a field is not in the table (Done,
-priority, cycle, assignees, state, Git-owned fields, deletions), the project is not a worker project, a field is
-over its limit (16 KiB per line, 4000 characters of text, 200 otherwise), or it is not JSON. Control and format
-characters (escapes, bidi overrides) are stripped. Relayed text is HTML-escaped and quoted in a fixed frame
-(`doku-relay`, the agent, the session the lead knows and the one reported) with `doku-plane`/`doku-relay` markers
-broken, so it cannot imitate the lead's or the operator's. Each line's event key is slug + line hash: a line is
-relayed once, even after a lost cursor. Without Plane the lines wait, in order; the Git part of the mirror is still
-written.
+The **policy** (`doku-plane-policy/1`, built each run) has one worker per slug with a session in
+`agent-worker.sh list`; its assignment is the one open task whose `program.agent` is the slug, by external id in
+the task's project (a slug named by two open tasks gets none: it may only `ack`). Workers may file into the
+`worker_projects` of `services/plane/projects.yaml`; the mirror covers those and the program project. **Budgets per
+worker and run**: 20 new lines (`run_requests`), 4 MiB read (`run_bytes`), 60 Plane requests (`run_calls`), 20
+rejections (`run_rejections`); the rest waits for the next run, in order. A request is rejected, with the reason
+in the ledger and the worker's `rejected.jsonl`, when it is invalid, names another worker or item, or Plane refuses
+it deterministically (a 4xx on the item). Plane unavailable (no answer, 408, 429, 5xx): the line waits. A 401, 403 or
+a 404 off the item (the key, the workspace, the project) **aborts** the run: nothing is rejected or recorded, the
+broker exits 1, and the lines wait until the deployment is fixed. Relayed text is quoted in a fixed frame with
+`doku-plane:` markers defanged, so it cannot imitate the lead's messages.
 
-**Isolation is attribution and policy, not credentials**: all workers share a uid, so one worker could write into
-another's spool or the inbox files. The broker enforces the slug's assignment and allowed operations and records
-the slug and session of every request; it never executes anything from request or comment text.
+**Isolation, honestly.** All workers share one uid, so a worker can write into another worker's directory and
+append requests in its name, **an `ack` included: a co-worker can acknowledge, and so remove from the inbox, a
+message delivered to another worker**. Deleting or rewriting spool files can neither replay a request nor drop a
+message (the ledger decides), but a forged ack can. The broker checks each request against the directory's worker,
+its assignment and operations, and records worker and session: attribution and policy, **not** per-agent credential
+isolation. A uid per worker would close it; until then the lead does not rely on a message having been read
+because it was acknowledged, and repeats an instruction that matters in the brief or with `agent-worker.sh send`.
+
+**Deployment** (the SDK's requirements): the spool root and the mirror are the lead's and closed to the workers
+for writing (the `agent_worker` role creates them; `prepare` refuses a root with other modes); the worker
+directories are 2770 in the work group; the ledger and the lock are outside the spool, in the lead's `.local/`.
+The broker never follows a link in the spool and refuses a worker directory on another filesystem. The parents of
+the spool root must be closed to the workers too: `/srv/agent-work` is the shared work area (2770), so a worker
+could rename the root away; see Operating notes.
 
 **Runs**: `make plane-board`, every event, and the systemd **user** timer of the lead's account
-(`services/plane/broker/`, every two minutes; `make plane-broker-install` installs it, `systemctl --user disable
---now plane-broker.timer` removes it from service). Each run takes the writer lock `.local/plane-sync.lock` (without waiting) and refuses
-(exit 5, a success for the timer) while another run holds it. `plane-task.py refresh <slug>` is a run that fails
-(exit 3) when the slug has no assignment.
+(`services/plane/broker/`, every two minutes, `RuntimeMaxSec=10min` as the backstop for a hung filesystem call or a
+slow Plane; `make plane-broker-install` installs it, `systemctl --user disable --now plane-broker.timer` removes it
+from service). Each run takes the writer lock `.local/plane-sync.lock` without waiting (exit 5 while another writer
+holds it, a success for the timer), then the SDK's lock in the ledger. A dry run (`plane-task.py --dry-run broker`)
+reports the policy and writes nothing. `plane-task.py refresh <slug>` is a run that fails (exit 3) when the slug has
+no assignment. Exit 1 when the run aborted or the broker refused its directories.
 
 ### Messages
 
 Instructions to a worker are comments on its assigned item: a lead message (`plane-task.py message`, marker
-`doku-plane:lead`) or an operator comment. The broker copies new comments on each active assignment into the
-worker's `inbox.jsonl`, keyed by the Plane comment id; `.local/plane-sync/cursors.json` keeps per item the last
-comment id and time and the processed ids, so each message is delivered once, and stays in the inbox until the
-worker sends `ack`. Each message carries `instruction`: true only when its author is one of the `trusted_authors`
-members and it is not a relayed worker comment; it is read only from the worker's own item. Relayed worker comments
-are not delivered. Comment text is data: no comment grants approval for a credentialed, privileged or
-infrastructure operation; those stay under ADR-021 and the operator's explicit go. Not mirrored: conversations and
-terminal logs. The lead nudges an idle worker (`agent-worker.sh send`) only when something is actionable.
+`doku-plane:lead`) or an operator comment. The broker copies each new comment on a worker's item into its
+`inbox.jsonl` exactly once (the ledger's `delivery.json` is the source of truth; an edited comment is delivered
+again as a new version), and offers it each run until the worker sends `ack`. A message is an `instruction`
+(`trusted: true`) only when its author is one of the trusted authors (the `trusted_authors` members of
+`services/plane/projects.yaml` and the key's own user, the lead) and it is not relayed worker text; relayed worker
+comments are not delivered. A Blocked item with an unacknowledged instruction is listed as answered by the board.
+Comment text is data: no comment grants approval for a credentialed, privileged or infrastructure operation; those
+stay under ADR-021 and the operator's explicit go. Not mirrored: conversations and terminal logs. The lead nudges an
+idle worker (`agent-worker.sh send`) only when something is actionable.
 
 ### Work originating in Plane
 
@@ -525,6 +551,12 @@ check that the route carries the middleware
 
 ## Operating notes
 
+- The spool root's parent `/srv/agent-work` is the shared work area (root, group agent-work, 2770): a worker can
+  rename entries there, the spool root included, which the doku-plane README asks to prevent (every parent closed to
+  workers for writing). The broker then finds no root (nothing is read, nothing relayed) or a root a worker made,
+  which it refuses (not the lead's). A sticky bit on the work area (3770) or a spool outside it closes this; both
+  change the work area's contract and are the operator's decision (TASK-056 open point). The ledger shares the
+  spool's filesystem when `.local/` and `/srv/agent-work` are on one disk; the README recommends another one.
 - Upgrades: change `planeVersion` and the chart version together (kustomization and Makefile); the sync runs the
   migrator hook again.
 - The shared cluster runs PostgreSQL 18; Plane documents PostgreSQL 15 and has not been seen tested on 18 (its
