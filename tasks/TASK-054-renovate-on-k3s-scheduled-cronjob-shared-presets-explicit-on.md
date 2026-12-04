@@ -42,8 +42,8 @@ program:
   ci: none
   artifacts: []
   blockers:
-  - 'shared preset: a library''s runtime dependencies (e.g. PyYAML in doku-netbox) are proposed as exact pins; python-sdk preset should keep ranges for [project] dependencies (renovate-config change)'
-  - 'the dependencies label is not created on the repositories (PR #3 has no label)'
+  - 'the dependencies label is not created on the repositories (PRs carry no label)'
+  - 'every dashboard warns "GitHub token is required for some dependencies" (lookups of GitHub-hosted actions): a read-only github.com token is the operator''s decision'
   authorization: 'granted 2026-12-04: operator''s decision (Renovate on k3s, bot identity, Phase)'
 ---
 
@@ -92,6 +92,7 @@ Commands are fixed when the work is assigned; the release and consumer checks ar
 | First run (manual Job renovate-manual-1796399065) | succeeded; 4 repositories processed (homelab-iac, doku-secrets-sdk, doku-netbox-sdk, renovate-config), each already onboarded (renovate.json present); a Dependency Dashboard issue opened by doku-renovate in each; homelab-iac lists about 20 updates awaiting the schedule (image pins, Helm windmill, Ansible collections, forgejo checkout action, bpg/proxmox for the new roots); legacy roots not listed (disabled by rule); warnings: no GITHUB_COM_TOKEN (github.com lookups skipped), netbox.netbox galaxy lookup no-result | no PR yet (outside the schedule window) | 2026-12-04 |
 | Genuine pull request | dashboard request on doku-secrets-sdk (pin-dependencies), manual run renovate-manual-1796400051: doku-renovate opened doku-secrets-sdk#3 (pins build 1.6.1, pytest 9.2.0, ruff 0.17.6 in the test extra), PR CI green; reviewed and merged by the lead (no automerge) | merged, main 2895b91 | 2026-12-04 |
 | Homepage | Renovate card: last run renovate-manual-1796399065 succeeded, not late (metrics snapshot) | live | 2026-12-04 |
+| Presets v1.1.0 | the python-sdk library rule matched only the pep621 manager, but Renovate 45 extracts the SDKs' pyproject.toml with the poetry manager (extraction stats of renovate-manual-1796400051), and the SDKs extended only the default preset: renovate-config#3 (rule matches the file for both managers; python-sdk pins the default at v1.1.0; validate.sh strict ok), tag v1.1.0; doku-secrets-sdk#4, doku-netbox-sdk#4, doku-plane-sdk#2 extend `:python-sdk#v1.1.0` (CI green, merged); homelab-iac on #v1.1.0 and doku-plane-sdk onboarded (1dd8f1a, CI green, ConfigMap live). Run renovate-manual-1796404152: no pending branch on the SDKs, `PyYAML >=6.0`, `pytest >=8`, `build >=1.2` kept as ranges (before: proposed `==` pins); doku-plane-sdk has its dashboard | renovate-config v1.1.0, 1dd8f1a | 2026-12-04 |
 
 ## Completion summary
 
