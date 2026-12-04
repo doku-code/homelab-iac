@@ -25,7 +25,7 @@ verification_commands: []
 evidence: []
 program:
   repo: Homelab/homelab-iac
-  stage: implementation
+  stage: review
   agent: task-062-integration
   workspace: /srv/agent-work/task-062-integration
   branch: task/task-062-integration
@@ -89,7 +89,7 @@ live: Homepage shows the entries after the Argo CD sync (checked by the lead).
 
 | Check | Result | Reference (commit / output / doc) | Date |
 |-------|--------|-----------------------------------|------|
-| | not verified | | |
+| Homepage and contract | 17ffad4, 6486886, dbf7e86, review fixes 5343e13, f209f92, d1e0099: cards for Plane (health on /api/instances/), Renovate (bot's Forgejo page, last CronJob run, late after one missed run), Hubble; AGENTS.md contract; GUIDE-adding-a-service; tests/service-integration.py | review-062: ship after 2 should-fix, re-review ship; verified as claude-worker (homepage, homepage-k3s, service-integration, theme, edge, renovate, plane; check-quality; harness check 0 errors; docs maps; gitleaks) | 2026-12-04 |
 
 ## Completion summary
 

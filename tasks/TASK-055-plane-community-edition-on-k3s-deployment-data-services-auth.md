@@ -45,8 +45,8 @@ program:
   ci: passed
   artifacts: []
   blockers:
-  - first administrator sign-up at /god-mode/ (operator), then turn off open sign-up
-  - backup taken and restore test recorded (MinIO objects; database through the shared PostgreSQL backups)
+  - 'backup taken and restore test recorded (MinIO objects; database through the shared PostgreSQL backups)'
+  - 'redirect fix and Homepage card merged locally, push waits for the routine doku-code token'
   authorization: 'granted (ADR-021): the approved Plane deployment'
 ---
 
@@ -132,6 +132,7 @@ Commands are fixed when the work is assigned; the release and consumer checks ar
 | Deployment, memory measured before and after | not verified | lead: `make plane-deploy` | |
 | First administrator | not verified | operator's step | |
 | Backup and restore test | not verified | procedure in docs/guides/plane.md | |
+| Admin registration (user-facing) | root cause: welcome page links `/god-mode` (no slash) which renders blank; fix 7a7ed78 (Traefik redirectRegex for bare /god-mode and /spaces, tests/plane.py), reviewed (review-055g: ship), verified as claude-worker; live: open sign-up turned off in the instance configuration before the admin existed (ENABLE_SIGNUP row 1 → 0, cache cleared), uninvited sign-up refused; the operator registered the first administrator through /god-mode/ | `/api/instances/`: is_setup_done true, enable_signup false | 2026-12-04 |
 
 ## Completion summary
 

@@ -27,14 +27,15 @@ evidence: []
 program:
   repo: Homelab/homelab-iac
   stage: implementation
-  agent: task-058a-root
+  agent: task-057-desc (module v1.1.0); package A root on task/task-058a-root in review
   workspace: /srv/agent-work/task-058a-root
   branch: task/task-058a-root
   pr: ''
   ci: none
   artifacts: []
   blockers:
-  - doku-netbox 0.2.0 and doku-secrets 0.1.0 releases wait for the publishing bot
+  - 'module doku-tofu-modules v1.0.0 has no description input: the plan guard refuses every plan (lease id not in the description); v1.1.0 with an optional description in progress (task-057-desc), then the root bumps its ref'
+  - 'doku-netbox 0.2.0 and doku-secrets 0.1.0 releases: bot and org secrets ready, tagging waits for the routine doku-code token'
   - 'first live run (up/down on pve-lab) after package A: confirm doku-netbox field names and expiry behaviour against the real service'
   authorization: 'granted 2026-12-04: ADR-021 (disposable sandbox resources)'
 ---

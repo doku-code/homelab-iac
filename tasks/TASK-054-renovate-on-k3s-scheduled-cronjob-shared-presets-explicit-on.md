@@ -39,11 +39,10 @@ program:
   workspace: /srv/agent-work/task-054-renovate
   branch: task/task-054-renovate
   pr: direct merge to main (homelab-iac has no pull-request CI); doku-platform/renovate-config#1
-  ci: pending
+  ci: none
   artifacts: []
   blockers:
-  - 'bot account doku-renovate and its token at store path /renovate: needs admin-scoped Forgejo access (operator)'
-  - 'before the first run: main of each listed repository protected with a push allowlist that excludes doku-renovate (lead, once the bot exists)'
+  - 'a genuine update pull request: the presets schedule PRs on Monday 00:00-05:59 America/Toronto; request one through the Dependency Dashboard once the routine doku-code token exists, or wait for Monday'
   authorization: 'granted 2026-12-04: operator''s decision (Renovate on k3s, bot identity, Phase)'
 ---
 
@@ -88,6 +87,8 @@ Commands are fixed when the work is assigned; the release and consumer checks ar
 | Regex manager on the annotated Ansible pins (Renovate 45.14.1 code) | 6 dependencies extracted: k3s (2 files), OpenTofu, Traefik, cloudflared, Authentik | worker run | 2026-12-04 |
 | Offline tests | `tests/renovate.py`, `tests/argocd.py`, role tests (k3s-cluster, edge, authentik, deploy-runner) pass | worker run | 2026-12-04 |
 | Scheduled run, real pull request, no merge | not verified (needs the bot token and the cluster; lead) | | |
+| Deployment | `make renovate-deploy RENOVATE_DEPLOY_APPROVED=yes`: Secret renovate-token from /renovate, Argo CD application renovate Synced, CronJob `17 */4 * * *` America/Toronto | applied | 2026-12-04 |
+| First run (manual Job renovate-manual-1796399065) | succeeded; 4 repositories processed (homelab-iac, doku-secrets-sdk, doku-netbox-sdk, renovate-config), each already onboarded (renovate.json present); a Dependency Dashboard issue opened by doku-renovate in each; homelab-iac lists about 20 updates awaiting the schedule (image pins, Helm windmill, Ansible collections, forgejo checkout action, bpg/proxmox for the new roots); legacy roots not listed (disabled by rule); warnings: no GITHUB_COM_TOKEN (github.com lookups skipped), netbox.netbox galaxy lookup no-result | no PR yet (outside the schedule window) | 2026-12-04 |
 
 ## Completion summary
 

@@ -23,7 +23,7 @@ verification_commands: []
 evidence: []
 program:
   repo: doku-automation/doku-plane-sdk + Homelab/homelab-iac
-  stage: implementation
+  stage: review
   agent: task-056-plane
   workspace: /srv/agent-work/task-056-plane
   branch: task/task-056-plane
@@ -65,7 +65,7 @@ Commands are fixed when the work is assigned; the release and consumer checks ar
 
 | Check | Result | Reference (commit / output / doc) | Date |
 |-------|--------|-----------------------------------|------|
-| | not verified | | |
+| doku-plane 0.1.0 (part 1) | 6 commits on task/task-056-plane: stdlib client (work-items, states, labels, relations, comments, cycles, modules; cursor paging; 429/5xx retry, never re-POST), generic sync by external_source+external_id, plan/apply CLI, docs/plane-api.md (verified against v1.5.1 source and developers.plane.so) | verified as claude-worker in a fresh clone: 60 passed, ruff clean, sdist+wheel built, gitleaks clean; independent review running | 2026-12-04 |
 
 ## Completion summary
 
