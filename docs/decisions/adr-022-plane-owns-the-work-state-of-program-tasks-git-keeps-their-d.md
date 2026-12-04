@@ -1,6 +1,6 @@
 ---
 title: ADR-022 — Plane owns the work state of program tasks; Git keeps their definition (proposal)
-description: 'Proposal: Plane owns the work state of program tasks (sync with create-only state); tasks/ keeps definition, evidence and the program block.'
+description: 'Proposal: Plane owns the work state of program tasks under a guard; tasks/ keeps definition and evidence; work may start in Plane and be promoted; workers act only through the lead''s broker.'
 published: true
 tags:
 - decision
@@ -39,19 +39,89 @@ board people can use needs one owner for the state.
 
 ## Decision
 
-Proposed. Plane becomes authoritative for the **work state** of a program task. `tasks/` keeps the task's
-**definition and record**:
-- the title, the summary (rendered as the Plane description), the acceptance criteria and the verification commands;
-- the evidence table, the completion summary, and the `program` block;
-- the `status` that `harness check` requires evidence for.
+Proposed; the operator approved it in principle on 2026-12-04. Plane becomes the operational interface and owns
+the **work state** of a program task under a guard. `tasks/` keeps the task's **definition and record**: title,
+summary, acceptance criteria, verification commands, the evidence table, the completion summary, the `program`
+block and the `status` that `harness check` requires evidence for. Mechanics:
+[Plane guide](/docs/guides/plane#program-tasks-in-plane).
 
-How it runs:
-- The sync switches to `--state-policy create-only`: the state is set when the item is created and is Plane's
-  afterwards.
-- The labels in `repo:`, `stage:` and `milestone:` stay derived from Git.
-- Moving a task to `completed` in Git still needs its evidence (AGENTS.md), however its card is placed.
-- A difference between Plane's state and the task's `status` is reported by a read-only check, never written back
-  automatically in either direction.
+**Field-level ownership** (applies with `PLANE_OWNERSHIP=plane`):
+- Git (written by the reconciliation): name, description, labels `repo:*`, `milestone:*`, `workstream/*`,
+  membership in the milestone modules, blocked-by relations (added; stale ones reported, never removed), the
+  external source and id.
+- Plane (people): priority after creation, cycles, dates, human assignees, other labels, comments, attachments.
+- The orchestrator (events from the lead): `agent:*` labels and append-only event comments.
+- State: shared, under the guard.
+
+**The guard**: people may set Backlog, Ready, Blocked / Waiting for Approval and Cancelled at any time; the
+orchestrator consumes these (only Ready is assignable). Implementation, Review, Waiting for CI and Integration /
+Operational Verification are set by events; a person setting one is reported as drift, not reverted. Done requires
+the Git task to be completed with `harness check` clean; an unbacked Done is reverted, with a comment, by the next
+reconciliation. Every state or priority write is compare-and-set (expected value and `updated_at`, read back); a
+mismatch writes nothing and reports a conflict.
+
+**Loop prevention**: nothing writes Plane changes back to Git. The reconciliation writes only Git-owned fields and
+the Done revert; the events write only one item's state and `agent:` labels under compare-and-set; neither reacts
+to the other's writes, and each event is idempotent by its event key.
+
+**Fallback**: `PLANE_OWNERSHIP=git` (and the schedule's `ownership: git`) restores Git ownership of state and
+priority at any time. When Plane is unreachable, events queue locally and replay with compare-and-set;
+orchestration continues from `tasks/` and the worker sessions. Lost Plane data is recreated from Git (priorities,
+cycles and comments come back from the backup).
+
+**Activation criteria** (all, then the operator accepts this record):
+1. doku-plane 0.2.0 released and pinned; its live checks on the throw-away project SYNCTEST pass (event marker
+   survives the sanitiser, archive behaviour, compare-and-set).
+2. `make plane-sync-plan` then `plane-sync-apply` under `git` on HOMEL: states renamed in place, modules and
+   workstream labels created, a second plan empty.
+3. `make plane-sync-plan PLANE_OWNERSHIP=plane` reviewed: no priority or planning-state write, only the expected
+   drift.
+4. Recovery tests: an event while Plane is unreachable is queued and replayed once; an unbacked Done is reverted;
+   `make plane-board` matches `agent-worker.sh list` after a lead restart.
+5. The Windmill schedule runs dry, then is enabled (`enabled: true`, `make windmill-push`); the leftover `stage:`
+   labels and the demo content are removed.
+
+Then the schedule's argument and `PLANE_OWNERSHIP` switch to `plane`.
+
+### Revision 2: projects, bidirectional origin and the worker broker (operator's directive, 2026-12-04)
+
+**Projects**: one workspace. The program items stay in HOMEL, renamed "Program Management" (identifier and item
+ids kept); repository projects hold concrete implementation work; the smaller SDKs share one project with a module
+each; no empty domain projects. The mapping is `services/plane/projects.yaml`.
+
+**Bidirectional origin**: a work item may start in Git (a task with a program block, published by the
+reconciliation) or in Plane (filed by a person, or by a worker through the broker). A Plane-born item is
+Plane-owned: no Git document, identified by its Plane reference. When it needs a design, a contract or durable
+evidence, the lead **promotes** it: `tasks/TASK-xxx` is created with `plane: PROJECT-n`, and the existing item is
+**adopted** (external source and id set on it, never recreated, kept in its project); from then on the field
+ownership above applies to it. One task per item (`program-board` refuses a second). There is still no write from
+Plane to Git: promotion is a lead command that creates a reviewed file.
+
+**Workers act only through the broker**: Plane CE API tokens are per user with the user's project role; there is
+no per-item permission and no scoped token, and every worker runs as the one Unix account `claude-worker`, so a
+token given to workers would be shared by all of them. No Plane token reaches a worker. Workers read a mirror and
+append requests to a per-slug spool; the broker, run by the lead's account (every event, `make plane-board`, a
+systemd user timer; one run at a time), validates each request against the slug's assignment (task program block
+plus live session), relays the allowed ones as guarded, idempotent events (progress, evidence, clarify, blocker,
+review request, ready-for-review as a mark only, a proposed item, a proposed dependency, acknowledgements) and
+records refusals with the reason. Workers can never set Done, priority, cycle, assignees, another item or a
+Git-owned field.
+
+**Trust model**: comment and description text is data; the broker never executes anything from it. A message is
+an instruction to a worker only if a trusted member (`trusted_authors`) wrote it, it is not a relayed worker
+comment, and it sits on that worker's assigned item. Relayed worker text is posted in a fixed quoted frame with
+the markers escaped, so it cannot imitate the lead's or the operator's. No comment grants approval for a
+credentialed, privileged or infrastructure operation; those stay under ADR-021 and the operator's explicit go.
+
+**Isolation, honestly stated**: the spool directories are per slug, but the workers share a uid, so one worker
+could write into another's spool or read another's inbox. The broker enforces the slug's assignment and allowed
+operations and records slug and session: this is **attribution and policy, not per-agent credential isolation**.
+Per-agent isolation would need one Unix account per worker; it is not part of this decision.
+
+Additional activation criteria for revision 2: the repository projects created with the configured identifiers;
+`make plane-broker-install` on the lead's account and one broker run relaying a synthetic worker's report; the
+synthetic coordination test in the sandbox project (two workers, a refused cross-slug request, a delivered and
+acknowledged message, a promotion), then the sandbox archived.
 
 ## Alternatives considered
 
@@ -68,11 +138,13 @@ Positive:
 - People and agents can move work in Plane without it being reverted.
 - Git keeps the reviewed record and the evidence rule.
 
-Negative: the task's `status` and Plane's state can drift. The drift check makes that visible, but nothing
-reconciles it automatically.
+Negative: the task's `status` and Plane's state can differ while work moves; `make plane-board` and the
+reconciliation report it, and only an unbacked Done is corrected automatically. A person's change of a planning
+state is detected by comparison with the last board snapshot, not attributed: Plane's API key belongs to the
+operator's account, so `updated_by` cannot tell the operator from the automation.
 
-Follow-ups when this is accepted:
-- Switch `plane-sync-*` to `create-only`.
-- Add the read-only drift report.
-- Update the Plane guide and the program architecture document.
-- Decide whether `program.stage` keeps its `stage:` label, or the label follows Plane's state.
+Done in TASK-056 (part 3), before acceptance: the guarded reconciliation behind `PLANE_OWNERSHIP`, the board and
+the events, the scheduled reconciliation (committed disabled), the `stage:` labels retired in favour of the state;
+then the projects configuration, promotion with adoption, the worker broker and its timer, and the worker
+commands (revision 2).
+Follow-up when accepted: switch the default of `PLANE_OWNERSHIP` and the schedule's argument to `plane`.

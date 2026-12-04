@@ -79,6 +79,49 @@ flowchart LR
 - **Platform** (`doku-platform`): what the engineering process itself needs (Renovate presets, sandbox).
   Services (Renovate, Plane) are deployed from homelab-iac like every other service (ADR-011).
 
+## Projects and collaboration in Plane
+
+Plane (workspace `homelab-iac`) is the operational interface; `tasks/` keeps definition and evidence
+([ADR-022](/docs/decisions/adr-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d), proposed;
+mechanics in the [Plane guide](/docs/guides/plane#program-tasks-in-plane)). Projects, from
+`services/plane/projects.yaml`:
+
+| Project | Holds |
+|---|---|
+| HOMEL "Program Management" | the TASK-xxx program items: objectives, milestones (modules), cross-repository dependencies, global priorities, integration and release coordination |
+| IAC (homelab-iac), PSDK (doku-plane-sdk), NSDK (doku-netbox-sdk) | implementation work of one repository: bugs, improvements, tests, technical debt |
+| ASDK "Automation SDKs" | doku-secrets-sdk, doku-tofu-modules, doku-ansible-collection, a module each |
+
+Workstreams (Infrastructure, Automation SDK, Engineering Platform, Operational Workflows, Observability, Security
+and Recovery, Experiments, Home Services) are labels, not projects. One authoritative item per piece of work,
+referenced elsewhere.
+
+```mermaid
+flowchart LR
+  T[tasks/ in Git] -->|reconciliation| P[(Plane: Program Management + repository projects)]
+  L[lead session] -->|events, messages, promote| P
+  P -->|board| L
+  W[worker, no credentials] -->|outbox request| S[spool per slug]
+  S --> B[broker on the lead's account]
+  B -->|guarded events| P
+  P -->|comments| B
+  B -->|inbox, mirror| W
+  P -.promote: task with plane: ref.-> T
+```
+
+Collaboration model:
+- Work starts in Git (a task with a program block) or in Plane (an item a person or a worker filed). A Plane item
+  that needs a design, a contract or durable evidence is promoted into a task and adopted, never duplicated.
+- The lead schedules, prioritises, coordinates across repositories, approves reviews, reconciles CI, publishes and
+  completes. Workers implement one assigned item each.
+- Workers never hold a Plane credential. They read a mirror and send requests (progress, evidence, questions,
+  blockers, ready-for-review, discoveries, acknowledgements) through their spool; the lead's broker relays what the
+  slug's assignment allows and refuses the rest with a reason. All workers share one Unix account: this is
+  attribution and policy, not per-agent isolation.
+- Instructions reach a worker as comments on its own item from the lead or the operator; only those count as
+  instructions, and none authorizes a credentialed or infrastructure operation. Discoveries never pull a worker
+  off its assignment: the lead decides. Worker rules: [agent-worker-rules](/docs/guides/agent-worker-rules).
+
 ## Structure
 
 Two organizations and one consumer, described under Architecture; conventions follow.
