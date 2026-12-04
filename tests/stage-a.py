@@ -21,7 +21,7 @@ def main():
     hostname = role[2]["ansible.builtin.hostname"]["name"]
     assert Template(hostname, undefined=StrictUndefined).render(stage_a_hostname="lab-server-1") == "lab-server-1"
     play = yaml.safe_load((ROOT / "ansible/playbooks/configure-k3s-lab.yml").read_text())[0]
-    assert play["hosts"] == "k3s_lab" and play["roles"] == ["headless_baseline"]
+    assert play["hosts"] == "k3s_lab" and play["roles"] == ["doku.infra.headless_baseline"]
     assert play["serial"] == 1 and play["become"] is True
     assert "stage_a_configure_approved" in str(play["pre_tasks"])
     start = yaml.safe_load((ROOT / "ansible/playbooks/start-k3s-lab.yml").read_text())[0]

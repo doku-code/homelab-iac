@@ -164,7 +164,7 @@ def test_role():
     assert "password" not in helper
 
     playbook = yaml.safe_load((ROOT / "ansible/playbooks/configure-postgresql.yml").read_text())[0]
-    assert playbook["hosts"] == "postgresql" and playbook["roles"] == ["headless_baseline", "patroni_postgresql"]
+    assert playbook["hosts"] == "postgresql" and playbook["roles"] == ["doku.infra.headless_baseline", "patroni_postgresql"]
     assert "serial" not in playbook, "etcd forms only when all members start together"
     main_tf = (ROOT / "terraform/stacks/postgresql/main.tf").read_text()
     assert "prevent_destroy = true" in main_tf, "the members hold data"

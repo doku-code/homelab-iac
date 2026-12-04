@@ -146,7 +146,7 @@ def test_playbook():
     plays = yaml.safe_load((ROOT / "ansible/playbooks/configure-k3s.yml").read_text())
     nodes, kubeconfig = plays
     assert nodes["hosts"] == "k3s_cluster" and nodes["serial"] == 1 and nodes["order"] == "sorted"
-    assert nodes["roles"] == ["headless_baseline", "k3s"] and nodes["any_errors_fatal"] is True
+    assert nodes["roles"] == ["doku.infra.headless_baseline", "k3s"] and nodes["any_errors_fatal"] is True
     tasks = kubeconfig["tasks"]
     assert tasks[0]["ansible.builtin.meta"] == "end_host" and "k3s_init_node" in tasks[0]["when"]
     write = tasks[-1]
