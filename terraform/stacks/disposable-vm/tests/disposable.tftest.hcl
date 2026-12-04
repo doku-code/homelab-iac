@@ -74,21 +74,15 @@ run "small_plan_matches_the_lease" {
     error_message = "ansible_inventory must hold exactly the leased host with its bare address."
   }
 
-  assert {
-    condition     = strcontains(local.description, "0f3c2a9e-test-lease")
-    error_message = "The description the root builds must contain the lease id."
-  }
 }
 
-# Known gap: doku-tofu-modules v1.0.0 has no description input, so the planned VM carries none and the
-# orchestrator's guard refuses the plan ("lease id not in the description"). This run fails as soon as a module
-# release passes the description through: then replace it with an assertion that it contains the lease id.
-run "module_v1_0_0_sets_no_description" {
+# The up guard and the down guard (on the live VM) look for the lease id in the description.
+run "description_carries_the_lease_id" {
   command = plan
 
   assert {
-    condition     = module.vm.vm.description == null
-    error_message = "The module now sets a description: assert it contains the lease id instead of this gap."
+    condition     = strcontains(module.vm.vm.description, "lease 0f3c2a9e-test-lease")
+    error_message = "The planned VM description must contain the lease id."
   }
 }
 

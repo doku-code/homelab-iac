@@ -88,24 +88,20 @@ def test_plan_guard():
 
 # A plan of the real root (terraform/stacks/disposable-vm), not hand-written: regenerate it with
 # tests/fixtures/disposable-vm/make-root-plan.sh after any change to the root or its module tag.
-ROOT_PLAN_GAP = ["module.vm.proxmox_virtual_environment_vm.this: lease id not in the description"]
 
 
 def test_root_plan():
     plan = fixture("root-plan-create.json")
     (change,) = plan["resource_changes"]
     assert change["mode"] == "managed" and change["type"] == "proxmox_virtual_environment_vm"
-    # Known gap: doku-tofu-modules v1.0.0 has no description input, so the root's plan carries none and the guard
-    # refuses it for that one reason. When a module release passes the description through, regenerate the fixture
-    # and expect [] here.
-    assert dv.plan_violations(plan, LEASE, "create") == ROOT_PLAN_GAP, dv.plan_violations(plan, LEASE, "create")
-    # Everything else the guard checks already holds: with the lease id in the description the plan is accepted.
-    described = json.loads(json.dumps(plan))
-    described["resource_changes"][0]["change"]["after"]["description"] = f"Disposable VM, lease {LEASE['lease_id']}."
-    assert dv.plan_violations(described, LEASE, "create") == []
+    assert dv.plan_violations(plan, LEASE, "create") == [], dv.plan_violations(plan, LEASE, "create")
+    assert f"lease {LEASE['lease_id']}" in change["change"]["after"]["description"]
+    # The lease decides: the same plan is refused for another slot, and for another lease id.
     other = {**LEASE, "name": "lab-disp-03", "vmid": 903, "address": "192.168.0.243"}
-    problems = dv.plan_violations(described, other, "create")
+    problems = dv.plan_violations(plan, other, "create")
     assert [p.split(": ", 1)[1].split(" ")[0] for p in problems] == ["vm_id", "name", "address"], problems
+    problems = dv.plan_violations(plan, {**LEASE, "lease_id": "0000aaaa-other-lease"}, "create")
+    assert len(problems) == 1 and "lease id not in the description" in problems[0], problems
     # The inventory output the orchestrator writes and checks after apply (Workflow.configure).
     hosts = plan["planned_values"]["outputs"]["ansible_inventory"]["value"]["all"]["children"]["disposable"]["hosts"]
     assert list(hosts) == [LEASE["name"]] and hosts[LEASE["name"]]["ansible_host"] == dv.host(LEASE["address"])

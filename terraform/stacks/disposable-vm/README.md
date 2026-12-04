@@ -2,8 +2,8 @@
 
 Code-only OpenTofu root for the disposable VMs of TASK-058. It is planned and applied **only** by
 `scripts/disposable-vm.py` (`make disposable-vm-up|down`), one state per lease; there is no `terraform.tfvars`
-here and no state in this directory. This README is the interface the orchestrator is built against; the root
-implements it, with one known gap (below).
+here and no state in this directory. This README is the interface the orchestrator is built against, and the root
+implements it.
 
 | File | Content |
 |---|---|
@@ -19,9 +19,9 @@ implements it, with one known gap (below).
 - `backend "local" {}` without a path. The orchestrator runs
   `tofu init -backend-config=path=<repo>/.local/disposable/<name>/terraform.tfstate` with
   `TF_DATA_DIR=<repo>/.local/disposable/<name>/tf-data`: one state and one provider cache per lease, no workspaces.
-- Provider `bpg/proxmox` through `modules/headless-vm-disposable` of doku-tofu-modules **v1.0.0** (TASK-057,
+- Provider `bpg/proxmox` through `modules/headless-vm-disposable` of doku-tofu-modules **v1.1.0** (TASK-057,
   without `prevent_destroy`), sourced as
-  `git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm-disposable?ref=v1.0.0`.
+  `git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm-disposable?ref=v1.1.0`.
   Endpoint and token from the environment (`PROXMOX_VE_ENDPOINT`, `PROXMOX_VE_API_TOKEN`); no provider credential
   or endpoint variable.
 
@@ -59,18 +59,8 @@ exactly one managed resource, a `proxmox_virtual_environment_vm` with action `cr
 
 Anything else (an update, a replace, a second VM, a resource of another type, a data source that is not a read)
 is refused before apply. Data sources that only read are allowed. The root plans exactly one resource,
-`module.vm.proxmox_virtual_environment_vm.this`, and no data source.
-
-### Known gap: the description (module v1.0.0)
-
-`modules/headless-vm-disposable` v1.0.0 has no `description` input, so the planned VM carries no description and
-the guard refuses the root's plan with `lease id not in the description`; the down guard would equally miss the
-lease id on a live VM. The root already builds the text (`local.description`, `Disposable VM, lease <id>. …`). It
-is closed by a doku-tofu-modules release that adds an optional `description` variable (default `null`, so existing
-consumers plan unchanged) to both modules, then here: bump `ref`, pass `description = local.description`, replace
-the `module_v1_0_0_sets_no_description` run with an assertion that the description contains the lease id,
-regenerate `tests/fixtures/disposable-vm/root-plan-create.json` and expect no violation in `test_root_plan`.
-Until then `make disposable-vm-up` stops at the guard (exit 2) before anything is applied.
+`module.vm.proxmox_virtual_environment_vm.this`, and no data source. Its description is `local.description`
+(`Disposable VM, lease <id>. …`), passed through the module's optional `description` input (new in v1.1.0).
 
 ## Outputs
 
@@ -92,7 +82,7 @@ TF_DATA_DIR="$(mktemp -d)" sh -c 'tofu -chdir=terraform/stacks/disposable-vm ini
 ```
 
 Without access to the module repository, run the same in a temporary copy whose module source is rewritten to a
-local mirror (`git::file:///path/to/doku-tofu-modules.git//modules/headless-vm-disposable?ref=v1.0.0`); never commit
+local mirror (`git::file:///path/to/doku-tofu-modules.git//modules/headless-vm-disposable?ref=v1.1.0`); never commit
 that rewrite.
 
 `tests/fixtures/disposable-vm/root-plan-create.json` is `tofu show -json` of a create plan of this root for the

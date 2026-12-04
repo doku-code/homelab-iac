@@ -65,7 +65,7 @@
           }
         ],
         "delete_unreferenced_disks_on_destroy": true,
-        "description": null,
+        "description": "Disposable VM, lease 5f0c1e2a-8d3b-4e7a-9c61-0000000000aa. Managed by scripts/disposable-vm.py (homelab-iac terraform/stacks/disposable-vm); removed with make disposable-vm-down.",
         "disk": [
           {
             "aio": "io_uring",
@@ -477,7 +477,7 @@
                   }
                 ],
                 "delete_unreferenced_disks_on_destroy": true,
-                "description": null,
+                "description": "Disposable VM, lease 5f0c1e2a-8d3b-4e7a-9c61-0000000000aa. Managed by scripts/disposable-vm.py (homelab-iac terraform/stacks/disposable-vm); removed with make disposable-vm-down.",
                 "disk": [
                   {
                     "aio": "io_uring",
@@ -650,7 +650,7 @@
             }
           ],
           "delete_unreferenced_disks_on_destroy": true,
-          "description": null,
+          "description": "Disposable VM, lease 5f0c1e2a-8d3b-4e7a-9c61-0000000000aa. Managed by scripts/disposable-vm.py (homelab-iac terraform/stacks/disposable-vm); removed with make disposable-vm-down.",
           "disk": [
             {
               "aio": "io_uring",

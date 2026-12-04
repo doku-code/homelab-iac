@@ -12,14 +12,12 @@ locals {
     small  = { cores = 1, memory = 1024, disk_gb = 8 }
     medium = { cores = 2, memory = 2048, disk_gb = 16 }
   }
-  # What the orchestrator's guards look for: the lease id in the VM description. doku-tofu-modules v1.0.0 has no
-  # description input, so this is not passed to the module yet (see README, "Known gap"); pass it as
-  # `description = local.description` once a module release accepts it.
+  # What the orchestrator's guards look for: the lease id in the VM description.
   description = "Disposable VM, lease ${var.lease_id}. Managed by scripts/disposable-vm.py (homelab-iac terraform/stacks/disposable-vm); removed with make disposable-vm-down."
 }
 
 module "vm" {
-  source = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm-disposable?ref=v1.0.0"
+  source = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm-disposable?ref=v1.1.0"
 
   profile = {
     node           = var.node
@@ -37,6 +35,7 @@ module "vm" {
   image_id       = var.image_id
   ssh_public_key = var.ssh_public_key
   tags           = ["disposable"]
+  description    = local.description
   started        = true
   on_boot        = false
 }
