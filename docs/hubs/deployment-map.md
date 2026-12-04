@@ -72,6 +72,7 @@ changes: it writes the Secrets from the secret store, then hands the application
 | [ingress](../../services/argocd/apps/ingress.yaml) | [`services/ingress`](../../services/ingress) | nothing: Argo CD needs no Secret for it |  |
 | [monitoring](../../services/argocd/apps/monitoring.yaml) | [`services/observability`](../../services/observability) | `make observability-deploy` | `/truenas` |
 | [netbox](../../services/argocd/apps/netbox.yaml) | [`services/netbox`](../../services/netbox) | `make netbox-deploy` | `/netbox`, `/postgresql`, `/authentik` |
+| [plane](../../services/argocd/apps/plane.yaml) | [`services/plane`](../../services/plane) | `make plane-deploy` | `/plane`, `/postgresql` |
 | [storage](../../services/argocd/apps/storage.yaml) | [`services/storage`](../../services/storage) | nothing: Argo CD needs no Secret for it |  |
 | [wiki](../../services/argocd/apps/wiki.yaml) | [`services/wiki`](../../services/wiki) | `make wiki-deploy` | `/wiki`, `/postgresql` |
 | [windmill](../../services/argocd/apps/windmill.yaml) | [`services/windmill`](../../services/windmill) | `make windmill-deploy` | `/postgresql` |

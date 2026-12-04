@@ -1,0 +1,22 @@
+# Creates the uploads bucket in the bundled MinIO (idempotent) as an Argo CD Sync hook (see kustomization.yaml).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: plane-minio-bucket-1
+  namespace: plane
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  template:
+    spec:
+      initContainers:
+        - name: init
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {cpu: 100m, memory: 64Mi}
+      containers:
+        - name: plane-minio-bucket
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {cpu: 200m, memory: 128Mi}

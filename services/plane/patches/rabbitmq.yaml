@@ -1,0 +1,14 @@
+# RabbitMQ: the Celery broker of Plane's workers (required; the chart has no Redis broker), transient.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: plane-rabbitmq-wl
+  namespace: plane
+spec:
+  template:
+    spec:
+      containers:
+        - name: plane-rabbitmq
+          resources:
+            requests: {cpu: 50m, memory: 192Mi}
+            limits: {cpu: 500m, memory: 512Mi}

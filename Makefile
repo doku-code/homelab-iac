@@ -1795,6 +1795,74 @@ wiki-status:
 	$(VENV)/bin/python scripts/wiki-admin.py status
 
 # ─────────────────────────────────────────────
+# Plane Community Edition (TASK-055): project and work tracking on k3s (services/plane), official chart plane-ce
+# rendered by kustomize with patches, shared PostgreSQL, bundled Valkey, RabbitMQ and MinIO. Installed and kept
+# in sync by Argo CD (services/argocd/apps/plane.yaml). Local Plane accounts only: single sign-on is not in the
+# Community Edition (exception to ADR-017, docs/guides/plane.md).
+# ─────────────────────────────────────────────
+
+PLANE_CHART_VERSION := 1.9.2
+PLANE_REPO := https://helm.plane.so
+PLANE_SECRET_INPUTS := PLANE_SECRET_KEY PLANE_LIVE_SERVER_SECRET_KEY PLANE_MINIO_ROOT_PASSWORD PLANE_RABBITMQ_PASSWORD PG_APP_PLANE_PASSWORD
+# Not secret: names inside the namespace, the same as the chart's.
+PLANE_REDIS_URL := redis://plane-redis.plane.svc.cluster.local:6379/
+PLANE_RABBITMQ_HOST := plane-rabbitmq.plane.svc.cluster.local
+PLANE_DATABASE_HOST := 192.168.0.60:5432
+
+.PHONY: plane-check plane-secrets-init plane-secrets plane-deploy
+
+# Offline: renders the kustomization (pinned chart and patches; needs the chart download) and runs plane-secrets
+# against a stand-in kubectl.
+plane-check:
+	$(VENV)/bin/python tests/plane.py
+
+# Generates the values the store does not hold yet (never replaces one, never prints one). The keys are hexadecimal,
+# so they go into connection strings as they are.
+plane-secrets-init:
+	@test "$(PLANE_SECRETS_INIT_APPROVED)" = yes || (echo "Approve the creation of the missing Plane secrets with PLANE_SECRETS_INIT_APPROVED=yes" >&2; exit 1)
+	scripts/ensure-secrets.py /postgresql PG_APP_PLANE_PASSWORD
+	scripts/ensure-secrets.py /plane PLANE_SECRET_KEY PLANE_LIVE_SERVER_SECRET_KEY PLANE_MINIO_ROOT_PASSWORD PLANE_RABBITMQ_PASSWORD
+
+# Writes the five Secrets the chart is told to use (services/plane/values.yaml, external_secrets) from the
+# environment only; nothing is printed. The database URL is assembled here: role and database `plane` on the
+# shared PostgreSQL, encrypted (sslmode=require).
+#   scripts/secrets.py run /plane /postgresql -- make plane-secrets PLANE_SECRETS_APPROVED=yes
+plane-secrets:
+	@test "$(PLANE_SECRETS_APPROVED)" = yes || (echo "Approve writing the Plane Secrets with PLANE_SECRETS_APPROVED=yes" >&2; exit 1)
+	@for v in $(PLANE_SECRET_INPUTS); do test -n "$${!v:-}" || { echo "Set $$v in the environment (store paths /plane and /postgresql; make plane-secrets-init creates what is missing)" >&2; exit 1; }; done
+	@safe='^[A-Za-z0-9._~-]+$$'; for v in PLANE_MINIO_ROOT_PASSWORD PLANE_RABBITMQ_PASSWORD PG_APP_PLANE_PASSWORD; do \
+	  [[ "$${!v}" =~ $$safe ]] || { echo "$$v goes into a URL: letters, digits and . _ ~ - only (plane-secrets-init generates such values)" >&2; exit 1; }; done
+	@kubectl --context doku-lab create namespace plane --dry-run=client -o yaml | kubectl --context doku-lab apply -f - >/dev/null
+	@set -euo pipefail; k="kubectl --context doku-lab -n plane"; \
+	  $$k create secret generic plane-app-keys --dry-run=client -o yaml \
+	    --from-env-file=<(printf 'SECRET_KEY=%s\nLIVE_SERVER_SECRET_KEY=%s\n' "$$PLANE_SECRET_KEY" "$$PLANE_LIVE_SERVER_SECRET_KEY") \
+	    | $$k apply -f - >/dev/null; \
+	  $$k create secret generic plane-app-env --dry-run=client -o yaml \
+	    --from-env-file=<(printf 'DATABASE_URL=postgresql://plane:%s@$(PLANE_DATABASE_HOST)/plane?sslmode=require\nREDIS_URL=$(PLANE_REDIS_URL)\nAMQP_URL=amqp://plane:%s@$(PLANE_RABBITMQ_HOST):5672/\n' \
+	      "$$PG_APP_PLANE_PASSWORD" "$$PLANE_RABBITMQ_PASSWORD") \
+	    | $$k apply -f - >/dev/null; \
+	  $$k create secret generic plane-live-env --dry-run=client -o yaml \
+	    --from-env-file=<(printf 'REDIS_URL=$(PLANE_REDIS_URL)\n') \
+	    | $$k apply -f - >/dev/null; \
+	  $$k create secret generic plane-doc-store --dry-run=client -o yaml \
+	    --from-env-file=<(printf 'FILE_SIZE_LIMIT=20971520\nAWS_S3_BUCKET_NAME=uploads\nUSE_MINIO=1\nMINIO_ROOT_USER=plane\nMINIO_ROOT_PASSWORD=%s\nAWS_ACCESS_KEY_ID=plane\nAWS_SECRET_ACCESS_KEY=%s\nAWS_S3_ENDPOINT_URL=http://plane-minio:9000\n' \
+	      "$$PLANE_MINIO_ROOT_PASSWORD" "$$PLANE_MINIO_ROOT_PASSWORD") \
+	    | $$k apply -f - >/dev/null; \
+	  $$k create secret generic plane-rabbitmq --dry-run=client -o yaml \
+	    --from-env-file=<(printf 'RABBITMQ_DEFAULT_USER=plane\nRABBITMQ_DEFAULT_PASS=%s\n' "$$PLANE_RABBITMQ_PASSWORD") \
+	    | $$k apply -f - >/dev/null; \
+	  echo "secrets plane-app-keys plane-app-env plane-live-env plane-doc-store plane-rabbitmq applied"
+
+# Writes the Secrets, then hands Plane to Argo CD and waits until it is in sync and healthy. The database and its
+# role must exist first (`make postgresql-configure` with PG_APP_PLANE_PASSWORD in the environment).
+#   scripts/secrets.py run /plane /postgresql -- make plane-deploy PLANE_DEPLOY_APPROVED=yes
+plane-deploy:
+	@test "$(PLANE_DEPLOY_APPROVED)" = yes || (echo "Approve the Plane deployment with PLANE_DEPLOY_APPROVED=yes" >&2; exit 1)
+	@$(MAKE) --no-print-directory plane-secrets PLANE_SECRETS_APPROVED=yes
+	kubectl --context doku-lab apply -f services/argocd/apps/plane.yaml
+	$(call ARGOCD_WAIT,plane)
+
+# ─────────────────────────────────────────────
 # NetBox (M013, ADR-016): inventory and IPAM on k3s (services/netbox), official chart, shared PostgreSQL.
 # Installed and kept in sync by Argo CD (services/argocd/apps/netbox.yaml pins the chart). Nothing below is
 # needed to build or rebuild the platform: every root keeps its own variables and inventory, NetBox is

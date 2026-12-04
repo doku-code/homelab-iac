@@ -1,0 +1,19 @@
+# Namespace and access restriction of Plane (TASK-055). The route itself is the chart's IngressRoute
+# (plane-ingress), patched by the kustomization to use this middleware and the default TLS store.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: plane
+---
+# Only the administration LAN may reach Plane, and the pods of the cluster (the dashboard and automation reach
+# it through the same name). Needs the real client address: the k3s role sets externalTrafficPolicy: Local.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: admin-lan
+  namespace: plane
+spec:
+  ipAllowList:
+    sourceRange:
+      - 192.168.0.0/24
+      - 10.42.0.0/16

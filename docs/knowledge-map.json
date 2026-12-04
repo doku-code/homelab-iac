@@ -985,6 +985,10 @@
           "field": "related_decisions"
         },
         {
+          "from": "GUIDE-plane",
+          "field": "related"
+        },
+        {
           "from": "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
           "field": "related"
         },
@@ -1078,6 +1082,10 @@
         },
         {
           "from": "TASK-042",
+          "field": "related_decisions"
+        },
+        {
+          "from": "TASK-055",
           "field": "related_decisions"
         }
       ]
@@ -1174,6 +1182,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-plane",
+          "field": "related"
+        },
+        {
           "from": "INV-new-proxmox-cluster-inventory",
           "field": "related"
         },
@@ -1239,6 +1251,10 @@
         },
         {
           "from": "TASK-030",
+          "field": "related_decisions"
+        },
+        {
+          "from": "TASK-055",
           "field": "related_decisions"
         }
       ]
@@ -1502,6 +1518,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-plane",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
           "field": "related"
         },
@@ -1575,6 +1595,10 @@
         },
         {
           "from": "TASK-046",
+          "field": "related_decisions"
+        },
+        {
+          "from": "TASK-055",
           "field": "related_decisions"
         }
       ]
@@ -1774,6 +1798,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-plane",
+          "field": "related"
+        },
+        {
           "from": "M014",
           "field": "related_decisions"
         },
@@ -1815,6 +1843,10 @@
         },
         {
           "from": "TASK-046",
+          "field": "related_decisions"
+        },
+        {
+          "from": "TASK-055",
           "field": "related_decisions"
         }
       ]
@@ -2019,6 +2051,10 @@
         {
           "from": "TASK-046",
           "field": "related_decisions"
+        },
+        {
+          "from": "TASK-055",
+          "field": "related_decisions"
         }
       ]
     },
@@ -2083,6 +2119,10 @@
         },
         {
           "from": "GUIDE-engineering-orchestration",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-plane",
           "field": "related"
         },
         {
@@ -3937,6 +3977,76 @@
           "field": "related"
         }
       ]
+    },
+    {
+      "id": "GUIDE-plane",
+      "title": "Plane Community Edition on k3s: deployment, sign-in, backups and operation",
+      "summary": "How Plane CE runs in k3s (chart plane-ce through kustomize, shared PostgreSQL, bundled Valkey, RabbitMQ and MinIO), how it is deployed, why it has local accounts only, and what to back up.",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [
+        "plane",
+        "project-management",
+        "postgresql",
+        "minio",
+        "rabbitmq",
+        "valkey",
+        "backup",
+        "authentik"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "services/plane",
+        "services/argocd/apps/plane.yaml",
+        "ansible/vars/postgresql-apps.yml",
+        "ansible/vars/dns.yml",
+        "tests/plane.py"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/plane.md",
+      "tags": [
+        "guide",
+        "plane",
+        "k3s",
+        "argocd"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Plane Community Edition on k3s",
+        "What runs where",
+        "How Argo CD renders it",
+        "Sign-in: local accounts only (exception to ADR-017)",
+        "Deployment",
+        "Backups",
+        "Operating notes"
+      ],
+      "relations": {
+        "related": [
+          "TASK-055",
+          "TASK-056",
+          "ADR-011",
+          "ADR-012",
+          "ADR-015",
+          "ADR-017",
+          "ADR-021"
+        ],
+        "source_paths": [
+          "services/plane",
+          "services/argocd/apps/plane.yaml",
+          "ansible/vars/postgresql-apps.yml",
+          "ansible/vars/dns.yml",
+          "tests/plane.py"
+        ]
+      },
+      "backrefs": []
     },
     {
       "id": "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
@@ -10267,6 +10377,7 @@
         "Goal",
         "Context",
         "Acceptance criteria",
+        "Design (implementation 2026-12-04)",
         "Verification",
         "Tests",
         "Evidence",
@@ -10277,11 +10388,34 @@
           "ARCH-dokulab-program",
           "ADR-021"
         ],
+        "related_decisions": [
+          "ADR-011",
+          "ADR-012",
+          "ADR-015",
+          "ADR-017",
+          "ADR-020"
+        ],
+        "related_implementations": [
+          "services/plane",
+          "services/argocd/apps/plane.yaml",
+          "ansible/vars/postgresql-apps.yml",
+          "ansible/vars/dns.yml",
+          "Makefile",
+          "docs/guides/plane.md"
+        ],
+        "related_tests": [
+          "tests/plane.py",
+          "tests/argocd.py"
+        ],
         "milestone": [
           "M017"
         ]
       },
       "backrefs": [
+        {
+          "from": "GUIDE-plane",
+          "field": "related"
+        },
         {
           "from": "M017",
           "field": "related_tasks"
@@ -10338,6 +10472,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "GUIDE-plane",
+          "field": "related"
+        },
         {
           "from": "M017",
           "field": "related_tasks"
@@ -10673,6 +10811,7 @@
       "GUIDE-map-operations",
       "GUIDE-map-services",
       "GUIDE-media-stack",
+      "GUIDE-plane",
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
       "GUIDE-truenas-metrics-alerts-and-apps-as-files"
     ],
@@ -10824,6 +10963,7 @@
       "ADR-006",
       "ADR-011",
       "GUIDE-map-deployment",
+      "GUIDE-plane",
       "TASK-024",
       "TASK-026"
     ],
@@ -11012,6 +11152,7 @@
       "GUIDE-handoff",
       "GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest",
       "GUIDE-media-stack",
+      "GUIDE-plane",
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
       "GUIDE-truenas-metrics-alerts-and-apps-as-files"
     ],
@@ -11100,6 +11241,7 @@
       "ADR-019",
       "ADR-020",
       "GUIDE-map-services",
+      "GUIDE-plane",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "TASK-015",
       "TASK-016",
@@ -11256,7 +11398,8 @@
       "INV-pve-management-bootstrap"
     ],
     "plane": [
-      "ARCH-dokulab-program"
+      "ARCH-dokulab-program",
+      "GUIDE-plane"
     ],
     "planning": [
       "M000",
