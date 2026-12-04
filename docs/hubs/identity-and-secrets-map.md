@@ -71,7 +71,7 @@ The table lists paths, never values.
 | `/pve-management` | `make home-assistant-apply`, `make home-assistant-plan`, `make netbox-autosync`, `make netbox-discover` |
 | `/renovate` | `make renovate-deploy`, `make renovate-secret` |
 | `/switch` | `make observability-agents` |
-| `/truenas` | `make observability-deploy`, `make truenas-apply`, `make truenas-plan` |
+| `/truenas` | `make observability-deploy`, `make truenas-apply`, `make truenas-plan`, `make truenas-storage-apply`, `make truenas-storage-plan` |
 | `/wiki` | `make wiki-configure`, `make wiki-deploy`, `make wiki-sync` |
 | `/windmill` | `make windmill-bootstrap`, `make windmill-push`, `make windmill-sso` |
 <!-- map:secret-paths:end -->

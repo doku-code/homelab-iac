@@ -379,7 +379,7 @@
     {
       "id": 8,
       "type": "bargauge",
-      "title": "Pools: space written",
+      "title": "Pools: space taken, reservations included",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -393,12 +393,12 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "100 * truenas_pool_allocated_bytes{job=\"truenas\"} / truenas_pool_size_bytes{job=\"truenas\"}",
+          "expr": "100 * truenas_dataset_used_bytes{job=\"truenas\",dataset!~\".+/.+\"} / (truenas_dataset_used_bytes{job=\"truenas\",dataset!~\".+/.+\"} + truenas_dataset_available_bytes{job=\"truenas\",dataset!~\".+/.+\"})",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "legendFormat": "{{pool}}",
+          "legendFormat": "{{dataset}}",
           "instant": true
         }
       ],
@@ -439,7 +439,7 @@
         "orientation": "horizontal",
         "displayMode": "basic"
       },
-      "description": "ZFS slows down as a pool fills: 80 % is the usual line to stay under."
+      "description": "Used against used plus available on the pool's root dataset, so a reserved zvol counts in full. ZFS slows down as a pool fills: alerts at 80 % and 90 %."
     },
     {
       "id": 9,

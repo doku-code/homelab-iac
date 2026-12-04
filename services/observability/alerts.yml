@@ -139,11 +139,29 @@ groups:
         for: 5m
         labels: {severity: critical}
         annotations: {summary: "Pool {{ $labels.pool }} on TrueNAS is not healthy"}
-      - alert: TrueNASPoolAlmostFull
-        expr: 'truenas_pool_allocated_bytes{job="truenas"} / truenas_pool_size_bytes{job="truenas"} > 0.85'
+      # A pool's fill is read from its root dataset: used counts reservations (the PBS zvol's 500 GiB), which the raw
+      # space written does not. TASK-065: 80 % warns, 90 % is critical, per pool and per dataset with a quota.
+      # The filesystem inside a zvol (the PBS datastore) is watched by what runs in it (PBS, TASK-066), not here.
+      - alert: TrueNASPoolFilling
+        expr: 'truenas_dataset_used_bytes{job="truenas",dataset!~".+/.+",dataset!="pve-pool"} / (truenas_dataset_used_bytes{job="truenas",dataset!~".+/.+",dataset!="pve-pool"} + truenas_dataset_available_bytes{job="truenas",dataset!~".+/.+",dataset!="pve-pool"}) > 0.8'
         for: 30m
         labels: {severity: warning}
-        annotations: {summary: "Pool {{ $labels.pool }} on TrueNAS is over 85% full"}
+        annotations: {summary: "Pool {{ $labels.dataset }} on TrueNAS is {{ $value | humanizePercentage }} full, reservations included"}
+      - alert: TrueNASPoolNearlyFull
+        expr: 'truenas_dataset_used_bytes{job="truenas",dataset!~".+/.+",dataset!="pve-pool"} / (truenas_dataset_used_bytes{job="truenas",dataset!~".+/.+",dataset!="pve-pool"} + truenas_dataset_available_bytes{job="truenas",dataset!~".+/.+",dataset!="pve-pool"}) > 0.9'
+        for: 15m
+        labels: {severity: critical}
+        annotations: {summary: "Pool {{ $labels.dataset }} on TrueNAS is {{ $value | humanizePercentage }} full, reservations included"}
+      - alert: TrueNASQuotaFilling
+        expr: 'truenas_dataset_used_bytes{job="truenas"} / truenas_dataset_quota_bytes{job="truenas"} > 0.8'
+        for: 30m
+        labels: {severity: warning}
+        annotations: {summary: "Dataset {{ $labels.dataset }} on TrueNAS has used {{ $value | humanizePercentage }} of its quota"}
+      - alert: TrueNASQuotaNearlyFull
+        expr: 'truenas_dataset_used_bytes{job="truenas"} / truenas_dataset_quota_bytes{job="truenas"} > 0.9'
+        for: 15m
+        labels: {severity: critical}
+        annotations: {summary: "Dataset {{ $labels.dataset }} on TrueNAS has used {{ $value | humanizePercentage }} of its quota"}
       - alert: TrueNASDiskHot
         expr: 'truenas_disk_temperature_celsius{job="truenas"} > 50'
         for: 15m

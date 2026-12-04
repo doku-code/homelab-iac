@@ -137,12 +137,16 @@ def collect():
         metric("truenas_pool_size_bytes", "Raw size of the pool.", [({"pool": p["name"]}, p["size"]) for p in sized])
         metric("truenas_pool_allocated_bytes", "Space written in the pool.", [({"pool": p["name"]}, p["allocated"]) for p in sized])
         metric("truenas_pool_free_bytes", "Space left in the pool.", [({"pool": p["name"]}, p["free"]) for p in sized])
-        datasets = [d for d in session.call("pool.dataset.query", [], {"extra": {"flat": True, "properties": ["used", "available"]}})
-                    if d["id"].count("/") <= 1 and d.get("used")]
-        metric("truenas_dataset_used_bytes", "Space used by the dataset and what is under it (pools and their first level).",
+        everything = session.call("pool.dataset.query", [], {"extra": {"flat": True, "properties": ["used", "available", "quota"]}})
+        quotas = {d["id"]: quota for d in everything if (quota := (d.get("quota") or {}).get("parsed"))}
+        datasets = [d for d in everything if (d["id"].count("/") <= 1 or d["id"] in quotas) and d.get("used")]
+        metric("truenas_dataset_used_bytes", "Space used by the dataset and what is under it, reservations included "
+               "(pools, their first level and every dataset with a quota).",
                [({"dataset": d["id"]}, d["used"]["parsed"]) for d in datasets])
         metric("truenas_dataset_available_bytes", "Space the dataset can still take.",
                [({"dataset": d["id"]}, d["available"]["parsed"]) for d in datasets])
+        metric("truenas_dataset_quota_bytes", "Quota of the dataset (only datasets that have one).",
+               [({"dataset": name}, quota) for name, quota in sorted(quotas.items())])
         disks = session.call("disk.query", [], {"extra": {"pools": True}})
         metric("truenas_disk_info", "Which device name and pool a disk identifier (WWN) of the Graphite metrics is.",
                [({"disk": d["name"], "disk_id": d.get("lunid") or "", "pool": d.get("pool") or ""}, 1) for d in disks])
