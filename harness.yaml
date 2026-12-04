@@ -22,6 +22,12 @@ verification:
     detected: false
     verified: true
     description: No whitespace errors in the working tree (also enforced in CI)
+  - name: merge-gate
+    run: scripts/merge-gate.sh . HEAD
+    detected: false
+    verified: false
+    description: The complete CI suite (every run step of validate.yml and harness-docs-validate.yml) on one
+      commit in a clean checkout, as claude-worker; scripts/lead-integrate.sh runs it before main moves
   - name: harness-check
     run: .venv/bin/harness check
     detected: false

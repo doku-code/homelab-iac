@@ -3310,7 +3310,11 @@
         ".claude/worker-settings.json",
         "scripts/agent-worker.sh",
         "ansible/roles/agent_worker",
-        "scripts/program-board.py"
+        "scripts/program-board.py",
+        "scripts/lead-integrate.sh",
+        "scripts/merge-gate.sh",
+        "scripts/merge-gate-steps.py",
+        ".githooks/pre-push"
       ],
       "last_verified": "2026-12-04",
       "review_after": null,
@@ -3336,6 +3340,7 @@
         "Workspaces",
         "Program backlog",
         "Assigning work",
+        "Integrating a change",
         "Session recovery",
         "Security boundaries",
         "Harness compatibility"
@@ -3355,7 +3360,11 @@
           ".claude/worker-settings.json",
           "scripts/agent-worker.sh",
           "ansible/roles/agent_worker",
-          "scripts/program-board.py"
+          "scripts/program-board.py",
+          "scripts/lead-integrate.sh",
+          "scripts/merge-gate.sh",
+          "scripts/merge-gate-steps.py",
+          ".githooks/pre-push"
         ]
       },
       "backrefs": [

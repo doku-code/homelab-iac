@@ -10,7 +10,7 @@ updated: 2026-12-04
 last_verified: 2026-12-04
 tags: [guide, agents, orchestration, claude-code]
 topics: [orchestration, delegation, subagents, background-sessions, worktrees, backlog, session-recovery]
-source_paths: [CLAUDE.md, .claude/settings.json, .claude/worker-settings.json, scripts/agent-worker.sh, ansible/roles/agent_worker, scripts/program-board.py]
+source_paths: [CLAUDE.md, .claude/settings.json, .claude/worker-settings.json, scripts/agent-worker.sh, ansible/roles/agent_worker, scripts/program-board.py, scripts/lead-integrate.sh, scripts/merge-gate.sh, scripts/merge-gate-steps.py, .githooks/pre-push]
 related: [M016, TASK-047, TASK-048, GUIDE-handoff, ADR-021, ARCH-dokulab-program]
 ---
 
@@ -112,7 +112,46 @@ results, open points). It names the commit convention: Conventional Commits, no 
 - A background session may commit in its own Claude worktree (branch `worktree-<slug>`); `fetch` takes the newer
   of that branch and `task/<slug>`.
 - Verify a worker's result as the worker (`sudo -n -u claude-worker`, fresh clone and environment), never by
-  running its code in the lead's session; homelab-iac changes are merged in a lead integration worktree first.
+  running its code in the lead's session. homelab-iac changes reach `main` only through
+  [Integrating a change](#integrating-a-change).
+
+## Integrating a change
+
+`scripts/lead-integrate.sh <worker-ref|branch> [--message M] [--no-push]`, run in `~/homelab-iac` on `main`, is the
+lead's only path to `main` in homelab-iac (TASK-064). It stops at the first failure, before `main` moves:
+
+1. A fresh worktree under `.local/integrate/` from the current `origin/main`; `git merge --no-ff` of the ref. A
+   conflict stops it and leaves the worktree for the lead to resolve (then run it again on the resolved branch).
+2. `harness docs index` and `make docs-maps` in the worktree; what they regenerate is folded into the merge commit.
+3. The merge commit is published to the group-readable bare repository `/srv/agent-work/.lead.git`
+   (`gate/<sha>`), and `scripts/merge-gate.sh` **of that commit** runs there as `claude-worker`
+   (`sudo -n -u claude-worker`), output in `.local/merge-gate/<sha>.log`.
+4. Only on PASS: the stamp `.local/merge-gate/<sha>.ok` (sha, tree, the gate's summary line), a fast-forward of
+   `main`, and `git push origin main` (with `--no-push`, the push is left to the lead; the stamp still covers it).
+
+The gate (`scripts/merge-gate.sh <git-dir> <ref>`) checks out the exact commit with its full history in a fresh
+directory, prints its sha and tree, and runs **every** `run:` step of `validate.yml` and then of
+`harness-docs-validate.yml`, in order, as `scripts/merge-gate-steps.py` derives them from the YAML: the gate cannot
+drift from CI, and a test that another change broke fails here, not on `main`. The only steps it does not run set up
+the CI machine (checkout, tool installation); each is listed in `SKIPS` with its reason and the tools that must be
+on `PATH` instead (gitleaks from `/srv/agent-work/.gitleaks`, Compose v2, terraform, tofu, kubectl, Python 3.14 as
+`MERGE_GATE_CONTROLLER_PYTHON`). A step condition, an expression or an unknown action is an error, never a silent
+skip; `tests/merge-gate.py` checks the table against the real workflows. A failing step ends the gate:
+
+```text
+merge-gate: FAIL step 4/8 validate.yml: breaks on purpose (exit 3, 0s)
+merge-gate: --- last 40 lines of its output ---
+  | context-line
+  | boom-on-stderr
+merge-gate: --- end of output; full log: <work>/logs/004.log ---
+merge-gate: candidate <sha> tree <tree> NOT validated; work directory kept: <work>
+```
+
+`make install-hooks` links `.githooks/pre-push` into the checkout's hooks directory (the lead installs it; it
+coexists with `harness hooks install`). It refuses a push that updates `refs/heads/main` unless the pushed sha has
+a stamp whose `tree=` equals the commit's tree. `MERGE_GATE_BYPASS='<reason>' git push ...` overrides it for an
+emergency only: the push is printed as bypassed and logged with the reason in `.local/merge-gate/bypass.log`;
+record the reason in the task and run the gate on that commit afterwards.
 ## Session recovery
 
 At the start of a resumed lead session (after compaction, a usage limit, a terminal or VM restart):
