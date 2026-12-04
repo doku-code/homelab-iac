@@ -338,5 +338,5 @@ latency while qBittorrent really fills the upload (no torrent was uploading at t
 - A rollback by `make mgmt-gpu-switch` removes the GPU from the VM only: set `gpu_mapping` to null in the
   workstation's `terraform.tfvars` before the next `make mgmt-plan`, or the apply puts it back.
 - Debian generic cloud images ship without `qemu-guest-agent`, while `headless-vm` enables the agent: the
-  first apply of such a VM waits the full 15-minute agent timeout and only warns. `headless_baseline` installs
+  first apply of such a VM waits the full 15-minute agent timeout and only warns. `doku.infra.headless_baseline` installs
   the agent; until then, refreshes of that VM wait as well.

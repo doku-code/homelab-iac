@@ -98,7 +98,7 @@ nothing is downloaded. No DNS name in v1: use the address.
    applied. A failing `lease show` stops the run (exit 3 for its conflict, otherwise 1); there is no fallback. Re-checks the SHA256 and applies exactly
    that plan file.
 8. Pins the host key (`scripts/pin-guest-hostkey.sh`: network key and on-disk key must agree), writes the root's
-   `ansible_inventory` output and runs `configure-disposable-vm.yml` (`headless_baseline`, `alloy_agent` with
+   `ansible_inventory` output and runs `configure-disposable-vm.yml` (`doku.infra.headless_baseline`, `alloy_agent` with
    `alloy_agent_external_labels: {lifecycle: disposable}`, key-only SSH) with strict host key checking.
 9. Verifies: VM running and the guest agent reporting the address; SSH with the pinned key (hostname, `cloud-init
    status` done, `qemu-guest-agent`, `systemd-timesyncd`, `alloy`, `ssh` active); `node_load1{instance="<name>"}`
