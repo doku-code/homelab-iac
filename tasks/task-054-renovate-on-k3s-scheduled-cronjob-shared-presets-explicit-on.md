@@ -4,7 +4,7 @@ description: Renovate as a k3s CronJob (Forbid) from homelab-iac, bot token from
 published: true
 tags:
 - task
-- planned
+- in-progress
 - program
 editor: markdown
 date: '2026-12-04T00:00:00.000Z'
@@ -13,7 +13,7 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # TASK-054 — Renovate on k3s: scheduled CronJob, shared presets, explicit onboarding, pull requests only
 
-> **ID:** TASK-054 · **Type:** task · **Status:** planned · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-054-renovate-on-k3s-scheduled-cronjob-shared-presets-explicit-on.md)
+> **ID:** TASK-054 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-054-renovate-on-k3s-scheduled-cronjob-shared-presets-explicit-on.md)
 
 ## Goal
 

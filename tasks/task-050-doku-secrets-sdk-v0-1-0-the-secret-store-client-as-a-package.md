@@ -4,7 +4,7 @@ description: scripts/secrets.py becomes the doku-secrets Python package with a C
 published: true
 tags:
 - task
-- planned
+- in-progress
 - program
 editor: markdown
 date: '2026-12-04T00:00:00.000Z'
@@ -13,7 +13,7 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # TASK-050 — doku-secrets-sdk v0.1.0: the secret-store client as a package
 
-> **ID:** TASK-050 · **Type:** task · **Status:** planned · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-050-doku-secrets-sdk-v0-1-0-the-secret-store-client-as-a-package.md)
+> **ID:** TASK-050 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-050-doku-secrets-sdk-v0-1-0-the-secret-store-client-as-a-package.md)
 
 ## Goal
 
