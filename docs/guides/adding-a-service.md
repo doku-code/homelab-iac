@@ -17,8 +17,9 @@ source_paths: [tests/service-integration.py, services/homepage/config/services.y
 
 A service is deployed when it runs; it is **operationally complete** when it has every integration below that
 applies to it. The rule is the *service integration contract* of [`AGENTS.md`](../../AGENTS.md); this guide is its
-checklist. The integrations land in the change that deploys the service, or the task lists the missing ones as
-open items with an owner.
+checklist. The integrations land in the change that deploys the service. Only an integration that no test checks
+may stay an open item of the service's task, with an owner; the Homepage card never does
+(`tests/service-integration.py` fails without it), and authentication follows ADR-017 as `AGENTS.md` states it.
 
 ## Where the deployment goes
 
@@ -33,11 +34,12 @@ open items with an owner.
 - [ ] **Homepage card** in `services/homepage/config/services.yaml`: name, icon (the dashboard-icons name, as
       the other cards), short description in the existing tone, group, working URL, and `id`.
 - [ ] **Health indicator**: the card's id in `HEALTH_CARDS` (`config/custom.js`) and a check in
-      `metrics/sources.json` (an HTTP check; `"kind": "cronjob"` for a CronJob), or a widget of its own.
+      `metrics/sources.json` (an HTTP check; `"kind": "cronjob"` for a CronJob, with `max_age_hours` the
+      schedule's interval plus the Job's deadline, so one missed run shows as late), or a widget of its own.
 - [ ] **DNS, TLS and route**: the name in `ansible/vars/dns.yml`; a Traefik route in k3s with the wildcard
       certificate, or an entry in `ansible/vars/edge.yml` for a backend outside k3s (`tests/edge.py`).
-- [ ] **Authentication**: Authentik blueprint and `AUTHENTIK_CLIENTS` / `AUTHENTIK_FORWARD_AUTH` (ADR-017), or a
-      recorded exception with its reason (for example apps that cannot pass Authentik); local administrator kept.
+- [ ] **Authentication** as ADR-017: Authentik blueprint, its name in `AUTHENTIK_CLIENTS` (or
+      `AUTHENTIK_FORWARD_AUTH`) and its entry in `tests/authentik.py`; local administrator kept.
 - [ ] **Credentials** in the secret store (Phase, `scripts/secrets.py`), written to the cluster by an approved
       Make target; none in Git.
 - [ ] **NetBox**: the guest or the service registered (ADR-016, `make netbox-plan`).
@@ -56,9 +58,10 @@ of the CronJob). Never an invented dashboard.
 `.venv/bin/python tests/service-integration.py` (offline; CI runs it) collects every routed name (the `Host(...)`
 rules under `services/`, the hosts of chart-rendered routes in its `CHART_ROUTES`, the edge routes) and fails for a
 name without a Homepage card, unless its `EXEMPT` table gives a one-line reason. It also fails when DNS sends a
-name to the cluster that no collected route serves, when a card has no status line, and when a service listed in
-`HEADLESS` has no card. A new chart whose route comes from its values adds its host to `CHART_ROUTES`; a new
-headless service adds itself to `HEADLESS`.
+name to the cluster that no collected route serves, when a card has no `id` or no status line, when a directory
+under `services/` holds a CronJob and no route but is not in `HEADLESS`, and when a service listed in `HEADLESS`
+has no card. A new chart whose route comes from its values adds its host to `CHART_ROUTES`; a new headless service
+adds itself to `HEADLESS`.
 
 The other integrations (authentication, secrets, NetBox, monitoring, backup, documentation, Renovate) are checked
 by their own tests where they exist (`tests/authentik.py`, `tests/edge.py`, …) and otherwise by review against

@@ -75,10 +75,19 @@ def routed_hosts():
 
 
 def cards():
-    """Card id -> card (with its name and group), from services.yaml."""
+    """Card id -> card (with its name and group), from services.yaml; a card without id is keyed by its name."""
     groups = yaml.safe_load((HOMEPAGE / "config/services.yaml").read_text())
-    return {card[name]["id"]: dict(card[name], name=name, group=group_name)
+    return {card[name].get("id") or f"<no id: {name}>": dict(card[name], name=name, group=group_name)
             for group in groups for group_name, entries in group.items() for card in entries for name in card}
+
+
+def service_dirs():
+    """Directory under services/ -> (holds a CronJob, holds a Host rule)."""
+    found = {}
+    for directory in sorted(p for p in (ROOT / "services").iterdir() if p.is_dir()):
+        text = "".join(p.read_text(errors="replace") for p in directory.rglob("*.y*ml"))
+        found[directory.name] = (re.search(r"^kind: CronJob\b", text, re.M) is not None, "Host(" in text)
+    return found
 
 
 def card_tables():
@@ -90,7 +99,7 @@ def card_tables():
     return table("HEALTH_CARDS"), table("NODE_CARDS")
 
 
-def check(hosts, entries, health, nodes, sources, dns, service_dirs):
+def check(hosts, entries, health, nodes, sources, dns, dirs):
     """The contract on collected data; returns the failures (none when it holds)."""
     failures = []
     linked = {urlsplit(card["href"]).hostname for card in entries.values()} - {None}
@@ -105,12 +114,18 @@ def check(hosts, entries, health, nodes, sources, dns, service_dirs):
     for host, answer in sorted(dns.items()):
         if answer == CLUSTER and host not in hosts:
             failures.append(f"{host}: DNS sends it to the cluster but no route of services/** or CHART_ROUTES serves it")
+    for directory, (cronjob, routed) in sorted(dirs.items()):
+        if cronjob and not routed and directory not in HEADLESS:
+            failures.append(f"services/{directory}: a CronJob and no route, but not in HEADLESS; give it an operational card")
     for directory, card_id in sorted(HEADLESS.items()):
-        if directory not in service_dirs:
+        if directory not in dirs:
             failures.append(f"services/{directory}: listed as headless but the directory is gone")
         if card_id not in entries:
             failures.append(f"services/{directory}: headless service without its operational card {card_id}")
     for card_id, card in sorted(entries.items()):
+        if not card.get("id"):
+            failures.append(f"{card['name']} ({card['group']}): card without id; custom.js and this test find cards by id")
+            continue
         for field in ("icon", "href", "description"):
             if not card.get(field):
                 failures.append(f"{card_id}: no {field}")
@@ -124,12 +139,13 @@ def check(hosts, entries, health, nodes, sources, dns, service_dirs):
 
 def self_test():
     """The check finds each kind of gap on synthetic data."""
-    entries = {"a-service": {"href": "https://a.doku-lab.net", "icon": "a.png", "description": "A", "group": "Services"},
-               "renovate-service": {"href": "https://git.doku-lab.net/doku-renovate", "icon": "r.png", "description": "R", "group": "Services"}}
+    entries = {"a-service": {"id": "a-service", "name": "A", "href": "https://a.doku-lab.net", "icon": "a.png", "description": "A", "group": "Services"},
+               "renovate-service": {"id": "renovate-service", "name": "Renovate", "href": "https://git.doku-lab.net/doku-renovate",
+                                    "icon": "r.png", "description": "R", "group": "Services"}}
     health, nodes = {"a-service": "a", "renovate-service": "renovate"}, {}
     sources = {"services": {"a": {}, "renovate": {}}}
     hosts = {"a.doku-lab.net": "x", **{h: "x" for h in EXEMPT}}
-    dirs = {"renovate"}
+    dirs = {"renovate": (True, False), "a": (False, True)}
     assert check(hosts, entries, health, nodes, sources, {}, dirs) == []
     assert any("b.doku-lab.net" in f for f in check({**hosts, "b.doku-lab.net": "x"}, entries, health, nodes, sources, {}, dirs))
     assert any("DNS sends" in f for f in check(hosts, entries, health, nodes, sources, {"c.doku-lab.net": CLUSTER}, dirs))
@@ -137,7 +153,11 @@ def self_test():
     assert any("status line" in f for f in check(hosts, entries, {"a-service": "a"}, nodes, sources, {}, dirs))
     assert any("no check" in f for f in check(hosts, entries, health, nodes, {"services": {"a": {}}}, {}, dirs))
     assert any("no longer routed" in f for f in check({"a.doku-lab.net": "x"}, entries, health, nodes, sources, {}, dirs))
-    assert any("remove its exemption" in f for f in check(hosts, {**entries, "h": dict(entries["a-service"], href="https://home.doku-lab.net")},
+    assert any("not in HEADLESS" in f for f in check(hosts, entries, health, nodes, sources, {}, {**dirs, "backup": (True, False)}))
+    assert check(hosts, entries, health, nodes, sources, {}, {**dirs, "job": (True, True)}) == [], "a routed service with a CronJob has its card by name"
+    nameless = {**entries, "<no id: X>": {"name": "X", "group": "Services", "href": "https://a.doku-lab.net"}}
+    assert any("card without id" in f for f in check(hosts, nameless, health, nodes, sources, {}, dirs))
+    assert any("remove its exemption" in f for f in check(hosts, {**entries, "h": dict(entries["a-service"], id="h", href="https://home.doku-lab.net")},
                                                           {**health, "h": "a"}, nodes, sources, {}, dirs))
 
 
@@ -147,7 +167,11 @@ def cronjob_status():
     spec = importlib.util.spec_from_file_location("homelab_metrics", HOMEPAGE / "metrics/server.py")
     server = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(server)
-    check = {"label": "Renovate", "kind": "cronjob", "namespace": "renovate", "cronjob": "renovate", "max_age_hours": 9}
+    check = json.loads((HOMEPAGE / "metrics/sources.json").read_text())["services"]["renovate"]
+    cronjob = yaml.safe_load((ROOT / "services/renovate/cronjob.yaml").read_text())
+    interval = int(cronjob["spec"]["schedule"].split()[1].removeprefix("*/"))
+    deadline = cronjob["spec"]["jobTemplate"]["spec"]["activeDeadlineSeconds"] // 3600
+    assert check["max_age_hours"] == interval + deadline, "late after one missed run: the interval plus the Job's deadline"
     minute = 29_000_000  # a scheduled Job is named after its minute since the epoch
     now = minute * 60 + 1800
     assert server.cronjob_run("renovate", f"renovate-{minute}") == minute * 60
@@ -160,8 +184,11 @@ def cronjob_status():
     assert (failed["state"], failed["online"]) == ("failed", False), "the last run counts, not an older success"
     running = server.cronjob_state(check, {last: 0.0}, {f"{last}-fghij": "Running"}, now)
     assert (running["state"], running["online"]) == ("running", True)
-    late = server.cronjob_state(check, {last: 0.0}, {f"{last}-fghij": "Succeeded"}, now + 10 * 3600)
-    assert (late["state"], late["late"], late["online"]) == ("succeeded", True, False), "a missed schedule shows"
+    limit = minute * 60 + check["max_age_hours"] * 3600
+    late = server.cronjob_state(check, {last: 0.0}, {f"{last}-fghij": "Succeeded"}, limit + 60)
+    assert (late["state"], late["late"], late["online"]) == ("succeeded", True, False), "one missed run shows"
+    still = server.cronjob_state(check, {last: 0.0}, {f"{last}-fghij": "Succeeded"}, limit - 60)
+    assert (still["late"], still["online"]) == (False, True), "not late before the next run's deadline"
     assert server.cronjob_state(check, {}, {}, now) == {"label": "Renovate", "kind": "cronjob", "online": False, "error": "no run yet"}
 
     def unreachable(*_args):
@@ -169,6 +196,9 @@ def cronjob_status():
 
     server.prom = unreachable
     assert server.check_cronjob(check, "http://victoria-metrics.invalid")["error"].startswith("Prometheus: ")
+    for bad in ({"namespace": 'renovate"}) or vector(1'}, {"namespace": "Renovate"}, {"cronjob": "renovate-"}, {"namespace": "a" * 64}, {"namespace": ""}):
+        result = server.check_cronjob({**check, **bad}, "http://victoria-metrics.invalid")
+        assert result["online"] is False and result["error"] == "invalid namespace or CronJob name", bad
     script = (HOMEPAGE / "config/custom.js").read_text()
     assert 'check.kind === "cronjob"' in script, "custom.js draws the last run, not an HTTP status"
 
@@ -182,13 +212,13 @@ def main():
     health, nodes = card_tables()
     sources = json.loads((HOMEPAGE / "metrics/sources.json").read_text())
     dns = {r["domain"]: r["answer"] for r in yaml.safe_load((ROOT / "ansible/vars/dns.yml").read_text())["adguard_rewrites"]}
-    service_dirs = {p.name for p in (ROOT / "services").iterdir() if p.is_dir()}
-    failures = check(hosts, entries, health, nodes, sources, dns, service_dirs)
+    failures = check(hosts, entries, health, nodes, sources, dns, service_dirs())
     if failures:
         print("FAIL: service integration contract\n  " + "\n  ".join(failures))
         sys.exit(1)
     # Plane and Renovate (TASK-062): the application card and the headless card, each with its check.
     assert entries["plane-service"]["href"] == "https://plane.doku-lab.net" and health["plane-service"] == "plane"
+    assert sources["services"]["plane"]["url"] == "https://plane.doku-lab.net/api/instances/", "the API and its database, not the page"
     renovate = sources["services"]["renovate"]
     cronjob = yaml.safe_load((ROOT / "services/renovate/cronjob.yaml").read_text())
     assert renovate["kind"] == "cronjob" and health["renovate-service"] == "renovate"
