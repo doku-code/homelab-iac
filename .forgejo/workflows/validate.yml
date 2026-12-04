@@ -160,6 +160,19 @@ jobs:
       - name: Validate OpenTofu roots terraform/stacks/deploy-runner and terraform/stacks/ci-disposable, wrapper and workflow boundary offline
         run: make deploy-runner-check
 
+      # Offline only: mocked provider, no backend, no Proxmox credentials. init fetches the module tag of
+      # doku-tofu-modules anonymously, so this step needs that repository to be readable without a token.
+      - name: Validate OpenTofu root terraform/stacks/disposable-vm offline
+        run: |
+          set -euo pipefail
+          TF_DATA_DIR="$(mktemp -d)"
+          export TF_DATA_DIR
+          trap 'rm -rf "$TF_DATA_DIR"' EXIT
+          tofu fmt -check -recursive terraform/stacks/disposable-vm
+          tofu -chdir=terraform/stacks/disposable-vm init -backend=false -input=false -lockfile=readonly
+          tofu -chdir=terraform/stacks/disposable-vm validate
+          tofu -chdir=terraform/stacks/disposable-vm test
+
       # Offline only: mocked provider, rendered runner configuration; no registration, no token.
       - name: Validate OpenTofu root terraform/stacks/ci-runner, runner playbook and Make guards offline
         run: make ci-runner-check
