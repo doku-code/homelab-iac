@@ -34,15 +34,16 @@ verification_commands:
 evidence: []
 program:
   repo: Homelab/homelab-iac + doku-platform/renovate-config
-  stage: review
+  stage: operational-verification
   agent: task-054-renovate (claude-worker session 00ea26c9)
   workspace: /srv/agent-work/task-054-renovate
   branch: task/task-054-renovate
-  pr: ''
-  ci: none
+  pr: direct merge to main (homelab-iac has no pull-request CI); doku-platform/renovate-config#1
+  ci: pending
   artifacts: []
   blockers:
-  - 'bot account doku-renovate and its token at store path /renovate: operator (admin-scoped Forgejo access)'
+  - 'bot account doku-renovate and its token at store path /renovate: needs admin-scoped Forgejo access (operator)'
+  - 'before the first run: main of each listed repository protected with a push allowlist that excludes doku-renovate (lead, once the bot exists)'
   authorization: 'granted 2026-12-04: operator''s decision (Renovate on k3s, bot identity, Phase)'
 ---
 
@@ -80,6 +81,8 @@ Commands are fixed when the work is assigned; the release and consumer checks ar
 
 | Check | Result | Reference (commit / output / doc) | Date |
 |-------|--------|-----------------------------------|------|
+| Independent review (review-054) | 1 blocking (shared module and its consumer would get a provider bump breaking pve-lab-k3s), 3 should-fix, 3 nits; fixed in 5def9ca, e4456a0 and presets d390168, b9dc588 except the branch-protection item (lead, blocker) | review report | 2026-12-04 |
+| Lead verification (integration commit, run as claude-worker) | tests/renovate.py, argocd, program-board pass; full offline suite pass (tailscale-routers and vm-profiles run in the lead worktree: pass); `harness check` 0 errors; presets `validate.sh`: 3 files validated | integrate/task-054 | 2026-12-04 |
 | Image digest of `ghcr.io/renovatebot/renovate:45.14.1` | `sha256:31c4c39e…7a7` (OCI index, amd64 and arm64), image user 12021 | ghcr.io manifest, body hashed locally | 2026-12-04 |
 | `renovate-config-validator --strict` (45.14.1) | pass: `services/renovate/config.js` (global, synthetic token), `renovate.json` (`--no-global`) | worker run | 2026-12-04 |
 | Regex manager on the annotated Ansible pins (Renovate 45.14.1 code) | 6 dependencies extracted: k3s (2 files), OpenTofu, Traefik, cloudflared, Authentik | worker run | 2026-12-04 |
