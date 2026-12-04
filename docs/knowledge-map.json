@@ -10734,7 +10734,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-061-doku-netbox-v0-2-0-disposable-leases-and-plan-file-allocatio.md",
       "tags": [
         "program"

@@ -3,7 +3,7 @@ id: TASK-061
 title: 'doku-netbox v0.2.0: disposable leases and plan-file allocation checks'
 summary: lease acquire|release|list by status changes only (never deletes), reconcile ignores released disposable records, allocation-check from a plan JSON anywhere.
 type: task
-status: planned
+status: in-progress
 priority: high
 milestone: M018
 created: 2026-12-04
@@ -24,10 +24,10 @@ verification_commands: []
 evidence: []
 program:
   repo: doku-automation/doku-netbox-sdk
-  stage: planned
-  agent: ''
-  workspace: ''
-  branch: ''
+  stage: implementation
+  agent: task-061-leases (claude-worker session pending)
+  workspace: /srv/agent-work/task-061-leases
+  branch: task/task-061-leases
   pr: ''
   ci: none
   artifacts: []

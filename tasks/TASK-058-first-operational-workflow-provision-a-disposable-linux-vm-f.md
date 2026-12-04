@@ -27,9 +27,9 @@ evidence: []
 program:
   repo: Homelab/homelab-iac
   stage: implementation
-  agent: task-058b-inventory (package B, done); packages A and C next
-  workspace: /srv/agent-work/task-058b-inventory
-  branch: task/task-058b-inventory
+  agent: task-058c-orchestrator (claude-worker session pending)
+  workspace: /srv/agent-work/task-058c-orchestrator
+  branch: task/task-058c-orchestrator
   pr: ''
   ci: none
   artifacts: []
