@@ -1,0 +1,16 @@
+# The Plane worker broker (TASK-056, docs/guides/plane.md "Worker operations"): a systemd user service on the
+# lead's account (never the worker's). Installed by `make plane-broker-install`, which replaces @REPO@ and
+# @DOKU_SECRETS@. The Plane key comes from Phase /plane through doku-secrets, in the process environment only.
+[Unit]
+Description=Plane worker broker: relay worker outboxes, deliver messages, export the mirror (homelab-iac)
+Documentation=file://@REPO@/docs/guides/plane.md
+
+[Service]
+Type=oneshot
+WorkingDirectory=@REPO@
+UMask=0027
+ExecStart=@REPO@/.venv/bin/python @REPO@/scripts/plane-task.py --secrets "@DOKU_SECRETS@" broker
+# Exit 5: another broker run (an event, make plane-board) holds the lock and does the work; not a failure.
+SuccessExitStatus=5
+TimeoutStartSec=600
+Nice=10

@@ -8,18 +8,26 @@
 #   agent-worker.sh send <slug> <message>                      continue the worker's session with a message
 #   agent-worker.sh list | logs <slug> | wait <slug> [sec]     worker sessions / recent output / until idle
 #   agent-worker.sh fetch <slug> [<repo>]                      fetch task/<slug> into <repo> as worker/<slug>
-#   agent-worker.sh stop <slug> | remove <slug> [--task TASK-x]  stop the session / stop and delete the clone
+#   agent-worker.sh stop <slug> | remove <slug> [--task TASK-x]  stop the session / delete the clone (the spool stays)
 #   agent-worker.sh probe                                      negative-access tests: exit 1 if one access works
 #
 # With --task, start reports `assign` and stop/remove report `release` to Plane (scripts/plane-task.py, key from
 # Phase /plane through doku-secrets). A Plane failure never fails the worker command: the event is queued in
 # .local/plane-sync/pending.jsonl and a warning is printed.
+#
+# prepare also creates the Plane worker interface (docs/guides/plane.md "Worker operations"): the slug's spool
+# <root>/.plane-spool/<slug>/ (owned by the worker, group agent-work, 2770: the worker appends its outbox, the
+# lead's broker writes inbox, relayed and rejected), the mirror <root>/.plane-mirror/ (owned by the lead, 2750: the
+# broker writes, workers read), and <clone>/.plane/slug (git-ignored), from which the worker's commands learn the slug.
 set -euo pipefail
 
 WORKER=${AGENT_WORKER_USER:-claude-worker}
 ROOT=${AGENT_WORKER_ROOT:-/srv/agent-work}
 LEAD_HOME=$(getent passwd "$(id -un)" | cut -d: -f6)
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+GROUP=${AGENT_WORKER_GROUP:-agent-work}
+SPOOL=${PLANE_SPOOL_ROOT:-$ROOT/.plane-spool}
+MIRROR=${PLANE_MIRROR_ROOT:-$ROOT/.plane-mirror}
 umask 007
 # A lead session started before it joined the work group does not have it yet: re-run with it.
 if ! id -nG | tr ' ' '\n' | grep -qx agent-work && [[ -z ${AGENT_WORKER_REEXEC:-} ]]; then
@@ -78,6 +86,12 @@ case "$cmd" in
     git -C "$dir" checkout --quiet -b "task/$slug" "$base"
     # The clone points at the lead's checkout; the worker cannot read it, and must not push anywhere.
     git -C "$dir" remote remove origin
+    # The Plane worker interface: spool (the worker's), mirror (the lead's), and the slug for the worker's commands.
+    [[ -d $SPOOL ]] || as_worker "install -d -m 2770 -g '$GROUP' '$SPOOL'"
+    as_worker "install -d -m 2770 -g '$GROUP' '$SPOOL/$slug'"
+    [[ -d $MIRROR ]] || install -d -m 2750 -g "$GROUP" "$MIRROR"
+    mkdir -p "$dir/.plane"; printf '%s\n' "$slug" > "$dir/.plane/slug"
+    grep -qxF '.plane/' "$dir/.git/info/exclude" 2>/dev/null || printf '.plane/\n' >> "$dir/.git/info/exclude"
     chmod -R g+rwX "$dir"
     echo "$dir (branch task/$slug from $(git -C "$dir" rev-parse --short HEAD))"
     ;;
@@ -132,6 +146,7 @@ PY"
   stop|remove)
     slug=${1:?slug}; slug_ok "$slug"; id=$(session_id "$slug")
     [[ -n $id ]] && { as_worker "claude stop '$id'" || true; as_worker "claude rm '$id'" || true; }
+    # remove keeps the slug's spool (outbox, relayed, rejected, inbox): the record of what the worker reported.
     if [[ $cmd == remove ]]; then rm -rf "${ROOT:?}/$slug" "$ROOT/.$slug.brief.md" "$ROOT/.$slug.msg.md"; fi
     if [[ -n $TASK ]]; then plane_event release "$TASK" --agent "$slug"; fi
     ;;
@@ -161,5 +176,5 @@ PY"
     echo "probe: $fails failure(s)"
     [[ $fails -eq 0 ]]
     ;;
-  *) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

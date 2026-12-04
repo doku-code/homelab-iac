@@ -899,13 +899,15 @@ define PLANE_SYNC_RUN
 	$(DOKU_SECRETS) run /plane -- $(PLANE_SYNC) reconcile $(1) $(PLANE_SYNC_FLAGS)
 endef
 
-.PHONY: plane-sync-check plane-sync-items plane-sync-plan plane-sync-apply plane-board plane-task-replay
+.PHONY: plane-sync-check plane-sync-items plane-sync-plan plane-sync-apply plane-board plane-task-replay \
+	plane-broker plane-broker-install
 
 # Offline only: mapping, state table, determinism, the SDK adapter against a fake SDK, events, board drift, Make
 # guards; nothing contacted.
 plane-sync-check:
 	$(VENV)/bin/python tests/plane-sync.py
 	$(VENV)/bin/python tests/plane-orchestration.py
+	$(VENV)/bin/python tests/plane-broker.py
 
 # Offline: write a preview of the desired document (no lock); prints the counts and the state distribution.
 plane-sync-items:
@@ -922,14 +924,33 @@ plane-sync-apply:
 	  echo "The scheduled reconciliation is enabled ($(PLANE_SYNC_SCHEDULE)): it owns the writes. Set PLANE_SYNC_FORCE_LOCAL=yes to run locally anyway" >&2; exit 1; fi
 	$(call PLANE_SYNC_RUN,--apply)
 
-# Read-only: the board against scripts/agent-worker.sh list (ready work, in flight, drift). Exit 3 on drift.
-# Board and events use the fixed targets of scripts/plane-sync.py (no overrides).
+# The board against scripts/agent-worker.sh list (ready work, in flight, worker reports, unblocked, drift), after a
+# broker run (relays the worker outboxes, delivers messages, exports the mirror). Exit 3 on drift.
+# Board, broker and events use the fixed targets of scripts/plane-sync.py (no overrides).
 plane-board:
 	$(DOKU_SECRETS) run /plane -- $(PLANE_BOARD)
 
 # Send the orchestration events queued while Plane was unreachable (each is compare-and-set, applied once).
 plane-task-replay:
 	$(PLANE_TASK) --secrets "$(DOKU_SECRETS)" replay
+
+# One broker run now (the systemd user timer runs it every two minutes). Exit 5: another run holds the lock.
+plane-broker:
+	$(PLANE_TASK) --secrets "$(DOKU_SECRETS)" broker
+
+# Installs the broker's systemd user timer on this (the lead's) account: the unit files of services/plane/broker
+# with this checkout's path, then daemon-reload and enable --now. Additive and reversible (guide: "Broker").
+PLANE_BROKER_UNITS := services/plane/broker
+SYSTEMD_USER_DIR ?= $(HOME)/.config/systemd/user
+SYSTEMCTL_USER ?= systemctl --user
+AGENT_WORKER_USER ?= claude-worker
+plane-broker-install:
+	@test "$$(id -un)" != "$(AGENT_WORKER_USER)" || { echo "The broker runs on the lead's account, never the worker's" >&2; exit 1; }
+	@mkdir -p $(SYSTEMD_USER_DIR)
+	@for unit in plane-broker.service plane-broker.timer; do \
+	  sed -e 's|@REPO@|$(CURDIR)|g' -e 's|@DOKU_SECRETS@|$(DOKU_SECRETS)|g' $(PLANE_BROKER_UNITS)/$$unit > $(SYSTEMD_USER_DIR)/$$unit; done
+	$(SYSTEMCTL_USER) daemon-reload
+	$(SYSTEMCTL_USER) enable --now plane-broker.timer
 
 # ─────────────────────────────────────────────
 # k3s cluster on doku-lab (M004, ADR-011, OpenTofu + Ansible)
