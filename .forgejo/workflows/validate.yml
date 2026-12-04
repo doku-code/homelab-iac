@@ -301,15 +301,19 @@ jobs:
       - name: Test the service integration contract (every routed name has its Homepage card) offline
         run: .venv/bin/python tests/service-integration.py
 
-      # make setup-controller installed it from the Forgejo index with --require-hashes; anonymous read, no token.
+      # make setup-controller installed them from the Forgejo index with --require-hashes; anonymous read, no token.
       - name: Check the hash-pinned DokuLab packages
         run: |
           set -euo pipefail
           .venv/bin/python tests/doku-packages.py
-          pinned="$(sed -n 's/^doku-secrets==\([0-9.]*\).*/\1/p' requirements-doku.txt)"
-          test -n "$pinned"
-          test "$(.venv/bin/python -c 'import importlib.metadata as m; print(m.version("doku-secrets"))')" = "$pinned"
-          .venv/bin/python -c 'import doku_secrets'
+          pins="$(sed -n 's/^\([a-z0-9-]*\)==\([0-9.]*\).*/\1 \2/p' requirements-doku.txt)"
+          test -n "$pins"
+          while read -r name pinned; do
+            installed="$(.venv/bin/python -c 'import importlib.metadata as m, sys; print(m.version(sys.argv[1]))' "$name")"
+            test "$installed" = "$pinned" || { echo "$name: $installed installed, $pinned pinned" >&2; exit 1; }
+            .venv/bin/python -c 'import importlib, sys; importlib.import_module(sys.argv[1].replace("-", "_"))' "$name"
+            echo "$name $pinned"
+          done <<< "$pins"
 
       # The desired Plane document from tasks/ and milestones/: state table, modules, labels, determinism, Make gates; offline.
       - name: Test the program tasks' Plane document and its Make targets offline

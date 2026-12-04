@@ -7,7 +7,7 @@ status: in-progress
 priority: high
 milestone: M018
 created: 2026-12-04
-updated: '2026-12-04'
+updated: 2026-12-04
 tags:
 - program
 depends_on:
@@ -25,7 +25,7 @@ evidence: []
 program:
   repo: doku-automation/doku-netbox-sdk
   stage: consumer-integration
-  agent: task-061-leases (claude-worker session pending)
+  agent: none
   workspace: /srv/agent-work/task-061-leases
   branch: task/task-061-leases
   pr: doku-netbox-sdk#2 (merged)
@@ -33,8 +33,10 @@ program:
   artifacts:
   - 'PyPI doku-netbox 0.2.0 (doku-automation registry): wheel sha256 6e14892d504d69053c2e239f8538282edf304fb5d13d9f89facabc4c6862a86d (0.1.0 was never published: main moved to 0.2.0 before the publishing bot existed)'
   blockers:
+  - 'follow-up 0.2.1: apply.py:154 prints the lookup (a MAC address for dcim/mac-addresses) in the "N objects match" refusal; hardware addresses must never be printed (review-053 nit 5)'
   - 'consumer adoption in homelab-iac (TASK-053) and the first live disposable-VM run (TASK-058)'
   authorization: none
+  workstream: Automation SDK
 ---
 
 <!--

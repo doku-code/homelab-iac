@@ -7,7 +7,7 @@ status: in-progress
 priority: medium
 milestone: M010
 created: 2026-11-27
-updated: 2026-11-27
+updated: 2026-12-04
 tags: [theme, design-system, homepage]
 depends_on: []
 related: [GUIDE-charcoal-titanium-the-shared-design-system-and-each-service, TASK-027]
@@ -17,6 +17,15 @@ related_tests: [tests/theme.py, tests/homepage-k3s.py, tests/authentik.py, tests
 tests_justification: ""
 verification_commands: [make theme-check, make homepage-k3s-check, make authentik-check, make argocd-check, make dns-check]
 evidence: []
+program:
+  repo: Homelab/homelab-iac
+  stage: operational-verification
+  agent: none
+  ci: none
+  blockers:
+  - 'operator: look at each restyled interface (Homepage, Authentik, Argo CD, NetBox, Forgejo); Argo CD and AdGuard Home adapters not deployed'
+  authorization: none
+  workstream: Infrastructure
 ---
 
 <!--

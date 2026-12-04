@@ -7,7 +7,7 @@ status: in-progress
 priority: high
 milestone: M010
 created: 2026-11-18
-updated: 2026-11-23
+updated: 2026-12-04
 tags: [ingress, traefik, cert-manager, caddy, adguard, dns]
 depends_on: [TASK-021]
 related: [ARCH-platform, GUIDE-handoff]
@@ -17,6 +17,14 @@ related_tests: [tests/ingress.py, tests/dns.py, terraform/stacks/dns/tests/dns.t
 tests_justification: ""
 verification_commands: [make ingress-check, make dns-check]
 evidence: []
+program:
+  repo: Homelab/homelab-iac
+  stage: review
+  agent: none
+  ci: none
+  blockers: []
+  authorization: none
+  workstream: Infrastructure
 ---
 
 # TASK-022 — Edge migration: certificates, Caddy sites on Traefik, AdGuard as code

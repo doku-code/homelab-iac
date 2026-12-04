@@ -55,11 +55,13 @@ real run.
 ```
 
 `make setup-controller` also installs the DokuLab packages listed in `requirements-doku.txt` (today
-`doku-secrets`, the secret-store client) from the `doku-automation` Forgejo package registry, which allows anonymous
-reads, so no token is needed. They are pinned to an exact version and to the sha256 of the published wheel and sdist,
-and installed with `--isolated --require-hashes --no-deps --only-binary :all:`: a file that differs from the release is
-refused, no `pip.conf` or `PIP_*` variable can add an index, and nothing is built from source. The registry is the
-only index in that file (`--index-url`; `tests/doku-packages.py` checks all of this, in CI too). Never install a `doku-*` package with `--extra-index-url` or from
+`doku-secrets`, the secret-store client; `doku-netbox`, the NetBox reconciliation that `scripts/netbox-sync.py` runs
+on; and `doku-plane`, the Plane sync of the program tasks) from the `doku-automation` Forgejo package registry, which
+allows anonymous reads, so no token is needed. They are pinned to an exact version and to the sha256 of the published
+wheel and sdist, and installed with `--isolated --require-hashes --no-deps --only-binary :all:`: a file that differs
+from the release is refused, no `pip.conf` or `PIP_*` variable can add an index, and nothing is built from source.
+The registry is the only index in that file (`--index-url`; `tests/doku-packages.py` checks all of this, in CI too).
+Never install a `doku-*` package with `--extra-index-url` or from
 `requirements-controller.txt`: pip takes the highest version from every index it is given, including a name squatted
 on pypi.org. To upgrade, change the version, copy both hashes from the registry's simple page
 (`…/api/packages/doku-automation/pypi/simple/doku-secrets/`), check them against the release, and run

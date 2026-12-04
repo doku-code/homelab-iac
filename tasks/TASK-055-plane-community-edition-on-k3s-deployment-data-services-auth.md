@@ -48,6 +48,7 @@ program:
   - 'database restore test: the workstation is not a patroni client and root SSH to the database hosts needs the operator''s go (dump on a host, or an allowed client)'
   - 'uploads restore re-run once the bucket holds objects (empty on 2026-12-04)'
   authorization: 'granted (ADR-021): the approved Plane deployment'
+  workstream: Engineering Platform
 ---
 
 # Plane Community Edition on k3s: deployment, data services, authentication and backups

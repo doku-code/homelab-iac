@@ -283,6 +283,16 @@ Every state or priority write is **compare-and-set**: the writer reads the item,
 the value it expects and that `updated_at` has not moved, writes, and reads back. On a mismatch nothing is written
 and a `conflict` is reported with both values.
 
+A task's `status` admits these `program.stage` values (any other pair is an error, nothing is written):
+
+| `status` | admitted `program.stage` | why |
+|---|---|---|
+| planned | planned | not started, so no stage past planned |
+| in-progress | every stage but done | planned = assigned, program work not started yet |
+| blocked | every stage but done | blocked before work started (waiting for an approval or a decision) or after it stopped |
+| completed | done | |
+| cancelled | every stage but done | stopped short of delivery |
+
 **No loops**: the events and the reconciliation never react to each other's writes. The reconciliation writes only
 Git-owned fields and the Done revert, the events write only the state and `agent:` labels of one item under
 compare-and-set, and nothing writes back to Git.

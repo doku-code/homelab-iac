@@ -7,7 +7,7 @@ status: in-progress
 priority: high
 milestone: M015
 created: 2026-12-01
-updated: 2026-12-01
+updated: 2026-12-04
 tags: [edge, traefik, keepalived, dns, recovery]
 depends_on: []
 related: []
@@ -17,6 +17,14 @@ related_tests: [tests/edge.py, terraform/stacks/edge/tests/edge.tftest.hcl, test
 tests_justification: ""
 verification_commands: [make edge-check, make dns-check, make observability-check, make netbox-check, make edge-status]
 evidence: []
+program:
+  repo: Homelab/homelab-iac
+  stage: planned
+  agent: none
+  ci: none
+  blockers: []
+  authorization: none
+  workstream: Infrastructure
 ---
 
 # Edge proxy pair outside k3s: infra-edge-01 and infra-edge-02 with a shared address

@@ -101,6 +101,7 @@ def test_state_table():
         (dict(status="in-progress", stage="consumer-integration"), "Integration / Operational Verification"),
         (dict(status="in-progress", stage="operational-verification"), "Integration / Operational Verification"),
         (dict(status="blocked", stage="review", agent="lead"), "Blocked / Waiting for Approval"),
+        (dict(status="blocked", stage="planned", workstream="Infrastructure"), "Blocked / Waiting for Approval"),
         (dict(status="completed", stage="done"), "Done"),
         (dict(status="cancelled", stage="implementation"), "Cancelled"),
         (dict(status="cancelled", stage="planned", depends=["TASK-3"]), "Cancelled"),
@@ -191,7 +192,7 @@ def test_real_tasks():
     assert len(modules) == len(list((ROOT / "milestones").glob("M*.md"))), "one module per milestone file"
     for item in document["items"]:
         assert item["state"] in names and item["blocked_by"] == sorted(set(item["blocked_by"]) & published, key=ps.task_number)
-        assert all(label.startswith(ps.LABEL_PREFIXES) for label in item["labels"])
+        assert all(label.startswith(ps.LABEL_PREFIXES + tuple(f"{g}/" for g in ps.LABEL_GROUPS)) for label in item["labels"])
         assert set(item["modules"]) <= modules and item["done_backed"] == (item["state"] == "Done")
     for meta in ps.program_board.load(ROOT):
         if isinstance(meta.get("program"), dict):
@@ -218,7 +219,7 @@ def test_errors():
         ({"related_milestones": ["next"]}, "is not a milestone id"),
         ({"milestone": "M404"}, "milestone M404 has no file milestones/M404-*.md"),
         ({"status": "planned", "program": {"repo": "homelab-iac", "stage": "review"}}, "status planned contradicts program.stage review"),
-        ({"status": "blocked", "program": {"repo": "homelab-iac", "stage": "planned"}}, "status blocked contradicts program.stage planned"),
+        ({"status": "blocked", "program": {"repo": "homelab-iac", "stage": "done"}}, "program.stage done but status blocked"),
         ({"status": "cancelled", "program": {"repo": "homelab-iac", "stage": "done"}}, "status cancelled contradicts program.stage done"),
         ({"status": "in-progress", "program": {"repo": "homelab-iac", "stage": "done"}}, "program.stage done but status in-progress"),
         ({"program": {"repo": "homelab-iac", "stage": "merged"}}, "program.stage 'merged'"),

@@ -3,11 +3,11 @@ id: TASK-040
 title: "Home Assistant OS on pve-management: a dedicated VM for home automation"
 summary: home-assistant-01 (VM 390, 192.168.0.91) from the pinned HAOS image, OpenTofu root, DNS name, Homepage, monitoring, NetBox
 type: task
-status: in-progress
+status: blocked
 priority: medium
 milestone: M010
 created: 2026-11-30
-updated: 2026-12-02
+updated: 2026-12-04
 tags: [home-assistant, smart-home, pve-management]
 depends_on: []
 related: [GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest]
@@ -17,6 +17,17 @@ related_tests: [tests/home-assistant.py, terraform/stacks/home-assistant/tests/h
 tests_justification: ""
 verification_commands: ["make home-assistant-check", "make dns-check", "make homepage-k3s-check", "make observability-check", "make netbox-check"]
 evidence: []
+program:
+  repo: Homelab/homelab-iac
+  stage: planned
+  agent: none
+  ci: none
+  blockers:
+  - 'operator: API token at /home-assistant (names and rooms)'
+  - 'operator: the owner''s steps of the guide (last bulbs, pairing codes in Vaultwarden; WLED once its controller is built)'
+  - 'backups: no Proxmox Backup Server storage on the cluster; operator, 2026-11-30: comes with the backup work (M012)'
+  authorization: none
+  workstream: Home Services
 ---
 
 <!--

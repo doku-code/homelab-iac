@@ -6,9 +6,9 @@ type: milestone
 status: completed
 priority: critical
 created: 2026-11-12
-updated: 2026-11-17
+updated: 2026-12-04
 tags: [bootstrap, pve-management]
-related_tasks: [TASK-006, TASK-007, TASK-008, TASK-009, TASK-010]
+related_tasks: [TASK-006, TASK-007, TASK-008, TASK-009, TASK-010, TASK-028]
 related_decisions: [ADR-009, ADR-003, ADR-010, ADR-008]
 related: [ARCH-platform, INV-pve-management-bootstrap]
 depends_on: []

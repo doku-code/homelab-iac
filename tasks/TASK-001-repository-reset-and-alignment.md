@@ -7,7 +7,7 @@ status: in-progress
 priority: critical
 milestone: M000
 created: 2026-11-12
-updated: 2026-11-14
+updated: 2026-12-04
 tags: [harness, repository]
 depends_on: []
 related: [ARCH-platform]
@@ -17,6 +17,14 @@ related_tests: [tests/stage-a-inputs.py]
 tests_justification: "Documentation, agent configuration and CI wiring only; covered by harness check and scripts/check-quality.py. One pre-existing test harness fix (tests/stage-a-inputs.py) is itself a test."
 verification_commands: []
 evidence: []
+program:
+  repo: Homelab/homelab-iac
+  stage: review
+  agent: none
+  ci: none
+  blockers: []
+  authorization: none
+  workstream: Engineering Platform
 ---
 
 # TASK-001 — Reset repository to the agent harness and record the rebuild direction

@@ -87,8 +87,8 @@ STAGE_STATES = {"implementation": IMPLEMENTATION, "review": REVIEW, "ci": WAITIN
 _WORKING = set(program_board.STAGES) - {"done"}
 STATUS_STAGES = {
     "planned": {"planned"},                        # not started: no stage past planned
-    "in-progress": _WORKING,                       # planned = assigned, program work not started yet
-    "blocked": _WORKING - {"planned"},             # blocked means work started and stopped
+    "in-progress": _WORKING,                       # planned = assigned, program work not started yet (Todo)
+    "blocked": _WORKING,                           # blocked before or after work started (waiting for approval included)
     "completed": {"done"},
     "cancelled": _WORKING,                         # stopped at any stage short of delivery
 }

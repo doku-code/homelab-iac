@@ -7,7 +7,7 @@ status: in-progress
 priority: high
 milestone: M004
 created: 2026-12-01
-updated: 2026-12-01
+updated: 2026-12-04
 tags: [k3s, cilium, hubble, network]
 depends_on: []
 related: [INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12]
@@ -17,6 +17,14 @@ related_tests: [tests/k3s-cluster.py, tests/authentik.py, tests/observability.py
 tests_justification: ""
 verification_commands: [make k3s-cluster-check, make authentik-check, make observability-check, make argocd-check, make dns-check]
 evidence: []
+program:
+  repo: Homelab/homelab-iac
+  stage: planned
+  agent: none
+  ci: none
+  blockers: []
+  authorization: none
+  workstream: Infrastructure
 ---
 
 # Cilium replaces Flannel and kube-proxy on the k3s cluster, with Hubble

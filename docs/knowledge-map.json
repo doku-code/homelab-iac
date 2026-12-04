@@ -2252,6 +2252,10 @@
         {
           "from": "TASK-061",
           "field": "related"
+        },
+        {
+          "from": "TASK-064",
+          "field": "related"
         }
       ]
     },
@@ -2322,6 +2326,10 @@
         {
           "from": "TASK-056",
           "field": "related_decisions"
+        },
+        {
+          "from": "TASK-063",
+          "field": "related"
         }
       ]
     },
@@ -3342,6 +3350,7 @@
       "applies_to": [],
       "source_paths": [
         "scripts/disposable-vm.py",
+        "services/netbox/doku-netbox.yaml",
         "ansible/playbooks/configure-disposable-vm.yml",
         "terraform/stacks/disposable-vm/README.md",
         "tests/disposable-vm.py",
@@ -3386,6 +3395,7 @@
         ],
         "source_paths": [
           "scripts/disposable-vm.py",
+          "services/netbox/doku-netbox.yaml",
           "ansible/playbooks/configure-disposable-vm.yml",
           "terraform/stacks/disposable-vm/README.md",
           "tests/disposable-vm.py",
@@ -4488,6 +4498,10 @@
         {
           "from": "GUIDE-engineering-orchestration",
           "field": "related"
+        },
+        {
+          "from": "TASK-063",
+          "field": "related"
         }
       ]
     },
@@ -5179,7 +5193,8 @@
           "TASK-007",
           "TASK-008",
           "TASK-009",
-          "TASK-010"
+          "TASK-010",
+          "TASK-028"
         ],
         "related_decisions": [
           "ADR-009",
@@ -5449,7 +5464,9 @@
           "INV-new-proxmox-cluster-inventory"
         ],
         "related_tasks": [
-          "TASK-015"
+          "TASK-015",
+          "TASK-021",
+          "TASK-041"
         ],
         "related_decisions": [
           "ADR-011"
@@ -5683,7 +5700,8 @@
           "DOC-project-overview"
         ],
         "related_tasks": [
-          "TASK-018"
+          "TASK-018",
+          "TASK-038"
         ],
         "related_decisions": [
           "ADR-015",
@@ -5882,7 +5900,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "milestone",
-      "status": "planned",
+      "status": "active",
       "path": "milestones/M010-rolling-application-migration.md",
       "tags": [
         "roadmap"
@@ -5910,7 +5928,20 @@
         ],
         "related_tasks": [
           "TASK-003",
-          "TASK-005"
+          "TASK-005",
+          "TASK-020",
+          "TASK-022",
+          "TASK-027",
+          "TASK-029",
+          "TASK-031",
+          "TASK-032",
+          "TASK-033",
+          "TASK-034",
+          "TASK-035",
+          "TASK-036",
+          "TASK-037",
+          "TASK-039",
+          "TASK-040"
         ],
         "related_decisions": [
           "ADR-001",
@@ -6414,7 +6445,8 @@
         ],
         "related_tasks": [
           "TASK-047",
-          "TASK-048"
+          "TASK-048",
+          "TASK-064"
         ]
       },
       "backrefs": [
@@ -6456,6 +6488,10 @@
         },
         {
           "from": "TASK-048",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-064",
           "field": "milestone"
         }
       ]
@@ -6502,7 +6538,8 @@
           "TASK-049",
           "TASK-054",
           "TASK-055",
-          "TASK-056"
+          "TASK-056",
+          "TASK-062"
         ]
       },
       "backrefs": [
@@ -6574,7 +6611,9 @@
           "TASK-050",
           "TASK-052",
           "TASK-057",
-          "TASK-060"
+          "TASK-060",
+          "TASK-061",
+          "TASK-063"
         ],
         "depends_on": [
           "M016"
@@ -6604,6 +6643,10 @@
         {
           "from": "TASK-061",
           "field": "milestone"
+        },
+        {
+          "from": "TASK-063",
+          "field": "milestone"
         }
       ]
     },
@@ -6619,7 +6662,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "milestone",
-      "status": "planned",
+      "status": "active",
       "path": "milestones/M019-first-operational-workflow-a-disposable-linux-vm-end-to-end.md",
       "tags": [
         "program"
@@ -7056,14 +7099,14 @@
       "title": "Live read-only inventory of Proxmox hosts, guests and storage",
       "summary": "Verify hosts, cluster membership, VMs/LXCs, storage and capacity on every node; correct the legacy inventory.",
       "importance": null,
-      "lifecycle": "active",
+      "lifecycle": "archived",
       "topics": [],
       "applies_to": [],
       "source_paths": [],
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "cancelled",
       "path": "tasks/TASK-002-live-proxmox-inventory.md",
       "tags": [
         "inventory",
@@ -7107,10 +7150,6 @@
         {
           "from": "M000",
           "field": "related_tasks"
-        },
-        {
-          "from": "TASK-003",
-          "field": "depends_on"
         },
         {
           "from": "TASK-005",
@@ -7157,9 +7196,6 @@
         "related": [
           "ARCH-platform"
         ],
-        "depends_on": [
-          "TASK-002"
-        ],
         "milestone": [
           "M010"
         ]
@@ -7204,7 +7240,7 @@
       ],
       "component": null,
       "technology": null,
-      "priority": "high",
+      "priority": "medium",
       "milestone": "M012",
       "source": null,
       "version": null,
@@ -7715,7 +7751,7 @@
       ],
       "component": null,
       "technology": null,
-      "priority": "critical",
+      "priority": "medium",
       "milestone": "M012",
       "source": null,
       "version": null,
@@ -7786,7 +7822,7 @@
       ],
       "component": null,
       "technology": null,
-      "priority": "high",
+      "priority": "medium",
       "milestone": "M012",
       "source": null,
       "version": null,
@@ -8297,7 +8333,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "blocked",
       "path": "tasks/TASK-019-phase-on-k3s-with-the-shared-postgresql-and-migration-from-i.md",
       "tags": [
         "phase",
@@ -8425,6 +8461,10 @@
       },
       "backrefs": [
         {
+          "from": "M010",
+          "field": "related_tasks"
+        },
+        {
           "from": "TASK-034",
           "field": "related"
         }
@@ -8492,6 +8532,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "M004",
+          "field": "related_tasks"
+        },
         {
           "from": "TASK-022",
           "field": "depends_on"
@@ -8567,6 +8611,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "M010",
+          "field": "related_tasks"
+        },
         {
           "from": "TASK-023",
           "field": "depends_on"
@@ -9010,6 +9058,10 @@
           "field": "related"
         },
         {
+          "from": "M010",
+          "field": "related_tasks"
+        },
+        {
           "from": "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
           "field": "related_tasks"
         },
@@ -9079,7 +9131,12 @@
           "M001"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "M001",
+          "field": "related_tasks"
+        }
+      ]
     },
     {
       "id": "TASK-029",
@@ -9155,6 +9212,10 @@
       },
       "backrefs": [
         {
+          "from": "M010",
+          "field": "related_tasks"
+        },
+        {
           "from": "TASK-035",
           "field": "related"
         }
@@ -9172,7 +9233,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "blocked",
       "path": "tasks/TASK-030-netbox-as-the-full-inventory-real-hardware-ports-cables-gues.md",
       "tags": [
         "netbox",
@@ -9302,6 +9363,10 @@
       },
       "backrefs": [
         {
+          "from": "M010",
+          "field": "related_tasks"
+        },
+        {
           "from": "TASK-034",
           "field": "related"
         }
@@ -9353,7 +9418,12 @@
           "M010"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "M010",
+          "field": "related_tasks"
+        }
+      ]
     },
     {
       "id": "TASK-033",
@@ -9408,7 +9478,12 @@
           "M010"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "M010",
+          "field": "related_tasks"
+        }
+      ]
     },
     {
       "id": "TASK-034",
@@ -9464,7 +9539,12 @@
           "M010"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "M010",
+          "field": "related_tasks"
+        }
+      ]
     },
     {
       "id": "TASK-035",
@@ -9522,7 +9602,12 @@
           "M010"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "M010",
+          "field": "related_tasks"
+        }
+      ]
     },
     {
       "id": "TASK-036",
@@ -9581,6 +9666,10 @@
         {
           "from": "GUIDE-media-stack",
           "field": "related"
+        },
+        {
+          "from": "M010",
+          "field": "related_tasks"
         }
       ]
     },
@@ -9628,6 +9717,10 @@
         {
           "from": "GUIDE-media-stack",
           "field": "related"
+        },
+        {
+          "from": "M010",
+          "field": "related_tasks"
         }
       ]
     },
@@ -9690,6 +9783,10 @@
         {
           "from": "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
           "field": "related"
+        },
+        {
+          "from": "M007",
+          "field": "related_tasks"
         }
       ]
     },
@@ -9762,6 +9859,10 @@
           "field": "related"
         },
         {
+          "from": "M010",
+          "field": "related_tasks"
+        },
+        {
           "from": "TASK-062",
           "field": "related"
         }
@@ -9779,7 +9880,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "blocked",
       "path": "tasks/TASK-040-home-assistant-os-on-pve-management-a-dedicated-vm-for-home.md",
       "tags": [
         "home-assistant",
@@ -9830,6 +9931,10 @@
         {
           "from": "GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest",
           "field": "related"
+        },
+        {
+          "from": "M010",
+          "field": "related_tasks"
         }
       ]
     },
@@ -9901,6 +10006,10 @@
       "backrefs": [
         {
           "from": "ADR-019",
+          "field": "related_tasks"
+        },
+        {
+          "from": "M004",
           "field": "related_tasks"
         }
       ]
@@ -10015,7 +10124,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "blocked",
       "path": "tasks/TASK-043-phase-on-its-own-vm-mgmt-secrets-01-under-docker-compose-beh.md",
       "tags": [
         "phase",
@@ -10572,7 +10681,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "completed",
       "path": "tasks/TASK-050-doku-secrets-sdk-v0-1-0-the-secret-store-client-as-a-package.md",
       "tags": [
         "program"
@@ -10687,14 +10796,14 @@
       "title": "doku-netbox-sdk v0.1.0: inventory, IPAM and reconciliation as a package",
       "summary": "Extract the NetBox sync (plan before apply, never deletes, Proxmox observation, allocation checks) into the doku-netbox Python package with a CLI, offline tests, PR CI and a tag release.",
       "importance": null,
-      "lifecycle": "active",
+      "lifecycle": "archived",
       "topics": [],
       "applies_to": [],
       "source_paths": [],
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "cancelled",
       "path": "tasks/TASK-052-doku-netbox-sdk-v0-1-0-inventory-ipam-and-reconciliation-as.md",
       "tags": [
         "program"
@@ -10759,7 +10868,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-053-homelab-iac-adopts-doku-netbox-netbox-sync-and-the-autosync.md",
       "tags": [
         "program"
@@ -10787,7 +10896,8 @@
         ],
         "depends_on": [
           "TASK-052",
-          "TASK-049"
+          "TASK-049",
+          "TASK-061"
         ],
         "milestone": [
           "M021"
@@ -10996,7 +11106,8 @@
           "ADR-022"
         ],
         "depends_on": [
-          "TASK-055"
+          "TASK-055",
+          "TASK-063"
         ],
         "milestone": [
           "M017"
@@ -11022,6 +11133,10 @@
         {
           "from": "M017",
           "field": "related_tasks"
+        },
+        {
+          "from": "TASK-063",
+          "field": "related"
         }
       ]
     },
@@ -11190,7 +11305,8 @@
         "depends_on": [
           "TASK-050",
           "TASK-052",
-          "TASK-057"
+          "TASK-057",
+          "TASK-061"
         ],
         "milestone": [
           "M020"
@@ -11307,7 +11423,19 @@
           "field": "related"
         },
         {
+          "from": "M018",
+          "field": "related_tasks"
+        },
+        {
+          "from": "TASK-053",
+          "field": "depends_on"
+        },
+        {
           "from": "TASK-058",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-059",
           "field": "depends_on"
         }
       ]
@@ -11361,6 +11489,108 @@
         {
           "from": "GUIDE-adding-a-service",
           "field": "related"
+        },
+        {
+          "from": "M017",
+          "field": "related_tasks"
+        }
+      ]
+    },
+    {
+      "id": "TASK-063",
+      "title": "doku-plane 0.2.0: orchestration capabilities of the Plane SDK",
+      "summary": "Ready-work queries, assignment labels, comments, guarded state and priority transitions, modules and cycles, field ownership and conflict detection; reviewed release.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "in-progress",
+      "path": "tasks/TASK-063-doku-plane-0-2-0-orchestration-capabilities-of-the-plane-sdk.md",
+      "tags": [],
+      "component": null,
+      "technology": null,
+      "priority": "medium",
+      "milestone": "M018",
+      "source": null,
+      "version": null,
+      "headings": [
+        "doku-plane 0.2.0: orchestration capabilities of the Plane SDK",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "TASK-056",
+          "ADR-022",
+          "GUIDE-plane"
+        ],
+        "milestone": [
+          "M018"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "M018",
+          "field": "related_tasks"
+        },
+        {
+          "from": "TASK-056",
+          "field": "depends_on"
+        }
+      ]
+    },
+    {
+      "id": "TASK-064",
+      "title": "Enforced pre-merge validation of homelab-iac merge candidates",
+      "summary": "One lead integration command runs the complete Validate suite on the exact merge candidate and refuses to merge or push on any failure; a pre-push hook enforces it for main.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "in-progress",
+      "path": "tasks/TASK-064-enforced-pre-merge-validation-of-homelab-iac-merge-candidate.md",
+      "tags": [],
+      "component": null,
+      "technology": null,
+      "priority": "medium",
+      "milestone": "M016",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Enforced pre-merge validation of homelab-iac merge candidates",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ADR-021"
+        ],
+        "milestone": [
+          "M016"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "M016",
+          "field": "related_tasks"
         }
       ]
     }
@@ -11528,7 +11758,9 @@
       "TASK-059",
       "TASK-060",
       "TASK-061",
-      "TASK-062"
+      "TASK-062",
+      "TASK-063",
+      "TASK-064"
     ]
   },
   "by_tag": {

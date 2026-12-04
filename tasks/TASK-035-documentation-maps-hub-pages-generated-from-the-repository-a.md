@@ -7,7 +7,7 @@ status: in-progress
 priority: medium
 milestone: M010
 created: 2026-11-25
-updated: 2026-11-25
+updated: 2026-12-04
 tags: [documentation, wiki, maps]
 depends_on: []
 related: [GUIDE-home, GUIDE-handoff, TASK-029]
@@ -17,6 +17,15 @@ related_tests: [tests/wiki.py]
 tests_justification: ""
 verification_commands: ["make wiki-check", "make docs-maps-check", ".venv/bin/harness check"]
 evidence: []
+program:
+  repo: Homelab/homelab-iac
+  stage: operational-verification
+  agent: none
+  ci: none
+  blockers:
+  - 'operator: look at the published Forgejo wiki and the Wiki.js pages in a browser (diagrams, sidebar)'
+  authorization: none
+  workstream: Engineering Platform
 ---
 
 <!--

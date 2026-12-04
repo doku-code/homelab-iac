@@ -69,7 +69,8 @@ def problems(task: dict) -> list[str]:
     for key in ("artifacts", "blockers"):
         if not isinstance(prog.get(key, []), list):
             out.append(f"{tid}: program.{key} must be a list")
-    if prog.get("agent") and prog.get("agent") != "lead" and not prog.get("workspace"):
+    # agent: none (or empty) means nobody is assigned; any other name but the lead needs its workspace.
+    if prog.get("agent") not in (None, "", "none", "lead") and not prog.get("workspace"):
         out.append(f"{tid}: a delegated assignment needs program.workspace")
     if stage == "done" and task.get("status") in OPEN:
         out.append(f"{tid}: program.stage done but status {task.get('status')}")

@@ -7,7 +7,7 @@ status: in-progress
 priority: medium
 milestone: M018
 created: 2026-12-04
-updated: '2026-12-04'
+updated: 2026-12-04
 tags:
 - program
 depends_on:
@@ -23,16 +23,18 @@ verification_commands: []
 evidence: []
 program:
   repo: doku-automation/doku-ansible-collection
-  stage: consumer-integration
-  agent: task-060-collection (claude-worker session pending)
+  stage: operational-verification
+  agent: none
   workspace: /srv/agent-work/task-060-collection
   branch: task/task-060-collection
   pr: 'doku-ansible-collection#1, #2, #3 (merged)'
   ci: passed
   artifacts:
   - 'doku-ansible-collection release v0.1.0: doku-infra-0.1.0.tar.gz, sha256 949e3f73fc2e56e91972f50ada36df88dbb5a7472b0e770346cdd9d048b35768'
-  blockers: []
+  blockers:
+  - 'remove ansible/roles/{guest_base,headless_baseline,nfs_server}; the adoption test then reads them from the last commit that has them'
   authorization: none
+  workstream: Automation SDK
 ---
 
 # Ansible collection doku.infra: generic roles as a versioned collection
@@ -67,6 +69,8 @@ Commands are fixed when the work is assigned; the release and consumer checks ar
 | Check | Result | Reference (commit / output / doc) | Date |
 |-------|--------|-----------------------------------|------|
 | Implementation, review, release | collection doku.infra 0.1.0 (headless_baseline, guest_base, nfs_server). Independent review: 2 blockers (empty client list exported to everyone; changed template headers would restart nftables on storage-01 at adoption), 4 should-fix, 3 nits; all fixed: client-list assert (empty, blank, wildcard, catch-all refused), header variables with homelab-iac's exact text (fixtures byte-identical to homelab-iac's templates, compared by the lead), read-only verify job and separate write job, hash-locked dependencies, behaviour tests in CI. Verified as claude-worker: lint, sanity, syntax, policy, behaviour (12), verify-install. Release: two runs failed at the artifact hand-off (upstream upload-artifact v4 refuses Forgejo; the fork's release tags are mirrors), fixed by pinning the fork's GHES-check-disabled commits; nothing was published before, so v0.1.0 was re-created on 3fc7734. Third run: verify and release success; asset checksum printed by verify, checked by release and by the lead after download | doku-ansible-collection v0.1.0 | 2026-12-04 |
+| Adoption in homelab-iac | the 12 playbooks use doku.infra; every live target runs $(COLLECTIONS_STEP) after its gate (download, SHA-256, FILES.json pinned and checked, --force reinstall, unpinned collections refused); offline equivalence test (byte-identical nfs_server files, notify compared); review-060a: 1-7 closed, minor (test reached the network) and 2 nits fixed; verified as claude-worker incl. make collections; main b4ab10f, CI green | b4ab10f | 2026-12-04 |
+| Live dry run storage-01 | `ansible-playbook configure-storage.yml --check --diff` with the target's own OpenTofu inventory: ok=20 changed=1 failed=0; the one change is the apt metadata refresh (runs every time), no file or service difference under doku.infra.headless_baseline and nfs_server. guest_base: offline equivalence only (its playbook's hosts are legacy guests) | lead, check mode | 2026-12-04 |
 | | not verified | | |
 
 ## Completion summary

@@ -4,10 +4,10 @@ title: "Representative PBS restore test"
 summary: "Restore one representative guest backup from PBS to an isolated, disposable target and verify it boots and holds its data."
 type: task
 status: planned
-priority: high
+priority: medium
 milestone: M012
 created: 2026-11-12
-updated: 2026-11-14
+updated: 2026-12-04
 tags: [backup, pbs, recovery]
 depends_on: [TASK-003]
 related: [ARCH-platform]
@@ -17,6 +17,15 @@ related_tests: []
 tests_justification: ""
 verification_commands: []
 evidence: []
+program:
+  repo: Homelab/homelab-iac
+  stage: planned
+  agent: none
+  ci: none
+  blockers:
+  - no Proxmox Backup Server storage or backup job on the doku-lab cluster (M012)
+  authorization: 'required: LIVE_CHANGE, operator approves guest, target and network'
+  workstream: Security and Recovery
 ---
 
 # TASK-004 — Representative PBS restore test
