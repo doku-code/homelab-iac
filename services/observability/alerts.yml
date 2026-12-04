@@ -198,3 +198,19 @@ groups:
         for: 30m
         labels: {severity: warning}
         annotations: {summary: "Cilium on {{ $labels.node }} drops {{ $value | humanize }} packets per second by policy"}
+  # Scheduled automation outside Prometheus' reach: the Plane worker broker (systemd user timer on mgmt-control-01,
+  # every 2 minutes) and the Windmill reconciliation f/plane/reconcile (every 15 minutes) push their status to
+  # VictoriaMetrics after each run (homelab_job_*, docs/guides/plane.md "Failure visibility"). last_over_time keeps a
+  # job that stopped pushing visible for a week; a job that never succeeded is caught by the failure count.
+  - name: automation
+    rules:
+      - alert: AutomationJobFailing
+        expr: 'max by (job) (last_over_time(homelab_job_consecutive_failures[1h])) >= 3'
+        for: 1m
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.job }} failed {{ $value }} runs in a row"}
+      - alert: AutomationJobStale
+        expr: 'time() - max by (job) (last_over_time(homelab_job_last_success_timestamp_seconds[7d])) > 1800'
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.job }} has not succeeded for {{ $value | humanizeDuration }}"}

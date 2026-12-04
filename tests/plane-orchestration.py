@@ -21,6 +21,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import types
 from pathlib import Path
 from unittest import mock
@@ -55,9 +56,11 @@ class World:
         shutil.copytree(FIXTURE, self.root)
         self.store = tmp / "store.json"
         self.state = tmp / "state"
-        self.env = {"PATH": os.environ["PATH"], "HOME": str(tmp), "PYTHONPATH": str(FAKE_SDK),
+        # The relay (test-only override: plane_broker's place is fixed) does not exist here: events run no broker.
+        self.env = {"PATH": os.environ["PATH"], "HOME": str(tmp), "PYTHONPATH": f"{ROOT / 'tests/fixtures/relay-override'}:{FAKE_SDK}",
                     "FAKE_PLANE_STORE": str(self.store), "PLANE_API_KEY": PLACEHOLDER, "PLANE_SYNC_LOCAL": "1", "PLANE_SYNC_DIR": str(self.state),
-                    "PLANE_SYNC_HARNESS": "true", "PLANE_RELAY_ROOT": str(tmp / "relay")}
+                    "PLANE_SYNC_HARNESS": "true", "TEST_PLANE_RELAY_ROOT": str(tmp / "relay"),
+                    "PLANE_BROKER_METRICS_URL": "off"}
 
     def run(self, script, *args, env=None):
         result = subprocess.run([sys.executable, str(ROOT / "scripts" / script), *args], capture_output=True, text=True,
@@ -569,6 +572,11 @@ def test_windmill():
 
     wmill = types.ModuleType("wmill")
     wmill.get_variable = lambda path: {"f/plane/api_key": PLACEHOLDER}[path]
+    saved_state = {}
+    wmill.get_state = lambda: saved_state.get("value")
+    wmill.set_state = lambda value: saved_state.update(value=value)
+    assert "on_failure" not in schedule, "Community Edition: no schedule error handler; the script reports itself"
+    assert 'METRICS_URL = "http://192.168.0.55:8428/api/v1/import/prometheus"' in script
     with mock.patch.dict(sys.modules, {"wmill": wmill}):
         reconcile = load("windmill_reconcile", folder / "reconcile.py")
     for name in ("PLANE_URL", "PLANE_WORKSPACE", "PLANE_PROJECT", "SOURCE"):
@@ -612,6 +620,49 @@ def test_windmill():
                 assert "plane-sync reconcile failed" in str(error)
             else:
                 raise AssertionError("a failed reconciliation fails the job")
+            # Manual runs push nothing; scheduled runs push their status (failures in a row in the script's state).
+            pushed = []
+
+            class Answer:
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *_):
+                    return False
+
+            def urlopen(request, timeout=None):
+                pushed.append((request.full_url, request.data.decode()))
+                return Answer()
+
+            def outcome_of():
+                series = dict(line.rsplit(" ", 1) for line in pushed[-1][1].splitlines())
+                labels = '{job="plane-reconcile",instance="windmill"}'
+                return {k.removeprefix("homelab_job_").removesuffix(labels): v for k, v in series.items()}
+
+            with mock.patch.object(reconcile.urllib.request, "urlopen", urlopen):
+                assert pushed == [], "the manual runs above pushed nothing"
+                with mock.patch.dict(os.environ, {"WM_SCHEDULE_PATH": "f/plane/reconcile_every_15min"}):
+                    for n in (1, 2, 3):
+                        try:
+                            reconcile.main(dry_run=False)
+                        except RuntimeError:
+                            pass
+                        assert outcome_of()["consecutive_failures"] == str(n) and outcome_of()["last_exit_code"] == "1"
+                        assert "last_success_timestamp_seconds" not in outcome_of(), "never succeeded"
+                    assert pushed[-1][0] == reconcile.METRICS_URL
+                    data = json.loads(store.read_text())
+                    data["down"] = False
+                    store.write_text(json.dumps(data))
+                    reconcile.main(dry_run=False)
+                    assert outcome_of()["consecutive_failures"] == "0" and outcome_of()["last_exit_code"] == "0"
+                    assert abs(int(outcome_of()["last_success_timestamp_seconds"]) - time.time()) < 120
+            # The import API unreachable: the job's outcome stands.
+            def refuse(request, timeout=None):
+                raise OSError("connection refused")
+            with mock.patch.object(reconcile.urllib.request, "urlopen", refuse), \
+                    mock.patch.dict(os.environ, {"WM_SCHEDULE_PATH": "f/plane/reconcile_every_15min"}):
+                assert reconcile.main(dry_run=False)["mode"] == "apply"
+            assert any("status: not published" in line for line in printed)
         assert PLACEHOLDER not in "\n".join(printed), "the key is never printed"
         assert any('"plane_reconcile"' in line for line in printed)
 

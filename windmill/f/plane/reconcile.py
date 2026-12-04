@@ -6,8 +6,16 @@ Reads tasks/ and milestones/ from the public homelab-iac repository at main (an 
 installs the hash-pinned doku-plane from requirements-doku.txt and the vendored harness from that same archive,
 and runs `scripts/plane-sync.py reconcile` there. The Plane API key is the workspace variable f/plane/api_key
 (written by make windmill-bootstrap from Phase /plane, key PLANE_API_KEY); it reaches the subprocess in its
-environment only and is never printed. Any error fails the job (Windmill shows and alerts on failed jobs); drift
-and conflicts are in the result, which is also printed as one JSON line for the logs.
+environment only and is never printed. Any error fails the job; drift and conflicts are in the result, which is also
+printed as one JSON line for the logs.
+
+Failures reach the operator through the platform's alert route, not through Windmill: the schedule error handler
+(`on_failure`) is an Enterprise Edition feature and this Windmill is the Community Edition. A scheduled run
+(WM_SCHEDULE_PATH set) pushes its status to VictoriaMetrics on infra-observability-01 (the import API; its firewall
+admits the k3s servers) as homelab_job_*{job="plane-reconcile"}: last run, last success, exit, failures in a row (in
+the script's state, wmill.get_state). vmalert's group `automation` alerts through Alertmanager to Discord when it
+failed 3 runs in a row or has not succeeded for 30 minutes. No webhook is needed here. A failed push is logged and
+never changes the job's outcome. Manual runs push nothing.
 """
 import json
 import os
@@ -15,6 +23,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import urllib.request
 from pathlib import Path
 
@@ -26,6 +35,8 @@ PLANE_WORKSPACE = "homelab-iac"
 PLANE_PROJECT = "HOMEL"
 SOURCE = "homelab-iac/tasks"
 OWNERSHIPS = ("git", "plane")
+METRICS_URL = "http://192.168.0.55:8428/api/v1/import/prometheus"
+METRICS_LABELS = '{job="plane-reconcile",instance="windmill"}'
 
 
 def fetch(target: Path) -> Path:
@@ -47,7 +58,48 @@ def install(root: Path, lib: Path) -> None:
     subprocess.run([*pip, "--no-deps", str(root / "tools/agent-harness")], check=True)
 
 
+def report(ok: bool) -> None:
+    """A scheduled run's status to the alert route (see the module text); never raises."""
+    if not os.environ.get("WM_SCHEDULE_PATH"):
+        return
+    now = int(time.time())
+    try:
+        state = wmill.get_state() or {}
+    except Exception:  # noqa: BLE001 - a missing state is a first run
+        state = {}
+    state = dict(state) if isinstance(state, dict) else {}
+    state["failures"] = 0 if ok else int(state.get("failures") or 0) + 1
+    if ok:
+        state["last_success"] = now
+    try:
+        wmill.set_state(state)
+    except Exception as error:  # noqa: BLE001
+        print(f"status: the script state was not saved ({type(error).__name__})")
+    lines = [f"homelab_job_last_run_timestamp_seconds{METRICS_LABELS} {now}",
+             f"homelab_job_last_exit_code{METRICS_LABELS} {0 if ok else 1}",
+             f"homelab_job_consecutive_failures{METRICS_LABELS} {state['failures']}"]
+    if state.get("last_success"):
+        lines.append(f"homelab_job_last_success_timestamp_seconds{METRICS_LABELS} {int(state['last_success'])}")
+    try:
+        request = urllib.request.Request(METRICS_URL, data=("\n".join(lines) + "\n").encode(), method="POST",
+                                         headers={"Content-Type": "text/plain"})
+        with urllib.request.urlopen(request, timeout=10):
+            pass
+    except Exception as error:  # noqa: BLE001 - the alert route is down or unreachable: the job's own outcome stands
+        print(f"status: not published to {METRICS_URL} ({type(error).__name__})")
+
+
 def main(dry_run: bool = True, ownership: str = "git"):
+    try:
+        outcome = reconcile(dry_run, ownership)
+    except BaseException:
+        report(False)
+        raise
+    report(True)
+    return outcome
+
+
+def reconcile(dry_run: bool, ownership: str):
     if ownership not in OWNERSHIPS:
         raise ValueError(f"ownership must be one of {OWNERSHIPS}")
     key = wmill.get_variable("f/plane/api_key")

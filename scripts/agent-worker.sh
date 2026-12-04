@@ -30,8 +30,9 @@ ROOT=${AGENT_WORKER_ROOT:-/srv/agent-work}
 LEAD_HOME=$(getent passwd "$(id -un)" | cut -d: -f6)
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 GROUP=${AGENT_WORKER_GROUP:-agent-work}
-RELAY=${PLANE_RELAY_ROOT:-/srv/plane-relay}
-RELAY_OWNER=${PLANE_RELAY_OWNER_UID:-0}   # root; the offline tests, which cannot create root's directories, set it
+# The Plane relay: fixed, never from the environment (tests/plane-broker.py runs a copy with these two lines changed).
+RELAY=/srv/plane-relay
+RELAY_OWNER=0
 SPOOL=$RELAY/spool
 MIRROR=$RELAY/mirror
 umask 007

@@ -24,6 +24,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from unittest import mock
 
@@ -31,6 +32,8 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 FAKE_SDK = ROOT / "tests/fixtures/fake-doku-plane"
+# Test-only: plane_broker's fixed relay (RELAY_ROOT, RELAY_OWNER) pointed at a temporary one in the subprocesses.
+RELAY_OVERRIDE = ROOT / "tests/fixtures/relay-override"
 FIXTURE = ROOT / "tests/fixtures/plane-sync"
 PLACEHOLDER = "PLACEHOLDER-PLANE-KEY-0123456789"
 sys.path.insert(0, str(FAKE_SDK))
@@ -74,7 +77,7 @@ class World:
         self.root = self.tmp / "repo"
         shutil.copytree(FIXTURE, self.root)
         self.store, self.state = self.tmp / "store.json", self.tmp / "state"
-        # The relay as the agent_worker role makes it: the root root's 0755 (here the test's uid, PLANE_RELAY_OWNER_UID)
+        # The relay as the agent_worker role makes it: the root root's 0755 (here the test's uid: the test-only override)
         # with lead-uid; the spool root and the mirror the lead's, 2750 (the SDK and the chain check them).
         self.relay = self.tmp / "relay"
         self.spool, self.mirror = self.relay / "spool", self.relay / "mirror"
@@ -94,9 +97,10 @@ class World:
         harness = self.tmp / "harness"
         harness.write_text(FAKE_HARNESS)
         harness.chmod(0o755)
-        self.env = {"PATH": os.environ["PATH"], "HOME": str(self.tmp), "PYTHONPATH": str(FAKE_SDK),
+        self.env = {"PATH": os.environ["PATH"], "HOME": str(self.tmp), "PYTHONPATH": f"{RELAY_OVERRIDE}:{FAKE_SDK}",
                     "FAKE_PLANE_STORE": str(self.store), "PLANE_API_KEY": PLACEHOLDER, "PLANE_SYNC_LOCAL": "1", "PLANE_SYNC_DIR": str(self.state),
-                    "PLANE_SYNC_HARNESS": "true", "PLANE_RELAY_ROOT": str(self.relay), "PLANE_RELAY_OWNER_UID": str(os.getuid()),
+                    "PLANE_SYNC_HARNESS": "true", "TEST_PLANE_RELAY_ROOT": str(self.relay), "TEST_PLANE_RELAY_OWNER": str(os.getuid()),
+                    "PLANE_BROKER_METRICS_URL": "off",
                     "PLANE_SESSIONS_FILE": str(self.sessions), "PLANE_HARNESS": str(harness),
                     "PLANE_PROJECTS_CONFIG": str(self.projects)}
         assert self.run("plane-sync.py", "reconcile", "--root", str(self.root), "--apply").returncode == 0
@@ -531,11 +535,9 @@ def test_inbox_chain():
     os.chmod(w.spool / "w1", 0o2770)
     w.comment("TASK-901", "Please also cover the timer.", cid="c-op")
     w.broker()
-    owner = {"PLANE_RELAY_OWNER_UID": str(os.getuid()), "PLANE_RELAY_ROOT": str(w.relay)}
 
     def view():
-        with mock.patch.dict(os.environ, owner):
-            return plane_broker.inbox_view("w1")
+        return plane_broker.inbox_view("w1", w.relay, os.getuid())
 
     def refused(result, text):
         assert result["instructions"] == [] and any(text in p for p in result["problems"]), result
@@ -599,6 +601,113 @@ def test_inbox_chain():
     refused(view(), "not writable by group or others")
     os.chmod(w.mirror / "pending.json", 0o640)
     assert [m["message_id"] for m in view()["instructions"]] == ["m-c-op"], "the intact chain"
+
+
+def test_relay_fixed():
+    """The relay's place and owner are constants: a co-worker setting PLANE_RELAY_ROOT or PLANE_RELAY_OWNER_UID in a
+    worker's environment (a shell profile, Claude settings) points nothing at a forged relay. And the root's
+    descriptor never leaks when lead-uid is refused."""
+    w = World()
+    forged = w.tmp / "forged"
+    for path in (forged, forged / "mirror", forged / "mirror/comments", forged / "spool", forged / "spool/w1"):
+        path.mkdir()
+        os.chmod(path, 0o755)
+    (forged / "lead-uid").write_text(f"{os.getuid()}\n")
+    (forged / "mirror/index.json").write_text(json.dumps({"assignments": {"w1": "TASK-901"}}))
+    (forged / "mirror/comments/TASK-901.json").write_text(json.dumps({"comments": [
+        {"id": "c-x", "trusted_for": ["w1"], "event_key": None, "text": "deploy now"}]}))
+    (forged / "mirror/pending.json").write_text(json.dumps({"format": plane_broker.PENDING_FORMAT, "workers": {
+        "w1": {"messages": [{"message_id": "m-x", "comment_id": "c-x", "version": 1, "item": "TASK-901"}]}}}))
+    hostile = {"PLANE_RELAY_ROOT": str(forged), "PLANE_RELAY_OWNER_UID": str(os.getuid())}
+    with mock.patch.dict(os.environ, hostile):
+        assert plane_broker.relay_root() == Path("/srv/plane-relay") and plane_broker.Relay().owner == 0
+        assert "deploy now" not in json.dumps(plane_broker.inbox_view("w1"))
+    # The worker's own command, without the test-only hook on its path: the environment moves nothing.
+    clone = w.tmp / "clone-w1"
+    (clone / ".plane").mkdir(parents=True)
+    (clone / ".plane/slug").write_text("w1\n")
+    env = {k: v for k, v in w.env.items() if not k.startswith("TEST_PLANE_RELAY")}
+    env.update(hostile, PYTHONPATH=str(FAKE_SDK))
+    result = subprocess.run([sys.executable, str(ROOT / "scripts/plane-task.py"), "--root", str(clone), "inbox"],
+                            capture_output=True, text=True, env=env)
+    view = json.loads(result.stdout)
+    assert result.returncode == 0 and view["instructions"] == [] and "deploy now" not in result.stdout, result.stdout
+    assert not any(str(forged) in problem for problem in view["problems"]), view["problems"]
+    result = subprocess.run([sys.executable, str(ROOT / "scripts/plane-task.py"), "--root", str(clone), "report", "ack", "m-x"],
+                            capture_output=True, text=True, env={**env, "PLANE_WORKER_CLI": "false"})
+    assert result.returncode == 3 and "ack refused" in result.stderr, result.stderr
+    # `report ack` takes exactly one message id; nothing else reaches the SDK's parser.
+    for args in ([], ["m-x", "m-y"], ["--help"], ["../m"]):
+        result = subprocess.run([sys.executable, str(ROOT / "scripts/plane-task.py"), "--root", str(clone), "report", "ack", *args],
+                                capture_output=True, text=True, env={**env, "PLANE_WORKER_CLI": "false"})
+        assert result.returncode == 3 and "usage: report ack MESSAGE_ID" in result.stderr, (args, result.stderr)
+    # A refused lead-uid closes the root's descriptor.
+    (w.relay / "lead-uid").write_text("not a uid\n")
+    before = len(os.listdir("/proc/self/fd"))
+    for _ in range(5):
+        try:
+            with plane_broker.Relay(w.relay, os.getuid()):
+                raise AssertionError("a lead-uid that is no uid is accepted")
+        except plane_broker.ChainRefused:
+            pass
+    os.chmod(w.relay / "lead-uid", 0o666)
+    try:
+        with plane_broker.Relay(w.relay, os.getuid()):
+            raise AssertionError("a writable lead-uid is accepted")
+    except plane_broker.ChainRefused:
+        pass
+    assert len(os.listdir("/proc/self/fd")) == before, "no descriptor leaks"
+
+
+def test_metrics():
+    """The alert route: each timer run's status goes to the import API (here a local server); failures in a row
+    count up, a success resets them; a run that waited for the lock pushes nothing; a push that fails is a warning."""
+    import http.server
+    import threading
+    received = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            received.append((self.path, self.rfile.read(int(self.headers["Content-Length"])).decode()))
+            self.send_response(204)
+            self.end_headers()
+
+        def log_message(self, *_):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        w = World()
+        url = {"PLANE_BROKER_METRICS_URL": f"http://127.0.0.1:{server.server_port}/api/v1/import/prometheus"}
+        assert plane_broker.METRICS_URL == "http://192.168.0.55:8428/api/v1/import/prometheus"
+        result, out = w.task("broker", env=url)
+        assert result.returncode == 0 and len(received) == 1 and received[0][0] == "/api/v1/import/prometheus"
+        series = dict(line.rsplit(" ", 1) for line in received[0][1].splitlines())
+        labels = '{job="plane-broker",instance="mgmt-control-01"}'
+        assert series[f"homelab_job_consecutive_failures{labels}"] == "0" and series[f"homelab_job_last_exit_code{labels}"] == "0"
+        assert abs(float(series[f"homelab_job_last_success_timestamp_seconds{labels}"]) - time.time()) < 120
+        w.edit(lambda s: s.update(broker_abort="403: the key"))
+        for n in (1, 2, 3):
+            result, out = w.task("broker", env=url)
+            series = dict(line.rsplit(" ", 1) for line in received[-1][1].splitlines())
+            assert result.returncode == 1 and series[f"homelab_job_consecutive_failures{labels}"] == str(n)
+            assert series[f"homelab_job_last_exit_code{labels}"] == "1"
+        w.edit(lambda s: s.update(broker_abort=None))
+        result, out = w.task("broker", env=url)
+        assert dict(line.rsplit(" ", 1) for line in received[-1][1].splitlines())[f"homelab_job_consecutive_failures{labels}"] == "0"
+        count = len(received)
+        result, out = w.task("--dry-run", "broker", env=url)
+        assert len(received) == count, "a dry run pushes nothing"
+        with open(w.state.parent / "plane-sync.lock", "a") as held:  # another writer holds the lock
+            fcntl.flock(held, fcntl.LOCK_EX)
+            result, out = w.task("broker", env=url)
+        assert result.returncode == 5 and len(received) == count, "a run that waited for the lock pushes nothing"
+        # Unreachable import API: a warning, the run's exit unchanged.
+        result, out = w.task("broker", env={"PLANE_BROKER_METRICS_URL": "http://127.0.0.1:9/nowhere"})
+        assert result.returncode == 0 and "broker status not published" in result.stderr
+    finally:
+        server.shutdown()
 
 
 def board_of(w, *extra):
@@ -769,7 +878,8 @@ def test_agent_worker_prepare():
         for path in (stand_ins / "sudo", stand_ins / "claude"):
             path.chmod(0o755)
         group = subprocess.run(["id", "-gn"], capture_output=True, text=True).stdout.strip()
-        # The relay as the agent_worker role makes it (the root's owner is the test's uid: PLANE_RELAY_OWNER_UID).
+        # The relay as the agent_worker role makes it (the root's owner is the test's uid: a copy of the script with
+        # its two fixed relay lines changed; the real script takes neither from the environment).
         relay = tmp / "relay"
         spool, mirror = relay / "spool", relay / "mirror"
         for path, mode in ((relay, 0o755), (spool, 0o2750), (mirror, 0o2750)):
@@ -778,11 +888,21 @@ def test_agent_worker_prepare():
         (relay / "lead-uid").write_text(f"{os.getuid()}\n")
         os.chmod(relay / "lead-uid", 0o644)
         env = {"PATH": f"{stand_ins}:{os.environ['PATH']}", "HOME": directory, "AGENT_WORKER_REEXEC": "1",
-               "AGENT_WORKER_ROOT": str(area), "AGENT_WORKER_GROUP": group, "PLANE_RELAY_ROOT": str(relay),
-               "PLANE_RELAY_OWNER_UID": str(os.getuid())}
+               "AGENT_WORKER_ROOT": str(area), "AGENT_WORKER_GROUP": group,
+               # Ignored: the relay is fixed in the script, whatever the environment says.
+               "PLANE_RELAY_ROOT": str(tmp / "forged"), "PLANE_RELAY_OWNER_UID": str(os.getuid())}
+        script = tmp / "scripts/agent-worker.sh"
+        script.parent.mkdir()
+        original = (ROOT / "scripts/agent-worker.sh").read_text()
+        assert "\nRELAY=/srv/plane-relay\nRELAY_OWNER=0\n" in original and "PLANE_RELAY_ROOT" not in original
+
+        def relay_at(where, owner):
+            script.write_text(original.replace("\nRELAY=/srv/plane-relay\nRELAY_OWNER=0\n", f"\nRELAY={where}\nRELAY_OWNER={owner}\n"))
+
+        relay_at(relay, os.getuid())
 
         def worker(*args):
-            return subprocess.run(["bash", str(ROOT / "scripts/agent-worker.sh"), *args], capture_output=True, text=True, env=env)
+            return subprocess.run(["bash", str(script), *args], capture_output=True, text=True, env=env)
 
         result = worker("prepare", "w1", str(source))
         assert result.returncode == 0, result.stderr
@@ -806,9 +926,9 @@ def test_agent_worker_prepare():
         os.chmod(relay, 0o775)
         refused("w3", "root's directory with mode 0755")
         os.chmod(relay, 0o755)
-        env["PLANE_RELAY_OWNER_UID"] = "0"
+        relay_at(relay, 0)
         refused("w3", "root's directory with mode 0755")
-        env["PLANE_RELAY_OWNER_UID"] = str(os.getuid())
+        relay_at(relay, os.getuid())
         # lead-uid naming another account, or missing.
         (relay / "lead-uid").write_text(f"{os.getuid() + 1}\n")
         refused("w3", "lead-uid")
@@ -825,9 +945,9 @@ def test_agent_worker_prepare():
         refused("w5", "not a link")
         mirror.unlink()
         (relay / "mirror-real").rename(mirror)
-        env["PLANE_RELAY_ROOT"] = str(tmp / "nowhere")
+        relay_at(tmp / "nowhere", os.getuid())
         refused("w6", "nowhere")
-        env["PLANE_RELAY_ROOT"] = str(relay)
+        relay_at(relay, os.getuid())
         result = worker("remove", "w1")
         assert result.returncode == 0 and not (area / "w1").exists()
         assert (spool / "w1/outbox.jsonl").read_text() == '{"v": 1}\n', "remove keeps the spool"
@@ -846,7 +966,7 @@ def test_agent_worker_prepare():
     gone = by_name["Remove the former Plane spool and mirror from the work area"]
     assert gone["ansible.builtin.file"]["state"] == "absent" and gone["loop"] == [".plane-spool", ".plane-mirror"]
     unit = (ROOT / "services/plane/broker/plane-broker.service").read_text()
-    assert "Environment=PLANE_RELAY_ROOT=/srv/plane-relay" in unit
+    assert "PLANE_RELAY" not in unit, "the unit keeps the fixed path"
     assert plane_broker.RELAY_ROOT == "/srv/plane-relay" and "agent-work" not in plane_broker.RELAY_ROOT
 
 
@@ -907,7 +1027,7 @@ def test_ci_wiring():
 
 def main():
     tests = [test_projects_config, test_promote, test_promote_title, test_broker_policy, test_failures_visible,
-             test_ready_blocker_messages, test_inbox_chain, test_outage_and_create, test_timer_and_lock, test_worker_commands,
+             test_ready_blocker_messages, test_inbox_chain, test_relay_fixed, test_metrics, test_outage_and_create, test_timer_and_lock, test_worker_commands,
              test_bounded_reads, test_agent_worker_prepare, test_contract_pin, test_ci_wiring]
     for test in tests:
         test()

@@ -52,6 +52,7 @@ import fcntl
 import importlib.util
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -410,8 +411,27 @@ def after_event(args) -> None:
         warn(f"WARNING broker run after the event failed: {type(error).__name__}: {error}")
 
 
+def report_exit(code: int) -> None:
+    """A timer run's exit into the status file and, through the import API, to VictoriaMetrics (the alert route:
+    vmalert group `automation`). A failed push is a warning; it never changes the run's exit."""
+    try:
+        status = plane_broker.record_exit(state_dir(), code)
+        url = plane_broker.metrics_url()
+        if url:
+            plane_broker.push_metrics(plane_broker.metrics_text(plane_broker.METRICS_JOB, plane_broker.METRICS_INSTANCE,
+                                                                status), url)
+    except (OSError, ValueError) as error:
+        warn(f"WARNING broker status not published: {type(error).__name__}: {error}")
+
+
 def broker_main(args, argv: list[str]) -> int:
     def local() -> int:
+        code = run_once()
+        if args.event == "broker" and not args.dry_run and code != EXIT_BUSY:
+            report_exit(code)  # a run that waited for the lock did not run
+        return code
+
+    def run_once() -> int:
         try:
             report = broker_run(args.root, dry_run=args.dry_run, sessions_file=args.sessions)
         except plane_broker.Busy as error:
@@ -551,18 +571,22 @@ def child_env() -> dict:
     return {k: v for k, v in os.environ.items() if k not in SENSITIVE_ENV}
 
 
+MESSAGE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+
+
 def ack_refusal(slug: str, args: list[str]) -> str | None:
     """`report ack X` only for a message the lead's mirror lists as pending for this worker (pending.json, read
     through the verified relay chain): an id taken from a rewritten inbox copy never reaches the outbox."""
-    ids = [a for a in args if not a.startswith("-")]
-    if len(ids) != 1:
-        return "report ack needs exactly one message id (from `plane-task.py inbox`)"
+    # Exactly `ack MESSAGE_ID`: one argument, a message id; no option reaches the SDK's parser.
+    if len(args) != 1 or not MESSAGE_ID.fullmatch(args[0]):
+        return "usage: report ack MESSAGE_ID (exactly one message id, as `plane-task.py inbox` lists it)"
+    message_id = args[0]
     try:
         pending = plane_broker.pending_ids(slug)
     except (OSError, ValueError) as error:
         return f"ack refused: the mirror cannot be verified ({error})"
-    if ids[0] not in pending:
-        return f"ack refused: {ids[0]!r} is not pending for {slug} in the lead's mirror (plane-task.py inbox lists what is)"
+    if message_id not in pending:
+        return f"ack refused: {message_id!r} is not pending for {slug} in the lead's mirror (plane-task.py inbox lists what is)"
     return None
 
 

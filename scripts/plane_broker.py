@@ -70,7 +70,11 @@ def now() -> str:
     return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
 
 
+# Fixed, never read from the environment: a reader's environment is the shared uid's (a co-worker can set it through
+# a shell profile or Claude settings), so the relay's place and owner are constants. Tests pass them as arguments
+# (Relay, inbox_view, pending_ids) or patch these two in a subprocess (tests/fixtures/relay-override).
 RELAY_ROOT = "/srv/plane-relay"
+RELAY_OWNER = 0                       # root: the agent_worker role creates the relay root
 LEAD_UID_FILE = "lead-uid"            # written by the agent_worker role: the lead's numeric uid, root's, 0644
 PENDING_FILE = "pending.json"         # in the mirror: per worker, the pending message ids (write_pending)
 PENDING_FORMAT = "homelab-iac-pending/1"
@@ -94,13 +98,7 @@ def env_int(name: str, default: int, minimum: int = 1) -> int:
 
 
 def relay_root() -> Path:
-    return Path(os.environ.get("PLANE_RELAY_ROOT") or RELAY_ROOT)
-
-
-def relay_owner() -> int:
-    """The relay root's owner: root, as the agent_worker role makes it. PLANE_RELAY_OWNER_UID exists for the offline
-    tests, which cannot create root-owned directories; it changes only the view of the process that sets it."""
-    return env_int("PLANE_RELAY_OWNER_UID", 0, minimum=0)
+    return Path(RELAY_ROOT)
 
 
 def spool_root() -> Path:
@@ -266,27 +264,32 @@ def read_bounded(path: Path, limit: int = READ_LIMIT) -> bytes:
 
 class Relay:
     """The relay chain opened for reading by anyone (a worker's inbox and ack check): the root, owned by root
-    (relay_owner) and closed; `lead-uid` in it, root's, holding the lead's uid; below it every directory and file
+    (RELAY_OWNER unless given) and closed; `lead-uid` in it, root's, holding the lead's uid; below it every directory and file
     the lead's, by that recorded uid (never the caller's), opened relative to its parent without following a link.
     Only a worker's own spool directory may be group-writable, and the spool's files are hints, not checked."""
 
-    def __init__(self, root: Path | None = None):
-        self.root = root or relay_root()
+    def __init__(self, root: Path | None = None, owner: int | None = None):
+        self.root = Path(root) if root is not None else relay_root()
+        self.owner = RELAY_OWNER if owner is None else owner
         self.fd: int | None = None
         self.lead: int | None = None
 
     def __enter__(self) -> "Relay":
-        owner = relay_owner()
+        owner = self.owner
         try:
             self.fd = _open_dir(self.root, f"relay root {self.root}", owner=owner)
         except FileNotFoundError:
             raise ChainRefused(f"relay root {self.root}: missing (the agent_worker role creates it)") from None
-        raw = _read_at(LEAD_UID_FILE, f"{self.root}/{LEAD_UID_FILE}", dir_fd=self.fd, owner=owner, limit=32)
         try:
-            self.lead = int(raw.decode("ascii").strip())
-        except (UnicodeDecodeError, ValueError):
-            os.close(self.fd)
-            raise ChainRefused(f"{self.root}/{LEAD_UID_FILE}: missing or not a uid (the agent_worker role writes it)") from None
+            raw = _read_at(LEAD_UID_FILE, f"{self.root}/{LEAD_UID_FILE}", dir_fd=self.fd, owner=owner, limit=32)
+            try:
+                self.lead = int(raw.decode("ascii").strip())
+            except (UnicodeDecodeError, ValueError):
+                raise ChainRefused(f"{self.root}/{LEAD_UID_FILE}: missing or not a uid (the agent_worker role writes it)") from None
+        except BaseException:
+            os.close(self.fd)  # the root's descriptor never leaks, whatever the lead-uid read raised
+            self.fd = None
+            raise
         return self
 
     def __exit__(self, *exc) -> None:
@@ -352,14 +355,14 @@ def _pending_of(document: dict, slug: str) -> list[dict]:
     return [m for m in entry.get("messages") or [] if isinstance(m, dict) and m.get("message_id")]
 
 
-def pending_ids(slug: str, relay: Path | None = None) -> set[str]:
+def pending_ids(slug: str, relay: Path | None = None, owner: int | None = None) -> set[str]:
     """The message ids pending for `slug` according to the lead's mirror (what `report ack` may acknowledge).
     ChainRefused or ValueError when the chain or the file is not the lead's."""
-    with Relay(relay) as chain:
+    with Relay(relay, owner) as chain:
         return {str(m["message_id"]) for m in _pending_of(_json_of(chain.mirror_file(PENDING_FILE)), slug)}
 
 
-def inbox_view(slug: str, relay: Path | None = None) -> dict:
+def inbox_view(slug: str, relay: Path | None = None, owner: int | None = None) -> dict:
     """The worker's inbox from the lead's mirror only. Instructions are exactly the messages `pending.json` lists for
     the slug whose comment the mirror's comments/<KEY>.json confirms as an instruction (is_instruction), on the slug's
     assignment, with the mirror's text. The spool's inbox.jsonl is a copy any worker under the shared uid could
@@ -370,7 +373,7 @@ def inbox_view(slug: str, relay: Path | None = None) -> dict:
     confirmed: dict[str, dict] = {}
     lines: list[bytes] = []
     try:
-        with Relay(relay) as chain:
+        with Relay(relay, owner) as chain:
             index = _json_of(chain.mirror_file("index.json"))
             out["assignment"] = (index.get("assignments") or {}).get(slug)
             messages = _pending_of(_json_of(chain.mirror_file(PENDING_FILE)), slug)
@@ -386,7 +389,7 @@ def inbox_view(slug: str, relay: Path | None = None) -> dict:
         out["problems"].append(f"the relay chain is not the lead's ({error}): nothing is an instruction")
         out["assignment"], messages, confirmed = None, [], {}
         try:
-            lines = read_bounded(spool_root() / slug / "inbox.jsonl").splitlines()
+            lines = read_bounded(Path(relay or relay_root()) / "spool" / slug / "inbox.jsonl").splitlines()
         except OSError:
             lines = []
     paired = {str(m["message_id"]): m for m in messages}
@@ -475,7 +478,7 @@ def check_root(path: Path, what: str) -> bool:
 
 
 def check_relay(relay: Path) -> None:
-    """The relay root as the agent_worker role makes it: root's (relay_owner), not a link, closed to group and others,
+    """The relay root as the agent_worker role makes it: root's (RELAY_OWNER), not a link, closed to group and others,
     with `lead-uid` naming this account. The SDK writes the mirror and the spool's copies by path; no worker can
     race those writes only while this parent stays root-owned. RootRefused otherwise (a failure, exit 1)."""
     try:
@@ -527,6 +530,60 @@ def record_status(state: Path, report: dict) -> None:
     if unreachable and status["consecutive_unreachable"] >= limit and not report["failure"]:
         report["failure"] = f"Plane unreachable for {status['consecutive_unreachable']} runs in a row: {report['plane']}"
     write_private(status_path(state), json.dumps(status, indent=1, sort_keys=True) + "\n")
+
+
+# The alert route (docs/guides/plane.md "Failure visibility"): each timer run pushes its status to VictoriaMetrics
+# on infra-observability-01 (the import API, Prometheus text format; the VM's firewall admits the workstation), and
+# vmalert's group `automation` (services/observability/alerts.yml) alerts through Alertmanager to Discord.
+METRICS_URL = "http://192.168.0.55:8428/api/v1/import/prometheus"
+METRICS_JOB = "plane-broker"
+METRICS_INSTANCE = "mgmt-control-01"
+
+
+def record_exit(state: Path, code: int, at: str | None = None) -> dict:
+    """The exit of a timer run, in the status file: its code and how many runs in a row failed (exit not 0)."""
+    status = read_status(state) or {"format": STATUS_FORMAT}
+    status["last_exit_code"] = int(code)
+    status["last_exit_at"] = at or now()
+    status["consecutive_failures"] = int(status.get("consecutive_failures") or 0) + 1 if code else 0
+    write_private(status_path(state), json.dumps(status, indent=1, sort_keys=True) + "\n")
+    return status
+
+
+def _epoch(value) -> float | None:
+    try:
+        return datetime.datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp() if value else None
+    except ValueError:
+        return None
+
+
+def metrics_text(job: str, instance: str, status: dict) -> str:
+    """The status as Prometheus text: last run, last success (when there was one), last exit code, failures in a row."""
+    labels = f'{{job="{job}",instance="{instance}"}}'
+    lines = [f"homelab_job_last_run_timestamp_seconds{labels} {_epoch(status.get('last_exit_at')) or 0:.0f}",
+             f"homelab_job_last_exit_code{labels} {int(status.get('last_exit_code') or 0)}",
+             f"homelab_job_consecutive_failures{labels} {int(status.get('consecutive_failures') or 0)}"]
+    success = _epoch(status.get("last_success"))
+    if success is not None:
+        lines.append(f"homelab_job_last_success_timestamp_seconds{labels} {success:.0f}")
+    return "\n".join(lines) + "\n"
+
+
+def metrics_url() -> str | None:
+    """Where the timer's status goes: PLANE_BROKER_METRICS_URL (the lead's setting; `off` disables), else METRICS_URL."""
+    value = os.environ.get("PLANE_BROKER_METRICS_URL")
+    if value == "off":
+        return None
+    return value or METRICS_URL
+
+
+def push_metrics(text: str, url: str, timeout: float = 10.0) -> None:
+    """POST the text to the import API; OSError (urllib's errors included) when it is not accepted."""
+    import urllib.request
+    request = urllib.request.Request(url, data=text.encode(), method="POST", headers={"Content-Type": "text/plain"})
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        if not 200 <= response.status < 300:
+            raise OSError(f"{url}: HTTP {response.status}")
 
 
 def staleness(state: Path, now_at: datetime.datetime | None = None) -> dict | None:

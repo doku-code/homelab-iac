@@ -11,8 +11,7 @@ Documentation=file://@REPO@/docs/guides/plane.md
 Type=exec
 WorkingDirectory=@REPO@
 UMask=0027
-# The relay the agent_worker role creates (root's, outside the work area): spool/ and mirror/ below it.
-Environment=PLANE_RELAY_ROOT=/srv/plane-relay
+# The relay is fixed in scripts/plane_broker.py (/srv/plane-relay, root's); nothing here may move it.
 ExecStart=@REPO@/.venv/bin/python @REPO@/scripts/plane-task.py --secrets "@DOKU_SECRETS@" broker
 # Exit 5: another broker run (an event, make plane-board) holds the lock and does the work; not a failure.
 SuccessExitStatus=5

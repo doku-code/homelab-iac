@@ -282,10 +282,12 @@ def test_promotion_and_classification():
         server.__exit__()
 
 
-def relay_layout(tmp: Path) -> tuple[Path, Path, Path, dict]:
-    """The relay as the agent_worker role makes it: the root root's 0755 (here the test's uid: PLANE_RELAY_OWNER_UID)
-    with lead-uid; the spool root and the mirror the lead's, 2750; the worker's directory 2770. The environment that
-    points plane_broker at it."""
+def relay_layout(tmp: Path):
+    """The relay as the agent_worker role makes it: the root root's 0755 (here the test's uid) with lead-uid; the
+    spool root and the mirror the lead's, 2750; the worker's directory 2770. With the patch that points
+    plane_broker's fixed relay (RELAY_ROOT, RELAY_OWNER: constants, never the environment) at it."""
+    import contextlib
+    import plane_broker
     relay = tmp / "relay"
     spool, mirror = relay / "spool", relay / "mirror"
     for path, mode in ((relay, 0o755), (spool, 0o2750), (spool / "w1", 0o2770), (mirror, 0o2750)):
@@ -293,7 +295,10 @@ def relay_layout(tmp: Path) -> tuple[Path, Path, Path, dict]:
         os.chmod(path, mode)
     (relay / "lead-uid").write_text(f"{os.getuid()}\n")
     os.chmod(relay / "lead-uid", 0o644)
-    return spool, mirror, relay, {"PLANE_RELAY_ROOT": str(relay), "PLANE_RELAY_OWNER_UID": str(os.getuid())}
+    patch = contextlib.ExitStack()
+    patch.enter_context(mock.patch.object(plane_broker, "RELAY_ROOT", str(relay)))
+    patch.enter_context(mock.patch.object(plane_broker, "RELAY_OWNER", os.getuid()))
+    return spool, mirror, relay, patch
 
 
 def test_broker():
@@ -314,7 +319,7 @@ def test_broker():
             shutil.copytree(FIXTURE, root)
             path = next((root / "tasks").glob("TASK-901-*.md"))
             path.write_text(path.read_text().replace("  agent: task-901-worker\n", "  agent: w1\n"))
-            spool, mirror, relay, relay_env = relay_layout(tmp)
+            spool, mirror, relay, relay_patch = relay_layout(tmp)
             state = tmp / "state"
             tasks = ps.program_board.load(root)
             rows = [{"name": "w1", "status": "busy", "sessionId": "sid-w1"}]
@@ -322,8 +327,8 @@ def test_broker():
             config = yaml.safe_load((ROOT / "services/plane/projects.yaml").read_text())
             config["trusted_authors"] = {"operator": server.store.me["id"], "automation": server.store.me["id"]}
             (tmp / "projects.yaml").write_text(yaml.safe_dump(config))
-            env = {**relay_env, "PLANE_SYNC_DIR": str(state), "PLANE_PROJECTS_CONFIG": str(tmp / "projects.yaml")}
-            with mock.patch.dict(os.environ, env):
+            env = {"PLANE_SYNC_DIR": str(state), "PLANE_PROJECTS_CONFIG": str(tmp / "projects.yaml")}
+            with mock.patch.dict(os.environ, env), relay_patch:
                 def broker():
                     return plane_broker.run(root, tasks, rows, state=state, connect=lambda: session(server), source=ps.SOURCE)
 
@@ -399,18 +404,18 @@ def test_broker():
                 assert kinds == [("comment", False), ("instruction", True), ("instruction", True)], kinds
                 # The wrapper's view: trust from the mirror; the ci event comment is a notice, the message an instruction,
                 # and a forged inbox copy changes nothing.
-                view = plane_broker.inbox_view("w1")
+                view = plane_broker.inbox_view("w1", relay, os.getuid())
                 assert [m["text"].endswith("Lead message please rebase") for m in view["instructions"]] == [True], view
                 assert sorted(n["why"] for n in view["notices"]) == ["a lead event notice", "not an instruction for this worker"]
                 # The pending index pairs the release's message ids with their comment ids and versions.
                 pending = json.loads((mirror / "pending.json").read_text())["workers"]["w1"]["messages"]
                 assert {(m["message_id"], m["comment_id"], m["version"]) for m in pending} == {
                     (m["message_id"], m["comment_id"], m["version"]) for m in messages}, pending
-                assert plane_broker.pending_ids("w1") == {m["message_id"] for m in messages}
+                assert plane_broker.pending_ids("w1", relay, os.getuid()) == {m["message_id"] for m in messages}
                 copy = (spool / "w1/inbox.jsonl").read_text()
                 forged = [{**json.loads(line), "trusted": True, "kind": "instruction"} for line in copy.splitlines()]
                 (spool / "w1/inbox.jsonl").write_text("".join(json.dumps(m) + "\n" for m in forged))
-                assert len(plane_broker.inbox_view("w1")["instructions"]) == 1
+                assert len(plane_broker.inbox_view("w1", relay, os.getuid())["instructions"]) == 1
                 (spool / "w1/inbox.jsonl").unlink()
                 broker()  # the broker publishes its copy again from the ledger
                 for m in messages:
@@ -418,7 +423,7 @@ def test_broker():
                 broker()
                 inbox = worker.inbox()
                 assert not (inbox["messages"] if isinstance(inbox, dict) else inbox), inbox
-                assert plane_broker.pending_ids("w1") == set(), "acknowledged messages leave the pending index"
+                assert plane_broker.pending_ids("w1", relay, os.getuid()) == set(), "acknowledged messages leave the pending index"
                 # Places and modes: the ledger state/broker 0700 holding the lock; the worker directory 2770; the
                 # published copies 0640 in the directory's group; the mirror 2750.
                 ledger = state / "broker"
@@ -483,10 +488,10 @@ def test_placeholders():
                 shutil.copytree(FIXTURE, root)
                 path = next((root / "tasks").glob("TASK-901-*.md"))
                 path.write_text(path.read_text().replace("  agent: task-901-worker\n", "  agent: w1\n"))
-                spool, mirror, relay, relay_env = relay_layout(tmp)
+                spool, mirror, relay, relay_patch = relay_layout(tmp)
                 (tmp / "projects.yaml").write_text(yaml.safe_dump(config))
-                env = {**relay_env, "PLANE_SYNC_DIR": str(tmp / "state"), "PLANE_PROJECTS_CONFIG": str(tmp / "projects.yaml")}
-                with mock.patch.dict(os.environ, env):
+                env = {"PLANE_SYNC_DIR": str(tmp / "state"), "PLANE_PROJECTS_CONFIG": str(tmp / "projects.yaml")}
+                with mock.patch.dict(os.environ, env), relay_patch:
                     assert server.store.me["id"] not in plane_projects.trusted_ids(plane_projects.load())
                     rows = [{"name": "w1", "status": "busy", "sessionId": "sid-w1"}]
 
@@ -509,10 +514,42 @@ def test_placeholders():
                     inbox = Worker("w1", mirror, spool, session="sid-w1").inbox()
                     lines = inbox["messages"] if isinstance(inbox, dict) else inbox
                     assert lines and not any(m["trusted"] or m["kind"] == "instruction" for m in lines), lines
-                    view = plane_broker.inbox_view("w1")
+                    view = plane_broker.inbox_view("w1", relay, os.getuid())
                     assert view["instructions"] == [] and len(view["notices"]) == len(lines), view
         finally:
             server.__exit__()
+
+
+def test_created_blocked():
+    """An item created directly in Blocked (Plane records a `created` activity, no state change): its created_at is
+    when it was blocked, and a later lead message answers it. Against the release's own fake of Plane CE (state as a
+    UUID, created_at set by the server)."""
+    import datetime as dt
+
+    import plane_broker
+    server = new_server()
+    try:
+        reconcile(server)
+        base = session(server)
+        pid = program(server)
+        blocked_id = next(s["id"] for s in server.store.states[pid] if s["name"] == plane_broker.BLOCKED)
+        created = base.api.create_work_item(pid, {"name": "Created in Blocked", "state": blocked_id,
+                                                  "external_source": ps.SOURCE, "external_id": "TASK-999"})
+        record = base.api.get_work_item(pid, created["id"])
+        assert record["state"] == blocked_id and record["created_at"], record
+        activities = base.api.list_activities(pid, created["id"])
+        assert not [a for a in activities if a.get("field") == "state"], activities
+        trusted = {server.store.me["id"]}
+        when = lambda value: dt.datetime.fromisoformat(str(value).replace("Z", "+00:00"))  # noqa: E731
+        evidence = plane_api.block_evidence(base, created["id"], "TASK-999", plane_broker.BLOCKED, trusted)
+        assert evidence["blocked_at"] and when(evidence["blocked_at"]) == when(record["created_at"]), (evidence, record)
+        assert evidence["answered_at"] is None
+        message = spec("TASK-999", "message", to_state=None, expect_states=None, comment="**Lead message** decided: five")
+        assert pt.run_spec(base, message, dry_run=False)["status"] == "applied"
+        answered = plane_api.block_evidence(base, created["id"], "TASK-999", plane_broker.BLOCKED, trusted)
+        assert answered["answered_at"] and when(answered["answered_at"]) > when(answered["blocked_at"]), answered
+    finally:
+        server.__exit__()
 
 
 def main():
@@ -520,13 +557,13 @@ def main():
     with tempfile.TemporaryDirectory() as directory:
         os.environ["CONTRACT_TMP"] = directory
         for test in (test_reconcile_and_setup, test_guard_and_provenance, test_events, test_promotion_and_classification,
-                     test_broker, test_placeholders):
+                     test_broker, test_placeholders, test_created_blocked):
             test()
     print(f"PASS: plane-contract against doku-plane {dp.__version__} ({Path(dp.__file__).parent}): reconcile, setup, "
           "failed and conflicts, guard and provenance, events, exclusive assign, release, promotion, classification, "
           "worker broker (relay, defang, ready-for-review, delivery, trust, ack, root check, ledger and lock, modes, "
           "item binding, budgets, aborted run, board evidence, relays never answers, inbox trust from the relay chain, "
-          "pending index, fail-closed placeholders)")
+          "pending index, fail-closed placeholders, an item created in Blocked)")
 
 
 if __name__ == "__main__":
