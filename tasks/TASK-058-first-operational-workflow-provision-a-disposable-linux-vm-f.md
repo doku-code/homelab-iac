@@ -7,7 +7,7 @@ status: in-progress
 priority: high
 milestone: M019
 created: 2026-12-04
-updated: '2026-12-04'
+updated: 2026-12-04
 tags:
 - program
 depends_on:
@@ -37,6 +37,7 @@ program:
   - 'first live run (make disposable-vm-up then down on pve-lab, slot lab-disp-01): confirm doku-netbox field names and lease expiry against the real service; lead, next'
   - 'Windmill interface after the CLI workflow is operational'
   authorization: 'granted 2026-12-04: ADR-021 (disposable sandbox resources)'
+  workstream: Operational Workflows
 ---
 
 # First operational workflow: provision a disposable Linux VM from one CLI

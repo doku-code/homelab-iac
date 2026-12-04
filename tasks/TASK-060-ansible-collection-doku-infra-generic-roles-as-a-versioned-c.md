@@ -7,7 +7,7 @@ status: in-progress
 priority: medium
 milestone: M018
 created: 2026-12-04
-updated: '2026-12-04'
+updated: 2026-12-04
 tags:
 - program
 depends_on:
@@ -34,6 +34,7 @@ program:
   blockers:
   - 'remove ansible/roles/{guest_base,headless_baseline,nfs_server}; the adoption test then reads them from the last commit that has them'
   authorization: none
+  workstream: Automation SDK
 ---
 
 # Ansible collection doku.infra: generic roles as a versioned collection

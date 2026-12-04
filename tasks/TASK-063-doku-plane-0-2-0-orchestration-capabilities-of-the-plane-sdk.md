@@ -28,6 +28,7 @@ program:
   artifacts: []
   blockers: []
   authorization: none
+  workstream: Automation SDK
 ---
 
 <!--

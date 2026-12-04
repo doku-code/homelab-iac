@@ -7,7 +7,7 @@ status: in-progress
 priority: high
 milestone: M018
 created: 2026-12-04
-updated: '2026-12-04'
+updated: 2026-12-04
 tags:
 - program
 depends_on:
@@ -36,6 +36,7 @@ program:
   - 'follow-up 0.2.1: apply.py:154 prints the lookup (a MAC address for dcim/mac-addresses) in the "N objects match" refusal; hardware addresses must never be printed (review-053 nit 5)'
   - 'consumer adoption in homelab-iac (TASK-053) and the first live disposable-VM run (TASK-058)'
   authorization: none
+  workstream: Automation SDK
 ---
 
 <!--

@@ -14,6 +14,7 @@ depends_on:
 - TASK-050
 - TASK-052
 - TASK-057
+- TASK-061
 related:
 - ARCH-dokulab-program
 - ADR-021
@@ -34,6 +35,7 @@ program:
   artifacts: []
   blockers: []
   authorization: none
+  workstream: Automation SDK
 ---
 
 # Independent sandbox consumer repository using only published artifacts

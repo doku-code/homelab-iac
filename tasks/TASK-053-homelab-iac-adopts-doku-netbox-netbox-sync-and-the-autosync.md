@@ -13,6 +13,7 @@ tags:
 depends_on:
 - TASK-052
 - TASK-049
+- TASK-061
 related:
 - ARCH-dokulab-program
 - ADR-021
@@ -33,6 +34,7 @@ program:
   artifacts: []
   blockers: []
   authorization: none
+  workstream: Automation SDK
 ---
 
 # homelab-iac adopts doku-netbox: netbox-sync and the autosync timer use the pinned package

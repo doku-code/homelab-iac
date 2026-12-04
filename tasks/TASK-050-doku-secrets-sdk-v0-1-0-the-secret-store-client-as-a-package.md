@@ -22,7 +22,7 @@ verification_commands: []
 evidence: []
 program:
   repo: doku-automation/doku-secrets-sdk
-  stage: consumer-integration
+  stage: review
   agent: task-050-secrets (claude-worker session 77ae1911)
   workspace: /srv/agent-work/task-050-secrets
   branch: task/TASK-050-doku-secrets
@@ -30,9 +30,9 @@ program:
   ci: passed
   artifacts:
   - 'PyPI doku-secrets 0.1.0 (doku-automation registry): wheel sha256 cd72f087ef1e2a45f5729dd7099e5b3dc455b109dd176c26c52cf5286bc36f04, sdist sha256 e519127c427445734b4269d1a0b21478d20528b3cd956ac57c46d23e4144083c'
-  blockers:
-  - 'consumer adoption TASK-051 (worker task-051-secrets running)'
+  blockers: []
   authorization: none
+  workstream: Automation SDK
 ---
 
 # doku-secrets-sdk v0.1.0: the secret-store client as a package

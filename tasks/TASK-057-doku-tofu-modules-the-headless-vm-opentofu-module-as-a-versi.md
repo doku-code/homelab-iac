@@ -33,6 +33,7 @@ program:
   - git tag v1.0.0 (modules/headless-vm, modules/headless-vm-disposable)
   blockers: []
   authorization: none
+  workstream: Automation SDK
 ---
 
 # doku-tofu-modules: the headless-vm OpenTofu module as a versioned Git-tagged module
