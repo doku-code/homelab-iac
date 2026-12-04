@@ -82,6 +82,12 @@ flowchart LR
   M014["M014<br/>Single sign-on with Authentik"]
   M015["M015<br/>Recovery-critical services outside k3s"]
   M016["M016<br/>Engineering orchestration and the modular platform program"]
+  M017["M017<br/>Engineering infrastructure: Forgejo organizations, package publication, Renovate and Plane"]
+  M018["M018<br/>Automation SDK foundation"]
+  M019["M019<br/>First operational workflow: a disposable Linux VM end to end"]
+  M020["M020<br/>Independent sandbox consumer"]
+  M021["M021<br/>Incremental homelab adoption of the SDKs"]
+  M022["M022<br/>Advanced infrastructure engineering"]
   M001 --> M002
   M002 --> M003
   M002 --> M004
@@ -100,9 +106,14 @@ flowchart LR
   M004 --> M014
   M007 --> M014
   M009 --> M014
+  M016 --> M018
+  M016 --> M019
+  M016 --> M020
+  M016 --> M021
+  M016 --> M022
   classDef completed fill:#1f5f3a,stroke:#2ea043,color:#fff
   class M001,M002,M003,M004,M005,M006,M007,M008 completed
   classDef active fill:#1f4b7a,stroke:#388bfd,color:#fff
-  class M000,M009,M013,M014,M015,M016 active
+  class M000,M009,M013,M014,M015,M016,M017,M018 active
 ```
 <!-- map:milestone-graph:end -->

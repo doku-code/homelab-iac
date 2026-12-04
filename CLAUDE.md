@@ -28,11 +28,17 @@ You are the primary agent: you read the documentation path, pick the task, imple
 - Engineering orchestration (operator's mandate, 2026-12-04; supersedes the managed block's "3 concurrent" and
   "primary agent implements" for the lead session): the session started as `lead` in `~/homelab-iac` coordinates
   the program and delegates substantial independent work; at most **4 actively executing** delegated agents
-  (subagents plus busy worker sessions, read-only reviews included), depth one. Workers run as
-  `claude --bg -w <slug> --settings .claude/worker-settings.json`, one worktree each, never in the main checkout;
-  only the lead writes the main checkout, pushes, and runs credentialed or live operations. Backlog: `tasks/`
+  (subagents plus busy worker sessions, read-only reviews included), depth one. Implementation workers run as
+  the unprivileged `claude-worker` account, one clone each (`scripts/agent-worker.sh prepare|start|send|logs|fetch`),
+  never in the main checkout; in-process subagents (lead's permissions) get read-only work only. Only the lead
+  writes the main checkout, pushes, and runs credentialed or live operations. Backlog: `tasks/`
   with an optional `program` block (`make program-board`). A new request is an additional workstream unless the
   operator says it replaces one. On resume, follow the recovery procedure: [orchestration guide](docs/guides/engineering-orchestration.md).
+- Standing authorization and the operator's decision list: ADR-021. Program roadmap, milestones, repository and
+  package registry: `docs/architecture/dokulab-program.md`. Workers run as `claude-worker` in clones under
+  `/srv/agent-work` via `scripts/agent-worker.sh` (TASK-048); never give a worker a credential.
+- Continuous loop: when an agent finishes, verify its report and diff, review, reconcile CI, merge, publish,
+  integrate, record evidence, assign the next ready task; checkpoints to the operator are not stopping points.
 - No review or report ceremony that does not change a decision; never create work only to fill agent slots.
 - Primary workstation: `mgmt-control-01` (Ubuntu, `~/homelab-iac`). Read `docs/handoff.md` first; its
   "First steps" section lists what the operator still has to do at the keyboard (logins, tokens).

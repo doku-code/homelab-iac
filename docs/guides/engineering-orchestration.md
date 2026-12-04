@@ -10,8 +10,8 @@ updated: 2026-12-04
 last_verified: 2026-12-04
 tags: [guide, agents, orchestration, claude-code]
 topics: [orchestration, delegation, subagents, background-sessions, worktrees, backlog, session-recovery]
-source_paths: [CLAUDE.md, .claude/settings.json, .claude/worker-settings.json, .claude/agents, scripts/program-board.py, tests/program-board.py]
-related: [M016, TASK-047, TASK-048, GUIDE-handoff]
+source_paths: [CLAUDE.md, .claude/settings.json, .claude/worker-settings.json, scripts/agent-worker.sh, ansible/roles/agent_worker, scripts/program-board.py]
+related: [M016, TASK-047, TASK-048, GUIDE-handoff, ADR-021, ARCH-dokulab-program]
 ---
 
 # Engineering orchestration
@@ -26,24 +26,21 @@ changes keep their existing gate: the operator's go for that operation, run by t
 
 ## Agents and when to use which
 
-| Kind | Started with | Lives in | Permissions | Use for |
-|---|---|---|---|---|
-| Lead | `claude -n lead` in `~/homelab-iac` | interactive session | the operator's session settings | coordination, integration, review, commits, pushes, live operations |
-| Research or review subagent | Agent tool, `run_in_background`, a `name`, type `harness-context-retriever` / `harness-code-reviewer` | the lead's process | file tools only | read-only assessments, independent reviews |
-| Worker session | `claude --bg -w <slug> --name <slug> --permission-mode auto --settings .claude/worker-settings.json "<brief>"` | its own detached process and git worktree | worker profile (below) | implementation that takes time or must outlive the lead session |
-| Short implementer | Agent tool, type `harness-implementer`, `isolation: "worktree"` | the lead's process, own worktree | **the lead's** permissions | small, disjoint file sets the lead watches to completion |
+| Kind | Started with | Runs as | Use for |
+|---|---|---|---|
+| Lead | `claude -n lead` in `~/homelab-iac` | `ubuntu` (operator) | coordination, integration, review, merges, pushes, publication, credentialed and live operations |
+| Research or review subagent | Agent tool, `run_in_background`, a `name` | the lead's process and permissions | read-only research, assessments, independent reviews |
+| Implementation worker | `scripts/agent-worker.sh prepare <slug> <repo>` then `start <slug> <brief>` | `claude-worker` (TASK-048), background Claude session in `/srv/agent-work/<slug>` | all implementation |
 
-Prefer a worker session for any implementation: it has the restricted profile, survives a lead restart and can be
-attached to (`claude attach <id>`). A subagent inherits the lead's permissions, so give it only read-only work or
-a short, fully specified edit.
-
+Subagents inherit the lead's permissions and credentials: never give one an implementation that runs code from
+a repository. Implementation goes to a worker.
 ## Limits
 
 - **At most four actively executing delegated agents**, the lead excluded: running subagents plus busy worker
-  sessions. Read-only reviews count. Idle sessions do not. Count with `ListAgents` (teammates and peer sessions,
-  with busy/idle) or `claude agents --json`.
+  sessions. Read-only reviews count. Idle sessions do not. Count with `ListAgents` (subagents) and `scripts/agent-worker.sh list`
+  (workers).
 - **Depth one**: `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=1` (`.claude/settings.json`) for subagents; the worker
-  profile denies the `Agent` and `Workflow` tools, so a worker cannot delegate.
+  settings deny the `Agent` and `Workflow` tools, so a worker cannot delegate.
 - `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS=4` caps subagents of one session; the four-slot rule across subagents
   and worker sessions is the lead's to keep.
 - Start work only when a task is ready (dependencies met, acceptance criteria written); never create work to fill
@@ -52,19 +49,16 @@ a short, fully specified edit.
 ## Workspaces
 
 - `~/homelab-iac` on `main` is the **integration checkout**: only the lead writes there, and privileged Make
-  targets run only there (it holds the git-ignored `.local/`, state beside the legacy roots and the OpenTofu
-  state of `pve-management-control`). Two older interactive sessions may sit idle in it: they are the
-  operator's; never hand them work.
-- Every delegated assignment gets its own worktree under `.claude/worktrees/<slug>` (git-ignored) on branch
-  `task/<TASK-ID>-<slug>`, created by `claude -w` or `isolation: "worktree"`. Worktrees start from the local
-  `HEAD` (`worktree.baseRef: head`), so unpushed commits on `main` are included. A worktree has no `.local/`.
-  Claude Code refuses git commands in a worktree session that could reach outside it (observed).
-- Other repositories: one clone per repository under `~/work/<repo>` as its integration checkout, worktrees
-  under its own `.claude/worktrees/`. A worker gets the repository it owns, not the whole home directory.
-- Never switch the branch of a checkout while a validation runs in it; never let two agents write one checkout.
-- After integration: `claude rm <id>` removes a finished worker session and its worktree; delete merged
-  `task/` branches.
-
+  targets run only there (it holds `.local/`, the legacy roots' local state and the OpenTofu state of
+  `pve-management-control`). Two older interactive sessions may sit idle in it: they are the operator's.
+- Each assignment gets a clone `/srv/agent-work/<slug>` (`prepare`: `--no-hardlinks`, no remote, branch
+  `task/<TASK-ID>-<slug>` from the given base). The worker commits there; the lead runs `fetch <slug> <repo>`
+  (branch `worker/<slug>` in its checkout), reviews, pushes the branch to Forgejo, opens the pull request and
+  merges after checks and review. `remove <slug>` deletes the clone and the session.
+- Clones of other repositories come from the lead's clone under `~/work/<org>/<repo>`.
+- Never switch the branch of a checkout while a validation runs in it; never let two agents write one clone.
+- Native `claude -w` worktrees remain available for the lead's own experiments (`.claude/worktrees/`, from
+  local `HEAD`), not for workers: a worktree's Git directory lives in the lead's home.
 ## Program backlog
 
 `tasks/` remains the **only** registry (the harness's task documents: id, status, priority, milestone,
@@ -103,52 +97,44 @@ program:
 
 ## Assigning work
 
-A brief is the worker's only context. It states: the task id and the task file to read, objective, the files or
-directories it may touch, acceptance criteria, the verification command, what not to do (no commits outside its
-branch, no push, no task edits, no live operations), and the report format (changed files, tests and observed
-results, open points). Record `agent`, `workspace`, `branch` and `stage` in the task before starting it.
+A brief is the worker's only context. It states: the task id and goal, the repository and the files or
+directories it may touch, acceptance criteria, the verification commands, what not to do (no task edits, no
+network calls to homelab services, no credentials), and the report format (changed files, tests and observed
+results, open points). It names the commit convention: Conventional Commits, no co-author trailer. Record
+`agent`, `workspace`, `branch` and `stage` in the task before `start`.
 
-Follow-ups go through `SendMessage` (subagent by name; worker by its session name). A message to a busy subagent
-waits until its current turn ends. To hear when a worker finishes, send with `notify_when_idle: true` rather than
-polling. `claude logs <id>` shows a worker's recent output; `TaskStop` stops a subagent, `claude stop <id>` a
-worker.
-
+- `start` launches `claude --bg --name <slug> --permission-mode auto` as the worker in its clone.
+- `send <slug> "<message>"` continues the worker's session with a follow-up (resume by session id).
+- `logs <slug>` shows recent output; `list` lists the worker's sessions with status (busy, idle).
+- To be told when a worker finishes, run a background `until` loop on `list` (one notification), never a
+  polling conversation.
 ## Session recovery
 
 At the start of a resumed lead session (after compaction, a usage limit, a terminal or VM restart):
 
 1. Read `harness status` (injected), `docs/handoff.md` and this guide; run `make program-board`.
-2. List what is actually running: `ListAgents` and `claude agents --json --all`. Subagents of a previous lead
-   process are gone; worker sessions survive a lead restart but not a VM restart.
+2. List what is actually running: `ListAgents` and `scripts/agent-worker.sh list`. Subagents of a previous lead
+   process are gone; worker sessions survive a lead restart but not a VM restart; their clones survive both.
 3. For each open task with an `agent`: compare the record with reality. A live worker: message it for a status
-   line. A finished or dead one: read `claude logs <id>` (or its transcript under `~/.claude/projects`) and the
-   branch in its worktree (`git -C .claude/worktrees/<slug> log main..HEAD`, `git status`). Resume a stopped
-   worker with `claude --bg --resume <session-id>` or `claude respawn <id>`; if it cannot be restored, start a new
-   worker on the same worktree and branch from the task's brief and last checkpoint.
+   line (`send`). A finished or dead one: read `logs <slug>` and its clone (`fetch <slug>`, then
+   `git log HEAD..worker/<slug>`). Resume a stopped worker with `send` (resumes its session); if it cannot be
+   restored, `start` a new session in the same clone from the task's brief and last checkpoint.
 4. Verify every claimed result yourself: commits on the branch, CI run state in Forgejo, published packages,
    deployments (read-only checks). Nothing initiated before the interruption counts as done until observed.
 5. Update the tasks' `program` blocks and checkpoints, then schedule ready work within the four slots.
 
 ## Security boundaries
 
-- **Worker profile** (`.claude/worker-settings.json`, loaded with `--settings`, deny rules beat any allow
-  rule): no `Agent`/`Workflow`; no reads of `~/.ssh`, `~/.kube`, `~/.phase`, `~/.infisical`, `~/.terraform.d`,
-  `~/.git-credentials` or the main checkout's `.local/`; no `ssh`, `scp`, `kubectl`, `helm`, `infisical`, `phase`,
-  `scripts/secrets.py`, `git push`, `tofu`/`terraform apply|destroy`, or `make *-plan|apply|configure|deploy|approve`.
-  Verified 2026-12-04: a worker asked to read `~/.git-credentials` was refused by the permission layer.
-- **This is a guardrail, not isolation.** Workers run as the `ubuntu` user. The same probe could still list
-  `~/.ssh` and `.local/` through a command the rules did not match, and Claude Code's `sandbox` setting did not
-  restrict those reads in this configuration. Real separation needs a dedicated Unix user for workers without
-  the operator's keys, kubeconfig, Phase/Infisical login or Forgejo credentials: TASK-048, a change to
-  `ansible/playbooks/configure-mgmt-control.yml` that needs the operator's go. Until then, give workers code-only assignments and keep every credentialed step with
-  the lead.
-- Secrets reach a process only through `scripts/secrets.py run <path> --` in the lead's session. Never put a
-  secret, token or private value into a brief, a message, a report or a task.
-- Never use `--dangerously-skip-permissions` or `bypassPermissions`. Workers use `--permission-mode auto`, the
-  same class as the lead, so cross-session messages are not held for approval.
+- **Worker identity** (TASK-048, verified by `make agent-worker-probe`): `claude-worker` cannot read the lead's
+  home (SSH keys, kubeconfig, Phase and Infisical logins, Forgejo credentials, Claude credentials), `.local/`,
+  OpenTofu state, the lead's processes or runtime directory, the Docker socket, `/root` or `/etc/shadow`; it has
+  no sudo right and no privileged group; its clones have no remote. The Claude permission profile
+  (`.claude/worker-settings.json`, installed as the worker's user settings) is a second layer only.
+- The lead holds every credential and injects secrets only through `scripts/secrets.py run <path> --` in its own
+  session. Never put a secret, token or private value into a brief, a message, a report, a task or a commit.
+- Never use `--dangerously-skip-permissions` or `bypassPermissions`.
 - No browser automation where an API or CLI exists. Nothing from the operator's employer (code, credentials,
-  customer data, corporate configuration) enters DokuLab repositories.
-
+  customer data, configuration, its organizations on Forgejo) is read or copied: DokuLab is independent.
 ## Harness compatibility
 
 The vendored harness (`tools/agent-harness`) is the operator's project and is not modified here. Its CLI,

@@ -175,6 +175,10 @@
         name: admin_workstation
       when: mgmt_desktop | bool
 
+    - name: Configure the agent worker identity (TASK-048)
+      ansible.builtin.include_role:
+        name: agent_worker
+
   handlers:
     - name: Validate and reload SSH
       ansible.builtin.shell: sshd -t && systemctl reload ssh

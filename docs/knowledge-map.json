@@ -315,6 +315,14 @@
           "field": "related"
         },
         {
+          "from": "ADR-021",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-dokulab-program",
+          "field": "related_decisions"
+        },
+        {
           "from": "ARCH-platform",
           "field": "related_decisions"
         },
@@ -419,6 +427,14 @@
         {
           "from": "ADR-016",
           "field": "related"
+        },
+        {
+          "from": "ADR-021",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-dokulab-program",
+          "field": "related_decisions"
         },
         {
           "from": "ARCH-platform",
@@ -611,6 +627,10 @@
         },
         {
           "from": "ADR-014",
+          "field": "related"
+        },
+        {
+          "from": "ADR-021",
           "field": "related"
         },
         {
@@ -935,6 +955,10 @@
         {
           "from": "ADR-020",
           "field": "related"
+        },
+        {
+          "from": "ARCH-dokulab-program",
+          "field": "related_decisions"
         },
         {
           "from": "ARCH-platform",
@@ -1617,6 +1641,10 @@
           "field": "related"
         },
         {
+          "from": "ARCH-dokulab-program",
+          "field": "related_decisions"
+        },
+        {
           "from": "DOC-infrastructure-inventory",
           "field": "related_decisions"
         },
@@ -1716,6 +1744,10 @@
         {
           "from": "ADR-020",
           "field": "related"
+        },
+        {
+          "from": "ARCH-dokulab-program",
+          "field": "related_decisions"
         },
         {
           "from": "GUIDE-charcoal-titanium-the-shared-design-system-and-each-service",
@@ -1961,6 +1993,10 @@
       },
       "backrefs": [
         {
+          "from": "ARCH-dokulab-program",
+          "field": "related_decisions"
+        },
+        {
           "from": "M015",
           "field": "related_decisions"
         },
@@ -1983,6 +2019,292 @@
         {
           "from": "TASK-046",
           "field": "related_decisions"
+        }
+      ]
+    },
+    {
+      "id": "ADR-021",
+      "title": "Autonomous engineering program: standing authorization, approval boundaries and repository organizations",
+      "summary": "The lead session runs the DokuLab program under a standing authorization with a short operator decision list; SDKs in doku-automation, platform in doku-platform; homelab-iac stays the consumer.",
+      "importance": 5,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "decision",
+      "status": "accepted",
+      "path": "docs/decisions/ADR-021-autonomous-engineering-program-standing-authorization-approv.md",
+      "tags": [
+        "decision",
+        "agents",
+        "orchestration",
+        "authorization",
+        "forgejo",
+        "packages"
+      ],
+      "component": "program",
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "ADR-021: autonomous engineering program, standing authorization and repository organizations",
+        "Context",
+        "Decision",
+        "Alternatives considered",
+        "Consequences"
+      ],
+      "relations": {
+        "related": [
+          "GUIDE-engineering-orchestration",
+          "ADR-005",
+          "ADR-008",
+          "ADR-004"
+        ],
+        "related_tasks": [
+          "TASK-047",
+          "TASK-048"
+        ],
+        "related_milestones": [
+          "M016"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ARCH-dokulab-program",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-dokulab-program",
+          "field": "related_decisions"
+        },
+        {
+          "from": "GUIDE-engineering-orchestration",
+          "field": "related"
+        },
+        {
+          "from": "M017",
+          "field": "related"
+        },
+        {
+          "from": "M018",
+          "field": "related"
+        },
+        {
+          "from": "M019",
+          "field": "related"
+        },
+        {
+          "from": "M020",
+          "field": "related"
+        },
+        {
+          "from": "M021",
+          "field": "related"
+        },
+        {
+          "from": "M022",
+          "field": "related"
+        },
+        {
+          "from": "TASK-049",
+          "field": "related"
+        },
+        {
+          "from": "TASK-050",
+          "field": "related"
+        },
+        {
+          "from": "TASK-051",
+          "field": "related"
+        },
+        {
+          "from": "TASK-052",
+          "field": "related"
+        },
+        {
+          "from": "TASK-053",
+          "field": "related"
+        },
+        {
+          "from": "TASK-054",
+          "field": "related"
+        },
+        {
+          "from": "TASK-055",
+          "field": "related"
+        },
+        {
+          "from": "TASK-056",
+          "field": "related"
+        },
+        {
+          "from": "TASK-057",
+          "field": "related"
+        },
+        {
+          "from": "TASK-058",
+          "field": "related"
+        },
+        {
+          "from": "TASK-059",
+          "field": "related"
+        },
+        {
+          "from": "TASK-060",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "ARCH-dokulab-program",
+      "title": "DokuLab engineering program: roadmap, repositories and package registry",
+      "summary": "Roadmap, repositories, package contracts, milestones, acceptance scenarios and the registry of actual repositories, packages, versions and consumers of the DokuLab program.",
+      "importance": 5,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "architecture",
+      "status": "current",
+      "path": "docs/architecture/dokulab-program.md",
+      "tags": [
+        "architecture",
+        "program",
+        "sdk",
+        "packages",
+        "forgejo",
+        "renovate",
+        "plane"
+      ],
+      "component": "program",
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "DokuLab engineering program",
+        "Overview",
+        "Operating model",
+        "Architecture",
+        "Structure",
+        "Repository conventions",
+        "Registry",
+        "Package dependencies",
+        "Milestones and waves",
+        "Key flows",
+        "Acceptance scenarios",
+        "Infrastructure dependencies",
+        "Constraints",
+        "Security and recovery",
+        "Adoption procedure",
+        "Blockers"
+      ],
+      "relations": {
+        "related": [
+          "ADR-021",
+          "GUIDE-engineering-orchestration",
+          "ARCH-platform",
+          "M016",
+          "M017",
+          "M018",
+          "M019",
+          "M020",
+          "M021",
+          "M022"
+        ],
+        "related_decisions": [
+          "ADR-021",
+          "ADR-004",
+          "ADR-005",
+          "ADR-011",
+          "ADR-016",
+          "ADR-017",
+          "ADR-020"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-engineering-orchestration",
+          "field": "related"
+        },
+        {
+          "from": "M017",
+          "field": "related"
+        },
+        {
+          "from": "M018",
+          "field": "related"
+        },
+        {
+          "from": "M019",
+          "field": "related"
+        },
+        {
+          "from": "M020",
+          "field": "related"
+        },
+        {
+          "from": "M021",
+          "field": "related"
+        },
+        {
+          "from": "M022",
+          "field": "related"
+        },
+        {
+          "from": "TASK-049",
+          "field": "related"
+        },
+        {
+          "from": "TASK-050",
+          "field": "related"
+        },
+        {
+          "from": "TASK-051",
+          "field": "related"
+        },
+        {
+          "from": "TASK-052",
+          "field": "related"
+        },
+        {
+          "from": "TASK-053",
+          "field": "related"
+        },
+        {
+          "from": "TASK-054",
+          "field": "related"
+        },
+        {
+          "from": "TASK-055",
+          "field": "related"
+        },
+        {
+          "from": "TASK-056",
+          "field": "related"
+        },
+        {
+          "from": "TASK-057",
+          "field": "related"
+        },
+        {
+          "from": "TASK-058",
+          "field": "related"
+        },
+        {
+          "from": "TASK-059",
+          "field": "related"
+        },
+        {
+          "from": "TASK-060",
+          "field": "related"
         }
       ]
     },
@@ -2138,6 +2460,10 @@
         },
         {
           "from": "ADR-019",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-dokulab-program",
           "field": "related"
         },
         {
@@ -2699,9 +3025,9 @@
         "CLAUDE.md",
         ".claude/settings.json",
         ".claude/worker-settings.json",
-        ".claude/agents",
-        "scripts/program-board.py",
-        "tests/program-board.py"
+        "scripts/agent-worker.sh",
+        "ansible/roles/agent_worker",
+        "scripts/program-board.py"
       ],
       "last_verified": "2026-12-04",
       "review_after": null,
@@ -2736,18 +3062,28 @@
           "M016",
           "TASK-047",
           "TASK-048",
-          "GUIDE-handoff"
+          "GUIDE-handoff",
+          "ADR-021",
+          "ARCH-dokulab-program"
         ],
         "source_paths": [
           "CLAUDE.md",
           ".claude/settings.json",
           ".claude/worker-settings.json",
-          ".claude/agents",
-          "scripts/program-board.py",
-          "tests/program-board.py"
+          "scripts/agent-worker.sh",
+          "ansible/roles/agent_worker",
+          "scripts/program-board.py"
         ]
       },
       "backrefs": [
+        {
+          "from": "ADR-021",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-dokulab-program",
+          "field": "related"
+        },
         {
           "from": "M016",
           "field": "related"
@@ -5516,13 +5852,42 @@
           "GUIDE-engineering-orchestration"
         ],
         "related_tasks": [
-          "TASK-047"
+          "TASK-047",
+          "TASK-048"
         ]
       },
       "backrefs": [
         {
+          "from": "ADR-021",
+          "field": "related_milestones"
+        },
+        {
+          "from": "ARCH-dokulab-program",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-engineering-orchestration",
           "field": "related"
+        },
+        {
+          "from": "M018",
+          "field": "depends_on"
+        },
+        {
+          "from": "M019",
+          "field": "depends_on"
+        },
+        {
+          "from": "M020",
+          "field": "depends_on"
+        },
+        {
+          "from": "M021",
+          "field": "depends_on"
+        },
+        {
+          "from": "M022",
+          "field": "depends_on"
         },
         {
           "from": "TASK-047",
@@ -5531,6 +5896,367 @@
         {
           "from": "TASK-048",
           "field": "milestone"
+        }
+      ]
+    },
+    {
+      "id": "M017",
+      "title": "Engineering infrastructure: Forgejo organizations, package publication, Renovate and Plane",
+      "summary": "Program M02: organizations and repository conventions, native package publication from CI, Renovate proposing pull requests, Plane operational with API-driven task management.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "milestone",
+      "status": "active",
+      "path": "milestones/M017-engineering-infrastructure-forgejo-organizations-package-pub.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Engineering infrastructure: Forgejo organizations, package publication, Renovate and Plane",
+        "Objective",
+        "Scope",
+        "Expected deliverables",
+        "Dependencies",
+        "Acceptance criteria",
+        "Verification evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ADR-021"
+        ],
+        "related_tasks": [
+          "TASK-049",
+          "TASK-054",
+          "TASK-055",
+          "TASK-056"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ARCH-dokulab-program",
+          "field": "related"
+        },
+        {
+          "from": "TASK-049",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-054",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-055",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-056",
+          "field": "milestone"
+        }
+      ]
+    },
+    {
+      "id": "M018",
+      "title": "Automation SDK foundation",
+      "summary": "Program M03: independently versioned secrets and NetBox SDKs, reusable OpenTofu modules, an Ansible collection, a reusable automation runtime and a deployment engine.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "milestone",
+      "status": "active",
+      "path": "milestones/M018-automation-sdk-foundation.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Automation SDK foundation",
+        "Objective",
+        "Scope",
+        "Expected deliverables",
+        "Dependencies",
+        "Acceptance criteria",
+        "Verification evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ADR-021"
+        ],
+        "related_tasks": [
+          "TASK-050",
+          "TASK-052",
+          "TASK-057",
+          "TASK-060"
+        ],
+        "depends_on": [
+          "M016"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ARCH-dokulab-program",
+          "field": "related"
+        },
+        {
+          "from": "TASK-050",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-052",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-057",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-060",
+          "field": "milestone"
+        }
+      ]
+    },
+    {
+      "id": "M019",
+      "title": "First operational workflow: a disposable Linux VM end to end",
+      "summary": "Program M04: one documented CLI (later Windmill) provisions a disposable VM with inventory-based allocation, Phase credentials, OpenTofu, Ansible, monitoring and post-deployment verification.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "milestone",
+      "status": "planned",
+      "path": "milestones/M019-first-operational-workflow-a-disposable-linux-vm-end-to-end.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "First operational workflow: a disposable Linux VM end to end",
+        "Objective",
+        "Scope",
+        "Expected deliverables",
+        "Dependencies",
+        "Acceptance criteria",
+        "Verification evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ADR-021"
+        ],
+        "related_tasks": [
+          "TASK-058"
+        ],
+        "depends_on": [
+          "M016"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ARCH-dokulab-program",
+          "field": "related"
+        },
+        {
+          "from": "TASK-058",
+          "field": "milestone"
+        }
+      ]
+    },
+    {
+      "id": "M020",
+      "title": "Independent sandbox consumer",
+      "summary": "Program M05: a separate infrastructure repository consumes only published SDK artifacts, never homelab-iac internals.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "milestone",
+      "status": "planned",
+      "path": "milestones/M020-independent-sandbox-consumer.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Independent sandbox consumer",
+        "Objective",
+        "Scope",
+        "Expected deliverables",
+        "Dependencies",
+        "Acceptance criteria",
+        "Verification evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ADR-021"
+        ],
+        "related_tasks": [
+          "TASK-059"
+        ],
+        "depends_on": [
+          "M016"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ARCH-dokulab-program",
+          "field": "related"
+        },
+        {
+          "from": "TASK-059",
+          "field": "milestone"
+        }
+      ]
+    },
+    {
+      "id": "M021",
+      "title": "Incremental homelab adoption of the SDKs",
+      "summary": "Program M06: homelab-iac adopts versioned SDKs without unintended replacement, interruption or data loss.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "milestone",
+      "status": "planned",
+      "path": "milestones/M021-incremental-homelab-adoption-of-the-sdks.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Incremental homelab adoption of the SDKs",
+        "Objective",
+        "Scope",
+        "Expected deliverables",
+        "Dependencies",
+        "Acceptance criteria",
+        "Verification evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ADR-021"
+        ],
+        "related_tasks": [
+          "TASK-051",
+          "TASK-053"
+        ],
+        "depends_on": [
+          "M016"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ARCH-dokulab-program",
+          "field": "related"
+        },
+        {
+          "from": "TASK-051",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-053",
+          "field": "milestone"
+        }
+      ]
+    },
+    {
+      "id": "M022",
+      "title": "Advanced infrastructure engineering",
+      "summary": "Program M07: service catalog, automated dependency promotion, observability and topology, unattended installation and recovery exercises.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "milestone",
+      "status": "planned",
+      "path": "milestones/M022-advanced-infrastructure-engineering.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Advanced infrastructure engineering",
+        "Objective",
+        "Scope",
+        "Expected deliverables",
+        "Dependencies",
+        "Acceptance criteria",
+        "Verification evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ADR-021"
+        ],
+        "depends_on": [
+          "M016"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ARCH-dokulab-program",
+          "field": "related"
         }
       ]
     },
@@ -9046,6 +9772,10 @@
       },
       "backrefs": [
         {
+          "from": "ADR-021",
+          "field": "related_tasks"
+        },
+        {
           "from": "GUIDE-engineering-orchestration",
           "field": "related"
         },
@@ -9071,7 +9801,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-048-separate-unix-identity-for-delegated-worker-sessions-on-mgmt.md",
       "tags": [
         "agents",
@@ -9089,6 +9819,7 @@
         "Goal",
         "Context",
         "Acceptance criteria",
+        "Design",
         "Verification",
         "Tests",
         "Evidence",
@@ -9102,18 +9833,711 @@
         "depends_on": [
           "TASK-047"
         ],
+        "related_implementations": [
+          "ansible/roles/agent_worker/tasks/main.yml",
+          "ansible/roles/agent_worker/defaults/main.yml",
+          "ansible/playbooks/configure-agent-worker.yml",
+          "ansible/playbooks/configure-mgmt-control.yml",
+          "scripts/agent-worker.sh",
+          "Makefile"
+        ],
+        "related_tests": [
+          "tests/agent-worker.py"
+        ],
         "milestone": [
           "M016"
         ]
       },
       "backrefs": [
         {
+          "from": "ADR-021",
+          "field": "related_tasks"
+        },
+        {
           "from": "GUIDE-engineering-orchestration",
           "field": "related"
         },
         {
+          "from": "M016",
+          "field": "related_tasks"
+        },
+        {
           "from": "TASK-047",
           "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "TASK-049",
+      "title": "Forgejo program conventions: organization CI runners, branch protection, package and bot credentials",
+      "summary": "CI runners for the new organizations, protected main with required checks, package publish and read credentials, the Renovate bot account.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-049-forgejo-program-conventions-organization-ci-runners-branch-p.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "critical",
+      "milestone": "M017",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Forgejo program conventions: organization CI runners, branch protection, package and bot credentials",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ADR-021"
+        ],
+        "milestone": [
+          "M017"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "M017",
+          "field": "related_tasks"
+        },
+        {
+          "from": "TASK-051",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-053",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-054",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-057",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-060",
+          "field": "depends_on"
+        }
+      ]
+    },
+    {
+      "id": "TASK-050",
+      "title": "doku-secrets-sdk v0.1.0: the secret-store client as a package",
+      "summary": "scripts/secrets.py becomes the doku-secrets Python package with a CLI, offline tests, PR CI and a tag release to the doku-automation PyPI registry.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-050-doku-secrets-sdk-v0-1-0-the-secret-store-client-as-a-package.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M018",
+      "source": null,
+      "version": null,
+      "headings": [
+        "doku-secrets-sdk v0.1.0: the secret-store client as a package",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ADR-021"
+        ],
+        "milestone": [
+          "M018"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "M018",
+          "field": "related_tasks"
+        },
+        {
+          "from": "TASK-051",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-058",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-059",
+          "field": "depends_on"
+        }
+      ]
+    },
+    {
+      "id": "TASK-051",
+      "title": "homelab-iac adopts doku-secrets: scripts/secrets.py becomes a thin consumer of the pinned package",
+      "summary": "homelab-iac installs doku-secrets at an exact version from the private registry and keeps its command line and Make targets working unchanged.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-051-homelab-iac-adopts-doku-secrets-scripts-secrets-py-becomes-a.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M021",
+      "source": null,
+      "version": null,
+      "headings": [
+        "homelab-iac adopts doku-secrets: scripts/secrets.py becomes a thin consumer of the pinned package",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ADR-021"
+        ],
+        "depends_on": [
+          "TASK-050",
+          "TASK-049"
+        ],
+        "milestone": [
+          "M021"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "M021",
+          "field": "related_tasks"
+        }
+      ]
+    },
+    {
+      "id": "TASK-052",
+      "title": "doku-netbox-sdk v0.1.0: inventory, IPAM and reconciliation as a package",
+      "summary": "Extract the NetBox sync (plan before apply, never deletes, Proxmox observation, allocation checks) into the doku-netbox Python package with a CLI, offline tests, PR CI and a tag release.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-052-doku-netbox-sdk-v0-1-0-inventory-ipam-and-reconciliation-as.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M018",
+      "source": null,
+      "version": null,
+      "headings": [
+        "doku-netbox-sdk v0.1.0: inventory, IPAM and reconciliation as a package",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ADR-021"
+        ],
+        "milestone": [
+          "M018"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "M018",
+          "field": "related_tasks"
+        },
+        {
+          "from": "TASK-053",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-058",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-059",
+          "field": "depends_on"
+        }
+      ]
+    },
+    {
+      "id": "TASK-053",
+      "title": "homelab-iac adopts doku-netbox: netbox-sync and the autosync timer use the pinned package",
+      "summary": "homelab-iac pins doku-netbox and keeps make netbox-* targets and netbox-autosync.timer working with identical plans.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-053-homelab-iac-adopts-doku-netbox-netbox-sync-and-the-autosync.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "medium",
+      "milestone": "M021",
+      "source": null,
+      "version": null,
+      "headings": [
+        "homelab-iac adopts doku-netbox: netbox-sync and the autosync timer use the pinned package",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ADR-021"
+        ],
+        "depends_on": [
+          "TASK-052",
+          "TASK-049"
+        ],
+        "milestone": [
+          "M021"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "M021",
+          "field": "related_tasks"
+        }
+      ]
+    },
+    {
+      "id": "TASK-054",
+      "title": "Renovate on k3s: scheduled CronJob, shared presets, explicit onboarding, pull requests only",
+      "summary": "Renovate as a k3s CronJob (Forbid) from homelab-iac, bot token from Phase, presets in doku-platform/renovate-config, explicit onboarding, PRs only.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-054-renovate-on-k3s-scheduled-cronjob-shared-presets-explicit-on.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M017",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Renovate on k3s: scheduled CronJob, shared presets, explicit onboarding, pull requests only",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ADR-021"
+        ],
+        "depends_on": [
+          "TASK-049"
+        ],
+        "milestone": [
+          "M017"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "M017",
+          "field": "related_tasks"
+        }
+      ]
+    },
+    {
+      "id": "TASK-055",
+      "title": "Plane Community Edition on k3s: deployment, data services, authentication and backups",
+      "summary": "Plane CE in k3s via Argo CD: shared PostgreSQL if supported, cache, RabbitMQ and S3 placed and sized, Traefik route, CE sign-in, verified backup.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-055-plane-community-edition-on-k3s-deployment-data-services-auth.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M017",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Plane Community Edition on k3s: deployment, data services, authentication and backups",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ADR-021"
+        ],
+        "milestone": [
+          "M017"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "M017",
+          "field": "related_tasks"
+        },
+        {
+          "from": "TASK-056",
+          "field": "depends_on"
+        }
+      ]
+    },
+    {
+      "id": "TASK-056",
+      "title": "Plane as the program's task interface: API integration for tasks, dependencies, boards and agent assignments",
+      "summary": "A client and sync path that mirror the program backlog into Plane (work items, states, relations, assignees, labels per repository and stage), validated before Plane becomes authoritative.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-056-plane-as-the-program-s-task-interface-api-integration-for-ta.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "medium",
+      "milestone": "M017",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Plane as the program's task interface: API integration for tasks, dependencies, boards and agent assignments",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ADR-021"
+        ],
+        "depends_on": [
+          "TASK-055"
+        ],
+        "milestone": [
+          "M017"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "M017",
+          "field": "related_tasks"
+        }
+      ]
+    },
+    {
+      "id": "TASK-057",
+      "title": "doku-tofu-modules: the headless-vm OpenTofu module as a versioned Git-tagged module",
+      "summary": "Move terraform/modules/headless-vm into doku-automation/doku-tofu-modules with tests and a v1.0.0 tag; homelab-iac stacks consume it by tag with a no-change plan.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-057-doku-tofu-modules-the-headless-vm-opentofu-module-as-a-versi.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "medium",
+      "milestone": "M018",
+      "source": null,
+      "version": null,
+      "headings": [
+        "doku-tofu-modules: the headless-vm OpenTofu module as a versioned Git-tagged module",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ADR-021"
+        ],
+        "depends_on": [
+          "TASK-049"
+        ],
+        "milestone": [
+          "M018"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "M018",
+          "field": "related_tasks"
+        },
+        {
+          "from": "TASK-058",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-059",
+          "field": "depends_on"
+        }
+      ]
+    },
+    {
+      "id": "TASK-058",
+      "title": "First operational workflow: provision a disposable Linux VM from one CLI",
+      "summary": "One command: NetBox allocation, Phase credentials, OpenTofu, Ansible, monitoring and verification of a disposable VM, then teardown.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-058-first-operational-workflow-provision-a-disposable-linux-vm-f.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M019",
+      "source": null,
+      "version": null,
+      "headings": [
+        "First operational workflow: provision a disposable Linux VM from one CLI",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ADR-021"
+        ],
+        "depends_on": [
+          "TASK-050",
+          "TASK-052",
+          "TASK-057"
+        ],
+        "milestone": [
+          "M019"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "M019",
+          "field": "related_tasks"
+        }
+      ]
+    },
+    {
+      "id": "TASK-059",
+      "title": "Independent sandbox consumer repository using only published artifacts",
+      "summary": "doku-platform/dokulab-sandbox provisions and configures disposable resources with pinned SDK packages and module tags, without importing homelab-iac.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-059-independent-sandbox-consumer-repository-using-only-published.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "medium",
+      "milestone": "M020",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Independent sandbox consumer repository using only published artifacts",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ADR-021"
+        ],
+        "depends_on": [
+          "TASK-050",
+          "TASK-052",
+          "TASK-057"
+        ],
+        "milestone": [
+          "M020"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "M020",
+          "field": "related_tasks"
+        }
+      ]
+    },
+    {
+      "id": "TASK-060",
+      "title": "Ansible collection doku.infra: generic roles as a versioned collection",
+      "summary": "Generic roles move to the doku.infra collection with environment values out of defaults, tests and a release.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-060-ansible-collection-doku-infra-generic-roles-as-a-versioned-c.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "medium",
+      "milestone": "M018",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Ansible collection doku.infra: generic roles as a versioned collection",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ADR-021"
+        ],
+        "depends_on": [
+          "TASK-049"
+        ],
+        "milestone": [
+          "M018"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "M018",
+          "field": "related_tasks"
         }
       ]
     }
@@ -9123,6 +10547,7 @@
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll"
     ],
     "architecture": [
+      "ARCH-dokulab-program",
       "ARCH-platform"
     ],
     "decision": [
@@ -9145,7 +10570,8 @@
       "ADR-017",
       "ADR-018",
       "ADR-019",
-      "ADR-020"
+      "ADR-020",
+      "ADR-021"
     ],
     "guide": [
       "GUIDE-charcoal-titanium-the-shared-design-system-and-each-service",
@@ -9197,7 +10623,13 @@
       "M013",
       "M014",
       "M015",
-      "M016"
+      "M016",
+      "M017",
+      "M018",
+      "M019",
+      "M020",
+      "M021",
+      "M022"
     ],
     "overview": [
       "DOC-project-overview"
@@ -9253,7 +10685,19 @@
       "TASK-045",
       "TASK-046",
       "TASK-047",
-      "TASK-048"
+      "TASK-048",
+      "TASK-049",
+      "TASK-050",
+      "TASK-051",
+      "TASK-052",
+      "TASK-053",
+      "TASK-054",
+      "TASK-055",
+      "TASK-056",
+      "TASK-057",
+      "TASK-058",
+      "TASK-059",
+      "TASK-060"
     ]
   },
   "by_tag": {
@@ -9268,6 +10712,7 @@
       "TASK-011"
     ],
     "agents": [
+      "ADR-021",
       "GUIDE-engineering-orchestration",
       "M016",
       "TASK-047",
@@ -9285,6 +10730,7 @@
       "TASK-018"
     ],
     "architecture": [
+      "ARCH-dokulab-program",
       "ARCH-platform",
       "GUIDE-map-architecture"
     ],
@@ -9312,6 +10758,9 @@
       "TASK-027",
       "TASK-029",
       "TASK-045"
+    ],
+    "authorization": [
+      "ADR-021"
     ],
     "automation": [
       "TASK-025"
@@ -9396,7 +10845,8 @@
       "ADR-015",
       "ADR-016",
       "ADR-017",
-      "ADR-020"
+      "ADR-020",
+      "ADR-021"
     ],
     "decisions": [
       "GUIDE-map-decisions"
@@ -9453,6 +10903,8 @@
     ],
     "forgejo": [
       "ADR-014",
+      "ADR-021",
+      "ARCH-dokulab-program",
       "GUIDE-map-ci-cd",
       "TASK-014"
     ],
@@ -9684,6 +11136,7 @@
       "GUIDE-map-operations"
     ],
     "orchestration": [
+      "ADR-021",
       "GUIDE-engineering-orchestration",
       "M016",
       "TASK-047"
@@ -9692,6 +11145,8 @@
       "DOC-project-overview"
     ],
     "packages": [
+      "ADR-021",
+      "ARCH-dokulab-program",
       "M016"
     ],
     "patroni": [
@@ -9717,6 +11172,9 @@
     "plan": [
       "INV-pve-management-bootstrap"
     ],
+    "plane": [
+      "ARCH-dokulab-program"
+    ],
     "planning": [
       "M000",
       "TASK-005"
@@ -9734,6 +11192,27 @@
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "TASK-018",
       "TASK-038"
+    ],
+    "program": [
+      "ARCH-dokulab-program",
+      "M017",
+      "M018",
+      "M019",
+      "M020",
+      "M021",
+      "M022",
+      "TASK-049",
+      "TASK-050",
+      "TASK-051",
+      "TASK-052",
+      "TASK-053",
+      "TASK-054",
+      "TASK-055",
+      "TASK-056",
+      "TASK-057",
+      "TASK-058",
+      "TASK-059",
+      "TASK-060"
     ],
     "prometheus": [
       "TASK-020"
@@ -9786,6 +11265,9 @@
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr"
     ],
+    "renovate": [
+      "ARCH-dokulab-program"
+    ],
     "repository": [
       "TASK-001"
     ],
@@ -9816,6 +11298,7 @@
       "TASK-033"
     ],
     "sdk": [
+      "ARCH-dokulab-program",
       "M016"
     ],
     "secrets": [

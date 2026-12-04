@@ -1,0 +1,174 @@
+---
+- name: Install the ACL tools (Ansible switches to an unprivileged user through them)
+  ansible.builtin.apt:
+    name: acl
+    state: present
+
+- name: Create the work group
+  ansible.builtin.group:
+    name: "{{ agent_worker_group }}"
+    system: true
+
+# groups/append false: membership is exactly the work group, so a manual addition to docker or sudo is undone.
+- name: Create the worker account (password locked, no privileged group)
+  ansible.builtin.user:
+    name: "{{ agent_worker_user }}"
+    comment: Delegated implementation agents (TASK-048)
+    shell: /bin/bash
+    create_home: true
+    home: "/home/{{ agent_worker_user }}"
+    groups: ["{{ agent_worker_group }}"]
+    append: false
+    password: "!"
+    password_lock: true
+
+- name: Keep the worker's home private
+  ansible.builtin.file:
+    path: "/home/{{ agent_worker_user }}"
+    state: directory
+    owner: "{{ agent_worker_user }}"
+    group: "{{ agent_worker_user }}"
+    mode: "0700"
+
+- name: Add the lead to the work group
+  ansible.builtin.user:
+    name: "{{ agent_worker_lead }}"
+    groups: ["{{ agent_worker_group }}"]
+    append: true
+
+# setgid: every clone and file below stays in the work group, readable and writable by lead and worker.
+- name: Create the shared work area
+  ansible.builtin.file:
+    path: "{{ agent_worker_root }}"
+    state: directory
+    owner: root
+    group: "{{ agent_worker_group }}"
+    mode: "2770"
+
+- name: Read the lead's home permissions
+  ansible.builtin.stat:
+    path: "/home/{{ agent_worker_lead }}"
+  register: agent_worker_lead_home
+
+- name: Require the lead's home to be closed to other users
+  ansible.builtin.assert:
+    that:
+      - not agent_worker_lead_home.stat.roth
+      - not agent_worker_lead_home.stat.xoth
+      - agent_worker_lead_home.stat.gr_name != agent_worker_group
+    fail_msg: The lead's home must not be readable or traversable by other users (chmod o-rwx), or the worker reaches its credentials.
+
+- name: Read the worker's groups
+  ansible.builtin.command:
+    argv: [id, -nG, "{{ agent_worker_user }}"]
+  register: agent_worker_groups
+  changed_when: false
+
+- name: Read the worker's sudo rights
+  ansible.builtin.command:
+    argv: [sudo, -n, -l, -U, "{{ agent_worker_user }}"]
+  register: agent_worker_sudo
+  changed_when: false
+  failed_when: false
+
+- name: Require no privileged group and no sudo right
+  ansible.builtin.assert:
+    that:
+      - agent_worker_groups.stdout.split() | intersect(agent_worker_forbidden_groups) | length == 0
+      - "'is not allowed to run sudo' in agent_worker_sudo.stdout"
+    fail_msg: The worker must not be in {{ agent_worker_forbidden_groups }} nor have a sudo entry.
+
+# Clones in the work area are owned by whichever account created them; git refuses another owner's repository
+# unless it is declared safe. Only this directory is.
+- name: Trust repositories in the work area for every account
+  ansible.builtin.blockinfile:
+    path: /etc/gitconfig
+    create: true
+    owner: root
+    group: root
+    mode: "0644"
+    marker: "# {mark} homelab-iac agent_worker"
+    block: |
+      [safe]
+      	directory = {{ agent_worker_root }}/*
+
+- name: Write the worker's login environment (group-writable files, mise shims on PATH)
+  ansible.builtin.blockinfile:
+    path: "/home/{{ agent_worker_user }}/.profile"
+    create: true
+    owner: "{{ agent_worker_user }}"
+    group: "{{ agent_worker_user }}"
+    mode: "0644"
+    marker: "# {mark} homelab-iac agent_worker"
+    block: |
+      umask 007
+      export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"
+
+- name: Write the worker's Git identity
+  ansible.builtin.copy:
+    dest: "/home/{{ agent_worker_user }}/.gitconfig"
+    owner: "{{ agent_worker_user }}"
+    group: "{{ agent_worker_user }}"
+    mode: "0644"
+    content: |
+      # Managed by homelab-iac (ansible/roles/agent_worker).
+      [user]
+      	name = DokuLab worker
+      	email = claude-worker@agents.invalid
+      [init]
+      	defaultBranch = main
+      [core]
+      	sharedRepository = group
+
+- name: Create the worker's configuration directories
+  ansible.builtin.file:
+    path: "/home/{{ agent_worker_user }}/{{ item }}"
+    state: directory
+    owner: "{{ agent_worker_user }}"
+    group: "{{ agent_worker_user }}"
+    mode: "0700"
+  loop: [.config, .config/mise, .claude]
+
+- name: Install the worker profile as the worker's Claude Code user settings
+  ansible.builtin.copy:
+    src: "{{ agent_worker_claude_settings }}"
+    dest: "/home/{{ agent_worker_user }}/.claude/settings.json"
+    owner: "{{ agent_worker_user }}"
+    group: "{{ agent_worker_user }}"
+    mode: "0600"
+
+- name: Declare the worker's tools
+  ansible.builtin.copy:
+    dest: "/home/{{ agent_worker_user }}/.config/mise/config.toml"
+    owner: "{{ agent_worker_user }}"
+    group: "{{ agent_worker_user }}"
+    mode: "0644"
+    content: |
+      # Managed by homelab-iac (ansible/roles/agent_worker). Edit the role defaults instead.
+      [tools]
+      {% for tool, version in agent_worker_mise_tools.items() %}
+      "{{ tool }}" = "{{ version }}"
+      {% endfor %}
+
+- name: Find the worker's declared tools that are not installed yet
+  become: true
+  become_user: "{{ agent_worker_user }}"
+  ansible.builtin.command:
+    argv: [mise, install, --dry-run-code]
+    chdir: "/home/{{ agent_worker_user }}"
+  environment:
+    HOME: "/home/{{ agent_worker_user }}"
+  register: agent_worker_mise_missing
+  changed_when: false
+  failed_when: agent_worker_mise_missing.rc not in [0, 1]
+
+- name: Install the worker's missing tools
+  become: true
+  become_user: "{{ agent_worker_user }}"
+  ansible.builtin.command:
+    argv: [mise, install, --yes]
+    chdir: "/home/{{ agent_worker_user }}"
+  environment:
+    HOME: "/home/{{ agent_worker_user }}"
+  changed_when: true
+  when: agent_worker_mise_missing.rc == 1

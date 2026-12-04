@@ -3,31 +3,50 @@ id: TASK-048
 title: Separate Unix identity for delegated worker sessions on mgmt-control-01
 summary: Worker sessions run as a user without the operator's SSH keys, kubeconfig, Phase/Infisical login, Forgejo credentials or .local; managed by the mgmt_control role.
 type: task
-status: planned
+status: in-progress
 priority: high
 milestone: M016
 created: 2026-12-04
 updated: 2026-12-04
-tags: [agents, security, workstation]
-depends_on: [TASK-047]
-related: [GUIDE-engineering-orchestration, ADR-009]
+tags:
+- agents
+- security
+- workstation
+depends_on:
+- TASK-047
+related:
+- GUIDE-engineering-orchestration
+- ADR-009
 related_decisions: []
-related_implementations: []
-related_tests: []
-tests_justification: ""
-verification_commands: []
-evidence: []
+related_implementations:
+- ansible/roles/agent_worker/tasks/main.yml
+- ansible/roles/agent_worker/defaults/main.yml
+- ansible/playbooks/configure-agent-worker.yml
+- ansible/playbooks/configure-mgmt-control.yml
+- scripts/agent-worker.sh
+- Makefile
+related_tests:
+- tests/agent-worker.py
+tests_justification: ''
+verification_commands:
+- make agent-worker-check
+- make agent-worker-probe
+- make mgmt-check
+evidence:
+- make agent-worker-configure 2026-12-04 ok=19 changed=12 failed=0
+- make agent-worker-probe 2026-12-04 0 failures
 program:
   repo: homelab-iac
-  stage: planned
-  agent: ""
-  workspace: ""
-  branch: ""
-  pr: ""
+  stage: operational-verification
+  agent: lead
+  workspace: ''
+  branch: main
+  pr: ''
   ci: none
   artifacts: []
-  blockers: []
-  authorization: "required: user creation and permission change on mgmt-control-01 (make mgmt-configure)"
+  blockers:
+  - 'claude-worker has no Claude Code login: the operator runs `sudo -iu claude-worker`, `cd /srv/agent-work && claude`, accepts the trust prompt and `/login`'
+  authorization: 'granted 2026-12-04: operator (TASK-048 approved)'
 ---
 
 # Separate Unix identity for delegated worker sessions on mgmt-control-01
@@ -50,11 +69,25 @@ not isolation ([orchestration guide](../docs/guides/engineering-orchestration.md
 
 ## Acceptance criteria
 
-- [ ] A worker user exists, managed by Ansible, without access to `~ubuntu/.ssh`, `.kube`, `.phase`,
+- [x] A worker user exists, managed by Ansible, without access to `~ubuntu/.ssh`, `.kube`, `.phase`,
       `.infisical`, `.git-credentials`, `.terraform.d` or `~/homelab-iac/.local`.
-- [ ] The lead starts a worker as that user in a worktree it owns, messages it and reads its result.
-- [ ] A probe as the worker user fails to read each credential path (exit codes recorded).
-- [ ] The guide's launch command and boundary section describe the new identity.
+- [ ] The lead starts a worker as that user in a clone it owns, messages it and reads its result (needs the
+      worker's Claude Code login).
+- [x] A probe as the worker user fails to read each credential path (`make agent-worker-probe`).
+- [x] The guide's launch command and boundary section describe the new identity.
+
+## Design
+
+- Account `claude-worker` (password locked, login only through the lead's `sudo -u`), groups exactly
+  `claude-worker` and `agent-work`; the play fails if it is ever in sudo, adm, docker, lxd, libvirt, kvm, disk,
+  shadow or systemd-journal, or has a sudo right. Home 0700.
+- Work area `/srv/agent-work` (root:agent-work, 2770): the lead clones the source with `--no-hardlinks`, removes
+  `origin`, and the worker commits on `task/<slug>`; the lead fetches the branch, reviews, pushes and merges.
+  The worker never has a remote, a token or the lead's checkout.
+- The worker's own toolchain via mise (no Phase or Infisical CLI); its Claude Code user settings are the
+  repository's worker profile (second layer).
+- `scripts/agent-worker.sh` (prepare, start, send, list, logs, fetch, stop, remove, probe) is the lead's only
+  interface; it uses `sudo -H bash -lc` (argv-safe) to act as the worker.
 
 ## Verification
 
@@ -66,14 +99,17 @@ make mgmt-check
 
 | Test file | Covers | Command | Result |
 |-----------|--------|---------|--------|
-| | the playbook's worker-user tasks (to be added with the change) | `make mgmt-check` | not run |
+| tests/agent-worker.py | role (groups, modes, asserts, no sudo), playbooks, helper (sudo form, probe paths), Make gate | `make agent-worker-check` | pass |
 
 ## Evidence
 
 | Check | Result | Reference (commit / output / doc) | Date |
 |-------|--------|-----------------------------------|------|
-| | not verified | | |
+| `make agent-worker-configure AGENT_WORKER_CONFIGURE_APPROVED=yes` | ok=19 changed=12 failed=0 (`.local/agent-worker-configure-1.log`) | | 2026-12-04 |
+| `make agent-worker-probe` | 18 accesses refused: lead's home, `.ssh/id_ed25519`, `.git-credentials`, `.kube/config`, `.phase`, `.infisical`, `.terraform.d`, `.claude/.credentials.json`, `.local`, OpenTofu state, `/run/user/1000`, the lead's process environment, Docker socket, `sudo -n`, `/root`, `/etc/shadow`, privileged groups, SSH to a node; work area writable (`.local/agent-worker-probe-1.log`) | | 2026-12-04 |
+| Round trip | lead `prepare` from the main checkout, worker commit on `task/probe-clone` (no remote, no `.local`), lead `fetch` saw the commit, `remove` cleaned up | | 2026-12-04 |
+| Worker Claude session | not verified: `Not logged in` | | 2026-12-04 |
 
 ## Completion summary
 
-_Not completed._ Needs the operator's go before `make mgmt-configure`.
+_Not completed._ Remaining: the worker's Claude Code login (operator), then one real worker session.

@@ -44,11 +44,15 @@ New code goes into the target layout (`modules/`, `stacks/`, `services/<service>
 
 ## Safety
 
-Never run without explicit operator approval for that specific operation: `tofu`/`terraform
-apply` or `destroy`, guest/storage deletion, destructive Proxmox commands, network, DNS or
-firewall changes, credential creation or rotation, cluster-wide changes, broad restarts.
+The coordinating (lead) session holds a **standing authorization** for routine engineering operations
+(commits, pushes, pull requests, reviewed merges, releases, package publication, the approved Plane and
+Renovate deployments, additive and reversible configuration): [ADR-021](docs/decisions/ADR-021-autonomous-engineering-program-standing-authorization-approv.md).
+Outside it, never run without explicit operator approval for that specific operation: `tofu`/`terraform`
+apply that replaces or destroys, `destroy`, guest/storage deletion, destructive Proxmox commands,
+significant network, routing or firewall changes, authentication changes, new privileged identities,
+cluster-wide changes, broad restarts, irreversible migrations of stateful services.
 Planning, validation, syntax checks and read-only inspection are allowed. A task status is
-planning metadata, never authorization.
+planning metadata, never authorization. Delegated workers have no authorization beyond their clone.
 
 - Never commit secrets, tokens, private keys, `.env` files with values, state files, plans,
   private tfvars, recovery material or credential caches. Inspect the staged diff before committing.
@@ -84,7 +88,7 @@ planning metadata, never authorization.
 - The maps in `docs/home.md` and `docs/hubs/` hold generated tables: after changing what one shows (an Argo CD
   application, a Make target, a DNS answer, a decision, a task's status) run `make docs-maps` and commit the result.
 - Commits: Conventional Commits `type(scope): description` (`feat`, `fix`, `refactor`, `chore`,
-  `docs`, `test`), small and coherent; never push without explicit authorization.
+  `docs`, `test`), small and coherent; only the lead session pushes (ADR-021), workers never do.
 - Do not introduce a major tool or dependency without stating the value it adds; reuse mature
   tools rather than writing custom engines.
 - Ask before changing layer ownership, secret architecture, networking or large repository structure.

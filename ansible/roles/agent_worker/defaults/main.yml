@@ -1,0 +1,23 @@
+---
+# Unprivileged identity for delegated implementation agents on the operator workstation (TASK-048,
+# docs/guides/engineering-orchestration.md). The worker sees only the shared work area; it is in no privileged
+# group, has no sudo entry and no access to the lead's home (SSH keys, kubeconfig, Phase/Infisical logins,
+# Forgejo credentials, .local/ with state and secrets).
+agent_worker_user: claude-worker
+agent_worker_group: agent-work
+# The lead (operator) account: member of the work group so it can prepare, review and fetch worker clones.
+agent_worker_lead: ubuntu
+agent_worker_root: /srv/agent-work
+# Groups that would bypass the isolation; the play fails if the worker is ever in one of them.
+agent_worker_forbidden_groups: [sudo, admin, adm, docker, lxd, libvirt, kvm, disk, shadow, systemd-journal]
+# Tools the worker needs to implement and test (no secret-store CLIs).
+agent_worker_mise_tools:
+  node: lts
+  python: "3.13"
+  uv: latest
+  terraform: "1.16.1"
+  kubectl: "1.35.8" # kustomize rendering in offline tests; the worker has no kubeconfig
+  helm: latest
+  claude: latest
+# Claude Code user settings for the worker: the repository's worker profile (deny rules as a second layer).
+agent_worker_claude_settings: "{{ playbook_dir }}/../../.claude/worker-settings.json"

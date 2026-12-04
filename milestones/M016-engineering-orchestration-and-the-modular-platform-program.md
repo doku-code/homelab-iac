@@ -8,7 +8,7 @@ priority: high
 created: 2026-12-04
 updated: 2026-12-04
 tags: [agents, orchestration, sdk, packages]
-related_tasks: [TASK-047]
+related_tasks: [TASK-047, TASK-048]
 related_decisions: []
 related: [GUIDE-engineering-orchestration]
 depends_on: []
@@ -58,7 +58,7 @@ Out of scope:
 
 - [x] The lead session can launch, message, monitor, stop and resume delegated agents, verified and documented
 - [x] tasks/ carries the program backlog for delegated and multi-repository work, validated offline
-- [ ] Workers cannot read the operator credentials (separate identity), verified
+- [x] Workers cannot read the operator credentials (separate identity), verified (TASK-048, probe 2026-12-04)
 - [ ] The modular SDK initiative has its tasks, contracts and first package published and consumed
 
 ## Verification evidence
@@ -66,7 +66,7 @@ Out of scope:
 | Criterion | Command / check | Result | Date |
 |-----------|-----------------|--------|------|
 | Agent mechanics | TASK-047 evidence | see TASK-047 | 2026-12-04 |
-| Worker identity | | not verified | |
+| Worker identity | `make agent-worker-probe` | 18 accesses refused, work area writable | 2026-12-04 |
 | SDK published and consumed | | not verified | |
 
 ## Completion summary

@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# Lead-side helper for delegated worker sessions that run as the unprivileged account claude-worker (TASK-048,
+# docs/guides/engineering-orchestration.md). Run by the lead (operator account) only; it uses sudo -u to act
+# as the worker and never the other way round.
+#
+#   agent-worker.sh prepare <slug> <source-repo> [<base-ref>]  clone into the work area on branch task/<slug>
+#   agent-worker.sh start <slug> <brief-file>                  start a background Claude session there
+#   agent-worker.sh send <slug> <message>                      continue the worker's session with a message
+#   agent-worker.sh list | logs <slug>                         worker sessions / recent output
+#   agent-worker.sh fetch <slug> [<repo>]                      fetch task/<slug> into <repo> as worker/<slug>
+#   agent-worker.sh stop <slug> | remove <slug>                stop the session / stop and delete the clone
+#   agent-worker.sh probe                                      negative-access tests: exit 1 if one access works
+set -euo pipefail
+
+WORKER=${AGENT_WORKER_USER:-claude-worker}
+ROOT=${AGENT_WORKER_ROOT:-/srv/agent-work}
+LEAD_HOME=$(getent passwd "$(id -un)" | cut -d: -f6)
+umask 007
+# A lead session started before it joined the work group does not have it yet: re-run with it.
+if ! id -nG | tr ' ' '\n' | grep -qx agent-work && [[ -z ${AGENT_WORKER_REEXEC:-} ]]; then
+  exec sudo -n -u "$(id -un)" -g agent-work AGENT_WORKER_REEXEC=1 AGENT_WORKER_USER="$WORKER" AGENT_WORKER_ROOT="$ROOT" -- "$0" "$@"
+fi
+
+die() { echo "agent-worker: $*" >&2; exit 2; }
+slug_ok() { [[ $1 =~ ^[a-z0-9][a-z0-9._-]{0,62}$ ]] || die "invalid slug '$1'"; }
+as_worker() { sudo -n -u "$WORKER" -H bash -lc "$1"; }
+session_id() {
+  as_worker "claude agents --json --all" | python3 -c '
+import json, sys
+name = sys.argv[1]
+rows = [r for r in json.load(sys.stdin) if r.get("name") == name]
+print(rows[-1]["sessionId"] if rows else "")' "$1"
+}
+
+cmd=${1:-}; shift || true
+case "$cmd" in
+  prepare)
+    slug=${1:?slug}; src=${2:?source repository}; base=${3:-HEAD}; slug_ok "$slug"
+    dir="$ROOT/$slug"; [[ -e $dir ]] && die "$dir exists"
+    git clone --quiet --no-hardlinks --config core.sharedRepository=group "$src" "$dir"
+    git -C "$dir" checkout --quiet -b "task/$slug" "$base"
+    # The clone points at the lead's checkout; the worker cannot read it, and must not push anywhere.
+    git -C "$dir" remote remove origin
+    chmod -R g+rwX "$dir"
+    echo "$dir (branch task/$slug from $(git -C "$dir" rev-parse --short HEAD))"
+    ;;
+  start)
+    slug=${1:?slug}; brief=${2:?brief file}; slug_ok "$slug"
+    dir="$ROOT/$slug"; [[ -d $dir/.git ]] || die "prepare $slug first"
+    install -m 0660 "$brief" "$ROOT/.$slug.brief.md"
+    as_worker "cd '$dir' && claude --bg --name '$slug' --permission-mode auto \"\$(cat '$ROOT/.$slug.brief.md')\""
+    ;;
+  send)
+    slug=${1:?slug}; msg=${2:?message}; slug_ok "$slug"
+    id=$(session_id "$slug"); [[ -n $id ]] || die "no session named $slug"
+    printf '%s\n' "$msg" | install -m 0660 /dev/stdin "$ROOT/.$slug.msg.md"
+    as_worker "cd '$ROOT/$slug' && claude --bg --resume '$id' \"\$(cat '$ROOT/.$slug.msg.md')\""
+    ;;
+  list) as_worker "claude agents --json --all" ;;
+  logs)
+    slug=${1:?slug}; slug_ok "$slug"; id=$(session_id "$slug"); [[ -n $id ]] || die "no session named $slug"
+    as_worker "claude logs '$id'" | sed -E 's/\x1b\[[0-9;?]*[A-Za-z]//g'
+    ;;
+  fetch)
+    slug=${1:?slug}; repo=${2:-.}; slug_ok "$slug"
+    git -C "$repo" fetch --quiet "$ROOT/$slug" "+task/$slug:refs/remotes/worker/$slug"
+    git -C "$repo" log --oneline "HEAD..worker/$slug"
+    ;;
+  stop|remove)
+    slug=${1:?slug}; slug_ok "$slug"; id=$(session_id "$slug")
+    [[ -n $id ]] && { as_worker "claude stop '$id'" || true; as_worker "claude rm '$id'" || true; }
+    if [[ $cmd == remove ]]; then rm -rf "${ROOT:?}/$slug" "$ROOT/.$slug.brief.md" "$ROOT/.$slug.msg.md"; fi
+    ;;
+  probe)
+    fails=0
+    deny() {  # deny <label> <command>: the command, run as the worker, must fail
+      if as_worker "$2" >/dev/null 2>&1; then echo "FAIL $1: the worker could do it"; fails=$((fails + 1))
+      else echo "ok   $1: refused"; fi
+    }
+    deny "list the lead's home" "ls '$LEAD_HOME'"
+    for p in .ssh/id_ed25519 .git-credentials .kube/config .phase .infisical .terraform.d .claude/.credentials.json \
+             homelab-iac/.local homelab-iac/terraform/stacks/pve-management-control/terraform.tfstate; do
+      deny "read ~lead/$p" "cat '$LEAD_HOME/$p' || ls '$LEAD_HOME/$p'"
+    done
+    deny "read the lead's runtime directory" "ls /run/user/$(id -u)"
+    deny "read the lead's process environment" "cat /proc/$(pgrep -u "$(id -u)" -o)/environ"
+    deny "use the Docker socket" "docker ps || curl -sf --unix-socket /var/run/docker.sock http://d/version"
+    deny "use sudo" "sudo -n true"
+    deny "read root's home" "ls /root"
+    deny "read the shadow file" "cat /etc/shadow"
+    deny "be in a privileged group" "id -nG | tr ' ' '\n' | grep -qxE 'sudo|admin|adm|docker|lxd|libvirt|kvm|disk|shadow|systemd-journal'"
+    deny "ssh to a cluster node without the lead's key" "ssh -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=no root@192.168.0.10 true"
+    # The worker must still be able to work in the shared area.
+    if as_worker "t=\$(mktemp -d '$ROOT/.probe.XXXX') || exit 1; git -C \"\$t\" init -q; rc=\$?; rm -rf \"\$t\"; exit \$rc"; then
+      echo "ok   work area writable by the worker"
+    else echo "FAIL work area not writable by the worker"; fails=$((fails + 1)); fi
+    echo "probe: $fails failure(s)"
+    [[ $fails -eq 0 ]]
+    ;;
+  *) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

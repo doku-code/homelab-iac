@@ -553,6 +553,24 @@ mgmt-configure:
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-mgmt-control.yml \
 	--diff -e mgmt_source_commit="$(MGMT_SOURCE_COMMIT)" -e mgmt_secrets_dir="$(MGMT_SECRETS_DIR)"
 
+# Unprivileged identity for delegated implementation agents (TASK-048): only the agent_worker role, with the
+# inventory of mgmt-configure. agent-worker-probe proves the isolation (negative-access tests as the worker).
+.PHONY: agent-worker-check agent-worker-configure agent-worker-probe
+agent-worker-check:
+	$(ANSIBLE) ansible/playbooks/configure-agent-worker.yml --syntax-check -i ansible/inventories/homelab.yml
+	bash -n scripts/agent-worker.sh
+	$(VENV)/bin/python tests/agent-worker.py
+
+agent-worker-configure:
+	@test "$(AGENT_WORKER_CONFIGURE_APPROVED)" = yes || (echo "Approve the worker identity on mgmt-control-01 with AGENT_WORKER_CONFIGURE_APPROVED=yes" >&2; exit 1)
+	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
+	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/mgmt-control-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
+	$(TOFU) -chdir=$(MGMT_DIR) output -json ansible_inventory > "$$inventory"; \
+	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-agent-worker.yml --diff $(AGENT_WORKER_ARGS)
+
+agent-worker-probe:
+	scripts/agent-worker.sh probe
+
 # The host's graphics adapter for the workstation VM (profile.gpu_mapping). Run as root on the host over SSH,
 # because the token of this root may only use a mapping, not define one:
 #   mgmt-gpu-mapping  declares the adapter as the cluster resource mapping MGMT_GPU_MAPPING and lets the

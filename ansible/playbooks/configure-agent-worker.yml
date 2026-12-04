@@ -1,0 +1,10 @@
+---
+# Unprivileged identity for delegated implementation agents on mgmt-control-01 (TASK-048). Run through
+# `make agent-worker-configure`; prove the isolation with `make agent-worker-probe`. The same role runs in
+# configure-mgmt-control.yml, so a full workstation run keeps it.
+- name: Configure the agent worker identity on the management workstation
+  hosts: mgmt_control
+  become: true
+  gather_facts: false
+  roles:
+    - agent_worker
