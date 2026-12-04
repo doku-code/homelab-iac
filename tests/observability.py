@@ -38,13 +38,13 @@ def render(release, chart, repo_var, version_var, values):
     return [d for d in yaml.safe_load_all(result.stdout) if d], result.stdout
 
 
-def render_agent(host):
+def render_agent(host, **host_vars):
     with tempfile.TemporaryDirectory() as directory:
         base = Path(directory)
         defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
         (base / "inventory.json").write_text(json.dumps({"all": {"vars": {**defaults, "ansible_connection": "local", "role_path": str(ROLE)}, "children": {
             "postgresql": {"hosts": {"pg-01": {"ansible_host": "192.168.0.61"}}},
-            "storage": {"hosts": {"storage-01": {"ansible_host": "192.168.0.50"}}},
+            "storage": {"hosts": {"storage-01": {"ansible_host": "192.168.0.50", **host_vars}}},
             "observability": {"hosts": {"infra-observability-01": {"ansible_host": "192.168.0.55"}}}}}}))
         (base / "render.yml").write_text(yaml.safe_dump([{"hosts": host, "gather_facts": False, "tasks": [
             {"ansible.builtin.template": {"src": str(ROLE / "templates/config.alloy.j2"), "dest": str(base / "out")}}]}]))
@@ -148,6 +148,12 @@ def main():
     rules = [rule for group in yaml.safe_load((OBS / "alerts.yml").read_text())["groups"] for rule in group["rules"]]
     assert len(rules) >= 35 and all(r["labels"]["severity"] in ("warning", "critical") and r["annotations"]["summary"] and r["for"] for r in rules)
     assert not any("timestamp(" in r["expr"] for r in rules), "a silent host is found with lag(): timestamp() never exceeds the staleness interval"
+    # A disposable VM (TASK-058, label lifecycle="disposable") goes away on purpose: the per-host absence alerts skip it.
+    by_name = {r["alert"]: r for r in rules}
+    assert 'node_load1{lifecycle!="disposable"}[1h]' in by_name["HostSilent"]["expr"]
+    for rule in rules:
+        if re.search(r"\b(lag|absent|absent_over_time|count_over_time)\(node_", rule["expr"]) and "pve-" not in rule["expr"]:
+            assert 'lifecycle!="disposable"' in rule["expr"], f"{rule['alert']} fires when a disposable VM is destroyed"
     assert "services/observability/alerts.yml" in vm_tasks["Copy the alert rules"]["ansible.builtin.copy"]["src"]
     firewall = render_vm("firewall.nft.j2")
     assert "flush ruleset" not in firewall and "policy drop;" in firewall
@@ -273,6 +279,14 @@ def main():
     assert "prometheus.exporter.postgres" not in plain and "patroni" not in plain
     assert 'replacement  = "storage-01"' in plain and "https://metrics.doku-lab.net/api/v1/write" in plain and "insecure_skip_verify = false" in plain
     assert "https://logs.doku-lab.net/loki/api/v1/push" in plain and "exporter.snmp" not in plain and "blackbox" not in plain
+    # Extra labels (a disposable VM of TASK-058): added after cluster on both write paths; without them the
+    # configuration is the one every host had before the variable existed.
+    assert defaults["alloy_agent_external_labels"] == {}
+    for text in (plain, member):
+        assert text.count('  external_labels = {cluster = "doku-lab"}\n') == 2 and "lifecycle" not in text
+    disposable = render_agent("storage-01", alloy_agent_external_labels={"lifecycle": "disposable"})
+    assert disposable.count('  external_labels = {cluster = "doku-lab", lifecycle = "disposable"}\n') == 2
+    assert disposable.replace(', lifecycle = "disposable"', "") == plain, "the label is the only difference"
     # The observability VM: the infrastructure jobs appended, written to its own databases, not through the edge it watches.
     watcher = render_agent("infra-observability-01")
     assert infra.strip() in watcher and 'replacement  = "infra-observability-01"' in watcher
