@@ -1,0 +1,65 @@
+---
+id: GUIDE-adding-a-service
+title: Adding a service
+summary: Where a new service's deployment goes, and the service integration contract as the checklist its change and its task must meet
+type: guide
+status: current
+importance: 3
+created: 2026-12-04
+updated: 2026-12-04
+tags: [guide, service, homepage]
+related: [TASK-062, ADR-011, ADR-017, ADR-020, ADR-016, ADR-004]
+topics: [service, homepage, integration]
+source_paths: [tests/service-integration.py, services/homepage/config/services.yaml, services/homepage/metrics/sources.json, AGENTS.md]
+---
+
+# Adding a service
+
+A service is deployed when it runs; it is **operationally complete** when it has every integration below that
+applies to it. The rule is the *service integration contract* of [`AGENTS.md`](../../AGENTS.md); this guide is its
+checklist. The integrations land in the change that deploys the service, or the task lists the missing ones as
+open items with an owner.
+
+## Where the deployment goes
+
+- In k3s (ADR-011): `services/<service>/` (manifests or Helm values with a `kustomization.yaml`) and an Argo CD
+  Application in `services/argocd/apps/`; a Make target only if it needs a Secret from the secret store.
+- Outside k3s (ADR-020): what must survive a cluster outage gets its own guest (OpenTofu root + Ansible role) and
+  its name on the edge proxy pair (`ansible/vars/edge.yml`).
+- Flow and layer owners: [platform architecture](../architecture/platform.md) ("Key flows").
+
+## Checklist (copy into the service's task as acceptance criteria)
+
+- [ ] **Homepage card** in `services/homepage/config/services.yaml`: name, icon (the dashboard-icons name, as
+      the other cards), short description in the existing tone, group, working URL, and `id`.
+- [ ] **Health indicator**: the card's id in `HEALTH_CARDS` (`config/custom.js`) and a check in
+      `metrics/sources.json` (an HTTP check; `"kind": "cronjob"` for a CronJob), or a widget of its own.
+- [ ] **DNS, TLS and route**: the name in `ansible/vars/dns.yml`; a Traefik route in k3s with the wildcard
+      certificate, or an entry in `ansible/vars/edge.yml` for a backend outside k3s (`tests/edge.py`).
+- [ ] **Authentication**: Authentik blueprint and `AUTHENTIK_CLIENTS` / `AUTHENTIK_FORWARD_AUTH` (ADR-017), or a
+      recorded exception with its reason (for example apps that cannot pass Authentik); local administrator kept.
+- [ ] **Credentials** in the secret store (Phase, `scripts/secrets.py`), written to the cluster by an approved
+      Make target; none in Git.
+- [ ] **NetBox**: the guest or the service registered (ADR-016, `make netbox-plan`).
+- [ ] **Monitoring and alerting**: metrics or a probe, and an alert where an outage matters.
+- [ ] **Backup and recovery**: what holds state, where its backup goes, how it is restored; or "stateless".
+- [ ] **Documentation**: a guide in `docs/guides/` and the architecture or catalog entry
+      ([program](../architecture/dokulab-program.md), [platform](../architecture/platform.md)).
+- [ ] **Dependency maintenance**: its pins reachable by Renovate (`services/renovate/README.md`).
+
+**Headless services** (no interface of their own, such as a CronJob) still get an operational card: it links to
+something that exists (the bot's Forgejo page, the guide) and its status line reflects the workload (the last run
+of the CronJob). Never an invented dashboard.
+
+## The test
+
+`.venv/bin/python tests/service-integration.py` (offline; CI runs it) collects every routed name (the `Host(...)`
+rules under `services/`, the hosts of chart-rendered routes in its `CHART_ROUTES`, the edge routes) and fails for a
+name without a Homepage card, unless its `EXEMPT` table gives a one-line reason. It also fails when DNS sends a
+name to the cluster that no collected route serves, when a card has no status line, and when a service listed in
+`HEADLESS` has no card. A new chart whose route comes from its values adds its host to `CHART_ROUTES`; a new
+headless service adds itself to `HEADLESS`.
+
+The other integrations (authentication, secrets, NetBox, monitoring, backup, documentation, Renovate) are checked
+by their own tests where they exist (`tests/authentik.py`, `tests/edge.py`, …) and otherwise by review against
+this checklist.

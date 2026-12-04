@@ -39,6 +39,16 @@ One owner per concern; never let two tools write the same object.
   its entry in `tests/authentik.py` in the change that deploys it. Every service keeps its local administrator; no deployment tool may need Authentik.
 - **Makefile**: human-facing entrypoints; keep targets small, predictable and repository-local.
 
+### Service integration contract
+
+A new service is not operationally complete until it has the integrations that apply to it, in the change that
+deploys it or as open items of its task: Homepage card (name, icon, description, group, working URL, health
+indicator), DNS, TLS and route, authentication (Authentik or a recorded exception), credentials in Phase, NetBox
+registration, monitoring and alerting, backup and recovery requirement, documentation (guide plus architecture or
+catalog entry), dependency maintenance (Renovate). A headless service gets an operational card linked to an
+existing page, with its workload's state. Checklist: [adding a service](docs/guides/adding-a-service.md);
+`tests/service-integration.py` fails for a routed name without a card or a recorded exemption.
+
 New code goes into the target layout (`modules/`, `stacks/`, `services/<service>/service.yaml`,
 `windmill/`). Legacy code that still manages live resources stays at its path (ADR-007).
 
