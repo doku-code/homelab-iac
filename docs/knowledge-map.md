@@ -182,6 +182,7 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 
 ### Guide
 
+- **GUIDE-adding-a-service** [Adding a service](/docs/guides/adding-a-service) (current) `guide, service, homepage` — Where a new service's deployment goes, and the service integration contract as the checklist its change and its task must meet
 - **GUIDE-charcoal-titanium-the-shared-design-system-and-each-service** [Charcoal Titanium: the shared design system and each service's theme adapter](/docs/guides/charcoal-titanium-the-shared-design-system-and-each-service) (current) `guide, theme, design-system` — The design tokens, the preview, what each service takes from them and how, how to change, deploy and undo a theme.
 - **GUIDE-disposable-vm** [Disposable VM: one command for a verified, monitored Linux VM on pve-lab, and its removal](/docs/guides/disposable-vm) (current) `guide, disposable-vm, opentofu, ansible, netbox` — How make disposable-vm-up|down|list|check claim a NetBox slot, plan and guard one VM, apply, configure and verify it, and remove it again; exit codes, state, guards and recovery.
 - **GUIDE-engineering-orchestration** [Engineering orchestration: lead session, delegated agents, program backlog and recovery](/docs/guides/engineering-orchestration) (current) `guide, agents, orchestration, claude-code` — How the lead Claude Code session delegates, isolates and tracks work across repositories, how many agents run at once, what a worker may touch, and how a resumed session reconciles state.
@@ -262,7 +263,7 @@ _No commit records. Generate with `harness history sync`._
 - **gitops**: ADR-005, TASK-024
 - **gpu**: TASK-028
 - **grafana**: TASK-020, TASK-026, TASK-046
-- **guide**: GUIDE-charcoal-titanium-the-shared-design-system-and-each-service, GUIDE-disposable-vm, GUIDE-engineering-orchestration, GUIDE-handoff, GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest, GUIDE-media-stack, GUIDE-plane, GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move, GUIDE-truenas-metrics-alerts-and-apps-as-files
+- **guide**: GUIDE-adding-a-service, GUIDE-charcoal-titanium-the-shared-design-system-and-each-service, GUIDE-disposable-vm, GUIDE-engineering-orchestration, GUIDE-handoff, GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest, GUIDE-media-stack, GUIDE-plane, GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move, GUIDE-truenas-metrics-alerts-and-apps-as-files
 - **handoff**: GUIDE-handoff
 - **hardware**: ADR-018, DOC-infrastructure-inventory, INV-new-proxmox-cluster-inventory, TASK-030
 - **harness**: TASK-001
@@ -270,7 +271,7 @@ _No commit records. Generate with `harness history sync`._
 - **history**: GUIDE-map-history
 - **home**: GUIDE-home
 - **home-assistant**: GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest, TASK-040
-- **homepage**: TASK-027, TASK-039, TASK-062
+- **homepage**: GUIDE-adding-a-service, TASK-027, TASK-039, TASK-062
 - **hubble**: ADR-019, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, TASK-041
 - **identity**: GUIDE-map-identity
 - **infisical**: ADR-004, TASK-019
@@ -332,6 +333,7 @@ _No commit records. Generate with `harness history sync`._
 - **sdk**: ARCH-dokulab-program, M016
 - **secrets**: ADR-004, GUIDE-map-identity, TASK-011, TASK-019, TASK-043
 - **security**: ADR-008, TASK-048
+- **service**: GUIDE-adding-a-service
 - **service-catalog**: ADR-005
 - **services**: GUIDE-map-services
 - **smart-home**: GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest, TASK-040

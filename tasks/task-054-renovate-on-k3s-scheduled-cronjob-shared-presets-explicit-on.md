@@ -54,6 +54,8 @@ Commands are fixed when the work is assigned; the release and consumer checks ar
 | Regex manager on the annotated Ansible pins (Renovate 45.14.1 code) | 6 dependencies extracted: k3s (2 files), OpenTofu, Traefik, cloudflared, Authentik | worker run | 2026-12-04 |
 | Offline tests | `tests/renovate.py`, `tests/argocd.py`, role tests (k3s-cluster, edge, authentik, deploy-runner) pass | worker run | 2026-12-04 |
 | Scheduled run, real pull request, no merge | not verified (needs the bot token and the cluster; lead) | | |
+| Deployment | `make renovate-deploy RENOVATE_DEPLOY_APPROVED=yes`: Secret renovate-token from /renovate, Argo CD application renovate Synced, CronJob `17 */4 * * *` America/Toronto | applied | 2026-12-04 |
+| First run (manual Job renovate-manual-1796399065) | succeeded; 4 repositories processed (homelab-iac, doku-secrets-sdk, doku-netbox-sdk, renovate-config), each already onboarded (renovate.json present); a Dependency Dashboard issue opened by doku-renovate in each; homelab-iac lists about 20 updates awaiting the schedule (image pins, Helm windmill, Ansible collections, forgejo checkout action, bpg/proxmox for the new roots); legacy roots not listed (disabled by rule); warnings: no GITHUB_COM_TOKEN (github.com lookups skipped), netbox.netbox galaxy lookup no-result | no PR yet (outside the schedule window) | 2026-12-04 |
 
 ## Completion summary
 

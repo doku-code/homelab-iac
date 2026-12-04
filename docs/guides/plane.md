@@ -56,6 +56,12 @@ Pins: chart `plane-ce` 1.9.2 from `https://helm.plane.so` (also `PLANE_CHART_VER
   store) and the LAN-only middleware `admin-lan` (`services/plane/access.yaml`) on every path. `ssl.externalTermination`
   makes Plane write `https://plane.doku-lab.net` addresses. MinIO is served under `/uploads` on the same name; the
   MinIO and RabbitMQ consoles have no route.
+- **`/god-mode` and `/spaces` redirect to their trailing slash** (middleware `trailing-slash`,
+  `services/plane/redirects.yaml`, permanent, query kept, deeper paths untouched). Both are single-page apps built
+  with the base path `/god-mode/` and `/spaces/`; Plane's own proxy (`apps/proxy/Caddyfile.ce`) redirects them the
+  same way, the chart's IngressRoute does not. See [Troubleshooting](#troubleshooting-blank-admin-page).
+- **Open sign-up is off** (`ENABLE_SIGNUP: "0"` in the chart's ConfigMap `plane-app-vars`,
+  `services/plane/patches/signup.yaml`): see [Sign-up](#sign-up-invitations-only).
 
 Network policies (`services/plane/access.yaml`, enforced by Cilium) deny all incoming connections to the namespace's
 pods except from pods of the same namespace and from Traefik (`kube-system`, `app.kubernetes.io/name: traefik`) to
@@ -73,6 +79,21 @@ blueprint, is in neither `AUTHENTIK_CLIENTS` nor `AUTHENTIK_FORWARD_AUTH`, and h
 (that would mean two sign-ins, and the rule reserves forward-auth for services without a login of their own). The
 route is LAN-only instead. Revisit this if Plane adds OIDC to the Community Edition.
 
+### Sign-up: invitations only
+
+`ENABLE_SIGNUP` is `0`: only the first administrator (at `/god-mode/`) and addresses invited to a workspace can create
+an account. Checked in Plane v1.5.1's source: the administrator's sign-up
+(`plane/license/api/views/admin.py`, `InstanceAdminSignUpEndpoint`) never reads `ENABLE_SIGNUP`, and the only sign-up
+check (`plane/authentication/adapter/base.py`, `__check_signup`) lets an address with a pending workspace invitation
+through when it is `0`.
+
+**The variable only seeds the database.** At each start the api runs `configure_instance`, which writes
+`ENABLE_SIGNUP` from the environment into the instance configuration (table `instance_configurations`) only if the row
+does not exist yet; from then on Plane reads the database (`SKIP_ENV_VAR=1` by default). The value in Git therefore
+applies to a new instance (or a restore into an empty database) only. On the running instance, whose row was created
+with `1` at its first start (before this setting), the switch is **"Allow anyone to sign up even without an invite"**
+in `/god-mode/` → Authentication: turn it off right after the first administrator exists.
+
 ## Deployment
 
 1. Values in the store, generated if missing (never replaced, never printed). **This comes first:** the role's check
@@ -86,9 +107,11 @@ route is LAN-only instead. Revisit this if Plane adds OIDC to the Community Edit
    `make plane-secrets` (the five Secrets named in `services/plane/values.yaml`, `external_secrets`; the database URL
    is assembled there with `sslmode=require`), applies the application and waits until it is synced and healthy.
    `make plane-secrets` alone rewrites the Secrets; restart the Deployments afterwards to load them.
-4. **First administrator (operator's step):** open `https://plane.doku-lab.net/god-mode/` at once and sign up: the
-   first account to sign up there becomes the instance administrator. Then create the workspace and turn off open
-   sign-up in the instance settings.
+4. **First administrator (operator's step):** open `https://plane.doku-lab.net/god-mode/` (with the trailing slash)
+   at once and sign up: the first account to sign up there becomes the instance administrator. Then, in `/god-mode/`
+   → Authentication, check that "Allow anyone to sign up even without an invite" is off (it is on for an instance
+   created before `ENABLE_SIGNUP: "0"`; see [Sign-up](#sign-up-invitations-only)), and create the workspace. Others
+   join by invitation.
 5. **Checks once after the first deployment:**
    - upload an attachment to a work item and open it again (presigned upload and download through `/uploads`), and
      check that `https://plane.doku-lab.net/uploads/` without a signature is refused (no anonymous listing);
@@ -124,6 +147,17 @@ Nothing is backed up automatically yet (database backups are M012). What to keep
 - Valkey and RabbitMQ hold nothing to keep.
 
 Neither restore (database nor bucket) is verified yet; the restore test is still to be recorded (TASK-055).
+
+## Troubleshooting: blank admin page
+
+`https://plane.doku-lab.net/god-mode` without the trailing slash answers 200 from the admin app and renders an
+**empty page**, with no API call; `/god-mode/` renders the "Setup your Plane Instance" form. The admin and the space
+apps are built with the base path `/god-mode/` and `/spaces/` and render nothing outside it. The web app's welcome
+page ("Get started") links to `/god-mode` exactly, so the first administrator saw nothing (TASK-055, 2026-12-04).
+The `trailing-slash` middleware now redirects the bare path. If the page is still blank: open `/god-mode/` directly,
+check that the route carries the middleware
+(`kubectl --context doku-lab -n plane get ingressroute plane-ingress -o yaml`) and that
+`curl -sI https://plane.doku-lab.net/god-mode` answers `301` with `Location: https://plane.doku-lab.net/god-mode/`.
 
 ## Operating notes
 

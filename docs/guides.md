@@ -15,6 +15,7 @@ editor: markdown
 
 | Document | Status | Summary |
 |----------|--------|---------|
+| [Adding a service](/docs/guides/adding-a-service) | current | Where a new service's deployment goes, and the service integration contract as the checklist its change and its task must meet |
 | [Charcoal Titanium](/docs/guides/charcoal-titanium-the-shared-design-system-and-each-service) | current | The design tokens, the preview, what each service takes from them and how, how to change, deploy and undo a theme. |
 | [Disposable VM](/docs/guides/disposable-vm) | current | How make disposable-vm-up\|down\|list\|check claim a NetBox slot, plan and guard one VM, apply, configure and verify it, and remove it again; exit codes, state, guards and recovery. |
 | [Engineering orchestration](/docs/guides/engineering-orchestration) | current | How the lead Claude Code session delegates, isolates and tracks work across repositories, how many agents run at once, what a worker may touch, and how a resumed session reconciles state. |

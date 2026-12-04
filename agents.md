@@ -52,6 +52,16 @@ One owner per concern; never let two tools write the same object.
 New code goes into the target layout (`modules/`, `stacks/`, `services/<service>/service.yaml`,
 `windmill/`). Legacy code that still manages live resources stays at its path (ADR-007).
 
+### Service integration contract
+
+A new service is not operationally complete until it has the integrations that apply to it: Homepage card (name,
+icon, description, group, working URL, health indicator), DNS, TLS and route, authentication as ADR-017 above,
+credentials in Phase, NetBox registration, monitoring and alerting, backup and recovery requirement, documentation
+(guide plus architecture or catalog entry), dependency maintenance (Renovate). A headless service gets an
+operational card linked to an existing page, with its workload's state. An integration without a test may remain an
+open item of the service's task; the Homepage card never does (`tests/service-integration.py` fails for a routed
+name or headless service without one). Checklist: [adding a service](/docs/guides/adding-a-service).
+
 ## Safety
 
 The coordinating (lead) session holds a **standing authorization** for routine engineering operations
