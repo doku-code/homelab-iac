@@ -23,10 +23,19 @@ def store_path() -> Path:
     return Path(os.environ.get("FAKE_PLANE_STORE") or beside.read_text().strip())
 
 
+PROJECTS = ("HOMEL", "IAC", "PSDK", "NSDK", "ASDK")
+
+
 def load() -> dict:
     path = store_path()
     store = json.loads(path.read_text()) if path.exists() else {}
     store.setdefault("project", {"id": "p-1", "identifier": "HOMEL"})
+    store.setdefault("projects", {ident: {"id": "p-1" if ident == "HOMEL" else f"p-{ident.lower()}", "identifier": ident,
+                                          "name": ident} for ident in PROJECTS})
+    store.setdefault("members", [{"member": {"id": "u-admin", "display_name": "admin"}},
+                                 {"member": {"id": "u-guest", "display_name": "visitor"}}])
+    store.setdefault("seq", {})
+    store.setdefault("label_defs", [])
     store.setdefault("states", [{"name": n, "group": g} for n, g in (
         ("Backlog", "backlog"), ("Todo", "unstarted"), ("In Progress", "started"), ("Done", "completed"),
         ("Cancelled", "cancelled"))])
@@ -40,6 +49,44 @@ def load() -> dict:
 
 def save(store: dict) -> None:
     store_path().write_text(json.dumps(store, indent=1, sort_keys=True))
+
+
+def project_ident(store: dict, project_id: str) -> str:
+    return next(i for i, p in store["projects"].items() if p["id"] == project_id)
+
+
+def in_project(item: dict, ident: str) -> bool:
+    return item.get("project", "HOMEL") == ident
+
+
+def next_sequence(store: dict, ident: str) -> int:
+    used = [i.get("sequence_id", 0) for i in store["items"].values() if in_project(i, ident)]
+    store["seq"][ident] = max([store["seq"].get(ident, 0), *used]) + 1
+    return store["seq"][ident]
+
+
+def new_comment(store: dict, item: dict, text: str, *, key=None, actor="u-admin") -> dict:
+    comment = {"key": key, "text": text, "id": f"c-{store['clock']}-{len(item['comments'])}", "actor": actor,
+               "at": f"2026-12-04T00:{store['clock'] // 60:02d}:{store['clock'] % 60:02d}Z"}
+    item["comments"].append(comment)
+    return comment
+
+
+def find(store: dict, *, item_id=None, project=None, source=None, external_id=None):
+    for key, item in store["items"].items():
+        if item_id is not None and item["id"] == item_id:
+            return key, item
+        if external_id is not None and item.get("external_id", key) == external_id and in_project(item, project) \
+                and item.get("external_source", source) == source:
+            return key, item
+    return None, None
+
+
+def record(item: dict, key: str) -> dict:
+    return {"id": item["id"], "sequence_id": item.get("sequence_id"), "name": item.get("title"),
+            "description_stripped": item.get("description"), "state": item["state"], "priority": item.get("priority"),
+            "external_source": item.get("external_source"), "external_id": item.get("external_id", None if key.startswith("#") else key),
+            "labels": list(item.get("labels", [])), "archived_at": None}
 
 
 def call(store: dict, what: str) -> None:
@@ -65,9 +112,104 @@ class Plane:
         store = load()
         call(store, f"project {project}")
         save(store)
-        if project != store["project"]["identifier"]:
+        if project not in store["projects"]:
             raise PlaneError(f"project {project} not found", status=404)
-        return dict(store["project"])
+        return dict(store["projects"][project])
+
+    # 0.1.0 client primitives (plane_api: promotion and the broker)
+    def _do(self, what, function):
+        store = load()
+        call(store, what)
+        out = function(store)
+        save(store)
+        return out
+
+    def get_project(self, project_id):
+        return self._do("get_project", lambda st: dict(st["projects"][project_ident(st, project_id)]))
+
+    def update_project(self, project_id, body):
+        return self._do(f"update_project {body}", lambda st: st["projects"][project_ident(st, project_id)].update(body))
+
+    def list_workspace_members(self):
+        return self._do("members", lambda st: list(st["members"]))
+
+    def list_work_items(self, project_id, query=None):
+        return self._do("list_work_items", lambda st: [record(i, k) for k, i in sorted(st["items"].items())
+                                                         if in_project(i, project_ident(st, project_id))])
+
+    def find_work_item(self, project_id, external_source, external_id):
+        def run(st):
+            key, item = find(st, project=project_ident(st, project_id), source=external_source, external_id=external_id)
+            return record(item, key) if item else None
+        return self._do(f"find {external_id}", run)
+
+    def update_work_item(self, project_id, item_id, body):
+        def run(st):
+            key, item = find(st, item_id=item_id)
+            if item is None:
+                raise PlaneError("not found", status=404)
+            item.update({k: v for k, v in body.items() if k in ("external_source", "external_id")})
+            if body.get("external_id") and body["external_id"] != key:
+                st["items"][body["external_id"]] = st["items"].pop(key)
+            return record(item, key)
+        return self._do(f"update_work_item {item_id} {sorted(body)}", run)
+
+    def create_work_item(self, project_id, body):
+        def run(st):
+            ident = project_ident(st, project_id)
+            key, existing = find(st, project=ident, source=body.get("external_source"), external_id=body.get("external_id"))
+            if existing is not None:
+                raise PlaneError("conflict", status=409)
+            seq = next_sequence(st, ident)
+            st["clock"] += 1
+            item = {"id": f"i-{ident}-{seq}", "project": ident, "sequence_id": seq, "title": body["name"],
+                    "description": body.get("description_html", ""), "state": body.get("state", "s-Backlog")[2:],
+                    "priority": "none", "labels": [lb[2:] for lb in body.get("labels", [])], "modules": [],
+                    "blocked_by": [], "comments": [], "cycle": None, "assignees": [], "updated_at": st["clock"],
+                    "updated_by": "admin", "external_source": body.get("external_source"),
+                    "external_id": body.get("external_id")}
+            st["items"][f"#{ident}-{seq}"] = item
+            return record(item, f"#{ident}-{seq}")
+        return self._do(f"create_work_item {body.get('name')}", run)
+
+    def list_states(self, project_id):
+        return self._do("list_states", lambda st: [{"id": f"s-{s['name']}", "name": s["name"]} for s in st["states"]])
+
+    def list_labels(self, project_id):
+        return self._do("list_labels", lambda st: [{"id": f"l-{n}", "name": n} for n in st["label_defs"]])
+
+    def create_label(self, project_id, body):
+        return self._do("create_label", lambda st: st["label_defs"].append(body["name"]) or {"id": f"l-{body['name']}"})
+
+    def list_comments(self, project_id, item_id):
+        def run(st):
+            _, item = find(st, item_id=item_id)
+            return [{"id": c["id"], "actor": c.get("actor", "u-admin"), "created_at": c.get("at", ""),
+                     "comment_html": c.get("text") or "", "external_id": c.get("key")} for c in item["comments"]]
+        return self._do(f"list_comments {item_id}", run)
+
+    def create_comment(self, project_id, item_id, body):
+        def run(st):
+            _, item = find(st, item_id=item_id)
+            st["clock"] += 1
+            return new_comment(st, item, body["comment_html"], actor=body.get("actor", "u-admin"))
+        return self._do(f"create_comment {item_id}", run)
+
+    def list_relations(self, project_id, item_id):
+        def run(st):
+            _, item = find(st, item_id=item_id)
+            out = {k: [{"issue_id": v} for v in vs] for k, vs in item.get("relations", {}).items()}
+            ids = {k: i["id"] for k, i in st["items"].items()}
+            out["blocked_by"] = [{"issue_id": ids.get(b, b)} for b in item.get("blocked_by", [])]
+            return out
+        return self._do(f"list_relations {item_id}", run)
+
+    def create_relation(self, project_id, item_id, relation_type, item_ids):
+        def run(st):
+            _, item = find(st, item_id=item_id)
+            item.setdefault("relations", {}).setdefault(relation_type, [])
+            item["relations"][relation_type] = sorted(set(item["relations"][relation_type]) | set(item_ids))
+        return self._do(f"create_relation {item_id} {relation_type}", run)
 
 
 @dataclasses.dataclass
@@ -89,11 +231,15 @@ class SyncOptions:
     external_source: str = "doku-plane"
     create_labels: bool = False
     owned_label_prefixes: tuple = ()
+    owned_label_groups: tuple = ()
     owned_modules: tuple = ()
     state_policy: str = "own"
     priority_policy: str = "own"
     guard: dict | None = None
     remove_relations: bool = False
+
+    def owned(self) -> tuple:
+        return tuple(self.owned_label_prefixes) + tuple(f"{g}/" for g in self.owned_label_groups)
 
     def validate(self, items: ItemsFile | None = None) -> None:
         if self.state_policy not in ("own", "create-only", "guarded"):
@@ -104,7 +250,7 @@ class SyncOptions:
             raise ValueError("state_policy guarded needs a guard table")
         for item in (items.items if items else ()):
             for label in item["labels"]:
-                if not label.startswith(tuple(self.owned_label_prefixes)):
+                if not label.startswith(self.owned()):
                     raise ValueError(f"{item['external_id']}: label {label!r} outside the owned prefixes")
             for module in item["modules"]:
                 if module not in self.owned_modules:
@@ -136,7 +282,12 @@ def read_live(api: Plane, project_id: str, items: ItemsFile, options: SyncOption
     store = load()
     call(store, "read_live")
     save(store)
-    return store
+    ident = project_ident(store, project_id)
+    live = dict(store)
+    live["items"] = {k: i for k, i in store["items"].items() if not k.startswith("#") and in_project(i, ident)
+                     and i.get("external_source", options.external_source) == options.external_source}
+    live["project_ident"] = ident
+    return live
 
 
 @dataclasses.dataclass
@@ -149,7 +300,7 @@ class Plan:
         summary: dict = {}
         for op in self.operations:
             summary[op["op"]] = summary.get(op["op"], 0) + 1
-        return {"summary": summary, "operations": self.operations, "drift": self.drift, "conflicts": self.conflicts}
+        return {"format": 2, "summary": summary, "operations": self.operations, "drift": self.drift, "conflicts": self.conflicts}
 
 
 def compute_plan(items: ItemsFile, live: dict, options: SyncOptions) -> Plan:
@@ -168,7 +319,7 @@ def compute_plan(items: ItemsFile, live: dict, options: SyncOptions) -> Plan:
                 k: item[k] for k in ("title", "description", "state", "priority", "labels", "modules", "blocked_by")}})
             continue
         fields = {k: item[k] for k in ("title", "description") if current.get(k) != item[k]}
-        owned = [lb for lb in current["labels"] if lb.startswith(tuple(options.owned_label_prefixes))]
+        owned = [lb for lb in current["labels"] if lb.startswith(options.owned())]
         if sorted(owned) != sorted(item["labels"]):
             fields["labels"] = sorted(set(current["labels"]) - set(owned) | set(item["labels"]))
         mods = [m for m in current["modules"] if m in options.owned_modules]
@@ -203,7 +354,7 @@ class SyncResult:
     failures: list
 
     def to_dict(self) -> dict:
-        return {"failures": self.failures}
+        return {"format": 2, "failures": self.failures}
 
 
 def apply_plan(api: Plane, items: ItemsFile, live: dict, plan: Plan, options: SyncOptions) -> SyncResult:
@@ -215,16 +366,19 @@ def apply_plan(api: Plane, items: ItemsFile, live: dict, plan: Plan, options: Sy
             continue
         store["clock"] += 1
         if op["op"] == "create":
+            ident = live["project_ident"]
             store["items"][op["external_id"]] = {**op["fields"], "id": f"i-{op['external_id']}", "cycle": None,
                                                   "assignees": [], "comments": [], "updated_at": store["clock"],
-                                                  "updated_by": "sync"}
+                                                  "updated_by": "sync", "project": ident,
+                                                  "sequence_id": next_sequence(store, ident),
+                                                  "external_source": options.external_source}
         else:
             item = store["items"][op["external_id"]]
             fields = dict(op["fields"])
             comment = fields.pop("comment", None)
             item.update(fields)
             if comment:
-                item["comments"].append({"key": None, "text": comment})
+                new_comment(store, item, comment)
             item["updated_at"], item["updated_by"] = store["clock"], "sync"
     save(store)
     return SyncResult(failures=[])

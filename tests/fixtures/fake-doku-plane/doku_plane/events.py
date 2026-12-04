@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import dataclasses
 
-from . import call, load, save
+from . import call, in_project, load, new_comment, project_ident, save
 
 
 @dataclasses.dataclass
@@ -23,10 +23,15 @@ def transition(api, project_id, external_source, external_id, *, to_state, expec
     store = load()
     call(store, f"transition {external_id} {to_state} {event_key}")
     item = store["items"].get(external_id)
+    if item is not None and not in_project(item, project_ident(store, project_id)):
+        item = None
+    if store.get("fail_events"):  # the write failed after the read (0.2.0 reports it as `failed`)
+        save(store)
+        return EventResult("failed", None, None, "HTTP 503 while writing")
     if item is None:
         save(store)
         return EventResult("refused", None, None, f"no work item {external_id}")
-    if to_state not in {s["name"] for s in store["states"]}:
+    if to_state is not None and to_state not in {s["name"] for s in store["states"]}:
         save(store)
         return EventResult("refused", _view(item), None, f"no state {to_state!r}")
     before = _view(item)
@@ -46,9 +51,10 @@ def transition(api, project_id, external_source, external_id, *, to_state, expec
         save(store)
         return EventResult("applied", before, None, "dry run: nothing written")
     store["clock"] += 1
-    item["state"] = to_state
+    if to_state is not None:
+        item["state"] = to_state
     item["labels"] = sorted((set(item["labels"]) | set(add_labels)) - set(remove_labels))
-    item["comments"].append({"key": event_key, "text": comment})
+    new_comment(store, item, comment, key=event_key)
     item["updated_at"], item["updated_by"] = store["clock"], "lead"
     save(store)
     return EventResult("applied", before, _view(item), "")

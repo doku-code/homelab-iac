@@ -10,6 +10,8 @@ Usage: program-board.py [--all] [--check] [--root DIR]
 from __future__ import annotations
 
 import argparse
+import collections
+import re
 import sys
 from pathlib import Path
 
@@ -26,6 +28,10 @@ KEYS = ("repo", "stage", "agent", "workspace", "branch", "pr", "ci", "artifacts"
 WORKSTREAMS = ("Infrastructure", "Automation SDK", "Engineering Platform", "Operational Workflows", "Observability",
                "Security and Recovery", "Experiments", "Home Services")
 
+# Optional task frontmatter key `plane: PROJECT-n`: the Plane item this task was promoted from and adopted
+# (plane-task.py promote, docs/guides/plane.md "Work originating in Plane"). One task per item.
+PLANE_REF = re.compile(r"^[A-Z][A-Z0-9]{1,11}-[1-9][0-9]{0,8}$")
+
 
 def frontmatter(path: Path) -> dict:
     text = path.read_text(encoding="utf-8")
@@ -40,13 +46,16 @@ def load(root: Path) -> list[dict]:
 
 
 def problems(task: dict) -> list[str]:
+    tid = task["id"]
+    out_plane = []
+    if "plane" in task and not (isinstance(task["plane"], str) and PLANE_REF.match(task["plane"])):
+        out_plane.append(f"{tid}: plane {task['plane']!r} is not a Plane item reference (PROJECT-n)")
     prog = task.get("program")
     if prog is None:
-        return []
-    tid = task["id"]
+        return out_plane
     if not isinstance(prog, dict):
-        return [f"{tid}: program must be a mapping"]
-    out = [f"{tid}: unknown program key {k!r}" for k in prog if k not in KEYS]
+        return out_plane + [f"{tid}: program must be a mapping"]
+    out = out_plane + [f"{tid}: unknown program key {k!r}" for k in prog if k not in KEYS]
     if not prog.get("repo"):
         out.append(f"{tid}: program.repo is required")
     stage = prog.get("stage", "planned")
@@ -67,6 +76,15 @@ def problems(task: dict) -> list[str]:
     if task.get("status") == "completed" and stage != "done":
         out.append(f"{tid}: status completed but program.stage {stage}")
     return out
+
+
+def duplicate_refs(tasks: list[dict]) -> list[str]:
+    """A Plane item is adopted by one task at most."""
+    seen = collections.defaultdict(list)
+    for t in tasks:
+        if isinstance(t.get("plane"), str):
+            seen[t["plane"]].append(str(t["id"]))
+    return [f"{ref}: adopted by {', '.join(ids)}" for ref, ids in sorted(seen.items()) if len(ids) > 1]
 
 
 def board(tasks: list[dict], show_all: bool) -> str:
@@ -91,7 +109,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--root", type=Path, default=Path(__file__).resolve().parent.parent)
     args = ap.parse_args(argv)
     tasks = load(args.root)
-    errors = [e for t in tasks for e in problems(t)]
+    errors = [e for t in tasks for e in problems(t)] + duplicate_refs(tasks)
     if args.check:
         for e in errors:
             print(f"ERROR {e}", file=sys.stderr)

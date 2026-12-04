@@ -1,11 +1,16 @@
 """The only module of homelab-iac that calls the doku-plane SDK (TASK-056, docs/guides/plane.md).
 
-Written against the doku-plane 0.2.0 interface (TASK-063: `doku_plane.board`, `doku_plane.events`, the guarded
-sync options, `ensure_states`). When the release lands, adapt the calls here and nowhere else: the scripts
-(plane-sync.py, plane-board.py, plane-task.py) see only plain dictionaries and the two exceptions below.
+Written against doku-plane 0.2.0 as built (TASK-063): `doku_plane.board` (BoardItem with title, cycle_active and
+state {name, group}), `doku_plane.events.transition` (EventResult status applied|unchanged|conflict|refused|failed;
+to_state=None for a label- or comment-only event), the guarded sync options (owned_modules, owned_label_groups,
+priority_policy, state_policy guarded), `ensure_states` with renames, plan/apply output format 2, and the 0.1.0
+client primitives (work items, comments, relations, members, projects). When the SDK changes, adapt the calls here
+and nowhere else: the scripts (plane-sync.py, plane-board.py, plane-task.py, plane_broker.py) see only plain
+dictionaries and the two exceptions below.
 
 - `Unreachable`: Plane cannot be reached or is overloaded (no connection, timeout, HTTP 429 or 5xx after the
-  SDK's own bounded retries), or no API key is in the environment. Callers queue or fail visibly.
+  SDK's own bounded retries, an event the SDK reports `failed`), or no API key is in the environment. Callers
+  queue (events, broker requests) or fail visibly (reconciliation).
 - `PlaneFailure`: Plane answered and refused (4xx), or the SDK is missing or too old. Never queued.
 
 The API key is read by the SDK from PLANE_API_KEY (environment only); this module never reads its value.
@@ -112,7 +117,9 @@ def read_board(session: Session, external_source: str, *, ready_state: str) -> l
         name, group = _state(item.state)
         out.append({
             "external_id": item.external_id, "id": str(item.id), "sequence_id": item.sequence_id,
+            "ref": f"{session.project}-{item.sequence_id}", "title": getattr(item, "title", None) or "",
             "state": name, "state_group": group, "priority": item.priority or "none", "cycle": item.cycle,
+            "cycle_active": bool(getattr(item, "cycle_active", False)),
             "modules": sorted(item.modules or ()), "assignees": sorted(item.assignees or ()),
             "labels": sorted(item.labels or ()), "updated_at": str(item.updated_at or ""),
             "updated_by": item.updated_by, "ready_rank": rank.get(item.external_id),
@@ -120,11 +127,13 @@ def read_board(session: Session, external_source: str, *, ready_state: str) -> l
     return sorted(out, key=lambda i: str(i["external_id"]))
 
 
-def transition(session: Session, external_source: str, external_id: str, *, to_state: str,
+def transition(session: Session, external_source: str, external_id: str, *, to_state: str | None,
                expect_states: list[str] | None, add_labels=(), remove_labels=(), comment: str | None = None,
                event_key: str, dry_run: bool = False) -> dict:
-    """One guarded, compare-and-set state change (doku_plane.events.transition). Returns
-    {status: applied|unchanged|conflict|refused, before, after, detail}."""
+    """One guarded, compare-and-set change (doku_plane.events.transition); to_state None changes only labels and
+    adds the comment. Returns {status: applied|unchanged|conflict|refused, before, after, detail}; the SDK's
+    `failed` (Plane unreachable or an error during the write) raises Unreachable, so the caller queues the event
+    and replays it (the event key keeps the replay idempotent)."""
     sdk()
     events = importlib.import_module("doku_plane.events")
     try:
@@ -134,23 +143,33 @@ def transition(session: Session, external_source: str, external_id: str, *, to_s
                                    event_key=event_key, dry_run=dry_run)
     except Exception as error:  # noqa: BLE001
         raise classify(error) from error
+    if result.status == "failed":
+        raise Unreachable(f"Plane did not take the event ({_plain(result.detail)})")
     return {"status": result.status, "before": _plain(result.before), "after": _plain(result.after),
             "detail": _plain(result.detail)}
 
 
-def reconcile(session: Session, document: dict, policy: dict, *, apply: bool) -> dict:
-    """Plan (with apply: also run) the reconciliation of plane-sync.py's desired document under the policy
-    {external_source, owned_label_prefixes, state_policy own|guarded, priority_policy own|create-only, guard}.
+PLAN_FORMAT = 2
 
-    States are ensured first (renames keep their ids), then the items are planned with the SDK's sync; module
-    membership is managed only inside the document's modules. Returns
-    {states, summary, operations, drift, conflicts, failures}."""
+
+def reconcile(session: Session, document: dict, policy: dict, *, apply: bool) -> dict:
+    """Plan (with apply: also run) the reconciliation of one project's desired document under the policy
+    {external_source, owned_label_prefixes, owned_label_groups, state_policy own|guarded, priority_policy
+    own|create-only, guard}.
+
+    States are ensured first (renames keep their ids). Items carrying `plane` (a promoted Plane item, PROJECT-n)
+    whose external id is not on the board yet are adopted first: the existing item gets the external source and
+    id, it is never recreated. Then the items are planned with the SDK's sync; module membership is managed only
+    inside the document's modules. Returns {states, adopted, summary, operations, drift, conflicts, failures}."""
     dp = sdk()
+    desired = [{k: v for k, v in item.items() if k != "plane"} for item in document["items"]]
     try:
-        items = dp.load_items({"modules": document["modules"], "items": document["items"]})
+        adopted = _adopt_pending(session, document["items"], policy["external_source"], apply=apply)
+        items = dp.load_items({"modules": document["modules"], "items": desired})
         options = dp.SyncOptions(
             external_source=policy["external_source"], create_labels=True,
             owned_label_prefixes=tuple(policy["owned_label_prefixes"]),
+            owned_label_groups=tuple(policy.get("owned_label_groups") or ()),
             owned_modules=tuple(m["name"] for m in document["modules"]),
             state_policy=policy["state_policy"], priority_policy=policy["priority_policy"],
             guard=policy.get("guard"), remove_relations=False)
@@ -164,11 +183,143 @@ def reconcile(session: Session, document: dict, policy: dict, *, apply: bool) ->
     except Exception as error:  # noqa: BLE001
         raise classify(error) from error
     planned = _plain(plan.to_dict())
+    applied = _plain(result.to_dict()) if result is not None else {}
+    for what, data in (("plan", planned), ("apply", applied)):
+        if data and data.get("format", PLAN_FORMAT) != PLAN_FORMAT:
+            raise PlaneFailure(f"doku-plane {what} output format {data.get('format')} is not {PLAN_FORMAT}")
     return {
         "states": _plain(states),
+        "adopted": adopted,
         "summary": planned.get("summary", {}),
         "operations": planned.get("operations", []),
         "drift": planned.get("drift", []),
         "conflicts": planned.get("conflicts", []),
-        "failures": _plain(result.to_dict()).get("failures", []) if result is not None else [],
+        "failures": applied.get("failures", []),
     }
+
+
+# Work-item primitives of the client (doku_plane.Plane, unchanged since 0.1.0) for promotion and the broker.
+
+def _call(function, *args):
+    try:
+        return function(*args)
+    except Exception as error:  # noqa: BLE001
+        raise classify(error) from error
+
+
+def project(session: Session, identifier: str) -> Session:
+    """A session for another project of the same workspace (same client, same key)."""
+    if identifier == session.project:
+        return session
+    record = _call(session.api.resolve_project, identifier)
+    return Session(api=session.api, project_id=str(record["id"]), project=identifier)
+
+
+def rename_project(session: Session, name: str, *, apply: bool) -> dict:
+    """Give the project its configured name (the identifier and every item's id stay)."""
+    record = _call(session.api.get_project, session.project_id)
+    if record.get("name") == name:
+        return {"status": "unchanged", "name": name}
+    if apply:
+        _call(session.api.update_project, session.project_id, {"name": name})
+    return {"status": "renamed" if apply else "would rename", "from": record.get("name"), "name": name}
+
+
+def _item(record: dict, project: str) -> dict:
+    state = record.get("state_detail") or record.get("state")
+    return {"id": str(record.get("id")), "sequence_id": record.get("sequence_id"),
+            "ref": f"{project}-{record.get('sequence_id')}", "title": record.get("name") or "",
+            "description": record.get("description_stripped") or "", "state": _state(state)[0] if isinstance(state, dict) else state,
+            "priority": record.get("priority") or "none", "external_source": record.get("external_source"),
+            "external_id": record.get("external_id"), "archived": bool(record.get("archived_at")),
+            "labels": list(record.get("labels") or ())}
+
+
+def work_items(session: Session) -> list[dict]:
+    """Every work item of the project, plain."""
+    return [_item(r, session.project) for r in _call(session.api.list_work_items, session.project_id)]
+
+
+def item_by_sequence(session: Session, sequence_id: int) -> dict | None:
+    return next((i for i in work_items(session) if i["sequence_id"] == sequence_id), None)
+
+
+def item_by_external_id(session: Session, external_source: str, external_id: str) -> dict | None:
+    record = _call(session.api.find_work_item, session.project_id, external_source, external_id)
+    return _item(record, session.project) if record else None
+
+
+def adopt(session: Session, item: dict, external_source: str, external_id: str, *, apply: bool) -> dict:
+    """Set the external source and id on an existing Plane item (promotion): the item is kept, never recreated."""
+    if item.get("external_source") == external_source and item.get("external_id") == external_id:
+        return {"status": "unchanged", "ref": item["ref"], "external_id": external_id}
+    if item.get("external_id"):
+        if item.get("external_source") == external_source:
+            raise PlaneFailure(f"{item['ref']} is already {item['external_id']}, not {external_id}")
+    if apply:
+        _call(session.api.update_work_item, session.project_id, item["id"],
+              {"external_source": external_source, "external_id": external_id})
+    return {"status": "adopted" if apply else "would adopt", "ref": item["ref"], "external_id": external_id}
+
+
+def _adopt_pending(session: Session, items: list[dict], external_source: str, *, apply: bool) -> list[dict]:
+    out = []
+    for item in items:
+        ref = item.get("plane")
+        if not ref or item_by_external_id(session, external_source, item["external_id"]):
+            continue
+        found = item_by_sequence(session, int(str(ref).rsplit("-", 1)[1]))
+        if found is None:
+            raise PlaneFailure(f"{item['external_id']}: plane: {ref} is not an item of project {session.project}")
+        out.append(adopt(session, found, external_source, item["external_id"], apply=apply))
+    return out
+
+
+def comments(session: Session, item_id: str) -> list[dict]:
+    """The item's comments, oldest first: {id, author_id, created_at, html, external_source, external_id}."""
+    rows = _call(session.api.list_comments, session.project_id, item_id)
+    out = [{"id": str(r.get("id")), "author_id": str(r.get("actor") or r.get("created_by") or ""),
+            "created_at": str(r.get("created_at") or ""), "html": r.get("comment_html") or "",
+            "external_source": r.get("external_source"), "external_id": r.get("external_id")} for r in rows]
+    return sorted(out, key=lambda c: (c["created_at"], c["id"]))
+
+
+def members(session: Session) -> dict[str, str]:
+    """Workspace members: user id → display name."""
+    out = {}
+    for row in _call(session.api.list_workspace_members):
+        member = row.get("member") if isinstance(row.get("member"), dict) else row
+        out[str(member.get("id") or row.get("member"))] = str(member.get("display_name") or "")
+    return out
+
+
+def relations(session: Session, item_id: str) -> dict[str, list[str]]:
+    """Relation type → related item ids."""
+    data = _call(session.api.list_relations, session.project_id, item_id) or {}
+    return {kind: sorted(str(r.get("issue_id") or r.get("id")) for r in rows) for kind, rows in data.items()
+            if isinstance(rows, list) and rows}
+
+
+def create_item(session: Session, *, name: str, description_html: str, state: str, labels: list[str],
+                source: str, key: str, apply: bool) -> dict:
+    """Create a Plane-owned item once per key (external source and id: Plane answers 409 for a second create)."""
+    existing = item_by_external_id(session, source, key)
+    if existing:
+        return {"status": "unchanged", **existing}
+    if not apply:
+        return {"status": "would create", "ref": None, "title": name}
+    state_ids = {s["name"]: s["id"] for s in _call(session.api.list_states, session.project_id)}
+    label_ids = {lb["name"]: lb["id"] for lb in _call(session.api.list_labels, session.project_id)}
+    for label in labels:
+        if label not in label_ids:
+            label_ids[label] = _call(session.api.create_label, session.project_id, {"name": label})["id"]
+    body = {"name": name, "description_html": description_html, "external_source": source, "external_id": key,
+            "labels": [label_ids[lb] for lb in labels]}
+    if state in state_ids:
+        body["state"] = state_ids[state]
+    record = _call(session.api.create_work_item, session.project_id, body)
+    return {"status": "created", **_item(record, session.project)}
+
+
+def relate(session: Session, item_id: str, relation: str, other_ids: list[str]) -> None:
+    _call(session.api.create_relation, session.project_id, item_id, relation, other_ids)

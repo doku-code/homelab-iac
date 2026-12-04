@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Plane reconciliation of the program tasks: tasks/TASK-*.md with a `program` block → project HOMEL.
+"""Plane reconciliation of the program tasks: tasks/TASK-*.md with a `program` block → Program Management (HOMEL).
 
 Two modes (TASK-056, docs/guides/plane.md "Program tasks in Plane", ADR-022):
 
@@ -17,6 +17,11 @@ The desired document:
   dependencies (state_of, STATE_TABLE in the guide); labels `repo:*`, `milestone:*`, `workstream/<name>`;
   modules from `milestone` and `related_milestones`; `done_backed` = status completed and `harness check` clean.
   `stage:` labels are no longer written: the state carries the stage (stale ones are reported, never removed).
+- projects (services/plane/projects.yaml, plane_projects.py): the items live in the program project (HOMEL,
+  renamed "Program Management" by the reconciliation, identifier and ids kept); a task promoted from a Plane
+  item (`plane: PROJECT-n` in its frontmatter) stays in that item's project and is adopted there, never
+  recreated. Milestone modules exist in the program project only; a dependency on an item of another project is
+  reported (`cross_project`), not written.
 
 Ownership (PLANE_OWNERSHIP / --ownership): `git` (default until ADR-022's switch) sets state and priority from
 Git on every apply, as before; `plane` sets the priority only at creation and guards the state: people's
@@ -47,6 +52,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 _spec = importlib.util.spec_from_file_location("program_board", Path(__file__).resolve().parent / "program-board.py")
 program_board = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(program_board)
+import plane_projects  # noqa: E402
 
 # The fixed targets (also in the Makefile and the Windmill script; tests/plane-sync.py keeps them equal).
 PLANE_URL = "https://plane.doku-lab.net"
@@ -94,8 +100,10 @@ MODULE_STATUS = {"planned": "planned", "active": "in-progress", "blocked": "paus
 # The program block, in this order, as the item's metadata (workspace is a local path of the lead's machine: left out).
 METADATA_KEYS = ("repo", "stage", "agent", "branch", "pr", "ci", "artifacts", "blockers", "authorization")
 METADATA_DEFAULTS = {"stage": "planned", "ci": "none", "artifacts": [], "blockers": []}
-# The label namespaces this sync owns; `stage:` is retired (reported as stale, removed by the lead).
-LABEL_PREFIXES = ("repo:", "milestone:", "workstream/")
+# The label namespaces this sync owns: two prefixes and the `workstream` label group (its children, written
+# `workstream/<name>`); `stage:` is retired (reported as stale, removed by the lead).
+LABEL_PREFIXES = ("repo:", "milestone:")
+LABEL_GROUPS = ("workstream",)
 RETIRED_LABEL_PREFIXES = ("stage:",)
 OWNERSHIPS = {
     "git": {"state_policy": "own", "priority_policy": "own"},
@@ -262,9 +270,15 @@ def module_specs(root: Path) -> tuple[list[dict], dict[str, str], list[str]]:
     return specs, names, errors
 
 
-def build(root: Path, harness_clean: bool = False) -> tuple[dict, list[str]]:
-    """The desired document for root and the errors found (meaningful only without errors)."""
+def build(root: Path, harness_clean: bool = False, config: dict | None = None) -> tuple[dict, list[str]]:
+    """The desired document for root and the errors found (meaningful only without errors). An item promoted
+    from Plane carries `plane` (PROJECT-n): its project is checked against the projects configuration."""
     modules, module_names, errors = module_specs(root)
+    if config is None:
+        try:
+            config = plane_projects.load()
+        except plane_projects.ConfigError as error:
+            return {"states": [dict(s) for s in STATES], "modules": modules, "items": []}, errors + [str(error)]
     tasks, statuses = [], {}
     for path in sorted((root / "tasks").glob("TASK-*.md")):
         relative = path.relative_to(root).as_posix()
@@ -301,12 +315,40 @@ def build(root: Path, harness_clean: bool = False) -> tuple[dict, list[str]]:
     items = []
     for meta, path in sorted(checked, key=lambda t: task_number(t[0]["id"])):
         try:
-            items.append(item_of(meta, path, published, statuses, module_names, harness_clean))
-        except MappingError as error:
+            item = item_of(meta, path, published, statuses, module_names, harness_clean)
+            if meta.get("plane"):
+                project, _ = plane_projects.parse_ref(meta["plane"], config)
+                if project != config["program"] and item["modules"]:
+                    item["modules"] = []  # milestone modules exist in the program project only
+                item["plane"] = meta["plane"]
+            items.append(item)
+        except (MappingError, plane_projects.ConfigError) as error:
             errors.append(f"{meta['id']}: {error}")
     seen = collections.Counter(item["external_id"] for item in items)
     errors += [f"{tid}: task id used by {n} files" for tid, n in sorted(seen.items()) if n > 1]
+    errors += program_board.duplicate_refs([meta for meta, _ in tasks])
     return {"states": [dict(s) for s in STATES], "modules": modules, "items": items}, errors
+
+
+def project_of(item: dict, config: dict) -> str:
+    return plane_projects.parse_ref(item["plane"], config)[0] if item.get("plane") else config["program"]
+
+
+def split(document: dict, config: dict) -> tuple[dict[str, dict], list[dict]]:
+    """One document per project ({project: document}, the program project first) and the dependencies that
+    cross projects (reported, not written: cross-project relations are not verified)."""
+    program = config["program"]
+    where = {item["external_id"]: project_of(item, config) for item in document["items"]}
+    out: dict[str, dict] = {program: {"states": document["states"], "modules": document["modules"], "items": []}}
+    crossing = []
+    for item in document["items"]:
+        project = where[item["external_id"]]
+        kept = [d for d in item["blocked_by"] if where.get(d) == project]
+        crossing += [{"external_id": item["external_id"], "blocked_by": d, "project": where[d]}
+                     for d in item["blocked_by"] if d not in kept]
+        target = out.setdefault(project, {"states": document["states"], "modules": [], "items": []})
+        target["items"].append({**item, "blocked_by": kept})
+    return out, crossing
 
 
 def harness_check(root: Path) -> tuple[bool, str]:
@@ -324,7 +366,8 @@ def harness_check(root: Path) -> tuple[bool, str]:
 def policy(ownership: str, source: str = SOURCE) -> dict:
     if ownership not in OWNERSHIPS:
         raise MappingError(f"ownership must be one of {', '.join(OWNERSHIPS)}, not {ownership!r}")
-    return {"external_source": source, "owned_label_prefixes": list(LABEL_PREFIXES), **OWNERSHIPS[ownership],
+    return {"external_source": source, "owned_label_prefixes": list(LABEL_PREFIXES),
+            "owned_label_groups": list(LABEL_GROUPS), **OWNERSHIPS[ownership],
             "guard": GUARD if ownership == "plane" else None}
 
 
@@ -416,15 +459,30 @@ def main_reconcile(argv: list[str]) -> int:
         # unbacked. Refuse instead of reverting the whole board; the failing job makes it visible.
         return errors_out([f"harness check is not clean ({line}): Done cannot be judged"], "nothing sent to Plane")
     print(summary(document), file=sys.stderr)
+    config = plane_projects.load()
+    documents, crossing = split(document, config)
+    result = {"project": None, "states": {}, "adopted": [], "summary": {}, "operations": [], "drift": [],
+              "conflicts": [], "failures": []}
+    board: list[dict] = []
     try:
         session = plane_api.connect(args.url, args.workspace, args.project)
-        board = plane_api.read_board(session, args.source, ready_state=READY)
-        result = plane_api.reconcile(session, document, rules, apply=args.apply)
+        result["project"] = plane_api.rename_project(session, config["projects"][config["program"]]["name"], apply=args.apply)
+        for project, part in documents.items():
+            here = plane_api.project(session, project)
+            if not part["items"] and project != config["program"]:
+                continue
+            board += plane_api.read_board(here, args.source, ready_state=READY)
+            done = plane_api.reconcile(here, part, rules, apply=args.apply)
+            result["states"][project] = done["states"]
+            for key in ("adopted", "operations", "drift", "conflicts", "failures"):
+                result[key] += [{**entry, "project": project} if isinstance(entry, dict) else entry for entry in done[key]]
+            for op, n in done["summary"].items():
+                result["summary"][op] = result["summary"].get(op, 0) + n
     except (plane_api.Unreachable, plane_api.PlaneFailure) as error:
         return errors_out([str(error)], "reconciliation not completed")
     report = {"mode": "apply" if args.apply else "dry-run", "ownership": args.ownership, "harness_clean": clean,
               "items": len(document["items"]), "modules": len(document["modules"]), **result,
-              "stale_labels": stale_labels(board)}
+              "cross_project": crossing, "stale_labels": stale_labels(board)}
     text = json.dumps(report, indent=1, ensure_ascii=False) + "\n"
     sys.stdout.write(text)
     if args.report:

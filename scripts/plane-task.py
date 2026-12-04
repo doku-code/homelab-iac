@@ -44,6 +44,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
 import plane_api  # noqa: E402
+import plane_projects  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("plane_sync", HERE / "plane-sync.py")
 ps = importlib.util.module_from_spec(_spec)
@@ -52,6 +53,9 @@ _spec.loader.exec_module(ps)
 EXIT_OK, EXIT_ERROR, EXIT_USAGE, EXIT_REFUSED, EXIT_CONFLICT = 0, 1, 2, 3, 4
 RESULT_KEY = "plane_task"
 ALL_STATES = [s["name"] for s in ps.STATES]
+# The broker's mark for a worker's ready-for-review report: the state moves to Review only through `review`,
+# after the lead has verified (docs/guides/plane.md "Worker operations").
+READY_LABEL = "worker:ready"
 EVENTS = ("assign", "review", "ci", "integrate", "blocked", "release", "done")
 
 
@@ -90,6 +94,11 @@ def build_spec(args: argparse.Namespace, root: Path) -> dict:
     key = args.event_key or f"{tid}/{args.event}/{uuid.uuid4().hex[:12]}"
     spec = {"task": tid, "event": args.event, "event_key": key, "add_labels": [], "remove_labels": [],
             "remove_label_prefix": None, "release": False}
+    if task.get("plane"):  # promoted from a Plane item: the item stays in its own project
+        try:
+            spec["project"] = plane_projects.parse_ref(task["plane"], plane_projects.load())[0]
+        except plane_projects.ConfigError as error:
+            raise Refused(f"{tid}: {error}") from error
     agent = getattr(args, "agent", None)
     if agent is not None and not ps._LABEL_VALUE.match(agent):
         raise SystemExit(f"plane-task: --agent {agent!r} is not a worker slug")
@@ -98,8 +107,8 @@ def build_spec(args: argparse.Namespace, root: Path) -> dict:
         spec.update(to_state=ps.IMPLEMENTATION, expect_states=[ps.READY, ps.BLOCKED], add_labels=[f"agent:{agent}"],
                     comment=f"Assigned to agent `{agent}` (repository {repo}, branch `{branch}`).")
     elif args.event == "review":
-        spec.update(to_state=ps.REVIEW, expect_states=[ps.IMPLEMENTATION, ps.WAITING_CI],
-                    comment=f"Review: agent `{agent}` reported; the lead verifies.")
+        spec.update(to_state=ps.REVIEW, expect_states=[ps.IMPLEMENTATION, ps.WAITING_CI], remove_labels=[READY_LABEL],
+                    comment=f"Review: agent `{agent}` reported; the lead verified the report and reviews.")
     elif args.event == "ci":
         spec.update(to_state=ps.WAITING_CI, expect_states=[ps.IMPLEMENTATION, ps.REVIEW],
                     comment=f"Waiting for CI: {args.pr} at `{args.sha}`.")
@@ -111,13 +120,13 @@ def build_spec(args: argparse.Namespace, root: Path) -> dict:
         spec.update(to_state=ps.BLOCKED, expect_states=[s for s in ALL_STATES if s not in (ps.DONE, ps.CANCELLED)],
                     comment=f"Blocked: {args.reason}.{waiting} The agent slot is freed.")
         if agent:
-            spec["remove_labels"] = [f"agent:{agent}"]
+            spec["remove_labels"] = [f"agent:{agent}", READY_LABEL]
         else:
-            spec["remove_label_prefix"] = "agent:"
+            spec.update(remove_labels=[READY_LABEL], remove_label_prefix="agent:")
     elif args.event == "release":
         derived = ps.state_of(task, statuses)
         spec.update(to_state=derived, expect_states=[s for s in ALL_STATES if s not in (ps.DONE, ps.CANCELLED)],
-                    remove_labels=[f"agent:{agent}"], release=True,
+                    remove_labels=[f"agent:{agent}", READY_LABEL], release=True,
                     comment=f"Agent `{agent}` released; the state follows Git ({derived}).")
     elif args.event == "done":
         if task.get("status") != "completed":
@@ -134,6 +143,7 @@ def build_spec(args: argparse.Namespace, root: Path) -> dict:
 
 def run_spec(session, spec: dict, *, dry_run: bool, board: list | None = None) -> dict:
     """Run one transition spec; returns the adapter's result with `exit`."""
+    session = plane_api.project(session, spec.get("project") or ps.PLANE_PROJECT)
     remove = list(spec["remove_labels"])
     if spec.get("remove_label_prefix"):
         board = board if board is not None else plane_api.read_board(session, ps.SOURCE, ready_state=ps.READY)

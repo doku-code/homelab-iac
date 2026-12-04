@@ -50,8 +50,10 @@ def test_targets_and_policy():
                             ("PLANE_PROJECT", ps.PLANE_PROJECT), ("PLANE_SYNC_SOURCE", ps.SOURCE), ("PLANE_OWNERSHIP", "git")):
         assert f"\n{variable} := {value}\n" in MAKEFILE, f"{variable}: := so that the environment cannot retarget a run"
     assert ps.SOURCE == "homelab-iac/tasks", "namespaced, never changed after the first apply"
-    assert ps.LABEL_PREFIXES == ("repo:", "milestone:", "workstream/") and "stage:" in ps.RETIRED_LABEL_PREFIXES
+    assert ps.LABEL_PREFIXES == ("repo:", "milestone:") and "stage:" in ps.RETIRED_LABEL_PREFIXES
+    assert ps.LABEL_GROUPS == ("workstream",), "the workstream children are owned through their label group"
     git, plane = ps.policy("git"), ps.policy("plane")
+    assert git["owned_label_groups"] == plane["owned_label_groups"] == ["workstream"]
     assert (git["state_policy"], git["priority_policy"], git["guard"]) == ("own", "own", None), "today's behaviour"
     assert (plane["state_policy"], plane["priority_policy"]) == ("guarded", "create-only")
     assert plane["guard"] == {"people_states": ["Backlog", "Ready", "Blocked / Waiting for Approval", "Cancelled"],
@@ -344,7 +346,9 @@ def test_make_targets():
         result, _ = make("plane-sync-plan", environment=shell)
         assert result.returncode == 0, result.stderr
         assert json.loads(report.read_text())["ownership"] == "git"
-        assert fake_plane()["calls"][-5:-3] == [f"connect {ps.PLANE_URL} {ps.PLANE_WORKSPACE}", f"project {ps.PLANE_PROJECT}"], fake_plane()["calls"]
+        assert fake_plane()["calls"][-6:-4] == [f"connect {ps.PLANE_URL} {ps.PLANE_WORKSPACE}", f"project {ps.PLANE_PROJECT}"], fake_plane()["calls"]
+        renames = [c for c in fake_plane()["calls"] if c.startswith("update_project")]
+        assert renames == ["update_project {'name': 'Program Management'}"], "HOMEL renamed once, by the apply only"
         result, _ = make("plane-sync-plan", "PLANE_OWNERSHIP=plane")
         assert result.returncode == 0 and json.loads(report.read_text())["ownership"] == "plane", result.stderr
         result, _ = make("plane-sync-plan", "PLANE_PROJECT=OTHER")

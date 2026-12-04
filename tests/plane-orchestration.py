@@ -446,6 +446,8 @@ def test_windmill():
             root = target / "src" / "homelab-iac"
             shutil.copytree(FIXTURE, root)
             shutil.copytree(ROOT / "scripts", root / "scripts")
+            (root / "services/plane").mkdir(parents=True)
+            shutil.copy(ROOT / "services/plane/projects.yaml", root / "services/plane/projects.yaml")
             return root
 
         def install(root, lib):  # the pinned SDK: here, the fake (the script gives plane-sync a clean environment)
