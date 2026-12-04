@@ -27,11 +27,36 @@ The operator and the agents have a working Plane instance that survives restarts
 ## Acceptance criteria
 
 - [ ] Chart and versions pinned; components and resources fit the cluster's memory headroom (measured before and after)
-- [ ] Database on the shared PostgreSQL (role, database, TLS) or the documented reason it cannot be
-- [ ] Cache, RabbitMQ and object storage placement decided and recorded with persistence
-- [ ] Name and route through Traefik; supported CE sign-in; Authentik entry only if CE supports it (ADR-017 exception otherwise)
-- [ ] Backup of database and object storage taken and a restore test recorded
-- [ ] Offline test for the manifests
+  — pinned and sized (1.6 GiB requested); the measurement on the cluster is still to be done
+- [x] Database on the shared PostgreSQL (role, database, TLS) or the documented reason it cannot be
+- [x] Cache, RabbitMQ and object storage placement decided and recorded with persistence
+- [x] Name and route through Traefik; supported CE sign-in; Authentik entry only if CE supports it (ADR-017 exception otherwise)
+- [ ] Backup of database and object storage taken and a restore test recorded — procedure in the guide, not run
+- [x] Offline test for the manifests
+
+## Design (implementation 2026-12-04)
+
+Guide: [Plane](/docs/guides/plane).
+
+- `services/argocd/apps/plane.yaml` has one source, `services/plane`: its kustomization renders chart `plane-ce`
+  1.9.2 (`planeVersion: v1.5.1`) and applies patches, as Phase did before TASK-043. Mechanism for the migrator:
+  kustomize patches give the chart's two Jobs (`plane-api-migrate-1`, `plane-minio-bucket-1`) the annotations
+  `argocd.argoproj.io/hook: Sync` and `hook-delete-policy: BeforeHookCreation`; the chart's `api.annotations` would
+  also mark the api Deployment, so a values-only route was not possible.
+- Shared PostgreSQL: `plane` in `ansible/vars/postgresql-apps.yml`; `DATABASE_URL` with `sslmode=require`, built by
+  `make plane-secrets` into the Secret `plane-app-env` (`app_env_existingSecret`). All five Secrets are existing
+  Secrets; `env.requireExplicitSecrets: true` with empty keys in Git; the chart renders no Secret.
+- Valkey and RabbitMQ bundled on `local-path` (transient), MinIO bundled on `nvme-shared` (10 GiB). No Garage.
+- Review round 1: the bucket Job's script is replaced (waits for MinIO, `mc mb --ignore-existing`,
+  `mc anonymous set none`, fails on error; the chart granted anonymous download and always exited 0); both hook
+  Jobs are bounded (`activeDeadlineSeconds: 900`); network policies deny ingress except within the namespace and
+  from Traefik to web/space/admin/live:3000, api:8000, MinIO:9000. Celery concurrency is not configurable in Plane or
+  the chart: checked after deployment (guide).
+- Route: the chart's IngressRoute on `websecure`, patched with `tls: {}` and the `admin-lan` middleware on every
+  path; DNS `plane.doku-lab.net` answers 192.168.0.45.
+- **Exception to ADR-017**: Plane CE has no OIDC or SAML (paid plans), so local Plane accounts only, no blueprint,
+  no forward-auth; LAN-only route instead. The first administrator signs up at `/god-mode/` (operator's step).
+- Not added: a Homepage card (no test or rule requires it for a new service).
 
 ## Verification
 
@@ -41,13 +66,19 @@ Commands are fixed when the work is assigned; the release and consumer checks ar
 
 | Test file | Covers | Command | Result |
 |-----------|--------|---------|--------|
-| | | | not run |
+| tests/plane.py | pins, replicas, resources (≤ 2 GiB requested), no Secret or public default key, Secrets by reference, Sync hooks, route (websecure, TLS store, LAN only), storage classes, `make plane-secrets` against a stand-in kubectl (database URL with sslmode=require, nothing printed), guards | `.venv/bin/python tests/plane.py` | PASS 2026-12-04 |
+| tests/argocd.py | application, project namespace, chart pin in the Makefile | `.venv/bin/python tests/argocd.py` | PASS 2026-12-04 |
 
 ## Evidence
 
 | Check | Result | Reference (commit / output / doc) | Date |
 |-------|--------|-----------------------------------|------|
-| | not verified | | |
+| Independent review (review-055) | no blocking; 4 should-fix (anonymous bucket listing, unbounded hook Jobs, bucket Job succeeding on failure, Valkey reachable from any pod) and 4 nits; fixed in 39fdcdb..882f8f8 (bucket without anonymous policy, activeDeadlineSeconds, NetworkPolicies, guide) | review report | 2026-12-04 |
+| Lead verification (integration with main, as claude-worker) | 18 offline tests pass (plane, renovate, argocd, postgresql, dns, edge, authentik, …); check-quality PASS; harness check 0 errors; docs maps not stale; Ansible syntax OK; Traefik runs in kube-system on the pod network and Cilium enforces NetworkPolicy (read-only check) | integrate/task-055 | 2026-12-04 |
+| Offline render and Make targets | PASS | `tests/plane.py` (worker, 2026-12-04) | 2026-12-04 |
+| Deployment, memory measured before and after | not verified | lead: `make plane-deploy` | |
+| First administrator | not verified | operator's step | |
+| Backup and restore test | not verified | procedure in docs/guides/plane.md | |
 
 ## Completion summary
 
