@@ -7,8 +7,11 @@
   apply [app…]   make TrueNAS match the files (TRUENAS_APPS_APPROVED=yes); an app is redeployed when it changes
 
 A file describes either a custom app (kind: custom, a Compose project) or a catalog app (kind: catalog, its
-catalog version and the values of its form). Installing or deleting an app is not done here: an app that has no
-file is reported and left alone. Placeholders are filled from the environment (scripts/secrets.py run /truenas).
+catalog version and the values of its form). An app that has no file is reported and left alone; nothing is ever
+deleted. An app that has a file but is not installed is shown by plan as "would install" (with a check of the host
+paths it mounts) and installed by apply only when its name is also in TRUENAS_APPS_INSTALL (TASK-068).
+Placeholders are filled from the environment: the store path /truenas, or the one a file names in `secrets`
+(scripts/secrets.py run /truenas /garage -- …); export writes an app's secrets back to that path.
 Environment: TRUENAS_API_KEY, TRUENAS_URL and TRUENAS_VERIFY as for services/observability/truenas-exporter.py.
 """
 import importlib.util
@@ -24,6 +27,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 APPS = ROOT / "services/truenas/apps"
+DEFAULT_STORE = "/truenas"
 SECRET_NAME = re.compile(r"key|pass|secret|token|claim|credential", re.I)
 PLACEHOLDER = re.compile(r"\$\{([A-Z][A-Z0-9_]*)\}")
 
@@ -130,13 +134,64 @@ def body(document):
     return document["compose"] if document["kind"] == "custom" else document["values"]
 
 
+def store(document):
+    return document.get("secrets", DEFAULT_STORE)
+
+
+def host_paths(value):
+    """The host paths an app mounts: `path` of a host_path_config (catalog form) or the source of a Compose volume."""
+    if isinstance(value, dict):
+        if isinstance(value.get("host_path_config"), dict):
+            config = value["host_path_config"]
+            path = config.get("path") or (config.get("acl") or {}).get("path")
+            if path:
+                yield path
+        for key, item in value.items():
+            if key == "volumes" and isinstance(item, list):
+                yield from (v.split(":", 1)[0] for v in item if isinstance(v, str) and v.startswith("/mnt/"))
+            else:
+                yield from host_paths(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from host_paths(item)
+
+
+def install_payload(name, document, wanted):
+    if document["kind"] == "custom":
+        return {"app_name": name, "custom_app": True, "custom_compose_config": wanted}
+    return {"app_name": name, "custom_app": False, "catalog_app": document.get("app", name), "train": document["train"],
+            "version": document["version"], "values": wanted}
+
+
+def missing_paths(session, document):
+    """Host paths that TrueNAS does not report as a directory, with the reason."""
+    found = []
+    for path in sorted(set(host_paths(body(document)))):
+        try:
+            state = session.call("filesystem.stat", path)
+        except RuntimeError as error:
+            found.append((path, str(error)))
+            continue
+        if state.get("type") != "DIRECTORY":
+            found.append((path, f"is a {state.get('type')}, not a directory"))
+    return found
+
+
 def compare(session, documents):
+    """Prints the plan; returns (changes, installs): name -> (wanted, changed, version), name -> (wanted, problems)."""
     apps = {app["name"]: app for app in session.call("app.query")}
-    changes, missing = {}, set()
+    changes, installs, missing = {}, {}, set()
     for name, document in documents.items():
-        if name not in apps:
-            die(f"{name}: not installed on TrueNAS; installing an app is done in its interface, then exported")
         wanted = render(body(document), missing)
+        if name not in apps:
+            problems = missing_paths(session, document)
+            what = (f"{document['train']} catalog app {document.get('app', name)} {document['version']}"
+                    if document["kind"] == "catalog" else "custom app")
+            print(f"{name}: would install ({what})")
+            for path, reason in problems:
+                print(f"  host path {path}: {reason}")
+            installs[name] = (wanted, problems)
+            continue
         found = list(differences(wanted, live_config(session, name)))
         version = None
         if document["kind"] == "catalog" and document["version"] != apps[name]["version"]:
@@ -152,8 +207,9 @@ def compare(session, documents):
     for name in sorted(set(apps) - {path.stem for path in APPS.glob("*.yaml")}):
         print(f"{name}: runs on TrueNAS without a file here (left alone)")
     if missing:
-        die(f"not in the environment: {', '.join(sorted(missing))} (store path /truenas)")
-    return changes
+        paths = sorted({store(document) for document in documents.values() if placeholders(body(document)) & missing})
+        die(f"not in the environment: {', '.join(sorted(missing))} (store path {' '.join(paths)})")
+    return changes, installs
 
 
 def wait(session, job, what):
@@ -176,31 +232,53 @@ def cmd_export(names):
     found = {}
     config = extract_secrets(name, live_config(session, name), found=found)
     session.close()
+    existing = yaml.safe_load((APPS / f"{name}.yaml").read_text()) if (APPS / f"{name}.yaml").exists() else {}
     if app["custom_app"]:
         document = {"name": name, "kind": "custom", "compose": config}
     else:
         document = {"name": name, "kind": "catalog", "train": app["metadata"]["train"], "version": app["version"], "values": config}
+    if "secrets" in existing:
+        document["secrets"] = existing["secrets"]
+    path = store(document)
     APPS.mkdir(parents=True, exist_ok=True)
     (APPS / f"{name}.yaml").write_text(yaml.safe_dump(document, sort_keys=False, width=110))
     if found:
         lines = "".join(f"{key}={value}\n" for key, value in sorted(found.items()))
-        subprocess.run([str(ROOT / "scripts/secrets.py"), "set", "/truenas"], input=lines, text=True, check=True, stdout=subprocess.DEVNULL)
-    print(f"{name}: written to {(APPS / (name + '.yaml')).relative_to(ROOT)}; in the store: {', '.join(sorted(found)) or 'nothing'}")
+        subprocess.run([str(ROOT / "scripts/secrets.py"), "set", path], input=lines, text=True, check=True, stdout=subprocess.DEVNULL)
+    print(f"{name}: written to {(APPS / (name + '.yaml')).relative_to(ROOT)}; in the store ({path}): {', '.join(sorted(found)) or 'nothing'}")
 
 
 def cmd_plan(names):
     session = connect()
-    changes = compare(session, load(names))
+    changes, installs = compare(session, load(names))
     session.close()
-    sys.exit(2 if changes else 0)
+    sys.exit(2 if changes or installs else 0)
+
+
+def install_names():
+    return set(os.environ.get("TRUENAS_APPS_INSTALL", "").replace(",", " ").split())
 
 
 def cmd_apply(names):
     if os.environ.get("TRUENAS_APPS_APPROVED") != "yes":
         die("read the plan first, then approve with TRUENAS_APPS_APPROVED=yes")
-    session = connect()
+    allowed = install_names()
     documents = load(names)
-    for name, (wanted, changed, version) in compare(session, documents).items():
+    if allowed - set(documents):
+        die(f"TRUENAS_APPS_INSTALL names {', '.join(sorted(allowed - set(documents)))}: no file selected for it")
+    session = connect()
+    changes, installs = compare(session, documents)
+    if allowed - set(installs):
+        die(f"TRUENAS_APPS_INSTALL names {', '.join(sorted(allowed - set(installs)))}: already installed, nothing to install")
+    for name, (wanted, problems) in installs.items():
+        if name not in allowed:
+            print(f"{name}: not installed; left alone (install it with TRUENAS_APPS_INSTALL={name} beside the approval)")
+            continue
+        if problems:
+            die(f"{name}: not installed: {len(problems)} host path(s) missing or unusable (above); create them first")
+        wait(session, session.call("app.create", install_payload(name, documents[name], wanted)), f"{name}: install")
+        print(f"{name}: installed")
+    for name, (wanted, changed, version) in changes.items():
         if version:
             wait(session, session.call("app.upgrade", name, {"app_version": version[1]}), f"{name}: upgrade")
             print(f"{name}: catalog version {version[1]}")
@@ -208,9 +286,9 @@ def cmd_apply(names):
             payload = {"custom_compose_config": wanted} if documents[name]["kind"] == "custom" else {"values": wanted}
             wait(session, session.call("app.update", name, payload), f"{name}: update")
             print(f"{name}: updated")
-    left = compare(session, documents)
+    left, not_installed = compare(session, documents)
     session.close()
-    sys.exit(1 if left else 0)
+    sys.exit(1 if left or set(not_installed) & allowed else 0)
 
 
 if __name__ == "__main__":

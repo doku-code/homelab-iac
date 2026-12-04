@@ -2,7 +2,6 @@
 # tests/data-services.py: an entry is the (service, component) under which the scanner finds the central instance
 # (the Ansible role, the directory under services/ or the TrueNAS app). The full inventory, with every consumer,
 # is docs/architecture/data-services.md.
-# Garage (TASK-068) adds its entry in the change that deploys it: an entry nothing deploys yet fails the test.
 centralized:
   - service: patroni_postgresql
     component: postgresql
@@ -10,3 +9,9 @@ centralized:
   - service: patroni_postgresql
     component: etcd
     instance: Patroni's consensus store on pg-01..03, internal to the PostgreSQL cluster; not offered to applications
+  - service: garage
+    component: object-storage
+    instance: >-
+      Garage v2.6.0 (TrueNAS community app, services/truenas/apps/garage.yaml) at https://s3.doku-lab.net, path style,
+      region garage; a bucket and a key per consumer (services/garage/buckets.yaml, scripts/garage-buckets.py), the
+      key in the consumer's store path
