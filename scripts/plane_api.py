@@ -86,6 +86,21 @@ def connect(url: str, workspace: str, project: str) -> Session:
     return Session(api=api, project_id=str(record["id"]), project=project)
 
 
+def group_labels(items: list[dict], groups) -> list[dict]:
+    """The setup spec of the owned label groups: each group, and as its children the labels `<group>/<name>` the
+    items carry."""
+    spec = []
+    for group in groups:
+        children = sorted({lb for item in items for lb in item.get("labels") or () if lb.startswith(f"{group}/")})
+        spec += [{"name": group}] + [{"name": lb, "parent": group} for lb in children]
+    return spec
+
+
+def _setup_dict(value: Any) -> dict:
+    """A SetupPlan or SetupResult (doku-plane-setup/1) as a plain dict."""
+    return _plain(value.to_dict() if hasattr(value, "to_dict") else value)
+
+
 def _plain(value: Any) -> Any:
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
         return {k: _plain(v) for k, v in dataclasses.asdict(value).items()}
@@ -172,7 +187,11 @@ def reconcile(session: Session, document: dict, policy: dict, *, apply: bool) ->
     {external_source, owned_label_prefixes, owned_label_groups, state_policy own|guarded, priority_policy
     own|create-only, guard}.
 
-    States are ensured first (renames keep their ids). Items carrying `plane` (a promoted Plane item, PROJECT-n)
+    Setup first: the states (renames keep their ids) and the owned label groups with the children the items use
+    (`workstream` and `workstream/<name>`: the SDK owns a group's label only when its parent is the group, and never
+    creates a label outside its prefixes). Setup failures of an applied run, and setup problems, are in `failed`
+    (op `setup:<kind>`). In a dry run, the sync's "label does not exist" problems for labels the setup would create
+    are dropped: the apply creates them first. Items carrying `plane` (a promoted Plane item, PROJECT-n)
     whose external id is not on the board yet are adopted first: the existing item gets the external source and
     id, it is never recreated. Then the items are planned with the SDK's sync; module membership is managed only
     inside the document's modules. Returns {states, adopted, summary, operations, drift, conflicts, failed}: `failed`
@@ -192,7 +211,9 @@ def reconcile(session: Session, document: dict, policy: dict, *, apply: bool) ->
             state_policy=policy["state_policy"], priority_policy=policy["priority_policy"],
             guard=dp.StateGuard.from_dict(guard) if guard is not None else None, remove_relations=False)
         options.validate(items)
-        states = dp.ensure_states(session.api, session.project_id, document["states"], dry_run=not apply)
+        states = _setup_dict(dp.ensure_states(session.api, session.project_id, document["states"], dry_run=not apply))
+        labels = _setup_dict(dp.ensure_labels(session.api, session.project_id, group_labels(desired, options.owned_label_groups),
+                                              dry_run=not apply))
         live = dp.read_live(session.api, session.project_id, items, options)
         plan = dp.compute_plan(items, live, options)
         result = dp.apply_plan(session.api, items, live, plan, options) if apply else None
@@ -205,14 +226,21 @@ def reconcile(session: Session, document: dict, policy: dict, *, apply: bool) ->
     for what, data in (("plan", planned), ("apply", applied)):
         if data and data.get("format") != FORMATS[what]:
             raise PlaneFailure(f"doku-plane {what} output format {data.get('format')} is not {FORMATS[what]}")
+    setup_failed = [{**entry, "op": f"setup:{entry.get('op') or entry.get('kind')}"}
+                    for data in (states, labels) for entry in (data.get("failed") or data.get("problems") or [])]
+    failed = applied.get("failed", []) if result is not None else planned.get("problems", [])
+    if result is None:
+        coming = {op.get("name") for op in labels.get("operations", []) if op.get("op") == "create_label"}
+        failed = [p for p in failed if not (p.get("op") == "label" and p.get("name") in coming)]
     return {
-        "states": _plain(states),
+        "states": states,
+        "labels": labels,
         "adopted": adopted,
         "summary": planned.get("summary", {}),
         "operations": planned.get("operations", []),
         "drift": planned.get("drift", []),
         "conflicts": applied.get("conflicts", []) if result is not None else planned.get("conflicts", []),
-        "failed": applied.get("failed", []) if result is not None else planned.get("problems", []),
+        "failed": setup_failed + failed,
     }
 
 

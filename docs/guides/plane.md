@@ -223,7 +223,10 @@ Membership is managed only inside these modules; modules people create are never
 **Workstreams** are the label group `workstream` with one child label per workstream a task uses:
 Infrastructure, Automation SDK, Engineering Platform, Operational Workflows, Observability, Security and Recovery,
 Experiments, Home Services. A task names exactly one in `program.workstream`, spelled exactly so
-(`make program-board-check` rejects anything else). A task without one is not yet triaged.
+(`make program-board-check` rejects anything else). A task without one is not yet triaged. The reconciliation
+creates the group and its children (`workstream/<name>`, parent `workstream`) in its setup step before syncing: the
+SDK owns a label of a group only through its parent and never creates one outside its prefixes. A setup write Plane
+refuses (states or labels) is reported under `failed` (op `setup:…`) and fails an applied run.
 
 **`stage:` labels are retired**: the state carries the stage. Leftover `stage:` labels are reported
 (`stale_labels` in the reconciliation, a note on the board) and never removed by the sync; the lead removes them.

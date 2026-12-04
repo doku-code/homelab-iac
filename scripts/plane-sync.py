@@ -508,7 +508,7 @@ def main_reconcile(argv: list[str]) -> int:
     print(summary(document), file=sys.stderr)
     config = plane_projects.load()
     documents, crossing = split(document, config)
-    result = {"project": None, "states": {}, "adopted": [], "summary": {}, "operations": [], "drift": [],
+    result = {"project": None, "states": {}, "labels": {}, "adopted": [], "summary": {}, "operations": [], "drift": [],
               "conflicts": [], "failed": []}
     board: list[dict] = []
     held = contextlib.ExitStack()
@@ -526,6 +526,7 @@ def main_reconcile(argv: list[str]) -> int:
             board += plane_api.read_board(here, args.source, ready_state=READY)
             done = plane_api.reconcile(here, part, rules, apply=args.apply)
             result["states"][project] = done["states"]
+            result["labels"][project] = done["labels"]
             for key in ("adopted", "operations", "drift", "conflicts", "failed"):
                 result[key] += [{**entry, "project": project} if isinstance(entry, dict) else entry for entry in done[key]]
             for op, n in done["summary"].items():

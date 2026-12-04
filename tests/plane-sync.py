@@ -408,7 +408,9 @@ def test_make_targets():
         result, _ = make("plane-sync-plan", environment=shell)
         assert result.returncode == 0, result.stderr
         assert json.loads(report.read_text())["ownership"] == "git"
-        assert fake_plane()["calls"][-6:-4] == [f"connect {ps.PLANE_URL} {ps.PLANE_WORKSPACE}", f"project {ps.PLANE_PROJECT}"], fake_plane()["calls"]
+        sent = fake_plane()["calls"]
+        last = max(i for i, c in enumerate(sent) if c.startswith("connect "))
+        assert sent[last:last + 2] == [f"connect {ps.PLANE_URL} {ps.PLANE_WORKSPACE}", f"project {ps.PLANE_PROJECT}"], sent
         renames = [c for c in fake_plane()["calls"] if c.startswith("update_project")]
         assert renames == ["update_project {'name': 'Program Management'}"], "HOMEL renamed once, by the apply only"
         result, _ = make("plane-sync-plan", "PLANE_OWNERSHIP=plane")

@@ -142,6 +142,16 @@ def test_reconcile():
     assert set(plane["modules"]) == {"M017 Engineering infrastructure", "M018 Automation SDK foundation", "M019 First operational workflow"}
     assert w.item("TASK-901")["modules"] == ["M017 Engineering infrastructure", "M018 Automation SDK foundation"]
     assert "workstream/Automation SDK" in w.item("TASK-901")["labels"]
+    # The owned label group exists with the children the items use (the SDK owns a group's label only via its parent).
+    parents = w.plane()["label_parents"]
+    assert parents["workstream"] is None and parents["workstream/Automation SDK"] == "workstream", parents
+    # A setup write Plane refuses fails an applied run (exit 1) and is reported under failed (op setup:...).
+    w.edit(lambda s: s.update(setup_fail=True) or s["label_parents"].update({"workstream/Automation SDK": None}))
+    result, report = w.sync("--apply")
+    assert result.returncode == 1 and [f["op"] for f in report["failed"]] == ["setup:update_label"], report["failed"]
+    w.edit(lambda s: s.update(setup_fail=False))
+    result, report = w.sync("--apply")
+    assert result.returncode == 0 and report["failed"] == [], result.stderr
 
     # People work in Plane: a priority, a planning state, an event state, a Done Git does not back, a label and a
     # module of their own, and a leftover stage: label.

@@ -295,6 +295,36 @@ def ensure_states(api: Plane, project_id: str, spec: list, *, dry_run: bool = Fa
     return out
 
 
+def ensure_labels(api: Plane, project_id: str, spec: list, *, dry_run: bool = False) -> dict:
+    """Labels and label groups (one level), created when missing, parent updated; `label_parents` holds each
+    label's group. `"setup_fail": true` fails every write."""
+    store = load()
+    call(store, "ensure_labels")
+    parents = store.setdefault("label_parents", {})
+    ops, failed = [], []
+    for wanted in spec:
+        name, parent = wanted["name"], wanted.get("parent")
+        exists = name in store["label_defs"]
+        if exists and parents.get(name) == parent:
+            continue
+        op = {"op": "update_label" if exists else "create_label", "name": name, "parent": parent}
+        ops.append(op)
+        if dry_run:
+            continue
+        if store.get("setup_fail"):
+            failed.append({"kind": "label", "name": name, "op": op["op"], "status": 400, "reason": "injected"})
+            continue
+        if not exists:
+            store["label_defs"].append(name)
+        parents[name] = parent
+    save(store)
+    if dry_run:
+        return {"format": "doku-plane-setup/1", "mode": "plan", "operations": ops, "problems": []}
+    done = {f["name"] for f in failed}
+    return {"format": "doku-plane-setup/1", "mode": "apply", "operations": ops,
+            "applied": [o for o in ops if o["name"] not in done], "failed": failed}
+
+
 def read_live(api: Plane, project_id: str, items: ItemsFile, options: SyncOptions) -> dict:
     store = load()
     call(store, "read_live")
