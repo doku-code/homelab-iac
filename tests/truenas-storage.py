@@ -300,8 +300,39 @@ def main():
     makefile = (ROOT / "Makefile").read_text()
     assert 'test "$(TRUENAS_STORAGE_APPROVED)" = yes' in makefile and "truenas-storage.py plan" in makefile
     assert "make truenas-storage-check" in (ROOT / ".forgejo/workflows/validate.yml").read_text()
+
+    # Capacity: the exporter publishes used and quota of every dataset with a quota, at any depth, for the alerts.
+    exporter_spec = importlib.util.spec_from_file_location("truenas_exporter", ROOT / "services/observability/truenas-exporter.py")
+    exporter = importlib.util.module_from_spec(exporter_spec)
+    exporter_spec.loader.exec_module(exporter)
+    nas = today()
+    run(storage.cmd_apply, nas, document)
+    nas.datasets["backup-pool/garage/data"]["used"] = prop(100 * GiB)
+    answers = {"system.info": {"version": "TrueNAS-25.10.7"}, "disk.query": [], "disk.temperatures": {}, "app.query": [], "alert.list": []}
+
+    class Read:
+        def call(self, method, *params):
+            if method == "pool.dataset.query":
+                assert params[1]["extra"]["properties"] == ["used", "available", "quota"], params
+                return nas.call(method, [], {"extra": {"flat": True}})
+            if method == "pool.query":
+                return [{**pool, "status": "ONLINE", "size": 0} for pool in nas.call(method)]
+            return answers[method]
+
+        def close(self):
+            pass
+
+    exporter.connect = Read
+    lines = [line for line in exporter.collect() if not line.startswith("#")]
+    assert f'truenas_dataset_quota_bytes{{dataset="backup-pool/garage/data"}} {float(120 * GiB)}' in lines, lines
+    assert f'truenas_dataset_used_bytes{{dataset="backup-pool/garage/data"}} {float(100 * GiB)}' in lines
+    assert 'truenas_dataset_available_bytes{dataset="backup-pool"} ' + str(float(899 * GiB)) in lines
+    assert {line.split('"')[1] for line in lines if line.startswith("truenas_dataset_quota_bytes")} == {
+        "backup-pool/media", "backup-pool/garage/data", "backup-pool/garage/meta"}, "only datasets with a quota"
+    assert not any('"apps-pool/apps/forgejo"' in line for line in lines), "deeper datasets without a quota stay out"
     print("PASS: allocation as decided, plan, create, update, idempotent re-read; shrink, quota below usage, block size,"
-          " type, unknown pool, orphan and duplicate share refused before any write; nothing deleted; apply gated")
+          " type, unknown pool, orphan and duplicate share refused before any write; nothing deleted; apply gated;"
+          " used and quota exported for every dataset with a quota")
 
 
 if __name__ == "__main__":
