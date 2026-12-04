@@ -117,6 +117,38 @@ def check_fetch():
         assert git("rev-parse", "refs/remotes/worker/one", cwd=lead) == worker_head
 
 
+def check_role_check_mode():
+    """--check runs through: every read a later task depends on runs in check mode (check_mode: false, changed_when:
+    false); every task that acts (starts a unit, installs) is skipped in check mode, and nothing consumes its result
+    there; tasks reading what a first apply has not created yet are guarded."""
+    def walk(tasks, guards=()):
+        for task in tasks:
+            own = guards + ((str(task["when"]),) if "when" in task else ())
+            yield task, own
+            for key in ("block", "always", "rescue"):
+                if key in task:
+                    yield from walk(task[key], own)
+    acting = {"Install the worker's missing tools", "Start a sandboxed unit as the gate",
+              "Prove the gate's network rules are enforced"}
+    seen = set()
+    for name in ("main.yml", "merge_gate.yml", "merge_gate_tool.yml"):
+        for task, guards in walk(yaml.safe_load((ROLE / "tasks" / name).read_text())):
+            module = next((k for k in task if k in ("ansible.builtin.command", "ansible.builtin.shell", "ansible.builtin.getent")), None)
+            if module is None:
+                continue
+            seen.add(task["name"])
+            if task["name"] in acting:
+                assert any("not ansible_check_mode" in g for g in guards), f"{name}: {task['name']} must be skipped in check mode"
+            else:
+                assert task.get("check_mode") is False and task.get("changed_when") is False, \
+                    f"{name}: the read {task['name']!r} must run in check mode with changed_when: false"
+    assert acting <= seen and {"Read the worker's groups", "Read the worker's sudo rights", "Read the gate's groups",
+                               "Read the gate's sudo rights"} <= seen
+    tasks = {t["name"]: t for t in yaml.safe_load((ROLE / "tasks/main.yml").read_text())}
+    assert "agent_worker_account_exists" in tasks["Require no privileged group and no sudo right"]["when"]
+    assert "agent_worker_account_exists" in tasks["Find the worker's declared tools that are not installed yet"]["when"]
+
+
 def main():
     defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
     tasks = yaml.safe_load((ROLE / "tasks/main.yml").read_text())
@@ -222,6 +254,7 @@ def main():
         assert configs().returncode == 0
 
     check_fetch()
+    check_role_check_mode()
 
     # Make: configure is approval-gated; the probe is a separate target.
     make = (ROOT / "Makefile").read_text()

@@ -59,20 +59,38 @@
       - agent_worker_lead_home.stat.gr_name != agent_worker_group
     fail_msg: The lead's home must not be readable or traversable by other users (chmod o-rwx), or the worker reaches its credentials.
 
+# Reads run in check mode too (check_mode: false, changed_when: false): later tasks depend on them. On a first apply
+# in check mode the account does not exist yet, so what needs it is skipped.
+- name: Look up the worker account
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ agent_worker_user }}"
+    fail_key: false
+  check_mode: false
+  changed_when: false
+
+- name: Note whether the worker account exists
+  ansible.builtin.set_fact:
+    agent_worker_account_exists: "{{ ansible_facts.getent_passwd[agent_worker_user] is not none }}"
+
 - name: Read the worker's groups
   ansible.builtin.command:
     argv: [id, -nG, "{{ agent_worker_user }}"]
   register: agent_worker_groups
+  check_mode: false
   changed_when: false
+  failed_when: agent_worker_groups.rc != 0 and agent_worker_account_exists
 
 - name: Read the worker's sudo rights
   ansible.builtin.command:
     argv: [sudo, -n, -l, -U, "{{ agent_worker_user }}"]
   register: agent_worker_sudo
+  check_mode: false
   changed_when: false
   failed_when: false
 
 - name: Require no privileged group and no sudo right
+  when: not ansible_check_mode or agent_worker_account_exists
   ansible.builtin.assert:
     that:
       - agent_worker_groups.stdout.split() | intersect(agent_worker_forbidden_groups) | length == 0
@@ -165,8 +183,16 @@
   environment:
     HOME: "/home/{{ agent_worker_user }}"
   register: agent_worker_mise_missing
+  check_mode: false
   changed_when: false
   failed_when: agent_worker_mise_missing.rc not in [0, 1]
+  when: not ansible_check_mode or agent_worker_account_exists
+
+- name: Report what check mode would install for the worker
+  ansible.builtin.debug:
+    msg: "{{ 'would install the worker tools mise reports missing' if (agent_worker_mise_missing.rc | default(1)) == 1
+             else 'the worker tools are installed' }}"
+  when: ansible_check_mode
 
 - name: Install the worker's missing tools
   become: true
@@ -177,7 +203,7 @@
   environment:
     HOME: "/home/{{ agent_worker_user }}"
   changed_when: true
-  when: agent_worker_mise_missing.rc == 1
+  when: not ansible_check_mode and agent_worker_mise_missing.rc == 1
 
 - name: Set up the merge gate's account, directories and pinned tools (TASK-064)
   ansible.builtin.import_tasks: merge_gate.yml

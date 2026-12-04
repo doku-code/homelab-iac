@@ -39,6 +39,7 @@
     key: "{{ agent_gate_user }}"
     fail_key: false
   check_mode: false
+  changed_when: false
 
 - name: Report what check mode skips because the gate's group does not exist yet
   ansible.builtin.debug:
@@ -171,13 +172,22 @@
   check_mode: false
   failed_when: false
 
+- name: Look up the gate account
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ agent_gate_user }}"
+    fail_key: false
+  check_mode: false
+  changed_when: false
+
+# Checked in check mode too once the account exists (not on a first apply, where check mode created nothing).
 - name: Require the gate in its own group only, with no sudo right
   ansible.builtin.assert:
     that:
       - agent_gate_groups.stdout.split() == [agent_gate_user]
       - "'is not allowed to run sudo' in agent_gate_sudo.stdout"
     fail_msg: "{{ agent_gate_user }} must be in its own group only (not {{ agent_worker_group }}) and have no sudo entry."
-  when: not ansible_check_mode
+  when: not ansible_check_mode or ansible_facts.getent_passwd[agent_gate_user] is not none
 
 # The same unit properties lead-integrate.sh uses (the names are checked by this systemd), with a run directory of its
 # own as the only writable path, running only `id -un`; the directory is removed afterwards.
