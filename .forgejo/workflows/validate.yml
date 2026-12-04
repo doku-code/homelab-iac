@@ -246,6 +246,10 @@ jobs:
       - name: Validate OpenTofu root terraform/stacks/home-assistant, its image and network scripts and Make guards offline
         run: make home-assistant-check
 
+      # Offline only: mocked provider, no backend, no Proxmox credentials, no NAS.
+      - name: Validate OpenTofu root terraform/stacks/pve-media, the media-datastore module and the media audit offline
+        run: make pve-media-check
+
       - name: Validate monitoring Compose configuration
         run: docker-compose -f services/monitoring/compose.yml config --quiet
 

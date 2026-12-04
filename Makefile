@@ -1617,6 +1617,58 @@ home-assistant-config-status:
 	@$(VENV)/bin/python scripts/home-assistant-config.py status
 
 # ─────────────────────────────────────────────
+# Shared installation media (TASK-067): the cluster-wide NFS storage `media` (TrueNAS backup-pool/media) and the one
+# copy of every image the roots install from, OpenTofu root terraform/stacks/pve-media. Guide:
+# docs/guides/proxmox-installation-media.md. The API token needs storage privileges the current one lacks (guide).
+#   make pve-media-check                                                       offline: fmt, validate, mocked tests
+#   scripts/secrets.py run /pve-management -- make pve-media-plan MGMT_INPUT_SOURCE=env PVE_MEDIA_NEW_STATE=yes
+#   scripts/secrets.py run /pve-management -- make pve-media-apply MGMT_INPUT_SOURCE=env PVE_MEDIA_APPLY_APPROVED=yes PVE_MEDIA_PLAN_SHA256=...
+#   scripts/secrets.py run /pve-management -- make media-audit MGMT_INPUT_SOURCE=env [MEDIA_AUDIT_CHECKSUM=yes] [MEDIA_AUDIT_JSON=yes]
+# media-audit is read-only (GET requests; with MEDIA_AUDIT_CHECKSUM=yes also `pvesm path` and `sha256sum` over SSH).
+# ─────────────────────────────────────────────
+PVE_MEDIA_DIR := terraform/stacks/pve-media
+PVE_MEDIA_PLAN := pve-media.tfplan
+MEDIA_DATASTORE_MODULE_DIR := terraform/modules/media-datastore
+
+.PHONY: pve-media-check pve-media-plan pve-media-apply media-audit
+
+# Offline only: no credentials, no backend, mocked provider.
+pve-media-check:
+	@set -euo pipefail; for dir in $(PVE_MEDIA_DIR) $(MEDIA_DATASTORE_MODULE_DIR); do \
+	d="$(DEPLOY_RUNNER_CHECK_DATA)/$$(basename "$$dir")"; mkdir -p "$$d"; \
+	$(TOFU) -chdir=$$dir fmt -check -recursive; \
+	TF_DATA_DIR="$$d" $(TOFU) -chdir=$$dir init -backend=false -input=false -lockfile=readonly -no-color >/dev/null; \
+	TF_DATA_DIR="$$d" $(TOFU) -chdir=$$dir validate -no-color >/dev/null; \
+	TF_DATA_DIR="$$d" $(TOFU) -chdir=$$dir test -no-color | tail -n 1; done
+	bash -n scripts/haos-image.sh
+	$(VENV)/bin/python tests/media-audit.py
+
+pve-media-plan:
+	$(MGMT_REQUIRE_SOURCE)
+	@test -f "$(PVE_MEDIA_DIR)/terraform.tfvars" || (echo "Create the private $(PVE_MEDIA_DIR)/terraform.tfvars from terraform.tfvars.example" >&2; exit 1)
+	@test -f "$(PVE_MEDIA_DIR)/terraform.tfstate" || test "$(PVE_MEDIA_NEW_STATE)" = yes || (echo "No $(PVE_MEDIA_DIR)/terraform.tfstate here. Only the first registration starts from an empty state (PVE_MEDIA_NEW_STATE=yes); otherwise copy the state from the workstation that holds it." >&2; exit 1)
+	@test ! -e "$(PVE_MEDIA_DIR)/$(PVE_MEDIA_PLAN)" || mv -f "$(PVE_MEDIA_DIR)/$(PVE_MEDIA_PLAN)" "$(PVE_MEDIA_DIR)/pve-media.previous.tfplan"
+	$(TOFU) -chdir=$(PVE_MEDIA_DIR) init -input=false -lockfile=readonly
+	$(call MGMT_RUN,$(TOFU) -chdir=$(PVE_MEDIA_DIR) plan -input=false -out=$(PVE_MEDIA_PLAN))
+	@shasum -a 256 "$(PVE_MEDIA_DIR)/$(PVE_MEDIA_PLAN)"
+
+# Mutates the doku-lab cluster (storage definition, files on media): only with explicit approval of the exact saved plan.
+pve-media-apply:
+	@test "$(PVE_MEDIA_APPLY_APPROVED)" = yes || (echo "Explicit approval of the exact saved plan required: PVE_MEDIA_APPLY_APPROVED=yes" >&2; exit 1)
+	@test -n "$(PVE_MEDIA_PLAN_SHA256)" || (echo "Supply PVE_MEDIA_PLAN_SHA256 as printed by make pve-media-plan" >&2; exit 1)
+	$(MGMT_REQUIRE_SOURCE)
+	@printf '%s  %s\n' '$(PVE_MEDIA_PLAN_SHA256)' '$(PVE_MEDIA_DIR)/$(PVE_MEDIA_PLAN)' | shasum -a 256 -c
+	$(call MGMT_RUN,$(TOFU) -chdir=$(PVE_MEDIA_DIR) apply -input=false $(PVE_MEDIA_PLAN))
+	@mv -f "$(PVE_MEDIA_DIR)/$(PVE_MEDIA_PLAN)" "$(PVE_MEDIA_DIR)/pve-media.applied.tfplan"
+	@chmod 0600 "$(PVE_MEDIA_DIR)/terraform.tfstate"
+	@echo "State updated locally: $(PVE_MEDIA_DIR)/terraform.tfstate (this workstation only, never in Git)"
+
+# Read-only.
+media-audit:
+	$(MGMT_REQUIRE_SOURCE)
+	$(call MGMT_RUN,$(VENV)/bin/python scripts/media-audit.py $(if $(filter yes,$(MEDIA_AUDIT_CHECKSUM)),--checksum) $(if $(filter yes,$(MEDIA_AUDIT_JSON)),--json))
+
+# ─────────────────────────────────────────────
 # TrueNAS (TASK-037): the NAS's apps as files in services/truenas/apps, compared with and applied to TrueNAS
 # through its API by scripts/truenas-apps.py. The API key comes from the store path /truenas:
 #   scripts/secrets.py run /truenas -- make truenas-plan
