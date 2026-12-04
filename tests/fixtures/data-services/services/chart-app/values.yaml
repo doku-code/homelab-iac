@@ -1,0 +1,8 @@
+# postgres and redis switched off, rabbitmq switched on, minio left at the chart's default (on).
+postgres:
+  local_setup: false
+redis:
+  local_setup: false
+rabbitmq:
+  local_setup: true
+init_image: docker.io/library/busybox:1.37.0

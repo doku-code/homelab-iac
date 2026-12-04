@@ -1,0 +1,3 @@
+# redis.enabled absent: the chart's default (true) applies.
+server:
+  replicas: 1
