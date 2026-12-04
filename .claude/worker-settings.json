@@ -28,6 +28,8 @@
       "Bash(make *-configure*)",
       "Bash(make *-deploy*)",
       "Bash(make *-approve*)",
+      "Bash(make *-secret*)",
+      "Bash(make *-secrets*)",
       "Bash(*.ssh*)",
       "Bash(*.kube*)",
       "Bash(*.phase*)",

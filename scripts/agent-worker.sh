@@ -75,14 +75,15 @@ PY"
   list) as_worker "claude agents --json --all" ;;
   wait)  # wait <slug> [<seconds>]: return when the worker's session is no longer busy
     slug=${1:?slug}; limit=${2:-7200}; slug_ok "$slug"; waited=0
-    while [[ $(session_status "$slug") == busy ]]; do
+    # "waiting" (a permission prompt) resolves itself: an unattended session denies it after two minutes.
+    while [[ $(session_status "$slug") =~ ^(busy|waiting)$ ]]; do
       (( waited >= limit )) && die "$slug still busy after ${limit}s"; sleep 20; waited=$((waited + 20))
     done
     echo "$slug: $(session_status "$slug")"
     ;;
   logs)
-    slug=${1:?slug}; slug_ok "$slug"; id=$(session_id "$slug"); [[ -n $id ]] || die "no session named $slug"
-    as_worker "claude logs '$id'" | sed -E 's/\x1b\[[0-9;?]*[A-Za-z]//g'
+    slug=${1:?slug}; slug_ok "$slug"; [[ -n $(session_id "$slug") ]] || die "no session named $slug"
+    as_worker "claude logs '$slug'" | sed -E 's/\x1b\[[0-9;?]*[A-Za-z]//g'
     ;;
   fetch)
     slug=${1:?slug}; repo=${2:-.}; slug_ok "$slug"
