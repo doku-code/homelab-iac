@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import argparse
 import collections
+import contextlib
 import importlib.util
 import json
 import os
@@ -52,6 +53,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 _spec = importlib.util.spec_from_file_location("program_board", Path(__file__).resolve().parent / "program-board.py")
 program_board = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(program_board)
+import plane_lock  # noqa: E402
 import plane_projects  # noqa: E402
 
 # The fixed targets (also in the Makefile and the Windmill script; tests/plane-sync.py keeps them equal).
@@ -464,6 +466,11 @@ def main_reconcile(argv: list[str]) -> int:
     result = {"project": None, "states": {}, "adopted": [], "summary": {}, "operations": [], "drift": [],
               "conflicts": [], "failed": []}
     board: list[dict] = []
+    held = contextlib.ExitStack()
+    try:
+        held.enter_context(plane_lock.writer())
+    except plane_lock.Busy as error:
+        return errors_out([str(error)], "nothing sent to Plane")
     try:
         session = plane_api.connect(args.url, args.workspace, args.project)
         result["project"] = plane_api.rename_project(session, config["projects"][config["program"]]["name"], apply=args.apply)
@@ -480,6 +487,8 @@ def main_reconcile(argv: list[str]) -> int:
                 result["summary"][op] = result["summary"].get(op, 0) + n
     except (plane_api.Unreachable, plane_api.PlaneFailure) as error:
         return errors_out([str(error)], "reconciliation not completed")
+    finally:
+        held.close()
     report = {"mode": "apply" if args.apply else "dry-run", "ownership": args.ownership, "harness_clean": clean,
               "items": len(document["items"]), "modules": len(document["modules"]), **result,
               "cross_project": crossing, "stale_labels": stale_labels(board)}

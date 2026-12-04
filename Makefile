@@ -880,7 +880,7 @@ PLANE_SYNC_LOCK_WAIT ?= 300
 # The scheduled reconciliation in Windmill: while its committed definition says enabled, local applies are refused.
 PLANE_SYNC_SCHEDULE := windmill/f/plane/reconcile_every_15min.schedule.yaml
 # Operator input reaches the recipes only as quoted environment variables, checked whole by bash before use.
-export PLANE_URL PLANE_WORKSPACE PLANE_PROJECT PLANE_OWNERSHIP PLANE_SYNC_LOCK_WAIT
+export PLANE_URL PLANE_WORKSPACE PLANE_PROJECT PLANE_OWNERSHIP PLANE_SYNC_LOCK PLANE_SYNC_LOCK_WAIT
 PLANE_SYNC_FLAGS := --url "$$PLANE_URL" --workspace "$$PLANE_WORKSPACE" --project "$$PLANE_PROJECT" \
 	--source $(PLANE_SYNC_SOURCE) --ownership "$$PLANE_OWNERSHIP" --report $(PLANE_SYNC_REPORT)
 define PLANE_INPUT_CHECK
@@ -890,12 +890,11 @@ define PLANE_INPUT_CHECK
 	@[[ "$$PLANE_OWNERSHIP" =~ ^(git|plane)$$ ]] || { echo "PLANE_OWNERSHIP is git or plane" >&2; exit 1; }
 	@[[ "$$PLANE_SYNC_LOCK_WAIT" =~ ^[0-9]{1,4}$$ ]] || { echo "PLANE_SYNC_LOCK_WAIT is seconds" >&2; exit 1; }
 endef
-# $(1): empty (dry run) or --apply. The lock (fd 9, inherited) is held for the whole run.
+# $(1): empty (dry run) or --apply. The script takes the writer lock PLANE_SYNC_LOCK itself (scripts/plane_lock.py,
+# shared with plane-task.py and the broker), waiting PLANE_SYNC_LOCK_WAIT seconds.
 define PLANE_SYNC_RUN
 	$(PLANE_INPUT_CHECK)
 	@mkdir -p $(dir $(PLANE_SYNC_REPORT))
-	set -euo pipefail; exec 9>>$(PLANE_SYNC_LOCK); \
-	flock -w "$$PLANE_SYNC_LOCK_WAIT" 9 || { echo "another plane-sync run holds $(PLANE_SYNC_LOCK)" >&2; exit 1; }; \
 	$(DOKU_SECRETS) run /plane -- $(PLANE_SYNC) reconcile $(1) $(PLANE_SYNC_FLAGS)
 endef
 

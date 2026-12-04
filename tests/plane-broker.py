@@ -443,19 +443,24 @@ def test_timer_and_lock():
         assert "@" not in installed and f"ExecStart={ROOT}/.venv/bin/python {ROOT}/scripts/plane-task.py" in installed
         assert '--secrets "fake-secrets --x" broker' in installed and (units / "plane-broker.timer").exists()
         assert log.read_text().splitlines() == ["--user daemon-reload", "--user enable --now plane-broker.timer"]
-    # The lock: a second run refuses (exit 5) instead of waiting or running twice.
+    # One writer lock (plane_lock.py) for the broker, the events and the reconciliation: the broker refuses (exit 5),
+    # an event waits PLANE_SYNC_LOCK_WAIT and is then queued, the reconciliation fails without contacting Plane.
     w = World()
     w.state.mkdir(parents=True, exist_ok=True)
-    with open(w.state / "broker.lock", "a") as handle:
+    with open(w.tmp / "plane-sync.lock", "a") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX)
         result, out = w.task("broker")
-        assert result.returncode == 5 and out["status"] == "busy" and "another broker run holds" in result.stderr
-        result, out = w.task("message", "TASK-901", "--text", "an event while the broker runs")
-        assert result.returncode == 0 and out["status"] == "applied", "an event never waits for the broker"
+        assert result.returncode == 5 and out["status"] == "busy" and "another Plane writer holds" in result.stderr
+        result, out = w.task("message", "TASK-901", "--text", "an event while another writer runs", env={"PLANE_SYNC_LOCK_WAIT": "0"})
+        assert result.returncode == 0 and out["status"] == "queued", "an event is queued, never lost or blocking"
+        result = w.run("plane-sync.py", "reconcile", "--root", str(w.root), "--apply", env={"PLANE_SYNC_LOCK_WAIT": "0"})
+        assert result.returncode == 1 and "another Plane writer holds" in result.stderr
         result = w.run("plane-board.py", "--root", str(w.root), "--sessions", str(w.sessions), "--json")
         assert {"kind": "broker", "skipped": "another broker run holds the lock"} in json.loads(result.stdout)["notes"]
     result, out = w.task("broker")
     assert result.returncode == 0
+    result, out = w.task("replay")
+    assert out["status"] == "replayed" and not (w.state / "pending.jsonl").read_text().strip()
     result, out = w.task("refresh", "w9")
     assert result.returncode == 3 and "w9 has no active assignment" in result.stderr
     result, out = w.task("refresh", "w1")

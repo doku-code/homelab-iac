@@ -37,7 +37,11 @@ Every event (not a dry run) is followed by a broker run when the spool area exis
 failure never fails the event.
 
 Exit codes: 0 applied, unchanged or queued; 1 Plane refused or failed; 2 usage; 3 refused (done not backed,
-unknown task, missing item, no assignment); 4 conflict; 5 another broker run holds the lock.
+unknown task, missing item, no assignment); 4 conflict; 5 another Plane writer holds the lock (broker, refresh,
+promote; replay after waiting).
+
+Every writer takes the one lock of plane_lock.py (.local/plane-sync.lock), also taken by the reconciliation: an
+event waits PLANE_SYNC_LOCK_WAIT seconds (default 300) for it, then is queued; the broker never waits.
 """
 from __future__ import annotations
 
@@ -60,6 +64,7 @@ ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
 import plane_api  # noqa: E402
 import plane_broker  # noqa: E402
+import plane_lock  # noqa: E402
 import plane_projects  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("plane_sync", HERE / "plane-sync.py")
@@ -85,8 +90,7 @@ class Refused(Exception):
     pass
 
 
-def state_dir() -> Path:
-    return Path(os.environ.get("PLANE_SYNC_DIR") or ROOT / ".local/plane-sync")
+state_dir = plane_lock.state_dir
 
 
 def warn(message: str) -> None:
@@ -213,10 +217,12 @@ def release_move(session, spec: dict, board: list | None) -> dict:
 
 
 @contextlib.contextmanager
-def locked():
+def queue_lock():
+    """The queue file's own short lock: an event queued while a replay runs (it waited for the writer lock in
+    vain) is appended, never lost when the replay rewrites the queue."""
     directory = state_dir()
     directory.mkdir(parents=True, exist_ok=True)
-    with open(directory / "plane-task.lock", "a") as handle:
+    with open(directory / "pending.lock", "a") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX)
         yield
 
@@ -234,7 +240,8 @@ def write_queue(entries: list[dict]) -> None:
 
 def enqueue(spec: dict, reason: str) -> None:
     entry = {**spec, "queued_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")}
-    write_queue(read_queue() + [entry])
+    with queue_lock():
+        write_queue(read_queue() + [entry])
     warn(f"WARNING Plane not updated ({reason}); {spec['event']} {spec['task']} queued in "
          f"{state_dir() / 'pending.jsonl'} and replayed with the next event")
 
@@ -276,7 +283,8 @@ def replay(session, *, dry_run: bool) -> bool:
         return False
     finally:
         if not dry_run:
-            write_queue(remaining)
+            with queue_lock():  # only a replay (holding the writer lock) removes entries; keep those appended since
+                write_queue(remaining + read_queue()[len(queue):])
     return True
 
 
@@ -304,8 +312,7 @@ def via_secrets(secrets: str, spec: dict | None, argv: list[str], fallback=None)
     if spec is None:  # replay or a lead command: nothing to queue
         warn("WARNING the secret store did not provide PLANE_API_KEY; nothing was sent to Plane")
         return fallback() if fallback else EXIT_OK
-    with locked():
-        enqueue(spec, f"the secret store failed (exit {child.returncode if child else 'not run'})")
+    enqueue(spec, f"the secret store failed (exit {child.returncode if child else 'not run'})")
     return emit({"status": "queued", "exit": EXIT_OK, "detail": "secret store unavailable", "before": None, "after": None})
 
 
@@ -427,6 +434,15 @@ def promote_main(args, argv: list[str]) -> int:
         return emit({"status": "refused", "exit": EXIT_REFUSED, "detail": str(error)})
     existing = [t for t in ps.program_board.load(root) if t.get("plane") == args.ref]
     try:
+        with plane_lock.writer():
+            return promote_locked(args, root, config, project, number, existing)
+    except plane_lock.Busy as error:
+        warn(f"REFUSED {error}")
+        return emit({"status": "busy", "exit": EXIT_BUSY, "detail": str(error)})
+
+
+def promote_locked(args, root: Path, config: dict, project: str, number: int, existing: list[dict]) -> int:
+    try:
         session = plane_api.project(plane_api.connect(ps.PLANE_URL, ps.PLANE_WORKSPACE, ps.PLANE_PROJECT), project)
         item = plane_api.item_by_sequence(session, number)
         if item is None:
@@ -537,12 +553,20 @@ def event_main(args, argv: list[str]) -> int:
         if spec is None:
             warn("--queue-only needs an event")
             return EXIT_USAGE
-        with locked():
-            enqueue(spec, "--queue-only")
+        enqueue(spec, "--queue-only")
         return emit({"status": "queued", "exit": EXIT_OK, "detail": "--queue-only", "before": None, "after": None})
     if args.secrets and not os.environ.get("PLANE_API_KEY") and not os.environ.get("PLANE_TASK_CHILD"):
         return via_secrets(args.secrets, spec, strip_secrets(argv))
-    with locked():
+    held = contextlib.ExitStack()
+    try:
+        held.enter_context(plane_lock.writer())
+    except plane_lock.Busy as error:  # waited PLANE_SYNC_LOCK_WAIT: Plane (or its lock) never blocks the orchestration
+        if spec is None or args.dry_run:
+            warn(f"WARNING {error}; nothing sent")
+            return EXIT_BUSY
+        enqueue(spec, str(error))
+        return emit({"status": "queued", "exit": EXIT_OK, "detail": str(error), "before": None, "after": None})
+    try:
         try:
             session = plane_api.connect(ps.PLANE_URL, ps.PLANE_WORKSPACE, ps.PLANE_PROJECT)
             if not replay(session, dry_run=args.dry_run):
@@ -569,6 +593,8 @@ def event_main(args, argv: list[str]) -> int:
         elif result["exit"] == EXIT_REFUSED:
             warn(f"REFUSED {spec['event']} {spec['task']}: {result['detail']}")
         return emit(result)
+    finally:
+        held.close()
 
 
 if __name__ == "__main__":

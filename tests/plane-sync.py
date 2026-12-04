@@ -323,7 +323,7 @@ def test_make_targets():
         result, _ = make("-n", "plane-sync-plan")
         assert result.returncode == 0, result.stderr
         assert f"{secrets} run /plane -- .venv/bin/python scripts/plane-sync.py reconcile  --url" in result.stdout, result.stdout
-        assert "flock -w" in result.stdout and "--source homelab-iac/tasks" in result.stdout and "--apply" not in result.stdout
+        assert "flock" not in result.stdout and "--source homelab-iac/tasks" in result.stdout and "--apply" not in result.stdout
 
         # Plan writes nothing; apply creates every item and module of the real tasks/ under git ownership.
         result, calls = make("plane-sync-plan")
@@ -374,8 +374,10 @@ def test_make_targets():
         # Two runs never overlap: with the lock held, a run fails without calling anything.
         with open(lock, "a") as held:
             fcntl.flock(held, fcntl.LOCK_EX)
+            sent = len(fake_plane()["calls"])
             result, calls = make("plane-sync-plan")
-            assert result.returncode != 0 and "another plane-sync run" in result.stderr and calls == [], result.stderr
+            assert result.returncode != 0 and "another Plane writer holds" in result.stderr, result.stderr
+            assert len(fake_plane()["calls"]) == sent, "nothing sent to Plane"
 
         # The offline preview needs no lock, no key and no Plane.
         preview = tmp / "preview.json"

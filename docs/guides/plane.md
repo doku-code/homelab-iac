@@ -317,8 +317,11 @@ the scheduled job fails and alerts; the next run retries from a fresh read.
 Both live targets run through `doku-secrets run /plane`: `PLANE_API_KEY` is in the process environment only, never
 on a command line or in the output. `PLANE_URL` (`https://plane.doku-lab.net`), `PLANE_WORKSPACE` (`homelab-iac`),
 `PLANE_PROJECT` (`HOMEL`) and `PLANE_OWNERSHIP` (`git`) change only by a command-line override, never by a value
-exported in the shell, and are checked before use. Runs hold the lock `.local/plane-sync.lock` (a second run waits
-`PLANE_SYNC_LOCK_WAIT` seconds, default 300, then fails). **While the Windmill schedule is enabled** (its committed
+exported in the shell, and are checked before use. Runs hold the lock `.local/plane-sync.lock`, the one lock of every local Plane writer
+(`scripts/plane_lock.py`: the reconciliation, `plane-task.py` events, replay and promotion, and the broker): a
+reconciliation waits `PLANE_SYNC_LOCK_WAIT` seconds (default 300) and then fails, an event then is queued, the
+broker never waits (exit 5). Windmill, on another host, is covered by its own `concurrent_limit: 1` and by the local
+apply's refusal while its schedule is enabled. **While the Windmill schedule is enabled** (its committed
 file `windmill/f/plane/reconcile_every_15min.schedule.yaml` says `enabled: true`), `plane-sync-apply` refuses
 unless `PLANE_SYNC_FORCE_LOCAL=yes`; the plan stays allowed.
 
@@ -443,7 +446,7 @@ the slug and session of every request; it never executes anything from request o
 
 **Runs**: `make plane-board`, every event, and the systemd **user** timer of the lead's account
 (`services/plane/broker/`, every two minutes; `make plane-broker-install` installs it, `systemctl --user disable
---now plane-broker.timer` removes it from service). Each run takes `.local/plane-sync/broker.lock` and refuses
+--now plane-broker.timer` removes it from service). Each run takes the writer lock `.local/plane-sync.lock` (without waiting) and refuses
 (exit 5, a success for the timer) while another run holds it. `plane-task.py refresh <slug>` is a run that fails
 (exit 3) when the slug has no assignment.
 

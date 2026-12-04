@@ -35,6 +35,7 @@ from pathlib import Path
 from typing import Callable
 
 import plane_api
+import plane_lock
 import plane_projects
 
 VERSION = 1
@@ -244,14 +245,14 @@ def jsonl(rows: list[dict]) -> str:
 
 @contextlib.contextmanager
 def lock(state: Path):
-    """The broker's run lock: a second run refuses instead of waiting."""
+    """The writer lock (plane_lock.py, shared with the events and the reconciliation), without waiting: when another
+    writer holds it the run refuses (Busy) and the timer's next run, or the next event, catches up."""
     state.mkdir(parents=True, exist_ok=True)
-    with open(state / "broker.lock", "a") as handle:
-        try:
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as error:
-            raise Busy(f"another broker run holds {state / 'broker.lock'}") from error
-        yield
+    try:
+        with plane_lock.writer(wait=0):
+            yield
+    except plane_lock.Busy as error:
+        raise Busy(str(error)) from None
 
 
 def read_cursors(state: Path) -> dict:
