@@ -45,8 +45,12 @@ kubectl --context doku-lab -n renovate create job --from=cronjob/renovate renova
 kubectl --context doku-lab -n renovate logs -f job/<name printed above>
 ```
 
-The logs are JSON (`LOG_FORMAT=json`), collected like every other pod's. A run already in progress is not
-interrupted; the CronJob skips its next slot while one runs.
+The logs are JSON (`LOG_FORMAT=json`), collected like every other pod's.
+
+`concurrencyPolicy: Forbid` only stops the CronJob from starting a scheduled run while one of its own runs is
+active; it does not cover a Job created by hand. Before `create job --from=cronjob/renovate`, check that nothing
+is running (`kubectl --context doku-lab -n renovate get jobs`: no job with 0/1 completions still active), or two
+Renovate runs work on the same branches at once.
 
 ## Pins in Ansible defaults
 
@@ -58,5 +62,6 @@ annotation on the line above:
 edge_traefik_version: 3.7.20
 ```
 
-Most of these pins have a `*_sha256` beside them. Renovate cannot compute it: the pull request notes say so,
-and the reviewer adds the publisher's checksum to the same pull request before merging.
+Most of these pins have a `*_sha256` beside them. Renovate cannot compute it, and its pull requests get no CI
+before merge: the reviewer adds the publisher's checksum to the same pull request and runs the role's offline
+check (`make <role>-check` or `tests/<role>.py`) on the branch before merging. The pull request notes say so.
