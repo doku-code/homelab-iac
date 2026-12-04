@@ -4,22 +4,27 @@
 # "Integrating a change"). Run it from the lead's main checkout, on main.
 #
 #  1. a fresh worktree from the current origin/main, `git merge --no-ff` of the ref (a conflict stops here and
-#     leaves the worktree for the lead). No hook of the candidate ever runs (core.hooksPath=/dev/null), and nothing
-#     of the candidate runs as the lead: no generator, no script.
-#  2. a candidate that touches the gate (scripts/merge-gate*, scripts/lead-integrate.sh, scripts/install-hooks.sh,
-#     .githooks/, the Makefile's install-hooks target, harness.yaml, the workflows the gate does not run) is refused
-#     unless --accept-gate-change; then main's gate runs first and the candidate's second, and both must pass.
-#  3. the candidate is pushed to the lead-owned bare repository $MERGE_GATE_ROOT/candidates.git and gated by main's
-#     trusted merge-gate.sh, merge-gate-steps.py and tools/agent-harness, copied into a lead-owned 2750 directory and
-#     checked with stat and find right before the run, in a transient systemd unit as the account claude-gate:
-#     `sudo -n systemd-run --wait --pipe --collect ... -p User=claude-gate ... /bin/bash --noprofile --norc ...`
-#     (private /tmp and /dev, no new privileges, no setuid/setgid files, read-only system and no /home, writable only
-#     its run directory, the whole cgroup killed at the end, runtime/memory/task caps, a fixed environment). It is
-#     refused while a process of the account runs or a file of the account exists outside its runs directory.
-#  4. stale generated docs (main's `harness docs index`, the candidate's `make docs-maps`, both in the gate): the gate
+#     leaves the worktree for the lead). Nothing of the candidate runs as the lead: no hook (core.hooksPath=
+#     /dev/null), no generator, no script; its workflows and harness.yaml are read as data by main's parser.
+#  2. a candidate that touches the gate is refused unless --accept-gate-change: scripts/merge-gate*,
+#     scripts/lead-integrate.sh, scripts/install-hooks.sh, .githooks/, the Makefile's install-hooks target,
+#     harness.yaml, the workflows the gate does not run, an added workflow, a changed `on:` or `runs-on:`. With it,
+#     main's gate runs first and the candidate's second; both must pass. While origin/main has no gate (bootstrap),
+#     the flag is required before any file of the candidate is parsed.
+#  3. main's parser derives the plan from the candidate's workflows (removed steps refused without
+#     --accept-removed-steps; changed and reordered steps shown and stamped) into a lead-owned code directory with
+#     main's merge-gate.sh and tools/agent-harness (read-only 2550/0440, checked with stat and find before each run).
+#  4. two transient systemd units as claude-gate (`sudo -n systemd-run --wait --pipe --collect ...`: private /tmp
+#     and /dev, no new privileges, no setuid/setgid files, read-only system, no /home, no other processes, only its
+#     own 0700 run directory writable, cgroup killed, caps, a fixed environment): first the trusted checks (the
+#     secret scan of a bare copy of the candidate, nothing of the candidate executed), then the plan's steps. Both are
+#     refused while a process of the account runs or a file of it exists outside its runs directory. Everything the
+#     units print is stripped of control characters; only the gate's own result lines are parsed.
+#  5. stale generated docs (main's `harness docs index`, the candidate's `make docs-maps`, in the steps unit): the gate
 #     returns a patch, applied only when it modifies generated files or creates exactly the harness's generated
-#     names (all 100644, no rename, deletion or link), committed into the merge, and the candidate is gated again.
-#  5. only on PASS: the stamp .local/merge-gate/<sha>.ok, a fast-forward of main and, unless --no-push,
+#     names (all 100644, no rename, deletion or link; git apply's own reading must agree), committed into the merge,
+#     and the candidate is gated again.
+#  6. only on PASS: the stamp .local/merge-gate/<sha>.ok, a fast-forward of main and, unless --no-push,
 #     `git push origin main` (which the installed pre-push hook checks against the stamp).
 # Any failure stops the chain before main moves or anything is pushed.
 set -euo pipefail
@@ -33,7 +38,7 @@ while [[ $# -gt 0 ]]; do
     --no-push) push=0; shift ;;
     --accept-gate-change) accept_gate=1; shift ;;
     --accept-removed-steps) accept_removed=1; shift ;;
-    -h|--help) sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) die "unknown option $1" ;;
     *) [[ -z $ref ]] || die "one ref only"; ref=$1; shift ;;
   esac
@@ -58,8 +63,9 @@ gate_files=(scripts/merge-gate.sh scripts/merge-gate-steps.py)
 gate_paths=(scripts/merge-gate.sh scripts/merge-gate-steps.py scripts/lead-integrate.sh scripts/install-hooks.sh .githooks
             harness.yaml .forgejo/workflows/deploy.yml .forgejo/workflows/harness-wiki-publish.yml
             .forgejo/workflows/publish-ci-base.yml)
-# What the trusted generators need from main: the harness, its configuration, docs-maps' page list.
-trusted_paths=(tools/agent-harness harness.yaml scripts/docs-maps.py)
+# What the trusted generators and checks need from main: the harness, its configuration, docs-maps' page list, the
+# workflows to compare with.
+trusted_paths=(tools/agent-harness harness.yaml scripts/docs-maps.py .forgejo/workflows)
 
 # The setgid group of what the lead creates below $gate_root survives only for a member of that group.
 id -nG | tr ' ' '\n' | grep -qx -- "$gate_group" \
@@ -75,6 +81,12 @@ cd "$repo"
   || die "run it from the main checkout, not from a worktree"
 [[ $(git symbolic-ref -q --short HEAD || true) == main ]] || die "the checkout is not on main"
 git diff --quiet HEAD -- || die "the main checkout has uncommitted changes to tracked files"
+
+stamps=$repo/.local/merge-gate
+mkdir -p "$stamps" "$repo/.local/integrate"
+# One integration at a time: runs are cleaned up between them.
+exec 9>>"$stamps/.integrate.lock"
+flock -n 9 || die "another lead-integrate.sh is running"
 
 # owner:group:mode:type of a path, never following a symlink.
 expect_stat() {  # expect_stat <path> <owner> <group> <mode regex> <type>
@@ -97,15 +109,17 @@ if [[ ! -e $gate_runs ]]; then mkdir -m 2750 -- "$gate_runs"; chmod 2750 -- "$ga
 check_gate_root
 cgit() { git --git-dir="$gate_root/candidates.git" "${nohooks[@]}" "$@"; }
 
-# Old failed runs and gate refs: kept for inspection, removed after $keep_days days.
-while IFS= read -r old; do
-  [[ $old == "$gate_runs"/run.* ]] || continue
-  sudo -n rm -rf --one-file-system -- "$old" && echo "lead-integrate: removed the old run $old"
-done < <(find "$gate_runs" -mindepth 1 -maxdepth 1 -name 'run.*' -mtime "+$keep_days" -print)
+# Gate refs of failed candidates are kept for inspection, removed $keep_days days after the lead recorded them.
+refs_record=$stamps/gate-refs.tsv
+touch "$refs_record"
 cutoff=$(( $(date +%s) - keep_days * 86400 ))
-while read -r name when; do
-  [[ $when -ge $cutoff ]] || cgit update-ref -d "$name"
-done < <(cgit for-each-ref --format='%(refname) %(committerdate:unix)' refs/heads/gate/)
+: > "$refs_record.new"
+while IFS=$'\t' read -r when name; do
+  [[ $when =~ ^[0-9]+$ && $name == refs/heads/gate/* ]] || continue
+  if (( when < cutoff )); then cgit update-ref -d "$name" 2>/dev/null || true
+  else printf '%s\t%s\n' "$when" "$name" >> "$refs_record.new"; fi
+done < "$refs_record"
+mv -- "$refs_record.new" "$refs_record"
 
 git fetch -q "$remote" main
 base=$(git rev-parse "refs/remotes/$remote/main")
@@ -113,23 +127,35 @@ git merge-base --is-ancestor main "$base" || die "local main has commits that $r
 source_sha=$(git rev-parse --verify --quiet "$ref^{commit}") || die "unknown ref '$ref'"
 git merge-base --is-ancestor "$source_sha" "$base" && die "$ref is already in $remote/main"
 
-stamps=$repo/.local/merge-gate
-mkdir -p "$stamps" "$repo/.local/integrate"
 private=$(mktemp -d)
-copies=()
+copies=() current_unit="" current_run=""
 cleanup() {
   local d
-  for d in "${copies[@]}"; do [[ $d == "$gate_root"/code.* ]] && rm -rf -- "$d"; done
+  if [[ -n $current_unit ]]; then sudo -n systemctl stop -- "$current_unit" 2>/dev/null || true; fi
+  if [[ -n $current_run ]]; then sudo -n rm -rf --one-file-system -- "$current_run" 2>/dev/null || true; fi
+  for d in "${copies[@]}"; do [[ $d == "$gate_root"/code.* ]] && { chmod -R u+w -- "$d"; rm -rf -- "$d"; }; done
   rm -rf -- "$private"
 }
 trap cleanup EXIT
+trap 'exit 130' INT TERM
 
-# main's trusted generators and, when main has one, its gate: extracted from the commit, never from a working tree.
-mkdir -p "$private/base"
+has_gate() { local f; for f in "${gate_files[@]}"; do git cat-file -e "$1:$f" 2>/dev/null || return 1; done; }
+bootstrap=0
+has_gate "$base" || bootstrap=1
+
+# main's trusted files: extracted from the commit, never from a working tree.
+mkdir -p "$private/base" "$private/cand"
 git archive "$base" -- "${trusted_paths[@]}" | tar -x -C "$private/base" \
   || die "$remote/main lacks one of ${trusted_paths[*]}"
 [[ -z $(find "$private/base" -type l -print -quit) ]] || die "$remote/main's trusted files contain a symbolic link"
-has_gate() { local f; for f in "${gate_files[@]}"; do git cat-file -e "$1:$f" 2>/dev/null || return 1; done; }
+# The trusted harness must import under the gate's interpreter (the role's python3 with PyYAML).
+"$gate_python" -I -B - "$private/base/tools/agent-harness" <<'PY' || die "main's harness does not import under $gate_python"
+import importlib, pkgutil, sys
+sys.path.insert(0, sys.argv[1])
+import harness
+for module in pkgutil.walk_packages(harness.__path__, "harness."):
+    importlib.import_module(module.name)
+PY
 
 wt=$repo/.local/integrate/$(printf '%s' "$ref" | tr -c 'A-Za-z0-9._-' '-')-$(date +%Y%m%d%H%M%S)
 git worktree add -q --detach "$wt" "$base"
@@ -140,11 +166,22 @@ if ! git -C "$wt" "${nohooks[@]}" merge -q --no-ff --no-edit -m "${message:-merg
 fi
 merge=$(git -C "$wt" rev-parse HEAD)
 
-# The parser the lead itself runs: main's; only while main has none (bootstrap, reviewed), the candidate's.
-if has_gate "$base"; then parser_rev=$base; else parser_rev=$merge; fi
+if [[ $bootstrap == 1 ]]; then
+  # The only parser is the candidate's: nothing of it is read or run before the lead has reviewed and accepted it.
+  [[ $accept_gate == 1 ]] || die "refused: $remote/main has no merge gate yet (bootstrap): the candidate's gate would judge itself; review it and re-run with --accept-gate-change"
+  echo "lead-integrate: WARNING: $remote/main has no merge gate yet (bootstrap): the candidate's parser and gate are used"
+  parser_rev=$merge
+else
+  parser_rev=$base
+fi
 git show "$parser_rev:scripts/merge-gate-steps.py" > "$private/merge-gate-steps.py" \
   || die "no merge-gate-steps.py in $parser_rev"
-steps() { "$gate_python" -I "$private/merge-gate-steps.py" "$@"; }
+steps() { "$gate_python" -I -B "$private/merge-gate-steps.py" "$@"; }
+
+# The candidate's workflows and harness.yaml, as data for main's parser.
+git archive "$merge" -- .forgejo/workflows | tar -x -C "$private/cand" || die "the candidate has no .forgejo/workflows"
+git show "$merge:harness.yaml" > "$private/candidate-harness.yaml" 2>/dev/null || rm -f -- "$private/candidate-harness.yaml"
+[[ -z $(find "$private/cand" -type l -print -quit) ]] || die "the candidate's workflows contain a symbolic link"
 
 # Does the candidate touch the gate?
 install_hooks_target() { git show "$1:Makefile" 2>/dev/null | sed -n '/^install-hooks:/,/^$/p'; }
@@ -152,12 +189,18 @@ changed=$(git -C "$wt" diff --name-only "$base" HEAD -- "${gate_paths[@]}" | tr 
 changed=${changed% }
 [[ $(install_hooks_target "$base") == "$(install_hooks_target "$merge")" ]] \
   || changed+=${changed:+ }"Makefile(install-hooks)"
-git show "$merge:harness.yaml" > "$private/candidate-harness.yaml" 2>/dev/null || rm -f -- "$private/candidate-harness.yaml"
 harness_keys=$(steps --harness-config-diff "$private/base/harness.yaml" "$private/candidate-harness.yaml" | tr '\n' ' ')
 harness_keys=${harness_keys% }
 if [[ -n $harness_keys ]]; then
   echo "lead-integrate: !!! the candidate's harness.yaml changes where the harness reads and writes: $harness_keys"
   changed+=${changed:+ }"harness.yaml($harness_keys)"
+fi
+workflow_changes=$(steps --workflow-changes "$private/base" "$private/cand" | tr '\n' ' ') \
+  || die "cannot compare the candidate's workflows with $remote/main's"
+workflow_changes=${workflow_changes% }
+if [[ -n $workflow_changes ]]; then
+  echo "lead-integrate: !!! the candidate adds workflows or changes their triggers or runners: $workflow_changes"
+  changed+=${changed:+ }$workflow_changes
 fi
 if [[ -n $changed ]]; then
   echo "lead-integrate: THE GATE ITSELF CHANGED in this candidate: $changed"
@@ -165,27 +208,45 @@ if [[ -n $changed ]]; then
   echo "lead-integrate: --accept-gate-change: main's gate runs first, then the candidate's; both must pass"
 fi
 
-copy_gate() {  # copy_gate <commit>: gate_dir= a lead-owned 2750 directory with that commit's gate and main's harness
+# The plan: main's parser on the candidate's workflows, compared with main's. Shown and stamped as it says.
+plan_args=(--root "$private/cand" --base-root "$private/base")
+[[ $accept_removed == 1 ]] && plan_args+=(--accept-removed)
+plan_rc=0
+steps "${plan_args[@]}" --list > "$private/plan.out" 2>&1 || plan_rc=$?
+LC_ALL=C tr -d '\000-\010\013-\037\177' < "$private/plan.out" | sed 's/^/  /'
+[[ $plan_rc == 0 ]] || die "main's parser refuses the candidate's workflows (above); main unchanged, nothing pushed"
+plan_notes=$(grep -E '^merge-gate-steps: !!! (CHANGED|MOVED|REMOVED) RUN STEP' "$private/plan.out" \
+               | LC_ALL=C tr -d '\000-\010\013-\037\177' | sed 's/^merge-gate-steps: !!! //' || true)
+
+copy_gate() {  # copy_gate <commit>: gate_dir= a lead-owned, read-only (2550/0440) directory with that commit's gate, main's harness,
+               # main's .gitleaksignore and the plan for $sha
   local f name
   gate_dir=$(mktemp -d "$gate_root/code.XXXXXX")
   copies+=("$gate_dir")
-  chmod 2750 "$gate_dir"
   for f in "${gate_files[@]}"; do
     name=$(basename "$f")
     git show "$1:$f" > "$private/$name"
     install -m 0640 -T "$private/$name" "$gate_dir/$name"
   done
   cp -R --no-dereference --no-preserve=all -- "$private/base/tools/agent-harness" "$gate_dir/agent-harness"
-  find "$gate_dir/agent-harness" \( -type d -exec chmod 2750 {} + \) -o \( -type f -exec chmod 0640 {} + \)
+  if git show "$base:.gitleaksignore" > "$private/gitleaksignore" 2>/dev/null; then
+    install -m 0640 -T "$private/gitleaksignore" "$gate_dir/gitleaksignore"
+  fi
+  steps "${plan_args[@]}" --emit "$gate_dir/plan" > /dev/null 2>&1 || die "main's parser cannot write the plan"
+  printf '%s\n' "$sha" > "$gate_dir/plan/sha"
+  # Read-only to everyone, the lead included: nothing writes the plan or the code once it is checked.
+  find "$gate_dir" -type f -exec chmod 0440 {} +
+  find "$gate_dir" -depth -type d -exec chmod 2550 {} +
 }
-check_gate_dir() {  # every entry the lead's, group gate, directories 2750, files 0640, nothing else
+check_gate_dir() {  # every entry the lead's, group gate, directories 2550, files 0440, nothing else
   local odd
-  expect_stat "$1" "$lead_user" "$gate_group" 2750 directory
-  expect_stat "$1/merge-gate.sh" "$lead_user" "$gate_group" 640 'regular file'
-  expect_stat "$1/merge-gate-steps.py" "$lead_user" "$gate_group" 640 'regular file'
-  odd=$(find "$1" \( ! -user "$lead_user" -o ! -group "$gate_group" -o \( -type d ! -perm 2750 \) \
-              -o \( -type f ! -perm 640 \) -o \( ! -type d ! -type f \) \) -print -quit)
-  [[ -z $odd ]] || die "$odd in the gate's code copy is not $lead_user:$gate_group 2750/0640 (refusing to run the gate)"
+  expect_stat "$1" "$lead_user" "$gate_group" 2550 directory
+  expect_stat "$1/merge-gate.sh" "$lead_user" "$gate_group" 440 'regular file'
+  expect_stat "$1/merge-gate-steps.py" "$lead_user" "$gate_group" 440 'regular file'
+  expect_stat "$1/plan/plan.tsv" "$lead_user" "$gate_group" 440 'regular file'
+  odd=$(find "$1" \( ! -user "$lead_user" -o ! -group "$gate_group" -o \( -type d ! -perm 2550 \) \
+              -o \( -type f ! -perm 440 \) -o \( ! -type d ! -type f \) \) -print -quit)
+  [[ -z $odd ]] || die "$odd in the gate's code copy is not $lead_user:$gate_group 2550/0440 (refusing to run the gate)"
 }
 gate_idle() {  # nothing may run as the gate account, and it may own nothing outside its runs directory
   local rc=0 roots
@@ -200,65 +261,89 @@ gate_idle() {  # nothing may run as the gate account, and it may own nothing out
     die "cannot search for files of $gate_user (find exit $rc)"
   fi
   if [[ -s $private/strays ]]; then
-    head -n 20 "$private/strays" | sed 's/^/  /' >&2
+    head -n 20 "$private/strays" | LC_ALL=C tr -d '\000-\010\013-\037\177' | sed 's/^/  /' >&2
     die "files of $gate_user exist outside $gate_runs (above; $(wc -l < "$private/strays") in all): remove them before gating"
   fi
 }
-run_gate() {  # run_gate <label> <code-dir>: gate_rc, gate_summary (its PASS line), gate_out (this run's output)
-  local label=$1 dir=$2 run line unit
-  gate_out=$private/$label.$sha.out
+run_unit() {  # run_unit <mode> <label> <code-dir>: unit_rc, unit_out (this run's output, control characters removed)
+  local mode=$1 label=$2 dir=$3 run unit old
+  unit_out=$private/$label.$mode.$sha.out
   check_gate_root
   check_gate_dir "$dir"
   gate_idle
-  run=$gate_runs/run.${sha:0:12}.$label.$(date +%Y%m%d%H%M%S).$$
-  sudo -n install -d -o "$gate_user" -g "$gate_group" -m 0750 -- "$run"
-  expect_stat "$run" "$gate_user" "$gate_group" 750 directory
-  unit=merge-gate-${sha:0:12}-$label-$$-$attempt
+  # No run may read an earlier one: leftovers of an interrupted run go (the lock and gate_idle say none is live).
+  for old in "$gate_runs"/run.*; do
+    [[ -e $old ]] && { sudo -n rm -rf --one-file-system -- "$old"; echo "lead-integrate: removed the leftover $old"; }
+  done
+  run=$gate_runs/run.${sha:0:12}.$label.$mode.$(date +%Y%m%d%H%M%S).$$
+  sudo -n install -d -o "$gate_user" -g "$gate_group" -m 0700 -- "$run"
+  current_run=$run
+  expect_stat "$run" "$gate_user" "$gate_group" 700 directory
+  unit=merge-gate-${sha:0:12}-$label-$mode-$$-$attempt
   gate_argv=(systemd-run --wait --pipe --collect --quiet --expand-environment=no --unit="$unit"
     -p User="$gate_user" -p Group="$gate_group"
     -p PrivateTmp=yes -p PrivateDevices=yes -p NoNewPrivileges=yes -p RestrictSUIDSGID=yes -p RemoveIPC=yes
-    -p ProtectSystem=strict -p ProtectHome=yes -p ReadWritePaths="$run"
+    -p ProtectSystem=strict -p ProtectHome=yes -p ProtectProc=invisible -p ProcSubset=pid
+    -p InaccessiblePaths=-/run/dbus -p ReadWritePaths="$run"
     -p KillMode=control-group -p RuntimeMaxSec="$runtime_max" -p MemoryMax="$memory_max" -p TasksMax="$tasks_max"
-    -p UMask=0027 -p WorkingDirectory="$run"
+    -p UMask=0077 -p WorkingDirectory="$run"
     -p Environment=PATH="$gate_path" -p Environment=HOME="$run/home" -p Environment=LANG=C.UTF-8
-    -p Environment=TMPDIR="$run" -p Environment=MERGE_GATE_TMPDIR="$run"
+    -p Environment=TMPDIR="$run" -p Environment=MERGE_GATE_TMPDIR="$run" -p Environment=MERGE_GATE_MODE="$mode"
     -p Environment=MERGE_GATE_PYTHON="$gate_python" -p Environment=MERGE_GATE_TOOLS="$gate_tools"
-    -p Environment=MERGE_GATE_HARNESS="$dir/agent-harness" -p Environment=MERGE_GATE_BASE="$base"
-    -p Environment=MERGE_GATE_ACCEPT_REMOVED="$accept_removed" -p Environment=MERGE_GATE_TAIL=40
+    -p Environment=MERGE_GATE_HARNESS="$dir/agent-harness" -p Environment=MERGE_GATE_PLAN="$dir/plan"
+    -p Environment=MERGE_GATE_GITLEAKSIGNORE="$( [[ -f $dir/gitleaksignore ]] && echo "$dir/gitleaksignore" )"
+    -p Environment=MERGE_GATE_BASE="$base" -p Environment=MERGE_GATE_TAIL=200
     /bin/bash --noprofile --norc "$dir/merge-gate.sh" "$gate_root/candidates.git" "$sha")
-  { echo "lead-integrate: running the $label gate ($dir) as $gate_user in unit $unit, run directory $run"
+  { echo "lead-integrate: running the $label gate ($mode) from $dir as $gate_user in unit $unit"
     printf 'lead-integrate: sudo -n'; printf ' %q' "${gate_argv[@]}"; echo; } | tee -a "$log"
+  current_unit=$unit
   set +e
-  sudo -n "${gate_argv[@]}" 2>&1 | tee "$gate_out" | tee -a "$log"
-  gate_rc=${PIPESTATUS[0]}
+  sudo -n "${gate_argv[@]}" </dev/null 2>&1 | LC_ALL=C tr -d '\000-\010\013-\037\177' | tee "$unit_out" | tee -a "$log"
+  unit_rc=${PIPESTATUS[0]}
   set -e
+  current_unit=""
+  # The output above is all that is kept: the run directory goes, so no later run can read it.
+  sudo -n rm -rf --one-file-system -- "$run" || die "could not remove $run"
+  current_run=""
   gate_idle
-  if [[ $gate_rc == 0 || $gate_rc == 3 ]]; then
-    sudo -n rm -rf --one-file-system -- "$run" || echo "lead-integrate: could not remove $run" >&2
-  else
-    echo "lead-integrate: the failed run's directory is kept for inspection ($keep_days days): $run" | tee -a "$log"
-  fi
-  grep '^merge-gate-steps: !!! CHANGED RUN STEP' "$gate_out" >> "$private/changed-steps" || true
-  gate_summary=""
-  if [[ $gate_rc == 0 ]]; then
-    line=$(grep '^merge-gate: PASS ' "$gate_out" | tail -n 1 || true)
-    [[ $line == *" sha=$sha "* && $line == *" tree=$tree "* && $line == *" base=$base"* ]] \
-      || die "the $label gate exited 0 without a PASS line naming $sha / $tree / base $base ($log); main unchanged, nothing pushed"
-    [[ $line == *" tools=verified "* || $gate_tools == none ]] \
-      || die "the $label gate did not verify its tools ($log); main unchanged, nothing pushed"
-    gate_summary=$line
-  fi
+}
+check_checks() {  # the trusted checks' result line for this sha and tree
+  local line
+  [[ $unit_rc == 0 ]] || die "the trusted checks failed (exit $unit_rc, log $log); main unchanged, nothing pushed; worktree kept: $wt"
+  line=$(grep -a '^merge-gate: CHECKS-PASS ' "$unit_out" | tail -n 1 || true)
+  [[ $line == *" sha=$sha "* && $line == *" tree=$tree "* && $line == *" secret-scan=clean "* ]] \
+    || die "the trusted checks exited 0 without a CHECKS-PASS line naming $sha / $tree ($log); main unchanged, nothing pushed"
+  [[ $line == *" tools=verified "* || $gate_tools == none ]] \
+    || die "the trusted checks did not verify their tools ($log); main unchanged, nothing pushed"
+  checks_summary=$line
+}
+check_pass() {  # check_pass <label>: gate_summary= the PASS line of the last steps unit for this sha, tree and base
+  local line
+  line=$(grep -a '^merge-gate: PASS ' "$unit_out" | tail -n 1 || true)
+  [[ $line == *" sha=$sha "* && $line == *" tree=$tree "* && $line == *" base=$base "* && $line == *" plan=lead" ]] \
+    || die "the $1 gate exited 0 without a PASS line naming $sha / $tree / base $base / plan=lead ($log); main unchanged, nothing pushed"
+  [[ $line == *" tools=verified "* || $gate_tools == none ]] \
+    || die "the $1 gate did not verify its tools ($log); main unchanged, nothing pushed"
+  gate_summary=$line
 }
 apply_maps_patch() {  # the gate's generated-docs patch, only onto generated files, as plain 100644 text
-  local patch=$stamps/$sha.maps.patch p mode touched=()
-  sed -n 's/^merge-gate: maps-patch | //p' "$gate_out" > "$patch"
-  grep -q "^merge-gate: MAPS-STALE sha=$sha tree=$tree" "$gate_out" && [[ -s $patch ]] \
+  local patch=$stamps/$sha.maps.patch p mode touched=() applied=() line
+  grep -a '^merge-gate: maps-patch | ' "$unit_out" | sed 's/^merge-gate: maps-patch | //' > "$patch" || true
+  grep -aq "^merge-gate: MAPS-STALE sha=$sha tree=$tree" "$unit_out" && [[ -s $patch ]] \
     || die "the gate reported stale generated docs without a usable patch ($patch)"
   git -C "$wt" ls-files -s > "$private/ls-files"
   steps --check-maps-patch "$patch" "$private/base/tools/agent-harness" "$private/base" "$private/ls-files" \
     > "$private/touched" || die "the generated-docs patch is refused ($patch); main unchanged, nothing pushed"
   mapfile -t touched < "$private/touched"
   git -C "$wt" apply --check "$patch" || die "the generated-docs patch does not apply ($patch)"
+  # git apply's own reading must agree with the parser's: the same paths, and nothing created but generated names.
+  mapfile -d '' -t applied < <(git -C "$wt" apply --numstat -z "$patch" | sed -z 's/^[0-9-]*\t[0-9-]*\t//')
+  [[ $(printf '%s\n' "${applied[@]}" | sort) == "$(printf '%s\n' "${touched[@]}" | sort)" ]] \
+    || die "git apply reads other paths in the patch than the check did ($(printf '%s ' "${applied[@]}")); refused ($patch)"
+  while IFS= read -r line; do
+    [[ $line =~ ^\ create\ mode\ 100644\ (.+)$ ]] && grep -qxF -- "${BASH_REMATCH[1]}" "$private/touched" \
+      || die "git apply would do more than modify or create generated files: '$line' ($patch)"
+  done < <(git -C "$wt" apply --summary "$patch")
   git -C "$wt" apply --stat "$patch" > "$private/maps.stat"
   echo "lead-integrate: applying the gate's generated-docs patch ($patch):"
   sed 's/^/  /' "$private/maps.stat"
@@ -266,7 +351,7 @@ apply_maps_patch() {  # the gate's generated-docs patch, only onto generated fil
   git -C "$wt" add -- "${touched[@]}"
   while read -r p; do
     [[ -z $p ]] || grep -qxF -- "$p" "$private/touched" || die "after the patch, $p changed too (not in the patch)"
-  done < <(git -C "$wt" status --porcelain --untracked-files=all | cut -c4-)
+  done < <(git -C "$wt" status --porcelain --ignored --untracked-files=all | cut -c4-)
   while read -r mode _ _ p; do
     [[ $mode == 100644 && -f $wt/$p && ! -L $wt/$p ]] || die "after the patch, $p has index mode $mode"
   done < <(git -C "$wt" ls-files -s -- "${touched[@]}")
@@ -275,55 +360,50 @@ apply_maps_patch() {  # the gate's generated-docs patch, only onto generated fil
 }
 
 log=$stamps/integrate.$(date +%Y%m%d%H%M%S).log
-summary="" summary_candidate="" gate_mode=main maps_stat=""
-: > "$private/changed-steps"
+summary="" summary_candidate="" checks_summary="" maps_stat=""
 for attempt in 1 2; do
   sha=$(git -C "$wt" rev-parse HEAD)
   tree=$(git -C "$wt" rev-parse 'HEAD^{tree}')
   echo "lead-integrate: candidate $sha tree $tree (attempt $attempt)" | tee -a "$log"
   git -C "$wt" "${nohooks[@]}" push -q "$gate_root/candidates.git" "$sha:refs/heads/gate/$sha"
+  printf '%s\trefs/heads/gate/%s\n' "$(date +%s)" "$sha" >> "$refs_record"
   stale=0
-  if has_gate "$base"; then
-    copy_gate "$base"; run_gate main "$gate_dir"
-    if [[ $gate_rc == 3 ]]; then stale=1
-    elif [[ $gate_rc != 0 ]]; then die "the main merge gate failed (exit $gate_rc, log $log); main unchanged, nothing pushed; worktree kept: $wt"
-    else summary=$gate_summary; fi
-    if [[ $stale == 0 && -n $changed ]]; then
-      has_gate "$sha" || die "the candidate removes the merge gate; main unchanged, nothing pushed"
-      copy_gate "$sha"; run_gate candidate "$gate_dir"
-      [[ $gate_rc == 3 ]] && stale=1
-      [[ $gate_rc == 0 || $gate_rc == 3 ]] || die "the candidate merge gate failed (exit $gate_rc, log $log); main unchanged, nothing pushed; worktree kept: $wt"
-      summary_candidate=$gate_summary
-    fi
-  else
-    gate_mode=bootstrap
-    echo "lead-integrate: WARNING: $remote/main has no merge gate yet (bootstrap): validating with the candidate's own gate" | tee -a "$log"
-    has_gate "$sha" || die "neither $remote/main nor the candidate has a merge gate"
-    copy_gate "$sha"; run_gate candidate "$gate_dir"
-    if [[ $gate_rc == 3 ]]; then stale=1
-    elif [[ $gate_rc != 0 ]]; then die "the candidate merge gate failed (exit $gate_rc, log $log); main unchanged, nothing pushed; worktree kept: $wt"
-    else summary=$gate_summary; fi
+  if [[ $bootstrap == 0 ]]; then copy_gate "$base"; else copy_gate "$sha"; fi
+  trusted_dir=$gate_dir
+  run_unit checks trusted "$trusted_dir"
+  check_checks
+  run_unit steps main "$trusted_dir"
+  if [[ $unit_rc == 3 ]]; then stale=1
+  elif [[ $unit_rc != 0 ]]; then die "the main merge gate failed (exit $unit_rc, log $log); main unchanged, nothing pushed; worktree kept: $wt"
+  else check_pass main; summary=$gate_summary; fi
+  if [[ $stale == 0 && -n $changed && $bootstrap == 0 ]]; then
+    has_gate "$sha" || die "the candidate removes the merge gate; main unchanged, nothing pushed"
+    copy_gate "$sha"; run_unit steps candidate "$gate_dir"
+    [[ $unit_rc == 3 ]] && stale=1
+    [[ $unit_rc == 0 || $unit_rc == 3 ]] || die "the candidate merge gate failed (exit $unit_rc, log $log); main unchanged, nothing pushed; worktree kept: $wt"
+    if [[ $unit_rc == 0 ]]; then check_pass candidate; summary_candidate=$gate_summary; fi
   fi
   [[ $stale == 1 ]] || break
   [[ $attempt == 1 ]] || die "the generated docs are still stale after applying the gate's patch; worktree kept: $wt"
   apply_maps_patch
 done
 cp -- "$log" "$stamps/$sha.log"
-changed_steps=$(sed 's/^merge-gate-steps: !!! CHANGED RUN STEP (same name, other body): //' "$private/changed-steps" | sort -u)
-if [[ -n $changed_steps ]]; then
-  echo "lead-integrate: !!! this candidate changes the body of these CI steps (the gate ran the new bodies):"
-  sed 's/^/  !!! /' <<<"$changed_steps"
+if [[ -n $plan_notes ]]; then
+  echo "lead-integrate: !!! this candidate changes main's CI steps (the gate ran the candidate's version):"
+  sed 's/^/  !!! /' <<<"$plan_notes"
 fi
 
 stamp=$stamps/$sha.ok
 {
-  printf 'sha=%s\ntree=%s\nref=%s\nsource=%s\nbase=%s\ndate=%s\nsummary=%s\n' \
-    "$sha" "$tree" "$ref" "$source_sha" "$base" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$summary"
+  printf 'sha=%s\ntree=%s\nref=%s\nsource=%s\nbase=%s\ndate=%s\nchecks=%s\nsummary=%s\n' \
+    "$sha" "$tree" "$ref" "$source_sha" "$base" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$checks_summary" "$summary"
   [[ -z $summary_candidate ]] || printf 'summary_candidate_gate=%s\n' "$summary_candidate"
   [[ -z $changed ]] || printf 'gate_change=%s\n' "$changed"
-  [[ -z $changed_steps ]] || sed 's/^/changed_step=/' <<<"$changed_steps"
+  [[ -z $plan_notes ]] || sed -E 's/^CHANGED RUN STEP \(same name, other body\): /changed_step=/;
+                                  s/^MOVED RUN STEP \(another order than main\): /moved_step=/;
+                                  s/^REMOVED RUN STEP \(main runs it, the candidate does not\): /removed_step=/' <<<"$plan_notes"
   printf '%s' "$maps_stat"
-  [[ $gate_mode != bootstrap ]] || printf 'gate=bootstrap (candidate gate; %s/main had none)\n' "$remote"
+  [[ $bootstrap == 0 ]] || printf 'gate=bootstrap (candidate gate; %s/main had none)\n' "$remote"
   [[ $gate_tools != none ]] || printf 'tools=unverified (MERGE_GATE_TOOLS=none)\n'
 } > "$stamp.tmp"
 mv -- "$stamp.tmp" "$stamp"
