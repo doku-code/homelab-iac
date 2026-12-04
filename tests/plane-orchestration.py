@@ -56,7 +56,8 @@ class World:
         self.state = tmp / "state"
         self.env = {"PATH": os.environ["PATH"], "HOME": str(tmp), "PYTHONPATH": str(FAKE_SDK),
                     "FAKE_PLANE_STORE": str(self.store), "PLANE_API_KEY": PLACEHOLDER, "PLANE_SYNC_DIR": str(self.state),
-                    "PLANE_SYNC_HARNESS": "true"}
+                    "PLANE_SYNC_HARNESS": "true", "PLANE_SPOOL_ROOT": str(tmp / "spool"),
+                    "PLANE_MIRROR_ROOT": str(tmp / "mirror")}
 
     def run(self, script, *args, env=None):
         result = subprocess.run([sys.executable, str(ROOT / "scripts" / script), *args], capture_output=True, text=True,
@@ -308,6 +309,17 @@ def test_queue():
         (w.state / "pending.jsonl").write_text(json.dumps(entry) + "\n")
         result, _ = w.event("replay")
     assert "unchanged" in result.stderr and [c["key"] for c in w.item("TASK-907")["comments"]].count("dup") == 1
+    # doku-plane 0.2.0 reports a write that failed after the read as `failed`: queued like an outage, replayed later.
+    before = w.item("TASK-907")["state"]
+    w.edit(lambda s: s.update(fail_events=True))
+    result, out = w.event("message", "TASK-907", "--text", "a lead message")
+    assert result.returncode == 0 and out["status"] == "queued" and [e["event"] for e in w.queue()] == ["message"]
+    assert "Plane did not take the event" in result.stderr
+    w.edit(lambda s: s.update(fail_events=False))
+    result, out = w.event("replay")
+    assert out["status"] == "replayed" and w.queue() == []
+    message = w.item("TASK-907")["comments"][-1]
+    assert message["text"].startswith("**Lead message** (doku-plane:lead)") and w.item("TASK-907")["state"] == before, "a message moves nothing"
 
 
 def test_board():

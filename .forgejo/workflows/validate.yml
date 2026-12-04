@@ -319,6 +319,10 @@ jobs:
       - name: Test the Plane orchestration (reconcile, events, board, Windmill) offline
         run: .venv/bin/python tests/plane-orchestration.py
 
+      # The worker broker, promotion, projects configuration, timer and lock, worker wrappers and prepare; offline.
+      - name: Test the Plane worker broker, promotion and worker interface offline
+        run: .venv/bin/python tests/plane-broker.py
+
       - name: Parse configuration and check script syntax
         run: .venv/bin/python scripts/check-quality.py
 
