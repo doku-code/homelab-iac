@@ -11586,7 +11586,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas.md",
       "tags": [
         "program"
@@ -11819,7 +11819,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-069-data-service-audit-and-the-postgresql-first-contract-invento.md",
       "tags": [
         "program"

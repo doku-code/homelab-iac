@@ -3,7 +3,7 @@ id: TASK-065
 title: 'Storage foundation on backup-pool: datasets, zvols and quotas as code, capacity monitoring'
 summary: TrueNAS datasets, zvols, quotas and NFS shares described as files with plan/apply over the supported API; backup-pool laid out as allocated; capacity alerts.
 type: task
-status: planned
+status: in-progress
 priority: critical
 milestone: M023
 created: 2026-12-04
@@ -23,10 +23,10 @@ verification_commands: []
 evidence: []
 program:
   repo: homelab-iac
-  stage: planned
-  agent: none
-  workspace: ''
-  branch: ''
+  stage: implementation
+  agent: task-065-storage (claude-worker, claude-opus-5-5, medium)
+  workspace: /srv/agent-work/task-065-storage
+  branch: task/task-065-storage
   pr: ''
   ci: none
   artifacts: []

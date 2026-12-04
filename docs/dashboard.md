@@ -82,6 +82,7 @@ gantt
 | TASK-001 | critical | M000 | [Reset repository to the agent harness and record the rebuild direction](../tasks/TASK-001-repository-reset-and-alignment.md) |
 | TASK-006 | critical | M001 | [Target repository layout, OpenTofu toolchain and management Make targets](../tasks/TASK-006-target-layout-and-service-contract.md) |
 | TASK-049 | critical | M017 | [Forgejo program conventions: organization CI runners, branch protection, package and bot credentials](../tasks/TASK-049-forgejo-program-conventions-organization-ci-runners-branch-p.md) |
+| TASK-065 | critical | M023 | [Storage foundation on backup-pool: datasets, zvols and quotas as code, capacity monitoring](../tasks/TASK-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas.md) |
 | TASK-022 | high | M010 | [Edge migration: certificates, Caddy sites on Traefik, AdGuard as code](../tasks/TASK-022-edge-migration-certificates-caddy-sites-on-traefik-adguard-a.md) |
 | TASK-041 | high | M004 | [Cilium replaces Flannel and kube-proxy on the k3s cluster, with Hubble](../tasks/TASK-041-cilium-replaces-flannel-and-kube-proxy-on-the-k3s-cluster-wi.md) |
 | TASK-042 | high | M015 | [Edge proxy pair outside k3s: infra-edge-01 and infra-edge-02 with a shared address](../tasks/TASK-042-edge-proxy-pair-outside-k3s-infra-edge-01-and-infra-edge-02.md) |
@@ -91,6 +92,7 @@ gantt
 | TASK-055 | high | M017 | [Plane Community Edition on k3s: deployment, data services, authentication and backups](../tasks/TASK-055-plane-community-edition-on-k3s-deployment-data-services-auth.md) |
 | TASK-058 | high | M019 | [First operational workflow: provision a disposable Linux VM from one CLI](../tasks/TASK-058-first-operational-workflow-provision-a-disposable-linux-vm-f.md) |
 | TASK-061 | high | M018 | [doku-netbox v0.2.0: disposable leases and plan-file allocation checks](../tasks/TASK-061-doku-netbox-v0-2-0-disposable-leases-and-plan-file-allocatio.md) |
+| TASK-069 | high | M023 | [Data-service audit and the PostgreSQL-first contract: inventory, ADR, validation of new deployments](../tasks/TASK-069-data-service-audit-and-the-postgresql-first-contract-invento.md) |
 | TASK-035 | medium | M010 | [Documentation maps: hub pages generated from the repository and a wiki with a curated sidebar](../tasks/TASK-035-documentation-maps-hub-pages-generated-from-the-repository-a.md) |
 | TASK-036 | medium | M010 | [Media services on pve-infra: Jellyfin, Seerr, Radarr, Sonarr and Prowlarr, one container each](../tasks/TASK-036-media-stack-on-pve-infra-jellyfin-seerr-radarr-sonarr-prowla.md) |
 | TASK-037 | medium | M010 | [TrueNAS under management: metrics in Grafana, apps as code, housekeeping](../tasks/TASK-037-truenas-under-management-metrics-in-grafana-apps-as-code-hou.md) |
@@ -116,13 +118,11 @@ gantt
 
 | ID | Priority | Milestone | Title |
 |----|----------|-----------|-------|
-| TASK-065 | critical | M023 | [Storage foundation on backup-pool: datasets, zvols and quotas as code, capacity monitoring](../tasks/TASK-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas.md) |
 | TASK-066 | critical | M023 | [Proxmox Backup Server on TrueNAS through IaC: datastore, retention, verification, Proxmox registration, restore test](../tasks/TASK-066-proxmox-backup-server-on-truenas-through-iac-datastore-reten.md) |
 | TASK-003 | high | M010 | [Service dependency, network/DNS and data/backup map](../tasks/TASK-003-service-dependency-and-data-map.md) |
 | TASK-005 | high | M010 | [Migration order and bootstrap credential requirements](../tasks/TASK-005-migration-order-and-bootstrap-credentials.md) |
 | TASK-067 | high | M023 | [Shared Proxmox installation media on TrueNAS NFS: storage on every node, audit and consolidation, consumers](../tasks/TASK-067-shared-proxmox-installation-media-on-truenas-nfs-storage-on.md) |
 | TASK-068 | high | M023 | [Garage on TrueNAS: s3.doku-lab.net, scoped buckets and keys, compatibility and negative-access tests](../tasks/TASK-068-garage-on-truenas-s3-doku-lab-net-scoped-buckets-and-keys-co.md) |
-| TASK-069 | high | M023 | [Data-service audit and the PostgreSQL-first contract: inventory, ADR, validation of new deployments](../tasks/TASK-069-data-service-audit-and-the-postgresql-first-contract-invento.md) |
 | TASK-070 | high | M023 | [Backup and recovery integration: PostgreSQL, Plane, Forgejo, Phase, Authentik, Vaultwarden, NetBox, state](../tasks/TASK-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha.md) |
 | TASK-004 | medium | M012 | [Representative PBS restore test](../tasks/TASK-004-pbs-representative-restore.md) |
 | TASK-011 | medium | M012 | [SOPS + age bootstrap secrets](../tasks/TASK-011-sops-age-bootstrap-secrets.md) |

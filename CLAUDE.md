@@ -40,6 +40,13 @@ You are the primary agent: you read the documentation path, pick the task, imple
   (`AGENT_WORKER_MODEL`/`AGENT_WORKER_EFFORT` override); in-process reviewers and debugging agents `opus` at medium,
   `high` only for security-sensitive, credential, concurrency, ownership, destructive-safeguard, migration or recovery
   work (Agent tool `model`/`effort`). Check a session's effective model in its transcript, not by assumption.
+- Agent lifecycle (operator, 2026-12-04): the limit of 4 counts every *executing* delegated agent (worker sessions,
+  in-process subagents, teammates, reviewers); idle sessions do not count. Before launching, reconcile with
+  `ListAgents` and `agent-worker.sh list`. Reuse a persistent worker session (`send`) for follow-ups in its repository,
+  and the same reviewer for the next round of the same change; spawn new only for independent work. When a reviewer's
+  findings are in a brief or task evidence (copy briefs to `.local/reviews/`), retire it with `TaskStop`; stop a
+  superseded worker session with `claude stop <id>` as claude-worker after each `send`. Never stop a session with
+  uncommitted work or unresolved findings. Record the session model/effort in the task's `program.agent`.
 - Standing authorization and the operator's decision list: ADR-021. Program roadmap, milestones, repository and
   package registry: `docs/architecture/dokulab-program.md`. Workers run as `claude-worker` in clones under
   `/srv/agent-work` via `scripts/agent-worker.sh` (TASK-048); never give a worker a credential.

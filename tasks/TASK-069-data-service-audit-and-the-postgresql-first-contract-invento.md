@@ -3,7 +3,7 @@ id: TASK-069
 title: 'Data-service audit and the PostgreSQL-first contract: inventory, ADR, validation of new deployments'
 summary: Every database, cache, broker and object store in the homelab inventoried; a PostgreSQL-first, centralized data-service ADR; a test that refuses unapproved bundled data services.
 type: task
-status: planned
+status: in-progress
 priority: high
 milestone: M023
 created: 2026-12-04
@@ -23,10 +23,10 @@ verification_commands: []
 evidence: []
 program:
   repo: homelab-iac
-  stage: planned
-  agent: none
-  workspace: ''
-  branch: ''
+  stage: implementation
+  agent: task-069-dataservices (claude-worker, claude-opus-5-5, medium)
+  workspace: /srv/agent-work/task-069-dataservices
+  branch: task/task-069-dataservices
   pr: ''
   ci: none
   artifacts: []
