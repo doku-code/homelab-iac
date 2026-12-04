@@ -60,6 +60,8 @@ Git is the history; milestones and tasks record why and with what evidence. Prog
 | TASK-060 | [Ansible collection doku.infra: generic roles as a versioned collection](/tasks/task-060-ansible-collection-doku-infra-generic-roles-as-a-versioned-c) | in-progress | M018 | 2026-12-04 |
 | TASK-061 | [doku-netbox v0.2.0: disposable leases and plan-file allocation checks](/tasks/task-061-doku-netbox-v0-2-0-disposable-leases-and-plan-file-allocatio) | in-progress | M018 | 2026-12-04 |
 | TASK-062 | [Service integration contract: Homepage, catalog and platform integration for every deployed service](/tasks/task-062-service-integration-contract-homepage-catalog-and-platform-i) | in-progress | M017 | 2026-12-04 |
+| TASK-063 | [doku-plane 0.2.0: orchestration capabilities of the Plane SDK](/tasks/task-063-doku-plane-0-2-0-orchestration-capabilities-of-the-plane-sdk) | in-progress | M018 | 2026-12-04 |
+| TASK-064 | [Enforced pre-merge validation of homelab-iac merge candidates](/tasks/task-064-enforced-pre-merge-validation-of-homelab-iac-merge-candidate) | in-progress | M016 | 2026-12-04 |
 <!-- map:tasks:end -->
 
 ## Milestones
