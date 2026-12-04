@@ -337,18 +337,14 @@ addresses:
   - {address: 192.168.0.21/24, role: vip, iac: true, description: "Edge proxy pair's shared address, held by one container at a time (keepalived, ansible/roles/edge_proxy); the names whose backend is outside k3s answer it"}
   - {address: 192.168.0.60/24, role: vip, iac: true, description: "PostgreSQL primary (Patroni virtual IP, terraform/stacks/postgresql)"}
   - {address: 192.168.0.20/24, role: secondary, iac: true, vm: dns-01, dns_name: adguard.doku-lab.net, description: "LAN DNS service address, shared by dns-01 and dns-02 through keepalived; recorded on the primary (ansible/vars/dns.yml)"}
-  # Slots of the disposable-VM workflow (TASK-058), one VM each at most. Written once, reserved: a lease sets its
-  # slot active while the VM exists and back to reserved afterwards, so Git does not own the status.
-  - {address: 192.168.0.241/24, status: reserved, description: "lab-disp-01 (VMID 901, pve-lab), disposable-VM workflow, TASK-058"}
-  - {address: 192.168.0.242/24, status: reserved, description: "lab-disp-02 (VMID 902, pve-lab), disposable-VM workflow, TASK-058"}
-  - {address: 192.168.0.243/24, status: reserved, description: "lab-disp-03 (VMID 903, pve-lab), disposable-VM workflow, TASK-058"}
-  - {address: 192.168.0.244/24, status: reserved, description: "lab-disp-04 (VMID 904, pve-lab), disposable-VM workflow, TASK-058"}
+  # The slots of the disposable-VM workflow (.241-.244) are not listed here: `leases` below is their source.
 
 # Leases of the disposable-VM workflow (TASK-058): `doku-netbox lease acquire|show|list|release`, run by
 # scripts/disposable-vm.py with services/netbox/doku-netbox.yaml (generated from this file). The four slots, in the
 # order they are taken, are the slot table of the script and of terraform/stacks/disposable-vm (tests/disposable-vm.py
-# checks that the three agree); max_ttl is the script's longest --ttl. A lease sets its slot's VM record and
-# address active, a release sets them offline and reserved again; the reconciliation leaves a released slot alone.
+# checks that the three agree); max_ttl is the script's longest --ttl. The reconciliation writes each slot's address
+# once, as reserved; a lease sets the slot's VM record and address active, a release sets them offline and reserved
+# again; the reconciliation leaves a released slot alone.
 leases:
   tag: {slug: disposable, name: Disposable, color: b0bec5, description: "Lease slot of the disposable-VM workflow: claimed and released by doku-netbox lease"}
   custom_fields: {lease_id: lease_id, owner: lease_owner, expires: lease_expires}

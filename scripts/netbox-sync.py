@@ -49,13 +49,14 @@ import urllib.request
 from pathlib import Path
 
 import doku_netbox.apply
+import doku_netbox.plan
 import yaml
 from doku_netbox import Config, ConfigError, IntendedMachine, NetBox, NetBoxError, Operation, Plan, PlanError, Ref, apply_plan, compute_plan
 from doku_netbox.allocation import allocation_check, planned_machines
 from doku_netbox.intended import machines_from_tofu_output
 from doku_netbox.observe import ObservationError, load_snapshot, parse_disk, parse_nic  # noqa: F401 - parse_* are used by tests/netbox.py
 from doku_netbox.observe import discover as observe
-from doku_netbox.plan import SENSITIVE, Planner, device_ports, guest_note, host, norm, ref, retired_records, slugify, sort_key
+from doku_netbox.plan import SENSITIVE, Planner, _key, device_ports, guest_note, host, norm, ref, retired_records, slugify, sort_key
 
 ROOT = Path(__file__).resolve().parents[1]
 SEED = ROOT / "services/netbox/inventory.yaml"
@@ -101,6 +102,16 @@ PRIVATE = SNAPSHOTS / "private.yaml"
 PRIVATE_KEYS = ("wireless_lans",)
 OVERLAY = SNAPSHOTS / "tailscale.json"
 PORT_EXTRAS = ("rf_role", "poe_mode", "poe_type")
+
+
+# What tofu and ssh inherit: the session, and no value of the secret store under any name (autosync runs this
+# script inside `run /pve-management /netbox`, which holds NetBox's own secret key and administrator password).
+SESSION_VARIABLES = ("PATH", "HOME", "LANG", "TERM", "TMPDIR", "SSH_AUTH_SOCK", "USER", "SSL_CERT_FILE", "SSL_CERT_DIR")
+SESSION_PREFIXES = ("LC_", "XDG_")
+
+
+def session_env():
+    return {k: v for k, v in os.environ.items() if k in SESSION_VARIABLES or k.startswith(SESSION_PREFIXES)}
 
 
 def die(message):
@@ -228,7 +239,7 @@ def load_iac(seed):
     machines = []
     for entry in seed["iac_roots"]:
         result = subprocess.run([tofu, f"-chdir={ROOT / 'terraform/stacks' / entry['root']}", "output", "-json", "ansible_inventory"],
-                                capture_output=True, text=True)
+                                capture_output=True, text=True, env=session_env())
         if result.returncode != 0:
             die(f"root {entry['root']}: `tofu output` failed (the state lives on the operator workstation only)")
         machines += machines_from_tofu_output(config, entry["root"], json.loads(result.stdout))
@@ -238,10 +249,88 @@ def load_iac(seed):
 # ───────────────────────── reconciliation ─────────────────────────
 
 class Result:
-    """What `reconcile` planned (and, with apply, wrote): the operations as printed, and the review lines."""
+    """What `reconcile` planned (and, with apply, wrote): the operations as printed, the review lines, and what the
+    apply did (doku_netbox ApplyResult: one line per operation, the real counts)."""
 
-    def __init__(self, plan):
-        self.plan, self.operations, self.review = plan, plan.lines(), plan.review
+    def __init__(self, plan, applied=None):
+        self.plan, self.operations, self.review, self.applied = plan, plan.lines(), plan.review, applied
+
+
+class Journal:
+    """NetBox as apply_plan writes to it, with a line for every write: when an apply stops halfway, the package's
+    ApplyResult is lost, and this shows what was written before the stop. Field names only, never values."""
+
+    def __init__(self, api):
+        self.api, self.lines, self.created, self.updated = api, [], 0, 0
+
+    def list(self, path, query=None):
+        return self.api.list(path, query)
+
+    def create(self, path, body):
+        created = self.api.create(path, body)
+        self.created += 1
+        self.lines.append(f"created    {path} #{created['id']}")
+        return created
+
+    def update(self, path, object_id, body):
+        updated = self.api.update(path, object_id, body)
+        self.updated += 1
+        self.lines.append(f"updated    {path} #{object_id}: {', '.join(sorted(body))}")
+        return updated
+
+
+class SharedPlanner(Planner):
+    """The planner compute_plan builds, kept for this script's additions (see `package_planner`), so that both share
+    one cache (an object asked for twice keeps the fields of the first request), the claimed addresses and the
+    cabled ports. `requested` remembers which fields each request named. The cables inventory.yaml states are held
+    back while `deferred` is a list: the ones a host heard (LLDP) are planned first, as the script always did, and a
+    stated cable on a port that has one is reported instead of failing the apply."""
+
+    def __init__(self, api):
+        super().__init__(api)
+        self.requested, self.deferred = {}, []
+
+    @staticmethod
+    def key(path, query):
+        return path, tuple(sorted(((name, _key(value)) for name, value in query.items()), key=str))
+
+    def ensure(self, label, path, query, fields, update=True, fill=None, **options):
+        self.requested.setdefault(self.key(path, query), set()).update(fields, fill or {})
+        return super().ensure(label, path, query, fields, update, fill, **options)
+
+    def cable(self, label, a, b, fields):
+        if self.deferred is None:
+            return super().cable(label, a, b, fields)
+        self.deferred.append((label, a, b, fields))
+        return None
+
+    def heard_cable(self, label, a, b, fields):
+        """A cable a host heard (LLDP): planned at once, before the held-back stated ones."""
+        return super().cable(label, a, b, fields)
+
+    def stated_cables(self):
+        deferred, self.deferred = self.deferred, None
+        for cable in deferred:
+            self.cable(*cable)
+
+
+@contextlib.contextmanager
+def package_planner():
+    """compute_plan does not return its planner: it is built from this subclass while the plan is computed."""
+    made = []
+
+    class Recorded(SharedPlanner):
+        def __init__(self, api):
+            super().__init__(api)
+            made.append(self)
+
+    original = doku_netbox.plan.Planner
+    assert original is Planner, "doku_netbox.plan.Planner is no longer the planner compute_plan builds"
+    doku_netbox.plan.Planner = Recorded
+    try:
+        yield made
+    finally:
+        doku_netbox.plan.Planner = original
 
 
 def reconcile(seed, machines, snapshots, api, apply, facts=None, overlay=None):
@@ -255,15 +344,26 @@ def reconcile(seed, machines, snapshots, api, apply, facts=None, overlay=None):
     config = package_config(seed)
     try:
         intended = [m if isinstance(m, IntendedMachine) else IntendedMachine.from_mapping(m) for m in machines]
-        plan = compute_plan(config, intended, snapshots, api, netbox_url=netbox_url)
+        with package_planner() as made:
+            plan = compute_plan(config, intended, snapshots, api, netbox_url=netbox_url)
+        (planner,) = made
+        assert planner.operations is plan.operations and planner.review is plan.review
+        Local(seed, config, plan, planner).complete(intended, snapshots, facts or {}, overlay)
         plan.review[:] = [operator_hint(line) for line in plan.review]
-        Local(seed, config, plan, api).complete(intended, snapshots, facts or {}, overlay)
+        applied = None
         if apply:
-            with writable(LOCAL_PATHS):
-                apply_plan(Plan.from_json(plan.to_json()), api, netbox_url=netbox_url, max_age_hours=SNAPSHOT_MAX_AGE_HOURS)
-    except PlanError as error:  # ApplyRefused among them: nothing was written
+            journal = Journal(api)
+            try:
+                with writable(LOCAL_PATHS):
+                    applied = apply_plan(Plan.from_json(plan.to_json()), journal, netbox_url=netbox_url, max_age_hours=SNAPSHOT_MAX_AGE_HOURS)
+            except (PlanError, NetBoxError):
+                if journal.lines:  # stopped halfway (ApplyRefused writes nothing): what is in NetBox now
+                    print("\n".join(journal.lines))
+                    print(f"\nstopped after {journal.created} created, {journal.updated} updated, nothing deleted")
+                raise
+    except PlanError as error:
         die(str(error))
-    return Result(plan)
+    return Result(plan, applied)
 
 
 RETIRED_PREFIX, PACKAGE_RETIRED_HINT = "retired record still in NetBox: ", "; remove it in NetBox"
@@ -302,10 +402,9 @@ class Local:
     """Adds to the package's plan what only this script knows. An object the plan already creates gets the extra
     fields in its create; an object NetBox has gets them in the plan's update of it, or in an update of its own."""
 
-    def __init__(self, seed, config, plan, api):
+    def __init__(self, seed, config, plan, planner):
         self.seed, self.config, self.plan = seed, config, plan
-        self.r = Planner(api)
-        self.r.operations, self.r.review = plan.operations, plan.review  # one list of operations, one of review lines
+        self.r = planner  # the package's own (SharedPlanner): one cache, one set of claims and cabled ports
         self.created = {frozen(op.path, op.lookup): op for op in plan.operations if op.action == "create"}
 
     def resolve(self, path, query):
@@ -314,10 +413,21 @@ class Local:
         return Ref(op.id, op.label) if op else self.r.find(path, query)
 
     def ensure(self, label, path, query, fields, **options):
+        """Fields the plan already asked for on the same object stay as the first request set them (a memory maker
+        spelled otherwise than the device type's manufacturer of the same slug does not rename it); the others are
+        added: to the plan's create, or as an update of the object NetBox has."""
+        key = SharedPlanner.key(path, query)
+        asked = self.r.requested.get(key, set())
         op = self.created.get(frozen(path, query))
         if op is not None:
-            op.body.update(fields)
+            op.body.update({name: value for name, value in fields.items() if name not in op.body and name not in asked})
+            self.r.requested.setdefault(key, set()).update(fields)
             return Ref(op.id, op.label)
+        if key in self.r.cache:
+            fields = {name: value for name, value in fields.items() if name not in asked}
+            if not fields or isinstance(self.r.cache[key], Ref):
+                return self.r.cache[key]
+            options["current"] = self.r.cache.pop(key)  # read once already: compare the remaining fields with it
         count = len(self.r.operations)
         found = self.r.ensure(label, path, query, fields, **options)
         new = self.r.operations[count:]
@@ -418,7 +528,8 @@ class Local:
         for device_name, port_name in sorted(on_radio):
             die(f"wireless_lans: {device_name} has no port {port_name} in inventory.yaml")
 
-        # Cables a host heard the switch announce (LLDP); the ones inventory.yaml states are the package's.
+        # Cables a host heard the switch announce (LLDP), then the ones inventory.yaml states (planned by the package,
+        # held back until now): a port has one cable, the one heard first.
         for name, seen in sorted(facts.items()):
             for local, neighbour in sorted(seen.get("neighbours", {}).items()):
                 far = managed_at.get(neighbour.get("management_address"))
@@ -427,8 +538,9 @@ class Local:
                     r.review.append(f"device {name}: port {local} hears {neighbour.get('system_name') or 'a neighbour'} "
                                     f"(port {neighbour.get('port_id')}) which is not a device and port of inventory.yaml; no cable recorded")
                     continue
-                r.cable(f"cable {name} {local} - {far} {neighbour['port_id']}", ports[(name, local)], far_port,
+                r.heard_cable(f"cable {name} {local} - {far} {neighbour['port_id']}", ports[(name, local)], far_port,
                         {"tags": [observed_tag], "description": f"As announced by {neighbour.get('system_name') or far} (LLDP)"})
+        r.stated_cables()
         self.tunnels(machines, snapshots, overlay, observed_tag)
 
     def tunnels(self, machines, snapshots, overlay, observed_tag):
@@ -545,7 +657,7 @@ def cmd_discover_hardware(seed, args):
         if address in old:
             die(f"{device['name']}: {address} is the old environment; this command never logs in to it")
         result = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", f"root@{address}", "python3 - --lldp-seconds 35"],
-                                input=script, capture_output=True, timeout=180)
+                                input=script, capture_output=True, timeout=180, env=session_env())
         try:
             read = json.loads(result.stdout)
         except ValueError:
@@ -584,7 +696,8 @@ def cmd_discover_tailscale(seed):
             print(f"{label}: not asked (a running container on a node with `facts` is needed)")
             continue
         result = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", f"root@{nodes[node]}",
-                                 f"pct exec {int(guest['vmid'])} -- tailscale status --json --peers=false"], capture_output=True, timeout=60)
+                                 f"pct exec {int(guest['vmid'])} -- tailscale status --json --peers=false"], capture_output=True, timeout=60,
+                                env=session_env())
         try:
             status = json.loads(result.stdout)
             own = status["Self"]
@@ -619,10 +732,15 @@ def load_seed():
 
 
 def report(r, notes, apply):
-    for line in r.operations:
-        print(line)
-    creates = sum(1 for line in r.operations if line.startswith("create"))
-    print(f"\n{'applied' if apply else 'plan'}: {creates} to create, {len(r.operations) - creates} to update, nothing deleted")
+    if apply:  # what was written, operation by operation, with the real counts
+        for line in r.applied.lines:
+            print(line)
+        print(f"\n{r.applied.summary()}")
+    else:
+        for line in r.operations:
+            print(line)
+        creates = sum(1 for line in r.operations if line.startswith("create"))
+        print(f"\nplan: {creates} to create, {len(r.operations) - creates} to update, nothing deleted")
     for line in notes + r.review:
         print(f"review: {line}")
 
@@ -653,7 +771,7 @@ def cmd_check_plan(seed, args):
         print("allocation check skipped: no NETBOX_READ_TOKEN in the environment (store path /netbox)")
         return
     shown = subprocess.run([os.environ.get("TOFU", "tofu"), f"-chdir={ROOT / 'terraform/stacks' / root}", "show", "-json", Path(plan_file).name],
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, env=session_env())
     if shown.returncode != 0:
         die(f"root {root}: `tofu show` could not read {plan_file}")
     machines = planned_machines(json.loads(shown.stdout))

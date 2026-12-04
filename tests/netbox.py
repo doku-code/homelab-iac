@@ -409,13 +409,12 @@ def reconciliation():
     # Networks that exist only inside the cluster belong to no site.
     pods = api.get("ipam/prefixes", prefix="10.42.0.0/16")
     assert pods["role"] == address_role["kubernetes"] and "scope_id" not in pods and "scope_id" in api.get("ipam/prefixes", prefix="192.168.0.0/24")
-    # The disposable-VM slots (TASK-058): a reserved block and four reserved addresses, written once. A lease that
-    # sets its slot active is not undone by the next run.
+    # The disposable-VM slots (TASK-058): a reserved block and four reserved addresses, written once from the lease
+    # pool (inventory.yaml `leases`). A lease that sets its slot active is not undone by the next run.
     assert api.get("ipam/prefixes", prefix="192.168.0.240/29")["status"] == "reserved"
     slots = [api.get(ips, address=f"192.168.0.{n}/24") for n in range(241, 245)]
     assert [s["status"] for s in slots] == ["reserved"] * 4 and not any(s.get("tags") or s.get("assigned_object_id") for s in slots)
-    assert [s["description"].split(" ")[0] for s in slots] == ["lab-disp-01", "lab-disp-02", "lab-disp-03", "lab-disp-04"]
-    assert all(f"VMID {900 + i}, pve-lab" in s["description"] and "TASK-058" in s["description"] for i, s in enumerate(slots, 1))
+    assert [s["description"] for s in slots] == [f"Lease slot lab-disp-0{i} (VMID {900 + i})" for i in range(1, 5)]
     assert "disposable" in role
     slots[0]["status"] = "active"
     assert run(False).operations == [] and slots[0]["status"] == "active", "the lease owns the status of a slot"
@@ -990,6 +989,82 @@ def package():
         raise AssertionError("a token with a newline must be refused")
 
 
+def apply_journal():
+    """An apply that stops halfway shows what it wrote before the stop, with the real counts (field names only);
+    one that completes shows the package's own lines and counts, not the plan's."""
+    import contextlib
+    import io
+
+    class Failing(FakeNetBox):
+        def create(self, path, body):
+            if len([w for w in self.writes if w[0] == "create"]) == 5:
+                raise sync.NetBoxError("POST /api/dcim/sites/: HTTP 503")
+            return super().create(path, body)
+
+    seed = second_environment(yaml.safe_load((DIR / "inventory.yaml").read_text()))
+    api, out = Failing(), io.StringIO()
+    with contextlib.redirect_stdout(out):
+        try:
+            sync.reconcile(seed, MACHINES, snapshots(), api, True, facts())
+        except sync.NetBoxError:
+            pass
+        else:
+            raise AssertionError("the apply did not stop")
+    lines = out.getvalue().splitlines()
+    assert [line.split()[0] for line in lines if line.startswith("created")] == ["created"] * 5 and len(api.writes) == 5
+    assert lines[-1] == "stopped after 5 created, 0 updated, nothing deleted", lines
+    api, out = FakeNetBox(), io.StringIO()
+    result = sync.reconcile(seed, MACHINES, snapshots(), api, True, facts())
+    assert result.applied.created == sum(1 for w in api.writes if w[0] == "create") and result.applied.updated == sum(1 for w in api.writes if w[0] == "update")
+    with contextlib.redirect_stdout(out):
+        sync.report(result, [], True)
+    printed = out.getvalue().splitlines()
+    assert printed[:len(result.applied.lines)] == result.applied.lines and result.applied.summary() in printed
+
+
+def child_environments():
+    """tofu and ssh, run by plan, check-plan and discover-hardware, inherit the session and nothing of the secret
+    store, whatever the name (autosync runs inside `run /pve-management /netbox`). The only child that keeps the
+    environment is the store's own client in `identities`, which needs the store's credentials."""
+    import os
+    import types
+    store = {"NETBOX_SYNC_TOKEN": "PLACEHOLDER-sync", "NETBOX_READ_TOKEN": "PLACEHOLDER-read", "PROXMOX_VE_API_TOKEN": "PLACEHOLDER-pve",
+             "NETBOX_SECRET_KEY": "PLACEHOLDER-django", "NETBOX_API_TOKEN_PEPPER": "PLACEHOLDER-pepper",
+             "NETBOX_SUPERUSER_PASSWORD": "PLACEHOLDER-admin", "FOO_KEY": "PLACEHOLDER-foo"}
+    session = {"PATH": "/usr/bin:/bin", "HOME": "/home/x", "SSH_AUTH_SOCK": "/run/agent", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8",
+               "XDG_RUNTIME_DIR": "/run/user/1", "TERM": "xterm"}
+    calls = []
+
+    def recorded(argv, **options):
+        calls.append((argv, options.get("env")))
+        return types.SimpleNamespace(returncode=1, stdout=b"", stderr=b"")
+
+    saved, real_run = dict(os.environ), sync.subprocess.run
+    os.environ.clear()
+    os.environ.update(store, **session, EDITOR="vi", TOFU="tofu")
+    sync.subprocess.run = recorded
+    try:
+        seed = yaml.safe_load((DIR / "inventory.yaml").read_text())
+        for call in (lambda: sync.load_iac(seed), lambda: sync.cmd_check_plan(seed, ["k3s", "k3s.tfplan"]),
+                     lambda: sync.cmd_discover_hardware(seed, [])):
+            try:
+                call()
+            except SystemExit:
+                pass
+    finally:
+        sync.subprocess.run = real_run
+        os.environ.clear()
+        os.environ.update(saved)
+    programs = {argv[0] for argv, _ in calls}
+    assert programs == {"tofu", "ssh"} and sum(argv[0] == "ssh" for argv, _ in calls) >= 2, programs
+    for argv, env in calls:
+        assert env == session, (argv[:2], sorted(env or {}))
+    source = (ROOT / "scripts/netbox-sync.py").read_text()
+    runs = re.findall(r"subprocess\.run\((.*?)\)\n", source, re.S)
+    assert len(runs) == 5 and sum("env=session_env()" in call for call in runs) == 4, runs
+    assert ["scripts/secrets.py" in call for call in runs if "env=session_env()" not in call] == [True], runs
+
+
 def doku_config():
     """The doku-netbox CLI's configuration (services/netbox/doku-netbox.yaml) is inventory.yaml as the package reads
     it: generated, never edited, without the private file, valid for the package, no secret; and the operator
@@ -1071,10 +1146,12 @@ def seed_and_inventory():
     # outside every range of a root, and not owned by Git (the lease changes their status).
     block = next(p for p in seed["prefixes"] if p["prefix"] == "192.168.0.240/29")
     assert block["status"] == "reserved" and "TASK-058" in block["description"] and "disposable" in roles
-    slots = [a for a in seed["addresses"] if "disposable-VM workflow" in a.get("description", "")]
+    # The lease pool is their one source; `addresses` does not list them again.
+    (pool,) = seed["leases"]["pools"]
+    slots = pool["slots"]
     assert [a["address"] for a in slots] == [f"192.168.0.{n}/24" for n in range(241, 245)]
-    assert all(a["status"] == "reserved" and not a.get("iac") and ipaddress.ip_interface(a["address"]).ip in ipaddress.ip_network(block["prefix"])
-               for a in slots)
+    assert all(ipaddress.ip_interface(a["address"]).ip in ipaddress.ip_network(block["prefix"]) for a in slots)
+    assert not {ipaddress.ip_interface(a["address"]).ip for a in seed["addresses"]} & {ipaddress.ip_interface(a["address"]).ip for a in slots}
     for entry in seed["ranges"]:
         first, last = ipaddress.ip_address(entry["start"]), ipaddress.ip_address(entry["end"])
         assert not any(first <= ipaddress.ip_interface(a["address"]).ip <= last for a in slots), entry
@@ -1101,6 +1178,8 @@ def main():
     discovery()
     package()
     doku_config()
+    child_environments()
+    apply_journal()
     export()
     documentation()
     seed_and_inventory()

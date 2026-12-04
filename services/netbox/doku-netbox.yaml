@@ -763,18 +763,6 @@ addresses:
   vm: dns-01
   dns_name: adguard.doku-lab.net
   description: LAN DNS service address, shared by dns-01 and dns-02 through keepalived; recorded on the primary (ansible/vars/dns.yml)
-- address: 192.168.0.241/24
-  status: reserved
-  description: lab-disp-01 (VMID 901, pve-lab), disposable-VM workflow, TASK-058
-- address: 192.168.0.242/24
-  status: reserved
-  description: lab-disp-02 (VMID 902, pve-lab), disposable-VM workflow, TASK-058
-- address: 192.168.0.243/24
-  status: reserved
-  description: lab-disp-03 (VMID 903, pve-lab), disposable-VM workflow, TASK-058
-- address: 192.168.0.244/24
-  status: reserved
-  description: lab-disp-04 (VMID 904, pve-lab), disposable-VM workflow, TASK-058
 retired:
 - path: dcim/devices
   name: pbs

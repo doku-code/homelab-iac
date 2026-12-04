@@ -5,18 +5,24 @@ Offline: an in-memory NetBox, synthetic Proxmox snapshots, host facts, a tunnel 
 OpenTofu plan. No NetBox, Proxmox or credential is needed.
 
   tests/netbox-equivalence.py                      compare scripts/netbox-sync.py with the golden file
-  tests/netbox-equivalence.py --write OLD.py       write the golden file from OLD.py (done once, from the script
-                                                   as it was before TASK-053: `git show d846c79:scripts/netbox-sync.py`)
-  tests/netbox-equivalence.py --differences        print the differences and write them to the differences file
+  tests/netbox-equivalence.py --write              write the golden file from the script before TASK-053
+                                                   (tests/fixtures/netbox/netbox-sync-d846c79.py)
+  tests/netbox-equivalence.py --differences [--accept NAME ...]
+                                                   print the differences; write them to the differences file only
+                                                   when every new or changed one is named with --accept
 
 The golden file (tests/fixtures/netbox/golden.json) is what the script printed and wrote before it used the
-package; it is never edited by hand. Every way the delegated script differs from it is listed in
-tests/fixtures/netbox/differences.json (written by --differences, reviewed, committed): the test fails when a
-difference appears that the file does not list, or when a listed one disappears.
+package; it is never edited by hand. It records the SHA-256 of the script it was written from: the test checks it
+against `git show d846c79:scripts/netbox-sync.py` when the history is there, and against the vendored copy
+tests/fixtures/netbox/netbox-sync-d846c79.py always, and writes the golden results again from that copy to prove
+they are its own. Every way the delegated script differs from it is listed in tests/fixtures/netbox/differences.json
+(reviewed, committed): the test fails when a difference appears that the file does not list, or when a listed one
+disappears.
 """
 import contextlib
 import copy
 import datetime
+import hashlib
 import importlib.util
 import io
 import ipaddress
@@ -24,6 +30,7 @@ import json
 import os
 import re
 import stat
+import subprocess
 import sys
 import tempfile
 from collections import Counter
@@ -35,6 +42,8 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests/fixtures/netbox"
 GOLDEN = FIXTURES / "golden.json"
 DIFFERENCES = FIXTURES / "differences.json"
+BEFORE_COMMIT = "d846c79"
+BEFORE = FIXTURES / f"netbox-sync-{BEFORE_COMMIT}.py"  # scripts/netbox-sync.py at that commit, byte for byte
 URL = "https://netbox.doku-lab.net"
 SEED = yaml.safe_load((ROOT / "services/netbox/inventory.yaml").read_text())
 
@@ -62,10 +71,34 @@ class FakeNetBox:
                ("dcim/mac-addresses", "vminterface_id"): ("assigned_object_type", "virtualization.vminterface", "assigned_object_id"),
                ("vpn/tunnel-terminations", "vminterface_id"): ("termination_type", "virtualization.vminterface", "termination_id")}
 
+    # The filters each endpoint of NetBox 4 has, among the ones the two scripts send. NetBox ignores a filter it does
+    # not know and answers as if it were not there, so a wrong lookup key would match everything: here it fails.
+    # A custom-field filter (cf_NAME) counts only while that custom field exists, for the same reason.
+    FILTERS = {
+        "dcim/sites": {"slug"}, "dcim/manufacturers": {"slug"}, "dcim/device-types": {"slug"}, "dcim/device-roles": {"slug"},
+        "dcim/platforms": {"slug"}, "dcim/racks": {"name", "site_id"}, "dcim/devices": {"id", "name", "site_id"},
+        "dcim/interface-templates": {"device_type_id", "name"}, "dcim/interfaces": {"id", "name", "device", "device_id"},
+        "dcim/inventory-item-roles": {"slug"}, "dcim/inventory-items": {"device_id", "name"},
+        "dcim/mac-addresses": {"mac_address", "interface_id", "vminterface_id"}, "dcim/cables": {"id"},
+        "extras/tags": {"slug"}, "extras/custom-fields": {"name"}, "extras/config-contexts": {"id", "name"},
+        "ipam/roles": {"slug"}, "ipam/prefixes": {"prefix"}, "ipam/ip-ranges": {"start_address"}, "ipam/ip-addresses": {"id", "address"},
+        "ipam/services": {"name", "device_id", "virtual_machine_id"},
+        "virtualization/cluster-types": {"slug"}, "virtualization/clusters": {"name"},
+        "virtualization/virtual-machines": {"id", "name", "cluster", "cluster_id"},
+        "virtualization/interfaces": {"id", "name", "virtual_machine_id"}, "virtualization/virtual-disks": {"name", "virtual_machine_id"},
+        "vpn/tunnel-groups": {"slug"}, "vpn/tunnels": {"name"}, "vpn/tunnel-terminations": {"tunnel_id", "vminterface_id"},
+        "wireless/wireless-lan-groups": {"slug"}, "wireless/wireless-lans": {"ssid"},
+    }
+
     def __init__(self):
         self.objects, self.writes, self.next_id = {}, [], 1
 
     def list(self, path, query=None):
+        fields = {f["name"] for f in self.objects.get("extras/custom-fields", [])}
+        for key in query or {}:
+            known = key in self.FILTERS.get(path, ()) or (key.startswith("cf_") and key[3:] in fields)
+            assert known, f"GET {path} ?{key}=: NetBox would ignore this filter and match every record"
+
         def matches(item):
             for key, value in (query or {}).items():
                 if (path, key) in self.PARENTS:
@@ -400,6 +433,25 @@ def run(sync):
     reconcile("two/plan-retired", seed, MACHINES, snapshots(), api, False)
     results["two/state-final"] = state(api)
 
+    # A cable heard through LLDP and a cable inventory.yaml states, on the same port, both new in one run: the heard
+    # one is recorded, the stated one reported (pve-core nic0 hears switch port 8; inventory.yaml says port 5).
+    both = copy.deepcopy(SEED)
+    both["cables"] = [*both.get("cables", []), {"a": ["pve-core", "nic0"], "b": ["switch", 5]}]
+    api = FakeNetBox()
+    reconcile("cables/apply-heard-and-stated", both, MACHINES, snapshots(two=False), api, True)
+    reconcile("cables/plan-after-apply", both, MACHINES, snapshots(two=False), api, False)
+    results["cables/state"] = state(api)
+
+    # A memory maker spelled otherwise than a device type's manufacturer of the same slug ("LENOVO", "Lenovo"): the
+    # name stays as the first request spelled it, run after run.
+    spelled = facts()
+    spelled["pve-core"]["memory_modules"][0]["manufacturer"] = "LENOVO"
+    api = FakeNetBox()
+    reconcile("makers/apply", SEED, MACHINES, snapshots(two=False), api, True, seen=spelled)
+    reconcile("makers/plan-after-apply", SEED, MACHINES, snapshots(two=False), api, False, seen=spelled)
+    reconcile("makers/apply-again", SEED, MACHINES, snapshots(two=False), api, True, seen=spelled)
+    results["makers/manufacturers"] = sorted((m["slug"], m["name"]) for m in api.objects["dcim/manufacturers"])
+
     # The allocation check of a saved plan.
     planned = sync.planned_machines(TOFU_PLAN)
     results["allocation/planned"] = [planned_dict(m) for m in planned]
@@ -536,28 +588,62 @@ def in_common(lines, other):
     return kept
 
 
+def sha256(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def before_script():
+    """The vendored script before TASK-053, checked against Git's copy when the history is there."""
+    data = BEFORE.read_bytes()
+    try:
+        shown = subprocess.run(["git", "show", f"{BEFORE_COMMIT}:scripts/netbox-sync.py"], cwd=ROOT, capture_output=True, timeout=30)
+    except OSError:
+        shown = None
+    if shown is not None and shown.returncode == 0:
+        assert shown.stdout == data, f"{BEFORE.relative_to(ROOT)} is not scripts/netbox-sync.py of {BEFORE_COMMIT}"
+        checked = f"against git show {BEFORE_COMMIT}"
+    else:
+        checked = "against the vendored copy (no Git history here)"
+    return data, checked
+
+
 def main(argv):
-    if argv[:1] == ["--write"]:
-        if len(argv) != 2:
-            sys.exit("usage: tests/netbox-equivalence.py --write OLD-netbox-sync.py")
-        results = run(load(argv[1], "netbox_sync_before"))
-        FIXTURES.mkdir(parents=True, exist_ok=True)
-        GOLDEN.write_text(json.dumps(results, indent=1, sort_keys=True) + "\n")
-        print(f"{GOLDEN.relative_to(ROOT)}: {len(results)} results from {argv[1]}")
+    before, checked = before_script()
+    if argv == ["--write"]:
+        results = run(load(BEFORE, "netbox_sync_before"))
+        GOLDEN.write_text(json.dumps({"source": {"commit": BEFORE_COMMIT, "path": "scripts/netbox-sync.py", "sha256": sha256(before)},
+                                      "results": results}, indent=1, sort_keys=True) + "\n")
+        print(f"{GOLDEN.relative_to(ROOT)}: {len(results)} results from {BEFORE.relative_to(ROOT)}")
         return
-    golden = json.loads(GOLDEN.read_text())
+    accept = argv[2::2] if argv[:1] == ["--differences"] and argv[1::2] == ["--accept"] * len(argv[2::2]) else None
+    if argv and accept is None:
+        sys.exit("usage: tests/netbox-equivalence.py [--write | --differences [--accept NAME ...]]")
+    written = json.loads(GOLDEN.read_text())
+    assert written["source"] == {"commit": BEFORE_COMMIT, "path": "scripts/netbox-sync.py", "sha256": sha256(before)}, \
+        f"{GOLDEN.relative_to(ROOT)} was not written from scripts/netbox-sync.py of {BEFORE_COMMIT}"
+    golden = written["results"]
+    again = json.loads(json.dumps(run(load(BEFORE, "netbox_sync_before"))))
+    assert again == golden, "the golden results are not what the script before TASK-053 gives: " + ", ".join(sorted(compare(golden, again)))
     found = compare(golden, json.loads(json.dumps(run(load(ROOT / "scripts/netbox-sync.py", "netbox_sync")))))
-    if argv[:1] == ["--differences"]:
-        DIFFERENCES.write_text(json.dumps(found, indent=1, sort_keys=True) + "\n")
-        print(json.dumps(found, indent=1, sort_keys=True))
-        print(f"{len(found)} of {len(golden)} results differ -> {DIFFERENCES.relative_to(ROOT)}")
-        return
     listed = json.loads(DIFFERENCES.read_text()) if DIFFERENCES.exists() else {}
+    if accept is not None:
+        changed = sorted(key for key in found if found[key] != listed.get(key))
+        gone = sorted(set(listed) - set(found))
+        print(json.dumps({key: found[key] for key in changed}, indent=1, sort_keys=True))
+        unnamed, stray = sorted(set(changed) - set(accept)), sorted(set(accept) - set(changed))
+        if unnamed or stray:
+            sys.exit(f"NOT WRITTEN: new or changed differences not accepted: {', '.join(unnamed) or 'none'}; "
+                     f"--accept naming no new or changed difference: {', '.join(stray) or 'none'}")
+        DIFFERENCES.write_text(json.dumps(found, indent=1, sort_keys=True) + "\n")
+        print(f"{len(found)} of {len(golden)} results differ -> {DIFFERENCES.relative_to(ROOT)} "
+              f"(accepted: {', '.join(changed) or 'none'}; no longer different: {', '.join(gone) or 'none'})")
+        return
     if found != listed:
         print(json.dumps(compare(listed, found), indent=1, sort_keys=True), file=sys.stderr)
         sys.exit(f"FAIL: the results differ from the golden file otherwise than {DIFFERENCES.relative_to(ROOT)} lists (above: listed -> found)")
-    print(f"PASS: {len(golden)} results of netbox-sync.py before TASK-053 compared: {len(golden) - len(found)} identical, "
-          f"{len(found)} differ exactly as {DIFFERENCES.relative_to(ROOT)} lists")
+    print(f"PASS: golden file written from netbox-sync.py of {BEFORE_COMMIT} (SHA-256 checked {checked}, results reproduced); "
+          f"{len(golden)} results compared: {len(golden) - len(found)} identical, {len(found)} differ exactly as "
+          f"{DIFFERENCES.relative_to(ROOT)} lists")
 
 
 if __name__ == "__main__":
