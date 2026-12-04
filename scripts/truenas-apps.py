@@ -53,12 +53,19 @@ def live_config(session, name):
 
 
 def variable(app, key):
-    return re.sub(r"[^A-Z0-9]+", "_", f"{app}_{key}".upper()).strip("_")
+    """The placeholder of a secret: the key prefixed with the app, unless the key already starts with it."""
+    prefix, name = (re.sub(r"[^A-Z0-9]+", "_", part.upper()).strip("_") for part in (app, key))
+    return name if name.startswith(prefix + "_") else f"{prefix}_{name}"
 
 
 def extract_secrets(app, value, name="", found=None):
     """Returns the value with secrets replaced by placeholders, collecting them in found."""
     if isinstance(value, dict):
+        # A catalog form's environment entry {name, value}: the secret is judged by the variable's name.
+        if set(value) == {"name", "value"} and isinstance(value["value"], str) and value["value"] \
+                and SECRET_NAME.search(str(value["name"])) and not PLACEHOLDER.fullmatch(value["value"]):
+            found[variable(app, value["name"])] = value["value"]
+            return {"name": value["name"], "value": f"${{{variable(app, value['name'])}}}"}
         return {key: extract_secrets(app, item, key, found) for key, item in value.items()}
     if isinstance(value, list):
         return [extract_secrets(app, item, name, found) for item in value]
@@ -164,8 +171,10 @@ def install_payload(name, document, wanted):
 
 
 def missing_paths(session, document):
-    """Host paths that TrueNAS does not report as a directory, with the reason."""
+    """Host paths that TrueNAS does not report as a directory, or (catalog app with run_as) that are not owned by the
+    user and group the app runs as: such an app could not write there. With the reason."""
     found = []
+    run_as = body(document).get("run_as") if document["kind"] == "catalog" else None
     for path in sorted(set(host_paths(body(document)))):
         try:
             state = session.call("filesystem.stat", path)
@@ -174,6 +183,9 @@ def missing_paths(session, document):
             continue
         if state.get("type") != "DIRECTORY":
             found.append((path, f"is a {state.get('type')}, not a directory"))
+        elif run_as and (state.get("uid"), state.get("gid")) != (run_as.get("user"), run_as.get("group")):
+            found.append((path, f"owned by {state.get('uid')}:{state.get('gid')}, the app runs as {run_as.get('user')}:{run_as.get('group')}; "
+                                "set the dataset's owner in services/truenas/storage.yaml (make truenas-storage-apply)"))
     return found
 
 
@@ -266,6 +278,9 @@ def cmd_apply(names):
     documents = load(names)
     if allowed - set(documents):
         die(f"TRUENAS_APPS_INSTALL names {', '.join(sorted(allowed - set(documents)))}: no file selected for it")
+    if allowed and set(documents) != allowed:
+        die(f"an installation runs alone: select exactly the apps to install (TRUENAS_APPS={' '.join(sorted(allowed))}); "
+            f"this run also selects {', '.join(sorted(set(documents) - allowed))}")
     session = connect()
     changes, installs = compare(session, documents)
     if allowed - set(installs):

@@ -27,7 +27,8 @@ class FakeSession:
 
     def __init__(self, installed, directories):
         self.apps = dict(installed)  # name -> (query entry, config)
-        self.directories = set(directories)
+        # path -> (uid, gid); a plain set of paths means directories owned by TrueNAS's apps user 568:568
+        self.directories = dict(directories) if isinstance(directories, dict) else {path: (568, 568) for path in directories}
         self.calls = []
 
     def call(self, method, *params):
@@ -39,7 +40,8 @@ class FakeSession:
         if method == "filesystem.stat":
             if params[0] not in self.directories:
                 raise RuntimeError(f"filesystem.stat: Path {params[0]} not found")
-            return {"type": "DIRECTORY"}
+            uid, gid = self.directories[params[0]]
+            return {"type": "DIRECTORY", "uid": uid, "gid": gid, "mode": 0o40750, "acl": False, "is_mountpoint": True}
         if method == "app.create":
             payload = params[0]
             config = payload["custom_compose_config"] if payload["custom_app"] else payload["values"]
@@ -128,8 +130,8 @@ def garage():
     document = yaml.safe_load((ROOT / "services/truenas/apps/garage.yaml").read_text())
     schema = json.loads((ROOT / f"services/truenas/schemas/garage-{document['version']}.json").read_text())
     assert (document["train"], document["version"], schema["app_version"]) == ("community", "1.3.0", "v2.6.0") and schema["train"] == "community"
-    assert document["secrets"] == "/garage" and apps.placeholders(document["values"]) == {"GARAGE_ADMIN_TOKEN", "GARAGE_RPC_SECRET"}
-    synthetic = {"GARAGE_ADMIN_TOKEN": "synthetic-admin-token", "GARAGE_RPC_SECRET": "0f" * 32}
+    assert document["secrets"] == "/garage" and apps.placeholders(document["values"]) == {"GARAGE_ADMIN_TOKEN", "GARAGE_RPC_SECRET", "GARAGE_METRICS_TOKEN"}
+    synthetic = {"GARAGE_ADMIN_TOKEN": "synthetic-admin-token", "GARAGE_RPC_SECRET": "0f" * 32, "GARAGE_METRICS_TOKEN": "synthetic-metrics-token"}
     os.environ.update(synthetic)
     values = apps.render(document["values"], set())
     for key in synthetic:
@@ -152,6 +154,11 @@ def garage():
     assert options[".metadata_auto_snapshot_interval"] == "6h" and options[".metadata_fsync"] == "true"
     assert not any("token" in path or "secret" in path for path in options), "secrets only through the form's private fields"
     assert (network["s3_port"]["port_number"], network["admin_port"]["port_number"]) == (30188, 30190)
+    assert network["s3_port"]["host_ips"] == network["admin_port"]["host_ips"] == ["192.168.0.13"], "the NAS's LAN address only"
+    assert garage_values["additional_envs"] == [{"name": "GARAGE_METRICS_TOKEN", "value": "synthetic-metrics-token"}], "/metrics needs a token"
+    # Export of the running app gives the file back: every secret, the environment's included, becomes its placeholder.
+    found = {}
+    assert apps.extract_secrets("garage", values, found=found) == document["values"] and found == synthetic, found
     assert network["s3_port"]["bind_mode"] == network["admin_port"]["bind_mode"] == "published"
     assert network["s3_web_port"]["bind_mode"] == "exposed", "no anonymous website endpoint on the LAN"
     assert network["rpc_port"]["bind_mode"] == "exposed" and network["host_network"] is False
@@ -170,7 +177,7 @@ def installation():
     """Plan shows an app with a file and no installation; apply installs it only when TRUENAS_APPS_INSTALL names it."""
     plex = {"name": "plex", "version": "1.3.25", "custom_app": False}
     plex_config = yaml.safe_load((ROOT / "services/truenas/apps/plex.yaml").read_text())["values"]
-    secrets = {"GARAGE_ADMIN_TOKEN": "synthetic-admin-token", "GARAGE_RPC_SECRET": "0f" * 32}
+    secrets = {"GARAGE_ADMIN_TOKEN": "synthetic-admin-token", "GARAGE_RPC_SECRET": "0f" * 32, "GARAGE_METRICS_TOKEN": "synthetic-metrics-token"}
     datasets = {"/mnt/backup-pool/garage/data", "/mnt/backup-pool/garage/meta"}
 
     session = FakeSession({"plex": (plex, plex_config)}, datasets)
@@ -184,6 +191,20 @@ def installation():
     assert code == 2 and "host path /mnt/backup-pool/garage/meta: filesystem.stat: Path /mnt/backup-pool/garage/meta not found" in out, out
     code, out = run(apps.cmd_apply, session, ["garage"], {**secrets, "TRUENAS_APPS_APPROVED": "yes", "TRUENAS_APPS_INSTALL": "garage"})
     assert code == 1 and "create them first" in out and "app.create" not in [m for m, _ in session.calls], out
+
+    # Datasets as created without an owner (root:root): the app (run_as 568:568) could not write there; refused.
+    session = FakeSession({"plex": (plex, plex_config)}, {path: (0, 0) for path in datasets})
+    code, out = run(apps.cmd_plan, session, ["garage"], secrets)
+    assert code == 2 and out.count("owned by 0:0, the app runs as 568:568; set the dataset's owner in services/truenas/storage.yaml") == 2, out
+    code, out = run(apps.cmd_apply, session, ["garage"], {**secrets, "TRUENAS_APPS_APPROVED": "yes", "TRUENAS_APPS_INSTALL": "garage"})
+    assert code == 1 and "create them first" in out and "app.create" not in [m for m, _ in session.calls], out
+
+    # An installation runs alone: the selection must be exactly the apps to install, so no other app is updated with it.
+    for selected in ([], ["plex", "garage"]):
+        session = FakeSession({"plex": (plex, plex_config)}, datasets)
+        code, out = run(apps.cmd_apply, session, selected, {**secrets, "TRUENAS_APPS_APPROVED": "yes", "TRUENAS_APPS_INSTALL": "garage"})
+        assert code == 1 and "an installation runs alone: select exactly the apps to install (TRUENAS_APPS=garage)" in out, out
+        assert not session.calls, "refused before connecting"
 
     # A missing secret names the app's own store path.
     code, out = run(apps.cmd_plan, FakeSession({}, datasets), ["garage"], {})
@@ -199,7 +220,7 @@ def installation():
     code, out = run(apps.cmd_apply, FakeSession({}, datasets), [], {**secrets, "TRUENAS_APPS_APPROVED": "yes", "TRUENAS_APPS_INSTALL": "minio"})
     assert code == 1 and "minio: no file" in out
     session = FakeSession({"plex": (plex, plex_config)}, datasets)
-    code, out = run(apps.cmd_apply, session, ["plex", "garage"], {**secrets, "TRUENAS_APPS_APPROVED": "yes", "TRUENAS_APPS_INSTALL": "plex"})
+    code, out = run(apps.cmd_apply, session, ["plex"], {**secrets, "TRUENAS_APPS_APPROVED": "yes", "TRUENAS_APPS_INSTALL": "plex"})
     assert code == 1 and "already installed" in out and "app.create" not in [m for m, _ in session.calls]
 
     # Approval and the name: installed once, from the catalog, with the rendered values; then the plan is clean.
