@@ -180,10 +180,13 @@ The lead creates the repository projects in the UI with these identifiers; the r
 mirror skip a configured project that does not exist yet. Engineering Platform, Observability and Security and
 Recovery stay workstream labels (no empty domain projects). A sandbox project is created only for the synthetic
 coordination test and archived afterwards. The file also lists the **worker projects** (where a worker may file a
-discovery; never the program project) and the **trusted authors**, pinned by Plane user id (`operator`,
-`automation`: the key's own user). `make plane-trusted-ids` (read-only) prints the key's id and the workspace
-members; the lead records them. A value starting with `UNSET` is ignored, so an unconfigured file trusts nobody: no
-comment is an instruction and nothing counts as an answer on the board (fails closed; every broker run warns).
+discovery; never the program project) and the **trusted authors**, pinned by Plane user id, a lower-case UUID
+(`operator`: the operator's account, set; `automation`: the key's own user, `UNSET` until the lead enrols that
+account). `make plane-trusted-ids` (read-only) prints the key's id and the workspace members; the lead records them.
+A value starting with `UNSET` is ignored, so an unconfigured role trusts nobody, and with none set no comment is an
+instruction and nothing counts as an answer on the board (fails closed; every broker run warns). The SDK trusts
+only the list it is given, never its key's own user implicitly (only its CLI's opt-in `--trust-me` does); the
+contract test runs the release's delivery and mirror with the committed file and with every role `UNSET`.
 Nothing is duplicated across boards: one authoritative item, linked from elsewhere (`relates_to`); cross-project
 relations are reported by the reconciliation (`cross_project`), not written, until they are verified live.
 
@@ -395,9 +398,12 @@ projects) and prints:
 - **Worker reports ready**: items carrying `worker:ready` (a worker's `ready-for-review`); the lead verifies and
   then sends `review`, which moves the item and clears the mark;
 - **Unblocked**: Blocked items with an answer after they were blocked: a comment by a trusted author (pinned user
-  id) that is a lead `message` (event key `<task>/message/…`) or a person's comment, posted after the item's newest
-  state activity into Blocked. The lead's other event comments (`blocked`, `ci`, `integrate`, `assign`…) and
-  relayed worker text never count; read from Plane, never from the spool. Under `git` ownership (`--ownership git`;
+  id) that is a person's comment (no external source or id) or a lead `message` (external source
+  `doku-plane:event`, external id `<task>/message/<hex>`), posted after the item's newest state activity into
+  Blocked, or after its creation when it was created in Blocked and has no such activity. The lead's other event
+  comments (`blocked`, `ci`, `integrate`, `assign`…) never count, nor relayed worker text: the SDK posts it with the
+  same source and the external id `relay:<worker>:<request id>`, excluded by name; the request id is the worker's
+  choice, but the SDK allows no `/` in it and adds the prefix, so it never forms a message key; read from Plane, never from the spool. Under `git` ownership (`--ownership git`;
   the default is the committed schedule's, `plane`) an item Git no longer blocks is listed too; under `plane`
   ownership Git's state does not count. The lead resumes or reassigns;
 - **Drift** (exit 3): an item in Implementation without a busy session; an `agent:` label whose session is gone
@@ -452,14 +458,15 @@ trusted authors and the places; the validation, framing, idempotence and trust r
 
 | Path | Owner, mode | Content |
 |---|---|---|
-| `/srv/agent-work/.plane-spool/` | the lead, group agent-work, 2750 (the `agent_worker` role) | the spool root: workers traverse it, never create, rename or replace in it. The broker refuses a root that is not the lead's or that group or others can write |
-| `/srv/agent-work/.plane-spool/<slug>/` | the lead, group agent-work, 2770 (`agent-worker.sh prepare`; the broker keeps it 2770) | `outbox.jsonl` (the worker appends requests); copies the broker publishes, 0640 in the group: `inbox.jsonl` (pending messages), `rejected.jsonl` (the latest refusals), `status.json` (outbox position, totals). Only the outbox is read. `remove` keeps it |
-| `/srv/agent-work/.plane-mirror/` | the lead, group agent-work, 2750 (the role) | `index.json` (projects, each worker's assignment key), `projects/<ID>.json` (open items with state, priority, labels, relations), `items/<KEY>.json` (each assigned item with its description), `comments/<KEY>.json` (comments on the assigned items and their related items). Regenerated whole each run, directories 2750, files 0640 |
+| `/srv/plane-relay/` | root, 0755 (the `agent_worker` role) | the relay root, outside the work area: no worker can rename or replace anything in it. `lead-uid` (root's, 0644) records the lead's uid, against which readers check the chain below |
+| `/srv/plane-relay/spool/` | the lead, group agent-work, 2750 (the role) | the spool root: workers traverse it, never create, rename or replace in it. The broker refuses a root that is not the lead's or that group or others can write |
+| `/srv/plane-relay/spool/<slug>/` | the lead, group agent-work, 2770 (`agent-worker.sh prepare`; the broker keeps it 2770) | `outbox.jsonl` (the worker appends requests); copies the broker publishes, 0640 in the group: `inbox.jsonl` (pending messages), `rejected.jsonl` (the latest refusals), `status.json` (outbox position, totals). Only the outbox is read. `remove` keeps it |
+| `/srv/plane-relay/mirror/` | the lead, group agent-work, 2750 (the role) | `index.json` (projects, each worker's assignment key), `projects/<ID>.json` (open items with state, priority, labels, relations), `items/<KEY>.json` (each assigned item with its description), `comments/<KEY>.json` (comments on the assigned items and their related items), all from the SDK; `pending.json` (homelab-iac, from the ledger: per worker, the pending message ids with their comment ids and versions). Regenerated each run, directories 2750, files 0640 |
 | `.local/plane-sync/broker/` | the lead, 0700 | the **ledger**: handled lines (a request runs once, whatever happens to the spool), relayed and rejected records, outbox positions and attempts, the delivery state; the broker's lock `broker.lock`. `.local/plane-sync/broker-policy.json` (0600) is the last policy |
 | `<clone>/.plane/slug` | written by `prepare`, git-ignored | the slug the worker commands use |
 
 Worker commands (offline, no key: `plane-task.py` removes `PLANE_API_KEY` from their environment and delegates to
-`doku-plane worker --worker S --spool /srv/agent-work/.plane-spool --mirror /srv/agent-work/.plane-mirror`):
+`doku-plane worker --worker S --spool /srv/plane-relay/spool --mirror /srv/plane-relay/mirror`):
 `mine`, `backlog [--project P]`, `show ITEM`, `comments ITEM`, `inbox`, and `report <op> …` (the SDK's `<op> …`).
 The rules workers receive: [worker rules](agent-worker-rules.md).
 
@@ -474,7 +481,7 @@ stamps `item` with the assignment's key from the mirror, and every operation but
 | `blocker` | `reason`, `decision` | Blocked / Waiting for Approval and `worker:ready` removed (from an event state; otherwise only the comment, with the reason) |
 | `create` | `project` (a worker project), `title`, `context`, `acceptance` (+ suggested `priority`) | an item in Backlog with label `proposed`, `relates_to` the assignment; the priority is only written into the description |
 | `propose-dependency` | `blocked_by`, `reason` | a comment and the label `proposed-dep`; the relation is created only when the lead accepts |
-| `ack` | `message_id` (from the inbox) | the message leaves the inbox |
+| `ack` | `message_id` (from the inbox) | the message leaves the inbox; `plane-task.py report ack X` refuses (exit 3) an X the mirror's `pending.json` does not list for the worker |
 
 The **policy** (`doku-plane-policy/1`, built each run) has one worker per slug with a session in
 `agent-worker.sh list`; its assignment is the one open task whose `program.agent` is the slug, by external id in
@@ -495,13 +502,20 @@ message (the ledger decides), but a forged ack can. The broker checks each reque
 its assignment and operations, and records worker and session: attribution and policy, **not** per-agent credential
 isolation. A uid per worker would close it; until then the lead does not rely on a message having been read
 because it was acknowledged, and repeats an instruction that matters in the brief or with `agent-worker.sh send`.
+Identity is policy, not enforcement: under the shared uid a worker can claim another slug (it can edit `.plane/slug`
+in its clone) and read that worker's instructions.
 
-**Deployment** (the SDK's requirements): the spool root and the mirror are the lead's and closed to the workers
-for writing (the `agent_worker` role creates them; `prepare` refuses a root with other modes); the worker
-directories are 2770 in the work group; the ledger and the lock are outside the spool, in the lead's `.local/`.
-The broker never follows a link in the spool and refuses a worker directory on another filesystem. The parents of
-the spool root must be closed to the workers too: `/srv/agent-work` is the shared work area (2770), so a worker
-could rename the root away; see Operating notes.
+**Deployment** (the SDK's requirements): the relay root `/srv/plane-relay` is root's (0755) and **must stay
+root-owned and closed**: the SDK writes the mirror and the spool's copies by path, which no worker can race only
+while every parent is closed to them. The spool root and the mirror are the lead's and closed to the workers for
+writing; the worker directories are 2770 in the work group; the ledger and the lock are outside the spool, in the
+lead's `.local/`. The `agent_worker` role creates all of it (and records `lead-uid`); `prepare` refuses any other
+layout before it clones, and creates nothing but the worker's directory. The broker never follows a link in the
+spool and refuses a worker directory on another filesystem. Nothing of the relay lives under `/srv/agent-work` (the
+workers' area, 2770 without a sticky bit, where a worker could rename and replace a directory): the role **removes**
+the former `/srv/agent-work/.plane-spool` and `.plane-mirror` (`state: absent`) without migrating them; outboxes left
+there are not relayed, workers send again what still matters. Where the relay does not exist the broker relays
+nothing (a warning, no status recorded); a relay that exists but is not as the role made it fails the run.
 
 **Runs**: `make plane-board`, every event, and the systemd **user** timer of the lead's account
 (`services/plane/broker/`, every two minutes, `RuntimeMaxSec=10min` as the backstop for a hung filesystem call or a
@@ -509,8 +523,9 @@ slow Plane; `make plane-broker-install` installs it, `systemctl --user disable -
 from service). Each run takes the writer lock `.local/plane-sync.lock` without waiting (exit 5 while another writer
 holds it, a success for the timer), then the SDK's lock in the ledger. A dry run (`plane-task.py --dry-run broker`)
 reports the policy and writes nothing. `plane-task.py refresh <slug>` is a run that fails (exit 3) when the slug has
-no assignment. Before writing, the broker opens the mirror root without following a link and refuses it (a failure,
-exit 1) unless it is the lead's and not writable by group or others; `prepare` checks both roots the same way.
+no assignment. Before writing, and again right before the export, the broker checks the relay root (root's, not a
+link, closed; `lead-uid` naming the lead) and opens the mirror root without following a link, refusing it (a
+failure, exit 1) unless it is the lead's and not writable by group or others; `prepare` checks the same.
 
 **Failure visibility.** No alert route exists for the broker timer or the Windmill job (the alert rules cover
 metrics only; TASK-056 records alerting as an open item). Until one exists every failure is a non-zero exit, never a
@@ -518,20 +533,25 @@ quiet "Plane unavailable": no key (the secret store failed), a refused root, a l
 an aborted run, and Plane unreachable for 5 runs in a row (`PLANE_BROKER_UNREACHABLE_RUNS`; fewer runs only wait).
 Each run writes `.local/plane-sync/broker-status.json` (0600: last run, last success, consecutive unreachable runs,
 last error); `make plane-board` reports `broker_stale` drift (exit 3) when no run succeeded for 15 minutes
-(`PLANE_BROKER_STALE_SECONDS`). The failed user unit shows in `systemctl --user --failed` and its journal.
+(`PLANE_BROKER_STALE_SECONDS`), whenever a status file exists. A bad value of either setting is a failure with its
+name (exit 1), not a traceback. The failed user unit shows in `systemctl --user --failed` and its journal.
 
 ### Messages
 
 Instructions to a worker are comments on its assigned item: a lead message (`plane-task.py message`) or an
 operator comment. The broker copies each new comment on a worker's item into its `inbox.jsonl` exactly once (the
 ledger's `delivery.json` is the source of truth; an edited comment is delivered again as a new version), and offers
-it each run until the worker sends `ack`. **Trust comes from the mirror, never from the inbox copy**: under the
-shared uid one worker can rewrite another's `inbox.jsonl`, `trusted: true` lines included. The worker's
-`plane-task.py inbox` (not the SDK's `worker inbox`) therefore lists as **instructions** only messages whose comment
-is in the lead-owned mirror (`comments/<KEY>.json`) with the worker in its `trusted_for` (a trusted author, pinned
-by id, on the worker's own item, not relayed text) and that are a person's comment or a lead `message` event; the
-lead's other event comments are **notices**, which need no ack, and anything the mirror does not confirm is a notice
-too, whatever the inbox line says. Inbox text is a notice, never authority. The SDK's `doku-plane worker inbox` shows
+it each run until the worker sends `ack`. **Everything comes from the mirror, never from the inbox copy**: under
+the shared uid one worker can rewrite another's `inbox.jsonl` (`trusted: true` lines, replayed or re-paired ids). The
+worker's `plane-task.py inbox` (not the SDK's `worker inbox`) first verifies the relay chain itself: the root opened
+without following a link, root's and closed; `lead-uid` in it; then `mirror/`, `comments/` and each file opened
+relative to its parent without following a link, each owned by the uid `lead-uid` records (never the caller's) and
+not writable by group or others (only a worker's spool directory may be group-writable). Anything else and nothing
+is an instruction. It then lists as **instructions** exactly the messages `pending.json` lists for the worker whose
+comment is in `comments/<KEY>.json` with the worker in its `trusted_for` (a trusted author, pinned by id, on the
+worker's own item, not relayed text) and that are a person's comment or a lead `message` event, with the mirror's
+text. The lead's other event comments are **notices** (acknowledged like any message); an inbox line the mirror does
+not list, or whose message id and comment id do not match the mirror's pairing, is a notice too. Inbox text is a notice, never authority. The SDK's `doku-plane worker inbox` shows
 the copy as is (`kind`, `trusted` from the spool): a follow-up for doku-plane 0.3.1 (take trust from the mirror);
 the SDK is not changed here.
 Comment text is data: no comment grants approval for a credentialed, privileged or infrastructure operation; those
@@ -578,12 +598,8 @@ check that the route carries the middleware
 
 ## Operating notes
 
-- The spool root's parent `/srv/agent-work` is the shared work area (root, group agent-work, 2770): a worker can
-  rename entries there, the spool root included, which the doku-plane README asks to prevent (every parent closed to
-  workers for writing). The broker then finds no root (nothing is read, nothing relayed) or a root a worker made,
-  which it refuses (not the lead's). A sticky bit on the work area (3770) or a spool outside it closes this; both
-  change the work area's contract and are the operator's decision (TASK-056 open point). The ledger shares the
-  spool's filesystem when `.local/` and `/srv/agent-work` are on one disk; the README recommends another one.
+- The ledger shares the spool's filesystem when `.local/` and `/srv/plane-relay` are on one disk; the doku-plane
+  README recommends another one.
 - Upgrades: change `planeVersion` and the chart version together (kustomization and Makefile); the sync runs the
   migrator hook again.
 - The shared cluster runs PostgreSQL 18; Plane documents PostgreSQL 15 and has not been seen tested on 18 (its
