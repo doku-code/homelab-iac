@@ -166,8 +166,10 @@ its README documents the items file, the flags and the exit codes). `tasks/` sta
 (TASK-056); Plane is a view people can also work in.
 
 **What is published**: every `tasks/TASK-*.md` whose frontmatter has a `program` block, one work item each,
-identified by external source `tasks` and external id = the task id (never by title, so a renamed task is an
-update). Tasks without a program block are skipped: they predate the program and carry no repository or stage, and
+identified by external source `homelab-iac/tasks` and external id = the task id (never by title, so a renamed task
+is an update). The external source is how the sync recognises its items: it never changes after the first apply
+(another value would create every item again). Tasks without a program block, or with `program: null` (as on the
+program board), are skipped: they predate the program and carry no repository or stage, and
 since the sync never deletes, publishing them would leave items in Plane that no later decision could take back.
 Adding a program block to a task publishes it on the next apply.
 
@@ -187,10 +189,22 @@ Adding a program block to a task publishes it on the next apply.
 | in-progress | any other | In Progress |
 | blocked | any | In Progress (the reason is in *blockers* and the relations) |
 | completed | done | Done |
-| cancelled | any | Cancelled |
+| cancelled | any but done | Cancelled |
 
-An unknown status, stage, priority, repository name or milestone is an error: the script writes nothing and exits 1,
-never a silent default. It runs the program-board check first (`make program-board`'s rules). The output is sorted
+**Contradictions fail closed.** Each status admits only these stages; any other pair is an error:
+
+| `status` | admitted `program.stage` | why |
+|---|---|---|
+| planned | planned | not started, so no stage past planned |
+| in-progress | every stage but done | planned = assigned, program work not started yet |
+| blocked | every stage but planned and done | blocked means work started and stopped |
+| completed | done | |
+| cancelled | every stage but done | stopped short of delivery |
+
+An unknown status, stage, priority, repository name or milestone, a contradictory pair, a `program` that is not a
+mapping, or a value of the wrong type (a list as status, a mapping as agent…) is an error line naming the task: the
+script writes nothing and exits 1, never a silent default and never a traceback. It runs the program-board check
+first (`make program-board`'s rules). The output is sorted
 by task number with keys in a fixed order: an unchanged `tasks/` gives the identical file.
 
 **Ownership.** The sync owns the title, description, priority, the state (`--state-policy own`) and the labels in
@@ -203,16 +217,18 @@ validation.
 
 ```sh
 make plane-sync-check                       # offline: mapping, determinism, doku-plane's validation, Make guards
-make plane-sync-items                       # offline: write .local/plane-sync/items.json, print counts
+make plane-sync-items                       # offline: write .local/plane-sync/preview.json, print counts
 make plane-sync-plan                        # read-only: the operations an apply would run, as JSON
 make plane-sync-apply PLANE_SYNC_APPROVED=yes
 ```
 
-Both live targets write the items file and run `doku-plane` through `doku-secrets run /plane`: `PLANE_API_KEY`
-reaches it in the environment only, never on a command line or in the output. They take `PLANE_URL`
-(`https://plane.doku-lab.net`), `PLANE_WORKSPACE` (`homelab-iac`) and `PLANE_PROJECT` (`HOMEL`) as Make
-variables, checked before use, and hold the lock `.local/plane-sync.lock` for the whole run (a second run waits up
-to `PLANE_SYNC_LOCK_WAIT` seconds, default 300, then fails): Plane has no unique external id, so two concurrent
+Both live targets run `doku-plane` through `doku-secrets run /plane`: `PLANE_API_KEY` reaches it in the
+environment only, never on a command line or in the output. They take `PLANE_URL` (`https://plane.doku-lab.net`),
+`PLANE_WORKSPACE` (`homelab-iac`) and `PLANE_PROJECT` (`HOMEL`) as Make variables, checked before use; only a
+command-line override changes them (`make … PLANE_PROJECT=X`), never a value exported in the shell, although
+doku-plane itself reads `PLANE_URL` and `PLANE_WORKSPACE`. They write `.local/plane-sync/items.json`, stop before
+doku-plane when the script fails, and hold the lock `.local/plane-sync.lock` for the whole run (a second run waits
+up to `PLANE_SYNC_LOCK_WAIT` seconds, default 300, then fails): Plane has no unique external id, so two concurrent
 applies could create an item twice. Labels missing in the project are created (`--create-labels`); states are not.
 
 ## Troubleshooting: blank admin page
