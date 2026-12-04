@@ -91,6 +91,7 @@ gantt
 | TASK-045 | high | M015 | [Authentik on its own VM: infra-identity-01 under Docker Compose behind the edge pair](/tasks/task-045-authentik-on-its-own-vm-infra-identity-01-under-docker-compo) |
 | TASK-048 | high | M016 | [Separate Unix identity for delegated worker sessions on mgmt-control-01](/tasks/task-048-separate-unix-identity-for-delegated-worker-sessions-on-mgmt) |
 | TASK-050 | high | M018 | [doku-secrets-sdk v0.1.0: the secret-store client as a package](/tasks/task-050-doku-secrets-sdk-v0-1-0-the-secret-store-client-as-a-package) |
+| TASK-051 | high | M021 | [homelab-iac adopts doku-secrets: scripts/secrets.py becomes a thin consumer of the pinned package](/tasks/task-051-homelab-iac-adopts-doku-secrets-scripts-secrets-py-becomes-a) |
 | TASK-052 | high | M018 | [doku-netbox-sdk v0.1.0: inventory, IPAM and reconciliation as a package](/tasks/task-052-doku-netbox-sdk-v0-1-0-inventory-ipam-and-reconciliation-as) |
 | TASK-054 | high | M017 | [Renovate on k3s: scheduled CronJob, shared presets, explicit onboarding, pull requests only](/tasks/task-054-renovate-on-k3s-scheduled-cronjob-shared-presets-explicit-on) |
 | TASK-055 | high | M017 | [Plane Community Edition on k3s: deployment, data services, authentication and backups](/tasks/task-055-plane-community-edition-on-k3s-deployment-data-services-auth) |
@@ -118,7 +119,6 @@ gantt
 | TASK-004 | high | M012 | [Representative PBS restore test](/tasks/task-004-pbs-representative-restore) |
 | TASK-005 | high | M010 | [Migration order and bootstrap credential requirements](/tasks/task-005-migration-order-and-bootstrap-credentials) |
 | TASK-012 | high | M012 | [Independent bootstrap and recovery runbook](/tasks/task-012-bootstrap-and-recovery-runbook) |
-| TASK-051 | high | M021 | [homelab-iac adopts doku-secrets: scripts/secrets.py becomes a thin consumer of the pinned package](/tasks/task-051-homelab-iac-adopts-doku-secrets-scripts-secrets-py-becomes-a) |
 | TASK-053 | medium | M021 | [homelab-iac adopts doku-netbox: netbox-sync and the autosync timer use the pinned package](/tasks/task-053-homelab-iac-adopts-doku-netbox-netbox-sync-and-the-autosync) |
 | TASK-059 | medium | M020 | [Independent sandbox consumer repository using only published artifacts](/tasks/task-059-independent-sandbox-consumer-repository-using-only-published) |
 
@@ -175,7 +175,7 @@ gantt
 - `make headlamp-check` — headlamp-check
 - `for p in ansible/playbooks/*.yml; do .venv/bin/ansible-playbook --syntax-check -i ansible/inventories/homelab.yml "$p" >/dev/null || exit 1; done` — ansible-syntax
 - `docker-compose -f services/monitoring/compose.yml config --quiet && DB_PASSWORD=synthetic-ci-only docker-compose -f services/windmill/compose.yml config --quiet` — compose-config
-- `for t in windmill runner-connections tfstate-backups tailscale-routers vm-profiles stage-a stage-a-inputs k3s-bootstrap flux-demo homepage program-board service-integration; do .venv/bin/python "tests/$t.py" || exit 1; done` — offline-tests
+- `for t in windmill runner-connections tfstate-backups tailscale-routers vm-profiles stage-a stage-a-inputs k3s-bootstrap flux-demo homepage program-board service-integration doku-packages; do .venv/bin/python "tests/$t.py" || exit 1; done` — offline-tests
 
 ## Needs attention
 
