@@ -86,6 +86,34 @@ def test_plan_guard():
     assert dv.plan_violations(fixture("accept-create.json"), {**LEASE, "address": "192.168.0.242"}, "create") == []
 
 
+# A plan of the real root (terraform/stacks/disposable-vm), not hand-written: regenerate it with
+# tests/fixtures/disposable-vm/make-root-plan.sh after any change to the root or its module tag.
+ROOT_PLAN_GAP = ["module.vm.proxmox_virtual_environment_vm.this: lease id not in the description"]
+
+
+def test_root_plan():
+    plan = fixture("root-plan-create.json")
+    (change,) = plan["resource_changes"]
+    assert change["mode"] == "managed" and change["type"] == "proxmox_virtual_environment_vm"
+    # Known gap: doku-tofu-modules v1.0.0 has no description input, so the root's plan carries none and the guard
+    # refuses it for that one reason. When a module release passes the description through, regenerate the fixture
+    # and expect [] here.
+    assert dv.plan_violations(plan, LEASE, "create") == ROOT_PLAN_GAP, dv.plan_violations(plan, LEASE, "create")
+    # Everything else the guard checks already holds: with the lease id in the description the plan is accepted.
+    described = json.loads(json.dumps(plan))
+    described["resource_changes"][0]["change"]["after"]["description"] = f"Disposable VM, lease {LEASE['lease_id']}."
+    assert dv.plan_violations(described, LEASE, "create") == []
+    other = {**LEASE, "name": "lab-disp-03", "vmid": 903, "address": "192.168.0.243"}
+    problems = dv.plan_violations(described, other, "create")
+    assert [p.split(": ", 1)[1].split(" ")[0] for p in problems] == ["vm_id", "name", "address"], problems
+    # The inventory output the orchestrator writes and checks after apply (Workflow.configure).
+    hosts = plan["planned_values"]["outputs"]["ansible_inventory"]["value"]["all"]["children"]["disposable"]["hosts"]
+    assert list(hosts) == [LEASE["name"]] and hosts[LEASE["name"]]["ansible_host"] == dv.host(LEASE["address"])
+    assert hosts[LEASE["name"]] == {"ansible_host": "192.168.0.242", "ansible_user": "debian", "proxmox_node": "pve-lab",
+                                    "ansible_python_interpreter": "/usr/bin/python3", "vm_id": LEASE["vmid"]}
+    assert plan["planned_values"]["outputs"]["vm"]["sensitive"] is True
+
+
 def test_lease_validation():
     dv.check_lease(LEASE)
     for bad in ({**LEASE, "name": "lab-disp-05"}, {**LEASE, "vmid": 903}, {**LEASE, "address": "192.168.0.50/24"},
@@ -856,7 +884,7 @@ def test_playbook_and_ci():
 
 
 def main():
-    for test in (test_plan_guard, test_lease_validation, test_child_environment, test_up_and_down, test_up_refusals_and_failures,
+    for test in (test_plan_guard, test_root_plan, test_lease_validation, test_child_environment, test_up_and_down, test_up_refusals_and_failures,
                  test_down_refusals, test_lock, test_entry_point, test_make_guards, test_playbook_and_ci):
         test()
         print(f"ok {test.__name__}")
