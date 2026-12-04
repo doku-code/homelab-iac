@@ -174,6 +174,7 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 ### Guide
 
 - **GUIDE-charcoal-titanium-the-shared-design-system-and-each-service** [Charcoal Titanium: the shared design system and each service's theme adapter](guides/charcoal-titanium-the-shared-design-system-and-each-service.md) (current) `guide, theme, design-system` — The design tokens, the preview, what each service takes from them and how, how to change, deploy and undo a theme.
+- **GUIDE-disposable-vm** [Disposable VM: one command for a verified, monitored Linux VM on pve-lab, and its removal](guides/disposable-vm.md) (current) `guide, disposable-vm, opentofu, ansible, netbox` — How make disposable-vm-up|down|list|check claim a NetBox slot, plan and guard one VM, apply, configure and verify it, and remove it again; exit codes, state, guards and recovery.
 - **GUIDE-engineering-orchestration** [Engineering orchestration: lead session, delegated agents, program backlog and recovery](guides/engineering-orchestration.md) (current) `guide, agents, orchestration, claude-code` — How the lead Claude Code session delegates, isolates and tracks work across repositories, how many agents run at once, what a worker may touch, and how a resumed session reconciles state.
 - **GUIDE-handoff** [Current handoff and next steps](handoff.md) (current) `guide, handoff, workstation, pve-management` — Read first in a new session: what exists, where the state lives, how to work from mgmt-control-01, the current and next task.
 - **GUIDE-home** [homelab-iac](home.md) (current) `map, home` — Entry page of the documentation: what the platform is, the cluster at a glance and the maps that answer one question each.
@@ -209,7 +210,7 @@ _No commit records. Generate with `harness history sync`._
 - **age**: ADR-004, TASK-011
 - **agents**: ADR-021, GUIDE-engineering-orchestration, M016, TASK-047, TASK-048
 - **alloy**: TASK-020
-- **ansible**: GUIDE-map-deployment, TASK-009, TASK-014, TASK-015, TASK-017, TASK-018
+- **ansible**: GUIDE-disposable-vm, GUIDE-map-deployment, TASK-009, TASK-014, TASK-015, TASK-017, TASK-018
 - **architecture**: ARCH-dokulab-program, ARCH-platform, GUIDE-map-architecture
 - **archive**: ADR-007
 - **argocd**: ADR-006, ADR-011, GUIDE-map-deployment, GUIDE-plane, TASK-024, TASK-026
@@ -239,6 +240,7 @@ _No commit records. Generate with `harness history sync`._
 - **deployment**: ADR-014, GUIDE-map-deployment
 - **design-system**: GUIDE-charcoal-titanium-the-shared-design-system-and-each-service, TASK-039
 - **desktop**: ADR-009
+- **disposable-vm**: GUIDE-disposable-vm
 - **dns**: GUIDE-map-network, TASK-022, TASK-042
 - **docker-compose**: TASK-036, TASK-043, TASK-045, TASK-046
 - **documentation**: TASK-029, TASK-035
@@ -251,7 +253,7 @@ _No commit records. Generate with `harness history sync`._
 - **gitops**: ADR-005, TASK-024
 - **gpu**: TASK-028
 - **grafana**: TASK-020, TASK-026, TASK-046
-- **guide**: GUIDE-charcoal-titanium-the-shared-design-system-and-each-service, GUIDE-engineering-orchestration, GUIDE-handoff, GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest, GUIDE-media-stack, GUIDE-plane, GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move, GUIDE-truenas-metrics-alerts-and-apps-as-files
+- **guide**: GUIDE-charcoal-titanium-the-shared-design-system-and-each-service, GUIDE-disposable-vm, GUIDE-engineering-orchestration, GUIDE-handoff, GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest, GUIDE-media-stack, GUIDE-plane, GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move, GUIDE-truenas-metrics-alerts-and-apps-as-files
 - **handoff**: GUIDE-handoff
 - **hardware**: ADR-018, DOC-infrastructure-inventory, INV-new-proxmox-cluster-inventory, TASK-030
 - **harness**: TASK-001
@@ -285,12 +287,12 @@ _No commit records. Generate with `harness history sync`._
 - **media**: GUIDE-media-stack, TASK-036
 - **migration**: ADR-001, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, TASK-005, TASK-019, TASK-027, TASK-029, TASK-032, TASK-033
 - **monitoring**: TASK-037
-- **netbox**: ADR-016, ADR-018, DOC-infrastructure-inventory, M013, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, TASK-023, TASK-025, TASK-026, TASK-030
+- **netbox**: ADR-016, ADR-018, DOC-infrastructure-inventory, GUIDE-disposable-vm, M013, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, TASK-023, TASK-025, TASK-026, TASK-030
 - **network**: ADR-019, DOC-infrastructure-inventory, GUIDE-map-network, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte, TASK-031, TASK-041
 - **nfs**: TASK-017
 - **nvme**: ADR-012
 - **observability**: TASK-020, TASK-031, TASK-034, TASK-046
-- **opentofu**: ADR-003, GUIDE-map-deployment, TASK-006, TASK-008, TASK-014, TASK-015, TASK-017, TASK-018
+- **opentofu**: ADR-003, GUIDE-disposable-vm, GUIDE-map-deployment, TASK-006, TASK-008, TASK-014, TASK-015, TASK-017, TASK-018
 - **operations**: GUIDE-map-operations
 - **orchestration**: ADR-021, GUIDE-engineering-orchestration, M016, TASK-047
 - **overview**: DOC-project-overview

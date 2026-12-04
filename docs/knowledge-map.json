@@ -441,6 +441,10 @@
           "field": "related_decisions"
         },
         {
+          "from": "GUIDE-disposable-vm",
+          "field": "related"
+        },
+        {
           "from": "M009",
           "field": "related_decisions"
         },
@@ -636,6 +640,10 @@
         {
           "from": "ARCH-platform",
           "field": "related_decisions"
+        },
+        {
+          "from": "GUIDE-disposable-vm",
+          "field": "related"
         },
         {
           "from": "GUIDE-map-ci-cd",
@@ -1673,6 +1681,10 @@
           "field": "related_decisions"
         },
         {
+          "from": "GUIDE-disposable-vm",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest",
           "field": "related"
         },
@@ -2116,6 +2128,10 @@
         {
           "from": "ARCH-dokulab-program",
           "field": "related_decisions"
+        },
+        {
+          "from": "GUIDE-disposable-vm",
+          "field": "related"
         },
         {
           "from": "GUIDE-engineering-orchestration",
@@ -3052,6 +3068,76 @@
           "field": "related"
         }
       ]
+    },
+    {
+      "id": "GUIDE-disposable-vm",
+      "title": "Disposable VM: one command for a verified, monitored Linux VM on pve-lab, and its removal",
+      "summary": "How make disposable-vm-up|down|list|check claim a NetBox slot, plan and guard one VM, apply, configure and verify it, and remove it again; exit codes, state, guards and recovery.",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [
+        "disposable-vm",
+        "leases",
+        "plan-guard",
+        "pve-lab",
+        "monitoring",
+        "teardown"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "scripts/disposable-vm.py",
+        "ansible/playbooks/configure-disposable-vm.yml",
+        "terraform/stacks/disposable-vm/README.md",
+        "tests/disposable-vm.py",
+        "tests/fixtures/disposable-vm",
+        "Makefile"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/disposable-vm.md",
+      "tags": [
+        "guide",
+        "disposable-vm",
+        "opentofu",
+        "ansible",
+        "netbox"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Disposable VM",
+        "Commands",
+        "Slots and sizes",
+        "What `up` does",
+        "What `down` does",
+        "State and recovery",
+        "Files"
+      ],
+      "relations": {
+        "related": [
+          "TASK-058",
+          "TASK-061",
+          "ADR-005",
+          "ADR-008",
+          "ADR-016",
+          "ADR-021"
+        ],
+        "source_paths": [
+          "scripts/disposable-vm.py",
+          "ansible/playbooks/configure-disposable-vm.yml",
+          "terraform/stacks/disposable-vm/README.md",
+          "tests/disposable-vm.py",
+          "tests/fixtures/disposable-vm",
+          "Makefile"
+        ]
+      },
+      "backrefs": []
     },
     {
       "id": "GUIDE-engineering-orchestration",
@@ -10607,6 +10693,10 @@
       },
       "backrefs": [
         {
+          "from": "GUIDE-disposable-vm",
+          "field": "related"
+        },
+        {
           "from": "M019",
           "field": "related_tasks"
         },
@@ -10770,6 +10860,10 @@
       },
       "backrefs": [
         {
+          "from": "GUIDE-disposable-vm",
+          "field": "related"
+        },
+        {
           "from": "TASK-058",
           "field": "depends_on"
         }
@@ -10809,6 +10903,7 @@
     ],
     "guide": [
       "GUIDE-charcoal-titanium-the-shared-design-system-and-each-service",
+      "GUIDE-disposable-vm",
       "GUIDE-engineering-orchestration",
       "GUIDE-handoff",
       "GUIDE-home",
@@ -10958,6 +11053,7 @@
       "TASK-020"
     ],
     "ansible": [
+      "GUIDE-disposable-vm",
       "GUIDE-map-deployment",
       "TASK-009",
       "TASK-014",
@@ -11103,6 +11199,9 @@
     "desktop": [
       "ADR-009"
     ],
+    "disposable-vm": [
+      "GUIDE-disposable-vm"
+    ],
     "dns": [
       "GUIDE-map-network",
       "TASK-022",
@@ -11162,6 +11261,7 @@
     ],
     "guide": [
       "GUIDE-charcoal-titanium-the-shared-design-system-and-each-service",
+      "GUIDE-disposable-vm",
       "GUIDE-engineering-orchestration",
       "GUIDE-handoff",
       "GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest",
@@ -11333,6 +11433,7 @@
       "ADR-016",
       "ADR-018",
       "DOC-infrastructure-inventory",
+      "GUIDE-disposable-vm",
       "M013",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
       "TASK-023",
@@ -11363,6 +11464,7 @@
     ],
     "opentofu": [
       "ADR-003",
+      "GUIDE-disposable-vm",
       "GUIDE-map-deployment",
       "TASK-006",
       "TASK-008",

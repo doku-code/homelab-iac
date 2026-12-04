@@ -755,6 +755,49 @@ deploy-runner-approve:
 	@echo "Approved $(DEPLOY_PLAN_SHA256) for $(DEPLOY_ROOT); dispatch Deploy → apply with this SHA256."
 
 # ─────────────────────────────────────────────
+# Disposable Linux VM on pve-lab (TASK-058): one of the slots lab-disp-01..04 (VMID 901-904, 192.168.0.241-.244),
+# claimed in NetBox, created, configured, verified and removed by scripts/disposable-vm.py, from the operator
+# workstation only. Credentials from the secret store through doku-secrets, in the environment only; one state
+# per lease in .local/disposable/<name>/. Destroying the workflow's own VM after its ownership guards pass is
+# routine under ADR-021; guide: docs/guides/disposable-vm.md.
+# ─────────────────────────────────────────────
+DISPOSABLE_VM := $(VENV)/bin/python scripts/disposable-vm.py
+DOKU_SECRETS ?= $(if $(wildcard $(VENV)/bin/doku-secrets),$(VENV)/bin/doku-secrets,doku-secrets)
+DISPOSABLE_OWNER ?=
+DISPOSABLE_NAME ?=
+DISPOSABLE_SIZE ?= small
+DISPOSABLE_TTL ?= 24h
+DISPOSABLE_KEEP_ON_FAILURE ?=
+# Operator input reaches the recipes only as quoted environment variables, checked whole by bash before use;
+# make never expands these values into a command line.
+export DISPOSABLE_OWNER DISPOSABLE_NAME DISPOSABLE_SIZE DISPOSABLE_TTL
+DISPOSABLE_OWNER_RE := ^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}$$
+
+.PHONY: disposable-vm-check disposable-vm-up disposable-vm-down disposable-vm-list
+
+# Offline only: plan-guard fixtures, fake Proxmox, Make guards; no credential, nothing contacted.
+disposable-vm-check:
+	$(VENV)/bin/python tests/disposable-vm.py
+	$(ANSIBLE) --syntax-check -i ansible/inventories/homelab.yml ansible/playbooks/configure-disposable-vm.yml
+
+disposable-vm-up:
+	@test "$(DISPOSABLE_VM_APPROVED)" = yes || (echo "Creating a disposable VM on pve-lab needs DISPOSABLE_VM_APPROVED=yes" >&2; exit 1)
+	@[[ "$$DISPOSABLE_OWNER" =~ $(DISPOSABLE_OWNER_RE) ]] || { echo "Set DISPOSABLE_OWNER to who the VM is for (letters, digits, . _ @ -, at most 64)" >&2; exit 1; }
+	@[[ "$$DISPOSABLE_SIZE" =~ ^(small|medium)$$ ]] || { echo "DISPOSABLE_SIZE is small or medium" >&2; exit 1; }
+	@[[ "$$DISPOSABLE_TTL" =~ ^[1-9][0-9]{0,2}[hd]$$ ]] || { echo "DISPOSABLE_TTL is hours or days, e.g. 24h" >&2; exit 1; }
+	$(DOKU_SECRETS) run /pve-management /netbox -- $(DISPOSABLE_VM) up --owner "$$DISPOSABLE_OWNER" --size "$$DISPOSABLE_SIZE" --ttl "$$DISPOSABLE_TTL"$(if $(filter yes,$(DISPOSABLE_KEEP_ON_FAILURE)), --keep-on-failure)
+
+disposable-vm-down:
+	@test "$(DISPOSABLE_VM_APPROVED)" = yes || (echo "Destroying a disposable VM needs DISPOSABLE_VM_APPROVED=yes" >&2; exit 1)
+	@[[ "$$DISPOSABLE_NAME" =~ ^lab-disp-0[1-4]$$ ]] || { echo "Set DISPOSABLE_NAME to one slot, lab-disp-01..04 (make disposable-vm-list)" >&2; exit 1; }
+	@[[ -z "$$DISPOSABLE_OWNER" || "$$DISPOSABLE_OWNER" =~ $(DISPOSABLE_OWNER_RE) ]] || { echo "DISPOSABLE_OWNER: letters, digits, . _ @ -" >&2; exit 1; }
+	$(DOKU_SECRETS) run /pve-management /netbox -- $(DISPOSABLE_VM) down --name "$$DISPOSABLE_NAME" $${DISPOSABLE_OWNER:+--owner "$$DISPOSABLE_OWNER"}
+
+# Read-only: the leases NetBox holds and the lease directories on this workstation.
+disposable-vm-list:
+	$(DOKU_SECRETS) run /netbox -- $(DISPOSABLE_VM) list
+
+# ─────────────────────────────────────────────
 # k3s cluster on doku-lab (M004, ADR-011, OpenTofu + Ansible)
 # VMs from terraform/stacks/k3s, applied from the operator workstation with the same token and gates as
 # mgmt-*; k3s from ansible/playbooks/configure-k3s.yml with K3S_TOKEN from Infisical dev:/k3s.
