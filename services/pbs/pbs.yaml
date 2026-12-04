@@ -1,0 +1,31 @@
+# Proxmox Backup Server (TASK-066): the values its installation, its configuration and its registration share.
+# Read by scripts/pbs-iso.py (answer file), ansible/inventories/pbs.yml and scripts/pbs-proxmox.py; tests/pbs.py checks
+# that they agree with services/truenas/vms/pbs.yaml, ansible/vars/edge.yml and NetBox's inventory. No secrets.
+fqdn: pbs.doku-lab.net
+# The address the previous PBS had (NetBox: VM pbs on cluster truenas, 192.168.0.15/24, reserved; edge route pbs).
+address: 192.168.0.15
+gateway: 192.168.0.1
+dns: 192.168.0.20            # the LAN DNS service address (dns-01/dns-02, ansible/vars/dns.yml)
+mac: "00:a0:98:66:00:15"     # the VM's card, services/truenas/vms/pbs.yaml
+timezone: America/Toronto
+
+# The official ISO and the checksum its publisher lists (https://enterprise.proxmox.com/iso/SHA256SUMS, 2026-12-04).
+iso:
+  version: 4.2-1
+  url: https://enterprise.proxmox.com/iso/proxmox-backup-server_4.2-1.iso
+  sha256: 2fb299deac3929253712c9c3dfc9237edbe70af83c8848467616b771a1d5453e
+# Where the prepared ISO goes on the NAS: the installation media dataset of TASK-065/TASK-067 (the CD-ROM of the VM).
+nas_iso_path: /mnt/backup-pool/install-media/template/iso/pbs-installer.iso
+
+# proxmox-auto-install-assistant runs in a pinned Debian 13 container on the workstation (Ubuntu has no package).
+assistant:
+  image: docker.io/library/debian:13-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+  keyring_url: https://enterprise.proxmox.com/debian/proxmox-archive-keyring-trixie.gpg
+  keyring_sha256: 136673be77aba35dcce385b28737689ad64fd785a797e57897589aed08db6e45
+  repository: http://download.proxmox.com/debian/pbs
+  suite: trixie
+  component: pbs-no-subscription
+  package_version: 9.2.14
+
+# The datastore: one, on the backup-pool zvol (serial PBS-DATASTORE). Names used by every client.
+datastore: main

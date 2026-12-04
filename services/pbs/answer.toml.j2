@@ -1,0 +1,38 @@
+# Answer file of the unattended installation of Proxmox Backup Server (TASK-066), rendered by scripts/pbs-iso.py into
+# .local/pbs/answer.toml (never committed) and embedded in the prepared ISO. Keys in kebab-case (the snake_case ones
+# are deprecated since PBS 4.0). Reference: docs/reference/external/proxmox-backup-server-4-2-unattended-installation-proxmox-ba.md.
+# The installer sees one disk: the system zvol (serial PBS-OS). The datastore disk is attached by
+# scripts/truenas-vms.py only after the installation (attach: after-install); the filter below would not select it
+# anyway, it has another serial.
+[global]
+keyboard = "en-us"
+country = "ca"
+fqdn = "{{ pbs_fqdn }}"
+mailto = "root@{{ pbs_fqdn }}"
+timezone = "{{ pbs_timezone }}"
+# SHA-512 crypt of PBS_ROOT_PASSWORD (Phase /pbs): the clear password is never in the ISO.
+root-password-hashed = "{{ pbs_root_password_hashed }}"
+root-ssh-keys = ["{{ pbs_root_ssh_public_key }}"]
+reboot-on-error = false
+# Powered off when done: the datastore disk is attached to a stopped VM only (scripts/truenas-vms.py --installed).
+reboot-mode = "power-off"
+
+[network]
+source = "from-answer"
+cidr = "{{ pbs_address }}/24"
+gateway = "{{ pbs_gateway }}"
+dns = "{{ pbs_dns }}"
+# The VM's only card, by the fixed address of services/truenas/vms/pbs.yaml.
+filter.ID_NET_NAME_MAC = "enx{{ pbs_mac | replace(':', '') }}"
+
+[disk-setup]
+filesystem = "ext4"
+# The system zvol only, by the serial TrueNAS gives the virtual disk (udev ID_SERIAL of a virtio disk).
+filter.ID_SERIAL = "PBS-OS"
+lvm.swapsize = 2
+
+[first-boot]
+# services/pbs/first-boot.sh: puts the SSH host key fingerprints on the console's login screen, the second channel
+# against which the lead checks what ssh-keyscan sees before trusting the key.
+source = "from-iso"
+ordering = "network-online"
