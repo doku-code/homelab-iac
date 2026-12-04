@@ -162,6 +162,9 @@ def load(path=FILE):
 def live_value(dataset, key):
     """A property of pool.dataset.query as the file writes it: bytes for sizes and blocks, upper case for compression."""
     prop = dataset.get(key)
+    if prop is None and key == "comments":
+        # TrueNAS 25.10.7 returns the comment only under user_properties (observed live, 2026-12-04).
+        prop = (dataset.get("user_properties") or {}).get("comments")
     if not isinstance(prop, dict):
         return prop
     if key in SIZES or key in ("used", "usedbydataset", "available"):

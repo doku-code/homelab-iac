@@ -36,7 +36,7 @@ def dataset(name, kind="FILESYSTEM", used=0, **props):
     entry = {"id": name, "name": name, "pool": name.split("/")[0], "type": kind, "used": prop(used),
              "usedbydataset": prop(used), "available": prop(899 * GiB - used),
              "quota": prop(None), "refquota": prop(None), "reservation": prop(None), "refreservation": prop(None),
-             "compression": prop("lz4", "lz4", "LZ4"), "comments": prop("", "", ""),
+             "compression": prop("lz4", "lz4", "LZ4"), "user_properties": {},  # 25.10.7: no top-level comments
              "recordsize": prop("128K", str(128 * 1024), "128K")}
     if kind == "VOLUME":
         entry.update(volsize=prop(0), volblocksize=prop("16K", str(16 * 1024), "16K"))
@@ -52,7 +52,7 @@ def set_prop(entry, key, value):
     elif key == "compression":
         entry[key] = prop(value.lower(), value.lower(), value)
     elif key in ("comments",):
-        entry[key] = prop(value, value, value)
+        entry["user_properties"]["comments"] = prop(value, value, value)  # where TrueNAS 25.10.7 returns it
     elif key in storage.SIZES:
         entry[key] = prop(value or None)
     else:
