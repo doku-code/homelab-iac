@@ -73,7 +73,7 @@ The first vertical capability of the program: a person or agent gets a verified,
   `lifecycle="disposable"`.
 - Decisions: lease logic in doku-netbox v0.2.0 (TASK-061); destroying the workflow's own VM after the ownership
   guards pass is routine under ADR-021 (disposable sandbox resources); no DNS name in v1; workstation only in v1
-  (running on deploy-runner-01 would widen its token: operator's decision later); no new credential; slots
+  (running on deploy-runner-01 would extend that runner's Proxmox access, which the operator decides later); no new credential; slots
   accepted after a read-only check of pfSense static mappings and NetBox.
 - Work packages: A root and mocked tests; B NetBox inventory, edge CIDR, Alloy label, alert, tests; C orchestrator
   script, playbook, Make section, tests, guide.
