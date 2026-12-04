@@ -9,9 +9,11 @@ Usage (through the Make targets, which wrap it in `doku-secrets run ... -- ...`)
 
 Secrets reach this script only as environment variables set by `doku-secrets run`: PROXMOX_VE_API_TOKEN (/pve-management)
 for the read-only preflight and for OpenTofu, NETBOX_SYNC_TOKEN (/netbox) for doku-netbox. OpenTofu gets the Proxmox
-token and nothing else secret; doku-netbox gets the NetBox token as DOKU_NETBOX_TOKEN, the only name it reads, with
-DOKU_NETBOX_CONFIG (services/netbox/doku-netbox.yaml) and DOKU_NETBOX_URL; ssh, ssh-keygen, Ansible and the host-key
-script get none. They are never put on a command line and never printed. JSON result on stdout, log on stderr.
+token; doku-netbox gets the NetBox token as DOKU_NETBOX_TOKEN, the only name it reads, with DOKU_NETBOX_CONFIG
+(services/netbox/doku-netbox.yaml) and DOKU_NETBOX_URL. Every child's environment is built from an allowlist (the
+session: PATH, HOME, locale, terminal, SSH agent...) plus what that child needs, so nothing else the store injects
+(NetBox's own secret key, its administrator password, any value under any name) reaches any child. Secrets are never
+put on a command line and never printed. JSON result on stdout, log on stderr.
 
 Exit codes: 0 done, 1 tool failure, 2 refused by a guard, 3 conflict (lock, lease, slot), 4 verification failed.
 """
@@ -53,7 +55,11 @@ OWNER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}\Z")
 TTL_RE = re.compile(r"^[1-9][0-9]{0,2}[hd]\Z")
 IMAGE_RE = re.compile(r"^local:import/[A-Za-z0-9._-]*debian-13-genericcloud-amd64[A-Za-z0-9._-]*\.qcow2\Z")
 LEASE_ID_RE = re.compile(r"^[A-Za-z0-9-]{8,64}\Z")
-SECRET_NAME_RE = re.compile(r"(_TOKEN|_SECRET|_PASSWORD)\Z")
+SECRET_NAME_RE = re.compile(r"(_TOKEN|_SECRET|_PASSWORD|_KEY|_PEPPER)\Z")  # never set through `extra`
+# All a child inherits from this process: the session. The secret store injects values under names no pattern can
+# predict (NETBOX_SECRET_KEY, NETBOX_API_TOKEN_PEPPER, ...), so the environment is allowed, not filtered.
+SESSION_VARIABLES = ("PATH", "HOME", "LANG", "TERM", "TMPDIR", "SSH_AUTH_SOCK", "USER", "SSL_CERT_FILE", "SSL_CERT_DIR")
+SESSION_PREFIXES = ("LC_", "XDG_")
 # The secrets a child gets, as {name it reads: name this process holds it under}; nothing else that looks like a
 # secret reaches any child. There is no DOKU_NETBOX_TOKEN in the store: the NetBox write token is NETBOX_SYNC_TOKEN.
 TOFU_SECRETS = {"PROXMOX_VE_API_TOKEN": "PROXMOX_VE_API_TOKEN"}
@@ -93,11 +99,11 @@ def log(message):
 
 
 def child_env(extra=None, secrets=None):
-    """The environment of a child process: without any token, secret or password but the ones `secrets` grants
-    it ({name in the child: name here}); `extra` adds non-secret variables."""
+    """The environment of a child process: the session variables, `extra` (non-secret, named by the caller) and the
+    secrets `secrets` grants it ({name in the child: name here}); nothing else of this process's environment."""
     if any(SECRET_NAME_RE.search(name) for name in extra or {}):
         raise ValueError("a secret is granted through `secrets`, never through `extra`")
-    base = {k: v for k, v in os.environ.items() if not SECRET_NAME_RE.search(k)}
+    base = {k: v for k, v in os.environ.items() if k in SESSION_VARIABLES or k.startswith(SESSION_PREFIXES)}
     granted = {child: os.environ[name] for child, name in (secrets or {}).items() if os.environ.get(name)}
     return {**base, **(extra or {}), **granted}
 
@@ -479,15 +485,13 @@ class Workflow:
         return digest
 
     def lease_entry(self, name):
-        """NetBox's view of one slot: `lease show`, or `lease list` filtered by name where show does not exist."""
+        """NetBox's view of one slot (`lease show`). Any failure stops the run: with doku-netbox 0.2.0, exit 2 is a
+        configuration or usage error, never a missing command, so there is no fallback."""
         code, out = self.netbox("lease", "show", name)
-        if code == 0:
-            entry = json.loads(out)
-            return entry if isinstance(entry, dict) and entry.get("name") == name else None
-        if code != 2:  # 2: argparse, no such subcommand in this doku-netbox
+        if code != 0:
             raise Failure(EXIT_CONFLICT if code == 3 else EXIT_ERROR, f"lease show failed with exit code {code}")
-        matches = [e for e in self.leases() if isinstance(e, dict) and e.get("name") == name]
-        return matches[0] if len(matches) == 1 else None
+        entry = json.loads(out)
+        return entry if isinstance(entry, dict) and entry.get("name") == name else None
 
     def confirm_lease(self, lease, states=CREATE_STATES):
         """Right before an apply: NetBox holds this slot under our lease id in one of `states`, or exit 3.

@@ -34,8 +34,10 @@ process's environment. OpenTofu gets `PROXMOX_VE_API_TOKEN` and no other secret.
 token, stored as `NETBOX_SYNC_TOKEN` under `/netbox`, as `DOKU_NETBOX_TOKEN` (the only name it reads; the store has
 no such entry and needs none), together with `DOKU_NETBOX_CONFIG=services/netbox/doku-netbox.yaml` and
 `DOKU_NETBOX_URL=https://netbox.doku-lab.net`, and no other secret. ssh, ssh-keygen, Ansible and the host-key script
-run without any `*_TOKEN`, `*_SECRET` or `*_PASSWORD` variable. They are never on a command line, in a file or in
-the output; the script never calls `scripts/secrets.py`. The Make targets hand the owner, name,
+get no secret. Every child's environment is built from an allowlist, not filtered: the session (`PATH`, `HOME`,
+`LANG`/`LC_*`, `TERM`, `TMPDIR`, `SSH_AUTH_SOCK`, `USER`, `XDG_*`, `SSL_CERT_FILE`/`SSL_CERT_DIR`) plus what that
+child needs, so nothing else `/netbox` or `/pve-management` holds (NetBox's secret key and token pepper, its
+administrator password) reaches any child. Secrets are never on a command line, in a file or in the output; the script never calls `scripts/secrets.py`. The Make targets hand the owner, name,
 size and TTL to the shell only as quoted environment variables, checked whole before use. The result
 is one JSON document on stdout (name, vmid, node, address, lease, owner, expires, plan SHA256, checks, status,
 exit code); the log goes to stderr.
@@ -92,8 +94,8 @@ nothing is downloaded. No DNS name in v1: use the address.
    `proxmox_virtual_environment_vm` with action `create`, node `pve-lab`, the lease's VMID, name and address, tag
    `disposable`, the lease id in the description; anything else (update, replace, a second VM, another resource,
    a data source that writes) is exit 2. Then `doku-netbox allocation-check --cluster doku-lab --plan-json`.
-7. Confirms the lease with `doku-netbox lease show <name>` (or `lease list` filtered by name on a version without
-   `show`): state `leased` and our lease id, or exit 3 and nothing applied. Re-checks the SHA256 and applies exactly
+7. Confirms the lease with `doku-netbox lease show <name>`: state `leased` and our lease id, or exit 3 and nothing
+   applied. A failing `lease show` stops the run (exit 3 for its conflict, otherwise 1); there is no fallback. Re-checks the SHA256 and applies exactly
    that plan file.
 8. Pins the host key (`scripts/pin-guest-hostkey.sh`: network key and on-disk key must agree), writes the root's
    `ansible_inventory` output and runs `configure-disposable-vm.yml` (`headless_baseline`, `alloy_agent` with

@@ -10,6 +10,7 @@ import contextlib
 import fcntl
 import importlib.util
 import io
+import ipaddress
 import json
 import os
 import re
@@ -34,7 +35,21 @@ LEASE = json.loads((FIXTURES / "lease.json").read_text())
 # Placeholder values standing in for what doku-secrets would inject; none may appear on a command line or an output.
 PLACEHOLDERS = {"PROXMOX_VE_API_TOKEN": "tofu@pve!disp=PLACEHOLDER-VALUE-pve-0000", "NETBOX_TOKEN": "PLACEHOLDER-VALUE-netbox-1111",
                 "NETBOX_READ_TOKEN": "PLACEHOLDER-VALUE-netbox-2222", "PHASE_SERVICE_SECRET": "PLACEHOLDER-VALUE-phase-3333",
-                "SOME_ADMIN_PASSWORD": "PLACEHOLDER-VALUE-pw-4444", "NETBOX_SYNC_TOKEN": "PLACEHOLDER-VALUE-netbox-sync-5555"}
+                "SOME_ADMIN_PASSWORD": "PLACEHOLDER-VALUE-pw-4444", "NETBOX_SYNC_TOKEN": "PLACEHOLDER-VALUE-netbox-sync-5555",
+                # What else /netbox holds (NetBox's own keys and administrator password), and a name no rule predicts.
+                "NETBOX_SECRET_KEY": "PLACEHOLDER-VALUE-django-7777", "NETBOX_API_TOKEN_PEPPER": "PLACEHOLDER-VALUE-pepper-8888",
+                "NETBOX_SUPERUSER_PASSWORD": "PLACEHOLDER-VALUE-admin-9999", "FOO_KEY": "PLACEHOLDER-VALUE-foo-0000"}
+# The session variables any child may inherit (the review's allowlist, plus the TLS trust-store paths).
+SESSION = {"PATH", "HOME", "LANG", "TERM", "TMPDIR", "SSH_AUTH_SOCK", "USER", "SSL_CERT_FILE", "SSL_CERT_DIR"}
+# Exactly the other variables each child gets: what the script adds for it and the secrets granted to it.
+CHILD_VARIABLES = {"tofu": {"TF_DATA_DIR", "PROXMOX_VE_ENDPOINT", "TF_IN_AUTOMATION", "PROXMOX_VE_API_TOKEN"},
+                   "doku-netbox": {"DOKU_NETBOX_CONFIG", "DOKU_NETBOX_URL", "DOKU_NETBOX_TOKEN"},
+                   "ansible-playbook": {"ANSIBLE_HOST_KEY_CHECKING"}, "bash": {"KNOWN_HOSTS"}, "ssh": set(), "ssh-keygen": set()}
+
+
+def own_variables(env):
+    """The variables of a child's environment that are not the session's."""
+    return {k for k in env if k not in SESSION and not k.startswith(("LC_", "XDG_"))}
 # What each child may be granted; every other child gets no secret at all.
 GRANTS = {"tofu": {"PROXMOX_VE_API_TOKEN": "PROXMOX_VE_API_TOKEN"}, "doku-netbox": {"DOKU_NETBOX_TOKEN": "NETBOX_SYNC_TOKEN"}}
 NETBOX_ENV = {"DOKU_NETBOX_CONFIG": str(ROOT / "services/netbox/doku-netbox.yaml"), "DOKU_NETBOX_URL": "https://netbox.doku-lab.net"}
@@ -135,29 +150,31 @@ def test_lease_validation():
 def test_child_environment():
     saved = dict(os.environ)
     try:
-        os.environ.update(PLACEHOLDERS, PATH="/usr/bin", HOME="/home/x", SSH_AUTH_SOCK="/run/agent")
-        plain = dv.child_env({"KNOWN_HOSTS": "/k"})
-        assert not set(PLACEHOLDERS) & set(plain) and plain["PATH"] == "/usr/bin" and plain["SSH_AUTH_SOCK"] == "/run/agent"
-        assert plain["KNOWN_HOSTS"] == "/k"
+        os.environ.clear()
+        os.environ.update(PLACEHOLDERS, PATH="/usr/bin", HOME="/home/x", SSH_AUTH_SOCK="/run/agent", LANG="C.UTF-8", LC_ALL="C.UTF-8",
+                          XDG_RUNTIME_DIR="/run/user/1", EDITOR="vi", NETBOX_URL="https://elsewhere", PYTHONPATH="/x")
+        session = {"PATH", "HOME", "SSH_AUTH_SOCK", "LANG", "LC_ALL", "XDG_RUNTIME_DIR"}
+        assert set(dv.child_env()) == session, "the session only: no store value under any name, nothing else either"
+        assert set(dv.child_env({"KNOWN_HOSTS": "/k"})) == session | {"KNOWN_HOSTS"}
         assert (dv.TOFU_SECRETS, dv.NETBOX_SECRETS) == (GRANTS["tofu"], GRANTS["doku-netbox"])
-        # doku-netbox: the store's NETBOX_SYNC_TOKEN under the one name it reads, and no other secret.
+        # doku-netbox: the store's NETBOX_SYNC_TOKEN under the one name it reads, its configuration and address.
         netbox = dv.child_env(NETBOX_ENV, dv.NETBOX_SECRETS)
-        assert netbox["DOKU_NETBOX_TOKEN"] == PLACEHOLDERS["NETBOX_SYNC_TOKEN"]
-        assert [k for k in netbox if dv.SECRET_NAME_RE.search(k)] == ["DOKU_NETBOX_TOKEN"] and netbox["PATH"] == "/usr/bin"
-        assert {k: netbox[k] for k in NETBOX_ENV} == NETBOX_ENV
-        # OpenTofu: the Proxmox token only, never the NetBox token under either name.
-        tofu = dv.child_env({"TF_IN_AUTOMATION": "1"}, dv.TOFU_SECRETS)
-        assert [k for k in tofu if dv.SECRET_NAME_RE.search(k)] == ["PROXMOX_VE_API_TOKEN"]
+        assert set(netbox) == session | CHILD_VARIABLES["doku-netbox"], set(netbox)
+        assert netbox["DOKU_NETBOX_TOKEN"] == PLACEHOLDERS["NETBOX_SYNC_TOKEN"] and {k: netbox[k] for k in NETBOX_ENV} == NETBOX_ENV
+        # OpenTofu: the Proxmox token, never the NetBox token under either name.
+        tofu = dv.child_env({"TF_DATA_DIR": "/d", "PROXMOX_VE_ENDPOINT": "https://e", "TF_IN_AUTOMATION": "1"}, dv.TOFU_SECRETS)
+        assert set(tofu) == session | CHILD_VARIABLES["tofu"] and tofu["PROXMOX_VE_API_TOKEN"] == PLACEHOLDERS["PROXMOX_VE_API_TOKEN"]
         # A DOKU_NETBOX_TOKEN already in this environment reaches nobody; without NETBOX_SYNC_TOKEN none is made up.
         os.environ["DOKU_NETBOX_TOKEN"] = "PLACEHOLDER-VALUE-stray-6666"
         del os.environ["NETBOX_SYNC_TOKEN"]
         assert "DOKU_NETBOX_TOKEN" not in dv.child_env(secrets=dv.NETBOX_SECRETS) and "DOKU_NETBOX_TOKEN" not in dv.child_env()
-        try:
-            dv.child_env({"DOKU_NETBOX_TOKEN": "x"})
-        except ValueError:
-            pass
-        else:
-            raise AssertionError("a secret passed through `extra`")
+        for name in ("DOKU_NETBOX_TOKEN", "NETBOX_SECRET_KEY", "NETBOX_API_TOKEN_PEPPER"):
+            try:
+                dv.child_env({name: "x"})
+            except ValueError:
+                pass
+            else:
+                raise AssertionError(f"a secret ({name}) passed through `extra`")
     finally:
         os.environ.clear()
         os.environ.update(saved)
@@ -230,6 +247,18 @@ class FakeMetrics:
         return [{"metric": {"instance": name}, "value": [0, "0.1"]}] if name in self.series else []
 
 
+class Calls(list):
+    """The command lines a World ran, and beside them the environment each child would have had."""
+
+    def __init__(self):
+        super().__init__()
+        self.environments = []
+
+    def clear(self):
+        super().clear()
+        self.environments.clear()
+
+
 class World:
     """doku-netbox, tofu, ssh and Ansible as one consistent fake; records every command line, its added environment
     and whether it was given the secrets."""
@@ -239,11 +268,11 @@ class World:
         self.proxmox = FakeProxmox()
         self.metrics = FakeMetrics()
         self.clock = Clock()
-        self.calls = []
+        self.calls = Calls()
         self.leases = {}  # name -> lease held in NetBox
         self.acquire_codes = []  # exit codes of the next acquires, then 0
         self.acquire_output = None
-        self.show_missing = False  # an older doku-netbox without `lease show`
+        self.show_code = None  # exit code of a failing `lease show`
         self.now_iso = "2026-12-04T12:00:00Z"  # NetBox's clock; the fixture lease expires 2026-12-05T12:00:00Z
         self.lease = dict(LEASE)
         self.up_plan = fixture("accept-create.json")
@@ -272,6 +301,7 @@ class World:
     def run(self, argv, env=None, capture=False, secrets=None):
         argv = [str(a) for a in argv]
         self.calls.append((argv, dict(env or {}), secrets))
+        self.calls.environments.append(dv.child_env(env, secrets))  # what the real Runner would give this child
         program = argv[0]
         if program == "doku-netbox":
             return self.netbox(argv[1:])
@@ -316,8 +346,8 @@ class World:
             del self.leases[name]
             return 0, ""
         if args[:2] == ["lease", "show"]:
-            if self.show_missing:
-                return 2, ""
+            if self.show_code is not None:
+                return self.show_code, ""
             entry = self.leases.get(args[2])
             return 0, json.dumps(self.with_state(entry) if entry else {"name": args[2], "state": "free", "lease_id": None})
         if args[:2] == ["lease", "list"]:
@@ -406,7 +436,10 @@ def run(w, *argv):
 def assert_secrets_contained(w):
     """No secret on a command line or in an added environment; OpenTofu is granted the Proxmox token, doku-netbox the
     NetBox token (with its configuration and address), every other child nothing."""
-    assert w.calls
+    assert w.calls and len(w.calls) == len(w.calls.environments)
+    for (argv, _, _), environment in zip(w.calls, w.calls.environments):
+        assert own_variables(environment) == CHILD_VARIABLES[argv[0]], (argv[0], sorted(own_variables(environment)))
+        assert not set(PLACEHOLDERS) - set(GRANTS.get(argv[0], {}).values()) & set(environment)
     for argv, env, secrets in w.calls:
         text = " ".join(argv) + " " + " ".join(f"{k}={v}" for k, v in env.items())
         assert "PLACEHOLDER-VALUE" not in text, f"a secret on the command line of {argv[0]}"
@@ -473,23 +506,27 @@ def test_up_and_down():
         assert w.clock.now >= 1000 + 2 * dv.SCRAPE_INTERVAL, "two scrape intervals before the staleness check"
         assert_secrets_contained(w)
 
-    # An older doku-netbox without `lease show`: the confirmation falls back to `lease list` filtered by name.
-    with world() as w:
-        w.show_missing = True
-        assert run(w, "up", "--owner", "fixture-owner")[0] == 0
-        assert ["doku-netbox", "lease", "list"] in w.commands("doku-netbox")
-        assert run(w, "down", "--name", "lab-disp-02")[0] == 0
-
-    # A lease past its expiry is still ours (same lease id): down removes the VM, with `lease show` and with the
-    # `lease list` fallback.
-    for missing in (False, True):
+    # `lease show` failing (exit 2 is a configuration or usage error with doku-netbox 0.2.0): no fallback, nothing
+    # applied, the lease released; on down, the VM stays.
+    for show_code, code in ((2, dv.EXIT_ERROR), (1, dv.EXIT_ERROR), (3, dv.EXIT_CONFLICT)):
         with world() as w:
-            w.show_missing = missing
+            w.show_code = show_code
+            got, result = run(w, "up", "--owner", "fixture-owner")
+            assert got == code and not w.applies() and f"lease show failed with exit code {show_code}" in result["error"], result
+            assert ["doku-netbox", "lease", "list"] not in w.commands("doku-netbox") and not w.leases
+        with world() as w:
             assert run(w, "up", "--owner", "fixture-owner")[0] == 0
-            w.now_iso = "2026-12-06T00:00:00Z"
-            code, result = run(w, "down", "--name", "lab-disp-02")
-            assert code == 0, result
-            assert w.applies() == ["up.tfplan", "down.tfplan"] and 902 not in w.proxmox.vm and not w.leases
+            w.show_code = show_code
+            got, result = run(w, "down", "--name", "lab-disp-02")
+            assert got == code and w.applies() == ["up.tfplan"] and 902 in w.proxmox.vm, result
+
+    # A lease past its expiry is still ours (same lease id): down removes the VM.
+    with world() as w:
+        assert run(w, "up", "--owner", "fixture-owner")[0] == 0
+        w.now_iso = "2026-12-06T00:00:00Z"
+        code, result = run(w, "down", "--name", "lab-disp-02")
+        assert code == 0, result
+        assert w.applies() == ["up.tfplan", "down.tfplan"] and 902 not in w.proxmox.vm and not w.leases
 
 
 def test_up_refusals_and_failures():
@@ -804,6 +841,7 @@ def fake_tools(directory):
     netbox.write_text('#!/bin/sh\n'
                       '{ printf "argv=%s\\n" "$*"; printf "token=%s\\n" "${DOKU_NETBOX_TOKEN:-}"; printf "sync=%s\\n" "${NETBOX_SYNC_TOKEN:-}"\n'
                       '  printf "pve=%s\\n" "${PROXMOX_VE_API_TOKEN:-}"; printf "config=%s\\nurl=%s\\n" "${DOKU_NETBOX_CONFIG:-}" "${DOKU_NETBOX_URL:-}"\n'
+                      '  printf "names=%s\\n" "$(env | sed "s/=.*//" | sort | tr "\\n" " ")"\n'
                       '} > "$(dirname "$0")/doku-netbox.seen"\n'
                       '[ "$1 $2" = "lease list" ] && { echo "[]"; exit 0; }\nexit 9\n')
     netbox.chmod(0o755)
@@ -834,7 +872,7 @@ def test_entry_point():
     with tempfile.TemporaryDirectory() as tmp:
         stub = fake_tools(tmp)
         base = {"PATH": "/usr/bin:/bin", "HOME": tmp, "DISPOSABLE_DOKU_NETBOX": stub}
-        secrets = {k: PLACEHOLDERS[k] for k in ("NETBOX_SYNC_TOKEN", "PROXMOX_VE_API_TOKEN", "PHASE_SERVICE_SECRET")}
+        secrets = dict(PLACEHOLDERS)  # everything doku-secrets run /pve-management /netbox would inject, and more
 
         def script(*argv, env):
             out = subprocess.run([sys.executable, str(SCRIPT), "--state-dir", f"{tmp}/state", *argv], capture_output=True, text=True, env=env)
@@ -848,8 +886,12 @@ def test_entry_point():
         assert code == 0, result
         assert result == {"action": "list", "node": "pve-lab", "leases": [], "local": [], "status": "ok", "exit_code": 0}
         # doku-netbox got the store's NETBOX_SYNC_TOKEN as DOKU_NETBOX_TOKEN, under no other name, and no other secret.
-        assert seen(stub) == {"argv": "lease list", "token": PLACEHOLDERS["NETBOX_SYNC_TOKEN"], "sync": "", "pve": "", **{
-            "config": NETBOX_ENV["DOKU_NETBOX_CONFIG"], "url": NETBOX_ENV["DOKU_NETBOX_URL"]}}
+        got = seen(stub)
+        # Less what the shell running the stub adds, and the locale Python itself coerces (LC_CTYPE, a session name).
+        names = {n for n in got.pop("names").split() if n not in {"PWD", "SHLVL", "_", "OLDPWD"} and not n.startswith("LC_")}
+        assert got == {"argv": "lease list", "token": PLACEHOLDERS["NETBOX_SYNC_TOKEN"], "sync": "", "pve": "",
+                       "config": NETBOX_ENV["DOKU_NETBOX_CONFIG"], "url": NETBOX_ENV["DOKU_NETBOX_URL"]}
+        assert names == {"PATH", "HOME"} | CHILD_VARIABLES["doku-netbox"], sorted(names)
         assert Path(NETBOX_ENV["DOKU_NETBOX_CONFIG"]).is_file()
         # Without the NetBox token: a guard refusal before doku-netbox runs.
         code, result = script("list", env=base)
@@ -1003,11 +1045,14 @@ def test_slot_tables():
                 if root_accepts(f"lab-disp-0{n}", vmid, f"192.168.0.{last}/24")]
     assert accepted == slots, accepted
     assert '"${split("/", var.address)[0]}/24"' in (ROOT / "terraform/stacks/disposable-vm/main.tf").read_text(), "the root's /24"
-    # inventory.yaml reserves the same addresses inside the workflow's /29.
+    # `leases` is the one source of the slots in inventory.yaml: `addresses` does not list them a second time, and
+    # they lie in the workflow's /29.
     seed = yaml.safe_load((ROOT / "services/netbox/inventory.yaml").read_text())
-    reserved = [a["address"] for a in seed["addresses"] if "disposable-VM workflow" in a.get("description", "")]
-    assert reserved == [address for _, _, address in slots] and all(a["status"] == "reserved" for a in seed["addresses"] if a["address"] in reserved)
+    assert seed["leases"] == leases
+    hosts = {address.split("/")[0] for _, _, address in slots}
+    assert not [a for a in seed["addresses"] if a["address"].split("/")[0] in hosts], "slot addresses listed twice"
     assert any(p["prefix"] == "192.168.0.240/29" for p in seed["prefixes"])
+    assert all(ipaddress.ip_interface(a).ip in ipaddress.ip_network("192.168.0.240/29") for _, _, a in slots)
 
 
 def main():
