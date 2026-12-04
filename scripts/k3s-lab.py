@@ -5,7 +5,6 @@ import json
 import os
 from pathlib import Path
 import re
-import secrets
 import stat
 import sys
 
@@ -113,7 +112,7 @@ def main():
             # Exclusive creation: never rotate an existing cluster's credential.
             fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
             with os.fdopen(fd, "w") as stream:
-                stream.write(secrets.token_hex(32) + "\n")
+                stream.write(os.urandom(32).hex() + "\n")
         read_token(path)
         print("PASS: private bootstrap token available; value withheld")
     except (ValueError, KeyError, TypeError, OSError, yaml.YAMLError):

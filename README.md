@@ -40,12 +40,14 @@ make setup-controller
 `make setup-controller` also installs the DokuLab packages listed in `requirements-doku.txt` (today
 `doku-secrets`, the secret-store client) from the `doku-automation` Forgejo package registry, which allows anonymous
 reads, so no token is needed. They are pinned to an exact version and to the sha256 of the published wheel and sdist,
-and installed with `--require-hashes --no-deps`, so a file that differs from the release is refused. The registry is the
-only index in that file (`--index-url`). Never install a `doku-*` package with `--extra-index-url` or from
+and installed with `--isolated --require-hashes --no-deps --only-binary :all:`: a file that differs from the release is
+refused, no `pip.conf` or `PIP_*` variable can add an index, and nothing is built from source. The registry is the
+only index in that file (`--index-url`; `tests/doku-packages.py` checks all of this, in CI too). Never install a `doku-*` package with `--extra-index-url` or from
 `requirements-controller.txt`: pip takes the highest version from every index it is given, including a name squatted
 on pypi.org. To upgrade, change the version, copy both hashes from the registry's simple page
 (`…/api/packages/doku-automation/pypi/simple/doku-secrets/`), check them against the release, and run
-`make setup-controller` and `make phase-check`.
+`make setup-controller` and `make phase-check`. Renovate leaves that file alone (`renovate.json`). The Make targets
+that call the `doku-secrets` command itself read `doku-secrets.toml` and the same `.local/secret-store`.
 
 Secrets are never committed. Infisical supplies runtime secrets today; Phase and SOPS + age are
 the target ([ADR-004](docs/decisions/ADR-004-secrets-phase-runtime-sops-bootstrap.md)).

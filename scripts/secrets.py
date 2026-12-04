@@ -29,16 +29,27 @@ ROOT = Path(__file__).resolve().parents[1]
 
 try:
     import doku_secrets
-    from doku_secrets.config import check_paths
-    from doku_secrets.stores import dotenv_line, write_bundle  # exact pinned version; Infisical paths only
-except ImportError:
+except ModuleNotFoundError:
     # Callers start this script with whatever python3 they have (shebang, sys.executable); the package is in the venv.
+    # Only a script run re-executes itself, once (the marker), and never a process that merely imports this file.
     VENV = ROOT / ".venv"
-    if Path(sys.prefix).resolve() != VENV.resolve() and (VENV / "bin/python").is_file():
+    if __name__ != "__main__":
+        raise
+    if (os.environ.get("HOMELAB_SECRETS_REEXEC") != "1" and (VENV / "bin/python").is_file()
+            and Path(sys.prefix).resolve() != VENV.resolve()):
+        os.environ["HOMELAB_SECRETS_REEXEC"] = "1"
         os.execv(VENV / "bin/python", [str(VENV / "bin/python"), str(Path(__file__).resolve()), *sys.argv[1:]])
     print("secrets: the doku-secrets package is not installed: run `make setup-controller` (requirements-doku.txt)",
           file=sys.stderr)
     sys.exit(2)
+try:
+    from doku_secrets.config import PATH_RE, check_paths
+    from doku_secrets.stores import dotenv_line, write_bundle  # exact pinned version; Infisical paths only
+except ImportError:
+    print(f"secrets: doku-secrets {getattr(doku_secrets, '__version__', '?')} is not the pinned version: run "
+          "`make setup-controller` (requirements-doku.txt)", file=sys.stderr)
+    sys.exit(2)
+os.environ.pop("HOMELAB_SECRETS_REEXEC", None)  # a nested call from the child command may re-execute again
 
 # Homelab configuration, as data: the package has no defaults.
 STORES = ("infisical", "phase", "recovery")
@@ -59,7 +70,12 @@ def die(message):
 
 def config():
     """The package configuration from homelab data only. DOKU_SECRETS_* variables and configuration files are not
-    consulted, so the store stays selected by SECRET_STORE or .local/secret-store alone."""
+    consulted, so the store stays selected by SECRET_STORE or .local/secret-store alone. The package's temporary
+    files (the dotenv of new keys `phase secrets import` reads) go under .local/tmp, never the system's TMPDIR."""
+    private = ROOT / ".local/tmp"
+    private.mkdir(parents=True, exist_ok=True)
+    os.chmod(private, 0o700)
+    tempfile.tempdir = str(private)
     return doku_secrets.load_config(
         environ={},
         phase_host=PHASE_HOST,
@@ -76,11 +92,24 @@ def active_store():
     store = os.environ.get("SECRET_STORE") or (STORE_FILE.read_text().strip() if STORE_FILE.exists() else "")
     if store not in STORES:
         die("set SECRET_STORE or .local/secret-store to one of: " + ", ".join(STORES) + " (no default, no fallback)")
-    if store == "recovery":
-        identity = os.environ.get("AGE_IDENTITY_FILE")
-        if not identity or not Path(identity).is_file():
-            die("set AGE_IDENTITY_FILE to the operator's age identity to open the recovery bundle")
     return store
+
+
+def require_identity():
+    identity = os.environ.get("AGE_IDENTITY_FILE")
+    if not identity or not Path(identity).is_file():
+        die("set AGE_IDENTITY_FILE to the operator's age identity to open the recovery bundle")
+
+
+def infisical_paths():
+    """Every Infisical folder that holds secrets; refused as a whole, before anything is read from Phase or written,
+    when one is not a valid Phase path (the old script copied such folders as they were)."""
+    paths = [p for p in ["/"] + infisical_folders() if infisical_read(p)]
+    invalid = [p for p in paths if not PATH_RE.match(p)]
+    if invalid:
+        die("Infisical folders that are not valid Phase paths (lower-case, digits, '-'): " + ", ".join(invalid)
+            + "; rename them in Infisical first, nothing was written")
+    return paths
 
 
 def output(argv, env=None, stdin=None):
@@ -135,6 +164,8 @@ def cmd_run(args):
     if not paths or not command:
         die("usage: secrets.py run /path [/path ...] -- <command>")
     store = active_store()
+    if store == "recovery":
+        require_identity()
     if store == "infisical":
         secrets = {}
         for path in paths:
@@ -176,7 +207,7 @@ def compare(paths):
 
 def cmd_migrate(args):
     dry_run = "--dry-run" in args
-    paths = [p for p in ["/"] + infisical_folders() if infisical_read(p)]
+    paths = infisical_paths()
     for path in paths:
         source = infisical_read(path)
         print(f"{path}  {len(source)} keys{'  (dry run)' if dry_run else ''}")
@@ -212,7 +243,7 @@ def cmd_set(args):
 
 
 def cmd_verify(_args):
-    paths = [p for p in ["/"] + infisical_folders() if infisical_read(p)]
+    paths = infisical_paths()
     if not compare(paths):
         sys.exit(1)
 

@@ -289,9 +289,10 @@ jobs:
         run: .venv/bin/python tests/service-integration.py
 
       # make setup-controller installed it from the Forgejo index with --require-hashes; anonymous read, no token.
-      - name: Check the hash-pinned doku-secrets package
+      - name: Check the hash-pinned DokuLab packages
         run: |
           set -euo pipefail
+          .venv/bin/python tests/doku-packages.py
           pinned="$(sed -n 's/^doku-secrets==\([0-9.]*\).*/\1/p' requirements-doku.txt)"
           test -n "$pinned"
           test "$(.venv/bin/python -c 'import importlib.metadata as m; print(m.version("doku-secrets"))')" = "$pinned"

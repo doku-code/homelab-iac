@@ -22,9 +22,11 @@ related_implementations:
 - requirements-doku.txt
 related_tests:
 - tests/secrets.py
+- tests/doku-packages.py
 tests_justification: ''
 verification_commands:
 - .venv/bin/python tests/secrets.py
+- .venv/bin/python tests/doku-packages.py
 evidence: []
 program:
   repo: Homelab/homelab-iac
@@ -36,7 +38,7 @@ program:
   ci: none
   artifacts: []
   blockers:
-  - independent review (review-051) before merge
+  - validate CI on main with the package installed (after merge)
   authorization: ADR-021 (routine engineering)
 ---
 
@@ -77,6 +79,8 @@ Commands are fixed when the work is assigned; the release and consumer checks ar
 | Mutation | the new tests fail with an extra index in requirements-doku.txt and with the previous (non-delegating) script | local | 2026-12-04 |
 | Real read | `SECRET_STORE=phase scripts/secrets.py run /plane -- …` from the venv and from system python3 (re-exec into .venv): key present, exit 0; an empty path: `phase: no secrets at /no-such-path`, exit 2 (values not printed) | lead workstation | 2026-12-04 |
 | Not exposed yet | the package's `verify --compare-recovery` (stale bundle check) and `list-keys` are not homelab commands | open | 2026-12-04 |
+| Review | review-051: no blocker; 4 should-fix and 4 nits, all fixed by the lead. The re-exec runs only when the file is run, once (marker HOMELAB_SECRETS_REEXEC), and an import never replaces the process; scripts/k3s-lab.py and scripts/qualify-pg-backend.py imported scripts/secrets.py instead of the standard library `secrets` (a pre-existing AttributeError): they use os.urandom now. Infisical folders that are not valid Phase paths stop verify and migrate before any write. The package's temporary dotenv goes under .local/tmp (0700), never TMPDIR. The identity is asked only when the recovery store is read. "Not installed" and "not the pinned version" are told apart. The install is `--isolated --only-binary :all:`. Renovate leaves requirements-doku.txt alone. New tests: Infisical loader-key refusal, invalid folders, DOKU_SECRETS_CONFIG ignored, the TMPDIR location, the bounded re-exec (each mutant caught); the pin checks moved to tests/doku-packages.py, which CI runs (validate.yml cannot name the secrets script) | integrate/task-051 | 2026-12-04 |
+| Make targets | the disposable-VM targets call the doku-secrets CLI with `--config doku-secrets.toml --store-file .local/secret-store` (the bare CLI had no store); tests/secrets.py checks the file equals the script's settings; `make disposable-vm-list` read /netbox through it (then stopped: doku-netbox is TASK-053's) | integrate/task-051 | 2026-12-04 |
 
 ## Completion summary
 

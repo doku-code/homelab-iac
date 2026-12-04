@@ -5,7 +5,6 @@ import argparse
 import json
 import os
 from pathlib import Path
-import secrets
 import signal
 import socket
 import subprocess
@@ -56,10 +55,10 @@ def main():
     if key:
         ssh += ["-i", key]
     host = "root@192.168.0.30"
-    prefix = "tfq_" + secrets.token_hex(4)
+    prefix = "tfq_" + os.urandom(4).hex()
     owner, user_a, user_b, user_c = [prefix + x for x in ("_owner", "_a", "_b", "_c")]
     db1, db2, restored = [prefix + x for x in ("_one", "_two", "_restore")]
-    passwords = {r: secrets.token_hex(32) for r in (owner, user_a, user_b, user_c)}
+    passwords = {r: os.urandom(32).hex() for r in (owner, user_a, user_b, user_c)}
     children = []
     report = {"terraform": "1.16.1", "transport": "verified SSH forwarding, loopback SCRAM"}
     created_group = False

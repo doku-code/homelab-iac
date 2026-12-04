@@ -155,6 +155,13 @@
         "This pull request runs no CI before merge. Most Ansible pins have a `*_sha256` beside them (k3s, OpenTofu, Traefik, cloudflared): add the publisher's checksum to this pull request, then run the role's offline check (`make <role>-check` or the matching `tests/<role>.py`) on the branch before merging."
       ],
       "pinDigests": false
+    },
+    {
+      "description": "DokuLab packages (requirements-doku.txt) are bumped by hand: the version and both hashes from the Forgejo registry, checked against the release, then tests/doku-packages.py and make setup-controller (TASK-051)",
+      "matchFileNames": [
+        "requirements-doku.txt"
+      ],
+      "enabled": false
     }
   ]
 }

@@ -7,7 +7,6 @@ throw-away key. Nothing reaches a real store.
 import importlib.util
 import json
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -15,8 +14,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/secrets.py"
-REQUIREMENTS = ROOT / "requirements-doku.txt"
-FORGEJO_INDEX = "https://git.doku-lab.net/api/packages/doku-automation/pypi/simple/"
 SOURCE = {
     "/": {"ROOT_KEY": "synthetic-root"},
     "/ingress": {"INGRESS_TLS_CERT_B64": "c3ludGhldGlj"},
@@ -173,9 +170,15 @@ def main():
 def delegation():
     """Phase and the recovery bundle go through the pinned package with the homelab configuration; Infisical does
     not (the package has no Infisical store). The package functions are replaced by recorders: nothing runs."""
-    spec = importlib.util.spec_from_file_location("homelab_secrets", SCRIPT)
-    script = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(script)
+    # The operator's shell may export these; the assertions below are about the script's own defaults.
+    shell = {name: os.environ.pop(name) for name in ("PHASE_APP", "PHASE_ENV", "PHASE_HOST", "SECRETS_RECOVERY_BUNDLE")
+             if name in os.environ}
+    try:
+        spec = importlib.util.spec_from_file_location("homelab_secrets", SCRIPT)
+        script = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(script)
+    finally:
+        os.environ.update(shell)
     import doku_secrets
     calls = []
 
@@ -214,12 +217,23 @@ def delegation():
         assert config.phase_host == "https://phase.doku-lab.net" and config.store_file is None
         assert config.bootstrap_paths == ("/pve-management", "/postgresql", "/k3s", "/ingress", "/phase")
 
-        # DOKU_SECRETS_* never choose the store or the app: the homelab configuration is data in the script.
-        os.environ.update(DOKU_SECRETS_STORE="recovery", DOKU_SECRETS_PHASE_APP="elsewhere")
-        try:
-            assert script.config().store is None and script.config().phase_app == "homelab-iac"
-        finally:
-            del os.environ["DOKU_SECRETS_STORE"], os.environ["DOKU_SECRETS_PHASE_APP"]
+        # DOKU_SECRETS_* and a DOKU_SECRETS_CONFIG file never choose the store or the app: the homelab configuration
+        # is data in the script.
+        with tempfile.NamedTemporaryFile("w", suffix=".toml") as toml:
+            toml.write('[phase]\napp = "from-a-file"\nhost = "https://elsewhere.example"\n')
+            toml.flush()
+            os.environ.update(DOKU_SECRETS_STORE="recovery", DOKU_SECRETS_PHASE_APP="elsewhere",
+                              DOKU_SECRETS_CONFIG=toml.name)
+            try:
+                resolved = script.config()
+                assert resolved.store is None and resolved.phase_app == "homelab-iac"
+                assert resolved.phase_host == "https://phase.doku-lab.net"
+            finally:
+                for name in ("DOKU_SECRETS_STORE", "DOKU_SECRETS_PHASE_APP", "DOKU_SECRETS_CONFIG"):
+                    del os.environ[name]
+        # The package's temporary files (the dotenv of new keys) stay under .local, never the system TMPDIR.
+        assert Path(tempfile.gettempdir()) == ROOT / ".local/tmp"
+        assert (ROOT / ".local/tmp").stat().st_mode & 0o777 == 0o700
 
         sys.stdin = __import__("io").StringIO("HEADLAMP_ADMIN_TOKEN=synthetic\n")
         assert run("phase", script.cmd_set, "/headlamp") is None
@@ -240,6 +254,14 @@ def delegation():
         script.infisical_read = lambda path: {"K3S_TOKEN": "synthetic"}
         assert run("infisical", script.cmd_run, "/k3s", "--", "true") == ("exec", ["true"], "synthetic")
         assert calls == []
+        # Loader and interpreter variables are refused from Infisical too, before anything runs.
+        script.infisical_read = lambda path: {"LD_PRELOAD": "synthetic"}
+        assert run("infisical", script.cmd_run, "/k3s", "--", "true") == 2
+        # An Infisical folder that is not a valid Phase path stops migrate before any write, and verify too.
+        script.infisical_folders = lambda path="/": ["/apps", "/My_App"]
+        script.infisical_read = lambda path: {"KEY": "synthetic"}
+        assert run("infisical", script.cmd_migrate) == 2 and calls == []
+        assert run("infisical", script.cmd_verify) == 2 and calls == []
     finally:
         for name, function in saved.items():
             setattr(doku_secrets, name, function)
@@ -262,31 +284,25 @@ def cli_settings():
     assert "--config $(CURDIR)/doku-secrets.toml" in line and "--store-file $(CURDIR)/.local/secret-store" in line
 
 
-def pinned_install():
-    """The package comes from the Forgejo index only, pinned by hash; a file that does not match is refused."""
-    text = "\n".join(line for line in REQUIREMENTS.read_text().splitlines() if not line.lstrip().startswith("#"))
-    assert re.findall(r"^--index-url (\S+)$", text, re.M) == [FORGEJO_INDEX], "one index, the Forgejo registry"
-    assert "--extra-index-url" not in text and "--find-links" not in text, "no second index (dependency confusion)"
-    requirements = re.findall(r"^(doku-[a-z]+)==([0-9.]+)((?:\s*\\\s*--hash=sha256:[0-9a-f]{64})+)", text, re.M)
-    assert [name for name, _, _ in requirements] == ["doku-secrets"], requirements
-    assert all(len(re.findall("--hash=", hashes)) == 2 for _, _, hashes in requirements), "wheel and sdist hashes"
-    assert "doku-" not in (ROOT / "requirements-controller.txt").read_text(), "never from the default index"
-    makefile, workflow = (ROOT / "Makefile").read_text(), (ROOT / ".forgejo/workflows/validate.yml").read_text()
-    setup = makefile[makefile.index("\nsetup-controller:"):].split("\n\n", 1)[0]
-    assert "pip install --require-hashes --no-deps -r requirements-doku.txt" in setup
-    assert "make setup-controller" in workflow, "CI installs the package the way the workstation does"
-
-    # Offline: a wheel with the pinned name but other bytes, served from a local directory, must be refused.
-    with tempfile.TemporaryDirectory(prefix="secrets-pin-") as directory:
-        base = Path(directory)
-        name, version, _ = requirements[0]
-        (base / "wheels").mkdir()
-        (base / "wheels" / f"{name.replace('-', '_')}-{version}-py3-none-any.whl").write_bytes(b"tampered")
-        result = subprocess.run([sys.executable, "-m", "pip", "install", "--no-index", "--find-links",
-                                 str(base / "wheels"), "--target", str(base / "target"), "--require-hashes",
-                                 "--no-deps", "-r", str(REQUIREMENTS)], capture_output=True, text=True)
-        assert result.returncode != 0 and "DO NOT MATCH THE HASHES" in result.stderr, result.stderr[-400:]
-        assert not (base / "target").exists() or not any((base / "target").iterdir()), "nothing installed"
+def reexec():
+    """Started by an interpreter without the package, the script re-executes itself once in the repository's venv;
+    with the marker set it stops (no loop), and a process that only imports it is never replaced."""
+    system = Path("/usr/bin/python3")
+    if not system.is_file() or subprocess.run([str(system), "-I", "-c", "import doku_secrets"],
+                                              capture_output=True).returncode == 0:
+        print("SKIP reexec: no system python3 without doku-secrets")
+        return
+    env = {"PATH": "/usr/bin:/bin", "HOME": os.environ.get("HOME", "/tmp")}
+    usage = subprocess.run([str(system), "-I", str(SCRIPT)], capture_output=True, text=True, env=env)
+    if (ROOT / ".venv/bin/python").is_file():
+        assert usage.returncode == 2 and "usage: secrets.py" in usage.stderr, usage.stderr  # ran in the venv
+    looped = subprocess.run([str(system), "-I", str(SCRIPT)], capture_output=True, text=True, timeout=30,
+                            env={**env, "HOMELAB_SECRETS_REEXEC": "1"})
+    assert looped.returncode == 2 and "not installed" in looped.stderr, looped.stderr
+    imported = subprocess.run([str(system), "-I", "-c", "import importlib.util as u, sys; s = u.spec_from_file_location("
+                               "'m', sys.argv[1]); s.loader.exec_module(u.module_from_spec(s))", str(SCRIPT)],
+                              capture_output=True, text=True, env=env)
+    assert imported.returncode == 1 and "ModuleNotFoundError" in imported.stderr, imported.stderr
 
 
 if __name__ == "__main__":
@@ -294,6 +310,7 @@ if __name__ == "__main__":
     with __import__("contextlib").redirect_stdout(__import__("io").StringIO()):  # the commands' own lines
         delegation()
     cli_settings()
-    pinned_install()
+    reexec()
     print("PASS: Phase, run, set and recovery-export delegate to doku-secrets with the homelab configuration; "
-          "Infisical stays local; the package installs from the Forgejo index only, hash-pinned")
+          "Infisical stays local and refuses loader keys and invalid folders; one bounded re-exec into the venv "
+          "(tests/doku-packages.py checks the pinned install)")

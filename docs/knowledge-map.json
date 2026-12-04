@@ -10398,7 +10398,8 @@
           "requirements-doku.txt"
         ],
         "related_tests": [
-          "tests/secrets.py"
+          "tests/secrets.py",
+          "tests/doku-packages.py"
         ],
         "milestone": [
           "M021"
