@@ -482,6 +482,15 @@ def test_up_refusals_and_failures():
         w.key.write_text("not a key\n")
         assert run(w, "up", "--owner", "x")[0] == 2
         assert not w.calls
+    # Only Ed25519, as the root accepts: any other key type, or two lines, is refused before the lease is acquired.
+    for key in ("ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQFixture fixture@offline",
+                "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYFixture fixture@offline",
+                "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFixture a\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFixture b"):
+        with world() as w:
+            w.key.write_text(key + "\n")
+            code, result = run(w, "up", "--owner", "fixture-owner")
+            assert code == 2 and "Ed25519" in result["error"], result
+            assert not w.commands("doku-netbox") and not w.commands("tofu") and not w.leases and not w.calls
 
     # doku-netbox exit 3 (slot taken meanwhile) is retried; three conflicts are exit 3; exit 1 is not retried.
     with world() as w:

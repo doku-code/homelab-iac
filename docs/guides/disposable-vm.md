@@ -60,7 +60,9 @@ address or id) is never released or used for a path: `teardown` says `lease left
 | lab-disp-03 | 903 | 192.168.0.243 |
 | lab-disp-04 | 904 | 192.168.0.244 |
 
-`pve-lab` only; `small` is 1 core, 1 GiB, 8 GB, `medium` 2 cores, 2 GiB, 16 GB. The image is the Debian 13 cloud
+`pve-lab` only; `small` is 1 core, 1 GiB, 8 GB, `medium` 2 cores, 2 GiB, 16 GB. The VM gets the operator's public key
+(`--ssh-public-key-file`, default `~/.ssh/id_ed25519.pub`): Ed25519 only, any other key is refused (exit 2) before
+a lease is taken. The image is the Debian 13 cloud
 image already in `pve-lab` `local:import` (the newest `…debian-13-genericcloud-amd64….qcow2`, or `DISPOSABLE_IMAGE_ID`);
 nothing is downloaded. No DNS name in v1: use the address.
 
