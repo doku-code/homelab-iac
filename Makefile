@@ -920,7 +920,7 @@ plane-contract-check:
 	python3 scripts/doku-pin.py requirement doku-plane > $(PLANE_CONTRACT_DIR)/requirements.txt
 	python3 scripts/doku-pin.py sdist-member doku-plane tests/fakeplane.py $(PLANE_CONTRACT_DIR)/fake \
 	  $(if $(DOKU_PLANE_DIST),--dist "$(DOKU_PLANE_DIST)")
-	python3 -m venv $(PLANE_CONTRACT_VENV)
+	"$(CONTROLLER_PYTHON)" -m venv $(PLANE_CONTRACT_VENV)
 	$(PLANE_CONTRACT_VENV)/bin/python -m pip install --quiet --disable-pip-version-check --require-hashes --no-deps \
 	  $(if $(DOKU_PLANE_DIST),--no-index --find-links "$(DOKU_PLANE_DIST)") -r $(PLANE_CONTRACT_DIR)/requirements.txt
 	$(PLANE_CONTRACT_VENV)/bin/python -m pip install --quiet --disable-pip-version-check --require-hashes --no-deps \

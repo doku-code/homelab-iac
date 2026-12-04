@@ -339,7 +339,7 @@ jobs:
       # plane_api.py and plane_broker.py against the pinned doku-plane release (--require-hashes, anonymous read of the
       # DokuLab index) and the SDK's fake Plane from the pinned sdist (hash checked); loopback only, no credential.
       - name: Contract test of the Plane adapter against the pinned doku-plane release
-        run: make plane-contract-check
+        run: make plane-contract-check CONTROLLER_PYTHON=/opt/controller-python/bin/python3
 
       - name: Parse configuration and check script syntax
         run: .venv/bin/python scripts/check-quality.py
