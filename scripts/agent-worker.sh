@@ -74,9 +74,12 @@ cmd=${1:-}; shift || true
 case "$cmd" in
   prepare)
     slug=${1:?slug}; src=${2:?source repository}; base=${3:-HEAD}; slug_ok "$slug"
-    dir="$ROOT/$slug"; [[ -e $dir || -L $dir ]] && die "$dir exists"
-    # The clone is the lead's alone (umask 077) until every lead-side git call is done; then it is shared.
-    # The clone points at the lead's checkout; the worker cannot read it, and must not push anywhere: no origin.
+    dir="$ROOT/$slug"
+    # mkdir is atomic and refuses an existing entry, a symlink included: nothing a worker pre-created in the work area
+    # becomes the clone. The directory is the lead's alone (0700, umask 077) until every lead-side git call is done;
+    # only then is it shared with the group. The clone points at the lead's checkout; the worker cannot read it, and
+    # must not push anywhere: no origin.
+    mkdir -m 0700 -- "$dir" 2>/dev/null || die "$dir exists or cannot be created: refusing"
     short=$(umask 077
             lead_git clone --quiet --no-hardlinks "$src" "$dir"
             lead_git -C "$dir" checkout --quiet -b "task/$slug" "$base"
@@ -136,14 +139,25 @@ PY"
     base_sha=$(lead_git -C "$repo" rev-parse --verify HEAD)
     bundle=$(mktemp "${TMPDIR:-/tmp}/agent-worker.$slug.XXXXXX")
     trap 'rm -f -- "$bundle"' EXIT
-    if ! worker_git -C "$clone" bundle create --quiet - "$branch" --not "$base_sha" > "$bundle" 2>/dev/null; then
+    max=$(( ${AGENT_WORKER_BUNDLE_MAX_MIB:-512} * 1024 * 1024 ))
+    bundle_from_worker() {  # at most max+1 bytes are written: more is refused below
+      local rc
+      set +o pipefail
+      worker_git -C "$clone" bundle create --quiet - "$@" 2>/dev/null | head -c $((max + 1)) > "$bundle"
+      rc=${PIPESTATUS[0]}
+      set -o pipefail
+      (( $(stat -c %s -- "$bundle") <= max )) || die "the worker's bundle is larger than $((max / 1024 / 1024)) MiB: refused"
+      return "$rc"
+    }
+    if ! bundle_from_worker "$branch" --not "$base_sha"; then
       echo "agent-worker: the clone cannot bundle $branch against $base_sha: bundling the whole branch" >&2
-      worker_git -C "$clone" bundle create --quiet - "$branch" > "$bundle" || die "the worker could not bundle $branch"
+      bundle_from_worker "$branch" || die "the worker could not bundle $branch"
     fi
     IFS= read -r header < "$bundle" || true
     [[ $header == "# v2 git bundle" || $header == "# v3 git bundle" ]] || die "what the worker wrote is not a git bundle"
     lead_git -C "$repo" bundle verify --quiet "$bundle" >/dev/null 2>&1 || die "the worker's bundle does not verify against $repo"
-    lead_git -C "$repo" fetch --quiet "$bundle" "+refs/heads/$branch:refs/remotes/worker/$slug"
+    lead_git -c transfer.fsckObjects=true -C "$repo" fetch --quiet "$bundle" "+refs/heads/$branch:refs/remotes/worker/$slug" \
+      || die "the worker's bundle fails the object check (transfer.fsckObjects): refused"
     lead_git -C "$repo" log --oneline "HEAD..worker/$slug"
     ;;
   stop|remove)
