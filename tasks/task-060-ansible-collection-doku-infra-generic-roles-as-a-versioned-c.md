@@ -44,6 +44,7 @@ Commands are fixed when the work is assigned; the release and consumer checks ar
 
 | Check | Result | Reference (commit / output / doc) | Date |
 |-------|--------|-----------------------------------|------|
+| Implementation, review, release | collection doku.infra 0.1.0 (headless_baseline, guest_base, nfs_server). Independent review: 2 blockers (empty client list exported to everyone; changed template headers would restart nftables on storage-01 at adoption), 4 should-fix, 3 nits; all fixed: client-list assert (empty, blank, wildcard, catch-all refused), header variables with homelab-iac's exact text (fixtures byte-identical to homelab-iac's templates, compared by the lead), read-only verify job and separate write job, hash-locked dependencies, behaviour tests in CI. Verified as claude-worker: lint, sanity, syntax, policy, behaviour (12), verify-install. Release: two runs failed at the artifact hand-off (upstream upload-artifact v4 refuses Forgejo; the fork's release tags are mirrors), fixed by pinning the fork's GHES-check-disabled commits; nothing was published before, so v0.1.0 was re-created on 3fc7734. Third run: verify and release success; asset checksum printed by verify, checked by release and by the lead after download | doku-ansible-collection v0.1.0 | 2026-12-04 |
 | | not verified | | |
 
 ## Completion summary
