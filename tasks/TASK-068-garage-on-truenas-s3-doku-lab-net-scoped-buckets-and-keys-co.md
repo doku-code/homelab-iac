@@ -3,7 +3,7 @@ id: TASK-068
 title: 'Garage on TrueNAS: s3.doku-lab.net, scoped buckets and keys, compatibility and negative-access tests'
 summary: Garage from the TrueNAS catalog as code, data and metadata on backup-pool datasets, TLS endpoint s3.doku-lab.net, one bucket and key per consumer, proven by S3 and negative-access tests.
 type: task
-status: planned
+status: in-progress
 priority: high
 milestone: M023
 created: 2026-12-04
@@ -24,10 +24,10 @@ verification_commands: []
 evidence: []
 program:
   repo: homelab-iac
-  stage: planned
-  agent: none
-  workspace: ''
-  branch: ''
+  stage: implementation
+  agent: task-068-garage (claude-worker, claude-opus-5-5, medium)
+  workspace: /srv/agent-work/task-068-garage
+  branch: task/task-068-garage
   pr: ''
   ci: none
   artifacts: []

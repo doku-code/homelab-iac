@@ -12069,7 +12069,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-066-proxmox-backup-server-on-truenas-through-iac-datastore-reten.md",
       "tags": [
         "program"
@@ -12179,7 +12179,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-068-garage-on-truenas-s3-doku-lab-net-scoped-buckets-and-keys-co.md",
       "tags": [
         "program"
@@ -12244,7 +12244,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "completed",
       "path": "tasks/TASK-069-data-service-audit-and-the-postgresql-first-contract-invento.md",
       "tags": [
         "program"
@@ -12270,6 +12270,9 @@
           "ARCH-dokulab-program",
           "ADR-021",
           "ADR-012"
+        ],
+        "related_tests": [
+          "tests/data-services.py"
         ],
         "milestone": [
           "M023"
