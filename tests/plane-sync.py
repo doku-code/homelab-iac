@@ -151,7 +151,7 @@ def test_errors():
         ({"program": "homelab-iac"}, "program must be a mapping, not str"),
         ({"program": {"repo": "homelab-iac", "stage": ["review"]}}, "program.stage must be a string"),
         ({"program": {"repo": "homelab-iac", "stage": "review", "agent": {"a": 1}}}, "program.agent must be a plain value"),
-        ({"program": {"repo": "homelab-iac", "ci": ""}}, "program block cannot be checked"),
+        ({"program": {"repo": "homelab-iac", "ci": ""}}, "program.ci must start with"),
         ({"depends_on": "TASK-001"}, "depends_on must be a list"),
         ({"status": "planned", "program": {"repo": "homelab-iac", "stage": "review"}}, "status planned contradicts program.stage review"),
         ({"status": "blocked", "program": {"repo": "homelab-iac", "stage": "planned"}}, "status blocked contradicts program.stage planned"),
