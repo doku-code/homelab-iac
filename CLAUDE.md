@@ -25,8 +25,15 @@ You are the primary agent: you read the documentation path, pick the task, imple
 - `harness update` reports `.forgejo/workflows/harness-docs-validate.yml` and `harness-wiki-publish.yml` as
   conflicts on purpose (main-only gate, `homelab-iac` runner, vendored harness, job token only); keep those
   adaptations. The Forgejo wiki is generated from the repository: edit the docs, never the wiki.
-- Keep delegation light: one coordinating agent, at most 2–4 subagents and only for independent work; no review
-  or report ceremony that does not change a decision.
+- Engineering orchestration (operator's mandate, 2026-12-04; supersedes the managed block's "3 concurrent" and
+  "primary agent implements" for the lead session): the session started as `lead` in `~/homelab-iac` coordinates
+  the program and delegates substantial independent work; at most **4 actively executing** delegated agents
+  (subagents plus busy worker sessions, read-only reviews included), depth one. Workers run as
+  `claude --bg -w <slug> --settings .claude/worker-settings.json`, one worktree each, never in the main checkout;
+  only the lead writes the main checkout, pushes, and runs credentialed or live operations. Backlog: `tasks/`
+  with an optional `program` block (`make program-board`). A new request is an additional workstream unless the
+  operator says it replaces one. On resume, follow the recovery procedure: [orchestration guide](docs/guides/engineering-orchestration.md).
+- No review or report ceremony that does not change a decision; never create work only to fill agent slots.
 - Primary workstation: `mgmt-control-01` (Ubuntu, `~/homelab-iac`). Read `docs/handoff.md` first; its
   "First steps" section lists what the operator still has to do at the keyboard (logins, tokens).
 - OpenTofu state for `pve-management-control` exists only on the workstation; never create a fresh one.

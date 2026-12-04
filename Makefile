@@ -1650,6 +1650,16 @@ docs-maps-check:
 forgejo-wiki:
 	$(VENV)/bin/python scripts/forgejo-wiki.py --out $(FORGEJO_WIKI_DIR)
 
+# program-board lists the open tasks that carry a program block (owner repository, stage, agent, branch, pull
+# request, CI, blockers, authorization): the lead session's view of delegated work
+# (docs/guides/engineering-orchestration.md). Read-only; program-board-check validates the blocks.
+.PHONY: program-board program-board-check
+program-board:
+	$(VENV)/bin/python scripts/program-board.py
+
+program-board-check:
+	$(VENV)/bin/python tests/program-board.py
+
 # Generates the values the store does not hold yet (never replaces one, never prints one).
 wiki-secrets:
 	@test "$(WIKI_SECRETS_APPROVED)" = yes || (echo "Approve the creation of the missing wiki secrets with WIKI_SECRETS_APPROVED=yes" >&2; exit 1)

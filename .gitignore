@@ -121,3 +121,6 @@ CLAUDE.local.md
 
 # Charts downloaded by `kubectl kustomize --enable-helm` during local tests
 services/*/charts/
+
+# Claude Code agent worktrees (one per delegated assignment)
+.claude/worktrees/

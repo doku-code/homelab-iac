@@ -24,6 +24,7 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 | M013 | active | medium | [NetBox inventory and IPAM](../milestones/M013-netbox-inventory-and-ipam.md) | completed: 1, in-progress: 1 | NetBox runs on k3s as the inventory and IPAM source of truth, is populated from OpenTofu outputs and read-only Proxmox discovery, and Ansible can read its inventory from it. |
 | M014 | active | medium | [Single sign-on with Authentik](../milestones/M014-single-sign-on-with-authentik.md) | completed: 1 | Authentik runs on k3s and signs the operator in to the web interfaces of the platform; each new service is added to it in the same change, and every service keeps a local administrator. |
 | M015 | active | high | [Recovery-critical services outside k3s](../milestones/M015-recovery-critical-services-outside-k3s.md) | completed: 1, in-progress: 4 | Edge proxy pair, then Phase, observability, Forgejo, Authentik and Vaultwarden on their own Proxmox guests (ADR-020). |
+| M016 | active | high | [Engineering orchestration and the modular platform program](../milestones/M016-engineering-orchestration-and-the-modular-platform-program.md) | completed: 1, planned: 1 | One lead Claude Code session coordinates up to four delegated agents across repositories, with a durable backlog in tasks/ and a verified recovery procedure; foundation for the modular SDK initiative. |
 | M010 | planned | high | [Rolling application migration](../milestones/M010-rolling-application-migration.md) | completed: 7, in-progress: 6, planned: 2 | Applications move one at a time to k3s with their data, secrets and databases, are validated, cut over, and the old workloads retired; freed hosts join the cluster. |
 | M011 | planned | medium | [Ceph and infrastructure expansion](../milestones/M011-ceph-and-expansion.md) | none | With enough hosts and NVMe devices, Ceph (RBD, CephFS) provides distributed storage through CSI, selected PVCs migrate to it and PostgreSQL replicas spread across hosts. |
 | M012 | planned | medium | [Backups and finalization](../milestones/M012-backups-and-finalization.md) | planned: 3 | Persistent data is inventoried and backed up to TrueNAS with tested, database-aware restores, and the obsolete infrastructure is retired. |
@@ -61,6 +62,7 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 | TASK-005 | planned | high | M010 | [Migration order and bootstrap credential requirements](../tasks/TASK-005-migration-order-and-bootstrap-credentials.md) | Decide the service migration order and list every bootstrap credential and recovery prerequisite. |
 | TASK-011 | planned | critical | M012 | [SOPS + age bootstrap secrets](../tasks/TASK-011-sops-age-bootstrap-secrets.md) | Introduce .sops.yaml, an encrypted secrets/bootstrap/ file for the Proxmox token and SSH material, and decryption in Ansible/OpenTofu workflows. |
 | TASK-012 | planned | high | M012 | [Independent bootstrap and recovery runbook](../tasks/TASK-012-bootstrap-and-recovery-runbook.md) | Write and exercise the runbook that rebuilds the management VM from a clean workstation. |
+| TASK-048 | planned | high | M016 | [Separate Unix identity for delegated worker sessions on mgmt-control-01](../tasks/TASK-048-separate-unix-identity-for-delegated-worker-sessions-on-mgmt.md) | Worker sessions run as a user without the operator's SSH keys, kubeconfig, Phase/Infisical login, Forgejo credentials or .local; managed by the mgmt_control role. |
 | TASK-007 | completed | critical | M001 | [Scoped Proxmox API token and SSH access for pve-management](../tasks/TASK-007-pve-management-access.md) | Define and verify the dedicated automation identity, role and token on pve-management, and SSH access for Ansible. |
 | TASK-008 | completed | critical | M001 | [Reusable OpenTofu guest module and management VM root](../tasks/TASK-008-proxmox-guest-module-and-management-vm.md) | Write modules/opentofu/proxmox-guest (bpg/proxmox, cloud-init) and the stacks/management root that creates the Ubuntu management VM. |
 | TASK-009 | completed | high | M001 | [Ansible baseline for the management VM (toolchain and runner)](../tasks/TASK-009-management-vm-ansible-baseline.md) | Configure the management VM with Ansible: SSH hardening, guest agent, OpenTofu, Ansible environment, SOPS/age. No runner in M001 (ADR-008). |
@@ -86,6 +88,7 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 | TASK-034 | completed | medium | M010 | [VictoriaMetrics replaces Prometheus; vmalert evaluates the rules](../tasks/TASK-034-victoriametrics-replaces-prometheus-vmalert-evaluates-the-ru.md) | VictoriaMetrics single node stores the metrics Alloy pushes, vmalert evaluates the alert rules, kube-state-metrics is its own chart; Prometheus is retired |
 | TASK-038 | completed | high | M007 | [Shared PostgreSQL from 17 to 18: project repository, rehearsed upgrade playbook, cluster upgraded](../tasks/TASK-038-shared-postgresql-from-17-to-18-project-repository-rehearsed.md) | PostgreSQL 18.7 from apt.postgresql.org on the three Patroni members; make postgresql-upgrade rehearsed on a disposable cluster, then run; the 17 data kept as the way back. |
 | TASK-046 | completed | high | M015 | [Observability on its own VM: infra-observability-01 with VictoriaMetrics, vmalert, Alertmanager, Loki and Grafana](../tasks/TASK-046-observability-on-its-own-vm-infra-observability-01-with-vict.md) | Metrics, logs, alerts and dashboards leave k3s for a VM behind the edge pair; the cluster keeps only its collectors (ADR-020). |
+| TASK-047 | completed | high | M016 | [Orchestration foundations: lead role, worker boundaries, program backlog fields and session recovery](../tasks/TASK-047-orchestration-foundations-lead-role-worker-boundaries-progra.md) | Verified Claude Code multi-agent mechanics, worker permission profile, the program block on tasks, a board script and the orchestration guide; first read-only assessment round. |
 
 ## Decisions
 
@@ -150,6 +153,7 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 ### Guide
 
 - **GUIDE-charcoal-titanium-the-shared-design-system-and-each-service** [Charcoal Titanium: the shared design system and each service's theme adapter](guides/charcoal-titanium-the-shared-design-system-and-each-service.md) (current) `guide, theme, design-system` — The design tokens, the preview, what each service takes from them and how, how to change, deploy and undo a theme.
+- **GUIDE-engineering-orchestration** [Engineering orchestration: lead session, delegated agents, program backlog and recovery](guides/engineering-orchestration.md) (current) `guide, agents, orchestration, claude-code` — How the lead Claude Code session delegates, isolates and tracks work across repositories, how many agents run at once, what a worker may touch, and how a resumed session reconciles state.
 - **GUIDE-handoff** [Current handoff and next steps](handoff.md) (current) `guide, handoff, workstation, pve-management` — Read first in a new session: what exists, where the state lives, how to work from mgmt-control-01, the current and next task.
 - **GUIDE-home** [homelab-iac](home.md) (current) `map, home` — Entry page of the documentation: what the platform is, the cluster at a glance and the maps that answer one question each.
 - **GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest** [Home Assistant: the VM, first sign-in, devices, backups and restore](guides/home-assistant-the-vm-first-sign-in-devices-backups-and-rest.md) (current) `guide, home-assistant, smart-home` — Operate home-assistant-01: how it was built, the owner's steps, the Matter-first smart home (Govee bulbs by native Matter, Home Assistant the only controller), backups and restore
@@ -181,6 +185,7 @@ _No commit records. Generate with `harness history sync`._
 - **access**: TASK-007
 - **adguard**: TASK-022
 - **age**: ADR-004, TASK-011
+- **agents**: GUIDE-engineering-orchestration, M016, TASK-047, TASK-048
 - **alloy**: TASK-020
 - **ansible**: GUIDE-map-deployment, TASK-009, TASK-014, TASK-015, TASK-017, TASK-018
 - **architecture**: ARCH-platform, GUIDE-map-architecture
@@ -198,6 +203,7 @@ _No commit records. Generate with `harness history sync`._
 - **cert-manager**: TASK-022
 - **ci**: ADR-008, ADR-014, GUIDE-map-ci-cd, TASK-014, TASK-033
 - **cilium**: ADR-019, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, TASK-041
+- **claude-code**: GUIDE-engineering-orchestration, TASK-047
 - **cluster**: ADR-010, INV-new-proxmox-cluster-inventory, TASK-013
 - **compose**: ADR-006
 - **compute**: TASK-013
@@ -222,7 +228,7 @@ _No commit records. Generate with `harness history sync`._
 - **gitops**: ADR-005, TASK-024
 - **gpu**: TASK-028
 - **grafana**: TASK-020, TASK-026, TASK-046
-- **guide**: GUIDE-charcoal-titanium-the-shared-design-system-and-each-service, GUIDE-handoff, GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest, GUIDE-media-stack, GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move, GUIDE-truenas-metrics-alerts-and-apps-as-files
+- **guide**: GUIDE-charcoal-titanium-the-shared-design-system-and-each-service, GUIDE-engineering-orchestration, GUIDE-handoff, GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest, GUIDE-media-stack, GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move, GUIDE-truenas-metrics-alerts-and-apps-as-files
 - **handoff**: GUIDE-handoff
 - **hardware**: ADR-018, DOC-infrastructure-inventory, INV-new-proxmox-cluster-inventory, TASK-030
 - **harness**: TASK-001
@@ -263,7 +269,9 @@ _No commit records. Generate with `harness history sync`._
 - **observability**: TASK-020, TASK-031, TASK-034, TASK-046
 - **opentofu**: ADR-003, GUIDE-map-deployment, TASK-006, TASK-008, TASK-014, TASK-015, TASK-017, TASK-018
 - **operations**: GUIDE-map-operations
+- **orchestration**: GUIDE-engineering-orchestration, M016, TASK-047
 - **overview**: DOC-project-overview
+- **packages**: M016
 - **patroni**: ADR-013, ADR-015, GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move, TASK-018, TASK-038
 - **pbs**: TASK-004
 - **performance**: INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, TASK-028
@@ -284,8 +292,9 @@ _No commit records. Generate with `harness history sync`._
 - **roadmap**: GUIDE-map-history, M002, M003, M004, M005, M006, M007, M008, M009, M010, M011, M012, M013, M014
 - **runbook**: TASK-012
 - **runner**: ADR-008, ADR-014, TASK-009, TASK-014, TASK-033
+- **sdk**: M016
 - **secrets**: ADR-004, GUIDE-map-identity, TASK-011, TASK-019, TASK-043
-- **security**: ADR-008
+- **security**: ADR-008, TASK-048
 - **service-catalog**: ADR-005
 - **services**: GUIDE-map-services
 - **smart-home**: GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest, TASK-040
@@ -305,7 +314,7 @@ _No commit records. Generate with `harness history sync`._
 - **vision**: DOC-project-overview
 - **wiki**: REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, TASK-029, TASK-035
 - **windmill**: ADR-005, ADR-011, TASK-025, TASK-026
-- **workstation**: ADR-009, GUIDE-handoff, TASK-028
+- **workstation**: ADR-009, GUIDE-handoff, TASK-028, TASK-048
 
 ## By component
 

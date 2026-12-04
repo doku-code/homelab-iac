@@ -1,0 +1,39 @@
+{
+  "permissions": {
+    "deny": [
+      "Workflow",
+      "Agent",
+      "Read(~/.ssh/**)",
+      "Read(~/.kube/**)",
+      "Read(~/.phase/**)",
+      "Read(~/.infisical/**)",
+      "Read(~/.git-credentials)",
+      "Read(~/.terraform.d/**)",
+      "Read(//home/ubuntu/homelab-iac/.local/**)",
+      "Bash(ssh *)",
+      "Bash(scp *)",
+      "Bash(sftp *)",
+      "Bash(kubectl *)",
+      "Bash(helm *)",
+      "Bash(infisical *)",
+      "Bash(phase *)",
+      "Bash(*secrets.py*)",
+      "Bash(tofu apply*)",
+      "Bash(tofu destroy*)",
+      "Bash(terraform apply*)",
+      "Bash(terraform destroy*)",
+      "Bash(git push*)",
+      "Bash(make *-apply*)",
+      "Bash(make *-plan*)",
+      "Bash(make *-configure*)",
+      "Bash(make *-deploy*)",
+      "Bash(make *-approve*)",
+      "Bash(*.ssh*)",
+      "Bash(*.kube*)",
+      "Bash(*.phase*)",
+      "Bash(*.infisical*)",
+      "Bash(*/.local/*)",
+      "Bash(*git-credentials*)"
+    ]
+  }
+}

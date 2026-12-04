@@ -734,6 +734,10 @@
         {
           "from": "TASK-028",
           "field": "related_decisions"
+        },
+        {
+          "from": "TASK-048",
+          "field": "related"
         }
       ]
     },
@@ -2676,6 +2680,89 @@
       ]
     },
     {
+      "id": "GUIDE-engineering-orchestration",
+      "title": "Engineering orchestration: lead session, delegated agents, program backlog and recovery",
+      "summary": "How the lead Claude Code session delegates, isolates and tracks work across repositories, how many agents run at once, what a worker may touch, and how a resumed session reconciles state.",
+      "importance": 4,
+      "lifecycle": "active",
+      "topics": [
+        "orchestration",
+        "delegation",
+        "subagents",
+        "background-sessions",
+        "worktrees",
+        "backlog",
+        "session-recovery"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "CLAUDE.md",
+        ".claude/settings.json",
+        ".claude/worker-settings.json",
+        ".claude/agents",
+        "scripts/program-board.py",
+        "tests/program-board.py"
+      ],
+      "last_verified": "2026-12-04",
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/engineering-orchestration.md",
+      "tags": [
+        "guide",
+        "agents",
+        "orchestration",
+        "claude-code"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Engineering orchestration",
+        "Agents and when to use which",
+        "Limits",
+        "Workspaces",
+        "Program backlog",
+        "Assigning work",
+        "Session recovery",
+        "Security boundaries",
+        "Harness compatibility"
+      ],
+      "relations": {
+        "related": [
+          "M016",
+          "TASK-047",
+          "TASK-048",
+          "GUIDE-handoff"
+        ],
+        "source_paths": [
+          "CLAUDE.md",
+          ".claude/settings.json",
+          ".claude/worker-settings.json",
+          ".claude/agents",
+          "scripts/program-board.py",
+          "tests/program-board.py"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "M016",
+          "field": "related"
+        },
+        {
+          "from": "TASK-047",
+          "field": "related"
+        },
+        {
+          "from": "TASK-048",
+          "field": "related"
+        }
+      ]
+    },
+    {
       "id": "GUIDE-handoff",
       "title": "Current handoff and next steps",
       "summary": "Read first in a new session: what exists, where the state lives, how to work from mgmt-control-01, the current and next task.",
@@ -2741,6 +2828,10 @@
         },
         {
           "from": "DOC-project-overview",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-engineering-orchestration",
           "field": "related"
         },
         {
@@ -5380,6 +5471,65 @@
         },
         {
           "from": "TASK-046",
+          "field": "milestone"
+        }
+      ]
+    },
+    {
+      "id": "M016",
+      "title": "Engineering orchestration and the modular platform program",
+      "summary": "One lead Claude Code session coordinates up to four delegated agents across repositories, with a durable backlog in tasks/ and a verified recovery procedure; foundation for the modular SDK initiative.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "milestone",
+      "status": "active",
+      "path": "milestones/M016-engineering-orchestration-and-the-modular-platform-program.md",
+      "tags": [
+        "agents",
+        "orchestration",
+        "sdk",
+        "packages"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Engineering orchestration and the modular platform program",
+        "Objective",
+        "Scope",
+        "Expected deliverables",
+        "Dependencies",
+        "Acceptance criteria",
+        "Verification evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "GUIDE-engineering-orchestration"
+        ],
+        "related_tasks": [
+          "TASK-047"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-engineering-orchestration",
+          "field": "related"
+        },
+        {
+          "from": "TASK-047",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-048",
           "field": "milestone"
         }
       ]
@@ -8836,6 +8986,136 @@
           "field": "related_tasks"
         }
       ]
+    },
+    {
+      "id": "TASK-047",
+      "title": "Orchestration foundations: lead role, worker boundaries, program backlog fields and session recovery",
+      "summary": "Verified Claude Code multi-agent mechanics, worker permission profile, the program block on tasks, a board script and the orchestration guide; first read-only assessment round.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "completed",
+      "path": "tasks/TASK-047-orchestration-foundations-lead-role-worker-boundaries-progra.md",
+      "tags": [
+        "agents",
+        "orchestration",
+        "claude-code"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M016",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Orchestration foundations: lead role, worker boundaries, program backlog fields and session recovery",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Assessment round (2026-12-04, read-only)",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "GUIDE-engineering-orchestration",
+          "TASK-048"
+        ],
+        "related_implementations": [
+          "scripts/program-board.py",
+          ".claude/worker-settings.json",
+          ".claude/settings.json",
+          "CLAUDE.md",
+          "AGENTS.md",
+          "Makefile",
+          ".gitignore"
+        ],
+        "related_tests": [
+          "tests/program-board.py"
+        ],
+        "milestone": [
+          "M016"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-engineering-orchestration",
+          "field": "related"
+        },
+        {
+          "from": "M016",
+          "field": "related_tasks"
+        },
+        {
+          "from": "TASK-048",
+          "field": "depends_on"
+        }
+      ]
+    },
+    {
+      "id": "TASK-048",
+      "title": "Separate Unix identity for delegated worker sessions on mgmt-control-01",
+      "summary": "Worker sessions run as a user without the operator's SSH keys, kubeconfig, Phase/Infisical login, Forgejo credentials or .local; managed by the mgmt_control role.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-048-separate-unix-identity-for-delegated-worker-sessions-on-mgmt.md",
+      "tags": [
+        "agents",
+        "security",
+        "workstation"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M016",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Separate Unix identity for delegated worker sessions on mgmt-control-01",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "GUIDE-engineering-orchestration",
+          "ADR-009"
+        ],
+        "depends_on": [
+          "TASK-047"
+        ],
+        "milestone": [
+          "M016"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-engineering-orchestration",
+          "field": "related"
+        },
+        {
+          "from": "TASK-047",
+          "field": "related"
+        }
+      ]
     }
   ],
   "by_type": {
@@ -8869,6 +9149,7 @@
     ],
     "guide": [
       "GUIDE-charcoal-titanium-the-shared-design-system-and-each-service",
+      "GUIDE-engineering-orchestration",
       "GUIDE-handoff",
       "GUIDE-home",
       "GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest",
@@ -8915,7 +9196,8 @@
       "M012",
       "M013",
       "M014",
-      "M015"
+      "M015",
+      "M016"
     ],
     "overview": [
       "DOC-project-overview"
@@ -8969,7 +9251,9 @@
       "TASK-043",
       "TASK-044",
       "TASK-045",
-      "TASK-046"
+      "TASK-046",
+      "TASK-047",
+      "TASK-048"
     ]
   },
   "by_tag": {
@@ -8982,6 +9266,12 @@
     "age": [
       "ADR-004",
       "TASK-011"
+    ],
+    "agents": [
+      "GUIDE-engineering-orchestration",
+      "M016",
+      "TASK-047",
+      "TASK-048"
     ],
     "alloy": [
       "TASK-020"
@@ -9062,6 +9352,10 @@
       "ADR-019",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "TASK-041"
+    ],
+    "claude-code": [
+      "GUIDE-engineering-orchestration",
+      "TASK-047"
     ],
     "cluster": [
       "ADR-010",
@@ -9179,6 +9473,7 @@
     ],
     "guide": [
       "GUIDE-charcoal-titanium-the-shared-design-system-and-each-service",
+      "GUIDE-engineering-orchestration",
       "GUIDE-handoff",
       "GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest",
       "GUIDE-media-stack",
@@ -9388,8 +9683,16 @@
     "operations": [
       "GUIDE-map-operations"
     ],
+    "orchestration": [
+      "GUIDE-engineering-orchestration",
+      "M016",
+      "TASK-047"
+    ],
     "overview": [
       "DOC-project-overview"
+    ],
+    "packages": [
+      "M016"
     ],
     "patroni": [
       "ADR-013",
@@ -9512,6 +9815,9 @@
       "TASK-014",
       "TASK-033"
     ],
+    "sdk": [
+      "M016"
+    ],
     "secrets": [
       "ADR-004",
       "GUIDE-map-identity",
@@ -9520,7 +9826,8 @@
       "TASK-043"
     ],
     "security": [
-      "ADR-008"
+      "ADR-008",
+      "TASK-048"
     ],
     "service-catalog": [
       "ADR-005"
@@ -9602,7 +9909,8 @@
     "workstation": [
       "ADR-009",
       "GUIDE-handoff",
-      "TASK-028"
+      "TASK-028",
+      "TASK-048"
     ]
   },
   "broken_references": []

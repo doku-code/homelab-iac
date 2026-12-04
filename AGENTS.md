@@ -89,6 +89,10 @@ planning metadata, never authorization.
   tools rather than writing custom engines.
 - Ask before changing layer ownership, secret architecture, networking or large repository structure.
 - Never operate on sibling repositories without explicit per-task authorization.
+- Several agents at once: each writing agent works in its own git worktree and branch, never in the main
+  checkout; only the coordinating session writes `main`, pushes, and runs credentialed or live operations.
+  Delegated work is recorded in the task's `program` block
+  ([orchestration guide](docs/guides/engineering-orchestration.md)).
 
 <!-- harness:managed:start v=0.1.0 -->
 ## Agent harness conventions

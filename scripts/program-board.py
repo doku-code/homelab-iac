@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""Program board: the open tasks that carry a `program` block, read from tasks/*.md.
+
+Read-only view of the engineering program for the lead orchestration session
+(docs/guides/engineering-orchestration.md). tasks/ stays the only registry; this script
+never writes. `--check` validates the program blocks and exits 1 on an error.
+
+Usage: program-board.py [--all] [--check] [--root DIR]
+"""
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+import yaml
+
+STAGES = ("planned", "implementation", "review", "ci", "publication", "consumer-integration",
+          "operational-verification", "done")
+CI_STATES = ("none", "pending", "passed", "failed")
+OPEN = ("planned", "in-progress", "blocked")
+KEYS = ("repo", "stage", "agent", "workspace", "branch", "pr", "ci", "artifacts", "blockers",
+        "authorization")
+
+
+def frontmatter(path: Path) -> dict:
+    text = path.read_text(encoding="utf-8")
+    if not text.startswith("---\n"):
+        return {}
+    end = text.find("\n---", 4)
+    return (yaml.safe_load(text[4:end]) or {}) if end != -1 else {}
+
+
+def load(root: Path) -> list[dict]:
+    return [m for m in (frontmatter(p) for p in sorted((root / "tasks").glob("TASK-*.md"))) if m.get("id")]
+
+
+def problems(task: dict) -> list[str]:
+    prog = task.get("program")
+    if prog is None:
+        return []
+    tid = task["id"]
+    if not isinstance(prog, dict):
+        return [f"{tid}: program must be a mapping"]
+    out = [f"{tid}: unknown program key {k!r}" for k in prog if k not in KEYS]
+    if not prog.get("repo"):
+        out.append(f"{tid}: program.repo is required")
+    stage = prog.get("stage", "planned")
+    if stage not in STAGES:
+        out.append(f"{tid}: program.stage {stage!r} not in {list(STAGES)}")
+    ci = prog.get("ci", "none")
+    if str(ci).split()[0] not in CI_STATES:
+        out.append(f"{tid}: program.ci must start with one of {list(CI_STATES)}")
+    for key in ("artifacts", "blockers"):
+        if not isinstance(prog.get(key, []), list):
+            out.append(f"{tid}: program.{key} must be a list")
+    if prog.get("agent") and prog.get("agent") != "lead" and not prog.get("workspace"):
+        out.append(f"{tid}: a delegated assignment needs program.workspace")
+    if stage == "done" and task.get("status") in OPEN:
+        out.append(f"{tid}: program.stage done but status {task.get('status')}")
+    if task.get("status") == "completed" and stage != "done":
+        out.append(f"{tid}: status completed but program.stage {stage}")
+    return out
+
+
+def board(tasks: list[dict], show_all: bool) -> str:
+    rows = [("TASK", "STATUS", "REPO", "STAGE", "AGENT", "BRANCH", "PR", "CI", "BLOCKERS", "AUTH")]
+    for t in tasks:
+        prog = t.get("program") if isinstance(t.get("program"), dict) else None
+        if prog is None or (not show_all and t.get("status") not in OPEN):
+            continue
+        rows.append((t["id"], str(t.get("status", "")), str(prog.get("repo", "")),
+                     str(prog.get("stage", "planned")), str(prog.get("agent") or "-"),
+                     str(prog.get("branch") or "-"), str(prog.get("pr") or "-"),
+                     str(prog.get("ci", "none")), str(len(prog.get("blockers") or [])),
+                     str(prog.get("authorization") or "none")))
+    widths = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
+    return "\n".join("  ".join(c.ljust(w) for c, w in zip(r, widths)).rstrip() for r in rows)
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--all", action="store_true", help="include completed and cancelled tasks")
+    ap.add_argument("--check", action="store_true", help="validate program blocks, exit 1 on error")
+    ap.add_argument("--root", type=Path, default=Path(__file__).resolve().parent.parent)
+    args = ap.parse_args(argv)
+    tasks = load(args.root)
+    errors = [e for t in tasks for e in problems(t)]
+    if args.check:
+        for e in errors:
+            print(f"ERROR {e}", file=sys.stderr)
+        print(f"program blocks: {sum(1 for t in tasks if 'program' in t)}, errors: {len(errors)}")
+        return 1 if errors else 0
+    print(board(tasks, args.all))
+    for e in errors:
+        print(f"WARNING {e}", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
