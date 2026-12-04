@@ -57,6 +57,27 @@ NOT_GATED = {
 # An unlisted workflow may only be started by hand: anything else (push, schedule, workflow_run, create, release,
 # issue_comment, pull_request_target, ...) would run code on a runner without the gate.
 UNLISTED_TRIGGERS = ("workflow_dispatch",)
+# Forgejo 17.0.1 (modules/actions/workflows.go) runs every *.yml/*.yaml found recursively in the first of these
+# directories that exists, and IsWorkflow() matches by plain prefix: only top-level regular files of
+# .forgejo/workflows are accepted; anything else under these prefixes is refused.
+WORKFLOW_PREFIXES = (".forgejo/workflows", ".gitea/workflows", ".github/workflows")
+WORKFLOW_ROOTS = (".forgejo", ".gitea", ".github")
+
+# The steps unit's network (scripts/lead-integrate.sh reads this from main's copy, never the candidate's). The checks
+# unit has no network at all (PrivateNetwork=yes). AF_UNIX stays: terraform and tofu `validate` talk to their provider
+# plugins over Unix sockets in $TMPDIR (go-plugin; traced on the workstation), so it cannot be dropped.
+GATE_NETWORK = {
+    "deny": ("localhost", "link-local", "multicast", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
+             "100.64.0.0/10", "fc00::/7"),
+    "allow": ("127.0.0.53/32",),  # systemd-resolved's stub, for DNS
+    # Homelab hosts the steps need, resolved by the lead at unit start: the package index (requirements-doku.txt) and
+    # the doku.infra release asset (ansible/requirements.yml) are served by Forgejo.
+    "hosts": ("git.doku-lab.net",),
+    "families": ("AF_UNIX", "AF_INET", "AF_INET6", "AF_NETLINK"),
+    # Path sockets on this workstation the gate has no business reaching ("-": no error where absent).
+    "inaccessible": ("-/run/dbus", "-/run/cups", "-/run/docker.sock", "-/run/containerd", "-/run/snapd.socket",
+                     "-/run/snapd-snap.socket", "-/run/avahi-daemon", "-/run/xrdp", "-/run/user"),
+}
 _CHECKOUT = "the gate checks out the exact candidate commit itself, full history, in a fresh directory"
 # (workflow, step name, sha256 of the step text) -> (reason, tools the gate must find on PATH in its place).
 SKIPS = {
@@ -128,11 +149,97 @@ class PlanError(Exception):
     pass
 
 
+class StrictLoader(yaml.SafeLoader):
+    """SafeLoader that refuses what Forgejo's YAML 1.2 reader and PyYAML's YAML 1.1 would read differently, or what
+    only serves to blow up: aliases (and so alias bombs), duplicate keys (last wins in PyYAML, silently), and keys
+    YAML 1.1 reads as booleans, except the bare `on` (normalized by load()) and never together with a quoted "on"."""
+
+    def compose_node(self, parent, index):
+        if self.check_event(yaml.AliasEvent):
+            event = self.peek_event()
+            raise yaml.composer.ComposerError(None, None, "YAML aliases are refused", event.start_mark)
+        return super().compose_node(parent, index)
+
+    def construct_mapping(self, node, deep=False):
+        seen = {}
+        for key_node, _ in node.value:
+            key = self.construct_object(key_node, deep=True)
+            if isinstance(key, bool) and not (key_node.tag == "tag:yaml.org,2002:bool" and key_node.value == "on"
+                                              and key_node.style is None):
+                raise yaml.constructor.ConstructorError(
+                    None, None, f"key {key_node.value!r} reads as a boolean in YAML 1.1 and as a string in 1.2", key_node.start_mark)
+            try:
+                hash(key)
+            except TypeError:
+                raise yaml.constructor.ConstructorError(None, None, "unhashable key", key_node.start_mark) from None
+            if key in seen:
+                raise yaml.constructor.ConstructorError(None, None, f"duplicate key {key_node.value!r}", key_node.start_mark)
+            seen[key] = key_node
+        if True in seen and "on" in seen:
+            raise yaml.constructor.ConstructorError(None, None, "both `on` and \"on\": one of them would be ignored",
+                                                    node.start_mark)
+        return super().construct_mapping(node, deep=deep)
+
+
+def strict_load(text: str):
+    return yaml.load(text, Loader=StrictLoader)  # noqa: S506 (a SafeLoader subclass)
+
+
 def load(root: Path, workflow: str) -> dict:
-    data = yaml.safe_load((root / WORKFLOW_DIR / workflow).read_text())
+    try:
+        data = strict_load((root / WORKFLOW_DIR / workflow).read_text())
+    except yaml.YAMLError as error:
+        raise PlanError(f"{workflow}: {error}") from None
+    if not isinstance(data, dict):
+        raise PlanError(f"{workflow}: not a mapping")
     if True in data:  # PyYAML reads the bare key `on` as True
         data["on"] = data.pop(True)
     return data
+
+
+def check_workflow_entries(entries: list[tuple[str, str]]) -> list[str]:
+    """Problems with (mode, path) entries of a commit's tree (`git ls-tree -r`): only top-level regular files of
+    .forgejo/workflows may exist under the workflow prefixes Forgejo reads."""
+    problems = []
+    for mode, path in entries:
+        if path in WORKFLOW_ROOTS:
+            problems.append(f"{path}: not a directory (mode {mode})")
+            continue
+        if not path.startswith(WORKFLOW_PREFIXES):
+            continue
+        name = path[len(WORKFLOW_DIR) + 1:] if path.startswith(WORKFLOW_DIR + "/") else None
+        if name is None:
+            problems.append(f"{path}: Forgejo may read it as a workflow; only top-level files of {WORKFLOW_DIR} are allowed")
+        elif "/" in name:
+            problems.append(f"{path}: in a subdirectory (Forgejo lists workflows recursively)")
+        elif mode != "100644":
+            problems.append(f"{path}: mode {mode}, not a regular 100644 file")
+    return problems
+
+
+def _workflow_tree_problems(root: Path) -> list[str]:
+    """The same rules on a directory tree (local runs and the lead's extracted copy)."""
+    entries = []
+    for top in WORKFLOW_ROOTS:
+        base = root / top
+        if not os.path.lexists(base):
+            continue
+        if base.is_symlink() or not base.is_dir():
+            entries.append(("120000" if base.is_symlink() else "100644", top))
+            continue
+        for dirpath, dirnames, filenames in os.walk(base):
+            for name in dirnames + filenames:
+                full = Path(dirpath) / name
+                rel = full.relative_to(root).as_posix()
+                if not rel.startswith(WORKFLOW_PREFIXES):
+                    continue
+                st = os.lstat(full)
+                if stat.S_ISDIR(st.st_mode) and rel == WORKFLOW_DIR:
+                    continue
+                kind = "120000" if stat.S_ISLNK(st.st_mode) else "040000" if stat.S_ISDIR(st.st_mode) else \
+                    ("100755" if st.st_mode & 0o111 else "100644") if stat.S_ISREG(st.st_mode) else "other"
+                entries.append((kind, rel + ("/" if kind == "040000" and rel != WORKFLOW_DIR else "")))
+    return check_workflow_entries(entries)
 
 
 def _triggers(data: dict) -> dict:
@@ -202,6 +309,9 @@ def _env(where: str, env) -> dict:
 
 
 def check_workflow_set(root: Path) -> None:
+    problems = _workflow_tree_problems(root)
+    if problems:
+        raise PlanError("; ".join(problems))
     for path in sorted((root / WORKFLOW_DIR).glob("*.y*ml")):
         if path.name in GATED:
             continue
@@ -290,9 +400,10 @@ def _label(key) -> str:
     return f"{key[0]}: {key[1]}" + (f" (#{key[2]})" if key[2] > 1 else "")
 
 
-def compare(base: list[dict], candidate: list[dict]) -> tuple[list[str], list[str], list[str]]:
+def compare(base: list[dict], candidate: list[dict]) -> tuple[list[str], list[str], list[str], list[str]]:
     """(run steps of the base that the candidate no longer has, run steps with the same name and another body,
-    run steps that both have but in another order). Order matters: a step runs with what the steps before it did."""
+    run steps that both have but in another order, run steps only the candidate has). Order matters: a step runs
+    with what the steps before it did."""
     base_keyed, cand_keyed = _keyed(base), _keyed(candidate)
     removed = [_label(k) for k in base_keyed if k not in cand_keyed]
     changed = [_label(k) for k, e in base_keyed.items() if k in cand_keyed and cand_keyed[k]["digest"] != e["digest"]]
@@ -300,7 +411,8 @@ def compare(base: list[dict], candidate: list[dict]) -> tuple[list[str], list[st
     common_cand = [k for k in cand_keyed if k in base_keyed]
     moved = [f"{_label(k)} (was {common_base.index(k) + 1}., now {i + 1}. of the steps both run)"
              for i, k in enumerate(common_cand) if common_base[i] != k]
-    return removed, changed, moved
+    added = [_label(k) for k in cand_keyed if k not in base_keyed]
+    return removed, changed, moved, added
 
 
 def workflow_gate_changes(base_root: Path, cand_root: Path) -> list[str]:
@@ -329,7 +441,7 @@ def harness_config_diff(base_file: Path, candidate_file: Path) -> list[str]:
     def read(path):
         if not path.is_file():
             return None
-        return yaml.safe_load(path.read_text()) or {}
+        return strict_load(path.read_text()) or {}
     base, cand = read(base_file), read(candidate_file)
     if base is None or cand is None:
         return [] if base is cand else ["harness.yaml (added or removed)"]
@@ -539,6 +651,9 @@ def main() -> int:
     group.add_argument("--emit", type=Path)
     group.add_argument("--check-tools", type=Path)
     group.add_argument("--harness-config-diff", nargs=2, type=Path, metavar=("BASE", "CANDIDATE"))
+    group.add_argument("--check-workflow-tree", type=Path, metavar="LS_TREE_Z",
+                       help="`git ls-tree -r -z --full-tree <commit>` output: refuse workflow entries Forgejo may read")
+    group.add_argument("--gate-network", action="store_true", help="print the steps unit's network configuration")
     group.add_argument("--workflow-changes", nargs=2, type=Path, metavar=("BASE_ROOT", "CANDIDATE_ROOT"))
     group.add_argument("--generated-files", nargs=2, type=Path, metavar=("HARNESS_DIR", "ROOT"))
     group.add_argument("--check-maps-patch", nargs=4, type=Path, metavar=("PATCH", "HARNESS_DIR", "ROOT", "LS_FILES"))
@@ -549,11 +664,25 @@ def main() -> int:
         for key in harness_config_diff(*args.harness_config_diff):
             print(key)
         return 0
+    if args.check_workflow_tree:
+        entries = []
+        for record in args.check_workflow_tree.read_bytes().split(b"\0"):
+            if record:
+                meta, _, path = record.decode("utf-8", "surrogateescape").partition("\t")
+                entries.append((meta.split()[0], path))
+        problems = check_workflow_entries(entries)
+        for problem in problems:
+            print(f"merge-gate-steps: workflow tree refused: {problem!r}"[:400], file=sys.stderr)
+        return 1 if problems else 0
+    if args.gate_network:
+        for key, values in GATE_NETWORK.items():
+            print(key, " ".join(values))
+        return 0
     if args.workflow_changes:
         try:
             for change in workflow_gate_changes(*args.workflow_changes):
                 print(change)
-        except (OSError, yaml.YAMLError) as error:
+        except (OSError, yaml.YAMLError, PlanError) as error:
             print(f"merge-gate-steps: cannot compare the workflows: {error}", file=sys.stderr)
             return 2
         return 0
@@ -583,11 +712,13 @@ def main() -> int:
     try:
         steps = plan(args.root)
         if args.base_root:
-            removed, changed, moved = compare(plan(args.base_root), steps)
+            removed, changed, moved, added = compare(plan(args.base_root), steps)
             for name in changed:
                 print(f"merge-gate-steps: !!! CHANGED RUN STEP (same name, other body): {name}")
             for name in moved:
                 print(f"merge-gate-steps: !!! MOVED RUN STEP (another order than main): {name}")
+            for name in added:
+                print(f"merge-gate-steps: !!! ADDED RUN STEP (the candidate runs it, main does not): {name}")
             for name in removed:
                 print(f"merge-gate-steps: !!! REMOVED RUN STEP (main runs it, the candidate does not): {name}")
             if removed and not args.accept_removed:
