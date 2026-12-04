@@ -1618,14 +1618,18 @@ home-assistant-config-status:
 
 # ─────────────────────────────────────────────
 # TrueNAS (TASK-037): the NAS's apps as files in services/truenas/apps, compared with and applied to TrueNAS
-# through its API by scripts/truenas-apps.py. The API key comes from the store path /truenas:
-#   scripts/secrets.py run /truenas -- make truenas-plan
-#   scripts/secrets.py run /truenas -- make truenas-apply TRUENAS_APPS_APPROVED=yes
-# TRUENAS_APPS="qbit-vpn" limits either to the named apps. An app that changes is redeployed by TrueNAS.
+# through its API by scripts/truenas-apps.py. The API key comes from the store path /truenas; an app whose file
+# names another store path for its secrets (garage: /garage) needs that path too:
+#   scripts/secrets.py run /truenas /garage -- make truenas-plan
+#   scripts/secrets.py run /truenas /garage -- make truenas-apply TRUENAS_APPS_APPROVED=yes
+# TRUENAS_APPS="qbit-vpn" limits either to the named apps. An app that changes is redeployed by TrueNAS. An app
+# with a file that is not installed is installed only when TRUENAS_APPS_INSTALL names it too (TASK-068):
+#   scripts/secrets.py run /truenas /garage -- make truenas-apply TRUENAS_APPS=garage TRUENAS_APPS_INSTALL=garage TRUENAS_APPS_APPROVED=yes
 # Metrics, dashboard and alerts of the NAS belong to the observability targets.
 # ─────────────────────────────────────────────
 
 TRUENAS_APPS ?=
+TRUENAS_APPS_INSTALL ?=
 
 # Charcoal Titanium (TASK-039): the shared design tokens and the applications' theme adapters. `make theme` rewrites
 # every generated copy from services/_shared/theme/tokens.json; the preview is the file
@@ -1647,7 +1651,33 @@ truenas-plan:
 
 truenas-apply:
 	@test "$(TRUENAS_APPS_APPROVED)" = yes || (echo "Read 'make truenas-plan' first, then approve with TRUENAS_APPS_APPROVED=yes" >&2; exit 1)
-	@TRUENAS_APPS_APPROVED=yes $(VENV)/bin/python scripts/truenas-apps.py apply $(TRUENAS_APPS)
+	@TRUENAS_APPS_APPROVED=yes TRUENAS_APPS_INSTALL="$(TRUENAS_APPS_INSTALL)" $(VENV)/bin/python scripts/truenas-apps.py apply $(TRUENAS_APPS)
+
+# ─────────────────────────────────────────────
+# Garage, the central S3 service (TASK-068, docs/guides/garage.md): the TrueNAS app above, then its layout, buckets
+# and keys from services/garage/buckets.yaml through the admin API (scripts/garage-buckets.py; admin token in the
+# store path /garage), and the S3 self-test with the two scoped keys of /garage-selftest. Not the legacy
+# garage-plan/garage-apply/garage-configure above (CT209, deleted; TASK-075 retires them).
+#   scripts/secrets.py run /garage -- make garage-buckets-plan
+#   scripts/secrets.py run /garage -- make garage-buckets-apply GARAGE_APPLY_APPROVED=yes
+#   scripts/secrets.py run /garage-selftest -- make garage-selftest
+# apply writes each new key's secret to its store path (scripts/secrets.py set, stdin); it never deletes.
+# ─────────────────────────────────────────────
+
+.PHONY: garage-buckets-check garage-buckets-plan garage-buckets-apply garage-selftest
+
+garage-buckets-check:
+	$(VENV)/bin/python tests/garage.py
+
+garage-buckets-plan:
+	@$(VENV)/bin/python scripts/garage-buckets.py plan; rc=$$?; test $$rc -eq 0 -o $$rc -eq 2
+
+garage-buckets-apply:
+	@test "$(GARAGE_APPLY_APPROVED)" = yes || (echo "Read 'make garage-buckets-plan' first, then approve with GARAGE_APPLY_APPROVED=yes" >&2; exit 1)
+	@GARAGE_APPLY_APPROVED=yes $(VENV)/bin/python scripts/garage-buckets.py apply
+
+garage-selftest:
+	$(VENV)/bin/python scripts/garage-selftest.py
 
 # ─────────────────────────────────────────────
 # Media services (TASK-036): one container per service on pve-infra, outside k3s (operator's choice): Jellyfin,

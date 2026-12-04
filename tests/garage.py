@@ -249,6 +249,9 @@ def buckets():
     assert wrong.returncode == 1 and "GetClusterLayout: HTTP 403 Forbidden" in wrong.stderr and "Traceback" not in wrong.stderr, wrong.stderr
     server.shutdown()
     source = (ROOT / "scripts/garage-buckets.py").read_text()
+    refused = subprocess.run(["make", "--no-print-directory", "garage-buckets-apply"], cwd=ROOT, capture_output=True, text=True,
+                             env={"PATH": "/usr/bin:/bin", "HOME": "/nonexistent"})
+    assert refused.returncode != 0 and "GARAGE_APPLY_APPROVED=yes" in refused.stderr, "the Make target is gated too"
     used = set(re.findall(r'call\("([A-Za-z]+)"', source))
     assert used == {"GetClusterLayout", "GetClusterStatus", "ListBuckets", "ListKeys", "GetBucketInfo", "GetKeyInfo", "UpdateClusterLayout",
                     "ApplyClusterLayout", "CreateKey", "CreateBucket", "AllowBucketKey"}, used
