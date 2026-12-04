@@ -11,6 +11,10 @@
 The store is SECRET_STORE or the one-word file .local/secret-store: infisical | phase | recovery.
 "recovery" reads the age bundle written by recovery-export; it exists for the day Phase itself is down
 (Phase runs on k3s and needs the bootstrap paths to be rebuilt). Values are never printed.
+
+Phase and the recovery bundle are handled by the pinned `doku-secrets` package (requirements-doku.txt); this
+script holds the homelab configuration as data and what the package does not implement: the Infisical store
+(inventory, migrate, verify) and the operator-facing command names, messages and exit codes.
 """
 import hashlib
 import json
@@ -22,8 +26,23 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+
+try:
+    import doku_secrets
+    from doku_secrets.config import check_paths
+    from doku_secrets.stores import dotenv_line, write_bundle  # exact pinned version; Infisical paths only
+except ImportError:
+    # Callers start this script with whatever python3 they have (shebang, sys.executable); the package is in the venv.
+    VENV = ROOT / ".venv"
+    if Path(sys.prefix).resolve() != VENV.resolve() and (VENV / "bin/python").is_file():
+        os.execv(VENV / "bin/python", [str(VENV / "bin/python"), str(Path(__file__).resolve()), *sys.argv[1:]])
+    print("secrets: the doku-secrets package is not installed: run `make setup-controller` (requirements-doku.txt)",
+          file=sys.stderr)
+    sys.exit(2)
+
+# Homelab configuration, as data: the package has no defaults.
 STORES = ("infisical", "phase", "recovery")
-PATH_RE = re.compile(r"^/([a-z0-9][a-z0-9-]*(/[a-z0-9][a-z0-9-]*)*)?$")
+STORE_FILE = ROOT / ".local/secret-store"
 # Everything needed to rebuild the platform below Phase, and Phase itself.
 BOOTSTRAP_PATHS = ("/pve-management", "/postgresql", "/k3s", "/ingress", "/phase")
 INFISICAL_ENV = os.environ.get("INFISICAL_ENV", "dev")
@@ -38,19 +57,30 @@ def die(message):
     sys.exit(2)
 
 
+def config():
+    """The package configuration from homelab data only. DOKU_SECRETS_* variables and configuration files are not
+    consulted, so the store stays selected by SECRET_STORE or .local/secret-store alone."""
+    return doku_secrets.load_config(
+        environ={},
+        phase_host=PHASE_HOST,
+        phase_app=PHASE_APP,
+        phase_env=PHASE_ENV,
+        bootstrap_paths=BOOTSTRAP_PATHS,
+        recovery_bundle=BUNDLE,
+        age_identity=os.environ.get("AGE_IDENTITY_FILE") or None,
+        age_recipients=os.environ.get("AGE_RECIPIENTS_FILE") or None,
+    )
+
+
 def active_store():
-    setting = ROOT / ".local/secret-store"
-    store = os.environ.get("SECRET_STORE") or (setting.read_text().strip() if setting.exists() else "")
+    store = os.environ.get("SECRET_STORE") or (STORE_FILE.read_text().strip() if STORE_FILE.exists() else "")
     if store not in STORES:
         die("set SECRET_STORE or .local/secret-store to one of: " + ", ".join(STORES) + " (no default, no fallback)")
+    if store == "recovery":
+        identity = os.environ.get("AGE_IDENTITY_FILE")
+        if not identity or not Path(identity).is_file():
+            die("set AGE_IDENTITY_FILE to the operator's age identity to open the recovery bundle")
     return store
-
-
-def check_paths(paths):
-    for path in paths:
-        if not PATH_RE.match(path):
-            die(f"invalid path {path!r}: use /name")
-    return list(paths)
 
 
 def output(argv, env=None, stdin=None):
@@ -60,9 +90,7 @@ def output(argv, env=None, stdin=None):
     return result.stdout
 
 
-def phase_env():
-    return {**os.environ, "PHASE_HOST": PHASE_HOST}
-
+# Infisical: not in the package; stays here until the store is retired.
 
 def infisical_read(path):
     rows = json.loads(output(["infisical", "secrets", "--env", INFISICAL_ENV, "--path", path, "-o", "json"]) or "[]")
@@ -78,47 +106,22 @@ def infisical_folders(path="/"):
     return found
 
 
-def phase_read(path):
-    data = output(["phase", "secrets", "export", "--app", PHASE_APP, "--env", PHASE_ENV, "--path", path, "--format", "json"],
-                  env=phase_env())
-    return {key: str(value) for key, value in json.loads(data or "{}").items()}
-
-
-def phase_write(path, pairs):
-    """Create or update keys at one Phase path. `phase secrets import` refuses a key that exists (HTTP 409),
-    so existing keys are updated one by one with the value on standard input; equal values are left alone."""
-    existing = phase_read(path)
-    target = ["--app", PHASE_APP, "--env", PHASE_ENV, "--path", path]
-    new = {key: value for key, value in pairs.items() if key not in existing}
-    if new:
-        with tempfile.NamedTemporaryFile("w", suffix=".env", dir=ROOT / ".local", delete=True) as handle:
-            os.chmod(handle.name, 0o600)
-            handle.writelines(dotenv_line(key, value) for key, value in sorted(new.items()))
-            handle.flush()
-            output(["phase", "secrets", "import", handle.name, *target], env=phase_env())
-    for key, value in sorted(pairs.items()):
-        if key in existing and digest(existing[key]) != digest(value):
-            output(["phase", "secrets", "update", key, *target], env=phase_env(), stdin=value)
-
-
-def recovery_read():
-    identity = os.environ.get("AGE_IDENTITY_FILE")
-    if not identity or not Path(identity).is_file():
-        die("set AGE_IDENTITY_FILE to the operator's age identity to open the recovery bundle")
-    if not BUNDLE.is_file():
-        die(f"no recovery bundle at {BUNDLE}")
-    return json.loads(output(["age", "--decrypt", "--identity", identity, str(BUNDLE)]))
+def infisical_write(path, pairs):
+    (ROOT / ".local").mkdir(exist_ok=True)
+    with tempfile.NamedTemporaryFile("w", suffix=".env", dir=ROOT / ".local", delete=True) as handle:
+        os.chmod(handle.name, 0o600)
+        handle.writelines(dotenv_line(key, value) for key, value in sorted(pairs.items()))
+        handle.flush()
+        parent, _, name = path.rpartition("/")
+        subprocess.run(["infisical", "secrets", "folders", "create", "--env", INFISICAL_ENV, "--path", parent or "/",
+                        "--name", name], capture_output=True)  # exists already on every run but the first
+        output(["infisical", "secrets", "set", "--env", INFISICAL_ENV, "--path", path, "--file", handle.name])
 
 
 def read(store, path):
     if store == "infisical":
         return infisical_read(path)
-    if store == "phase":
-        return phase_read(path)
-    bundle = recovery_read()
-    if path not in bundle:
-        die(f"{path} is not in the recovery bundle (bootstrap paths only)")
-    return bundle[path]
+    return doku_secrets.load(path, store=store, config=config())
 
 
 def digest(value):
@@ -132,13 +135,20 @@ def cmd_run(args):
     if not paths or not command:
         die("usage: secrets.py run /path [/path ...] -- <command>")
     store = active_store()
-    env = dict(os.environ)
-    for path in paths:
-        values = read(store, path)
-        if not values:
-            die(f"{store}: no secrets at {path}")
-        env.update(values)
-    os.execvpe(command[0], command, env)
+    if store == "infisical":
+        secrets = {}
+        for path in paths:
+            values = infisical_read(path)
+            if not values:
+                die(f"{store}: no secrets at {path}")
+            forbidden = sorted(doku_secrets.FORBIDDEN_ENV_KEYS.intersection(values))
+            if forbidden:
+                die(f"{store}: {path} holds {', '.join(forbidden)}, which run refuses to set in a child's environment "
+                    "(loader/interpreter variable)")
+            secrets.update(values)
+    else:
+        secrets = doku_secrets.secret_env(paths, store=store, config=config())
+    os.execvpe(command[0], command, {**os.environ, **secrets})
 
 
 def cmd_inventory(_args):
@@ -150,17 +160,10 @@ def cmd_inventory(_args):
         print(f"{path}  {len(keys)}  {', '.join(keys)}")
 
 
-def dotenv_line(key, value):
-    if "\n" in value or "'" in value:
-        escaped = value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
-        return f'{key}="{escaped}"\n'
-    return f"{key}='{value}'\n"
-
-
 def compare(paths):
     clean = True
     for path in paths:
-        source, target = infisical_read(path), phase_read(path)
+        source, target = infisical_read(path), read("phase", path)
         missing = sorted(set(source) - set(target))
         different = sorted(k for k in set(source) & set(target) if digest(source[k]) != digest(target[k]))
         state = "ok" if not missing and not different else "MISMATCH"
@@ -179,7 +182,10 @@ def cmd_migrate(args):
         print(f"{path}  {len(source)} keys{'  (dry run)' if dry_run else ''}")
         if dry_run:
             continue
-        phase_write(path, source)
+        try:
+            doku_secrets.set_secrets(path, source, store="phase", config=config())
+        except doku_secrets.VerificationError:
+            pass  # compare() below names every differing key of every path and fails
     if not dry_run and not compare(paths):
         die("the copy differs from the source: fix the listed keys before switching the store")
 
@@ -194,22 +200,14 @@ def cmd_set(args):
     pairs = dict(line.split("=", 1) for line in sys.stdin.read().splitlines() if "=" in line)
     if not pairs or not all(re.fullmatch(r"[A-Z][A-Z0-9_]*", key) and value for key, value in pairs.items()):
         die("expected KEY=VALUE lines with upper-case keys and non-empty values")
-    (ROOT / ".local").mkdir(exist_ok=True)
     if store == "phase":
-        phase_write(path, pairs)
+        doku_secrets.set_secrets(path, pairs, store="phase", config=config())  # writes, reads back, compares
     else:
-        with tempfile.NamedTemporaryFile("w", suffix=".env", dir=ROOT / ".local", delete=True) as handle:
-            os.chmod(handle.name, 0o600)
-            handle.writelines(dotenv_line(key, value) for key, value in sorted(pairs.items()))
-            handle.flush()
-            parent, _, name = path.rpartition("/")
-            subprocess.run(["infisical", "secrets", "folders", "create", "--env", INFISICAL_ENV, "--path", parent or "/",
-                            "--name", name], capture_output=True)  # exists already on every run but the first
-            output(["infisical", "secrets", "set", "--env", INFISICAL_ENV, "--path", path, "--file", handle.name])
-    stored = read(store, path)
-    wrong = sorted(key for key, value in pairs.items() if digest(stored.get(key, "")) != digest(value))
-    if wrong:
-        die(f"{store}: stored value differs for {', '.join(wrong)}")
+        infisical_write(path, pairs)
+        stored = infisical_read(path)
+        wrong = sorted(key for key, value in pairs.items() if digest(stored.get(key, "")) != digest(value))
+        if wrong:
+            die(f"{store}: stored value differs for {', '.join(wrong)}")
     print(f"{store} {path}: stored {', '.join(sorted(pairs))}")
 
 
@@ -226,18 +224,17 @@ def cmd_recovery_export(_args):
     store = active_store()
     if store == "recovery":
         die("export reads the live store (infisical or phase), not the bundle itself")
-    bundle = {path: read(store, path) for path in BOOTSTRAP_PATHS}
-    empty = [path for path, values in bundle.items() if not values]
-    if empty:
-        die(f"{store}: no secrets at {', '.join(empty)}; refusing to write an incomplete bundle")
-    BUNDLE.parent.mkdir(parents=True, exist_ok=True)
-    result = subprocess.run(["age", "--encrypt", "--recipients-file", recipients, "--output", str(BUNDLE)],
-                            input=json.dumps(bundle), text=True, capture_output=True)
-    if result.returncode != 0:
-        die("age failed to encrypt the bundle")
-    os.chmod(BUNDLE, 0o600)
-    for path, values in bundle.items():
-        print(f"{path}  {len(values)} keys")
+    if store == "phase":
+        counts = doku_secrets.recovery_export(store="phase", config=config())
+    else:
+        bundle = {path: infisical_read(path) for path in BOOTSTRAP_PATHS}
+        empty = [path for path, values in bundle.items() if not values]
+        if empty:
+            die(f"{store}: no secrets at {', '.join(empty)}; refusing to write an incomplete bundle")
+        write_bundle(bundle, BUNDLE, Path(recipients))
+        counts = {path: len(values) for path, values in bundle.items()}
+    for path, count in counts.items():
+        print(f"{path}  {count} keys")
     print(f"wrote {BUNDLE} from {store}; keep a copy and the age identity outside this infrastructure")
 
 
@@ -248,7 +245,11 @@ COMMANDS = {"run": cmd_run, "set": cmd_set, "inventory": cmd_inventory, "migrate
 def main():
     if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS:
         die("usage: secrets.py " + " | ".join(COMMANDS))
-    COMMANDS[sys.argv[1]](sys.argv[2:])
+    try:
+        COMMANDS[sys.argv[1]](sys.argv[2:])
+    except doku_secrets.SecretsError as error:  # messages name stores, paths, keys and files, never values
+        print(f"secrets: {error}", file=sys.stderr)
+        sys.exit(error.exit_code)
 
 
 if __name__ == "__main__":

@@ -10363,7 +10363,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-051-homelab-iac-adopts-doku-secrets-scripts-secrets-py-becomes-a.md",
       "tags": [
         "program"
@@ -10392,6 +10392,13 @@
         "depends_on": [
           "TASK-050",
           "TASK-049"
+        ],
+        "related_implementations": [
+          "scripts/secrets.py",
+          "requirements-doku.txt"
+        ],
+        "related_tests": [
+          "tests/secrets.py"
         ],
         "milestone": [
           "M021"

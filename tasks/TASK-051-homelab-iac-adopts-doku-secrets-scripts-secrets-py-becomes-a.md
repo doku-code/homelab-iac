@@ -3,7 +3,7 @@ id: TASK-051
 title: 'homelab-iac adopts doku-secrets: scripts/secrets.py becomes a thin consumer of the pinned package'
 summary: homelab-iac installs doku-secrets at an exact version from the private registry and keeps its command line and Make targets working unchanged.
 type: task
-status: planned
+status: in-progress
 priority: high
 milestone: M021
 created: 2026-12-04
@@ -17,22 +17,27 @@ related:
 - ARCH-dokulab-program
 - ADR-021
 related_decisions: []
-related_implementations: []
-related_tests: []
+related_implementations:
+- scripts/secrets.py
+- requirements-doku.txt
+related_tests:
+- tests/secrets.py
 tests_justification: ''
-verification_commands: []
+verification_commands:
+- .venv/bin/python tests/secrets.py
 evidence: []
 program:
   repo: Homelab/homelab-iac
-  stage: planned
-  agent: ''
-  workspace: ''
-  branch: ''
+  stage: review
+  agent: worker task-051-secrets (install, CI, README); lead (scripts/secrets.py, tests)
+  workspace: ~/work/integrate-051
+  branch: integrate/task-051
   pr: ''
   ci: none
   artifacts: []
-  blockers: []
-  authorization: none
+  blockers:
+  - independent review (review-051) before merge
+  authorization: ADR-021 (routine engineering)
 ---
 
 # homelab-iac adopts doku-secrets: scripts/secrets.py becomes a thin consumer of the pinned package
@@ -48,9 +53,9 @@ The authoritative consumer uses the published package without changing any opera
 
 ## Acceptance criteria
 
-- [ ] `requirements-controller.txt` pins `doku-secrets==X.Y.Z` with the registry as an extra index; credentials from Phase, never in Git
-- [ ] `scripts/secrets.py` delegates to the package and keeps the homelab configuration (paths, host) as data
-- [ ] `tests/secrets.py` and every Make target using it pass; one real read-only `secrets.py run` observed
+- [x] `requirements-doku.txt` pins `doku-secrets==0.1.0` by wheel and sdist hash with the Forgejo registry as the **only** index (`--index-url`, `--require-hashes --no-deps`); never `--extra-index-url` and never in `requirements-controller.txt`, because pip takes the highest version from any index it is given (dependency confusion). The registry is read anonymously: no credential at all
+- [x] `scripts/secrets.py` delegates to the package and keeps the homelab configuration (paths, host) as data
+- [x] `tests/secrets.py` and every Make target using it pass; one real read-only `secrets.py run` observed
 - [ ] Validate CI on main passes with the package installed
 
 ## Verification
@@ -61,13 +66,17 @@ Commands are fixed when the work is assigned; the release and consumer checks ar
 
 | Test file | Covers | Command | Result |
 |-----------|--------|---------|--------|
-| | | | not run |
+| tests/secrets.py | existing offline suite unchanged (fake infisical/phase, real age): store selection, run, set, migrate, verify, recovery bundle, no value printed; new `delegation()`: run/set/recovery-export on phase call the package with the homelab configuration (app, env, host, bootstrap paths), DOKU_SECRETS_* ignored, Infisical never calls the package; new `pinned_install()`: one index (Forgejo), no extra index, two hashes, setup-controller installs with --require-hashes, an offline wheel with other bytes is refused | `.venv/bin/python tests/secrets.py` | pass |
 
 ## Evidence
 
 | Check | Result | Reference (commit / output / doc) | Date |
 |-------|--------|-----------------------------------|------|
-| | not verified | | |
+| Install | worker: `pip install --require-hashes --no-deps -r requirements-doku.txt` installs 0.1.0; the downloaded wheel and sdist match the pinned hashes and the registry's simple page; one appended byte → pip refuses (THESE PACKAGES DO NOT MATCH THE HASHES) | 8f81eb8 | 2026-12-04 |
+| Script | Phase and the recovery bundle through doku_secrets (load, secret_env, set_secrets, recovery_export, check_paths, write_bundle); stays local because the package has no Infisical store: Infisical reads/writes, inventory, the Infisical-vs-Phase compare of verify and migrate, the Infisical branch of recovery-export. Package config built with environ={}: the store is still chosen only by SECRET_STORE or .local/secret-store. Accepted changes: run refuses loader/interpreter keys (LD_PRELOAD, PATH, ...) in every store; some Phase error wordings; migrate applies the package's key/value checks. The worker's deny rule on secrets.py (worker settings) kept it from editing the script: the lead applied and tested the worker's draft | integrate/task-051 | 2026-12-04 |
+| Mutation | the new tests fail with an extra index in requirements-doku.txt and with the previous (non-delegating) script | local | 2026-12-04 |
+| Real read | `SECRET_STORE=phase scripts/secrets.py run /plane -- …` from the venv and from system python3 (re-exec into .venv): key present, exit 0; an empty path: `phase: no secrets at /no-such-path`, exit 2 (values not printed) | lead workstation | 2026-12-04 |
+| Not exposed yet | the package's `verify --compare-recovery` (stale bundle check) and `list-keys` are not homelab commands | open | 2026-12-04 |
 
 ## Completion summary
 

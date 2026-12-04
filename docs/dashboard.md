@@ -88,6 +88,7 @@ gantt
 | TASK-045 | high | M015 | [Authentik on its own VM: infra-identity-01 under Docker Compose behind the edge pair](../tasks/TASK-045-authentik-on-its-own-vm-infra-identity-01-under-docker-compo.md) |
 | TASK-048 | high | M016 | [Separate Unix identity for delegated worker sessions on mgmt-control-01](../tasks/TASK-048-separate-unix-identity-for-delegated-worker-sessions-on-mgmt.md) |
 | TASK-050 | high | M018 | [doku-secrets-sdk v0.1.0: the secret-store client as a package](../tasks/TASK-050-doku-secrets-sdk-v0-1-0-the-secret-store-client-as-a-package.md) |
+| TASK-051 | high | M021 | [homelab-iac adopts doku-secrets: scripts/secrets.py becomes a thin consumer of the pinned package](../tasks/TASK-051-homelab-iac-adopts-doku-secrets-scripts-secrets-py-becomes-a.md) |
 | TASK-052 | high | M018 | [doku-netbox-sdk v0.1.0: inventory, IPAM and reconciliation as a package](../tasks/TASK-052-doku-netbox-sdk-v0-1-0-inventory-ipam-and-reconciliation-as.md) |
 | TASK-054 | high | M017 | [Renovate on k3s: scheduled CronJob, shared presets, explicit onboarding, pull requests only](../tasks/TASK-054-renovate-on-k3s-scheduled-cronjob-shared-presets-explicit-on.md) |
 | TASK-055 | high | M017 | [Plane Community Edition on k3s: deployment, data services, authentication and backups](../tasks/TASK-055-plane-community-edition-on-k3s-deployment-data-services-auth.md) |
@@ -115,7 +116,6 @@ gantt
 | TASK-004 | high | M012 | [Representative PBS restore test](../tasks/TASK-004-pbs-representative-restore.md) |
 | TASK-005 | high | M010 | [Migration order and bootstrap credential requirements](../tasks/TASK-005-migration-order-and-bootstrap-credentials.md) |
 | TASK-012 | high | M012 | [Independent bootstrap and recovery runbook](../tasks/TASK-012-bootstrap-and-recovery-runbook.md) |
-| TASK-051 | high | M021 | [homelab-iac adopts doku-secrets: scripts/secrets.py becomes a thin consumer of the pinned package](../tasks/TASK-051-homelab-iac-adopts-doku-secrets-scripts-secrets-py-becomes-a.md) |
 | TASK-053 | medium | M021 | [homelab-iac adopts doku-netbox: netbox-sync and the autosync timer use the pinned package](../tasks/TASK-053-homelab-iac-adopts-doku-netbox-netbox-sync-and-the-autosync.md) |
 | TASK-059 | medium | M020 | [Independent sandbox consumer repository using only published artifacts](../tasks/TASK-059-independent-sandbox-consumer-repository-using-only-published.md) |
 
