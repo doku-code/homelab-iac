@@ -1,7 +1,7 @@
 ---
 id: ADR-022
 title: Plane owns the work state of program tasks; Git keeps their definition (proposal)
-summary: "Proposal: after the validated one-way sync, Plane becomes authoritative for the state of program tasks (state-policy create-only) while tasks/ keeps definition, evidence and the program block; awaiting the operator's decision."
+summary: "Proposal: Plane owns the work state of program tasks (sync with create-only state); tasks/ keeps definition, evidence and the program block."
 type: decision
 status: proposed
 importance: 3
