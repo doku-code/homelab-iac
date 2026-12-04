@@ -5703,7 +5703,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "milestone",
-      "status": "planned",
+      "status": "active",
       "path": "milestones/M010-rolling-application-migration.md",
       "tags": [
         "roadmap"
@@ -6465,7 +6465,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "milestone",
-      "status": "planned",
+      "status": "active",
       "path": "milestones/M019-first-operational-workflow-a-disposable-linux-vm-end-to-end.md",
       "tags": [
         "program"
@@ -6902,14 +6902,14 @@
       "title": "Live read-only inventory of Proxmox hosts, guests and storage",
       "summary": "Verify hosts, cluster membership, VMs/LXCs, storage and capacity on every node; correct the legacy inventory.",
       "importance": null,
-      "lifecycle": "active",
+      "lifecycle": "archived",
       "topics": [],
       "applies_to": [],
       "source_paths": [],
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "cancelled",
       "path": "tasks/TASK-002-live-proxmox-inventory.md",
       "tags": [
         "inventory",
@@ -6953,10 +6953,6 @@
         {
           "from": "M000",
           "field": "related_tasks"
-        },
-        {
-          "from": "TASK-003",
-          "field": "depends_on"
         },
         {
           "from": "TASK-005",
@@ -7003,9 +6999,6 @@
         "related": [
           "ARCH-platform"
         ],
-        "depends_on": [
-          "TASK-002"
-        ],
         "milestone": [
           "M010"
         ]
@@ -7050,7 +7043,7 @@
       ],
       "component": null,
       "technology": null,
-      "priority": "high",
+      "priority": "medium",
       "milestone": "M012",
       "source": null,
       "version": null,
@@ -7632,7 +7625,7 @@
       ],
       "component": null,
       "technology": null,
-      "priority": "high",
+      "priority": "medium",
       "milestone": "M012",
       "source": null,
       "version": null,
@@ -8143,7 +8136,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "blocked",
       "path": "tasks/TASK-019-phase-on-k3s-with-the-shared-postgresql-and-migration-from-i.md",
       "tags": [
         "phase",
@@ -9043,7 +9036,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "blocked",
       "path": "tasks/TASK-030-netbox-as-the-full-inventory-real-hardware-ports-cables-gues.md",
       "tags": [
         "netbox",
@@ -9690,7 +9683,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "blocked",
       "path": "tasks/TASK-040-home-assistant-os-on-pve-management-a-dedicated-vm-for-home.md",
       "tags": [
         "home-assistant",
@@ -9934,7 +9927,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "blocked",
       "path": "tasks/TASK-043-phase-on-its-own-vm-mgmt-secrets-01-under-docker-compose-beh.md",
       "tags": [
         "phase",
@@ -10487,7 +10480,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "completed",
       "path": "tasks/TASK-050-doku-secrets-sdk-v0-1-0-the-secret-store-client-as-a-package.md",
       "tags": [
         "program"
@@ -10602,14 +10595,14 @@
       "title": "doku-netbox-sdk v0.1.0: inventory, IPAM and reconciliation as a package",
       "summary": "Extract the NetBox sync (plan before apply, never deletes, Proxmox observation, allocation checks) into the doku-netbox Python package with a CLI, offline tests, PR CI and a tag release.",
       "importance": null,
-      "lifecycle": "active",
+      "lifecycle": "archived",
       "topics": [],
       "applies_to": [],
       "source_paths": [],
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "cancelled",
       "path": "tasks/TASK-052-doku-netbox-sdk-v0-1-0-inventory-ipam-and-reconciliation-as.md",
       "tags": [
         "program"
@@ -10674,7 +10667,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-053-homelab-iac-adopts-doku-netbox-netbox-sync-and-the-autosync.md",
       "tags": [
         "program"

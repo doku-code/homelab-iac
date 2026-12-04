@@ -24,7 +24,7 @@ evidence: []
 program:
   repo: doku-automation/doku-tofu-modules
   stage: consumer-integration
-  agent: task-057-tofu (claude-worker)
+  agent: none
   workspace: /srv/agent-work/task-057-tofu
   branch: task/task-057-tofu
   pr: doku-automation/doku-tofu-modules#1 (merged fast-forward, main a13b0a5)

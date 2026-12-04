@@ -9,7 +9,7 @@ milestone: M010
 created: 2026-11-12
 updated: 2026-12-04
 tags: [inventory, dependencies, backup]
-depends_on: [TASK-002]
+depends_on: []
 related: [ARCH-platform]
 related_decisions: []
 related_implementations: []

@@ -25,7 +25,7 @@ evidence: []
 program:
   repo: doku-automation/doku-netbox-sdk
   stage: consumer-integration
-  agent: task-061-leases (claude-worker session pending)
+  agent: none
   workspace: /srv/agent-work/task-061-leases
   branch: task/task-061-leases
   pr: doku-netbox-sdk#2 (merged)

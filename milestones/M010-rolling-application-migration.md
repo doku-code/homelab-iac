@@ -3,7 +3,7 @@ id: M010
 title: "Rolling application migration"
 summary: "Applications move one at a time to k3s with their data, secrets and databases, are validated, cut over, and the old workloads retired; freed hosts join the cluster."
 type: milestone
-status: planned
+status: active
 priority: high
 created: 2026-11-12
 updated: 2026-12-04

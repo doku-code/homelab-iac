@@ -3,7 +3,7 @@ id: TASK-043
 title: "Phase on its own VM: mgmt-secrets-01 under Docker Compose behind the edge pair"
 summary: "The secret store leaves k3s: same release, keys and database on a VM, served by the edge proxy pair, so it is up while the cluster is repaired (ADR-020)."
 type: task
-status: in-progress
+status: blocked
 priority: high
 milestone: M015
 created: 2026-12-02

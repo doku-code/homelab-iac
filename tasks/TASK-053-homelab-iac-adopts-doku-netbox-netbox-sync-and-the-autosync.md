@@ -3,7 +3,7 @@ id: TASK-053
 title: 'homelab-iac adopts doku-netbox: netbox-sync and the autosync timer use the pinned package'
 summary: homelab-iac pins doku-netbox and keeps make netbox-* targets and netbox-autosync.timer working with identical plans.
 type: task
-status: planned
+status: in-progress
 priority: medium
 milestone: M021
 created: 2026-12-04
@@ -25,8 +25,8 @@ verification_commands: []
 evidence: []
 program:
   repo: Homelab/homelab-iac
-  stage: planned
-  agent: ''
+  stage: operational-verification
+  agent: none
   workspace: ''
   branch: ''
   pr: ''

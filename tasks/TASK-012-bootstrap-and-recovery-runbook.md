@@ -4,7 +4,7 @@ title: "Independent bootstrap and recovery runbook"
 summary: "Write and exercise the runbook that rebuilds the management VM from a clean workstation."
 type: task
 status: planned
-priority: high
+priority: medium
 milestone: M012
 created: 2026-11-12
 updated: 2026-12-04

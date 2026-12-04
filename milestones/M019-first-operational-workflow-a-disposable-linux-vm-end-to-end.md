@@ -3,7 +3,7 @@ id: M019
 title: 'First operational workflow: a disposable Linux VM end to end'
 summary: 'Program M04: one documented CLI (later Windmill) provisions a disposable VM with inventory-based allocation, Phase credentials, OpenTofu, Ansible, monitoring and post-deployment verification.'
 type: milestone
-status: planned
+status: active
 priority: high
 created: 2026-12-04
 updated: 2026-12-04

@@ -3,7 +3,7 @@ id: TASK-030
 title: "NetBox as the full inventory: real hardware, ports, cables, guests and diagram plugins"
 summary: NetBox holds named hardware models, ports, hardware facts, the cables the switch announces and what every guest is, draws diagrams through plugins, and the roots check their plans against it.
 type: task
-status: in-progress
+status: blocked
 priority: medium
 milestone: M013
 created: 2026-11-20

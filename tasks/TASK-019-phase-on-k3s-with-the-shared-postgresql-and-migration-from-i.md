@@ -3,7 +3,7 @@ id: TASK-019
 title: Phase on k3s with the shared PostgreSQL and migration from Infisical
 summary: Phase Console v2.79.0 runs on k3s with its database on the shared PostgreSQL; scripts/secrets.py selects the store, migrates and verifies; cutover waits for the operator's Phase account.
 type: task
-status: in-progress
+status: blocked
 priority: high
 milestone: M008
 created: 2026-11-17

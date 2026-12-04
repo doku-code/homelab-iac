@@ -35,7 +35,7 @@ evidence: []
 program:
   repo: Homelab/homelab-iac + doku-platform/renovate-config
   stage: operational-verification
-  agent: task-054-renovate (claude-worker session 00ea26c9)
+  agent: none
   workspace: /srv/agent-work/task-054-renovate
   branch: task/task-054-renovate
   pr: direct merge to main (homelab-iac has no pull-request CI); doku-platform/renovate-config#1

@@ -3,7 +3,7 @@ id: TASK-040
 title: "Home Assistant OS on pve-management: a dedicated VM for home automation"
 summary: home-assistant-01 (VM 390, 192.168.0.91) from the pinned HAOS image, OpenTofu root, DNS name, Homepage, monitoring, NetBox
 type: task
-status: in-progress
+status: blocked
 priority: medium
 milestone: M010
 created: 2026-11-30

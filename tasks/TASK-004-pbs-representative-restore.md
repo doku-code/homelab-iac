@@ -4,7 +4,7 @@ title: "Representative PBS restore test"
 summary: "Restore one representative guest backup from PBS to an isolated, disposable target and verify it boots and holds its data."
 type: task
 status: planned
-priority: high
+priority: medium
 milestone: M012
 created: 2026-11-12
 updated: 2026-12-04
