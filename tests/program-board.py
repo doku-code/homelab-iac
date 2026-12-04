@@ -56,6 +56,7 @@ def main():
         for program, expected in bad:
             found = pb.problems({"id": "TASK-999", "status": "in-progress", "program": program})
             assert any(expected in e for e in found), (program, found)
+        assert pb.problems({"id": "T", "status": "planned", "program": {"repo": "x", "agent": "none"}}) == []
         assert pb.problems({"id": "T", "status": "completed", "program": {"repo": "x", "stage": "ci"}})
         assert pb.problems({"id": "T", "status": "in-progress", "program": {"repo": "x", "stage": "done"}})
         (root / "tasks" / "TASK-903-d.md").write_text(task("TASK-903", "in-progress", {"stage": "review"}))
