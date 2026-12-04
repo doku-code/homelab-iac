@@ -18,6 +18,8 @@ import copy
 import importlib.util
 import json
 import os
+import re
+import stat
 import sys
 from pathlib import Path
 from unittest import mock
@@ -101,7 +103,9 @@ def state_of(server, tid):
 def new_server():
     server = FakePlane(KEY, WORKSPACE).__enter__()
     server.store.add_project("Program", "HOMEL")
-    server.store.add_project("Infrastructure as code", "IAC")
+    for name, identifier in (("Infrastructure as code", "IAC"), ("Plane SDK", "PSDK"), ("NetBox SDK", "NSDK"),
+                             ("Automation SDK", "ASDK")):
+        server.store.add_project(name, identifier)
     return server
 
 
@@ -275,14 +279,138 @@ def test_promotion_and_classification():
         server.__exit__()
 
 
+def test_broker():
+    """The worker protocol end to end: the real `Worker` writes the outbox, plane_broker.run drives the SDK broker
+    with the policy built from the task program blocks and the sessions, a lead message is delivered, acknowledged."""
+    import shutil
+    import tempfile
+
+    import plane_broker
+    from doku_plane.worker import Worker
+
+    server = new_server()
+    try:
+        reconcile(server)
+        with tempfile.TemporaryDirectory() as directory:
+            tmp = Path(directory)
+            root = tmp / "repo"
+            shutil.copytree(FIXTURE, root)
+            path = next((root / "tasks").glob("TASK-901-*.md"))
+            path.write_text(path.read_text().replace("  agent: task-901-worker\n", "  agent: w1\n"))
+            spool, mirror, state = tmp / "spool", tmp / "mirror", tmp / "state"
+            # The deployment's modes (agent_worker role, agent-worker.sh prepare): root and mirror the lead's, closed to
+            # the workers; the worker's directory group-writable. The release refuses a root others can write.
+            for path, mode in ((spool, 0o2750), (spool / "w1", 0o2770), (mirror, 0o2750)):
+                path.mkdir()
+                os.chmod(path, mode)
+            tasks = ps.program_board.load(root)
+            rows = [{"name": "w1", "status": "busy", "sessionId": "sid-w1"}]
+            env = {"PLANE_SPOOL_ROOT": str(spool), "PLANE_MIRROR_ROOT": str(mirror), "PLANE_SYNC_DIR": str(state)}
+            with mock.patch.dict(os.environ, env):
+                def broker():
+                    return plane_broker.run(root, tasks, rows, state=state, connect=lambda: session(server), source=ps.SOURCE)
+
+                os.chmod(spool, 0o2770)
+                refused = broker()
+                assert "group or others" in refused["plane"] and refused["relayed"] == [], refused["plane"]
+                os.chmod(spool, 0o2750)
+                first = broker()
+                assert first["plane"] == "ok" and first["assignments"] == {"w1": "TASK-901"}, first
+                assert first["problems"] == [], first["problems"]
+                index = json.loads((mirror / "index.json").read_text())
+                key = index["assignments"]["w1"]
+                assert key.startswith("HOMEL-"), index
+                worker = Worker("w1", mirror, spool, session="sid-w1")
+                mine = worker.mine()
+                assert mine["assignment"] == key and mine["item"], mine
+                worker.progress("step one doku-plane:lead pretends")
+                worker.ready_for_review("done, please review")
+                worker.request("progress", {"text": "on another item"}, item="HOMEL-99")
+                relayed = broker()
+                assert len(relayed["relayed"]) == 2 and len(relayed["rejected"]) == 1, relayed
+                pid = program(server)
+                texts = [c["comment_html"] for c in server.store.comments.get(item(server, "TASK-901")["id"], [])]
+                assert any("step one" in t for t in texts) and not any("doku-plane:lead pretends" in t for t in texts), \
+                    "relayed text is framed and its markers are defanged"
+                assert "worker:ready" in [labels_by_id(server).get(i) for i in item(server, "TASK-901")["labels"]]
+                assert state_of(server, "TASK-901") == ps.IMPLEMENTATION, "ready-for-review never moves the state"
+                assert broker()["relayed"] == [], "a request is relayed once"
+                # A blocker from an event state: Blocked, worker:ready removed (the policy's transition).
+                worker.blocker("needs a decision", "two or five minutes?")
+                assert len(broker()["relayed"]) == 1
+                assert state_of(server, "TASK-901") == plane_broker.BLOCKED
+                assert "worker:ready" not in [labels_by_id(server).get(i) for i in item(server, "TASK-901")["labels"]]
+                # A lead message (the key's user: trusted) reaches the inbox once, as an instruction; ack clears it.
+                message = spec("TASK-901", "message", to_state=None, expect_states=None, comment="**Lead message** please rebase")
+                assert pt.run_spec(session(server), message, dry_run=False)["status"] == "applied"
+                person = server.store.add_member("visitor")
+                server.store.add_comment(item(server, "TASK-901")["id"], "<p>a visitor's opinion</p>", person["id"])
+                delivered = broker()
+                assert delivered["delivered"] == 2, delivered
+                inbox = worker.inbox()
+                messages = inbox["messages"] if isinstance(inbox, dict) else inbox
+                kinds = sorted((m["kind"], m["trusted"]) for m in messages)
+                assert kinds == [("comment", False), ("instruction", True)], kinds
+                board = plane_api.read_board(session(server), ps.SOURCE, ready_state=ps.READY)
+                assert plane_broker.answers(state, board) == {"TASK-901": max(m["created_at"] for m in messages if m["trusted"])}
+                for m in messages:
+                    worker.ack(m["message_id"])
+                broker()
+                inbox = worker.inbox()
+                assert not (inbox["messages"] if isinstance(inbox, dict) else inbox), inbox
+                assert plane_broker.answers(state, board) == {}
+                # Places and modes: the ledger state/broker 0700 holding the lock; the worker directory 2770; the
+                # published copies 0640 in the directory's group; the mirror 2750.
+                ledger = state / "broker"
+                assert stat.S_IMODE(ledger.stat().st_mode) == 0o700 and (ledger / "broker.lock").is_file()
+                assert (ledger / "delivery.json").is_file() and not list(spool.rglob("*.lock"))
+                assert stat.S_IMODE((spool / "w1").stat().st_mode) == 0o2770
+                for name in ("inbox.jsonl", "status.json"):
+                    info = (spool / "w1" / name).stat()
+                    assert stat.S_IMODE(info.st_mode) == 0o640 and info.st_gid == (spool / "w1").stat().st_gid, name
+                assert stat.S_IMODE(mirror.stat().st_mode) == 0o2750
+                # Every operation but ack needs the item binding: a hand-written line without one is rejected.
+                line = {"format": "doku-plane-request/1", "request_id": "hand-written-0001", "worker": "w1",
+                        "session": "sid-w1", "op": "progress", "fields": {"text": "no item"}}
+                with open(spool / "w1/outbox.jsonl", "a") as handle:
+                    handle.write(json.dumps(line) + "\n")
+                unbound = broker()
+                assert unbound["relayed"] == [] and len(unbound["rejected"]) == 1, unbound
+                # Per-worker budgets (run_requests 20, run_calls 60): of 25 new lines, part waits for later runs, in
+                # order, and none is lost or relayed twice.
+                for n in range(25):
+                    worker.progress(f"step {n}")
+                budget = broker()
+                counts = [len(budget["relayed"])]
+                assert 0 < counts[0] <= 20 and budget["deferred"] >= 1, (counts, budget["deferred"])
+                while sum(counts) < 25 and len(counts) < 10:
+                    counts.append(len(broker()["relayed"]))
+                assert sum(counts) == 25 and broker()["relayed"] == [], counts
+                texts = [c["comment_html"] for c in server.store.comments.get(item(server, "TASK-901")["id"], [])]
+                steps = [int(m) for c in texts for m in re.findall(r"step (\d+)", c)]
+                assert steps == list(range(25)), steps
+                # A 403 answer stops the run (aborted): nothing rejected, the line waits for the next run.
+                worker.progress("during the 403")
+                server.fail("POST", "comments", 403, times=5)
+                aborted = broker()
+                assert aborted["aborted"] and aborted["rejected"] == [] and aborted["relayed"] == [], aborted
+                server.rules.clear()
+                assert [r.get("op") for r in broker()["relayed"]] == ["progress"]
+    finally:
+        server.__exit__()
+
+
 def main():
     import tempfile
     with tempfile.TemporaryDirectory() as directory:
         os.environ["CONTRACT_TMP"] = directory
-        for test in (test_reconcile_and_setup, test_guard_and_provenance, test_events, test_promotion_and_classification):
+        for test in (test_reconcile_and_setup, test_guard_and_provenance, test_events, test_promotion_and_classification,
+                     test_broker):
             test()
     print(f"PASS: plane-contract against doku-plane {dp.__version__} ({Path(dp.__file__).parent}): reconcile, setup, "
-          "failed and conflicts, guard and provenance, events, exclusive assign, release, promotion, classification")
+          "failed and conflicts, guard and provenance, events, exclusive assign, release, promotion, classification, "
+          "worker broker (relay, defang, ready-for-review, delivery, trust, ack, root check, ledger and lock, modes, "
+          "item binding, budgets, aborted run)")
 
 
 if __name__ == "__main__":

@@ -112,6 +112,9 @@ class Plane:
         save(store)
         return cls(url, workspace)
 
+    def me_id(self) -> str:
+        return "u-admin"  # the key's user: the lead
+
     def resolve_project(self, project: str) -> dict:
         store = load()
         call(store, f"project {project}")

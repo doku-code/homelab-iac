@@ -399,3 +399,79 @@ def create_item(session: Session, *, name: str, description_html: str, state: st
 
 def relate(session: Session, item_id: str, relation: str, other_ids: list[str]) -> None:
     _call(session.api.create_relation, session.project_id, item_id, relation, other_ids)
+
+
+# The SDK's worker broker (doku_plane.broker, 0.3.0): the outbox relay, message delivery and the mirror. The policy
+# (doku-plane-policy/1) and the places come from scripts/plane_broker.py.
+
+class Busy(RuntimeError):
+    """Another broker run (another Plane writer) holds the lock."""
+
+
+def _broker():
+    sdk()
+    return _import_without_scripts("doku_plane.broker")
+
+
+def _run_broker(function, *args, **kwargs) -> dict:
+    try:
+        result = function(*args, **kwargs)
+    except Exception as error:  # noqa: BLE001
+        if type(error).__name__ == "BrokerBusy":
+            raise Busy(str(error)) from None
+        if type(error).__name__ == "SpoolError":  # a root, ledger or lock the SDK refuses: the deployment's to fix
+            raise PlaneFailure(f"the broker refused its directories: {error}") from error
+        if type(error).__name__ == "PolicyError":
+            raise PlaneFailure(f"the broker policy is invalid: {error}") from error
+        raise classify(error) from error
+    return _plain(result.to_dict() if hasattr(result, "to_dict") else result)
+
+
+def broker_process(session: Session, policy: dict, *, spool: Path, ledger: Path, lock: Path) -> dict:
+    """Validate and relay the workers' outbox requests (doku_plane.broker.process_outbox); doku-plane-broker/1:
+    {relayed, rejected, failed (retried next run), deferred (past a budget), skipped, unknown_workers, problems,
+    aborted (401, 403 or a 404 off the item: the run stopped, nothing recorded)}. The ledger and its lock are
+    always passed: never the SDK's defaults."""
+    broker = _broker()
+    return _run_broker(broker.process_outbox, str(spool), _policy(broker, policy), session.api, ledger_dir=str(ledger),
+                       lock=str(lock))
+
+
+def broker_deliver(session: Session, policy: dict, trusted: list[str], *, spool: Path, ledger: Path, lock: Path) -> dict:
+    """Copy new comments on each worker's item into its inbox, once (doku_plane.broker.deliver_messages)."""
+    broker = _broker()
+    return _run_broker(broker.deliver_messages, session.api, _policy(broker, policy), trusted,
+                       spool_dir=str(spool), ledger_dir=str(ledger), lock=str(lock))
+
+
+def broker_mirror(session: Session, policy: dict, out: Path, trusted: list[str]) -> dict:
+    """The read-only mirror the workers read (doku_plane.broker.export_mirror; reads only from Plane). Directories
+    2750 (setgid: the files keep the workers' group), files 0640: workers read, only the lead writes."""
+    broker = _broker()
+    assignments = _policy(broker, policy) if policy["workers"] else {}
+    return _run_broker(broker.export_mirror, session.api, list(policy["mirror_projects"]), assignments, str(out),
+                       trusted_authors=list(trusted), dir_mode=0o2750, file_mode=0o640)
+
+
+def _policy(broker, policy: dict):
+    try:
+        return broker.Policy.from_dict(policy)
+    except ValueError as error:
+        raise PlaneFailure(f"the broker policy is invalid: {error}") from error
+
+
+def delivery_state(ledger: Path) -> dict:
+    """The broker's delivery state from its ledger (no network): pending messages per worker."""
+    broker = _broker()
+    try:
+        return _plain(broker.load_delivery_state(str(ledger)))
+    except ValueError as error:
+        raise PlaneFailure(str(error)) from error
+
+
+def trusted_ids(session: Session, names: list[str]) -> list[str]:
+    """The user ids of the trusted members (projects.yaml names them by display name) and of the key's own user."""
+    people = members(session)
+    ids = sorted(uid for uid, name in people.items() if name in set(names))
+    me = _call(session.api.me_id)
+    return sorted(set(ids) | ({str(me)} if me else set()))

@@ -184,6 +184,8 @@ def main(argv: list[str] | None = None) -> int:
                                     source=ps.SOURCE)
             broker_note = {"kind": "broker", "relayed": len(done["relayed"]), "rejected": len(done["rejected"]),
                            "delivered": done["delivered"], "pending": done["pending"], "plane": done["plane"]}
+            if done["aborted"]:
+                broker_note["aborted"] = done["aborted"]
         except plane_broker.Busy:
             broker_note = {"kind": "broker", "skipped": "another broker run holds the lock"}
         except Exception as error:  # noqa: BLE001 - the board is still read
@@ -200,8 +202,7 @@ def main(argv: list[str] | None = None) -> int:
         return EXIT_ERROR
     path = state_dir() / "board.json"
     snapshot = json.loads(path.read_text()) if path.exists() else None
-    cursors = plane_broker.read_cursors(state_dir())
-    report = analyse(board, sessions, git, snapshot, cursors["answers"])
+    report = analyse(board, sessions, git, snapshot, plane_broker.answers(state_dir(), board))
     if broker_note:
         report["notes"].append(broker_note)
     pending = state_dir() / "pending.jsonl"

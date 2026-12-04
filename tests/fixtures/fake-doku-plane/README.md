@@ -21,3 +21,12 @@ Guarded state (0.3.0): `sync_state` on an item stands for its `sync-state:` prov
 wrote last under the guard; set on a guarded create or state write). A planning state that differs from the input
 moves only while it equals `sync_state`; otherwise it is `people_state` drift. Owned label groups: `ensure_labels`
 records each label's group in `label_parents`; `"setup_fail": true` fails every setup write.
+
+`doku_plane.broker` (0.3.0 interface, `broker.py`): `Policy.from_dict`, `process_outbox` (one comment per outbox line
+on the worker's assigned item, the policy's transitions, positions in the ledger), `deliver_messages` (each new
+comment on a worker's item into its `inbox.jsonl`, trusted when its author is a trusted author; relayed comments
+skipped), `export_mirror` (`index.json` only), `load_delivery_state`, `BrokerBusy`, `SpoolError`. Like the SDK it
+refuses a spool root, ledger or lock directory not owned by the user or writable by group or others, and `lock` is a
+required argument. `"broker_abort": "<reason>"` makes `process_outbox` answer `aborted` (a 401, 403 or 404 off the
+item). It tests the deployment around the broker (`scripts/plane_broker.py`); the SDK's own validation, framing,
+budgets and trust rule are checked against the release by `tests/plane-contract.py`.

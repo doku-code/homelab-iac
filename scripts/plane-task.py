@@ -82,7 +82,8 @@ PLANNING_STATES = (ps.BACKLOG, ps.READY, ps.BLOCKED)
 EVENTS = ("assign", "review", "ci", "integrate", "blocked", "release", "done", "message")
 LEAD_COMMANDS = ("broker", "refresh", "promote")
 WORKER_COMMANDS = ("mine", "backlog", "show", "comments", "inbox", "report")
-# A lead message carries this marker; relayed worker text has it escaped (plane_broker.quoted), so it cannot imitate it.
+# A lead message carries this marker; the SDK broker defangs every `doku-plane:` marker in relayed worker text, so a
+# worker cannot imitate it.
 LEAD_MARKER = "doku-plane:lead"
 
 
@@ -391,7 +392,9 @@ def after_event(args) -> None:
         return
     try:
         report = broker_run(args.root, dry_run=False)
-        if report["relayed"] or report["rejected"] or report["delivered"]:
+        if report["aborted"]:
+            warn(f"WARNING broker run after the event aborted: {report['aborted']}")
+        elif report["relayed"] or report["rejected"] or report["delivered"]:
             warn(f"broker: {len(report['relayed'])} relayed, {len(report['rejected'])} rejected, {report['delivered']} delivered")
     except plane_broker.Busy:
         pass  # the running broker picks the new state up
@@ -411,9 +414,15 @@ def broker_main(args, argv: list[str]) -> int:
             return emit({"status": "failed", "exit": EXIT_ERROR, "detail": str(error)})
         for warning in report["warnings"]:
             warn(f"WARNING {warning}")
+        for problem in report["problems"]:
+            warn(f"WARNING broker: {problem}")
         if report["plane"] != "ok":
             warn(f"WARNING Plane {report['plane']}; {report['pending']} request(s) wait in the outboxes")
         code = EXIT_OK
+        if report["aborted"]:
+            # The key, the workspace or the project refused: nothing was rejected; fix the deployment, then rerun.
+            warn(f"ERROR broker run aborted: {report['aborted']}; the requests stay in the outboxes")
+            return emit({"status": "failed", "exit": EXIT_ERROR, "detail": report["aborted"], "report": report})
         if args.event == "refresh" and args.slug not in report["assignments"]:
             warn(f"REFUSED {args.slug} has no active assignment (task program block and a worker session)")
             code = EXIT_REFUSED
@@ -517,7 +526,14 @@ def worker_command(argv: list[str]) -> int | None:
         warn("doku-plane is not installed (make setup-controller)")
         return EXIT_ERROR
     env = {k: v for k, v in os.environ.items() if k != "PLANE_API_KEY"}
-    command = [*shlex.split(cli), "worker", "--slug", slug, "--spool", str(plane_broker.spool_root() / slug),
+    if rest[0] == "report":  # `report OP ...` is the SDK's `OP ...` (progress, evidence, blocker, ...)
+        rest = rest[1:]
+        if not rest:
+            warn("report needs an operation (progress, evidence, blocker, clarify, review-request, ready-for-review, ack, "
+                 "create, propose-dependency)")
+            return EXIT_USAGE
+    # The SDK's worker CLI: the worker id, the spool root (its own directory is <spool>/<worker>) and the mirror.
+    command = [*shlex.split(cli), "worker", "--worker", slug, "--spool", str(plane_broker.spool_root()),
                "--mirror", str(plane_broker.mirror_root()), *rest]
     return subprocess.run(command, env=env).returncode
 
