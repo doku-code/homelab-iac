@@ -5,11 +5,12 @@ One-way, read-only: reads tasks/ through scripts/program-board.py's loader and w
 `doku-plane plan|apply` (doku-plane 0.1.0, README "Items file"); it never contacts Plane. tasks/ stays the
 authoritative registry (TASK-056, docs/guides/plane.md "Program tasks in Plane").
 
-- Published: every task whose frontmatter has a `program` block (the program's opt-in, as on the program board).
-  Tasks without one are skipped: they predate the program and carry no repo or stage, and the sync never deletes,
+- Published: every task whose frontmatter has a `program` mapping (the program's opt-in, as on the program board).
+  Tasks without one, or with `program: null`, are skipped: they predate the program and carry no repo or stage, and the sync never deletes,
   so publishing them now would leave dozens of items in Plane that no later decision could take back.
-- Every value is mapped through an explicit table; an unknown status, stage, priority or repository name is an
-  error (exit 1, nothing written), never a silent default. The program-board check runs first.
+- Every value is mapped through an explicit table; an unknown status, stage, priority or repository name, a
+  status/stage pair the table does not admit (STATUS_STAGES) or a value of the wrong type is an error line
+  (exit 1, nothing written), never a silent default or a traceback. The program-board check runs first.
 - Deterministic: items sorted by task number, keys in a fixed order, so an unchanged tasks/ gives the same bytes.
 
 Usage: plane-sync.py [--root DIR] [--output FILE]   (default: standard output)
@@ -43,6 +44,16 @@ STATES = {
 }
 # Where program.stage refines the status: a task marked in progress whose program work has not started yet.
 STAGE_STATES = {("in-progress", "planned"): "Todo"}
+# The program stages each status admits; any other pair contradicts itself and is an error (fails closed), as
+# program-board already treats completed without done and an open task with done.
+_WORKING = set(program_board.STAGES) - {"done"}
+STATUS_STAGES = {
+    "planned": {"planned"},                        # not started: no stage past planned
+    "in-progress": _WORKING,                       # planned = assigned, program work not started yet (Todo)
+    "blocked": _WORKING - {"planned"},             # blocked means work started and stopped
+    "completed": {"done"},
+    "cancelled": _WORKING,                         # stopped at any stage short of delivery
+}
 # Harness priority → Plane priority.
 PRIORITIES = {"critical": "urgent", "high": "high", "medium": "medium", "low": "low"}
 # The program block, in this order, as the item's metadata (workspace is a local path of the lead's machine: left out).
@@ -86,12 +97,45 @@ def _value(value):
 
 def state_of(task: dict) -> str:
     status = task.get("status")
-    if status not in STATES:
+    if not isinstance(status, str) or status not in STATES:
         raise MappingError(f"status {status!r} has no Plane state (known: {', '.join(STATES)})")
     stage = task["program"].get("stage", "planned")
-    if stage not in program_board.STAGES:
+    if not isinstance(stage, str) or stage not in program_board.STAGES:
         raise MappingError(f"program.stage {stage!r} is not a program stage")
+    if stage not in STATUS_STAGES[status]:
+        raise MappingError(f"status {status} contradicts program.stage {stage} "
+                           f"(allowed: {', '.join(s for s in program_board.STAGES if s in STATUS_STAGES[status])})")
     return STAGE_STATES.get((status, stage), STATES[status])
+
+
+_SCALAR = (str, int, float)
+
+
+def shape_errors(task: dict) -> list[str]:
+    """Types the mapping relies on; checked before anything else reads the task, so a malformed value is an
+    error line, never a traceback."""
+    out = []
+    for key in ("status", "priority", "title"):
+        if not isinstance(task.get(key), str):
+            out.append(f"{key} must be a string, not {type(task.get(key)).__name__}")
+    for key in ("summary", "milestone"):
+        if task.get(key) is not None and not isinstance(task.get(key), str):
+            out.append(f"{key} must be a string")
+    depends = task.get("depends_on")
+    if depends is not None and not (isinstance(depends, list) and all(isinstance(d, str) for d in depends)):
+        out.append("depends_on must be a list of task ids")
+    prog = task["program"]
+    for key in ("repo", "stage"):
+        if key in prog and not isinstance(prog[key], str):
+            out.append(f"program.{key} must be a string")
+    for key in METADATA_KEYS:
+        value = prog.get(key)
+        if isinstance(value, list):
+            if not all(v is None or isinstance(v, _SCALAR) for v in value):
+                out.append(f"program.{key} must hold plain values")
+        elif not (value is None or isinstance(value, _SCALAR)):
+            out.append(f"program.{key} must be a plain value or a list")
+    return out
 
 
 def item_of(task: dict, path: str, published: set[str]) -> dict:
@@ -129,15 +173,39 @@ def item_of(task: dict, path: str, published: set[str]) -> dict:
 
 def build(root: Path) -> tuple[dict, list[str]]:
     """The items file for root/tasks and the errors found (the file is only meaningful without errors)."""
-    tasks = []
+    tasks, errors = [], []
     for path in sorted((root / "tasks").glob("TASK-*.md")):
-        meta = program_board.frontmatter(path)
-        if meta.get("id") and "program" in meta:
-            tasks.append((meta, path.relative_to(root).as_posix()))
-    errors = [e for meta, _ in tasks for e in program_board.problems(meta)]
+        relative = path.relative_to(root).as_posix()
+        try:
+            meta = program_board.frontmatter(path)
+        except Exception as error:  # yaml.YAMLError, a decoding error: reported per file, never a traceback
+            errors.append(f"{relative}: frontmatter cannot be read ({type(error).__name__})")
+            continue
+        if not isinstance(meta, dict) or not meta.get("id"):
+            continue
+        # As program-board: a missing or null program block is no program block (not published, not on the board).
+        if meta.get("program") is None:
+            continue
+        if not isinstance(meta["id"], str):
+            errors.append(f"{relative}: id must be a string")
+        elif not isinstance(meta["program"], dict):
+            errors.append(f"{meta['id']}: program must be a mapping, not {type(meta['program']).__name__}")
+        else:
+            tasks.append((meta, relative))
+    checked = []
+    for meta, path in tasks:
+        found = [f"{meta['id']}: {e}" for e in shape_errors(meta)]
+        if not found:
+            try:
+                found = program_board.problems(meta)
+            except Exception as error:  # a value program-board cannot read (e.g. an empty program.ci)
+                found = [f"{meta['id']}: program block cannot be checked ({type(error).__name__}: {error})"]
+        errors += found
+        if not found:
+            checked.append((meta, path))
     published = {meta["id"] for meta, _ in tasks}
     items = []
-    for meta, path in sorted(tasks, key=lambda t: task_number(t[0]["id"])):
+    for meta, path in sorted(checked, key=lambda t: task_number(t[0]["id"])):
         try:
             items.append(item_of(meta, path, published))
         except MappingError as error:
@@ -175,10 +243,15 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.write(text)
     else:
         args.output.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=args.output.parent, delete=False,
-                                         prefix=f".{args.output.name}.") as handle:
-            handle.write(text)
-        os.replace(handle.name, args.output)
+        handle = tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=args.output.parent, delete=False,
+                                             prefix=f".{args.output.name}.")
+        try:
+            with handle:
+                handle.write(text)
+            os.replace(handle.name, args.output)
+        except BaseException:
+            Path(handle.name).unlink(missing_ok=True)
+            raise
     print(summary(document), file=sys.stderr)
     return 0
 
