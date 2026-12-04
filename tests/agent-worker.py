@@ -18,6 +18,74 @@ def tasks_by_module(tasks, module):
     return [t for t in tasks if module in t]
 
 
+SUDO_STUB = """\
+#!/usr/bin/env bash
+# Stub sudo: records its arguments, drops its options, runs the rest as the current user; with $SUDO_JUNK present,
+# a bundle the "worker" writes is junk.
+echo "$*" >> "$SUDO_LOG"
+while [ $# -gt 0 ]; do case "$1" in -u|-g) shift 2 ;; --) shift; break ;; -*) shift ;; *) break ;; esac; done
+if [ -e "$SUDO_JUNK" ] && [[ " $* " == *" bundle create "* ]]; then echo "# v2 git bundle"; echo junk; exit 0; fi
+exec "$@"
+"""
+
+
+def check_fetch():
+    """fetch: the worker (sudo -u) bundles its branch into the lead's file; the lead fetches only from that file."""
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        home = tmp / "home"
+        home.mkdir()
+        (home / ".gitconfig").write_text("[user]\n\tname = T\n\temail = t@example.invalid\n[init]\n\tdefaultBranch = main\n")
+        stubs = tmp / "stubs"
+        stubs.mkdir()
+        (stubs / "sudo").write_text(SUDO_STUB)
+        (stubs / "sudo").chmod(0o755)
+        area = tmp / "area"
+        area.mkdir()
+        env = {**os.environ, "HOME": str(home), "GIT_CONFIG_NOSYSTEM": "1", "AGENT_WORKER_ROOT": str(area),
+               "AGENT_WORKER_REEXEC": "1", "PATH": f"{stubs}:{os.environ['PATH']}", "SUDO_LOG": str(tmp / "sudo.log"),
+               "SUDO_JUNK": str(tmp / "junk"), "TMPDIR": str(tmp)}
+        git = lambda *a, cwd=tmp: subprocess.run(["git", *a], cwd=cwd, env=env, check=True,  # noqa: E731
+                                                 capture_output=True, text=True).stdout.strip()
+        lead = tmp / "lead"
+        lead.mkdir()
+        git("init", "-q", cwd=lead)
+        (lead / "a.txt").write_text("a\n")
+        git("add", "-A", cwd=lead)
+        git("commit", "-q", "-m", "base", cwd=lead)
+        helper = lambda *a: subprocess.run([str(ROOT / "scripts/agent-worker.sh"), *a], cwd=lead, env=env,  # noqa: E731
+                                           capture_output=True, text=True)
+        result = helper("prepare", "one", str(lead))
+        assert result.returncode == 0, result
+        clone = area / "one"
+        assert git("remote", cwd=clone) == "" and git("config", "core.sharedRepository", cwd=clone) == "group"
+        (clone / "b.txt").write_text("b\n")
+        git("add", "-A", cwd=clone)
+        git("commit", "-q", "-m", "feat: the worker's change", cwd=clone)
+        worker_head = git("rev-parse", "HEAD", cwd=clone)
+        result = helper("fetch", "one", str(lead))
+        assert result.returncode == 0 and "feat: the worker's change" in result.stdout, result
+        assert git("rev-parse", "refs/remotes/worker/one", cwd=lead) == worker_head
+        sudo = (tmp / "sudo.log").read_text()
+        assert f"-n -u claude-worker -H -- git -c core.fsmonitor=false -C {clone} bundle create --quiet - task/one --not " in sudo, sudo
+        assert not list(tmp.glob("agent-worker.one.*")), "the bundle file is removed"
+        # The lead's HEAD is a commit the clone does not know: the whole branch is bundled.
+        (lead / "c.txt").write_text("c\n")
+        git("add", "-A", cwd=lead)
+        git("commit", "-q", "-m", "lead moved on", cwd=lead)
+        result = helper("fetch", "one", str(lead))
+        assert result.returncode == 0 and "bundling the whole branch" in result.stderr, result
+        assert git("rev-parse", "refs/remotes/worker/one", cwd=lead) == worker_head
+        # What the worker wrote is not a valid bundle: refused, nothing fetched.
+        (clone / "d.txt").write_text("d\n")
+        git("add", "-A", cwd=clone)
+        git("commit", "-q", "-m", "another", cwd=clone)
+        (tmp / "junk").write_text("")
+        result = helper("fetch", "one", str(lead))
+        assert result.returncode != 0 and "does not verify" in result.stderr, result
+        assert git("rev-parse", "refs/remotes/worker/one", cwd=lead) == worker_head
+
+
 def main():
     defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
     tasks = yaml.safe_load((ROLE / "tasks/main.yml").read_text())
@@ -77,7 +145,12 @@ def main():
     for line in helper.splitlines():
         code = line.split("#", 1)[0]
         worker_side = code.lstrip().startswith(("if as_worker", "as_worker", "deny "))  # runs as the worker
-        assert worker_side or not lead_git.search(code) or "lead_git()" in code, f"a bare git call: {line.strip()}"
+        assert worker_side or not lead_git.search(code) or "lead_git()" in code or "worker_git()" in code, \
+            f"a bare git call: {line.strip()}"
+    # No lead-side git call names a clone after it is shared: fetch goes through the worker's bundle.
+    fetch = helper[helper.index("  fetch)"):helper.index("  stop|remove)")]
+    assert 'lead_git -C "$repo" fetch --quiet "$bundle"' in fetch and "lead_git -C \"$clone\"" not in fetch
+    assert "lead_git -C \"$ROOT" not in helper and 'worker_git -C "$clone" bundle create --quiet - "$branch" --not' in fetch
     with tempfile.TemporaryDirectory() as tmp:
         env = {**os.environ, "AGENT_WORKER_ROOT": tmp, "AGENT_WORKER_REEXEC": "1", "GIT_CONFIG_NOSYSTEM": "1"}
         for name in ("clean", "hooked"):
@@ -95,6 +168,19 @@ def main():
             assert "clean/" not in result.stdout
             subprocess.run(["git", "-C", f"{tmp}/hooked", "config", "--unset", key], check=True, env=env)
         assert configs().returncode == 0
+        # A config that does not parse, and a .git that is a file (it can point anywhere), fail the report too.
+        (Path(tmp) / "hooked/.git/config").write_text((Path(tmp) / "hooked/.git/config").read_text() + "[broken\n")
+        result = configs()
+        assert result.returncode != 0 and "hooked/.git/config does not parse" in result.stdout, result
+        subprocess.run(["rm", "-rf", f"{tmp}/hooked"], check=True)
+        os.makedirs(f"{tmp}/gitfile")
+        Path(f"{tmp}/gitfile/.git").write_text("gitdir: /home/someone/else/.git\n")
+        result = configs()
+        assert result.returncode != 0 and "gitfile/.git is not a directory" in result.stdout, result
+        subprocess.run(["rm", "-rf", f"{tmp}/gitfile"], check=True)
+        assert configs().returncode == 0
+
+    check_fetch()
 
     # Make: configure is approval-gated; the probe is a separate target.
     make = (ROOT / "Makefile").read_text()
