@@ -37,12 +37,12 @@ verification_commands:
 evidence: []
 program:
   repo: Homelab/homelab-iac
-  stage: review
+  stage: operational-verification
   agent: task-055-plane (claude-worker session f6ed41bf)
   workspace: /srv/agent-work/task-055-plane
-  branch: worktree-task-055-plane
-  pr: ''
-  ci: none
+  branch: task/task-055-plane
+  pr: direct merge to main (homelab-iac has no pull-request CI)
+  ci: pending
   artifacts: []
   blockers:
   - research report (plane-research) pending
@@ -109,6 +109,8 @@ Commands are fixed when the work is assigned; the release and consumer checks ar
 
 | Check | Result | Reference (commit / output / doc) | Date |
 |-------|--------|-----------------------------------|------|
+| Independent review (review-055) | no blocking; 4 should-fix (anonymous bucket listing, unbounded hook Jobs, bucket Job succeeding on failure, Valkey reachable from any pod) and 4 nits; fixed in 39fdcdb..882f8f8 (bucket without anonymous policy, activeDeadlineSeconds, NetworkPolicies, guide) | review report | 2026-12-04 |
+| Lead verification (integration with main, as claude-worker) | 18 offline tests pass (plane, renovate, argocd, postgresql, dns, edge, authentik, …); check-quality PASS; harness check 0 errors; docs maps not stale; Ansible syntax OK; Traefik runs in kube-system on the pod network and Cilium enforces NetworkPolicy (read-only check) | integrate/task-055 | 2026-12-04 |
 | Offline render and Make targets | PASS | `tests/plane.py` (worker, 2026-12-04) | 2026-12-04 |
 | Deployment, memory measured before and after | not verified | lead: `make plane-deploy` | |
 | First administrator | not verified | operator's step | |
