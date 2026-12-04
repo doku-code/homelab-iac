@@ -227,6 +227,20 @@ def load_items(data: dict) -> ItemsFile:
     return ItemsFile(items=tuple(data["items"]), modules=tuple(data.get("modules", ())))
 
 
+@dataclasses.dataclass(frozen=True)
+class StateGuard:
+    """0.2.0: the guard is an object; SyncOptions.validate refuses anything else."""
+    people_states: tuple = ()
+    event_states: tuple = ()
+    done_state: str = "Done"
+
+    @classmethod
+    def from_dict(cls, data) -> "StateGuard":
+        if not isinstance(data, dict) or set(data) - {"people_states", "event_states", "done_state", "revert_comment"}:
+            raise ValueError("the state guard must be an object with people_states, event_states and done_state")
+        return cls(tuple(data.get("people_states", [])), tuple(data.get("event_states", [])), data.get("done_state", "Done"))
+
+
 @dataclasses.dataclass
 class SyncOptions:
     external_source: str = "doku-plane"
@@ -236,7 +250,7 @@ class SyncOptions:
     owned_modules: tuple = ()
     state_policy: str = "own"
     priority_policy: str = "own"
-    guard: dict | None = None
+    guard: StateGuard | None = None
     remove_relations: bool = False
 
     def owned(self) -> tuple:
@@ -247,8 +261,10 @@ class SyncOptions:
             raise ValueError(f"state_policy {self.state_policy!r}")
         if self.priority_policy not in ("own", "create-only"):
             raise ValueError(f"priority_policy {self.priority_policy!r}")
-        if self.state_policy == "guarded" and not self.guard:
-            raise ValueError("state_policy guarded needs a guard table")
+        if self.state_policy == "guarded" and not isinstance(self.guard, StateGuard):
+            raise ValueError("state_policy guarded needs a state guard (people_states, event_states, done_state)")
+        if self.state_policy != "guarded" and self.guard is not None:
+            raise ValueError("a state guard is used only with state_policy guarded")
         for item in (items.items if items else ()):
             for label in item["labels"]:
                 if not label.startswith(self.owned()):
@@ -312,7 +328,7 @@ def compute_plan(items: ItemsFile, live: dict, options: SyncOptions) -> Plan:
             ops.append({"op": "create_module", "name": module["name"], "fields": module})
         elif current != {k: v for k, v in module.items() if k != "name"}:
             ops.append({"op": "update_module", "name": module["name"], "fields": module})
-    guard = options.guard or {}
+    guard = options.guard or StateGuard()
     for item in items.items:
         current = live["items"].get(item["external_id"])
         if current is None:
@@ -337,11 +353,11 @@ def compute_plan(items: ItemsFile, live: dict, options: SyncOptions) -> Plan:
         if options.state_policy == "own" and state != item["state"]:
             fields["state"] = item["state"]
         elif options.state_policy == "guarded":
-            if state == guard["done_state"] and not item["done_backed"]:
+            if state == guard.done_state and not item["done_backed"]:
                 fields["state"] = item["state"]
                 fields["comment"] = "Done reverted: the Git task is not completed with evidence"
                 drift.append({"kind": "unbacked_done", "external_id": item["external_id"], "reverted_to": item["state"]})
-            elif state in guard["event_states"] and state != item["state"]:
+            elif state in guard.event_states and state != item["state"]:
                 drift.append({"kind": "event_state", "external_id": item["external_id"], "plane": state, "git": item["state"]})
         if fields:
             ops.append({"op": "update", "external_id": item["external_id"], "fields": fields})

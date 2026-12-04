@@ -167,6 +167,7 @@ def reconcile(session: Session, document: dict, policy: dict, *, apply: bool) ->
     the plan's and, with apply, the compare-and-set mismatches found while writing (nothing written for them)."""
     dp = sdk()
     desired = [{k: v for k, v in item.items() if k != "plane"} for item in document["items"]]
+    guard = policy.get("guard")
     try:
         adopted = _adopt_pending(session, document["items"], policy["external_source"], apply=apply)
         items = dp.load_items({"modules": document["modules"], "items": desired})
@@ -176,7 +177,7 @@ def reconcile(session: Session, document: dict, policy: dict, *, apply: bool) ->
             owned_label_groups=tuple(policy.get("owned_label_groups") or ()),
             owned_modules=tuple(m["name"] for m in document["modules"]),
             state_policy=policy["state_policy"], priority_policy=policy["priority_policy"],
-            guard=policy.get("guard"), remove_relations=False)
+            guard=dp.StateGuard.from_dict(guard) if guard is not None else None, remove_relations=False)
         options.validate(items)
         states = dp.ensure_states(session.api, session.project_id, document["states"], dry_run=not apply)
         live = dp.read_live(session.api, session.project_id, items, options)
