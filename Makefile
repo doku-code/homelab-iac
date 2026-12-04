@@ -1432,7 +1432,7 @@ observability-configure:
 # Installs and configures Alloy on every VM of the listed roots (inventories from their OpenTofu outputs). On the
 # observability VM it also runs services/observability/infrastructure.alloy, which asks the switch over SNMPv3,
 # so it runs with the switch's sign-in in the environment:
-#   scripts/secrets.py run /switch -- make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes
+#   scripts/secrets.py run /switch /garage -- make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes
 # OBS_INVENTORY=netbox reads the same hosts from NetBox instead (ansible/inventories/netbox.yml, read-only
 # token, no OpenTofu state needed): scripts/secrets.py run /netbox -- make observability-agents OBS_INVENTORY=netbox …
 # OBS_ANSIBLE_ARGS passes extra arguments to ansible-playbook, e.g. --check.

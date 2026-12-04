@@ -138,6 +138,18 @@ def garage(infra, rules):
         for metric in re.findall(r"\b([a-z_]+)\{", rule["expr"]):
             assert re.fullmatch(keep, metric), f"{rule['alert']}: {metric} is dropped by the keep-list"
     assert next(r for r in garage_rules if r["alert"] == "GarageDown")["labels"]["severity"] == "critical"
+    # /metrics needs Garage's metrics token: the role writes it from the environment (store path /garage) for Alloy
+    # alone, and the scrape sends it; the token is never in Git.
+    block = re.search(r'prometheus.scrape "garage" \{.*?\n\}', infra, re.S).group(0)
+    assert 'type             = "Bearer"' in block and 'credentials_file = "/etc/alloy-garage/metrics-token"' in block
+    tasks = {t["name"]: t for t in yaml.safe_load((ROOT / "ansible/roles/alloy_agent/tasks/main.yml").read_text())}
+    written = tasks["Write Garage's metrics token"]
+    assert written["no_log"] is True and written["ansible.builtin.copy"]["mode"] == "0640" and written["ansible.builtin.copy"]["group"] == "alloy"
+    assert "lookup('ansible.builtin.env', 'GARAGE_METRICS_TOKEN')" in written["ansible.builtin.copy"]["content"]
+    assert all(tasks[n]["when"] == "alloy_agent_infrastructure | bool" for n in (
+        "Require Garage's metrics token for the infrastructure scrape", "Create the directory of Garage's metrics token", "Write Garage's metrics token"))
+    app = yaml.safe_load((ROOT / "services/truenas/apps/garage.yaml").read_text())["values"]["garage"]["additional_envs"]
+    assert {"name": "GARAGE_METRICS_TOKEN", "value": "${GARAGE_METRICS_TOKEN}"} in app, "the same token, set on Garage"
 
 
 def main():

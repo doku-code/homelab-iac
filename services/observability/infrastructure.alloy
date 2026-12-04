@@ -282,14 +282,19 @@ prometheus.relabel "edge" {
 	}
 }
 
-// Garage, the central S3 service (TrueNAS app, TASK-068): its own metrics on the admin port (LAN only, not routed;
-// Garage serves /metrics without a token unless one is configured). Cluster health, the free space of the data and
+// Garage, the central S3 service (TrueNAS app, TASK-068): its own metrics on the admin port (LAN only, not routed),
+// with the metrics token the role writes from the store path /garage. Cluster health, the free space of the data and
 // metadata datasets (their quotas), S3 requests and errors per endpoint, blocks it cannot read; no histogram.
 prometheus.scrape "garage" {
 	targets         = [{"__address__" = "192.168.0.13:30190", "instance" = "garage"}]
 	job_name        = "garage"
 	scrape_interval = "60s"
 	forward_to      = [prometheus.relabel.garage.receiver]
+
+	authorization {
+		type             = "Bearer"
+		credentials_file = "/etc/alloy-garage/metrics-token"
+	}
 }
 
 prometheus.relabel "garage" {
