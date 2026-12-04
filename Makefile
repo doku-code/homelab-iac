@@ -810,16 +810,22 @@ disposable-vm-list:
 # ─────────────────────────────────────────────
 DOKU_PLANE ?= $(VENV)/bin/doku-plane
 PLANE_SYNC := $(VENV)/bin/python scripts/plane-sync.py
-PLANE_URL ?= https://plane.doku-lab.net
-PLANE_WORKSPACE ?= homelab-iac
-PLANE_PROJECT ?= HOMEL
+# := not ?=: doku-plane itself reads PLANE_URL and PLANE_WORKSPACE, so a value left exported in the shell must not
+# retarget a run; a command-line override (make … PLANE_PROJECT=X) still applies.
+PLANE_URL := https://plane.doku-lab.net
+PLANE_WORKSPACE := homelab-iac
+PLANE_PROJECT := HOMEL
+# Fixed forever after the first apply: it is how the sync recognises its items (namespaced by repository).
+PLANE_SYNC_SOURCE := homelab-iac/tasks
 PLANE_SYNC_ITEMS := .local/plane-sync/items.json
+# plane-sync-items writes here, never the file a locked plan or apply is reading.
+PLANE_SYNC_PREVIEW := .local/plane-sync/preview.json
 PLANE_SYNC_LOCK := .local/plane-sync.lock
 PLANE_SYNC_LOCK_WAIT ?= 300
 # Operator input reaches the recipes only as quoted environment variables, checked whole by bash before use.
 export PLANE_URL PLANE_WORKSPACE PLANE_PROJECT PLANE_SYNC_LOCK_WAIT
 PLANE_SYNC_FLAGS := --items $(PLANE_SYNC_ITEMS) --url "$$PLANE_URL" --workspace "$$PLANE_WORKSPACE" \
-	--project "$$PLANE_PROJECT" --external-source tasks --owned-label-prefix repo: --owned-label-prefix stage: \
+	--project "$$PLANE_PROJECT" --external-source $(PLANE_SYNC_SOURCE) --owned-label-prefix repo: --owned-label-prefix stage: \
 	--owned-label-prefix milestone: --state-policy own --create-labels
 # $(1): plan or apply. The lock (fd 9, inherited) is held from writing the items file to the end of doku-plane.
 define PLANE_SYNC_RUN
@@ -840,10 +846,11 @@ endef
 plane-sync-check:
 	$(VENV)/bin/python tests/plane-sync.py
 
-# Offline: write the items file; prints the item count and the state and label distribution.
+# Offline: write a preview of the items file (not the one plan and apply use, so no lock); prints the item count
+# and the state and label distribution.
 plane-sync-items:
-	@mkdir -p $(dir $(PLANE_SYNC_ITEMS))
-	$(PLANE_SYNC) --output $(PLANE_SYNC_ITEMS)
+	@mkdir -p $(dir $(PLANE_SYNC_PREVIEW))
+	$(PLANE_SYNC) --output $(PLANE_SYNC_PREVIEW)
 
 # Read-only against Plane: the operations an apply would run, as JSON.
 plane-sync-plan:
