@@ -16,6 +16,7 @@ editor: markdown
 | Document | Status | Summary |
 |----------|--------|---------|
 | [Charcoal Titanium](/docs/guides/charcoal-titanium-the-shared-design-system-and-each-service) | current | The design tokens, the preview, what each service takes from them and how, how to change, deploy and undo a theme. |
+| [Disposable VM](/docs/guides/disposable-vm) | current | How make disposable-vm-up\|down\|list\|check claim a NetBox slot, plan and guard one VM, apply, configure and verify it, and remove it again; exit codes, state, guards and recovery. |
 | [Engineering orchestration](/docs/guides/engineering-orchestration) | current | How the lead Claude Code session delegates, isolates and tracks work across repositories, how many agents run at once, what a worker may touch, and how a resumed session reconciles state. |
 | [Home Assistant](/docs/guides/home-assistant-the-vm-first-sign-in-devices-backups-and-rest) | current | Operate home-assistant-01: how it was built, the owner's steps, the Matter-first smart home (Govee bulbs by native Matter, Home Assistant the only controller), backups and restore |
 | [Media services on pve-infra](/docs/guides/media-stack) | current | What runs where, how a request travels, how the NAS is protected, and how to operate, test, back up and restore the media services. |
