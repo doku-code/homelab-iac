@@ -485,7 +485,7 @@ class Workflow:
         return digest
 
     def lease_entry(self, name):
-        """NetBox's view of one slot (`lease show`). Any failure stops the run: with doku-netbox 0.2.0, exit 2 is a
+        """NetBox's view of one slot (`lease show`). Any failure stops the run: since doku-netbox 0.2.0, exit 2 is a
         configuration or usage error, never a missing command, so there is no fallback."""
         code, out = self.netbox("lease", "show", name)
         if code != 0:

@@ -961,7 +961,7 @@ def package():
     import doku_netbox.apply
     text = (ROOT / "requirements-doku.txt").read_text()
     pins = dict(re.findall(r"^(doku-[a-z]+)==(\S+) \\\n\s+--hash=sha256:[0-9a-f]{64} \\\n\s+--hash=sha256:[0-9a-f]{64}$", text, re.M))
-    assert pins.get("doku-netbox") == "0.2.0" and importlib.metadata.version("doku-netbox") == pins["doku-netbox"]
+    assert pins.get("doku-netbox") == "0.2.1" and importlib.metadata.version("doku-netbox") == pins["doku-netbox"]
     options = [line.split()[0] for line in text.splitlines() if line.startswith("--")]
     assert options == ["--index-url"] and "doku-netbox" not in (ROOT / "requirements-controller.txt").read_text(), "the Forgejo index only"
     assert (sync.compute_plan.__module__, sync.apply_plan.__module__, sync.allocation_check.__module__, sync.NetBox.__module__, sync.discover.__code__.co_names) \

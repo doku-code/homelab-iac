@@ -359,7 +359,7 @@ class World:
         raise AssertionError(args)
 
     def with_state(self, entry):
-        # As doku-netbox 0.2.0: a lease past its expiry reports "expired" with the same lease id.
+        # As doku-netbox (since 0.2.0): a lease past its expiry reports "expired" with the same lease id.
         return {**entry, "state": "expired" if entry["expires"] < self.now_iso else "leased"}
 
     def tofu(self, args, env):
@@ -506,7 +506,7 @@ def test_up_and_down():
         assert w.clock.now >= 1000 + 2 * dv.SCRAPE_INTERVAL, "two scrape intervals before the staleness check"
         assert_secrets_contained(w)
 
-    # `lease show` failing (exit 2 is a configuration or usage error with doku-netbox 0.2.0): no fallback, nothing
+    # `lease show` failing (exit 2 is a configuration or usage error since doku-netbox 0.2.0): no fallback, nothing
     # applied, the lease released; on down, the VM stays.
     for show_code, code in ((2, dv.EXIT_ERROR), (1, dv.EXIT_ERROR), (3, dv.EXIT_CONFLICT)):
         with world() as w:

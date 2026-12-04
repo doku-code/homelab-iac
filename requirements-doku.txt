@@ -16,6 +16,6 @@ doku-plane==0.1.0 \
     --hash=sha256:aeb79bbeae015e4bf757acc690af924f13be97a23c8e07682fc55d72e6bc1128 \
     --hash=sha256:c5b5ad71e7dae170db3191cdda6e2e6766366f8c7e350134f523860a8c0d8f88
 
-doku-netbox==0.2.0 \
-    --hash=sha256:6e14892d504d69053c2e239f8538282edf304fb5d13d9f89facabc4c6862a86d \
-    --hash=sha256:b5d1fde7d3bbdb00b3c7a2d9488dbb1ea51a490d421a74da7bf01b66727f6b45
+doku-netbox==0.2.1 \
+    --hash=sha256:79ed59c2c024695ee393a3f26f2b1755dbbbb396d5cf64a9dd48a87126c27afd \
+    --hash=sha256:09e9cbf51a74984dcf3b3318a34f075950b88d6de056b3ca8ad8943ca059f41c
