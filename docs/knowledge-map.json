@@ -1218,6 +1218,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-proxmox-installation-media",
+          "field": "related"
+        },
+        {
           "from": "INV-new-proxmox-cluster-inventory",
           "field": "related"
         },
@@ -2239,6 +2243,10 @@
         },
         {
           "from": "GUIDE-plane",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-proxmox-installation-media",
           "field": "related"
         },
         {
@@ -4806,6 +4814,69 @@
       ]
     },
     {
+      "id": "GUIDE-proxmox-installation-media",
+      "title": "Proxmox installation media on the shared storage media",
+      "summary": "The NFS storage media on the NAS holds every ISO, template and import image once; registration, adding images, audit and consolidation, NAS outages, the lead's checklist",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [
+        "terraform/stacks/pve-media",
+        "terraform/modules/media-datastore",
+        "scripts/media-audit.py",
+        "scripts/haos-image.sh",
+        "scripts/disposable-vm.py"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/proxmox-installation-media.md",
+      "tags": [
+        "guide",
+        "proxmox",
+        "storage",
+        "truenas"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Proxmox installation media on the shared storage `media`",
+        "What is where",
+        "Registration",
+        "Adding an image",
+        "Audit: where images are downloaded or referenced in the repository (2026-12-04)",
+        "Live roots: migration notes for the lead",
+        "Consolidating node-local copies",
+        "When the NAS is down",
+        "Failure domain",
+        "Checklist for the lead (in order)"
+      ],
+      "relations": {
+        "related": [
+          "TASK-067",
+          "TASK-065",
+          "ADR-012",
+          "ADR-021",
+          "GUIDE-truenas-metrics-alerts-and-apps-as-files",
+          "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file"
+        ],
+        "source_paths": [
+          "terraform/stacks/pve-media",
+          "terraform/modules/media-datastore",
+          "scripts/media-audit.py",
+          "scripts/haos-image.sh",
+          "scripts/disposable-vm.py"
+        ]
+      },
+      "backrefs": []
+    },
+    {
       "id": "GUIDE-truenas-metrics-alerts-and-apps-as-files",
       "title": "TrueNAS: metrics, alerts, apps and storage as files",
       "summary": "How the NAS is watched, and how its apps and its datasets, zvols and NFS shares are described, compared and applied from the repository",
@@ -4844,7 +4915,12 @@
           "TASK-065"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "GUIDE-proxmox-installation-media",
+          "field": "related"
+        }
+      ]
     },
     {
       "id": "INV-legacy-inventory",
@@ -7179,6 +7255,10 @@
           "field": "related"
         },
         {
+          "from": "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
+          "field": "related_milestones"
+        },
+        {
           "from": "REF-helm-charts-bundled-data-services",
           "field": "related_milestones"
         },
@@ -7229,6 +7309,61 @@
         {
           "from": "TASK-076",
           "field": "milestone"
+        }
+      ]
+    },
+    {
+      "id": "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
+      "title": "bpg/proxmox 0.112.0: NFS storage, download_file and datastores on Proxmox VE 9.2",
+      "summary": "proxmox_storage_nfs, proxmox_download_file and proxmox_datastores in provider 0.112.0, their replacement and checksum behaviour, mock limits, and the Proxmox privileges they need",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "api-reference",
+      "status": "current",
+      "path": "docs/reference/external/bpg-proxmox-0-112-shared-nfs-storage-and-download-file.md",
+      "tags": [
+        "reference",
+        "external",
+        "proxmox",
+        "opentofu",
+        "storage"
+      ],
+      "component": null,
+      "technology": "bpg/proxmox OpenTofu provider, Proxmox VE storage API",
+      "priority": null,
+      "milestone": null,
+      "source": "provider schema (`tofu providers schema -json` of 0.112.0), mocked tofu test runs in terraform/stacks/pve-media (2026-12-04); Proxmox privileges from the PVE API's permission rules as known to the author, not yet checked against the cluster",
+      "version": "bpg/proxmox 0.112.0 (the version pinned by every root); Proxmox VE 9.2; OpenTofu 1.13.9",
+      "headings": [
+        "bpg/proxmox 0.112.0: NFS storage, download_file and datastores",
+        "Purpose",
+        "Endpoint or function",
+        "Parameters",
+        "Request",
+        "Response",
+        "Usage example",
+        "Known limitations",
+        "Proxmox privileges (to verify with `/access/permissions` before the first apply)",
+        "Verification",
+        "Sources"
+      ],
+      "relations": {
+        "related_tasks": [
+          "TASK-067"
+        ],
+        "related_milestones": [
+          "M023"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-proxmox-installation-media",
+          "field": "related"
         }
       ]
     },
@@ -12048,6 +12183,10 @@
       },
       "backrefs": [
         {
+          "from": "GUIDE-proxmox-installation-media",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-truenas-metrics-alerts-and-apps-as-files",
           "field": "related"
         },
@@ -12174,7 +12313,15 @@
       },
       "backrefs": [
         {
+          "from": "GUIDE-proxmox-installation-media",
+          "field": "related"
+        },
+        {
           "from": "M023",
+          "field": "related_tasks"
+        },
+        {
+          "from": "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
           "field": "related_tasks"
         }
       ]
@@ -12763,6 +12910,7 @@
   ],
   "by_type": {
     "api-reference": [
+      "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll"
     ],
@@ -12818,6 +12966,7 @@
       "GUIDE-media-stack",
       "GUIDE-plane",
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
+      "GUIDE-proxmox-installation-media",
       "GUIDE-truenas-metrics-alerts-and-apps-as-files"
     ],
     "investigation": [
@@ -13153,6 +13302,7 @@
       "TASK-021"
     ],
     "external": [
+      "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
       "REF-helm-charts-bundled-data-services",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
@@ -13198,6 +13348,7 @@
       "GUIDE-media-stack",
       "GUIDE-plane",
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
+      "GUIDE-proxmox-installation-media",
       "GUIDE-truenas-metrics-alerts-and-apps-as-files"
     ],
     "handoff": [
@@ -13404,6 +13555,7 @@
       "ADR-003",
       "GUIDE-disposable-vm",
       "GUIDE-map-deployment",
+      "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
       "TASK-006",
       "TASK-008",
       "TASK-014",
@@ -13525,10 +13677,12 @@
       "ADR-010",
       "ADR-020",
       "GUIDE-map-infrastructure",
+      "GUIDE-proxmox-installation-media",
       "INV-new-proxmox-cluster-inventory",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte",
       "M015",
+      "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
       "TASK-002",
       "TASK-013",
       "TASK-021",
@@ -13574,6 +13728,7 @@
     ],
     "reference": [
       "DOC-infrastructure-inventory",
+      "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
       "REF-helm-charts-bundled-data-services",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
@@ -13661,8 +13816,10 @@
     ],
     "storage": [
       "ADR-012",
+      "GUIDE-proxmox-installation-media",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "M023",
+      "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
       "TASK-017"
     ],
     "strategy": [
@@ -13682,6 +13839,7 @@
     ],
     "truenas": [
       "ADR-012",
+      "GUIDE-proxmox-installation-media",
       "M023",
       "REF-helm-charts-bundled-data-services",
       "TASK-037"
