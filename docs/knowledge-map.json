@@ -437,6 +437,10 @@
           "field": "related"
         },
         {
+          "from": "ADR-022",
+          "field": "related"
+        },
+        {
           "from": "ARCH-dokulab-program",
           "field": "related_decisions"
         },
@@ -446,6 +450,10 @@
         },
         {
           "from": "GUIDE-disposable-vm",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-plane",
           "field": "related"
         },
         {
@@ -2246,7 +2254,7 @@
     {
       "id": "ADR-022",
       "title": "Plane owns the work state of program tasks; Git keeps their definition (proposal)",
-      "summary": "Proposal: Plane owns the work state of program tasks (sync with create-only state); tasks/ keeps definition, evidence and the program block.",
+      "summary": "Proposal: Plane owns the work state of program tasks under a guard (people plan, events move work, Git backs Done); tasks/ keeps definition and evidence.",
       "importance": 3,
       "lifecycle": "active",
       "topics": [],
@@ -2277,9 +2285,11 @@
       ],
       "relations": {
         "related": [
+          "ADR-005",
           "ADR-021",
           "ARCH-dokulab-program",
-          "GUIDE-plane"
+          "GUIDE-plane",
+          "GUIDE-engineering-orchestration"
         ],
         "related_tasks": [
           "TASK-055",
@@ -2287,6 +2297,14 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "GUIDE-engineering-orchestration",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-plane",
+          "field": "related"
+        },
         {
           "from": "TASK-056",
           "field": "related_decisions"
@@ -3302,7 +3320,9 @@
         ".claude/worker-settings.json",
         "scripts/agent-worker.sh",
         "ansible/roles/agent_worker",
-        "scripts/program-board.py"
+        "scripts/program-board.py",
+        "scripts/plane-board.py",
+        "scripts/plane-task.py"
       ],
       "last_verified": "2026-12-04",
       "review_after": null,
@@ -3337,8 +3357,11 @@
           "M016",
           "TASK-047",
           "TASK-048",
+          "TASK-056",
           "GUIDE-handoff",
+          "GUIDE-plane",
           "ADR-021",
+          "ADR-022",
           "ARCH-dokulab-program"
         ],
         "source_paths": [
@@ -3347,7 +3370,9 @@
           ".claude/worker-settings.json",
           "scripts/agent-worker.sh",
           "ansible/roles/agent_worker",
-          "scripts/program-board.py"
+          "scripts/program-board.py",
+          "scripts/plane-board.py",
+          "scripts/plane-task.py"
         ]
       },
       "backrefs": [
@@ -3356,7 +3381,15 @@
           "field": "related"
         },
         {
+          "from": "ADR-022",
+          "field": "related"
+        },
+        {
           "from": "ARCH-dokulab-program",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-plane",
           "field": "related"
         },
         {
@@ -4208,13 +4241,16 @@
     {
       "id": "GUIDE-plane",
       "title": "Plane Community Edition on k3s: deployment, sign-in, backups and operation",
-      "summary": "How Plane CE runs in k3s (chart plane-ce, shared PostgreSQL, bundled Valkey, RabbitMQ and MinIO), its deployment, local accounts, backups, and the one-way sync of the program tasks.",
+      "summary": "Plane CE in k3s (chart, shared PostgreSQL, Valkey, RabbitMQ, MinIO): deployment, sign-in, backups, and the program's board: states, ownership, reconciliation, events, recovery.",
       "importance": 3,
       "lifecycle": "active",
       "topics": [
         "plane",
         "project-management",
         "program-sync",
+        "orchestration",
+        "reconciliation",
+        "windmill",
         "postgresql",
         "minio",
         "rabbitmq",
@@ -4226,7 +4262,12 @@
       "source_paths": [
         "services/plane",
         "scripts/plane-sync.py",
+        "scripts/plane_api.py",
+        "scripts/plane-board.py",
+        "scripts/plane-task.py",
+        "windmill/f/plane",
         "tests/plane-sync.py",
+        "tests/plane-orchestration.py",
         "services/plane/access.yaml",
         "services/plane/redirects.yaml",
         "services/plane/patches/signup.yaml",
@@ -4261,6 +4302,14 @@
         "Deployment",
         "Backups",
         "Program tasks in Plane",
+        "What is published",
+        "States",
+        "Ownership",
+        "Reconciliation",
+        "Scheduled reconciliation (Windmill)",
+        "Board",
+        "Events",
+        "Outage and recovery",
         "Troubleshooting: blank admin page",
         "Operating notes"
       ],
@@ -4268,16 +4317,24 @@
         "related": [
           "TASK-055",
           "TASK-056",
+          "ADR-005",
           "ADR-011",
           "ADR-012",
           "ADR-015",
           "ADR-017",
-          "ADR-021"
+          "ADR-021",
+          "ADR-022",
+          "GUIDE-engineering-orchestration"
         ],
         "source_paths": [
           "services/plane",
           "scripts/plane-sync.py",
+          "scripts/plane_api.py",
+          "scripts/plane-board.py",
+          "scripts/plane-task.py",
+          "windmill/f/plane",
           "tests/plane-sync.py",
+          "tests/plane-orchestration.py",
           "services/plane/access.yaml",
           "services/plane/redirects.yaml",
           "services/plane/patches/signup.yaml",
@@ -4290,6 +4347,10 @@
       "backrefs": [
         {
           "from": "ADR-022",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-engineering-orchestration",
           "field": "related"
         }
       ]
@@ -10805,6 +10866,10 @@
         {
           "from": "ADR-022",
           "field": "related_tasks"
+        },
+        {
+          "from": "GUIDE-engineering-orchestration",
+          "field": "related"
         },
         {
           "from": "GUIDE-plane",

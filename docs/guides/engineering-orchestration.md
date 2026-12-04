@@ -10,8 +10,8 @@ updated: 2026-12-04
 last_verified: 2026-12-04
 tags: [guide, agents, orchestration, claude-code]
 topics: [orchestration, delegation, subagents, background-sessions, worktrees, backlog, session-recovery]
-source_paths: [CLAUDE.md, .claude/settings.json, .claude/worker-settings.json, scripts/agent-worker.sh, ansible/roles/agent_worker, scripts/program-board.py]
-related: [M016, TASK-047, TASK-048, GUIDE-handoff, ADR-021, ARCH-dokulab-program]
+source_paths: [CLAUDE.md, .claude/settings.json, .claude/worker-settings.json, scripts/agent-worker.sh, ansible/roles/agent_worker, scripts/program-board.py, scripts/plane-board.py, scripts/plane-task.py]
+related: [M016, TASK-047, TASK-048, TASK-056, GUIDE-handoff, GUIDE-plane, ADR-021, ADR-022, ARCH-dokulab-program]
 ---
 
 # Engineering orchestration
@@ -72,6 +72,8 @@ program:
                                # consumer-integration | operational-verification | done
   agent: sdk-tofu              # worker or subagent name, "lead", or empty
   workspace: .claude/worktrees/task-048-sdk-tofu
+  workstream: Automation SDK   # optional; Infrastructure | Automation SDK | Engineering Platform | Operational
+                               # Workflows | Observability | Security and Recovery | Experiments | Home Services
   branch: task/TASK-048-sdk-tofu
   pr: ""                       # "<repo>#<number>" once opened (no URLs: documents carry no hostnames)
   ci: none                     # none | pending | passed | failed, optionally followed by the run number
@@ -92,8 +94,12 @@ program:
   (`tests/program-board.py`, part of the offline tests).
 - Checkpoints: the assigned agent reports progress to the lead; **the lead** writes the checkpoint into the task
   body (what is done, what is next, branch head commit). Workers do not edit tasks.
-- Plane Community Edition becomes the operational interface once deployed and integrated; until a decision
-  says otherwise, `tasks/` stays authoritative and Plane mirrors it. No Forgejo Kanban synchronization.
+- Plane is the operational interface: the board the lead reads before assigning (`make plane-board`), fed by
+  the reconciliation from `tasks/` and by the lead's events ([Plane guide](plane.md#program-tasks-in-plane)).
+  `tasks/` stays the record (definition, evidence, completion); who owns the state is ADR-022's switch
+  (`PLANE_OWNERSHIP`, `git` until it is accepted). An optional `workstream` key in the program block names the
+  task's workstream (one of the eight in the guide); a task without one is not yet triaged. No Forgejo Kanban
+  synchronization.
 
 ## Assigning work
 
@@ -101,9 +107,14 @@ A brief is the worker's only context. It states: the task id and goal, the repos
 directories it may touch, acceptance criteria, the verification commands, what not to do (no task edits, no
 network calls to homelab services, no credentials), and the report format (changed files, tests and observed
 results, open points). It names the commit convention: Conventional Commits, no co-author trailer. Record
-`agent`, `workspace`, `branch` and `stage` in the task before `start`.
+`agent`, `workspace`, `branch` and `stage` in the task before `start`. Assign only an item the board lists as
+Ready.
 
-- `start` launches `claude --bg --name <slug> --permission-mode auto` as the worker in its clone.
+- `start <slug> <brief> --task TASK-x` launches `claude --bg --name <slug> --permission-mode auto` as the worker
+  in its clone and moves the Plane item to Implementation with the label `agent:<slug>` (`plane-task.py assign`);
+  `stop|remove <slug> --task TASK-x` removes the label (`release`). The lead sends the later events itself:
+  `scripts/plane-task.py review|ci|integrate|blocked|done TASK-x …`. A Plane failure never fails the worker
+  command: the event is queued and replayed with the next one.
 - `send <slug> "<message>"` continues an idle worker's session with a follow-up (a resumed background session is
   a new session under the same name).
 - `logs <slug>` shows recent output; `list` lists the worker's sessions with status (busy, waiting, idle).
@@ -117,16 +128,23 @@ results, open points). It names the commit convention: Conventional Commits, no 
 
 At the start of a resumed lead session (after compaction, a usage limit, a terminal or VM restart):
 
-1. Read `harness status` (injected), `docs/handoff.md` and this guide; run `make program-board`.
+1. Read `harness status` (injected), `docs/handoff.md` and this guide; run `make program-board` and
+   `make plane-board`. The board compares Plane with `scripts/agent-worker.sh list` and reports ready work,
+   in-flight work and drift (exit 3): an Implementation item without a busy session, an `agent:` label without a
+   session, a session without an item, an unbacked Done, a person's change since the last run, queued events.
+   If Plane is down, continue from `tasks/` and the sessions; events queue and are replayed later.
 2. List what is actually running: `ListAgents` and `scripts/agent-worker.sh list`. Subagents of a previous lead
-   process are gone; worker sessions survive a lead restart but not a VM restart; their clones survive both.
+   process are gone; worker sessions survive a lead restart but not a VM restart; their clones survive both. An
+   item whose agent's session is gone is never re-assigned automatically: decide, then `release` or re-`start`
+   with `--task`.
 3. For each open task with an `agent`: compare the record with reality. A live worker: message it for a status
    line (`send`). A finished or dead one: read `logs <slug>` and its clone (`fetch <slug>`, then
    `git log HEAD..worker/<slug>`). Resume a stopped worker with `send` (resumes its session); if it cannot be
    restored, `start` a new session in the same clone from the task's brief and last checkpoint.
 4. Verify every claimed result yourself: commits on the branch, CI run state in Forgejo, published packages,
    deployments (read-only checks). Nothing initiated before the interruption counts as done until observed.
-5. Update the tasks' `program` blocks and checkpoints, then schedule ready work within the four slots.
+5. Update the tasks' `program` blocks and checkpoints, replay queued events (`make plane-task-replay`), then
+   schedule Ready work from the board within the four slots (`start … --task TASK-x`).
 
 ## Security boundaries
 

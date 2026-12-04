@@ -1,16 +1,16 @@
 ---
 id: GUIDE-plane
 title: "Plane Community Edition on k3s: deployment, sign-in, backups and operation"
-summary: "How Plane CE runs in k3s (chart plane-ce, shared PostgreSQL, bundled Valkey, RabbitMQ and MinIO), its deployment, local accounts, backups, and the one-way sync of the program tasks."
+summary: "Plane CE in k3s (chart, shared PostgreSQL, Valkey, RabbitMQ, MinIO): deployment, sign-in, backups, and the program's board: states, ownership, reconciliation, events, recovery."
 type: guide
 status: current
 importance: 3
 created: 2026-12-04
 updated: 2026-12-04
 tags: [guide, plane, k3s, argocd]
-topics: [plane, project-management, program-sync, postgresql, minio, rabbitmq, valkey, backup, authentik]
-source_paths: [services/plane, scripts/plane-sync.py, tests/plane-sync.py, services/plane/access.yaml, services/plane/redirects.yaml, services/plane/patches/signup.yaml, services/argocd/apps/plane.yaml, ansible/vars/postgresql-apps.yml, ansible/vars/dns.yml, tests/plane.py]
-related: [TASK-055, TASK-056, ADR-011, ADR-012, ADR-015, ADR-017, ADR-021]
+topics: [plane, project-management, program-sync, orchestration, reconciliation, windmill, postgresql, minio, rabbitmq, valkey, backup, authentik]
+source_paths: [services/plane, scripts/plane-sync.py, scripts/plane_api.py, scripts/plane-board.py, scripts/plane-task.py, windmill/f/plane, tests/plane-sync.py, tests/plane-orchestration.py, services/plane/access.yaml, services/plane/redirects.yaml, services/plane/patches/signup.yaml, services/argocd/apps/plane.yaml, ansible/vars/postgresql-apps.yml, ansible/vars/dns.yml, tests/plane.py]
+related: [TASK-055, TASK-056, ADR-005, ADR-011, ADR-012, ADR-015, ADR-017, ADR-021, ADR-022, GUIDE-engineering-orchestration]
 ---
 
 # Plane Community Edition on k3s
@@ -160,76 +160,210 @@ dump taken on a database host or an allowed client (above).
 
 ## Program tasks in Plane
 
-The program's tasks are mirrored one way into the project **Homelab-IaC** (identifier `HOMEL`, workspace
-`homelab-iac`) by `scripts/plane-sync.py` and the pinned package `doku-plane` 0.1.0 (`requirements-doku.txt`;
-its README documents the items file, the flags and the exit codes). `tasks/` stays the authoritative registry
-(TASK-056); Plane is a view people can also work in.
+Plane is the operational interface of the engineering program: the board people and the lead read, where planning
+decisions are taken. `tasks/` stays the record: definition, evidence and completion
+([ADR-022](../decisions/ADR-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d.md), proposed).
+Everything lives in the one project **HOMEL** of workspace `homelab-iac` (to be renamed "DokuLab Engineering" by
+the operator; the identifier HOMEL and the item ids stay).
 
-**What is published**: every `tasks/TASK-*.md` whose frontmatter has a `program` block, one work item each,
-identified by external source `homelab-iac/tasks` and external id = the task id (never by title, so a renamed task
-is an update). The external source is how the sync recognises its items: it never changes after the first apply
-(another value would create every item again). Tasks without a program block, or with `program: null` (as on the
-program board), are skipped: they predate the program and carry no repository or stage, and
-since the sync never deletes, publishing them would leave items in Plane that no later decision could take back.
-Adding a program block to a task publishes it on the next apply.
+| Piece | What it does |
+|---|---|
+| `scripts/plane-sync.py` | Derives the desired document from `tasks/` and `milestones/` (offline) and `reconcile`s Plane with it |
+| `scripts/plane-board.py`, `make plane-board` | Reads the board against the worker sessions: ready work, in-flight work, drift |
+| `scripts/plane-task.py` | Sends the orchestration events (assign, review, ci, integrate, blocked, release, done) |
+| `scripts/agent-worker.sh … --task TASK-x` | Sends `assign` on `start` and `release` on `stop` and `remove` |
+| `windmill/f/plane/reconcile.py` and its schedule | The reconciliation every 15 minutes (committed disabled) |
+| `scripts/plane_api.py` | The only module that calls the `doku-plane` SDK (0.2.0 interface) |
 
-| Work item field | From the task |
+The live targets need `doku-plane` 0.2.0 (TASK-063); until it is pinned in `requirements-doku.txt` they stop with
+"doku-plane 0.2.0 or newer is required". The offline tests use a fake SDK (`tests/fixtures/fake-doku-plane`).
+
+### What is published
+
+Every `tasks/TASK-*.md` whose frontmatter has a `program` block becomes one work item, identified by external
+source `homelab-iac/tasks` and external id = the task id (never by title). The external source never changes after
+the first apply. Tasks without a program block, or with `program: null`, are skipped. Nothing is ever deleted: a
+task that loses its program block is reported as orphaned.
+
+| Work item field | From Git |
 |---|---|
 | Title | `title` |
-| Description | `summary`, then a link to the task file on Forgejo (`main`), then a *Metadata* list of the program block: repo, stage, agent, branch, pr, ci, artifacts, blockers, authorization (empty values left out; `workspace` is a local path and is not published) |
-| State | from `status` (table below) |
+| Description | `summary`, a link to the task file on Forgejo (`main`), a *Metadata* list of the program block (repo, stage, agent, branch, pr, ci, artifacts, blockers, authorization; `workspace` is a local path and is left out) |
+| State | the state table below |
 | Priority | `critical` → urgent, `high` → high, `medium` → medium, `low` → low |
-| Labels | `repo:<name>` for each repository of `program.repo` (the last path segment, lower case: `doku-automation/doku-plane-sdk + Homelab/homelab-iac` → `repo:doku-plane-sdk`, `repo:homelab-iac`), `stage:<program.stage>`, `milestone:<milestone>` |
-| Blocked by | `depends_on`, only the ids that are themselves published |
+| Labels | `repo:<name>` per repository of `program.repo` (last path segment, lower case), `milestone:<id>` per milestone, `workstream/<name>` from `program.workstream` |
+| Modules | one per `milestones/M*.md`, named `<id> <title>`; the item joins the module of `milestone` and of every `related_milestones` entry |
+| Blocked by | `depends_on`, only ids that are themselves published |
 
-| `status` | `program.stage` | Plane state |
+**Modules** are created and updated from the milestone files: `planned` → planned, `active` → in-progress,
+`blocked` → paused, `completed` → completed, `cancelled` → cancelled; the description links to the file.
+Membership is managed only inside these modules; modules people create are never touched.
+
+**Workstreams** are the label group `workstream` with one child label per workstream a task uses:
+Infrastructure, Automation SDK, Engineering Platform, Operational Workflows, Observability, Security and Recovery,
+Experiments, Home Services. A task names exactly one in `program.workstream`, spelled exactly so
+(`make program-board-check` rejects anything else). A task without one is not yet triaged.
+
+**`stage:` labels are retired**: the state carries the stage. Leftover `stage:` labels are reported
+(`stale_labels` in the reconciliation, a note on the board) and never removed by the sync; the lead removes them.
+
+### States
+
+| State | Group | Git derives it when | Set in Plane by |
+|---|---|---|---|
+| Backlog | backlog | status planned (or in-progress at stage planned) and a dependency open or no workstream yet | people |
+| Ready | unstarted | as Backlog, but every `depends_on` completed and a workstream set: assignable | people |
+| Blocked / Waiting for Approval | unstarted | status blocked, or `program.blockers` non-empty with no `program.agent` | people, `blocked` event |
+| Implementation | started | stage implementation | `assign` event |
+| Review | started | stage review | `review` event |
+| Waiting for CI | started | stage ci | `ci` event |
+| Integration / Operational Verification | started | stage publication, consumer-integration or operational-verification | `integrate` event |
+| Done | completed | status completed (stage done) | `done` event, only if Git backs it |
+| Cancelled | cancelled | status cancelled | people |
+
+A task is **done-backed** when its status is completed and `harness check` is clean. Contradictory pairs fail
+closed: planned admits stage planned; in-progress every stage but done; blocked every stage but planned and done;
+completed only done; cancelled every stage but done. An unknown status, stage, priority, workstream, repository
+name or milestone, a milestone without a file, a contradictory pair or a value of the wrong type is an error line
+naming the task: nothing is sent, exit 1, never a silent default.
+
+The reconciliation ensures the states: Todo is renamed Ready and In Progress is renamed Implementation in place
+(their ids, and so every item's state, are kept); the others are created.
+
+### Ownership
+
+`PLANE_OWNERSHIP` (the Make variable, `--ownership`, the schedule's `ownership` argument) selects who owns state
+and priority. **`git`** is the default until ADR-022 is accepted: every apply sets state and priority from Git, as
+before. **`plane`** applies this field ownership:
+
+| Field | Owner | Rule under `plane` |
 |---|---|---|
-| planned | any | Todo |
-| in-progress | planned | Todo (in the program, its work not started) |
-| in-progress | any other | In Progress |
-| blocked | any | In Progress (the reason is in *blockers* and the relations) |
-| completed | done | Done |
-| cancelled | any but done | Cancelled |
+| title, description | Git | overwritten from Git; a Plane edit is restored |
+| labels `repo:*`, `milestone:*`, `workstream/*` | Git | set from Git; other labels are never touched |
+| membership in the milestone modules | Git | added and removed only inside those modules |
+| blocked-by relations | Git | added; a relation Git no longer has is reported (`stale_relation`), never removed |
+| external source and id | Git | identity, never changed |
+| priority | Plane | set from Git only when the item is created |
+| cycle, dates, human assignees | Plane | never written |
+| `agent:*` labels | orchestrator | one per active worker session, set by the events |
+| state | shared, guarded | the guard below |
+| comments with the event marker | orchestrator | append-only evidence of each event |
+| other comments, labels, attachments | Plane | never touched |
 
-**Contradictions fail closed.** Each status admits only these stages; any other pair is an error:
+The guard: people may set Backlog, Ready, Blocked / Waiting for Approval and Cancelled at any time; these are
+planning decisions the orchestrator consumes (only Ready is assignable; Cancelled stops the work and the lead
+records the cancellation in Git). Implementation, Review, Waiting for CI and Integration are set by events; a
+person who sets one is reported as drift, not reverted (a person may be doing the work). **A Done that Git does
+not back is reverted** to the state Git derives, with a comment: the only state the sync overwrites against a
+person. Under `plane` a reconciliation refuses to run while `harness check` is not clean, since every Done would
+then look unbacked; under `git` it runs.
 
-| `status` | admitted `program.stage` | why |
-|---|---|---|
-| planned | planned | not started, so no stage past planned |
-| in-progress | every stage but done | planned = assigned, program work not started yet |
-| blocked | every stage but planned and done | blocked means work started and stopped |
-| completed | done | |
-| cancelled | every stage but done | stopped short of delivery |
+Every state or priority write is **compare-and-set**: the writer reads the item, checks that the field still holds
+the value it expects and that `updated_at` has not moved, writes, and reads back. On a mismatch nothing is written
+and a `conflict` is reported with both values.
 
-An unknown status, stage, priority, repository name or milestone, a contradictory pair, a `program` that is not a
-mapping, or a value of the wrong type (a list as status, a mapping as agent…) is an error line naming the task: the
-script writes nothing and exits 1, never a silent default and never a traceback. It runs the program-board check
-first (`make program-board`'s rules). The output is sorted
-by task number with keys in a fixed order: an unchanged `tasks/` gives the identical file.
+**No loops**: the events and the reconciliation never react to each other's writes. The reconciliation writes only
+Git-owned fields and the Done revert, the events write only the state and `agent:` labels of one item under
+compare-and-set, and nothing writes back to Git.
 
-**Ownership.** The sync owns the title, description, priority, the state (`--state-policy own`) and the labels in
-its namespaces `repo:`, `stage:` and `milestone:` (`--owned-label-prefix`); every apply sets them back to what
-`tasks/` says, so change them in the task file, not in Plane. Everything else in Plane is the person's: other
-labels, assignees, dates, estimates, comments, links, cycles and modules. Nothing is ever deleted: a task that
-loses its program block is reported as `orphaned`. Blocked-by relations are only added. Moving state ownership to
-Plane (`--state-policy create-only`, people and agents move items in Plane) is a later ADR, after the live
-validation.
+### Reconciliation
 
 ```sh
-make plane-sync-check                       # offline: mapping, determinism, doku-plane's validation, Make guards
-make plane-sync-items                       # offline: write .local/plane-sync/preview.json, print counts
-make plane-sync-plan                        # read-only: the operations an apply would run, as JSON
+make plane-sync-check                        # offline: tests/plane-sync.py and tests/plane-orchestration.py
+make plane-sync-items                        # offline: write .local/plane-sync/preview.json, print counts
+make plane-sync-plan                         # read-only: operations, drift, conflicts, stale labels (JSON)
 make plane-sync-apply PLANE_SYNC_APPROVED=yes
+make plane-sync-plan PLANE_OWNERSHIP=plane   # what the switch would change
 ```
 
-Both live targets run `doku-plane` through `doku-secrets run /plane`: `PLANE_API_KEY` reaches it in the
-environment only, never on a command line or in the output. They take `PLANE_URL` (`https://plane.doku-lab.net`),
-`PLANE_WORKSPACE` (`homelab-iac`) and `PLANE_PROJECT` (`HOMEL`) as Make variables, checked before use; only a
-command-line override changes them (`make … PLANE_PROJECT=X`), never a value exported in the shell, although
-doku-plane itself reads `PLANE_URL` and `PLANE_WORKSPACE`. They write `.local/plane-sync/items.json`, stop before
-doku-plane when the script fails, and hold the lock `.local/plane-sync.lock` for the whole run (a second run waits
-up to `PLANE_SYNC_LOCK_WAIT` seconds, default 300, then fails): Plane has no unique external id, so two concurrent
-applies could create an item twice. Labels missing in the project are created (`--create-labels`); states are not.
+It creates missing items and modules, restores Git-owned fields, adds missing relations and module membership,
+reverts an unbacked Done under the guard, reports drift (`stale_relation`, `event_state`, `unbacked_done`,
+`orphaned`) and conflicts, and never touches Plane-owned fields. A second run has nothing to do. The result also
+goes to `.local/plane-sync/report.json`.
+
+Both live targets run through `doku-secrets run /plane`: `PLANE_API_KEY` is in the process environment only, never
+on a command line or in the output. `PLANE_URL` (`https://plane.doku-lab.net`), `PLANE_WORKSPACE` (`homelab-iac`),
+`PLANE_PROJECT` (`HOMEL`) and `PLANE_OWNERSHIP` (`git`) change only by a command-line override, never by a value
+exported in the shell, and are checked before use. Runs hold the lock `.local/plane-sync.lock` (a second run waits
+`PLANE_SYNC_LOCK_WAIT` seconds, default 300, then fails). **While the Windmill schedule is enabled** (its committed
+file `windmill/f/plane/reconcile_every_15min.schedule.yaml` says `enabled: true`), `plane-sync-apply` refuses
+unless `PLANE_SYNC_FORCE_LOCAL=yes`; the plan stays allowed.
+
+### Scheduled reconciliation (Windmill)
+
+`windmill/f/plane/reconcile.py` runs `plane-sync.py reconcile` every 15 minutes
+(`reconcile_every_15min.schedule.yaml`: cron `0 */15 * * * *` UTC, arguments `dry_run: false`, `ownership: git`).
+Each run downloads the public repository's `main` archive (read-only), installs the hash-pinned `doku-plane` from
+that archive's `requirements-doku.txt` (DokuLab index only, `--require-hashes`) and the vendored harness, and
+reconciles. One run at a time (`concurrent_limit: 1`, no schedule overlap). Retries are bounded: the SDK retries
+each call (at most 3 attempts on 429 and 5xx), the schedule retries a failed run twice, 120 s apart. Any error
+fails the job, which Windmill lists as failed; the counts, drift and conflicts are the job's result and one
+`plane_reconcile` log line.
+
+Credentials: the workspace variable `f/plane/api_key`, written by
+`scripts/secrets.py run /windmill /netbox /plane -- make windmill-bootstrap WINDMILL_BOOTSTRAP_APPROVED=yes` from
+Phase path **`/plane`, key `PLANE_API_KEY`** (the key the Make targets use). `make windmill-push` publishes the
+script and the schedule; the schedule's `enabled` follows its file on every push.
+
+The schedule is **committed disabled**. To activate it after the live tests: `enabled: true` in the file, commit,
+`make windmill-push`; from then on local applies need `PLANE_SYNC_FORCE_LOCAL=yes`. The reconciliation is a
+Windmill job, not a service: no route, card or backup of its own; its health is the job history.
+
+### Board
+
+`make plane-board` (read-only, through `doku-secrets run /plane`) prints:
+
+- **Ready**: the assignable items in assignment order (priority urgent > high > medium > low > none, then the
+  active cycle, then the task id), without an `agent:` label;
+- **In flight**: items in an event state or with an `agent:` label, each agent with its session status from
+  `scripts/agent-worker.sh list`;
+- **Drift** (exit 3): an item in Implementation without a busy session; an `agent:` label whose session is gone
+  (neither busy, waiting nor idle); a busy session without an item; a Done Git does not back; a Ready item with an
+  open dependency; a change of priority, cycle or planning state since the last snapshot
+  (`.local/plane-sync/board.json`, replaced on every run). `plane-task.py` records its own changes in the snapshot,
+  so only changes made elsewhere are reported; a Done reverted by the reconciliation also shows once;
+- **Notes** (not drift): leftover `stage:` labels, events waiting in the queue.
+
+Exit codes: 0 clean, 1 Plane or the sessions cannot be read, 3 drift. Options: `--json`, `--sessions FILE`,
+`--no-snapshot`.
+
+### Events
+
+`scripts/plane-task.py <event> TASK-x …`, run by the lead only; `--secrets "<doku-secrets command>"` fetches the
+key from `/plane` when it is not in the environment.
+
+| Event | Expected state | Result |
+|---|---|---|
+| `assign --agent S [--repo R] [--branch B]` | Ready, Blocked | Implementation, `agent:S` added, comment |
+| `review --agent S` | Implementation, Waiting for CI | Review |
+| `ci --pr REF --sha SHA` | Implementation, Review | Waiting for CI, comment |
+| `integrate --evidence TEXT` | Review, Waiting for CI | Integration / Operational Verification |
+| `blocked --reason TEXT [--waiting-on X] [--agent S]` | any but Done, Cancelled | Blocked / Waiting for Approval; the agent label (every `agent:` label without `--agent`) removed, the slot is free |
+| `release --agent S` | any but Done, Cancelled | `agent:S` removed, the state Git derives; after Done or Cancelled only the label goes |
+| `done` | any but Cancelled | Done with an evidence comment; refused (exit 3) unless the Git task is completed and `harness check` is clean |
+| `replay` | | sends the queued events |
+
+Every event is a compare-and-set transition with an **event key** (new per invocation, or `--event-key`); a queued
+event keeps its key, so a replay applies it once. An event that finds the item already where it would put it is
+`unchanged`. A conflict (exit 4) writes nothing, so two agents are never assigned one item. `--dry-run` checks and
+writes nothing. Exit codes: 0 applied, unchanged or queued; 1 Plane refused; 2 usage; 3 refused; 4 conflict.
+
+`scripts/agent-worker.sh start <slug> <brief> --task TASK-x` sends `assign` (agent = slug, branch = the clone's
+branch); `stop|remove <slug> --task TASK-x` sends `release`. Without `--task` nothing changes.
+
+### Outage and recovery
+
+- **Plane unreachable**, or the secret store cannot provide the key: the event is appended to
+  `.local/plane-sync/pending.jsonl` and the command succeeds with a warning; `agent-worker.sh` never fails because
+  of Plane. The next event (or `make plane-task-replay`) replays the queue in order with compare-and-set; an event
+  that no longer applies (a person decided meanwhile) goes to `rejected.jsonl` and is reported. Orchestration
+  continues from `tasks/` (`make program-board`) and the worker sessions; the board shows the queued count.
+- **Plane data lost**: the reconciliation recreates every item and module from Git with derived states.
+  Priorities, cycles, comments and people's labels are lost; the backups above restore them.
+- **Session recovery**: `make plane-board` and `scripts/agent-worker.sh list` reconstruct the assignments. An item
+  whose `agent:` session is not busy is reported, never re-assigned automatically, so work never runs twice.
+- **Back to Git ownership**: `PLANE_OWNERSHIP=git` (and `ownership: git` in the schedule) restores the previous
+  behaviour at any time; nothing in Git depends on Plane.
 
 ## Troubleshooting: blank admin page
 
