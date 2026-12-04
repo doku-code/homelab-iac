@@ -22,15 +22,16 @@ verification_commands: []
 evidence: []
 program:
   repo: doku-automation/doku-secrets-sdk
-  stage: publication
+  stage: consumer-integration
   agent: task-050-secrets (claude-worker session 77ae1911)
   workspace: /srv/agent-work/task-050-secrets
   branch: task/TASK-050-doku-secrets
   pr: doku-automation/doku-secrets-sdk#1 (merged fast-forward, main d161b01)
   ci: passed
-  artifacts: []
+  artifacts:
+  - 'PyPI doku-secrets 0.1.0 (doku-automation registry): wheel sha256 cd72f087ef1e2a45f5729dd7099e5b3dc455b109dd176c26c52cf5286bc36f04, sdist sha256 e519127c427445734b4269d1a0b21478d20528b3cd956ac57c46d23e4144083c'
   blockers:
-  - 'publishing: release job needs PACKAGE_PUBLISH_USER/TOKEN of the bot doku-ci (operator: admin-scoped Forgejo access)'
+  - 'consumer adoption TASK-051 (worker task-051-secrets running)'
   authorization: none
 ---
 
@@ -75,6 +76,8 @@ Commands are fixed when the work is assigned; the release and consumer checks ar
 | Lead re-verification (fresh clone, as claude-worker) | ruff clean; pytest 44 passed; build ok; a base64 token piped to `set` yields only "standard input line 1 is not KEY=VALUE" | | 2026-12-04 |
 | CI and merge | `ci / test` success on d161b01; PR #1 merged fast-forward; protected tags `v*` (doku-code only) | Forgejo | 2026-12-04 |
 | Publication and adoption | not verified | | |
+| Publication | tag v0.1.0 on d161b01 (main, CI green); release job published by doku-ci through the org secrets; wheel and sdist in the registry | anonymous install as claude-worker in a clean venv from the Forgejo index only: `doku-secrets --version` 0.1.0, import ok; downloaded wheel digest equals the index digest | 2026-12-04 |
+| Renovate | first dependency pull request doku-secrets-sdk#3 (doku-renovate: pin test tools build, pytest, ruff), CI green, reviewed and merged fast-forward (main 2895b91) | merged | 2026-12-04 |
 
 ## Completion summary
 

@@ -24,15 +24,16 @@ verification_commands: []
 evidence: []
 program:
   repo: doku-automation/doku-netbox-sdk
-  stage: publication
+  stage: consumer-integration
   agent: task-061-leases (claude-worker session pending)
   workspace: /srv/agent-work/task-061-leases
   branch: task/task-061-leases
   pr: doku-netbox-sdk#2 (merged)
   ci: passed
-  artifacts: []
+  artifacts:
+  - 'PyPI doku-netbox 0.2.0 (doku-automation registry): wheel sha256 6e14892d504d69053c2e239f8538282edf304fb5d13d9f89facabc4c6862a86d (0.1.0 was never published: main moved to 0.2.0 before the publishing bot existed)'
   blockers:
-  - publishing bot credentials (PACKAGE_PUBLISH_USER/TOKEN org secrets) for the 0.1.0 and 0.2.0 releases
+  - 'consumer adoption in homelab-iac (TASK-053) and the first live disposable-VM run (TASK-058)'
   authorization: none
 ---
 
@@ -90,7 +91,7 @@ Tests added or updated for this change (paths also listed in `related_tests`):
 | Check | Result | Reference (commit / output / doc) | Date |
 |-------|--------|-----------------------------------|------|
 | Implementation and review | lease acquire/release/show/list, allocation-check --plan-json; independent review round 1: 1 blocker (two acquires could both exit 0: the decision and the plan came from different reads), 3 should-fix, 3 nits; all closed (decide and plan from one read, release checks holder and assignment before writing, duplicate first-use record = conflict, documented residual: no conditional writes in NetBox, callers serialise and confirm with `lease show`); re-review: ship. Verified as claude-worker: ruff, 125 tests, build; PR CI success on 3fd4817; fast-forward merged | doku-netbox-sdk#2 | 2026-12-04 |
-| | not verified | | |
+| Publication | tag v0.2.0 on 3fd4817 (main, CI green); release job published wheel and sdist through doku-ci | anonymous install as claude-worker in a clean venv: `doku-netbox --version` 0.2.0, `doku-netbox lease --help` lists acquire/release/show/list | 2026-12-04 |
 
 ## Completion summary
 

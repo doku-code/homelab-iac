@@ -22,14 +22,15 @@ verification_commands: []
 evidence: []
 program:
   repo: doku-automation/doku-netbox-sdk
-  stage: implementation
+  stage: consumer-integration
   agent: task-052-netbox (claude-worker session 5c523fd6)
   workspace: /srv/agent-work/task-052-netbox
   branch: task/task-052-netbox
   pr: ''
   ci: none
   artifacts: []
-  blockers: []
+  blockers:
+  - '0.1.0 not published separately; its interface ships in 0.2.0 (TASK-061); homelab-iac adoption TASK-053'
   authorization: none
 ---
 
