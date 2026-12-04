@@ -25,7 +25,7 @@ another. Nothing about it is permanent: four fixed slots, a lease in NetBox, a s
 ## Commands
 
 ```sh
-make disposable-vm-up   DISPOSABLE_VM_APPROVED=yes DISPOSABLE_OWNER=<who> [DISPOSABLE_SIZE=small|medium] [DISPOSABLE_TTL=24h] [DISPOSABLE_KEEP_ON_FAILURE=yes]
+make disposable-vm-up   DISPOSABLE_VM_APPROVED=yes DISPOSABLE_OWNER=<who> [DISPOSABLE_SIZE=small|medium] [DISPOSABLE_TTL=24h, at most 7d] [DISPOSABLE_KEEP_ON_FAILURE=yes]
 make disposable-vm-down DISPOSABLE_VM_APPROVED=yes DISPOSABLE_NAME=lab-disp-0N [DISPOSABLE_OWNER=<who>]
 make disposable-vm-list                      # leases in NetBox and lease directories on this workstation
 make disposable-vm-check                     # offline: tests/disposable-vm.py and the playbook syntax check
@@ -33,9 +33,14 @@ make disposable-vm-check                     # offline: tests/disposable-vm.py a
 
 `up`, `down` and `list` wrap `scripts/disposable-vm.py` in `doku-secrets run` (`/pve-management /netbox` for up and
 down, `/netbox` for list, which never reads Proxmox): the Proxmox token and the NetBox token exist only in that
-process's environment and are passed on only to OpenTofu and doku-netbox; ssh, ssh-keygen, Ansible and the
-host-key script run without any `*_TOKEN`, `*_SECRET` or `*_PASSWORD` variable. They are never on a command line,
-in a file or in the output; the script never calls `scripts/secrets.py`. The Make targets hand the owner, name,
+process's environment. OpenTofu gets `PROXMOX_VE_API_TOKEN` and no other secret. doku-netbox gets the NetBox write
+token, stored as `NETBOX_SYNC_TOKEN` under `/netbox`, as `DOKU_NETBOX_TOKEN` (the only name it reads; the store has
+no such entry and needs none), together with `DOKU_NETBOX_CONFIG=services/netbox/doku-netbox.yaml` and
+`DOKU_NETBOX_URL=https://netbox.doku-lab.net`, and no other secret. ssh, ssh-keygen, Ansible and the host-key script
+get no secret. Every child's environment is built from an allowlist, not filtered: the session (`PATH`, `HOME`,
+`LANG`/`LC_*`, `TERM`, `TMPDIR`, `SSH_AUTH_SOCK`, `USER`, `XDG_*`, `SSL_CERT_FILE`/`SSL_CERT_DIR`) plus what that
+child needs, so nothing else `/netbox` or `/pve-management` holds (NetBox's secret key and token pepper, its
+administrator password) reaches any child. Secrets are never on a command line, in a file or in the output; the script never calls `scripts/secrets.py`. The Make targets hand the owner, name,
 size and TTL to the shell only as quoted environment variables, checked whole before use. The result
 is one JSON document on stdout (name, vmid, node, address, lease, owner, expires, plan SHA256, checks, status,
 exit code); the log goes to stderr.
@@ -55,6 +60,13 @@ for inspection, to be removed later with `disposable-vm-down`. A lease that fail
 address or id) is never released or used for a path: `teardown` says `lease left for manual release` with its name.
 
 ## Slots and sizes
+
+The slots are the lease pool `disposable` of `services/netbox/doku-netbox.yaml`, generated from the `leases` section
+of `services/netbox/inventory.yaml` by `scripts/netbox-sync.py doku-config` (inventory.yaml stays the one source;
+`tests/netbox.py` fails while the file is out of date). The same file sets `max_ttl: 7d`, which the script enforces
+before it takes a lease. `tests/disposable-vm.py` checks that the pool, the script's slot table and the validations
+of the OpenTofu root accept exactly the same four slots. The reconciliation (`make netbox-plan`) creates the lease tag
+and its three custom fields once and leaves a released slot's VM record alone.
 
 | Slot | VMID | Address |
 |---|---|---|
@@ -84,9 +96,9 @@ nothing is downloaded. No DNS name in v1: use the address.
 6. Records the plan's SHA256, then the **policy guard** on `tofu show -json`: exactly one managed resource, a
    `proxmox_virtual_environment_vm` with action `create`, node `pve-lab`, the lease's VMID, name and address, tag
    `disposable`, the lease id in the description; anything else (update, replace, a second VM, another resource,
-   a data source that writes) is exit 2. Then `doku-netbox allocation-check --plan-json`.
-7. Confirms the lease with `doku-netbox lease show <name>` (or `lease list` filtered by name on a version without
-   `show`): state `leased` and our lease id, or exit 3 and nothing applied. Re-checks the SHA256 and applies exactly
+   a data source that writes) is exit 2. Then `doku-netbox allocation-check --cluster doku-lab --plan-json`.
+7. Confirms the lease with `doku-netbox lease show <name>`: state `leased` and our lease id, or exit 3 and nothing
+   applied. A failing `lease show` stops the run (exit 3 for its conflict, otherwise 1); there is no fallback. Re-checks the SHA256 and applies exactly
    that plan file.
 8. Pins the host key (`scripts/pin-guest-hostkey.sh`: network key and on-disk key must agree), writes the root's
    `ansible_inventory` output and runs `configure-disposable-vm.yml` (`headless_baseline`, `alloy_agent` with
@@ -130,11 +142,16 @@ It never touches a VM the guards do not identify as its own.
 
 - `scripts/disposable-vm.py`: the orchestrator. The Proxmox client sends GET requests only, with verified TLS
   (`PVE_CA_FILE` for a private CA). Overrides: `DISPOSABLE_PVE_ENDPOINT` (default `https://192.168.0.16:8006/`),
-  `DISPOSABLE_METRICS_URL` (default `http://192.168.0.55:8428`), `KNOWN_HOSTS`, `DISPOSABLE_IMAGE_ID`, `TOFU`.
+  `DISPOSABLE_METRICS_URL` (default `http://192.168.0.55:8428`), `KNOWN_HOSTS`, `DISPOSABLE_IMAGE_ID`, `TOFU`, and the
+  programs `DISPOSABLE_DOKU_NETBOX` and `DISPOSABLE_ANSIBLE_PLAYBOOK` (default: `.venv/bin/doku-netbox` and
+  `.venv/bin/ansible-playbook`, then `PATH`).
+- `services/netbox/doku-netbox.yaml`: the doku-netbox configuration (generated, no secrets): lease pool, `max_ttl`,
+  and what the reconciliation reads.
 - `terraform/stacks/disposable-vm/`: the root, over `headless-vm-disposable` of doku-tofu-modules v1.1.0 (the lease
   id goes into the VM description through the module's `description` input), with its mocked `tofu test` suite;
   inputs, plan shape and outputs in its README.
 - `ansible/playbooks/configure-disposable-vm.yml`: the configuration.
 - `tests/disposable-vm.py` and `tests/fixtures/disposable-vm/`: plan-guard fixtures, the workflow against a fake
-  Proxmox, doku-netbox, OpenTofu and SSH, ownership refusals, exit codes, the lock, Make guards, no secret on any
-  command line or output.
+  Proxmox, doku-netbox, OpenTofu and SSH (every doku-netbox call checked against the pinned package's parser),
+  ownership refusals, exit codes, the lock, Make guards, which child gets which secret, no secret on any command
+  line or output, one slot table for the configuration, the script and the root.
