@@ -1,0 +1,7 @@
+summary: "Plane: reconcile the program tasks"
+description: "Reconciles the Plane project HOMEL with tasks/ and milestones/ of homelab-iac main (scripts/plane-sync.py reconcile): creates missing items, restores Git-owned fields, adds relations and module membership, reverts an unbacked Done under the guard, reports drift. Never touches Plane-owned fields. dry_run=true writes nothing."
+kind: script
+# One run at a time (the lead's local runs hold their own flock and refuse while the schedule is enabled).
+concurrent_limit: 1
+concurrency_time_window_s: 60
+timeout: 900

@@ -851,64 +851,85 @@ disposable-vm-list:
 	$(DOKU_SECRETS) run /netbox -- $(DISPOSABLE_VM) list
 
 # ─────────────────────────────────────────────
-# Program tasks in Plane (TASK-056): scripts/plane-sync.py turns the tasks/ program blocks into doku-plane's items
-# file; doku-plane (requirements-doku.txt) plans or applies it to the project HOMEL. One-way: tasks/ is authoritative,
-# so the state and the labels in the owned namespaces are overwritten by every apply (--state-policy own) until an
-# ADR moves state ownership to Plane. PLANE_API_KEY comes from Phase /plane through doku-secrets, in the
-# environment only. Runs are serialised by a lock (two concurrent applies could create an item twice).
+# Program tasks in Plane (TASK-056): scripts/plane-sync.py derives the desired Plane document from tasks/ and
+# milestones/ (states, milestone modules, items) and reconciles project HOMEL through the doku-plane SDK
+# (scripts/plane_api.py, the only module that calls it). PLANE_OWNERSHIP=git (default until ADR-022's switch) sets
+# state and priority from Git as before; plane guards the state and sets the priority only at creation.
+# scripts/plane-board.py reads the board against the worker sessions; scripts/plane-task.py sends the
+# orchestration events. PLANE_API_KEY comes from Phase /plane through doku-secrets, in the environment only.
+# Local runs are serialised by a lock and refused while the Windmill schedule is enabled.
 # Guide: docs/guides/plane.md "Program tasks in Plane".
 # ─────────────────────────────────────────────
-DOKU_PLANE ?= $(VENV)/bin/doku-plane
 PLANE_SYNC := $(VENV)/bin/python scripts/plane-sync.py
-# := not ?=: doku-plane itself reads PLANE_URL and PLANE_WORKSPACE, so a value left exported in the shell must not
-# retarget a run; a command-line override (make … PLANE_PROJECT=X) still applies.
+PLANE_BOARD := $(VENV)/bin/python scripts/plane-board.py
+PLANE_TASK := $(VENV)/bin/python scripts/plane-task.py
+# := not ?=: a value left exported in the shell must not retarget a run (doku-plane itself reads PLANE_URL and
+# PLANE_WORKSPACE); a command-line override (make … PLANE_PROJECT=X) still applies.
 PLANE_URL := https://plane.doku-lab.net
 PLANE_WORKSPACE := homelab-iac
 PLANE_PROJECT := HOMEL
 # Fixed forever after the first apply: it is how the sync recognises its items (namespaced by repository).
 PLANE_SYNC_SOURCE := homelab-iac/tasks
-PLANE_SYNC_ITEMS := .local/plane-sync/items.json
-# plane-sync-items writes here, never the file a locked plan or apply is reading.
+# Who owns state and priority (ADR-022): git until the switch, then plane. := for the same reason as the targets.
+PLANE_OWNERSHIP := git
+PLANE_SYNC_REPORT := .local/plane-sync/report.json
+# plane-sync-items writes here, never a file a locked run is reading.
 PLANE_SYNC_PREVIEW := .local/plane-sync/preview.json
 PLANE_SYNC_LOCK := .local/plane-sync.lock
 PLANE_SYNC_LOCK_WAIT ?= 300
+# The scheduled reconciliation in Windmill: while its committed definition says enabled, local applies are refused.
+PLANE_SYNC_SCHEDULE := windmill/f/plane/reconcile_every_15min.schedule.yaml
 # Operator input reaches the recipes only as quoted environment variables, checked whole by bash before use.
-export PLANE_URL PLANE_WORKSPACE PLANE_PROJECT PLANE_SYNC_LOCK_WAIT
-PLANE_SYNC_FLAGS := --items $(PLANE_SYNC_ITEMS) --url "$$PLANE_URL" --workspace "$$PLANE_WORKSPACE" \
-	--project "$$PLANE_PROJECT" --external-source $(PLANE_SYNC_SOURCE) --owned-label-prefix repo: --owned-label-prefix stage: \
-	--owned-label-prefix milestone: --state-policy own --create-labels
-# $(1): plan or apply. The lock (fd 9, inherited) is held from writing the items file to the end of doku-plane.
-define PLANE_SYNC_RUN
+export PLANE_URL PLANE_WORKSPACE PLANE_PROJECT PLANE_OWNERSHIP PLANE_SYNC_LOCK_WAIT
+PLANE_SYNC_FLAGS := --url "$$PLANE_URL" --workspace "$$PLANE_WORKSPACE" --project "$$PLANE_PROJECT" \
+	--source $(PLANE_SYNC_SOURCE) --ownership "$$PLANE_OWNERSHIP" --report $(PLANE_SYNC_REPORT)
+define PLANE_INPUT_CHECK
 	@[[ "$$PLANE_URL" =~ ^https://[a-z0-9.-]+(:[0-9]{1,5})?$$ ]] || { echo "PLANE_URL is https://<host>, without a path" >&2; exit 1; }
 	@[[ "$$PLANE_WORKSPACE" =~ ^[a-z0-9][a-z0-9_-]{0,47}$$ ]] || { echo "PLANE_WORKSPACE is a workspace slug" >&2; exit 1; }
 	@[[ "$$PLANE_PROJECT" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$$ ]] || { echo "PLANE_PROJECT is a project identifier, e.g. HOMEL" >&2; exit 1; }
+	@[[ "$$PLANE_OWNERSHIP" =~ ^(git|plane)$$ ]] || { echo "PLANE_OWNERSHIP is git or plane" >&2; exit 1; }
 	@[[ "$$PLANE_SYNC_LOCK_WAIT" =~ ^[0-9]{1,4}$$ ]] || { echo "PLANE_SYNC_LOCK_WAIT is seconds" >&2; exit 1; }
-	@mkdir -p $(dir $(PLANE_SYNC_ITEMS))
+endef
+# $(1): empty (dry run) or --apply. The lock (fd 9, inherited) is held for the whole run.
+define PLANE_SYNC_RUN
+	$(PLANE_INPUT_CHECK)
+	@mkdir -p $(dir $(PLANE_SYNC_REPORT))
 	set -euo pipefail; exec 9>>$(PLANE_SYNC_LOCK); \
 	flock -w "$$PLANE_SYNC_LOCK_WAIT" 9 || { echo "another plane-sync run holds $(PLANE_SYNC_LOCK)" >&2; exit 1; }; \
-	$(PLANE_SYNC) --output $(PLANE_SYNC_ITEMS); \
-	$(DOKU_SECRETS) run /plane -- $(DOKU_PLANE) $(1) $(PLANE_SYNC_FLAGS)
+	$(DOKU_SECRETS) run /plane -- $(PLANE_SYNC) reconcile $(1) $(PLANE_SYNC_FLAGS)
 endef
 
-.PHONY: plane-sync-check plane-sync-items plane-sync-plan plane-sync-apply
+.PHONY: plane-sync-check plane-sync-items plane-sync-plan plane-sync-apply plane-board plane-task-replay
 
-# Offline only: mapping, determinism, the package's validation, Make guards; nothing contacted.
+# Offline only: mapping, state table, determinism, the SDK adapter against a fake SDK, events, board drift, Make
+# guards; nothing contacted.
 plane-sync-check:
 	$(VENV)/bin/python tests/plane-sync.py
+	$(VENV)/bin/python tests/plane-orchestration.py
 
-# Offline: write a preview of the items file (not the one plan and apply use, so no lock); prints the item count
-# and the state and label distribution.
+# Offline: write a preview of the desired document (no lock); prints the counts and the state distribution.
 plane-sync-items:
 	@mkdir -p $(dir $(PLANE_SYNC_PREVIEW))
 	$(PLANE_SYNC) --output $(PLANE_SYNC_PREVIEW)
 
-# Read-only against Plane: the operations an apply would run, as JSON.
+# Read-only against Plane: the reconciliation's operations, drift and conflicts, as JSON (also in the report file).
 plane-sync-plan:
-	$(call PLANE_SYNC_RUN,plan)
+	$(call PLANE_SYNC_RUN,)
 
 plane-sync-apply:
 	@test "$(PLANE_SYNC_APPROVED)" = yes || (echo "Writing the program tasks to Plane needs PLANE_SYNC_APPROVED=yes (look at plane-sync-plan first)" >&2; exit 1)
-	$(call PLANE_SYNC_RUN,apply)
+	@if grep -Eq '^enabled:[[:space:]]*true[[:space:]]*$$' $(PLANE_SYNC_SCHEDULE) && [ "$(PLANE_SYNC_FORCE_LOCAL)" != yes ]; then \
+	  echo "The scheduled reconciliation is enabled ($(PLANE_SYNC_SCHEDULE)): it owns the writes. Set PLANE_SYNC_FORCE_LOCAL=yes to run locally anyway" >&2; exit 1; fi
+	$(call PLANE_SYNC_RUN,--apply)
+
+# Read-only: the board against scripts/agent-worker.sh list (ready work, in flight, drift). Exit 3 on drift.
+plane-board:
+	$(PLANE_INPUT_CHECK)
+	$(DOKU_SECRETS) run /plane -- $(PLANE_BOARD)
+
+# Send the orchestration events queued while Plane was unreachable (each is compare-and-set, applied once).
+plane-task-replay:
+	$(PLANE_TASK) --secrets "$(DOKU_SECRETS)" replay
 
 # ─────────────────────────────────────────────
 # k3s cluster on doku-lab (M004, ADR-011, OpenTofu + Ansible)
@@ -2209,7 +2230,7 @@ windmill-deploy:
 
 # Once after the first deployment: replaces the built-in administrator password, creates the workspace and the
 # automation token (stored at /windmill, never printed) and gives the workspace its read-only NetBox access.
-#   scripts/secrets.py run /windmill /netbox -- make windmill-bootstrap WINDMILL_BOOTSTRAP_APPROVED=yes
+#   scripts/secrets.py run /windmill /netbox /plane -- make windmill-bootstrap WINDMILL_BOOTSTRAP_APPROVED=yes
 windmill-bootstrap:
 	@test "$(WINDMILL_BOOTSTRAP_APPROVED)" = yes || (echo "Approve the Windmill bootstrap with WINDMILL_BOOTSTRAP_APPROVED=yes" >&2; exit 1)
 	$(WINDMILL_ADMIN) bootstrap
