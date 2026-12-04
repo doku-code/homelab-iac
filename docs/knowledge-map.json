@@ -12015,7 +12015,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "completed",
       "path": "tasks/TASK-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas.md",
       "tags": [
         "program"
@@ -12041,6 +12041,10 @@
           "ARCH-dokulab-program",
           "ADR-021",
           "ADR-012"
+        ],
+        "related_tests": [
+          "tests/truenas-storage.py",
+          "tests/observability.py"
         ],
         "milestone": [
           "M023"
@@ -12138,7 +12142,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-067-shared-proxmox-installation-media-on-truenas-nfs-storage-on.md",
       "tags": [
         "program"
