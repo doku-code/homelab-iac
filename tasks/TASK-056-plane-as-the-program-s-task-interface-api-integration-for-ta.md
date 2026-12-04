@@ -3,7 +3,7 @@ id: TASK-056
 title: 'Plane as the program''s task interface: API integration for tasks, dependencies, boards and agent assignments'
 summary: A client and sync path that mirror the program backlog into Plane (work items, states, relations, assignees, labels per repository and stage), validated before Plane becomes authoritative.
 type: task
-status: planned
+status: in-progress
 priority: medium
 milestone: M017
 created: 2026-12-04
@@ -23,15 +23,15 @@ verification_commands: []
 evidence: []
 program:
   repo: doku-automation/doku-plane-sdk + Homelab/homelab-iac
-  stage: planned
-  agent: ''
-  workspace: ''
-  branch: ''
+  stage: implementation
+  agent: task-056-plane
+  workspace: /srv/agent-work/task-056-plane
+  branch: task/task-056-plane
   pr: ''
   ci: none
   artifacts: []
   blockers: []
-  authorization: none
+  authorization: 'granted 2026-12-04: ADR-021 (new SDK repository in doku-automation)'
 ---
 
 # Plane as the program's task interface: API integration for tasks, dependencies, boards and agent assignments

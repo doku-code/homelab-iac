@@ -27,9 +27,9 @@ evidence: []
 program:
   repo: Homelab/homelab-iac
   stage: implementation
-  agent: packages B and C done; package A (OpenTofu root) next
-  workspace: /srv/agent-work/task-058c-orchestrator
-  branch: task/task-058c-orchestrator
+  agent: task-058a-root
+  workspace: /srv/agent-work/task-058a-root
+  branch: task/task-058a-root
   pr: ''
   ci: none
   artifacts: []

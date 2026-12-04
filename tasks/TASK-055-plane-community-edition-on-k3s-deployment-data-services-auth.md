@@ -38,9 +38,9 @@ evidence: []
 program:
   repo: Homelab/homelab-iac
   stage: operational-verification
-  agent: task-055-plane (claude-worker session f6ed41bf)
-  workspace: /srv/agent-work/task-055-plane
-  branch: task/task-055-plane
+  agent: task-055-godmode
+  workspace: /srv/agent-work/task-055-godmode
+  branch: task/task-055-godmode
   pr: direct merge to main (homelab-iac has no pull-request CI)
   ci: passed
   artifacts: []
@@ -60,6 +60,18 @@ The operator and the agents have a working Plane instance that survives restarts
 
 - Program roadmap and conventions: [DokuLab engineering program](../docs/architecture/dokulab-program.md);
   authorization: [ADR-021](../docs/decisions/ADR-021-autonomous-engineering-program-standing-authorization-approv.md).
+
+## Operational finding (2026-12-04)
+
+The operator could not register the first administrator although the pods were healthy. Lead checks from the LAN
+(workstation 192.168.0.39, where the operator's browser runs): DNS answers 192.168.0.45, the wildcard certificate is
+trusted, `/api/instances/` and the CSRF endpoint answer, and the admin sign-up endpoint accepts a CSRF-protected POST
+(empty fields → `REQUIRED_ADMIN_EMAIL_PASSWORD_FIRST_NAME`, nothing created). Headless Firefox renders the setup form at
+`/god-mode/`. The web welcome page's **Get started** link points to `/god-mode` without the trailing slash, and that
+URL renders an **empty page**: root cause. Fix assigned (task-055-godmode): a redirect to `/god-mode/`, and open
+sign-up turned off before the admin exists if Plane's source confirms the admin setup and invitations do not
+depend on it. Operational acceptance (operator's criteria) now also requires the Homepage entry (TASK-062),
+monitoring, backup and a recorded admin registration by the operator.
 
 ## Acceptance criteria
 

@@ -1,0 +1,96 @@
+---
+id: TASK-062
+title: "Service integration contract: Homepage, catalog and platform integration for every deployed service"
+summary: Every deployed service gets its Homepage entry, DNS, TLS, auth, Phase, NetBox, monitoring, backup and documentation integrations, checked by a test; Plane and Renovate first
+type: task
+status: in-progress
+priority: medium
+milestone: M017
+created: 2026-12-04
+updated: 2026-12-04
+tags:
+- program
+- homepage
+depends_on: []
+related:
+- TASK-055
+- TASK-054
+- TASK-039
+- ARCH-dokulab-program
+related_decisions: []
+related_implementations: []
+related_tests: []
+tests_justification: ""
+verification_commands: []
+evidence: []
+program:
+  repo: Homelab/homelab-iac
+  stage: implementation
+  agent: task-062-integration
+  workspace: /srv/agent-work/task-062-integration
+  branch: task/task-062-integration
+  pr: ''
+  ci: none
+  artifacts: []
+  blockers: []
+  authorization: 'granted 2026-12-04: operator (mandatory service integration contract; Homepage changes are pushed directly)'
+---
+
+<!--
+Task: the operational unit that guides an agent through one implementation step.
+Create when: work spans a session boundary or needs explicit verification evidence.
+Status vocabulary: planned | in-progress | blocked | completed | cancelled.
+Rules:
+- Never mark completed without evidence (command output, test result, commit).
+- If a command failed, record the failure. If nothing was verified, write "not verified".
+- Keep summaries proportional: a small task needs two factual sentences, not a log.
+- A feature or fix ships with its tests in the project's test framework, written in this task and listed in
+  `related_tests`. If no test is possible, say why in `tests_justification`; `harness check` refuses a completed
+  task that has implementation paths but neither.
+-->
+
+# Service integration contract: Homepage, catalog and platform integration for every deployed service
+
+## Goal
+
+A deployed service is not operationally complete until it is integrated into the platform. The integrations it
+needs are the Homepage directory entry, DNS, TLS and edge routing, authentication, Phase credentials, NetBox,
+monitoring, backup and documentation. Plane and Renovate are fixed first.
+
+## Context
+
+- The operator noticed on 2026-12-04 that Plane (TASK-055) and Renovate (TASK-054) are missing from Homepage.
+- Homepage is the central service directory (`services/homepage/config/services.yaml`, Charcoal Titanium design
+  system TASK-039). A headless service gets an operational entry linked to an existing interface, never an
+  invented dashboard.
+
+## Acceptance criteria
+
+- [ ] Homepage entries for Plane (application, health indicator) and Renovate (headless: link to its Forgejo
+      activity or documentation, CronJob health), in the existing groups and style
+- [ ] The service integration contract is recorded in the project instructions (`AGENTS.md`), in the service
+      deployment documentation, and as an acceptance-criteria checklist for new service tasks
+- [ ] An offline test checks catalog/Homepage consistency: every routed host (IngressRoute or edge route) has a
+      Homepage entry or an explicit, justified exemption
+- [ ] Audit of recently deployed services; any missing integration becomes a corrective item
+
+## Verification
+
+`.venv/bin/python tests/homepage.py`, the new consistency test, `make docs-maps-check`, `.venv/bin/harness check`;
+live: Homepage shows the entries after the Argo CD sync (checked by the lead).
+
+## Tests
+
+| Test file | Covers | Command | Result |
+|-----------|--------|---------|--------|
+| | | | not run |
+
+## Evidence
+
+| Check | Result | Reference (commit / output / doc) | Date |
+|-------|--------|-----------------------------------|------|
+| | not verified | | |
+
+## Completion summary
+
+_Not completed._
