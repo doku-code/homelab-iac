@@ -56,6 +56,8 @@ Commands are fixed when the work is assigned; the release and consumer checks ar
 | Scheduled run, real pull request, no merge | not verified (needs the bot token and the cluster; lead) | | |
 | Deployment | `make renovate-deploy RENOVATE_DEPLOY_APPROVED=yes`: Secret renovate-token from /renovate, Argo CD application renovate Synced, CronJob `17 */4 * * *` America/Toronto | applied | 2026-12-04 |
 | First run (manual Job renovate-manual-1796399065) | succeeded; 4 repositories processed (homelab-iac, doku-secrets-sdk, doku-netbox-sdk, renovate-config), each already onboarded (renovate.json present); a Dependency Dashboard issue opened by doku-renovate in each; homelab-iac lists about 20 updates awaiting the schedule (image pins, Helm windmill, Ansible collections, forgejo checkout action, bpg/proxmox for the new roots); legacy roots not listed (disabled by rule); warnings: no GITHUB_COM_TOKEN (github.com lookups skipped), netbox.netbox galaxy lookup no-result | no PR yet (outside the schedule window) | 2026-12-04 |
+| Genuine pull request | dashboard request on doku-secrets-sdk (pin-dependencies), manual run renovate-manual-1796400051: doku-renovate opened doku-secrets-sdk#3 (pins build 1.6.1, pytest 9.2.0, ruff 0.17.6 in the test extra), PR CI green; reviewed and merged by the lead (no automerge) | merged, main 2895b91 | 2026-12-04 |
+| Homepage | Renovate card: last run renovate-manual-1796399065 succeeded, not late (metrics snapshot) | live | 2026-12-04 |
 
 ## Completion summary
 

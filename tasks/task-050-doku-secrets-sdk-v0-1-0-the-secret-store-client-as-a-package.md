@@ -54,6 +54,8 @@ Commands are fixed when the work is assigned; the release and consumer checks ar
 | Lead re-verification (fresh clone, as claude-worker) | ruff clean; pytest 44 passed; build ok; a base64 token piped to `set` yields only "standard input line 1 is not KEY=VALUE" | | 2026-12-04 |
 | CI and merge | `ci / test` success on d161b01; PR #1 merged fast-forward; protected tags `v*` (doku-code only) | Forgejo | 2026-12-04 |
 | Publication and adoption | not verified | | |
+| Publication | tag v0.1.0 on d161b01 (main, CI green); release job published by doku-ci through the org secrets; wheel and sdist in the registry | anonymous install as claude-worker in a clean venv from the Forgejo index only: `doku-secrets --version` 0.1.0, import ok; downloaded wheel digest equals the index digest | 2026-12-04 |
+| Renovate | first dependency pull request doku-secrets-sdk#3 (doku-renovate: pin test tools build, pytest, ruff), CI green, reviewed and merged fast-forward (main 2895b91) | merged | 2026-12-04 |
 
 ## Completion summary
 
