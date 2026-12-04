@@ -44,6 +44,7 @@ replaces it, it is not rewritten. New one: `.venv/bin/harness new decision "<tit
 | ADR-020 | [Recovery-critical services run on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) | accepted | 2026-12-01 |  |
 | ADR-021 | [Autonomous engineering program: standing authorization, approval boundaries and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) | accepted | 2026-12-04 |  |
 | ADR-022 | [Plane owns the work state of program tasks; Git keeps their definition (proposal)](/docs/decisions/adr-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d) | proposed | 2026-12-04 |  |
+| ADR-023 | [Data services: PostgreSQL first on the shared cluster, Garage for S3, centralized caches and brokers, explicit exceptions](/docs/decisions/adr-023-data-services-postgresql-first-on-the-shared-cluster-garage) | accepted | 2026-12-04 |  |
 <!-- map:decisions:end -->
 
 Which decision governs which concern: [architecture map](/docs/hubs/architecture-map), "Responsibilities".

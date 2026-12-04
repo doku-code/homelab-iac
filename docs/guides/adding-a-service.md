@@ -43,6 +43,13 @@ may stay an open item of the service's task, with an owner; the Homepage card ne
       `AUTHENTIK_FORWARD_AUTH`) and its entry in `tests/authentik.py`; local administrator kept.
 - [ ] **Credentials** in the secret store (Phase, `scripts/secrets.py`), written to the cluster by an approved
       Make target; none in Git.
+- [ ] **Data services** ([ADR-023](/docs/decisions/adr-023-data-services-postgresql-first-on-the-shared-cluster-garage)):
+      name what the service uses — a database and role on the shared PostgreSQL (`ansible/vars/postgresql-apps.yml`,
+      password in Phase `/postgresql`), a bucket and key on Garage, a central cache or broker — and switch off the
+      chart's or Compose file's bundled ones. A bundled server it cannot do without is an entry in
+      `services/data-services-exceptions.yaml` (reason and task), and its row in the
+      [data-service inventory](/docs/architecture/data-services). `tests/data-services.py` fails otherwise; a new
+      chart adds its data-service toggles to `CHART_TOGGLES` (or an empty list).
 - [ ] **NetBox**: the guest or the service registered (ADR-016, `make netbox-plan`).
 - [ ] **Monitoring and alerting**: metrics or a probe, and an alert where an outage matters.
 - [ ] **Backup and recovery**: what holds state, where its backup goes, how it is restored; or "stateless".
@@ -63,6 +70,9 @@ name to the cluster that no collected route serves, when a card has no `id` or n
 under `services/` holds a CronJob and no route but is not in `HEADLESS`, and when a service listed in `HEADLESS`
 has no card. A new chart whose route comes from its values adds its host to `CHART_ROUTES`; a new headless service
 adds itself to `HEADLESS`.
+
+`.venv/bin/python tests/data-services.py` (offline; CI runs it) checks the data-service step: see the
+[inventory](/docs/architecture/data-services#how-the-check-works).
 
 The other integrations (authentication, secrets, NetBox, monitoring, backup, documentation, Renovate) are checked
 by their own tests where they exist (`tests/authentik.py`, `tests/edge.py`, …) and otherwise by review against
