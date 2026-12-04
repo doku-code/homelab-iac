@@ -184,6 +184,22 @@ run "rejects_empty_lease_id" {
   expect_failures = [var.lease_id]
 }
 
+run "rejects_too_long_lease_id" {
+  command = plan
+  variables {
+    lease_id = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0"
+  }
+  expect_failures = [var.lease_id]
+}
+
+run "rejects_lease_id_with_invalid_characters" {
+  command = plan
+  variables {
+    lease_id = "0f3c2a9e lease\"; x"
+  }
+  expect_failures = [var.lease_id]
+}
+
 run "rejects_other_image" {
   command = plan
   variables {
@@ -204,6 +220,14 @@ run "rejects_private_key" {
   command = plan
   variables {
     ssh_public_key = "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\n-----END OPENSSH PRIVATE KEY-----"
+  }
+  expect_failures = [var.ssh_public_key]
+}
+
+run "rejects_two_key_lines" {
+  command = plan
+  variables {
+    ssh_public_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMockKeyForTestsOnly a@example.invalid\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMockKeyForTestsOnly b@example.invalid"
   }
   expect_failures = [var.ssh_public_key]
 }
