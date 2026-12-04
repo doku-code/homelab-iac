@@ -1,0 +1,253 @@
+#!/usr/bin/env python3
+"""Offline tests of the NAS's virtual machines as files: scripts/truenas-vms.py and services/truenas/vms (TASK-066).
+
+A fake session stands for TrueNAS: it answers the query and choice methods from memory and records every call, so
+plan, creation, update, the late attachment of the datastore disk and every refusal are exercised without a
+network. The committed files are checked against the installed API's methods (.reference is not needed).
+"""
+import contextlib
+import copy
+import importlib.util
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parent.parent
+spec = importlib.util.spec_from_file_location("truenas_vms", ROOT / "scripts/truenas-vms.py")
+vms = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(vms)
+
+ISO = "/mnt/backup-pool/install-media/template/iso/pbs-installer.iso"
+
+
+class FakeTrueNAS:
+    """vm.query, vm.create, vm.update, vm.device.create, the choice methods, filesystem.stat and vm.start."""
+
+    def __init__(self, vms=None, zvols=("apps-pool/vms/pbs-os", "backup-pool/pbs-datastore"), files=(ISO,)):
+        self.vms = copy.deepcopy(vms or [])
+        self.zvols, self.files, self.calls = set(zvols), set(files), []
+        self.next_id = 100
+
+    def call(self, method, *params):
+        self.calls.append((method, copy.deepcopy(params)))
+        if method == "vm.query":
+            return copy.deepcopy(self.vms)
+        if method == "vm.device.disk_choices":
+            used = {d["attributes"]["path"] for vm in self.vms for d in vm["devices"] if d["attributes"]["dtype"] == "DISK"}
+            return {f"/dev/zvol/{z}": z for z in self.zvols if f"/dev/zvol/{z}" not in used}
+        if method == "vm.device.nic_attach_choices":
+            return {"bond0": "bond0", "enp1s0": "enp1s0"}
+        if method == "filesystem.stat":
+            if params[0] not in self.files:
+                raise RuntimeError(f"filesystem.stat: {params[0]} not found")
+            return {"type": "FILE"}
+        if method == "vm.create":
+            self.next_id += 1
+            vm = dict(params[0], id=self.next_id, devices=[], status={"state": "STOPPED"})
+            self.vms.append(vm)
+            return {"id": vm["id"]}
+        if method == "vm.update":
+            (vm,) = [v for v in self.vms if v["id"] == params[0]]
+            vm.update(params[1])
+            return vm
+        if method == "vm.device.create":
+            (vm,) = [v for v in self.vms if v["id"] == params[0]["vm"]]
+            self.next_id += 1
+            vm["devices"].append({"id": self.next_id, "vm": vm["id"], "order": params[0].get("order", 1000 + self.next_id),
+                                  "attributes": dict(params[0]["attributes"])})
+            return vm["devices"][-1]
+        if method == "vm.start":
+            (vm,) = [v for v in self.vms if v["id"] == params[0]]
+            vm["status"] = {"state": "RUNNING"}
+            return None
+        raise AssertionError(f"the tool called {method}, which it must not")
+
+    def close(self):
+        pass
+
+    def methods(self):
+        return {method for method, _ in self.calls}
+
+
+def quiet(function, *args, **kwargs):
+    """Runs function, returns (result or exit code, printed text)."""
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        try:
+            result = function(*args, **kwargs)
+        except SystemExit as stop:
+            result = stop.code
+    return result, out.getvalue() + err.getvalue()
+
+
+def committed():
+    """The committed file: the PBS VM as TASK-066 sizes it, its datastore disk kept from the installer."""
+    files = sorted((ROOT / "services/truenas/vms").glob("*.yaml"))
+    assert [path.stem for path in files] == ["pbs"], files
+    documents = vms.load([])
+    pbs = documents["pbs"]
+    assert (pbs["vcpus"] * pbs.get("cores", 1), pbs["memory"], pbs["bootloader"], pbs["autostart"]) == (2, 4096, "UEFI", True)
+    disks = [d for d in pbs["devices"] if d["dtype"] == "DISK"]
+    assert [(d["path"], d["type"], d.get("attach", "always")) for d in disks] == [
+        ("/dev/zvol/apps-pool/vms/pbs-os", "VIRTIO", "always"),
+        ("/dev/zvol/backup-pool/pbs-datastore", "VIRTIO", "after-install")], "the installer never sees the datastore disk"
+    assert [d["serial"] for d in disks] == ["PBS-OS", "PBS-DATASTORE"] and all(len(d["serial"]) <= 20 for d in disks)
+    (cdrom,) = [d for d in pbs["devices"] if d["dtype"] == "CDROM"]
+    (nic,) = [d for d in pbs["devices"] if d["dtype"] == "NIC"]
+    assert disks[0]["order"] < cdrom["order"], "an installed system boots from its disk, not again from the installer"
+    assert nic["type"] == "VIRTIO" and nic["nic_attach"] == "bond0" and re.fullmatch(r"([0-9a-f]{2}:){5}[0-9a-f]{2}", nic["mac"])
+    # The answer file selects exactly these: the system disk's serial and this card's name.
+    answer = (ROOT / "services/pbs/answer.toml.j2").read_text()
+    assert 'filter.ID_SERIAL = "PBS-OS"' in answer and "PBS-DATASTORE" not in answer
+    assert "filter.ID_NET_NAME_MAC = \"enx{{ pbs_mac | replace(':', '') }}\"" in answer  # the address: tests/pbs.py
+    # Only settings the installed API knows (vm.create's properties), and only its device types.
+    api = ROOT / ".reference/truenas-api-25.10.7.json"
+    if api.exists():
+        methods = json.loads(api.read_text())["methods"]
+        accepted = set(methods["vm.create"]["accepts"][0]["properties"])
+        assert set(pbs) - {"devices"} <= accepted and vms.UPDATABLE == set(methods["vm.update"]["accepts"][1]["properties"])
+        assert vms.CREATE_ONLY <= accepted
+    return documents
+
+
+def lifecycle(documents):
+    # Nothing exists: plan lists the VM and three devices; the datastore disk waits for the installation.
+    fake = FakeTrueNAS(vms=[{"id": 7, "name": "windows", "devices": [], "status": {"state": "STOPPED"}}])
+    plan = vms.compare(fake, documents)
+    assert set(plan.create_vm) == {"pbs"} and [d["dtype"] for d in plan.create_devices["pbs"]] == ["DISK", "CDROM", "NIC"]
+    assert [d["serial"] for d in plan.waiting["pbs"]] == ["PBS-DATASTORE"]
+    assert "windows: runs on TrueNAS without a file here (left alone)" in plan.lines
+    assert fake.methods() <= {"vm.query", "vm.device.disk_choices", "filesystem.stat", "vm.device.nic_attach_choices"}, "plan only reads"
+    # --installed before the VM exists would let the installer see the datastore disk: refused.
+    code, text = quiet(vms.compare, fake, documents, installed=True)
+    assert code == 1 and "does not exist yet" in text
+
+    # Apply: the VM, then its devices with their order; the datastore disk is not attached; the Windows VM untouched.
+    code, _ = quiet(vms.apply, fake, documents)
+    assert code == 0, "nothing left but what waits for the installation"
+    (created,) = [vm for vm in fake.vms if vm["name"] == "pbs"]
+    assert created["memory"] == 4096 and created["cpu_mode"] == "HOST-PASSTHROUGH" and "devices" not in fake.calls[[m for m, _ in fake.calls].index("vm.create")][1][0]
+    assert [(d["attributes"]["dtype"], d["order"]) for d in created["devices"]] == [("DISK", 1000), ("CDROM", 1001), ("NIC", 1002)]
+    assert "attach" not in created["devices"][0]["attributes"] and created["devices"][0]["attributes"]["serial"] == "PBS-OS"
+    assert next(vm for vm in fake.vms if vm["name"] == "windows")["devices"] == []
+    # A second plan is empty but for the waiting disk.
+    again = vms.compare(fake, documents)
+    assert not again.changes() and not again.manual and again.waiting
+
+    # Start: gated, and only a VM with a file.
+    os.environ["TRUENAS_VMS_APPROVED"] = "yes"
+    original = vms.connect
+    vms.connect = lambda: fake
+    try:
+        code, text = quiet(vms.main, ["start", "pbs"])
+        assert code == 0 and created["status"]["state"] == "RUNNING"
+        code, text = quiet(vms.main, ["start", "windows"])
+        assert code == 1 and "no file for windows" in text
+        # The datastore disk is never attached to a running VM (the installer could still be at work).
+        code, text = quiet(vms.main, ["apply", "pbs", "--installed"])
+        assert code == 1 and "stop the VM" in text and len(created["devices"]) == 3
+        created["status"] = {"state": "STOPPED"}
+        code, text = quiet(vms.main, ["apply", "pbs", "--installed"])
+        assert code == 0 and created["devices"][-1]["attributes"]["serial"] == "PBS-DATASTORE" and created["devices"][-1]["order"] == 1003
+        code, text = quiet(vms.main, ["plan", "pbs", "--installed"])
+        assert code == 0, text
+    finally:
+        vms.connect = original
+        del os.environ["TRUENAS_VMS_APPROVED"]
+
+    # An update of a setting goes through vm.update, only with what changed.
+    fake.calls.clear()
+    created["memory"] = 2048
+    code, _ = quiet(vms.apply, fake, documents, True)
+    assert code == 0 and [p for m, p in fake.calls if m == "vm.update"] == [(created["id"], {"memory": 4096})]
+
+    # A device that differs cannot be changed by this API: reported as manual, never removed or recreated.
+    created["devices"][1]["attributes"]["path"] = "/mnt/backup-pool/install-media/template/iso/other.iso"
+    fake.calls.clear()
+    code, text = quiet(vms.apply, fake, documents, True)
+    assert code == 1 and "no API method changes a device" in text
+    assert fake.methods() <= {"vm.query", "vm.device.disk_choices", "filesystem.stat", "vm.device.nic_attach_choices"}
+    assert len(created["devices"]) == 4
+    # A device on the VM that the file does not name is left alone.
+    created["devices"][1]["attributes"]["path"] = ISO
+    created["devices"].append({"id": 999, "vm": created["id"], "order": 1004, "attributes": {"dtype": "DISPLAY", "type": "SPICE"}})
+    plan = vms.compare(fake, documents, True)
+    assert not plan.changes() and not plan.manual and any("DISPLAY" in line and "left alone" in line for line in plan.lines)
+    # A setting fixed at creation is reported, not changed.
+    created["enable_secure_boot"] = True
+    variant = copy.deepcopy(documents)
+    variant["pbs"]["enable_secure_boot"] = False
+    plan = vms.compare(fake, variant, True)
+    assert not plan.update_vm and any("fixed at creation" in line for line in plan.manual)
+
+
+def refusals(documents):
+    # A disk another VM uses is never attached.
+    other = {"id": 3, "name": "old", "status": {"state": "STOPPED"},
+             "devices": [{"id": 30, "order": 1000, "attributes": {"dtype": "DISK", "path": "/dev/zvol/apps-pool/vms/pbs-os"}}]}
+    code, text = quiet(vms.compare, FakeTrueNAS(vms=[other]), documents)
+    assert code == 1 and "is a disk of the VM old" in text
+    # The zvols come from the storage file (TASK-065); this tool creates none.
+    code, text = quiet(vms.compare, FakeTrueNAS(zvols=("backup-pool/pbs-datastore",)), documents)
+    assert code == 1 and "apps-pool/vms/pbs-os is not a zvol" in text
+    # The ISO must be on the NAS first.
+    code, text = quiet(vms.compare, FakeTrueNAS(files=()), documents)
+    assert code == 1 and "does not exist on the NAS" in text
+    # An interface a VM may not use.
+    variant = copy.deepcopy(documents)
+    next(d for d in variant["pbs"]["devices"] if d["dtype"] == "NIC")["nic_attach"] = "br9"
+    code, text = quiet(vms.compare, FakeTrueNAS(), variant)
+    assert code == 1 and "br9 is not an interface" in text
+    # File validation: unknown settings, a disk that is not a zvol, a disk declared twice, a wrong name.
+    for change, message in ((lambda d: d.update(colour="red"), "unknown settings: colour"),
+                            (lambda d: d["devices"][0].update(path="/mnt/tank/disk.img"), "existing zvol"),
+                            (lambda d: d["devices"].append(dict(d["devices"][0])), "declared twice"),
+                            (lambda d: d.update(name="other"), "the file's name"),
+                            (lambda d: d["devices"][0].update(attach="sometimes"), "attach is always or after-install"),
+                            (lambda d: d["devices"].append({"dtype": "PCI", "pptdev": "x"}), "dtype must be one of")):
+        document = copy.deepcopy(documents["pbs"])
+        change(document)
+        code, text = quiet(vms.validate, "pbs", document)
+        assert code == 1 and message in text, (message, text)
+
+
+def gates():
+    script = [sys.executable, str(ROOT / "scripts/truenas-vms.py")]
+    env = {k: v for k, v in os.environ.items() if not k.startswith("TRUENAS_")}
+    for command in (["apply"], ["start", "pbs"]):
+        refused = subprocess.run(script + command, capture_output=True, text=True, env=env)
+        assert refused.returncode == 1 and "TRUENAS_VMS_APPROVED=yes" in refused.stderr, command
+    no_key = subprocess.run(script + ["plan"], capture_output=True, text=True, env=env)
+    assert no_key.returncode == 1 and "TRUENAS_API_KEY" in no_key.stderr
+    source = (ROOT / "scripts/truenas-vms.py").read_text()
+    called = set(re.findall(r'session\.call\("([a-z_.]+)"', source))
+    assert called == {"vm.query", "vm.create", "vm.update", "vm.device.create", "vm.device.disk_choices",
+                      "vm.device.nic_attach_choices", "filesystem.stat", "vm.start"}, called
+    assert not re.search(r"\.delete|\.stop|poweroff", source), "never deletes or stops"
+    api = ROOT / ".reference/truenas-api-25.10.7.json"
+    if api.exists():
+        assert called <= set(json.loads(api.read_text())["methods"]), "only methods of the installed API"
+    makefile = (ROOT / "Makefile").read_text()
+    for target in ("truenas-vms-apply", "truenas-vms-start"):
+        recipe = re.search(rf"^{target}:.*?(?=^\S)", makefile, re.M | re.S).group(0)
+        assert 'test "$(TRUENAS_VMS_APPROVED)" = yes' in recipe, target
+        refused = subprocess.run(["make", "--no-print-directory", target], cwd=ROOT, capture_output=True, text=True, env=env)
+        assert refused.returncode != 0 and "TRUENAS_VMS_APPROVED" in refused.stderr, target
+
+
+def main():
+    documents = committed()
+    lifecycle(documents)
+    refusals(documents)
+    gates()
+    print("PASS: the PBS file, create and update without deletion, the datastore disk only after the installation, refusals, gates, API methods")
+
+
+if __name__ == "__main__":
+    main()
