@@ -179,7 +179,7 @@ jobs:
           set -euo pipefail
           test "$GREETING" = hello && test "$STEP_ONLY" = yes
           test ! -e untracked.txt
-          test "$(git rev-parse HEAD)" = "$(cat "$MARKS/expected")"
+          if [ -s "$MARKS/expected" ]; then test "$(git rev-parse HEAD)" = "$(cat "$MARKS/expected")"; fi
           echo second >> "$MARKS/order"
       - name: {breaks}
         run: |
@@ -270,14 +270,23 @@ def check_gate(tmp: Path):
 # ── 3. lead-integrate.sh with stubs ───────────────────────────────────────────────────────────────────────────
 FAKE_GATE = """\
 #!/usr/bin/env bash
-# Stub gate: the toy's own scripts/merge-gate.sh, as lead-integrate.sh extracts it from the candidate.
+# Stub gate: says which copy it is (GATE_ID), where it runs from, and passes unless FAKE_GATE=fail.
 set -euo pipefail
-sha=$(git --git-dir="$1" rev-parse "$2^{commit}")
-tree=$(git --git-dir="$1" rev-parse "$2^{tree}")
+GATE_ID={gate_id}
+sha=$(git --git-dir="$1" rev-parse "$2^{{commit}}")
+tree=$(git --git-dir="$1" rev-parse "$2^{{tree}}")
 echo "merge-gate: candidate $sha tree $tree"
-echo "$(id -un) $1 $2" >> "$GATE_CALLS"
-if [ "${FAKE_GATE:-pass}" = fail ]; then echo "merge-gate: FAIL step 3/9 validate.yml: toy (exit 1, 0s)"; exit 1; fi
+test -f "$(dirname "$0")/merge-gate-steps.py"
+echo "$GATE_ID $(id -un) $1 $2 $(dirname "$0")" >> "$GATE_CALLS"
+if [ "${{FAKE_GATE:-pass}}" = fail ]; then echo "merge-gate: FAIL step 3/9 validate.yml: toy (exit 1, 0s)"; exit 1; fi
 echo "merge-gate: PASS sha=$sha tree=$tree ran=1 skipped=0 workflows=validate.yml,harness-docs-validate.yml"
+"""
+# A candidate's gate weakened to pass anything at once.
+WEAK_GATE = """\
+#!/usr/bin/env bash
+echo weakened-gate-ran >> "$GATE_CALLS"
+echo "merge-gate: PASS sha=$(git --git-dir="$1" rev-parse "$2^{commit}") tree=$(git --git-dir="$1" rev-parse "$2^{tree}") ran=0 skipped=0"
+exit 0
 """
 SUDO_STUB = """\
 #!/usr/bin/env bash
@@ -301,21 +310,32 @@ docs-maps:
 """
 
 
-def setup_integration(tmp: Path):
+def fake_gate_files(gate_id):
+    return {"scripts/merge-gate.sh": FAKE_GATE.format(gate_id=gate_id),
+            "scripts/merge-gate-steps.py": "# stub parser: the fake gate only checks that it sits beside it\n"}
+
+
+def setup_integration(tmp: Path, gate_files: dict):
+    """A remote, the lead's checkout of it (hook installed), the bare gate repository and the stubs."""
     env = toy_env(tmp)
     stubs = tmp / "stubs"
     stubs.mkdir()
     (stubs / "sudo").write_text(SUDO_STUB)
     (stubs / "sudo").chmod(0o755)
+    (tmp / "code").mkdir()
     env.update(PATH=f"{stubs}:{env['PATH']}", SUDO_LOG=str(tmp / "sudo.log"), GATE_CALLS=str(tmp / "gate.calls"),
-               MERGE_GATE_LEAD_GIT=str(tmp / "lead.git"), MERGE_GATE_USER="claude-worker")
+               MERGE_GATE_LEAD_GIT=str(tmp / "lead.git"), MERGE_GATE_USER="claude-worker",
+               MERGE_GATE_CODE_PARENT=str(tmp / "code"))
+    (tmp / "gate.calls").write_text("")
     origin = tmp / "origin.git"
     git(tmp, env, "init", "-q", "--bare", str(origin))
     git(tmp, env, "init", "-q", "--bare", str(tmp / "lead.git"))
     seed = tmp / "seed"
     (seed / "scripts").mkdir(parents=True)
     (seed / ".githooks").mkdir()
-    (seed / "scripts/merge-gate.sh").write_text(FAKE_GATE)
+    for path, text in gate_files.items():
+        (seed / path).parent.mkdir(parents=True, exist_ok=True)
+        (seed / path).write_text(text)
     shutil.copy(HOOK, seed / ".githooks/pre-push")
     (seed / "Makefile").write_text(TOY_MAKEFILE)
     (seed / ".gitignore").write_text(".local/\n.venv/\n")
@@ -336,14 +356,20 @@ def setup_integration(tmp: Path):
 def worker_branch(lead, env, name, files):
     git(lead, env, "checkout", "-q", "-b", name, "origin/main")
     for path, text in files.items():
+        (lead / path).parent.mkdir(parents=True, exist_ok=True)
         (lead / path).write_text(text)
     sha = commit_all(lead, env, f"feat: {name}")
     git(lead, env, "checkout", "-q", "main")
     return sha
 
 
+def gate_calls(tmp):
+    """[(gate id, user, git dir, ref, code dir)] of the stub gates, in order."""
+    return [tuple(line.split()) for line in (tmp / "gate.calls").read_text().splitlines()]
+
+
 def check_integration(tmp: Path):
-    env, origin, lead = setup_integration(tmp)
+    env, origin, lead = setup_integration(tmp, fake_gate_files("main"))
     stamps = lead / ".local/merge-gate"
     start = git(lead, env, "rev-parse", "main")
 
@@ -354,13 +380,17 @@ def check_integration(tmp: Path):
     worker_branch(lead, env, "task/one", {"feature-1.txt": "one\n"})
     result = run(["bash", str(INTEGRATE), "task/one"], lead, dict(env, FAKE_GATE="fail"), check=False)
     out = result.stdout + result.stderr
-    assert result.returncode != 0 and "the merge gate failed" in out, out
+    assert result.returncode != 0 and "the main merge gate failed" in out, out
     assert git(lead, env, "rev-parse", "main") == start and origin_main() == start
     assert not list(stamps.glob("*.ok")), "no stamp without a pass"
     assert list(stamps.glob("*.log")), "the gate's output is kept"
     sudo = (tmp / "sudo.log").read_text()
     assert sudo.startswith("-n -u claude-worker -H bash -lc "), sudo
-    assert (tmp / "gate.calls").read_text().split()[1] == str(tmp / "lead.git"), "the gate reads the bare repository"
+    calls = gate_calls(tmp)
+    assert len(calls) == 1 and calls[0][0] == "main" and calls[0][2] == str(tmp / "lead.git"), calls
+    # The trusted copy runs from its own directory under MERGE_GATE_CODE_PARENT, never from the candidate's tree.
+    assert Path(calls[0][4]).parent == tmp / "code", calls
+    assert not list((tmp / "code").iterdir()), "the copied gate is removed afterwards"
     kept = [line.split(" ", 1)[1] for line in git(lead, env, "worktree", "list", "--porcelain").splitlines()
             if line.startswith("worktree ")][1:]
     assert len(kept) == 1 and "worktree kept" in out, "a failed gate leaves the worktree for the lead"
@@ -370,6 +400,8 @@ def check_integration(tmp: Path):
     result = run(["bash", str(INTEGRATE), "task/one", "--message", "merge: task one", "--no-push"], lead, env, check=False)
     out = result.stdout + result.stderr
     assert result.returncode == 0, out
+    assert "GATE ITSELF CHANGED" not in out and "WARNING" not in out, out
+    assert [c[0] for c in gate_calls(tmp)] == ["main", "main"], "an unchanged gate runs once, main's copy"
     sha = git(lead, env, "rev-parse", "main")
     tree = git(lead, env, "rev-parse", "main^{tree}")
     assert len(git(lead, env, "rev-list", "--parents", "-n1", "main").split()) == 3, "a merge commit (--no-ff)"
@@ -380,6 +412,7 @@ def check_integration(tmp: Path):
     stamp = (stamps / f"{sha}.ok").read_text().splitlines()
     assert f"sha={sha}" in stamp and f"tree={tree}" in stamp, stamp
     assert any(line.startswith(f"summary=merge-gate: PASS sha={sha} tree={tree}") for line in stamp), stamp
+    assert not any(line.startswith(("summary_candidate_gate=", "gate=bootstrap")) for line in stamp), stamp
     assert git(lead, env, "worktree", "list", "--porcelain").count("worktree ") == 1, "the worktree is removed"
     # The stamp lets the lead push later through the hook.
     git(lead, env, "push", "-q", "origin", "main")
@@ -391,6 +424,25 @@ def check_integration(tmp: Path):
     assert result.returncode == 0, result.stdout + result.stderr
     pushed = origin_main()
     assert pushed == git(lead, env, "rev-parse", "main") and (stamps / f"{pushed}.ok").is_file()
+
+    # The candidate changes the gate: main's gate, then the candidate's; both pass; the change is announced.
+    worker_branch(lead, env, "task/gate", fake_gate_files("candidate"))
+    before_calls = len(gate_calls(tmp))
+    result = run(["bash", str(INTEGRATE), "task/gate"], lead, env, check=False)
+    out = result.stdout + result.stderr
+    assert result.returncode == 0, out
+    assert "THE GATE ITSELF CHANGED in this candidate: scripts/merge-gate.sh (" in out, out
+    assert [c[0] for c in gate_calls(tmp)[before_calls:]] == ["main", "candidate"], gate_calls(tmp)
+    merged = origin_main()
+    stamp = (stamps / f"{merged}.ok").read_text()
+    assert f"summary_candidate_gate=merge-gate: PASS sha={merged} " in stamp, stamp
+    # ... and when the candidate's gate fails, nothing moves even though main's passed.
+    worker_branch(lead, env, "task/gate-fails", {"scripts/merge-gate.sh": "#!/usr/bin/env bash\nexit 1\n",
+                                                 "feature-3.txt": "three\n"})
+    result = run(["bash", str(INTEGRATE), "task/gate-fails"], lead, env, check=False)
+    out = result.stdout + result.stderr
+    assert result.returncode != 0 and "the candidate merge gate failed" in out, out
+    assert origin_main() == merged == git(lead, env, "rev-parse", "main")
 
     # A conflict stops before the gate; the worktree is left for the lead.
     worker_branch(lead, env, "task/conflict", {"shared.txt": "worker\n"})
@@ -408,6 +460,56 @@ def check_integration(tmp: Path):
     assert (tmp / "gate.calls").read_text() == calls, "no gate run after a conflict"
     left = [p for p in (lead / ".local/integrate").iterdir() if p.name.startswith("task-conflict-")]
     assert len(left) == 1 and (left[0] / "shared.txt").read_text().startswith("<<<<<<<"), "worktree left for the lead"
+
+
+def check_integration_bootstrap(tmp: Path):
+    """origin/main has no gate yet: the candidate's gate runs, with a warning, and the stamp says so."""
+    env, origin, lead = setup_integration(tmp, {})
+    worker_branch(lead, env, "task/introduce", fake_gate_files("introduced"))
+    result = run(["bash", str(INTEGRATE), "task/introduce"], lead, env, check=False)
+    out = result.stdout + result.stderr
+    assert result.returncode == 0, out
+    assert "WARNING: origin/main has no merge gate yet (bootstrap)" in out, out
+    assert [c[0] for c in gate_calls(tmp)] == ["introduced"], gate_calls(tmp)
+    sha = git(lead, env, "--git-dir", str(origin), "rev-parse", "main")
+    assert "gate=bootstrap" in (lead / f".local/merge-gate/{sha}.ok").read_text()
+    # Without a gate on either side, nothing is integrated.
+    git(lead, env, "checkout", "-q", "-b", "task/no-gate", "origin/main")
+    git(lead, env, "rm", "-q", "-r", "scripts")
+    commit_all(lead, env, "toy: candidate without a gate")
+    git(lead, env, "checkout", "-q", "main")
+    result = run(["bash", str(INTEGRATE), "task/no-gate"], lead, env, check=False)
+    out = result.stdout + result.stderr
+    assert result.returncode != 0 and "the candidate removes the merge gate" in out, out
+    assert git(lead, env, "--git-dir", str(origin), "rev-parse", "main") == sha
+
+
+def check_weakened_gate(tmp: Path):
+    """The real gate on main fails a candidate whose own gate was weakened to pass at once."""
+    gate = {"scripts/merge-gate.sh": GATE.read_text(), "scripts/merge-gate-steps.py": STEPS.read_text(),
+            ".forgejo/workflows/validate.yml": TOY_VALIDATE.format(breaks="third", body="true"),
+            ".forgejo/workflows/harness-docs-validate.yml": TOY_DOCS}
+    env, origin, lead = setup_integration(tmp, gate)
+    marks = tmp / "marks"
+    marks.mkdir()
+    env["MARKS"] = str(marks)
+    start = git(lead, env, "rev-parse", "main")
+    (lead / ".local").mkdir(exist_ok=True)
+    worker_branch(lead, env, "task/weaken", {
+        "scripts/merge-gate.sh": WEAK_GATE,
+        ".forgejo/workflows/validate.yml": TOY_VALIDATE.format(breaks="breaks on purpose", body="exit 3"),
+    })
+    result = run(["bash", str(INTEGRATE), "task/weaken"], lead,
+                 dict(env, MERGE_GATE_TMPDIR=str(tmp)), check=False)
+    out = result.stdout + result.stderr
+    assert result.returncode != 0, out
+    assert "THE GATE ITSELF CHANGED in this candidate:" in out and "scripts/merge-gate.sh" in out, out
+    assert "the main merge gate failed" in out, out
+    assert "merge-gate: FAIL step 4/8 validate.yml: breaks on purpose (exit 3" in out, out
+    assert "weakened-gate-ran" not in (tmp / "gate.calls").read_text(), "the weakened gate never got to vote"
+    assert git(lead, env, "rev-parse", "main") == start
+    assert git(lead, env, "--git-dir", str(origin), "rev-parse", "main") == start
+    assert not list((lead / ".local/merge-gate").glob("*.ok"))
 
 
 # ── 4. the pre-push hook ──────────────────────────────────────────────────────────────────────────────────────
@@ -502,6 +604,10 @@ def main():
         check_gate(Path(tmp))
     with tempfile.TemporaryDirectory(prefix="merge-gate-test.") as tmp:
         check_integration(Path(tmp))
+    with tempfile.TemporaryDirectory(prefix="merge-gate-test.") as tmp:
+        check_integration_bootstrap(Path(tmp))
+    with tempfile.TemporaryDirectory(prefix="merge-gate-test.") as tmp:
+        check_weakened_gate(Path(tmp))
     with tempfile.TemporaryDirectory(prefix="merge-gate-test.") as tmp:
         check_hook(Path(tmp))
     print("merge gate: parser, gate, integration, pre-push hook and default goal ok")
