@@ -275,6 +275,15 @@ jobs:
       - name: Test the service integration contract (every routed name has its Homepage card) offline
         run: .venv/bin/python tests/service-integration.py
 
+      # make setup-controller installed it from the Forgejo index with --require-hashes; anonymous read, no token.
+      - name: Check the hash-pinned doku-secrets package
+        run: |
+          set -euo pipefail
+          pinned="$(sed -n 's/^doku-secrets==\([0-9.]*\).*/\1/p' requirements-doku.txt)"
+          test -n "$pinned"
+          test "$(.venv/bin/python -c 'import importlib.metadata as m; print(m.version("doku-secrets"))')" = "$pinned"
+          .venv/bin/python -c 'import doku_secrets'
+
       - name: Parse configuration and check script syntax
         run: .venv/bin/python scripts/check-quality.py
 

@@ -64,6 +64,7 @@ endef
 setup-controller:
 	"$(CONTROLLER_PYTHON)" -m venv --clear $(VENV)
 	$(VENV)/bin/python -m pip install -r requirements-controller.txt
+	$(VENV)/bin/python -m pip install --require-hashes --no-deps -r requirements-doku.txt
 	$(VENV)/bin/ansible-galaxy collection install -r collections/requirements.yml
 
 TAILSCALE_DIR := terraform/stacks/pve-tailscale-routers
