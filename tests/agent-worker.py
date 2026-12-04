@@ -37,7 +37,9 @@ def main():
              if "path" in t["ansible.builtin.file"]}
     assert files["/home/{{ agent_worker_user }}"]["mode"] == "0700"
     area = files["{{ agent_worker_root }}"]
-    assert area["mode"] == "2770" and area["owner"] == "root" and area["group"] == "{{ agent_worker_group }}"
+    assert area["mode"] == "3770" and area["owner"] == "root" and area["group"] == "{{ agent_worker_group }}"
+    # The gate account (tasks/merge_gate.yml) is not the worker and not in its group; tests/merge-gate.py checks it.
+    assert defaults["agent_gate_user"] != user and defaults["agent_gate_root"] != defaults["agent_worker_root"]
 
     asserts = " ".join(str(t["ansible.builtin.assert"]["that"]) for t in tasks_by_module(tasks, "ansible.builtin.assert"))
     for needle in ("roth", "xoth", "intersect(agent_worker_forbidden_groups)", "is not allowed to run sudo"):
