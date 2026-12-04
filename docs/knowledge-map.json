@@ -6498,8 +6498,14 @@
       "version": "Forgejo 17.0.1+gitea-1.22.0; fork commits 16871d9 and d8d0a99",
       "headings": [
         "Forgejo Actions 17.0: artifact actions and job logs",
-        "Artifact hand-off between jobs",
-        "Reading a job's log through the API"
+        "Purpose",
+        "Endpoint or function",
+        "Parameters",
+        "Request",
+        "Response",
+        "Usage example",
+        "Known limitations",
+        "Verification"
       ],
       "relations": {},
       "backrefs": []
