@@ -79,21 +79,20 @@
       - "'is not allowed to run sudo' in agent_worker_sudo.stdout"
     fail_msg: The worker must not be in {{ agent_worker_forbidden_groups }} nor have a sudo entry.
 
-# Clones in the work area are owned by whichever account created them; git refuses another owner's repository
-# unless it is declared safe. Only this directory is.
-- name: Trust repositories in the work area for every account
+# The lead's git never trusts a worker clone: no system-wide safe.directory (an earlier version of this role set one
+# in /etc/gitconfig for every account; it goes). The worker trusts the clones the lead prepares for it in its own
+# ~/.gitconfig (below); the gate names candidates.git on its own command lines (scripts/merge-gate.sh).
+- name: Look for the system Git configuration
+  ansible.builtin.stat:
+    path: /etc/gitconfig
+  register: agent_worker_system_gitconfig
+
+- name: Remove the system-wide safe.directory of the earlier design
   ansible.builtin.blockinfile:
     path: /etc/gitconfig
-    create: true
-    owner: root
-    group: root
-    mode: "0644"
     marker: "# {mark} homelab-iac agent_worker"
-    block: |
-      [safe]
-        directory = {{ agent_worker_root }}/*
-        directory = {{ agent_gate_root }}/*
-        directory = {{ agent_review_root }}/*
+    state: absent
+  when: agent_worker_system_gitconfig.stat.exists
 
 - name: Write the worker's login environment (group-writable files, mise shims on PATH)
   ansible.builtin.blockinfile:
@@ -122,6 +121,10 @@
         defaultBranch = main
       [core]
         sharedRepository = group
+      # The clones the lead prepares (owned by the lead) and the lead's review repository: for this account only.
+      [safe]
+        directory = {{ agent_worker_root }}/*
+        directory = {{ agent_review_root }}/*
 
 - name: Create the worker's configuration directories
   ansible.builtin.file:

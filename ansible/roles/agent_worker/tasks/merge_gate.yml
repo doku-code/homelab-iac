@@ -201,6 +201,7 @@
                -p, PrivateTmp=yes, -p, PrivateDevices=yes, -p, NoNewPrivileges=yes, -p, RestrictSUIDSGID=yes,
                -p, RemoveIPC=yes, -p, ProtectSystem=strict, -p, ProtectHome=yes, -p, ProtectProc=invisible,
                -p, ProcSubset=pid, -p, InaccessiblePaths=-/run/dbus,
+               -p, PrivateNetwork=yes, -p, RestrictAddressFamilies=AF_UNIX,
                -p, "ReadWritePaths={{ agent_gate_root }}/runs/proof",
                -p, KillMode=control-group, -p, RuntimeMaxSec=60, -p, MemoryMax=256M, -p, TasksMax=16,
                -p, UMask=0077, -p, "WorkingDirectory={{ agent_gate_root }}/runs/proof",
@@ -210,6 +211,49 @@
       register: agent_gate_unit
       changed_when: false
       failed_when: agent_gate_unit.rc != 0 or agent_gate_unit.stdout != agent_gate_user
+
+    # The steps unit's network rules (GATE_NETWORK in scripts/merge-gate-steps.py; tests/merge-gate.py keeps them in
+    # step): connections to loopback and the private ranges must fail with EPERM (the cgroup filter), not merely go
+    # unanswered, and a family outside the list must be unavailable. If BPF filtering were unsupported, systemd would
+    # only warn: this is the check that it is enforced here.
+    - name: Prove the gate's network rules are enforced
+      become: true
+      become_user: "{{ agent_worker_lead }}"
+      ansible.builtin.command:
+        argv: [sudo, -n, systemd-run, --wait, --pipe, --collect, --quiet, --expand-environment=no,
+               -p, "User={{ agent_gate_user }}", -p, "Group={{ agent_gate_user }}",
+               -p, PrivateTmp=yes, -p, NoNewPrivileges=yes, -p, ProtectSystem=strict, -p, ProtectHome=yes,
+               -p, "IPAddressDeny=localhost link-local multicast 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 fc00::/7",
+               -p, "IPAddressAllow=127.0.0.53/32",
+               -p, "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK",
+               -p, RuntimeMaxSec=60, -p, "Environment=PATH=/usr/bin:/bin",
+               /usr/bin/python3, -I, -c, "{{ agent_gate_network_probe }}"]
+        stdin: ""
+      register: agent_gate_network
+      changed_when: false
+      failed_when: agent_gate_network.rc != 0 or agent_gate_network.stdout != 'network-ok'
+  vars:
+    agent_gate_network_probe: |
+      import errno, socket
+      def refused(host, port):
+          s = socket.socket()
+          s.settimeout(3)
+          try:
+              s.connect((host, port))
+          except PermissionError:
+              return True
+          except OSError:
+              return False
+          return False
+      for host in ("127.0.0.1", "10.0.0.1", "172.16.0.1", "192.168.0.1", "100.64.0.1", "169.254.169.254"):
+          assert refused(host, 9), host
+      try:
+          socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM)
+      except OSError as error:
+          assert error.errno == errno.EAFNOSUPPORT, error
+      else:
+          raise AssertionError("AF_PACKET available")
+      print("network-ok")
   always:
     - name: Remove the proof's run directory
       ansible.builtin.file:
