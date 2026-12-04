@@ -315,6 +315,10 @@ jobs:
       - name: Test the program tasks' Plane items file and its Make targets offline
         run: .venv/bin/python tests/plane-sync.py
 
+      # Offline only: toy repositories, stubs for sudo, the gate and the remote; parses the real workflows.
+      - name: Test the merge gate, the lead's integration path, the pre-push hook and Make's default goal offline
+        run: .venv/bin/python tests/merge-gate.py
+
       - name: Parse configuration and check script syntax
         run: .venv/bin/python scripts/check-quality.py
 
