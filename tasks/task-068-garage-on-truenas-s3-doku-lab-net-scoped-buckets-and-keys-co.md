@@ -4,7 +4,7 @@ description: Garage from the TrueNAS catalog as code, data and metadata on backu
 published: true
 tags:
 - task
-- planned
+- in-progress
 - program
 editor: markdown
 date: '2026-12-04T00:00:00.000Z'
@@ -13,7 +13,7 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # TASK-068 — Garage on TrueNAS: s3.doku-lab.net, scoped buckets and keys, compatibility and negative-access tests
 
-> **ID:** TASK-068 · **Type:** task · **Status:** planned · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-068-garage-on-truenas-s3-doku-lab-net-scoped-buckets-and-keys-co.md)
+> **ID:** TASK-068 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-068-garage-on-truenas-s3-doku-lab-net-scoped-buckets-and-keys-co.md)
 
 ## Goal
 

@@ -4,7 +4,7 @@ description: Every database, cache, broker and object store in the homelab inven
 published: true
 tags:
 - task
-- in-progress
+- completed
 - program
 editor: markdown
 date: '2026-12-04T00:00:00.000Z'
@@ -13,7 +13,7 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # TASK-069 — Data-service audit and the PostgreSQL-first contract: inventory, ADR, validation of new deployments
 
-> **ID:** TASK-069 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-069-data-service-audit-and-the-postgresql-first-contract-invento.md)
+> **ID:** TASK-069 · **Type:** task · **Status:** completed · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-069-data-service-audit-and-the-postgresql-first-contract-invento.md)
 
 ## Goal
 
@@ -35,10 +35,10 @@ We know every data service that runs, and new deployments reuse the central ones
 
 ## Acceptance criteria
 
-- [ ] inventory (k3s, TrueNAS apps, Proxmox guests, Compose): technology, version, owner, consumers, data location, backup coverage, external-service support, recommendation
-- [ ] ADR: PostgreSQL first on the shared cluster, Garage for S3, centralized caches and brokers where compatible, explicit exceptions
-- [ ] a test in the Validate suite that finds bundled data services in manifests, Helm values and Compose files and refuses them unless listed as exceptions
-- [ ] consolidation tasks registered for each actionable finding; the service-integration checklist and catalog updated
+- [x] inventory (k3s, TrueNAS apps, Proxmox guests, Compose): technology, version, owner, consumers, data location, backup coverage, external-service support, recommendation
+- [x] ADR: PostgreSQL first on the shared cluster, Garage for S3, centralized caches and brokers where compatible, explicit exceptions
+- [x] a test in the Validate suite that finds bundled data services in manifests, Helm values and Compose files and refuses them unless listed as exceptions
+- [x] consolidation tasks registered for each actionable finding; the service-integration checklist and catalog updated
 
 ## Verification
 
@@ -51,14 +51,14 @@ Commands that prove the criteria (also listed in `verification_commands`):
 
 | Test file | Covers | Command | Result |
 |-----------|--------|---------|--------|
-| | | | not run |
+| tests/data-services.py | bundled data services in manifests, chart values, Compose, roles and TrueNAS apps; fixtures | `.venv/bin/python tests/data-services.py` | PASS |
 
 ## Evidence
 
 | Check | Result | Reference (commit / output / doc) | Date |
 |-------|--------|-----------------------------------|------|
-| | not verified | | |
+| Inventory, ADR-023, validation test, consolidation tasks | `docs/architecture/data-services.md` (one row per data service); ADR-023 accepted (the operator's directive of 2026-12-04); `tests/data-services.py` in the Validate suite: 10 findings, 2 central, 11 exceptions, and it fails on a new bundled server or a stale exception (negative checks by the worker); TASK-072..076 registered. Merge verified as claude-worker (every Validate test, quality, harness check, maps, gitleaks) | 137ceb6 | 2026-12-04 |
 
 ## Completion summary
 
-_Not completed._
+Completed 2026-12-04: the inventory, the accepted policy (ADR-023), the validation test and the consolidation tasks exist; migrations are tracked per consumer in TASK-071..076.
