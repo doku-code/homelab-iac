@@ -169,9 +169,12 @@ def cronjob_status():
     spec.loader.exec_module(server)
     check = json.loads((HOMEPAGE / "metrics/sources.json").read_text())["services"]["renovate"]
     cronjob = yaml.safe_load((ROOT / "services/renovate/cronjob.yaml").read_text())
-    interval = int(cronjob["spec"]["schedule"].split()[1].removeprefix("*/"))
-    deadline = cronjob["spec"]["jobTemplate"]["spec"]["activeDeadlineSeconds"] // 3600
-    assert check["max_age_hours"] == interval + deadline, "late after one missed run: the interval plus the Job's deadline"
+    hours = cronjob["spec"]["schedule"].split()[1]
+    assert hours.startswith("*/"), f"schedule hour field {hours!r}: max_age_hours is derived from an every-N-hours schedule only"
+    interval = int(hours.removeprefix("*/"))
+    # The next run may start late by startingDeadlineSeconds and run up to activeDeadlineSeconds.
+    extra = max(cronjob["spec"]["startingDeadlineSeconds"], cronjob["spec"]["jobTemplate"]["spec"]["activeDeadlineSeconds"])
+    assert check["max_age_hours"] == interval + -(-extra // 3600), "late after one missed run: the interval plus the longest deadline"
     minute = 29_000_000  # a scheduled Job is named after its minute since the epoch
     now = minute * 60 + 1800
     assert server.cronjob_run("renovate", f"renovate-{minute}") == minute * 60
