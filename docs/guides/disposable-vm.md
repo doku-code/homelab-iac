@@ -29,22 +29,27 @@ make disposable-vm-check                     # offline: tests/disposable-vm.py a
 ```
 
 `up`, `down` and `list` wrap `scripts/disposable-vm.py` in `doku-secrets run` (`/pve-management /netbox` for up and
-down, `/netbox` for list): the Proxmox token and the NetBox token exist only in that process's environment. They
-are never on a command line, in a file or in the output; the script never calls `scripts/secrets.py`. The result
+down, `/netbox` for list, which never reads Proxmox): the Proxmox token and the NetBox token exist only in that
+process's environment and are passed on only to OpenTofu and doku-netbox; ssh, ssh-keygen, Ansible and the
+host-key script run without any `*_TOKEN`, `*_SECRET` or `*_PASSWORD` variable. They are never on a command line,
+in a file or in the output; the script never calls `scripts/secrets.py`. The Make targets hand the owner, name,
+size and TTL to the shell only as quoted environment variables, checked whole before use. The result
 is one JSON document on stdout (name, vmid, node, address, lease, owner, expires, plan SHA256, checks, status,
 exit code); the log goes to stderr.
 
 | Exit code | Meaning |
 |---|---|
 | 0 | done and verified |
-| 1 | a tool failed (OpenTofu, Ansible, doku-netbox) |
-| 2 | refused by a guard: input, preflight, plan policy, ownership |
-| 3 | conflict: the lock is held, no slot or the lease was lost, the slot's VMID exists, an unarchived lease directory |
+| 1 | a tool or API failed or answered something unreadable (OpenTofu, Ansible, doku-netbox, Proxmox) |
+| 2 | refused by a guard: input, preflight, plan policy, ownership, a lease that does not match its slot |
+| 3 | conflict: the lock is held, no slot after three attempts, the lease is no longer ours, the slot's VMID or a volume of it exists, an unarchived lease directory |
 | 4 | verification failed (after up or after down) |
 
-When `up` fails after the lease, it tears down what it created (guarded destroy if anything was applied, then the
-lease release) and reports the outcome under `teardown`; `DISPOSABLE_KEEP_ON_FAILURE=yes` keeps the VM, the lease
-and the directory for inspection, to be removed later with `disposable-vm-down`.
+Every failure, including an API error or malformed tool output, still ends with the JSON result. When `up` fails
+after the lease, it tears down what it created (guarded destroy if anything was applied, then the lease release)
+and reports the outcome under `teardown`; `DISPOSABLE_KEEP_ON_FAILURE=yes` keeps the VM, the lease and the directory
+for inspection, to be removed later with `disposable-vm-down`. A lease that fails validation (wrong slot, VMID,
+address or id) is never released or used for a path: `teardown` says `lease left for manual release` with its name.
 
 ## Slots and sizes
 
@@ -65,15 +70,19 @@ nothing is downloaded. No DNS name in v1: use the address.
 2. Preflight, read-only through the Proxmox API: `pve-lab` online, enough free memory (VM plus 1 GiB), the image
    present, at least one slot VMID free.
 3. `doku-netbox lease acquire --role disposable --owner … --ttl …`: the slot's address becomes `active`, its VM
-   record `active` with the lease fields. The lease must match the slot table above, and its VMID must not exist.
-4. Creates `.local/disposable/<name>/` (0700) with `lease.json` and `disposable.tfvars.json` (0600), and releases the
-   claim lock; the rest of the run holds the slot's own lock.
+   record `active` with the lease fields. Exit 3 (slot taken meanwhile) is retried twice; any other failure is not.
+   The lease must match the slot table above; its VMID must not exist and no `vm-<id>-*` volume of it may be left
+   on `pve-lab` (a destroy would remove an orphan).
+4. Creates `.local/disposable/<name>/` (0700) with `lease.json` and `disposable.tfvars.json` (0600), takes the slot's
+   own lock and only then lets go of the claim lock: no other run reaches the slot in between.
 5. `tofu init` with `TF_DATA_DIR` and `-backend-config=path=` in that directory, `tofu plan -out up.tfplan`.
 6. Records the plan's SHA256, then the **policy guard** on `tofu show -json`: exactly one managed resource, a
    `proxmox_virtual_environment_vm` with action `create`, node `pve-lab`, the lease's VMID, name and address, tag
    `disposable`, the lease id in the description; anything else (update, replace, a second VM, another resource,
    a data source that writes) is exit 2. Then `doku-netbox allocation-check --plan-json`.
-7. Re-checks the SHA256 and applies exactly that plan file.
+7. Confirms the lease with `doku-netbox lease show <name>` (or `lease list` filtered by name on a version without
+   `show`): state `leased` and our lease id, or exit 3 and nothing applied. Re-checks the SHA256 and applies exactly
+   that plan file.
 8. Pins the host key (`scripts/pin-guest-hostkey.sh`: network key and on-disk key must agree), writes the root's
    `ansible_inventory` output and runs `configure-disposable-vm.yml` (`headless_baseline`, `alloy_agent` with
    `alloy_agent_external_labels: {lifecycle: disposable}`, key-only SSH) with strict host key checking.
@@ -87,9 +96,10 @@ nothing is downloaded. No DNS name in v1: use the address.
    slots; `.local/disposable/<name>/lease.json` exists and matches the slot table (and `DISPOSABLE_OWNER`, if given);
    the live VM is on `pve-lab`, has the slot's name and VMID (901–904), the `disposable` tag and the lease id in its
    description. A VM that is absent while the state still holds it is refused too (resolve by hand).
-2. `tofu plan -destroy -out down.tfplan`, guarded to exactly one `delete` of that VM, SHA256 recorded and re-checked,
-   applied.
-3. `ssh-keygen -R <address>`, `doku-netbox lease release <name> --lease-id <id>` (record offline, address reserved,
+2. `tofu plan -destroy -out down.tfplan`, guarded to exactly one `delete` of that VM (judged by its values before
+   the destroy), the lease confirmed in NetBox as for up (exit 3 otherwise: a VM whose lease NetBox no longer holds
+   is resolved by hand), SHA256 recorded and re-checked, applied.
+3. `ssh-keygen -R <address>` (a failure is a failed check), `doku-netbox lease release <name> --lease-id <id>` (record offline, address reserved,
    nothing deleted in NetBox).
 4. Verifies: state empty, VMID absent, no `vm-<id>-*` volume on any image storage of `pve-lab`, no lease on the
    slot in NetBox, and no `node_load1` sample of the VM in the last scrape interval two intervals after the destroy.
