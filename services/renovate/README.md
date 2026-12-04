@@ -34,7 +34,7 @@ uses it.
 2. Add the repository to `repositories` in [`config.js`](config.js) and to `REPOSITORIES` in
    `tests/renovate.py`; merge on main. Argo CD updates the ConfigMap; the next run picks it up.
 3. Renovate opens an onboarding pull request with a `renovate.json` that extends
-   `local>doku-platform/renovate-config`. Add repository-specific rules there, or merge it as it is. Until it is
+   `local>doku-platform/renovate-config#v1.0.0` (a tag: preset changes reach the repositories through a reviewed pull request). Add repository-specific rules there, or merge it as it is. Until it is
    merged, the repository gets no other pull request (`requireConfig: required`). Closing it unmerged leaves
    the repository alone.
 

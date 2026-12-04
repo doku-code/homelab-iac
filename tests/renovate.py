@@ -21,7 +21,8 @@ ROOT = Path(__file__).resolve().parents[1]
 DIR = ROOT / "services/renovate"
 REPOSITORIES = ["Homelab/homelab-iac", "doku-automation/doku-secrets-sdk", "doku-automation/doku-netbox-sdk",
                 "doku-platform/renovate-config"]
-PRESET = "local>doku-platform/renovate-config"
+# Pinned to a tag: a commit to the presets repository cannot change every repository at once (review-054).
+PRESET = "local>doku-platform/renovate-config#v1.0.0"
 FORGEJO = "git.doku-lab.net"
 
 
