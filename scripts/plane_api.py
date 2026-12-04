@@ -135,9 +135,10 @@ def read_board(session: Session, external_source: str, *, ready_state: str) -> l
 
 def transition(session: Session, external_source: str, external_id: str, *, to_state: str | None,
                expect_states: list[str] | None, add_labels=(), remove_labels=(), comment: str | None = None,
-               event_key: str, dry_run: bool = False) -> dict:
+               event_key: str, dry_run: bool = False, exclusive_label_prefix: str | None = None) -> dict:
     """One guarded, compare-and-set change (doku_plane.events.transition); to_state None changes only labels and
-    adds the comment. Returns {status: applied|unchanged|conflict|refused, before, after, detail}.
+    adds the comment. `exclusive_label_prefix` ("agent:" for assign): a `conflict` when the item already carries
+    another label with that prefix, so a held item is never taken by a second agent. Returns {status: applied|unchanged|conflict|refused, before, after, detail}.
 
     The SDK does not raise for Plane's errors: after its bounded retries it answers `failed` with
     `error.status`. No answer (None), 429 or 5xx raises Unreachable, so the caller queues the event and replays it
@@ -149,7 +150,7 @@ def transition(session: Session, external_source: str, external_id: str, *, to_s
         result = events.transition(session.api, session.project_id, external_source, external_id, to_state=to_state,
                                    expect_states=list(expect_states) if expect_states is not None else None,
                                    add_labels=tuple(add_labels), remove_labels=tuple(remove_labels), comment=comment,
-                                   event_key=event_key, dry_run=dry_run)
+                                   event_key=event_key, dry_run=dry_run, exclusive_label_prefix=exclusive_label_prefix)
     except Exception as error:  # noqa: BLE001
         raise classify(error) from error
     if result.status == "failed":

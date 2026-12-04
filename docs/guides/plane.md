@@ -373,7 +373,7 @@ key from `/plane` when it is not in the environment.
 
 | Event | Expected state | Result |
 |---|---|---|
-| `assign --agent S [--repo R] [--branch B]` | Ready, Blocked | Implementation, `agent:S` added, comment |
+| `assign --agent S [--repo R] [--branch B]` | Ready, Blocked, and no `agent:` label | Implementation, `agent:S` added, comment; an item that already carries any `agent:` label is a conflict (SDK `exclusive_label_prefix`) |
 | `review --agent S` | Implementation, Waiting for CI | Review; `worker:ready` removed |
 | `ci --pr REF --sha SHA` | Implementation, Review | Waiting for CI, comment |
 | `integrate --evidence TEXT` | Review, Waiting for CI | Integration / Operational Verification |

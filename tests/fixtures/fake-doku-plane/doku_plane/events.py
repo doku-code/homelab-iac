@@ -20,7 +20,8 @@ def _view(item: dict) -> dict:
 
 
 def transition(api, project_id, external_source, external_id, *, to_state, expect_states=None, add_labels=(),
-               remove_labels=(), comment=None, event_key, dry_run=False) -> EventResult:
+               remove_labels=(), comment=None, event_key, dry_run=False, create_labels=True,
+               exclusive_label_prefix=None) -> EventResult:
     store = load()
     call(store, f"transition {external_id} {to_state} {event_key}")
     item = store["items"].get(external_id)
@@ -41,6 +42,12 @@ def transition(api, project_id, external_source, external_id, *, to_state, expec
     if any(c.get("key") == event_key for c in item["comments"]):
         save(store)
         return EventResult("unchanged", before, before, "event already applied")
+    if exclusive_label_prefix:
+        mine = [n for n in add_labels if n.startswith(exclusive_label_prefix)]
+        held = [n for n in item["labels"] if n.startswith(exclusive_label_prefix) and n not in remove_labels and n not in mine]
+        if mine and held:  # 0.2.0: a conflict, after = before
+            save(store)
+            return EventResult("conflict", before, before, f"the item already carries {', '.join(held)}; nothing written")
     if expect_states is not None and item["state"] not in expect_states:
         save(store)
         return EventResult("conflict", before, None, f"state is {item['state']!r}, expected one of {expect_states}")

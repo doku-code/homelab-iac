@@ -222,6 +222,12 @@ def test_events():
     assert "agent:someone-else" not in w.item("TASK-907")["labels"], "a conflict writes nothing: no work runs twice"
     result, out = w.event("assign", "TASK-911", "--agent", "x")
     assert result.returncode == 4 and w.item("TASK-911")["state"] == "Backlog", "only Ready or Blocked is assignable"
+    # Exclusive: a Ready item that already carries an agent: label (a person's, or a stale one) is held.
+    w.edit(lambda s: s["items"]["TASK-904"]["labels"].append("agent:held-elsewhere"))
+    result, out = w.event("assign", "TASK-904", "--agent", "second")
+    assert result.returncode == 4 and out["status"] == "conflict" and "agent:held-elsewhere" in out["detail"]
+    assert w.item("TASK-904")["state"] == "Ready" and "agent:second" not in w.item("TASK-904")["labels"]
+    w.edit(lambda s: s["items"]["TASK-904"]["labels"].remove("agent:held-elsewhere"))
 
     # Idempotent by event key: the same key twice is applied once, even if the state moved since.
     result, out = w.event("--event-key", "k-1", "review", "TASK-907", "--agent", "task-907-w")

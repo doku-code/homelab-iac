@@ -124,8 +124,9 @@ def build_spec(args: argparse.Namespace, root: Path) -> dict:
         raise SystemExit(f"plane-task: --agent {agent!r} is not a worker slug")
     if args.event == "assign":
         repo, branch = args.repo or prog.get("repo") or "?", args.branch or prog.get("branch") or "?"
+        # Exclusive: an item that already carries any agent: label (another worker's, or one a person set) is held.
         spec.update(to_state=ps.IMPLEMENTATION, expect_states=[ps.READY, ps.BLOCKED], add_labels=[f"agent:{agent}"],
-                    comment=f"Assigned to agent `{agent}` (repository {repo}, branch `{branch}`).")
+                    exclusive_label_prefix="agent:", comment=f"Assigned to agent `{agent}` (repository {repo}, branch `{branch}`).")
     elif args.event == "review":
         spec.update(to_state=ps.REVIEW, expect_states=[ps.IMPLEMENTATION, ps.WAITING_CI], remove_labels=[READY_LABEL],
                     comment=f"Review: agent `{agent}` reported; the lead verified the report and reviews.")
@@ -175,7 +176,8 @@ def run_spec(session, spec: dict, *, dry_run: bool, board: list | None = None) -
         item = next((i for i in board if i["external_id"] == spec["task"]), None)
         remove += [lb for lb in (item or {}).get("labels", []) if lb.startswith(spec["remove_label_prefix"])]
     kwargs = dict(to_state=spec["to_state"], expect_states=spec["expect_states"], add_labels=spec["add_labels"],
-                  remove_labels=remove, comment=spec["comment"], event_key=spec["event_key"], dry_run=dry_run)
+                  remove_labels=remove, comment=spec["comment"], event_key=spec["event_key"], dry_run=dry_run,
+                  exclusive_label_prefix=spec.get("exclusive_label_prefix"))
     result = plane_api.transition(session, ps.SOURCE, spec["task"], **kwargs)
     before = result.get("before") or {}
     if result["status"] == "conflict" and spec.get("release") and before.get("state") in (ps.DONE, ps.CANCELLED) \
