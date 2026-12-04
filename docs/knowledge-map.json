@@ -11122,7 +11122,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "completed",
       "path": "tasks/TASK-060-ansible-collection-doku-infra-generic-roles-as-a-versioned-c.md",
       "tags": [
         "program"
@@ -11150,6 +11150,10 @@
         ],
         "depends_on": [
           "TASK-049"
+        ],
+        "related_tests": [
+          "tests/collection-adoption.py",
+          "tests/stage-a.py"
         ],
         "milestone": [
           "M018"
