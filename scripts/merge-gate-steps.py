@@ -54,7 +54,9 @@ NOT_GATED = {
     "publish-ci-base.yml": {"reason": "manual image build and push: publication, not a check",
                             "triggers": ("workflow_dispatch",)},
 }
-AUTOMATIC_TRIGGERS = ("push", "workflow_run", "schedule")
+# An unlisted workflow may only be started by hand: anything else (push, schedule, workflow_run, create, release,
+# issue_comment, pull_request_target, ...) would run code on a runner without the gate.
+UNLISTED_TRIGGERS = ("workflow_dispatch",)
 _CHECKOUT = "the gate checks out the exact candidate commit itself, full history, in a fresh directory"
 # (workflow, step name, sha256 of the step text) -> (reason, tools the gate must find on PATH in its place).
 SKIPS = {
@@ -206,9 +208,10 @@ def check_workflow_set(root: Path) -> None:
         data = load(root, path.name)
         rule = NOT_GATED.get(path.name)
         if rule is None:
-            automatic = sorted(set(_triggers(data)) & set(AUTOMATIC_TRIGGERS))
-            if automatic:
-                raise PlanError(f"{path.name}: runs on {', '.join(automatic)} but is neither gated nor listed in NOT_GATED")
+            other = sorted(set(_triggers(data)) - set(UNLISTED_TRIGGERS))
+            if other:
+                raise PlanError(f"{path.name}: runs on {', '.join(other)} but is neither gated nor listed in NOT_GATED "
+                                "(an unlisted workflow may only have workflow_dispatch)")
         elif "on_sha256" in rule:
             if _on_digest(data) != rule["on_sha256"]:
                 raise PlanError(f"{path.name}: its triggers changed (on: sha256 {_on_digest(data)}); review NOT_GATED")
@@ -287,12 +290,35 @@ def _label(key) -> str:
     return f"{key[0]}: {key[1]}" + (f" (#{key[2]})" if key[2] > 1 else "")
 
 
-def compare(base: list[dict], candidate: list[dict]) -> tuple[list[str], list[str]]:
-    """(run steps of the base that the candidate no longer has, run steps with the same name and another body)."""
+def compare(base: list[dict], candidate: list[dict]) -> tuple[list[str], list[str], list[str]]:
+    """(run steps of the base that the candidate no longer has, run steps with the same name and another body,
+    run steps that both have but in another order). Order matters: a step runs with what the steps before it did."""
     base_keyed, cand_keyed = _keyed(base), _keyed(candidate)
     removed = [_label(k) for k in base_keyed if k not in cand_keyed]
     changed = [_label(k) for k, e in base_keyed.items() if k in cand_keyed and cand_keyed[k]["digest"] != e["digest"]]
-    return removed, changed
+    common_base = [k for k in base_keyed if k in cand_keyed]
+    common_cand = [k for k in cand_keyed if k in base_keyed]
+    moved = [f"{_label(k)} (was {common_base.index(k) + 1}., now {i + 1}. of the steps both run)"
+             for i, k in enumerate(common_cand) if common_base[i] != k]
+    return removed, changed, moved
+
+
+def workflow_gate_changes(base_root: Path, cand_root: Path) -> list[str]:
+    """Workflow changes that count as gate changes: an added workflow, another `on:`, another `runs-on:`."""
+    def jobs_runs_on(data):
+        return {name: job.get("runs-on") for name, job in (data.get("jobs") or {}).items() if isinstance(job, dict)}
+    base_files = {p.name for p in (base_root / WORKFLOW_DIR).glob("*.y*ml")}
+    changes = []
+    for path in sorted((cand_root / WORKFLOW_DIR).glob("*.y*ml")):
+        if path.name not in base_files:
+            changes.append(f"{path.name}(added)")
+            continue
+        base, cand = load(base_root, path.name), load(cand_root, path.name)
+        if base.get("on") != cand.get("on"):
+            changes.append(f"{path.name}(on)")
+        if jobs_runs_on(base) != jobs_runs_on(cand):
+            changes.append(f"{path.name}(runs-on)")
+    return changes
 
 
 HARNESS_GUARDED = ("paths", "documents")
@@ -402,7 +428,7 @@ def emit(steps: list[dict], out: Path) -> None:
     out.mkdir(parents=True, exist_ok=True)
     rows = []
     for index, entry in enumerate(steps, 1):
-        label = f"{entry['workflow']}: {entry['name']}".replace("\t", " ")
+        label = re.sub(r"[\x00-\x1f\x7f]", " ", f"{entry['workflow']}: {entry['name']}")  # one TSV row, no escapes
         if entry["action"] == "run":
             script = out / f"{index:03d}.sh"
             script.write_text(render(entry))
@@ -513,6 +539,7 @@ def main() -> int:
     group.add_argument("--emit", type=Path)
     group.add_argument("--check-tools", type=Path)
     group.add_argument("--harness-config-diff", nargs=2, type=Path, metavar=("BASE", "CANDIDATE"))
+    group.add_argument("--workflow-changes", nargs=2, type=Path, metavar=("BASE_ROOT", "CANDIDATE_ROOT"))
     group.add_argument("--generated-files", nargs=2, type=Path, metavar=("HARNESS_DIR", "ROOT"))
     group.add_argument("--check-maps-patch", nargs=4, type=Path, metavar=("PATCH", "HARNESS_DIR", "ROOT", "LS_FILES"))
     parser.add_argument("--base-root", type=Path, help="plan this tree too and refuse removed run steps")
@@ -521,6 +548,14 @@ def main() -> int:
     if args.harness_config_diff:
         for key in harness_config_diff(*args.harness_config_diff):
             print(key)
+        return 0
+    if args.workflow_changes:
+        try:
+            for change in workflow_gate_changes(*args.workflow_changes):
+                print(change)
+        except (OSError, yaml.YAMLError) as error:
+            print(f"merge-gate-steps: cannot compare the workflows: {error}", file=sys.stderr)
+            return 2
         return 0
     if args.generated_files:
         new, pages = generated_files(*args.generated_files)
@@ -548,9 +583,11 @@ def main() -> int:
     try:
         steps = plan(args.root)
         if args.base_root:
-            removed, changed = compare(plan(args.base_root), steps)
+            removed, changed, moved = compare(plan(args.base_root), steps)
             for name in changed:
                 print(f"merge-gate-steps: !!! CHANGED RUN STEP (same name, other body): {name}")
+            for name in moved:
+                print(f"merge-gate-steps: !!! MOVED RUN STEP (another order than main): {name}")
             for name in removed:
                 print(f"merge-gate-steps: !!! REMOVED RUN STEP (main runs it, the candidate does not): {name}")
             if removed and not args.accept_removed:
