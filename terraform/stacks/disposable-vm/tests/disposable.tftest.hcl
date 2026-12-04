@@ -10,7 +10,7 @@ variables {
   node           = "pve-lab"
   size           = "small"
   lease_id       = "0f3c2a9e-test-lease"
-  image_id       = "local:import/20261201-debian-13-genericcloud-amd64.qcow2"
+  image_id       = "media:import/20261201-debian-13-genericcloud-amd64.qcow2"
   ssh_public_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMockKeyForTestsOnlyMockKeyForTestsOnly test@example.invalid"
 }
 
@@ -50,7 +50,7 @@ run "small_plan_matches_the_lease" {
       module.vm.vm.cpu[0].cores == 1 &&
       module.vm.vm.memory[0].dedicated == 1024 &&
       module.vm.vm.disk[0].size == 8 &&
-      module.vm.vm.disk[0].import_from == "local:import/20261201-debian-13-genericcloud-amd64.qcow2" &&
+      module.vm.vm.disk[0].import_from == "media:import/20261201-debian-13-genericcloud-amd64.qcow2" &&
       module.vm.vm.disk[0].datastore_id == "local-lvm"
     )
     error_message = "small is 1 core, 1 GiB and an 8 GB disk imported from the existing image on local-lvm."
@@ -224,4 +224,22 @@ run "rejects_two_key_lines" {
     ssh_public_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMockKeyForTestsOnly a@example.invalid\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMockKeyForTestsOnly b@example.invalid"
   }
   expect_failures = [var.ssh_public_key]
+}
+
+# TASK-067: the image comes from the shared media storage only; a node-local copy is refused, not used as a fallback.
+run "rejects_a_node_local_copy_of_the_image" {
+  command = plan
+  variables {
+    image_id = "local:import/20261201-debian-13-genericcloud-amd64.qcow2"
+  }
+  expect_failures = [var.image_id]
+}
+
+run "rejects_a_node_local_media_datastore" {
+  command = plan
+  variables {
+    media_datastore = "local"
+    image_id        = "local:import/20261201-debian-13-genericcloud-amd64.qcow2"
+  }
+  expect_failures = [var.media_datastore]
 }

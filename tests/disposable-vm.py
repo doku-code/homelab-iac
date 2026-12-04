@@ -198,7 +198,10 @@ class FakeProxmox:
     def __init__(self):
         self.online = True
         self.free = 8 * 1024 ** 3
-        self.images = ["local:import/debian-13-genericcloud-amd64-20261116-2664.qcow2", "local:import/haos_ova-18.4.qcow2"]
+        self.images = ["media:import/debian-13-genericcloud-amd64-20261116-2664.qcow2", "media:import/haos_ova-18.4.qcow2"]
+        # A copy left on node-local storage: never used, even when media is unusable.
+        self.local_images = ["local:import/debian-13-genericcloud-amd64-20261116-2664.qcow2"]
+        self.media = {"storage": "media", "type": "nfs", "content": "import,iso,snippets,vztmpl", "active": 1, "shared": 1}
         self.vm = {}  # vmid -> {"node", "config", "status"}
         self.other_vmids = [100, 201]
         self.volumes = []
@@ -230,11 +233,14 @@ class FakeProxmox:
                 {"name": "eth0", "ip-addresses": [{"ip-address": dv.SLOTS[self.vm[vmid]["config"]["name"]][1]}]}]
 
     def storages(self, node):
-        return [{"storage": "local", "content": "import,iso", "active": 1}, {"storage": "local-lvm", "content": "images,rootdir", "active": 1}]
+        return [{"storage": "local", "content": "import,iso", "active": 1, "shared": 0},
+                {"storage": "local-lvm", "content": "images,rootdir", "active": 1, "shared": 0}] + ([self.media] if self.media else [])
 
     def storage_content(self, node, storage, content=None):
-        if storage == "local":
+        if storage == "media":
             return [{"volid": v} for v in self.images]
+        if storage == "local":
+            return [{"volid": v} for v in self.local_images]
         return [{"volid": v} for v in self.volumes]
 
 
@@ -472,7 +478,7 @@ def test_up_and_down():
         assert (d / "up.sha256").read_text().split()[0] == result["plan_sha256"]
         tfvars = json.loads((d / "disposable.tfvars.json").read_text())
         assert set(tfvars) == {"name", "vmid", "address", "node", "size", "lease_id", "image_id", "ssh_public_key"}
-        assert tfvars["node"] == "pve-lab" and tfvars["image_id"].startswith("local:import/debian-13-genericcloud-amd64")
+        assert tfvars["node"] == "pve-lab" and tfvars["image_id"].startswith("media:import/debian-13-genericcloud-amd64")
         tofu = w.commands("tofu")
         assert [a[2] for a in tofu] == ["init", "plan", "show", "apply", "output"]
         assert tofu[3][3:] == ["-input=false", str(d / "up.tfplan")], "apply exactly the guarded plan file"
@@ -533,6 +539,11 @@ def test_up_refusals_and_failures():
     # Preflight refusals: nothing claimed, nothing planned.
     for setup, code in ((lambda w: setattr(w.proxmox, "online", False), 2), (lambda w: setattr(w.proxmox, "free", 1024 ** 3), 2),
                         (lambda w: setattr(w.proxmox, "images", []), 2),
+                        # media unusable on pve-lab: refused, although local:import holds a matching image (no fallback)
+                        (lambda w: setattr(w.proxmox, "media", None), 2),
+                        (lambda w: w.proxmox.media.update(active=0), 2),
+                        (lambda w: w.proxmox.media.update(shared=0), 2),
+                        (lambda w: w.proxmox.media.update(content="iso,vztmpl"), 2),
                         (lambda w: w.proxmox.other_vmids.extend([901, 902, 903, 904]), 3),
                         (lambda w: w.proxmox.fail.update(nodes=urllib.error.URLError("unreachable")), 1)):
         with world() as w:
@@ -545,7 +556,8 @@ def test_up_refusals_and_failures():
     with world() as w:
         for args in (["--owner", "bad owner"], ["--owner", "x\ny"], ["--owner", "x", "--ttl", "forever"], ["--owner", "x", "--ttl", "8d"],
                      ["--owner", "x", "--ttl", "169h"],
-                     ["--owner", "x", "--image-id", "local:import/other.qcow2"]):
+                     ["--owner", "x", "--image-id", "local:import/other.qcow2"],
+                     ["--owner", "x", "--image-id", "local:import/debian-13-genericcloud-amd64-20261116-2664.qcow2"]):
             assert run(w, "up", *args)[0] == 2
         w.key.write_text("not a key\n")
         assert run(w, "up", "--owner", "x")[0] == 2

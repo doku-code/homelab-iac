@@ -75,14 +75,16 @@ and its three custom fields once and leaves a released slot's VM record alone.
 `pve-lab` only; `small` is 1 core, 1 GiB, 8 GB, `medium` 2 cores, 2 GiB, 16 GB. The VM gets the operator's public key
 (`--ssh-public-key-file`, default `~/.ssh/id_ed25519.pub`): Ed25519 only, any other key is refused (exit 2) before
 a lease is taken. The image is the Debian 13 cloud
-image already in `pve-lab` `local:import` (the newest `…debian-13-genericcloud-amd64….qcow2`, or `DISPOSABLE_IMAGE_ID`);
-nothing is downloaded. No DNS name in v1: use the address.
+image already on the shared installation media storage, `media:import` (the newest
+`…debian-13-genericcloud-amd64….qcow2`, or `DISPOSABLE_IMAGE_ID`; it is put there by `make pve-media-apply`, see the
+[installation media guide](proxmox-installation-media.md)); nothing is downloaded. When `media` is not active and
+shared on `pve-lab`, `up` stops with exit 2: a copy in `local:import` is never used instead. No DNS name in v1: use the address.
 
 ## What `up` does
 
 1. Takes `.local/disposable/.lock` (flock; another run waits up to five minutes, then exit 3).
-2. Preflight, read-only through the Proxmox API: `pve-lab` online, enough free memory (VM plus 1 GiB), the image
-   present, at least one slot VMID free.
+2. Preflight, read-only through the Proxmox API: `pve-lab` online, enough free memory (VM plus 1 GiB), the `media` storage
+   active and shared with the `import` content type, the image present, at least one slot VMID free.
 3. `doku-netbox lease acquire --role disposable --owner … --ttl …`: the slot's address becomes `active`, its VM
    record `active` with the lease fields. Exit 3 (slot taken meanwhile) is retried twice; any other failure is not.
    The lease must match the slot table above; its VMID must not exist and no `vm-<id>-*` volume of it may be left
