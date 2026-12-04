@@ -1,0 +1,55 @@
+{
+  "format_version": "1.2",
+  "terraform_version": "1.11.0",
+  "resource_changes": [
+    {
+      "address": "module.vm.proxmox_virtual_environment_vm.this",
+      "module_address": "module.vm",
+      "mode": "managed",
+      "type": "proxmox_virtual_environment_vm",
+      "name": "this",
+      "provider_name": "registry.opentofu.org/bpg/proxmox",
+      "change": {
+        "actions": [
+          "delete"
+        ],
+        "before": {
+          "name": "lab-disp-02",
+          "node_name": "pve-lab",
+          "vm_id": 902,
+          "tags": [
+            "terraform"
+          ],
+          "description": "Disposable VM of homelab-iac TASK-058. Lease 5f0c1e2a-8d3b-4e7a-9c61-0000000000aa, owner fixture-owner.",
+          "started": true,
+          "cpu": [
+            {
+              "cores": 1
+            }
+          ],
+          "memory": [
+            {
+              "dedicated": 1024
+            }
+          ],
+          "initialization": [
+            {
+              "ip_config": [
+                {
+                  "ipv4": [
+                    {
+                      "address": "192.168.0.242/24",
+                      "gateway": "192.168.0.1"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "after": null
+      }
+    }
+  ],
+  "output_changes": {}
+}

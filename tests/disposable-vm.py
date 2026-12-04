@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Offline checks of the disposable-VM workflow (TASK-058, package C): the plan policy guard against fixtures, the
 up/down orchestration against a fake Proxmox, fake doku-netbox, fake tofu and fake SSH, ownership refusals, exit
-codes, the lock, the JSON result, the Make guards, and that no secret reaches a command line or an output.
-Nothing is contacted."""
+codes and the JSON contract under tool failures, lease confirmation before apply, the locks, the Make guards, and
+that no secret reaches a command line, an output or a child that does not need it. Nothing is contacted."""
 import contextlib
 import fcntl
 import importlib.util
@@ -13,6 +13,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import urllib.error
 from pathlib import Path
 
 import yaml
@@ -27,7 +28,9 @@ spec.loader.exec_module(dv)
 LEASE = json.loads((FIXTURES / "lease.json").read_text())
 # Placeholder values standing in for what doku-secrets would inject; none may appear on a command line or an output.
 PLACEHOLDERS = {"PROXMOX_VE_API_TOKEN": "tofu@pve!disp=PLACEHOLDER-VALUE-pve-0000", "NETBOX_TOKEN": "PLACEHOLDER-VALUE-netbox-1111",
-                "NETBOX_READ_TOKEN": "PLACEHOLDER-VALUE-netbox-2222", "NETBOX_SYNC_TOKEN": "PLACEHOLDER-VALUE-netbox-3333"}
+                "NETBOX_READ_TOKEN": "PLACEHOLDER-VALUE-netbox-2222", "PHASE_SERVICE_SECRET": "PLACEHOLDER-VALUE-phase-3333",
+                "SOME_ADMIN_PASSWORD": "PLACEHOLDER-VALUE-pw-4444"}
+NEEDS_SECRETS = {"tofu", "doku-netbox"}
 
 
 def fixture(name):
@@ -36,23 +39,46 @@ def fixture(name):
 
 # ── Plan guard ──────────────────────────────────────────────────────────────────────────────────────────────────
 
+ONLY_CREATE, ONLY_DELETE = "only ['create']", "only ['delete']"
+# Each fixture with the refusal expected when it is offered as a create plan and as a destroy plan.
+REASONS = {
+    "reject-update.json": (ONLY_CREATE, ONLY_DELETE),
+    "reject-replace.json": (ONLY_CREATE, ONLY_DELETE),
+    "reject-extra-resource.json": ("other than the VM", "other than the VM"),
+    "reject-wrong-node.json": (": node_name 'pve-core'", ONLY_DELETE),
+    "reject-wrong-name.json": (": name 'lab-disp-03'", ONLY_DELETE),
+    "reject-two-vms.json": ("exactly one", "exactly one"),
+    "reject-wrong-vmid.json": (": vm_id 903", ONLY_DELETE),
+    "reject-wrong-address.json": (": address '192.168.0.243'", ONLY_DELETE),
+    "reject-wrong-lease.json": ("lease id not in the description", ONLY_DELETE),
+    "reject-no-tag.json": ("tag 'disposable' missing", ONLY_DELETE),
+    "reject-empty.json": ("exactly one", "exactly one"),
+    "reject-data-write.json": ("data source", "data source"),
+    "reject-delete-wrong-vmid.json": (ONLY_CREATE, ": vm_id 903"),
+    "reject-delete-wrong-node.json": (ONLY_CREATE, ": node_name 'pve-core'"),
+    "reject-delete-wrong-name.json": (ONLY_CREATE, ": name 'lab-disp-03'"),
+    "reject-delete-no-tag.json": (ONLY_CREATE, "tag 'disposable' missing"),
+    "reject-delete-wrong-lease.json": (ONLY_CREATE, "lease id not in the description"),
+    "reject-delete-wrong-address.json": (ONLY_CREATE, ": address '192.168.0.243'"),
+    "reject-delete-extra-resource.json": ("other than the VM", "other than the VM"),
+}
+
 
 def test_plan_guard():
     assert dv.plan_violations(fixture("accept-create.json"), LEASE, "create") == []
     assert dv.plan_violations(fixture("accept-delete.json"), LEASE, "delete") == []
-    assert dv.plan_violations(fixture("accept-create.json"), LEASE, "delete"), "a create is not a delete"
-    assert dv.plan_violations(fixture("accept-delete.json"), LEASE, "create"), "a delete is not a create"
-    expected = {"reject-update.json": "only", "reject-replace.json": "only", "reject-extra-resource.json": "other than the VM",
-                "reject-wrong-node.json": "node_name", "reject-two-vms.json": "exactly one", "reject-wrong-vmid.json": "vm_id",
-                "reject-wrong-address.json": "address", "reject-wrong-lease.json": "lease id", "reject-no-tag.json": "tag",
-                "reject-empty.json": "exactly one", "reject-data-write.json": "data source"}
-    assert set(expected) == {p.name for p in FIXTURES.glob("reject-*.json")}
-    for name, reason in expected.items():
-        for action in ("create", "delete"):
+    assert any(ONLY_DELETE in p for p in dv.plan_violations(fixture("accept-create.json"), LEASE, "delete"))
+    assert any(ONLY_CREATE in p for p in dv.plan_violations(fixture("accept-delete.json"), LEASE, "create"))
+    assert set(REASONS) == {p.name for p in FIXTURES.glob("reject-*.json")}, "every fixture has its expected reasons"
+    for name, reasons in REASONS.items():
+        for action, reason in zip(("create", "delete"), reasons):
             problems = dv.plan_violations(fixture(name), LEASE, action)
-            assert problems, f"{name} accepted for {action}"
-            if action == "create":
-                assert any(reason in p for p in problems), (name, problems)
+            assert any(reason in p for p in problems), (name, action, reason, problems)
+    # A destroy plan is judged by `before`: the destroy fixtures differ from accept-delete only there, so each must be
+    # refused for exactly the one wrong value (plus nothing about actions).
+    for name in [n for n in REASONS if n.startswith("reject-delete-wrong") or n == "reject-delete-no-tag.json"]:
+        problems = dv.plan_violations(fixture(name), LEASE, "delete")
+        assert len(problems) == 1 and REASONS[name][1] in problems[0], (name, problems)
     # The lease decides: the same plan for another lease is refused.
     other = {**LEASE, "name": "lab-disp-03", "vmid": 903, "address": "192.168.0.243"}
     assert dv.plan_violations(fixture("accept-create.json"), other, "create")
@@ -63,7 +89,8 @@ def test_plan_guard():
 def test_lease_validation():
     dv.check_lease(LEASE)
     for bad in ({**LEASE, "name": "lab-disp-05"}, {**LEASE, "vmid": 903}, {**LEASE, "address": "192.168.0.50/24"},
-                {**LEASE, "lease_id": "x"}, {k: v for k, v in LEASE.items() if k != "lease_id"}, {**LEASE, "name": "k3s-server-01"}):
+                {**LEASE, "lease_id": "x"}, {k: v for k, v in LEASE.items() if k != "lease_id"}, {**LEASE, "name": "k3s-server-01"},
+                {**LEASE, "name": "lab-disp-02\n"}, {**LEASE, "name": ["lab-disp-02"]}, [LEASE], "lab-disp-02"):
         try:
             dv.check_lease(bad)
         except dv.Failure as failure:
@@ -72,6 +99,19 @@ def test_lease_validation():
             raise AssertionError(f"lease accepted: {bad}")
     assert dv.SLOTS == {"lab-disp-01": (901, "192.168.0.241"), "lab-disp-02": (902, "192.168.0.242"),
                         "lab-disp-03": (903, "192.168.0.243"), "lab-disp-04": (904, "192.168.0.244")}
+
+
+def test_child_environment():
+    saved = dict(os.environ)
+    try:
+        os.environ.update(PLACEHOLDERS, PATH="/usr/bin", HOME="/home/x", SSH_AUTH_SOCK="/run/agent")
+        plain = dv.child_env({"KNOWN_HOSTS": "/k"})
+        assert not set(PLACEHOLDERS) & set(plain) and plain["PATH"] == "/usr/bin" and plain["SSH_AUTH_SOCK"] == "/run/agent"
+        assert plain["KNOWN_HOSTS"] == "/k"
+        assert set(PLACEHOLDERS) <= set(dv.child_env(secrets=True))
+    finally:
+        os.environ.clear()
+        os.environ.update(saved)
 
 
 # ── Fake world ──────────────────────────────────────────────────────────────────────────────────────────────────
@@ -96,8 +136,14 @@ class FakeProxmox:
         self.vm = {}  # vmid -> {"node", "config", "status"}
         self.other_vmids = [100, 201]
         self.volumes = []
+        self.fail = {}  # method name -> exception to raise
+
+    def _maybe_fail(self, method):
+        if method in self.fail:
+            raise self.fail[method]
 
     def nodes(self):
+        self._maybe_fail("nodes")
         return [{"node": "pve-lab", "status": "online" if self.online else "offline"}, {"node": "pve-core", "status": "online"}]
 
     def node_status(self, node):
@@ -110,6 +156,7 @@ class FakeProxmox:
         return self.vm[vmid]["config"]
 
     def vm_status(self, node, vmid):
+        self._maybe_fail("vm_status")
         return {"status": self.vm[vmid]["status"]}
 
     def agent_interfaces(self, node, vmid):
@@ -135,7 +182,8 @@ class FakeMetrics:
 
 
 class World:
-    """doku-netbox, tofu, ssh and Ansible as one consistent fake; records every command line and its added environment."""
+    """doku-netbox, tofu, ssh and Ansible as one consistent fake; records every command line, its added environment
+    and whether it was given the secrets."""
 
     def __init__(self, base):
         self.base = base
@@ -144,27 +192,36 @@ class World:
         self.clock = Clock()
         self.calls = []
         self.leases = {}  # name -> lease held in NetBox
-        self.acquire_code = 0
+        self.acquire_codes = []  # exit codes of the next acquires, then 0
+        self.acquire_output = None
+        self.show_missing = False  # an older doku-netbox without `lease show`
         self.lease = dict(LEASE)
         self.up_plan = fixture("accept-create.json")
         self.down_plan = fixture("accept-delete.json")
-        self.allocation_hook = None
+        self.hooks = {}  # "allocation-check" | "init" | "apply" -> callable
         self.metrics_appear = True
         self.state = []
         self.ansible_code = 0
+        self.keygen_code = 0
+        self.show_output = None
+        self.inventory = None
         self.key = base / "id_ed25519.pub"
         self.key.write_text("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFixtureFixtureFixtureFixtureFixtureFixture fixture@offline\n")
+        (base / "known_hosts").write_text("")
 
     def deps(self):
         return dv.Deps(self, self.proxmox, self.metrics, self.base / "state", self.base / "known_hosts", doku_netbox="doku-netbox",
                        tofu="tofu", ansible="ansible-playbook", sleep=self.clock.sleep, clock=self.clock)
 
     def commands(self, program):
-        return [argv for argv, _ in self.calls if argv[0] == program]
+        return [argv for argv, _, _ in self.calls if argv[0] == program]
 
-    def run(self, argv, env=None, capture=False):
+    def applies(self):
+        return [a[-1].rsplit("/", 1)[-1] for a in self.commands("tofu") if a[2] == "apply"]
+
+    def run(self, argv, env=None, capture=False, secrets=False):
         argv = [str(a) for a in argv]
-        self.calls.append((argv, dict(env or {})))
+        self.calls.append((argv, dict(env or {}), secrets))
         program = argv[0]
         if program == "doku-netbox":
             return self.netbox(argv[1:])
@@ -185,32 +242,40 @@ class World:
             if command.startswith("systemctl is-active"):
                 return 0, "active\n" * len(dv.SERVICES)
         if program == "ssh-keygen":
-            return 0, ""
+            return self.keygen_code, ""
         raise AssertionError(f"unexpected command {argv}")
 
     def netbox(self, args):
         if args[:2] == ["lease", "acquire"]:
-            if self.acquire_code:
-                return self.acquire_code, ""
-            self.leases[self.lease["name"]] = {**self.lease, "status": "active"}
+            if self.acquire_codes:
+                return self.acquire_codes.pop(0), ""
+            if self.acquire_output is not None:
+                return 0, self.acquire_output
+            self.leases[self.lease["name"]] = {**self.lease, "state": "leased"}
             return 0, json.dumps(self.lease)
         if args[:2] == ["lease", "release"]:
             name, lease_id = args[2], args[args.index("--lease-id") + 1]
-            assert self.leases.get(name, {}).get("lease_id") == lease_id
+            if self.leases.get(name, {}).get("lease_id") != lease_id:
+                return 3, ""  # not our lease (any more)
             del self.leases[name]
             return 0, ""
+        if args[:2] == ["lease", "show"]:
+            if self.show_missing:
+                return 2, ""
+            entry = self.leases.get(args[2], {"name": args[2], "state": "reserved", "lease_id": None})
+            return 0, json.dumps(entry)
         if args[:2] == ["lease", "list"]:
             return 0, json.dumps(list(self.leases.values()))
         if args[0] == "allocation-check":
             assert args[1] == "--plan-json" and Path(args[2]).is_file()
-            if self.allocation_hook:
-                self.allocation_hook()
+            self.hooks.get("allocation-check", lambda: None)()
             return 0, ""
         raise AssertionError(args)
 
     def tofu(self, args, env):
         assert env["TF_DATA_DIR"].startswith(str(self.base / "state" / self.lease["name"]))
         verb = args[0]
+        self.hooks.get(verb, lambda: None)()
         if verb == "init":
             assert args[-1] == f"-backend-config=path={self.base / 'state' / self.lease['name'] / 'terraform.tfstate'}"
             return 0, ""
@@ -219,6 +284,8 @@ class World:
             out.write_text(("destroy" if "-destroy" in args else "create") + " plan bytes")
             return 0, ""
         if verb == "show":
+            if self.show_output is not None:
+                return 0, self.show_output
             return 0, json.dumps(self.down_plan if args[-1].endswith("down.tfplan") else self.up_plan)
         if verb == "apply":
             vmid = self.lease["vmid"]
@@ -235,6 +302,8 @@ class World:
                 self.state = []
             return 0, ""
         if verb == "output":
+            if self.inventory is not None:
+                return 0, self.inventory
             ip = dv.host(self.lease["address"])
             return 0, json.dumps({"all": {"children": {"disposable": {"hosts": {self.lease["name"]: {
                 "ansible_host": ip, "ansible_user": "debian", "proxmox_node": "pve-lab", "vm_id": self.lease["vmid"]}}}}}})
@@ -268,16 +337,19 @@ def run(w, *argv):
                 os.environ[k] = v
     for value in PLACEHOLDERS.values():
         assert value not in out.getvalue() and value not in err.getvalue(), "a secret reached an output"
+    assert "Traceback" not in err.getvalue(), err.getvalue()
     result = json.loads(out.getvalue())  # stdout is exactly one JSON document
     assert result["exit_code"] == code and result["status"] == ("ok" if code == 0 else "failed")
     return code, result
 
 
-def assert_no_secret_on_command_lines(w):
+def assert_secrets_contained(w):
+    """No secret on a command line or in an added environment; only OpenTofu and doku-netbox get the secrets at all."""
     assert w.calls
-    for argv, env in w.calls:
+    for argv, env, secrets in w.calls:
         text = " ".join(argv) + " " + " ".join(f"{k}={v}" for k, v in env.items())
         assert "PLACEHOLDER-VALUE" not in text, f"a secret on the command line of {argv[0]}"
+        assert secrets == (argv[0] in NEEDS_SECRETS), f"{argv[0]} secrets={secrets}"
 
 
 def lease_dir(w, name="lab-disp-02"):
@@ -308,97 +380,153 @@ def test_up_and_down():
         tofu = w.commands("tofu")
         assert [a[2] for a in tofu] == ["init", "plan", "show", "apply", "output"]
         assert tofu[3][3:] == ["-input=false", str(d / "up.tfplan")], "apply exactly the guarded plan file"
-        order = [" ".join(a[:2]) for a, _ in w.calls]
-        assert order.index("doku-netbox lease") < order.index(f"tofu -chdir={dv.STACK}") < order.index("doku-netbox allocation-check")
-        assert order.index("doku-netbox allocation-check") < [i for i, (a, _) in enumerate(w.calls) if a[:1] == ["tofu"] and a[2] == "apply"][0]
+        order = [" ".join(a[:3]) if a[0] == "doku-netbox" else a[0] + (" " + a[2] if a[0] == "tofu" else "") for a, _, _ in w.calls]
+        assert order.index("doku-netbox lease acquire") < order.index("tofu init") < order.index("doku-netbox allocation-check --plan-json")
+        assert order.index("doku-netbox allocation-check --plan-json") < order.index("doku-netbox lease show") < order.index("tofu apply")
         ansible = w.commands("ansible-playbook")[0]
         assert ansible[ansible.index("-i") + 1] == str(d / "inventory.json") and ansible[3].endswith("configure-disposable-vm.yml")
-        assert next(e for a, e in w.calls if a[0] == "ansible-playbook")["ANSIBLE_HOST_KEY_CHECKING"] == "True"
+        assert next(e for a, e, _ in w.calls if a[0] == "ansible-playbook")["ANSIBLE_HOST_KEY_CHECKING"] == "True"
         assert w.commands("bash")[0][2:] == ["192.168.0.16", "902", "192.168.0.242"]
         ssh = w.commands("ssh")[0]
         assert "StrictHostKeyChecking=yes" in ssh and ssh[-2] == "debian@192.168.0.242"
-        assert w.leases["lab-disp-02"]["status"] == "active"
+        assert w.leases["lab-disp-02"]["state"] == "leased"
 
         code, listing = run(w, "list")
         assert code == 0 and listing["leases"][0]["name"] == "lab-disp-02" and listing["local"][0]["lease_id"] == LEASE["lease_id"]
 
+        w.calls.clear()
         code, result = run(w, "down", "--name", "lab-disp-02", "--owner", "fixture-owner")
         assert code == 0, result
         assert {"name", "vmid", "node", "lease", "plan_sha256", "checks", "archived", "status", "exit_code"} <= set(result)
         assert set(result["checks"]) == {"known_hosts_cleaned", "state_empty", "vmid_absent", "volumes_absent", "slot_reserved", "series_stale"}
         assert all(result["checks"].values())
-        down = [a for a in w.commands("tofu") if a[2] in ("plan", "apply")][-2:]
+        order = [" ".join(a[:3]) if a[0] == "doku-netbox" else a[0] + (" " + a[2] if a[0] == "tofu" else "") for a, _, _ in w.calls]
+        assert order.index("tofu show") < order.index("doku-netbox lease show") < order.index("tofu apply"), "lease confirmed before the destroy"
+        down = [a for a in w.commands("tofu") if a[2] in ("plan", "apply")]
         assert "-destroy" in down[0] and down[1][-1].endswith("down.tfplan")
         assert w.commands("ssh-keygen")[0][:3] == ["ssh-keygen", "-R", "192.168.0.242"]
         assert "lab-disp-02" not in w.leases and 902 not in w.proxmox.vm
         assert not d.exists() and (Path(result["archived"]) / "lease.json").is_file()
         assert w.clock.now >= 1000 + 2 * dv.SCRAPE_INTERVAL, "two scrape intervals before the staleness check"
-        assert_no_secret_on_command_lines(w)
+        assert_secrets_contained(w)
+
+    # An older doku-netbox without `lease show`: the confirmation falls back to `lease list` filtered by name.
+    with world() as w:
+        w.show_missing = True
+        assert run(w, "up", "--owner", "fixture-owner")[0] == 0
+        assert ["doku-netbox", "lease", "list"] in w.commands("doku-netbox")
+        assert run(w, "down", "--name", "lab-disp-02")[0] == 0
 
 
 def test_up_refusals_and_failures():
     # Preflight refusals: nothing claimed, nothing planned.
     for setup, code in ((lambda w: setattr(w.proxmox, "online", False), 2), (lambda w: setattr(w.proxmox, "free", 1024 ** 3), 2),
                         (lambda w: setattr(w.proxmox, "images", []), 2),
-                        (lambda w: w.proxmox.other_vmids.extend([901, 902, 903, 904]), 3)):
+                        (lambda w: w.proxmox.other_vmids.extend([901, 902, 903, 904]), 3),
+                        (lambda w: w.proxmox.fail.update(nodes=urllib.error.URLError("unreachable")), 1)):
         with world() as w:
             setup(w)
             got, result = run(w, "up", "--owner", "fixture-owner")
             assert got == code, result
-            assert not w.commands("doku-netbox") and not w.commands("tofu")
+            assert not w.commands("doku-netbox") and not w.commands("tofu") and "teardown" not in result
 
     # Input refusals.
     with world() as w:
-        for args in (["--owner", "bad owner"], ["--owner", "x", "--ttl", "forever"], ["--owner", "x", "--image-id", "local:import/other.qcow2"]):
+        for args in (["--owner", "bad owner"], ["--owner", "x\ny"], ["--owner", "x", "--ttl", "forever"],
+                     ["--owner", "x", "--image-id", "local:import/other.qcow2"]):
             assert run(w, "up", *args)[0] == 2
         w.key.write_text("not a key\n")
         assert run(w, "up", "--owner", "x")[0] == 2
         assert not w.calls
 
-    # Lease conflict from doku-netbox: exit 3, nothing planned.
+    # doku-netbox exit 3 (slot taken meanwhile) is retried; three conflicts are exit 3; exit 1 is not retried.
     with world() as w:
-        w.acquire_code = 3
+        w.acquire_codes = [3]
+        assert run(w, "up", "--owner", "fixture-owner")[0] == 0
+        assert len([a for a in w.commands("doku-netbox") if a[2] == "acquire"]) == 2
+    with world() as w:
+        w.acquire_codes = [3, 3, 3]
         assert run(w, "up", "--owner", "fixture-owner")[0] == 3 and not w.commands("tofu")
-
-    # The slot's VMID appeared between preflight and lease: conflict, the lease goes back.
+        assert len(w.commands("doku-netbox")) == dv.ACQUIRE_ATTEMPTS
     with world() as w:
-        real = w.netbox
+        w.acquire_codes = [1]
+        assert run(w, "up", "--owner", "fixture-owner")[0] == 1 and len(w.commands("doku-netbox")) == 1
 
-        def racing(args):
-            if args[:2] == ["lease", "acquire"]:
-                w.proxmox.other_vmids.append(902)
-            return real(args)
-        w.netbox = racing
+    # Unreadable acquire output: exit 1, JSON, and the operator is told a lease may be left.
+    with world() as w:
+        w.acquire_output = "Traceback (most recent call last): ..."
         code, result = run(w, "up", "--owner", "fixture-owner")
-        assert code == 3 and "lab-disp-02" not in w.leases and result["teardown"]["released"] and not w.commands("tofu")
+        assert code == 1 and result["teardown"]["status"] == "manual" and not w.commands("tofu")
 
-    # A lease that does not match its slot: guard, released.
-    with world() as w:
-        w.lease = {**LEASE, "vmid": 950}
-        assert run(w, "up", "--owner", "fixture-owner")[0] == 2 and not w.leases and not w.commands("tofu")
+    # The slot's VMID appeared, or an orphan volume of it exists: conflict, the lease goes back.
+    for race in (lambda w: w.proxmox.other_vmids.append(902), lambda w: w.proxmox.volumes.append("local-lvm:vm-902-disk-0")):
+        with world() as w:
+            real = w.netbox
 
-    # An unarchived directory of the same slot: conflict, the new lease goes back, the old directory stays.
+            def racing(args, real=real, w=w, race=race):
+                if args[:2] == ["lease", "acquire"]:
+                    race(w)
+                return real(args)
+            w.netbox = racing
+            code, result = run(w, "up", "--owner", "fixture-owner")
+            assert code == 3 and "lab-disp-02" not in w.leases and result["teardown"]["released"], result
+            assert not w.commands("tofu") and not lease_dir(w).exists()
+
+    # A lease that fails validation: never released, never used for a path; left for manual release, by name.
+    for bad in ({**LEASE, "vmid": 950}, {**LEASE, "name": "../../etc"}, {**LEASE, "name": "lab-disp-05"}, {**LEASE, "lease_id": "x"}):
+        with world() as w:
+            w.acquire_output = json.dumps(bad)
+            code, result = run(w, "up", "--owner", "fixture-owner")
+            assert code == 2, result
+            assert result["teardown"] == {"status": "manual", "reason": "lease left for manual release", "name": bad["name"],
+                                          "lease_id": bad["lease_id"]}
+            assert not [a for a in w.commands("doku-netbox") if a[1] == "release"] and not w.commands("tofu")
+            assert sorted(p.name for p in (w.base / "state").iterdir()) == [".lock"], "nothing created beside the claim lock"
+
+    # An unarchived directory of the same slot: conflict, the new lease goes back, the old directory stays as it was.
     with world() as w:
         lease_dir(w).mkdir(parents=True)
         (lease_dir(w) / "lease.json").write_text(json.dumps({**LEASE, "lease_id": "older-lease-0000"}))
-        assert run(w, "up", "--owner", "fixture-owner")[0] == 3 and not w.leases and (lease_dir(w) / "lease.json").is_file()
+        code, result = run(w, "up", "--owner", "fixture-owner")
+        assert code == 3 and not w.leases and result["teardown"]["archived"] is None
+        assert json.loads((lease_dir(w) / "lease.json").read_text())["lease_id"] == "older-lease-0000"
 
-    # Every reject fixture stops the run before apply, releases the lease and archives the lease directory.
-    for name in sorted(p.name for p in FIXTURES.glob("reject-*.json")):
+    # Every create-side reject fixture stops the run before apply, releases the lease and archives the directory.
+    for name in sorted(REASONS):
         with world() as w:
             w.up_plan = fixture(name)
             code, result = run(w, "up", "--owner", "fixture-owner")
-            assert code == 2 and "plan refused" in result["error"], (name, result)
-            assert "apply" not in [a[2] for a in w.commands("tofu")], name
-            assert not any(a[1] == "allocation-check" for a in w.commands("doku-netbox")), name
+            assert code == 2 and "plan refused" in result["error"] and REASONS[name][0] in result["error"], (name, result)
+            assert not w.applies() and not any(a[1] == "allocation-check" for a in w.commands("doku-netbox")), name
             assert not w.leases and not lease_dir(w).exists() and result["teardown"]["status"] == "ok"
+
+    # Unparseable `tofu show`: exit 1 with JSON, lease released, nothing applied.
+    with world() as w:
+        w.show_output = "not json"
+        code, result = run(w, "up", "--owner", "fixture-owner")
+        assert code == 1 and "JSONDecodeError" in result["error"] and not w.applies() and not w.leases
 
     # The plan file changes after the guard: not applied.
     with world() as w:
-        w.allocation_hook = lambda: (lease_dir(w) / "up.tfplan").write_text("swapped")
+        w.hooks["allocation-check"] = lambda: (lease_dir(w) / "up.tfplan").write_text("swapped")
         code, result = run(w, "up", "--owner", "fixture-owner")
-        assert code == 2 and "changed after the guard" in result["error"]
-        assert "apply" not in [a[2] for a in w.commands("tofu")] and not w.leases
+        assert code == 2 and "changed after the guard" in result["error"] and not w.applies() and not w.leases
+
+    # The lease was overwritten by another acquire before the apply: exit 3, nothing applied, our lease not released.
+    with world() as w:
+        w.hooks["allocation-check"] = lambda: w.leases["lab-disp-02"].update(lease_id="stolen-lease-0000")
+        code, result = run(w, "up", "--owner", "fixture-owner")
+        assert code == 3 and "no longer holds" in result["error"] and not w.applies(), result
+        assert result["teardown"]["status"] == "failed" and w.leases["lab-disp-02"]["lease_id"] == "stolen-lease-0000"
+
+    # Tool failures after the apply (Proxmox API error, malformed inventory): exit 1 with JSON, torn down.
+    for setup in (lambda w: w.proxmox.fail.update(vm_status=urllib.error.HTTPError("u", 500, "Internal", {}, None)),
+                  lambda w: setattr(w, "inventory", json.dumps({"all": {"children": {}}}))):
+        with world() as w:
+            setup(w)
+            code, result = run(w, "up", "--owner", "fixture-owner")
+            assert code == 1 and result["teardown"]["status"] == "ok", result
+            assert w.applies() == ["up.tfplan", "down.tfplan"] and 902 not in w.proxmox.vm and not w.leases
 
     # Verification fails (no metrics within 3 minutes): exit 4, torn down through the guarded destroy.
     with world() as w:
@@ -406,23 +534,21 @@ def test_up_refusals_and_failures():
         code, result = run(w, "up", "--owner", "fixture-owner")
         assert code == 4 and "metrics_node_load1" in result["error"], result
         assert result["teardown"]["status"] == "ok" and 902 not in w.proxmox.vm and not w.leases
-        assert [a[-1].rsplit("/", 1)[-1] for a in w.commands("tofu") if a[2] == "apply"] == ["up.tfplan", "down.tfplan"]
-        assert w.clock.now - 1000 >= dv.METRICS_WAIT
+        assert w.applies() == ["up.tfplan", "down.tfplan"] and w.clock.now - 1000 >= dv.METRICS_WAIT
 
     # --keep-on-failure keeps the VM, the lease and the directory.
     with world() as w:
         w.metrics_appear = False
         code, result = run(w, "up", "--owner", "fixture-owner", "--keep-on-failure")
         assert code == 4 and result["teardown"]["status"] == "kept"
-        assert 902 in w.proxmox.vm and "lab-disp-02" in w.leases and lease_dir(w).is_dir()
-        assert [a[2] for a in w.commands("tofu")].count("apply") == 1
+        assert 902 in w.proxmox.vm and "lab-disp-02" in w.leases and lease_dir(w).is_dir() and w.applies() == ["up.tfplan"]
 
     # Configuration fails: exit 1, torn down.
     with world() as w:
         w.ansible_code = 2
         code, result = run(w, "up", "--owner", "fixture-owner")
         assert code == 1 and result["teardown"]["status"] == "ok" and 902 not in w.proxmox.vm
-        assert_no_secret_on_command_lines(w)
+        assert_secrets_contained(w)
 
 
 # ── Down: ownership guards ──────────────────────────────────────────────────────────────────────────────────────
@@ -436,9 +562,9 @@ def provisioned():
         yield w
 
 
-def refused(w, *args):
-    code, result = run(w, "down", *(args or ("--name", "lab-disp-02")))
-    assert code == 2, result
+def refused(w, *args, code=2):
+    got, result = run(w, "down", *(args or ("--name", "lab-disp-02")))
+    assert got == code, result
     assert not [a for a in w.commands("tofu") if a[2] in ("plan", "apply")], "refused before any plan"
     assert not [a for a in w.commands("doku-netbox") if a[1] == "release"], "refused before any release"
     return result
@@ -446,10 +572,11 @@ def refused(w, *args):
 
 def test_down_refusals():
     with world() as w:
-        for name in ("lab-disp-05", "lab-disp-1", "k3s-server-01", "../lab-disp-02", ""):
+        for name in ("lab-disp-05", "lab-disp-1", "k3s-server-01", "../lab-disp-02", "lab-disp-02/../../x", "lab-disp-02\n", ""):
             refused(w, "--name", name)
         refused(w)  # no lease file
-        assert not lease_dir(w).exists(), "a refusal creates nothing"
+        refused(w, "--name", "lab-disp-02", "--owner", "bad owner")
+        assert not (w.base / "state").exists(), "a refusal creates nothing"
 
     cases = {
         "description without the lease id": lambda w: w.proxmox.vm[902]["config"].update(description="someone else's VM"),
@@ -468,14 +595,21 @@ def test_down_refusals():
 
     with provisioned() as w:
         refused(w, "--name", "lab-disp-02", "--owner", "someone-else")
-        # The destroy plan must delete exactly that VM.
-        for name in ("reject-two-vms.json", "accept-create.json", "reject-extra-resource.json", "reject-replace.json"):
+        # The destroy plan must delete exactly that VM; every fixture is refused for its destroy-side reason.
+        for name in ["accept-create.json", *sorted(REASONS)]:
             w.down_plan = fixture(name)
             w.calls.clear()
             code, result = run(w, "down", "--name", "lab-disp-02")
-            assert code == 2 and "plan refused" in result["error"], (name, result)
-            assert "apply" not in [a[2] for a in w.commands("tofu")] and 902 in w.proxmox.vm and "lab-disp-02" in w.leases
+            reason = ONLY_DELETE if name == "accept-create.json" else REASONS[name][1]
+            assert code == 2 and "plan refused" in result["error"] and reason in result["error"], (name, result)
+            assert not w.applies() and 902 in w.proxmox.vm and "lab-disp-02" in w.leases
         w.down_plan = fixture("accept-delete.json")
+        # NetBox no longer holds our lease: the destroy is not applied (exit 3).
+        w.leases["lab-disp-02"]["lease_id"] = "stolen-lease-0000"
+        w.calls.clear()
+        code, result = run(w, "down", "--name", "lab-disp-02")
+        assert code == 3 and not w.applies() and 902 in w.proxmox.vm
+        w.leases["lab-disp-02"]["lease_id"] = LEASE["lease_id"]
         # VM gone while the state still holds it: refused, resolved by hand.
         saved = w.proxmox.vm.pop(902)
         assert run(w, "down", "--name", "lab-disp-02")[0] == 2 and "lab-disp-02" in w.leases
@@ -484,16 +618,31 @@ def test_down_refusals():
         real = w.tofu
 
         def leaky(args, env):
-            code, out = real(args, env)
+            answer = real(args, env)
             if args[0] == "apply":
                 w.proxmox.volumes.append("local-lvm:vm-902-cloudinit")
-            return code, out
+            return answer
         w.tofu = leaky
         code, result = run(w, "down", "--name", "lab-disp-02")
         assert code == 4 and "volumes_absent" in result["error"] and lease_dir(w).is_dir()
 
+    # ssh-keygen failing is a failed check, not a silent success.
+    with provisioned() as w:
+        w.keygen_code = 1
+        code, result = run(w, "down", "--name", "lab-disp-02")
+        assert code == 4 and result["checks"]["known_hosts_cleaned"] is False and "known_hosts_cleaned" in result["error"]
 
-# ── Lock ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+# ── Locks ───────────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+def held_elsewhere(path):
+    with open(path, "a") as probe:
+        try:
+            fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        return False
 
 
 def test_lock():
@@ -509,7 +658,29 @@ def test_lock():
             w.calls.clear()
             assert run(w, "down", "--name", "lab-disp-02")[0] == 3 and not w.commands("tofu")
         assert run(w, "down", "--name", "lab-disp-02")[0] == 0
-    # Another process holding the lock blocks the claim too: an flock, not an in-process convention.
+
+    # No gap between the claim lock and the slot lock: when the claim lock is let go, the slot is already locked,
+    # and a down of the same name during the up is refused.
+    with world() as w:
+        releases = []
+        original = dv.Lock.release
+
+        def watched(lock):
+            if lock.handle is not None and lock.path.name == ".lock" and lock.path.parent == w.base / "state":
+                releases.append(held_elsewhere(lease_dir(w) / ".lock"))
+            original(lock)
+        dv.Lock.release = watched
+        concurrent = []
+        w.hooks["init"] = lambda: concurrent.append(run(w, "down", "--name", "lab-disp-02")) if not concurrent else None
+        try:
+            assert run(w, "up", "--owner", "fixture-owner")[0] == 0
+        finally:
+            dv.Lock.release = original
+        assert releases and all(releases), releases
+        assert concurrent[0][0] == 3 and "locked" in concurrent[0][1]["error"], concurrent
+        assert w.applies() == ["up.tfplan"] and 902 in w.proxmox.vm
+
+    # Another process holding the claim lock blocks the claim too: an flock, not an in-process convention.
     with world() as w:
         (w.base / "state").mkdir()
         holder = subprocess.Popen([sys.executable, "-c", "import fcntl, sys, time; f = open(sys.argv[1], 'a'); "
@@ -523,20 +694,45 @@ def test_lock():
             holder.wait()
 
 
-# ── Real clients: token handling, read-only ─────────────────────────────────────────────────────────────────────
+# ── The real entry point: lazy Proxmox client, read-only ────────────────────────────────────────────────────────
 
 
-def test_proxmox_client():
+def fake_tools(directory):
+    """A doku-netbox on PATH that answers `lease list` with no lease and fails anything else."""
+    netbox = Path(directory) / "doku-netbox"
+    netbox.write_text('#!/bin/sh\n[ "$1 $2" = "lease list" ] && { echo "[]"; exit 0; }\nexit 9\n')
+    netbox.chmod(0o755)
+    return str(directory)
+
+
+def test_entry_point():
+    with tempfile.TemporaryDirectory() as tmp:
+        env = {"PATH": f"{fake_tools(tmp)}:/usr/bin:/bin", "HOME": tmp}
+        # list needs no Proxmox token (it runs with /netbox only).
+        out = subprocess.run([sys.executable, str(SCRIPT), "--state-dir", f"{tmp}/state", "list"], capture_output=True, text=True, env=env)
+        assert out.returncode == 0, out.stderr
+        assert json.loads(out.stdout) == {"action": "list", "node": "pve-lab", "leases": [], "local": [], "status": "ok", "exit_code": 0}
+        # up without the token: a guard refusal with JSON, before anything runs.
+        key = Path(tmp) / "key.pub"
+        key.write_text("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFixtureFixture fixture\n")
+        out = subprocess.run([sys.executable, str(SCRIPT), "--state-dir", f"{tmp}/state", "up", "--owner", "x", "--ssh-public-key-file", str(key)],
+                             capture_output=True, text=True, env=env)
+        assert out.returncode == 2 and "PROXMOX_VE_API_TOKEN" in json.loads(out.stdout)["error"] and "Traceback" not in out.stderr
+        # A missing tool is exit 1 with JSON, not a traceback.
+        out = subprocess.run([sys.executable, str(SCRIPT), "--state-dir", f"{tmp}/state", "list"], capture_output=True, text=True,
+                             env={"PATH": "/usr/bin:/bin", "HOME": tmp})
+        assert out.returncode == 1 and json.loads(out.stdout)["exit_code"] == 1 and "Traceback" not in out.stderr
+    client = dv.Proxmox("https://192.0.2.1:8006/")
     saved = os.environ.pop("PROXMOX_VE_API_TOKEN", None)
     try:
         try:
-            dv.Proxmox("https://192.0.2.1:8006/")
+            client.nodes()
         except dv.Failure as failure:
-            assert failure.code == 2 and "doku-secrets" in str(failure)
+            assert failure.code == 2
         else:
-            raise AssertionError("Proxmox client without a token")
+            raise AssertionError("Proxmox request without a token")
         os.environ["PROXMOX_VE_API_TOKEN"] = PLACEHOLDERS["PROXMOX_VE_API_TOKEN"]
-        client = dv.Proxmox("https://192.0.2.1:8006/")
+        client.connect()
         assert client.context.verify_mode.name == "CERT_REQUIRED" and client.context.check_hostname
     finally:
         os.environ.pop("PROXMOX_VE_API_TOKEN", None)
@@ -546,10 +742,6 @@ def test_proxmox_client():
     assert source.count("urllib.request.Request(") == 1 and 'method="GET"' in source, "the Proxmox client only reads"
     assert "secrets.py" not in source, "never call scripts/secrets.py"
     assert "print(os.environ" not in source and "--token" not in source
-    # Without deps, a missing token is a guard refusal with JSON, before anything runs.
-    out = subprocess.run([sys.executable, str(SCRIPT), "--state-dir", "/nonexistent", "list"], capture_output=True, text=True,
-                         env={"PATH": "/usr/bin:/bin"})
-    assert out.returncode == 2 and json.loads(out.stdout)["exit_code"] == 2
 
 
 # ── Make guards, playbook, CI ───────────────────────────────────────────────────────────────────────────────────
@@ -559,46 +751,66 @@ def test_make_guards():
     with tempfile.TemporaryDirectory() as tmp:
         log = Path(tmp) / "calls.log"
         fake = Path(tmp) / "doku-secrets"
-        fake.write_text(f'#!/bin/sh\necho "$*" >> "{log}"\n')
+        # Logs its arguments one per line; with EXEC=1 runs the command after `--`, like the real one.
+        fake.write_text(f'#!/bin/sh\nfor a in "$@"; do printf "%s\\n" "$a"; done >> "{log}"\n'
+                        'if [ -n "$EXEC" ]; then while [ "$1" != "--" ]; do shift; done; shift; exec "$@"; fi\n')
         fake.chmod(0o755)
+        tools = Path(tmp) / "tools"
+        tools.mkdir()
+        fake_tools(tools)
 
-        def make(*args):
+        def make(*args, execute=False):
+            env = {"PATH": f"{tools}:/usr/bin:/bin", "HOME": tmp, **({"EXEC": "1"} if execute else {})}
             result = subprocess.run(["make", "--no-print-directory", "-s", *args, f"DOKU_SECRETS={fake}"], cwd=ROOT,
-                                    capture_output=True, text=True, env={"PATH": "/usr/bin:/bin", "HOME": tmp})
-            calls = log.read_text() if log.exists() else ""
+                                    capture_output=True, text=True, env=env)
+            calls = log.read_text().splitlines() if log.exists() else []
             log.unlink(missing_ok=True)
-            return result, calls.strip()
+            return result, calls
 
-        script = ".venv/bin/python scripts/disposable-vm.py"
+        script = [".venv/bin/python", "scripts/disposable-vm.py"]
         result, calls = make("disposable-vm-up", "DISPOSABLE_OWNER=alice")
         assert result.returncode != 0 and "DISPOSABLE_VM_APPROVED=yes" in result.stderr and not calls
         result, calls = make("disposable-vm-up", "DISPOSABLE_VM_APPROVED=yes")
         assert result.returncode != 0 and "DISPOSABLE_OWNER" in result.stderr and not calls
-        for bad in ("DISPOSABLE_OWNER=a b", "DISPOSABLE_OWNER=-x", "DISPOSABLE_SIZE=huge", "DISPOSABLE_TTL=1y"):
+        marker = Path(tmp) / "injected"
+        for bad in ("DISPOSABLE_OWNER=a b", "DISPOSABLE_OWNER=-x", f"DISPOSABLE_OWNER=a$$(touch {marker})", f"DISPOSABLE_OWNER=a';touch {marker};'",
+                    f'DISPOSABLE_OWNER=a";touch {marker};"', "DISPOSABLE_OWNER=evil\nalice", "DISPOSABLE_SIZE=huge", "DISPOSABLE_TTL=1y",
+                    "DISPOSABLE_SIZE=small\nmedium"):
             result, calls = make("disposable-vm-up", "DISPOSABLE_VM_APPROVED=yes", "DISPOSABLE_OWNER=alice", bad)
             assert result.returncode != 0 and not calls, bad
+        assert not marker.exists(), "an owner value reached the shell unquoted"
         result, calls = make("disposable-vm-up", "DISPOSABLE_VM_APPROVED=yes", "DISPOSABLE_OWNER=alice")
         assert result.returncode == 0, result.stderr
-        assert calls == f"run /pve-management /netbox -- {script} up --owner alice --size small --ttl 24h"
-        _, calls = make("disposable-vm-up", "DISPOSABLE_VM_APPROVED=yes", "DISPOSABLE_OWNER=alice", "DISPOSABLE_SIZE=medium",
+        assert calls == ["run", "/pve-management", "/netbox", "--", *script, "up", "--owner", "alice", "--size", "small", "--ttl", "24h"]
+        _, calls = make("disposable-vm-up", "DISPOSABLE_VM_APPROVED=yes", "DISPOSABLE_OWNER=a.b@c-d_e", "DISPOSABLE_SIZE=medium",
                         "DISPOSABLE_TTL=3d", "DISPOSABLE_KEEP_ON_FAILURE=yes")
-        assert calls.endswith("up --owner alice --size medium --ttl 3d --keep-on-failure")
+        assert calls[-7:] == ["--owner", "a.b@c-d_e", "--size", "medium", "--ttl", "3d", "--keep-on-failure"]
 
         result, calls = make("disposable-vm-down", "DISPOSABLE_NAME=lab-disp-01")
         assert result.returncode != 0 and "DISPOSABLE_VM_APPROVED=yes" in result.stderr and not calls
-        for bad in ("DISPOSABLE_NAME=", "DISPOSABLE_NAME=lab-disp-05", "DISPOSABLE_NAME=k3s-server-01"):
+        for bad in ("DISPOSABLE_NAME=", "DISPOSABLE_NAME=lab-disp-05", "DISPOSABLE_NAME=k3s-server-01", "DISPOSABLE_NAME=lab-disp-01\nx",
+                    f"DISPOSABLE_NAME=lab-disp-01$$(touch {marker})"):
             result, calls = make("disposable-vm-down", "DISPOSABLE_VM_APPROVED=yes", bad)
             assert result.returncode != 0 and "DISPOSABLE_NAME" in result.stderr and not calls, bad
+        result, calls = make("disposable-vm-down", "DISPOSABLE_VM_APPROVED=yes", "DISPOSABLE_NAME=lab-disp-01", "DISPOSABLE_OWNER=a b")
+        assert result.returncode != 0 and not calls and not marker.exists()
         result, calls = make("disposable-vm-down", "DISPOSABLE_VM_APPROVED=yes", "DISPOSABLE_NAME=lab-disp-03")
-        assert result.returncode == 0 and calls == f"run /pve-management /netbox -- {script} down --name lab-disp-03"
+        assert result.returncode == 0 and calls == ["run", "/pve-management", "/netbox", "--", *script, "down", "--name", "lab-disp-03"]
         _, calls = make("disposable-vm-down", "DISPOSABLE_VM_APPROVED=yes", "DISPOSABLE_NAME=lab-disp-03", "DISPOSABLE_OWNER=alice")
-        assert calls.endswith("down --name lab-disp-03 --owner alice")
+        assert calls[-4:] == ["--name", "lab-disp-03", "--owner", "alice"]
 
         result, calls = make("disposable-vm-list")
-        assert result.returncode == 0 and calls == f"run /netbox -- {script} list"
+        assert result.returncode == 0 and calls == ["run", "/netbox", "--", *script, "list"]
+        # Run for real through the fake doku-secrets: list succeeds with /netbox only (no Proxmox token).
+        result, _ = make("disposable-vm-list", execute=True)
+        assert result.returncode == 0, result.stderr
+        assert json.loads(result.stdout)["exit_code"] == 0
 
     section = (ROOT / "Makefile").read_text().split("# Disposable Linux VM on pve-lab (TASK-058)")[1].split("\n# ─────")[1]
     assert "secrets.py" not in section and "$(TOFU)" not in section, "credentials through doku-secrets; OpenTofu only in the script"
+    recipes = "\n".join(line for line in section.splitlines() if line.startswith("\t"))
+    for variable in ("DISPOSABLE_OWNER", "DISPOSABLE_NAME", "DISPOSABLE_SIZE", "DISPOSABLE_TTL"):
+        assert f"$({variable})" not in recipes, f"{variable} expanded by make into a recipe"
 
 
 def test_playbook_and_ci():
@@ -612,8 +824,8 @@ def test_playbook_and_ci():
 
 
 def main():
-    for test in (test_plan_guard, test_lease_validation, test_up_and_down, test_up_refusals_and_failures, test_down_refusals,
-                 test_lock, test_proxmox_client, test_make_guards, test_playbook_and_ci):
+    for test in (test_plan_guard, test_lease_validation, test_child_environment, test_up_and_down, test_up_refusals_and_failures,
+                 test_down_refusals, test_lock, test_entry_point, test_make_guards, test_playbook_and_ci):
         test()
         print(f"ok {test.__name__}")
     print("disposable-vm: all checks passed")

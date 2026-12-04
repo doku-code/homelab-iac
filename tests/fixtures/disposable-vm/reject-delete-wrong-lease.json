@@ -1,0 +1,56 @@
+{
+  "format_version": "1.2",
+  "terraform_version": "1.11.0",
+  "resource_changes": [
+    {
+      "address": "module.vm.proxmox_virtual_environment_vm.this",
+      "module_address": "module.vm",
+      "mode": "managed",
+      "type": "proxmox_virtual_environment_vm",
+      "name": "this",
+      "provider_name": "registry.opentofu.org/bpg/proxmox",
+      "change": {
+        "actions": [
+          "delete"
+        ],
+        "before": {
+          "name": "lab-disp-02",
+          "node_name": "pve-lab",
+          "vm_id": 902,
+          "tags": [
+            "disposable",
+            "terraform"
+          ],
+          "description": "Disposable VM. Lease 00000000-0000-0000-0000-000000000000.",
+          "started": true,
+          "cpu": [
+            {
+              "cores": 1
+            }
+          ],
+          "memory": [
+            {
+              "dedicated": 1024
+            }
+          ],
+          "initialization": [
+            {
+              "ip_config": [
+                {
+                  "ipv4": [
+                    {
+                      "address": "192.168.0.242/24",
+                      "gateway": "192.168.0.1"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "after": null
+      }
+    }
+  ],
+  "output_changes": {}
+}
