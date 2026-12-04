@@ -2156,6 +2156,10 @@
         {
           "from": "TASK-060",
           "field": "related"
+        },
+        {
+          "from": "TASK-061",
+          "field": "related"
         }
       ]
     },
@@ -2304,6 +2308,10 @@
         },
         {
           "from": "TASK-060",
+          "field": "related"
+        },
+        {
+          "from": "TASK-061",
           "field": "related"
         }
       ]
@@ -6034,6 +6042,10 @@
         },
         {
           "from": "TASK-060",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-061",
           "field": "milestone"
         }
       ]
@@ -10115,6 +10127,10 @@
         {
           "from": "TASK-059",
           "field": "depends_on"
+        },
+        {
+          "from": "TASK-061",
+          "field": "depends_on"
         }
       ]
     },
@@ -10235,7 +10251,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-055-plane-community-edition-on-k3s-deployment-data-services-auth.md",
       "tags": [
         "program"
@@ -10415,6 +10431,7 @@
         "First operational workflow: provision a disposable Linux VM from one CLI",
         "Goal",
         "Context",
+        "Design (2026-12-04, vm-workflow-design agent, accepted by the lead)",
         "Acceptance criteria",
         "Verification",
         "Tests",
@@ -10429,7 +10446,8 @@
         "depends_on": [
           "TASK-050",
           "TASK-052",
-          "TASK-057"
+          "TASK-057",
+          "TASK-061"
         ],
         "milestone": [
           "M019"
@@ -10439,6 +10457,10 @@
         {
           "from": "M019",
           "field": "related_tasks"
+        },
+        {
+          "from": "TASK-061",
+          "field": "related"
         }
       ]
     },
@@ -10545,6 +10567,59 @@
         {
           "from": "M018",
           "field": "related_tasks"
+        }
+      ]
+    },
+    {
+      "id": "TASK-061",
+      "title": "doku-netbox v0.2.0: disposable leases and plan-file allocation checks",
+      "summary": "lease acquire|release|list by status changes only (never deletes), reconcile ignores released disposable records, allocation-check from a plan JSON anywhere.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-061-doku-netbox-v0-2-0-disposable-leases-and-plan-file-allocatio.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M018",
+      "source": null,
+      "version": null,
+      "headings": [
+        "doku-netbox v0.2.0: disposable leases and plan-file allocation checks",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ADR-021",
+          "TASK-058"
+        ],
+        "depends_on": [
+          "TASK-052"
+        ],
+        "milestone": [
+          "M018"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "TASK-058",
+          "field": "depends_on"
         }
       ]
     }
@@ -10704,7 +10779,8 @@
       "TASK-057",
       "TASK-058",
       "TASK-059",
-      "TASK-060"
+      "TASK-060",
+      "TASK-061"
     ]
   },
   "by_tag": {
@@ -11219,7 +11295,8 @@
       "TASK-057",
       "TASK-058",
       "TASK-059",
-      "TASK-060"
+      "TASK-060",
+      "TASK-061"
     ],
     "prometheus": [
       "TASK-020"

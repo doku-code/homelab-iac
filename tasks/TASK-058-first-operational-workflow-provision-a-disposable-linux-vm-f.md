@@ -1,7 +1,7 @@
 ---
 id: TASK-058
 title: 'First operational workflow: provision a disposable Linux VM from one CLI'
-summary: "One command: NetBox allocation, Phase credentials, OpenTofu, Ansible, monitoring and verification of a disposable VM, then teardown."
+summary: 'One command: NetBox allocation, Phase credentials, OpenTofu, Ansible, monitoring and verification of a disposable VM, then teardown.'
 type: task
 status: planned
 priority: high
@@ -14,6 +14,7 @@ depends_on:
 - TASK-050
 - TASK-052
 - TASK-057
+- TASK-061
 related:
 - ARCH-dokulab-program
 - ADR-021
@@ -32,7 +33,9 @@ program:
   pr: ''
   ci: none
   artifacts: []
-  blockers: []
+  blockers:
+  - TASK-057 must ship modules/headless-vm-disposable (headless-vm has a literal prevent_destroy)
+  - doku-netbox lease acquire|release and allocation-check --plan-json (TASK-061)
   authorization: 'granted 2026-12-04: ADR-021 (disposable sandbox resources)'
 ---
 
@@ -46,6 +49,34 @@ The first vertical capability of the program: a person or agent gets a verified,
 
 - Program roadmap and conventions: [DokuLab engineering program](../docs/architecture/dokulab-program.md);
   authorization: [ADR-021](../docs/decisions/ADR-021-autonomous-engineering-program-standing-authorization-approv.md).
+
+## Design (2026-12-04, vm-workflow-design agent, accepted by the lead)
+
+- Command: `make disposable-vm-up DISPOSABLE_VM_APPROVED=yes DISPOSABLE_OWNER=<who> [DISPOSABLE_SIZE=small|medium] [DISPOSABLE_TTL=24h]`,
+  `disposable-vm-down DISPOSABLE_NAME=lab-disp-0N`, `disposable-vm-list`, offline `disposable-vm-check`; each wraps
+  `doku-secrets run /pve-management /netbox -- scripts/disposable-vm.py up|down|list`; JSON on stdout
+  (name, vmid, node, address, lease, owner, expires, plan SHA256, checks), exit codes 0/2 guard/3 conflict/4 verify.
+- State: code-only root `terraform/stacks/disposable-vm` (local backend, as ci-disposable), one state per lease in
+  `.local/disposable/<name>/`; no workspaces; an flock serialises claims.
+- Slots: `lab-disp-01..04`, VMID 901–904, 192.168.0.241–.244 (192.168.0.240/29 above the DHCP pool), pve-lab only,
+  sizes small (1 core, 1 GiB, 8 GB) and medium (2, 2 GiB, 16 GB); existing Debian cloud image on pve-lab, no download.
+- Up: preflight (read-only) → `doku-netbox lease acquire` (IP reserved→active, VM record active with lease fields) →
+  plan + policy guard (exactly one VM create matching the lease) + allocation check → apply that plan → pin host key →
+  `configure-disposable-vm.yml` (headless_baseline, alloy_agent with label `lifecycle=disposable`) → verification.
+- Down: ownership guards (lease file, lease id in the VM description, `disposable` tag, node, VMID range) → destroy
+  plan guarded to one delete → apply → `doku-netbox lease release` (record offline, IP reserved; nothing deleted) →
+  teardown verification → archive the lease directory.
+- Verification: running VM with the guest agent reporting the address, SSH with the pinned key, cloud-init done,
+  services active, `node_load1` in VictoriaMetrics within 3 minutes, NetBox record; after down: empty state, no
+  VMID or volumes, slot reserved, series stale, known_hosts cleaned.
+- Prerequisites: 192.168.0.240/29 in `edge_managed_hosts` (`ansible/vars/edge.yml`), `HostSilent` excludes
+  `lifecycle="disposable"`.
+- Decisions: lease logic in doku-netbox v0.2.0 (TASK-061); destroying the workflow's own VM after the ownership
+  guards pass is routine under ADR-021 (disposable sandbox resources); no DNS name in v1; workstation only in v1
+  (running on deploy-runner-01 would widen its token: operator's decision later); no new credential; slots
+  accepted after a read-only check of pfSense static mappings and NetBox.
+- Work packages: A root and mocked tests; B NetBox inventory, edge CIDR, Alloy label, alert, tests; C orchestrator
+  script, playbook, Make section, tests, guide.
 
 ## Acceptance criteria
 

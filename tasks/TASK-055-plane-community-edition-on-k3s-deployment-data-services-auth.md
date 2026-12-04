@@ -1,9 +1,9 @@
 ---
 id: TASK-055
 title: 'Plane Community Edition on k3s: deployment, data services, authentication and backups'
-summary: "Plane CE in k3s via Argo CD: shared PostgreSQL if supported, cache, RabbitMQ and S3 placed and sized, Traefik route, CE sign-in, verified backup."
+summary: 'Plane CE in k3s via Argo CD: shared PostgreSQL if supported, cache, RabbitMQ and S3 placed and sized, Traefik route, CE sign-in, verified backup.'
 type: task
-status: planned
+status: in-progress
 priority: high
 milestone: M017
 created: 2026-12-04
@@ -22,10 +22,10 @@ verification_commands: []
 evidence: []
 program:
   repo: Homelab/homelab-iac
-  stage: planned
-  agent: ''
-  workspace: ''
-  branch: ''
+  stage: implementation
+  agent: task-055-plane (claude-worker session f6ed41bf)
+  workspace: /srv/agent-work/task-055-plane
+  branch: task/task-055-plane
   pr: ''
   ci: none
   artifacts: []
