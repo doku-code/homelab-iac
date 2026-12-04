@@ -73,6 +73,10 @@ Commands are fixed when the work is assigned; the release and consumer checks ar
 
 | Check | Result | Reference (commit / output / doc) | Date |
 |-------|--------|-----------------------------------|------|
+| Deployment | `make plane-secrets-init` (5 values generated in the store, none printed); `postgresql-configure` check mode first (no member configuration change), then applied: role and database `plane` only; the AppProject lacked the `plane` destination: `kubectl apply -f services/argocd/access.yaml` (diff: plane and renovate destinations only); `make plane-deploy`: migrator applied every migration on PostgreSQL 18, bucket Job complete, application Synced/Healthy, 0 restarts | `.local/postgresql-configure-plane.log`, `.local/plane-deploy.log` | 2026-12-04 |
+| DNS | 35 rewrites compared with both servers: only plane.doku-lab.net missing; configure-dns.yml applied with `--limit dns-01` then `dns-02` (never both restarting at once); both answer 192.168.0.45 | `.local/dns-configure-plane-dns-0{1,2}.log` | 2026-12-04 |
+| Service checks | `/` 200, `/god-mode/` 200, `/api/instances/` 200 (version 1.5.1, setup not done), `/uploads/` without signature 403 | curl | 2026-12-04 |
+| Memory | nodes before 4440/3781/4368 Mi, after 4715/4621/3509 Mi; Plane pods ≈ 1.1 GiB in total, worker 374 Mi of its 1 GiB limit | `kubectl top` | 2026-12-04 |
 | Independent review (review-055) | no blocking; 4 should-fix (anonymous bucket listing, unbounded hook Jobs, bucket Job succeeding on failure, Valkey reachable from any pod) and 4 nits; fixed in 39fdcdb..882f8f8 (bucket without anonymous policy, activeDeadlineSeconds, NetworkPolicies, guide) | review report | 2026-12-04 |
 | Lead verification (integration with main, as claude-worker) | 18 offline tests pass (plane, renovate, argocd, postgresql, dns, edge, authentik, …); check-quality PASS; harness check 0 errors; docs maps not stale; Ansible syntax OK; Traefik runs in kube-system on the pod network and Cilium enforces NetworkPolicy (read-only check) | integrate/task-055 | 2026-12-04 |
 | Offline render and Make targets | PASS | `tests/plane.py` (worker, 2026-12-04) | 2026-12-04 |
