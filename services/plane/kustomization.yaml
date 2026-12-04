@@ -1,0 +1,34 @@
+# What Argo CD applies for Plane (services/argocd/apps/plane.yaml, TASK-055): the pinned chart plane-ce rendered
+# with values.yaml, the namespace and the LAN-only middleware of access.yaml, and the patches below. Kustomize
+# renders the chart (Argo CD's kustomize.buildOptions --enable-helm, services/argocd/values.yaml) so that the
+# patches are part of what Argo CD keeps in place: the chart has no value for any of them.
+# The chart version is also pinned in the Makefile (PLANE_CHART_VERSION, checked by tests/argocd.py).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+helmCharts:
+  - name: plane-ce
+    repo: https://helm.plane.so
+    version: 1.9.2
+    releaseName: plane
+    namespace: plane
+    valuesFile: values.yaml
+resources:
+  - access.yaml
+patches:
+  # The chart's two Jobs are plain objects named after the Helm revision, which is always 1 when Argo CD renders
+  # the chart: an upgrade would change the pod template of an existing Job, which Kubernetes refuses. As Argo CD
+  # Sync hooks with BeforeHookCreation they are deleted and created again at every sync: the migrations run
+  # once per sync (Django skips the applied ones) and the bucket is created if it is missing.
+  - path: patches/migrator-job.yaml
+  - path: patches/bucket-job.yaml
+  # Resources of the bundled data services, for which the chart has no values.
+  - path: patches/redis.yaml
+  - path: patches/rabbitmq.yaml
+  - path: patches/minio.yaml
+  # The route: the wildcard certificate of the default TLS store and the LAN-only middleware on every path.
+  - path: patches/route.yaml
+    target:
+      group: traefik.io
+      version: v1alpha1
+      kind: IngressRoute
+      name: plane-ingress

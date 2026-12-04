@@ -1,0 +1,14 @@
+# MinIO: attachments and uploads of Plane (backed up: docs/guides/plane.md).
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: plane-minio-wl
+  namespace: plane
+spec:
+  template:
+    spec:
+      containers:
+        - name: plane-minio
+          resources:
+            requests: {cpu: 25m, memory: 128Mi}
+            limits: {cpu: 500m, memory: 512Mi}

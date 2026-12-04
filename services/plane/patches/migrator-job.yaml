@@ -1,0 +1,17 @@
+# The database migrations (./bin/docker-entrypoint-migrator.sh) as an Argo CD Sync hook (see kustomization.yaml).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: plane-api-migrate-1
+  namespace: plane
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  template:
+    spec:
+      containers:
+        - name: plane-api-migrate
+          resources:
+            requests: {cpu: 50m, memory: 256Mi}
+            limits: {cpu: "1", memory: 1Gi}

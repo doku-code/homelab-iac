@@ -41,6 +41,7 @@ adguard_rewrites:
   - {domain: netbox.doku-lab.net, answer: 192.168.0.45}
   - {domain: argocd.doku-lab.net, answer: 192.168.0.45}
   - {domain: windmill.doku-lab.net, answer: 192.168.0.45}
+  - {domain: plane.doku-lab.net, answer: 192.168.0.45}
   - {domain: auth.doku-lab.net, answer: 192.168.0.21}
   - {domain: pve-management.doku-lab.net, answer: 192.168.0.21}
   - {domain: pve-core.doku-lab.net, answer: 192.168.0.21}

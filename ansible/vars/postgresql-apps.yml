@@ -14,6 +14,7 @@ postgresql_apps:
       - {name: windmill_admin, bypass_rls: true, member_of: [windmill_user]}
   - name: authentik # Authentik single sign-on (M014); sessions and tasks live here too, it needs no Redis
   - name: vaultwarden # Vaultwarden (TASK-032); moved from SQLite on the old host
+  - name: plane # Plane CE (TASK-055); its migrator Job creates the schema
   - name: wiki # Wiki.js (TASK-029); it creates the trusted extensions ltree and pg_trgm itself, as owner of its database
   # Media stack on media-01 (TASK-036, Docker Compose outside k3s). The Arr tools need two databases each and
   # do not create them; Jellyfin supports SQLite only and keeps its database on the VM.
