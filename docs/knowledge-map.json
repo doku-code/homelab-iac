@@ -6471,6 +6471,40 @@
       ]
     },
     {
+      "id": "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
+      "title": "Forgejo Actions 17.0: artifact actions and job logs",
+      "summary": "On Forgejo 17.0.1 upstream upload/download-artifact v4 stop with GHESNotSupportedError; pin the Forgejo fork's GHES-check-disabled commits; job logs come from the jobs API by job id",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "api-reference",
+      "status": "current",
+      "path": "docs/reference/external/forgejo-actions-17-0-artifact-actions-and-job-logs.md",
+      "tags": [
+        "reference",
+        "external",
+        "forgejo",
+        "ci"
+      ],
+      "component": null,
+      "technology": "Forgejo Actions (forgejo-runner), actions/upload-artifact and download-artifact forks",
+      "priority": null,
+      "milestone": null,
+      "source": "observed on the program Forgejo and runner (release runs of doku-ansible-collection, 2026-12-04); fork history on data.forgejo.org",
+      "version": "Forgejo 17.0.1+gitea-1.22.0; fork commits 16871d9 and d8d0a99",
+      "headings": [
+        "Forgejo Actions 17.0: artifact actions and job logs",
+        "Artifact hand-off between jobs",
+        "Reading a job's log through the API"
+      ],
+      "relations": {},
+      "backrefs": []
+    },
+    {
       "id": "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
       "title": "NetBox 4.7 REST API, chart 8.3.107 and the netbox.netbox collection",
       "summary": "What the NetBox deployment and reconciliation rely on: chart values, superuser and v2 tokens, filters used by the sync, nb_inventory behaviour.",
@@ -10872,6 +10906,7 @@
   ],
   "by_type": {
     "api-reference": [
+      "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll"
     ],
     "architecture": [
@@ -11127,6 +11162,7 @@
       "ADR-008",
       "ADR-014",
       "GUIDE-map-ci-cd",
+      "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
       "TASK-014",
       "TASK-033"
     ],
@@ -11231,6 +11267,7 @@
       "TASK-021"
     ],
     "external": [
+      "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr"
     ],
@@ -11242,6 +11279,7 @@
       "ADR-021",
       "ARCH-dokulab-program",
       "GUIDE-map-ci-cd",
+      "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
       "TASK-014"
     ],
     "forward-auth": [
@@ -11605,6 +11643,7 @@
     ],
     "reference": [
       "DOC-infrastructure-inventory",
+      "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr"
     ],
