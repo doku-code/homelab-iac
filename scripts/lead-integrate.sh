@@ -6,9 +6,13 @@
 #     leaves the worktree for the lead);
 #  2. `harness docs index` and `make docs-maps` there, regenerated files folded into the merge commit;
 #  3. the candidate published to the group-readable bare repository (MERGE_GATE_LEAD_GIT, default
-#     /srv/agent-work/.lead.git) and scripts/merge-gate.sh of that exact commit run there as claude-worker
-#     (`sudo -n -u`), output in .local/merge-gate/<sha>.log;
-#  4. only on PASS: the stamp .local/merge-gate/<sha>.ok (sha, tree, the gate's summary), a fast-forward of main
+#     /srv/agent-work/.lead.git) and gated there as claude-worker (`sudo -n -u`), output in
+#     .local/merge-gate/<sha>.log. The gate code is the TRUSTED copy: scripts/merge-gate.sh and
+#     scripts/merge-gate-steps.py of origin/main, copied into a group-readable directory (MERGE_GATE_CODE_PARENT,
+#     default /srv/agent-work); the steps still come from the candidate's own workflows. When the candidate changes
+#     the gate (scripts/merge-gate*, .githooks/, this script), main's gate runs first and then the candidate's; both
+#     must pass. Bootstrap only: when origin/main has no gate yet, the candidate's gate runs, with a warning;
+#  4. only on PASS: the stamp .local/merge-gate/<sha>.ok (sha, tree, the gates' summaries), a fast-forward of main
 #     in this checkout and, unless --no-push, `git push origin main` (which .githooks/pre-push checks against the
 #     stamp).
 # Any failure stops the chain before main moves or anything is pushed. Run it from the lead's main checkout, on main.
@@ -71,23 +75,67 @@ sha=$(git -C "$wt" rev-parse HEAD)
 tree=$(git -C "$wt" rev-parse 'HEAD^{tree}')
 echo "lead-integrate: candidate $sha tree $tree"
 
-# Publish the candidate where the worker can read it, then gate it as the worker on that exact commit.
+# Publish the candidate where the worker can read it.
 git -C "$wt" push -q "$lead_git" "$sha:refs/heads/gate/$sha"
 log=$stamps/$sha.log
-set +e
-sudo -n -u "$gate_user" -H bash -lc \
-  'set -euo pipefail; f=$(mktemp); trap "rm -f \"\$f\"" EXIT; git --git-dir="$1" show "$2:scripts/merge-gate.sh" >"$f"; bash "$f" "$1" "$2"' \
-  merge-gate "$lead_git" "$sha" 2>&1 | tee "$log"
-gate_rc=${PIPESTATUS[0]}
-set -e
-[[ $gate_rc == 0 ]] || die "the merge gate failed (exit $gate_rc, log $log); main unchanged, nothing pushed; worktree kept: $wt"
-summary=$(grep '^merge-gate: PASS ' "$log" | tail -n 1 || true)
-[[ $summary == *" sha=$sha "* && $summary == *" tree=$tree "* ]] \
-  || die "the gate's summary does not name $sha / $tree ($log); main unchanged, nothing pushed"
+: > "$log"
+
+# The gate code, copied out of a commit into a directory the worker can read (it cannot read this checkout).
+code_parent=${MERGE_GATE_CODE_PARENT:-/srv/agent-work}
+gate_files=(scripts/merge-gate.sh scripts/merge-gate-steps.py)
+gate_paths=(scripts/merge-gate.sh scripts/merge-gate-steps.py .githooks scripts/lead-integrate.sh)
+copies=()
+cleanup_copies() { local d; for d in "${copies[@]}"; do rm -f "$d"/merge-gate.sh "$d"/merge-gate-steps.py; rmdir "$d" 2>/dev/null || true; done; }
+trap cleanup_copies EXIT
+copy_gate() {  # copy_gate <commit>: gate_dir= the directory holding that commit's gate
+  local f
+  gate_dir=$(mktemp -d "$code_parent/.merge-gate-code.XXXXXX")
+  copies+=("$gate_dir")
+  for f in "${gate_files[@]}"; do git show "$1:$f" > "$gate_dir/$(basename "$f")"; done
+  chmod 0750 "$gate_dir"; chmod 0640 "$gate_dir"/*
+}
+has_gate() { local f; for f in "${gate_files[@]}"; do git cat-file -e "$1:$f" 2>/dev/null || return 1; done; }
+run_gate() {  # run_gate <label> <code-dir>: the gate as the worker on the candidate; gate_summary= its PASS line
+  local label=$1 dir=$2 rc line
+  echo "lead-integrate: running $label gate ($dir)" | tee -a "$log"
+  set +e
+  sudo -n -u "$gate_user" -H bash -lc 'bash "$1/merge-gate.sh" "$2" "$3"' merge-gate "$dir" "$lead_git" "$sha" 2>&1 \
+    | tee -a "$log"
+  rc=${PIPESTATUS[0]}
+  set -e
+  [[ $rc == 0 ]] || die "the $label merge gate failed (exit $rc, log $log); main unchanged, nothing pushed; worktree kept: $wt"
+  line=$(sed -n "/^lead-integrate: running $label gate /,\$p" "$log" | grep '^merge-gate: PASS ' | tail -n 1 || true)
+  [[ $line == *" sha=$sha "* && $line == *" tree=$tree "* ]] \
+    || die "the $label gate's summary does not name $sha / $tree ($log); main unchanged, nothing pushed"
+  gate_summary=$line
+}
+
+if has_gate "$base"; then
+  changed=$(git diff --name-only "$base" "$sha" -- "${gate_paths[@]}")
+  [[ -z $changed ]] || echo "lead-integrate: THE GATE ITSELF CHANGED in this candidate:" $changed \
+    "(main's gate runs first, then the candidate's; both must pass)" | tee -a "$log"
+  copy_gate "$base"; run_gate main "$gate_dir"
+  summary=$gate_summary
+  if [[ -n $changed ]]; then
+    has_gate "$sha" || die "the candidate removes the merge gate; main unchanged, nothing pushed"
+    copy_gate "$sha"; run_gate candidate "$gate_dir"
+    summary_candidate=$gate_summary
+  fi
+else
+  echo "lead-integrate: WARNING: $remote/main has no merge gate yet (bootstrap): validating with the candidate's own gate" \
+    | tee -a "$log"
+  has_gate "$sha" || die "neither $remote/main nor the candidate has a merge gate"
+  copy_gate "$sha"; run_gate candidate "$gate_dir"
+  summary=$gate_summary
+fi
 
 stamp=$stamps/$sha.ok
-printf 'sha=%s\ntree=%s\nref=%s\nsource=%s\nbase=%s\ndate=%s\nsummary=%s\n' \
-  "$sha" "$tree" "$ref" "$source_sha" "$base" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$summary" > "$stamp.tmp"
+{
+  printf 'sha=%s\ntree=%s\nref=%s\nsource=%s\nbase=%s\ndate=%s\nsummary=%s\n' \
+    "$sha" "$tree" "$ref" "$source_sha" "$base" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$summary"
+  [[ -z ${summary_candidate:-} ]] || printf 'summary_candidate_gate=%s\n' "$summary_candidate"
+  has_gate "$base" || printf 'gate=bootstrap (candidate gate; %s/main had none)\n' "$remote"
+} > "$stamp.tmp"
 mv "$stamp.tmp" "$stamp"
 echo "lead-integrate: stamp $stamp"
 

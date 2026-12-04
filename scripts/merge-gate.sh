@@ -3,7 +3,9 @@
 #
 # Checks out the exact commit <ref> of <git-dir> (a repository path or bare repository) with its full history in a
 # fresh directory, then runs every `run:` step of the workflows a push to main triggers (validate.yml, then
-# harness-docs-validate.yml), in order, as scripts/merge-gate-steps.py of that commit derives them from the YAML.
+# harness-docs-validate.yml), in order, as the merge-gate-steps.py beside this script derives them from the
+# candidate's own workflow YAML. The gate code is the caller's choice: scripts/lead-integrate.sh runs the trusted copy
+# from origin/main, so a candidate is never validated only by its own (possibly weakened) gate.
 # Steps that only set up the CI machine are skipped with their reason (SKIPS there); the tools they would install
 # must be on PATH. The first failing step stops the gate with its name and the tail of its output.
 #
@@ -61,8 +63,10 @@ MERGE_GATE_CONTROLLER_PYTHON=${MERGE_GATE_CONTROLLER_PYTHON:-$(command -v python
 MERGE_GATE_TMP=$work/tmp TMPDIR=$work/tmp
 export PATH MERGE_GATE_CONTROLLER_PYTHON MERGE_GATE_TMP TMPDIR
 
-[[ -f $co/scripts/merge-gate-steps.py ]] || { echo "merge-gate: FAIL: the candidate has no scripts/merge-gate-steps.py" >&2; exit 1; }
-if ! "$plan_python" "$co/scripts/merge-gate-steps.py" --root "$co" --emit "$work/plan" >"$work/logs/plan.log" 2>&1; then
+steps_parser=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/merge-gate-steps.py
+[[ -f $steps_parser ]] || { cleanup; die "$steps_parser missing: the gate needs its own step parser beside it"; }
+echo "merge-gate: gate code $(dirname "$steps_parser")"
+if ! "$plan_python" "$steps_parser" --root "$co" --emit "$work/plan" >"$work/logs/plan.log" 2>&1; then
   echo "merge-gate: FAIL: cannot derive the steps from the workflows" >&2
   cat "$work/logs/plan.log" >&2
   echo "merge-gate: work directory kept: $work" >&2

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Turn the CI workflows that run on a push to main into the merge gate's step plan (TASK-064).
 
-scripts/merge-gate.sh runs this from the candidate's own checkout, so the gate always runs the steps of the
-commit it validates: every `run:` step of every gated workflow, in order. The only steps it does not run are the
+scripts/merge-gate.sh runs the copy beside itself (main's, when lead-integrate.sh runs it) on the candidate's
+own workflow YAML, so the gate runs the steps of the commit it validates: every `run:` step of every gated
+workflow, in order. The only steps it does not run are the
 ones in SKIPS, which set up the CI machine (checkout, tool installation into /usr/local/bin or /opt); each carries
 its reason and the tools the gate must find on PATH instead. Machine paths the remaining steps use are rewritten
 by SUBSTITUTIONS. Anything the gate cannot run faithfully (expressions, step conditions, another shell) is an
@@ -26,7 +27,7 @@ GATED = ("validate.yml", "harness-docs-validate.yml")
 # Every other workflow, and why the gate does not run it.
 NOT_GATED = {
     "deploy.yml": "manual (workflow_dispatch) OpenTofu plan/apply on the deploy runner: an operation, not a check",
-    "harness-wiki-publish.yml": "publishes the generated wiki with the job token: publication, not a check",
+    "harness-wiki-publish.yml": "publishes the generated wiki to Forgejo: publication, not a check",
     "publish-ci-base.yml": "manual (workflow_dispatch) image build and push: publication, not a check",
 }
 # (workflow, step name) -> (reason, tools the gate must find on PATH in its place).
