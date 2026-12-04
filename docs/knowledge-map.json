@@ -4089,6 +4089,8 @@
       "source_paths": [
         "services/plane",
         "services/plane/access.yaml",
+        "services/plane/redirects.yaml",
+        "services/plane/patches/signup.yaml",
         "services/argocd/apps/plane.yaml",
         "ansible/vars/postgresql-apps.yml",
         "ansible/vars/dns.yml",
@@ -4116,8 +4118,10 @@
         "What runs where",
         "How Argo CD renders it",
         "Sign-in: local accounts only (exception to ADR-017)",
+        "Sign-up: invitations only",
         "Deployment",
         "Backups",
+        "Troubleshooting: blank admin page",
         "Operating notes"
       ],
       "relations": {
@@ -4133,6 +4137,8 @@
         "source_paths": [
           "services/plane",
           "services/plane/access.yaml",
+          "services/plane/redirects.yaml",
+          "services/plane/patches/signup.yaml",
           "services/argocd/apps/plane.yaml",
           "ansible/vars/postgresql-apps.yml",
           "ansible/vars/dns.yml",
