@@ -1,17 +1,21 @@
 #!/usr/bin/env python3
-"""The Plane board against the worker sessions (TASK-056, docs/guides/plane.md "Board"): read-only.
+"""The Plane board against the worker sessions (TASK-056, docs/guides/plane.md "Board").
 
-Reads every item of the program (external source homelab-iac/tasks) through the doku-plane SDK and the real
-worker sessions (`scripts/agent-worker.sh list`), and reports:
+First runs the worker broker (plane_broker.py: relays the worker outboxes, delivers messages, exports the mirror;
+--no-broker skips it; a broker run already in progress is a note). Then reads every program item (external source
+homelab-iac/tasks, in the program project and, for promoted tasks, in their own projects) through the doku-plane
+SDK and the real worker sessions (`scripts/agent-worker.sh list`), and reports:
 - ready work, in the SDK's assignment order (priority, active cycle, task id);
-- in-flight work with its agent and the agent's session status;
+- in-flight work with its agent and the agent's session status, and the items whose worker reports ready
+  (label worker:ready: the lead verifies, then `plane-task.py review`);
+- unblocked items: Blocked while a trusted member answered on the item since, or Git no longer blocks them;
 - drift: an item in Implementation without a busy session, an `agent:` label without a live session, a busy
   session without an item, a Done that Git does not back, a Ready item with an open dependency, and a person's
   change of priority, cycle or planning state since the last snapshot (.local/plane-sync/board.json; plane-task.py
   records the orchestrator's own changes there, so they are not reported).
 Notes (no drift): retired `stage:` labels still present, events waiting in the queue.
 
-Usage: plane-board.py [--json] [--sessions-command CMD | --sessions FILE] [--no-snapshot] [--root DIR]
+Usage: plane-board.py [--json] [--sessions-command CMD | --sessions FILE] [--no-snapshot] [--no-broker] [--root DIR]
 Exit codes: 0 clean, 1 error (Plane or the sessions cannot be read), 3 drift.
 """
 from __future__ import annotations
@@ -30,6 +34,8 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
 import plane_api  # noqa: E402
+import plane_broker  # noqa: E402
+import plane_projects  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("plane_sync", HERE / "plane-sync.py")
 ps = importlib.util.module_from_spec(_spec)
@@ -56,13 +62,13 @@ def session_states(rows: list[dict]) -> dict[str, str]:
     return status
 
 
-def read_sessions(args) -> dict[str, str]:
+def read_rows(args) -> list[dict]:
     if args.sessions:
-        return session_states(json.loads(Path(args.sessions).read_text()))
+        return json.loads(Path(args.sessions).read_text())
     result = subprocess.run(shlex.split(args.sessions_command), capture_output=True, text=True, timeout=120)
     if result.returncode != 0:
         raise RuntimeError(f"{args.sessions_command}: exit {result.returncode}: {result.stderr.strip()[-300:]}")
-    return session_states(json.loads(result.stdout or "[]"))
+    return json.loads(result.stdout or "[]")
 
 
 def git_view(root: Path) -> dict[str, dict]:
@@ -80,7 +86,7 @@ def git_view(root: Path) -> dict[str, dict]:
             derived = ps.state_of(meta, statuses)
         except ps.MappingError:
             derived = None
-        view[tid] = {"status": meta.get("status"), "derived": derived,
+        view[tid] = {"status": meta.get("status"), "derived": derived, "plane": meta.get("plane"),
                      "open_dependencies": sorted(str(d) for d in meta.get("depends_on") or [] if statuses.get(str(d)) != "completed")}
     return view
 
@@ -89,8 +95,9 @@ def agents_of(item: dict) -> list[str]:
     return sorted(lb.split(":", 1)[1] for lb in item["labels"] if lb.startswith("agent:"))
 
 
-def analyse(board: list[dict], sessions: dict[str, str], git: dict[str, dict], snapshot: dict | None) -> dict:
-    drift, notes, in_flight = [], [], []
+def analyse(board: list[dict], sessions: dict[str, str], git: dict[str, dict], snapshot: dict | None,
+            answers: dict[str, str] | None = None) -> dict:
+    drift, notes, in_flight, worker_ready, unblocked = [], [], [], [], []
 
     def add(kind, item=None, **extra):
         drift.append({"kind": kind, **({"task": item} if item else {}), **extra})
@@ -107,6 +114,13 @@ def analyse(board: list[dict], sessions: dict[str, str], git: dict[str, dict], s
             if sessions.get(agent) not in ACTIVE + ("idle",):
                 add("agent_label_without_session", tid, agent=agent)
         info = git.get(tid)
+        if plane_broker.READY_LABEL in item["labels"]:
+            worker_ready.append({"task": tid, "state": item["state"], "agents": agents})
+        if item["state"] == ps.BLOCKED:
+            if (answers or {}).get(tid):
+                unblocked.append({"task": tid, "why": "answered", "at": answers[tid]})
+            elif info and info["derived"] not in (None, ps.BLOCKED) and not info["open_dependencies"]:
+                unblocked.append({"task": tid, "why": "Git no longer blocks it", "git_state": info["derived"]})
         if item["state"] == ps.DONE and (info is None or info["status"] != "completed"):
             add("unbacked_done", tid, git_status=(info or {}).get("status"))
         if item["state"] == ps.READY and info and info["open_dependencies"]:
@@ -124,7 +138,7 @@ def analyse(board: list[dict], sessions: dict[str, str], git: dict[str, dict], s
             add("session_without_item", None, agent=name)
     ready = sorted((i for i in board if i["ready_rank"] is not None), key=lambda i: i["ready_rank"])
     return {"ready": [{"task": i["external_id"], "priority": i["priority"], "cycle": i["cycle"]} for i in ready],
-            "in_flight": in_flight, "drift": drift, "notes": notes}
+            "in_flight": in_flight, "worker_ready": worker_ready, "unblocked": unblocked, "drift": drift, "notes": notes}
 
 
 def text_report(report: dict) -> str:
@@ -133,6 +147,10 @@ def text_report(report: dict) -> str:
     lines += ["", "In flight:"]
     lines += [f"  {f['task']:<10} {f['state']:<40} " + (", ".join(f"{a['agent']} ({a['session']})" for a in f["agents"]) or "no agent")
               for f in report["in_flight"]] or ["  none"]
+    lines += ["", "Worker reports ready (verify, then plane-task.py review):"]
+    lines += [f"  {r['task']:<10} {r['state']:<40} {', '.join(r['agents']) or '-'}" for r in report["worker_ready"]] or ["  none"]
+    lines += ["", "Unblocked (resume or reassign):"]
+    lines += [f"  {u['task']:<10} {u['why']}" for u in report["unblocked"]] or ["  none"]
     lines += ["", f"Drift: {len(report['drift'])}"]
     lines += ["  " + " ".join(f"{k}={v}" for k, v in d.items()) for d in report["drift"]]
     if report["notes"]:
@@ -146,22 +164,44 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--sessions-command", default=f"{HERE / 'agent-worker.sh'} list", help="prints the sessions as JSON")
     ap.add_argument("--sessions", help="a file with the sessions JSON instead of running the command")
     ap.add_argument("--no-snapshot", action="store_true", help="do not replace the snapshot after reading")
+    ap.add_argument("--no-broker", action="store_true", help="do not run the worker broker first")
     ap.add_argument("--root", type=Path, default=ROOT)
     args = ap.parse_args(argv)
     try:
-        session = plane_api.connect(ps.PLANE_URL, ps.PLANE_WORKSPACE, ps.PLANE_PROJECT)
-        board = plane_api.read_board(session, ps.SOURCE, ready_state=ps.READY)
-    except (plane_api.Unreachable, plane_api.PlaneFailure) as error:
-        print(f"plane-board: {error}; orchestration continues from tasks/ (make program-board) and the sessions", file=sys.stderr)
-        return EXIT_ERROR
-    try:
-        sessions = read_sessions(args)
+        rows = read_rows(args)
     except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as error:
         print(f"plane-board: the worker sessions cannot be read: {error}", file=sys.stderr)
         return EXIT_ERROR
+    sessions = session_states(rows)
+    git = git_view(args.root)
+    connect = lambda: plane_api.connect(ps.PLANE_URL, ps.PLANE_WORKSPACE, ps.PLANE_PROJECT)  # noqa: E731
+    broker_note = None
+    if not args.no_broker:
+        try:
+            done = plane_broker.run(args.root, ps.program_board.load(args.root), rows, state=state_dir(), connect=connect,
+                                    source=ps.SOURCE)
+            broker_note = {"kind": "broker", "relayed": len(done["relayed"]), "rejected": len(done["rejected"]),
+                           "delivered": done["delivered"], "pending": done["pending"], "plane": done["plane"]}
+        except plane_broker.Busy:
+            broker_note = {"kind": "broker", "skipped": "another broker run holds the lock"}
+        except Exception as error:  # noqa: BLE001 - the board is still read
+            broker_note = {"kind": "broker", "failed": f"{type(error).__name__}: {error}"}
+    try:
+        session = connect()
+        board = plane_api.read_board(session, ps.SOURCE, ready_state=ps.READY)
+        config = plane_projects.load()
+        for project in sorted({plane_projects.parse_ref(i["plane"], config)[0] for i in git.values() if i.get("plane")}
+                              - {config["program"]}):
+            board += plane_api.read_board(plane_api.project(session, project), ps.SOURCE, ready_state=ps.READY)
+    except (plane_api.Unreachable, plane_api.PlaneFailure, plane_projects.ConfigError) as error:
+        print(f"plane-board: {error}; orchestration continues from tasks/ (make program-board) and the sessions", file=sys.stderr)
+        return EXIT_ERROR
     path = state_dir() / "board.json"
     snapshot = json.loads(path.read_text()) if path.exists() else None
-    report = analyse(board, sessions, git_view(args.root), snapshot)
+    cursors = plane_broker.read_cursors(state_dir())
+    report = analyse(board, sessions, git, snapshot, cursors["answers"])
+    if broker_note:
+        report["notes"].append(broker_note)
     pending = state_dir() / "pending.jsonl"
     queued = sum(1 for line in pending.read_text().splitlines() if line.strip()) if pending.exists() else 0
     if queued:
