@@ -9,13 +9,13 @@ tags:
 - jellyfin
 - docker-compose
 editor: markdown
-date: '2026-11-27T00:00:00.000Z'
+date: '2026-12-04T00:00:00.000Z'
 dateCreated: '2026-11-26T00:00:00.000Z'
 ---
 
 # TASK-036 — Media stack on pve-infra: Jellyfin, Seerr, Radarr, Sonarr, Prowlarr and qBittorrent on a Compose VM
 
-> **ID:** TASK-036 · **Type:** task · **Status:** in-progress · **Updated:** 2026-11-27 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-036-media-stack-on-pve-infra-jellyfin-seerr-radarr-sonarr-prowla.md)
+> **ID:** TASK-036 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-036-media-stack-on-pve-infra-jellyfin-seerr-radarr-sonarr-prowla.md)
 
 ## Goal
 

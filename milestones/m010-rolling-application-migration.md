@@ -4,16 +4,16 @@ description: Applications move one at a time to k3s with their data, secrets and
 published: true
 tags:
 - milestone
-- planned
+- active
 - roadmap
 editor: markdown
-date: '2026-11-14T00:00:00.000Z'
+date: '2026-12-04T00:00:00.000Z'
 dateCreated: '2026-11-12T00:00:00.000Z'
 ---
 
 # M010 — Rolling application migration
 
-> **ID:** M010 · **Type:** milestone · **Status:** planned · **Updated:** 2026-11-14 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M010-rolling-application-migration.md)
+> **ID:** M010 · **Type:** milestone · **Status:** active · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M010-rolling-application-migration.md)
 
 ## Objective
 

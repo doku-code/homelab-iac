@@ -4,7 +4,7 @@ description: Verify hosts, cluster membership, VMs/LXCs, storage and capacity on
 published: true
 tags:
 - task
-- planned
+- cancelled
 - inventory
 - proxmox
 editor: markdown
@@ -14,7 +14,7 @@ dateCreated: '2026-11-12T00:00:00.000Z'
 
 # TASK-002 — Live read-only inventory of Proxmox hosts, guests and storage
 
-> **ID:** TASK-002 · **Type:** task · **Status:** planned · **Updated:** 2026-11-12 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-002-live-proxmox-inventory.md)
+> **ID:** TASK-002 · **Type:** task · **Status:** cancelled · **Updated:** 2026-11-12 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-002-live-proxmox-inventory.md)
 
 **Authorization:** LIVE_READ — operator confirms access method first. A task status never authorizes a live change by itself.
 
@@ -51,6 +51,7 @@ Replace the unverified legacy inventory with observed facts.
 | Check | Result | Reference (commit / output / doc) | Date |
 |-------|--------|-----------------------------------|------|
 | | not verified | | |
+| Cancelled | the legacy estate no longer exists: its host was emptied and joined doku-lab as pve-compute on 2026-11-24; the inventory is NetBox with its autosync (TASK-023, TASK-030) | handoff | 2026-12-04 |
 
 ## Completion summary
 

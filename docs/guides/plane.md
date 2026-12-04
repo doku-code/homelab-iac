@@ -199,7 +199,7 @@ Adding a program block to a task publishes it on the next apply.
 |---|---|---|
 | planned | planned | not started, so no stage past planned |
 | in-progress | every stage but done | planned = assigned, program work not started yet |
-| blocked | every stage but planned and done | blocked means work started and stopped |
+| blocked | every stage but done | blocked before work started (waiting for an approval or a decision) or after it stopped |
 | completed | done | |
 | cancelled | every stage but done | stopped short of delivery |
 

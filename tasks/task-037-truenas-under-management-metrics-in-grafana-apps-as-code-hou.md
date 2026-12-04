@@ -8,13 +8,13 @@ tags:
 - truenas
 - monitoring
 editor: markdown
-date: '2026-11-27T00:00:00.000Z'
+date: '2026-12-04T00:00:00.000Z'
 dateCreated: '2026-11-27T00:00:00.000Z'
 ---
 
 # TASK-037 — TrueNAS under management: metrics in Grafana, apps as code, housekeeping
 
-> **ID:** TASK-037 · **Type:** task · **Status:** in-progress · **Updated:** 2026-11-27 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-037-truenas-under-management-metrics-in-grafana-apps-as-code-hou.md)
+> **ID:** TASK-037 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-037-truenas-under-management-metrics-in-grafana-apps-as-code-hou.md)
 
 ## Goal
 

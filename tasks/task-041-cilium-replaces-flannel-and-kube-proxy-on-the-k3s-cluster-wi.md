@@ -10,13 +10,13 @@ tags:
 - hubble
 - network
 editor: markdown
-date: '2026-12-01T00:00:00.000Z'
+date: '2026-12-04T00:00:00.000Z'
 dateCreated: '2026-12-01T00:00:00.000Z'
 ---
 
 # TASK-041 — Cilium replaces Flannel and kube-proxy on the k3s cluster, with Hubble
 
-> **ID:** TASK-041 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-01 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-041-cilium-replaces-flannel-and-kube-proxy-on-the-k3s-cluster-wi.md)
+> **ID:** TASK-041 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-041-cilium-replaces-flannel-and-kube-proxy-on-the-k3s-cluster-wi.md)
 
 ## Goal
 

@@ -4,20 +4,20 @@ description: 'The secret store leaves k3s: same release, keys and database on a 
 published: true
 tags:
 - task
-- in-progress
+- blocked
 - phase
 - secrets
 - docker-compose
 - edge
 - recovery
 editor: markdown
-date: '2026-12-02T00:00:00.000Z'
+date: '2026-12-04T00:00:00.000Z'
 dateCreated: '2026-12-02T00:00:00.000Z'
 ---
 
 # TASK-043 — Phase on its own VM: mgmt-secrets-01 under Docker Compose behind the edge pair
 
-> **ID:** TASK-043 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-02 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-043-phase-on-its-own-vm-mgmt-secrets-01-under-docker-compose-beh.md)
+> **ID:** TASK-043 · **Type:** task · **Status:** blocked · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-043-phase-on-its-own-vm-mgmt-secrets-01-under-docker-compose-beh.md)
 
 ## Goal
 

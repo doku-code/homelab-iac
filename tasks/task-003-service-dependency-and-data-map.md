@@ -9,13 +9,13 @@ tags:
 - dependencies
 - backup
 editor: markdown
-date: '2026-11-14T00:00:00.000Z'
+date: '2026-12-04T00:00:00.000Z'
 dateCreated: '2026-11-12T00:00:00.000Z'
 ---
 
 # TASK-003 — Service dependency, network/DNS and data/backup map
 
-> **ID:** TASK-003 · **Type:** task · **Status:** planned · **Updated:** 2026-11-14 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-003-service-dependency-and-data-map.md)
+> **ID:** TASK-003 · **Type:** task · **Status:** planned · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-003-service-dependency-and-data-map.md)
 
 > Roadmap 2026-11-14: moved from M000 to M010.
 

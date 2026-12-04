@@ -12,13 +12,13 @@ tags:
 - adguard
 - dns
 editor: markdown
-date: '2026-11-23T00:00:00.000Z'
+date: '2026-12-04T00:00:00.000Z'
 dateCreated: '2026-11-18T00:00:00.000Z'
 ---
 
 # TASK-022 — Edge migration: certificates, Caddy sites on Traefik, AdGuard as code
 
-> **ID:** TASK-022 · **Type:** task · **Status:** in-progress · **Updated:** 2026-11-23 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-022-edge-migration-certificates-caddy-sites-on-traefik-adguard-a.md)
+> **ID:** TASK-022 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-022-edge-migration-certificates-caddy-sites-on-traefik-adguard-a.md)
 
 ## Goal
 

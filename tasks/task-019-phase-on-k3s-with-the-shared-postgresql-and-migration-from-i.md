@@ -4,20 +4,20 @@ description: Phase Console v2.79.0 runs on k3s with its database on the shared P
 published: true
 tags:
 - task
-- in-progress
+- blocked
 - phase
 - secrets
 - infisical
 - k3s
 - migration
 editor: markdown
-date: '2026-12-02T00:00:00.000Z'
+date: '2026-12-04T00:00:00.000Z'
 dateCreated: '2026-11-17T00:00:00.000Z'
 ---
 
 # TASK-019 — Phase on k3s with the shared PostgreSQL and migration from Infisical
 
-> **ID:** TASK-019 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-02 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-019-phase-on-k3s-with-the-shared-postgresql-and-migration-from-i.md)
+> **ID:** TASK-019 · **Type:** task · **Status:** blocked · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-019-phase-on-k3s-with-the-shared-postgresql-and-migration-from-i.md)
 
 ## Goal
 

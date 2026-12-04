@@ -9,13 +9,13 @@ tags:
 - wiki
 - maps
 editor: markdown
-date: '2026-11-25T00:00:00.000Z'
+date: '2026-12-04T00:00:00.000Z'
 dateCreated: '2026-11-25T00:00:00.000Z'
 ---
 
 # TASK-035 — Documentation maps: hub pages generated from the repository and a wiki with a curated sidebar
 
-> **ID:** TASK-035 · **Type:** task · **Status:** in-progress · **Updated:** 2026-11-25 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-035-documentation-maps-hub-pages-generated-from-the-repository-a.md)
+> **ID:** TASK-035 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-035-documentation-maps-hub-pages-generated-from-the-repository-a.md)
 
 ## Goal
 

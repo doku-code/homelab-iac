@@ -4,7 +4,7 @@ description: 'Program M04: one documented CLI (later Windmill) provisions a disp
 published: true
 tags:
 - milestone
-- planned
+- active
 - program
 editor: markdown
 date: '2026-12-04T00:00:00.000Z'
@@ -13,7 +13,7 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # M019 — First operational workflow: a disposable Linux VM end to end
 
-> **ID:** M019 · **Type:** milestone · **Status:** planned · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M019-first-operational-workflow-a-disposable-linux-vm-end-to-end.md)
+> **ID:** M019 · **Type:** milestone · **Status:** active · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M019-first-operational-workflow-a-disposable-linux-vm-end-to-end.md)
 
 ## Objective
 

@@ -11,13 +11,13 @@ tags:
 - dns
 - recovery
 editor: markdown
-date: '2026-12-01T00:00:00.000Z'
+date: '2026-12-04T00:00:00.000Z'
 dateCreated: '2026-12-01T00:00:00.000Z'
 ---
 
 # TASK-042 — Edge proxy pair outside k3s: infra-edge-01 and infra-edge-02 with a shared address
 
-> **ID:** TASK-042 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-01 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-042-edge-proxy-pair-outside-k3s-infra-edge-01-and-infra-edge-02.md)
+> **ID:** TASK-042 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-042-edge-proxy-pair-outside-k3s-infra-edge-01-and-infra-edge-02.md)
 
 ## Goal
 

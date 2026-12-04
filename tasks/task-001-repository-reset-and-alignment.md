@@ -8,13 +8,13 @@ tags:
 - harness
 - repository
 editor: markdown
-date: '2026-11-14T00:00:00.000Z'
+date: '2026-12-04T00:00:00.000Z'
 dateCreated: '2026-11-12T00:00:00.000Z'
 ---
 
 # TASK-001 — Reset repository to the agent harness and record the rebuild direction
 
-> **ID:** TASK-001 · **Type:** task · **Status:** in-progress · **Updated:** 2026-11-14 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-001-repository-reset-and-alignment.md)
+> **ID:** TASK-001 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-001-repository-reset-and-alignment.md)
 
 **Authorization:** OFFLINE_CODE (repository only). A task status never authorizes a live change by itself.
 

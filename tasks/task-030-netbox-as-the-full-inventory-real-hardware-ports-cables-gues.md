@@ -4,18 +4,18 @@ description: NetBox holds named hardware models, ports, hardware facts, the cabl
 published: true
 tags:
 - task
-- in-progress
+- blocked
 - netbox
 - inventory
 - hardware
 editor: markdown
-date: '2026-11-22T00:00:00.000Z'
+date: '2026-12-04T00:00:00.000Z'
 dateCreated: '2026-11-20T00:00:00.000Z'
 ---
 
 # TASK-030 — NetBox as the full inventory: real hardware, ports, cables, guests and diagram plugins
 
-> **ID:** TASK-030 · **Type:** task · **Status:** in-progress · **Updated:** 2026-11-22 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-030-netbox-as-the-full-inventory-real-hardware-ports-cables-gues.md)
+> **ID:** TASK-030 · **Type:** task · **Status:** blocked · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-030-netbox-as-the-full-inventory-real-hardware-ports-cables-gues.md)
 
 ## Goal
 

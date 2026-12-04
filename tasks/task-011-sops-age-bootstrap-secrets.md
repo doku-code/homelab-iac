@@ -9,13 +9,13 @@ tags:
 - sops
 - age
 editor: markdown
-date: '2026-11-14T00:00:00.000Z'
+date: '2026-12-04T00:00:00.000Z'
 dateCreated: '2026-11-12T00:00:00.000Z'
 ---
 
 # TASK-011 — SOPS + age bootstrap secrets
 
-> **ID:** TASK-011 · **Type:** task · **Status:** planned · **Updated:** 2026-11-14 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-011-sops-age-bootstrap-secrets.md)
+> **ID:** TASK-011 · **Type:** task · **Status:** planned · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-011-sops-age-bootstrap-secrets.md)
 
 > Deferred by the operator on 2026-11-14: not a prerequisite for the rebuild (moved from M001 to M012, backups and finalization).
 

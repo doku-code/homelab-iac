@@ -11,13 +11,13 @@ tags:
 - edge
 - recovery
 editor: markdown
-date: '2026-12-02T00:00:00.000Z'
+date: '2026-12-04T00:00:00.000Z'
 dateCreated: '2026-12-02T00:00:00.000Z'
 ---
 
 # TASK-045 — Authentik on its own VM: infra-identity-01 under Docker Compose behind the edge pair
 
-> **ID:** TASK-045 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-02 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-045-authentik-on-its-own-vm-infra-identity-01-under-docker-compo.md)
+> **ID:** TASK-045 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-045-authentik-on-its-own-vm-infra-identity-01-under-docker-compo.md)
 
 ## Goal
 

@@ -8,13 +8,13 @@ tags:
 - bootstrap
 - pve-management
 editor: markdown
-date: '2026-11-17T00:00:00.000Z'
+date: '2026-12-04T00:00:00.000Z'
 dateCreated: '2026-11-12T00:00:00.000Z'
 ---
 
 # M001 — Management workstation
 
-> **ID:** M001 · **Type:** milestone · **Status:** completed · **Updated:** 2026-11-17 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M001-bootstrap-pve-management.md)
+> **ID:** M001 · **Type:** milestone · **Status:** completed · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M001-bootstrap-pve-management.md)
 
 ## Objective
 

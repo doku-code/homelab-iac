@@ -7,13 +7,13 @@ tags:
 - completed
 - roadmap
 editor: markdown
-date: '2026-11-17T00:00:00.000Z'
+date: '2026-12-04T00:00:00.000Z'
 dateCreated: '2026-11-12T00:00:00.000Z'
 ---
 
 # M004 — k3s bootstrap
 
-> **ID:** M004 · **Type:** milestone · **Status:** completed · **Updated:** 2026-11-17 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M004-k3s-bootstrap.md)
+> **ID:** M004 · **Type:** milestone · **Status:** completed · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M004-k3s-bootstrap.md)
 
 ## Objective
 

@@ -4,18 +4,18 @@ description: home-assistant-01 (VM 390, 192.168.0.91) from the pinned HAOS image
 published: true
 tags:
 - task
-- in-progress
+- blocked
 - home-assistant
 - smart-home
 - pve-management
 editor: markdown
-date: '2026-12-02T00:00:00.000Z'
+date: '2026-12-04T00:00:00.000Z'
 dateCreated: '2026-11-30T00:00:00.000Z'
 ---
 
 # TASK-040 — Home Assistant OS on pve-management: a dedicated VM for home automation
 
-> **ID:** TASK-040 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-02 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-040-home-assistant-os-on-pve-management-a-dedicated-vm-for-home.md)
+> **ID:** TASK-040 · **Type:** task · **Status:** blocked · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-040-home-assistant-os-on-pve-management-a-dedicated-vm-for-home.md)
 
 ## Goal
 

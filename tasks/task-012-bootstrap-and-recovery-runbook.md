@@ -8,13 +8,13 @@ tags:
 - recovery
 - runbook
 editor: markdown
-date: '2026-11-14T00:00:00.000Z'
+date: '2026-12-04T00:00:00.000Z'
 dateCreated: '2026-11-12T00:00:00.000Z'
 ---
 
 # TASK-012 — Independent bootstrap and recovery runbook
 
-> **ID:** TASK-012 · **Type:** task · **Status:** planned · **Updated:** 2026-11-14 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-012-bootstrap-and-recovery-runbook.md)
+> **ID:** TASK-012 · **Type:** task · **Status:** planned · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-012-bootstrap-and-recovery-runbook.md)
 
 > Deferred by the operator on 2026-11-14: not a prerequisite for the rebuild (moved from M001 to M012, backups and finalization).
 

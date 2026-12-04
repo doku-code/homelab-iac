@@ -4,7 +4,7 @@ description: homelab-iac pins doku-netbox and keeps make netbox-* targets and ne
 published: true
 tags:
 - task
-- planned
+- in-progress
 - program
 editor: markdown
 date: '2026-12-04T00:00:00.000Z'
@@ -13,7 +13,7 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # TASK-053 — homelab-iac adopts doku-netbox: netbox-sync and the autosync timer use the pinned package
 
-> **ID:** TASK-053 · **Type:** task · **Status:** planned · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-053-homelab-iac-adopts-doku-netbox-netbox-sync-and-the-autosync.md)
+> **ID:** TASK-053 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-053-homelab-iac-adopts-doku-netbox-netbox-sync-and-the-autosync.md)
 
 ## Goal
 

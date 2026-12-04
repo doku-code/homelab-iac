@@ -9,13 +9,13 @@ tags:
 - opentofu
 - make
 editor: markdown
-date: '2026-11-12T00:00:00.000Z'
+date: '2026-12-04T00:00:00.000Z'
 dateCreated: '2026-11-12T00:00:00.000Z'
 ---
 
 # TASK-006 — Target repository layout, OpenTofu toolchain and management Make targets
 
-> **ID:** TASK-006 · **Type:** task · **Status:** in-progress · **Updated:** 2026-11-12 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-006-target-layout-and-service-contract.md)
+> **ID:** TASK-006 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-006-target-layout-and-service-contract.md)
 
 **Authorization:** OFFLINE_CODE. A task status never authorizes a live change by itself.
 

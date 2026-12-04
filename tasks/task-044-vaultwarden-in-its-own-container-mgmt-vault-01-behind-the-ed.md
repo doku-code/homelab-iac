@@ -10,13 +10,13 @@ tags:
 - edge
 - recovery
 editor: markdown
-date: '2026-12-02T00:00:00.000Z'
+date: '2026-12-04T00:00:00.000Z'
 dateCreated: '2026-12-02T00:00:00.000Z'
 ---
 
 # TASK-044 — Vaultwarden in its own container: mgmt-vault-01 behind the edge pair
 
-> **ID:** TASK-044 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-02 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-044-vaultwarden-in-its-own-container-mgmt-vault-01-behind-the-ed.md)
+> **ID:** TASK-044 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-044-vaultwarden-in-its-own-container-mgmt-vault-01-behind-the-ed.md)
 
 ## Goal
 
