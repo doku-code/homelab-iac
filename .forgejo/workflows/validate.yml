@@ -211,6 +211,10 @@ jobs:
       - name: Validate the NAS's apps as files and their gated apply offline
         run: make truenas-check
 
+      # Offline only: a fake TrueNAS API, no call to the NAS.
+      - name: Validate the NAS's storage objects as code and their gated apply offline
+        run: make truenas-storage-check
+
       # Offline only: the design tokens, their generated copies and the theme adapters.
       - name: Validate the shared design tokens and the theme adapters
         run: make theme-check

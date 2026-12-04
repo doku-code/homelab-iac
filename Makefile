@@ -1649,6 +1649,23 @@ truenas-apply:
 	@test "$(TRUENAS_APPS_APPROVED)" = yes || (echo "Read 'make truenas-plan' first, then approve with TRUENAS_APPS_APPROVED=yes" >&2; exit 1)
 	@TRUENAS_APPS_APPROVED=yes $(VENV)/bin/python scripts/truenas-apps.py apply $(TRUENAS_APPS)
 
+# The NAS's storage objects (TASK-065): datasets, zvols, quotas and NFS shares in services/truenas/storage.yaml,
+# compared with and applied to TrueNAS by scripts/truenas-storage.py. Apply creates and updates only: it never
+# deletes, never shrinks a zvol, never sets a quota below what is used, and leaves alone what the file does not name.
+#   scripts/secrets.py run /truenas -- make truenas-storage-plan
+#   scripts/secrets.py run /truenas -- make truenas-storage-apply TRUENAS_STORAGE_APPROVED=yes
+.PHONY: truenas-storage-check truenas-storage-plan truenas-storage-apply
+
+truenas-storage-check:
+	$(VENV)/bin/python tests/truenas-storage.py
+
+truenas-storage-plan:
+	@$(VENV)/bin/python scripts/truenas-storage.py plan; rc=$$?; test $$rc -eq 0 -o $$rc -eq 2
+
+truenas-storage-apply:
+	@test "$(TRUENAS_STORAGE_APPROVED)" = yes || (echo "Read 'make truenas-storage-plan' first, then approve with TRUENAS_STORAGE_APPROVED=yes" >&2; exit 1)
+	@TRUENAS_STORAGE_APPROVED=yes $(VENV)/bin/python scripts/truenas-storage.py apply
+
 # ─────────────────────────────────────────────
 # Media services (TASK-036): one container per service on pve-infra, outside k3s (operator's choice): Jellyfin,
 # Seerr, Radarr, Sonarr and Prowlarr; qBittorrent is the NAS's own. Databases on the shared PostgreSQL where the

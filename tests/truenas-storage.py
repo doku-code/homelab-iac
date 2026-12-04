@@ -1,0 +1,308 @@
+#!/usr/bin/env python3
+"""Offline tests of the NAS's storage objects as code: scripts/truenas-storage.py and services/truenas/storage.yaml
+(TASK-065).
+
+No call reaches TrueNAS: a fake JSON-RPC session answers with the shapes of TrueNAS 25.10 (pool.dataset.query's
+{parsed, rawvalue, value} properties) and acts like ZFS where it matters (a thick zvol reserves more than its size).
+"""
+import contextlib
+import copy
+import importlib.util
+import io
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parent.parent
+spec = importlib.util.spec_from_file_location("truenas_storage", ROOT / "scripts/truenas-storage.py")
+storage = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(storage)
+GiB = 1024 ** 3
+WRITES = {"pool.dataset.create", "pool.dataset.update", "sharing.nfs.create", "sharing.nfs.update"}
+
+
+def prop(value, raw=None, shown=None):
+    return {"parsed": value, "rawvalue": raw if raw is not None else ("0" if value is None else str(value)),
+            "value": shown if shown is not None else (None if value is None else str(value)), "source": "LOCAL"}
+
+
+def dataset(name, kind="FILESYSTEM", used=0, **props):
+    """A dataset as pool.dataset.query answers; sizes in bytes, blocks as "16K", compression as "LZ4"."""
+    entry = {"id": name, "name": name, "pool": name.split("/")[0], "type": kind, "used": prop(used),
+             "usedbydataset": prop(used), "available": prop(899 * GiB - used),
+             "quota": prop(None), "refquota": prop(None), "reservation": prop(None), "refreservation": prop(None),
+             "compression": prop("lz4", "lz4", "LZ4"), "comments": prop("", "", ""),
+             "recordsize": prop("128K", str(128 * 1024), "128K")}
+    if kind == "VOLUME":
+        entry.update(volsize=prop(0), volblocksize=prop("16K", str(16 * 1024), "16K"))
+        del entry["recordsize"]
+    for key, value in props.items():
+        set_prop(entry, key, value)
+    return entry
+
+
+def set_prop(entry, key, value):
+    if key in ("recordsize", "volblocksize"):
+        entry[key] = prop(value, str(storage.size(value)), value)
+    elif key == "compression":
+        entry[key] = prop(value.lower(), value.lower(), value)
+    elif key in ("comments",):
+        entry[key] = prop(value, value, value)
+    elif key in storage.SIZES:
+        entry[key] = prop(value or None)
+    else:
+        raise AssertionError(f"the fake does not know {key}")
+
+
+class FakeTrueNAS:
+    """Answers only the methods the script may call; anything else (a delete above all) fails the test."""
+
+    def __init__(self, pools, datasets, shares=()):
+        self.pools = list(pools)
+        self.datasets = {d["id"]: d for d in datasets}
+        self.shares = [dict(share) for share in shares]
+        self.calls = []
+
+    def writes(self):
+        return [call for call in self.calls if call[0] in WRITES]
+
+    def call(self, method, *params):
+        self.calls.append((method, *copy.deepcopy(params)))
+        if method == "pool.query":
+            return [{"name": name, "healthy": True} for name in self.pools]
+        if method == "pool.dataset.query":
+            assert params == ([], {"extra": {"flat": True}}), params
+            return copy.deepcopy(list(self.datasets.values()))
+        if method == "sharing.nfs.query":
+            return copy.deepcopy(self.shares)
+        if method == "pool.dataset.create":
+            (data,) = params
+            assert data["name"] not in self.datasets and data["name"].rsplit("/", 1)[0] in self.datasets, "parents first"
+            entry = dataset(data["name"], data["type"])
+            for key, value in data.items():
+                if key in ("name", "type", "sparse"):
+                    continue
+                set_prop(entry, key, value)
+            if data["type"] == "VOLUME" and not data["sparse"]:
+                set_prop(entry, "refreservation", data["volsize"] + 64 * 1024 ** 2)  # ZFS adds room for metadata
+            self.datasets[data["name"]] = entry
+            return entry
+        if method == "pool.dataset.update":
+            name, data = params
+            entry = self.datasets[name]
+            if "volsize" in data and "refreservation" not in data and storage.live_value(entry, "refreservation") >= storage.live_value(entry, "volsize"):
+                set_prop(entry, "refreservation", data["volsize"] + 64 * 1024 ** 2)  # ZFS keeps a thick zvol thick
+            for key, value in data.items():
+                set_prop(self.datasets[name], key, value)
+            return self.datasets[name]
+        if method == "sharing.nfs.create":
+            (data,) = params
+            self.shares.append({"id": len(self.shares) + 1, "enabled": True, "ro": False, "networks": [], "hosts": [],
+                                "security": [], "maproot_user": None, "maproot_group": None, "mapall_user": None,
+                                "mapall_group": None, "comment": "", **data})
+            return self.shares[-1]
+        if method == "sharing.nfs.update":
+            number, data = params
+            (share,) = [s for s in self.shares if s["id"] == number]
+            share.update(data)
+            return share
+        raise AssertionError(f"the script called {method}")
+
+    def close(self):
+        pass
+
+
+def today():
+    """The NAS as discovered on 2026-12-04 (.reference/storage-facts.md), reduced to what matters here."""
+    return FakeTrueNAS(
+        ["fastpool", "tank", "apps-pool", "backup-pool"],
+        [dataset("backup-pool"), dataset("apps-pool", used=27 * GiB), dataset("apps-pool/pbs_os"),
+         dataset("apps-pool/apps", used=20 * GiB), dataset("apps-pool/apps/forgejo"), dataset("apps-pool/ix-apps"),
+         dataset("tank"), dataset("tank/plex_media")],
+        [{"id": 1, "path": "/mnt/tank/plex_media", "hosts": [], "networks": ["192.168.0.0/24"]},
+         {"id": 2, "path": "/mnt/fastpool/downloads", "hosts": [], "networks": ["192.168.0.0/24"]}])
+
+
+def run(command, session, document):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+        code = command(session, document)
+    return code, out.getvalue()
+
+
+def variant(edit):
+    """The committed file changed by edit(document), loaded through a temporary file."""
+    document = yaml.safe_load((ROOT / "services/truenas/storage.yaml").read_text())
+    edit(document)
+    with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as handle:
+        yaml.safe_dump(document, handle)
+    try:
+        return storage.load(handle.name)
+    finally:
+        os.unlink(handle.name)
+
+
+def invalid(edit, expected):
+    try:
+        variant(edit)
+    except storage.Invalid as error:
+        assert expected in str(error), (expected, str(error))
+        return
+    raise AssertionError(f"accepted although {expected}")
+
+
+def entry(document, name):
+    (found,) = [d for d in document["datasets"] if d["name"] == name]
+    return found
+
+
+def main():
+    document = storage.load()
+
+    # The committed allocation (TASK-065, operator 2026-12-04).
+    pbs = entry(document, "backup-pool/pbs-datastore")
+    assert pbs["type"] == "volume" and pbs["volsize"] == 500 * GiB and pbs["sparse"] is False and pbs["volblocksize"] >= 16 * 1024
+    assert entry(document, "backup-pool/media")["quota"] == 100 * GiB
+    assert entry(document, "backup-pool/garage/data")["quota"] == 120 * GiB
+    meta = entry(document, "backup-pool/garage/meta")
+    assert meta["quota"] == 10 * GiB and meta["recordsize"] <= 32 * 1024, "small records for the metadata database"
+    os_disk = entry(document, "apps-pool/vms/pbs-os")
+    assert os_disk["type"] == "volume" and os_disk["volsize"] == 32 * GiB
+    assert not any(d["name"] == "apps-pool/pbs_os" for d in document["datasets"]), "the leftover is left alone"
+    promised = sum(d["volsize"] if d["type"] == "volume" else d.get("quota", 0) for d in document["datasets"] if d["name"].startswith("backup-pool/"))
+    assert promised == 730 * GiB and promised <= 0.82 * 899 * GiB, "about 19 % of backup-pool stays free"
+    (share,) = document["nfs"]
+    assert share["path"] == "/mnt/backup-pool/media" and share["ro"] is False and share["enabled"] is True
+    assert share["hosts"] == sorted(f"192.168.0.{n}" for n in (10, 11, 12, 14, 16)) and share["maproot_user"] == "root"
+    assert not any(k.startswith("mapall") for k in share), "Proxmox writes as root: maproot, never mapall"
+    assert [d["name"].count("/") for d in document["datasets"]] == sorted(d["name"].count("/") for d in document["datasets"])
+
+    # Plan against the NAS of today: everything to create, nothing written, the leftovers reported and left alone.
+    nas = today()
+    code, out = run(storage.cmd_plan, nas, document)
+    assert code == 2 and not nas.writes(), out
+    assert "backup-pool/pbs-datastore: create volume, volsize 500.0 GiB, volblocksize 64K, sparse False, compression LZ4" in out, out
+    assert "apps-pool/pbs_os: on TrueNAS, not in the file (left alone)" in out
+    assert "apps-pool/apps: on TrueNAS, not in the file (left alone, with 1 below it)" in out and "apps-pool/apps/forgejo:" not in out
+    assert "nfs /mnt/tank/plex_media: on TrueNAS, not in the file (left alone)" in out and "\ntank/plex_media:" not in out
+    assert "backup-pool: the file reserves or caps 730.0 GiB of 899.0 GiB (81 %)" in out, out
+
+    # Apply: parents before children, datasets before the share, then read again: no difference left.
+    code, out = run(storage.cmd_apply, nas, document)
+    assert code == 0, out
+    created = [call[1]["name"] if call[0] == "pool.dataset.create" else call[1]["path"] for call in nas.writes()]
+    assert created == ["backup-pool/pbs-datastore", "backup-pool/media", "backup-pool/garage", "apps-pool/vms",
+                       "backup-pool/garage/data", "backup-pool/garage/meta", "apps-pool/vms/pbs-os", "/mnt/backup-pool/media"], created
+    volume = nas.writes()[0][1]
+    assert volume == {"name": "backup-pool/pbs-datastore", "type": "VOLUME", "volsize": 500 * GiB, "volblocksize": "64K",
+                      "sparse": False, "compression": "LZ4", "comments": entry(document, "backup-pool/pbs-datastore")["comments"]}, volume
+    assert {"recordsize": "16K", "quota": 10 * GiB}.items() <= nas.writes()[5][1].items()
+    assert all(call[0].endswith(".create") for call in nas.writes()), "a new layout only creates"
+    assert out.count("-- read again from TrueNAS --") == 1 and out.split("-- read again from TrueNAS --")[1].count("to change") == 0
+
+    # Idempotent: a second plan is empty, a second apply writes nothing.
+    before = len(nas.writes())
+    assert run(storage.cmd_plan, nas, document)[0] == 0
+    assert run(storage.cmd_apply, nas, document)[0] == 0 and len(nas.writes()) == before
+
+    # Update: only what differs is sent; lowering a quota above what is used is allowed; the share is corrected.
+    set_prop(nas.datasets["backup-pool/media"], "compression", "OFF")
+    set_prop(nas.datasets["backup-pool/garage/data"], "quota", 200 * GiB)
+    nas.shares[-1]["hosts"] = ["192.168.0.10"]
+    code, out = run(storage.cmd_plan, nas, document)
+    assert code == 2 and "  compression: OFF -> LZ4" in out and "  quota: 200.0 GiB -> 120.0 GiB" in out, out
+    code, out = run(storage.cmd_apply, nas, document)
+    assert code == 0, out
+    assert nas.writes()[before:] == [("pool.dataset.update", "backup-pool/media", {"compression": "LZ4"}),
+                                     ("pool.dataset.update", "backup-pool/garage/data", {"quota": 120 * GiB}),
+                                     ("sharing.nfs.update", 3, {"hosts": share["hosts"]})], nas.writes()[before:]
+    # A zvol that lost its reservation gets it back; a growing zvol grows.
+    set_prop(nas.datasets["apps-pool/vms/pbs-os"], "refreservation", 0)
+    grown = variant(lambda d: [x for x in d["datasets"] if x["name"] == "backup-pool/pbs-datastore"][0].update(volsize="600GiB"))
+    code, out = run(storage.cmd_plan, nas, grown)
+    assert code == 2 and "  volsize: 500.0 GiB -> 600.0 GiB" in out and "  sparse: True -> False" in out, out
+    mark = len(nas.writes())
+    assert run(storage.cmd_apply, nas, grown)[0] == 0
+    assert nas.writes()[mark:] == [("pool.dataset.update", "backup-pool/pbs-datastore", {"volsize": 600 * GiB}),
+                                   ("pool.dataset.update", "apps-pool/vms/pbs-os", {"refreservation": 32 * GiB})], nas.writes()[mark:]
+
+    # Refusals: nothing at all is written, not even the changes that would be allowed.
+    def refused(session, doc, expected):
+        mark = len(session.writes())
+        code, out = run(storage.cmd_plan, session, doc)
+        assert code == 1 and f"REFUSED {expected}" in out, (expected, out)
+        code, out = run(storage.cmd_apply, session, doc)
+        assert code == 1 and "nothing applied" in out and len(session.writes()) == mark, (expected, out)
+
+    nas = today()
+    run(storage.cmd_apply, nas, document)
+    set_prop(nas.datasets["backup-pool/media"], "compression", "OFF")  # an allowed change, held back by the refusals
+    set_prop(nas.datasets["backup-pool/pbs-datastore"], "volsize", 600 * GiB)
+    refused(nas, document, "backup-pool/pbs-datastore: volsize 600.0 GiB -> 500.0 GiB would shrink the zvol")
+    set_prop(nas.datasets["backup-pool/pbs-datastore"], "volsize", 500 * GiB)
+    nas.datasets["backup-pool/garage/data"]["used"] = prop(130 * GiB)
+    set_prop(nas.datasets["backup-pool/garage/data"], "quota", 150 * GiB)
+    refused(nas, document, "backup-pool/garage/data: quota 120.0 GiB would be below the 130.0 GiB already used")
+    nas.datasets["backup-pool/garage/data"]["used"] = prop(1 * GiB)
+    set_prop(nas.datasets["apps-pool/vms/pbs-os"], "volblocksize", "8K")
+    refused(nas, document, "apps-pool/vms/pbs-os: volblocksize 8K -> 16K: fixed at creation")
+    set_prop(nas.datasets["apps-pool/vms/pbs-os"], "volblocksize", "16K")
+    nas.datasets["backup-pool/garage/meta"]["type"] = "VOLUME"
+    refused(nas, document, "backup-pool/garage/meta: is a volume on TrueNAS, the file says filesystem")
+    nas.datasets["backup-pool/garage/meta"]["type"] = "FILESYSTEM"
+    nas.shares.append({"id": 9, "path": "/mnt/backup-pool/media", "hosts": ["192.168.0.99"], "networks": []})
+    refused(nas, document, "nfs /mnt/backup-pool/media: 2 shares export it")
+    nas.shares.pop()
+    assert run(storage.cmd_apply, nas, document)[0] == 0, "with the refusals resolved, the held-back change goes through"
+    refused(FakeTrueNAS(["tank", "apps-pool"], [dataset("tank"), dataset("apps-pool")]), document,
+            "backup-pool: no such pool on TrueNAS")
+    orphan = variant(lambda d: d["datasets"].remove([x for x in d["datasets"] if x["name"] == "backup-pool/garage"][0]))
+    refused(today(), orphan, "backup-pool/garage/data: its parent backup-pool/garage is neither on TrueNAS nor in the file")
+
+    # Delete: a dataset taken out of the file is reported, never removed (the fake fails on any other method).
+    nas = today()
+    run(storage.cmd_apply, nas, document)
+    smaller = variant(lambda d: d["datasets"].remove([x for x in d["datasets"] if x["name"] == "backup-pool/garage/meta"][0]))
+    mark = len(nas.calls)
+    code, out = run(storage.cmd_apply, nas, smaller)
+    assert code == 0 and "backup-pool/garage/meta: on TrueNAS, not in the file (left alone)" in out
+    assert "backup-pool/garage/meta" in nas.datasets and not [c for c in nas.calls[mark:] if c[0] in WRITES]
+    source = (ROOT / "scripts/truenas-storage.py").read_text()
+    named = set(re.findall(r'"((?:pool|sharing|zfs|filesystem)\.[a-z_.]+)"', source))
+    assert named == {"pool.query", "pool.dataset.query", "sharing.nfs.query"} | WRITES, named
+    assert not re.search(r"\.delete|destroy", source), "no delete anywhere in the script"
+
+    # The file is checked before any connection: pools, types, sizes, shares.
+    invalid(lambda d: d["datasets"].append({"name": "tank/other", "type": "filesystem"}), "tank/other: not under one of the pools")
+    invalid(lambda d: d["datasets"].append({"name": "backup-pool/x", "type": "volume", "volsize": "1GiB", "volblocksize": "16K"}), "states volsize, sparse")
+    invalid(lambda d: d["datasets"].append({"name": "backup-pool/x", "type": "volume", "volsize": "1GiB", "sparse": True, "volblocksize": "3K"}), "volblocksize is one of")
+    invalid(lambda d: d["datasets"].append({"name": "backup-pool/x", "type": "filesystem", "quota": "100MiB"}), "quota is at least 1 GiB")
+    invalid(lambda d: d["datasets"].append({"name": "backup-pool/x", "type": "filesystem", "volsize": "1GiB"}), "not a field of a filesystem: volsize")
+    invalid(lambda d: d["datasets"].append({"name": "backup-pool/x", "type": "filesystem", "compression": "brotli"}), "not one TrueNAS knows")
+    invalid(lambda d: d["nfs"][0].update(mapall_user="nobody"), "maproot or mapall, not both")
+    invalid(lambda d: d["nfs"][0].update(hosts=[]), "empty lists let everyone in")
+    invalid(lambda d: d["nfs"][0].update(path="/mnt/backup-pool/pbs-datastore"), "exports /mnt/<a filesystem of this file>")
+    assert storage.size("500GiB") == 500 * GiB and storage.size("64K") == 65536 and storage.size("1M") == 1024 ** 2
+    assert storage.block(65536) == "64K" and storage.block(1024 ** 2) == "1M"
+
+    # The gates: no apply without the approval, no connection without a key; the Make targets keep both.
+    script = [sys.executable, str(ROOT / "scripts/truenas-storage.py")]
+    env = {k: v for k, v in os.environ.items() if not k.startswith("TRUENAS_")}
+    refused_run = subprocess.run(script + ["apply"], capture_output=True, text=True, env=env)
+    assert refused_run.returncode == 1 and "TRUENAS_STORAGE_APPROVED=yes" in refused_run.stderr
+    no_key = subprocess.run(script + ["plan"], capture_output=True, text=True, env=env)
+    assert no_key.returncode == 1 and "TRUENAS_API_KEY" in no_key.stderr
+    makefile = (ROOT / "Makefile").read_text()
+    assert 'test "$(TRUENAS_STORAGE_APPROVED)" = yes' in makefile and "truenas-storage.py plan" in makefile
+    assert "make truenas-storage-check" in (ROOT / ".forgejo/workflows/validate.yml").read_text()
+    print("PASS: allocation as decided, plan, create, update, idempotent re-read; shrink, quota below usage, block size,"
+          " type, unknown pool, orphan and duplicate share refused before any write; nothing deleted; apply gated")
+
+
+if __name__ == "__main__":
+    main()
