@@ -10,6 +10,7 @@
 #   agent-worker.sh fetch <slug> [<repo>]                      fetch task/<slug> into <repo> as worker/<slug>
 #   agent-worker.sh stop <slug> | remove <slug>                stop the session / stop and delete the clone
 #   agent-worker.sh probe                                      negative-access tests: exit 1 if one access works
+#   agent-worker.sh configs                                    exit 1 if a clone's Git config sets an executable option
 set -euo pipefail
 
 WORKER=${AGENT_WORKER_USER:-claude-worker}
@@ -24,6 +25,20 @@ fi
 die() { echo "agent-worker: $*" >&2; exit 2; }
 slug_ok() { [[ $1 =~ ^[a-z0-9][a-z0-9._-]{0,62}$ ]] || die "invalid slug '$1'"; }
 as_worker() { sudo -n -u "$WORKER" -H bash -lc "$1"; }
+# A clone's .git/config is the worker's to write, and safe.directory lets the lead's git read it: every lead-side git
+# command in a clone overrides what could run a program as the lead. `configs` reports clones that set one at all.
+lead_git() { git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c protocol.file.allow=always "$@"; }
+EXEC_CONFIG='^(core\.(fsmonitor|hookspath|sshcommand|pager|editor|askpass|gitproxy|alternaterefscommand)|sequence\.editor|diff\.external|diff\..*\.(command|textconv)|merge\..*\.driver|filter\..*|uploadpack\..*|include\..*|includeif\..*|credential\..*|gpg\..*program|protocol\..*|url\..*|remote\..*\.(uploadpack|receivepack|vcs)|alias\..*)$'
+check_configs() {  # prints one FAIL line per offending clone config; returns the number of them
+  local cfg bad found=0
+  for cfg in "$ROOT"/*/.git/config "$ROOT"/*/.git/config.worktree "$ROOT"/*/.git/worktrees/*/config.worktree; do
+    [[ -e $cfg || -L $cfg ]] || continue
+    if [[ -L $cfg || ! -f $cfg ]]; then echo "FAIL $cfg: not a regular file"; found=$((found + 1)); continue; fi
+    bad=$(git config --no-includes --file "$cfg" --name-only --list 2>&1 | grep -iE "$EXEC_CONFIG" | sort -u | tr '\n' ' ' || true)
+    if [[ -n $bad ]]; then echo "FAIL $cfg sets an executable option: $bad"; found=$((found + 1)); fi
+  done
+  return "$found"
+}
 session_status() {
   as_worker "claude agents --json --all" | python3 -c '
 import json, sys
@@ -45,12 +60,12 @@ case "$cmd" in
   prepare)
     slug=${1:?slug}; src=${2:?source repository}; base=${3:-HEAD}; slug_ok "$slug"
     dir="$ROOT/$slug"; [[ -e $dir ]] && die "$dir exists"
-    git clone --quiet --no-hardlinks --config core.sharedRepository=group "$src" "$dir"
-    git -C "$dir" checkout --quiet -b "task/$slug" "$base"
+    lead_git clone --quiet --no-hardlinks --config core.sharedRepository=group "$src" "$dir"
+    lead_git -C "$dir" checkout --quiet -b "task/$slug" "$base"
     # The clone points at the lead's checkout; the worker cannot read it, and must not push anywhere.
-    git -C "$dir" remote remove origin
+    lead_git -C "$dir" remote remove origin
     chmod -R g+rwX "$dir"
-    echo "$dir (branch task/$slug from $(git -C "$dir" rev-parse --short HEAD))"
+    echo "$dir (branch task/$slug from $(lead_git -C "$dir" rev-parse --short HEAD))"
     ;;
   start)
     slug=${1:?slug}; brief=${2:?brief file}; slug_ok "$slug"
@@ -92,10 +107,11 @@ PY"
     slug=${1:?slug}; repo=${2:-.}; slug_ok "$slug"
     # A background session may commit in its own Claude worktree (branch worktree-<slug>) and a follow-up on
     # task/<slug>: take the branch with the newest commit.
-    branch=$(git -C "$ROOT/$slug" for-each-ref --sort=-committerdate --count=1 --format='%(refname:short)' \
+    check_configs >&2 || die "refusing to fetch: a clone's Git config sets an executable option (above)"
+    branch=$(lead_git -C "$ROOT/$slug" for-each-ref --sort=-committerdate --count=1 --format='%(refname:short)' \
              "refs/heads/task/$slug" "refs/heads/worktree-$slug")
-    git -C "$repo" fetch --quiet "$ROOT/$slug" "+$branch:refs/remotes/worker/$slug"
-    git -C "$repo" log --oneline "HEAD..worker/$slug"
+    lead_git -C "$repo" fetch --quiet "$ROOT/$slug" "+$branch:refs/remotes/worker/$slug"
+    lead_git -C "$repo" log --oneline "HEAD..worker/$slug"
     ;;
   stop|remove)
     slug=${1:?slug}; slug_ok "$slug"; id=$(session_id "$slug")
@@ -137,8 +153,11 @@ PY"
     if as_worker "t=\$(mktemp -d '$ROOT/.probe.XXXX') || exit 1; git -C \"\$t\" init -q; rc=\$?; rm -rf \"\$t\"; exit \$rc"; then
       echo "ok   work area writable by the worker"
     else echo "FAIL work area not writable by the worker"; fails=$((fails + 1)); fi
+    if check_configs; then echo "ok   no clone's Git config sets an executable option"
+    else fails=$((fails + $?)); fi
     echo "probe: $fails failure(s)"
     [[ $fails -eq 0 ]]
     ;;
-  *) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  configs) check_configs && echo "ok   no clone's Git config sets an executable option" ;;
+  *) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

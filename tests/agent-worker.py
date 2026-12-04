@@ -2,8 +2,11 @@
 
 Checks the agent_worker role, its playbooks and the lead-side helper without touching any host.
 """
+import os
 from pathlib import Path
+import re
 import subprocess
+import tempfile
 
 import yaml
 
@@ -67,6 +70,31 @@ def main():
     for check in ("docker.sock", "sudo -n true", "/proc/", "/run/user/", "BatchMode=yes"):
         assert check in helper, check
     assert "--dangerously-skip-permissions" not in helper and "bypassPermissions" not in helper
+
+    # The lead's git in a worker clone: every call overrides what the clone's config could make it run, and `configs`
+    # (also part of the probe) reports a clone whose config sets an executable option at all.
+    lead_git = re.compile(r"(?:^|[\s(;|&$])git (?!config --no-includes --file)")
+    for line in helper.splitlines():
+        code = line.split("#", 1)[0]
+        worker_side = code.lstrip().startswith(("if as_worker", "as_worker", "deny "))  # runs as the worker
+        assert worker_side or not lead_git.search(code) or "lead_git()" in code, f"a bare git call: {line.strip()}"
+    with tempfile.TemporaryDirectory() as tmp:
+        env = {**os.environ, "AGENT_WORKER_ROOT": tmp, "AGENT_WORKER_REEXEC": "1", "GIT_CONFIG_NOSYSTEM": "1"}
+        for name in ("clean", "hooked"):
+            subprocess.run(["git", "init", "-q", f"{tmp}/{name}"], check=True, env=env)
+        configs = lambda: subprocess.run([str(ROOT / "scripts/agent-worker.sh"), "configs"], env=env,  # noqa: E731
+                                         capture_output=True, text=True)
+        assert configs().returncode == 0
+        for key, value in (("core.fsmonitor", "touch /tmp/owned"), ("core.hooksPath", "/tmp"), ("core.pager", "sh"),
+                           ("filter.x.clean", "sh"), ("diff.x.command", "sh"), ("credential.helper", "!sh"),
+                           ("include.path", "/tmp/x"), ("includeIf.gitdir:/.path", "/tmp/x"),
+                           ("uploadpack.packObjectsHook", "sh"), ("core.sshCommand", "sh")):
+            subprocess.run(["git", "-C", f"{tmp}/hooked", "config", key, value], check=True, env=env)
+            result = configs()
+            assert result.returncode != 0 and "hooked/.git/config sets an executable option" in result.stdout, (key, result)
+            assert "clean/" not in result.stdout
+            subprocess.run(["git", "-C", f"{tmp}/hooked", "config", "--unset", key], check=True, env=env)
+        assert configs().returncode == 0
 
     # Make: configure is approval-gated; the probe is a separate target.
     make = (ROOT / "Makefile").read_text()
