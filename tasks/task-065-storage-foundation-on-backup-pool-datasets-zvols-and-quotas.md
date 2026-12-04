@@ -4,7 +4,7 @@ description: TrueNAS datasets, zvols, quotas and NFS shares described as files w
 published: true
 tags:
 - task
-- in-progress
+- completed
 - program
 editor: markdown
 date: '2026-12-04T00:00:00.000Z'
@@ -13,7 +13,7 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # TASK-065 — Storage foundation on backup-pool: datasets, zvols and quotas as code, capacity monitoring
 
-> **ID:** TASK-065 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas.md)
+> **ID:** TASK-065 · **Type:** task · **Status:** completed · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas.md)
 
 ## Goal
 
@@ -35,11 +35,11 @@ TrueNAS storage objects become code: what backup-pool and apps-pool should hold 
 
 ## Acceptance criteria
 
-- [ ] `services/truenas/storage.yaml` (or equivalent) describes datasets, zvols (size, sparse or reserved), quotas, reservations and NFS shares; `make truenas-storage-plan` shows differences, `truenas-storage-apply` (approval variable) creates and updates, never deletes or shrinks
-- [ ] backup-pool and apps-pool laid out as allocated, applied live and planned empty afterwards
-- [ ] capacity: alerts at 80 % and 90 % per pool and per quota through the existing Alertmanager route (Discord)
-- [ ] tests with a fake TrueNAS API cover plan, apply, refusals (shrink, delete, unknown pool)
-- [ ] documented: the single-disk failure domain, and the expansion path to a real backup disk (replication or pool migration)
+- [x] `services/truenas/storage.yaml` (or equivalent) describes datasets, zvols (size, sparse or reserved), quotas, reservations and NFS shares; `make truenas-storage-plan` shows differences, `truenas-storage-apply` (approval variable) creates and updates, never deletes or shrinks
+- [x] backup-pool and apps-pool laid out as allocated, applied live and planned empty afterwards
+- [x] capacity: alerts at 80 % and 90 % per pool and per quota through the existing Alertmanager route (Discord)
+- [x] tests with a fake TrueNAS API cover plan, apply, refusals (shrink, delete, unknown pool)
+- [x] documented: the single-disk failure domain, and the expansion path to a real backup disk (replication or pool migration)
 
 ## Verification
 
@@ -52,14 +52,19 @@ Commands that prove the criteria (also listed in `verification_commands`):
 
 | Test file | Covers | Command | Result |
 |-----------|--------|---------|--------|
-| | | | not run |
+| tests/truenas-storage.py | plan, create, update, idempotent re-read, every refusal before any write, nothing deleted, approval gate, quota metrics; the fake answers comments as TrueNAS 25.10.7 does | `.venv/bin/python tests/truenas-storage.py` | PASS |
+| tests/observability.py | the capacity alerts and the dashboard's pool panel | `.venv/bin/python tests/observability.py` | PASS |
 
 ## Evidence
 
 | Check | Result | Reference (commit / output / doc) | Date |
 |-------|--------|-----------------------------------|------|
-| | not verified | | |
+| Live plan before | 7 creates (2 zvols, 5 datasets) and 1 NFS share; everything else on the NAS listed as left alone (`apps-pool/pbs_os` included) | `make truenas-storage-plan` | 2026-12-04 |
+| Live apply | created `backup-pool/pbs-datastore` (500 GiB, reserved), `backup-pool/media` (quota 100 GiB, NFS to the five Proxmox hosts), `backup-pool/garage/{data,meta}` (120 and 10 GiB), `apps-pool/vms/pbs-os` (32 GiB); the apply's re-read reported a difference on comments only: TrueNAS 25.10.7 returns them under `user_properties`; fixed in a304645 with the fake corrected | `make truenas-storage-apply` | 2026-12-04 |
+| Live plan after | no change on all eight objects; backup-pool 730 of 899 GiB reserved or capped (81 %) | `make truenas-storage-plan` | 2026-12-04 |
+| Capacity alerts live | `make observability-configure` applied (check mode first); vmalert lists TrueNASPoolFilling, TrueNASPoolNearlyFull, TrueNASQuotaFilling, TrueNASQuotaNearlyFull; exporter restarted and serves used, available and quota per dataset; pool fill with reservations: backup-pool 56 %, tank 83 % (above the new 80 % warning) | VictoriaMetrics queries | 2026-12-04 |
+| Merge and CI | verified as claude-worker (every Validate test, quality, harness check, maps, gitleaks); CI green | 3c06230, a304645 | 2026-12-04 |
 
 ## Completion summary
 
-_Not completed._
+Completed 2026-12-04: the storage layout is code (`services/truenas/storage.yaml`, `scripts/truenas-storage.py`), applied live on the operator-confirmed disk and planned empty afterwards; capacity alerts run through the existing Alertmanager route. The single USB disk is one failure domain shared by backups, media and S3 (guide: expansion path).
