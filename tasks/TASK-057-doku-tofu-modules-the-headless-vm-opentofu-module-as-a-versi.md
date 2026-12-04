@@ -31,8 +31,7 @@ program:
   ci: passed
   artifacts:
   - git tag v1.0.0 (modules/headless-vm, modules/headless-vm-disposable)
-  blockers:
-  - 'consumer roots cannot fetch the private repository from validation CI (no credentials): operator decision on organization visibility (recommended public) before deploy-runner switches its module source'
+  blockers: []
   authorization: none
 ---
 

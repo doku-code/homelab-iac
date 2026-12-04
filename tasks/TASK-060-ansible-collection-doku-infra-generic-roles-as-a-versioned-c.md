@@ -31,8 +31,7 @@ program:
   ci: passed
   artifacts:
   - 'doku-ansible-collection release v0.1.0: doku-infra-0.1.0.tar.gz, sha256 949e3f73fc2e56e91972f50ada36df88dbb5a7472b0e770346cdd9d048b35768'
-  blockers:
-  - 'adoption in homelab-iac (requirements.yml, role switch with the README''s byte-identical adoption values, tests/storage.py moves with it): needs the organization visibility decision so credential-free validation CI can install the collection'
+  blockers: []
   authorization: none
 ---
 

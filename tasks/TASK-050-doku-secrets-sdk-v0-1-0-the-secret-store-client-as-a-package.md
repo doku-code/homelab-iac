@@ -31,7 +31,6 @@ program:
   artifacts: []
   blockers:
   - 'publishing: release job needs PACKAGE_PUBLISH_USER/TOKEN of the bot doku-ci (operator: admin-scoped Forgejo access)'
-  - 'consumption: the organization is private, so homelab-iac validation CI (no credentials) cannot install from its registry (operator decision: organization visibility)'
   authorization: none
 ---
 

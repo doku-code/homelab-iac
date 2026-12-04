@@ -34,7 +34,6 @@ program:
   ci: none
   artifacts: []
   blockers:
-  - 'package A (terraform/stacks/disposable-vm) consumes doku-tofu-modules: needs the organization visibility decision so credential-free validation CI can fetch it'
   - doku-netbox 0.2.0 and doku-secrets 0.1.0 releases wait for the publishing bot
   - 'first live run (up/down on pve-lab) after package A: confirm doku-netbox field names and expiry behaviour against the real service'
   authorization: 'granted 2026-12-04: ADR-021 (disposable sandbox resources)'

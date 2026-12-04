@@ -33,7 +33,6 @@ program:
   artifacts: []
   blockers:
   - publishing bot credentials (PACKAGE_PUBLISH_USER/TOKEN org secrets) for the 0.1.0 and 0.2.0 releases
-  - organization visibility decision for credential-free consumption
   authorization: none
 ---
 
