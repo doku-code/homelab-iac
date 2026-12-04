@@ -327,10 +327,10 @@ jobs:
       - name: Test the Plane worker broker, promotion and worker interface offline
         run: .venv/bin/python tests/plane-broker.py
 
-      # plane_api.py against the real doku-plane: runs when the pinned package (0.3.0 or newer) and the SDK's fake Plane
-      # (DOKU_PLANE_FAKEPLANE) are present, else prints SKIP; make plane-contract-check runs it from a source checkout.
-      - name: Contract test of the Plane adapter against the real doku-plane (skipped without it)
-        run: .venv/bin/python tests/plane-contract.py
+      # plane_api.py and plane_broker.py against the pinned doku-plane release (--require-hashes, anonymous read of the
+      # DokuLab index) and the SDK's fake Plane from the pinned sdist (hash checked); loopback only, no credential.
+      - name: Contract test of the Plane adapter against the pinned doku-plane release
+        run: make plane-contract-check
 
       - name: Parse configuration and check script syntax
         run: .venv/bin/python scripts/check-quality.py

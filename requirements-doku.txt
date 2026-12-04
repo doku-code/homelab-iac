@@ -11,10 +11,11 @@ doku-secrets==0.1.0 \
     --hash=sha256:cd72f087ef1e2a45f5729dd7099e5b3dc455b109dd176c26c52cf5286bc36f04 \
     --hash=sha256:e519127c427445734b4269d1a0b21478d20528b3cd956ac57c46d23e4144083c
 
-# Plane API client and one-way sync of the program tasks (TASK-056); no runtime dependencies.
-doku-plane==0.1.0 \
-    --hash=sha256:aeb79bbeae015e4bf757acc690af924f13be97a23c8e07682fc55d72e6bc1128 \
-    --hash=sha256:c5b5ad71e7dae170db3191cdda6e2e6766366f8c7e350134f523860a8c0d8f88
+# Plane API client, orchestration and worker broker (TASK-056, TASK-063); no runtime dependencies. Consumer tests:
+# tests/plane-sync.py and the contract test against the release (make plane-contract-check).
+doku-plane==0.3.0 \
+    --hash=sha256:ce9125f65f3a44426eb10f0e9b81fa5f63b74f272baf1c1123df472cf9ba2e53 \
+    --hash=sha256:279da9546c2cd216a75bcc41bb5fc71a53699ff396dcc0a2e9aa35097ad71a00
 
 doku-netbox==0.2.0 \
     --hash=sha256:6e14892d504d69053c2e239f8538282edf304fb5d13d9f89facabc4c6862a86d \

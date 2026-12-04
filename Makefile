@@ -906,17 +906,25 @@ plane-sync-check:
 	$(VENV)/bin/python tests/plane-orchestration.py
 	$(VENV)/bin/python tests/plane-broker.py
 
-# Offline contract: scripts/plane_api.py against the real doku-plane, built from a source checkout
-# (DOKU_PLANE_SRC=<path>) into .local/plane-contract/venv, with the SDK's own fake Plane (its tests/fakeplane.py)
-# on a loopback port. Public package index only (nh3 and lxml at the versions Plane pins, PyYAML).
-DOKU_PLANE_SRC ?=
-PLANE_CONTRACT_VENV := .local/plane-contract/venv
+# Contract: scripts/plane_api.py and plane_broker.py against the pinned doku-plane release (requirements-doku.txt,
+# --require-hashes) in .local/plane-contract/venv, with the SDK's own fake Plane (tests/fakeplane.py, read from the
+# pinned sdist, hash checked) on a loopback port. Reads the DokuLab index (anonymous) and the public one (nh3 and
+# lxml at the versions Plane pins, PyYAML); offline with DOKU_PLANE_DIST=<a directory with the release's wheel and
+# sdist> (the hashes are checked all the same). Nothing else is contacted.
+DOKU_PLANE_DIST ?=
+PLANE_CONTRACT_DIR := .local/plane-contract
+PLANE_CONTRACT_VENV := $(PLANE_CONTRACT_DIR)/venv
 plane-contract-check:
-	@test -n "$(DOKU_PLANE_SRC)" && test -f "$(DOKU_PLANE_SRC)/tests/fakeplane.py" || \
-	  (echo "plane-contract-check needs DOKU_PLANE_SRC=<a doku-plane source checkout with tests/fakeplane.py>" >&2; exit 1)
+	rm -rf $(PLANE_CONTRACT_DIR) && mkdir -p $(PLANE_CONTRACT_DIR)
+	python3 scripts/doku-pin.py requirement doku-plane > $(PLANE_CONTRACT_DIR)/requirements.txt
+	python3 scripts/doku-pin.py sdist-member doku-plane tests/fakeplane.py $(PLANE_CONTRACT_DIR)/fake \
+	  $(if $(DOKU_PLANE_DIST),--dist "$(DOKU_PLANE_DIST)")
 	python3 -m venv $(PLANE_CONTRACT_VENV)
-	$(PLANE_CONTRACT_VENV)/bin/python -m pip install --quiet --disable-pip-version-check "$(DOKU_PLANE_SRC)" PyYAML nh3==0.2.18 lxml==6.1.0
-	PLANE_CONTRACT_REQUIRED=yes DOKU_PLANE_FAKEPLANE="$(DOKU_PLANE_SRC)/tests" $(PLANE_CONTRACT_VENV)/bin/python tests/plane-contract.py
+	$(PLANE_CONTRACT_VENV)/bin/python -m pip install --quiet --disable-pip-version-check --require-hashes --no-deps \
+	  $(if $(DOKU_PLANE_DIST),--no-index --find-links "$(DOKU_PLANE_DIST)") -r $(PLANE_CONTRACT_DIR)/requirements.txt
+	$(PLANE_CONTRACT_VENV)/bin/python -m pip install --quiet --disable-pip-version-check PyYAML nh3==0.2.18 lxml==6.1.0
+	PLANE_CONTRACT_REQUIRED=yes DOKU_PLANE_FAKEPLANE="$(CURDIR)/$(PLANE_CONTRACT_DIR)/fake" \
+	  $(PLANE_CONTRACT_VENV)/bin/python tests/plane-contract.py
 
 # Offline: write a preview of the desired document (no lock); prints the counts and the state distribution.
 plane-sync-items:
