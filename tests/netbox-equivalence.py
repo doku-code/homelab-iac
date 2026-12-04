@@ -22,6 +22,7 @@ import io
 import ipaddress
 import json
 import os
+import re
 import stat
 import sys
 import tempfile
@@ -126,9 +127,8 @@ PARENT_FIELDS = ("device", "virtual_machine", "device_type", "parent_object_id",
 NATURAL = ("slug", "ssid", "address", "prefix", "start_address", "mac_address", "name")
 
 
-def state(api):
-    """The records of the fake NetBox with every id replaced by a name that does not depend on the order in which
-    they were created: two implementations that write the same records in another order give the same state."""
+def namer(api):
+    """A name for each record of the fake NetBox that does not depend on the order in which it was created."""
     by_id = {item["id"]: (path, item) for path, items in api.objects.items() for item in items}
     names = {}
 
@@ -148,6 +148,29 @@ def state(api):
                 parts += [str(item[f]) for f in NATURAL if item.get(f) is not None][:1]
             names[object_id] = f"{path}[{' / '.join(parts)}]"
         return names[object_id]
+
+    return name
+
+
+SHOWN_ID = re.compile(r"#(\d+)\b|\b(" + "|".join(sorted(REFERENCES)) + r"): (\d+) -> (\d+)\b")
+
+
+def readable(lines, api):
+    """Printed lines with the ids of records (`#12`, `device: 3 -> 4`) replaced by their names: ids depend on the
+    order in which records were created, which is not part of what the reconciliation promises."""
+    name = namer(api)
+
+    def replace(match):
+        if match.group(1):
+            return f"#{name(int(match.group(1)))}"
+        return f"{match.group(2)}: {name(int(match.group(3)))} -> {name(int(match.group(4)))}"
+    return None if lines is None else [SHOWN_ID.sub(replace, line) for line in lines]
+
+
+def state(api):
+    """The records of the fake NetBox with every id replaced by its name (see `namer`): two implementations that
+    write the same records in another order give the same state."""
+    name = namer(api)
 
     def plain(key, value):
         if key in REFERENCES and isinstance(value, int) and not isinstance(value, bool):
@@ -300,7 +323,7 @@ def run(sync):
         writes = len(api.writes)
         r, printed = outcome(lambda: sync.reconcile(copy.deepcopy(seed), copy.deepcopy(machines), copy.deepcopy(observed), api, apply,
                                                     facts() if seen is None else seen, overlay))
-        results[key] = {"operations": list(r.operations) if r else None, "review": list(r.review) if r else None, "exit": printed["exit"],
+        results[key] = {"operations": readable(r and r.operations, api), "review": readable(r and r.review, api), "exit": printed["exit"],
                         "stderr": printed["stderr"], "wrote": len(api.writes) > writes}
         return r
 
@@ -334,6 +357,9 @@ def run(sync):
     stranger["pve-core"]["neighbours"]["nic0"]["management_address"] = "192.168.0.250"
     reconcile("two/plan-stranger", seed, MACHINES, snapshots(), api, False, seen=stranger)
     reconcile("two/plan-address-taken", seed, [MACHINES[0], dict(MACHINES[1], address="192.168.0.24")], snapshots(), api, False)
+    described = snapshots()
+    described["doku-lab"]["guests"].append(guest(510, "desk-01", "pve-core"))  # running, described in inventory.yaml, no static address
+    reconcile("two/plan-described-guest-without-address", seed, MACHINES, described, api, False)
 
     # What people changed in NetBox; what Git changed.
     vms = "virtualization/virtual-machines"
@@ -341,7 +367,7 @@ def run(sync):
     api.get("extras/config-contexts", name="site-network")["data"] = {"network": {"gateway": "192.168.0.254"}}
     api.get(vms, name="caddy")["tags"] = [tags["discovered"], tags["lxc"], tags["needs-review"], 777]
     api.get("dcim/devices", name="switch")["tags"] = [tags["needs-review"], 888]
-    api.get("dcim/devices", name="pve-core").update(comments="left shelf", asset_tag="A-1", rack=55, description="edited in NetBox")
+    api.get("dcim/devices", name="pve-core").update(comments="left shelf", asset_tag="A-1", rack=55555, description="edited in NetBox")
     api.get(vms, name="caddy").update(memory=1, name="caddy-renamed", comments="mine")
     api.get(vms, name="k3s-server-01")["tags"].append(12345)
     reconcile("two/plan-after-edits", seed, MACHINES, snapshots(), api, False)
@@ -492,8 +518,22 @@ def diff(a, b):
         only_old, only_new = Counter(a) - Counter(b), Counter(b) - Counter(a)
         if not only_old and not only_new:
             return {"same lines, other order": True}
-        return {"only before": sorted(only_old.elements()), "only after": sorted(only_new.elements())}
+        found = {"only before": sorted(only_old.elements()), "only after": sorted(only_new.elements())}
+        if in_common(a, b) != in_common(b, a):
+            found["lines in common, other order"] = True
+        return found
     return {"before": a, "after": b}
+
+
+def in_common(lines, other):
+    """The lines of `lines` that `other` has too, in the order of `lines`."""
+    left = Counter(other)
+    kept = []
+    for line in lines:
+        if left[line]:
+            left[line] -= 1
+            kept.append(line)
+    return kept
 
 
 def main(argv):
