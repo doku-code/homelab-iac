@@ -25,7 +25,7 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 | M014 | active | medium | [Single sign-on with Authentik](../milestones/M014-single-sign-on-with-authentik.md) | completed: 1 | Authentik runs on k3s and signs the operator in to the web interfaces of the platform; each new service is added to it in the same change, and every service keeps a local administrator. |
 | M015 | active | high | [Recovery-critical services outside k3s](../milestones/M015-recovery-critical-services-outside-k3s.md) | completed: 1, in-progress: 4 | Edge proxy pair, then Phase, observability, Forgejo, Authentik and Vaultwarden on their own Proxmox guests (ADR-020). |
 | M016 | active | high | [Engineering orchestration and the modular platform program](../milestones/M016-engineering-orchestration-and-the-modular-platform-program.md) | completed: 1, in-progress: 1 | One lead Claude Code session coordinates up to four delegated agents across repositories, with a durable backlog in tasks/ and a verified recovery procedure; foundation for the modular SDK initiative. |
-| M017 | active | high | [Engineering infrastructure: Forgejo organizations, package publication, Renovate and Plane](../milestones/M017-engineering-infrastructure-forgejo-organizations-package-pub.md) | planned: 4 | Program M02: organizations and repository conventions, native package publication from CI, Renovate proposing pull requests, Plane operational with API-driven task management. |
+| M017 | active | high | [Engineering infrastructure: Forgejo organizations, package publication, Renovate and Plane](../milestones/M017-engineering-infrastructure-forgejo-organizations-package-pub.md) | in-progress: 1, planned: 3 | Program M02: organizations and repository conventions, native package publication from CI, Renovate proposing pull requests, Plane operational with API-driven task management. |
 | M018 | active | high | [Automation SDK foundation](../milestones/M018-automation-sdk-foundation.md) | planned: 4 | Program M03: independently versioned secrets and NetBox SDKs, reusable OpenTofu modules, an Ansible collection, a reusable automation runtime and a deployment engine. |
 | M010 | planned | high | [Rolling application migration](../milestones/M010-rolling-application-migration.md) | completed: 7, in-progress: 6, planned: 2 | Applications move one at a time to k3s with their data, secrets and databases, are validated, cut over, and the old workloads retired; freed hosts join the cluster. |
 | M011 | planned | medium | [Ceph and infrastructure expansion](../milestones/M011-ceph-and-expansion.md) | none | With enough hosts and NVMe devices, Ceph (RBD, CephFS) provides distributed storage through CSI, selected PVCs migrate to it and PostgreSQL replicas spread across hosts. |
@@ -63,6 +63,7 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 | TASK-044 | in-progress | medium | M015 | [Vaultwarden in its own container: mgmt-vault-01 behind the edge pair](../tasks/TASK-044-vaultwarden-in-its-own-container-mgmt-vault-01-behind-the-ed.md) | The password manager leaves k3s: the pinned image under Podman in an unprivileged container, vault still in the shared PostgreSQL, served by the edge proxy pair (ADR-020). |
 | TASK-045 | in-progress | high | M015 | [Authentik on its own VM: infra-identity-01 under Docker Compose behind the edge pair](../tasks/TASK-045-authentik-on-its-own-vm-infra-identity-01-under-docker-compo.md) | Single sign-on leaves k3s: same release, keys, database and blueprints on a VM, served by the edge proxy pair; the cluster keeps a Service that names the VM for forward authentication (ADR-020). |
 | TASK-048 | in-progress | high | M016 | [Separate Unix identity for delegated worker sessions on mgmt-control-01](../tasks/TASK-048-separate-unix-identity-for-delegated-worker-sessions-on-mgmt.md) | Worker sessions run as a user without the operator's SSH keys, kubeconfig, Phase/Infisical login, Forgejo credentials or .local; managed by the mgmt_control role. |
+| TASK-055 | in-progress | high | M017 | [Plane Community Edition on k3s: deployment, data services, authentication and backups](../tasks/TASK-055-plane-community-edition-on-k3s-deployment-data-services-auth.md) | Plane CE in k3s via Argo CD: shared PostgreSQL if supported, cache, RabbitMQ and S3 placed and sized, Traefik route, CE sign-in, verified backup. |
 | TASK-002 | planned | critical | M000 | [Live read-only inventory of Proxmox hosts, guests and storage](../tasks/TASK-002-live-proxmox-inventory.md) | Verify hosts, cluster membership, VMs/LXCs, storage and capacity on every node; correct the legacy inventory. |
 | TASK-003 | planned | high | M010 | [Service dependency, network/DNS and data/backup map](../tasks/TASK-003-service-dependency-and-data-map.md) | Map every service's dependencies (DNS, proxy, auth, secrets, storage), its persistent data and its backup coverage. |
 | TASK-004 | planned | high | M012 | [Representative PBS restore test](../tasks/TASK-004-pbs-representative-restore.md) | Restore one representative guest backup from PBS to an isolated, disposable target and verify it boots and holds its data. |
@@ -75,7 +76,6 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 | TASK-052 | planned | high | M018 | [doku-netbox-sdk v0.1.0: inventory, IPAM and reconciliation as a package](../tasks/TASK-052-doku-netbox-sdk-v0-1-0-inventory-ipam-and-reconciliation-as.md) | Extract the NetBox sync (plan before apply, never deletes, Proxmox observation, allocation checks) into the doku-netbox Python package with a CLI, offline tests, PR CI and a tag release. |
 | TASK-053 | planned | medium | M021 | [homelab-iac adopts doku-netbox: netbox-sync and the autosync timer use the pinned package](../tasks/TASK-053-homelab-iac-adopts-doku-netbox-netbox-sync-and-the-autosync.md) | homelab-iac pins doku-netbox and keeps make netbox-* targets and netbox-autosync.timer working with identical plans. |
 | TASK-054 | planned | high | M017 | [Renovate on k3s: scheduled CronJob, shared presets, explicit onboarding, pull requests only](../tasks/TASK-054-renovate-on-k3s-scheduled-cronjob-shared-presets-explicit-on.md) | Renovate as a k3s CronJob (Forbid) from homelab-iac, bot token from Phase, presets in doku-platform/renovate-config, explicit onboarding, PRs only. |
-| TASK-055 | planned | high | M017 | [Plane Community Edition on k3s: deployment, data services, authentication and backups](../tasks/TASK-055-plane-community-edition-on-k3s-deployment-data-services-auth.md) | Plane CE in k3s via Argo CD: shared PostgreSQL if supported, cache, RabbitMQ and S3 placed and sized, Traefik route, CE sign-in, verified backup. |
 | TASK-056 | planned | medium | M017 | [Plane as the program's task interface: API integration for tasks, dependencies, boards and agent assignments](../tasks/TASK-056-plane-as-the-program-s-task-interface-api-integration-for-ta.md) | A client and sync path that mirror the program backlog into Plane (work items, states, relations, assignees, labels per repository and stage), validated before Plane becomes authoritative. |
 | TASK-057 | planned | medium | M018 | [doku-tofu-modules: the headless-vm OpenTofu module as a versioned Git-tagged module](../tasks/TASK-057-doku-tofu-modules-the-headless-vm-opentofu-module-as-a-versi.md) | Move terraform/modules/headless-vm into doku-automation/doku-tofu-modules with tests and a v1.0.0 tag; homelab-iac stacks consume it by tag with a no-change plan. |
 | TASK-058 | planned | high | M019 | [First operational workflow: provision a disposable Linux VM from one CLI](../tasks/TASK-058-first-operational-workflow-provision-a-disposable-linux-vm-f.md) | One command: NetBox allocation, Phase credentials, OpenTofu, Ansible, monitoring and verification of a disposable VM, then teardown. |
@@ -189,6 +189,7 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 - **GUIDE-map-operations** [Operations](hubs/operations.md) (current) `map, operations` — Day-to-day procedures: where the commands are, how to take a host down, what is known to be broken.
 - **GUIDE-map-services** [Service catalog](hubs/service-catalog.md) (current) `map, services, k3s` — Every service of the platform: its site, where it runs, what signs people in and where its data lives.
 - **GUIDE-media-stack** [Media services: Jellyfin, Seerr, Radarr, Sonarr and Prowlarr, one container each on pve-infra](guides/media-stack.md) (current) `guide, media, jellyfin, lxc` — What runs where, how a request travels, how the NAS is protected, and how to operate, test, back up and restore the media services.
+- **GUIDE-plane** [Plane Community Edition on k3s: deployment, sign-in, backups and operation](guides/plane.md) (current) `guide, plane, k3s, argocd` — How Plane CE runs in k3s (chart plane-ce through kustomize, shared PostgreSQL, bundled Valkey, RabbitMQ and MinIO), how it is deployed, why it has local accounts only, and what to back up.
 - **GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move** [PostgreSQL major-version upgrade: how the shared cluster moves to a new version and back](guides/postgresql-major-version-upgrade-how-the-shared-cluster-move.md) (current) `guide, postgresql, patroni, upgrade` — What make postgresql-upgrade does, what it leaves behind, how to go back, and what the move from 17 to 18 on 2026-11-27 showed.
 - **GUIDE-truenas-metrics-alerts-and-apps-as-files** [TrueNAS: metrics, alerts and apps as files](guides/truenas-metrics-alerts-and-apps-as-files.md) (current) `guide` — How the NAS is watched and how its apps are described, compared and applied from the repository
 
@@ -210,7 +211,7 @@ _No commit records. Generate with `harness history sync`._
 - **ansible**: GUIDE-map-deployment, TASK-009, TASK-014, TASK-015, TASK-017, TASK-018
 - **architecture**: ARCH-dokulab-program, ARCH-platform, GUIDE-map-architecture
 - **archive**: ADR-007
-- **argocd**: ADR-006, ADR-011, GUIDE-map-deployment, TASK-024, TASK-026
+- **argocd**: ADR-006, ADR-011, GUIDE-map-deployment, GUIDE-plane, TASK-024, TASK-026
 - **audit**: INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12
 - **authentication**: ADR-017
 - **authentik**: ADR-017, GUIDE-map-identity, M014, TASK-026, TASK-027, TASK-029, TASK-045
@@ -249,7 +250,7 @@ _No commit records. Generate with `harness history sync`._
 - **gitops**: ADR-005, TASK-024
 - **gpu**: TASK-028
 - **grafana**: TASK-020, TASK-026, TASK-046
-- **guide**: GUIDE-charcoal-titanium-the-shared-design-system-and-each-service, GUIDE-engineering-orchestration, GUIDE-handoff, GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest, GUIDE-media-stack, GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move, GUIDE-truenas-metrics-alerts-and-apps-as-files
+- **guide**: GUIDE-charcoal-titanium-the-shared-design-system-and-each-service, GUIDE-engineering-orchestration, GUIDE-handoff, GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest, GUIDE-media-stack, GUIDE-plane, GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move, GUIDE-truenas-metrics-alerts-and-apps-as-files
 - **handoff**: GUIDE-handoff
 - **hardware**: ADR-018, DOC-infrastructure-inventory, INV-new-proxmox-cluster-inventory, TASK-030
 - **harness**: TASK-001
@@ -268,7 +269,7 @@ _No commit records. Generate with `harness history sync`._
 - **ipam**: ADR-016, TASK-023
 - **issue**: ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte
 - **jellyfin**: GUIDE-media-stack, TASK-036
-- **k3s**: ADR-006, ADR-011, ADR-019, ADR-020, GUIDE-map-services, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, TASK-015, TASK-016, TASK-017, TASK-019, TASK-021, TASK-041
+- **k3s**: ADR-006, ADR-011, ADR-019, ADR-020, GUIDE-map-services, GUIDE-plane, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, TASK-015, TASK-016, TASK-017, TASK-019, TASK-021, TASK-041
 - **keepalived**: TASK-042
 - **kubernetes**: ADR-006, ADR-011
 - **layout**: TASK-006
@@ -298,7 +299,7 @@ _No commit records. Generate with `harness history sync`._
 - **performance**: INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, TASK-028
 - **phase**: ADR-004, GUIDE-map-identity, TASK-019, TASK-043
 - **plan**: INV-pve-management-bootstrap
-- **plane**: ARCH-dokulab-program
+- **plane**: ARCH-dokulab-program, GUIDE-plane
 - **planning**: M000, TASK-005
 - **platform**: ARCH-platform
 - **podman**: TASK-044

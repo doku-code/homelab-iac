@@ -86,6 +86,7 @@ gantt
 | TASK-043 | high | M015 | [Phase on its own VM: mgmt-secrets-01 under Docker Compose behind the edge pair](../tasks/TASK-043-phase-on-its-own-vm-mgmt-secrets-01-under-docker-compose-beh.md) |
 | TASK-045 | high | M015 | [Authentik on its own VM: infra-identity-01 under Docker Compose behind the edge pair](../tasks/TASK-045-authentik-on-its-own-vm-infra-identity-01-under-docker-compo.md) |
 | TASK-048 | high | M016 | [Separate Unix identity for delegated worker sessions on mgmt-control-01](../tasks/TASK-048-separate-unix-identity-for-delegated-worker-sessions-on-mgmt.md) |
+| TASK-055 | high | M017 | [Plane Community Edition on k3s: deployment, data services, authentication and backups](../tasks/TASK-055-plane-community-edition-on-k3s-deployment-data-services-auth.md) |
 | TASK-030 | medium | M013 | [NetBox as the full inventory: real hardware, ports, cables, guests and diagram plugins](../tasks/TASK-030-netbox-as-the-full-inventory-real-hardware-ports-cables-gues.md) |
 | TASK-035 | medium | M010 | [Documentation maps: hub pages generated from the repository and a wiki with a curated sidebar](../tasks/TASK-035-documentation-maps-hub-pages-generated-from-the-repository-a.md) |
 | TASK-036 | medium | M010 | [Media services on pve-infra: Jellyfin, Seerr, Radarr, Sonarr and Prowlarr, one container each](../tasks/TASK-036-media-stack-on-pve-infra-jellyfin-seerr-radarr-sonarr-prowla.md) |
@@ -109,7 +110,6 @@ gantt
 | TASK-051 | high | M021 | [homelab-iac adopts doku-secrets: scripts/secrets.py becomes a thin consumer of the pinned package](../tasks/TASK-051-homelab-iac-adopts-doku-secrets-scripts-secrets-py-becomes-a.md) |
 | TASK-052 | high | M018 | [doku-netbox-sdk v0.1.0: inventory, IPAM and reconciliation as a package](../tasks/TASK-052-doku-netbox-sdk-v0-1-0-inventory-ipam-and-reconciliation-as.md) |
 | TASK-054 | high | M017 | [Renovate on k3s: scheduled CronJob, shared presets, explicit onboarding, pull requests only](../tasks/TASK-054-renovate-on-k3s-scheduled-cronjob-shared-presets-explicit-on.md) |
-| TASK-055 | high | M017 | [Plane Community Edition on k3s: deployment, data services, authentication and backups](../tasks/TASK-055-plane-community-edition-on-k3s-deployment-data-services-auth.md) |
 | TASK-058 | high | M019 | [First operational workflow: provision a disposable Linux VM from one CLI](../tasks/TASK-058-first-operational-workflow-provision-a-disposable-linux-vm-f.md) |
 | TASK-053 | medium | M021 | [homelab-iac adopts doku-netbox: netbox-sync and the autosync timer use the pinned package](../tasks/TASK-053-homelab-iac-adopts-doku-netbox-netbox-sync-and-the-autosync.md) |
 | TASK-056 | medium | M017 | [Plane as the program's task interface: API integration for tasks, dependencies, boards and agent assignments](../tasks/TASK-056-plane-as-the-program-s-task-interface-api-integration-for-ta.md) |
