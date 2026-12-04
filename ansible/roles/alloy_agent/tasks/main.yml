@@ -144,6 +144,35 @@
   no_log: true
   notify: Restart Alloy
 
+# The observability VM only: the token Garage asks for its metrics (TASK-068), from the controller's environment
+# (store path /garage), readable by Alloy alone; infrastructure.alloy sends it as a bearer token.
+- name: Require Garage's metrics token for the infrastructure scrape
+  ansible.builtin.assert:
+    that: lookup('ansible.builtin.env', 'GARAGE_METRICS_TOKEN') | length > 0
+    fail_msg: "Run with Garage's metrics token too: scripts/secrets.py run /switch /garage -- make observability-agents ..."
+    quiet: true
+  when: alloy_agent_infrastructure | bool
+
+- name: Create the directory of Garage's metrics token
+  ansible.builtin.file:
+    path: /etc/alloy-garage
+    state: directory
+    owner: root
+    group: alloy
+    mode: "0750"
+  when: alloy_agent_infrastructure | bool
+
+- name: Write Garage's metrics token
+  ansible.builtin.copy:
+    dest: /etc/alloy-garage/metrics-token
+    content: "{{ lookup('ansible.builtin.env', 'GARAGE_METRICS_TOKEN') }}"
+    owner: root
+    group: alloy
+    mode: "0640"
+  when: alloy_agent_infrastructure | bool
+  no_log: true
+  notify: Restart Alloy
+
 - name: Write the Alloy configuration
   ansible.builtin.template:
     src: config.alloy.j2

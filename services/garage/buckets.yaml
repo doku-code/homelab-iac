@@ -1,0 +1,32 @@
+# Garage's layout, buckets and access keys (TASK-068), applied through its admin API v2 by scripts/garage-buckets.py
+# (`make garage-buckets-plan`, `make garage-buckets-apply GARAGE_APPLY_APPROVED=yes`). Nothing here is secret: a
+# key's secret goes from Garage straight to the consumer's store path (`store`), never to Git or the screen. The
+# script creates and grants; it never deletes a bucket or a key and never revokes a permission (a deliberate,
+# manual step: docs/guides/garage.md). Reference: docs/reference/external/garage-v2-admin-api.md.
+#
+#   admin_url  Garage's admin API on the NAS (LAN only, not routed); GARAGE_ADMIN_URL overrides it
+#   layout     the single node's role, written once when the cluster has no layout yet: zone and capacity in bytes
+#              (the data dataset's quota, 120 GiB; Garage counts in SI units and only uses it to place partitions)
+#   keys       name -> store: the store path its secret goes to, as <PREFIX>_ACCESS_KEY_ID and
+#              <PREFIX>_SECRET_ACCESS_KEY (prefix: the key's name in upper case, '-' as '_')
+#   buckets    name (its global alias) -> grants: key name -> the permissions it gets (read, write, owner)
+#
+# A consumer gets its own key and its own bucket(s); a key never gets a grant on another consumer's bucket.
+admin_url: http://192.168.0.13:30190
+layout:
+  zone: doku-lab
+  capacity: 128849018880
+
+keys:
+  # The S3 self-test (scripts/garage-selftest.py): two keys, each confined to its own bucket, so the test can prove
+  # that key A is refused on bucket B.
+  garage-selftest-a: {store: /garage-selftest}
+  garage-selftest-b: {store: /garage-selftest}
+
+buckets:
+  garage-selftest-a:
+    grants:
+      garage-selftest-a: [read, write]
+  garage-selftest-b:
+    grants:
+      garage-selftest-b: [read, write]

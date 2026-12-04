@@ -331,6 +331,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-garage",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-map-identity",
           "field": "related_decisions"
         },
@@ -2165,6 +2169,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-garage",
+          "field": "related"
+        },
+        {
           "from": "M015",
           "field": "related_decisions"
         },
@@ -2592,6 +2600,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-garage",
+          "field": "related"
+        },
+        {
           "from": "TASK-072",
           "field": "related"
         },
@@ -2650,6 +2662,8 @@
       "applies_to": [],
       "source_paths": [
         "services/data-services.yaml",
+        "services/truenas/apps/garage.yaml",
+        "services/garage/buckets.yaml",
         "services/data-services-exceptions.yaml",
         "tests/data-services.py"
       ],
@@ -2711,6 +2725,8 @@
         ],
         "source_paths": [
           "services/data-services.yaml",
+          "services/truenas/apps/garage.yaml",
+          "services/garage/buckets.yaml",
           "services/data-services-exceptions.yaml",
           "tests/data-services.py"
         ]
@@ -2722,6 +2738,10 @@
         },
         {
           "from": "GUIDE-adding-a-service",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-garage",
           "field": "related"
         },
         {
@@ -3688,6 +3708,10 @@
         {
           "from": "ADR-023",
           "field": "related"
+        },
+        {
+          "from": "GUIDE-garage",
+          "field": "related"
         }
       ]
     },
@@ -4027,6 +4051,93 @@
           "field": "related"
         }
       ]
+    },
+    {
+      "id": "GUIDE-garage",
+      "title": "Garage",
+      "summary": "The central S3 service on TrueNAS: deployment checklist, adding a consumer, metadata backup, recovery, path vs virtual-host style",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [
+        "garage",
+        "s3",
+        "object-storage",
+        "truenas",
+        "buckets",
+        "backup"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "services/truenas/apps/garage.yaml",
+        "services/truenas/schemas/garage-1.3.0.json",
+        "scripts/truenas-apps.py",
+        "services/garage/buckets.yaml",
+        "scripts/garage-buckets.py",
+        "scripts/garage-selftest.py",
+        "tests/garage.py",
+        "tests/truenas.py",
+        "ansible/vars/edge.yml",
+        "services/observability/alerts.yml",
+        "services/observability/infrastructure.alloy"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/garage.md",
+      "tags": [
+        "guide",
+        "garage",
+        "s3",
+        "truenas",
+        "data-services"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Garage",
+        "What runs where",
+        "Accepted exposure on the LAN",
+        "Client settings",
+        "Deployment checklist (the lead, at the workstation)",
+        "Adding a consumer",
+        "Backup and recovery",
+        "Monitoring",
+        "Verification"
+      ],
+      "relations": {
+        "related": [
+          "TASK-068",
+          "TASK-065",
+          "TASK-070",
+          "TASK-071",
+          "ADR-023",
+          "ADR-020",
+          "ADR-004",
+          "REF-garage-v2-admin-api",
+          "ARCH-data-services",
+          "GUIDE-truenas-metrics-alerts-and-apps-as-files",
+          "GUIDE-adding-a-service"
+        ],
+        "source_paths": [
+          "services/truenas/apps/garage.yaml",
+          "services/truenas/schemas/garage-1.3.0.json",
+          "scripts/truenas-apps.py",
+          "services/garage/buckets.yaml",
+          "scripts/garage-buckets.py",
+          "scripts/garage-selftest.py",
+          "tests/garage.py",
+          "tests/truenas.py",
+          "ansible/vars/edge.yml",
+          "services/observability/alerts.yml",
+          "services/observability/infrastructure.alloy"
+        ]
+      },
+      "backrefs": []
     },
     {
       "id": "GUIDE-handoff",
@@ -5113,7 +5224,12 @@
           "TASK-065"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "GUIDE-garage",
+          "field": "related"
+        }
+      ]
     },
     {
       "id": "INV-legacy-inventory",
@@ -7448,6 +7564,10 @@
           "field": "related"
         },
         {
+          "from": "REF-garage-v2-admin-api",
+          "field": "related_milestones"
+        },
+        {
           "from": "REF-helm-charts-bundled-data-services",
           "field": "related_milestones"
         },
@@ -7599,6 +7719,67 @@
       ],
       "relations": {},
       "backrefs": []
+    },
+    {
+      "id": "REF-garage-v2-admin-api",
+      "title": "Garage v2 admin API",
+      "summary": "Garage v2.6.0 admin API v2 endpoints, auth, layout, buckets, keys, metrics and health as TASK-068 uses them; the TrueNAS catalog app's configuration",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "api-reference",
+      "status": "current",
+      "path": "docs/reference/external/garage-v2-admin-api.md",
+      "tags": [
+        "reference",
+        "external",
+        "garage",
+        "s3",
+        "truenas"
+      ],
+      "component": null,
+      "technology": "Garage (S3-compatible object store), TrueNAS community catalog app garage",
+      "priority": null,
+      "milestone": null,
+      "source": "https://garagehq.deuxfleurs.fr/api/garage-admin-v2.json",
+      "version": "Garage v2.6.0 (admin API v2); TrueNAS catalog app 1.3.0",
+      "headings": [
+        "Garage v2 admin API",
+        "Purpose",
+        "Parameters",
+        "Endpoint or function",
+        "Request",
+        "Response",
+        "Usage example",
+        "Metrics (`/metrics`, Prometheus text)",
+        "Configuration of the TrueNAS app (catalog 1.3.0)",
+        "Options relied on",
+        "Known limitations",
+        "Verification"
+      ],
+      "relations": {
+        "related_tasks": [
+          "TASK-068"
+        ],
+        "related_milestones": [
+          "M023"
+        ],
+        "related_implementations": [
+          "scripts/garage-buckets.py",
+          "scripts/garage-selftest.py",
+          "services/truenas/apps/garage.yaml"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-garage",
+          "field": "related"
+        }
+      ]
     },
     {
       "id": "REF-helm-charts-bundled-data-services",
@@ -12446,6 +12627,10 @@
       },
       "backrefs": [
         {
+          "from": "GUIDE-garage",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-truenas-metrics-alerts-and-apps-as-files",
           "field": "related"
         },
@@ -12629,7 +12814,15 @@
           "field": "related_tasks"
         },
         {
+          "from": "GUIDE-garage",
+          "field": "related"
+        },
+        {
           "from": "M023",
+          "field": "related_tasks"
+        },
+        {
+          "from": "REF-garage-v2-admin-api",
           "field": "related_tasks"
         },
         {
@@ -12784,6 +12977,10 @@
           "field": "related_tasks"
         },
         {
+          "from": "GUIDE-garage",
+          "field": "related"
+        },
+        {
           "from": "M023",
           "field": "related_tasks"
         },
@@ -12848,6 +13045,10 @@
         {
           "from": "ADR-023",
           "field": "related_tasks"
+        },
+        {
+          "from": "GUIDE-garage",
+          "field": "related"
         },
         {
           "from": "M023",
@@ -13486,6 +13687,7 @@
   "by_type": {
     "api-reference": [
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
+      "REF-garage-v2-admin-api",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
       "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet"
     ],
@@ -13525,6 +13727,7 @@
       "GUIDE-charcoal-titanium-the-shared-design-system-and-each-service",
       "GUIDE-disposable-vm",
       "GUIDE-engineering-orchestration",
+      "GUIDE-garage",
       "GUIDE-handoff",
       "GUIDE-home",
       "GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest",
@@ -13807,6 +14010,7 @@
     "data-services": [
       "ADR-023",
       "ARCH-data-services",
+      "GUIDE-garage",
       "REF-helm-charts-bundled-data-services"
     ],
     "database": [
@@ -13886,6 +14090,7 @@
     ],
     "external": [
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
+      "REF-garage-v2-admin-api",
       "REF-helm-charts-bundled-data-services",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
@@ -13907,7 +14112,9 @@
     ],
     "garage": [
       "ADR-023",
-      "ARCH-data-services"
+      "ARCH-data-services",
+      "GUIDE-garage",
+      "REF-garage-v2-admin-api"
     ],
     "gitops": [
       "ADR-005",
@@ -13927,6 +14134,7 @@
       "GUIDE-charcoal-titanium-the-shared-design-system-and-each-service",
       "GUIDE-disposable-vm",
       "GUIDE-engineering-orchestration",
+      "GUIDE-garage",
       "GUIDE-handoff",
       "GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest",
       "GUIDE-media-stack",
@@ -14317,6 +14525,7 @@
     "reference": [
       "DOC-infrastructure-inventory",
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
+      "REF-garage-v2-admin-api",
       "REF-helm-charts-bundled-data-services",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
@@ -14355,7 +14564,9 @@
       "TASK-033"
     ],
     "s3": [
-      "ADR-023"
+      "ADR-023",
+      "GUIDE-garage",
+      "REF-garage-v2-admin-api"
     ],
     "sdk": [
       "ARCH-dokulab-program",
@@ -14425,7 +14636,9 @@
     ],
     "truenas": [
       "ADR-012",
+      "GUIDE-garage",
       "M023",
+      "REF-garage-v2-admin-api",
       "REF-helm-charts-bundled-data-services",
       "TASK-037"
     ],

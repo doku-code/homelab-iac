@@ -211,6 +211,10 @@ jobs:
       - name: Validate the NAS's apps as files and their gated apply offline
         run: make truenas-check
 
+      # Offline only: fake admin API and fake S3 on 127.0.0.1, no call to Garage.
+      - name: Validate Garage's bucket and key tooling and the S3 self-test offline
+        run: make garage-buckets-check
+
       # Offline only: a fake TrueNAS API, no call to the NAS.
       - name: Validate the NAS's storage objects as code and their gated apply offline
         run: make truenas-storage-check
