@@ -42,7 +42,7 @@ program:
   ci: none
   artifacts: []
   blockers:
-  - 'shared preset: a library's runtime dependencies (e.g. PyYAML in doku-netbox) are proposed as exact pins; python-sdk preset should keep ranges for [project] dependencies (renovate-config change)'
+  - 'shared preset: a library''s runtime dependencies (e.g. PyYAML in doku-netbox) are proposed as exact pins; python-sdk preset should keep ranges for [project] dependencies (renovate-config change)'
   - 'the dependencies label is not created on the repositories (PR #3 has no label)'
   authorization: 'granted 2026-12-04: operator''s decision (Renovate on k3s, bot identity, Phase)'
 ---

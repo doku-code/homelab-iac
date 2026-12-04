@@ -2206,6 +2206,10 @@
           "field": "related"
         },
         {
+          "from": "TASK-054",
+          "field": "related"
+        },
+        {
           "from": "TASK-055",
           "field": "related"
         },
@@ -2353,6 +2357,10 @@
         },
         {
           "from": "TASK-053",
+          "field": "related"
+        },
+        {
+          "from": "TASK-054",
           "field": "related"
         },
         {
@@ -6238,6 +6246,10 @@
         },
         {
           "from": "TASK-049",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-054",
           "field": "milestone"
         },
         {
@@ -10265,6 +10277,10 @@
           "field": "depends_on"
         },
         {
+          "from": "TASK-054",
+          "field": "depends_on"
+        },
+        {
           "from": "TASK-057",
           "field": "depends_on"
         },
@@ -10503,6 +10519,74 @@
         {
           "from": "M021",
           "field": "related_tasks"
+        }
+      ]
+    },
+    {
+      "id": "TASK-054",
+      "title": "Renovate on k3s: scheduled CronJob, shared presets, explicit onboarding, pull requests only",
+      "summary": "Renovate as a k3s CronJob (Forbid) from homelab-iac, bot token from Phase, presets in doku-platform/renovate-config, explicit onboarding, PRs only.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "in-progress",
+      "path": "tasks/TASK-054-renovate-on-k3s-scheduled-cronjob-shared-presets-explicit-on.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M017",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Renovate on k3s: scheduled CronJob, shared presets, explicit onboarding, pull requests only",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ADR-021"
+        ],
+        "depends_on": [
+          "TASK-049"
+        ],
+        "related_implementations": [
+          "services/renovate/cronjob.yaml",
+          "services/renovate/config.js",
+          "services/renovate/kustomization.yaml",
+          "services/argocd/apps/renovate.yaml",
+          "renovate.json",
+          "Makefile"
+        ],
+        "related_tests": [
+          "tests/renovate.py",
+          "tests/argocd.py"
+        ],
+        "milestone": [
+          "M017"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "M017",
+          "field": "related_tasks"
+        },
+        {
+          "from": "TASK-062",
+          "field": "related"
         }
       ]
     },
@@ -11137,6 +11221,7 @@
       "TASK-051",
       "TASK-052",
       "TASK-053",
+      "TASK-054",
       "TASK-055",
       "TASK-056",
       "TASK-057",
@@ -11670,6 +11755,7 @@
       "TASK-051",
       "TASK-052",
       "TASK-053",
+      "TASK-054",
       "TASK-055",
       "TASK-056",
       "TASK-057",
@@ -11865,16 +11951,5 @@
       "TASK-048"
     ]
   },
-  "broken_references": [
-    {
-      "from": "M017",
-      "field": "related_tasks",
-      "target": "TASK-054"
-    },
-    {
-      "from": "TASK-062",
-      "field": "related",
-      "target": "TASK-054"
-    }
-  ]
+  "broken_references": []
 }
