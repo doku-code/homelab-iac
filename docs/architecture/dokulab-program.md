@@ -100,16 +100,51 @@ Actual state; update with each release and adoption. Forgejo host: the project's
 
 | Repository | Purpose | Package / artifact | Version | Consumers | Status | Task |
 |---|---|---|---|---|---|---|
-| `Homelab/homelab-iac` | authoritative infrastructure consumer | none | n/a | operator | live | |
-| `doku-automation/doku-secrets-sdk` | secret-store client (Phase, recovery bundle) | PyPI `doku-secrets` | none yet | homelab-iac (planned) | repository created 2026-12-04 | TASK-050, TASK-051 |
-| `doku-automation/doku-netbox-sdk` | inventory, IPAM, reconciliation | PyPI `doku-netbox` | none yet | homelab-iac (planned) | repository created 2026-12-04 | TASK-052, TASK-053 |
-| `doku-platform/renovate-config` | shared Renovate presets, onboarded repositories | presets | none yet | Renovate | repository created 2026-12-04 | TASK-054 |
-| `doku-automation/doku-tofu-modules` | OpenTofu modules (headless-vm first) | Git tags | planned | homelab-iac | not created | TASK-057 |
-| `doku-automation/doku-ansible-collection` | `doku.infra` collection | collection archive | planned | homelab-iac | not created | TASK-060 |
-| `doku-automation/doku-plane-sdk` | Plane API client and backlog sync | PyPI `doku-plane` | planned | lead session | not created | TASK-056 |
+| `Homelab/homelab-iac` | authoritative infrastructure consumer | none | n/a | operator | live, public | |
+| `doku-automation/doku-secrets-sdk` | secret-store client (Phase, recovery bundle) | PyPI `doku-secrets` | 0.1.0 merged, not published (publishing bot) | homelab-iac (planned) | public | TASK-050, TASK-051 |
+| `doku-automation/doku-netbox-sdk` | inventory, IPAM, reconciliation, disposable leases | PyPI `doku-netbox` | 0.2.0 merged, not published (publishing bot) | homelab-iac (planned) | public | TASK-052, TASK-053, TASK-061 |
+| `doku-platform/renovate-config` | shared Renovate presets, onboarded repositories | presets | v1.0.0 | Renovate | public | TASK-054 |
+| `doku-automation/doku-tofu-modules` | OpenTofu modules (headless-vm, headless-vm-disposable) | Git tags | v1.0.0 | homelab-iac (disposable-vm root, in progress) | public | TASK-057 |
+| `doku-automation/doku-ansible-collection` | `doku.infra` collection | collection archive (release asset) | v0.1.0 | homelab-iac (planned) | public | TASK-060 |
+| `doku-automation/doku-plane-sdk` | Plane API client and work-item sync | PyPI `doku-plane` | in development | lead session | public, created 2026-12-04 | TASK-056 |
 | `doku-platform/dokulab-sandbox` | independent consumer | none | planned | | not created | TASK-059 |
 
-Organizations `doku-automation` and `doku-platform` exist (private, created 2026-12-04).
+Organizations `doku-automation` and `doku-platform` were created private on 2026-12-04 and made **public** on the
+same day, after the audit below.
+
+## Visibility and licensing policy
+
+Operator's decision (2026-12-04): reusable DokuLab SDK repositories are open source, and the `doku-automation`
+and `doku-platform` organizations are public.
+
+- **In scope for public visibility**: generic, reusable libraries, OpenTofu modules, Ansible collections,
+  automation tools, CI configuration and dependency presets. **Not in scope**: environment-specific repositories
+  with live inventory, state or deployment values beyond what `homelab-iac` already publishes; personal
+  projects outside the automation ecosystem; anything from the operator's employer (never in DokuLab at all).
+- **Licence**: MIT for every program repository (`LICENSE`, `license = "MIT"` in the package metadata).
+- **Audit before a repository becomes public** (the lead, recorded here). It covers every branch, tag and pull
+  request ref (a mirror clone), checked with gitleaks over the full history; every finding is reviewed against
+  the exact content and is never suppressed unread. It also covers the commit identities, a content search for
+  private addresses, hardware addresses, serial numbers, e-mail addresses and employer names, the pull request,
+  issue, comment and release text, the release assets, and the CI workflows (secrets only in tag-triggered
+  release jobs).
+- **New repository**: created private, made public by the lead after the same audit once it has its README,
+  licence and CI. It needs no further operator approval when it is clean and in scope.
+- **CI**: validation stays credential-free; a public repository's pull-request workflows run on the organization
+  runner without secrets (Forgejo gives fork pull requests no secrets); publication credentials are read only by
+  `v*` tag workflows, and `v*` tags are protected.
+- Audit 2026-12-04 (six repositories: doku-secrets-sdk, doku-netbox-sdk, doku-tofu-modules,
+  doku-ansible-collection, doku-plane-sdk, renovate-config). Result:
+  - gitleaks over all refs: 2 findings, both synthetic base64 test values in doku-secrets-sdk tests; the strings
+    decode to `synthetic-…`.
+  - Private-key matches in doku-tofu-modules are a literal `mock` placeholder in tests.
+  - Commit identities are `claude-worker@agents.invalid`, the `doku-code` no-reply address, and the project
+    address already on 357 public `homelab-iac` commits.
+  - Addresses are documentation ranges (192.0.2.0/24), the disposable slots, or k3s ranges already public in
+    `homelab-iac`. Two Proxmox MACs in doku-netbox-sdk tests are already in `homelab-iac/tests/netbox.py`.
+  - The PR, issue, comment and release text (10 objects) holds no sensitive content.
+  - Every repository has the MIT licence.
+  - Anonymous clone answers 200 and anonymous push 401.
 
 ## Package dependencies
 
@@ -174,5 +209,5 @@ rollback.
 
 ## Blockers
 
-- Bot accounts need an admin-scoped Forgejo token (TASK-049): operator.
+- Bot accounts: the stored admin token has `read:admin` but not `write:admin`; creating users needs `write:admin` (TASK-049): operator.
 - Worker sessions need the worker account's Claude Code login (TASK-048): operator.
