@@ -64,6 +64,11 @@ Git is the history; milestones and tasks record why and with what evidence. Prog
 | TASK-069 | [Data-service audit and the PostgreSQL-first contract: inventory, ADR, validation of new deployments](../../tasks/TASK-069-data-service-audit-and-the-postgresql-first-contract-invento.md) | in-progress | M023 | 2026-12-04 |
 | TASK-070 | [Backup and recovery integration: PostgreSQL, Plane, Forgejo, Phase, Authentik, Vaultwarden, NetBox, state](../../tasks/TASK-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha.md) | planned | M023 | 2026-12-04 |
 | TASK-071 | [Object-storage consolidation: Plane's bundled MinIO and other S3 consumers move to Garage](../../tasks/TASK-071-object-storage-consolidation-plane-s-bundled-minio-and-other.md) | planned | M023 | 2026-12-04 |
+| TASK-072 | [Central Valkey for k3s applications: NetBox and Plane leave their own instances](../../tasks/TASK-072-central-valkey-for-k3s-applications-netbox-and-plane-leave-t.md) | planned | M023 | 2026-12-04 |
+| TASK-073 | [Forgejo's database moves from the TrueNAS app's bundled PostgreSQL to the shared cluster](../../tasks/TASK-073-forgejo-s-database-moves-from-the-truenas-app-s-bundled-post.md) | planned | M023 | 2026-12-04 |
+| TASK-074 | [Nextcloud's database moves from the TrueNAS app's bundled PostgreSQL to the shared cluster](../../tasks/TASK-074-nextcloud-s-database-moves-from-the-truenas-app-s-bundled-po.md) | planned | M023 | 2026-12-04 |
+| TASK-075 | [Retire legacy definitions of deleted data servers: Windmill Compose, tfstate and Garage roles](../../tasks/TASK-075-retire-legacy-definitions-of-deleted-data-servers-windmill-c.md) | planned | M023 | 2026-12-04 |
+| TASK-076 | [Per-application connection limits on the shared PostgreSQL](../../tasks/TASK-076-per-application-connection-limits-on-the-shared-postgresql.md) | planned | M023 | 2026-12-04 |
 <!-- map:tasks:end -->
 
 ## Milestones

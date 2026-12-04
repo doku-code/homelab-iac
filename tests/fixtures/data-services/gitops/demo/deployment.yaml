@@ -1,0 +1,8 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: demo}
+spec:
+  template:
+    spec:
+      containers:
+        - {name: demo, image: docker.io/library/busybox:1.37.0}

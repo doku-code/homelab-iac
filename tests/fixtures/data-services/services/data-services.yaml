@@ -1,0 +1,3 @@
+centralized:
+  - {service: db, component: postgresql, instance: db.example.invalid:5432}
+  - {service: db, component: etcd, instance: consensus store of db}

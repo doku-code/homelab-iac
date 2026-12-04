@@ -1,0 +1,6 @@
+name: downloads
+kind: custom
+compose:
+  services:
+    app: {image: ghcr.io/example/downloads:1.0}
+    db: {image: docker.io/library/mariadb:11.8}

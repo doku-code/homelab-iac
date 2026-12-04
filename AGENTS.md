@@ -46,8 +46,10 @@ New code goes into the target layout (`modules/`, `stacks/`, `services/<service>
 
 A new service is not operationally complete until it has the integrations that apply to it: Homepage card (name,
 icon, description, group, working URL, health indicator), DNS, TLS and route, authentication as ADR-017 above,
-credentials in Phase, NetBox registration, monitoring and alerting, backup and recovery requirement, documentation
-(guide plus architecture or catalog entry), dependency maintenance (Renovate). A headless service gets an
+credentials in Phase, data services (ADR-023: the shared PostgreSQL, Garage, a central cache or broker; bundled
+ones disabled or listed in `services/data-services-exceptions.yaml`, checked by `tests/data-services.py`), NetBox
+registration, monitoring and alerting, backup and recovery requirement, documentation (guide plus architecture or
+catalog entry), dependency maintenance (Renovate). A headless service gets an
 operational card linked to an existing page, with its workload's state. An integration without a test may remain an
 open item of the service's task; the Homepage card never does (`tests/service-integration.py` fails for a routed
 name or headless service without one). Checklist: [adding a service](docs/guides/adding-a-service.md).
@@ -152,7 +154,7 @@ This project uses the agent harness (v0.1.0). Keep context small: read what the 
 - `d="$(mktemp -d)"; for r in terraform/stacks/*/ terraform/examples/cloud-image-vm/; do n="$d/$(basename "$r")"; TF_DATA_DIR="$n" terraform -chdir="$r" init -backend=false -input=false -lockfile=readonly >/dev/null && TF_DATA_DIR="$n" terraform -chdir="$r" validate >/dev/null || { echo "FAIL $r"; exit 1; }; done; rm -rf "$d"` — terraform-validate
 - `for p in ansible/playbooks/*.yml; do .venv/bin/ansible-playbook --syntax-check -i ansible/inventories/homelab.yml "$p" >/dev/null || exit 1; done` — ansible-syntax
 - `docker-compose -f services/monitoring/compose.yml config --quiet && DB_PASSWORD=synthetic-ci-only docker-compose -f services/windmill/compose.yml config --quiet` — compose-config
-- `for t in windmill runner-connections tfstate-backups tailscale-routers vm-profiles stage-a stage-a-inputs k3s-bootstrap flux-demo homepage; do .venv/bin/python "tests/$t.py" || exit 1; done` — offline-tests
+- `for t in windmill runner-connections tfstate-backups tailscale-routers vm-profiles stage-a stage-a-inputs k3s-bootstrap flux-demo homepage data-services; do .venv/bin/python "tests/$t.py" || exit 1; done` — offline-tests
 
 ### Project profile: Infrastructure project
 
