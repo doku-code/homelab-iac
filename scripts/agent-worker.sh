@@ -4,17 +4,22 @@
 # as the worker and never the other way round.
 #
 #   agent-worker.sh prepare <slug> <source-repo> [<base-ref>]  clone into the work area on branch task/<slug>
-#   agent-worker.sh start <slug> <brief-file>                  start a background Claude session there
+#   agent-worker.sh start <slug> <brief-file> [--task TASK-x]  start a background Claude session there
 #   agent-worker.sh send <slug> <message>                      continue the worker's session with a message
 #   agent-worker.sh list | logs <slug> | wait <slug> [sec]     worker sessions / recent output / until idle
 #   agent-worker.sh fetch <slug> [<repo>]                      fetch task/<slug> into <repo> as worker/<slug>
-#   agent-worker.sh stop <slug> | remove <slug>                stop the session / stop and delete the clone
+#   agent-worker.sh stop <slug> | remove <slug> [--task TASK-x]  stop the session / stop and delete the clone
 #   agent-worker.sh probe                                      negative-access tests: exit 1 if one access works
+#
+# With --task, start reports `assign` and stop/remove report `release` to Plane (scripts/plane-task.py, key from
+# Phase /plane through doku-secrets). A Plane failure never fails the worker command: the event is queued in
+# .local/plane-sync/pending.jsonl and a warning is printed.
 set -euo pipefail
 
 WORKER=${AGENT_WORKER_USER:-claude-worker}
 ROOT=${AGENT_WORKER_ROOT:-/srv/agent-work}
 LEAD_HOME=$(getent passwd "$(id -un)" | cut -d: -f6)
+REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 umask 007
 # A lead session started before it joined the work group does not have it yet: re-run with it.
 if ! id -nG | tr ' ' '\n' | grep -qx agent-work && [[ -z ${AGENT_WORKER_REEXEC:-} ]]; then
@@ -40,7 +45,31 @@ rows = [r for r in json.load(sys.stdin) if r.get("name") == name]
 print(rows[-1]["sessionId"] if rows else "")' "$1"
 }
 
+# plane_event <event> <TASK> [args]: report an orchestration event to Plane; never fails the caller.
+plane_event() {
+  local py=${PLANE_TASK_PYTHON:-$REPO/.venv/bin/python} rc=0
+  local secrets=${DOKU_SECRETS:-$REPO/.venv/bin/doku-secrets --config $REPO/doku-secrets.toml --store-file $REPO/.local/secret-store}
+  "$py" "$REPO/scripts/plane-task.py" --secrets "$secrets" "$@" >/dev/null || rc=$?
+  if [[ $rc -ne 0 ]]; then
+    echo "agent-worker: warning: Plane event '$1 $2' not applied (plane-task exit $rc); the worker command is unaffected" >&2
+  fi
+  return 0
+}
+
 cmd=${1:-}; shift || true
+TASK=""
+if [[ $cmd =~ ^(start|stop|remove)$ ]]; then
+  rest=()
+  while (($#)); do
+    case $1 in
+      --task) TASK=${2:-}; shift 2 || shift ;;
+      --task=*) TASK=${1#--task=}; shift ;;
+      *) rest+=("$1"); shift ;;
+    esac
+  done
+  set -- ${rest[@]+"${rest[@]}"}
+  [[ -z $TASK || $TASK =~ ^TASK-[0-9]+$ ]] || die "--task needs a task id (TASK-<n>), not '$TASK'"
+fi
 case "$cmd" in
   prepare)
     slug=${1:?slug}; src=${2:?source repository}; base=${3:-HEAD}; slug_ok "$slug"
@@ -65,6 +94,9 @@ d.setdefault('projects', {}).setdefault(sys.argv[1], {})['hasTrustDialogAccepted
 tmp = p + '.tmp'; json.dump(d, open(tmp, 'w'), indent=2); os.chmod(tmp, 0o600); os.replace(tmp, p)
 PY"
     as_worker "cd '$dir' && claude --bg --name '$slug' --permission-mode auto \"\$(cat '$ROOT/.$slug.brief.md')\" </dev/null"
+    if [[ -n $TASK ]]; then
+      plane_event assign "$TASK" --agent "$slug" --branch "$(git -C "$dir" branch --show-current 2>/dev/null || echo "task/$slug")"
+    fi
     ;;
   send)
     slug=${1:?slug}; msg=${2:?message}; slug_ok "$slug"
@@ -101,6 +133,7 @@ PY"
     slug=${1:?slug}; slug_ok "$slug"; id=$(session_id "$slug")
     [[ -n $id ]] && { as_worker "claude stop '$id'" || true; as_worker "claude rm '$id'" || true; }
     if [[ $cmd == remove ]]; then rm -rf "${ROOT:?}/$slug" "$ROOT/.$slug.brief.md" "$ROOT/.$slug.msg.md"; fi
+    if [[ -n $TASK ]]; then plane_event release "$TASK" --agent "$slug"; fi
     ;;
   probe)
     fails=0
@@ -128,5 +161,5 @@ PY"
     echo "probe: $fails failure(s)"
     [[ $fails -eq 0 ]]
     ;;
-  *) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
