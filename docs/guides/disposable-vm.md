@@ -126,7 +126,10 @@ It never touches a VM the guards do not identify as its own.
 - `scripts/disposable-vm.py`: the orchestrator. The Proxmox client sends GET requests only, with verified TLS
   (`PVE_CA_FILE` for a private CA). Overrides: `DISPOSABLE_PVE_ENDPOINT` (default `https://192.168.0.16:8006/`),
   `DISPOSABLE_METRICS_URL` (default `http://192.168.0.55:8428`), `KNOWN_HOSTS`, `DISPOSABLE_IMAGE_ID`, `TOFU`.
-- `terraform/stacks/disposable-vm/`: the root (contract in its README).
+- `terraform/stacks/disposable-vm/`: the root, over `headless-vm-disposable` of doku-tofu-modules v1.0.0, with its
+  mocked `tofu test` suite; inputs, plan shape and outputs in its README. Known gap: module v1.0.0 cannot set the VM
+  description, so the guard refuses the root's plan (`lease id not in the description`, exit 2, nothing applied)
+  until a module release passes it through (README, "Known gap").
 - `ansible/playbooks/configure-disposable-vm.yml`: the configuration.
 - `tests/disposable-vm.py` and `tests/fixtures/disposable-vm/`: plan-guard fixtures, the workflow against a fake
   Proxmox, doku-netbox, OpenTofu and SSH, ownership refusals, exit codes, the lock, Make guards, no secret on any
