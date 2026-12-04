@@ -154,7 +154,7 @@ def test_errors():
         ({"program": {"repo": "homelab-iac", "ci": ""}}, "program.ci must start with"),
         ({"depends_on": "TASK-001"}, "depends_on must be a list"),
         ({"status": "planned", "program": {"repo": "homelab-iac", "stage": "review"}}, "status planned contradicts program.stage review"),
-        ({"status": "blocked", "program": {"repo": "homelab-iac", "stage": "planned"}}, "status blocked contradicts program.stage planned"),
+        ({"status": "blocked", "program": {"repo": "homelab-iac", "stage": "done"}}, "program.stage done but status blocked"),
         ({"status": "cancelled", "program": {"repo": "homelab-iac", "stage": "done"}}, "status cancelled contradicts program.stage done"),
         ({"status": "in-progress", "program": {"repo": "homelab-iac", "stage": "done"}}, "program.stage done but status in-progress"),
         ({"program": {"repo": "homelab-iac", "stage": "merged"}}, "program.stage 'merged'"),
