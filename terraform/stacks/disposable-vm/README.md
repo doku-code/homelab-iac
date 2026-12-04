@@ -97,6 +97,7 @@ that rewrite.
 
 `tests/fixtures/disposable-vm/root-plan-create.json` is `tofu show -json` of a create plan of this root for the
 fixture lease, produced by `tests/fixtures/disposable-vm/make-root-plan.sh` (real provider, `-refresh=false`,
-endpoint `https://proxmox.invalid:8006/`, so nothing is contacted; `MODULES_MIRROR=` for the rewrite in its
-temporary copy). `test_root_plan` in `tests/disposable-vm.py` feeds it through the guard. A destroy plan needs a
+endpoint `https://proxmox.invalid:8006/`; `MODULES_MIRROR=` for the rewrite in its temporary copy). Proxmox is
+never contacted: the `.invalid` name does not resolve, though the lookup may reach the local resolver. `init`
+does reach the provider registry and the module source (or the mirror). No state is written. `test_root_plan` in `tests/disposable-vm.py` feeds it through the guard. A destroy plan needs a
 state, which only an apply produces; the guard judges a destroy by `before`, which has the same shape as `after`.
