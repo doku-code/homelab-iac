@@ -3,8 +3,8 @@
 # the cluster, the shared PostgreSQL, Argo CD or the secret store at run time.
 #
 # Home Assistant OS is an appliance, not a cloud image: no cloud-init, no SSH user. The disk comes from the
-# official KVM image, which `make home-assistant-image` puts on the node (downloaded, checked against the
-# release's SHA256, unpacked: Proxmox cannot unpack .xz itself). The address is set once inside the guest by
+# official KVM image, which `make home-assistant-image` puts on the shared media storage (downloaded, checked
+# against the release's SHA256, unpacked: Proxmox cannot unpack .xz itself). The address is set once inside the guest by
 # `make home-assistant-network`. The system then updates itself through its own mechanisms: the image version
 # only matters on the day the VM is created.
 provider "proxmox" {
@@ -50,7 +50,7 @@ resource "proxmox_virtual_environment_vm" "home_assistant" {
   disk {
     datastore_id = var.disk_datastore
     interface    = "scsi0"
-    import_from  = "${var.image_datastore}:import/haos_ova-${var.haos_version}.qcow2"
+    import_from  = "${var.media_datastore}:import/haos_ova-${var.haos_version}.qcow2"
     size         = var.profile.disk_gb
     discard      = "on"
     ssd          = true

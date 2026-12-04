@@ -41,9 +41,14 @@ variable "haos_version" {
   }
 }
 
-variable "image_datastore" {
-  type    = string
-  default = "local"
+variable "media_datastore" {
+  description = "The shared installation media storage that holds the image (scripts/haos-image.sh puts it there, TASK-067)."
+  type        = string
+  default     = "media"
+  validation {
+    condition     = !contains(["local", "local-lvm", "lab-vms"], var.media_datastore)
+    error_message = "The image comes from the shared media storage, never from node-local storage."
+  }
 }
 
 variable "disk_datastore" {

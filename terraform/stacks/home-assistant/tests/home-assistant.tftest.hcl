@@ -23,7 +23,7 @@ run "appliance_contract" {
       proxmox_virtual_environment_vm.home_assistant.memory[0].floating == 0 &&
       proxmox_virtual_environment_vm.home_assistant.cpu[0].cores == 2 &&
       proxmox_virtual_environment_vm.home_assistant.disk[0].size == 64 &&
-      proxmox_virtual_environment_vm.home_assistant.disk[0].import_from == "local:import/haos_ova-18.4.qcow2" &&
+      proxmox_virtual_environment_vm.home_assistant.disk[0].import_from == "media:import/haos_ova-18.4.qcow2" &&
       proxmox_virtual_environment_vm.home_assistant.network_device[0].model == "virtio" &&
       proxmox_virtual_environment_vm.home_assistant.network_device[0].firewall == false &&
       length(proxmox_virtual_environment_vm.home_assistant.initialization) == 0 &&
@@ -56,4 +56,12 @@ run "rejects_a_development_build" {
     haos_version = "18.5.rc1"
   }
   expect_failures = [var.haos_version]
+}
+
+run "rejects_node_local_image_storage" {
+  command = plan
+  variables {
+    media_datastore = "local"
+  }
+  expect_failures = [var.media_datastore]
 }

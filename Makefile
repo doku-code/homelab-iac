@@ -1537,7 +1537,7 @@ edge-status:
 # ─────────────────────────────────────────────
 # Home Assistant OS (TASK-040): home-assistant-01 on pve-management, the home automation hub. An appliance:
 # no cloud-init, no SSH user, no Ansible. Order of a first deployment:
-#   make home-assistant-image HOME_ASSISTANT_IMAGE_APPROVED=yes      the pinned image on the node, checksum verified
+#   make home-assistant-image HOME_ASSISTANT_IMAGE_APPROVED=yes      the pinned image on the media storage, checksum verified
 #   scripts/secrets.py run /pve-management -- make home-assistant-plan MGMT_INPUT_SOURCE=env HOME_ASSISTANT_ALLOCATION_REVIEWED=yes HOME_ASSISTANT_NEW_STATE=yes
 #   scripts/secrets.py run /pve-management -- make home-assistant-apply MGMT_INPUT_SOURCE=env HOME_ASSISTANT_APPLY_APPROVED=yes HOME_ASSISTANT_PLAN_SHA256=...
 #   make home-assistant-network HOME_ASSISTANT_NETWORK_APPROVED=yes  the fixed address, set inside the guest
@@ -1573,7 +1573,7 @@ home-assistant-check:
 
 # Writes one file on pve-management (its import directory); nothing else changes.
 home-assistant-image:
-	@test "$(HOME_ASSISTANT_IMAGE_APPROVED)" = yes || (echo "Approve the download of Home Assistant OS $(HAOS_VERSION) to pve-management with HOME_ASSISTANT_IMAGE_APPROVED=yes" >&2; exit 1)
+	@test "$(HOME_ASSISTANT_IMAGE_APPROVED)" = yes || (echo "Approve the download of Home Assistant OS $(HAOS_VERSION) to the shared media storage (through pve-management) with HOME_ASSISTANT_IMAGE_APPROVED=yes" >&2; exit 1)
 	@scripts/haos-image.sh $(HOME_ASSISTANT_NODE) $(HAOS_VERSION) $(HAOS_SHA256)
 
 home-assistant-plan:

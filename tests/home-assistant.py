@@ -34,7 +34,10 @@ def main():
     assert "https://github.com/home-assistant/operating-system/releases/download/$version/haos_ova-$version.qcow2.xz" in image
     assert image.index("sha256sum --check") < image.index("xz --decompress") < image.index('mv "$work/image.qcow2" "$target"'), "verified before it is unpacked and published"
     assert not re.search(r"\|\s*(ba)?sh\b", image), "nothing downloaded is run"
-    for arguments in (("192.168.0.13", version, "a" * 64), ("192.168.0.10", "18.5.rc1", "a" * 64), ("192.168.0.10", version, "abc")):
+    assert 'pvesm status --storage "$storage"' in image and "no fallback to node-local storage" in image, "media must be active on the node"
+    assert image.index("flock --wait") < image.index('if [ -s "$target" ]') < image.index("curl "), "the lock is taken before the image is looked for or fetched"
+    for arguments in (("192.168.0.13", version, "a" * 64), ("192.168.0.10", "18.5.rc1", "a" * 64), ("192.168.0.10", version, "abc"),
+                      ("192.168.0.10", version, "a" * 64, "local"), ("192.168.0.10", version, "a" * 64, "$(id)")):
         assert run("scripts/haos-image.sh", *arguments).returncode == 2, arguments
 
     wanted = {"node": "pve-management", "vm_id": 390, "ipv4": f"{address}/24", "gateway": "192.168.0.1", "dns": ["192.168.0.20", "9.9.9.9"]}
