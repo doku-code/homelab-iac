@@ -416,7 +416,8 @@ def test_make_targets():
         result, _ = make("plane-sync-plan", "PLANE_OWNERSHIP=plane")
         assert result.returncode == 0 and json.loads(report.read_text())["ownership"] == "plane", result.stderr
         result, _ = make("plane-sync-plan", "PLANE_PROJECT=OTHER")
-        assert result.returncode != 0 and "not found" in result.stderr, "a command-line override applies (and the fake has no OTHER)"
+        assert result.returncode != 0 and "no project 'OTHER'" in result.stderr and "unreachable" not in result.stderr, \
+            "a command-line override applies (the fake has no OTHER), and an unknown project is a refusal, not an outage"
 
         # Operator input is checked whole before anything runs.
         for bad in ("PLANE_PROJECT=HOMEL; id", "PLANE_URL=http://plane.doku-lab.net", "PLANE_URL=https://x/api/v1",

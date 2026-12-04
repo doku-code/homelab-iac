@@ -117,9 +117,11 @@ def test_adapter():
         else:
             raise AssertionError("0.1.0 is refused")
     error = sdk.PlaneError
-    for transient in (error("x", status=None), error("x", status=503), error("x", status=429), ConnectionRefusedError()):
+    for transient in (error("x", method="GET", status=None), error("x", method="GET", status=503),
+                      error("x", method="POST", status=429), ConnectionRefusedError()):
         assert isinstance(plane_api.classify(transient), plane_api.Unreachable), transient
-    for permanent in (error("x", status=400), error("x", status=404)):
+    for permanent in (error("x", method="GET", status=400), error("x", method="GET", status=404),
+                      error("no project 'X' in workspace 'w'")):  # a local refusal: no method, no status
         assert isinstance(plane_api.classify(permanent), plane_api.PlaneFailure), permanent
     with mock.patch.dict(os.environ, {"PLANE_API_KEY": ""}):
         try:

@@ -68,8 +68,11 @@ def classify(error: BaseException) -> RuntimeError:
         return error
     status = getattr(error, "status", None)
     reason = getattr(error, "reason", "") or str(error)
+    # A PlaneError of a request carries its method; one without (no key, an unknown project, a refused URL) is the
+    # SDK refusing locally: permanent, whatever its status.
+    sent = bool(getattr(error, "method", ""))
     if isinstance(error, (OSError, TimeoutError)) or (
-            type(error).__name__ == "PlaneError" and transient(status)):
+            type(error).__name__ == "PlaneError" and sent and transient(status)):
         return Unreachable(f"Plane unreachable ({status or 'no answer'}): {reason}")
     return PlaneFailure(f"Plane refused ({status or type(error).__name__}): {reason}")
 

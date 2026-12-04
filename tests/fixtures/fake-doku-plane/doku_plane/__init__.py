@@ -12,9 +12,12 @@ PRIORITY_RANK = {"urgent": 0, "high": 1, "medium": 2, "low": 3, "none": 4}
 
 
 class PlaneError(RuntimeError):
-    def __init__(self, message: str, *, status: int | None = None, reason: str = ""):
+    """As the SDK's: a request's error carries method and path (status None: no answer); a local refusal (no key,
+    an unknown project, a bad URL) carries neither."""
+
+    def __init__(self, message: str, *, method: str = "", path: str = "", status: int | None = None, reason: str = ""):
         super().__init__(message)
-        self.status, self.reason = status, reason or message
+        self.method, self.path, self.status, self.reason = method, path, status, reason or message
 
 
 def store_path() -> Path:
@@ -92,7 +95,7 @@ def record(item: dict, key: str) -> dict:
 
 def call(store: dict, what: str) -> None:
     if store.get("down"):
-        raise PlaneError("connection refused", status=None)
+        raise PlaneError("connection refused", method="GET", path=f"/api/v1/{what.split()[0]}", status=None)
     store["calls"].append(what)
 
 
@@ -114,7 +117,7 @@ class Plane:
         call(store, f"project {project}")
         save(store)
         if project not in store["projects"]:
-            raise PlaneError(f"project {project} not found", status=404)
+            raise PlaneError(f"no project {project!r} in workspace {self.workspace!r}")  # 0.3.0: local, no status
         return dict(store["projects"][project])
 
     # 0.1.0 client primitives (plane_api: promotion and the broker)
