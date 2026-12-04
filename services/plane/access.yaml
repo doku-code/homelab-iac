@@ -1,5 +1,5 @@
-# Namespace and access restriction of Plane (TASK-055). The route itself is the chart's IngressRoute
-# (plane-ingress), patched by the kustomization to use this middleware and the default TLS store.
+# Namespace, LAN-only middleware and network policies of Plane (TASK-055). The route itself is the chart's
+# IngressRoute (plane-ingress), patched by the kustomization to use this middleware and the default TLS store.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -17,3 +17,85 @@ spec:
     sourceRange:
       - 192.168.0.0/24
       - 10.42.0.0/16
+---
+# Who may connect to Plane's pods (enforced by Cilium). Valkey has no password and RabbitMQ, the workers and the
+# database clients have no business with anything outside the namespace: nothing reaches a pod of plane unless a
+# policy below admits it. Outgoing traffic is not restricted (PostgreSQL, image pulls).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: plane
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+# Plane's pods talk to each other (api to Valkey and RabbitMQ, live to api, workers to MinIO, the Jobs).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: same-namespace
+  namespace: plane
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {}
+---
+# Traefik (kube-system) reaches the pods behind the route, each on its service port only: web, space, admin and
+# live on 3000, api on 8000, MinIO's API on 9000 (/uploads). Pod labels as the chart renders them (app.name).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: traefik-to-frontends
+  namespace: plane
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: app.name, operator: In, values: [plane-plane-web, plane-plane-space, plane-plane-admin, plane-plane-live]}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: traefik}
+      ports:
+        - {protocol: TCP, port: 3000}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: traefik-to-api
+  namespace: plane
+spec:
+  podSelector:
+    matchLabels: {app.name: plane-plane-api}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: traefik}
+      ports:
+        - {protocol: TCP, port: 8000}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: traefik-to-minio
+  namespace: plane
+spec:
+  podSelector:
+    matchLabels: {app.name: plane-plane-minio}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: traefik}
+      ports:
+        - {protocol: TCP, port: 9000}
