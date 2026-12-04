@@ -4,7 +4,7 @@ description: Move terraform/modules/headless-vm into doku-automation/doku-tofu-m
 published: true
 tags:
 - task
-- planned
+- in-progress
 - program
 editor: markdown
 date: '2026-12-04T00:00:00.000Z'
@@ -13,7 +13,7 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # TASK-057 — doku-tofu-modules: the headless-vm OpenTofu module as a versioned Git-tagged module
 
-> **ID:** TASK-057 · **Type:** task · **Status:** planned · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-057-doku-tofu-modules-the-headless-vm-opentofu-module-as-a-versi.md)
+> **ID:** TASK-057 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-057-doku-tofu-modules-the-headless-vm-opentofu-module-as-a-versi.md)
 
 ## Goal
 
@@ -44,6 +44,9 @@ Commands are fixed when the work is assigned; the release and consumer checks ar
 
 | Check | Result | Reference (commit / output / doc) | Date |
 |-------|--------|-----------------------------------|------|
+| Module moved unchanged | lead diff: resource body, variables and output identical to terraform/modules/headless-vm (split into versions.tf/outputs.tf); disposable variant differs only by prevent_destroy | doku-tofu-modules a13b0a5 | 2026-12-04 |
+| Independent review (review-057) | 2 blocking (checkout unpinned, release not limited to main), 4 should-fix (tag name interpolated into shell, consumer authentication, drift check ignoring .tofu/.tf.json, exact provider pin), 4 nits; fixed in a71bef0..a13b0a5 except consumer authentication (operator decision) and the provider range (planned for 2.0.0) | review report | 2026-12-04 |
+| Lead verification and release | scripts/ci-checks.sh PASS as claude-worker (fmt, validate, tofu test incl. a destroy that fails if prevent_destroy returns); `ci / checks` success; merged fast-forward; protected tags; v1.0.0 tagged | Forgejo | 2026-12-04 |
 | | not verified | | |
 
 ## Completion summary
