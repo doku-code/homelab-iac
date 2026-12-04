@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# pre-push: refuse a push that updates refs/heads/main unless the pushed commit passed the merge gate (TASK-064).
+#
+# scripts/lead-integrate.sh writes .local/merge-gate/<sha>.ok after scripts/merge-gate.sh passed on that exact
+# commit; the stamp's tree= line must equal the pushed commit's tree. Installed with `make install-hooks`.
+# Emergency bypass only: MERGE_GATE_BYPASS="<reason>" git push ...  (logged to .local/merge-gate/bypass.log).
+set -euo pipefail
+
+remote_name=${1:-} remote_url=${2:-}
+common=$(git rev-parse --path-format=absolute --git-common-dir)
+# The main checkout owns .local/, also when the push runs from one of its worktrees.
+stamps=$(dirname "$common")/.local/merge-gate
+zero=0000000000000000000000000000000000000000
+status=0
+
+while read -r local_ref local_sha remote_ref _remote_sha; do
+  [[ $remote_ref == refs/heads/main ]] || continue
+  if [[ -n ${MERGE_GATE_BYPASS:-} ]]; then
+    mkdir -p "$stamps"
+    line="$(date -u +%Y-%m-%dT%H:%M:%SZ) user=$(id -un) remote=$remote_name url=$remote_url ref=$local_ref sha=$local_sha reason=$MERGE_GATE_BYPASS"
+    printf '%s\n' "$line" >> "$stamps/bypass.log"
+    echo "pre-push: MERGE GATE BYPASSED for $remote_ref ($local_sha): $MERGE_GATE_BYPASS" >&2
+    echo "pre-push: logged to $stamps/bypass.log" >&2
+    continue
+  fi
+  if [[ $local_sha =~ ^0+$ || $local_sha == "$zero" ]]; then
+    echo "pre-push: refusing to delete $remote_ref" >&2; status=1; continue
+  fi
+  stamp=$stamps/$local_sha.ok
+  tree=$(git rev-parse "$local_sha^{tree}")
+  if [[ ! -f $stamp ]]; then
+    echo "pre-push: $local_sha has no merge-gate stamp ($stamp): integrate with scripts/lead-integrate.sh" >&2
+    status=1
+  elif ! grep -qx "tree=$tree" "$stamp"; then
+    echo "pre-push: the stamp $stamp is for another tree than $local_sha ($tree): refusing" >&2
+    status=1
+  else
+    echo "pre-push: $local_sha passed the merge gate ($(sed -n 's/^date=//p' "$stamp"))" >&2
+  fi
+done
+[[ $status == 0 ]] || echo "pre-push: push to main refused. Emergency only: MERGE_GATE_BYPASS='<reason>' git push ..." >&2
+exit $status
