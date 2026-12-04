@@ -4475,8 +4475,8 @@
     },
     {
       "id": "GUIDE-truenas-metrics-alerts-and-apps-as-files",
-      "title": "TrueNAS: metrics, alerts and apps as files",
-      "summary": "How the NAS is watched and how its apps are described, compared and applied from the repository",
+      "title": "TrueNAS: metrics, alerts, apps and storage as files",
+      "summary": "How the NAS is watched, and how its apps and its datasets, zvols and NFS shares are described, compared and applied from the repository",
       "importance": 3,
       "lifecycle": "active",
       "topics": [],
@@ -4497,13 +4497,21 @@
       "source": null,
       "version": null,
       "headings": [
-        "TrueNAS: metrics, alerts and apps as files",
+        "TrueNAS: metrics, alerts, apps and storage as files",
         "Access",
         "Metrics, dashboard and alerts",
         "Apps as files",
+        "Storage as files",
+        "Layout (operator, 2026-12-04)",
+        "Failure domain: one USB disk",
+        "Expansion path: a real backup disk",
         "Verification"
       ],
-      "relations": {},
+      "relations": {
+        "related": [
+          "TASK-065"
+        ]
+      },
       "backrefs": []
     },
     {
@@ -11618,6 +11626,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "GUIDE-truenas-metrics-alerts-and-apps-as-files",
+          "field": "related"
+        },
         {
           "from": "M023",
           "field": "related_tasks"
