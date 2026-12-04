@@ -801,6 +801,59 @@ disposable-vm-list:
 	$(DOKU_SECRETS) run /netbox -- $(DISPOSABLE_VM) list
 
 # ─────────────────────────────────────────────
+# Program tasks in Plane (TASK-056): scripts/plane-sync.py turns the tasks/ program blocks into doku-plane's items
+# file; doku-plane (requirements-doku.txt) plans or applies it to the project HOMEL. One-way: tasks/ is authoritative,
+# so the state and the labels in the owned namespaces are overwritten by every apply (--state-policy own) until an
+# ADR moves state ownership to Plane. PLANE_API_KEY comes from Phase /plane through doku-secrets, in the
+# environment only. Runs are serialised by a lock (two concurrent applies could create an item twice).
+# Guide: docs/guides/plane.md "Program tasks in Plane".
+# ─────────────────────────────────────────────
+DOKU_PLANE ?= $(VENV)/bin/doku-plane
+PLANE_SYNC := $(VENV)/bin/python scripts/plane-sync.py
+PLANE_URL ?= https://plane.doku-lab.net
+PLANE_WORKSPACE ?= homelab-iac
+PLANE_PROJECT ?= HOMEL
+PLANE_SYNC_ITEMS := .local/plane-sync/items.json
+PLANE_SYNC_LOCK := .local/plane-sync.lock
+PLANE_SYNC_LOCK_WAIT ?= 300
+# Operator input reaches the recipes only as quoted environment variables, checked whole by bash before use.
+export PLANE_URL PLANE_WORKSPACE PLANE_PROJECT PLANE_SYNC_LOCK_WAIT
+PLANE_SYNC_FLAGS := --items $(PLANE_SYNC_ITEMS) --url "$$PLANE_URL" --workspace "$$PLANE_WORKSPACE" \
+	--project "$$PLANE_PROJECT" --external-source tasks --owned-label-prefix repo: --owned-label-prefix stage: \
+	--owned-label-prefix milestone: --state-policy own --create-labels
+# $(1): plan or apply. The lock (fd 9, inherited) is held from writing the items file to the end of doku-plane.
+define PLANE_SYNC_RUN
+	@[[ "$$PLANE_URL" =~ ^https://[a-z0-9.-]+(:[0-9]{1,5})?$$ ]] || { echo "PLANE_URL is https://<host>, without a path" >&2; exit 1; }
+	@[[ "$$PLANE_WORKSPACE" =~ ^[a-z0-9][a-z0-9_-]{0,47}$$ ]] || { echo "PLANE_WORKSPACE is a workspace slug" >&2; exit 1; }
+	@[[ "$$PLANE_PROJECT" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$$ ]] || { echo "PLANE_PROJECT is a project identifier, e.g. HOMEL" >&2; exit 1; }
+	@[[ "$$PLANE_SYNC_LOCK_WAIT" =~ ^[0-9]{1,4}$$ ]] || { echo "PLANE_SYNC_LOCK_WAIT is seconds" >&2; exit 1; }
+	@mkdir -p $(dir $(PLANE_SYNC_ITEMS))
+	set -euo pipefail; exec 9>>$(PLANE_SYNC_LOCK); \
+	flock -w "$$PLANE_SYNC_LOCK_WAIT" 9 || { echo "another plane-sync run holds $(PLANE_SYNC_LOCK)" >&2; exit 1; }; \
+	$(PLANE_SYNC) --output $(PLANE_SYNC_ITEMS); \
+	$(DOKU_SECRETS) run /plane -- $(DOKU_PLANE) $(1) $(PLANE_SYNC_FLAGS)
+endef
+
+.PHONY: plane-sync-check plane-sync-items plane-sync-plan plane-sync-apply
+
+# Offline only: mapping, determinism, the package's validation, Make guards; nothing contacted.
+plane-sync-check:
+	$(VENV)/bin/python tests/plane-sync.py
+
+# Offline: write the items file; prints the item count and the state and label distribution.
+plane-sync-items:
+	@mkdir -p $(dir $(PLANE_SYNC_ITEMS))
+	$(PLANE_SYNC) --output $(PLANE_SYNC_ITEMS)
+
+# Read-only against Plane: the operations an apply would run, as JSON.
+plane-sync-plan:
+	$(call PLANE_SYNC_RUN,plan)
+
+plane-sync-apply:
+	@test "$(PLANE_SYNC_APPROVED)" = yes || (echo "Writing the program tasks to Plane needs PLANE_SYNC_APPROVED=yes (look at plane-sync-plan first)" >&2; exit 1)
+	$(call PLANE_SYNC_RUN,apply)
+
+# ─────────────────────────────────────────────
 # k3s cluster on doku-lab (M004, ADR-011, OpenTofu + Ansible)
 # VMs from terraform/stacks/k3s, applied from the operator workstation with the same token and gates as
 # mgmt-*; k3s from ansible/playbooks/configure-k3s.yml with K3S_TOKEN from Infisical dev:/k3s.

@@ -298,6 +298,10 @@ jobs:
           test "$(.venv/bin/python -c 'import importlib.metadata as m; print(m.version("doku-secrets"))')" = "$pinned"
           .venv/bin/python -c 'import doku_secrets'
 
+      # The adapter from tasks/ to Plane: mapping, determinism, doku-plane's own validation, Make gate and lock; offline.
+      - name: Test the program tasks' Plane items file and its Make targets offline
+        run: .venv/bin/python tests/plane-sync.py
+
       - name: Parse configuration and check script syntax
         run: .venv/bin/python scripts/check-quality.py
 
