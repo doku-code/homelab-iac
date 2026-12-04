@@ -1016,6 +1016,16 @@ device_services:
     ports:
     - 30027
     description: cloud.doku-lab.net, through the edge proxy pair (ansible/vars/edge.yml)
+  - name: Garage S3 API
+    protocol: tcp
+    ports:
+    - 30188
+    description: s3.doku-lab.net, through the edge proxy pair, LAN only; the central S3 service (TASK-068)
+  - name: Garage admin API
+    protocol: tcp
+    ports:
+    - 30190
+    description: Health, metrics and administration of Garage, LAN only, not routed; token in the store path /garage
   switch:
   - name: Web interface
     protocol: tcp
