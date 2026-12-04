@@ -195,12 +195,13 @@ def test_projects_config():
         "trusted not a UUID": lambda d: d.update(trusted_authors={"operator": "u-admin"}),
         "trusted upper case": lambda d: d.update(trusted_authors={"operator": "6F4DC0F3-97FC-4C7E-9187-C14A013E566A"}),
     }
-    # Trusted authors are pinned by Plane user id (a UUID): the operator's account; automation stays a placeholder,
-    # which trusts nobody (fails closed), until the lead enrols that account.
+    # Trusted authors are pinned by Plane user id (a UUID): the operator's account and the automation account
+    # (dokulab-automation, enrolled 2026-12-04). A placeholder (UNSET…) trusts nobody: checked below with `pinned`.
     assert raw["trusted_authors"] == {"operator": "6f4dc0f3-97fc-4c7e-9187-c14a013e566a",
-                                      "automation": "UNSET-run-make-plane-trusted-ids"}
-    assert plane_projects.trusted_ids(raw) == {"6f4dc0f3-97fc-4c7e-9187-c14a013e566a"}
-    assert plane_projects.unset_roles(raw) == ["automation"]
+                                      "automation": "1d13ce47-f4b7-44e0-96dd-1e76893d8707"}
+    assert plane_projects.trusted_ids(raw) == {"6f4dc0f3-97fc-4c7e-9187-c14a013e566a",
+                                               "1d13ce47-f4b7-44e0-96dd-1e76893d8707"}
+    assert plane_projects.unset_roles(raw) == []
     pinned = {**raw, "trusted_authors": {"operator": "0b6f3a5e-1111-4c2d-9e0f-123456789abc", "automation": "UNSET-x"}}
     assert plane_projects.trusted_ids(pinned) == {"0b6f3a5e-1111-4c2d-9e0f-123456789abc"}
     for name, change in broken.items():
