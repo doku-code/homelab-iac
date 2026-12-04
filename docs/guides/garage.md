@@ -30,13 +30,26 @@ API reference: [REF-garage-v2-admin-api](../reference/external/garage-v2-admin-a
 | Metadata (LMDB) | `/mnt/backup-pool/garage/meta` (quota 10 GiB) | fsync on; a snapshot every 6 hours |
 | Metadata snapshots | the app's volume `metadata_snapshots` on the apps pool (SSD) | another disk than the metadata; Garage keeps the last two |
 | Configuration file | the app's volume `config` | rewritten from the form at every start |
-| S3 API | port 30188, `https://s3.doku-lab.net` through the edge pair, LAN only | path style, region `garage` |
-| Admin API | `http://192.168.0.13:30190`, LAN only, **not routed** | `/health`, `/metrics`, `scripts/garage-buckets.py` |
+| S3 API | port 30188 on 192.168.0.13 only, `https://s3.doku-lab.net` through the edge pair (LAN only) | path style, region `garage` |
+| Admin API | `http://192.168.0.13:30190`, bound to that address only, **not routed** | `/health`, `/metrics` (token), `scripts/garage-buckets.py` |
 | RPC, website endpoint | not published (`bind_mode: exposed`) | one node talks to no other; no anonymous website |
 
-Secrets (Phase): `/garage` holds `GARAGE_RPC_SECRET` (64 hex characters) and `GARAGE_ADMIN_TOKEN`, the master
-admin token, which **never goes to a consumer**. Each consumer's key is in its own store path as
+Secrets (Phase): `/garage` holds `GARAGE_RPC_SECRET` (64 hex characters), `GARAGE_ADMIN_TOKEN`, the master
+admin token, which **never goes to a consumer**, and `GARAGE_METRICS_TOKEN`, which only `/metrics` accepts (Garage
+reads it from its environment; the role `alloy_agent` writes it on the observability VM for the scrape). Each consumer's key is in its own store path as
 `<PREFIX>_ACCESS_KEY_ID` and `<PREFIX>_SECRET_ACCESS_KEY` (prefix: the key's name in upper case, `-` as `_`).
+
+### Accepted exposure on the LAN
+
+Both published ports are bound to the NAS's LAN address 192.168.0.13 only (the form's `host_ips`); RPC and the
+website endpoint are not published. What stays reachable from 192.168.0.0/24 without going through the edge pair:
+
+- **S3 API, port 30188**: every request but an anonymous one needs a signed key; Garage serves no bucket
+  anonymously (no website endpoint). Accepted: the edge pair cannot be the only path without a firewall rule on the
+  NAS, and TrueNAS's app networking offers no source restriction; a client on the LAN gains nothing over
+  `s3.doku-lab.net`, which is LAN-only as well.
+- **Admin API, port 30190**: every endpoint needs the admin token, `/metrics` its own token; only `/health`
+  answers without one (`200` or `503`, no data). Accepted: the Homepage card and the blackbox probe read it.
 
 ## Client settings
 
@@ -58,12 +71,29 @@ Enable it only for a consumer that cannot do path style.
 
 In order; each step says what it prints. Steps 1 to 3 assume TASK-065 created the datasets.
 
-1. **Secrets** (once): the RPC secret and the admin token into `/garage`; nothing is printed but the store's
-   confirmation, never a value.
+0. **Dataset owner**: Garage runs as 568:568 and the datasets were created root:root 0755. Set the owner from
+   `services/truenas/storage.yaml` before the install:
 
    ```sh
-   { printf 'GARAGE_RPC_SECRET=%s\n' "$(openssl rand -hex 32)"; printf 'GARAGE_ADMIN_TOKEN=%s\n' "$(openssl rand -base64 32)"; } \
-     | scripts/secrets.py set /garage
+   scripts/secrets.py run /truenas -- make truenas-storage-plan
+   ```
+
+   prints, for each of `backup-pool/garage/data` and `backup-pool/garage/meta`, `1 to change` and
+   `  owner: 0:0 0755 -> 568:568 0750`, nothing else to change. A `REFUSED … holds files already` line means the
+   dataset is not empty: stop. Then
+
+   ```sh
+   scripts/secrets.py run /truenas -- make truenas-storage-apply TRUENAS_STORAGE_APPROVED=yes
+   ```
+
+   prints `/mnt/backup-pool/garage/data: owner set to 568:568 0750` (and `meta`), then a plan with no change.
+
+1. **Secrets** (once): the RPC secret, the admin token and the metrics token into `/garage`; nothing is printed but
+   the store's confirmation, never a value.
+
+   ```sh
+   { printf 'GARAGE_RPC_SECRET=%s\n' "$(openssl rand -hex 32)"; printf 'GARAGE_ADMIN_TOKEN=%s\n' "$(openssl rand -base64 32)"
+     printf 'GARAGE_METRICS_TOKEN=%s\n' "$(openssl rand -base64 32)"; } | scripts/secrets.py set /garage
    ```
 
 2. **Plan the app**:
@@ -82,7 +112,8 @@ In order; each step says what it prints. Steps 1 to 3 assume TASK-065 created th
    nextcloud: runs on TrueNAS without a file here (left alone)
    ```
 
-   A line `  host path /mnt/backup-pool/garage/…: …` under `garage` means a dataset is missing (TASK-065): stop.
+   A line `  host path /mnt/backup-pool/garage/…: …` under `garage` means a dataset is missing (TASK-065) or not
+   owned by 568:568 (step 0): stop.
 
 3. **Install** (approval and the app's name):
 
@@ -146,12 +177,13 @@ In order; each step says what it prints. Steps 1 to 3 assume TASK-065 created th
    ```
 
    prints 14 `PASS` lines (key B writes its own bucket; upload with Content-MD5; download matches; list;
-   multipart; delete; for each key: cannot write, list or read the other bucket, does not see it) and
+   multipart; delete; for each key: cannot write, list or read the other bucket, each refused with `AccessDenied`,
+   and sees its own bucket but not the other) and
    `14 of 14 checks passed against https://s3.doku-lab.net`, exit 0. Any `FAIL` exits 1.
 
 8. **Monitoring and NetBox**: `scripts/secrets.py run / /monitoring /postgresql /authentik -- make
    observability-configure OBSERVABILITY_CONFIGURE_APPROVED=yes` (alert group `garage`) and
-   `scripts/secrets.py run /switch -- make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes` (probe and
+   `scripts/secrets.py run /switch /garage -- make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes` (probe and
    scrape on the observability VM); `scripts/secrets.py run /netbox -- make netbox-plan` shows the two services on
    `truenas`, then `… make netbox-apply NETBOX_APPLY_APPROVED=yes`. The Homepage card follows `main` through Argo CD.
 
@@ -197,13 +229,14 @@ Apps → garage → Shell), after the consumer has moved its data.
 ## Monitoring
 
 - Probe `garage` (`/health`) on the observability VM: `ServiceNotAnswering` after 5 minutes.
-- Scrape job `garage` (admin port, no token: Garage's default); alerts in group `garage` of
+- Scrape job `garage` (admin port, bearer `GARAGE_METRICS_TOKEN` from `/etc/alloy-garage/metrics-token`); alerts in group `garage` of
   `services/observability/alerts.yml`: `GarageDown` (critical), `GarageUnhealthy`, `GarageAlmostFull` (under 15 %
   free on the data or metadata dataset), `GarageBlockErrors`. They go through the existing Alertmanager route.
 - `TrueNASAppDown` (app `garage`) and `TrueNASPoolAlmostFull` (`backup-pool`) from the NAS's own exporter.
 
 ## Verification
 
-- `make truenas-check`: the install path on a fake TrueNAS session and the values against the catalog's form.
+- `make truenas-check`: the install path on a fake TrueNAS session (owner of the host paths against `run_as`, an
+  installation run alone) and the values against the catalog's form; `make truenas-storage-check`: the owner.
 - `make garage-buckets-check`: `tests/garage.py`, fake admin API and fake S3 (signatures checked).
 - `.venv/bin/python tests/edge.py`, `tests/service-integration.py`, `tests/data-services.py`, `tests/observability.py`.

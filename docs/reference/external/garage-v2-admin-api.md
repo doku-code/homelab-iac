@@ -42,7 +42,13 @@ Access to the API (no endpoint takes credentials as parameters):
   --scope …`). [verified: admin-api.md]
 - `/health` needs no token: 200 when this node can serve requests (quorum), 503 otherwise. [verified: OpenAPI]
 - `/metrics`: open unless `metrics_token` is set or `metrics_require_token = true` (since v2.0.0). The TrueNAS app
-  sets neither. [verified: configuration.md, app template]
+  sets neither by itself; this repository passes `GARAGE_METRICS_TOKEN` (an environment variable Garage reads,
+  equivalent to `metrics_token`) through the form's `garage.additional_envs`. [verified: configuration.md, app template]
+- TrueNAS side (25.10.x, used by `scripts/truenas-storage.py` for the datasets' owner): `filesystem.setperm`
+  `{path, uid, gid, mode: "750", options: {recursive, traverse, stripacl}}` is a job (role
+  `FILESYSTEM_ATTRS_WRITE`) and fails on an extended ACL unless `stripacl`; `filesystem.stat` gives `uid`, `gid`,
+  `mode` (with the type bits), `acl`, `is_mountpoint`. [verified: TrueNAS API docs 25.10.5; not in the 25.10.7
+  schema export of `.reference/`]
 - Errors: HTTP 4xx/5xx with a JSON body `{code, message, region, path}`. [verified: OpenAPI]
 
 ## Endpoint or function
