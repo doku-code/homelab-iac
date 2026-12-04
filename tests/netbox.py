@@ -5,6 +5,7 @@ against an in-memory NetBox.
 Needs `helm` and the chart download; no cluster, NetBox or Proxmox access.
 """
 import copy
+import datetime
 import importlib.util
 import ipaddress
 import re
@@ -207,7 +208,11 @@ def make_guards():
 
 
 class FakeNetBox:
-    """Stores what is posted and filters the way the reconciliation asks. Like the real client, it cannot delete."""
+    """Stores what is posted and filters the way the reconciliation asks. Like the real client, it cannot delete.
+    As NetBox does, an address filter without a mask matches the host whatever its mask, and custom fields are
+    merged on PATCH."""
+
+    url = "https://netbox.doku-lab.net"
 
     # Filters that do not carry the name of the stored field.
     PARENTS = {("ipam/services", "virtual_machine_id"): ("parent_object_type", "virtualization.virtualmachine", "parent_object_id"),
@@ -225,6 +230,10 @@ class FakeNetBox:
                 if (path, key) in self.PARENTS:
                     kind_field, kind, id_field = self.PARENTS[(path, key)]
                     if item.get(kind_field) != kind or item.get(id_field) != value:
+                        return False
+                    continue
+                if path == "ipam/ip-addresses" and key == "address" and "/" not in str(value):
+                    if ipaddress.ip_interface(item.get("address", "0.0.0.0/32")).ip != ipaddress.ip_address(value):
                         return False
                     continue
                 if path == "dcim/interfaces" and key == "device" and isinstance(value, str):  # and ports by the name of their device
@@ -254,7 +263,10 @@ class FakeNetBox:
 
     def update(self, path, object_id, body):
         item = next(i for i in self.objects[path] if i["id"] == object_id)
-        item.update(copy.deepcopy(body))
+        body = copy.deepcopy(body)
+        if isinstance(body.get("custom_fields"), dict):
+            body["custom_fields"] = {**(item.get("custom_fields") or {}), **body["custom_fields"]}
+        item.update(body)
         self.writes.append(("update", path, object_id))
         return copy.deepcopy(item)
 
@@ -291,11 +303,12 @@ def second_environment(seed):
 
 
 def snapshots():
+    taken = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=6)).isoformat(timespec="seconds")
     return {
-        "doku-lab": {"age_hours": 0.1, "guests": [guest(310, "k3s-server-01", "pve-lab", ip="192.168.0.40/24", disks=[("scsi0", 65536), ("scsi1", 1024)]),
+        "doku-lab": {"taken": taken, "age_hours": 0.1, "guests": [guest(310, "k3s-server-01", "pve-lab", ip="192.168.0.40/24", disks=[("scsi0", 65536), ("scsi1", 1024)]),
                                                    guest(370, "dns-01", "pve-infra", ip="192.168.0.70/24"),
                                                    guest(999, "scratch", "pve-core")]},
-        "legacy": {"age_hours": 0.1, "guests": [guest(204, "caddy", "pve-lab", kind="lxc", ip="192.168.0.24/24", ostype="debian"),
+        "legacy": {"taken": taken, "age_hours": 0.1, "guests": [guest(204, "caddy", "pve-lab", kind="lxc", ip="192.168.0.24/24", ostype="debian"),
                                                  guest(208, "old-monitoring", "pve-lab", status="stopped"),
                                                  guest(203, "print-server", "pve-lab", kind="lxc", status="stopped"),
                                                  guest(501, "desktop", "pve-lab", status="stopped", ostype="win11")]},
@@ -562,7 +575,7 @@ def reconciliation():
 
     # An old snapshot may be planned from, never applied.
     stale = snapshots()
-    stale["legacy"]["age_hours"] = 30
+    stale["legacy"].update(age_hours=30, taken=(datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=30)).isoformat())
     assert any("30 h old" in line for line in run(False, observed=stale).review)
     try:
         run(True, observed=stale)
@@ -723,8 +736,8 @@ def allocation():
                                                               "initialization": [{"ip_config": [{"ipv4": [{"address": "dhcp"}]}]}]}},
         {"type": "terraform_data", "values": {"name": "not a machine"}}]}]}}}
     machines = sync.planned_machines(plan)
-    assert machines == [{"name": "k3s-server-01", "vmid": 310, "node": "pve-lab", "addresses": ["192.168.0.40/24"]},
-                        {"name": "k3s-agent-01", "vmid": 320, "node": "pve-core", "addresses": []}]
+    assert [vars(m) for m in machines] == [{"name": "k3s-server-01", "vmid": 310, "node": "pve-lab", "addresses": ["192.168.0.40/24"]},
+                                           {"name": "k3s-agent-01", "vmid": 320, "node": "pve-core", "addresses": []}]
     api = FakeNetBox()
     assert sync.allocation(machines, api, "doku-lab") == ([], ["NetBox has no cluster doku-lab; nothing to compare with"])
     seed = second_environment(yaml.safe_load((DIR / "inventory.yaml").read_text()))
@@ -732,7 +745,7 @@ def allocation():
     writes = len(api.writes)
     conflicts, notes = sync.allocation(machines, api, "doku-lab")
     assert conflicts == [] and notes == ["k3s-agent-01: VMID 320 and no fixed address are free in NetBox"]
-    taken = [{"name": "k3s-agent-01", "vmid": 370, "node": "pve-core", "addresses": ["192.168.0.40/24", "192.168.0.11/24", "192.168.0.60/24"]}]
+    taken = [type(machines[0])(name="k3s-agent-01", vmid=370, node="pve-core", addresses=["192.168.0.40/24", "192.168.0.11/24", "192.168.0.60/24"])]
     conflicts, notes = sync.allocation(taken, api, "doku-lab")
     assert conflicts == ["k3s-agent-01: VMID 370 is dns-01 in NetBox", "k3s-agent-01: 192.168.0.40/24 belongs to k3s-server-01 in NetBox",
                          "k3s-agent-01: 192.168.0.11/24 belongs to pve-core in NetBox"]
@@ -941,6 +954,42 @@ def documentation():
     assert "document $(NETBOX_DOCS_PAGE)" in (ROOT / "Makefile").read_text()
 
 
+def package():
+    """TASK-053: discovery, the reconciliation and the allocation check are doku-netbox's, installed from the Forgejo
+    index and pinned by hash; the script keeps what the package does not do, and adds no way to delete."""
+    import importlib.metadata
+
+    import doku_netbox.apply
+    text = (ROOT / "requirements-doku.txt").read_text()
+    pins = dict(re.findall(r"^(doku-[a-z]+)==(\S+) \\\n\s+--hash=sha256:[0-9a-f]{64} \\\n\s+--hash=sha256:[0-9a-f]{64}$", text, re.M))
+    assert pins.get("doku-netbox") == "0.2.0" and importlib.metadata.version("doku-netbox") == pins["doku-netbox"]
+    options = [line.split()[0] for line in text.splitlines() if line.startswith("--")]
+    assert options == ["--index-url"] and "doku-netbox" not in (ROOT / "requirements-controller.txt").read_text(), "the Forgejo index only"
+    assert (sync.compute_plan.__module__, sync.apply_plan.__module__, sync.allocation_check.__module__, sync.NetBox.__module__, sync.discover.__code__.co_names) \
+        == ("doku_netbox.plan", "doku_netbox.apply", "doku_netbox.allocation", "doku_netbox.client", ("observe",))
+    source = (ROOT / "scripts/netbox-sync.py").read_text()
+    assert not re.search(r"^class (NetBox|Reconciler|Pending)\b|^def (differs|norm|parse_nic|parse_disk|planned_machines|retired_query)\b", source, re.M), \
+        "what the package implements is not implemented a second time"
+    assert not re.search(r"\.delete\(|\"DELETE\"", source.replace('http("DELETE", f"{api.url}/api/{path}/{object_id}/", headers)', "")), "only prune deletes"
+    # The package applies only its own paths; the script's records (hardware, Wi-Fi, tunnels) for the time of one apply.
+    allowed = doku_netbox.apply.WRITABLE_PATHS
+    with sync.writable(sync.LOCAL_PATHS):
+        assert doku_netbox.apply.WRITABLE_PATHS == allowed | sync.LOCAL_PATHS
+    assert doku_netbox.apply.WRITABLE_PATHS is allowed and not sync.LOCAL_PATHS & allowed
+    assert all(path.split("/")[0] in ("dcim", "wireless", "vpn") for path in sync.LOCAL_PATHS)
+    api = FakeNetBox()
+    observed = snapshots()
+    sync.reconcile(second_environment(yaml.safe_load((DIR / "inventory.yaml").read_text())), MACHINES, observed, api, True, facts())
+    assert {action for action, _, _ in api.writes} == {"create", "update"} and {path for _, path, _ in api.writes} <= allowed | sync.LOCAL_PATHS
+    # A token the package cannot send is refused without being shown.
+    try:
+        sync.NetBox("https://netbox.doku-lab.net", "synthetic-token\n")
+    except sync.NetBoxError as error:
+        assert "synthetic-token" not in str(error) and "synthetic-token" not in repr(error)
+    else:
+        raise AssertionError("a token with a newline must be refused")
+
+
 def seed_and_inventory():
     text = (DIR / "inventory.yaml").read_text()
     seed = yaml.safe_load(text)
@@ -1018,12 +1067,14 @@ def main():
     allocation()
     host_facts()
     discovery()
+    package()
     export()
     documentation()
     seed_and_inventory()
     print("PASS: chart pinned with single replicas, shared PostgreSQL, pinned Valkey, no secret in Git, LAN-only route; "
           "diagram plugins pinned by checksum and installed on a volume; reconciliation idempotent, never deletes, never overwrites what people entered, never prints serial numbers or "
-          "hardware addresses; hosts report their hardware and switch port; Wi-Fi names stay out of Git; tunnel ends are what the members report; discovery read-only")
+          "hardware addresses; hosts report their hardware and switch port; Wi-Fi names stay out of Git; tunnel ends are what the members report; discovery read-only; "
+          "discovery, reconciliation and allocation check on the hash-pinned doku-netbox")
 
 
 if __name__ == "__main__":

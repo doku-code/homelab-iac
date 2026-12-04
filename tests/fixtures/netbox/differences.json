@@ -1,0 +1,493 @@
+{
+ "command/apply": {
+  "stdout": {
+   "lines in common, other order": true,
+   "only after": [
+    "applied: 261 to create, 21 to update, nothing deleted",
+    "update  device pve-core port nic0: primary hardware address",
+    "update  device pve-core port wlo1: primary hardware address",
+    "update  lxc ts-router-01 (doku-lab 306) interface net0: primary hardware address",
+    "update  lxc ts-router-02 (doku-lab 307) interface net0: primary hardware address",
+    "update  qemu scratch (doku-lab 999) interface net0: primary hardware address",
+    "update  vm dns-01 interface net0: primary hardware address",
+    "update  vm k3s-server-01 interface net0: primary hardware address"
+   ],
+   "only before": [
+    "applied: 261 to create, 14 to update, nothing deleted"
+   ]
+  }
+ },
+ "command/plan": {
+  "stdout": {
+   "lines in common, other order": true,
+   "only after": [
+    "plan: 261 to create, 21 to update, nothing deleted",
+    "update  device pve-core port nic0: primary hardware address",
+    "update  device pve-core port wlo1: primary hardware address",
+    "update  lxc ts-router-01 (doku-lab 306) interface net0: primary hardware address",
+    "update  lxc ts-router-02 (doku-lab 307) interface net0: primary hardware address",
+    "update  qemu scratch (doku-lab 999) interface net0: primary hardware address",
+    "update  vm dns-01 interface net0: primary hardware address",
+    "update  vm k3s-server-01 interface net0: primary hardware address"
+   ],
+   "only before": [
+    "plan: 261 to create, 14 to update, nothing deleted"
+   ]
+  }
+ },
+ "command/plan-after-apply": {
+  "stdout": {
+   "same lines, other order": true
+  }
+ },
+ "command/state": {
+  "extras/custom-fields": {
+   "only after": [
+    "{\"description\": \"The infrastructure code that defines the machine\", \"id\": \"extras/custom-fields[defined_in]\", \"label\": \"Defined in\", \"name\": \"defined_in\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"url\"}"
+   ],
+   "only before": [
+    "{\"description\": \"The OpenTofu root of this repository that defines the machine\", \"id\": \"extras/custom-fields[defined_in]\", \"label\": \"Defined in\", \"name\": \"defined_in\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"url\"}"
+   ]
+  }
+ },
+ "production/apply-empty": {
+  "operations": {
+   "lines in common, other order": true,
+   "only after": [
+    "update  device pve-core port nic0: primary hardware address",
+    "update  device pve-core port wlo1: primary hardware address",
+    "update  lxc ts-router-01 (doku-lab 306) interface net0: primary hardware address",
+    "update  lxc ts-router-02 (doku-lab 307) interface net0: primary hardware address",
+    "update  qemu scratch (doku-lab 999) interface net0: primary hardware address",
+    "update  vm dns-01 interface net0: primary hardware address",
+    "update  vm k3s-server-01 interface net0: primary hardware address"
+   ],
+   "only before": []
+  },
+  "review": {
+   "same lines, other order": true
+  }
+ },
+ "production/plan-after-apply": {
+  "review": {
+   "same lines, other order": true
+  }
+ },
+ "production/plan-empty": {
+  "operations": {
+   "lines in common, other order": true,
+   "only after": [
+    "update  device pve-core port nic0: primary hardware address",
+    "update  device pve-core port wlo1: primary hardware address",
+    "update  lxc ts-router-01 (doku-lab 306) interface net0: primary hardware address",
+    "update  lxc ts-router-02 (doku-lab 307) interface net0: primary hardware address",
+    "update  qemu scratch (doku-lab 999) interface net0: primary hardware address",
+    "update  vm dns-01 interface net0: primary hardware address",
+    "update  vm k3s-server-01 interface net0: primary hardware address"
+   ],
+   "only before": []
+  },
+  "review": {
+   "same lines, other order": true
+  }
+ },
+ "production/state": {
+  "extras/custom-fields": {
+   "only after": [
+    "{\"description\": \"The infrastructure code that defines the machine\", \"id\": \"extras/custom-fields[defined_in]\", \"label\": \"Defined in\", \"name\": \"defined_in\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"url\"}"
+   ],
+   "only before": [
+    "{\"description\": \"The OpenTofu root of this repository that defines the machine\", \"id\": \"extras/custom-fields[defined_in]\", \"label\": \"Defined in\", \"name\": \"defined_in\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"url\"}"
+   ]
+  }
+ },
+ "two/apply-after-edits": {
+  "review": {
+   "lines in common, other order": true,
+   "only after": [
+    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it in NetBox",
+    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it in NetBox"
+   ],
+   "only before": [
+    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it with `make netbox-prune`",
+    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it with `make netbox-prune`"
+   ]
+  }
+ },
+ "two/apply-back": {
+  "review": {
+   "lines in common, other order": true,
+   "only after": [
+    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it in NetBox",
+    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it in NetBox"
+   ],
+   "only before": [
+    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it with `make netbox-prune`",
+    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it with `make netbox-prune`"
+   ]
+  }
+ },
+ "two/apply-empty": {
+  "operations": {
+   "lines in common, other order": true,
+   "only after": [
+    "update  device access-point port wlan0: wireless_lans -> 1 network(s)",
+    "update  device access-point port wlan1: wireless_lans -> 1 network(s)",
+    "update  device pve-core port nic0: primary hardware address",
+    "update  device pve-core port wlo1: primary hardware address",
+    "update  lxc caddy (homelab 204) interface net0: primary hardware address",
+    "update  lxc print-server (homelab 203) interface net0: primary hardware address",
+    "update  lxc ts-router-01 (doku-lab 306) interface net0: primary hardware address",
+    "update  lxc ts-router-02 (doku-lab 307) interface net0: primary hardware address",
+    "update  qemu desktop (homelab 501) interface net0: primary hardware address",
+    "update  qemu old-monitoring (homelab 208) interface net0: primary hardware address",
+    "update  qemu scratch (doku-lab 999) interface net0: primary hardware address",
+    "update  vm dns-01 interface net0: primary hardware address",
+    "update  vm k3s-server-01 interface net0: primary hardware address"
+   ],
+   "only before": []
+  },
+  "review": {
+   "lines in common, other order": true,
+   "only after": [],
+   "only before": [
+    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it with `make netbox-prune`",
+    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it with `make netbox-prune`"
+   ]
+  }
+ },
+ "two/apply-found-again": {
+  "review": {
+   "lines in common, other order": true,
+   "only after": [
+    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it in NetBox",
+    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it in NetBox"
+   ],
+   "only before": [
+    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it with `make netbox-prune`",
+    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it with `make netbox-prune`"
+   ]
+  }
+ },
+ "two/apply-racked-and-cabled": {
+  "review": {
+   "lines in common, other order": true,
+   "only after": [
+    "cable truenas enp1s0 - switch 9: one of the two ports already has another cable; not changed",
+    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it in NetBox",
+    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it in NetBox"
+   ],
+   "only before": [
+    "cable truenas enp1s0 - switch 9: one of the two ports already has another cable in NetBox; not changed",
+    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it with `make netbox-prune`",
+    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it with `make netbox-prune`"
+   ]
+  }
+ },
+ "two/apply-renamed-in-git": {
+  "review": {
+   "lines in common, other order": true,
+   "only after": [
+    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it in NetBox",
+    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it in NetBox"
+   ],
+   "only before": [
+    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it with `make netbox-prune`",
+    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it with `make netbox-prune`"
+   ]
+  }
+ },
+ "two/apply-unowned-address": {
+  "operations": {
+   "only after": [
+    "update  lxc nas-proxy (homelab 215) interface net0: primary hardware address"
+   ],
+   "only before": []
+  },
+  "review": {
+   "lines in common, other order": true,
+   "only after": [
+    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it in NetBox",
+    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it in NetBox"
+   ],
+   "only before": [
+    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it with `make netbox-prune`",
+    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it with `make netbox-prune`"
+   ]
+  }
+ },
+ "two/apply-vanished": {
+  "review": {
+   "lines in common, other order": true,
+   "only after": [
+    "address 192.168.0.20/24: VM dns-01 is not defined",
+    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it in NetBox",
+    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it in NetBox",
+    "vm desktop (homelab 501): in NetBox but no longer on Proxmox; flagged 'Not on Proxmox', delete it in NetBox if it is really gone",
+    "vm old-monitoring (homelab 208): in NetBox but no longer on Proxmox; flagged 'Not on Proxmox', delete it in NetBox if it is really gone",
+    "vm print-server (homelab 203): in NetBox but no longer on Proxmox; flagged 'Not on Proxmox', delete it in NetBox if it is really gone"
+   ],
+   "only before": [
+    "address 192.168.0.20/24: VM dns-01 is not defined by any root",
+    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it with `make netbox-prune`",
+    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it with `make netbox-prune`",
+    "vm desktop (homelab 501): in NetBox but no longer on Proxmox; flagged 'Not on Proxmox', delete it in NetBox",
+    "vm old-monitoring (homelab 208): in NetBox but no longer on Proxmox; flagged 'Not on Proxmox', delete it in NetBox",
+    "vm print-server (homelab 203): in NetBox but no longer on Proxmox; flagged 'Not on Proxmox', delete it in NetBox"
+   ]
+  }
+ },
+ "two/plan-address-taken": {
+  "review": {
+   "lines in common, other order": true,
+   "only after": [
+    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it in NetBox",
+    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it in NetBox"
+   ],
+   "only before": [
+    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it with `make netbox-prune`",
+    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it with `make netbox-prune`"
+   ]
+  }
+ },
+ "two/plan-after-apply": {
+  "review": {
+   "lines in common, other order": true,
+   "only after": [
+    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it in NetBox",
+    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it in NetBox"
+   ],
+   "only before": [
+    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it with `make netbox-prune`",
+    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it with `make netbox-prune`"
+   ]
+  }
+ },
+ "two/plan-after-edits": {
+  "review": {
+   "lines in common, other order": true,
+   "only after": [
+    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it in NetBox",
+    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it in NetBox"
+   ],
+   "only before": [
+    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it with `make netbox-prune`",
+    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it with `make netbox-prune`"
+   ]
+  }
+ },
+ "two/plan-described-guest-without-address": {
+  "operations": {
+   "only after": [
+    "update  qemu desk-01 (doku-lab 510) interface net0: primary hardware address"
+   ],
+   "only before": []
+  },
+  "review": {
+   "lines in common, other order": true,
+   "only after": [
+    "qemu desk-01 (doku-lab 510): no static address in the Proxmox configuration (DHCP or set inside the guest); add it in NetBox",
+    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it in NetBox",
+    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it in NetBox"
+   ],
+   "only before": [
+    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it with `make netbox-prune`",
+    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it with `make netbox-prune`"
+   ]
+  }
+ },
+ "two/plan-empty": {
+  "operations": {
+   "lines in common, other order": true,
+   "only after": [
+    "update  device pve-core port nic0: primary hardware address",
+    "update  device pve-core port wlo1: primary hardware address",
+    "update  lxc caddy (homelab 204) interface net0: primary hardware address",
+    "update  lxc print-server (homelab 203) interface net0: primary hardware address",
+    "update  lxc ts-router-01 (doku-lab 306) interface net0: primary hardware address",
+    "update  lxc ts-router-02 (doku-lab 307) interface net0: primary hardware address",
+    "update  qemu desktop (homelab 501) interface net0: primary hardware address",
+    "update  qemu old-monitoring (homelab 208) interface net0: primary hardware address",
+    "update  qemu scratch (doku-lab 999) interface net0: primary hardware address",
+    "update  vm dns-01 interface net0: primary hardware address",
+    "update  vm k3s-server-01 interface net0: primary hardware address"
+   ],
+   "only before": []
+  },
+  "review": {
+   "same lines, other order": true
+  }
+ },
+ "two/plan-empty-clash": {
+  "operations": {
+   "lines in common, other order": true,
+   "only after": [
+    "update  device pve-core port nic0: primary hardware address",
+    "update  device pve-core port wlo1: primary hardware address",
+    "update  lxc adguard (homelab 200) interface net0: primary hardware address",
+    "update  lxc caddy (homelab 204) interface net0: primary hardware address",
+    "update  lxc print-server (homelab 203) interface net0: primary hardware address",
+    "update  lxc ts-router-01 (doku-lab 306) interface net0: primary hardware address",
+    "update  lxc ts-router-02 (doku-lab 307) interface net0: primary hardware address",
+    "update  qemu desktop (homelab 501) interface net0: primary hardware address",
+    "update  qemu old-monitoring (homelab 208) interface net0: primary hardware address",
+    "update  qemu scratch (doku-lab 999) interface net0: primary hardware address",
+    "update  vm dns-01 interface net0: primary hardware address",
+    "update  vm k3s-server-01 interface net0: primary hardware address"
+   ],
+   "only before": []
+  },
+  "review": {
+   "same lines, other order": true
+  }
+ },
+ "two/plan-moved-guest": {
+  "review": {
+   "lines in common, other order": true,
+   "only after": [
+    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it in NetBox",
+    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it in NetBox"
+   ],
+   "only before": [
+    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it with `make netbox-prune`",
+    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it with `make netbox-prune`"
+   ]
+  }
+ },
+ "two/plan-replugged": {
+  "review": {
+   "lines in common, other order": true,
+   "only after": [
+    "cable pve-core nic0 - switch 3: one of the two ports already has another cable; not changed",
+    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it in NetBox",
+    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it in NetBox"
+   ],
+   "only before": [
+    "cable pve-core nic0 - switch 3: one of the two ports already has another cable in NetBox; not changed",
+    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it with `make netbox-prune`",
+    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it with `make netbox-prune`"
+   ]
+  }
+ },
+ "two/plan-retired": {
+  "review": {
+   "lines in common, other order": true,
+   "only after": [
+    "retired record still in NetBox: dcim/devices {'name': 'pbs'} (The backup server is a VM on TrueNAS, not a device); remove it in NetBox",
+    "retired record still in NetBox: dcim/manufacturers {'slug': 'unknown'} (No device type uses it); remove it in NetBox",
+    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it in NetBox",
+    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it in NetBox",
+    "vm nas-proxy (homelab 215): in NetBox but no longer on Proxmox; flagged 'Not on Proxmox', delete it in NetBox if it is really gone"
+   ],
+   "only before": [
+    "retired record still in NetBox: dcim/devices {'name': 'pbs'} (The backup server is a VM on TrueNAS, not a device); remove it with `make netbox-prune`",
+    "retired record still in NetBox: dcim/manufacturers {'slug': 'unknown'} (No device type uses it); remove it with `make netbox-prune`",
+    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it with `make netbox-prune`",
+    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it with `make netbox-prune`",
+    "vm nas-proxy (homelab 215): in NetBox but no longer on Proxmox; flagged 'Not on Proxmox', delete it in NetBox"
+   ]
+  }
+ },
+ "two/plan-stale": {
+  "review": {
+   "lines in common, other order": true,
+   "only after": [
+    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it in NetBox",
+    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it in NetBox",
+    "vm nas-proxy (homelab 215): in NetBox but no longer on Proxmox; flagged 'Not on Proxmox', delete it in NetBox if it is really gone"
+   ],
+   "only before": [
+    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it with `make netbox-prune`",
+    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it with `make netbox-prune`",
+    "vm nas-proxy (homelab 215): in NetBox but no longer on Proxmox; flagged 'Not on Proxmox', delete it in NetBox"
+   ]
+  }
+ },
+ "two/plan-stranger": {
+  "review": {
+   "lines in common, other order": true,
+   "only after": [
+    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it in NetBox",
+    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it in NetBox"
+   ],
+   "only before": [
+    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it with `make netbox-prune`",
+    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it with `make netbox-prune`"
+   ]
+  }
+ },
+ "two/plan-vanished-again": {
+  "review": {
+   "lines in common, other order": true,
+   "only after": [
+    "address 192.168.0.20/24: VM dns-01 is not defined",
+    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it in NetBox",
+    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it in NetBox",
+    "vm desktop (homelab 501): in NetBox but no longer on Proxmox; flagged 'Not on Proxmox', delete it in NetBox if it is really gone",
+    "vm old-monitoring (homelab 208): in NetBox but no longer on Proxmox; flagged 'Not on Proxmox', delete it in NetBox if it is really gone",
+    "vm print-server (homelab 203): in NetBox but no longer on Proxmox; flagged 'Not on Proxmox', delete it in NetBox if it is really gone"
+   ],
+   "only before": [
+    "address 192.168.0.20/24: VM dns-01 is not defined by any root",
+    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it with `make netbox-prune`",
+    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it with `make netbox-prune`",
+    "vm desktop (homelab 501): in NetBox but no longer on Proxmox; flagged 'Not on Proxmox', delete it in NetBox",
+    "vm old-monitoring (homelab 208): in NetBox but no longer on Proxmox; flagged 'Not on Proxmox', delete it in NetBox",
+    "vm print-server (homelab 203): in NetBox but no longer on Proxmox; flagged 'Not on Proxmox', delete it in NetBox"
+   ]
+  }
+ },
+ "two/plan-without-overlay": {
+  "review": {
+   "lines in common, other order": true,
+   "only after": [
+    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it in NetBox",
+    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it in NetBox"
+   ],
+   "only before": [
+    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it with `make netbox-prune`",
+    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it with `make netbox-prune`"
+   ]
+  }
+ },
+ "two/state-after-apply": {
+  "extras/custom-fields": {
+   "only after": [
+    "{\"description\": \"The infrastructure code that defines the machine\", \"id\": \"extras/custom-fields[defined_in]\", \"label\": \"Defined in\", \"name\": \"defined_in\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"url\"}"
+   ],
+   "only before": [
+    "{\"description\": \"The OpenTofu root of this repository that defines the machine\", \"id\": \"extras/custom-fields[defined_in]\", \"label\": \"Defined in\", \"name\": \"defined_in\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"url\"}"
+   ]
+  }
+ },
+ "two/state-after-edits": {
+  "extras/custom-fields": {
+   "only after": [
+    "{\"description\": \"The infrastructure code that defines the machine\", \"id\": \"extras/custom-fields[defined_in]\", \"label\": \"Defined in\", \"name\": \"defined_in\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"url\"}"
+   ],
+   "only before": [
+    "{\"description\": \"The OpenTofu root of this repository that defines the machine\", \"id\": \"extras/custom-fields[defined_in]\", \"label\": \"Defined in\", \"name\": \"defined_in\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"url\"}"
+   ]
+  }
+ },
+ "two/state-final": {
+  "extras/custom-fields": {
+   "only after": [
+    "{\"description\": \"The infrastructure code that defines the machine\", \"id\": \"extras/custom-fields[defined_in]\", \"label\": \"Defined in\", \"name\": \"defined_in\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"url\"}"
+   ],
+   "only before": [
+    "{\"description\": \"The OpenTofu root of this repository that defines the machine\", \"id\": \"extras/custom-fields[defined_in]\", \"label\": \"Defined in\", \"name\": \"defined_in\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"url\"}"
+   ]
+  }
+ },
+ "two/state-vanished": {
+  "extras/custom-fields": {
+   "only after": [
+    "{\"description\": \"The infrastructure code that defines the machine\", \"id\": \"extras/custom-fields[defined_in]\", \"label\": \"Defined in\", \"name\": \"defined_in\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"url\"}"
+   ],
+   "only before": [
+    "{\"description\": \"The OpenTofu root of this repository that defines the machine\", \"id\": \"extras/custom-fields[defined_in]\", \"label\": \"Defined in\", \"name\": \"defined_in\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"url\"}"
+   ]
+  }
+ }
+}
