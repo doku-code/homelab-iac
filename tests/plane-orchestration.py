@@ -248,15 +248,35 @@ def test_events():
     result, out = w.event("integrate", "TASK-907", "--evidence", "published 0.2.0")
     assert out["status"] == "applied" and w.item("TASK-907")["state"] == "Integration / Operational Verification"
 
-    # release: the label goes, the state follows Git (TASK-907 is planned and free in Git: Ready).
+    # release from an event state: the label goes, the state follows Git when Git derives a planning state
+    # (TASK-907 is planned and free in Git: Ready).
     result, out = w.event("release", "TASK-907", "--agent", "task-907-w")
     assert out["status"] == "applied" and w.item("TASK-907")["state"] == "Ready"
     assert not any(lb.startswith("agent:") for lb in w.item("TASK-907")["labels"])
-    # release after a person cancelled: only the label goes.
+    assert "The state follows Git: Ready (was Integration / Operational Verification)" in w.item("TASK-907")["comments"][-1]["text"]
+    # release after a person cancelled, or after Done: only the label goes, the state stays.
+    for final in ("Cancelled", "Done"):
+        w.event("assign", "TASK-904", "--agent", "w4")
+        w.edit(lambda s, final=final: s["items"]["TASK-904"].update(state=final))
+        result, out = w.event("release", "TASK-904", "--agent", "w4")
+        assert result.returncode == 0 and out["status"] == "applied", (final, result.stderr)
+        assert w.item("TASK-904")["state"] == final and "agent:w4" not in w.item("TASK-904")["labels"], final
+        w.edit(lambda s: s["items"]["TASK-904"].update(state="Ready"))
+    # release never overwrites a planning state a person chose (Backlog stays, though Git derives Ready).
     w.event("assign", "TASK-904", "--agent", "w4")
-    w.edit(lambda s: s["items"]["TASK-904"].update(state="Cancelled"))
+    w.edit(lambda s: s["items"]["TASK-904"].update(state="Backlog"))
     result, out = w.event("release", "TASK-904", "--agent", "w4")
-    assert result.returncode == 0 and w.item("TASK-904")["state"] == "Cancelled" and "agent:w4" not in w.item("TASK-904")["labels"]
+    assert out["status"] == "applied" and w.item("TASK-904")["state"] == "Backlog" and "agent:w4" not in w.item("TASK-904")["labels"]
+    # release never targets Done: TASK-902 is completed in Git; from Review only the label goes.
+    w.edit(lambda s: s["items"]["TASK-902"].update(state="Review") or s["items"]["TASK-902"]["labels"].append("agent:w2"))
+    result, out = w.event("release", "TASK-902", "--agent", "w2")
+    assert out["status"] == "applied" and w.item("TASK-902")["state"] == "Review" and "agent:w2" not in w.item("TASK-902")["labels"]
+    # The state moves between the read and the write (the guard is the event state read): only the label goes.
+    w.edit(lambda s: s["items"]["TASK-904"].update(state="Implementation") or s["items"]["TASK-904"]["labels"].append("agent:w5"))
+    w.edit(lambda s: s["race"].append("TASK-904"))
+    result, out = w.event("release", "TASK-904", "--agent", "w5")
+    assert out["status"] == "applied" and "agent:w5" not in w.item("TASK-904")["labels"], result.stderr
+    w.edit(lambda s: s["items"]["TASK-904"].update(state="Ready"))
 
     # blocked without --agent removes every agent label and frees the slot.
     w.edit(lambda s: s["items"]["TASK-901"]["labels"].extend(["agent:a1", "agent:a2"]))

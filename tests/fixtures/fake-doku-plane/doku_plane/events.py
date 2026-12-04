@@ -49,8 +49,8 @@ def transition(api, project_id, external_source, external_id, *, to_state, expec
             save(store)
             return EventResult("conflict", before, before, f"the item already carries {', '.join(held)}; nothing written")
     if expect_states is not None and item["state"] not in expect_states:
-        save(store)
-        return EventResult("conflict", before, None, f"state is {item['state']!r}, expected one of {expect_states}")
+        save(store)  # 0.2.0: a conflict reports after = before
+        return EventResult("conflict", before, before, f"state is {item['state']!r}, expected one of {expect_states}")
     if external_id in store["race"]:  # a person edits the item between our read and our write
         store["race"].remove(external_id)
         store["clock"] += 1

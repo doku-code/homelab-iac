@@ -9,7 +9,7 @@ Lead only (holds the Plane key through doku-secrets):
   plane-task.py integrate TASK-x --evidence TEXT                        → Integration / Operational Verification
   plane-task.py blocked   TASK-x --reason TEXT [--waiting-on TASK-y|operator] [--agent SLUG]
                                                                         → Blocked / Waiting for Approval, agent label(s) removed
-  plane-task.py release   TASK-x --agent SLUG                           − agent:SLUG; the state follows Git
+  plane-task.py release   TASK-x --agent SLUG                           − agent:SLUG; an event state follows Git
   plane-task.py done      TASK-x                                        → Done, only if Git backs it
   plane-task.py message   TASK-x --text TEXT                            a lead message to the item's worker (comment)
   plane-task.py replay                                                  send the queued events
@@ -72,6 +72,8 @@ ALL_STATES = [s["name"] for s in ps.STATES]
 # The broker's mark for a worker's ready-for-review report: the state moves to Review only through `review`,
 # after the lead has verified (docs/guides/plane.md "Worker operations").
 READY_LABEL = plane_broker.READY_LABEL
+# The planning states release may move an item to (from an event state only); never Done or Cancelled.
+PLANNING_STATES = (ps.BACKLOG, ps.READY, ps.BLOCKED)
 EVENTS = ("assign", "review", "ci", "integrate", "blocked", "release", "done", "message")
 LEAD_COMMANDS = ("broker", "refresh", "promote")
 WORKER_COMMANDS = ("mine", "backlog", "show", "comments", "inbox", "report")
@@ -145,10 +147,9 @@ def build_spec(args: argparse.Namespace, root: Path) -> dict:
         else:
             spec.update(remove_labels=[READY_LABEL], remove_label_prefix="agent:")
     elif args.event == "release":
-        derived = ps.state_of(task, statuses)
-        spec.update(to_state=derived, expect_states=[s for s in ALL_STATES if s not in (ps.DONE, ps.CANCELLED)],
-                    remove_labels=[f"agent:{agent}", READY_LABEL], release=True,
-                    comment=f"Agent `{agent}` released; the state follows Git ({derived}).")
+        # Only the label is certain; the state is decided against Plane's current state in run_spec.
+        spec.update(to_state=None, expect_states=None, remove_labels=[f"agent:{agent}", READY_LABEL], release=True,
+                    derived=ps.state_of(task, statuses), comment=f"Agent `{agent}` released.")
     elif args.event == "message":
         text = plane_broker.clean(args.text).strip()
         if not text or len(text) > plane_broker.MAX_TEXT:
@@ -178,12 +179,14 @@ def run_spec(session, spec: dict, *, dry_run: bool, board: list | None = None) -
     kwargs = dict(to_state=spec["to_state"], expect_states=spec["expect_states"], add_labels=spec["add_labels"],
                   remove_labels=remove, comment=spec["comment"], event_key=spec["event_key"], dry_run=dry_run,
                   exclusive_label_prefix=spec.get("exclusive_label_prefix"))
+    if spec.get("release"):
+        kwargs.update(release_move(session, spec, board))
     result = plane_api.transition(session, ps.SOURCE, spec["task"], **kwargs)
     before = result.get("before") or {}
-    if result["status"] == "conflict" and spec.get("release") and before.get("state") in (ps.DONE, ps.CANCELLED) \
-            and not result.get("after"):
-        # Released after Done or Cancelled: only the label goes, the state stays.
-        kwargs.update(to_state=before["state"], expect_states=[before["state"]])
+    if result["status"] == "conflict" and spec.get("release") and kwargs["to_state"] is not None:
+        # The state moved since it was read (a person, another event): it is theirs now; only the label goes.
+        # Nothing was written, so the same event key is used.
+        kwargs.update(to_state=None, expect_states=None, comment=spec["comment"])
         result = plane_api.transition(session, ps.SOURCE, spec["task"], **kwargs)
         before = result.get("before") or {}
     if result["status"] == "conflict" and before.get("state") == spec["to_state"] \
@@ -192,6 +195,21 @@ def run_spec(session, spec: dict, *, dry_run: bool, board: list | None = None) -
         result = {**result, "status": "unchanged", "detail": "already in the requested state"}
     result["exit"] = {"applied": EXIT_OK, "unchanged": EXIT_OK, "conflict": EXIT_CONFLICT}.get(result["status"], EXIT_REFUSED)
     return result
+
+
+def release_move(session, spec: dict, board: list | None) -> dict:
+    """The state part of a release. The label always goes; the state moves only from an event state (the agent's
+    work) to the planning state Git derives (Backlog, Ready, Blocked), guarded by that event state. Done,
+    Cancelled and a planning state (a person's decision, or the sync's) are never overwritten, and Done is never a
+    target. A queued release from before this rule (no `derived`) only removes the label."""
+    board = board if board is not None else plane_api.read_board(session, ps.SOURCE, ready_state=ps.READY)
+    item = next((i for i in board if i["external_id"] == spec["task"]), None)
+    current, derived = (item or {}).get("state"), spec.get("derived")
+    if current in ps.EVENT_STATES and derived in PLANNING_STATES:
+        return {"to_state": derived, "expect_states": [current],
+                "comment": f"{spec['comment']} The state follows Git: {derived} (was {current})."}
+    return {"to_state": None, "expect_states": None,
+            "comment": f"{spec['comment']} The state stays {current}." if current else spec["comment"]}
 
 
 @contextlib.contextmanager

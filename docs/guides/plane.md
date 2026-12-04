@@ -378,7 +378,7 @@ key from `/plane` when it is not in the environment.
 | `ci --pr REF --sha SHA` | Implementation, Review | Waiting for CI, comment |
 | `integrate --evidence TEXT` | Review, Waiting for CI | Integration / Operational Verification |
 | `blocked --reason TEXT [--waiting-on X] [--agent S]` | any but Done, Cancelled | Blocked / Waiting for Approval; the agent label (every `agent:` label without `--agent`) removed, the slot is free |
-| `release --agent S` | any but Done, Cancelled | `agent:S` removed, the state Git derives; after Done or Cancelled only the label goes |
+| `release --agent S` | any | `agent:S` (and `worker:ready`) removed. The state moves only from an event state to the planning state Git derives (Backlog, Ready or Blocked), guarded by the event state read; Done, Cancelled and a planning state stay, Done is never a target, and if the state moved meanwhile only the label goes |
 | `done` | any but Cancelled | Done with an evidence comment; refused (exit 3) unless the Git task is completed and `harness check` is clean |
 | `message --text TEXT` | any | a lead message on the item (marker `doku-plane:lead`), delivered to its worker as an instruction |
 | `replay` | | sends the queued events |
