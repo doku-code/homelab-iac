@@ -26,16 +26,17 @@ verification_commands: []
 evidence: []
 program:
   repo: Homelab/homelab-iac
-  stage: review
-  agent: task-058c-orchestrator (claude-worker session pending)
+  stage: implementation
+  agent: packages B and C done; package A (OpenTofu root) next
   workspace: /srv/agent-work/task-058c-orchestrator
   branch: task/task-058c-orchestrator
   pr: ''
   ci: none
   artifacts: []
   blockers:
-  - TASK-057 must ship modules/headless-vm-disposable (headless-vm has a literal prevent_destroy)
-  - doku-netbox lease acquire|release and allocation-check --plan-json (TASK-061)
+  - 'package A (terraform/stacks/disposable-vm) consumes doku-tofu-modules: needs the organization visibility decision so credential-free validation CI can fetch it'
+  - doku-netbox 0.2.0 and doku-secrets 0.1.0 releases wait for the publishing bot
+  - 'first live run (up/down on pve-lab) after package A: confirm doku-netbox field names and expiry behaviour against the real service'
   authorization: 'granted 2026-12-04: ADR-021 (disposable sandbox resources)'
 ---
 
@@ -101,7 +102,8 @@ Commands are fixed when the work is assigned; the release and consumer checks ar
 |-------|--------|-----------------------------------|------|
 | Slots free (read-only) | VMIDs 900–909 absent from the cluster resources; pfSense DHCP pool .100–.199 and no static mapping in .240/29; .241–.244 do not answer; NetBox has no address in .240/29 and no `lab-disp` record; Debian 13 cloud image present in pve-lab `local:import` | Proxmox API, pfSense configuration, NetBox read token | 2026-12-04 |
 | Package B (slots, edge, monitoring) | 1f75c72 edge sources += 192.168.0.240/29 (used only by the metrics and logs write routes); af10703 `alloy_agent_external_labels` (rendering unchanged without it), HostSilent skips lifecycle="disposable"; 90e0f73 NetBox prefix, role and four reserved slot addresses. Verified as claude-worker: tests edge, observability, netbox and 6 others pass, check-quality, harness check, gitleaks on history clean. Not applied live yet (edge-configure and NetBox sync come with the first run) | integrate/task-058b | 2026-12-04 |
-| Packages A (root) and C (orchestrator) | not verified | | |
+| Package C (orchestrator) | scripts/disposable-vm.py, configure-disposable-vm.yml, Make section disposable-vm-up/down/list/check (approval and owner required, inputs only as checked environment variables), tests with 12 create-side and 6 delete-side plan-guard fixtures (exact reasons), fake Proxmox and fake doku-netbox, guide. Independent safety review: no blocker (no path destroys anything outside the leased slot; strict plan guard; plan SHA256 re-checked before apply), 5 should-fix and 4 nits, all closed and re-reviewed; added: lease confirmation with `doku-netbox lease show` right before every apply (create needs leased, destroy accepts leased or expired with our lease id). Verified as claude-worker: 10 offline tests, every playbook syntax check, check-quality, harness check, docs maps, gitleaks history scan clean. Not run live (needs package A) | integrate/task-058c | 2026-12-04 |
+| Package A (root) | not verified | | |
 
 ## Completion summary
 
