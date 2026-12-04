@@ -69,6 +69,7 @@ The table lists paths, never values.
 | `/plane` | `make plane-deploy`, `make plane-secrets` |
 | `/postgresql` | `make authentik-deploy`, `make media-configure`, `make netbox-deploy`, `make observability-configure`, `make phase-configure`, `make plane-deploy`, `make plane-secrets`, `make postgresql-configure`, `make postgresql-upgrade`, `make vaultwarden-configure`, `make wiki-deploy`, `make windmill-deploy` |
 | `/pve-management` | `make home-assistant-apply`, `make home-assistant-plan`, `make netbox-autosync`, `make netbox-discover` |
+| `/renovate` | `make renovate-deploy`, `make renovate-secret` |
 | `/switch` | `make observability-agents` |
 | `/truenas` | `make observability-deploy`, `make truenas-apply`, `make truenas-plan` |
 | `/wiki` | `make wiki-configure`, `make wiki-deploy`, `make wiki-sync` |

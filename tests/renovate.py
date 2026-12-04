@@ -1,0 +1,250 @@
+#!/usr/bin/env python3
+"""Renovate on k3s (TASK-054): render services/renovate and check the CronJob (one run at a time, no retry, no
+Kubernetes credentials, image pinned by digest), the global configuration (Forgejo, explicit repositories,
+onboarding through the shared preset, nothing executed, only Forgejo named as internal host, no secret value),
+the Argo CD application, the Make guards, and homelab-iac's own renovate.json (OpenTofu registry for the
+OpenTofu roots, legacy Terraform roots disabled, annotated Ansible pins that the regex manager reads).
+Nothing anywhere may turn on automerge.
+
+Needs `kubectl` (for kustomize); `node`, when present, also evaluates config.js. No cluster or network access.
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+DIR = ROOT / "services/renovate"
+REPOSITORIES = ["Homelab/homelab-iac", "doku-automation/doku-secrets-sdk", "doku-automation/doku-netbox-sdk",
+                "doku-platform/renovate-config"]
+# Pinned to a tag: a commit to the presets repository cannot change every repository at once (review-054).
+PRESET = "local>doku-platform/renovate-config#v1.0.0"
+FORGEJO = "git.doku-lab.net"
+
+
+def render():
+    return [d for d in yaml.safe_load_all(subprocess.check_output(["kubectl", "kustomize", str(DIR)], text=True)) if d]
+
+
+def automerge_free(value, where):
+    """No key named like automerge may be true, at any depth."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            assert not ("automerge" in key.lower() and item not in (False, None)), f"{where}: {key} = {item}"
+            automerge_free(item, where)
+    elif isinstance(value, list):
+        for item in value:
+            automerge_free(item, where)
+
+
+def cronjob():
+    objects = render()
+    assert sorted(o["kind"] for o in objects) == ["ConfigMap", "CronJob", "Namespace"], [o["kind"] for o in objects]
+    assert all(o["metadata"].get("namespace") == "renovate" for o in objects if o["kind"] != "Namespace")
+    assert "Secret" not in [o["kind"] for o in objects], "the token Secret is written by make renovate-deploy"
+    (job,) = [o for o in objects if o["kind"] == "CronJob"]
+    spec = job["spec"]
+    assert spec["concurrencyPolicy"] == "Forbid", "never two runs at once"
+    assert re.fullmatch(r"\d+ \*/\d+ \* \* \*", spec["schedule"]), spec["schedule"]
+    run = spec["jobTemplate"]["spec"]
+    assert run["backoffLimit"] == 0 and run["activeDeadlineSeconds"] == 3600, "one attempt, at most an hour"
+    pod = run["template"]["spec"]
+    assert pod["restartPolicy"] == "Never"
+    assert pod["automountServiceAccountToken"] is False, "Renovate needs no Kubernetes API"
+    assert "serviceAccountName" not in pod and "hostNetwork" not in pod
+    assert pod["securityContext"]["runAsNonRoot"] is True and pod["securityContext"]["runAsUser"] != 0
+    (container,) = pod["containers"]
+    assert re.fullmatch(r"ghcr\.io/renovatebot/renovate:\d+\.\d+\.\d+@sha256:[0-9a-f]{64}", container["image"]), \
+        "the image is pinned by version and digest"
+    security = container["securityContext"]
+    assert security["allowPrivilegeEscalation"] is False and security["capabilities"] == {"drop": ["ALL"]}
+    assert not security.get("privileged")
+    resources = container["resources"]
+    assert resources["requests"]["cpu"] and resources["requests"]["memory"] and resources["limits"]["memory"]
+    env = {e["name"]: e["value"] for e in container["env"]}
+    assert env["LOG_FORMAT"] == "json"
+    assert container["envFrom"] == [{"secretRef": {"name": "renovate-token"}}], "the token comes only from the Secret"
+    assert not any("TOKEN" in name or "PASSWORD" in name for name in env), "no credential as a plain value"
+    mounts = {m["name"]: m["mountPath"] for m in container["volumeMounts"]}
+    volumes = {v["name"]: v for v in pod["volumes"]}
+    assert set(mounts) == set(volumes) == {"config", "work"}
+    assert volumes["config"]["configMap"]["name"] == "renovate-config"
+    assert env["RENOVATE_CONFIG_FILE"] == f"{mounts['config']}/config.js"
+    assert "emptyDir" in volumes["work"], "the cache lives with the pod; no host path, no Docker socket"
+    assert not any("hostPath" in v or "persistentVolumeClaim" in v for v in volumes.values())
+    (config,) = [o for o in objects if o["kind"] == "ConfigMap"]
+    assert config["metadata"]["name"] == "renovate-config" and set(config["data"]) == {"config.js"}
+    assert config["data"]["config.js"] == (DIR / "config.js").read_text()
+    automerge_free(objects, "services/renovate")
+    return mounts["work"]
+
+
+def evaluated_config():
+    """config.js as Renovate reads it, when node is available (synthetic token)."""
+    if not shutil.which("node"):
+        return None
+    script = "process.stdout.write(JSON.stringify(require(process.argv[1])))"
+    out = subprocess.check_output(["node", "-e", script, str(DIR / "config.js")], text=True,
+                                  env={**os.environ, "RENOVATE_TOKEN": "synthetic-test-token"})
+    return json.loads(out)
+
+
+def global_config(work):
+    text = (DIR / "config.js").read_text()
+    # No secret value: the token is read from the environment only.
+    assert text.count("process.env.") == 1 and "process.env.RENOVATE_TOKEN" in text
+    assert not re.search(r"\b[0-9a-f]{40}\b", text) and "password: '" not in text and "token: '" not in text
+    assert "automerge" not in text.lower()
+    assert "platform: 'forgejo'" in text and "endpoint: `https://${forgejo}/api/v1/`" in text
+    assert f"const forgejo = '{FORGEJO}';" in text
+    config = evaluated_config()
+    if config is None:  # without node: the literal parts that matter
+        listed = re.search(r"repositories: \[(.*?)\]", text, re.S).group(1)
+        assert re.findall(r"'([^']+)'", listed) == REPOSITORIES
+        for literal in ("autodiscover: false", "onboarding: true", "requireConfig: 'required'", "allowedCommands: []",
+                        "repositoryCache: 'enabled'", f"extends: ['{PRESET}']"):
+            assert literal in text, literal
+        print("note: node not found, config.js checked textually")
+        return
+    assert config["platform"] == "forgejo" and config["endpoint"] == f"https://{FORGEJO}/api/v1/"
+    assert config["autodiscover"] is False and config["repositories"] == REPOSITORIES, "explicit onboarding only"
+    assert config["onboarding"] is True and config["requireConfig"] == "required"
+    assert config["onboardingConfig"]["extends"] == [PRESET]
+    assert config["allowedCommands"] == [], "nothing from a repository is executed"
+    assert config["repositoryCache"] == "enabled" and config["cacheDir"].startswith(work + "/")
+    assert re.fullmatch(r"doku-renovate <[^<>\s]+@[^<>\s]+>", config["gitAuthor"])
+    rules = config["hostRules"]
+    assert {r["hostType"] for r in rules} == {"forgejo", "pypi", "docker"}
+    for rule in rules:
+        assert FORGEJO in rule["matchHost"] and rule["allowInternal"] is True, "Forgejo is the only internal host"
+        assert "synthetic-test-token" in (rule.get("token"), rule.get("password")), rule["hostType"]
+    automerge_free(config, "config.js")
+
+
+def application():
+    (app,) = [d for d in yaml.safe_load_all((ROOT / "services/argocd/apps/renovate.yaml").read_text()) if d]
+    spec = app["spec"]
+    assert spec["project"] == "platform" and spec["destination"]["namespace"] == "renovate"
+    assert [s["path"] for s in spec["sources"]] == ["services/renovate"]
+    assert spec["syncPolicy"]["automated"] == {"prune": False, "selfHeal": True}
+    projects = {d["metadata"]["name"]: d for d in yaml.safe_load_all((ROOT / "services/argocd/access.yaml").read_text())
+                if d and d["kind"] == "AppProject"}
+    assert {"server": "https://kubernetes.default.svc", "namespace": "renovate"} in projects["platform"]["spec"]["destinations"]
+
+
+def make_guards():
+    make = (ROOT / "Makefile").read_text()
+    env = {k: v for k, v in os.environ.items() if not k.startswith("RENOVATE_")}
+    for target, guard in (("renovate-secret", "RENOVATE_SECRET_APPROVED"), ("renovate-deploy", "RENOVATE_DEPLOY_APPROVED")):
+        recipe = re.search(rf"^{target}:.*?(?=^\S)", make, re.M | re.S).group(0)
+        assert recipe.split("\n")[1].startswith(f'\t@test "$({guard})" = yes'), f"{target}: the guard comes first"
+        refused = subprocess.run(["make", "-C", str(ROOT), target], capture_output=True, text=True, env=env)
+        assert refused.returncode != 0 and "Approve" in refused.stderr + refused.stdout, target
+    secret = re.search(r"^renovate-secret:.*?(?=^\S)", make, re.M | re.S).group(0)
+    assert "scripts/secrets.py run /renovate --" in secret and "--dry-run=client -o yaml" in secret
+    assert not re.search(r"echo[^;|]*\$\$\{?(RENOVATE_TOKEN|GITHUB_COM_TOKEN)", secret), "the token is never printed"
+    assert "renovate-secret RENOVATE_SECRET_APPROVED=yes" in make
+
+
+def lock_registries():
+    tofu, legacy = [], []
+    for lock in sorted([*ROOT.glob("terraform/stacks/*/.terraform.lock.hcl"), *ROOT.glob("terraform/examples/*/.terraform.lock.hcl")]):
+        root = lock.parent.relative_to(ROOT).as_posix() + "/**"
+        text = lock.read_text()
+        assert ("registry.opentofu.org" in text) != ("registry.terraform.io" in text), f"{root}: one registry per root"
+        (tofu if "registry.opentofu.org" in text else legacy).append(root)
+    return tofu, legacy
+
+
+def js_to_python_regex(pattern):
+    return re.sub(r"\(\?<([a-zA-Z]+)>", r"(?P<\1>", pattern)
+
+
+def repository_config():
+    config = json.loads((ROOT / "renovate.json").read_text())
+    assert config["extends"] == [PRESET], "the shared presets, nothing else"
+    automerge_free(config, "renovate.json")
+    # Argo CD applications: the pattern covers every file of services/argocd/apps.
+    (pattern,) = config["argocd"]["managerFilePatterns"]
+    apps = re.compile(pattern.strip("/"))
+    assert all(apps.search(p.relative_to(ROOT).as_posix()) for p in (ROOT / "services/argocd/apps").glob("*.yaml"))
+
+    # Plain manifests (the Renovate image itself among them): kubernetes manager, not the files of other managers.
+    (pattern,) = config["kubernetes"]["managerFilePatterns"]
+    manifests = re.compile(pattern.strip("/"))
+    assert manifests.search("services/renovate/cronjob.yaml") and manifests.search("services/homepage/deployment.yaml")
+    assert not manifests.search("services/monitoring/compose.yml"), "Compose files belong to docker-compose"
+    (owned,) = [r for r in config["packageRules"] if r.get("matchManagers") == ["kubernetes"]]
+    assert owned["enabled"] is False and set(owned["matchFileNames"]) == {"services/argocd/apps/**", "**/values.yaml"}, \
+        "Argo CD applications and Helm values belong to the argocd and helm-values managers"
+
+    rules = config["packageRules"]
+    tofu, legacy = lock_registries()
+    (registry,) = [r for r in rules if r.get("registryUrls")]
+    assert registry["registryUrls"] == ["https://registry.opentofu.org"]
+    assert registry["matchDatasources"] == ["terraform-provider", "terraform-module"]
+    assert sorted(registry["matchFileNames"]) == sorted(tofu), "every OpenTofu root, no legacy root, not the shared module"
+    disabled = [r for r in rules if r.get("enabled") is False]
+    (legacy_rule,) = [r for r in disabled if r.get("matchFileNames") and r["matchFileNames"][0].startswith("terraform/stacks/")
+                      and not r.get("matchPackageNames")]
+    assert sorted(legacy_rule["matchFileNames"]) == sorted(legacy), "every legacy Terraform root is left alone"
+    # The shared module pins the provider exactly and is used by legacy roots too: Renovate leaves it, and the
+    # provider of every OpenTofu root that uses it (it moves with the module, TASK-057).
+    (module,) = [r for r in disabled if r.get("matchFileNames") == ["terraform/modules/**"]]
+    assert rules.index(module) > rules.index(registry), "the module rule wins over the registry rule"
+    uses_module = re.compile(r'^\s*source\s*=\s*"[./]*modules/headless-vm"', re.M)
+    consumers = sorted(root for root in tofu
+                       if any(uses_module.search(tf.read_text()) for tf in (ROOT / root[:-3]).glob("*.tf")))
+    (held,) = [r for r in disabled if r.get("matchPackageNames") == ["bpg/proxmox"]]
+    assert sorted(held["matchFileNames"]) == consumers and consumers, "every OpenTofu root using the shared module"
+    (group,) = [r for r in rules if r.get("groupName") == "bpg/proxmox provider"]
+    assert rules.index(held) > rules.index(group) and "terraform/modules/**" not in group["matchFileNames"]
+    assert any(r.get("matchDepTypes") == ["required_version"] for r in disabled), "engine ranges are not Terraform releases"
+    (infisical,) = [r for r in disabled if r.get("matchPackageNames") and not r.get("matchFileNames")]
+    names = re.compile(infisical["matchPackageNames"][0].strip("/"))
+    assert names.search("infisicalsdk") and names.search("infisical.vault") and not names.search("ansible.posix")
+    assert rules.index(legacy_rule) > rules.index(registry), "the legacy rule wins over the registry rule"
+
+    # Ansible pins: every annotation is read by the regex manager, with the variable right below it.
+    (manager,) = config["customManagers"]
+    files = re.compile("|".join(p.strip("/") for p in manager["managerFilePatterns"]))
+    (match,) = manager["matchStrings"]
+    match = re.compile(js_to_python_regex(match))
+    found = {}
+    for path in sorted(ROOT.glob("ansible/**/*.yml")):
+        relative = path.relative_to(ROOT).as_posix()
+        text = path.read_text()
+        annotations = text.count("# renovate:")
+        if not annotations:
+            continue
+        assert files.search(relative), f"{relative}: annotated but not read by the manager"
+        deps = [m.groupdict() for m in match.finditer(text)]
+        assert len(deps) == annotations, f"{relative}: every annotation sits right above its variable"
+        for dep in deps:
+            assert dep["datasource"] in ("github-releases", "docker"), dep
+            found.setdefault(dep["depName"], set()).add(dep["currentValue"])
+    for name in ("k3s-io/k3s", "opentofu/opentofu", "traefik/traefik", "ghcr.io/goauthentik/server"):
+        assert name in found, f"{name}: pin not annotated"
+    assert len(found["k3s-io/k3s"]) == 1, "both k3s pins move together (tests/k3s-cluster.py)"
+    (notes,) = [r for r in rules if r.get("matchManagers") == ["custom.regex"]]
+    assert notes["pinDigests"] is False, "the annotated pins have no digest"
+    assert "no CI" in notes["prBodyNotes"][0] and "-check" in notes["prBodyNotes"][0], "the reviewer runs the offline check"
+
+
+def main():
+    work = cronjob()
+    global_config(work)
+    application()
+    make_guards()
+    repository_config()
+    print("PASS: Renovate CronJob (Forbid, no retry, no automount, digest-pinned image, token from the Secret only), "
+          "explicit repositories onboarded through the shared preset, Forgejo the only internal host, guarded Make "
+          "targets, OpenTofu roots on the OpenTofu registry, legacy roots disabled, annotated Ansible pins, no automerge")
+
+
+if __name__ == "__main__":
+    main()

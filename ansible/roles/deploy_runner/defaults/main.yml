@@ -11,6 +11,7 @@ deploy_runner_name: "{{ inventory_hostname }}"
 deploy_runner_home: /var/lib/forgejo-runner
 deploy_runner_config: /etc/forgejo-runner/config.yml
 
+# renovate: datasource=github-releases depName=opentofu/opentofu extractVersion=^v(?<version>.+)$
 opentofu_version: "1.13.9"
 opentofu_sha256: bc44eb6b06446ba83bd4072114891987f590f66cca712737a7f1147c50c539ce
 

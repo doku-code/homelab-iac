@@ -1,6 +1,7 @@
 ---
 # Authentik under Docker Compose on its own VM (ADR-020). Same release as the chart it replaced; its
 # applications, clients and groups are the blueprints of services/authentik/blueprints (ADR-017).
+# renovate: datasource=docker depName=ghcr.io/goauthentik/server
 authentik_version: 2026.8.5
 authentik_directory: /opt/authentik
 authentik_port: 9000

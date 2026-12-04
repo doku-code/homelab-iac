@@ -28,7 +28,9 @@ session_status() {
   as_worker "claude agents --json --all" | python3 -c '
 import json, sys
 rows = [r for r in json.load(sys.stdin) if r.get("name") == sys.argv[1]]
-print(rows[-1].get("status", "") if rows else "")' "$1"
+status = lambda r: r.get("status") or ("busy" if r.get("state") == "working" else "waiting" if r.get("waitingFor") else "idle")
+active = [r for r in rows if status(r) in ("busy", "waiting")]
+print(status((active or rows)[-1]) if rows else "")' "$1"
 }
 session_id() {
   as_worker "claude agents --json --all" | python3 -c '
@@ -67,10 +69,11 @@ PY"
   send)
     slug=${1:?slug}; msg=${2:?message}; slug_ok "$slug"
     id=$(session_id "$slug"); [[ -n $id ]] || die "no session named $slug"
-    # Resuming a busy session starts a copy instead of delivering the message: only idle workers get follow-ups.
+    # A resumed background session is a new session: it keeps the worker's name so wait/logs find it. Resuming a busy
+    # session would run two copies at once: only idle workers get follow-ups.
     [[ $(session_status "$slug") != busy ]] || die "$slug is busy; send when it is idle (agent-worker.sh wait $slug)"
-    printf '%s\n' "$msg" | install -m 0660 /dev/stdin "$ROOT/.$slug.msg.md"
-    as_worker "cd '$ROOT/$slug' && claude --bg --resume '$id' \"\$(cat '$ROOT/.$slug.msg.md')\" </dev/null"
+    rm -f "$ROOT/.$slug.msg.md"; (umask 007; printf '%s\n' "$msg" > "$ROOT/.$slug.msg.md")
+    as_worker "cd '$ROOT/$slug' && claude --bg --name '$slug' --resume '$id' \"\$(cat '$ROOT/.$slug.msg.md')\" </dev/null"
     ;;
   list) as_worker "claude agents --json --all" ;;
   wait)  # wait <slug> [<seconds>]: return when the worker's session is no longer busy
@@ -87,7 +90,11 @@ PY"
     ;;
   fetch)
     slug=${1:?slug}; repo=${2:-.}; slug_ok "$slug"
-    git -C "$repo" fetch --quiet "$ROOT/$slug" "+task/$slug:refs/remotes/worker/$slug"
+    # A background session may commit in its own Claude worktree (branch worktree-<slug>) and a follow-up on
+    # task/<slug>: take the branch with the newest commit.
+    branch=$(git -C "$ROOT/$slug" for-each-ref --sort=-committerdate --count=1 --format='%(refname:short)' \
+             "refs/heads/task/$slug" "refs/heads/worktree-$slug")
+    git -C "$repo" fetch --quiet "$ROOT/$slug" "+$branch:refs/remotes/worker/$slug"
     git -C "$repo" log --oneline "HEAD..worker/$slug"
     ;;
   stop|remove)

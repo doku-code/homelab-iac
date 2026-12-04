@@ -1,0 +1,16 @@
+# What Argo CD applies for Renovate (services/argocd/apps/renovate.yaml, TASK-054): the namespace, the CronJob,
+# and config.js as a ConfigMap. The Secret renovate-token is not in Git: make renovate-deploy writes it.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - cronjob.yaml
+configMapGenerator:
+  - name: renovate-config
+    namespace: renovate
+    files:
+      - config.js
+generatorOptions:
+  # Stable name: nothing is pruned automatically, so hashed names would pile up. Every run is a new pod that
+  # reads the current file, so no restart is needed after a change.
+  disableNameSuffixHash: true

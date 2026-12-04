@@ -22,14 +22,16 @@ verification_commands: []
 evidence: []
 program:
   repo: doku-automation/doku-secrets-sdk
-  stage: implementation
+  stage: publication
   agent: task-050-secrets (claude-worker session 77ae1911)
   workspace: /srv/agent-work/task-050-secrets
-  branch: task/task-050-secrets
-  pr: ''
-  ci: none
+  branch: task/TASK-050-doku-secrets
+  pr: doku-automation/doku-secrets-sdk#1 (merged fast-forward, main d161b01)
+  ci: passed
   artifacts: []
-  blockers: []
+  blockers:
+  - 'publishing: release job needs PACKAGE_PUBLISH_USER/TOKEN of the bot doku-ci (operator: admin-scoped Forgejo access)'
+  - 'consumption: the organization is private, so homelab-iac validation CI (no credentials) cannot install from its registry (operator decision: organization visibility)'
   authorization: none
 ---
 
@@ -68,7 +70,12 @@ Commands are fixed when the work is assigned; the release and consumer checks ar
 
 | Check | Result | Reference (commit / output / doc) | Date |
 |-------|--------|-----------------------------------|------|
-| | not verified | | |
+| Worker result | 5 commits (aae854c): package, offline tests, CI and release workflows, README/AGENTS/CHANGELOG | branch `task/TASK-050-doku-secrets` | 2026-12-04 |
+| Lead verification (fresh clone, run as claude-worker) | `ruff check`, `ruff format --check` clean; `pytest`: 39 passed; `python -m build`: sdist and wheel 0.1.0 | | 2026-12-04 |
+| Independent review (review-050) | 2 blocking (secret echoed in input-line errors; checkout not pinned), 3 should-fix (twine beside test tools; any v* tag publishes; plaintext import file in /tmp), 4 nits; all fixed in c4d1060..d161b01 | review report | 2026-12-04 |
+| Lead re-verification (fresh clone, as claude-worker) | ruff clean; pytest 44 passed; build ok; a base64 token piped to `set` yields only "standard input line 1 is not KEY=VALUE" | | 2026-12-04 |
+| CI and merge | `ci / test` success on d161b01; PR #1 merged fast-forward; protected tags `v*` (doku-code only) | Forgejo | 2026-12-04 |
+| Publication and adoption | not verified | | |
 
 ## Completion summary
 

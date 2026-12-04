@@ -1698,6 +1698,37 @@ wiki-deploy:
 	$(call ARGOCD_WAIT,wiki)
 
 # ─────────────────────────────────────────────
+# Renovate (TASK-054): a CronJob in k3s that opens dependency update pull requests in the repositories listed in
+# services/renovate/config.js and never merges. Presets: doku-platform/renovate-config. Guide:
+# services/renovate/README.md.
+# ─────────────────────────────────────────────
+
+.PHONY: renovate-check renovate-secret renovate-deploy
+
+# Offline: renders services/renovate and checks the CronJob, the global configuration and renovate.json.
+renovate-check:
+	$(VENV)/bin/python tests/renovate.py
+
+# Writes the Secret renovate-token from the store (store path /renovate: RENOVATE_TOKEN, the token of the bot
+# doku-renovate; GITHUB_COM_TOKEN optional, read-only). Nothing is printed but the object's name.
+renovate-secret:
+	@test "$(RENOVATE_SECRET_APPROVED)" = yes || (echo "Approve writing the Renovate token Secret with RENOVATE_SECRET_APPROVED=yes" >&2; exit 1)
+	@kubectl --context doku-lab create namespace renovate --dry-run=client -o yaml | kubectl --context doku-lab apply -f - >/dev/null
+	@scripts/secrets.py run /renovate -- bash -c 'set -euo pipefail; \
+	  test -n "$${RENOVATE_TOKEN:-}" || { echo "RENOVATE_TOKEN is missing at store path /renovate" >&2; exit 1; }; \
+	  kubectl --context doku-lab -n renovate create secret generic renovate-token --dry-run=client -o yaml \
+	    --from-env-file=<(printf "RENOVATE_TOKEN=%s\n" "$$RENOVATE_TOKEN"; if [ -n "$${GITHUB_COM_TOKEN:-}" ]; then printf "GITHUB_COM_TOKEN=%s\n" "$$GITHUB_COM_TOKEN"; fi) \
+	    | kubectl --context doku-lab apply -f - >/dev/null; echo "secret/renovate-token applied"'
+
+# Writes the Secret (store path /renovate), then hands Renovate to Argo CD and waits until it is in sync. The
+# first run follows the schedule; to start one at once, see services/renovate/README.md.
+renovate-deploy:
+	@test "$(RENOVATE_DEPLOY_APPROVED)" = yes || (echo "Approve the Renovate deployment with RENOVATE_DEPLOY_APPROVED=yes" >&2; exit 1)
+	@$(MAKE) --no-print-directory renovate-secret RENOVATE_SECRET_APPROVED=yes
+	kubectl --context doku-lab apply -f services/argocd/apps/renovate.yaml
+	kubectl --context doku-lab -n argocd wait --timeout=900s --for=jsonpath='{.status.sync.status}'=Synced application/renovate
+
+# ─────────────────────────────────────────────
 # Vaultwarden, the password manager (TASK-032), in its own container outside k3s (ADR-020, TASK-044):
 # mgmt-vault-01, the publisher's pinned image under Podman, vault in the shared PostgreSQL. The edge proxy pair
 # serves https://vault.doku-lab.net (ansible/vars/edge.yml). Order of a first deployment:

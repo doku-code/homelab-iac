@@ -10340,6 +10340,18 @@
         "depends_on": [
           "TASK-049"
         ],
+        "related_implementations": [
+          "services/renovate/cronjob.yaml",
+          "services/renovate/config.js",
+          "services/renovate/kustomization.yaml",
+          "services/argocd/apps/renovate.yaml",
+          "renovate.json",
+          "Makefile"
+        ],
+        "related_tests": [
+          "tests/renovate.py",
+          "tests/argocd.py"
+        ],
         "milestone": [
           "M017"
         ]

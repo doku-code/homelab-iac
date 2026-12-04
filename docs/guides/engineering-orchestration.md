@@ -104,10 +104,15 @@ results, open points). It names the commit convention: Conventional Commits, no 
 `agent`, `workspace`, `branch` and `stage` in the task before `start`.
 
 - `start` launches `claude --bg --name <slug> --permission-mode auto` as the worker in its clone.
-- `send <slug> "<message>"` continues the worker's session with a follow-up (resume by session id).
-- `logs <slug>` shows recent output; `list` lists the worker's sessions with status (busy, idle).
-- To be told when a worker finishes, run a background `until` loop on `list` (one notification), never a
-  polling conversation.
+- `send <slug> "<message>"` continues an idle worker's session with a follow-up (a resumed background session is
+  a new session under the same name).
+- `logs <slug>` shows recent output; `list` lists the worker's sessions with status (busy, waiting, idle).
+- `wait <slug>` returns when the worker is idle (a `waiting` permission prompt is denied on its own in an
+  unattended session); run it in the background for one notification, never a polling conversation.
+- A background session may commit in its own Claude worktree (branch `worktree-<slug>`); `fetch` takes the newer
+  of that branch and `task/<slug>`.
+- Verify a worker's result as the worker (`sudo -n -u claude-worker`, fresh clone and environment), never by
+  running its code in the lead's session; homelab-iac changes are merged in a lead integration worktree first.
 ## Session recovery
 
 At the start of a resumed lead session (after compaction, a usage limit, a terminal or VM restart):
