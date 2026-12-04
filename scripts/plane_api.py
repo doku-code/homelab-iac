@@ -21,9 +21,12 @@ from __future__ import annotations
 import dataclasses
 import importlib
 import os
+import sys
+from pathlib import Path
 from typing import Any
 
-REQUIRED = (0, 2, 0)
+# 0.3.0: exclusive_label_prefix (assign), sync-state provenance (the guard), events that never raise.
+REQUIRED = (0, 3, 0)
 
 
 class Unreachable(RuntimeError):
@@ -45,10 +48,33 @@ def _version(text: str) -> tuple[int, ...]:
     return tuple(int("".join(c for c in part if c.isdigit()) or 0) for part in str(text).split(".")[:3])
 
 
+HERE = Path(__file__).resolve().parent
+
+
+def _import_without_scripts(name: str):
+    """Import a package with this directory off sys.path: every script here runs with scripts/ first on the path,
+    where scripts/secrets.py would shadow the standard library's `secrets` (doku-plane's broker imports it). A
+    `secrets` already taken from here is dropped first, so the package gets the standard library's."""
+    if name in sys.modules:
+        return sys.modules[name]
+    shadow = sys.modules.get("secrets")
+    if shadow is not None and Path(getattr(shadow, "__file__", "") or "/").resolve().parent == HERE:
+        del sys.modules["secrets"]
+    saved = list(sys.path)
+    sys.path[:] = [p for p in sys.path if Path(p or os.getcwd()).resolve() != HERE]
+    try:
+        importlib.import_module("secrets")
+        return importlib.import_module(name)
+    finally:
+        sys.path[:] = saved
+        if shadow is not None and "secrets" not in sys.modules:
+            sys.modules["secrets"] = shadow
+
+
 def sdk():
     """The doku_plane package, at least REQUIRED (the pinned version is requirements-doku.txt's)."""
     try:
-        module = importlib.import_module("doku_plane")
+        module = _import_without_scripts("doku_plane")
     except ImportError as error:
         raise PlaneFailure("doku-plane is not installed (make setup-controller)") from error
     installed = getattr(module, "__version__", "0")
@@ -129,7 +155,7 @@ def read_board(session: Session, external_source: str, *, ready_state: str) -> l
     """Every item of the external source as a plain dict, sorted by external id. `ready_rank` is the position in
     the SDK's assignment order (`ready()`: priority, active cycle, external id) for the assignable items, else None."""
     sdk()
-    board = importlib.import_module("doku_plane.board")
+    board = _import_without_scripts("doku_plane.board")
     try:
         items = board.read_board(session.api, session.project_id, external_source)
         ready = board.ready(items, ready_state=ready_state, agent_prefix="agent:")
@@ -163,7 +189,7 @@ def transition(session: Session, external_source: str, external_id: str, *, to_s
     (the event key keeps the replay idempotent); any other status (4xx: Plane refused the request, e.g. 409 for an
     event key used on another item) is returned as `refused`, never queued."""
     sdk()
-    events = importlib.import_module("doku_plane.events")
+    events = _import_without_scripts("doku_plane.events")
     try:
         result = events.transition(session.api, session.project_id, external_source, external_id, to_state=to_state,
                                    expect_states=list(expect_states) if expect_states is not None else None,
@@ -193,8 +219,8 @@ def reconcile(session: Session, document: dict, policy: dict, *, apply: bool) ->
     Setup first: the states (renames keep their ids) and the owned label groups with the children the items use
     (`workstream` and `workstream/<name>`: the SDK owns a group's label only when its parent is the group, and never
     creates a label outside its prefixes). Setup failures of an applied run, and setup problems, are in `failed`
-    (op `setup:<kind>`). In a dry run, the sync's "label does not exist" problems for labels the setup would create
-    are dropped: the apply creates them first. Items carrying `plane` (a promoted Plane item, PROJECT-n)
+    (op `setup:<kind>`). In a dry run, the sync's "does not exist" problems for states and labels the setup would
+    create (or rename) are dropped: the apply sets them up first. Items carrying `plane` (a promoted Plane item, PROJECT-n)
     whose external id is not on the board yet are adopted first: the existing item gets the external source and
     id, it is never recreated. Then the items are planned with the SDK's sync; module membership is managed only
     inside the document's modules. Returns {states, adopted, summary, operations, drift, conflicts, failed}: `failed`
@@ -233,8 +259,9 @@ def reconcile(session: Session, document: dict, policy: dict, *, apply: bool) ->
                     for data in (states, labels) for entry in (data.get("failed") or data.get("problems") or [])]
     failed = applied.get("failed", []) if result is not None else planned.get("problems", [])
     if result is None:
-        coming = {op.get("name") for op in labels.get("operations", []) if op.get("op") == "create_label"}
-        failed = [p for p in failed if not (p.get("op") == "label" and p.get("name") in coming)]
+        coming = {("label", op.get("name")) for op in labels.get("operations", []) if op.get("op") in ("create_label", "update_label")}
+        coming |= {("state", op.get("name")) for op in states.get("operations", []) if op.get("op") in ("create_state", "rename_state")}
+        failed = [p for p in failed if (p.get("op"), p.get("name")) not in coming]
     return {
         "states": states,
         "labels": labels,

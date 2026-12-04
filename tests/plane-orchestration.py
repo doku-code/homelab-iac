@@ -108,14 +108,14 @@ def world():
 
 def test_adapter():
     sdk = plane_api.sdk()
-    assert sdk.__version__ == "0.2.0" and "fake-doku-plane" in sdk.__file__, "the tests run against the fake SDK"
-    with mock.patch.object(sdk, "__version__", "0.1.0"):
+    assert sdk.__version__ == "0.3.0" and "fake-doku-plane" in sdk.__file__, "the tests run against the fake SDK"
+    with mock.patch.object(sdk, "__version__", "0.2.0"):
         try:
             plane_api.sdk()
         except plane_api.PlaneFailure as error:
-            assert "0.2.0 or newer is required (installed 0.1.0)" in str(error)
+            assert "0.3.0 or newer is required (installed 0.2.0)" in str(error)
         else:
-            raise AssertionError("0.1.0 is refused")
+            raise AssertionError("0.2.0 is refused")
     error = sdk.PlaneError
     for transient in (error("x", method="GET", status=None), error("x", method="GET", status=503),
                       error("x", method="POST", status=429), ConnectionRefusedError()):

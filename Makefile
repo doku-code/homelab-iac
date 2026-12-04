@@ -896,7 +896,7 @@ define PLANE_SYNC_RUN
 	$(DOKU_SECRETS) run $(2) -- $(PLANE_SYNC) reconcile $(1) $(PLANE_SYNC_FLAGS)
 endef
 
-.PHONY: plane-sync-check plane-sync-items plane-sync-plan plane-sync-apply plane-board plane-task-replay \
+.PHONY: plane-sync-check plane-contract-check plane-sync-items plane-sync-plan plane-sync-apply plane-board plane-task-replay \
 	plane-broker plane-broker-install
 
 # Offline only: mapping, state table, determinism, the SDK adapter against a fake SDK, events, board drift, Make
@@ -905,6 +905,18 @@ plane-sync-check:
 	$(VENV)/bin/python tests/plane-sync.py
 	$(VENV)/bin/python tests/plane-orchestration.py
 	$(VENV)/bin/python tests/plane-broker.py
+
+# Offline contract: scripts/plane_api.py against the real doku-plane, built from a source checkout
+# (DOKU_PLANE_SRC=<path>) into .local/plane-contract/venv, with the SDK's own fake Plane (its tests/fakeplane.py)
+# on a loopback port. Public package index only (nh3 and lxml at the versions Plane pins, PyYAML).
+DOKU_PLANE_SRC ?=
+PLANE_CONTRACT_VENV := .local/plane-contract/venv
+plane-contract-check:
+	@test -n "$(DOKU_PLANE_SRC)" && test -f "$(DOKU_PLANE_SRC)/tests/fakeplane.py" || \
+	  (echo "plane-contract-check needs DOKU_PLANE_SRC=<a doku-plane source checkout with tests/fakeplane.py>" >&2; exit 1)
+	python3 -m venv $(PLANE_CONTRACT_VENV)
+	$(PLANE_CONTRACT_VENV)/bin/python -m pip install --quiet --disable-pip-version-check "$(DOKU_PLANE_SRC)" PyYAML nh3==0.2.18 lxml==6.1.0
+	PLANE_CONTRACT_REQUIRED=yes DOKU_PLANE_FAKEPLANE="$(DOKU_PLANE_SRC)/tests" $(PLANE_CONTRACT_VENV)/bin/python tests/plane-contract.py
 
 # Offline: write a preview of the desired document (no lock); prints the counts and the state distribution.
 plane-sync-items:

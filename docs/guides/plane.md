@@ -309,7 +309,8 @@ compare-and-set, and nothing writes back to Git.
 ### Reconciliation
 
 ```sh
-make plane-sync-check                        # offline: tests/plane-sync.py and tests/plane-orchestration.py
+make plane-sync-check                        # offline: plane-sync, plane-orchestration, plane-broker (fake SDK)
+make plane-contract-check DOKU_PLANE_SRC=../doku-plane   # offline: the adapter against the real SDK and its fake Plane
 make plane-sync-items                        # offline: write .local/plane-sync/preview.json, print counts
 make plane-sync-plan                         # read-only: operations, drift, conflicts, stale labels (JSON)
 make plane-sync-apply PLANE_SYNC_APPROVED=yes
@@ -339,6 +340,12 @@ apply's refusal while its schedule is enabled. **While the Windmill schedule is 
 with `WINDMILL_TOKEN`; the Make target runs through `doku-secrets run /plane /windmill`) and **fails closed** when it
 cannot tell (no token, an error, no answer); a 404 (not deployed) allows the apply. The committed file is not
 consulted. The plan stays allowed; the scheduled job itself (`PLANE_SYNC_RUNNER=windmill`) is not checked.
+
+The offline tests run against a fake SDK (`tests/fixtures/fake-doku-plane`); `tests/plane-contract.py` checks the
+adapter (`scripts/plane_api.py`, and `plane-task.py`'s transitions) against the real doku-plane and the SDK's own
+HTTP fake of Plane CE v1.5.1: result names, the guard, setup, `failed` classification, exclusive assignment, release,
+provenance and promotion. The adapter needs doku-plane **0.3.0** or newer and imports it with `scripts/` off the
+path (a module there is named like the standard library's module the SDK's broker imports).
 
 ### Scheduled reconciliation (Windmill)
 
