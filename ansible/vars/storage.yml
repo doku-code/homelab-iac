@@ -1,0 +1,20 @@
+---
+# storage-01's NFS export for k3s user data (M006, ADR-012), the inputs of doku.infra.nfs_server
+# (ansible/requirements.yml). NFSv4 only, exported to the k3s node range only. These values keep every file
+# the collection role writes byte-identical to what homelab-iac's former nfs_server role wrote
+# (tests/collection-adoption.py), so adopting the collection fires no handler on storage-01.
+nfs_server_data_device: /dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi1
+nfs_server_data_mount: /srv/k3s
+# k3s node addresses 192.168.0.40-49 (terraform/stacks/k3s).
+nfs_server_clients: [192.168.0.40/29, 192.168.0.48/31]
+# no_root_squash: the k3s NFS CSI driver creates one directory per volume and sets its ownership.
+nfs_server_export_options: rw,sync,no_subtree_check,no_root_squash
+# The file names and header comments the former role wrote; other values would write a second exports file
+# or change the rendered files (exportfs -ra, nftables restart).
+nfs_server_exports_file: /etc/exports.d/k3s.exports
+nfs_server_nfs_conf_file: /etc/nfs.conf.d/10-homelab.conf
+nfs_server_exports_header: |-
+  # Managed by Ansible (role nfs_server). k3s nodes only; the CSI driver creates one directory per volume
+  # and sets its ownership, hence no_root_squash.
+nfs_server_firewall_header: >-
+  # Managed by Ansible (role nfs_server). Own table only: NFS (2049) for the k3s nodes, nobody else.

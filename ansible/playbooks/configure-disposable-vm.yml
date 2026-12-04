@@ -9,6 +9,7 @@
   gather_facts: true
   vars:
     stage_a_hostname: "{{ inventory_hostname }}"
+    headless_baseline_hostname: "{{ stage_a_hostname }}"
     alloy_agent_external_labels:
       lifecycle: disposable
   pre_tasks:
@@ -19,7 +20,7 @@
           - ansible_host == '192.168.0.24' ~ inventory_hostname[-1]
         fail_msg: "configure-disposable-vm.yml configures lab-disp-01..04 (192.168.0.241-.244) only."
   roles:
-    - headless_baseline
+    - doku.infra.headless_baseline
     - alloy_agent
   tasks:
     - name: Keep SSH key-only and without root login

@@ -8,9 +8,12 @@
   force_handlers: true
   vars:
     stage_a_hostname: "{{ inventory_hostname }}"
+    headless_baseline_hostname: "{{ stage_a_hostname }}"
+  vars_files:
+    - ../vars/storage.yml # inputs of doku.infra.nfs_server
   roles:
-    - headless_baseline
-    - nfs_server
+    - doku.infra.headless_baseline
+    - doku.infra.nfs_server
   tasks:
     - name: Keep SSH key-only and without root login
       ansible.builtin.copy:

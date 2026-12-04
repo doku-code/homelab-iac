@@ -10,8 +10,9 @@
   force_handlers: true
   vars:
     stage_a_hostname: "{{ inventory_hostname }}"
+    headless_baseline_hostname: "{{ stage_a_hostname }}"
   roles:
-    - headless_baseline
+    - doku.infra.headless_baseline
     - deploy_runner
   tasks:
     - name: Keep SSH key-only and without root login

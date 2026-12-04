@@ -4,7 +4,7 @@
   gather_facts: true
 
   roles:
-    - guest_base
+    - doku.infra.guest_base
 
     - role: workstation
       when: "'workstation' in group_names"
