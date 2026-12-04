@@ -29,6 +29,19 @@ Agent instructions: [AGENTS.md](AGENTS.md) (Codex and others), [CLAUDE.md](CLAUD
 make setup-controller
 ```
 
+`make setup-controller` ends with `make collections`, which installs DokuLab's own Ansible collection
+`doku.infra` (roles `headless_baseline`, `guest_base`, `nfs_server`; source
+[doku-automation/doku-ansible-collection](https://git.doku-lab.net/doku-automation/doku-ansible-collection), public).
+The pin is `ansible/requirements.yml`: the release asset's URL, its version and its SHA-256. The target
+downloads the asset once into `.local/collections/` (no credential), refuses it unless its SHA-256 equals the
+pin, and installs it from that verified file into `ansible/collections/` (git-ignored), which `ansible.cfg`'s
+`collections_path` searches first; never install that file with `ansible-galaxy collection install -r`, which
+skips the check. Third-party collections stay in `collections/requirements.yml`. To upgrade: read the
+release's `CHANGELOG.md` and its README's "homelab-iac adoption" table, change URL, `version` and `sha256`
+together (the digest from the release's verify job, checked again after your own download with
+`sha256sum`), run `make collections` and `.venv/bin/python tests/collection-adoption.py`, then
+`--check --diff` against the hosts before the first real run.
+
 ```bash
 .venv/bin/python -m pip install -r requirements-agents.txt
 ```
