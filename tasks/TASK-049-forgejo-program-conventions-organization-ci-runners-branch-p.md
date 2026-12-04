@@ -33,7 +33,7 @@ program:
   ci: none
   artifacts: []
   blockers:
-  - 'bot accounts (doku-renovate, doku-ci, a reviewer) need an admin-scoped Forgejo token: operator; until then the lead publishes packages from verified CI builds and records independent reviews as pull request comments'
+  - 'bot accounts (doku-renovate, doku-ci, a reviewer) need an admin-scoped Forgejo token from the operator. Until then the lead publishes packages from verified CI builds and records independent reviews as pull request comments'
   authorization: 'granted 2026-12-04: ADR-021 (bot account and tokens for approved services)'
 ---
 
