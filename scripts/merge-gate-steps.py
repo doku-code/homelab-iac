@@ -18,13 +18,19 @@ with the CI pins (TOOLS); --check-tools verifies every archive and installed fil
   merge-gate-steps.py --root DIR --list
   merge-gate-steps.py --root DIR --emit OUT [--base-root BASE] [--accept-removed]
   merge-gate-steps.py --check-tools DIR
+  merge-gate-steps.py --harness-config-diff BASE.yaml CANDIDATE.yaml   (lead-integrate.sh: paths/documents changed?)
+  merge-gate-steps.py --generated-files HARNESS_DIR ROOT               (what the gate's patch may create or modify)
+  merge-gate-steps.py --check-maps-patch PATCH HARNESS_DIR ROOT LS_FILES  (lead-integrate.sh, before `git apply`)
 """
 from __future__ import annotations
 
 import argparse
+import ast
+import fnmatch
 import hashlib
 import json
 import os
+import re
 import shlex
 import stat
 import sys
@@ -37,12 +43,18 @@ import yaml
 WORKFLOW_DIR = ".forgejo/workflows"
 # Run in this order: the workflows a push to main triggers that validate the commit.
 GATED = ("validate.yml", "harness-docs-validate.yml")
-# Every other workflow, and why the gate does not run it. An unlisted workflow that runs on a push is refused.
+# Every other workflow, why the gate does not run it, and the only triggers it may have: "triggers" lists the
+# allowed keys of `on:`, "on_sha256" pins `on:` exactly (sha256 of its canonical JSON). A listed workflow with other
+# triggers, and an unlisted one that runs on a push, a workflow_run or a schedule, are refused.
 NOT_GATED = {
-    "deploy.yml": "manual (workflow_dispatch) OpenTofu plan/apply on the deploy runner: an operation, not a check",
-    "harness-wiki-publish.yml": "publishes the generated wiki to Forgejo: publication, not a check",
-    "publish-ci-base.yml": "manual (workflow_dispatch) image build and push: publication, not a check",
+    "deploy.yml": {"reason": "manual OpenTofu plan/apply on the deploy runner: an operation, not a check",
+                   "triggers": ("workflow_dispatch",)},
+    "harness-wiki-publish.yml": {"reason": "publishes the generated wiki to Forgejo: publication, not a check",
+                                 "on_sha256": "63046e43ad3c1d363ead0f1bd0184e4658cfe887822a2f6e54033870b7ef25b5"},
+    "publish-ci-base.yml": {"reason": "manual image build and push: publication, not a check",
+                            "triggers": ("workflow_dispatch",)},
 }
+AUTOMATIC_TRIGGERS = ("push", "workflow_run", "schedule")
 _CHECKOUT = "the gate checks out the exact candidate commit itself, full history, in a fresh directory"
 # (workflow, step name, sha256 of the step text) -> (reason, tools the gate must find on PATH in its place).
 SKIPS = {
@@ -82,16 +94,17 @@ SUBSTITUTIONS = {
     # /tmp is shared on the workstation: the gate's own temporary directory instead.
     "harness-docs-validate.yml": [("/tmp/harness-venv", '"$MERGE_GATE_TMP/harness-venv"')],
 }
-# The gate's own step, not in CI: `make docs-maps` right after the controller environment exists. Stale maps end the
-# gate with exit 3 and a patch that lead-integrate.sh applies only to the generated files.
+# The gate's own step, not in CI: the trusted `harness docs index` and the candidate's `make docs-maps`, right after
+# the controller environment exists. Stale generated files end the gate with exit 3 and a patch that
+# lead-integrate.sh applies only to the generated files.
 MAPS_AFTER = ("validate.yml", "Rebuild controller environment")
-MAPS_ALLOWLIST = ("docs/home.md", "docs/hubs/*", "docs/knowledge-map.*", "docs/dashboard.md")
 STEP_KEYS = {"name", "run", "uses", "with", "env", "working-directory", "shell", "id"}
 JOB_KEYS = {"if", "runs-on", "steps", "env", "name", "timeout-minutes", "permissions", "needs"}
 
 # The tools the skipped steps install, exactly as CI pins them (tests/merge-gate.py compares with validate.yml
 # and the role's defaults). archive: the downloaded file, kept in <tools>/archives; member: the file in it that
 # is installed as <tools>/bin/<name> (None: the download is the binary); tree: unpacked whole under <tools>/<tree>.
+TOOL_OWNER_UID = 0  # the role installs them as root
 TOOLS = {
     "gitleaks": {"version": "8.30.1", "archive": "gitleaks_8.30.1_linux_x64.tar.gz",
                  "sha256": "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb", "member": "gitleaks"},
@@ -120,19 +133,42 @@ def load(root: Path, workflow: str) -> dict:
     return data
 
 
-def triggers_on_push_to_main(data: dict) -> bool:
+def _triggers(data: dict) -> dict:
     on = data.get("on") or {}
     if isinstance(on, str):
-        return on == "push"
+        return {on: None}
     if isinstance(on, list):
-        return "push" in on
+        return {name: None for name in on}
+    return dict(on)
+
+
+def _branch_matches(patterns, branch: str) -> bool:
+    """CI's branch filter: the last matching pattern wins, a leading ! negates (`*` and `**` both match main)."""
+    matched = False
+    for pattern in patterns:
+        negate = pattern.startswith("!")
+        if fnmatch.fnmatchcase(branch, pattern[1:] if negate else pattern):
+            matched = not negate
+    return matched
+
+
+def triggers_on_push_to_main(data: dict) -> bool:
+    on = _triggers(data)
     if "push" not in on:
         return False
     push = on["push"]
     if not isinstance(push, dict):
         return True
-    branches = push.get("branches")
-    return branches is None or "main" in branches
+    if "branches" in push:
+        return _branch_matches(push["branches"] or [], "main")
+    if "branches-ignore" in push:
+        return not _branch_matches(push["branches-ignore"] or [], "main")
+    # Only tag filters: a branch push does not trigger it.
+    return not ("tags" in push or "tags-ignore" in push)
+
+
+def _on_digest(data: dict) -> str:
+    return hashlib.sha256(json.dumps(data.get("on"), sort_keys=True, default=str).encode()).hexdigest()
 
 
 def step_digest(step: dict) -> str:
@@ -165,10 +201,19 @@ def _env(where: str, env) -> dict:
 
 def check_workflow_set(root: Path) -> None:
     for path in sorted((root / WORKFLOW_DIR).glob("*.y*ml")):
-        if path.name in GATED or path.name in NOT_GATED:
+        if path.name in GATED:
             continue
-        if triggers_on_push_to_main(load(root, path.name)):
-            raise PlanError(f"{path.name}: runs on a push to main but is neither gated nor listed in NOT_GATED")
+        data = load(root, path.name)
+        rule = NOT_GATED.get(path.name)
+        if rule is None:
+            automatic = sorted(set(_triggers(data)) & set(AUTOMATIC_TRIGGERS))
+            if automatic:
+                raise PlanError(f"{path.name}: runs on {', '.join(automatic)} but is neither gated nor listed in NOT_GATED")
+        elif "on_sha256" in rule:
+            if _on_digest(data) != rule["on_sha256"]:
+                raise PlanError(f"{path.name}: its triggers changed (on: sha256 {_on_digest(data)}); review NOT_GATED")
+        elif not set(_triggers(data)) <= set(rule["triggers"]):
+            raise PlanError(f"{path.name}: may only run on {', '.join(rule['triggers'])}, not {sorted(_triggers(data))}")
 
 
 def plan(root: Path) -> list[dict]:
@@ -218,26 +263,130 @@ def plan(root: Path) -> list[dict]:
                                  workdir=step.get("working-directory"))
                 steps.append(entry)
                 if (workflow, name) == MAPS_AFTER:
-                    steps.append({"workflow": "merge-gate", "job": "-", "name": "docs maps are current (make docs-maps)",
+                    steps.append({"workflow": "merge-gate", "job": "-",
+                                  "name": "generated docs are current (harness docs index, make docs-maps)",
                                   "action": "maps", "digest": ""})
     if not any(e["action"] == "maps" for e in steps):
         raise PlanError(f"cannot place the docs-maps check: no step {MAPS_AFTER[1]!r} in {MAPS_AFTER[0]}")
     return steps
 
 
-def compare(base: list[dict], candidate: list[dict]) -> tuple[list[str], list[str]]:
-    """(run steps of the base that the candidate no longer has, run steps whose script changed)."""
-    cand = {(e["workflow"], e["name"]): e for e in candidate if e["action"] == "run"}
-    removed, changed = [], []
-    for e in base:
+def _keyed(steps: list[dict]) -> dict:
+    """Run steps by (workflow, name, occurrence): two steps of the same name stay two steps."""
+    seen: dict = {}
+    keyed = {}
+    for e in steps:
         if e["action"] != "run":
             continue
-        other = cand.get((e["workflow"], e["name"]))
-        if other is None:
-            removed.append(f"{e['workflow']}: {e['name']}")
-        elif other["digest"] != e["digest"]:
-            changed.append(f"{e['workflow']}: {e['name']}")
+        n = seen[(e["workflow"], e["name"])] = seen.get((e["workflow"], e["name"]), 0) + 1
+        keyed[(e["workflow"], e["name"], n)] = e
+    return keyed
+
+
+def _label(key) -> str:
+    return f"{key[0]}: {key[1]}" + (f" (#{key[2]})" if key[2] > 1 else "")
+
+
+def compare(base: list[dict], candidate: list[dict]) -> tuple[list[str], list[str]]:
+    """(run steps of the base that the candidate no longer has, run steps with the same name and another body)."""
+    base_keyed, cand_keyed = _keyed(base), _keyed(candidate)
+    removed = [_label(k) for k in base_keyed if k not in cand_keyed]
+    changed = [_label(k) for k, e in base_keyed.items() if k in cand_keyed and cand_keyed[k]["digest"] != e["digest"]]
     return removed, changed
+
+
+HARNESS_GUARDED = ("paths", "documents")
+
+
+def harness_config_diff(base_file: Path, candidate_file: Path) -> list[str]:
+    """Keys of harness.yaml that decide where the harness reads and writes, and differ between base and candidate."""
+    def read(path):
+        if not path.is_file():
+            return None
+        return yaml.safe_load(path.read_text()) or {}
+    base, cand = read(base_file), read(candidate_file)
+    if base is None or cand is None:
+        return [] if base is cand else ["harness.yaml (added or removed)"]
+    return [key for key in HARNESS_GUARDED if base.get(key) != cand.get(key)]
+
+
+def generated_files(harness_dir: Path, root: Path) -> tuple[list[str], list[str]]:
+    """(files the trusted harness writes and may create, patterns of the pages docs-maps may rewrite).
+
+    Both come from main's trusted code: the harness's own `generated_paths` for main's harness.yaml, and the PAGES of
+    main's scripts/docs-maps.py (a .md file, or every *.md directly in a folder). docs-maps never creates a page.
+    """
+    sys.path.insert(0, str(harness_dir))
+    from harness.core.config import load as load_config  # noqa: E402  (the trusted copy, from origin/main)
+    from harness.hooks import generated_paths  # noqa: E402
+    new = sorted({str(p) for p in generated_paths(load_config(root)) if p})
+    pages = []
+    tree = ast.parse((root / "scripts/docs-maps.py").read_text())
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(getattr(x, "id", "") == "PAGES" for x in node.targets):
+            pages = [p if p.endswith(".md") else p.rstrip("/") + "/*.md" for p in ast.literal_eval(node.value)]
+    if not pages:
+        raise PlanError("scripts/docs-maps.py at the base defines no PAGES")
+    return new, pages
+
+
+_HEADER_OK = re.compile(r"^(index [0-9a-f]+\.\.[0-9a-f]+( 100644)?|new file mode 100644|--- (a/\S+|/dev/null)|\+\+\+ b/\S+)$")
+
+
+def check_maps_patch(text: str, new: list[str], pages: list[str], existing: dict) -> tuple[list[str], list[str]]:
+    """(problems, touched paths) of the gate's generated-docs patch. `existing`: path -> index mode at the merge.
+
+    Allowed: modifications of existing regular files (100644) that are generated (`new` or a page pattern, a `*`
+    never crossing a /), and new 100644 files under exactly the names in `new`. Anything else is a problem: a
+    deletion, rename, copy, mode change, symlink (120000), binary patch, quoted path, or a header git would read
+    differently from this parser.
+    """
+    problems, touched = [], []
+
+    def generated(path):
+        return path in new or any(fnmatch.fnmatchcase(path, pattern) and path.count("/") == pattern.count("/")
+                                  for pattern in pages)
+
+    blocks = re.split(r"(?m)^(?=diff --git )", text)
+    if blocks and blocks[0].strip():
+        problems.append("text before the first `diff --git`")
+    for block in blocks[1:]:
+        lines = block.split("\n")
+        match = re.fullmatch(r"diff --git a/(\S+) b/(\S+)", lines[0])
+        if not match or match.group(1) != match.group(2):
+            problems.append(f"unusable header: {lines[0]!r} (quoted, renamed or with spaces)")
+            continue
+        path = match.group(1)
+        touched.append(path)
+        created = False
+        for line in lines[1:]:
+            if line.startswith("@@") or line == "":
+                break
+            if not _HEADER_OK.match(line):
+                problems.append(f"{path}: not a plain text modification ({line!r})")
+                break
+            if line == "new file mode 100644":
+                created = True
+            if line.startswith(("--- a/", "+++ b/")) and line[6:] != path:
+                problems.append(f"{path}: header names another path ({line!r})")
+            if line.startswith("index ") and not created and not line.endswith(" 100644"):
+                problems.append(f"{path}: index line without mode 100644 ({line!r})")
+        if created:
+            if path in existing:
+                problems.append(f"{path}: created, but it exists")
+            elif path not in new:
+                problems.append(f"{path}: a new file outside the generated names ({', '.join(new)})")
+        elif path not in existing:
+            problems.append(f"{path}: modified, but it does not exist")
+        elif existing[path] != "100644":
+            problems.append(f"{path}: index mode {existing[path]}, not 100644")
+        elif not generated(path):
+            problems.append(f"{path}: not a generated file ({', '.join(new + pages)})")
+    if len(set(touched)) != len(touched):
+        problems.append("a path appears twice")
+    if not touched:
+        problems.append("an empty patch")
+    return problems, touched
 
 
 def render(entry: dict) -> str:
@@ -259,7 +408,7 @@ def emit(steps: list[dict], out: Path) -> None:
             script.write_text(render(entry))
             rows.append(f"{index}\trun\t{label}\t{script}")
         elif entry["action"] == "maps":
-            rows.append(f"{index}\tmaps\t{label}\t" + " ".join(MAPS_ALLOWLIST))
+            rows.append(f"{index}\tmaps\t{label}\tthe generated files of main's harness and docs-maps")
         else:
             rows.append(f"{index}\tskip\t{label}\t{entry['reason']}")
             rows += [f"{index}\trequire\t{label}\t{tool}" for tool in entry["requires"]]
@@ -363,11 +512,34 @@ def main() -> int:
     group.add_argument("--list", action="store_true")
     group.add_argument("--emit", type=Path)
     group.add_argument("--check-tools", type=Path)
+    group.add_argument("--harness-config-diff", nargs=2, type=Path, metavar=("BASE", "CANDIDATE"))
+    group.add_argument("--generated-files", nargs=2, type=Path, metavar=("HARNESS_DIR", "ROOT"))
+    group.add_argument("--check-maps-patch", nargs=4, type=Path, metavar=("PATCH", "HARNESS_DIR", "ROOT", "LS_FILES"))
     parser.add_argument("--base-root", type=Path, help="plan this tree too and refuse removed run steps")
     parser.add_argument("--accept-removed", action="store_true")
     args = parser.parse_args()
+    if args.harness_config_diff:
+        for key in harness_config_diff(*args.harness_config_diff):
+            print(key)
+        return 0
+    if args.generated_files:
+        new, pages = generated_files(*args.generated_files)
+        print("\n".join([f"new {p}" for p in new] + [f"page {p}" for p in pages]))
+        return 0
+    if args.check_maps_patch:
+        patch, harness_dir, root, ls_files = args.check_maps_patch
+        new, pages = generated_files(harness_dir, root)
+        existing = {}
+        for line in ls_files.read_text().splitlines():  # `git ls-files -s`: mode sha stage\tpath
+            meta, _, path = line.partition("\t")
+            existing[path] = meta.split()[0]
+        problems, touched = check_maps_patch(patch.read_text(), new, pages, existing)
+        for problem in problems:
+            print(f"merge-gate-steps: maps patch refused: {problem}", file=sys.stderr)
+        print("\n".join(touched))
+        return 1 if problems else 0
     if args.check_tools:
-        problems = check_tools(args.check_tools)
+        problems = check_tools(args.check_tools, TOOLS, TOOL_OWNER_UID)
         for problem in problems:
             print(f"merge-gate-steps: TOOL {problem}", file=sys.stderr)
         if not problems:
@@ -378,7 +550,7 @@ def main() -> int:
         if args.base_root:
             removed, changed = compare(plan(args.base_root), steps)
             for name in changed:
-                print(f"merge-gate-steps: changed run step: {name}")
+                print(f"merge-gate-steps: !!! CHANGED RUN STEP (same name, other body): {name}")
             for name in removed:
                 print(f"merge-gate-steps: !!! REMOVED RUN STEP (main runs it, the candidate does not): {name}")
             if removed and not args.accept_removed:

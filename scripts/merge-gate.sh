@@ -8,22 +8,26 @@
 # and, with MERGE_GATE_TOOLS, match the CI pins byte for byte. The first failing step stops the gate with its name
 # and the tail of its output.
 #
-# lead-integrate.sh runs main's trusted copy of this script as the dedicated account claude-gate, with
-# `env -i` and a fixed PATH; every option arrives on that command line:
+# lead-integrate.sh runs main's trusted copy of this script as the dedicated account claude-gate in a transient
+# systemd unit (`systemd-run --wait --pipe ...`, a fixed environment); every option arrives as an Environment=:
 #   MERGE_GATE_BASE              base commit (in <git-dir>) planned with the same parser; removed run steps refused
 #   MERGE_GATE_ACCEPT_REMOVED=1  accept them (lead-integrate.sh --accept-removed-steps)
 #   MERGE_GATE_TOOLS             root-owned tool directory to verify (ansible/roles/agent_worker); "none": skip
 #                                the verification, the PASS line then says tools=unverified
 #   MERGE_GATE_PYTHON            interpreter with PyYAML for the plan (default /usr/bin/python3; run with -I)
 #   MERGE_GATE_CONTROLLER_PYTHON Python 3.14 for the controller venv (default <tools>/python/bin/python3.14)
+#   MERGE_GATE_HARNESS           the trusted agent harness (main's tools/agent-harness) for `harness docs index`;
+#                                default: the candidate's own copy (local use only)
 #   MERGE_GATE_TMPDIR            parent of the work directory; MERGE_GATE_TAIL lines of output on failure (40);
 #   MERGE_GATE_KEEP=1            keep the work directory after a pass (always kept after a failure)
 #
 # Output: "merge-gate: candidate <sha> tree <tree>" first; last, one of
 #   merge-gate: PASS sha=<sha> tree=<tree> ran=<n> skipped=<n> total=<n> tools=<verified|unverified> base=<sha|none>
+#   (ran/skipped/total count the workflows' steps; the gate's own generated-docs step is not among them)
 #   merge-gate: FAIL step <n>/<total> <workflow>: <name> ...         (exit 1, with the output tail)
 #   merge-gate: MAPS-STALE sha=<sha> tree=<tree> (exit 3; the patch as "merge-gate: maps-patch | " lines before it)
 set -euo pipefail
+[[ -z ${HOME:-} || -d $HOME ]] || mkdir -p -- "$HOME"
 
 die() { echo "merge-gate: $*" >&2; exit 2; }
 [[ $# -eq 2 ]] || die "usage: merge-gate.sh <git-dir> <ref>"
@@ -35,6 +39,7 @@ tools_dir=${MERGE_GATE_TOOLS:-none}
 base_ref=${MERGE_GATE_BASE:-}
 steps_parser=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/merge-gate-steps.py
 [[ -f $steps_parser ]] || die "$steps_parser missing: the gate needs its own step parser beside it"
+harness_dir=${MERGE_GATE_HARNESS:-}
 
 parent=${MERGE_GATE_TMPDIR:-${TMPDIR:-/tmp}}
 work=$(mktemp -d "$parent/merge-gate.XXXXXX")
@@ -52,13 +57,20 @@ tree=$(git -C "$co" rev-parse 'HEAD^{tree}')
 echo "merge-gate: candidate $sha tree $tree"
 git -C "$co" log -1 --format='merge-gate: %s' HEAD
 echo "merge-gate: gate code $(dirname "$steps_parser")"
+if [[ -z $harness_dir ]]; then
+  harness_dir=$co/tools/agent-harness
+  echo "merge-gate: harness: the candidate's own copy (MERGE_GATE_HARNESS unset; lead-integrate.sh passes main's)"
+else
+  echo "merge-gate: harness: $harness_dir"
+fi
 
-# Tools: the role's verified copies first on PATH.
+# Tools: the role's verified copies first on PATH, its Python last: `python3` stays the distribution's, as in CI
+# (the docs workflow builds its venv with it); the controller step gets the pinned one by name.
 if [[ $tools_dir != none ]]; then
   "$plan_python" -I "$steps_parser" --check-tools "$tools_dir" > "$work/logs/tools.log" 2>&1 \
     || { cat "$work/logs/tools.log"; fail "the gate's tools do not match the CI pins; nothing was run"; }
   cat "$work/logs/tools.log"
-  PATH="$tools_dir/bin:$tools_dir/python/bin:$PATH"
+  PATH="$tools_dir/bin:$PATH:$tools_dir/python/bin"
   MERGE_GATE_CONTROLLER_PYTHON=${MERGE_GATE_CONTROLLER_PYTHON:-$tools_dir/python/bin/python3.14}
   tools_state=verified
 else
@@ -98,11 +110,12 @@ while IFS=$'\t' read -r _ action label tool; do
 done < "$work/plan/plan.tsv"
 [[ $missing == 0 ]] || fail "tools missing; nothing was run"
 
-total=$(cut -f1 "$work/plan/plan.tsv" | sort -un | wc -l)
+total=$(awk -F'\t' '$2 == "run" || $2 == "skip" { print $1 }' "$work/plan/plan.tsv" | sort -un | wc -l)
+steps=$(cut -f1 "$work/plan/plan.tsv" | sort -un | wc -l)
 ran=0 skipped=0
 while IFS=$'\t' read -r index action label detail; do
   case $action in
-    skip) skipped=$((skipped + 1)); printf 'merge-gate: skip %2d/%d %s (%s)\n' "$index" "$total" "$label" "$detail" ;;
+    skip) skipped=$((skipped + 1)); printf 'merge-gate: skip %2d/%d %s (%s)\n' "$index" "$steps" "$label" "$detail" ;;
     run|maps)
       log=$work/logs/$(printf '%03d' "$index").log
       start=$SECONDS
@@ -110,22 +123,24 @@ while IFS=$'\t' read -r index action label detail; do
         # The shell CI uses for `run:` with bash: bash --noprofile --norc -eo pipefail {0}.
         (cd "$co" && bash --noprofile --norc -eo pipefail "$detail") >"$log" 2>&1 </dev/null && rc=0 || rc=$?
       else
-        (cd "$co" && make -s --no-print-directory docs-maps) >"$log" 2>&1 </dev/null && rc=0 || rc=$?
+        # The trusted harness indexes, then the candidate's docs-maps rewrites its blocks; the result is a patch.
+        (cd "$co" && "$plan_python" -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); from harness.cli import main
+sys.exit(main(["docs", "index"]))' "$harness_dir" && make -s --no-print-directory docs-maps) >"$log" 2>&1 </dev/null && rc=0 || rc=$?
       fi
       if [[ $rc != 0 ]]; then
-        printf 'merge-gate: FAIL step %d/%d %s (exit %d, %ds)\n' "$index" "$total" "$label" "$rc" "$((SECONDS - start))"
+        printf 'merge-gate: FAIL step %d/%d %s (exit %d, %ds)\n' "$index" "$steps" "$label" "$rc" "$((SECONDS - start))"
         echo "merge-gate: --- last $tail_lines lines of its output ---"
         tail -n "$tail_lines" "$log" | sed 's/^/  | /'
         echo "merge-gate: --- end of output; full log: $log ---"
         echo "merge-gate: candidate $sha tree $tree NOT validated; work directory kept: $work"
         exit 1
       fi
-      ran=$((ran + 1))
-      printf 'merge-gate: ok   %2d/%d %s (%ds)\n' "$index" "$total" "$label" "$((SECONDS - start))"
+      [[ $action == maps ]] || ran=$((ran + 1))
+      printf 'merge-gate: ok   %2d/%d %s (%ds)\n' "$index" "$steps" "$label" "$((SECONDS - start))"
       if [[ $action == maps && -n $(git -C "$co" status --porcelain) ]]; then
-        git -C "$co" add -A -N
-        echo "merge-gate: the docs maps are stale; patch for lead-integrate.sh (allowed paths: $detail):"
-        git -C "$co" diff --binary | sed 's/^/merge-gate: maps-patch | /'
+        git -C "$co" add -A
+        echo "merge-gate: the generated docs are stale; patch for lead-integrate.sh (allowed paths: $detail):"
+        git -C "$co" diff --cached --binary | sed 's/^/merge-gate: maps-patch | /'
         echo "merge-gate: MAPS-STALE sha=$sha tree=$tree"
         cleanup
         exit 3
