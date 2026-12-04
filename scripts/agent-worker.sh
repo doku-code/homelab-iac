@@ -28,8 +28,9 @@ session_status() {
   as_worker "claude agents --json --all" | python3 -c '
 import json, sys
 rows = [r for r in json.load(sys.stdin) if r.get("name") == sys.argv[1]]
-active = [r for r in rows if r.get("status") in ("busy", "waiting")]
-print((active or rows)[-1].get("status", "") if rows else "")' "$1"
+status = lambda r: r.get("status") or ("busy" if r.get("state") == "working" else "waiting" if r.get("waitingFor") else "idle")
+active = [r for r in rows if status(r) in ("busy", "waiting")]
+print(status((active or rows)[-1]) if rows else "")' "$1"
 }
 session_id() {
   as_worker "claude agents --json --all" | python3 -c '
@@ -71,7 +72,7 @@ PY"
     # A resumed background session is a new session: it keeps the worker's name so wait/logs find it. Resuming a busy
     # session would run two copies at once: only idle workers get follow-ups.
     [[ $(session_status "$slug") != busy ]] || die "$slug is busy; send when it is idle (agent-worker.sh wait $slug)"
-    printf '%s\n' "$msg" | install -m 0660 /dev/stdin "$ROOT/.$slug.msg.md"
+    rm -f "$ROOT/.$slug.msg.md"; (umask 007; printf '%s\n' "$msg" > "$ROOT/.$slug.msg.md")
     as_worker "cd '$ROOT/$slug' && claude --bg --name '$slug' --resume '$id' \"\$(cat '$ROOT/.$slug.msg.md')\" </dev/null"
     ;;
   list) as_worker "claude agents --json --all" ;;
