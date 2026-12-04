@@ -103,6 +103,15 @@ jobs:
           .venv/bin/python -m pip check
           .venv/bin/ansible --version
 
+      # setup-controller already ran `make collections`; this re-checks the cached asset's SHA-256 against
+      # ansible/requirements.yml and reinstalls from it, so the playbooks below resolve doku.infra.* from the
+      # verified release only.
+      - name: Install the pinned doku.infra collection with its checksum verified
+        run: |
+          set -euo pipefail
+          make collections
+          .venv/bin/ansible-galaxy collection list doku.infra
+
       # Production state is operator-local. Do not add plan/apply here.
       - name: Validate Terraform formatting and configuration
         run: |

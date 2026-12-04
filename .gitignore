@@ -124,3 +124,6 @@ services/*/charts/
 
 # Claude Code agent worktrees (one per delegated assignment)
 .claude/worktrees/
+
+# DokuLab collections installed by `make collections` (ansible/requirements.yml)
+ansible/collections/

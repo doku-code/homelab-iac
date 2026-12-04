@@ -40,6 +40,7 @@ endef
 
 .PHONY: \
 	setup-controller \
+	collections \
 	workstations-check \
 	workstations-bootstrap \
 	workstations-plan \
@@ -65,6 +66,31 @@ setup-controller:
 	"$(CONTROLLER_PYTHON)" -m venv --clear $(VENV)
 	$(VENV)/bin/python -m pip install -r requirements-controller.txt
 	$(VENV)/bin/ansible-galaxy collection install -r collections/requirements.yml
+	$(MAKE) --no-print-directory collections
+
+# DokuLab's own collections (ansible/requirements.yml): each release asset is downloaded once into
+# COLLECTIONS_CACHE, kept only if its SHA-256 equals the pinned one, then installed (always from the verified
+# file, --force) into COLLECTIONS_DIR, which ansible.cfg's collections_path searches first. No credentials:
+# the release assets are public. Dependencies come from the ansible package and collections/requirements.yml.
+COLLECTIONS_REQUIREMENTS := ansible/requirements.yml
+COLLECTIONS_CACHE := .local/collections
+COLLECTIONS_DIR := ansible/collections
+collections:
+	@set -euo pipefail; mkdir -p "$(COLLECTIONS_CACHE)"; \
+	$(VENV)/bin/python -c 'import sys, yaml; [print(c["name"], c["sha256"]) for c in yaml.safe_load(open(sys.argv[1]))["collections"]]' \
+		"$(COLLECTIONS_REQUIREMENTS)" | while read -r url sha256; do \
+		case "$$url" in https://*) ;; *) echo "$$url: only https release assets are allowed" >&2; exit 1;; esac; \
+		[[ "$$sha256" =~ ^[0-9a-f]{64}$$ ]] || { echo "$$url: sha256 missing or malformed" >&2; exit 1; }; \
+		file="$(COLLECTIONS_CACHE)/$${url##*/}"; \
+		if ! printf '%s  %s\n' "$$sha256" "$$file" | sha256sum --check --status >/dev/null 2>&1; then \
+			curl -fsSL --proto '=https' --tlsv1.2 -o "$$file.part" "$$url"; \
+			printf '%s  %s\n' "$$sha256" "$$file.part" | sha256sum --check --status || \
+				{ rm -f "$$file.part"; echo "$$url: SHA-256 differs from $(COLLECTIONS_REQUIREMENTS); refused" >&2; exit 1; }; \
+			mv -f "$$file.part" "$$file"; \
+		fi; \
+		echo "verified $$file sha256:$$sha256"; \
+		$(VENV)/bin/ansible-galaxy collection install --no-deps --force -p "$(COLLECTIONS_DIR)" "$$file"; \
+	done
 
 TAILSCALE_DIR := terraform/stacks/pve-tailscale-routers
 TAILSCALE_AUTH := $(VENV)/bin/python scripts/tailscale-proxmox.py
