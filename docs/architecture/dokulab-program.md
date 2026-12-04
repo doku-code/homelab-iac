@@ -102,7 +102,7 @@ Actual state; update with each release and adoption. Forgejo host: the project's
 |---|---|---|---|---|---|---|
 | `Homelab/homelab-iac` | authoritative infrastructure consumer | none | n/a | operator | live, public | |
 | `doku-automation/doku-secrets-sdk` | secret-store client (Phase, recovery bundle) | PyPI `doku-secrets` | 0.1.0 merged, not published (publishing bot) | homelab-iac (planned) | public | TASK-050, TASK-051 |
-| `doku-automation/doku-netbox-sdk` | inventory, IPAM, reconciliation, disposable leases | PyPI `doku-netbox` | 0.2.0 merged, not published (publishing bot) | homelab-iac (planned) | public | TASK-052, TASK-053, TASK-061 |
+| `doku-automation/doku-netbox-sdk` | inventory, IPAM, reconciliation, disposable leases | PyPI `doku-netbox` | 0.2.1 published (tag v0.2.1; wheel and sdist pinned by hash) | homelab-iac (`requirements-doku.txt`: `scripts/netbox-sync.py`, `scripts/disposable-vm.py`) | public | TASK-052, TASK-053, TASK-061 |
 | `doku-platform/renovate-config` | shared Renovate presets, onboarded repositories | presets | v1.0.0 | Renovate | public | TASK-054 |
 | `doku-automation/doku-tofu-modules` | OpenTofu modules (headless-vm, headless-vm-disposable) | Git tags | v1.0.0 | homelab-iac (disposable-vm root, in progress) | public | TASK-057 |
 | `doku-automation/doku-ansible-collection` | `doku.infra` collection | collection archive (release asset) | v0.1.0 | homelab-iac (planned) | public | TASK-060 |
