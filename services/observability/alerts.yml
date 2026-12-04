@@ -160,6 +160,29 @@ groups:
         for: 1m
         labels: {severity: warning}
         annotations: {summary: "TrueNAS shows a new critical alert in its interface"}
+  # Garage, the central S3 service (TASK-068): one node, one copy; its outage is every consumer's (docs/guides/garage.md).
+  - name: garage
+    rules:
+      - alert: GarageDown
+        expr: 'absent(up{job="garage"}) or up{job="garage"} == 0 or cluster_available{job="garage"} == 0'
+        for: 5m
+        labels: {severity: critical}
+        annotations: {summary: "Garage (S3 on TrueNAS) has not answered or not served requests for 5 minutes"}
+      - alert: GarageUnhealthy
+        expr: 'cluster_healthy{job="garage"} == 0 or cluster_storage_nodes_ok{job="garage"} < cluster_storage_nodes{job="garage"}'
+        for: 10m
+        labels: {severity: warning}
+        annotations: {summary: "Garage reports its storage node as not healthy for 10 minutes"}
+      - alert: GarageAlmostFull
+        expr: 'garage_local_disk_avail{job="garage"} / garage_local_disk_total{job="garage"} < 0.15'
+        for: 30m
+        labels: {severity: warning}
+        annotations: {summary: "Garage's {{ $labels.volume }} dataset has under 15% free ({{ $value | humanizePercentage }})"}
+      - alert: GarageBlockErrors
+        expr: 'block_resync_errored_blocks{job="garage"} > 0'
+        for: 30m
+        labels: {severity: warning}
+        annotations: {summary: "Garage has {{ $value | humanize }} data blocks it cannot read or resync: with one copy, objects are damaged"}
   - name: kubernetes
     rules:
       - alert: PodRestarting

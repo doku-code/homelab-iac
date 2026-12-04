@@ -118,6 +118,22 @@ def truenas(cluster, rules):
     assert (OBS / "dashboards/truenas.json").is_file()
 
 
+def garage(infra, rules):
+    """Garage (TASK-068), outside k3s: scraped on its admin port from the observability VM, probed on /health, and the
+    alerts ask only for what the keep-list lets through."""
+    assert '{"__address__" = "192.168.0.13:30190", "instance" = "garage"}' in infra and 'job_name        = "garage"' in infra
+    keep = keep_regexes(infra)[4]
+    assert "_bucket" not in keep and "duration" not in keep, "no histogram"
+    assert re.search(r'name\s*=\s*"garage"\s*address\s*=\s*"http://192.168.0.13:30190/health"\s*module\s*=\s*"http"', infra)
+    garage_rules = [r for r in rules if r["alert"].startswith("Garage")]
+    assert {r["alert"] for r in garage_rules} == {"GarageDown", "GarageUnhealthy", "GarageAlmostFull", "GarageBlockErrors"}
+    for rule in garage_rules:
+        assert 'job="garage"' in rule["expr"], rule["alert"]
+        for metric in re.findall(r"\b([a-z_]+)\{", rule["expr"]):
+            assert re.fullmatch(keep, metric), f"{rule['alert']}: {metric} is dropped by the keep-list"
+    assert next(r for r in garage_rules if r["alert"] == "GarageDown")["labels"]["severity"] == "critical"
+
+
 def main():
     # On the VM (ADR-020): the releases are pinned, the five services are one Compose project, nothing scrapes.
     vm_defaults = yaml.safe_load((VM_ROLE / "defaults/main.yml").read_text())
@@ -187,7 +203,7 @@ def main():
     # What needs no Kubernetes runs on the observability VM (outage proof of 2026-12-02): the switch, pfSense, the
     # edge pair and every probe of an address outside the cluster.
     infra = (OBS / "infrastructure.alloy").read_text()
-    assert "/proxy/" not in cluster and len(keep_regexes(cluster)) == 13 and len(keep_regexes(infra)) == 4
+    assert "/proxy/" not in cluster and len(keep_regexes(cluster)) == 13 and len(keep_regexes(infra)) == 5
     for moved in ('prometheus.exporter.snmp "switch"', 'prometheus.scrape "pfsense"', 'prometheus.scrape "edge"', 'prometheus.exporter.blackbox "net"'):
         assert moved in infra and moved not in cluster, moved
     in_cluster = set(re.findall(r'name\s*=\s*"([^"]+)"\s*\n\s*address\s*=\s*"([^"]+)"', cluster))
@@ -202,7 +218,7 @@ def main():
     assert 'job_name        = "cilium"' in cluster and 'regex         = "9962|9963|9965"' in cluster and "_bucket" not in keep_regexes(cluster)[-1]
     assert {"CiliumAgentDown", "CiliumNodeUnreachable", "CiliumMapAlmostFull", "CiliumPolicyDrops"} <= {r["alert"] for r in rules}
     # The edge proxy pair (ADR-020), outside k3s: both containers scraped by name, the shared address and each container probed, three alerts.
-    assert 'job_name        = "edge"' in infra and "_bucket" not in keep_regexes(infra)[-1] and "traefik_tls_certs_not_after" in keep_regexes(infra)[-1]
+    assert 'job_name        = "edge"' in infra and "_bucket" not in keep_regexes(infra)[3] and "traefik_tls_certs_not_after" in keep_regexes(infra)[3]
     for address, instance in (("192.168.0.72:8082", "infra-edge-01"), ("192.168.0.73:8082", "infra-edge-02")):
         assert f'{{"__address__" = "{address}", "instance" = "{instance}"}}' in infra
     for name, address in (("edge-shared-address", "192.168.0.21:443"), ("edge-01", "192.168.0.72:443"), ("edge-02", "192.168.0.73:443")):
@@ -211,6 +227,7 @@ def main():
     assert set(edge_alerts) == {"EdgeDown", "EdgeNotRedundant", "EdgeCertificateExpiring"} and edge_alerts["EdgeDown"]["labels"]["severity"] == "critical"
     truenas(cluster, rules)
     pfsense(infra)
+    garage(infra, rules)
     assert set(re.findall(r'scrape_interval\s*=\s*"(\w+)"', cluster)) == {"60s"}
     assert set(re.findall(r'scrape_interval\s*=\s*"(\w+)"', infra)) == {"60s", "15s"}, "the switch is read more often: its byte counters are 32-bit"
     # The switch: asked over SNMPv3 for the columns it has; the sign-in is a mounted Secret, never in Git.
