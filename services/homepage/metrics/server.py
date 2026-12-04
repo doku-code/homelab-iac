@@ -17,6 +17,7 @@ import http.cookiejar
 import functools
 import json
 import os
+import re
 import ssl
 import sys
 import threading
@@ -286,6 +287,62 @@ def collect_postgres(state, sources):
     state.put("postgres", postgres)
 
 
+# ── A CronJob, from kube-state-metrics: a headless service's status is its last run ──────────────────────────────
+
+def cronjob_run(name, job_name):
+    """When a Job of the CronJob was due, from its name: the controller names a scheduled Job <cronjob>-<minutes
+    since the epoch>, and `kubectl create job --from=cronjob/...` by hand is given <cronjob>-manual-$(date +%s)."""
+    match = re.fullmatch(rf"{re.escape(name)}-(manual-)?(\d+)", job_name)
+    if not match:
+        return None
+    number = int(match.group(2))
+    return number if match.group(1) or number > 10 ** 9 else number * 60
+
+
+def cronjob_state(check, failed, phases, now):
+    """The last run of a CronJob: failed (the Job counts a failed pod, or its pod failed), running, or succeeded;
+    late when it is older than max_age_hours (a run was missed). failed: Job name -> failed pods;
+    phases: pod name -> phase (a Job's pod is named <job>-<five characters>)."""
+    name = check["cronjob"]
+    pods = {}
+    for pod, phase in phases.items():
+        job = pod.rsplit("-", 1)[0]
+        pods.setdefault(job, []).append(phase)
+    runs = {job: cronjob_run(name, job) for job in set(failed) | set(pods)}
+    runs = {job: started for job, started in runs.items() if started is not None}
+    result = {"label": check["label"], "kind": "cronjob", "online": False}
+    if not runs:
+        result["error"] = "no run yet"
+        return result
+    job = max(runs, key=runs.get)
+    states = pods.get(job, [])
+    if failed.get(job, 0) > 0 or "Failed" in states:
+        state = "failed"
+    elif "Running" in states or "Pending" in states:
+        state = "running"
+    elif "Succeeded" in states:
+        state = "succeeded"
+    else:
+        state = "unknown"
+    age = max(0, int(now - runs[job]))
+    late = age > check.get("max_age_hours", 24) * 3600
+    result.update({"last_run": job, "state": state, "age_seconds": age, "late": late,
+                   "online": state in ("succeeded", "running") and not late})
+    return result
+
+
+def check_cronjob(check, base, now=None):
+    namespace = check["namespace"]
+    try:
+        failed = {r["metric"]["job_name"]: float(r["value"][1])
+                  for r in prom(base, f'sum by (job_name) (kube_job_status_failed{{namespace="{namespace}"}})') if "job_name" in r["metric"]}
+        phases = {r["metric"]["pod"]: r["metric"]["phase"]
+                  for r in prom(base, f'kube_pod_status_phase{{namespace="{namespace}"}} == 1') if "pod" in r["metric"]}
+    except Exception as error:  # noqa: BLE001
+        return {"label": check["label"], "kind": "cronjob", "online": False, "error": f"Prometheus: {error_name(error)}"}
+    return cronjob_state(check, failed, phases, time.time() if now is None else now)
+
+
 # ── HTTP checks ─────────────────────────────────────────────────────────────────────────────────────────────
 
 def check_service(check):
@@ -326,7 +383,7 @@ def collect_services(state, sources):
     threads = []
 
     def run(key, check):
-        results[key] = check_service(check)
+        results[key] = check_cronjob(check, sources["prometheus"]) if check.get("kind") == "cronjob" else check_service(check)
 
     for key, check in sources["services"].items():
         thread = threading.Thread(target=run, args=(key, check), daemon=True)

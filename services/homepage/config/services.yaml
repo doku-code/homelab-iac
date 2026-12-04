@@ -37,11 +37,28 @@
         icon: headlamp.png
         href: https://headlamp.doku-lab.net
         description: Kubernetes console
+    - Hubble:
+        id: hubble-service
+        icon: cilium.png
+        href: https://hubble.doku-lab.net
+        description: Pod network flows · Cilium
     - Argo CD:
         id: argocd-service
         icon: argo-cd.png
         href: https://argocd.doku-lab.net
         description: GitOps · keeps every k3s service in sync with Git
+    - Plane:
+        id: plane-service
+        icon: plane.png
+        href: https://plane.doku-lab.net
+        description: Projects and work items · operator and agents
+    # Renovate has no interface of its own: the card opens the bot's Forgejo page (its pull requests and
+    # activity); its status line is the last run of the CronJob (metrics/sources.json, kind "cronjob").
+    - Renovate:
+        id: renovate-service
+        icon: renovate.png
+        href: https://git.doku-lab.net/doku-renovate
+        description: Dependency updates · pull requests, never merges
     - Phase:
         id: phase-service
         icon: phase.png
