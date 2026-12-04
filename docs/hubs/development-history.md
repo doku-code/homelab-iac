@@ -59,7 +59,7 @@ Git is the history; milestones and tasks record why and with what evidence. Prog
 | TASK-058 | [First operational workflow: provision a disposable Linux VM from one CLI](/tasks/task-058-first-operational-workflow-provision-a-disposable-linux-vm-f) | in-progress | M019 | 2026-12-04 |
 | TASK-059 | [Independent sandbox consumer repository using only published artifacts](/tasks/task-059-independent-sandbox-consumer-repository-using-only-published) | planned | M020 | 2026-12-04 |
 | TASK-060 | [Ansible collection doku.infra: generic roles as a versioned collection](/tasks/task-060-ansible-collection-doku-infra-generic-roles-as-a-versioned-c) | in-progress | M018 | 2026-12-04 |
-| TASK-061 | [doku-netbox v0.2.0: disposable leases and plan-file allocation checks](/tasks/task-061-doku-netbox-v0-2-0-disposable-leases-and-plan-file-allocatio) | planned | M018 | 2026-12-04 |
+| TASK-061 | [doku-netbox v0.2.0: disposable leases and plan-file allocation checks](/tasks/task-061-doku-netbox-v0-2-0-disposable-leases-and-plan-file-allocatio) | in-progress | M018 | 2026-12-04 |
 <!-- map:tasks:end -->
 
 ## Milestones
