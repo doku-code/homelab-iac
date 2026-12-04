@@ -45,6 +45,7 @@ program:
   - 'the dependencies label is not created on the repositories (PRs carry no label)'
   - 'every dashboard warns "GitHub token is required for some dependencies" (lookups of GitHub-hosted actions): a read-only github.com token is the operator''s decision'
   authorization: 'granted 2026-12-04: operator''s decision (Renovate on k3s, bot identity, Phase)'
+  workstream: Engineering Platform
 ---
 
 # Renovate on k3s: scheduled CronJob, shared presets, explicit onboarding, pull requests only

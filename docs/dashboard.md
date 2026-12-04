@@ -47,16 +47,16 @@ gantt
     dateFormat YYYY-MM-DD
     title Milestones
     M000 Infrastructure inventory and migrat :active, m000, 2026-11-12, 2026-11-14
-    M001 Management workstation :done, m001, 2026-11-12, 2026-11-17
+    M001 Management workstation :done, m001, 2026-11-12, 2026-12-04
     M002 New Proxmox cluster (four nodes) :done, m002, 2026-11-12, 2026-11-16
     M003 Dedicated Forgejo deployment runner :done, m003, 2026-11-12, 2026-11-17
-    M004 k3s bootstrap :done, m004, 2026-11-12, 2026-11-17
+    M004 k3s bootstrap :done, m004, 2026-11-12, 2026-12-04
     M005 Headlamp :done, m005, 2026-11-12, 2026-11-14
     M006 External NVMe-backed storage :done, m006, 2026-11-12, 2026-11-16
-    M007 PostgreSQL platform :done, m007, 2026-11-12, 2026-11-17
+    M007 PostgreSQL platform :done, m007, 2026-11-12, 2026-12-04
     M008 Phase :done, m008, 2026-11-12, 2026-11-17
     M009 Argo CD and Windmill :active, m009, 2026-11-12, 2026-11-18
-    M010 Rolling application migration :m010, 2026-11-12, 2026-11-14
+    M010 Rolling application migration :m010, 2026-11-12, 2026-12-04
     M011 Ceph and infrastructure expansion :m011, 2026-11-12, 2026-11-14
     M012 Backups and finalization :m012, 2026-11-12, 2026-11-14
     M013 NetBox inventory and IPAM :active, m013, 2026-11-18, 2026-11-21
@@ -112,11 +112,11 @@ gantt
 | ID | Priority | Milestone | Title |
 |----|----------|-----------|-------|
 | TASK-002 | critical | M000 | [Live read-only inventory of Proxmox hosts, guests and storage](../tasks/TASK-002-live-proxmox-inventory.md) |
-| TASK-011 | critical | M012 | [SOPS + age bootstrap secrets](../tasks/TASK-011-sops-age-bootstrap-secrets.md) |
 | TASK-003 | high | M010 | [Service dependency, network/DNS and data/backup map](../tasks/TASK-003-service-dependency-and-data-map.md) |
 | TASK-004 | high | M012 | [Representative PBS restore test](../tasks/TASK-004-pbs-representative-restore.md) |
 | TASK-005 | high | M010 | [Migration order and bootstrap credential requirements](../tasks/TASK-005-migration-order-and-bootstrap-credentials.md) |
 | TASK-012 | high | M012 | [Independent bootstrap and recovery runbook](../tasks/TASK-012-bootstrap-and-recovery-runbook.md) |
+| TASK-011 | medium | M012 | [SOPS + age bootstrap secrets](../tasks/TASK-011-sops-age-bootstrap-secrets.md) |
 | TASK-053 | medium | M021 | [homelab-iac adopts doku-netbox: netbox-sync and the autosync timer use the pinned package](../tasks/TASK-053-homelab-iac-adopts-doku-netbox-netbox-sync-and-the-autosync.md) |
 | TASK-059 | medium | M020 | [Independent sandbox consumer repository using only published artifacts](../tasks/TASK-059-independent-sandbox-consumer-repository-using-only-published.md) |
 

@@ -7,7 +7,7 @@ status: in-progress
 priority: medium
 milestone: M010
 created: 2026-11-26
-updated: 2026-11-27
+updated: 2026-12-04
 tags: [media, jellyfin, docker-compose]
 depends_on: []
 related: [GUIDE-media-stack]
@@ -17,6 +17,16 @@ related_tests: [tests/media.py, terraform/stacks/media/tests/media.tftest.hcl, t
 tests_justification: ""
 verification_commands: ["make media-check", "make postgresql-check", "make authentik-check"]
 evidence: []
+program:
+  repo: Homelab/homelab-iac
+  stage: operational-verification
+  agent: none
+  ci: none
+  blockers:
+  - 'operator: indexer accounts in Prowlarr'
+  - 'operator: playback on a real device (HEVC 10-bit, tone mapping)'
+  authorization: none
+  workstream: Home Services
 ---
 
 <!--

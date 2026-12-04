@@ -32,6 +32,7 @@ program:
   blockers:
   - '0.1.0 not published separately; its interface ships in 0.2.0 (TASK-061); homelab-iac adoption TASK-053'
   authorization: none
+  workstream: Automation SDK
 ---
 
 # doku-netbox-sdk v0.1.0: inventory, IPAM and reconciliation as a package

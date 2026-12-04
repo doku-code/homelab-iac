@@ -4996,7 +4996,8 @@
           "TASK-007",
           "TASK-008",
           "TASK-009",
-          "TASK-010"
+          "TASK-010",
+          "TASK-028"
         ],
         "related_decisions": [
           "ADR-009",
@@ -5266,7 +5267,9 @@
           "INV-new-proxmox-cluster-inventory"
         ],
         "related_tasks": [
-          "TASK-015"
+          "TASK-015",
+          "TASK-021",
+          "TASK-041"
         ],
         "related_decisions": [
           "ADR-011"
@@ -5500,7 +5503,8 @@
           "DOC-project-overview"
         ],
         "related_tasks": [
-          "TASK-018"
+          "TASK-018",
+          "TASK-038"
         ],
         "related_decisions": [
           "ADR-015",
@@ -5727,7 +5731,20 @@
         ],
         "related_tasks": [
           "TASK-003",
-          "TASK-005"
+          "TASK-005",
+          "TASK-020",
+          "TASK-022",
+          "TASK-027",
+          "TASK-029",
+          "TASK-031",
+          "TASK-032",
+          "TASK-033",
+          "TASK-034",
+          "TASK-035",
+          "TASK-036",
+          "TASK-037",
+          "TASK-039",
+          "TASK-040"
         ],
         "related_decisions": [
           "ADR-001",
@@ -6231,7 +6248,8 @@
         ],
         "related_tasks": [
           "TASK-047",
-          "TASK-048"
+          "TASK-048",
+          "TASK-064"
         ]
       },
       "backrefs": [
@@ -6323,7 +6341,8 @@
           "TASK-049",
           "TASK-054",
           "TASK-055",
-          "TASK-056"
+          "TASK-056",
+          "TASK-062"
         ]
       },
       "backrefs": [
@@ -6395,7 +6414,9 @@
           "TASK-050",
           "TASK-052",
           "TASK-057",
-          "TASK-060"
+          "TASK-060",
+          "TASK-061",
+          "TASK-063"
         ],
         "depends_on": [
           "M016"
@@ -7540,7 +7561,7 @@
       ],
       "component": null,
       "technology": null,
-      "priority": "critical",
+      "priority": "medium",
       "milestone": "M012",
       "source": null,
       "version": null,
@@ -8250,6 +8271,10 @@
       },
       "backrefs": [
         {
+          "from": "M010",
+          "field": "related_tasks"
+        },
+        {
           "from": "TASK-034",
           "field": "related"
         }
@@ -8317,6 +8342,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "M004",
+          "field": "related_tasks"
+        },
         {
           "from": "TASK-022",
           "field": "depends_on"
@@ -8392,6 +8421,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "M010",
+          "field": "related_tasks"
+        },
         {
           "from": "TASK-023",
           "field": "depends_on"
@@ -8835,6 +8868,10 @@
           "field": "related"
         },
         {
+          "from": "M010",
+          "field": "related_tasks"
+        },
+        {
           "from": "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
           "field": "related_tasks"
         },
@@ -8904,7 +8941,12 @@
           "M001"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "M001",
+          "field": "related_tasks"
+        }
+      ]
     },
     {
       "id": "TASK-029",
@@ -8979,6 +9021,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "M010",
+          "field": "related_tasks"
+        },
         {
           "from": "TASK-035",
           "field": "related"
@@ -9127,6 +9173,10 @@
       },
       "backrefs": [
         {
+          "from": "M010",
+          "field": "related_tasks"
+        },
+        {
           "from": "TASK-034",
           "field": "related"
         }
@@ -9178,7 +9228,12 @@
           "M010"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "M010",
+          "field": "related_tasks"
+        }
+      ]
     },
     {
       "id": "TASK-033",
@@ -9233,7 +9288,12 @@
           "M010"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "M010",
+          "field": "related_tasks"
+        }
+      ]
     },
     {
       "id": "TASK-034",
@@ -9289,7 +9349,12 @@
           "M010"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "M010",
+          "field": "related_tasks"
+        }
+      ]
     },
     {
       "id": "TASK-035",
@@ -9347,7 +9412,12 @@
           "M010"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "M010",
+          "field": "related_tasks"
+        }
+      ]
     },
     {
       "id": "TASK-036",
@@ -9406,6 +9476,10 @@
         {
           "from": "GUIDE-media-stack",
           "field": "related"
+        },
+        {
+          "from": "M010",
+          "field": "related_tasks"
         }
       ]
     },
@@ -9453,6 +9527,10 @@
         {
           "from": "GUIDE-media-stack",
           "field": "related"
+        },
+        {
+          "from": "M010",
+          "field": "related_tasks"
         }
       ]
     },
@@ -9515,6 +9593,10 @@
         {
           "from": "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
           "field": "related"
+        },
+        {
+          "from": "M007",
+          "field": "related_tasks"
         }
       ]
     },
@@ -9587,6 +9669,10 @@
           "field": "related"
         },
         {
+          "from": "M010",
+          "field": "related_tasks"
+        },
+        {
           "from": "TASK-062",
           "field": "related"
         }
@@ -9655,6 +9741,10 @@
         {
           "from": "GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest",
           "field": "related"
+        },
+        {
+          "from": "M010",
+          "field": "related_tasks"
         }
       ]
     },
@@ -9726,6 +9816,10 @@
       "backrefs": [
         {
           "from": "ADR-019",
+          "field": "related_tasks"
+        },
+        {
+          "from": "M004",
           "field": "related_tasks"
         }
       ]
@@ -10608,7 +10702,8 @@
         ],
         "depends_on": [
           "TASK-052",
-          "TASK-049"
+          "TASK-049",
+          "TASK-061"
         ],
         "milestone": [
           "M021"
@@ -10817,7 +10912,8 @@
           "ADR-022"
         ],
         "depends_on": [
-          "TASK-055"
+          "TASK-055",
+          "TASK-063"
         ],
         "milestone": [
           "M017"
@@ -11007,7 +11103,8 @@
         "depends_on": [
           "TASK-050",
           "TASK-052",
-          "TASK-057"
+          "TASK-057",
+          "TASK-061"
         ],
         "milestone": [
           "M020"
@@ -11124,7 +11221,19 @@
           "field": "related"
         },
         {
+          "from": "M018",
+          "field": "related_tasks"
+        },
+        {
+          "from": "TASK-053",
+          "field": "depends_on"
+        },
+        {
           "from": "TASK-058",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-059",
           "field": "depends_on"
         }
       ]
@@ -11178,6 +11287,10 @@
         {
           "from": "GUIDE-adding-a-service",
           "field": "related"
+        },
+        {
+          "from": "M017",
+          "field": "related_tasks"
         }
       ]
     },
@@ -11222,7 +11335,16 @@
           "M018"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "M018",
+          "field": "related_tasks"
+        },
+        {
+          "from": "TASK-056",
+          "field": "depends_on"
+        }
+      ]
     },
     {
       "id": "TASK-064",
@@ -11263,7 +11385,12 @@
           "M016"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "M016",
+          "field": "related_tasks"
+        }
+      ]
     }
   ],
   "by_type": {

@@ -7,7 +7,7 @@ status: in-progress
 priority: high
 milestone: M015
 created: 2026-12-02
-updated: 2026-12-02
+updated: 2026-12-04
 tags: [authentik, sso, docker-compose, edge, recovery]
 depends_on: [TASK-042]
 related: []
@@ -17,6 +17,14 @@ related_tests: [tests/authentik.py, terraform/stacks/authentik/tests/authentik.t
 tests_justification: ""
 verification_commands: [make authentik-check, make edge-check, make dns-check, make argocd-check]
 evidence: []
+program:
+  repo: Homelab/homelab-iac
+  stage: planned
+  agent: none
+  ci: none
+  blockers: []
+  authorization: none
+  workstream: Security and Recovery
 ---
 
 # Authentik on its own VM: infra-identity-01 under Docker Compose behind the edge pair

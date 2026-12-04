@@ -12,6 +12,7 @@ tags:
 - program
 depends_on:
 - TASK-055
+- TASK-063
 related:
 - ARCH-dokulab-program
 - ADR-021
@@ -36,6 +37,7 @@ program:
   - 'doku-plane: assignees and comments not implemented (0.1.0)'
   - 'schedule: plane-sync-apply runs by hand; a Windmill schedule calling it is later work'
   authorization: 'granted 2026-12-04: ADR-021 (new SDK repository in doku-automation)'
+  workstream: Engineering Platform
 ---
 
 # Plane as the program's task interface: API integration for tasks, dependencies, boards and agent assignments

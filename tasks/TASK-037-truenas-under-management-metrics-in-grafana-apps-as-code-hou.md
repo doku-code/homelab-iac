@@ -7,7 +7,7 @@ status: in-progress
 priority: medium
 milestone: M010
 created: 2026-11-27
-updated: 2026-11-27
+updated: 2026-12-04
 tags: [truenas, monitoring]
 depends_on: []
 related: []
@@ -17,6 +17,15 @@ related_tests: [tests/observability.py, tests/truenas.py]
 tests_justification: ""
 verification_commands: [make observability-check, make truenas-check]
 evidence: []
+program:
+  repo: Homelab/homelab-iac
+  stage: planned
+  agent: none
+  ci: none
+  blockers:
+  - 'operator: bond0 to its SFP+ member only from the NAS console (two remote attempts rolled back)'
+  authorization: none
+  workstream: Infrastructure
 ---
 
 <!--

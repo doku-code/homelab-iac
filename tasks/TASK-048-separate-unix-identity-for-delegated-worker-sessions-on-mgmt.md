@@ -47,6 +47,7 @@ program:
   blockers:
   - 'claude-worker has no Claude Code login: the operator runs `sudo -iu claude-worker`, `cd /srv/agent-work && claude`, accepts the trust prompt and `/login`'
   authorization: 'granted 2026-12-04: operator (TASK-048 approved)'
+  workstream: Engineering Platform
 ---
 
 # Separate Unix identity for delegated worker sessions on mgmt-control-01

@@ -7,7 +7,7 @@ status: in-progress
 priority: critical
 milestone: M001
 created: 2026-11-12
-updated: 2026-11-12
+updated: 2026-12-04
 tags: [layout, opentofu, make]
 depends_on: [TASK-001]
 related: [ARCH-platform]
@@ -17,6 +17,14 @@ related_tests: []
 tests_justification: ""
 verification_commands: []
 evidence: []
+program:
+  repo: Homelab/homelab-iac
+  stage: review
+  agent: none
+  ci: none
+  blockers: []
+  authorization: none
+  workstream: Engineering Platform
 ---
 
 # TASK-006 — Target repository layout, OpenTofu toolchain and management Make targets
