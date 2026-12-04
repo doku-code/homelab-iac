@@ -45,8 +45,8 @@ program:
   ci: passed
   artifacts: []
   blockers:
-  - 'backup taken and restore test recorded (MinIO objects; database through the shared PostgreSQL backups)'
-  - 'redirect fix and Homepage card merged locally, push waits for the routine doku-code token'
+  - 'database restore test: the workstation is not a patroni client and root SSH to the database hosts needs the operator''s go (dump on a host, or an allowed client)'
+  - 'uploads restore re-run once the bucket holds objects (empty on 2026-12-04)'
   authorization: 'granted (ADR-021): the approved Plane deployment'
 ---
 
@@ -133,6 +133,8 @@ Commands are fixed when the work is assigned; the release and consumer checks ar
 | First administrator | not verified | operator's step | |
 | Backup and restore test | not verified | procedure in docs/guides/plane.md | |
 | Admin registration (user-facing) | root cause: welcome page links `/god-mode` (no slash) which renders blank; fix 7a7ed78 (Traefik redirectRegex for bare /god-mode and /spaces, tests/plane.py), reviewed (review-055g: ship), verified as claude-worker; live: open sign-up turned off in the instance configuration before the admin existed (ENABLE_SIGNUP row 1 → 0, cache cleared), uninvited sign-up refused; the operator registered the first administrator through /god-mode/ | `/api/instances/`: is_setup_done true, enable_signup false | 2026-12-04 |
+| Backup and restore (uploads) | bucket `uploads` copied out through a port-forward with rclone (S3 settings in the environment only), restored into a throw-away local server of the live image (pgsty/silo RELEASE.2026-09-16) and copied back: 0 objects on both sides, SHA256 lists equal; Plane has no attachment yet, so this proves the path, not content. Guide corrected: minio/mc is gone from Docker Hub, rclone instead | docs/guides/plane.md, .local/plane-backups/2026-12-04-restore-test | 2026-12-04 |
+| Backup (database) | not taken: `pg_dump` against 192.168.0.60 from the workstation times out (192.168.0.39 is not in `patroni_clients`); the guide's command was wrong and now says so. A dump on a database host needs root SSH there, not done without the operator's go | docs/guides/plane.md | 2026-12-04 |
 
 ## Completion summary
 
