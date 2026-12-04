@@ -706,6 +706,36 @@ def test_metrics():
         # Unreachable import API: a warning, the run's exit unchanged.
         result, out = w.task("broker", env={"PLANE_BROKER_METRICS_URL": "http://127.0.0.1:9/nowhere"})
         assert result.returncode == 0 and "broker status not published" in result.stderr
+        # An import API answering garbage (http.client.BadStatusLine): a warning, not a traceback.
+        import socket
+        garbage = socket.socket()
+        garbage.bind(("127.0.0.1", 0))
+        garbage.listen()
+
+        def answer():
+            connection, _ = garbage.accept()
+            connection.recv(65536)
+            connection.sendall(b"garbage\r\n\r\n")
+            connection.close()
+
+        threading.Thread(target=answer, daemon=True).start()
+        result, out = w.task("broker", env={"PLANE_BROKER_METRICS_URL": f"http://127.0.0.1:{garbage.getsockname()[1]}/x"})
+        garbage.close()
+        assert result.returncode == 0 and "broker status not published: BadStatusLine" in result.stderr, result.stderr
+        assert "Traceback" not in result.stderr
+        # A missing relay is a failure (exit 1, counted and pushed), not a quiet success; a dry run only reports.
+        w.relay.rename(w.tmp / "relay-away")
+        result, out = w.task("--dry-run", "broker", env=url)
+        assert result.returncode == 0
+        count = len(received)
+        for n in (1, 2):
+            result, out = w.task("broker", env=url)
+            assert result.returncode == 1 and "apply the agent_worker role" in result.stderr, result.stderr
+            series = dict(line.rsplit(" ", 1) for line in received[-1][1].splitlines())
+            assert series[f"homelab_job_consecutive_failures{labels}"] == str(n) and len(received) == count + n
+        status = json.loads((w.state / "broker-status.json").read_text())
+        assert status["consecutive_failures"] == 2 and "does not exist" in status["last_error"], status
+        (w.tmp / "relay-away").rename(w.relay)
     finally:
         server.shutdown()
 

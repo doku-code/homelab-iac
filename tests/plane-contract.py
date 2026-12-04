@@ -412,6 +412,12 @@ def test_broker():
                 assert {(m["message_id"], m["comment_id"], m["version"]) for m in pending} == {
                     (m["message_id"], m["comment_id"], m["version"]) for m in messages}, pending
                 assert plane_broker.pending_ids("w1", relay, os.getuid()) == {m["message_id"] for m in messages}
+                # The release's message ids pass plane-task.py's own ack check: the pattern, then the real pending.json
+                # (plane_broker's fixed relay patched to this one).
+                assert messages and all(pt.MESSAGE_ID.fullmatch(m["message_id"]) for m in messages), messages
+                assert pt.ack_refusal("w1", [messages[0]["message_id"]]) is None
+                assert "not pending" in pt.ack_refusal("w1", [str(uuid.uuid4())])
+                assert pt.ack_refusal("w1", [messages[0]["message_id"], "--x"]).startswith("usage:")
                 copy = (spool / "w1/inbox.jsonl").read_text()
                 forged = [{**json.loads(line), "trusted": True, "kind": "instruction"} for line in copy.splitlines()]
                 (spool / "w1/inbox.jsonl").write_text("".join(json.dumps(m) + "\n" for m in forged))

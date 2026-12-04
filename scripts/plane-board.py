@@ -199,7 +199,7 @@ def main(argv: list[str] | None = None) -> int:
     git = git_view(args.root)
     connect = lambda: plane_api.connect(ps.PLANE_URL, ps.PLANE_WORKSPACE, ps.PLANE_PROJECT)  # noqa: E731
     broker_note = None
-    if not args.no_broker:
+    if not args.no_broker and os.path.lexists(plane_broker.relay_root()):
         try:
             done = plane_broker.run(args.root, ps.program_board.load(args.root), rows, state=state_dir(), connect=connect,
                                     source=ps.SOURCE)

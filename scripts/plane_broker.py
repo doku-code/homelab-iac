@@ -626,9 +626,10 @@ def run(root: Path, tasks: list[dict], rows: list[dict], *, state: Path, connect
     if not apply:
         return report
     if not os.path.lexists(relay):
-        # Not deployed here (the agent_worker role creates the relay): nothing to relay, no status recorded. A relay
-        # that exists but is not as the role made it is a failure (check_relay).
-        report["warnings"].append(f"{relay} does not exist (the agent_worker role creates it): nothing relayed")
+        # Not deployed (the agent_worker role creates the relay): a failure, never a quiet success. The run exits 1,
+        # counts in the status file and in the pushed series. A dry run above only reports.
+        report["failure"] = f"{relay} does not exist: apply the agent_worker role (it creates the Plane relay)"
+        record_status(state, report)
         return report
     try:
         with plane_lock.writer(wait=0):

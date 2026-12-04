@@ -521,8 +521,10 @@ workers' area, 2770 without a sticky bit, where a worker could rename and replac
 the former `/srv/agent-work/.plane-spool` and `.plane-mirror` (`state: absent`) without migrating them; outboxes left
 there are not relayed. **Rollout**: before applying the role, run `make plane-broker` once with the code from before this
 change (main before the merge, whose spool is still under `/srv/agent-work`) so outboxes waiting there are relayed; what a worker appends after that run is
-lost with the old directory, so do it while no worker is reporting. Where the relay does not exist the broker relays
-nothing (a warning, no status recorded); a relay that exists but is not as the role made it fails the run.
+lost with the old directory, so do it while no worker is reporting. Where the relay does not exist a broker run fails
+(exit 1, "apply the agent_worker role"; counted in the status file and the pushed series; a dry run only reports),
+`make plane-board` skips its broker run and events skip theirs; a relay that exists but is not as the role made it
+fails the run too.
 
 **Runs**: `make plane-board`, every event, and the systemd **user** timer of the lead's account
 (`services/plane/broker/`, every two minutes, `RuntimeMaxSec=10min` as the backstop for a hung filesystem call or a

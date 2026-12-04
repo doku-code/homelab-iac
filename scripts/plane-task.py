@@ -420,7 +420,7 @@ def report_exit(code: int) -> None:
         if url:
             plane_broker.push_metrics(plane_broker.metrics_text(plane_broker.METRICS_JOB, plane_broker.METRICS_INSTANCE,
                                                                 status), url)
-    except (OSError, ValueError) as error:
+    except Exception as error:  # noqa: BLE001 - urllib, http.client (BadStatusLine, IncompleteRead) or the file
         warn(f"WARNING broker status not published: {type(error).__name__}: {error}")
 
 
