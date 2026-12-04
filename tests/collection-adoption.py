@@ -151,7 +151,10 @@ def test_install_matches_pin():
 def test_live_targets_reinstall_the_verified_release():
     """Every Make target that runs a playbook using doku.infra reinstalls the pinned release first."""
     makefile = (ROOT / "Makefile").read_text()
-    step = "\t@$(MAKE) --no-print-directory collections"
+    assert re.search(r"^COLLECTIONS_STEP \?= \$\(MAKE\) --no-print-directory collections$", makefile, re.M), \
+        "the step defaults to the collections target"
+    step = "\t@$(COLLECTIONS_STEP)"
+    playbook_runner = re.compile(r"\$\(ANSIBLE\)|ansible-playbook")
     users = {p.name for p in PLAYBOOKS.glob("*.yml")
              if any(str(r if isinstance(r, str) else r.get("role")).startswith("doku.infra.")
                     for play in load(p) or [] for r in play.get("roles") or [])}
@@ -162,8 +165,8 @@ def test_live_targets_reinstall_the_verified_release():
         target = block.split(":", 1)[0]
         recipe = [line for line in block.splitlines()[1:] if line.startswith("\t") or line.startswith("  ")]
         for index, line in enumerate(recipe):
-            names = [n for n in users if f"ansible/playbooks/{n}" in line and "$(ANSIBLE)" in line]
-            names += [n for marker, n in runners.items() if marker in line and ("$(ANSIBLE)" in line or "up" in marker)]
+            names = [n for n in users if f"ansible/playbooks/{n}" in line and playbook_runner.search(line)]
+            names += [n for marker, n in runners.items() if marker in line and (playbook_runner.search(line) or "up" in marker)]
             if not names or "--syntax-check" in line:
                 continue
             assert any(r.startswith(step) for r in recipe[:index]), f"{target} runs {names} without `make collections` first"

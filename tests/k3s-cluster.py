@@ -192,10 +192,6 @@ def test_make_guards():
     with tempfile.TemporaryDirectory(prefix="k3s-make-") as directory:
         base = Path(directory)
         shutil.copyfile(ROOT / "Makefile", base / "Makefile")
-        # The live target reinstalls the verified doku.infra release first (make collections, offline here: a stub
-        # that records the call; GNU make takes the later recipe).
-        with open(base / "Makefile", "a") as makefile:
-            makefile.write(f'\ncollections:\n\t@echo "make collections" >> "{base}/calls.log"\n')
         (base / "services/windmill").mkdir(parents=True)
         shutil.copyfile(ROOT / "services/windmill/targets.mk", base / "services/windmill/targets.mk")
         (base / "scripts").mkdir()
@@ -213,7 +209,9 @@ def test_make_guards():
         root.mkdir(parents=True)
 
         def make(*args, env=None):
-            return subprocess.run(["make", "--no-print-directory", *args], cwd=base, capture_output=True, text=True,
+            # The live target reinstalls the verified doku.infra release first; offline, the step only records the call.
+            step = f'COLLECTIONS_STEP=echo "make collections" >> "{base}/calls.log"'
+            return subprocess.run(["make", "--no-print-directory", *args, step], cwd=base, capture_output=True, text=True,
                                   env={"PATH": f"{fake}:/usr/bin:/bin", "HOME": str(base), **(env or {})})
 
         def calls():
