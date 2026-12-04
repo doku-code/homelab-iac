@@ -3,7 +3,7 @@ id: TASK-051
 title: 'homelab-iac adopts doku-secrets: scripts/secrets.py becomes a thin consumer of the pinned package'
 summary: homelab-iac installs doku-secrets at an exact version from the private registry and keeps its command line and Make targets working unchanged.
 type: task
-status: in-progress
+status: completed
 priority: high
 milestone: M021
 created: 2026-12-04
@@ -30,15 +30,14 @@ verification_commands:
 evidence: []
 program:
   repo: Homelab/homelab-iac
-  stage: review
+  stage: done
   agent: worker task-051-secrets (install, CI, README); lead (scripts/secrets.py, tests)
   workspace: ~/work/integrate-051
   branch: integrate/task-051
   pr: ''
-  ci: none
+  ci: passed
   artifacts: []
-  blockers:
-  - validate CI on main with the package installed (after merge)
+  blockers: []
   authorization: ADR-021 (routine engineering)
 ---
 
@@ -58,7 +57,7 @@ The authoritative consumer uses the published package without changing any opera
 - [x] `requirements-doku.txt` pins `doku-secrets==0.1.0` by wheel and sdist hash with the Forgejo registry as the **only** index (`--index-url`, `--require-hashes --no-deps`); never `--extra-index-url` and never in `requirements-controller.txt`, because pip takes the highest version from any index it is given (dependency confusion). The registry is read anonymously: no credential at all
 - [x] `scripts/secrets.py` delegates to the package and keeps the homelab configuration (paths, host) as data
 - [x] `tests/secrets.py` and every Make target using it pass; one real read-only `secrets.py run` observed
-- [ ] Validate CI on main passes with the package installed
+- [x] Validate CI on main passes with the package installed
 
 ## Verification
 
@@ -81,7 +80,9 @@ Commands are fixed when the work is assigned; the release and consumer checks ar
 | Not exposed yet | the package's `verify --compare-recovery` (stale bundle check) and `list-keys` are not homelab commands | open | 2026-12-04 |
 | Review | review-051: no blocker; 4 should-fix and 4 nits, all fixed by the lead. The re-exec runs only when the file is run, once (marker HOMELAB_SECRETS_REEXEC), and an import never replaces the process; scripts/k3s-lab.py and scripts/qualify-pg-backend.py imported scripts/secrets.py instead of the standard library `secrets` (a pre-existing AttributeError): they use os.urandom now. Infisical folders that are not valid Phase paths stop verify and migrate before any write. The package's temporary dotenv goes under .local/tmp (0700), never TMPDIR. The identity is asked only when the recovery store is read. "Not installed" and "not the pinned version" are told apart. The install is `--isolated --only-binary :all:`. Renovate leaves requirements-doku.txt alone. New tests: Infisical loader-key refusal, invalid folders, DOKU_SECRETS_CONFIG ignored, the TMPDIR location, the bounded re-exec (each mutant caught); the pin checks moved to tests/doku-packages.py, which CI runs (validate.yml cannot name the secrets script) | integrate/task-051 | 2026-12-04 |
 | Make targets | the disposable-VM targets call the doku-secrets CLI with `--config doku-secrets.toml --store-file .local/secret-store` (the bare CLI had no store); tests/secrets.py checks the file equals the script's settings; `make disposable-vm-list` read /netbox through it (then stopped: doku-netbox is TASK-053's) | integrate/task-051 | 2026-12-04 |
+| Main | fast-forward to 1315cc6 (verified first as claude-worker: all 15 Validate tests, quality, harness, docs maps, gitleaks, the hardened install); Validate on main green: setup-controller installed doku-secrets 0.1.0 from the Forgejo index, tests/doku-packages.py passed | 1315cc6 | 2026-12-04 |
+| Live | the NetBox autosync timer's next cycle (16:45 UTC) ran on the new script through system python3 (re-exec into .venv): /pve-management and /netbox read, `applied: 0 to create, 0 to update, nothing deleted`, service finished | journalctl --user -u netbox-autosync | 2026-12-04 |
 
 ## Completion summary
 
-_Not completed._
+scripts/secrets.py delegates Phase and the recovery bundle to doku-secrets 0.1.0, installed hash-pinned from the Forgejo registry only; Infisical stays local until it is retired. The disposable-VM targets use the package's CLI with doku-secrets.toml. Open, optional: the package's `verify --compare-recovery` and `list-keys` are not homelab commands yet.
