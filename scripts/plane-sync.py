@@ -24,8 +24,10 @@ The desired document:
   reported (`cross_project`), not written.
 
 Ownership (PLANE_OWNERSHIP / --ownership): `git` (default until ADR-022's switch) sets state and priority from
-Git on every apply, as before; `plane` sets the priority only at creation and guards the state: people's
-planning states are kept, an event state set by a person is reported as drift, an unbacked Done is reverted.
+Git on every apply, as before; `plane` sets the priority only at creation and guards the state: a planning state
+moves to the one Git derives only while it is the state the sync wrote last (doku-plane's sync-state provenance),
+otherwise it is a person's and is kept (people_state drift); an event state set by a person is reported as drift;
+an unbacked Done is reverted.
 
 Every value is mapped through an explicit table; an unknown or contradictory value is an error line (exit 1,
 nothing written), never a silent default or a traceback. Output is deterministic (sorted, fixed key order).

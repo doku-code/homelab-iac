@@ -382,13 +382,27 @@ def compute_plan(items: ItemsFile, live: dict, options: SyncOptions) -> Plan:
         state = current["state"]
         if options.state_policy == "own" and state != item["state"]:
             fields["state"] = item["state"]
-        elif options.state_policy == "guarded":
+        elif options.state_policy == "guarded" and state != item["state"]:
+            # 0.3.0 provenance: `sync_state` stands for the item's sync-state:<id>:<n> comments (the state the sync
+            # wrote last under the guard); a planning state moves only while it is that one.
             if state == guard.done_state and not item["done_backed"]:
                 fields["state"] = item["state"]
                 fields["comment"] = "Done reverted: the Git task is not completed with evidence"
                 drift.append({"kind": "unbacked_done", "external_id": item["external_id"], "reverted_to": item["state"]})
-            elif state in guard.event_states and state != item["state"]:
+            elif state == guard.done_state:
+                drift.append({"kind": "state_differs", "external_id": item["external_id"], "state": state, "desired": item["state"]})
+            elif item["state"] == guard.done_state:
+                if item["done_backed"]:
+                    fields["state"] = item["state"]
+            elif state in guard.people_states:
+                if current.get("sync_state") == state and item["state"] not in guard.event_states:
+                    fields["state"] = item["state"]
+                else:
+                    drift.append({"kind": "people_state", "external_id": item["external_id"], "state": state, "desired": item["state"]})
+            elif state in guard.event_states:
                 drift.append({"kind": "event_state", "external_id": item["external_id"], "plane": state, "git": item["state"]})
+            else:
+                fields["state"] = item["state"]
         if fields:
             ops.append({"op": "update", "external_id": item["external_id"], "fields": fields})
     for external_id in sorted(set(live["items"]) - {i["external_id"] for i in items.items}):
@@ -425,18 +439,22 @@ def apply_plan(api: Plane, items: ItemsFile, live: dict, plan: Plan, options: Sy
             store["modules"][op["name"]] = {k: v for k, v in op["fields"].items() if k != "name"}
             continue
         store["clock"] += 1
+        guarded = options.state_policy == "guarded"
         if op["op"] == "create":
             ident = live["project_ident"]
             store["items"][op["external_id"]] = {**op["fields"], "id": f"i-{op['external_id']}", "cycle": None,
                                                   "assignees": [], "comments": [], "updated_at": store["clock"],
                                                   "updated_by": "sync", "project": ident,
                                                   "sequence_id": next_sequence(store, ident),
-                                                  "external_source": options.external_source}
+                                                  "external_source": options.external_source,
+                                                  **({"sync_state": op["fields"]["state"]} if guarded else {})}
         else:
             item = store["items"][op["external_id"]]
             fields = dict(op["fields"])
             comment = fields.pop("comment", None)
             item.update(fields)
+            if guarded and "state" in fields:
+                item["sync_state"] = fields["state"]  # the provenance comment of a state written under the guard
             if comment:
                 new_comment(store, item, comment)
             item["updated_at"], item["updated_by"] = store["clock"], "sync"

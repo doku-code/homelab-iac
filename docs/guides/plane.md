@@ -276,7 +276,13 @@ before. **`plane`** applies this field ownership:
 
 The guard: people may set Backlog, Ready, Blocked / Waiting for Approval and Cancelled at any time; these are
 planning decisions the orchestrator consumes (only Ready is assignable; Cancelled stops the work and the lead
-records the cancellation in Git). Implementation, Review, Waiting for CI and Integration are set by events; a
+records the cancellation in Git). The sync still moves a planning state to the one Git derives **while the current
+state is the one the sync itself wrote last**: doku-plane records every state it writes under the guard as a
+provenance comment (`external_id sync-state:<task>:<n>`, from the key's user) and checks the state activities, so a
+state a person set since (or one the sync never wrote) is kept and reported as `people_state` drift. Items created
+or last moved under `git` ownership carry no provenance: after the switch, each one's planning state counts as a
+person's until the sync writes it once (an unbacked-Done revert, a state outside the table, or the lead resetting
+it). Implementation, Review, Waiting for CI and Integration are set by events; a
 person who sets one is reported as drift, not reverted (a person may be doing the work). **A Done that Git does
 not back is reverted** to the state Git derives, with a comment: the only state the sync overwrites against a
 person. Under `plane` a reconciliation refuses to run while `harness check` is not clean, since every Done would
@@ -311,7 +317,7 @@ make plane-sync-plan PLANE_OWNERSHIP=plane   # what the switch would change
 ```
 
 It creates missing items and modules, restores Git-owned fields, adds missing relations and module membership,
-reverts an unbacked Done under the guard, reports drift (`stale_relation`, `event_state`, `unbacked_done`,
+reverts an unbacked Done under the guard, reports drift (`stale_relation`, `people_state`, `event_state`, `unbacked_done`,
 `orphaned`) and conflicts. Under `PLANE_OWNERSHIP=plane` (the schedule's) it leaves what Plane owns as people set
 it: planning states (unless the sync itself wrote the current one), priority after creation, and labels and modules
 outside its namespaces; under `git` (the local default until the switch) it sets state and priority from Git on

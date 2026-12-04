@@ -179,10 +179,21 @@ def test_reconcile():
     result, report = w.sync("--ownership", "plane", "--apply")
     assert result.returncode == 0, result.stderr
     kinds = {(d["kind"], d["external_id"]) for d in report["drift"]}
-    assert kinds == {("event_state", "TASK-905"), ("unbacked_done", "TASK-904")}, kinds
+    assert kinds == {("event_state", "TASK-905"), ("unbacked_done", "TASK-904"), ("people_state", "TASK-907")}, kinds
     assert w.item("TASK-907")["priority"] == "urgent" and w.item("TASK-907")["state"] == "Backlog"
     assert w.item("TASK-905")["state"] == "Implementation"
     assert w.item("TASK-904")["state"] == "Ready" and "Done reverted" in w.item("TASK-904")["comments"][-1]["text"]
+    # Provenance (doku-plane 0.3.0, sync-state comments): the sync wrote TASK-904's Ready under the guard, so a new
+    # planning state Git derives reaches Plane (no drift); once a person changes it, it is theirs (people_state).
+    path = next((w.root / "tasks").glob("TASK-904-*.md"))
+    path.write_text(path.read_text().replace("  stage: planned\n", "  stage: planned\n  blockers:\n  - operator decision\n"))
+    result, report = w.sync("--ownership", "plane", "--apply")
+    assert result.returncode == 0 and w.item("TASK-904")["state"] == "Blocked / Waiting for Approval", result.stderr
+    assert not any(d["external_id"] == "TASK-904" for d in report["drift"]), report["drift"]
+    w.edit(lambda s: s["items"]["TASK-904"].update(state="Backlog"))
+    path.write_text(path.read_text().replace("  blockers:\n  - operator decision\n", ""))
+    result, report = w.sync("--ownership", "plane", "--apply")
+    assert w.item("TASK-904")["state"] == "Backlog" and ("people_state", "TASK-904") in {(d["kind"], d["external_id"]) for d in report["drift"]}
     assert "stage:implementation" in w.item("TASK-901")["labels"], "stale labels are reported, the lead removes them"
     # A backed Done stays; an unclean harness check refuses the guarded run before anything is contacted.
     w.edit(lambda s: s["items"]["TASK-902"].update(state="Done"))

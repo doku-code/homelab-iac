@@ -1,4 +1,4 @@
-# Fake doku-plane 0.2.0 (offline tests only)
+# Fake doku-plane 0.2.0+ (offline tests only)
 
 An in-memory stand-in for the doku-plane 0.2.0 interface that `scripts/plane_api.py` calls (TASK-063 as built):
 `Plane` (with the 0.1.0 client primitives the broker and promotion use: projects, work items, comments, relations,
@@ -16,3 +16,8 @@ like an unreachable server; `"fail_events": true` makes `transition` answer `fai
 item's `updated_at` between the read and the write of the next transition (a concurrent edit); `"apply_trouble":
 {"TASK-x": "failed" | "conflict"}` makes `apply_plan` record that item's operations as refused or as a
 compare-and-set conflict found while writing.
+
+Guarded state (0.3.0): `sync_state` on an item stands for its `sync-state:` provenance comments (the state the sync
+wrote last under the guard; set on a guarded create or state write). A planning state that differs from the input
+moves only while it equals `sync_state`; otherwise it is `people_state` drift. Owned label groups: `ensure_labels`
+records each label's group in `label_parents`; `"setup_fail": true` fails every setup write.
