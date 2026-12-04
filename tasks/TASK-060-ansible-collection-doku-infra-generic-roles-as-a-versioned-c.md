@@ -23,14 +23,16 @@ verification_commands: []
 evidence: []
 program:
   repo: doku-automation/doku-ansible-collection
-  stage: review
+  stage: consumer-integration
   agent: task-060-collection (claude-worker session pending)
   workspace: /srv/agent-work/task-060-collection
   branch: task/task-060-collection
-  pr: doku-ansible-collection#1
-  ci: pending
-  artifacts: []
-  blockers: []
+  pr: 'doku-ansible-collection#1, #2, #3 (merged)'
+  ci: passed
+  artifacts:
+  - 'doku-ansible-collection release v0.1.0: doku-infra-0.1.0.tar.gz, sha256 949e3f73fc2e56e91972f50ada36df88dbb5a7472b0e770346cdd9d048b35768'
+  blockers:
+  - 'adoption in homelab-iac (requirements.yml, role switch with the README''s byte-identical adoption values, tests/storage.py moves with it): needs the organization visibility decision so credential-free validation CI can install the collection'
   authorization: none
 ---
 
@@ -65,6 +67,7 @@ Commands are fixed when the work is assigned; the release and consumer checks ar
 
 | Check | Result | Reference (commit / output / doc) | Date |
 |-------|--------|-----------------------------------|------|
+| Implementation, review, release | collection doku.infra 0.1.0 (headless_baseline, guest_base, nfs_server). Independent review: 2 blockers (empty client list exported to everyone; changed template headers would restart nftables on storage-01 at adoption), 4 should-fix, 3 nits; all fixed: client-list assert (empty, blank, wildcard, catch-all refused), header variables with homelab-iac's exact text (fixtures byte-identical to homelab-iac's templates, compared by the lead), read-only verify job and separate write job, hash-locked dependencies, behaviour tests in CI. Verified as claude-worker: lint, sanity, syntax, policy, behaviour (12), verify-install. Release: two runs failed at the artifact hand-off (upstream upload-artifact v4 refuses Forgejo; the fork's release tags are mirrors), fixed by pinning the fork's GHES-check-disabled commits; nothing was published before, so v0.1.0 was re-created on 3fc7734. Third run: verify and release success; asset checksum printed by verify, checked by release and by the lead after download | doku-ansible-collection v0.1.0 | 2026-12-04 |
 | | not verified | | |
 
 ## Completion summary
