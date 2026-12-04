@@ -91,6 +91,15 @@ Commands are fixed when the work is assigned; the release and consumer checks ar
 | Part 2: adapter | scripts/plane-sync.py turns the program blocks into the items file (status/stage table, fail-closed contradictions, priorities, repo:/stage:/milestone: labels, blocked_by from depends_on), Make targets plane-sync-plan and plane-sync-apply (PLANE_SYNC_APPROVED=yes, flock, fixed targets with :=, external source homelab-iac/tasks), tests/plane-sync.py in CI; review (review-056b) 2 should-fix + 6 nits fixed; a '/' in the external source probed on SYNCTEST (stored unchanged, second apply 0); verified as claude-worker, main 2378b9b, CI green | 2378b9b | 2026-12-04 |
 | Live: HOMEL | plan 47 operations, 0 problems; apply: 16 work items, 21 labels, 10 relation sets created, 0 failed; second apply: **0 operations (16 unchanged)**; plan after it empty, so the real task descriptions round-trip through Plane's sanitiser | make plane-sync-plan / plane-sync-apply | 2026-12-04 |
 
+## Open items
+
+- **Alerting** (review of 3de4d09, item 5): no alert route exists for the Plane reconciliation's Windmill job or the
+  broker's user timer; the repository's alert rules (`services/observability/alerts.yml`, vmalert) cover metrics
+  only, and the NetBox autosync timer has none either. Until a route exists, failures are visible only: a failed
+  Windmill job, a failed user unit (`systemctl --user --failed`, journal), `broker_stale` drift on `make plane-board`
+  (`.local/plane-sync/broker-status.json`). Needed: a route (for example a log-based rule on the units' journal in
+  Loki, or a textfile metric of the last success) and the Windmill job's failure handler.
+
 ## Completion summary
 
 _Not completed._

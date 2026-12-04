@@ -180,7 +180,10 @@ The lead creates the repository projects in the UI with these identifiers; the r
 mirror skip a configured project that does not exist yet. Engineering Platform, Observability and Security and
 Recovery stay workstream labels (no empty domain projects). A sandbox project is created only for the synthetic
 coordination test and archived afterwards. The file also lists the **worker projects** (where a worker may file a
-discovery; never the program project) and the **trusted authors** (members whose comments are instructions).
+discovery; never the program project) and the **trusted authors**, pinned by Plane user id (`operator`,
+`automation`: the key's own user). `make plane-trusted-ids` (read-only) prints the key's id and the workspace
+members; the lead records them. A value starting with `UNSET` is ignored, so an unconfigured file trusts nobody: no
+comment is an instruction and nothing counts as an answer on the board (fails closed; every broker run warns).
 Nothing is duplicated across boards: one authoritative item, linked from elsewhere (`relates_to`); cross-project
 relations are reported by the reconciliation (`cross_project`), not written, until they are verified live.
 
@@ -325,7 +328,8 @@ outside its namespaces; under `git` (the local default until the switch) it sets
 every apply. Items people file in Plane (no external id of this source) are never touched. A second run has nothing to do. The result also
 goes to `.local/plane-sync/report.json`. A write Plane refused (`failed`, the SDK's name) or one not made because the
 item changed between the plan's read and the write (`conflicts` found while applying) fails the run with exit 1, so
-the scheduled job fails and alerts; the next run retries from a fresh read.
+the scheduled job fails (a failed Windmill job; **no alert is routed from it yet**, see Failure visibility); the
+next run retries from a fresh read.
 
 Both live targets run through `doku-secrets run /plane`: `PLANE_API_KEY` is in the process environment only, never
 on a command line or in the output. `PLANE_URL` (`https://plane.doku-lab.net`), `PLANE_WORKSPACE` (`homelab-iac`),
@@ -333,13 +337,17 @@ on a command line or in the output. `PLANE_URL` (`https://plane.doku-lab.net`), 
 exported in the shell, and are checked before use. Runs hold the lock `.local/plane-sync.lock`, the one lock of every local Plane writer
 (`scripts/plane_lock.py`: the reconciliation, `plane-task.py` events, replay and promotion, and the broker): a
 reconciliation waits `PLANE_SYNC_LOCK_WAIT` seconds (default 300) and then fails, an event then is queued, the
-broker never waits (exit 5). Windmill, on another host, is covered by its own `concurrent_limit: 1` and by the local
-apply's refusal while its schedule is enabled. **While the Windmill schedule is enabled**, a local apply
-(`make plane-sync-apply`, or `scripts/plane-sync.py reconcile --apply` run directly) refuses unless
-`PLANE_SYNC_FORCE_LOCAL=yes`. It asks Windmill live (`GET /api/w/homelab/schedules/get/f/plane/reconcile_every_15min`
-with `WINDMILL_TOKEN`; the Make target runs through `doku-secrets run /plane /windmill`) and **fails closed** when it
-cannot tell (no token, an error, no answer); a 404 (not deployed) allows the apply. The committed file is not
-consulted. The plan stays allowed; the scheduled job itself (`PLANE_SYNC_RUNNER=windmill`) is not checked.
+broker never waits (exit 5). **Windmill and the local writers are not serialised by a lock** (Windmill runs on
+another host and cannot see the file): only by the SDK's compare-and-set (an item changed between a run's read and
+its write is not written and is reported as a conflict), by the scheduled job's own `concurrent_limit: 1`, and by
+the schedule check below. A local apply (`make plane-sync-apply`, or `scripts/plane-sync.py reconcile --apply` run
+directly) runs only when Windmill's API (`GET /api/w/homelab/schedules/get/f/plane/reconcile_every_15min` with
+`WINDMILL_TOKEN`; the Make target runs through `doku-secrets run /plane /windmill`) **finds the schedule, it matches**
+(its path and the script `f/plane/reconcile`) **and it is disabled**, or with the explicit override
+`PLANE_SYNC_LOCAL=1`, which the output names. Everything else refuses (fails closed): no token, an error, no answer,
+an enabled schedule, another script, and a 404 (the schedule may live under another path or workspace). The
+committed file is not consulted. The plan stays allowed; the scheduled job itself (`PLANE_SYNC_RUNNER=windmill`) is
+not checked; events and the broker do not check the schedule.
 
 The offline tests run against a fake SDK (`tests/fixtures/fake-doku-plane`); `tests/plane-contract.py` checks the
 adapter (`scripts/plane_api.py`, `plane-task.py`'s transitions and `scripts/plane_broker.py`) against the pinned
@@ -348,8 +356,8 @@ doku-plane release and the SDK's own HTTP fake of Plane CE v1.5.1 on a loopback 
 binding, budgets, aborted runs, delivery and trust, ack, the root check, the ledger, lock and modes).
 `make plane-contract-check` (also a CI step) installs the release from `requirements-doku.txt` with
 `--require-hashes` into `.local/plane-contract/venv` and reads the fake from the pinned sdist, used only when its
-hash is pinned (`scripts/doku-pin.py`: the sdist is read, never built); `DOKU_PLANE_DIST=<dir>` runs it offline from
-the release files. The adapter needs doku-plane **0.3.0** or newer and imports it with `scripts/` off the path (a
+hash is pinned (`scripts/doku-pin.py`: the sdist is read, never built); its PyPI dependencies are hash-pinned in
+`tests/requirements-plane-contract.txt`; `DOKU_PLANE_DIST=<dir>` installs doku-plane from the release files. The adapter needs doku-plane **0.3.0** or newer and imports it with `scripts/` off the path (a
 module there is named like the standard library's module the SDK's broker imports).
 
 ### Scheduled reconciliation (Windmill)
@@ -369,7 +377,7 @@ Phase path **`/plane`, key `PLANE_API_KEY`** (the key the Make targets use). `ma
 script and the schedule; the schedule's `enabled` follows its file on every push.
 
 The schedule is **committed disabled**. To activate it after the live tests: `enabled: true` in the file, commit,
-`make windmill-push`; from then on local applies refuse (the live check) unless `PLANE_SYNC_FORCE_LOCAL=yes`. The
+`make windmill-push`; from then on local applies refuse (the live check) unless `PLANE_SYNC_LOCAL=1`. The
 schedule runs under `ownership: plane`, ADR-022's target: enable it only once the switch is decided. The reconciliation is a
 Windmill job, not a service: no route, card or backup of its own; its health is the job history.
 
@@ -386,8 +394,12 @@ projects) and prints:
   `scripts/agent-worker.sh list`;
 - **Worker reports ready**: items carrying `worker:ready` (a worker's `ready-for-review`); the lead verifies and
   then sends `review`, which moves the item and clears the mark;
-- **Unblocked**: Blocked items a trusted member answered since (a lead or operator comment the broker delivered),
-  or that Git no longer blocks; the lead resumes or reassigns;
+- **Unblocked**: Blocked items with an answer after they were blocked: a comment by a trusted author (pinned user
+  id) that is a lead `message` (event key `<task>/message/…`) or a person's comment, posted after the item's newest
+  state activity into Blocked. The lead's other event comments (`blocked`, `ci`, `integrate`, `assign`…) and
+  relayed worker text never count; read from Plane, never from the spool. Under `git` ownership (`--ownership git`;
+  the default is the committed schedule's, `plane`) an item Git no longer blocks is listed too; under `plane`
+  ownership Git's state does not count. The lead resumes or reassigns;
 - **Drift** (exit 3): an item in Implementation without a busy session; an `agent:` label whose session is gone
   (neither busy, waiting nor idle); a busy session without an item; a Done Git does not back; a Ready item with an
   open dependency; a change of priority, cycle or planning state since the last snapshot
@@ -412,7 +424,7 @@ key from `/plane` when it is not in the environment.
 | `blocked --reason TEXT [--waiting-on X] [--agent S]` | any but Done, Cancelled | Blocked / Waiting for Approval; the agent label (every `agent:` label without `--agent`) removed, the slot is free |
 | `release --agent S` | any | `agent:S` (and `worker:ready`) removed. The state moves only from an event state to the planning state Git derives (Backlog, Ready or Blocked), guarded by the event state read; Done, Cancelled and a planning state stay, Done is never a target, and if the state moved meanwhile only the label goes |
 | `done` | any but Cancelled | Done with an evidence comment; refused (exit 3) unless the Git task is completed and `harness check` is clean |
-| `message --text TEXT` | any | a lead message on the item (marker `doku-plane:lead`), delivered to its worker as an instruction |
+| `message --text TEXT` | any | a lead message on the item, delivered to its worker as an instruction (its event key `<task>/message/…` marks it; the only event that is one) |
 | `replay` | | sends the queued events |
 
 Every event is a compare-and-set transition with an **event key** (new per invocation, or `--event-key`); a queued
@@ -497,17 +509,31 @@ slow Plane; `make plane-broker-install` installs it, `systemctl --user disable -
 from service). Each run takes the writer lock `.local/plane-sync.lock` without waiting (exit 5 while another writer
 holds it, a success for the timer), then the SDK's lock in the ledger. A dry run (`plane-task.py --dry-run broker`)
 reports the policy and writes nothing. `plane-task.py refresh <slug>` is a run that fails (exit 3) when the slug has
-no assignment. Exit 1 when the run aborted or the broker refused its directories.
+no assignment. Before writing, the broker opens the mirror root without following a link and refuses it (a failure,
+exit 1) unless it is the lead's and not writable by group or others; `prepare` checks both roots the same way.
+
+**Failure visibility.** No alert route exists for the broker timer or the Windmill job (the alert rules cover
+metrics only; TASK-056 records alerting as an open item). Until one exists every failure is a non-zero exit, never a
+quiet "Plane unavailable": no key (the secret store failed), a refused root, a local error (OSError), Plane refusing,
+an aborted run, and Plane unreachable for 5 runs in a row (`PLANE_BROKER_UNREACHABLE_RUNS`; fewer runs only wait).
+Each run writes `.local/plane-sync/broker-status.json` (0600: last run, last success, consecutive unreachable runs,
+last error); `make plane-board` reports `broker_stale` drift (exit 3) when no run succeeded for 15 minutes
+(`PLANE_BROKER_STALE_SECONDS`). The failed user unit shows in `systemctl --user --failed` and its journal.
 
 ### Messages
 
-Instructions to a worker are comments on its assigned item: a lead message (`plane-task.py message`, marker
-`doku-plane:lead`) or an operator comment. The broker copies each new comment on a worker's item into its
-`inbox.jsonl` exactly once (the ledger's `delivery.json` is the source of truth; an edited comment is delivered
-again as a new version), and offers it each run until the worker sends `ack`. A message is an `instruction`
-(`trusted: true`) only when its author is one of the trusted authors (the `trusted_authors` members of
-`services/plane/projects.yaml` and the key's own user, the lead) and it is not relayed worker text; relayed worker
-comments are not delivered. A Blocked item with an unacknowledged instruction is listed as answered by the board.
+Instructions to a worker are comments on its assigned item: a lead message (`plane-task.py message`) or an
+operator comment. The broker copies each new comment on a worker's item into its `inbox.jsonl` exactly once (the
+ledger's `delivery.json` is the source of truth; an edited comment is delivered again as a new version), and offers
+it each run until the worker sends `ack`. **Trust comes from the mirror, never from the inbox copy**: under the
+shared uid one worker can rewrite another's `inbox.jsonl`, `trusted: true` lines included. The worker's
+`plane-task.py inbox` (not the SDK's `worker inbox`) therefore lists as **instructions** only messages whose comment
+is in the lead-owned mirror (`comments/<KEY>.json`) with the worker in its `trusted_for` (a trusted author, pinned
+by id, on the worker's own item, not relayed text) and that are a person's comment or a lead `message` event; the
+lead's other event comments are **notices**, which need no ack, and anything the mirror does not confirm is a notice
+too, whatever the inbox line says. Inbox text is a notice, never authority. The SDK's `doku-plane worker inbox` shows
+the copy as is (`kind`, `trusted` from the spool): a follow-up for doku-plane 0.3.1 (take trust from the mirror);
+the SDK is not changed here.
 Comment text is data: no comment grants approval for a credentialed, privileged or infrastructure operation; those
 stay under ADR-021 and the operator's explicit go. Not mirrored: conversations and terminal logs. The lead nudges an
 idle worker (`agent-worker.sh send`) only when something is actionable.
@@ -516,7 +542,8 @@ idle worker (`agent-worker.sh send`) only when something is actionable.
 
 An item a person (or a worker's `create`) files in Plane is Plane-owned: no Git document, its identifier is its
 Plane reference (PROJECT-n). When it needs a design, a contract or durable evidence, the lead **promotes** it:
-`scripts/plane-task.py --secrets "…" promote PROJECT-n` runs `harness new task` with the item's title and the first
+`scripts/plane-task.py --secrets "…" promote PROJECT-n` runs `harness new task` with the item's title (control
+characters removed, one line, at most 120 characters, after `--` so it is never an option) and the first
 line of its description, adds `plane: PROJECT-n` and a `program` block (`repo` from the project's repositories,
 stage planned) to the frontmatter, and **adopts** the item: external source `homelab-iac/tasks` and external id
 TASK-xxx are set on it; it is not recreated and stays in its project. From then on Git owns its title and
