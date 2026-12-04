@@ -1,0 +1,42 @@
+---
+# Disposable VM of the workflow of TASK-058 (lab-disp-01..04 on pve-lab). Run only by scripts/disposable-vm.py up
+# (make disposable-vm-up), with the inventory the OpenTofu root terraform/stacks/disposable-vm writes for one
+# lease (group `disposable`) and the host key pinned beforehand. No secret: the VM gets the baseline and the Alloy
+# agent, whose series carry lifecycle="disposable" so that HostSilent leaves the VM out once it is destroyed.
+- name: Configure a disposable VM
+  hosts: disposable
+  become: true
+  gather_facts: true
+  vars:
+    stage_a_hostname: "{{ inventory_hostname }}"
+    alloy_agent_external_labels:
+      lifecycle: disposable
+  pre_tasks:
+    - name: Refuse anything but one of the four disposable slots
+      ansible.builtin.assert:
+        that:
+          - inventory_hostname is match('^lab-disp-0[1-4]$')
+          - ansible_host == '192.168.0.24' ~ inventory_hostname[-1]
+        fail_msg: "configure-disposable-vm.yml configures lab-disp-01..04 (192.168.0.241-.244) only."
+  roles:
+    - headless_baseline
+    - alloy_agent
+  tasks:
+    - name: Keep SSH key-only and without root login
+      ansible.builtin.copy:
+        dest: /etc/ssh/sshd_config.d/10-homelab.conf
+        content: |
+          # Managed by Ansible (configure-disposable-vm.yml)
+          PasswordAuthentication no
+          KbdInteractiveAuthentication no
+          PermitRootLogin no
+        owner: root
+        group: root
+        mode: "0644"
+        validate: /usr/sbin/sshd -t -f %s
+      notify: Reload SSH
+  handlers:
+    - name: Reload SSH
+      ansible.builtin.systemd_service:
+        name: ssh
+        state: reloaded
