@@ -8,7 +8,7 @@ priority: high
 created: 2026-12-04
 updated: 2026-12-04
 tags: [agents, orchestration, sdk, packages]
-related_tasks: [TASK-047, TASK-048]
+related_tasks: [TASK-047, TASK-048, TASK-064]
 related_decisions: []
 related: [GUIDE-engineering-orchestration]
 depends_on: []

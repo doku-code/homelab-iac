@@ -6,9 +6,9 @@ type: milestone
 status: completed
 priority: high
 created: 2026-11-12
-updated: 2026-11-17
+updated: 2026-12-04
 tags: [roadmap]
-related_tasks: [TASK-015]
+related_tasks: [TASK-015, TASK-021, TASK-041]
 related_decisions: [ADR-011]
 related: [ARCH-platform, DOC-project-overview, INV-new-proxmox-cluster-inventory]
 depends_on: [M002]
