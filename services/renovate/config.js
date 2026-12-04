@@ -16,13 +16,14 @@ module.exports = {
     'Homelab/homelab-iac',
     'doku-automation/doku-secrets-sdk',
     'doku-automation/doku-netbox-sdk',
+    'doku-automation/doku-plane-sdk',
     'doku-platform/renovate-config',
   ],
   onboarding: true,
   requireConfig: 'required',
   onboardingConfig: {
     $schema: 'https://docs.renovatebot.com/renovate-schema.json',
-    extends: ['local>doku-platform/renovate-config#v1.0.0'],
+    extends: ['local>doku-platform/renovate-config#v1.1.0'],
   },
 
   // Nothing from a repository is executed: no post-upgrade commands.
