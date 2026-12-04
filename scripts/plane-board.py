@@ -136,7 +136,9 @@ def analyse(board: list[dict], sessions: dict[str, str], git: dict[str, dict], s
     for name, status in sorted(sessions.items()):
         if status == "busy" and name not in labelled:
             add("session_without_item", None, agent=name)
-    ready = sorted((i for i in board if i["ready_rank"] is not None), key=lambda i: i["ready_rank"])
+    # An item with an open dependency in Git is not assignable, whatever Plane says (reported as drift above).
+    ready = sorted((i for i in board if i["ready_rank"] is not None
+                    and not (git.get(i["external_id"]) or {}).get("open_dependencies")), key=lambda i: i["ready_rank"])
     return {"ready": [{"task": i["external_id"], "priority": i["priority"], "cycle": i["cycle"]} for i in ready],
             "in_flight": in_flight, "worker_ready": worker_ready, "unblocked": unblocked, "drift": drift, "notes": notes}
 

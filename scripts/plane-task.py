@@ -273,6 +273,9 @@ def replay(session, *, dry_run: bool) -> bool:
                 warn(f"replayed {entry['event']} {entry['task']}: {result['status']}")
                 if not dry_run:
                     update_snapshot(entry, result)
+            elif dry_run:
+                warn(f"WARNING replayed {entry['event']} {entry['task']} would not apply: {result['status']} ({result['detail']}); "
+                     "dry run: it stays queued")
             else:
                 warn(f"WARNING replayed {entry['event']} {entry['task']} not applied: {result['status']} ({result['detail']}); "
                      f"moved to rejected.jsonl")
@@ -541,8 +544,18 @@ def event_main(args, argv: list[str]) -> int:
         return EXIT_USAGE
     spec = None
     if args.event != "replay":
-        if os.environ.get("PLANE_TASK_SPEC"):
+        if os.environ.get("PLANE_TASK_SPEC") and os.environ.get("PLANE_TASK_CHILD"):
+            # The parent's spec (its event key must survive the secret store); the done gate is checked again here.
             spec = json.loads(os.environ["PLANE_TASK_SPEC"])
+            if spec.get("event") != args.event or spec.get("task") != args.task:
+                warn("PLANE_TASK_SPEC does not match the command line")
+                return EXIT_USAGE
+            if spec["event"] == "done":
+                try:
+                    build_spec(args, args.root)
+                except (Refused, ps.MappingError) as error:
+                    warn(f"REFUSED {error}")
+                    return emit({"status": "refused", "exit": EXIT_REFUSED, "detail": str(error), "before": None, "after": None})
         else:
             try:
                 spec = build_spec(args, args.root)

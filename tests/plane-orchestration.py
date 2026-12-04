@@ -309,6 +309,15 @@ def test_events():
     assert result.returncode == 3 and "contradicts program.stage done" in out["detail"], "a contradiction is refused, no traceback"
     result, _ = w.event("review", "TASK-901", "--agent", "Bad Slug")
     assert result.returncode != 0
+    # PLANE_TASK_SPEC is the secret-store child's input only: without PLANE_TASK_CHILD it is ignored, and in the
+    # child the done gate is checked again (an unbacked Done is refused whatever the spec says).
+    forged = json.dumps({"task": "TASK-901", "event": "done", "event_key": "forged", "to_state": "Done", "expect_states": None,
+                         "add_labels": [], "remove_labels": [], "remove_label_prefix": None, "release": False, "comment": "x"})
+    for child in ("", "1"):
+        result, out = w.event("done", "TASK-901", env={"PLANE_TASK_SPEC": forged, "PLANE_TASK_CHILD": child})
+        assert result.returncode == 3 and "not completed" in out["detail"] and w.item("TASK-901")["state"] != "Done", child
+    result, out = w.event("review", "TASK-907", "--agent", "x", env={"PLANE_TASK_SPEC": forged, "PLANE_TASK_CHILD": "1"})
+    assert result.returncode == 2 and "does not match" in result.stderr
     # A dry run reads and checks, writes nothing.
     before = w.item("TASK-907")
     result, out = w.event("--dry-run", "blocked", "TASK-907", "--reason", "x")
@@ -332,6 +341,10 @@ def test_queue():
     assert [e["event"] for e in w.queue()] == ["assign", "assign", "review"]
     # Back up: the next event replays the queue in order, then runs itself; a person's decision meanwhile wins.
     w.edit(lambda s: s["items"]["TASK-904"].update(state="Cancelled"))
+    queued = w.queue()
+    result, out = w.event("--dry-run", "replay")
+    assert "dry run: it stays queued" in result.stderr and w.queue() == queued and w.queue("rejected.jsonl") == [], \
+        "a dry-run replay writes neither the queue nor rejected.jsonl"
     result, out = w.event("ci", "TASK-907", "--pr", "homelab-iac#7", "--sha", "f00")
     assert result.returncode == 0 and out["status"] == "applied", result.stderr
     assert w.queue() == [] and [e["task"] for e in w.queue("rejected.jsonl")] == ["TASK-904"]
@@ -422,6 +435,7 @@ def test_board():
     w.edit(people)
     result, report = w.board([{"name": "w1", "status": "idle"}, {"name": "stray", "status": "busy"}])
     assert result.returncode == 3
+    assert "TASK-911" not in [r["task"] for r in report["ready"]], "an open dependency is never offered as ready work"
     kinds = {(d["kind"], d.get("task") or d.get("agent")) for d in report["drift"]}
     assert kinds == {("implementation_without_busy_session", "TASK-901"), ("agent_label_without_session", "TASK-908"),
                      ("session_without_item", "stray"), ("unbacked_done", "TASK-905"), ("ready_with_open_dependency", "TASK-911"),

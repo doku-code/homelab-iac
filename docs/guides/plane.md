@@ -359,7 +359,8 @@ already holding the lock is a note), then reads the program items (in HOMEL and,
 projects) and prints:
 
 - **Ready**: the assignable items in assignment order (priority urgent > high > medium > low > none, then the
-  active cycle, then the task id), without an `agent:` label;
+  active cycle, then the task id), without an `agent:` label and without an open dependency in Git (such an item
+  is `ready_with_open_dependency` drift, never offered);
 - **In flight**: items in an event state or with an `agent:` label, each agent with its session status from
   `scripts/agent-worker.sh list`;
 - **Worker reports ready**: items carrying `worker:ready` (a worker's `ready-for-review`); the lead verifies and
@@ -396,7 +397,7 @@ key from `/plane` when it is not in the environment.
 Every event is a compare-and-set transition with an **event key** (new per invocation, or `--event-key`); a queued
 event keeps its key, so a replay applies it once. An event that finds the item already where it would put it is
 `unchanged`. A conflict (exit 4) writes nothing, so two agents are never assigned one item. `--dry-run` checks and
-writes nothing. doku-plane does not raise for Plane's errors: after its bounded retries it answers `failed` with the
+writes nothing, not even the queue or `rejected.jsonl` (a dry-run replay only reports). doku-plane does not raise for Plane's errors: after its bounded retries it answers `failed` with the
 HTTP status. No answer, 429 or 5xx is queued like an outage (and stays queued on replay, never rejected); any other
 status (a 4xx: Plane refused the request) is a refusal (exit 3), never queued, and moved to `rejected.jsonl` when
 met on replay.
