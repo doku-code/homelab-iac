@@ -99,7 +99,8 @@ Commands are fixed when the work is assigned; the release and consumer checks ar
 
 | Check | Result | Reference (commit / output / doc) | Date |
 |-------|--------|-----------------------------------|------|
-| | not verified | | |
+| Slots free (read-only) | VMIDs 900–909 absent from the cluster resources; pfSense DHCP pool .100–.199 and no static mapping in .240/29; .241–.244 do not answer; NetBox has no address in .240/29 and no `lab-disp` record; Debian 13 cloud image present in pve-lab `local:import` | Proxmox API, pfSense configuration, NetBox read token | 2026-12-04 |
+| Implementation | not verified | | |
 
 ## Completion summary
 
