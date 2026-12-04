@@ -46,6 +46,7 @@ Git is the history; milestones and tasks record why and with what evidence. Prog
 | TASK-043 | [Phase on its own VM: mgmt-secrets-01 under Docker Compose behind the edge pair](/tasks/task-043-phase-on-its-own-vm-mgmt-secrets-01-under-docker-compose-beh) | in-progress | M015 | 2026-12-02 |
 | TASK-044 | [Vaultwarden in its own container: mgmt-vault-01 behind the edge pair](/tasks/task-044-vaultwarden-in-its-own-container-mgmt-vault-01-behind-the-ed) | in-progress | M015 | 2026-12-02 |
 | TASK-045 | [Authentik on its own VM: infra-identity-01 under Docker Compose behind the edge pair](/tasks/task-045-authentik-on-its-own-vm-infra-identity-01-under-docker-compo) | in-progress | M015 | 2026-12-02 |
+| TASK-048 | [Separate Unix identity for delegated worker sessions on mgmt-control-01](/tasks/task-048-separate-unix-identity-for-delegated-worker-sessions-on-mgmt) | planned | M016 | 2026-12-04 |
 <!-- map:tasks:end -->
 
 ## Milestones
@@ -69,4 +70,5 @@ Git is the history; milestones and tasks record why and with what evidence. Prog
 | M013 | [NetBox inventory and IPAM](/milestones/m013-netbox-inventory-and-ipam) | active | M004, M006, M007 | [TASK-023](/tasks/task-023-netbox-on-k3s-initial-inventory-reconciliation-and-ansible-i) (completed), [TASK-025](/tasks/task-025-windmill-on-k3s-reading-its-data-from-netbox) (completed), [TASK-030](/tasks/task-030-netbox-as-the-full-inventory-real-hardware-ports-cables-gues) (in-progress) |
 | M014 | [Single sign-on with Authentik](/milestones/m014-single-sign-on-with-authentik) | active | M004, M007, M009 | [TASK-026](/tasks/task-026-authentik-on-k3s-and-single-sign-on-for-argo-cd-grafana-netb) (completed) |
 | M015 | [Recovery-critical services outside k3s](/milestones/m015-recovery-critical-services-outside-k3s) | active |  | [TASK-042](/tasks/task-042-edge-proxy-pair-outside-k3s-infra-edge-01-and-infra-edge-02) (in-progress), [TASK-043](/tasks/task-043-phase-on-its-own-vm-mgmt-secrets-01-under-docker-compose-beh) (in-progress), [TASK-044](/tasks/task-044-vaultwarden-in-its-own-container-mgmt-vault-01-behind-the-ed) (in-progress), [TASK-045](/tasks/task-045-authentik-on-its-own-vm-infra-identity-01-under-docker-compo) (in-progress), [TASK-046](/tasks/task-046-observability-on-its-own-vm-infra-observability-01-with-vict) (completed) |
+| M016 | [Engineering orchestration and the modular platform program](/milestones/m016-engineering-orchestration-and-the-modular-platform-program) | active |  | [TASK-047](/tasks/task-047-orchestration-foundations-lead-role-worker-boundaries-progra) (completed) |
 <!-- map:milestones:end -->
