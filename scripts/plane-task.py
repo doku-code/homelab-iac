@@ -296,7 +296,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             try:
                 spec = build_spec(args, args.root)
-            except Refused as error:
+            except (Refused, ps.MappingError) as error:
                 warn(f"REFUSED {error}")
                 return emit({"status": "refused", "exit": EXIT_REFUSED, "detail": str(error), "before": None, "after": None})
     if args.queue_only:

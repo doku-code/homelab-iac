@@ -923,8 +923,8 @@ plane-sync-apply:
 	$(call PLANE_SYNC_RUN,--apply)
 
 # Read-only: the board against scripts/agent-worker.sh list (ready work, in flight, drift). Exit 3 on drift.
+# Board and events use the fixed targets of scripts/plane-sync.py (no overrides).
 plane-board:
-	$(PLANE_INPUT_CHECK)
 	$(DOKU_SECRETS) run /plane -- $(PLANE_BOARD)
 
 # Send the orchestration events queued while Plane was unreachable (each is compare-and-set, applied once).

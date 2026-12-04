@@ -258,6 +258,10 @@ def test_events():
     assert result.returncode == 3 and "no program block" in out["detail"]
     result, out = w.event("review", "TASK-404", "--agent", "x")
     assert result.returncode == 3
+    (next((w.root / "tasks").glob("TASK-906-*.md"))).write_text((next((w.root / "tasks").glob("TASK-906-*.md"))).read_text()
+                                                               .replace("stage: implementation", "stage: done"))
+    result, out = w.event("release", "TASK-906", "--agent", "x")
+    assert result.returncode == 3 and "contradicts program.stage done" in out["detail"], "a contradiction is refused, no traceback"
     result, _ = w.event("review", "TASK-901", "--agent", "Bad Slug")
     assert result.returncode != 0
     # A dry run reads and checks, writes nothing.
