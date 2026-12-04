@@ -4,7 +4,7 @@ description: Worker sessions run as a user without the operator's SSH keys, kube
 published: true
 tags:
 - task
-- planned
+- in-progress
 - agents
 - security
 - workstation
@@ -15,7 +15,7 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # TASK-048 — Separate Unix identity for delegated worker sessions on mgmt-control-01
 
-> **ID:** TASK-048 · **Type:** task · **Status:** planned · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-048-separate-unix-identity-for-delegated-worker-sessions-on-mgmt.md)
+> **ID:** TASK-048 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-048-separate-unix-identity-for-delegated-worker-sessions-on-mgmt.md)
 
 ## Goal
 
@@ -35,11 +35,25 @@ not isolation ([orchestration guide](/docs/guides/engineering-orchestration), "S
 
 ## Acceptance criteria
 
-- [ ] A worker user exists, managed by Ansible, without access to `~ubuntu/.ssh`, `.kube`, `.phase`,
+- [x] A worker user exists, managed by Ansible, without access to `~ubuntu/.ssh`, `.kube`, `.phase`,
       `.infisical`, `.git-credentials`, `.terraform.d` or `~/homelab-iac/.local`.
-- [ ] The lead starts a worker as that user in a worktree it owns, messages it and reads its result.
-- [ ] A probe as the worker user fails to read each credential path (exit codes recorded).
-- [ ] The guide's launch command and boundary section describe the new identity.
+- [ ] The lead starts a worker as that user in a clone it owns, messages it and reads its result (needs the
+      worker's Claude Code login).
+- [x] A probe as the worker user fails to read each credential path (`make agent-worker-probe`).
+- [x] The guide's launch command and boundary section describe the new identity.
+
+## Design
+
+- Account `claude-worker` (password locked, login only through the lead's `sudo -u`), groups exactly
+  `claude-worker` and `agent-work`; the play fails if it is ever in sudo, adm, docker, lxd, libvirt, kvm, disk,
+  shadow or systemd-journal, or has a sudo right. Home 0700.
+- Work area `/srv/agent-work` (root:agent-work, 2770): the lead clones the source with `--no-hardlinks`, removes
+  `origin`, and the worker commits on `task/<slug>`; the lead fetches the branch, reviews, pushes and merges.
+  The worker never has a remote, a token or the lead's checkout.
+- The worker's own toolchain via mise (no Phase or Infisical CLI); its Claude Code user settings are the
+  repository's worker profile (second layer).
+- `scripts/agent-worker.sh` (prepare, start, send, list, logs, fetch, stop, remove, probe) is the lead's only
+  interface; it uses `sudo -H bash -lc` (argv-safe) to act as the worker.
 
 ## Verification
 
@@ -51,14 +65,17 @@ make mgmt-check
 
 | Test file | Covers | Command | Result |
 |-----------|--------|---------|--------|
-| | the playbook's worker-user tasks (to be added with the change) | `make mgmt-check` | not run |
+| tests/agent-worker.py | role (groups, modes, asserts, no sudo), playbooks, helper (sudo form, probe paths), Make gate | `make agent-worker-check` | pass |
 
 ## Evidence
 
 | Check | Result | Reference (commit / output / doc) | Date |
 |-------|--------|-----------------------------------|------|
-| | not verified | | |
+| `make agent-worker-configure AGENT_WORKER_CONFIGURE_APPROVED=yes` | ok=19 changed=12 failed=0 (`.local/agent-worker-configure-1.log`) | | 2026-12-04 |
+| `make agent-worker-probe` | 18 accesses refused: lead's home, `.ssh/id_ed25519`, `.git-credentials`, `.kube/config`, `.phase`, `.infisical`, `.terraform.d`, `.claude/.credentials.json`, `.local`, OpenTofu state, `/run/user/1000`, the lead's process environment, Docker socket, `sudo -n`, `/root`, `/etc/shadow`, privileged groups, SSH to a node; work area writable (`.local/agent-worker-probe-1.log`) | | 2026-12-04 |
+| Round trip | lead `prepare` from the main checkout, worker commit on `task/probe-clone` (no remote, no `.local`), lead `fetch` saw the commit, `remove` cleaned up | | 2026-12-04 |
+| Worker Claude session | not verified: `Not logged in` | | 2026-12-04 |
 
 ## Completion summary
 
-_Not completed._ Needs the operator's go before `make mgmt-configure`.
+_Not completed._ Remaining: the worker's Claude Code login (operator), then one real worker session.

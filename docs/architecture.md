@@ -15,4 +15,5 @@ editor: markdown
 
 | Document | Status | Summary |
 |----------|--------|---------|
+| [DokuLab engineering program](/docs/architecture/dokulab-program) | current | Roadmap, repositories, package contracts, milestones, acceptance scenarios and the registry of actual repositories, packages, versions and consumers of the DokuLab program. |
 | [Target homelab platform architecture](/docs/architecture/platform) | current | Layers and owners of the rebuilt homelab: Proxmox cluster, k3s, Headlamp, external NVMe storage via CSI, PostgreSQL/Patroni, Phase, Argo CD, Windmill, runner; TrueNAS for backups. |
