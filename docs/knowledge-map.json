@@ -700,6 +700,30 @@
         {
           "from": "TASK-040",
           "field": "related_decisions"
+        },
+        {
+          "from": "TASK-077",
+          "field": "related"
+        },
+        {
+          "from": "TASK-078",
+          "field": "related"
+        },
+        {
+          "from": "TASK-079",
+          "field": "related"
+        },
+        {
+          "from": "TASK-080",
+          "field": "related"
+        },
+        {
+          "from": "TASK-081",
+          "field": "related"
+        },
+        {
+          "from": "TASK-082",
+          "field": "related"
         }
       ]
     },
@@ -2384,6 +2408,30 @@
         {
           "from": "TASK-076",
           "field": "related"
+        },
+        {
+          "from": "TASK-077",
+          "field": "related"
+        },
+        {
+          "from": "TASK-078",
+          "field": "related"
+        },
+        {
+          "from": "TASK-079",
+          "field": "related"
+        },
+        {
+          "from": "TASK-080",
+          "field": "related"
+        },
+        {
+          "from": "TASK-081",
+          "field": "related"
+        },
+        {
+          "from": "TASK-082",
+          "field": "related"
         }
       ]
     },
@@ -2916,6 +2964,30 @@
         },
         {
           "from": "TASK-076",
+          "field": "related"
+        },
+        {
+          "from": "TASK-077",
+          "field": "related"
+        },
+        {
+          "from": "TASK-078",
+          "field": "related"
+        },
+        {
+          "from": "TASK-079",
+          "field": "related"
+        },
+        {
+          "from": "TASK-080",
+          "field": "related"
+        },
+        {
+          "from": "TASK-081",
+          "field": "related"
+        },
+        {
+          "from": "TASK-082",
           "field": "related"
         }
       ]
@@ -7425,6 +7497,65 @@
         },
         {
           "from": "TASK-076",
+          "field": "milestone"
+        }
+      ]
+    },
+    {
+      "id": "M024",
+      "title": "CI/CD performance: runner pool, runtime images, caching, workflow architecture and observability",
+      "summary": "Measured CI capacity for four parallel workstreams: a general-purpose runner pool with pve-lab, trusted publication kept apart, prebuilt runtime images, caching, leaner workflows, runner observability.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "milestone",
+      "status": "active",
+      "path": "milestones/M024-ci-cd-performance-runner-pool-runtime-images-caching-workflo.md",
+      "tags": [],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "CI/CD performance: runner pool, runtime images, caching, workflow architecture and observability",
+        "Objective",
+        "Scope",
+        "Expected deliverables",
+        "Dependencies",
+        "Acceptance criteria",
+        "Verification evidence",
+        "Completion summary"
+      ],
+      "relations": {},
+      "backrefs": [
+        {
+          "from": "TASK-077",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-078",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-079",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-080",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-081",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-082",
           "field": "milestone"
         }
       ]
@@ -13026,6 +13157,330 @@
           "field": "related_tasks"
         }
       ]
+    },
+    {
+      "id": "TASK-077",
+      "title": "CI baseline and execution architecture: runner topology, measured bottlenecks, pool and trust-boundary decision",
+      "summary": "The verified runner topology and a measured baseline of queue and execution times across repositories, and the ADR for the general-purpose pool, the trusted publication path and the capacity policy.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "in-progress",
+      "path": "tasks/TASK-077-ci-baseline-and-execution-architecture-runner-topology-measu.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M024",
+      "source": null,
+      "version": null,
+      "headings": [
+        "CI baseline and execution architecture: runner topology, measured bottlenecks, pool and trust-boundary decision",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ADR-021",
+          "ADR-008"
+        ],
+        "milestone": [
+          "M024"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "TASK-078",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-079",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-081",
+          "field": "depends_on"
+        }
+      ]
+    },
+    {
+      "id": "TASK-078",
+      "title": "General-purpose runner pool: ci-runner-02 on pve-lab through IaC, shared label, tuned capacity on ci-runner-01",
+      "summary": "A second CI runner VM on pve-lab from the published modules and collection, one shared validation label across organizations and repositories, capacity and memory of the existing runner set from measurements.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-078-general-purpose-runner-pool-ci-runner-02-on-pve-lab-through.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M024",
+      "source": null,
+      "version": null,
+      "headings": [
+        "General-purpose runner pool: ci-runner-02 on pve-lab through IaC, shared label, tuned capacity on ci-runner-01",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ADR-021",
+          "ADR-008"
+        ],
+        "depends_on": [
+          "TASK-077"
+        ],
+        "milestone": [
+          "M024"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "TASK-080",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-082",
+          "field": "depends_on"
+        }
+      ]
+    },
+    {
+      "id": "TASK-079",
+      "title": "CI runtime images and caching: prebuilt, digest-pinned tools instead of per-run installation",
+      "summary": "Versioned CI runtime images with the controller Python, OpenTofu, Terraform, Ansible, gitleaks and the validation dependencies, built reproducibly and scanned, consumed by digest; dependency caches where Forgejo supports them.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-079-ci-runtime-images-and-caching-prebuilt-digest-pinned-tools-i.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M024",
+      "source": null,
+      "version": null,
+      "headings": [
+        "CI runtime images and caching: prebuilt, digest-pinned tools instead of per-run installation",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ADR-021",
+          "ADR-008"
+        ],
+        "depends_on": [
+          "TASK-077"
+        ],
+        "milestone": [
+          "M024"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "TASK-080",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-082",
+          "field": "depends_on"
+        }
+      ]
+    },
+    {
+      "id": "TASK-080",
+      "title": "Workflow architecture: parallel jobs, superseded runs, merge-gate evidence reuse, reusable conventions for repositories",
+      "summary": "Validate split into independent jobs, superseded validation runs cancelled where safe, the merge gate's result reused for the identical commit, and one reusable CI contract for the SDK repositories.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-080-workflow-architecture-parallel-jobs-superseded-runs-merge-ga.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "medium",
+      "milestone": "M024",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Workflow architecture: parallel jobs, superseded runs, merge-gate evidence reuse, reusable conventions for repositories",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ADR-021",
+          "ADR-008"
+        ],
+        "depends_on": [
+          "TASK-078",
+          "TASK-079"
+        ],
+        "milestone": [
+          "M024"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "TASK-082",
+          "field": "depends_on"
+        }
+      ]
+    },
+    {
+      "id": "TASK-081",
+      "title": "Runner observability: host metrics, Forgejo Actions queue and duration metrics, dashboard and alerts",
+      "summary": "Runner hosts in monitoring, a small read-only collector for Forgejo Actions runs and runners, a Grafana dashboard, alerts for offline runners, sustained queueing and repeated failures, a Homepage entry.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-081-runner-observability-host-metrics-forgejo-actions-queue-and.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "medium",
+      "milestone": "M024",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Runner observability: host metrics, Forgejo Actions queue and duration metrics, dashboard and alerts",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ADR-021",
+          "ADR-008"
+        ],
+        "depends_on": [
+          "TASK-077"
+        ],
+        "milestone": [
+          "M024"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "TASK-082",
+          "field": "depends_on"
+        }
+      ]
+    },
+    {
+      "id": "TASK-082",
+      "title": "CI throughput verification: representative concurrent workloads against the baseline",
+      "summary": "Real workflows from several repositories run concurrently after the changes; capacity, queueing and durations compared with the baseline; trusted paths shown intact.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-082-ci-throughput-verification-representative-concurrent-workloa.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "medium",
+      "milestone": "M024",
+      "source": null,
+      "version": null,
+      "headings": [
+        "CI throughput verification: representative concurrent workloads against the baseline",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ADR-021",
+          "ADR-008"
+        ],
+        "depends_on": [
+          "TASK-078",
+          "TASK-079",
+          "TASK-080",
+          "TASK-081"
+        ],
+        "milestone": [
+          "M024"
+        ]
+      },
+      "backrefs": []
     }
   ],
   "by_type": {
@@ -13126,7 +13581,8 @@
       "M020",
       "M021",
       "M022",
-      "M023"
+      "M023",
+      "M024"
     ],
     "overview": [
       "DOC-project-overview"
@@ -13210,7 +13666,13 @@
       "TASK-073",
       "TASK-074",
       "TASK-075",
-      "TASK-076"
+      "TASK-076",
+      "TASK-077",
+      "TASK-078",
+      "TASK-079",
+      "TASK-080",
+      "TASK-081",
+      "TASK-082"
     ]
   },
   "by_tag": {
@@ -13789,7 +14251,13 @@
       "TASK-073",
       "TASK-074",
       "TASK-075",
-      "TASK-076"
+      "TASK-076",
+      "TASK-077",
+      "TASK-078",
+      "TASK-079",
+      "TASK-080",
+      "TASK-081",
+      "TASK-082"
     ],
     "prometheus": [
       "TASK-020"

@@ -24,7 +24,7 @@ verification_commands: []
 evidence: []
 program:
   repo: homelab-iac
-  stage: implementation
+  stage: review
   agent: task-066-pbs (claude-worker, claude-opus-5-5, medium)
   workspace: /srv/agent-work/task-066-pbs
   branch: task/task-066-pbs

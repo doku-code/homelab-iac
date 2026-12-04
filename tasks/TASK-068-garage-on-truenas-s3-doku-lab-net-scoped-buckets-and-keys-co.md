@@ -24,7 +24,7 @@ verification_commands: []
 evidence: []
 program:
   repo: homelab-iac
-  stage: implementation
+  stage: review
   agent: task-068-garage (claude-worker, claude-opus-5-5, medium)
   workspace: /srv/agent-work/task-068-garage
   branch: task/task-068-garage

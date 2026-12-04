@@ -25,8 +25,8 @@ verification_commands: []
 evidence: []
 program:
   repo: doku-automation/doku-plane-sdk + Homelab/homelab-iac
-  stage: implementation
-  agent: task-056c-orch (claude-worker, claude-opus-5-5, medium), review round 3 fixes
+  stage: operational-verification
+  agent: lead
   workspace: /srv/agent-work/task-056c-orch
   branch: task/task-056c-orch
   pr: ''
@@ -34,9 +34,8 @@ program:
   artifacts: []
   blockers:
   - 'ADR-022 (ownership switch) awaits the operator''s decision'
-  - 'operator: dokulab-automation is Member (15) on project HOMEL; Admin is needed for states, modules and archiving'
   - 'the Plane relay (/srv/plane-relay, worker write path) is created by the agent_worker role: same approval as TASK-064'
-  - 'schedule: plane-sync-apply runs by hand (as dokulab-automation since 2026-12-04); the Windmill schedule follows the broker merge'
+  - 'not deployed yet: the broker timer (make plane-broker-install), the Windmill reconcile script and schedule (make windmill-push), the alert rules; then the acceptance scenarios with a worker'
   authorization: 'granted 2026-12-04: ADR-021 (new SDK repository in doku-automation)'
   workstream: Engineering Platform
 ---
