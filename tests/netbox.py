@@ -6,6 +6,7 @@ Needs `helm` and the chart download; no cluster, NetBox or Proxmox access.
 """
 import copy
 import importlib.util
+import ipaddress
 import re
 import subprocess
 import tempfile
@@ -395,6 +396,17 @@ def reconciliation():
     # Networks that exist only inside the cluster belong to no site.
     pods = api.get("ipam/prefixes", prefix="10.42.0.0/16")
     assert pods["role"] == address_role["kubernetes"] and "scope_id" not in pods and "scope_id" in api.get("ipam/prefixes", prefix="192.168.0.0/24")
+    # The disposable-VM slots (TASK-058): a reserved block and four reserved addresses, written once. A lease that
+    # sets its slot active is not undone by the next run.
+    assert api.get("ipam/prefixes", prefix="192.168.0.240/29")["status"] == "reserved"
+    slots = [api.get(ips, address=f"192.168.0.{n}/24") for n in range(241, 245)]
+    assert [s["status"] for s in slots] == ["reserved"] * 4 and not any(s.get("tags") or s.get("assigned_object_id") for s in slots)
+    assert [s["description"].split(" ")[0] for s in slots] == ["lab-disp-01", "lab-disp-02", "lab-disp-03", "lab-disp-04"]
+    assert all(f"VMID {900 + i}, pve-lab" in s["description"] and "TASK-058" in s["description"] for i, s in enumerate(slots, 1))
+    assert "disposable" in role
+    slots[0]["status"] = "active"
+    assert run(False).operations == [] and slots[0]["status"] == "active", "the lease owns the status of a slot"
+    slots[0]["status"] = "reserved"
     services = {(s["parent_object_type"], s["parent_object_id"], s["name"]): s for s in api.objects["ipam/services"]}
     machine = "virtualization.virtualmachine"
     assert services[(machine, k3s["id"], "Kubernetes API")]["ports"] == [6443] and services[(machine, k3s["id"], "Ingress (Traefik)")]["ports"] == [80, 443]
@@ -974,6 +986,17 @@ def seed_and_inventory():
         root = context["data"].get("provisioning", {}).get("opentofu_root")
         assert root is None or (ROOT / root).is_dir(), context["name"]
     assert set(seed["services"]) <= roles and all(r.get("role", "dns") in roles for r in seed["ranges"])
+    # The disposable-VM slots (TASK-058): .241-.244 inside the reserved 192.168.0.240/29, above the DHCP pool,
+    # outside every range of a root, and not owned by Git (the lease changes their status).
+    block = next(p for p in seed["prefixes"] if p["prefix"] == "192.168.0.240/29")
+    assert block["status"] == "reserved" and "TASK-058" in block["description"] and "disposable" in roles
+    slots = [a for a in seed["addresses"] if "disposable-VM workflow" in a.get("description", "")]
+    assert [a["address"] for a in slots] == [f"192.168.0.{n}/24" for n in range(241, 245)]
+    assert all(a["status"] == "reserved" and not a.get("iac") and ipaddress.ip_interface(a["address"]).ip in ipaddress.ip_network(block["prefix"])
+               for a in slots)
+    for entry in seed["ranges"]:
+        first, last = ipaddress.ip_address(entry["start"]), ipaddress.ip_address(entry["end"])
+        assert not any(first <= ipaddress.ip_interface(a["address"]).ip <= last for a in slots), entry
     assert set(seed["device_services"]) <= set(names)
     # Ansible reads the inventory with the token from the environment and verifies the certificate.
     inventory = yaml.safe_load((ROOT / "ansible/inventories/netbox.yml").read_text())
