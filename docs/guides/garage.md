@@ -1,0 +1,209 @@
+---
+id: GUIDE-garage
+title: Garage
+summary: "The central S3 service on TrueNAS: deployment checklist, adding a consumer, metadata backup, recovery, path vs virtual-host style"
+type: guide
+status: current
+importance: 3
+created: 2026-12-04
+updated: 2026-12-04
+tags: [guide, garage, s3, truenas, data-services]
+topics: [garage, s3, object-storage, truenas, buckets, backup]
+source_paths: [services/truenas/apps/garage.yaml, services/truenas/schemas/garage-1.3.0.json, scripts/truenas-apps.py, services/garage/buckets.yaml, scripts/garage-buckets.py, scripts/garage-selftest.py, tests/garage.py, tests/truenas.py, ansible/vars/edge.yml, services/observability/alerts.yml, services/observability/infrastructure.alloy]
+related: [TASK-068, TASK-065, TASK-070, TASK-071, ADR-023, ADR-020, ADR-004, REF-garage-v2-admin-api, ARCH-data-services, GUIDE-truenas-metrics-alerts-and-apps-as-files, GUIDE-adding-a-service]
+---
+
+# Garage
+
+Garage is DokuLab's one S3 service ([ADR-023](../decisions/ADR-023-data-services-postgresql-first-on-the-shared-cluster-garage.md)):
+the TrueNAS community catalog app (catalog 1.3.0, Garage v2.6.0) on the NAS, described in
+[`services/truenas/apps/garage.yaml`](../../services/truenas/apps/garage.yaml). Each consumer gets its own bucket
+and its own key, created by code from [`services/garage/buckets.yaml`](../../services/garage/buckets.yaml). Admin
+API reference: [REF-garage-v2-admin-api](../reference/external/garage-v2-admin-api.md).
+
+## What runs where
+
+| Part | Where | Notes |
+|---|---|---|
+| Garage, one node, replication factor 1 | TrueNAS app `garage`, 2 CPUs, 2 GiB | one copy of every object: **not resilient** |
+| Data | `/mnt/backup-pool/garage/data` (dataset quota 120 GiB, TASK-065) | the USB disk of `backup-pool` |
+| Metadata (LMDB) | `/mnt/backup-pool/garage/meta` (quota 10 GiB) | fsync on; a snapshot every 6 hours |
+| Metadata snapshots | the app's volume `metadata_snapshots` on the apps pool (SSD) | another disk than the metadata; Garage keeps the last two |
+| Configuration file | the app's volume `config` | rewritten from the form at every start |
+| S3 API | port 30188, `https://s3.doku-lab.net` through the edge pair, LAN only | path style, region `garage` |
+| Admin API | `http://192.168.0.13:30190`, LAN only, **not routed** | `/health`, `/metrics`, `scripts/garage-buckets.py` |
+| RPC, website endpoint | not published (`bind_mode: exposed`) | one node talks to no other; no anonymous website |
+
+Secrets (Phase): `/garage` holds `GARAGE_RPC_SECRET` (64 hex characters) and `GARAGE_ADMIN_TOKEN`, the master
+admin token, which **never goes to a consumer**. Each consumer's key is in its own store path as
+`<PREFIX>_ACCESS_KEY_ID` and `<PREFIX>_SECRET_ACCESS_KEY` (prefix: the key's name in upper case, `-` as `_`).
+
+## Client settings
+
+```
+endpoint   https://s3.doku-lab.net
+region     garage
+addressing path style (force_path_style / s3ForcePathStyle / addressing_style=path)
+keys       the consumer's own, from its store path
+```
+
+**Virtual-host style** (`https://<bucket>.s3.doku-lab.net`) is not enabled. It would need, together: the option
+`.s3_api.root_domain` = `.s3.doku-lab.net` in `garage.additional_options`; a wildcard DNS answer for
+`*.s3.doku-lab.net` (AdGuard rewrites accept wildcards, `ansible/vars/dns.yml`); a route for it on the edge pair
+(`ansible/vars/edge.yml` matches exact names today; `tests/edge.py` would need a wildcard form); and a certificate
+for `*.s3.doku-lab.net` (the edge's certificate covers `*.doku-lab.net` only, and a wildcard covers one label).
+Enable it only for a consumer that cannot do path style.
+
+## Deployment checklist (the lead, at the workstation)
+
+In order; each step says what it prints. Steps 1 to 3 assume TASK-065 created the datasets.
+
+1. **Secrets** (once): the RPC secret and the admin token into `/garage`; nothing is printed but the store's
+   confirmation, never a value.
+
+   ```sh
+   { printf 'GARAGE_RPC_SECRET=%s\n' "$(openssl rand -hex 32)"; printf 'GARAGE_ADMIN_TOKEN=%s\n' "$(openssl rand -base64 32)"; } \
+     | scripts/secrets.py set /garage
+   ```
+
+2. **Plan the app**:
+
+   ```sh
+   scripts/secrets.py run /truenas /garage -- make truenas-plan
+   ```
+
+   prints, with the other apps unchanged:
+
+   ```
+   garage: would install (community catalog app garage 1.3.0)
+   plex: no change
+   qbit-vpn: no change
+   forgejo: runs on TrueNAS without a file here (left alone)
+   nextcloud: runs on TrueNAS without a file here (left alone)
+   ```
+
+   A line `  host path /mnt/backup-pool/garage/…: …` under `garage` means a dataset is missing (TASK-065): stop.
+
+3. **Install** (approval and the app's name):
+
+   ```sh
+   scripts/secrets.py run /truenas /garage -- make truenas-apply TRUENAS_APPS=garage TRUENAS_APPS_INSTALL=garage TRUENAS_APPS_APPROVED=yes
+   ```
+
+   prints the plan line again, then `garage: installed` after TrueNAS's job ends (it waits up to 30 minutes),
+   then the plan after the change. Expected: `garage: no change`, exit 0. If it lists differences that are only
+   how TrueNAS stores the form (an added default), adopt them with
+   `scripts/secrets.py run /truenas /garage -- .venv/bin/python scripts/truenas-apps.py export garage` (it keeps
+   `secrets: /garage`, writes the two secrets back to `/garage`, and drops the file's comments: restore them), review
+   the diff, commit.
+
+4. **Health**: `curl -s -o /dev/null -w '%{http_code}\n' http://192.168.0.13:30190/health` is expected to print
+   `503` until the layout exists (no quorum), and `200` after step 6.
+
+5. **Edge and DNS** (after the merge to `main`):
+
+   ```sh
+   scripts/secrets.py run /ingress -- make edge-configure EDGE_CONFIGURE_APPROVED=yes
+   scripts/secrets.py run /dns -- make dns-configure DNS_CONFIGURE_APPROVED=yes
+   ```
+
+   Ansible's recap per host (`failed=0`). Then `curl -s https://s3.doku-lab.net/` is expected to print an
+   S3 XML error with HTTP 403: the route reaches Garage and anonymous access is refused.
+
+6. **Layout, buckets, keys**:
+
+   ```sh
+   scripts/secrets.py run /garage -- make garage-buckets-plan
+   ```
+
+   prints
+
+   ```
+   layout: would assign node <first 16 hex of the node id> to zone doku-lab with capacity 128.8 GB and apply layout version 1
+   key garage-selftest-a: would create; its secret goes to /garage-selftest as GARAGE_SELFTEST_A_ACCESS_KEY_ID and GARAGE_SELFTEST_A_SECRET_ACCESS_KEY
+   key garage-selftest-b: would create; its secret goes to /garage-selftest as GARAGE_SELFTEST_B_ACCESS_KEY_ID and GARAGE_SELFTEST_B_SECRET_ACCESS_KEY
+   bucket garage-selftest-a: would create
+   bucket garage-selftest-b: would create
+   grant garage-selftest-a on garage-selftest-a: would allow read, write
+   grant garage-selftest-b on garage-selftest-b: would allow read, write
+   ```
+
+   then
+
+   ```sh
+   scripts/secrets.py run /garage -- make garage-buckets-apply GARAGE_APPLY_APPROVED=yes
+   ```
+
+   prints the same plan, then `layout: version 1 applied`, `key garage-selftest-a: created; secret written to
+   /garage-selftest` (and b), `bucket … created`, `grant … allowed read, write`, `after apply:` and
+   `Garage matches services/garage/buckets.yaml`. If the store write fails, the key exists and the message names
+   the repair: `scripts/secrets.py run /garage -- .venv/bin/python scripts/garage-buckets.py store-key <key>`.
+
+7. **Self-test** through `s3.doku-lab.net`:
+
+   ```sh
+   scripts/secrets.py run /garage-selftest -- make garage-selftest
+   ```
+
+   prints 14 `PASS` lines (key B writes its own bucket; upload with Content-MD5; download matches; list;
+   multipart; delete; for each key: cannot write, list or read the other bucket, does not see it) and
+   `14 of 14 checks passed against https://s3.doku-lab.net`, exit 0. Any `FAIL` exits 1.
+
+8. **Monitoring and NetBox**: `scripts/secrets.py run / /monitoring /postgresql /authentik -- make
+   observability-configure OBSERVABILITY_CONFIGURE_APPROVED=yes` (alert group `garage`) and
+   `scripts/secrets.py run /switch -- make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes` (probe and
+   scrape on the observability VM); `scripts/secrets.py run /netbox -- make netbox-plan` shows the two services on
+   `truenas`, then `… make netbox-apply NETBOX_APPLY_APPROVED=yes`. The Homepage card follows `main` through Argo CD.
+
+9. **Evidence**: record the outputs of steps 3, 6 and 7 in TASK-068.
+
+## Adding a consumer
+
+1. In `services/garage/buckets.yaml`: a key (`<consumer>: {store: /<consumer>}`) and its bucket(s) with a grant
+   to that key only (`[read, write]`; `owner` only if the application must manage the bucket's settings).
+2. `make garage-buckets-check`, commit, merge; then `garage-buckets-plan` and `garage-buckets-apply` as in step 6.
+3. The application reads `<PREFIX>_ACCESS_KEY_ID`/`_SECRET_ACCESS_KEY` from its store path (written to its
+   Secret by its own Make target), endpoint and region as above.
+4. Its row in the [data-service inventory](../architecture/data-services.md) names the bucket.
+
+Removing a grant, a key or a bucket is never done by the script (it lists them as "left alone"): with the
+admin token, `garage bucket deny`, `garage key delete` or `garage bucket delete` in the app's shell (TrueNAS →
+Apps → garage → Shell), after the consumer has moved its data.
+
+## Backup and recovery
+
+- **What holds state**: the metadata database (buckets, keys, object index) and the data blocks. The data is a
+  single copy on the USB disk; its backup is TASK-070's (copy the buckets that matter to another pool).
+- **Metadata snapshots**: every 6 hours into the `metadata_snapshots` volume (Garage keeps two). An extra one on
+  demand, before an upgrade or a repair:
+
+  ```sh
+  curl -s -X POST -H "Authorization: Bearer $GARAGE_ADMIN_TOKEN" 'http://192.168.0.13:30190/v2/CreateMetadataSnapshot?node=self'
+  ```
+
+  (under `scripts/secrets.py run /garage -- sh -c '…'`; prints a JSON object whose `error` map is empty).
+  ZFS snapshots of `backup-pool/garage/meta` are a second layer; LMDB may be mid-write in one, so prefer Garage's.
+- **Corrupted metadata** (after a power cut): stop the app; in `/mnt/backup-pool/garage/meta` move `db.lmdb` to
+  `db.lmdb.bak`; copy the newest snapshot directory from the snapshots volume to `db.lmdb`; start the app; in its
+  shell `garage repair -a --yes tables`. Objects written after the snapshot are lost (one node: nothing to
+  resync from). Then `make garage-selftest`.
+- **Lost USB disk**: the data is gone. Recreate the datasets (TASK-065), reinstall (steps 2 to 7), restore from
+  TASK-070's copies; consumers keep their names but get new keys (`garage-buckets-apply` writes them).
+- **Upgrade**: TrueNAS shows a newer catalog version; read Garage's release notes and the admin API changes, take a
+  snapshot, put the version in `garage.yaml`, `truenas-plan`, `truenas-apply`, self-test. No Renovate rule covers
+  TrueNAS catalog versions (Renovate has no datasource for the TrueNAS catalog); `truenas-plan` and the app list
+  in TrueNAS are where an update shows.
+
+## Monitoring
+
+- Probe `garage` (`/health`) on the observability VM: `ServiceNotAnswering` after 5 minutes.
+- Scrape job `garage` (admin port, no token: Garage's default); alerts in group `garage` of
+  `services/observability/alerts.yml`: `GarageDown` (critical), `GarageUnhealthy`, `GarageAlmostFull` (under 15 %
+  free on the data or metadata dataset), `GarageBlockErrors`. They go through the existing Alertmanager route.
+- `TrueNASAppDown` (app `garage`) and `TrueNASPoolAlmostFull` (`backup-pool`) from the NAS's own exporter.
+
+## Verification
+
+- `make truenas-check`: the install path on a fake TrueNAS session and the values against the catalog's form.
+- `make garage-buckets-check`: `tests/garage.py`, fake admin API and fake S3 (signatures checked).
+- `.venv/bin/python tests/edge.py`, `tests/service-integration.py`, `tests/data-services.py`, `tests/observability.py`.
