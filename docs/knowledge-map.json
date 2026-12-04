@@ -437,6 +437,10 @@
           "field": "related"
         },
         {
+          "from": "ADR-022",
+          "field": "related"
+        },
+        {
           "from": "ARCH-dokulab-program",
           "field": "related_decisions"
         },
@@ -446,6 +450,10 @@
         },
         {
           "from": "GUIDE-disposable-vm",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-plane",
           "field": "related"
         },
         {
@@ -2230,6 +2238,10 @@
           "field": "related_decisions"
         },
         {
+          "from": "GUIDE-agent-worker-rules",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-disposable-vm",
           "field": "related"
         },
@@ -2378,7 +2390,7 @@
     {
       "id": "ADR-022",
       "title": "Plane owns the work state of program tasks; Git keeps their definition (proposal)",
-      "summary": "Proposal: Plane owns the work state of program tasks (sync with create-only state); tasks/ keeps definition, evidence and the program block.",
+      "summary": "Proposal: Plane owns the work state of program tasks under a guard; tasks/ keeps definition and evidence; work may start in Plane and be promoted; workers act only through the lead's broker.",
       "importance": 3,
       "lifecycle": "active",
       "topics": [],
@@ -2404,14 +2416,18 @@
         "Plane owns the work state of program tasks; Git keeps their definition (proposal)",
         "Context",
         "Decision",
+        "Revision 2: projects, bidirectional origin and the worker broker (operator's directive, 2026-12-04)",
         "Alternatives considered",
         "Consequences"
       ],
       "relations": {
         "related": [
+          "ADR-005",
           "ADR-021",
           "ARCH-dokulab-program",
-          "GUIDE-plane"
+          "GUIDE-plane",
+          "GUIDE-engineering-orchestration",
+          "GUIDE-agent-worker-rules"
         ],
         "related_tasks": [
           "TASK-055",
@@ -2419,6 +2435,22 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "ARCH-dokulab-program",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-agent-worker-rules",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-engineering-orchestration",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-plane",
+          "field": "related"
+        },
         {
           "from": "TASK-056",
           "field": "related_decisions"
@@ -2700,6 +2732,7 @@
         "Overview",
         "Operating model",
         "Architecture",
+        "Projects and collaboration in Plane",
         "Structure",
         "Repository conventions",
         "Registry",
@@ -2717,7 +2750,10 @@
       "relations": {
         "related": [
           "ADR-021",
+          "ADR-022",
           "GUIDE-engineering-orchestration",
+          "GUIDE-plane",
+          "GUIDE-agent-worker-rules",
           "ARCH-platform",
           "M016",
           "M017",
@@ -2744,6 +2780,10 @@
         },
         {
           "from": "GUIDE-engineering-orchestration",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-plane",
           "field": "related"
         },
         {
@@ -3580,6 +3620,81 @@
       ]
     },
     {
+      "id": "GUIDE-agent-worker-rules",
+      "title": "Worker rules: how a delegated worker discovers work, reports and acknowledges",
+      "summary": "The working rules every worker brief includes: no credentials, plane-task.py mine and report through the broker, inbox and ack, discoveries never pull a worker off its assignment.",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [
+        "worker-rules",
+        "brief-template",
+        "worker-broker",
+        "messages",
+        "reporting"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "scripts/plane-task.py",
+        "scripts/plane_broker.py",
+        "scripts/agent-worker.sh"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/agent-worker-rules.md",
+      "tags": [
+        "guide",
+        "agents",
+        "orchestration",
+        "plane"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Worker rules: how a delegated worker discovers work, reports and acknowledges",
+        "Brief block",
+        "Notes for the lead"
+      ],
+      "relations": {
+        "related": [
+          "GUIDE-engineering-orchestration",
+          "GUIDE-plane",
+          "ADR-021",
+          "ADR-022",
+          "TASK-048",
+          "TASK-056"
+        ],
+        "source_paths": [
+          "scripts/plane-task.py",
+          "scripts/plane_broker.py",
+          "scripts/agent-worker.sh"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ADR-022",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-dokulab-program",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-engineering-orchestration",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-plane",
+          "field": "related"
+        }
+      ]
+    },
+    {
       "id": "GUIDE-charcoal-titanium-the-shared-design-system-and-each-service",
       "title": "Charcoal Titanium: the shared design system and each service's theme adapter",
       "summary": "The design tokens, the preview, what each service takes from them and how, how to change, deploy and undo a theme.",
@@ -3735,7 +3850,10 @@
         "background-sessions",
         "worktrees",
         "backlog",
-        "session-recovery"
+        "session-recovery",
+        "intake",
+        "worker-broker",
+        "messages"
       ],
       "applies_to": [],
       "source_paths": [
@@ -3744,7 +3862,10 @@
         ".claude/worker-settings.json",
         "scripts/agent-worker.sh",
         "ansible/roles/agent_worker",
-        "scripts/program-board.py"
+        "scripts/program-board.py",
+        "scripts/plane-board.py",
+        "scripts/plane-task.py",
+        "scripts/plane_broker.py"
       ],
       "last_verified": "2026-12-04",
       "review_after": null,
@@ -3770,6 +3891,7 @@
         "Workspaces",
         "Program backlog",
         "Assigning work",
+        "Message loop",
         "Session recovery",
         "Security boundaries",
         "Harness compatibility"
@@ -3779,8 +3901,12 @@
           "M016",
           "TASK-047",
           "TASK-048",
+          "TASK-056",
           "GUIDE-handoff",
+          "GUIDE-plane",
+          "GUIDE-agent-worker-rules",
           "ADR-021",
+          "ADR-022",
           "ARCH-dokulab-program"
         ],
         "source_paths": [
@@ -3789,7 +3915,10 @@
           ".claude/worker-settings.json",
           "scripts/agent-worker.sh",
           "ansible/roles/agent_worker",
-          "scripts/program-board.py"
+          "scripts/program-board.py",
+          "scripts/plane-board.py",
+          "scripts/plane-task.py",
+          "scripts/plane_broker.py"
         ]
       },
       "backrefs": [
@@ -3798,7 +3927,19 @@
           "field": "related"
         },
         {
+          "from": "ADR-022",
+          "field": "related"
+        },
+        {
           "from": "ARCH-dokulab-program",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-agent-worker-rules",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-plane",
           "field": "related"
         },
         {
@@ -4650,13 +4791,18 @@
     {
       "id": "GUIDE-plane",
       "title": "Plane Community Edition on k3s: deployment, sign-in, backups and operation",
-      "summary": "How Plane CE runs in k3s (chart plane-ce, shared PostgreSQL, bundled Valkey, RabbitMQ and MinIO), its deployment, local accounts, backups, and the one-way sync of the program tasks.",
+      "summary": "Plane CE in k3s: deployment, sign-in, backups, and the program in Plane: projects, states, ownership, reconciliation, events, the worker broker, messages, promotion, recovery.",
       "importance": 3,
       "lifecycle": "active",
       "topics": [
         "plane",
         "project-management",
         "program-sync",
+        "orchestration",
+        "reconciliation",
+        "worker-broker",
+        "promotion",
+        "windmill",
         "postgresql",
         "minio",
         "rabbitmq",
@@ -4667,8 +4813,19 @@
       "applies_to": [],
       "source_paths": [
         "services/plane",
+        "services/plane/projects.yaml",
+        "services/plane/broker",
         "scripts/plane-sync.py",
+        "scripts/plane_api.py",
+        "scripts/plane_projects.py",
+        "scripts/plane_broker.py",
+        "scripts/plane-board.py",
+        "scripts/plane-task.py",
+        "scripts/agent-worker.sh",
+        "windmill/f/plane",
         "tests/plane-sync.py",
+        "tests/plane-orchestration.py",
+        "tests/plane-broker.py",
         "services/plane/access.yaml",
         "services/plane/redirects.yaml",
         "services/plane/patches/signup.yaml",
@@ -4703,6 +4860,18 @@
         "Deployment",
         "Backups",
         "Program tasks in Plane",
+        "Projects",
+        "What is published",
+        "States",
+        "Ownership",
+        "Reconciliation",
+        "Scheduled reconciliation (Windmill)",
+        "Board",
+        "Events",
+        "Worker operations (the broker)",
+        "Messages",
+        "Work originating in Plane",
+        "Outage and recovery",
         "Troubleshooting: blank admin page",
         "Operating notes"
       ],
@@ -4710,16 +4879,32 @@
         "related": [
           "TASK-055",
           "TASK-056",
+          "ADR-005",
           "ADR-011",
           "ADR-012",
           "ADR-015",
           "ADR-017",
-          "ADR-021"
+          "ADR-021",
+          "ADR-022",
+          "GUIDE-engineering-orchestration",
+          "GUIDE-agent-worker-rules",
+          "ARCH-dokulab-program"
         ],
         "source_paths": [
           "services/plane",
+          "services/plane/projects.yaml",
+          "services/plane/broker",
           "scripts/plane-sync.py",
+          "scripts/plane_api.py",
+          "scripts/plane_projects.py",
+          "scripts/plane_broker.py",
+          "scripts/plane-board.py",
+          "scripts/plane-task.py",
+          "scripts/agent-worker.sh",
+          "windmill/f/plane",
           "tests/plane-sync.py",
+          "tests/plane-orchestration.py",
+          "tests/plane-broker.py",
           "services/plane/access.yaml",
           "services/plane/redirects.yaml",
           "services/plane/patches/signup.yaml",
@@ -4732,6 +4917,18 @@
       "backrefs": [
         {
           "from": "ADR-022",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-dokulab-program",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-agent-worker-rules",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-engineering-orchestration",
           "field": "related"
         },
         {
@@ -7439,6 +7636,55 @@
           "field": "related"
         }
       ]
+    },
+    {
+      "id": "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet",
+      "title": "Windmill 1.864 schedule failure handling and the VictoriaMetrics import API",
+      "summary": "Windmill CE has no schedule error handler (Enterprise only); wmill script state; VictoriaMetrics /api/v1/import/prometheus for pushed job status.",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "api-reference",
+      "status": "current",
+      "path": "docs/reference/external/windmill-1-864-schedule-failure-handling-and-the-victoriamet.md",
+      "tags": [
+        "reference",
+        "external"
+      ],
+      "component": null,
+      "technology": "Windmill (Community Edition), VictoriaMetrics",
+      "priority": null,
+      "milestone": null,
+      "source": "https://www.windmill.dev/docs/core_concepts/scheduling",
+      "version": "Windmill 1.864.1",
+      "headings": [
+        "Windmill 1.864 schedule failure handling and the VictoriaMetrics import API",
+        "Purpose",
+        "Endpoint or function",
+        "Parameters",
+        "Request",
+        "Response",
+        "Usage example",
+        "Windmill: schedule error handler",
+        "VictoriaMetrics: import API",
+        "Known limitations",
+        "Verification"
+      ],
+      "relations": {
+        "related_tasks": [
+          "TASK-056"
+        ],
+        "related_implementations": [
+          "windmill/f/plane/reconcile.py",
+          "scripts/plane_broker.py",
+          "services/observability/alerts.yml"
+        ]
+      },
+      "backrefs": []
     },
     {
       "id": "TASK-001",
@@ -10993,6 +11239,10 @@
           "field": "related_tasks"
         },
         {
+          "from": "GUIDE-agent-worker-rules",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-engineering-orchestration",
           "field": "related"
         },
@@ -11508,6 +11758,7 @@
         "Verification",
         "Tests",
         "Evidence",
+        "Open items",
         "Completion summary"
       ],
       "relations": {
@@ -11532,11 +11783,23 @@
           "field": "related_tasks"
         },
         {
+          "from": "GUIDE-agent-worker-rules",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-engineering-orchestration",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-plane",
           "field": "related"
         },
         {
           "from": "M017",
+          "field": "related_tasks"
+        },
+        {
+          "from": "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet",
           "field": "related_tasks"
         },
         {
@@ -12768,7 +13031,8 @@
   "by_type": {
     "api-reference": [
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
-      "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll"
+      "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
+      "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet"
     ],
     "architecture": [
       "ARCH-data-services",
@@ -12802,6 +13066,7 @@
     ],
     "guide": [
       "GUIDE-adding-a-service",
+      "GUIDE-agent-worker-rules",
       "GUIDE-charcoal-titanium-the-shared-design-system-and-each-service",
       "GUIDE-disposable-vm",
       "GUIDE-engineering-orchestration",
@@ -12961,6 +13226,7 @@
     ],
     "agents": [
       "ADR-021",
+      "GUIDE-agent-worker-rules",
       "GUIDE-engineering-orchestration",
       "M016",
       "TASK-047",
@@ -13160,7 +13426,8 @@
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
       "REF-helm-charts-bundled-data-services",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
-      "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr"
+      "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
+      "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet"
     ],
     "flux": [
       "ADR-006"
@@ -13194,6 +13461,7 @@
     ],
     "guide": [
       "GUIDE-adding-a-service",
+      "GUIDE-agent-worker-rules",
       "GUIDE-charcoal-titanium-the-shared-design-system-and-each-service",
       "GUIDE-disposable-vm",
       "GUIDE-engineering-orchestration",
@@ -13420,6 +13688,7 @@
     ],
     "orchestration": [
       "ADR-021",
+      "GUIDE-agent-worker-rules",
       "GUIDE-engineering-orchestration",
       "M016",
       "TASK-047"
@@ -13462,6 +13731,7 @@
     "plane": [
       "ADR-022",
       "ARCH-dokulab-program",
+      "GUIDE-agent-worker-rules",
       "GUIDE-plane"
     ],
     "planning": [
@@ -13581,7 +13851,8 @@
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
       "REF-helm-charts-bundled-data-services",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
-      "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr"
+      "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
+      "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet"
     ],
     "renovate": [
       "ARCH-dokulab-program"
