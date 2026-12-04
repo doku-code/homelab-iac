@@ -719,8 +719,9 @@ def execute(args, deps):
         raise Failure(EXIT_GUARD, f"--image-id must be a Debian 13 cloud image in local:import, not {args.image_id}")
     key_file = Path(args.ssh_public_key_file)
     key = key_file.read_text().strip() if key_file.is_file() else ""
-    if not re.fullmatch(r"(ssh-ed25519|ecdsa-sha2-nistp256|ssh-rsa) [A-Za-z0-9+/=]+( [^\n]*)?", key):
-        raise Failure(EXIT_GUARD, f"no public SSH key in {key_file}")
+    # Ed25519 only, as the root and its module accept: refused here, before any lease is taken.
+    if not re.fullmatch(r"ssh-ed25519 [A-Za-z0-9+/]+=*( [^\r\n]*)?", key):
+        raise Failure(EXIT_GUARD, f"no Ed25519 public SSH key (ssh-ed25519 AAAA… [comment]) in {key_file}")
     return workflow.up(args.owner, args.size, args.ttl, args.image_id, key, args.keep_on_failure, args.lock_timeout)
 
 

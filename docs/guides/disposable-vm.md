@@ -60,7 +60,9 @@ address or id) is never released or used for a path: `teardown` says `lease left
 | lab-disp-03 | 903 | 192.168.0.243 |
 | lab-disp-04 | 904 | 192.168.0.244 |
 
-`pve-lab` only; `small` is 1 core, 1 GiB, 8 GB, `medium` 2 cores, 2 GiB, 16 GB. The image is the Debian 13 cloud
+`pve-lab` only; `small` is 1 core, 1 GiB, 8 GB, `medium` 2 cores, 2 GiB, 16 GB. The VM gets the operator's public key
+(`--ssh-public-key-file`, default `~/.ssh/id_ed25519.pub`): Ed25519 only, any other key is refused (exit 2) before
+a lease is taken. The image is the Debian 13 cloud
 image already in `pve-lab` `local:import` (the newest `…debian-13-genericcloud-amd64….qcow2`, or `DISPOSABLE_IMAGE_ID`);
 nothing is downloaded. No DNS name in v1: use the address.
 
@@ -126,7 +128,9 @@ It never touches a VM the guards do not identify as its own.
 - `scripts/disposable-vm.py`: the orchestrator. The Proxmox client sends GET requests only, with verified TLS
   (`PVE_CA_FILE` for a private CA). Overrides: `DISPOSABLE_PVE_ENDPOINT` (default `https://192.168.0.16:8006/`),
   `DISPOSABLE_METRICS_URL` (default `http://192.168.0.55:8428`), `KNOWN_HOSTS`, `DISPOSABLE_IMAGE_ID`, `TOFU`.
-- `terraform/stacks/disposable-vm/`: the root (contract in its README).
+- `terraform/stacks/disposable-vm/`: the root, over `headless-vm-disposable` of doku-tofu-modules v1.1.0 (the lease
+  id goes into the VM description through the module's `description` input), with its mocked `tofu test` suite;
+  inputs, plan shape and outputs in its README.
 - `ansible/playbooks/configure-disposable-vm.yml`: the configuration.
 - `tests/disposable-vm.py` and `tests/fixtures/disposable-vm/`: plan-guard fixtures, the workflow against a fake
   Proxmox, doku-netbox, OpenTofu and SSH, ownership refusals, exit codes, the lock, Make guards, no secret on any

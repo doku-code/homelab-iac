@@ -1,0 +1,84 @@
+# Every input comes from .local/disposable/<name>/disposable.tfvars.json, written by the orchestrator from the
+# NetBox lease. The validations repeat the orchestrator's slot table so the root refuses anything else on its own.
+
+variable "name" {
+  description = "Slot name from the lease: lab-disp-01 … lab-disp-04."
+  type        = string
+  validation {
+    condition     = can(regex("^lab-disp-0[1-4]$", var.name))
+    error_message = "name must be one of the disposable slots lab-disp-01 … lab-disp-04."
+  }
+}
+
+variable "vmid" {
+  description = "VMID from the lease: 901 … 904, the slot's own (lab-disp-0N is 90N)."
+  type        = number
+  validation {
+    condition     = floor(var.vmid) == var.vmid && var.vmid >= 901 && var.vmid <= 904
+    error_message = "vmid must be one of the disposable VMIDs 901 … 904."
+  }
+  validation {
+    condition     = !can(regex("^lab-disp-0[1-4]$", var.name)) || var.vmid == 900 + tonumber(substr(var.name, 10, 1))
+    error_message = "vmid must belong to the slot: lab-disp-0N uses VMID 90N."
+  }
+}
+
+variable "address" {
+  description = "Address from the lease: 192.168.0.241 … .244, with or without /24 (normalised to /24)."
+  type        = string
+  validation {
+    condition     = can(regex("^192\\.168\\.0\\.24[1-4](/24)?$", var.address))
+    error_message = "address must be one of 192.168.0.241 … 192.168.0.244, optionally with /24."
+  }
+  validation {
+    condition = (!can(regex("^lab-disp-0[1-4]$", var.name)) || !can(regex("^192\\.168\\.0\\.24[1-4](/24)?$", var.address)) ||
+    split("/", var.address)[0] == "192.168.0.24${substr(var.name, 10, 1)}")
+    error_message = "address must belong to the slot: lab-disp-0N uses 192.168.0.24N."
+  }
+}
+
+variable "node" {
+  description = "Proxmox node. Disposable VMs run only on pve-lab."
+  type        = string
+  validation {
+    condition     = var.node == "pve-lab"
+    error_message = "Disposable VMs run only on pve-lab."
+  }
+}
+
+variable "size" {
+  description = "small (1 core, 1 GiB, 8 GB) or medium (2 cores, 2 GiB, 16 GB)."
+  type        = string
+  validation {
+    condition     = contains(["small", "medium"], var.size)
+    error_message = "size must be small or medium."
+  }
+}
+
+variable "lease_id" {
+  description = "NetBox lease id; written into the VM description, where the orchestrator's down guard looks for it."
+  type        = string
+  validation {
+    # Non-empty, and the same pattern the orchestrator accepts (LEASE_ID_RE in scripts/disposable-vm.py).
+    condition     = can(regex("^[A-Za-z0-9-]{8,64}$", var.lease_id))
+    error_message = "lease_id must be a non-empty NetBox lease id (8-64 letters, digits or dashes)."
+  }
+}
+
+variable "image_id" {
+  description = "Existing Debian 13 cloud image on pve-lab: local:import/…debian-13-genericcloud-amd64….qcow2."
+  type        = string
+  validation {
+    condition     = can(regex("^local:import/[A-Za-z0-9._-]*debian-13-genericcloud-amd64[A-Za-z0-9._-]*\\.qcow2$", var.image_id))
+    error_message = "image_id must be an existing Debian 13 generic cloud image in local:import (…debian-13-genericcloud-amd64….qcow2)."
+  }
+}
+
+variable "ssh_public_key" {
+  description = "The operator's Ed25519 public key for user debian (one line)."
+  type        = string
+  validation {
+    condition     = can(regex("^ssh-ed25519 [A-Za-z0-9+/]+=*( [^\\r\\n]*)?$", trimspace(var.ssh_public_key)))
+    error_message = "ssh_public_key must be one Ed25519 public key line (ssh-ed25519 AAAA… [comment]), never a private key."
+  }
+}

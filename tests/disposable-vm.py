@@ -86,6 +86,30 @@ def test_plan_guard():
     assert dv.plan_violations(fixture("accept-create.json"), {**LEASE, "address": "192.168.0.242"}, "create") == []
 
 
+# A plan of the real root (terraform/stacks/disposable-vm), not hand-written: regenerate it with
+# tests/fixtures/disposable-vm/make-root-plan.sh after any change to the root or its module tag.
+
+
+def test_root_plan():
+    plan = fixture("root-plan-create.json")
+    (change,) = plan["resource_changes"]
+    assert change["mode"] == "managed" and change["type"] == "proxmox_virtual_environment_vm"
+    assert dv.plan_violations(plan, LEASE, "create") == [], dv.plan_violations(plan, LEASE, "create")
+    assert f"lease {LEASE['lease_id']}" in change["change"]["after"]["description"]
+    # The lease decides: the same plan is refused for another slot, and for another lease id.
+    other = {**LEASE, "name": "lab-disp-03", "vmid": 903, "address": "192.168.0.243"}
+    problems = dv.plan_violations(plan, other, "create")
+    assert [p.split(": ", 1)[1].split(" ")[0] for p in problems] == ["vm_id", "name", "address"], problems
+    problems = dv.plan_violations(plan, {**LEASE, "lease_id": "0000aaaa-other-lease"}, "create")
+    assert len(problems) == 1 and "lease id not in the description" in problems[0], problems
+    # The inventory output the orchestrator writes and checks after apply (Workflow.configure).
+    hosts = plan["planned_values"]["outputs"]["ansible_inventory"]["value"]["all"]["children"]["disposable"]["hosts"]
+    assert list(hosts) == [LEASE["name"]] and hosts[LEASE["name"]]["ansible_host"] == dv.host(LEASE["address"])
+    assert hosts[LEASE["name"]] == {"ansible_host": "192.168.0.242", "ansible_user": "debian", "proxmox_node": "pve-lab",
+                                    "ansible_python_interpreter": "/usr/bin/python3", "vm_id": LEASE["vmid"]}
+    assert plan["planned_values"]["outputs"]["vm"]["sensitive"] is True
+
+
 def test_lease_validation():
     dv.check_lease(LEASE)
     for bad in ({**LEASE, "name": "lab-disp-05"}, {**LEASE, "vmid": 903}, {**LEASE, "address": "192.168.0.50/24"},
@@ -454,6 +478,15 @@ def test_up_refusals_and_failures():
         w.key.write_text("not a key\n")
         assert run(w, "up", "--owner", "x")[0] == 2
         assert not w.calls
+    # Only Ed25519, as the root accepts: any other key type, or two lines, is refused before the lease is acquired.
+    for key in ("ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQFixture fixture@offline",
+                "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYFixture fixture@offline",
+                "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFixture a\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFixture b"):
+        with world() as w:
+            w.key.write_text(key + "\n")
+            code, result = run(w, "up", "--owner", "fixture-owner")
+            assert code == 2 and "Ed25519" in result["error"], result
+            assert not w.commands("doku-netbox") and not w.commands("tofu") and not w.leases and not w.calls
 
     # doku-netbox exit 3 (slot taken meanwhile) is retried; three conflicts are exit 3; exit 1 is not retried.
     with world() as w:
@@ -856,7 +889,7 @@ def test_playbook_and_ci():
 
 
 def main():
-    for test in (test_plan_guard, test_lease_validation, test_child_environment, test_up_and_down, test_up_refusals_and_failures,
+    for test in (test_plan_guard, test_root_plan, test_lease_validation, test_child_environment, test_up_and_down, test_up_refusals_and_failures,
                  test_down_refusals, test_lock, test_entry_point, test_make_guards, test_playbook_and_ci):
         test()
         print(f"ok {test.__name__}")

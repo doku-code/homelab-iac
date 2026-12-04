@@ -1,0 +1,991 @@
+{
+  "errored": false,
+  "format_version": "1.2",
+  "output_changes": {
+    "ansible_inventory": {
+      "actions": [
+        "create"
+      ],
+      "after": {
+        "all": {
+          "children": {
+            "disposable": {
+              "hosts": {
+                "lab-disp-02": {
+                  "ansible_host": "192.168.0.242",
+                  "ansible_python_interpreter": "/usr/bin/python3",
+                  "ansible_user": "debian",
+                  "proxmox_node": "pve-lab",
+                  "vm_id": 902
+                }
+              }
+            }
+          }
+        }
+      },
+      "after_sensitive": false,
+      "after_unknown": false,
+      "before": null,
+      "before_sensitive": false
+    },
+    "vm": {
+      "actions": [
+        "create"
+      ],
+      "after": {
+        "acpi": true,
+        "agent": [
+          {
+            "enabled": true,
+            "timeout": "15m",
+            "trim": false,
+            "type": "virtio",
+            "wait_for_ip": []
+          }
+        ],
+        "amd_sev": [],
+        "audio_device": [],
+        "bios": "seabios",
+        "boot_order": [
+          "scsi0"
+        ],
+        "cdrom": [],
+        "clone": [],
+        "cpu": [
+          {
+            "affinity": null,
+            "architecture": null,
+            "cores": 1,
+            "flags": null,
+            "hotplugged": 0,
+            "limit": 0,
+            "numa": false,
+            "sockets": 1,
+            "type": "x86-64-v2-AES"
+          }
+        ],
+        "delete_unreferenced_disks_on_destroy": true,
+        "description": "Disposable VM, lease 5f0c1e2a-8d3b-4e7a-9c61-0000000000aa. Managed by scripts/disposable-vm.py (homelab-iac terraform/stacks/disposable-vm); removed with make disposable-vm-down.",
+        "disk": [
+          {
+            "aio": "io_uring",
+            "backup": true,
+            "cache": "none",
+            "datastore_id": "local-lvm",
+            "discard": "ignore",
+            "file_id": null,
+            "import_from": "local:import/20261201-debian-13-genericcloud-amd64.qcow2",
+            "interface": "scsi0",
+            "iothread": false,
+            "queues": 0,
+            "replicate": true,
+            "serial": null,
+            "size": 8,
+            "speed": [],
+            "ssd": false
+          }
+        ],
+        "efi_disk": [],
+        "hook_script_file_id": null,
+        "hostpci": [],
+        "initialization": [
+          {
+            "datastore_id": "local-lvm",
+            "dns": [
+              {
+                "domain": null,
+                "servers": [
+                  "192.168.0.70",
+                  "192.168.0.71",
+                  "9.9.9.9"
+                ]
+              }
+            ],
+            "interface": null,
+            "ip_config": [
+              {
+                "ipv4": [
+                  {
+                    "address": "192.168.0.242/24",
+                    "gateway": "192.168.0.1"
+                  }
+                ],
+                "ipv6": []
+              }
+            ],
+            "user_account": [
+              {
+                "keys": [
+                  "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFixtureFixtureFixtureFixtureFixtureFixture fixture@offline"
+                ],
+                "password": null,
+                "username": "debian"
+              }
+            ]
+          }
+        ],
+        "keyboard_layout": "en-us",
+        "kvm_arguments": null,
+        "machine": "q35",
+        "memory": [
+          {
+            "dedicated": 1024,
+            "floating": 0,
+            "hugepages": null,
+            "keep_hugepages": false,
+            "shared": 0
+          }
+        ],
+        "migrate": false,
+        "name": "lab-disp-02",
+        "network_device": [
+          {
+            "bridge": "vmbr0",
+            "disconnected": null,
+            "enabled": true,
+            "firewall": true,
+            "model": "virtio",
+            "mtu": 0,
+            "queues": 0,
+            "rate_limit": 0,
+            "trunks": null,
+            "vlan_id": 0
+          }
+        ],
+        "node_name": "pve-lab",
+        "numa": [],
+        "on_boot": false,
+        "operating_system": [
+          {
+            "type": "l26"
+          }
+        ],
+        "pool_id": null,
+        "protection": false,
+        "purge_on_destroy": true,
+        "reboot": false,
+        "reboot_after_update": false,
+        "rng": [],
+        "scsi_hardware": "virtio-scsi-single",
+        "serial_device": [],
+        "smbios": [],
+        "started": true,
+        "startup": [],
+        "stop_on_destroy": false,
+        "tablet_device": true,
+        "tags": [
+          "terraform",
+          "disposable"
+        ],
+        "template": false,
+        "timeout_clone": 1800,
+        "timeout_create": 1800,
+        "timeout_migrate": 1800,
+        "timeout_move_disk": 1800,
+        "timeout_reboot": 1800,
+        "timeout_shutdown_vm": 1800,
+        "timeout_start_vm": 1800,
+        "timeout_stop_vm": 300,
+        "tpm_state": [],
+        "usb": [],
+        "virtiofs": [],
+        "vm_id": 902,
+        "watchdog": []
+      },
+      "after_sensitive": true,
+      "after_unknown": {
+        "agent": [
+          {
+            "wait_for_ip": []
+          }
+        ],
+        "amd_sev": [],
+        "audio_device": [],
+        "boot_order": [
+          false
+        ],
+        "cdrom": [],
+        "clone": [],
+        "cpu": [
+          {
+            "units": true
+          }
+        ],
+        "disk": [
+          {
+            "file_format": true,
+            "path_in_datastore": true,
+            "speed": []
+          }
+        ],
+        "efi_disk": [],
+        "hostpci": [],
+        "hotplug": true,
+        "id": true,
+        "initialization": [
+          {
+            "dns": [
+              {
+                "servers": [
+                  false,
+                  false,
+                  false
+                ]
+              }
+            ],
+            "file_format": true,
+            "ip_config": [
+              {
+                "ipv4": [
+                  {}
+                ],
+                "ipv6": []
+              }
+            ],
+            "meta_data_file_id": true,
+            "network_data_file_id": true,
+            "type": true,
+            "upgrade": true,
+            "user_account": [
+              {
+                "keys": [
+                  false
+                ]
+              }
+            ],
+            "user_data_file_id": true,
+            "vendor_data_file_id": true
+          }
+        ],
+        "ipv4_addresses": true,
+        "ipv6_addresses": true,
+        "mac_addresses": true,
+        "memory": [
+          {}
+        ],
+        "network_device": [
+          {
+            "mac_address": true
+          }
+        ],
+        "network_interface_names": true,
+        "numa": [],
+        "operating_system": [
+          {}
+        ],
+        "rng": [],
+        "serial_device": [],
+        "smbios": [],
+        "startup": [],
+        "tags": [
+          false,
+          false
+        ],
+        "tpm_state": [],
+        "usb": [],
+        "vga": true,
+        "virtiofs": [],
+        "watchdog": []
+      },
+      "before": null,
+      "before_sensitive": true
+    }
+  },
+  "planned_values": {
+    "outputs": {
+      "ansible_inventory": {
+        "sensitive": false,
+        "type": [
+          "object",
+          {
+            "all": [
+              "object",
+              {
+                "children": [
+                  "object",
+                  {
+                    "disposable": [
+                      "object",
+                      {
+                        "hosts": [
+                          "object",
+                          {
+                            "lab-disp-02": [
+                              "object",
+                              {
+                                "ansible_host": "string",
+                                "ansible_python_interpreter": "string",
+                                "ansible_user": "string",
+                                "proxmox_node": "string",
+                                "vm_id": "number"
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "value": {
+          "all": {
+            "children": {
+              "disposable": {
+                "hosts": {
+                  "lab-disp-02": {
+                    "ansible_host": "192.168.0.242",
+                    "ansible_python_interpreter": "/usr/bin/python3",
+                    "ansible_user": "debian",
+                    "proxmox_node": "pve-lab",
+                    "vm_id": 902
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "vm": {
+        "sensitive": true
+      }
+    },
+    "root_module": {
+      "child_modules": [
+        {
+          "address": "module.vm",
+          "resources": [
+            {
+              "address": "module.vm.proxmox_virtual_environment_vm.this",
+              "mode": "managed",
+              "name": "this",
+              "provider_name": "registry.opentofu.org/bpg/proxmox",
+              "schema_version": 0,
+              "sensitive_values": {
+                "agent": [
+                  {
+                    "wait_for_ip": []
+                  }
+                ],
+                "amd_sev": [],
+                "audio_device": [],
+                "boot_order": [
+                  false
+                ],
+                "cdrom": [],
+                "clone": [],
+                "cpu": [
+                  {}
+                ],
+                "disk": [
+                  {
+                    "speed": []
+                  }
+                ],
+                "efi_disk": [],
+                "hostpci": [],
+                "initialization": [
+                  {
+                    "dns": [
+                      {
+                        "servers": [
+                          false,
+                          false,
+                          false
+                        ]
+                      }
+                    ],
+                    "ip_config": [
+                      {
+                        "ipv4": [
+                          {}
+                        ],
+                        "ipv6": []
+                      }
+                    ],
+                    "user_account": [
+                      {
+                        "keys": [
+                          false
+                        ],
+                        "password": true
+                      }
+                    ]
+                  }
+                ],
+                "ipv4_addresses": [],
+                "ipv6_addresses": [],
+                "mac_addresses": [],
+                "memory": [
+                  {}
+                ],
+                "network_device": [
+                  {}
+                ],
+                "network_interface_names": [],
+                "numa": [],
+                "operating_system": [
+                  {}
+                ],
+                "rng": [],
+                "serial_device": [],
+                "smbios": [],
+                "startup": [],
+                "tags": [
+                  false,
+                  false
+                ],
+                "tpm_state": [],
+                "usb": [],
+                "vga": [],
+                "virtiofs": [],
+                "watchdog": []
+              },
+              "type": "proxmox_virtual_environment_vm",
+              "values": {
+                "acpi": true,
+                "agent": [
+                  {
+                    "enabled": true,
+                    "timeout": "15m",
+                    "trim": false,
+                    "type": "virtio",
+                    "wait_for_ip": []
+                  }
+                ],
+                "amd_sev": [],
+                "audio_device": [],
+                "bios": "seabios",
+                "boot_order": [
+                  "scsi0"
+                ],
+                "cdrom": [],
+                "clone": [],
+                "cpu": [
+                  {
+                    "affinity": null,
+                    "architecture": null,
+                    "cores": 1,
+                    "flags": null,
+                    "hotplugged": 0,
+                    "limit": 0,
+                    "numa": false,
+                    "sockets": 1,
+                    "type": "x86-64-v2-AES"
+                  }
+                ],
+                "delete_unreferenced_disks_on_destroy": true,
+                "description": "Disposable VM, lease 5f0c1e2a-8d3b-4e7a-9c61-0000000000aa. Managed by scripts/disposable-vm.py (homelab-iac terraform/stacks/disposable-vm); removed with make disposable-vm-down.",
+                "disk": [
+                  {
+                    "aio": "io_uring",
+                    "backup": true,
+                    "cache": "none",
+                    "datastore_id": "local-lvm",
+                    "discard": "ignore",
+                    "file_id": null,
+                    "import_from": "local:import/20261201-debian-13-genericcloud-amd64.qcow2",
+                    "interface": "scsi0",
+                    "iothread": false,
+                    "queues": 0,
+                    "replicate": true,
+                    "serial": null,
+                    "size": 8,
+                    "speed": [],
+                    "ssd": false
+                  }
+                ],
+                "efi_disk": [],
+                "hook_script_file_id": null,
+                "hostpci": [],
+                "initialization": [
+                  {
+                    "datastore_id": "local-lvm",
+                    "dns": [
+                      {
+                        "domain": null,
+                        "servers": [
+                          "192.168.0.70",
+                          "192.168.0.71",
+                          "9.9.9.9"
+                        ]
+                      }
+                    ],
+                    "interface": null,
+                    "ip_config": [
+                      {
+                        "ipv4": [
+                          {
+                            "address": "192.168.0.242/24",
+                            "gateway": "192.168.0.1"
+                          }
+                        ],
+                        "ipv6": []
+                      }
+                    ],
+                    "user_account": [
+                      {
+                        "keys": [
+                          "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFixtureFixtureFixtureFixtureFixtureFixture fixture@offline"
+                        ],
+                        "password": null,
+                        "username": "debian"
+                      }
+                    ]
+                  }
+                ],
+                "keyboard_layout": "en-us",
+                "kvm_arguments": null,
+                "machine": "q35",
+                "memory": [
+                  {
+                    "dedicated": 1024,
+                    "floating": 0,
+                    "hugepages": null,
+                    "keep_hugepages": false,
+                    "shared": 0
+                  }
+                ],
+                "migrate": false,
+                "name": "lab-disp-02",
+                "network_device": [
+                  {
+                    "bridge": "vmbr0",
+                    "disconnected": null,
+                    "enabled": true,
+                    "firewall": true,
+                    "model": "virtio",
+                    "mtu": 0,
+                    "queues": 0,
+                    "rate_limit": 0,
+                    "trunks": null,
+                    "vlan_id": 0
+                  }
+                ],
+                "node_name": "pve-lab",
+                "numa": [],
+                "on_boot": false,
+                "operating_system": [
+                  {
+                    "type": "l26"
+                  }
+                ],
+                "pool_id": null,
+                "protection": false,
+                "purge_on_destroy": true,
+                "reboot": false,
+                "reboot_after_update": false,
+                "rng": [],
+                "scsi_hardware": "virtio-scsi-single",
+                "serial_device": [],
+                "smbios": [],
+                "started": true,
+                "startup": [],
+                "stop_on_destroy": false,
+                "tablet_device": true,
+                "tags": [
+                  "terraform",
+                  "disposable"
+                ],
+                "template": false,
+                "timeout_clone": 1800,
+                "timeout_create": 1800,
+                "timeout_migrate": 1800,
+                "timeout_move_disk": 1800,
+                "timeout_reboot": 1800,
+                "timeout_shutdown_vm": 1800,
+                "timeout_start_vm": 1800,
+                "timeout_stop_vm": 300,
+                "tpm_state": [],
+                "usb": [],
+                "virtiofs": [],
+                "vm_id": 902,
+                "watchdog": []
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "resource_changes": [
+    {
+      "address": "module.vm.proxmox_virtual_environment_vm.this",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "after": {
+          "acpi": true,
+          "agent": [
+            {
+              "enabled": true,
+              "timeout": "15m",
+              "trim": false,
+              "type": "virtio",
+              "wait_for_ip": []
+            }
+          ],
+          "amd_sev": [],
+          "audio_device": [],
+          "bios": "seabios",
+          "boot_order": [
+            "scsi0"
+          ],
+          "cdrom": [],
+          "clone": [],
+          "cpu": [
+            {
+              "affinity": null,
+              "architecture": null,
+              "cores": 1,
+              "flags": null,
+              "hotplugged": 0,
+              "limit": 0,
+              "numa": false,
+              "sockets": 1,
+              "type": "x86-64-v2-AES"
+            }
+          ],
+          "delete_unreferenced_disks_on_destroy": true,
+          "description": "Disposable VM, lease 5f0c1e2a-8d3b-4e7a-9c61-0000000000aa. Managed by scripts/disposable-vm.py (homelab-iac terraform/stacks/disposable-vm); removed with make disposable-vm-down.",
+          "disk": [
+            {
+              "aio": "io_uring",
+              "backup": true,
+              "cache": "none",
+              "datastore_id": "local-lvm",
+              "discard": "ignore",
+              "file_id": null,
+              "import_from": "local:import/20261201-debian-13-genericcloud-amd64.qcow2",
+              "interface": "scsi0",
+              "iothread": false,
+              "queues": 0,
+              "replicate": true,
+              "serial": null,
+              "size": 8,
+              "speed": [],
+              "ssd": false
+            }
+          ],
+          "efi_disk": [],
+          "hook_script_file_id": null,
+          "hostpci": [],
+          "initialization": [
+            {
+              "datastore_id": "local-lvm",
+              "dns": [
+                {
+                  "domain": null,
+                  "servers": [
+                    "192.168.0.70",
+                    "192.168.0.71",
+                    "9.9.9.9"
+                  ]
+                }
+              ],
+              "interface": null,
+              "ip_config": [
+                {
+                  "ipv4": [
+                    {
+                      "address": "192.168.0.242/24",
+                      "gateway": "192.168.0.1"
+                    }
+                  ],
+                  "ipv6": []
+                }
+              ],
+              "user_account": [
+                {
+                  "keys": [
+                    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFixtureFixtureFixtureFixtureFixtureFixture fixture@offline"
+                  ],
+                  "password": null,
+                  "username": "debian"
+                }
+              ]
+            }
+          ],
+          "keyboard_layout": "en-us",
+          "kvm_arguments": null,
+          "machine": "q35",
+          "memory": [
+            {
+              "dedicated": 1024,
+              "floating": 0,
+              "hugepages": null,
+              "keep_hugepages": false,
+              "shared": 0
+            }
+          ],
+          "migrate": false,
+          "name": "lab-disp-02",
+          "network_device": [
+            {
+              "bridge": "vmbr0",
+              "disconnected": null,
+              "enabled": true,
+              "firewall": true,
+              "model": "virtio",
+              "mtu": 0,
+              "queues": 0,
+              "rate_limit": 0,
+              "trunks": null,
+              "vlan_id": 0
+            }
+          ],
+          "node_name": "pve-lab",
+          "numa": [],
+          "on_boot": false,
+          "operating_system": [
+            {
+              "type": "l26"
+            }
+          ],
+          "pool_id": null,
+          "protection": false,
+          "purge_on_destroy": true,
+          "reboot": false,
+          "reboot_after_update": false,
+          "rng": [],
+          "scsi_hardware": "virtio-scsi-single",
+          "serial_device": [],
+          "smbios": [],
+          "started": true,
+          "startup": [],
+          "stop_on_destroy": false,
+          "tablet_device": true,
+          "tags": [
+            "terraform",
+            "disposable"
+          ],
+          "template": false,
+          "timeout_clone": 1800,
+          "timeout_create": 1800,
+          "timeout_migrate": 1800,
+          "timeout_move_disk": 1800,
+          "timeout_reboot": 1800,
+          "timeout_shutdown_vm": 1800,
+          "timeout_start_vm": 1800,
+          "timeout_stop_vm": 300,
+          "tpm_state": [],
+          "usb": [],
+          "virtiofs": [],
+          "vm_id": 902,
+          "watchdog": []
+        },
+        "after_sensitive": {
+          "agent": [
+            {
+              "wait_for_ip": []
+            }
+          ],
+          "amd_sev": [],
+          "audio_device": [],
+          "boot_order": [
+            false
+          ],
+          "cdrom": [],
+          "clone": [],
+          "cpu": [
+            {}
+          ],
+          "disk": [
+            {
+              "speed": []
+            }
+          ],
+          "efi_disk": [],
+          "hostpci": [],
+          "initialization": [
+            {
+              "dns": [
+                {
+                  "servers": [
+                    false,
+                    false,
+                    false
+                  ]
+                }
+              ],
+              "ip_config": [
+                {
+                  "ipv4": [
+                    {}
+                  ],
+                  "ipv6": []
+                }
+              ],
+              "user_account": [
+                {
+                  "keys": [
+                    false
+                  ],
+                  "password": true
+                }
+              ]
+            }
+          ],
+          "ipv4_addresses": [],
+          "ipv6_addresses": [],
+          "mac_addresses": [],
+          "memory": [
+            {}
+          ],
+          "network_device": [
+            {}
+          ],
+          "network_interface_names": [],
+          "numa": [],
+          "operating_system": [
+            {}
+          ],
+          "rng": [],
+          "serial_device": [],
+          "smbios": [],
+          "startup": [],
+          "tags": [
+            false,
+            false
+          ],
+          "tpm_state": [],
+          "usb": [],
+          "vga": [],
+          "virtiofs": [],
+          "watchdog": []
+        },
+        "after_unknown": {
+          "agent": [
+            {
+              "wait_for_ip": []
+            }
+          ],
+          "amd_sev": [],
+          "audio_device": [],
+          "boot_order": [
+            false
+          ],
+          "cdrom": [],
+          "clone": [],
+          "cpu": [
+            {
+              "units": true
+            }
+          ],
+          "disk": [
+            {
+              "file_format": true,
+              "path_in_datastore": true,
+              "speed": []
+            }
+          ],
+          "efi_disk": [],
+          "hostpci": [],
+          "hotplug": true,
+          "id": true,
+          "initialization": [
+            {
+              "dns": [
+                {
+                  "servers": [
+                    false,
+                    false,
+                    false
+                  ]
+                }
+              ],
+              "file_format": true,
+              "ip_config": [
+                {
+                  "ipv4": [
+                    {}
+                  ],
+                  "ipv6": []
+                }
+              ],
+              "meta_data_file_id": true,
+              "network_data_file_id": true,
+              "type": true,
+              "upgrade": true,
+              "user_account": [
+                {
+                  "keys": [
+                    false
+                  ]
+                }
+              ],
+              "user_data_file_id": true,
+              "vendor_data_file_id": true
+            }
+          ],
+          "ipv4_addresses": true,
+          "ipv6_addresses": true,
+          "mac_addresses": true,
+          "memory": [
+            {}
+          ],
+          "network_device": [
+            {
+              "mac_address": true
+            }
+          ],
+          "network_interface_names": true,
+          "numa": [],
+          "operating_system": [
+            {}
+          ],
+          "rng": [],
+          "serial_device": [],
+          "smbios": [],
+          "startup": [],
+          "tags": [
+            false,
+            false
+          ],
+          "tpm_state": [],
+          "usb": [],
+          "vga": true,
+          "virtiofs": [],
+          "watchdog": []
+        },
+        "before": null,
+        "before_sensitive": false
+      },
+      "mode": "managed",
+      "module_address": "module.vm",
+      "name": "this",
+      "provider_name": "registry.opentofu.org/bpg/proxmox",
+      "type": "proxmox_virtual_environment_vm"
+    }
+  ],
+  "terraform_version": "1.13.9",
+  "variables": {
+    "address": {
+      "value": "192.168.0.242/24"
+    },
+    "image_id": {
+      "value": "local:import/20261201-debian-13-genericcloud-amd64.qcow2"
+    },
+    "lease_id": {
+      "value": "5f0c1e2a-8d3b-4e7a-9c61-0000000000aa"
+    },
+    "name": {
+      "value": "lab-disp-02"
+    },
+    "node": {
+      "value": "pve-lab"
+    },
+    "size": {
+      "value": "small"
+    },
+    "ssh_public_key": {
+      "value": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFixtureFixtureFixtureFixtureFixtureFixture fixture@offline"
+    },
+    "vmid": {
+      "value": 902
+    }
+  }
+}
