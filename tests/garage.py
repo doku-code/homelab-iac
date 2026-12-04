@@ -1,0 +1,411 @@
+#!/usr/bin/env python3
+"""Offline tests of Garage's tooling (TASK-068): scripts/garage-buckets.py against a fake admin API v2, and
+scripts/garage-selftest.py (its Signature V4 client and its checks) against a fake S3 server. Both fakes are
+in-process HTTP servers on 127.0.0.1; nothing reaches Garage, the store or the network.
+"""
+import contextlib
+import datetime
+import hashlib
+import importlib.util
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import threading
+import urllib.parse
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+TOKEN = "synthetic-admin-token"
+
+
+def module(name, path):
+    spec = importlib.util.spec_from_file_location(name, ROOT / path)
+    loaded = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(loaded)
+    return loaded
+
+
+buckets_tool = module("garage_buckets", "scripts/garage-buckets.py")
+selftest = module("garage_selftest", "scripts/garage-selftest.py")
+
+
+def serve(handler):
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, f"http://127.0.0.1:{server.server_address[1]}"
+
+
+# ---------------------------------------------------------------------------------------------- fake admin API v2
+
+class FakeGarage:
+    """The part of Garage's admin API v2 the script uses, with the shapes of the v2.6.0 OpenAPI document."""
+
+    def __init__(self):
+        self.node = "a1" * 32
+        self.layout = {"version": 0, "roles": [], "stagedRoleChanges": [], "parameters": {"zoneRedundancy": "maximum"}, "partitionSize": 0}
+        self.buckets, self.keys, self.calls = {}, {}, []
+
+    def handle(self, method, endpoint, query, body):
+        self.calls.append(endpoint)
+        if endpoint == "GetClusterLayout":
+            return self.layout
+        if endpoint == "GetClusterStatus":
+            return {"layoutVersion": self.layout["version"], "nodes": [{"id": self.node, "isUp": True, "draining": False}]}
+        if endpoint == "UpdateClusterLayout":
+            assert method == "POST"
+            self.layout["stagedRoleChanges"] = body["roles"]
+            return self.layout
+        if endpoint == "ApplyClusterLayout":
+            assert body["version"] == self.layout["version"] + 1, "the safety version is the next one"
+            self.layout = {**self.layout, "version": body["version"], "roles": [dict(r, storedPartitions=256) for r in self.layout["stagedRoleChanges"]],
+                           "stagedRoleChanges": []}
+            return {"message": ["ok"], "layout": self.layout}
+        if endpoint == "ListBuckets":
+            return [{"id": i, "created": "2026-12-04T00:00:00Z", "globalAliases": b["aliases"], "localAliases": []} for i, b in self.buckets.items()]
+        if endpoint == "ListKeys":
+            return [{"id": i, "name": k["name"], "expired": False} for i, k in self.keys.items()]
+        if endpoint == "GetBucketInfo":
+            bucket = self.buckets[query["id"]]
+            return {"id": query["id"], "globalAliases": bucket["aliases"], "keys": [
+                {"accessKeyId": k, "name": self.keys[k]["name"], "permissions": p, "bucketLocalAliases": []} for k, p in bucket["grants"].items()]}
+        if endpoint == "CreateKey":
+            key = "GK" + uuid.uuid4().hex[:24]
+            self.keys[key] = {"name": body["name"], "secret": uuid.uuid4().hex * 2}
+            return {"accessKeyId": key, "name": body["name"], "secretAccessKey": self.keys[key]["secret"], "expired": False,
+                    "permissions": {}, "buckets": []}
+        if endpoint == "GetKeyInfo":
+            key = self.keys[query["id"]]
+            return {"accessKeyId": query["id"], "name": key["name"], "expired": False, "permissions": {}, "buckets": [],
+                    "secretAccessKey": key["secret"] if query.get("showSecretKey") == "true" else None}
+        if endpoint == "CreateBucket":
+            bucket = uuid.uuid4().hex * 2
+            self.buckets[bucket] = {"aliases": [body["globalAlias"]], "grants": {}}
+            return {"id": bucket, "globalAliases": [body["globalAlias"]], "keys": []}
+        if endpoint == "AllowBucketKey":
+            grants = self.buckets[body["bucketId"]]["grants"].setdefault(body["accessKeyId"], {"read": False, "write": False, "owner": False})
+            grants.update({p: True for p, v in body["permissions"].items() if v})
+            return {"id": body["bucketId"]}
+        raise KeyError(endpoint)
+
+
+def admin_handler(garage):
+    class Handler(BaseHTTPRequestHandler):
+        def answer(self, method):
+            parts = urllib.parse.urlsplit(self.path)
+            if self.headers.get("Authorization") != f"Bearer {TOKEN}":
+                return self.reply(403, {"code": "Forbidden", "message": "Forbidden"})
+            length = int(self.headers.get("Content-Length") or 0)
+            body = json.loads(self.rfile.read(length)) if length else None
+            try:
+                result = garage.handle(method, parts.path.removeprefix("/v2/"), dict(urllib.parse.parse_qsl(parts.query)), body)
+            except KeyError as error:
+                return self.reply(404, {"code": "NoSuchThing", "message": str(error)})
+            self.reply(200, result)
+
+        def reply(self, status, payload):
+            data = json.dumps(payload).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):
+            self.answer("GET")
+
+        def do_POST(self):
+            self.answer("POST")
+
+        def log_message(self, *_):
+            pass
+    return Handler
+
+
+def call(command, args=(), env=None):
+    """A command of garage-buckets.py in this process: (exit code, everything it printed)."""
+    saved = dict(os.environ)
+    os.environ.update(env or {})
+    out = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            command(list(args))
+        code = 0
+    except SystemExit as exit:
+        code = exit.code
+    finally:
+        os.environ.clear()
+        os.environ.update(saved)
+    return code, out.getvalue()
+
+
+def buckets():
+    config = buckets_tool.load()
+    # The committed file: only the self-test's two keys and buckets, each key on its own bucket only.
+    assert set(config["keys"]) == {"garage-selftest-a", "garage-selftest-b"} == set(config["buckets"])
+    for name, bucket in config["buckets"].items():
+        assert bucket["grants"] == {name: ["read", "write"]}, f"{name}: one key, its own bucket, no owner right"
+    assert config["layout"]["capacity"] == 120 * 1024 ** 3, "the data dataset's quota (TASK-065)"
+    assert config["admin_url"] == "http://192.168.0.13:30190"
+    assert {k["store"] for k in config["keys"].values()} == {"/garage-selftest"}
+
+    garage = FakeGarage()
+    server, url = serve(admin_handler(garage))
+    stored = Path(tempfile.mkdtemp()) / "store.txt"
+    buckets_tool.SECRETS = [sys.executable, "-c", f"import sys; open({str(stored)!r}, 'a').write(sys.argv[1] + '\\n' + sys.stdin.read())"]
+    env = {"GARAGE_ADMIN_TOKEN": TOKEN, "GARAGE_ADMIN_URL": url}
+
+    # The gates: a token before any request, the approval before any change.
+    assert call(buckets_tool.cmd_plan, env={"GARAGE_ADMIN_URL": url, "GARAGE_ADMIN_TOKEN": ""})[0] == 1
+    code, out = call(buckets_tool.cmd_apply, env=env)
+    assert code == 1 and "GARAGE_APPLY_APPROVED=yes" in out and not garage.calls
+
+    # First plan on an empty Garage: layout, two keys, two buckets, two grants; nothing changes.
+    code, out = call(buckets_tool.cmd_plan, env=env)
+    assert code == 2, out
+    assert f"layout: would assign node {garage.node[:16]} to zone doku-lab with capacity 128.8 GB and apply layout version 1" in out
+    assert out.count("would create") == 4 and out.count("would allow read, write") == 2, out
+    assert not garage.keys and not garage.buckets and garage.layout["version"] == 0
+
+    # Apply: everything created once, each secret to the store through stdin, never on the screen.
+    code, out = call(buckets_tool.cmd_apply, env={**env, "GARAGE_APPLY_APPROVED": "yes"})
+    assert code == 0 and "Garage matches services/garage/buckets.yaml" in out, out
+    assert garage.layout["version"] == 1 and garage.layout["roles"][0]["capacity"] == 128849018880 and garage.layout["roles"][0]["zone"] == "doku-lab"
+    names = {k["name"]: i for i, k in garage.keys.items()}
+    assert set(names) == {"garage-selftest-a", "garage-selftest-b"}
+    by_alias = {b["aliases"][0]: b for b in garage.buckets.values()}
+    for side in "ab":
+        assert by_alias[f"garage-selftest-{side}"]["grants"] == {names[f"garage-selftest-{side}"]: {"read": True, "write": True, "owner": False}}
+    written = stored.read_text()
+    for name, key in names.items():
+        prefix = name.upper().replace("-", "_")
+        assert f"{prefix}_ACCESS_KEY_ID={key}\n{prefix}_SECRET_ACCESS_KEY={garage.keys[key]['secret']}\n" in written
+        assert garage.keys[key]["secret"] not in out, "a secret is never printed"
+    assert written.count("/garage-selftest\n") == 2
+    assert not {c for c in garage.calls if re.match(r"(Delete|Deny|Remove|Revert|Purge|Update(Key|Bucket)$)", c)}, "never deletes or revokes"
+
+    # Idempotent; what the file does not name is reported and left alone.
+    calls = len(garage.calls)
+    stranger = "GK" + "0" * 24
+    garage.keys[stranger] = {"name": "someone-else", "secret": "x"}
+    by_alias["garage-selftest-a"]["grants"][stranger] = {"read": True, "write": False, "owner": False}
+    by_alias["garage-selftest-b"]["grants"][names["garage-selftest-b"]]["owner"] = True
+    garage.buckets["f" * 64] = {"aliases": ["legacy"], "grants": {}}
+    code, out = call(buckets_tool.cmd_plan, env=env)
+    assert code == 0, out
+    assert "bucket legacy: in Garage, not in the file (left alone)" in out and "key someone-else: in Garage, not in the file (left alone)" in out
+    assert "grant someone-else on garage-selftest-a: has read beyond the file (left alone)" in out
+    assert "grant garage-selftest-b on garage-selftest-b: has owner beyond the file (left alone)" in out
+    assert all(c.startswith(("Get", "List")) for c in garage.calls[calls:]), "plan only reads"
+
+    # A layout that exists is never changed; staged changes and two keys of one name stop the script.
+    garage.layout["roles"][0]["capacity"] = 10
+    code, out = call(buckets_tool.cmd_plan, env=env)
+    assert code == 0 and "left alone: a layout change is manual" in out
+    garage.layout["stagedRoleChanges"] = [{"id": garage.node, "remove": True}]
+    assert "staged layout changes" in call(buckets_tool.cmd_plan, env=env)[1]
+    garage.layout["stagedRoleChanges"] = []
+    garage.keys["GK" + "1" * 24] = {"name": "garage-selftest-a", "secret": "y"}
+    code, out = call(buckets_tool.cmd_plan, env=env)
+    assert code == 1 and "2 keys in Garage have this name" in out
+    del garage.keys["GK" + "1" * 24]
+
+    # A grant missing on an existing bucket is added, nothing else.
+    del by_alias["garage-selftest-a"]["grants"][names["garage-selftest-a"]]
+    code, out = call(buckets_tool.cmd_plan, env=env)
+    assert code == 2 and "grant garage-selftest-a on garage-selftest-a: would allow read, write" in out and "would create" not in out
+
+    # store-key writes an existing key's secret again, from GetKeyInfo with showSecretKey.
+    stored.write_text("")
+    code, out = call(buckets_tool.cmd_store_key, ["garage-selftest-b"], env=env)
+    assert code == 0 and stored.read_text().endswith(f"GARAGE_SELFTEST_B_SECRET_ACCESS_KEY={garage.keys[names['garage-selftest-b']]['secret']}\n")
+    assert garage.keys[names["garage-selftest-b"]]["secret"] not in out
+
+    # A failed store write after a key was created says how to recover, without the secret.
+    buckets_tool.SECRETS = [sys.executable, "-c", "import sys; sys.stdin.read(); sys.exit(3)"]
+    fresh = FakeGarage()
+    fresh_server, fresh_url = serve(admin_handler(fresh))
+    code, out = call(buckets_tool.cmd_apply, env={**env, "GARAGE_ADMIN_URL": fresh_url, "GARAGE_APPLY_APPROVED": "yes"})
+    assert code == 1 and "store-key garage-selftest-a" in out and not any(k["secret"] in out for k in fresh.keys.values()), out
+    fresh_server.shutdown()
+
+    # The file is checked before anything is sent.
+    bad = Path(tempfile.mkdtemp()) / "buckets.yaml"
+    bad.write_text(yaml.safe_dump({"admin_url": url, "layout": {"zone": "z", "capacity": 1}, "keys": {"k": {"store": "garage"}},
+                                   "buckets": {"B": {"grants": {"nobody": ["read", "delete"]}}}}))
+    code, out = call(lambda _: buckets_tool.load(bad))
+    assert code == 1 and all(text in out for text in ("store must be", "not a valid bucket name", "not in keys", "permissions are")), out
+
+    # A wrong token is an error message, not a traceback.
+    wrong = subprocess.run([sys.executable, str(ROOT / "scripts/garage-buckets.py"), "plan"], capture_output=True, text=True,
+                           env={**os.environ, **env, "GARAGE_ADMIN_TOKEN": "wrong"})
+    assert wrong.returncode == 1 and "GetClusterLayout: HTTP 403 Forbidden" in wrong.stderr and "Traceback" not in wrong.stderr, wrong.stderr
+    server.shutdown()
+    source = (ROOT / "scripts/garage-buckets.py").read_text()
+    used = set(re.findall(r'call\("([A-Za-z]+)"', source))
+    assert used == {"GetClusterLayout", "GetClusterStatus", "ListBuckets", "ListKeys", "GetBucketInfo", "GetKeyInfo", "UpdateClusterLayout",
+                    "ApplyClusterLayout", "CreateKey", "CreateBucket", "AllowBucketKey"}, used
+
+
+# ------------------------------------------------------------------------------------------------- fake S3 server
+
+class FakeS3:
+    """An in-memory S3 that checks each request's Signature V4 and the key's grants, like Garage."""
+
+    def __init__(self, keys, grants):
+        self.keys, self.grants = keys, grants  # access key -> secret; access key -> set of buckets
+        self.objects, self.uploads = {}, {}
+
+    def authorize(self, handler, method, path, query, body):
+        header = handler.headers.get("Authorization", "")
+        found = re.fullmatch(r"AWS4-HMAC-SHA256 Credential=([^/]+)/(\d{8})/([^/]+)/s3/aws4_request, SignedHeaders=([^,]+), Signature=([0-9a-f]{64})", header)
+        if not found:
+            return None
+        access, _, region, signed, _ = found.groups()
+        if access not in self.keys or handler.headers["x-amz-content-sha256"] != hashlib.sha256(body).hexdigest():
+            return None
+        now = datetime.datetime.strptime(handler.headers["x-amz-date"], "%Y%m%dT%H%M%SZ").replace(tzinfo=datetime.timezone.utc)
+        headers = {name: handler.headers[name] for name in signed.split(";")}
+        expected = selftest.authorization(method, handler.headers["host"], urllib.parse.unquote(path), query, headers,
+                                          handler.headers["x-amz-content-sha256"], access, self.keys[access], region, now)
+        return access if expected == header else None
+
+
+def s3_handler(s3):
+    class Handler(BaseHTTPRequestHandler):
+        def answer(self, method):
+            parts = urllib.parse.urlsplit(self.path)
+            query = dict(urllib.parse.parse_qsl(parts.query, keep_blank_values=True))
+            body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            access = s3.authorize(self, method, parts.path, query, body)
+            if not access:
+                return self.error(403, "SignatureDoesNotMatch")
+            path = urllib.parse.unquote(parts.path).lstrip("/")
+            bucket, _, key = path.partition("/")
+            if not bucket:
+                names = "".join(f"<Bucket><Name>{b}</Name></Bucket>" for b in sorted(s3.grants[access]))
+                return self.reply(200, f"<ListAllMyBucketsResult><Buckets>{names}</Buckets></ListAllMyBucketsResult>".encode())
+            if bucket not in s3.grants[access]:
+                return self.error(403, "AccessDenied")
+            store = s3.objects.setdefault(bucket, {})
+            if method == "PUT" and "uploadId" in query:
+                s3.uploads[query["uploadId"]][int(query["partNumber"])] = body
+                return self.reply(200, b"", {"ETag": f'"{hashlib.md5(body).hexdigest()}"'})
+            if method == "PUT":
+                if "content-md5" in self.headers and __import__("base64").b64decode(self.headers["content-md5"]) != hashlib.md5(body).digest():
+                    return self.error(400, "BadDigest")
+                store[key] = body
+                return self.reply(200, b"", {"ETag": f'"{hashlib.md5(body).hexdigest()}"'})
+            if method == "POST" and "uploads" in query:
+                upload = uuid.uuid4().hex
+                s3.uploads[upload] = {}
+                return self.reply(200, f"<InitiateMultipartUploadResult><UploadId>{upload}</UploadId></InitiateMultipartUploadResult>".encode())
+            if method == "POST" and "uploadId" in query:
+                parts_sent = s3.uploads.pop(query["uploadId"])
+                store[key] = b"".join(parts_sent[n] for n in sorted(parts_sent))
+                return self.reply(200, b"<CompleteMultipartUploadResult/>")
+            if method == "GET" and not key:
+                listed = "".join(f"<Contents><Key>{k}</Key></Contents>" for k in sorted(store) if k.startswith(query.get("prefix", "")))
+                return self.reply(200, f'<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">{listed}</ListBucketResult>'.encode())
+            if method == "GET":
+                return self.reply(200, store[key]) if key in store else self.error(404, "NoSuchKey")
+            if method == "DELETE" and "uploadId" in query:
+                s3.uploads.pop(query["uploadId"], None)
+                return self.reply(204, b"")
+            if method == "DELETE":
+                store.pop(key, None)
+                return self.reply(204, b"")
+            return self.error(400, "NotImplemented")
+
+        def error(self, status, code):
+            self.reply(status, f"<Error><Code>{code}</Code><Message>{code}</Message></Error>".encode())
+
+        def reply(self, status, data, headers=None):
+            self.send_response(status)
+            for name, value in (headers or {}).items():
+                self.send_header(name, value)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):
+            self.answer("GET")
+
+        def do_PUT(self):
+            self.answer("PUT")
+
+        def do_POST(self):
+            self.answer("POST")
+
+        def do_DELETE(self):
+            self.answer("DELETE")
+
+        def log_message(self, *_):
+            pass
+    return Handler
+
+
+def signature():
+    """AWS's published example for Signature V4 on S3 ("GET Object", examplebucket, 2013-05-24)."""
+    headers = {"host": "examplebucket.s3.amazonaws.com", "range": "bytes=0-9", "x-amz-date": "20130524T000000Z",
+               "x-amz-content-sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}
+    header = selftest.authorization("GET", "examplebucket.s3.amazonaws.com", "/test.txt", {}, headers, headers["x-amz-content-sha256"],
+                                    "AKIAIOSFODNN7EXAMPLE", "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "us-east-1",
+                                    datetime.datetime(2013, 5, 24, tzinfo=datetime.timezone.utc))
+    assert header == ("AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request, "
+                      "SignedHeaders=host;range;x-amz-content-sha256;x-amz-date, "
+                      "Signature=f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41"), header
+
+
+def selftests():
+    keys = {"GKa": "secret-a", "GKb": "secret-b"}
+    env = {"GARAGE_SELFTEST_A_ACCESS_KEY_ID": "GKa", "GARAGE_SELFTEST_A_SECRET_ACCESS_KEY": "secret-a",
+           "GARAGE_SELFTEST_B_ACCESS_KEY_ID": "GKb", "GARAGE_SELFTEST_B_SECRET_ACCESS_KEY": "secret-b", "GARAGE_S3_REGION": "garage"}
+    script = [sys.executable, str(ROOT / "scripts/garage-selftest.py")]
+    base = {k: v for k, v in os.environ.items() if not k.startswith("GARAGE_")}
+
+    missing = subprocess.run(script, capture_output=True, text=True, env=base)
+    assert missing.returncode == 2 and "store path /garage-selftest" in missing.stderr
+
+    # Scoped keys: every check passes, and nothing is left in the buckets.
+    s3 = FakeS3(keys, {"GKa": {"garage-selftest-a"}, "GKb": {"garage-selftest-b"}})
+    server, url = serve(s3_handler(s3))
+    result = subprocess.run(script, capture_output=True, text=True, env={**base, **env, "GARAGE_S3_URL": url}, timeout=120)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.count("PASS") == 14 and "FAIL" not in result.stdout and "14 of 14 checks passed" in result.stdout, result.stdout
+    assert not any(s3.objects.values()) and not s3.uploads, "the run cleans up after itself"
+    assert "secret-a" not in result.stdout + result.stderr
+
+    # A key that reaches the other consumer's bucket fails the run.
+    s3.grants["GKa"].add("garage-selftest-b")
+    result = subprocess.run(script, capture_output=True, text=True, env={**base, **env, "GARAGE_S3_URL": url}, timeout=120)
+    assert result.returncode == 1 and "FAIL  key A cannot write bucket B" in result.stdout and "FAIL  key A does not see bucket B" in result.stdout, result.stdout
+    assert not any(s3.objects.values()), "even the object a leaking key wrote is deleted"
+    s3.grants["GKa"].discard("garage-selftest-b")
+
+    # A wrong secret is refused by the server's signature check: the run fails, without a traceback, and cleans nothing it did not create.
+    result = subprocess.run(script, capture_output=True, text=True, env={**base, **env, "GARAGE_SELFTEST_A_SECRET_ACCESS_KEY": "wrong", "GARAGE_S3_URL": url}, timeout=120)
+    assert result.returncode == 1 and "FAIL  S3 requests (HTTP 403 SignatureDoesNotMatch" in result.stdout and "Traceback" not in result.stderr, result.stdout + result.stderr
+    server.shutdown()
+    assert selftest.BUCKETS == {"a": "garage-selftest-a", "b": "garage-selftest-b"}
+    assert set(selftest.BUCKETS.values()) == set(yaml.safe_load((ROOT / "services/garage/buckets.yaml").read_text())["buckets"])
+
+
+def main():
+    signature()
+    buckets()
+    selftests()
+    print("PASS: garage-buckets.py plans and applies layout, keys, buckets and grants on a fake admin API v2 (never deletes or "
+          "revokes, secrets to the store only, idempotent); garage-selftest.py signs as AWS's reference and passes all 14 checks "
+          "on a fake S3, failing when a key reaches the other bucket")
+
+
+if __name__ == "__main__":
+    main()
