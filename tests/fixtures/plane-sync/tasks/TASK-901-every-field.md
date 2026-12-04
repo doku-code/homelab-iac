@@ -6,6 +6,9 @@ type: task
 status: in-progress
 priority: critical
 milestone: M017
+related_milestones:
+- M018
+- M017
 depends_on:
 - TASK-902
 - TASK-800
@@ -23,6 +26,7 @@ program:
   blockers:
   - waits for a review
   authorization: 'granted 2026-12-04: ADR-021'
+  workstream: Automation SDK
 ---
 
 # Every field of a program task

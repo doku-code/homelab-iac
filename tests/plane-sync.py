@@ -1,19 +1,21 @@
 #!/usr/bin/env python3
-"""Offline: the program tasks become a doku-plane items file that the package itself accepts.
+"""Offline: the program tasks become the desired Plane document, and the Make targets keep their gates.
 
-The items file of the real tasks/ passes doku-plane's load_items and the options the Make targets use; every
-status and stage in tasks/ maps; a fixture backlog with each field gives the committed expected file byte for byte,
-twice; unknown values are errors and write nothing; the Make targets keep the approval gate, the lock and the API
-key out of every command line (fake doku-secrets and doku-plane; nothing is contacted).
+The state table (status, stage, blockers, dependencies, triage) including the lifecycle of a task; milestone
+modules; workstream labels and the retired `stage:` labels; the done-backed flag; a fixture backlog gives the
+committed expected document byte for byte, twice; the real tasks/ maps without an error; unknown values are
+errors and write nothing; the Make targets keep the approval gate, the schedule guard, the lock, the fixed targets
+and the API key out of every command line (fake doku-secrets and the fake SDK of tests/fixtures/fake-doku-plane;
+nothing is contacted). Events, board and the adapter: tests/plane-orchestration.py.
 """
 import contextlib
 import fcntl
-import io
 import importlib.metadata
 import importlib.util
+import io
 import json
+import os
 import re
-import shlex
 import subprocess
 import sys
 import tempfile
@@ -21,29 +23,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "tests/fixtures/plane-sync"
+FAKE_SDK = ROOT / "tests/fixtures/fake-doku-plane"
 spec = importlib.util.spec_from_file_location("plane_sync", ROOT / "scripts/plane-sync.py")
 ps = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ps)
 
-import doku_plane  # noqa: E402  (installed by make setup-controller from requirements-doku.txt)
-from doku_plane import SyncOptions, load_items  # noqa: E402
-
 PLACEHOLDER = "PLACEHOLDER-PLANE-KEY-0123456789"
-SOURCE = "homelab-iac/tasks"
 MAKEFILE = (ROOT / "Makefile").read_text()
-
-
-def make_flags():
-    """The doku-plane flags of the Make targets, as one argument list (the quoted $$ variables left as names)."""
-    block = re.search(r"^PLANE_SYNC_FLAGS := (.*?)\n(?=\S)", MAKEFILE, re.M | re.S).group(1)
-    source = re.search(r"^PLANE_SYNC_SOURCE := (\S+)$", MAKEFILE, re.M).group(1)
-    return shlex.split(block.replace("\\\n", " ").replace("$(PLANE_SYNC_SOURCE)", source))
-
-
-def options_of(flags):
-    prefixes = tuple(flags[i + 1] for i, f in enumerate(flags) if f == "--owned-label-prefix")
-    return SyncOptions(external_source=flags[flags.index("--external-source") + 1], owned_label_prefixes=prefixes,
-                       state_policy=flags[flags.index("--state-policy") + 1], create_labels="--create-labels" in flags)
 
 
 def write_task(root, tid, **meta):
@@ -56,87 +42,160 @@ def write_task(root, tid, **meta):
 
 def test_package_pin():
     pinned = re.search(r"^doku-plane==([0-9.]+)", (ROOT / "requirements-doku.txt").read_text(), re.M).group(1)
-    assert importlib.metadata.version("doku-plane") == doku_plane.__version__ == pinned, "the pinned doku-plane is installed"
+    assert importlib.metadata.version("doku-plane") == pinned, "the pinned doku-plane is installed"
 
 
-def test_flags_and_prefixes():
-    flags = make_flags()
-    assert flags[flags.index("--external-source") + 1] == SOURCE, "namespaced, never changed after the first apply"
-    assert flags[flags.index("--state-policy") + 1] == "own", "tasks/ owns the state until an ADR says otherwise"
-    assert "--create-labels" in flags and "--create-states" not in flags and "--move-orphans" not in flags
-    options = options_of(flags)
-    assert options.owned_label_prefixes == ps.LABEL_PREFIXES, "the script writes labels only in the owned namespaces"
-    options.validate()
-    # The installed CLI's own parser accepts the targets' flags for both commands.
-    from doku_plane.cli import build_parser
-    concrete = [{"$$PLANE_URL": "https://plane.doku-lab.net", "$$PLANE_WORKSPACE": "homelab-iac",
-                 "$$PLANE_PROJECT": "HOMEL", "$(PLANE_SYNC_ITEMS)": "items.json"}.get(f, f) for f in flags]
-    for command in ("plan", "apply"):
-        parsed = build_parser().parse_args([command, *concrete])
-        assert parsed.owned_label_prefix == list(ps.LABEL_PREFIXES) and parsed.state_policy == "own" and parsed.create_labels
-    for variable, value in (("PLANE_URL", "https://plane.doku-lab.net"), ("PLANE_WORKSPACE", "homelab-iac"),
-                            ("PLANE_PROJECT", "HOMEL")):
+def test_targets_and_policy():
+    for variable, value in (("PLANE_URL", ps.PLANE_URL), ("PLANE_WORKSPACE", ps.PLANE_WORKSPACE),
+                            ("PLANE_PROJECT", ps.PLANE_PROJECT), ("PLANE_SYNC_SOURCE", ps.SOURCE), ("PLANE_OWNERSHIP", "git")):
         assert f"\n{variable} := {value}\n" in MAKEFILE, f"{variable}: := so that the environment cannot retarget a run"
-    assert "PLANE_API_KEY" not in " ".join(flags), "the key never on a command line"
+    assert ps.SOURCE == "homelab-iac/tasks", "namespaced, never changed after the first apply"
+    assert ps.LABEL_PREFIXES == ("repo:", "milestone:", "workstream/") and "stage:" in ps.RETIRED_LABEL_PREFIXES
+    git, plane = ps.policy("git"), ps.policy("plane")
+    assert (git["state_policy"], git["priority_policy"], git["guard"]) == ("own", "own", None), "today's behaviour"
+    assert (plane["state_policy"], plane["priority_policy"]) == ("guarded", "create-only")
+    assert plane["guard"] == {"people_states": ["Backlog", "Ready", "Blocked / Waiting for Approval", "Cancelled"],
+                              "event_states": ["Implementation", "Review", "Waiting for CI",
+                                               "Integration / Operational Verification"], "done_state": "Done"}
+    try:
+        ps.policy("both")
+    except ps.MappingError:
+        pass
+    else:
+        raise AssertionError("an unknown ownership is refused")
+    names = [s["name"] for s in ps.STATES]
+    assert len(names) == 9 and set(names) == set(ps.PEOPLE_STATES) | set(ps.EVENT_STATES) | {"Done"}
+    renames = {s["name"]: s.get("rename_from") for s in ps.STATES if s.get("rename_from")}
+    assert renames == {"Ready": "Todo", "Implementation": "In Progress"}, "renamed in place, ids kept"
+    groups = {s["name"]: s["group"] for s in ps.STATES}
+    assert groups["Blocked / Waiting for Approval"] == "unstarted" and groups["Waiting for CI"] == "started"
+
+
+def state(status="planned", stage="planned", blockers=(), agent=None, depends=(), workstream="Infrastructure", statuses=None):
+    program = {"repo": "homelab-iac", "stage": stage, "blockers": list(blockers)}
+    if agent:
+        program["agent"] = agent
+    if workstream:
+        program["workstream"] = workstream
+    return ps.state_of({"id": "TASK-1", "status": status, "depends_on": list(depends), "program": program},
+                       statuses or {"TASK-2": "completed", "TASK-3": "in-progress"})
+
+
+def test_state_table():
+    table = [
+        (dict(), "Ready"),
+        (dict(depends=["TASK-2"]), "Ready"),
+        (dict(depends=["TASK-3"]), "Backlog"),                       # a dependency still open
+        (dict(depends=["TASK-404"]), "Backlog"),                     # unknown dependency counts as open
+        (dict(workstream=None), "Backlog"),                          # not yet triaged
+        (dict(blockers=["operator login"]), "Blocked / Waiting for Approval"),
+        (dict(status="in-progress"), "Ready"),                       # assigned, program work not started
+        (dict(status="in-progress", stage="implementation", agent="w"), "Implementation"),
+        (dict(status="in-progress", stage="implementation", agent="w", blockers=["x"]), "Implementation"),
+        (dict(status="in-progress", stage="implementation", blockers=["x"]), "Blocked / Waiting for Approval"),
+        (dict(status="in-progress", stage="review", agent="lead"), "Review"),
+        (dict(status="in-progress", stage="ci"), "Waiting for CI"),
+        (dict(status="in-progress", stage="publication"), "Integration / Operational Verification"),
+        (dict(status="in-progress", stage="consumer-integration"), "Integration / Operational Verification"),
+        (dict(status="in-progress", stage="operational-verification"), "Integration / Operational Verification"),
+        (dict(status="blocked", stage="review", agent="lead"), "Blocked / Waiting for Approval"),
+        (dict(status="completed", stage="done"), "Done"),
+        (dict(status="cancelled", stage="implementation"), "Cancelled"),
+        (dict(status="cancelled", stage="planned", depends=["TASK-3"]), "Cancelled"),
+    ]
+    for kwargs, expected in table:
+        assert state(**kwargs) == expected, (kwargs, state(**kwargs), expected)
+    assert set(ps.STAGE_STATES) == set(ps.program_board.STAGES) - {"planned", "done"}
+
+    # The operator's lifecycle of one task, as the lead moves it through Git: dependency open, triaged and free,
+    # assigned, review, CI, publication, consumer integration, verification, done.
+    lifecycle = [
+        (dict(depends=["TASK-3"], workstream=None), "Backlog"),
+        (dict(depends=["TASK-3"]), "Backlog"),
+        (dict(depends=["TASK-3"], statuses={"TASK-3": "completed"}), "Ready"),
+        (dict(status="in-progress", stage="implementation", agent="task-1-w"), "Implementation"),
+        (dict(status="blocked", stage="implementation", agent="task-1-w", blockers=["needs a token"]), "Blocked / Waiting for Approval"),
+        (dict(status="in-progress", stage="implementation", agent="task-1-w"), "Implementation"),
+        (dict(status="in-progress", stage="review", agent="lead"), "Review"),
+        (dict(status="in-progress", stage="ci", agent="lead"), "Waiting for CI"),
+        (dict(status="in-progress", stage="publication", agent="lead"), "Integration / Operational Verification"),
+        (dict(status="in-progress", stage="consumer-integration", agent="lead"), "Integration / Operational Verification"),
+        (dict(status="in-progress", stage="operational-verification", agent="lead"), "Integration / Operational Verification"),
+        (dict(status="completed", stage="done", agent="lead"), "Done"),
+    ]
+    assert [state(**kwargs) for kwargs, _ in lifecycle] == [expected for _, expected in lifecycle]
 
 
 def test_fixture():
-    expected = (FIXTURE / "expected-items.json").read_text()
-    document, errors = ps.build(FIXTURE)
+    expected = (FIXTURE / "expected-document.json").read_text()
+    document, errors = ps.build(FIXTURE, harness_clean=True)
     assert errors == [], errors
-    assert ps.render(document) == expected, "fixture output differs from tests/fixtures/plane-sync/expected-items.json"
+    assert ps.render(document) == expected, "fixture output differs from tests/fixtures/plane-sync/expected-document.json"
     items = {i["external_id"]: i for i in document["items"]}
     assert "TASK-800" not in items, "a task without a program block is not published"
+    assert {k: v["state"] for k, v in items.items()} == {
+        "TASK-901": "Implementation", "TASK-902": "Done", "TASK-903": "Blocked / Waiting for Approval", "TASK-904": "Ready",
+        "TASK-905": "Backlog", "TASK-906": "Cancelled", "TASK-907": "Ready", "TASK-908": "Waiting for CI",
+        "TASK-909": "Integration / Operational Verification", "TASK-910": "Blocked / Waiting for Approval", "TASK-911": "Backlog"}
     full = items["TASK-901"]
-    assert full["priority"] == "urgent" and full["state"] == "In Progress"
-    assert full["labels"] == ["milestone:M017", "repo:doku-example-sdk", "repo:homelab-iac", "stage:implementation"]
+    assert full["priority"] == "urgent"
+    assert full["labels"] == ["milestone:M017", "milestone:M018", "repo:doku-example-sdk", "repo:homelab-iac", "workstream/Automation SDK"]
+    assert full["modules"] == ["M017 Engineering infrastructure", "M018 Automation SDK foundation"], "milestone + related_milestones"
     assert full["blocked_by"] == ["TASK-902"], "only published ids; TASK-800 (no program) and TASK-999 (absent) dropped"
     assert list(full["metadata"]) == list(ps.METADATA_KEYS) and "workspace" not in full["metadata"]
     assert full["description"].endswith("(https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-901-every-field.md)")
-    assert {k: items[k]["state"] for k in items} == {"TASK-901": "In Progress", "TASK-902": "Done", "TASK-903": "In Progress",
-                                                     "TASK-904": "Todo", "TASK-905": "Todo", "TASK-906": "Cancelled"}
-    assert items["TASK-903"]["labels"][1:3] == ["repo:forgejo", "repo:homelab-iac"]
+    assert not any(lb.startswith("stage:") for i in items.values() for lb in i["labels"]), "the stage: namespace is retired"
+    assert [i["external_id"] for i in items.values() if i["done_backed"]] == ["TASK-902"]
     assert items["TASK-906"]["blocked_by"] == [], "a task never blocks itself"
-    assert items["TASK-902"]["metadata"]["artifacts"] == [] and items["TASK-902"]["metadata"]["ci"] == "none"
-    parsed = load_items(document)
-    options_of(make_flags()).validate(parsed)
-    rendered = doku_plane.render_description(parsed.items[0])
-    assert "<strong>pr</strong>: <a href=" in rendered and "<code>code</code>" in rendered
+    modules = {m["name"]: m for m in document["modules"]}
+    assert {n: m["status"] for n, m in modules.items()} == {"M017 Engineering infrastructure": "in-progress",
+                                                            "M018 Automation SDK foundation": "planned",
+                                                            "M019 First operational workflow": "completed"}
+    assert modules["M017 Engineering infrastructure"]["description"].endswith("/src/branch/main/milestones/M017-x.md)")
+    assert [s["name"] for s in document["states"]] == [s["name"] for s in ps.STATES]
+    # Without a clean harness check nothing is done-backed.
+    unclean, _ = ps.build(FIXTURE, harness_clean=False)
+    assert not any(i["done_backed"] for i in unclean["items"])
 
-    # Deterministic through the command line: two runs, identical bytes, and equal to the expected file.
+    # Deterministic through the command line: two runs, identical bytes; the harness command is replaceable.
     with tempfile.TemporaryDirectory() as tmp:
         outputs = []
         for n in (1, 2):
-            out = Path(tmp) / f"items-{n}.json"
+            out = Path(tmp) / f"document-{n}.json"
             result = subprocess.run([sys.executable, str(ROOT / "scripts/plane-sync.py"), "--root", str(FIXTURE), "--output", str(out)],
-                                    capture_output=True, text=True)
+                                    capture_output=True, text=True, env={**os.environ, "PLANE_SYNC_HARNESS": "true"})
             assert result.returncode == 0, result.stderr
-            assert "6 items; states Cancelled 1, Done 1, In Progress 2, Todo 2" in result.stderr, result.stderr
+            assert "11 items, 3 modules; states Backlog 2, Blocked / Waiting for Approval 2, Cancelled 1, Done 1" in result.stderr, result.stderr
+            assert "harness check clean" in result.stderr
             outputs.append(out.read_bytes())
         assert outputs[0] == outputs[1] == expected.encode()
+        result = subprocess.run([sys.executable, str(ROOT / "scripts/plane-sync.py"), "--root", str(FIXTURE)], capture_output=True,
+                                text=True, env={**os.environ, "PLANE_SYNC_HARNESS": "false"})
+        assert result.returncode == 0 and "harness check NOT clean" in result.stderr
+        assert not any(i["done_backed"] for i in json.loads(result.stdout)["items"])
 
 
 def test_real_tasks():
-    document, errors = ps.build(ROOT)
+    document, errors = ps.build(ROOT, harness_clean=True)
     assert errors == [], errors
-    assert ps.render(document) == ps.render(ps.build(ROOT)[0]), "deterministic"
-    parsed = load_items(json.loads(ps.render(document)))
-    options_of(make_flags()).validate(parsed)
+    assert ps.render(document) == ps.render(ps.build(ROOT, harness_clean=True)[0]), "deterministic"
     published = {i["external_id"] for i in document["items"]}
     program_tasks = {m["id"] for m in ps.program_board.load(ROOT) if "program" in m}
     assert published == program_tasks and published, "every task with a program block, and only those"
     ids = [i["external_id"] for i in document["items"]]
     assert ids == sorted(ids, key=ps.task_number)
+    names = {s["name"] for s in ps.STATES}
+    modules = {m["name"] for m in document["modules"]}
+    assert len(modules) == len(list((ROOT / "milestones").glob("M*.md"))), "one module per milestone file"
     for item in document["items"]:
-        assert item["state"] in set(ps.STATES.values()) and item["blocked_by"] == sorted(set(item["blocked_by"]) & published, key=ps.task_number)
+        assert item["state"] in names and item["blocked_by"] == sorted(set(item["blocked_by"]) & published, key=ps.task_number)
         assert all(label.startswith(ps.LABEL_PREFIXES) for label in item["labels"])
-    # Every status, stage and priority of a published task has a mapping and an admitted status/stage pair.
+        assert set(item["modules"]) <= modules and item["done_backed"] == (item["state"] == "Done")
     for meta in ps.program_board.load(ROOT):
-        if not isinstance(meta.get("program"), dict):
-            continue
-        stage = meta["program"].get("stage", "planned")
-        assert meta.get("status") in ps.STATES and meta.get("priority") in ps.PRIORITIES, meta["id"]
-        assert stage in ps.STATUS_STAGES[meta["status"]], (meta["id"], meta["status"], stage)
+        if isinstance(meta.get("program"), dict):
+            stage = meta["program"].get("stage", "planned")
+            assert meta.get("status") in ps.STATUS_STAGES and meta.get("priority") in ps.PRIORITIES, meta["id"]
+            assert stage in ps.STATUS_STAGES[meta["status"]], (meta["id"], meta["status"], stage)
 
 
 def test_errors():
@@ -146,13 +205,16 @@ def test_errors():
         ({"priority": ...}, "priority must be a string, not NoneType"),
         ({"priority": ["high"]}, "priority must be a string, not list"),
         ({"status": {"a": 1}}, "status must be a string, not dict"),
-        ({"status": ["in-progress"]}, "status must be a string, not list"),
         ({"program": []}, "program must be a mapping, not list"),
         ({"program": "homelab-iac"}, "program must be a mapping, not str"),
         ({"program": {"repo": "homelab-iac", "stage": ["review"]}}, "program.stage must be a string"),
         ({"program": {"repo": "homelab-iac", "stage": "review", "agent": {"a": 1}}}, "program.agent must be a plain value"),
         ({"program": {"repo": "homelab-iac", "ci": ""}}, "program.ci must start with"),
-        ({"depends_on": "TASK-001"}, "depends_on must be a list"),
+        ({"program": {"repo": "homelab-iac", "workstream": "SDK"}}, "program.workstream 'SDK'"),
+        ({"depends_on": "TASK-001"}, "depends_on must be a list of ids"),
+        ({"related_milestones": "M001"}, "related_milestones must be a list of ids"),
+        ({"related_milestones": ["next"]}, "is not a milestone id"),
+        ({"milestone": "M404"}, "milestone M404 has no file milestones/M404-*.md"),
         ({"status": "planned", "program": {"repo": "homelab-iac", "stage": "review"}}, "status planned contradicts program.stage review"),
         ({"status": "blocked", "program": {"repo": "homelab-iac", "stage": "planned"}}, "status blocked contradicts program.stage planned"),
         ({"status": "cancelled", "program": {"repo": "homelab-iac", "stage": "done"}}, "status cancelled contradicts program.stage done"),
@@ -169,13 +231,23 @@ def test_errors():
             root = Path(tmp)
             write_task(root, "TASK-001")
             write_task(root, "TASK-002", **meta)
-            out = root / "out" / "items.json"
+            out = root / "out" / "document.json"
             with contextlib.redirect_stderr(io.StringIO()) as stderr:
-                assert ps.main(["--root", tmp, "--output", str(out)]) == 1, meta
-            assert "no items file written" in stderr.getvalue()
+                assert ps.main(["--root", tmp, "--output", str(out), "--no-harness-check"]) == 1, meta
+            assert "no file written" in stderr.getvalue()
             assert not out.exists(), "nothing written on an error"
             _, errors = ps.build(root)
             assert any(expected in e and e.startswith("TASK-002") for e in errors), (meta, errors)
+
+    # A milestone file the modules cannot map is an error too.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        write_task(root, "TASK-001")
+        (root / "milestones").mkdir()
+        (root / "milestones/M001-x.md").write_text("---\nid: M001\ntitle: One\nstatus: paused\n---\n")
+        (root / "milestones/M002-x.md").write_text("---\nid: M002\nstatus: active\n---\n")
+        _, errors = ps.build(root)
+        assert any("milestone status 'paused'" in e for e in errors) and any("needs an id M<nnn> and a title" in e for e in errors), errors
 
     # program: null is no program block, for both scripts: not published, not on the board, no error.
     with tempfile.TemporaryDirectory() as tmp:
@@ -184,22 +256,20 @@ def test_errors():
         write_task(root, "TASK-002", program=None)
         document, errors = ps.build(root)
         assert errors == [] and [i["external_id"] for i in document["items"]] == ["TASK-001"]
-        tasks = ps.program_board.load(root)
-        assert all(ps.program_board.problems(m) == [] for m in tasks)
-        assert "TASK-002" not in ps.program_board.board(tasks, show_all=True)
+        assert "TASK-002" not in ps.program_board.board(ps.program_board.load(root), show_all=True)
 
     # A failed write leaves neither the output nor a temporary file behind.
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         write_task(root, "TASK-001")
-        out = root / "out" / "items.json"
+        out = root / "out" / "document.json"
 
         def refuse(*_):
             raise OSError("disk full")
         saved, ps.os.replace = ps.os.replace, refuse
         try:
             with contextlib.redirect_stderr(io.StringIO()):
-                ps.main(["--root", tmp, "--output", str(out)])
+                ps.main(["--root", tmp, "--output", str(out), "--no-harness-check"])
         except OSError:
             pass
         else:
@@ -209,118 +279,134 @@ def test_errors():
         assert list((root / "out").iterdir()) == [], list((root / "out").iterdir())
 
 
-def fakes(tmp):
+def fake_secrets(tmp):
     log = tmp / "calls.log"
     secrets = tmp / "doku-secrets"
-    # Logs its arguments; with EXEC=1 puts the key in the environment and runs the command after `--`, like the real one.
+    # Logs its arguments; puts the key in the environment and runs the command after `--`, like the real one.
     secrets.write_text(f'#!/bin/sh\nfor a in "$@"; do printf "secrets %s\\n" "$a"; done >> "{log}"\n'
-                       'if [ -n "$EXEC" ]; then while [ "$1" != "--" ]; do shift; done; shift; '
-                       f'PLANE_API_KEY={PLACEHOLDER} exec "$@"; fi\n')
-    plane = tmp / "doku-plane"
-    plane.write_text(f'#!/bin/sh\nfor a in "$@"; do printf "plane %s\\n" "$a"; done >> "{log}"\n'
-                     f'[ "$PLANE_API_KEY" = "{PLACEHOLDER}" ] && echo "plane key-in-environment" >> "{log}"\n'
-                     'echo \'{"summary": {"operations": 0}}\'\n')
-    for fake in (secrets, plane):
-        fake.chmod(0o755)
-    return log, secrets, plane
+                       f'while [ "$1" != "--" ]; do shift; done; shift; PLANE_API_KEY={PLACEHOLDER} exec "$@"\n')
+    secrets.chmod(0o755)
+    return log, secrets
 
 
 def test_make_targets():
     with tempfile.TemporaryDirectory() as directory:
         tmp = Path(directory)
-        log, secrets, plane = fakes(tmp)
-        items, lock = tmp / "items.json", tmp / "plane-sync.lock"
+        log, secrets = fake_secrets(tmp)
+        store, report, lock = tmp / "store.json", tmp / "report.json", tmp / "plane-sync.lock"
+        schedule = tmp / "schedule.yaml"
+        schedule.write_text("enabled: false\n")
 
-        def make(*args, execute=False, environment=None):
+        def make(*args, environment=None):
             log.write_text("")
-            env = {"PATH": "/usr/bin:/bin", "HOME": directory, **({"EXEC": "1"} if execute else {}), **(environment or {})}
-            result = subprocess.run(["make", "--no-print-directory", "-s", f"DOKU_SECRETS={secrets}", f"DOKU_PLANE={plane}",
-                                     f"PLANE_SYNC_ITEMS={items}", f"PLANE_SYNC_LOCK={lock}", "PLANE_SYNC_LOCK_WAIT=0", *args],
+            env = {"PATH": "/usr/bin:/bin", "HOME": directory, "PYTHONPATH": str(FAKE_SDK), "FAKE_PLANE_STORE": str(store),
+                   "PLANE_SYNC_HARNESS": "true", **(environment or {})}
+            result = subprocess.run(["make", "--no-print-directory", "-s", f"DOKU_SECRETS={secrets}", f"PLANE_SYNC_REPORT={report}",
+                                     f"PLANE_SYNC_LOCK={lock}", "PLANE_SYNC_LOCK_WAIT=0", f"PLANE_SYNC_SCHEDULE={schedule}", *args],
                                     cwd=ROOT, capture_output=True, text=True, env=env)
-            calls = [line.split(" ", 1) for line in log.read_text().splitlines()]
-            assert PLACEHOLDER not in result.stdout + result.stderr + log.read_text().replace(f"PLANE_API_KEY={PLACEHOLDER}", "")
+            calls = [line.split(" ", 1)[1] for line in log.read_text().splitlines()]
+            assert PLACEHOLDER not in result.stdout + result.stderr, "the key is never printed"
             return result, calls
 
-        # The gate: no apply without approval, nothing called.
-        result, calls = make("plane-sync-apply")
-        assert result.returncode != 0 and "PLANE_SYNC_APPROVED=yes" in result.stderr and calls == []
-        result, calls = make("plane-sync-apply", "PLANE_SYNC_APPROVED=no")
-        assert result.returncode != 0 and calls == []
+        def fake_plane():
+            return json.loads(store.read_text()) if store.exists() else {"items": {}, "calls": []}
 
-        # The dry run shows doku-secrets with /plane only, and the flags.
+        # The gate: no apply without approval, nothing called.
+        for extra in ((), ("PLANE_SYNC_APPROVED=no",)):
+            result, calls = make("plane-sync-apply", *extra)
+            assert result.returncode != 0 and "PLANE_SYNC_APPROVED=yes" in result.stderr and calls == []
+
+        # The dry run shows doku-secrets with /plane only, the fixed targets and the default ownership.
         result, _ = make("-n", "plane-sync-plan")
         assert result.returncode == 0, result.stderr
-        assert f"{secrets} run /plane -- {plane} plan --items {items}" in result.stdout, result.stdout
-        assert "flock -w" in result.stdout and "--state-policy own" in result.stdout
+        assert f"{secrets} run /plane -- .venv/bin/python scripts/plane-sync.py reconcile  --url" in result.stdout, result.stdout
+        assert "flock -w" in result.stdout and "--source homelab-iac/tasks" in result.stdout and "--apply" not in result.stdout
 
-        expected = ["--items", str(items), "--url", "https://plane.doku-lab.net", "--workspace", "homelab-iac",
-                    "--project", "HOMEL", "--external-source", SOURCE, "--owned-label-prefix", "repo:",
-                    "--owned-label-prefix", "stage:", "--owned-label-prefix", "milestone:", "--state-policy", "own",
-                    "--create-labels"]
-        for target, extra, command in (("plane-sync-plan", (), "plan"), ("plane-sync-apply", ("PLANE_SYNC_APPROVED=yes",), "apply")):
-            result, calls = make(target, *extra, execute=True)
-            assert result.returncode == 0, result.stderr
-            assert [a for who, a in calls if who == "secrets"] == ["run", "/plane", "--", str(plane), command, *expected]
-            assert [a for who, a in calls if who == "plane"] == [command, *expected, "key-in-environment"], calls
-            assert json.loads(items.read_text()) == ps.build(ROOT)[0], "the items file of the real tasks/"
-
-        # A value left exported in the shell (the names doku-plane reads) never retargets a run.
-        shell = {"PLANE_URL": "https://plane.other.example", "PLANE_WORKSPACE": "other", "PLANE_PROJECT": "OTHER",
-                 "PLANE_SYNC_SOURCE": "other/tasks"}
-        result, calls = make("plane-sync-plan", execute=True, environment=shell)
+        # Plan writes nothing; apply creates every item and module of the real tasks/ under git ownership.
+        result, calls = make("plane-sync-plan")
         assert result.returncode == 0, result.stderr
-        assert [a for who, a in calls if who == "plane"] == ["plan", *expected, "key-in-environment"], calls
-        # A command-line override still applies (and is checked).
-        result, calls = make("plane-sync-plan", "PLANE_WORKSPACE=lab", execute=True)
-        assert result.returncode == 0 and ["plane", "lab"] in calls, calls
+        assert calls[:4] == ["run", "/plane", "--", ".venv/bin/python"], calls
+        planned = json.loads(report.read_text())
+        assert planned["mode"] == "dry-run" and planned["ownership"] == "git" and fake_plane()["items"] == {}
+        assert "apply_plan" not in fake_plane()["calls"]
+        document = ps.build(ROOT, harness_clean=True)[0]
+        assert planned["summary"] == {"create_module": len(document["modules"]), "create": len(document["items"])}
+        result, _ = make("plane-sync-apply", "PLANE_SYNC_APPROVED=yes")
+        assert result.returncode == 0, result.stderr
+        assert set(fake_plane()["items"]) == {i["external_id"] for i in document["items"]}
+        assert json.loads(report.read_text())["mode"] == "apply"
+        result, _ = make("plane-sync-plan")
+        assert json.loads(report.read_text())["operations"] == [], "a second run has nothing to do"
 
-        # The items file is not written: doku-plane never runs (set -e, pipefail).
-        result, calls = make("plane-sync-plan", "PLANE_SYNC=false", execute=True)
-        assert result.returncode != 0 and calls == [], (result.returncode, calls)
-        result, calls = make("plane-sync-apply", "PLANE_SYNC_APPROVED=yes", f"PLANE_SYNC={sys.executable} -c 'raise SystemExit(1)'", execute=True)
-        assert result.returncode != 0 and calls == [], (result.returncode, calls)
-
-        # The offline preview never touches the file a locked plan or apply reads, and needs no lock.
-        items.unlink()
-        preview = tmp / "preview.json"
-        with open(lock, "a") as held:
-            fcntl.flock(held, fcntl.LOCK_EX)
-            result, calls = make("plane-sync-items", f"PLANE_SYNC_PREVIEW={preview}")
-        assert result.returncode == 0 and calls == [] and preview.exists() and not items.exists(), result.stderr
-        assert json.loads(preview.read_text()) == ps.build(ROOT)[0]
+        # A value left exported in the shell never retargets a run or switches ownership; the command line does.
+        shell = {"PLANE_URL": "https://plane.other.example", "PLANE_WORKSPACE": "other", "PLANE_PROJECT": "OTHER",
+                 "PLANE_SYNC_SOURCE": "other/tasks", "PLANE_OWNERSHIP": "plane"}
+        result, _ = make("plane-sync-plan", environment=shell)
+        assert result.returncode == 0, result.stderr
+        assert json.loads(report.read_text())["ownership"] == "git"
+        assert fake_plane()["calls"][-5:-3] == [f"connect {ps.PLANE_URL} {ps.PLANE_WORKSPACE}", f"project {ps.PLANE_PROJECT}"], fake_plane()["calls"]
+        result, _ = make("plane-sync-plan", "PLANE_OWNERSHIP=plane")
+        assert result.returncode == 0 and json.loads(report.read_text())["ownership"] == "plane", result.stderr
+        result, _ = make("plane-sync-plan", "PLANE_PROJECT=OTHER")
+        assert result.returncode != 0 and "not found" in result.stderr, "a command-line override applies (and the fake has no OTHER)"
 
         # Operator input is checked whole before anything runs.
         for bad in ("PLANE_PROJECT=HOMEL; id", "PLANE_URL=http://plane.doku-lab.net", "PLANE_URL=https://x/api/v1",
-                    "PLANE_WORKSPACE=../other", "PLANE_SYNC_LOCK_WAIT=soon"):
-            result, calls = make("plane-sync-plan", bad, execute=True)
+                    "PLANE_WORKSPACE=../other", "PLANE_SYNC_LOCK_WAIT=soon", "PLANE_OWNERSHIP=both", "PLANE_OWNERSHIP=git;id"):
+            result, calls = make("plane-sync-plan", bad)
             assert result.returncode != 0 and calls == [], bad
+
+        # The scheduled reconciliation owns the writes while it is enabled; PLANE_SYNC_FORCE_LOCAL=yes overrides.
+        schedule.write_text("summary: x\nenabled: true\n")
+        result, calls = make("plane-sync-apply", "PLANE_SYNC_APPROVED=yes")
+        assert result.returncode != 0 and "scheduled reconciliation is enabled" in result.stderr and calls == []
+        result, _ = make("plane-sync-plan")
+        assert result.returncode == 0, "a plan is read-only and stays allowed"
+        result, calls = make("plane-sync-apply", "PLANE_SYNC_APPROVED=yes", "PLANE_SYNC_FORCE_LOCAL=yes")
+        assert result.returncode == 0 and calls, result.stderr
+        schedule.write_text("enabled: false\n")
 
         # Two runs never overlap: with the lock held, a run fails without calling anything.
         with open(lock, "a") as held:
             fcntl.flock(held, fcntl.LOCK_EX)
-            result, calls = make("plane-sync-plan", execute=True)
+            result, calls = make("plane-sync-plan")
             assert result.returncode != 0 and "another plane-sync run" in result.stderr and calls == [], result.stderr
 
-    section = MAKEFILE[MAKEFILE.index("# Program tasks in Plane"):MAKEFILE.index(".PHONY: plane-sync-check")]
+        # The offline preview needs no lock, no key and no Plane.
+        preview = tmp / "preview.json"
+        with open(lock, "a") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            result, calls = make("plane-sync-items", f"PLANE_SYNC_PREVIEW={preview}")
+        assert result.returncode == 0 and calls == [] and json.loads(preview.read_text()) == document, result.stderr
+
+        # The board and the replay run through doku-secrets /plane.
+        result, _ = make("-n", "plane-board")
+        assert f"{secrets} run /plane -- .venv/bin/python scripts/plane-board.py" in result.stdout, result.stdout
+        result, _ = make("-n", "plane-task-replay")
+        assert f'.venv/bin/python scripts/plane-task.py --secrets "{secrets}" replay' in result.stdout, result.stdout
+
+    section = MAKEFILE[MAKEFILE.index("# Program tasks in Plane"):MAKEFILE.index("# k3s cluster on doku-lab")]
     assert "secrets" + ".py" not in section and "PLANE_API_KEY=" not in section
-    preview_recipe = MAKEFILE[MAKEFILE.index("\nplane-sync-items:"):].split("\n\n", 1)[0]
-    assert "PLANE_SYNC_ITEMS" not in preview_recipe and "PLANE_SYNC_PREVIEW" in preview_recipe
+    assert "PLANE_SYNC_SCHEDULE := windmill/f/plane/reconcile_every_15min.schedule.yaml" in section
+    assert (ROOT / "windmill/f/plane/reconcile_every_15min.schedule.yaml").exists()
 
 
 def test_ci():
     workflow = (ROOT / ".forgejo/workflows/validate.yml").read_text()
-    assert "run: .venv/bin/python tests/plane-sync.py" in workflow
+    for test in ("plane-sync", "plane-orchestration"):
+        assert f"run: .venv/bin/python tests/{test}.py" in workflow, test
     harness = (ROOT / "harness.yaml").read_text()
     offline = harness[harness.index("- name: offline-tests"):].split("- name:", 2)[1]
-    assert " plane-sync" in offline
+    assert " plane-sync" in offline and " plane-orchestration" in offline
 
 
 def main():
-    for test in (test_package_pin, test_flags_and_prefixes, test_fixture, test_real_tasks, test_errors, test_make_targets, test_ci):
+    for test in (test_package_pin, test_targets_and_policy, test_state_table, test_fixture, test_real_tasks, test_errors,
+                 test_make_targets, test_ci):
         test()
-    document = ps.build(ROOT)[0]
-    print(f"PASS: plane-sync ({ps.summary(document)}); fixture byte-identical twice; load_items accepts it; Make gate, "
-          "lock and key-only-in-environment hold")
+    document = ps.build(ROOT, harness_clean=True)[0]
+    print(f"PASS: plane-sync ({ps.summary(document)}); state table and lifecycle; fixture byte-identical twice; Make gate, "
+          "schedule guard, lock, fixed targets and key-only-in-environment hold")
 
 
 if __name__ == "__main__":

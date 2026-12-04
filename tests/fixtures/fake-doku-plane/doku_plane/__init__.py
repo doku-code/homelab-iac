@@ -1,0 +1,224 @@
+"""Fake doku-plane 0.2.0 for the offline tests (see README.md beside this package). Not the real SDK."""
+from __future__ import annotations
+
+import dataclasses
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+__version__ = "0.2.0"
+PRIORITY_RANK = {"urgent": 0, "high": 1, "medium": 2, "low": 3, "none": 4}
+
+
+class PlaneError(RuntimeError):
+    def __init__(self, message: str, *, status: int | None = None, reason: str = ""):
+        super().__init__(message)
+        self.status, self.reason = status, reason or message
+
+
+def load() -> dict:
+    path = Path(os.environ["FAKE_PLANE_STORE"])
+    store = json.loads(path.read_text()) if path.exists() else {}
+    store.setdefault("project", {"id": "p-1", "identifier": "HOMEL"})
+    store.setdefault("states", [{"name": n, "group": g} for n, g in (
+        ("Backlog", "backlog"), ("Todo", "unstarted"), ("In Progress", "started"), ("Done", "completed"),
+        ("Cancelled", "cancelled"))])
+    for key in ("items", "modules"):
+        store.setdefault(key, {})
+    for key in ("labels", "race", "calls"):
+        store.setdefault(key, [])
+    store.setdefault("clock", 0)
+    return store
+
+
+def save(store: dict) -> None:
+    Path(os.environ["FAKE_PLANE_STORE"]).write_text(json.dumps(store, indent=1, sort_keys=True))
+
+
+def call(store: dict, what: str) -> None:
+    if store.get("down"):
+        raise PlaneError("connection refused", status=None)
+    store["calls"].append(what)
+
+
+class Plane:
+    def __init__(self, url: str, workspace: str):
+        self.url, self.workspace = url, workspace
+
+    @classmethod
+    def from_environment(cls, url: str | None = None, workspace: str | None = None, **_: Any) -> "Plane":
+        if not os.environ.get("PLANE_API_KEY"):
+            raise PlaneError("PLANE_API_KEY is not set", status=None)
+        store = load()
+        call(store, f"connect {url} {workspace}")
+        save(store)
+        return cls(url, workspace)
+
+    def resolve_project(self, project: str) -> dict:
+        store = load()
+        call(store, f"project {project}")
+        save(store)
+        if project != store["project"]["identifier"]:
+            raise PlaneError(f"project {project} not found", status=404)
+        return dict(store["project"])
+
+
+@dataclasses.dataclass
+class ItemsFile:
+    items: tuple
+    modules: tuple
+
+
+def load_items(data: dict) -> ItemsFile:
+    for item in data["items"]:
+        for key in ("external_id", "title", "state", "priority", "labels", "modules", "blocked_by", "done_backed"):
+            if key not in item:
+                raise ValueError(f"item {item.get('external_id')}: {key} missing")
+    return ItemsFile(items=tuple(data["items"]), modules=tuple(data.get("modules", ())))
+
+
+@dataclasses.dataclass
+class SyncOptions:
+    external_source: str = "doku-plane"
+    create_labels: bool = False
+    owned_label_prefixes: tuple = ()
+    owned_modules: tuple = ()
+    state_policy: str = "own"
+    priority_policy: str = "own"
+    guard: dict | None = None
+    remove_relations: bool = False
+
+    def validate(self, items: ItemsFile | None = None) -> None:
+        if self.state_policy not in ("own", "create-only", "guarded"):
+            raise ValueError(f"state_policy {self.state_policy!r}")
+        if self.priority_policy not in ("own", "create-only"):
+            raise ValueError(f"priority_policy {self.priority_policy!r}")
+        if self.state_policy == "guarded" and not self.guard:
+            raise ValueError("state_policy guarded needs a guard table")
+        for item in (items.items if items else ()):
+            for label in item["labels"]:
+                if not label.startswith(tuple(self.owned_label_prefixes)):
+                    raise ValueError(f"{item['external_id']}: label {label!r} outside the owned prefixes")
+            for module in item["modules"]:
+                if module not in self.owned_modules:
+                    raise ValueError(f"{item['external_id']}: module {module!r} not owned")
+
+
+def ensure_states(api: Plane, project_id: str, spec: list, *, dry_run: bool = False) -> dict:
+    store = load()
+    call(store, "ensure_states")
+    names = {s["name"] for s in store["states"]}
+    out = {"renamed": [], "created": [], "dry_run": dry_run}
+    for wanted in spec:
+        if wanted["name"] in names:
+            continue
+        old = next((s for s in store["states"] if s["name"] == wanted.get("rename_from")), None)
+        if old:
+            out["renamed"].append([old["name"], wanted["name"]])
+            if not dry_run:
+                old["name"] = wanted["name"]
+        else:
+            out["created"].append(wanted["name"])
+            if not dry_run:
+                store["states"].append({"name": wanted["name"], "group": wanted["group"]})
+    save(store)
+    return out
+
+
+def read_live(api: Plane, project_id: str, items: ItemsFile, options: SyncOptions) -> dict:
+    store = load()
+    call(store, "read_live")
+    save(store)
+    return store
+
+
+@dataclasses.dataclass
+class Plan:
+    operations: list
+    drift: list
+    conflicts: list
+
+    def to_dict(self) -> dict:
+        summary: dict = {}
+        for op in self.operations:
+            summary[op["op"]] = summary.get(op["op"], 0) + 1
+        return {"summary": summary, "operations": self.operations, "drift": self.drift, "conflicts": self.conflicts}
+
+
+def compute_plan(items: ItemsFile, live: dict, options: SyncOptions) -> Plan:
+    ops, drift = [], []
+    for module in items.modules:
+        current = live["modules"].get(module["name"])
+        if current is None:
+            ops.append({"op": "create_module", "name": module["name"], "fields": module})
+        elif current != {k: v for k, v in module.items() if k != "name"}:
+            ops.append({"op": "update_module", "name": module["name"], "fields": module})
+    guard = options.guard or {}
+    for item in items.items:
+        current = live["items"].get(item["external_id"])
+        if current is None:
+            ops.append({"op": "create", "external_id": item["external_id"], "fields": {
+                k: item[k] for k in ("title", "description", "state", "priority", "labels", "modules", "blocked_by")}})
+            continue
+        fields = {k: item[k] for k in ("title", "description") if current.get(k) != item[k]}
+        owned = [lb for lb in current["labels"] if lb.startswith(tuple(options.owned_label_prefixes))]
+        if sorted(owned) != sorted(item["labels"]):
+            fields["labels"] = sorted(set(current["labels"]) - set(owned) | set(item["labels"]))
+        mods = [m for m in current["modules"] if m in options.owned_modules]
+        if sorted(mods) != sorted(item["modules"]):
+            fields["modules"] = sorted(set(current["modules"]) - set(mods) | set(item["modules"]))
+        if options.priority_policy == "own" and current["priority"] != item["priority"]:
+            fields["priority"] = item["priority"]
+        missing = sorted(set(item["blocked_by"]) - set(current["blocked_by"]))
+        if missing:
+            fields["blocked_by"] = sorted(set(current["blocked_by"]) | set(missing))
+        for stale in sorted(set(current["blocked_by"]) - set(item["blocked_by"])):
+            drift.append({"kind": "stale_relation", "external_id": item["external_id"], "blocked_by": stale})
+        state = current["state"]
+        if options.state_policy == "own" and state != item["state"]:
+            fields["state"] = item["state"]
+        elif options.state_policy == "guarded":
+            if state == guard["done_state"] and not item["done_backed"]:
+                fields["state"] = item["state"]
+                fields["comment"] = "Done reverted: the Git task is not completed with evidence"
+                drift.append({"kind": "unbacked_done", "external_id": item["external_id"], "reverted_to": item["state"]})
+            elif state in guard["event_states"] and state != item["state"]:
+                drift.append({"kind": "event_state", "external_id": item["external_id"], "plane": state, "git": item["state"]})
+        if fields:
+            ops.append({"op": "update", "external_id": item["external_id"], "fields": fields})
+    for external_id in sorted(set(live["items"]) - {i["external_id"] for i in items.items}):
+        drift.append({"kind": "orphaned", "external_id": external_id})
+    return Plan(operations=ops, drift=drift, conflicts=[])
+
+
+@dataclasses.dataclass
+class SyncResult:
+    failures: list
+
+    def to_dict(self) -> dict:
+        return {"failures": self.failures}
+
+
+def apply_plan(api: Plane, items: ItemsFile, live: dict, plan: Plan, options: SyncOptions) -> SyncResult:
+    store = load()
+    call(store, "apply_plan")
+    for op in plan.operations:
+        if op["op"] in ("create_module", "update_module"):
+            store["modules"][op["name"]] = {k: v for k, v in op["fields"].items() if k != "name"}
+            continue
+        store["clock"] += 1
+        if op["op"] == "create":
+            store["items"][op["external_id"]] = {**op["fields"], "id": f"i-{op['external_id']}", "cycle": None,
+                                                  "assignees": [], "comments": [], "updated_at": store["clock"],
+                                                  "updated_by": "sync"}
+        else:
+            item = store["items"][op["external_id"]]
+            fields = dict(op["fields"])
+            comment = fields.pop("comment", None)
+            item.update(fields)
+            if comment:
+                item["comments"].append({"key": None, "text": comment})
+            item["updated_at"], item["updated_by"] = store["clock"], "sync"
+    save(store)
+    return SyncResult(failures=[])

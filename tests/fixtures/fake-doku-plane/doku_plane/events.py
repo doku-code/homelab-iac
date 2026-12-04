@@ -1,0 +1,54 @@
+"""Fake doku_plane.events (0.2.0 interface): compare-and-set transitions, idempotent by event key."""
+from __future__ import annotations
+
+import dataclasses
+
+from . import call, load, save
+
+
+@dataclasses.dataclass
+class EventResult:
+    status: str
+    before: dict | None
+    after: dict | None
+    detail: str
+
+
+def _view(item: dict) -> dict:
+    return {"state": item["state"], "labels": sorted(item["labels"]), "updated_at": str(item["updated_at"])}
+
+
+def transition(api, project_id, external_source, external_id, *, to_state, expect_states=None, add_labels=(),
+               remove_labels=(), comment=None, event_key, dry_run=False) -> EventResult:
+    store = load()
+    call(store, f"transition {external_id} {to_state} {event_key}")
+    item = store["items"].get(external_id)
+    if item is None:
+        save(store)
+        return EventResult("refused", None, None, f"no work item {external_id}")
+    if to_state not in {s["name"] for s in store["states"]}:
+        save(store)
+        return EventResult("refused", _view(item), None, f"no state {to_state!r}")
+    before = _view(item)
+    if any(c.get("key") == event_key for c in item["comments"]):
+        save(store)
+        return EventResult("unchanged", before, before, "event already applied")
+    if expect_states is not None and item["state"] not in expect_states:
+        save(store)
+        return EventResult("conflict", before, None, f"state is {item['state']!r}, expected one of {expect_states}")
+    if external_id in store["race"]:  # a person edits the item between our read and our write
+        store["race"].remove(external_id)
+        store["clock"] += 1
+        item["updated_at"] = store["clock"]
+        save(store)
+        return EventResult("conflict", before, _view(item), "updated_at moved between read and write")
+    if dry_run:
+        save(store)
+        return EventResult("applied", before, None, "dry run: nothing written")
+    store["clock"] += 1
+    item["state"] = to_state
+    item["labels"] = sorted((set(item["labels"]) | set(add_labels)) - set(remove_labels))
+    item["comments"].append({"key": event_key, "text": comment})
+    item["updated_at"], item["updated_by"] = store["clock"], "lead"
+    save(store)
+    return EventResult("applied", before, _view(item), "")
