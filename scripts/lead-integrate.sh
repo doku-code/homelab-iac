@@ -30,6 +30,8 @@
 set -euo pipefail
 
 die() { echo "lead-integrate: $*" >&2; exit 1; }
+# Everything derived from the candidate (names, paths, unit output) passes through this before a terminal or a stamp.
+clean() { LC_ALL=C tr -d '\000-\010\013-\037\177'; }
 ref="" message="" push=1 accept_gate=0 accept_removed=0
 while [[ $# -gt 0 ]]; do
   case $1 in
@@ -56,13 +58,14 @@ gate_python=${MERGE_GATE_PYTHON:-/usr/bin/python3}
 stray_roots=${MERGE_GATE_STRAY_ROOTS:-/ /tmp /var/tmp /dev/shm /run}
 keep_days=${MERGE_GATE_KEEP_DAYS:-14}
 runtime_max=2h memory_max=8G tasks_max=4096
+output_max=$(( ${MERGE_GATE_OUTPUT_MAX_MIB:-64} * 1024 * 1024 ))  # unit output kept and shown; the rest is cut
 remote=${LEAD_INTEGRATE_REMOTE:-origin}
 lead_user=$(id -un)
 nohooks=(-c core.hooksPath=/dev/null -c core.fsmonitor=false)
 gate_files=(scripts/merge-gate.sh scripts/merge-gate-steps.py)
 gate_paths=(scripts/merge-gate.sh scripts/merge-gate-steps.py scripts/lead-integrate.sh scripts/install-hooks.sh .githooks
             harness.yaml .forgejo/workflows/deploy.yml .forgejo/workflows/harness-wiki-publish.yml
-            .forgejo/workflows/publish-ci-base.yml)
+            .forgejo/workflows/publish-ci-base.yml .gitleaksignore .gitleaks.toml)
 # What the trusted generators and checks need from main: the harness, its configuration, docs-maps' page list, the
 # workflows to compare with.
 trusted_paths=(tools/agent-harness harness.yaml scripts/docs-maps.py .forgejo/workflows)
@@ -178,6 +181,12 @@ git show "$parser_rev:scripts/merge-gate-steps.py" > "$private/merge-gate-steps.
   || die "no merge-gate-steps.py in $parser_rev"
 steps() { "$gate_python" -I -B "$private/merge-gate-steps.py" "$@"; }
 
+# Workflows: Forgejo reads every *.yml below .forgejo/workflows (recursively), or .gitea/ or .github/workflows. Only
+# top-level regular files of .forgejo/workflows may exist; checked on the commit's tree, not on extracted files.
+git ls-tree -r -z --full-tree "$merge" > "$private/tree"
+steps --check-workflow-tree "$private/tree" 2> >(clean >&2) \
+  || die "the candidate has workflow files Forgejo may read that the gate cannot check (above); main unchanged, nothing pushed"
+
 # The candidate's workflows and harness.yaml, as data for main's parser.
 git archive "$merge" -- .forgejo/workflows | tar -x -C "$private/cand" || die "the candidate has no .forgejo/workflows"
 git show "$merge:harness.yaml" > "$private/candidate-harness.yaml" 2>/dev/null || rm -f -- "$private/candidate-harness.yaml"
@@ -185,22 +194,32 @@ git show "$merge:harness.yaml" > "$private/candidate-harness.yaml" 2>/dev/null |
 
 # Does the candidate touch the gate?
 install_hooks_target() { git show "$1:Makefile" 2>/dev/null | sed -n '/^install-hooks:/,/^$/p'; }
-changed=$(git -C "$wt" diff --name-only "$base" HEAD -- "${gate_paths[@]}" | tr '\n' ' ')
+changed=$(git -C "$wt" diff --name-only "$base" HEAD -- "${gate_paths[@]}" | clean | tr '\n' ' ')
 changed=${changed% }
 [[ $(install_hooks_target "$base") == "$(install_hooks_target "$merge")" ]] \
   || changed+=${changed:+ }"Makefile(install-hooks)"
-harness_keys=$(steps --harness-config-diff "$private/base/harness.yaml" "$private/candidate-harness.yaml" | tr '\n' ' ')
+harness_keys=$(steps --harness-config-diff "$private/base/harness.yaml" "$private/candidate-harness.yaml" | clean | tr '\n' ' ') \
+  || die "cannot read the candidate's harness.yaml"
 harness_keys=${harness_keys% }
 if [[ -n $harness_keys ]]; then
   echo "lead-integrate: !!! the candidate's harness.yaml changes where the harness reads and writes: $harness_keys"
   changed+=${changed:+ }"harness.yaml($harness_keys)"
 fi
-workflow_changes=$(steps --workflow-changes "$private/base" "$private/cand" | tr '\n' ' ') \
+workflow_changes=$(steps --workflow-changes "$private/base" "$private/cand" 2> >(clean >&2) | clean | tr '\n' ' ') \
   || die "cannot compare the candidate's workflows with $remote/main's"
 workflow_changes=${workflow_changes% }
 if [[ -n $workflow_changes ]]; then
   echo "lead-integrate: !!! the candidate adds workflows or changes their triggers or runners: $workflow_changes"
   changed+=${changed:+ }$workflow_changes
+fi
+# An inline `gitleaks:allow` the candidate adds silences CI's secret scan for that line from then on.
+gitleaks_allow=$(git -C "$wt" "${nohooks[@]}" -c diff.external= diff --no-ext-diff --no-textconv -U0 "$base" HEAD \
+  | LC_ALL=C awk '/^\+\+\+ / { file = substr($0, 5); sub(/^b\//, "", file); next }
+                  /^\+/ && index($0, "gitleaks:allow") && !seen[file]++ { print file }' | clean | tr '\n' ' ')
+gitleaks_allow=${gitleaks_allow% }
+if [[ -n $gitleaks_allow ]]; then
+  echo "lead-integrate: !!! the candidate adds gitleaks:allow in: $gitleaks_allow"
+  changed+=${changed:+ }"gitleaks:allow($gitleaks_allow)"
 fi
 if [[ -n $changed ]]; then
   echo "lead-integrate: THE GATE ITSELF CHANGED in this candidate: $changed"
@@ -213,10 +232,32 @@ plan_args=(--root "$private/cand" --base-root "$private/base")
 [[ $accept_removed == 1 ]] && plan_args+=(--accept-removed)
 plan_rc=0
 steps "${plan_args[@]}" --list > "$private/plan.out" 2>&1 || plan_rc=$?
-LC_ALL=C tr -d '\000-\010\013-\037\177' < "$private/plan.out" | sed 's/^/  /'
+clean < "$private/plan.out" | sed 's/^/  /'
 [[ $plan_rc == 0 ]] || die "main's parser refuses the candidate's workflows (above); main unchanged, nothing pushed"
-plan_notes=$(grep -E '^merge-gate-steps: !!! (CHANGED|MOVED|REMOVED) RUN STEP' "$private/plan.out" \
-               | LC_ALL=C tr -d '\000-\010\013-\037\177' | sed 's/^merge-gate-steps: !!! //' || true)
+plan_notes=$(grep -aE '^merge-gate-steps: !!! (CHANGED|MOVED|REMOVED|ADDED) RUN STEP' "$private/plan.out" \
+               | clean | sed 's/^merge-gate-steps: !!! //' || true)
+
+# The steps unit's network, from the same trusted parser: denied and allowed ranges, address families, and the
+# homelab hosts to allow, resolved here (trusted code, at unit start), never named by the candidate.
+declare -A net=()
+while read -r key value; do
+  [[ $key =~ ^(deny|allow|hosts|families|inaccessible)$ && $value =~ ^[A-Za-z0-9.:/_\ -]+$ ]] \
+    || die "unexpected network configuration line from the parser: $(clean <<<"$key $value")"
+  net[$key]=$value
+done < <(steps --gate-network)
+for key in deny allow families inaccessible; do [[ -n ${net[$key]:-} ]] || die "the parser's network configuration lacks $key"; done
+resolve_allowed() {  # allowed= the stub and every address of the configured hosts, as /32 and /128
+  local host addr found
+  allowed=${net[allow]}
+  for host in ${net[hosts]:-}; do
+    found=0
+    while read -r addr _; do
+      if [[ $addr =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then allowed+=" $addr/32"; found=1
+      elif [[ $addr =~ ^[0-9A-Fa-f:]+$ && $addr == *:* ]]; then allowed+=" $addr/128"; found=1; fi
+    done < <(getent ahosts "$host" | awk '{ print $1 }' | sort -u)
+    [[ $found == 1 ]] || die "cannot resolve $host, which the steps need (GATE_NETWORK hosts)"
+  done
+}
 
 copy_gate() {  # copy_gate <commit>: gate_dir= a lead-owned, read-only (2550/0440) directory with that commit's gate, main's harness,
                # main's .gitleaksignore and the plan for $sha
@@ -280,11 +321,22 @@ run_unit() {  # run_unit <mode> <label> <code-dir>: unit_rc, unit_out (this run'
   current_run=$run
   expect_stat "$run" "$gate_user" "$gate_group" 700 directory
   unit=merge-gate-${sha:0:12}-$label-$mode-$$-$attempt
+  local inaccessible net_props path
+  read -r -a inaccessible <<<"${net[inaccessible]}"
+  net_props=()
+  for path in "${inaccessible[@]}"; do net_props+=(-p "InaccessiblePaths=$path"); done
+  if [[ $mode == checks ]]; then
+    # Nothing to reach: no network namespace of the host, so no loopback listener and no abstract socket either.
+    net_props+=(-p PrivateNetwork=yes -p RestrictAddressFamilies=AF_UNIX)
+  else
+    resolve_allowed
+    net_props+=(-p "IPAddressDeny=${net[deny]}" -p "IPAddressAllow=$allowed" -p "RestrictAddressFamilies=${net[families]}")
+  fi
   gate_argv=(systemd-run --wait --pipe --collect --quiet --expand-environment=no --unit="$unit"
     -p User="$gate_user" -p Group="$gate_group"
     -p PrivateTmp=yes -p PrivateDevices=yes -p NoNewPrivileges=yes -p RestrictSUIDSGID=yes -p RemoveIPC=yes
     -p ProtectSystem=strict -p ProtectHome=yes -p ProtectProc=invisible -p ProcSubset=pid
-    -p InaccessiblePaths=-/run/dbus -p ReadWritePaths="$run"
+    "${net_props[@]}" -p ReadWritePaths="$run"
     -p KillMode=control-group -p RuntimeMaxSec="$runtime_max" -p MemoryMax="$memory_max" -p TasksMax="$tasks_max"
     -p UMask=0077 -p WorkingDirectory="$run"
     -p Environment=PATH="$gate_path" -p Environment=HOME="$run/home" -p Environment=LANG=C.UTF-8
@@ -298,7 +350,12 @@ run_unit() {  # run_unit <mode> <label> <code-dir>: unit_rc, unit_out (this run'
     printf 'lead-integrate: sudo -n'; printf ' %q' "${gate_argv[@]}"; echo; } | tee -a "$log"
   current_unit=$unit
   set +e
-  sudo -n "${gate_argv[@]}" </dev/null 2>&1 | LC_ALL=C tr -d '\000-\010\013-\037\177' | tee "$unit_out" | tee -a "$log"
+  # Control characters out, long lines folded, and nothing kept past output_max (a marker says so; a cut PASS line
+  # fails the gate). The unit's own exit code is what counts.
+  sudo -n "${gate_argv[@]}" </dev/null 2>&1 | clean | fold -b -w 8192 \
+    | LC_ALL=C awk -v max="$output_max" '{ n += length($0) + 1 } n <= max { print; fflush(); next }
+        !cut { print "lead-integrate: [unit output cut after " max " bytes]"; fflush(); cut = 1 }' \
+    | tee "$unit_out" | tee -a "$log"
   unit_rc=${PIPESTATUS[0]}
   set -e
   current_unit=""
@@ -339,21 +396,21 @@ apply_maps_patch() {  # the gate's generated-docs patch, only onto generated fil
   # git apply's own reading must agree with the parser's: the same paths, and nothing created but generated names.
   mapfile -d '' -t applied < <(git -C "$wt" apply --numstat -z "$patch" | sed -z 's/^[0-9-]*\t[0-9-]*\t//')
   [[ $(printf '%s\n' "${applied[@]}" | sort) == "$(printf '%s\n' "${touched[@]}" | sort)" ]] \
-    || die "git apply reads other paths in the patch than the check did ($(printf '%s ' "${applied[@]}")); refused ($patch)"
+    || die "git apply reads other paths in the patch than the check did ($(printf '%s ' "${applied[@]}" | clean)); refused ($patch)"
   while IFS= read -r line; do
     [[ $line =~ ^\ create\ mode\ 100644\ (.+)$ ]] && grep -qxF -- "${BASH_REMATCH[1]}" "$private/touched" \
-      || die "git apply would do more than modify or create generated files: '$line' ($patch)"
+      || die "git apply would do more than modify or create generated files: '$(clean <<<"$line")' ($patch)"
   done < <(git -C "$wt" apply --summary "$patch")
-  git -C "$wt" apply --stat "$patch" > "$private/maps.stat"
+  git -C "$wt" apply --stat "$patch" | clean > "$private/maps.stat"
   echo "lead-integrate: applying the gate's generated-docs patch ($patch):"
   sed 's/^/  /' "$private/maps.stat"
   git -C "$wt" apply "$patch"
   git -C "$wt" add -- "${touched[@]}"
   while read -r p; do
-    [[ -z $p ]] || grep -qxF -- "$p" "$private/touched" || die "after the patch, $p changed too (not in the patch)"
+    [[ -z $p ]] || grep -qxF -- "$p" "$private/touched" || die "after the patch, $(clean <<<"$p") changed too (not in the patch)"
   done < <(git -C "$wt" status --porcelain --ignored --untracked-files=all | cut -c4-)
   while read -r mode _ _ p; do
-    [[ $mode == 100644 && -f $wt/$p && ! -L $wt/$p ]] || die "after the patch, $p has index mode $mode"
+    [[ $mode == 100644 && -f $wt/$p && ! -L $wt/$p ]] || die "after the patch, $(clean <<<"$p") has index mode $mode"
   done < <(git -C "$wt" ls-files -s -- "${touched[@]}")
   git -C "$wt" "${nohooks[@]}" commit -q --amend --no-edit
   maps_stat+=$(sed 's/^ *//; s/^/maps_patch=/' "$private/maps.stat")$'\n'
@@ -401,7 +458,9 @@ stamp=$stamps/$sha.ok
   [[ -z $changed ]] || printf 'gate_change=%s\n' "$changed"
   [[ -z $plan_notes ]] || sed -E 's/^CHANGED RUN STEP \(same name, other body\): /changed_step=/;
                                   s/^MOVED RUN STEP \(another order than main\): /moved_step=/;
-                                  s/^REMOVED RUN STEP \(main runs it, the candidate does not\): /removed_step=/' <<<"$plan_notes"
+                                  s/^REMOVED RUN STEP \(main runs it, the candidate does not\): /removed_step=/;
+                                  s/^ADDED RUN STEP \(the candidate runs it, main does not\): /added_step=/' <<<"$plan_notes"
+  [[ -z $gitleaks_allow ]] || printf 'gitleaks_allow=%s\n' "$gitleaks_allow"
   printf '%s' "$maps_stat"
   [[ $bootstrap == 0 ]] || printf 'gate=bootstrap (candidate gate; %s/main had none)\n' "$remote"
   [[ $gate_tools != none ]] || printf 'tools=unverified (MERGE_GATE_TOOLS=none)\n'
