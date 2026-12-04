@@ -1,6 +1,6 @@
 ---
 title: Plane Community Edition on k3s
-description: How Plane CE runs in k3s (chart plane-ce through kustomize, shared PostgreSQL, bundled Valkey, RabbitMQ and MinIO), how it is deployed, why it has local accounts only, and what to back up.
+description: How Plane CE runs in k3s (chart plane-ce, shared PostgreSQL, bundled Valkey, RabbitMQ and MinIO), its deployment, local accounts, backups, and the one-way sync of the program tasks.
 published: true
 tags:
 - guide
@@ -159,6 +159,79 @@ Nothing is backed up automatically yet (database backups are M012). What to keep
 Restore test, 2026-12-04 (TASK-055): the bucket held no object yet (Plane has no attachment); the copy out and back
 into a throw-away server of the same image ran and compared empty. The database restore test is open: it needs a
 dump taken on a database host or an allowed client (above).
+
+## Program tasks in Plane
+
+The program's tasks are mirrored one way into the project **Homelab-IaC** (identifier `HOMEL`, workspace
+`homelab-iac`) by `scripts/plane-sync.py` and the pinned package `doku-plane` 0.1.0 (`requirements-doku.txt`;
+its README documents the items file, the flags and the exit codes). `tasks/` stays the authoritative registry
+(TASK-056); Plane is a view people can also work in.
+
+**What is published**: every `tasks/TASK-*.md` whose frontmatter has a `program` block, one work item each,
+identified by external source `homelab-iac/tasks` and external id = the task id (never by title, so a renamed task
+is an update). The external source is how the sync recognises its items: it never changes after the first apply
+(another value would create every item again). Tasks without a program block, or with `program: null` (as on the
+program board), are skipped: they predate the program and carry no repository or stage, and
+since the sync never deletes, publishing them would leave items in Plane that no later decision could take back.
+Adding a program block to a task publishes it on the next apply.
+
+| Work item field | From the task |
+|---|---|
+| Title | `title` |
+| Description | `summary`, then a link to the task file on Forgejo (`main`), then a *Metadata* list of the program block: repo, stage, agent, branch, pr, ci, artifacts, blockers, authorization (empty values left out; `workspace` is a local path and is not published) |
+| State | from `status` (table below) |
+| Priority | `critical` → urgent, `high` → high, `medium` → medium, `low` → low |
+| Labels | `repo:<name>` for each repository of `program.repo` (the last path segment, lower case: `doku-automation/doku-plane-sdk + Homelab/homelab-iac` → `repo:doku-plane-sdk`, `repo:homelab-iac`), `stage:<program.stage>`, `milestone:<milestone>` |
+| Blocked by | `depends_on`, only the ids that are themselves published |
+
+| `status` | `program.stage` | Plane state |
+|---|---|---|
+| planned | any | Todo |
+| in-progress | planned | Todo (in the program, its work not started) |
+| in-progress | any other | In Progress |
+| blocked | any | In Progress (the reason is in *blockers* and the relations) |
+| completed | done | Done |
+| cancelled | any but done | Cancelled |
+
+**Contradictions fail closed.** Each status admits only these stages; any other pair is an error:
+
+| `status` | admitted `program.stage` | why |
+|---|---|---|
+| planned | planned | not started, so no stage past planned |
+| in-progress | every stage but done | planned = assigned, program work not started yet |
+| blocked | every stage but planned and done | blocked means work started and stopped |
+| completed | done | |
+| cancelled | every stage but done | stopped short of delivery |
+
+An unknown status, stage, priority, repository name or milestone, a contradictory pair, a `program` that is not a
+mapping, or a value of the wrong type (a list as status, a mapping as agent…) is an error line naming the task: the
+script writes nothing and exits 1, never a silent default and never a traceback. It runs the program-board check
+first (`make program-board`'s rules). The output is sorted
+by task number with keys in a fixed order: an unchanged `tasks/` gives the identical file.
+
+**Ownership.** The sync owns the title, description, priority, the state (`--state-policy own`) and the labels in
+its namespaces `repo:`, `stage:` and `milestone:` (`--owned-label-prefix`); every apply sets them back to what
+`tasks/` says, so change them in the task file, not in Plane. Everything else in Plane is the person's: other
+labels, assignees, dates, estimates, comments, links, cycles and modules. Nothing is ever deleted: a task that
+loses its program block is reported as `orphaned`. Blocked-by relations are only added. Moving state ownership to
+Plane (`--state-policy create-only`, people and agents move items in Plane) is a later ADR, after the live
+validation.
+
+```sh
+make plane-sync-check                       # offline: mapping, determinism, doku-plane's validation, Make guards
+make plane-sync-items                       # offline: write .local/plane-sync/preview.json, print counts
+make plane-sync-plan                        # read-only: the operations an apply would run, as JSON
+make plane-sync-apply PLANE_SYNC_APPROVED=yes
+```
+
+Both live targets run `doku-plane` through `doku-secrets run /plane`: `PLANE_API_KEY` reaches it in the
+environment only, never on a command line or in the output. They take `PLANE_URL` (`https://plane.doku-lab.net`),
+`PLANE_WORKSPACE` (`homelab-iac`) and `PLANE_PROJECT` (`HOMEL`) as Make variables, checked before use; only a
+command-line override changes them (`make … PLANE_PROJECT=X`), never a value exported in the shell, although
+doku-plane itself reads `PLANE_URL` and `PLANE_WORKSPACE`. They write `.local/plane-sync/items.json`, stop before
+doku-plane when the script fails, and hold the lock `.local/plane-sync.lock` for the whole run (a second run waits
+up to `PLANE_SYNC_LOCK_WAIT` seconds, default 300, then fails): Plane has no unique external id, so two concurrent
+applies could create an item twice. Labels missing in the project are created (`--create-labels`); states are not.
 
 ## Troubleshooting: blank admin page
 
