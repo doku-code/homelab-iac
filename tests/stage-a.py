@@ -13,15 +13,21 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def main():
-    role = yaml.safe_load((ROOT / "ansible/roles/headless_baseline/tasks/main.yml").read_text())
-    assert role[0]["ansible.builtin.apt"] == {"update_cache": True, "cache_valid_time": 0}
-    assert set(role[1]["ansible.builtin.apt"]["name"]) == {
+    # The baseline is doku.infra.headless_baseline (make collections); the play names the host stage_a_hostname.
+    role_dir = ROOT / "ansible/collections/ansible_collections/doku/infra/roles/headless_baseline"
+    assert role_dir.is_dir(), "run `make collections` first"
+    defaults = yaml.safe_load((role_dir / "defaults/main.yml").read_text())
+    assert defaults["headless_baseline_apt_cache_valid_time"] == 0, "apt metadata refreshed on every run"
+    assert set(defaults["headless_baseline_packages"]) == {
         "ca-certificates", "curl", "python3", "qemu-guest-agent", "systemd-timesyncd"
     }
-    hostname = role[2]["ansible.builtin.hostname"]["name"]
-    assert Template(hostname, undefined=StrictUndefined).render(stage_a_hostname="lab-server-1") == "lab-server-1"
     play = yaml.safe_load((ROOT / "ansible/playbooks/configure-k3s-lab.yml").read_text())[0]
-    assert play["hosts"] == "k3s_lab" and play["roles"] == ["headless_baseline"]
+    assert play["hosts"] == "k3s_lab" and play["roles"] == ["doku.infra.headless_baseline"]
+    role = yaml.safe_load((role_dir / "tasks/main.yml").read_text())
+    hostname = [t["ansible.builtin.hostname"]["name"] for t in role if "ansible.builtin.hostname" in t]
+    assert hostname == ["{{ headless_baseline_hostname }}"]
+    mapped = Template(play["vars"]["headless_baseline_hostname"], undefined=StrictUndefined)
+    assert mapped.render(stage_a_hostname="lab-server-1", inventory_hostname="other") == "lab-server-1"
     assert play["serial"] == 1 and play["become"] is True
     assert "stage_a_configure_approved" in str(play["pre_tasks"])
     start = yaml.safe_load((ROOT / "ansible/playbooks/start-k3s-lab.yml").read_text())[0]

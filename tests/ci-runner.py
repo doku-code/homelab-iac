@@ -21,7 +21,7 @@ SECRETS = ["REGISTRY_USERNAME", "REGISTRY_READ_TOKEN"] + [f"{p}_CONNECTION_{f}" 
 def main():
     text = PLAYBOOK.read_text()
     (play,) = yaml.safe_load(text)
-    assert play["hosts"] == "ci_runner" and play["roles"] == ["headless_baseline", "forgejo_runner"]
+    assert play["hosts"] == "ci_runner" and play["roles"] == ["doku.infra.headless_baseline", "forgejo_runner"]
     variables = play["vars"]
     connections = variables["ci_runner_connections"]
     labels = {label.split(":", 1)[0]: label for _, label in connections.values()}

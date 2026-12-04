@@ -40,6 +40,7 @@ endef
 
 .PHONY: \
 	setup-controller \
+	collections \
 	workstations-check \
 	workstations-bootstrap \
 	workstations-plan \
@@ -65,7 +66,51 @@ setup-controller:
 	"$(CONTROLLER_PYTHON)" -m venv --clear $(VENV)
 	$(VENV)/bin/python -m pip install -r requirements-controller.txt
 	$(VENV)/bin/python -m pip install --isolated --require-hashes --no-deps --only-binary :all: -r requirements-doku.txt
-	$(VENV)/bin/ansible-galaxy collection install -r collections/requirements.yml
+	$(VENV)/bin/ansible-galaxy collection install -r collections/requirements.yml -p "$(THIRD_PARTY_COLLECTIONS_DIR)"
+	$(MAKE) --no-print-directory collections
+
+# Third-party collections (collections/requirements.yml) stay in the user's default location, named explicitly:
+# ansible.cfg searches ansible/collections first, which would otherwise be ansible-galaxy's default target, and
+# that directory holds only DokuLab's checksum-verified releases (tests/collection-adoption.py).
+THIRD_PARTY_COLLECTIONS_DIR := $(HOME)/.ansible/collections
+# DokuLab's own collections (ansible/requirements.yml): each release asset is downloaded once into
+# COLLECTIONS_CACHE, kept only if its SHA-256 equals `sha256`, then installed (always from the verified file,
+# --force, so whatever else was installed there is replaced) into COLLECTIONS_DIR, which ansible.cfg's
+# collections_path searches first; the installed FILES.json must equal `files_sha256` (ansible-galaxy checks
+# every file against FILES.json while installing). Every live target that runs a playbook using doku.infra
+# runs this target ($(COLLECTIONS_STEP)) after its approval gates; anything else installed there is refused. No credentials: the release assets are public. Dependencies
+# come from the ansible package and collections/requirements.yml.
+# The step every live target runs after its approval gates; the offline Make-guard tests replace it with a
+# command that only records the call (tests/collection-adoption.py checks the default and every use).
+COLLECTIONS_STEP ?= $(MAKE) --no-print-directory collections
+COLLECTIONS_REQUIREMENTS := ansible/requirements.yml
+COLLECTIONS_CACHE := .local/collections
+COLLECTIONS_DIR := ansible/collections
+collections:
+	@set -euo pipefail; mkdir -p "$(COLLECTIONS_CACHE)"; \
+	pins="$$($(VENV)/bin/python -c 'import sys, yaml; [print(c["name"], c["sha256"], c["files_sha256"]) for c in yaml.safe_load(open(sys.argv[1]))["collections"]]' "$(COLLECTIONS_REQUIREMENTS)")"; \
+	while read -r url sha256 files_sha256 <&3; do \
+		case "$$url" in https://*) ;; *) echo "$$url: only https release assets are allowed" >&2; exit 1;; esac; \
+		[[ "$$sha256" =~ ^[0-9a-f]{64}$$ && "$$files_sha256" =~ ^[0-9a-f]{64}$$ ]] || { echo "$$url: sha256 or files_sha256 missing or malformed" >&2; exit 1; }; \
+		asset="$${url##*/}"; namespace="$${asset%%-*}"; rest="$${asset#*-}"; name="$${rest%%-*}"; \
+		file="$(COLLECTIONS_CACHE)/$$asset"; \
+		if ! printf '%s  %s\n' "$$sha256" "$$file" | sha256sum --check --status >/dev/null 2>&1; then \
+			curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -o "$$file.part" "$$url" </dev/null; \
+			printf '%s  %s\n' "$$sha256" "$$file.part" | sha256sum --check --status || \
+				{ rm -f "$$file.part"; echo "$$url: SHA-256 differs from $(COLLECTIONS_REQUIREMENTS); refused" >&2; exit 1; }; \
+			mv -f "$$file.part" "$$file"; \
+		fi; \
+		echo "verified $$file sha256:$$sha256"; \
+		$(VENV)/bin/ansible-galaxy collection install --no-deps --force -p "$(COLLECTIONS_DIR)" "$$file" </dev/null; \
+		printf '%s  %s\n' "$$files_sha256" "$(COLLECTIONS_DIR)/ansible_collections/$$namespace/$$name/FILES.json" | sha256sum --check --status || \
+			{ echo "$$namespace.$$name: installed FILES.json differs from files_sha256 in $(COLLECTIONS_REQUIREMENTS)" >&2; exit 1; }; \
+		echo "verified $$namespace.$$name FILES.json sha256:$$files_sha256"; \
+		pinned="$${pinned:-} $$namespace/$$name"; \
+	done 3<<<"$$pins"; \
+	for dir in "$(COLLECTIONS_DIR)"/ansible_collections/*/*/; do \
+		installed="$${dir%/}"; installed="$${installed#$(COLLECTIONS_DIR)/ansible_collections/}"; \
+		case " $$pinned " in *" $$installed "*) ;; *) echo "$(COLLECTIONS_DIR): $$installed is not pinned in $(COLLECTIONS_REQUIREMENTS); remove it, only verified DokuLab releases belong there" >&2; exit 1;; esac; \
+	done
 
 TAILSCALE_DIR := terraform/stacks/pve-tailscale-routers
 TAILSCALE_AUTH := $(VENV)/bin/python scripts/tailscale-proxmox.py
@@ -157,6 +202,7 @@ stage-a-start:
 
 stage-a-configure:
 	@test "$(STAGE_A_CONFIGURE_APPROVED)" = yes || (echo "Separate guest OS convergence and SSH trust approval required"; exit 1)
+	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
 	@set -eu; umask 077; work="$$(mktemp -d)"; inventory="$$work/inventory.json"; trap 'rm -f "$$inventory"; rmdir "$$work"' EXIT; \
 	  test -f "$(STAGE_A_DIR)/terraform.tfstate"; \
 	  terraform -chdir=$(STAGE_A_DIR) output -json ansible_inventory > "$$inventory"; \
@@ -306,6 +352,7 @@ guests-inventory:
 guests-apply:
 	@test -n "$(LIMIT)" || (echo "Set LIMIT, for example: make guests-apply LIMIT=dev"; exit 1)
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
+	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
 	$(ANSIBLE) $(GUEST_PLAYBOOK) $(GUEST_INVENTORIES) --limit "$(LIMIT)" --diff
 
 
@@ -672,6 +719,7 @@ deploy-runner-configure:
 	@test "$(DEPLOY_RUNNER_CONFIGURE_APPROVED)" = yes || (echo "Approve configuration of deploy-runner-01 with DEPLOY_RUNNER_CONFIGURE_APPROVED=yes" >&2; exit 1)
 	@for v in FORGEJO_RUNNER_UUID FORGEJO_RUNNER_TOKEN DEPLOY_PROXMOX_VE_API_TOKEN; do test -n "$${!v:-}" || { echo "Set $$v in the environment (Infisical /deploy-runner)" >&2; exit 1; }; done
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
+	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
 	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/deploy-runner-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
 	$(TOFU) -chdir=$(DEPLOY_RUNNER_DIR) output -json ansible_inventory > "$$inventory"; \
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-deploy-runner.yml --diff
@@ -730,6 +778,7 @@ ci-runner-configure:
 	@test "$(CI_RUNNER_CONFIGURE_APPROVED)" = yes || (echo "Approve configuration of ci-runner-01 with CI_RUNNER_CONFIGURE_APPROVED=yes" >&2; exit 1)
 	@for v in $(CI_RUNNER_SECRETS); do test -n "$${!v:-}" || { echo "Set $$v in the environment (store paths /forgejo-runner/connections and /forgejo-runner/registry)" >&2; exit 1; }; done
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
+	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
 	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/ci-runner-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
 	$(TOFU) -chdir=$(CI_RUNNER_DIR) output -json ansible_inventory > "$$inventory"; \
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-ci-runner.yml --diff
@@ -788,6 +837,7 @@ disposable-vm-up:
 	@[[ "$$DISPOSABLE_OWNER" =~ $(DISPOSABLE_OWNER_RE) ]] || { echo "Set DISPOSABLE_OWNER to who the VM is for (letters, digits, . _ @ -, at most 64)" >&2; exit 1; }
 	@[[ "$$DISPOSABLE_SIZE" =~ ^(small|medium)$$ ]] || { echo "DISPOSABLE_SIZE is small or medium" >&2; exit 1; }
 	@[[ "$$DISPOSABLE_TTL" =~ ^[1-9][0-9]{0,2}[hd]$$ ]] || { echo "DISPOSABLE_TTL is hours or days, e.g. 24h" >&2; exit 1; }
+	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
 	$(DOKU_SECRETS) run /pve-management /netbox -- $(DISPOSABLE_VM) up --owner "$$DISPOSABLE_OWNER" --size "$$DISPOSABLE_SIZE" --ttl "$$DISPOSABLE_TTL"$(if $(filter yes,$(DISPOSABLE_KEEP_ON_FAILURE)), --keep-on-failure)
 
 disposable-vm-down:
@@ -922,6 +972,7 @@ k3s-cluster-configure:
 	@test "$(K3S_CLUSTER_CONFIGURE_APPROVED)" = yes || (echo "Approve configuration of the k3s nodes with K3S_CLUSTER_CONFIGURE_APPROVED=yes" >&2; exit 1)
 	@test -n "$${K3S_TOKEN:-}" || { echo "Set K3S_TOKEN in the environment (Infisical dev:/k3s)" >&2; exit 1; }
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
+	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
 	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/k3s-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
 	$(TOFU) -chdir=$(K3S_CLUSTER_DIR) output -json ansible_inventory > "$$inventory"; \
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-k3s.yml --diff $(if $(filter yes,$(K3S_CLUSTER_FILES_ONLY)),-e k3s_files_only=true)
@@ -1034,6 +1085,7 @@ phase-configure:
 	@test "$(PHASE_CONFIGURE_APPROVED)" = yes || (echo "Approve configuration of the secret store's VM with PHASE_CONFIGURE_APPROVED=yes" >&2; exit 1)
 	@for v in $(PHASE_SECRET_INPUTS); do test -n "$${!v:-}" || { echo "Set $$v in the environment (store paths /phase and /postgresql, or the recovery bundle)" >&2; exit 1; }; done
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
+	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
 	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/phase-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
 	$(TOFU) -chdir=$(PHASE_DIR) output -json ansible_inventory > "$$inventory"; \
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-phase.yml --diff $(PHASE_ANSIBLE_ARGS)
@@ -1129,6 +1181,7 @@ storage-hostkeys:
 storage-configure:
 	@test "$(STORAGE_CONFIGURE_APPROVED)" = yes || (echo "Approve configuration of storage-01 with STORAGE_CONFIGURE_APPROVED=yes" >&2; exit 1)
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
+	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
 	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/storage-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
 	$(TOFU) -chdir=$(STORAGE_DIR) output -json ansible_inventory > "$$inventory"; \
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-storage.yml --diff
@@ -1198,6 +1251,7 @@ postgresql-configure:
 	@test "$(POSTGRESQL_CONFIGURE_APPROVED)" = yes || (echo "Approve configuration of the PostgreSQL members with POSTGRESQL_CONFIGURE_APPROVED=yes" >&2; exit 1)
 	@test -n "$${PG_SUPERUSER_PASSWORD:-}" || { echo "Set PG_SUPERUSER_PASSWORD and the other PG_* credentials in the environment (secret store path /postgresql)" >&2; exit 1; }
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
+	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
 	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/postgresql-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
 	$(TOFU) -chdir=$(POSTGRESQL_DIR) output -json ansible_inventory > "$$inventory"; \
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-postgresql.yml --diff $(POSTGRESQL_CONFIGURE_ARGS)
@@ -1306,6 +1360,7 @@ observability-configure:
 	@test "$(OBSERVABILITY_CONFIGURE_APPROVED)" = yes || (echo "Approve configuration of the observability VM with OBSERVABILITY_CONFIGURE_APPROVED=yes" >&2; exit 1)
 	@for v in $(OBSERVABILITY_VM_SECRETS); do test -n "$${!v:-}" || { echo "Set $$v in the environment (store paths /, /monitoring, /postgresql and /authentik)" >&2; exit 1; }; done
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
+	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
 	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/observability-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
 	$(TOFU) -chdir=$(OBSERVABILITY_DIR) output -json ansible_inventory > "$$inventory"; \
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-observability.yml --diff $(OBSERVABILITY_ANSIBLE_ARGS)
@@ -1402,6 +1457,7 @@ dns-configure:
 	@test "$(DNS_CONFIGURE_APPROVED)" = yes || (echo "Approve configuration of the DNS VMs with DNS_CONFIGURE_APPROVED=yes" >&2; exit 1)
 	@test -n "$${ADGUARD_ADMIN_HASH:-}" || { echo "Set ADGUARD_ADMIN_HASH in the environment (store path /dns)" >&2; exit 1; }
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
+	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
 	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/dns-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
 	$(TOFU) -chdir=$(DNS_DIR) output -json ansible_inventory > "$$inventory"; \
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-dns.yml --diff $(if $(DNS_SERVICE_ADDRESS),-e adguard_service_address=$(DNS_SERVICE_ADDRESS))
@@ -2245,6 +2301,7 @@ authentik-deploy:
 	@test "$(AUTHENTIK_DEPLOY_APPROVED)" = yes || (echo "Approve the Authentik deployment with AUTHENTIK_DEPLOY_APPROVED=yes" >&2; exit 1)
 	@for v in $(AUTHENTIK_SECRET_INPUTS) PG_APP_AUTHENTIK_PASSWORD; do test -n "$${!v:-}" || { echo "Set $$v in the environment (store paths /authentik and /postgresql; make authentik-secrets creates what is missing)" >&2; exit 1; }; done
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
+	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
 	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/authentik-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
 	$(TOFU) -chdir=$(AUTHENTIK_DIR) output -json ansible_inventory > "$$inventory"; \
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-authentik.yml --diff -e 'authentik_clients="$(AUTHENTIK_CLIENTS)"' $(AUTHENTIK_ANSIBLE_ARGS)

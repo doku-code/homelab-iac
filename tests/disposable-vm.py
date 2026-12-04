@@ -824,13 +824,19 @@ def test_make_guards():
         tools.mkdir()
         fake_tools(tools)
 
+        steps = []
+
         def make(*args, execute=False):
             env = {"PATH": f"{tools}:/usr/bin:/bin", "HOME": tmp, **({"EXEC": "1"} if execute else {})}
-            result = subprocess.run(["make", "--no-print-directory", "-s", *args, f"DOKU_SECRETS={fake}"], cwd=ROOT,
+            # disposable-vm-up reinstalls the verified doku.infra release first; offline (and outside the checkout's
+            # ansible/collections) the step only records the call, ahead of the doku-secrets arguments.
+            step = f'COLLECTIONS_STEP=echo "make collections" >> "{log}"'
+            result = subprocess.run(["make", "--no-print-directory", "-s", *args, f"DOKU_SECRETS={fake}", step], cwd=ROOT,
                                     capture_output=True, text=True, env=env)
             calls = log.read_text().splitlines() if log.exists() else []
             log.unlink(missing_ok=True)
-            return result, calls
+            steps.append(calls[:1] == ["make collections"])
+            return result, calls[1:] if steps[-1] else calls
 
         script = [".venv/bin/python", "scripts/disposable-vm.py"]
         result, calls = make("disposable-vm-up", "DISPOSABLE_OWNER=alice")
@@ -847,6 +853,7 @@ def test_make_guards():
         result, calls = make("disposable-vm-up", "DISPOSABLE_VM_APPROVED=yes", "DISPOSABLE_OWNER=alice")
         assert result.returncode == 0, result.stderr
         assert calls == ["run", "/pve-management", "/netbox", "--", *script, "up", "--owner", "alice", "--size", "small", "--ttl", "24h"]
+        assert steps[-1], "the verified collection is reinstalled before the script runs"
         _, calls = make("disposable-vm-up", "DISPOSABLE_VM_APPROVED=yes", "DISPOSABLE_OWNER=a.b@c-d_e", "DISPOSABLE_SIZE=medium",
                         "DISPOSABLE_TTL=3d", "DISPOSABLE_KEEP_ON_FAILURE=yes")
         assert calls[-7:] == ["--owner", "a.b@c-d_e", "--size", "medium", "--ttl", "3d", "--keep-on-failure"]
@@ -880,7 +887,7 @@ def test_make_guards():
 
 def test_playbook_and_ci():
     (play,) = yaml.safe_load((ROOT / "ansible/playbooks/configure-disposable-vm.yml").read_text())
-    assert play["hosts"] == "disposable" and play["roles"] == ["headless_baseline", "alloy_agent"]
+    assert play["hosts"] == "disposable" and play["roles"] == ["doku.infra.headless_baseline", "alloy_agent"]
     assert play["vars"]["alloy_agent_external_labels"] == {"lifecycle": "disposable"}
     assert play["vars"]["stage_a_hostname"] == "{{ inventory_hostname }}"
     assert "lab-disp-0[1-4]" in play["pre_tasks"][0]["ansible.builtin.assert"]["that"][0]

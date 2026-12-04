@@ -164,7 +164,7 @@ def test_role():
     assert "password" not in helper
 
     playbook = yaml.safe_load((ROOT / "ansible/playbooks/configure-postgresql.yml").read_text())[0]
-    assert playbook["hosts"] == "postgresql" and playbook["roles"] == ["headless_baseline", "patroni_postgresql"]
+    assert playbook["hosts"] == "postgresql" and playbook["roles"] == ["doku.infra.headless_baseline", "patroni_postgresql"]
     assert "serial" not in playbook, "etcd forms only when all members start together"
     main_tf = (ROOT / "terraform/stacks/postgresql/main.tf").read_text()
     assert "prevent_destroy = true" in main_tf, "the members hold data"
@@ -190,7 +190,9 @@ def test_make_guards():
         (base / "terraform/stacks/postgresql").mkdir(parents=True)
 
         def make(*args, env=None):
-            return subprocess.run(["make", "--no-print-directory", *args], cwd=base, capture_output=True, text=True,
+            # The live target reinstalls the verified doku.infra release first; offline, the step only records the call.
+            step = f'COLLECTIONS_STEP=echo "make collections" >> "{base}/calls.log"'
+            return subprocess.run(["make", "--no-print-directory", *args, step], cwd=base, capture_output=True, text=True,
                                   env={"PATH": f"{fake}:/usr/bin:/bin", "HOME": str(base), **(env or {})})
 
         def calls():
@@ -220,6 +222,7 @@ def test_make_guards():
         result = make("postgresql-configure", "POSTGRESQL_CONFIGURE_APPROVED=yes",
                       env={"PG_SUPERUSER_PASSWORD": SYNTHETIC["SUPERUSER"]})
         assert "ansible -i" in calls() and "configure-postgresql.yml" in calls(), result.stderr
+        assert calls().index("make collections") < calls().index("configure-postgresql.yml"), "verified collection first"
         assert SYNTHETIC["SUPERUSER"] not in result.stdout + result.stderr
 
 

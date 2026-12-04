@@ -146,7 +146,7 @@ def test_playbook():
     plays = yaml.safe_load((ROOT / "ansible/playbooks/configure-k3s.yml").read_text())
     nodes, kubeconfig = plays
     assert nodes["hosts"] == "k3s_cluster" and nodes["serial"] == 1 and nodes["order"] == "sorted"
-    assert nodes["roles"] == ["headless_baseline", "k3s"] and nodes["any_errors_fatal"] is True
+    assert nodes["roles"] == ["doku.infra.headless_baseline", "k3s"] and nodes["any_errors_fatal"] is True
     tasks = kubeconfig["tasks"]
     assert tasks[0]["ansible.builtin.meta"] == "end_host" and "k3s_init_node" in tasks[0]["when"]
     write = tasks[-1]
@@ -209,7 +209,9 @@ def test_make_guards():
         root.mkdir(parents=True)
 
         def make(*args, env=None):
-            return subprocess.run(["make", "--no-print-directory", *args], cwd=base, capture_output=True, text=True,
+            # The live target reinstalls the verified doku.infra release first; offline, the step only records the call.
+            step = f'COLLECTIONS_STEP=echo "make collections" >> "{base}/calls.log"'
+            return subprocess.run(["make", "--no-print-directory", *args, step], cwd=base, capture_output=True, text=True,
                                   env={"PATH": f"{fake}:/usr/bin:/bin", "HOME": str(base), **(env or {})})
 
         def calls():
@@ -241,6 +243,7 @@ def test_make_guards():
         assert result.returncode != 0 and "K3S_TOKEN" in result.stderr and "ansible" not in calls()
         result = make("k3s-cluster-configure", "K3S_CLUSTER_CONFIGURE_APPROVED=yes", env={"K3S_TOKEN": TOKEN})
         assert "ansible -i" in calls() and "configure-k3s.yml" in calls(), result.stderr
+        assert calls().index("make collections") < calls().index("configure-k3s.yml"), "verified collection first"
         assert TOKEN not in result.stdout + result.stderr
         assert "k3s_files_only" not in calls(), "a normal run starts and checks k3s"
         make("k3s-cluster-configure", "K3S_CLUSTER_CONFIGURE_APPROVED=yes", "K3S_CLUSTER_FILES_ONLY=yes", env={"K3S_TOKEN": TOKEN})
