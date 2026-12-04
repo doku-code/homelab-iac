@@ -45,6 +45,7 @@
         "terraform/stacks/ci-disposable/**",
         "terraform/stacks/ci-runner/**",
         "terraform/stacks/deploy-runner/**",
+        "terraform/stacks/disposable-vm/**",
         "terraform/stacks/dns/**",
         "terraform/stacks/edge/**",
         "terraform/stacks/home-assistant/**",
@@ -72,6 +73,7 @@
         "terraform/stacks/ci-disposable/**",
         "terraform/stacks/ci-runner/**",
         "terraform/stacks/deploy-runner/**",
+        "terraform/stacks/disposable-vm/**",
         "terraform/stacks/dns/**",
         "terraform/stacks/edge/**",
         "terraform/stacks/home-assistant/**",
@@ -92,7 +94,8 @@
     {
       "description": "OpenTofu roots that use terraform/modules/headless-vm, which pins bpg/proxmox exactly: their provider moves with the module (doku-tofu-modules, TASK-057), never alone",
       "matchFileNames": [
-        "terraform/stacks/deploy-runner/**"
+        "terraform/stacks/deploy-runner/**",
+        "terraform/stacks/disposable-vm/**"
       ],
       "matchPackageNames": [
         "bpg/proxmox"

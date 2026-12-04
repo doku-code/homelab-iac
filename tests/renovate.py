@@ -196,7 +196,9 @@ def repository_config():
     # provider of every OpenTofu root that uses it (it moves with the module, TASK-057).
     (module,) = [r for r in disabled if r.get("matchFileNames") == ["terraform/modules/**"]]
     assert rules.index(module) > rules.index(registry), "the module rule wins over the registry rule"
-    uses_module = re.compile(r'^\s*source\s*=\s*"[./]*modules/headless-vm"', re.M)
+    # The local copy or the released doku-tofu-modules (both pin bpg/proxmox exactly).
+    uses_module = re.compile(r'^\s*source\s*=\s*"(?:[./]*modules/headless-vm"|git::https://[^"]*/doku-tofu-modules\.git//modules/headless-vm)',
+                             re.M)
     consumers = sorted(root for root in tofu
                        if any(uses_module.search(tf.read_text()) for tf in (ROOT / root[:-3]).glob("*.tf")))
     (held,) = [r for r in disabled if r.get("matchPackageNames") == ["bpg/proxmox"]]
