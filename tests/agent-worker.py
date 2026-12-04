@@ -55,6 +55,17 @@ def check_fetch():
         git("commit", "-q", "-m", "base", cwd=lead)
         helper = lambda *a: subprocess.run([str(ROOT / "scripts/agent-worker.sh"), *a], cwd=lead, env=env,  # noqa: E731
                                            capture_output=True, text=True)
+        # prepare: whatever a worker put in the work area under the slug first never becomes the clone.
+        (area / "raced").mkdir()
+        (area / "linked").symlink_to(tmp / "elsewhere")
+        (tmp / "elsewhere").mkdir()
+        for slug in ("raced", "linked"):
+            result = helper("prepare", slug, str(lead))
+            assert result.returncode != 0 and "exists or cannot be created: refusing" in result.stderr, result
+        assert list((area / "raced").iterdir()) == [] and list((tmp / "elsewhere").iterdir()) == []
+        helper_text = (ROOT / "scripts/agent-worker.sh").read_text()
+        prepare = helper_text[helper_text.index("  prepare)"):helper_text.index("  start)")]
+        assert prepare.index('mkdir -m 0700 -- "$dir"') < prepare.index("lead_git clone") < prepare.index("chmod -R g+rwX")
         result = helper("prepare", "one", str(lead))
         assert result.returncode == 0, result
         clone = area / "one"
@@ -76,6 +87,26 @@ def check_fetch():
         result = helper("fetch", "one", str(lead))
         assert result.returncode == 0 and "bundling the whole branch" in result.stderr, result
         assert git("rev-parse", "refs/remotes/worker/one", cwd=lead) == worker_head
+        # A bundle past the size cap is refused (cap 0 MiB here).
+        (clone / "e.txt").write_text("e\n")
+        git("add", "-A", cwd=clone)
+        git("commit", "-q", "-m", "too big for the cap", cwd=clone)
+        result = subprocess.run([str(ROOT / "scripts/agent-worker.sh"), "fetch", "one", str(lead)], cwd=lead,
+                                env={**env, "AGENT_WORKER_BUNDLE_MAX_MIB": "0"}, capture_output=True, text=True)
+        assert result.returncode != 0 and "larger than 0 MiB: refused" in result.stderr, result
+        assert git("rev-parse", "refs/remotes/worker/one", cwd=lead) == worker_head
+        # A malformed object in the worker's branch fails transfer.fsckObjects.
+        tree = git("rev-parse", "HEAD^{tree}", cwd=clone)
+        bad = subprocess.run(["git", "hash-object", "-t", "commit", "-w", "--literally", "--stdin"], cwd=clone, env=env,
+                             input=f"tree {tree}\nparent {git('rev-parse', 'HEAD', cwd=clone)}\nauthor bad <x> nodate\n"
+                                   "committer bad <x> 0 +0000\n\nmalformed\n",
+                             capture_output=True, text=True, check=True).stdout.strip()
+        good_head = git("rev-parse", "HEAD", cwd=clone)
+        git("update-ref", "refs/heads/task/one", bad, cwd=clone)
+        result = helper("fetch", "one", str(lead))
+        assert result.returncode != 0 and "transfer.fsckObjects" in result.stderr, result
+        assert git("rev-parse", "refs/remotes/worker/one", cwd=lead) == worker_head
+        git("update-ref", "refs/heads/task/one", good_head, cwd=clone)
         # What the worker wrote is not a valid bundle: refused, nothing fetched.
         (clone / "d.txt").write_text("d\n")
         git("add", "-A", cwd=clone)
@@ -111,6 +142,15 @@ def main():
     assert area["mode"] == "3770" and area["owner"] == "root" and area["group"] == "{{ agent_worker_group }}"
     # The gate account (tasks/merge_gate.yml) is not the worker and not in its group; tests/merge-gate.py checks it.
     assert defaults["agent_gate_user"] != user and defaults["agent_gate_root"] != defaults["agent_worker_root"]
+
+    # The lead's git never trusts a worker clone: no system-wide safe.directory; the worker trusts them for itself.
+    gitconfig = next(t for t in tasks if t.get("name") == "Remove the system-wide safe.directory of the earlier design")
+    assert gitconfig["ansible.builtin.blockinfile"]["state"] == "absent"
+    assert not any("/etc/gitconfig" in str(t) and "directory =" in str(t) for t in tasks)
+    worker_gitconfig = next(t["ansible.builtin.copy"] for t in tasks_by_module(tasks, "ansible.builtin.copy")
+                            if t["ansible.builtin.copy"].get("dest", "").endswith("/.gitconfig"))
+    assert "[safe]" in worker_gitconfig["content"] and "directory = {{ agent_worker_root }}/*" in worker_gitconfig["content"]
+    assert worker_gitconfig["dest"] == "/home/{{ agent_worker_user }}/.gitconfig"
 
     asserts = " ".join(str(t["ansible.builtin.assert"]["that"]) for t in tasks_by_module(tasks, "ansible.builtin.assert"))
     for needle in ("roth", "xoth", "intersect(agent_worker_forbidden_groups)", "is not allowed to run sudo"):
@@ -149,8 +189,9 @@ def main():
             f"a bare git call: {line.strip()}"
     # No lead-side git call names a clone after it is shared: fetch goes through the worker's bundle.
     fetch = helper[helper.index("  fetch)"):helper.index("  stop|remove)")]
-    assert 'lead_git -C "$repo" fetch --quiet "$bundle"' in fetch and "lead_git -C \"$clone\"" not in fetch
-    assert "lead_git -C \"$ROOT" not in helper and 'worker_git -C "$clone" bundle create --quiet - "$branch" --not' in fetch
+    assert 'lead_git -c transfer.fsckObjects=true -C "$repo" fetch --quiet "$bundle"' in fetch and "lead_git -C \"$clone\"" not in fetch
+    assert "lead_git -C \"$ROOT" not in helper and 'worker_git -C "$clone" bundle create --quiet - "$@"' in fetch
+    assert 'bundle_from_worker "$branch" --not "$base_sha"' in fetch
     with tempfile.TemporaryDirectory() as tmp:
         env = {**os.environ, "AGENT_WORKER_ROOT": tmp, "AGENT_WORKER_REEXEC": "1", "GIT_CONFIG_NOSYSTEM": "1"}
         for name in ("clean", "hooked"):

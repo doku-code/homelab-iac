@@ -208,8 +208,9 @@ def check_role():
     proof_props = {a.split("=")[0] for a in proof if "=" in a and not a.startswith("--")}
     unit_props = set(re.findall(r"-p ([A-Za-z]+)=", integrate))
     assert unit_props - {"Environment"} <= proof_props, unit_props - proof_props
-    for prop in ("ProtectProc=invisible", "ProcSubset=pid", "InaccessiblePaths=-/run/dbus", "UMask=0077"):
+    for prop in ("ProtectProc=invisible", "ProcSubset=pid", "UMask=0077", "PrivateNetwork=yes"):
         assert prop in proof and f"-p {prop}" in integrate, prop
+    assert "InaccessiblePaths=-/run/dbus" in proof and "RestrictAddressFamilies=AF_UNIX" in proof
     assert "ReadWritePaths={{ agent_gate_root }}/runs/proof" in proof and "WorkingDirectory={{ agent_gate_root }}/runs/proof" in proof
     assert any(t.get("ansible.builtin.file", {}).get("state") == "absent" for t in proof_block["always"])
     # The previous design's runs directory goes; what needs the group waits for it in check mode; at.allow is covered.
@@ -221,6 +222,18 @@ def check_role():
         assert [t["name"] for t in gate_tasks].index(name) > getent_at, name
         assert "getent_group[agent_gate_user] is not none" in by_name[name]["when"], name
     assert "at.allow" in text
+    probe = next(t["ansible.builtin.command"]["argv"] for t in proof_block["block"]
+                 if t.get("name") == "Prove the gate's network rules are enforced")
+    assert f"IPAddressDeny={' '.join(M.GATE_NETWORK['deny'])}" in probe, "the proof checks the gate's own deny list"
+    assert f"IPAddressAllow={' '.join(M.GATE_NETWORK['allow'])}" in probe
+    assert f"RestrictAddressFamilies={' '.join(M.GATE_NETWORK['families'])}" in probe
+    assert "PermissionError" in proof_block["vars"]["agent_gate_network_probe"]
+    # GATE_NETWORK: the steps unit cannot reach the workstation's loopback listeners or the private ranges; AF_UNIX
+    # stays because terraform and tofu need it (documented in the parser and the guide).
+    assert {"localhost", "link-local", "multicast", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
+            "100.64.0.0/10"} <= set(M.GATE_NETWORK["deny"]) and M.GATE_NETWORK["allow"] == ("127.0.0.53/32",)
+    assert M.GATE_NETWORK["families"] == ("AF_UNIX", "AF_INET", "AF_INET6", "AF_NETLINK")
+    assert "-/run/dbus" in M.GATE_NETWORK["inaccessible"] and all(p.startswith("-/") for p in M.GATE_NETWORK["inaccessible"])
 
 
 # ── 2. parser refusals, skip keying, plan comparison, env rendering ───────────────────────────────────────────
@@ -243,7 +256,7 @@ def check_parser(tmp: Path):
         "expression": ([{"name": "e", "run": "echo ${{ secrets.X }}"}], None, None),
         "shell": ([{"name": "s", "run": "print(1)", "shell": "python"}], None, None),
         "defaults": ([], None, {"defaults": {"run": {"shell": "sh"}}}),
-        "unlisted": ([], {"sneaky.yml": {True: {"push": {"branches": ["main"]}}, "jobs": {}}}, None),
+        "unlisted": ([], {"sneaky.yml": {"on": {"push": {"branches": ["main"]}}, "jobs": {}}}, None),
     }
     for label, (steps, extra, top) in cases.items():
         root = tmp / f"refuse-{label}"
@@ -256,7 +269,7 @@ def check_parser(tmp: Path):
             raise AssertionError(f"the parser accepted a plan with {label}")
     # An unlisted workflow that runs only by hand is fine; one that runs by itself is not, however it is spelled.
     root = tmp / "manual-workflow"
-    toy_workflows(root, [], extra={"manual.yml": {True: {"workflow_dispatch": None}, "jobs": {}}})
+    toy_workflows(root, [], extra={"manual.yml": {"on": {"workflow_dispatch": None}, "jobs": {}}})
     M.plan(root)
     for label, on in (("glob", {"push": {"branches": ["ma*"]}}), ("doublestar", {"push": {"branches": ["**"]}}),
                       ("ignore", {"push": {"branches-ignore": ["dev"]}}), ("bare", "push"), ("list", ["push"]),
@@ -267,7 +280,7 @@ def check_parser(tmp: Path):
                       ("pull_request_target", {"pull_request_target": None}), ("pull_request", "pull_request"),
                       ("dispatch-and-tag", {"workflow_dispatch": None, "push": {"tags": ["v*"]}})):
         root = tmp / f"unlisted-{label}"
-        toy_workflows(root, [], extra={"auto.yml": {True: on, "jobs": {}}})
+        toy_workflows(root, [], extra={"auto.yml": {"on": on, "jobs": {}}})
         try:
             M.plan(root)
         except M.PlanError as error:
@@ -287,7 +300,8 @@ def check_parser(tmp: Path):
         root = tmp / f"not-gated-{name}"
         shutil.copytree(real_wf, root / M.WORKFLOW_DIR)
         data = yaml.safe_load((root / M.WORKFLOW_DIR / name).read_text())
-        data[True] = change
+        data.pop(True, None)
+        data["on"] = change
         (root / M.WORKFLOW_DIR / name).write_text(yaml.safe_dump(data, sort_keys=False))
         try:
             M.plan(root)
@@ -295,6 +309,68 @@ def check_parser(tmp: Path):
             assert name in str(error) and ("may only run on" in str(error) or "triggers changed" in str(error)), error
         else:
             raise AssertionError(f"a trigger change of {name} was accepted")
+
+    # YAML that Forgejo (YAML 1.2) and PyYAML (1.1) would read differently, or that only serves to blow up: refused.
+    for label, text, needle in (
+            ("alias", "a: &x [1]\nb: *x\n", "aliases are refused"),
+            ("alias bomb", "a: &a [x, x]\nb: &b [*a, *a]\nc: &c [*b, *b]\n", "aliases are refused"),
+            ("duplicate", "on: workflow_dispatch\njobs: {}\njobs: {}\n", "duplicate key"),
+            ("true-key", "true: {push: {branches: [main]}}\njobs: {}\n", "reads as a boolean"),
+            ("yes-key", "on: workflow_dispatch\nyes: 1\n", "reads as a boolean"),
+            ("on-twice", "on: workflow_dispatch\non: push\n", "duplicate key"),
+            ("on-and-quoted", 'on: workflow_dispatch\n"on": {push: {branches: [main]}}\n', "both `on` and"),
+            ("nested duplicate", "on: workflow_dispatch\njobs:\n  j: {runs-on: x}\n  j: {runs-on: y}\n", "duplicate key")):
+        root = tmp / f"strict-{label.replace(' ', '-')}"
+        toy_workflows(root, [])
+        (root / M.WORKFLOW_DIR / "extra.yml").write_text(text)
+        try:
+            M.plan(root)
+        except M.PlanError as error:
+            assert "extra.yml" in str(error) and needle in str(error), (label, error)
+        else:
+            raise AssertionError(f"the parser accepted {label}")
+    assert M.strict_load('on: workflow_dispatch\n"x": "on"\n') == {True: "workflow_dispatch", "x": "on"}
+    hb_bomb = tmp / "h-bomb.yaml"
+    hb_bomb.write_text("paths: &p {a: 1}\ndocuments: *p\n")
+    try:
+        M.harness_config_diff(hb_bomb, hb_bomb)
+    except Exception as error:  # noqa: BLE001
+        assert "aliases are refused" in str(error), error
+    else:
+        raise AssertionError("an alias in harness.yaml was accepted")
+
+    # Workflow files Forgejo may read (recursively, three prefixes, by plain prefix): only top-level regular files of
+    # .forgejo/workflows. On a tree listing (the lead's check) and on a directory (local runs).
+    ok_entries = [("100644", ".forgejo/workflows/validate.yml"), ("100644", "docs/x.md"), ("100644", ".forgejo/README")]
+    assert M.check_workflow_entries(ok_entries) == []
+    for entry, needle in ((("100644", ".forgejo/workflows/sub/evil.yml"), "subdirectory"),
+                          (("120000", ".forgejo/workflows/link.yml"), "mode 120000"),
+                          (("100755", ".forgejo/workflows/x.yml"), "mode 100755"),
+                          (("160000", ".forgejo/workflows/mod"), "mode 160000"),
+                          (("100644", ".gitea/workflows/evil.yml"), "only top-level files"),
+                          (("100644", ".github/workflows/evil.yml"), "only top-level files"),
+                          (("100644", ".forgejo/workflows-x/evil.yml"), "only top-level files"),
+                          (("120000", ".forgejo/workflows"), "only top-level files"),
+                          (("100644", ".github"), "not a directory")):
+        problems = M.check_workflow_entries(ok_entries + [entry])
+        assert len(problems) == 1 and needle in problems[0], (entry, problems)
+    for label, make in (("subdir", lambda r: write_files(r, {".forgejo/workflows/nested/evil.yml": "on: push\njobs: {}\n"})),
+                        ("gitea", lambda r: write_files(r, {".gitea/workflows/evil.yml": "on: push\njobs: {}\n"})),
+                        ("github", lambda r: write_files(r, {".github/workflows/evil.yml": "on: push\njobs: {}\n"})),
+                        ("link", lambda r: (r / M.WORKFLOW_DIR / "link.yml").symlink_to("validate.yml"))):
+        root = tmp / f"tree-{label}"
+        toy_workflows(root, [])
+        make(root)
+        try:
+            M.plan(root)
+        except M.PlanError as error:
+            assert "Forgejo" in str(error) or "subdirectory" in str(error) or "120000" in str(error), (label, error)
+        else:
+            raise AssertionError(f"the parser accepted a workflow tree with {label}")
+    tree_file = tmp / "tree.z"
+    tree_file.write_bytes(b"100644 blob 1111\t.forgejo/workflows/ok.yml\0100644 blob 2222\t.forgejo/workflows/a/b.yml\0")
+    result = run([sys.executable, str(STEPS), "--check-workflow-tree", str(tree_file)], tmp, os.environ, check=False)
+    assert result.returncode == 1 and "a/b.yml" in result.stderr and "subdirectory" in result.stderr, result
 
     # Skips are keyed on the step's sha256: the same name with other text is refused, not skipped or run.
     real = tmp / "real-copy"
@@ -320,8 +396,8 @@ def check_parser(tmp: Path):
     base, cand = tmp / "cmp-base", tmp / "cmp-cand"
     toy_workflows(base, [{"name": "keep", "run": "true"}, {"name": "tests", "run": "pytest"}, {"name": "lint", "run": "a"}])
     toy_workflows(cand, [{"name": "keep", "run": "true"}, {"name": "lint", "run": "b"}])
-    removed, changed, moved = M.compare(M.plan(base), M.plan(cand))
-    assert removed == ["validate.yml: tests"] and changed == ["validate.yml: lint"] and moved == [], (removed, changed)
+    removed, changed, moved, added = M.compare(M.plan(base), M.plan(cand))
+    assert removed == ["validate.yml: tests"] and changed == ["validate.yml: lint"] and moved == added == [], (removed, changed)
     out = tmp / "cmp-out"
     result = run([sys.executable, str(STEPS), "--root", str(cand), "--emit", str(out), "--base-root", str(base)], tmp, os.environ, check=False)
     assert result.returncode == 2 and "REMOVED RUN STEP" in result.stdout and "--accept-removed-steps" in result.stderr, result
@@ -333,15 +409,19 @@ def check_parser(tmp: Path):
     base, cand = tmp / "dup-base", tmp / "dup-cand"
     toy_workflows(base, [{"name": "t", "run": "a"}, {"name": "t", "run": "b"}])
     toy_workflows(cand, [{"name": "t", "run": "a"}])
-    assert M.compare(M.plan(base), M.plan(cand)) == (["validate.yml: t (#2)"], [], [])
+    assert M.compare(M.plan(base), M.plan(cand)) == (["validate.yml: t (#2)"], [], [], [])
     toy_workflows(cand, [{"name": "t", "run": "a"}, {"name": "t", "run": "c"}])
-    assert M.compare(M.plan(base), M.plan(cand)) == ([], ["validate.yml: t (#2)"], [])
+    assert M.compare(M.plan(base), M.plan(cand)) == ([], ["validate.yml: t (#2)"], [], [])
+    toy_workflows(cand, [{"name": "t", "run": "a"}, {"name": "t", "run": "b"}, {"name": "new", "run": "x"}])
+    assert M.compare(M.plan(base), M.plan(cand)) == ([], [], [], ["validate.yml: new"])
+    result = run([sys.executable, str(STEPS), "--root", str(cand), "--list", "--base-root", str(base)], tmp, os.environ)
+    assert "!!! ADDED RUN STEP (the candidate runs it, main does not): validate.yml: new" in result.stdout, result.stdout
     # Order is part of the plan: the same steps in another order are named, not passed silently.
     base, cand = tmp / "ord-base", tmp / "ord-cand"
     toy_workflows(base, [{"name": "build", "run": "a"}, {"name": "test", "run": "b"}, {"name": "scan", "run": "c"}])
     toy_workflows(cand, [{"name": "scan", "run": "c"}, {"name": "build", "run": "a"}, {"name": "test", "run": "b"}])
-    removed, changed, moved = M.compare(M.plan(base), M.plan(cand))
-    assert removed == [] and changed == [] and moved and all("validate.yml: " in m for m in moved), moved
+    removed, changed, moved, added = M.compare(M.plan(base), M.plan(cand))
+    assert removed == [] and changed == [] and added == [] and moved and all("validate.yml: " in m for m in moved), moved
     assert any(m.startswith("validate.yml: scan (was 4., now 2.") for m in moved), moved
     result = run([sys.executable, str(STEPS), "--root", str(cand), "--list", "--base-root", str(base)], tmp, os.environ)
     assert "!!! MOVED RUN STEP (another order than main): validate.yml: scan" in result.stdout, result.stdout
@@ -726,8 +806,9 @@ def check_gate(tmp: Path):
     (tmp / "gitleaks.finds").unlink()
     # The real scanner, when the test has one (MERGE_GATE_TEST_GITLEAKS): a key in the history fails even with the
     # candidate's own .gitleaks.toml allowing it.
-    real_gitleaks = os.environ.get("MERGE_GATE_TEST_GITLEAKS")
+    real_gitleaks = os.environ.get("MERGE_GATE_TEST_GITLEAKS") or shutil.which("gitleaks")  # CI has it on PATH
     if real_gitleaks:
+        assert os.access(real_gitleaks, os.X_OK), f"MERGE_GATE_TEST_GITLEAKS={real_gitleaks} is not an executable"
         real_bin = tmp / "real-gitleaks-bin"
         real_bin.mkdir()
         (real_bin / "gitleaks").symlink_to(real_gitleaks)
@@ -829,6 +910,7 @@ case $mode in
   escape) printf 'evil \\033[2J\\033]0;owned\\007 tail\\r\\n'
           printf 'merge-gate: PASS sha=%s tree=%s ran=1 skipped=0 total=1 tools=unverified base=%s plan=lead\\033[8m\\n' "$sha" "$tree" "$MERGE_GATE_BASE"
           pass "$sha" "$tree" ;;
+  flood) head -c 3000000 /dev/zero | tr '\\0' x | fold -w 1000; pass "$sha" "$tree" ;;
   maps) index; [ -z "$(git -C "$w" status --porcelain)" ] && pass "$sha" "$tree" || patch ;;
   maps-mode) chmod +x "$w/docs/knowledge-map.md"; patch ;;
   maps-link) ln -sfn ../../../.bashrc "$w/docs/hubs/link.md"; patch ;;
@@ -881,6 +963,17 @@ T=$(dirname "$(dirname "$(dirname "$(dirname "$HOME")")")")
 printf '%s\\n' "$@" > "$T/gitleaks.argv"
 [ ! -e "$T/gitleaks.finds" ]
 """
+GETENT_STUB = """\
+#!/usr/bin/env bash
+# Stub getent: the configured homelab host resolves to documentation addresses (twice, as getent ahosts does).
+if [ "$1" = ahosts ]; then
+  [ -e "$GETENT_FAIL" ] && exit 2
+  [ "$2" = git.doku-lab.net ] || exit 2
+  printf '192.0.2.31      STREAM %s\\n192.0.2.31      DGRAM\\n2001:db8::31    STREAM\\n' "$2"
+  exit 0
+fi
+exec /usr/bin/getent "$@"
+"""
 PGREP_STUB = """\
 #!/usr/bin/env bash
 # Stub pgrep: the gate account is idle unless the test says otherwise.
@@ -899,7 +992,7 @@ def setup_integration(tmp: Path, files: dict):
     env = toy_env(tmp)
     stubs = tmp / "stubs"
     stubs.mkdir()
-    for name, text in (("sudo", SUDO_STUB), ("pgrep", PGREP_STUB), ("systemd-run", SYSTEMD_RUN_STUB)):
+    for name, text in (("sudo", SUDO_STUB), ("pgrep", PGREP_STUB), ("systemd-run", SYSTEMD_RUN_STUB), ("getent", GETENT_STUB)):
         (stubs / name).write_text(text)
         (stubs / name).chmod(0o755)
     group = grp.getgrgid(os.getgid()).gr_name
@@ -911,7 +1004,7 @@ def setup_integration(tmp: Path, files: dict):
     gate_bin.mkdir()
     (gate_bin / "gitleaks").write_text(GITLEAKS_STUB)
     (gate_bin / "gitleaks").chmod(0o755)
-    env.update(PATH=f"{stubs}:{env['PATH']}", MERGE_GATE_PATH=f"{gate_bin}:/usr/bin:/bin", SUDO_LOG=str(tmp / "sudo.log"), PGREP_BUSY=str(tmp / "pgrep.busy"),
+    env.update(PATH=f"{stubs}:{env['PATH']}", MERGE_GATE_PATH=f"{gate_bin}:/usr/bin:/bin", SUDO_LOG=str(tmp / "sudo.log"), PGREP_BUSY=str(tmp / "pgrep.busy"), GETENT_FAIL=str(tmp / "getent.fail"),
                SYSTEMD_RUN_ARGV=str(tmp / "systemd-run.argv"), MERGE_GATE_USER=getpass.getuser(),
                MERGE_GATE_GROUP=group, MERGE_GATE_ROOT=str(gate_root), MERGE_GATE_TOOLS="none",
                MERGE_GATE_STRAY_ROOTS=str(tmp / "stray"))
@@ -979,7 +1072,12 @@ def expected_unit_argv(env, run_dir, code_dir, base, sha, mode):
             "-p", f"User={user}", "-p", f"Group={group}",
             "-p", "PrivateTmp=yes", "-p", "PrivateDevices=yes", "-p", "NoNewPrivileges=yes", "-p", "RestrictSUIDSGID=yes",
             "-p", "RemoveIPC=yes", "-p", "ProtectSystem=strict", "-p", "ProtectHome=yes",
-            "-p", "ProtectProc=invisible", "-p", "ProcSubset=pid", "-p", "InaccessiblePaths=-/run/dbus",
+            "-p", "ProtectProc=invisible", "-p", "ProcSubset=pid",
+            *[a for path in M.GATE_NETWORK["inaccessible"] for a in ("-p", f"InaccessiblePaths={path}")],
+            *(["-p", "PrivateNetwork=yes", "-p", "RestrictAddressFamilies=AF_UNIX"] if mode == "checks" else
+              ["-p", f"IPAddressDeny={' '.join(M.GATE_NETWORK['deny'])}",
+               "-p", "IPAddressAllow=127.0.0.53/32 192.0.2.31/32 2001:db8::31/128",
+               "-p", "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK"]),
             "-p", f"ReadWritePaths={run_dir}",
             "-p", "KillMode=control-group", "-p", "RuntimeMaxSec=2h", "-p", "MemoryMax=8G", "-p", "TasksMax=4096",
             "-p", "UMask=0077", "-p", f"WorkingDirectory={run_dir}",
@@ -1111,6 +1209,18 @@ def check_integration(tmp: Path):
     git(lead, env, "reset", "-q", "--hard", start)
     (stamps / f"{sha}.ok").unlink()
 
+    # Output past the cap is cut with a marker; a PASS line past it does not count.
+    mode.write_text("flood")
+    rc, out = integrate(lead, dict(env, MERGE_GATE_OUTPUT_MAX_MIB="1"), "task/one")
+    nothing_moved(rc, out, "exited 0 without a PASS line naming")
+    assert f"lead-integrate: [unit output cut after {1024 * 1024} bytes]" in out and len(out) < 1500000, len(out)
+    mode.write_text("pass")
+    # The homelab host the steps need does not resolve: refused before the steps unit.
+    (tmp / "getent.fail").write_text("")
+    rc, out = integrate(lead, env, "task/one")
+    nothing_moved(rc, out, "cannot resolve git.doku-lab.net")
+    (tmp / "getent.fail").unlink()
+
     # Something still runs as the gate account, or it left a file anywhere: refused before any gate.
     calls_before = units()
     (tmp / "pgrep.busy").write_text("")
@@ -1218,6 +1328,13 @@ def check_integration(tmp: Path):
     assert rc == 0 and "!!! MOVED RUN STEP (another order than main): validate.yml: third" in out, out
     before = origin_main()
     assert any(line.startswith("moved_step=validate.yml: third") for line in (stamps / f"{before}.ok").read_text().splitlines())
+    # Added steps: shown and stamped.
+    added = moved.replace("      - name: third\n", "      - name: brand new\n        run: echo new\n      - name: third\n", 1)
+    worker_branch(lead, env, "task/added", {"feature-7.txt": "seven\n", ".forgejo/workflows/validate.yml": added})
+    rc, out = integrate(lead, env, "task/added")
+    assert rc == 0 and "!!! ADDED RUN STEP (the candidate runs it, main does not): validate.yml: brand new" in out, out
+    before = origin_main()
+    assert "added_step=validate.yml: brand new" in (stamps / f"{before}.ok").read_text().splitlines()
 
     # Stale generated docs: main's harness indexes in the gate; the patch is applied, committed, gated again.
     worker_branch(lead, env, "task/maps", {"feature-2.txt": "two\n",
@@ -1229,7 +1346,7 @@ def check_integration(tmp: Path):
     assert {c[5] for c in gate_calls(tmp)[calls_before:]} == {"main"}, "main's harness, not the candidate's"
     merged = origin_main()
     assert git(lead, env, "show", f"{merged}:docs/knowledge-map.md").split() == [
-        "feature-0.txt", "feature-1.txt", "feature-2.txt", "feature-8.txt", "feature-9.txt"]
+        "feature-0.txt", "feature-1.txt", "feature-2.txt", "feature-7.txt", "feature-8.txt", "feature-9.txt"]
     assert len(git(lead, env, "rev-list", "--parents", "-n1", merged).split()) == 3, "still one merge commit"
     assert re.search(r"^ +docs/knowledge-map.md \| +\d+ \++$", out, re.M), out
     assert any(re.fullmatch(r"maps_patch=docs/knowledge-map.md \| +\d+ \++", line) for line in
@@ -1290,6 +1407,39 @@ def check_integration(tmp: Path):
         worker_branch(lead, env, name, {f".forgejo/workflows/{trigger}.yml": f"on: {trigger}\njobs: {{}}\n"})
         rc, out = integrate(lead, env, name, "--accept-gate-change")
         nothing_moved(rc, out, "may only have workflow_dispatch")
+    # Workflow files Forgejo would read but the gate cannot check: refused outright, before any unit, even accepted.
+    for name, files in (("task/wf-subdir", {".forgejo/workflows/nested/evil.yml": "on: push\njobs: {}\n"}),
+                        ("task/wf-github", {".github/workflows/evil.yml": "on: push\njobs: {}\n"}),
+                        ("task/wf-prefix", {".forgejo/workflows2/evil.yml": "on: push\njobs: {}\n"})):
+        worker_branch(lead, env, name, files)
+        calls_before = units()
+        rc, out = integrate(lead, env, name, "--accept-gate-change")
+        nothing_moved(rc, out, "workflow files Forgejo may read that the gate cannot check")
+        assert units() == calls_before and next(iter(files)) in out, out
+    # An inline gitleaks:allow added by the candidate is a gate change: named, refused without the flag, stamped.
+    worker_branch(lead, env, "task/allow", {"notes.txt": "token = abc  # gitleaks:allow\n"})
+    rc, out = integrate(lead, env, "task/allow")
+    nothing_moved(rc, out, "refused: the candidate touches the gate")
+    assert "!!! the candidate adds gitleaks:allow in: notes.txt" in out, out
+    worker_branch(lead, env, "task/ignore", {".gitleaksignore": "main-ignore-entry\nanother\n"})
+    rc, out = integrate(lead, env, "task/ignore")
+    nothing_moved(rc, out, "THE GATE ITSELF CHANGED in this candidate: .gitleaksignore")
+    rc, out = integrate(lead, env, "task/allow", "--accept-gate-change")
+    assert rc == 0, out
+    before = origin_main()
+    assert "gitleaks_allow=notes.txt" in (stamps / f"{before}.ok").read_text().splitlines()
+    # Candidate-derived names reach the terminal and the stamp without their control characters.
+    evil_name = "evil\x1b]0;owned\x07\x1b[2J.yml"
+    worker_branch(lead, env, "task/evil-name", {f".forgejo/workflows/{evil_name}": "on: workflow_dispatch\njobs: {}\n"})
+    rc, out = integrate(lead, env, "task/evil-name")
+    nothing_moved(rc, out, "refused: the candidate touches the gate")
+    assert "evil]0;owned[2J.yml(added)" in out and "\x1b" not in out and "\x07" not in out, repr(out)
+    rc, out = integrate(lead, env, "task/evil-name", "--accept-gate-change")
+    assert rc == 0 and "\x1b" not in out, repr(out)
+    before = origin_main()
+    stamp_text = (stamps / f"{before}.ok").read_text()
+    assert "evil]0;owned[2J.yml(added)" in stamp_text and not re.search(r"[\x00-\x08\x0b-\x1f\x7f]", stamp_text), repr(stamp_text)
+
     # harness.yaml pointing the harness elsewhere, or gone: named, and refused.
     escape = TOY_HARNESS["harness.yaml"].replace("docs/knowledge-map.md", "../../../.bashrc")
     worker_branch(lead, env, "task/harness-escape", {"harness.yaml": escape})
@@ -1513,7 +1663,10 @@ def check_default_goal_and_docs():
                    "--no-verify", "branch protection", "/srv/merge-gate", "systemd-run", "RestrictSUIDSGID=yes",
                    "harness docs index", "agent-worker.sh configs", "ProtectProc=invisible", "CHECKS-PASS",
                    "it does not prove a hostile candidate harmless", "MOVED RUN STEP", "at.allow", "bundle create",
-                   "git apply --numstat -z", "an unlisted workflow may only have `workflow_dispatch`"):
+                   "git apply --numstat -z", "an unlisted workflow may only have `workflow_dispatch`",
+                   "PrivateNetwork=yes", "IPAddressDeny=", "What stays reachable from the steps:", "ADDED RUN STEP",
+                   "Running git interactively as the lead inside a worker clone is unsafe", "transfer.fsckObjects=true",
+                   "gitleaks:allow", "**recursively**"):
         assert needle in guide, needle
     for script in (GATE, INTEGRATE, HOOK, INSTALL_HOOKS):
         subprocess.run(["bash", "-n", str(script)], check=True)

@@ -319,6 +319,9 @@ jobs:
       - name: Test the merge gate, the lead's integration path, the pre-push hook and Make's default goal offline
         run: .venv/bin/python tests/merge-gate.py
 
+      - name: Test the worker helper (clone preparation, bundle fetch, clone configs) offline
+        run: .venv/bin/python tests/agent-worker.py
+
       - name: Parse configuration and check script syntax
         run: .venv/bin/python scripts/check-quality.py
 
