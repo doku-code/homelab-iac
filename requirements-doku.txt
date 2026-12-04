@@ -3,9 +3,13 @@
 # from any index it is given, so a squatted name on pypi.org could win (dependency confusion).
 # Install: pip install --require-hashes --no-deps -r requirements-doku.txt   (make setup-controller does this)
 # Upgrade: change the version, replace both hashes with the ones the registry's simple page lists for the new
-# wheel and sdist (check them against the release), run tests/secrets.py.
+# wheel and sdist (check them against the release), run tests/secrets.py and tests/netbox-equivalence.py.
 --index-url https://git.doku-lab.net/api/packages/doku-automation/pypi/simple/
 
 doku-secrets==0.1.0 \
     --hash=sha256:cd72f087ef1e2a45f5729dd7099e5b3dc455b109dd176c26c52cf5286bc36f04 \
     --hash=sha256:e519127c427445734b4269d1a0b21478d20528b3cd956ac57c46d23e4144083c
+
+doku-netbox==0.2.0 \
+    --hash=sha256:6e14892d504d69053c2e239f8538282edf304fb5d13d9f89facabc4c6862a86d \
+    --hash=sha256:b5d1fde7d3bbdb00b3c7a2d9488dbb1ea51a490d421a74da7bf01b66727f6b45
