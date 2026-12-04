@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# homelab-iac merge-gate stamp hook (installed by make install-hooks from origin/main; advisory: --no-verify skips it).
 # pre-push: refuse a push that updates refs/heads/main unless the pushed commit passed the merge gate (TASK-064).
 #
 # scripts/lead-integrate.sh writes .local/merge-gate/<sha>.ok after scripts/merge-gate.sh passed on that exact
