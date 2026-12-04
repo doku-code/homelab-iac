@@ -3314,6 +3314,7 @@
         "scripts/lead-integrate.sh",
         "scripts/merge-gate.sh",
         "scripts/merge-gate-steps.py",
+        "scripts/install-hooks.sh",
         ".githooks/pre-push"
       ],
       "last_verified": "2026-12-04",
@@ -3365,6 +3366,7 @@
           "scripts/lead-integrate.sh",
           "scripts/merge-gate.sh",
           "scripts/merge-gate-steps.py",
+          "scripts/install-hooks.sh",
           ".githooks/pre-push"
         ]
       },

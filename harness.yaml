@@ -27,7 +27,7 @@ verification:
     detected: false
     verified: false
     description: The complete CI suite (every run step of validate.yml and harness-docs-validate.yml) on one
-      commit in a clean checkout, as claude-worker; scripts/lead-integrate.sh runs it before main moves
+      commit in a clean checkout; scripts/lead-integrate.sh runs main's trusted copy as claude-gate before main moves
   - name: harness-check
     run: .venv/bin/harness check
     detected: false

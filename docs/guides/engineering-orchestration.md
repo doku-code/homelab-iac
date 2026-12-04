@@ -10,7 +10,7 @@ updated: 2026-12-04
 last_verified: 2026-12-04
 tags: [guide, agents, orchestration, claude-code]
 topics: [orchestration, delegation, subagents, background-sessions, worktrees, backlog, session-recovery]
-source_paths: [CLAUDE.md, .claude/settings.json, .claude/worker-settings.json, scripts/agent-worker.sh, ansible/roles/agent_worker, scripts/program-board.py, scripts/lead-integrate.sh, scripts/merge-gate.sh, scripts/merge-gate-steps.py, .githooks/pre-push]
+source_paths: [CLAUDE.md, .claude/settings.json, .claude/worker-settings.json, scripts/agent-worker.sh, ansible/roles/agent_worker, scripts/program-board.py, scripts/lead-integrate.sh, scripts/merge-gate.sh, scripts/merge-gate-steps.py, scripts/install-hooks.sh, .githooks/pre-push]
 related: [M016, TASK-047, TASK-048, TASK-064, GUIDE-handoff, ADR-021, ARCH-dokulab-program]
 ---
 
@@ -117,49 +117,92 @@ results, open points). It names the commit convention: Conventional Commits, no 
 
 ## Integrating a change
 
-`scripts/lead-integrate.sh <worker-ref|branch> [--message M] [--no-push]`, run in `~/homelab-iac` on `main`, is the
-lead's only path to `main` in homelab-iac
-([TASK-064](../../tasks/TASK-064-enforced-pre-merge-validation-of-homelab-iac-merge-candidate.md)). It stops at the first failure, before `main` moves:
+`scripts/lead-integrate.sh <worker-ref|branch> [--message M] [--no-push] [--accept-gate-change]
+[--accept-removed-steps]`, run in `~/homelab-iac` on `main`, is the lead's only path to `main` in homelab-iac
+([TASK-064](../../tasks/TASK-064-enforced-pre-merge-validation-of-homelab-iac-merge-candidate.md)). It stops at the
+first failure, before `main` moves:
 
 1. A fresh worktree under `.local/integrate/` from the current `origin/main`; `git merge --no-ff` of the ref. A
-   conflict stops it and leaves the worktree for the lead to resolve (then run it again on the resolved branch).
-2. `harness docs index` and `make docs-maps` in the worktree; what they regenerate is folded into the merge commit.
-3. The merge commit is published to the group-readable bare repository `/srv/agent-work/.lead.git`
-   (`gate/<sha>`) and gated there as `claude-worker` (`sudo -n -u claude-worker`), output in
-   `.local/merge-gate/<sha>.log`. The gate code is the **trusted copy from `origin/main`**
-   (`scripts/merge-gate.sh` and `scripts/merge-gate-steps.py`, copied into a temporary directory under
-   `/srv/agent-work`): a candidate is never validated only by its own gate. The steps still come from the
-   candidate's own workflow YAML, because the tests change with the candidate. When the candidate changes
-   `scripts/merge-gate*`, `.githooks/` or `scripts/lead-integrate.sh`, the output says THE GATE ITSELF CHANGED,
-   main's gate runs first and the candidate's second, and both must pass. Bootstrap only: while `origin/main` has
-   no gate (the integration that introduces it), the candidate's gate runs with a warning and the stamp records
-   `gate=bootstrap`.
-4. Only on PASS: the stamp `.local/merge-gate/<sha>.ok` (sha, tree, the gates' summary lines), a fast-forward of
-   `main`, and `git push origin main` (with `--no-push`, the push is left to the lead; the stamp still covers it).
+   conflict stops it and leaves the worktree for the lead. No hook of the candidate ever runs: every git command
+   on the candidate runs with `core.hooksPath=/dev/null`.
+2. A candidate that touches the gate (`scripts/merge-gate*`, `scripts/lead-integrate.sh`,
+   `scripts/install-hooks.sh`, `.githooks/`, the Makefile's `install-hooks` target) is refused unless
+   `--accept-gate-change`; then main's gate runs first and the candidate's second, and both must pass.
+3. `harness docs index` (the lead's own venv). What it writes must lie in the generated-docs allowlist
+   (`docs/home.md`, `docs/hubs/*`, `docs/knowledge-map.*`, `docs/dashboard.md`) and is folded into the merge commit.
+   Candidate code never runs as the lead: `make docs-maps` runs inside the gate.
+4. The merge commit is pushed to `/srv/merge-gate/candidates.git` and gated by **main's trusted copy** of
+   `scripts/merge-gate.sh` and `scripts/merge-gate-steps.py`, copied into `/srv/merge-gate/code.*` (lead-owned, group
+   `claude-gate`, 2750, files 0640, checked with `stat` right before the run, never through a link), as the dedicated
+   account **`claude-gate`**:
+   `sudo -n -u claude-gate env -i PATH=/usr/bin:/bin HOME=<fresh per run> LANG=C.UTF-8 TMPDIR=... MERGE_GATE_...=...
+   /bin/bash --noprofile --norc <code>/merge-gate.sh`. Every `MERGE_GATE_*` option is on that command line; no
+   profile, rc file, exported function or `PYTHONPATH` reaches it. `pkill -KILL -u claude-gate` runs before and after
+   each gate, and the gate refuses to start while any process of the account remains. The run's HOME is removed
+   after a pass and kept (readable as `claude-gate`) after a failure.
+5. Stale docs maps end the gate with exit 3 and a patch (`.local/merge-gate/<sha>.maps.patch`); it is applied only
+   when every path is in the allowlist and it creates, links or re-modes nothing, committed into the merge, and the
+   candidate is gated again.
+6. Only on PASS (a line naming that sha, tree and base, with `tools=verified`): the stamp `.local/merge-gate/<sha>.ok`
+   (sha, tree, the gates' summary lines), a fast-forward of `main`, and `git push origin main` (with `--no-push` the
+   push is left to the lead; the stamp still covers it). While `origin/main` has no gate yet (the integration that
+   introduces it), the candidate's gate runs with a warning and the stamp records `gate=bootstrap`.
 
-The gate (`scripts/merge-gate.sh <git-dir> <ref>`) checks out the exact commit with its full history in a fresh
-directory, prints its sha and tree, and runs **every** `run:` step of `validate.yml` and then of
-`harness-docs-validate.yml`, in order, as `scripts/merge-gate-steps.py` derives them from the YAML: the gate cannot
-drift from CI, and a test that another change broke fails here, not on `main`. The only steps it does not run set up
-the CI machine (checkout, tool installation); each is listed in `SKIPS` with its reason and the tools that must be
-on `PATH` instead (gitleaks from `/srv/agent-work/.gitleaks`, Compose v2, terraform, tofu, kubectl, Python 3.14 as
-`MERGE_GATE_CONTROLLER_PYTHON`). A step condition, an expression or an unknown action is an error, never a silent
-skip; `tests/merge-gate.py` checks the table against the real workflows. A failing step ends the gate:
+**The gate** (`scripts/merge-gate.sh <git-dir> <ref>`) checks out the exact commit with its full history in a fresh
+directory, prints its sha and tree, verifies its tools, and runs **every** `run:` step of `validate.yml` and then of
+`harness-docs-validate.yml`, in order, as the parser beside it derives them from the candidate's YAML, plus
+`make docs-maps` right after the controller environment exists. It also plans the base (`origin/main`) with the same
+parser: a run step the candidate removes is printed as `REMOVED RUN STEP` and refused without
+`--accept-removed-steps`; changed steps are listed. It refuses an unlisted workflow that runs on a push, step
+conditions, expressions, unknown actions, workflow `defaults:`, a plan in which nothing ran, and
+`ran + skipped != total`. The only steps it does not run set up the CI machine; each is listed in `SKIPS` keyed on its
+name and the sha256 of its text (`run`/`uses`, `env`, `with`), so an edited install step is refused until the
+trusted table is reviewed. A failing step ends the gate:
 
 ```text
-merge-gate: FAIL step 4/8 validate.yml: breaks on purpose (exit 3, 0s)
+merge-gate: FAIL step 5/8 validate.yml: breaks on purpose (exit 3, 0s)
 merge-gate: --- last 40 lines of its output ---
   | context-line
   | boom-on-stderr
-merge-gate: --- end of output; full log: <work>/logs/004.log ---
+merge-gate: --- end of output; full log: <work>/logs/005.log ---
 merge-gate: candidate <sha> tree <tree> NOT validated; work directory kept: <work>
 ```
 
-`make install-hooks` links `.githooks/pre-push` into the checkout's hooks directory (the lead installs it; it
-coexists with `harness hooks install`). It refuses a push that updates `refs/heads/main` unless the pushed sha has
-a stamp whose `tree=` equals the commit's tree. `MERGE_GATE_BYPASS='<reason>' git push ...` overrides it for an
-emergency only: the push is printed as bypassed and logged with the reason in `.local/merge-gate/bypass.log`;
-record the reason in the task and run the gate on that commit afterwards.
+**The gate's environment** (`ansible/roles/agent_worker`, `tasks/merge_gate.yml`): the system account `claude-gate`
+(own group only, not in `agent-work`, no sudo, password locked, no login shell, no cron or at); its home
+`/var/lib/claude-gate` is root-owned and read-only to it, with per-run homes under `runs/`. The lead reaches it through
+its own operator sudo right, as it reaches `claude-worker`; the role grants no sudo right and proves the lead can.
+Tools come from `/opt/merge-gate-tools` (root-owned), downloaded with the CI pins (gitleaks 8.30.1, Compose 2.39.4
+standalone, terraform 1.16.1, tofu 1.13.9, kubectl 1.35.8, Python 3.14.0); before any step the gate checks every
+archive against its sha256 and every installed file against the archive's content (`TOOLS` in the parser;
+`tests/merge-gate.py` keeps it, the role and `validate.yml` in step). `/srv/agent-work` is 3770 (sticky): a worker
+cannot rename or replace what the lead owns there. The bare repository for verifying a worker's result moves from
+`/srv/agent-work/.lead.git` to `/srv/agent-review/` (lead-owned, group `agent-work`, 2750): workers read it, only
+the lead writes it.
+
+Apply the role on the workstation, check mode first, then for real, then probe:
+
+```bash
+make agent-worker-configure AGENT_WORKER_CONFIGURE_APPROVED=yes AGENT_WORKER_ARGS=--check   # diff only
+make agent-worker-configure AGENT_WORKER_CONFIGURE_APPROVED=yes
+make agent-worker-probe
+sudo -n -u claude-gate /usr/bin/true && id claude-gate   # one group, claude-gate
+git init -q --bare --shared=0640 /srv/agent-review/lead.git   # then re-point worker verification there
+```
+
+Check mode lists the account, directories and downloads; it skips unpacking, the group and sudo assertions, and
+the lead's sudo proof, which need the real run. Log in again afterwards: `lead-integrate.sh` refuses to run until
+the lead's session is in group `claude-gate`.
+
+**The hook.** `make install-hooks` installs a 0755 copy of `origin/main:.githooks/pre-push` into the checkout's
+hooks directory (re-run it after a reviewed change of the hook reaches `origin/main`); it coexists with
+`harness hooks install`. It refuses a push that updates or deletes `refs/heads/main` unless the pushed sha has a
+stamp whose `tree=` equals the commit's tree, also from a worktree. `MERGE_GATE_BYPASS='<reason>' git push ...`
+overrides it for an emergency only: the push is printed as bypassed and logged with the reason in
+`.local/merge-gate/bypass.log`; record the reason in the task and gate that commit afterwards. The hook is
+**advisory**: `git push --no-verify` or a force push from any other clone skips it. The backstop is Forgejo branch
+protection on `main`.
+
 ## Session recovery
 
 At the start of a resumed lead session (after compaction, a usage limit, a terminal or VM restart):
