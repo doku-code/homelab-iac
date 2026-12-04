@@ -1,0 +1,1268 @@
+{
+ "cables/apply-heard-and-stated": {
+  "operations": {
+   "lines in common, other order": true,
+   "only after": [
+    "create  custom field lease_expires",
+    "create  custom field lease_id",
+    "create  custom field lease_owner",
+    "create  lease slot lab-disp-01 address",
+    "create  lease slot lab-disp-02 address",
+    "create  lease slot lab-disp-03 address",
+    "create  lease slot lab-disp-04 address",
+    "create  tag disposable",
+    "update  device pve-core port nic0: primary hardware address",
+    "update  device pve-core port wlo1: primary hardware address",
+    "update  lxc ts-router-01 (doku-lab 306) interface net0: primary hardware address",
+    "update  lxc ts-router-02 (doku-lab 307) interface net0: primary hardware address",
+    "update  qemu scratch (doku-lab 999) interface net0: primary hardware address",
+    "update  vm dns-01 interface net0: primary hardware address",
+    "update  vm k3s-server-01 interface net0: primary hardware address"
+   ],
+   "only before": []
+  },
+  "review": {
+   "lines in common, other order": true,
+   "only after": [
+    "cable pve-core nic0 - switch 5: one of the two ports already has another cable; not changed"
+   ],
+   "only before": [
+    "cable pve-core nic0 - switch 5: one of the two ports already has another cable in NetBox; not changed"
+   ]
+  }
+ },
+ "cables/plan-after-apply": {
+  "review": {
+   "lines in common, other order": true,
+   "only after": [
+    "cable pve-core nic0 - switch 5: one of the two ports already has another cable; not changed"
+   ],
+   "only before": [
+    "cable pve-core nic0 - switch 5: one of the two ports already has another cable in NetBox; not changed"
+   ]
+  }
+ },
+ "cables/state": {
+  "extras/custom-fields": {
+   "only after": [
+    "{\"description\": \"The infrastructure code that defines the machine\", \"id\": \"extras/custom-fields[defined_in]\", \"label\": \"Defined in\", \"name\": \"defined_in\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"url\"}",
+    "{\"description\": \"The lease holding this slot (doku-netbox lease); empty while the slot is free\", \"id\": \"extras/custom-fields[lease_id]\", \"label\": \"Lease ID\", \"name\": \"lease_id\", \"object_types\": [\"ipam.ipaddress\", \"virtualization.virtualmachine\"], \"type\": \"text\"}",
+    "{\"description\": \"When the lease of this slot ends (ISO 8601, UTC); empty while the slot is free\", \"id\": \"extras/custom-fields[lease_expires]\", \"label\": \"Lease expires\", \"name\": \"lease_expires\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"text\"}",
+    "{\"description\": \"Who holds the lease of this slot; empty while the slot is free\", \"id\": \"extras/custom-fields[lease_owner]\", \"label\": \"Lease owner\", \"name\": \"lease_owner\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"text\"}"
+   ],
+   "only before": [
+    "{\"description\": \"The OpenTofu root of this repository that defines the machine\", \"id\": \"extras/custom-fields[defined_in]\", \"label\": \"Defined in\", \"name\": \"defined_in\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"url\"}"
+   ]
+  },
+  "extras/tags": {
+   "only after": [
+    "{\"color\": \"b0bec5\", \"description\": \"Lease slot of the disposable-VM workflow: claimed and released by doku-netbox lease\", \"id\": \"extras/tags[disposable]\", \"name\": \"Disposable\", \"slug\": \"disposable\"}"
+   ],
+   "only before": []
+  },
+  "ipam/ip-addresses": {
+   "only after": [
+    "{\"address\": \"192.168.0.241/24\", \"description\": \"Lease slot lab-disp-01 (VMID 901)\", \"id\": \"ipam/ip-addresses[192.168.0.241/24]\", \"status\": \"reserved\"}",
+    "{\"address\": \"192.168.0.242/24\", \"description\": \"Lease slot lab-disp-02 (VMID 902)\", \"id\": \"ipam/ip-addresses[192.168.0.242/24]\", \"status\": \"reserved\"}",
+    "{\"address\": \"192.168.0.243/24\", \"description\": \"Lease slot lab-disp-03 (VMID 903)\", \"id\": \"ipam/ip-addresses[192.168.0.243/24]\", \"status\": \"reserved\"}",
+    "{\"address\": \"192.168.0.244/24\", \"description\": \"Lease slot lab-disp-04 (VMID 904)\", \"id\": \"ipam/ip-addresses[192.168.0.244/24]\", \"status\": \"reserved\"}"
+   ],
+   "only before": []
+  }
+ },
+ "command/apply": {
+  "stdout": {
+   "lines in common, other order": true,
+   "only after": [
+    "applied: 265 created, 21 updated, 0 already as planned, nothing deleted",
+    "created    dcim/cables #260  [cable pve-core nic0 - switch 8]",
+    "created    dcim/cables #261  [cable access-point eth0 - switch 3]",
+    "created    dcim/cables #262  [cable pfsense lan - switch 1]",
+    "created    dcim/cables #263  [cable truenas enp1s0 - switch 14]",
+    "created    dcim/device-roles #13  [role hypervisor]",
+    "created    dcim/device-roles #14  [role router]",
+    "created    dcim/device-roles #15  [role switch]",
+    "created    dcim/device-roles #16  [role access-point]",
+    "created    dcim/device-roles #17  [role nas]",
+    "created    dcim/device-roles #18  [role backup-server]",
+    "created    dcim/device-roles #19  [role k3s-server]",
+    "created    dcim/device-roles #20  [role postgresql]",
+    "created    dcim/device-roles #21  [role storage]",
+    "created    dcim/device-roles #22  [role dns]",
+    "created    dcim/device-roles #23  [role edge]",
+    "created    dcim/device-roles #24  [role secrets]",
+    "created    dcim/device-roles #25  [role vault]",
+    "created    dcim/device-roles #26  [role identity]",
+    "created    dcim/device-roles #27  [role observability]",
+    "created    dcim/device-roles #28  [role media]",
+    "created    dcim/device-roles #29  [role home-assistant]",
+    "created    dcim/device-roles #30  [role deploy-runner]",
+    "created    dcim/device-roles #31  [role ci-runner]",
+    "created    dcim/device-roles #32  [role admin-workstation]",
+    "created    dcim/device-roles #33  [role legacy-service]",
+    "created    dcim/device-roles #34  [role tailscale-router]",
+    "created    dcim/device-roles #35  [role desktop]",
+    "created    dcim/device-roles #36  [role template]",
+    "created    dcim/device-roles #37  [role disposable]",
+    "created    dcim/device-types #101  [device type origimagic-nebula-series]",
+    "created    dcim/device-types #105  [device type custom-ryzen-9-9950x3d-tower]",
+    "created    dcim/device-types #111  [device type custom-asrock-n100m-nas]",
+    "created    dcim/device-types #115  [device type qnap-qsw-m3216r-8s8t]",
+    "created    dcim/device-types #134  [device type tp-link-eap720]",
+    "created    dcim/device-types #138  [device type lenovo-thinkcentre-m75q-gen-2]",
+    "created    dcim/device-types #91  [device type lenovo-thinkcentre-m90q]",
+    "created    dcim/device-types #93  [device type lenovo-thinkstation-p350-tiny]",
+    "created    dcim/device-types #97  [device type beelink-mini-s]",
+    "created    dcim/devices #142  [device pve-management]",
+    "created    dcim/devices #146  [device pve-core]",
+    "created    dcim/devices #154  [device pve-infra]",
+    "created    dcim/devices #159  [device pve-lab]",
+    "created    dcim/devices #164  [device pve-compute]",
+    "created    dcim/devices #172  [device pfsense]",
+    "created    dcim/devices #177  [device switch]",
+    "created    dcim/devices #198  [device access-point]",
+    "created    dcim/devices #204  [device truenas]",
+    "created    dcim/interface-templates #102  [device type origimagic-nebula-series port nic0]",
+    "created    dcim/interface-templates #103  [device type origimagic-nebula-series port wlp3s0]",
+    "created    dcim/interface-templates #106  [device type custom-ryzen-9-9950x3d-tower port enp1s0f0np0]",
+    "created    dcim/interface-templates #107  [device type custom-ryzen-9-9950x3d-tower port enp1s0f1np1]",
+    "created    dcim/interface-templates #108  [device type custom-ryzen-9-9950x3d-tower port nic0]",
+    "created    dcim/interface-templates #109  [device type custom-ryzen-9-9950x3d-tower port nic1]",
+    "created    dcim/interface-templates #110  [device type custom-ryzen-9-9950x3d-tower port wlp9s0]",
+    "created    dcim/interface-templates #112  [device type custom-asrock-n100m-nas port enp1s0]",
+    "created    dcim/interface-templates #113  [device type custom-asrock-n100m-nas port enp3s0]",
+    "created    dcim/interface-templates #116  [device type qnap-qsw-m3216r-8s8t port 1]",
+    "created    dcim/interface-templates #117  [device type qnap-qsw-m3216r-8s8t port 2]",
+    "created    dcim/interface-templates #118  [device type qnap-qsw-m3216r-8s8t port 3]",
+    "created    dcim/interface-templates #119  [device type qnap-qsw-m3216r-8s8t port 4]",
+    "created    dcim/interface-templates #120  [device type qnap-qsw-m3216r-8s8t port 5]",
+    "created    dcim/interface-templates #121  [device type qnap-qsw-m3216r-8s8t port 6]",
+    "created    dcim/interface-templates #122  [device type qnap-qsw-m3216r-8s8t port 7]",
+    "created    dcim/interface-templates #123  [device type qnap-qsw-m3216r-8s8t port 8]",
+    "created    dcim/interface-templates #124  [device type qnap-qsw-m3216r-8s8t port 9]",
+    "created    dcim/interface-templates #125  [device type qnap-qsw-m3216r-8s8t port 10]",
+    "created    dcim/interface-templates #126  [device type qnap-qsw-m3216r-8s8t port 11]",
+    "created    dcim/interface-templates #127  [device type qnap-qsw-m3216r-8s8t port 12]",
+    "created    dcim/interface-templates #128  [device type qnap-qsw-m3216r-8s8t port 13]",
+    "created    dcim/interface-templates #129  [device type qnap-qsw-m3216r-8s8t port 14]",
+    "created    dcim/interface-templates #130  [device type qnap-qsw-m3216r-8s8t port 15]",
+    "created    dcim/interface-templates #131  [device type qnap-qsw-m3216r-8s8t port 16]",
+    "created    dcim/interface-templates #132  [device type qnap-qsw-m3216r-8s8t port mgmt]",
+    "created    dcim/interface-templates #135  [device type tp-link-eap720 port eth0]",
+    "created    dcim/interface-templates #136  [device type tp-link-eap720 port wlan0]",
+    "created    dcim/interface-templates #137  [device type tp-link-eap720 port wlan1]",
+    "created    dcim/interface-templates #139  [device type lenovo-thinkcentre-m75q-gen-2 port wan]",
+    "created    dcim/interface-templates #140  [device type lenovo-thinkcentre-m75q-gen-2 port lan]",
+    "created    dcim/interface-templates #92  [device type lenovo-thinkcentre-m90q port nic0]",
+    "created    dcim/interface-templates #94  [device type lenovo-thinkstation-p350-tiny port nic0]",
+    "created    dcim/interface-templates #95  [device type lenovo-thinkstation-p350-tiny port wlo1]",
+    "created    dcim/interface-templates #98  [device type beelink-mini-s port nic0]",
+    "created    dcim/interface-templates #99  [device type beelink-mini-s port wlp1s0]",
+    "created    dcim/interfaces #143  [device pve-management port vmbr0]",
+    "created    dcim/interfaces #145  [device pve-management port nic0]",
+    "created    dcim/interfaces #147  [device pve-core port vmbr0]",
+    "created    dcim/interfaces #149  [device pve-core port nic0]",
+    "created    dcim/interfaces #150  [device pve-core port wlo1]",
+    "created    dcim/interfaces #151  [device pve-core port enp1s0np0]",
+    "created    dcim/interfaces #152  [device pve-core port amt]",
+    "created    dcim/interfaces #155  [device pve-infra port vmbr0]",
+    "created    dcim/interfaces #157  [device pve-infra port nic0]",
+    "created    dcim/interfaces #158  [device pve-infra port wlp1s0]",
+    "created    dcim/interfaces #160  [device pve-lab port vmbr0]",
+    "created    dcim/interfaces #162  [device pve-lab port nic0]",
+    "created    dcim/interfaces #163  [device pve-lab port wlp3s0]",
+    "created    dcim/interfaces #165  [device pve-compute port vmbr0]",
+    "created    dcim/interfaces #167  [device pve-compute port enp1s0f0np0]",
+    "created    dcim/interfaces #168  [device pve-compute port enp1s0f1np1]",
+    "created    dcim/interfaces #169  [device pve-compute port nic0]",
+    "created    dcim/interfaces #170  [device pve-compute port nic1]",
+    "created    dcim/interfaces #171  [device pve-compute port wlp9s0]",
+    "created    dcim/interfaces #173  [device pfsense port wan]",
+    "created    dcim/interfaces #174  [device pfsense port lan]",
+    "created    dcim/interfaces #178  [device switch port 1]",
+    "created    dcim/interfaces #179  [device switch port 2]",
+    "created    dcim/interfaces #180  [device switch port 3]",
+    "created    dcim/interfaces #181  [device switch port 4]",
+    "created    dcim/interfaces #182  [device switch port 5]",
+    "created    dcim/interfaces #183  [device switch port 6]",
+    "created    dcim/interfaces #184  [device switch port 7]",
+    "created    dcim/interfaces #185  [device switch port 8]",
+    "created    dcim/interfaces #186  [device switch port 9]",
+    "created    dcim/interfaces #187  [device switch port 10]",
+    "created    dcim/interfaces #188  [device switch port 11]",
+    "created    dcim/interfaces #189  [device switch port 12]",
+    "created    dcim/interfaces #190  [device switch port 13]",
+    "created    dcim/interfaces #191  [device switch port 14]",
+    "created    dcim/interfaces #192  [device switch port 15]",
+    "created    dcim/interfaces #193  [device switch port 16]",
+    "created    dcim/interfaces #194  [device switch port mgmt]",
+    "created    dcim/interfaces #195  [device switch port vlan1]",
+    "created    dcim/interfaces #199  [device access-point port eth0]",
+    "created    dcim/interfaces #201  [device access-point port wlan0]",
+    "created    dcim/interfaces #202  [device access-point port wlan1]",
+    "created    dcim/interfaces #205  [device truenas port bond0]",
+    "created    dcim/interfaces #207  [device truenas port enp1s0]",
+    "created    dcim/interfaces #208  [device truenas port enp3s0]",
+    "created    dcim/inventory-item-roles #250  [inventory item role processor]",
+    "created    dcim/inventory-item-roles #251  [inventory item role memory]",
+    "created    dcim/inventory-item-roles #252  [inventory item role disk]",
+    "created    dcim/inventory-items #255  [device pve-core CPU]",
+    "created    dcim/inventory-items #257  [device pve-core Memory 1]",
+    "created    dcim/inventory-items #258  [device pve-core Memory 2]",
+    "created    dcim/inventory-items #259  [device pve-core nvme0n1]",
+    "created    dcim/mac-addresses #214  [vm k3s-server-01 interface net0 hardware address]",
+    "created    dcim/mac-addresses #222  [vm dns-01 interface net0 hardware address]",
+    "created    dcim/mac-addresses #236  [qemu scratch (doku-lab 999) interface net0 hardware address]",
+    "created    dcim/mac-addresses #239  [lxc ts-router-01 (doku-lab 306) interface net0 hardware address]",
+    "created    dcim/mac-addresses #243  [lxc ts-router-02 (doku-lab 307) interface net0 hardware address]",
+    "created    dcim/mac-addresses #253  [device pve-core port nic0 hardware address]",
+    "created    dcim/mac-addresses #254  [device pve-core port wlo1 hardware address]",
+    "created    dcim/manufacturers #100  [manufacturer ORIGIMAGIC]",
+    "created    dcim/manufacturers #104  [manufacturer Custom build]",
+    "created    dcim/manufacturers #114  [manufacturer QNAP]",
+    "created    dcim/manufacturers #133  [manufacturer TP-Link]",
+    "created    dcim/manufacturers #256  [manufacturer Kingston]",
+    "created    dcim/manufacturers #90  [manufacturer Lenovo]",
+    "created    dcim/manufacturers #96  [manufacturer Beelink]",
+    "created    dcim/platforms #38  [platform proxmox-ve-9]",
+    "created    dcim/platforms #39  [platform debian-13]",
+    "created    dcim/platforms #40  [platform ubuntu-26-04]",
+    "created    dcim/platforms #41  [platform debian]",
+    "created    dcim/platforms #42  [platform linux]",
+    "created    dcim/platforms #43  [platform windows-11]",
+    "created    dcim/platforms #44  [platform truenas-25-10]",
+    "created    dcim/platforms #45  [platform pfsense]",
+    "created    dcim/platforms #46  [platform qnap-qss]",
+    "created    dcim/platforms #47  [platform proxmox-backup-server]",
+    "created    dcim/platforms #48  [platform home-assistant-os]",
+    "created    dcim/racks #141  [rack rack-01]",
+    "created    dcim/sites #12  [site doku-lab]",
+    "created    extras/config-contexts #76  [config context site-network]",
+    "created    extras/config-contexts #77  [config context platform-debian-13]",
+    "created    extras/config-contexts #78  [config context platform-ubuntu-26-04]",
+    "created    extras/config-contexts #79  [config context role-k3s-server]",
+    "created    extras/config-contexts #80  [config context role-storage]",
+    "created    extras/config-contexts #81  [config context role-postgresql]",
+    "created    extras/config-contexts #82  [config context role-dns]",
+    "created    extras/config-contexts #83  [config context role-edge]",
+    "created    extras/config-contexts #84  [config context role-secrets]",
+    "created    extras/config-contexts #85  [config context role-vault]",
+    "created    extras/config-contexts #86  [config context role-identity]",
+    "created    extras/config-contexts #87  [config context role-observability]",
+    "created    extras/config-contexts #88  [config context role-media]",
+    "created    extras/config-contexts #89  [config context role-home-assistant]",
+    "created    extras/custom-fields #10  [custom field lease_expires]",
+    "created    extras/custom-fields #11  [custom field defined_in]",
+    "created    extras/custom-fields #6  [custom field proxmox_vmid]",
+    "created    extras/custom-fields #8  [custom field lease_id]",
+    "created    extras/custom-fields #9  [custom field lease_owner]",
+    "created    extras/tags #1  [tag iac]",
+    "created    extras/tags #2  [tag discovered]",
+    "created    extras/tags #249  [tag observed]",
+    "created    extras/tags #3  [tag needs-review]",
+    "created    extras/tags #4  [tag lxc]",
+    "created    extras/tags #5  [tag gone]",
+    "created    extras/tags #7  [tag disposable]",
+    "created    ipam/ip-addresses #144  [device pve-management address 192.168.0.10/24]",
+    "created    ipam/ip-addresses #148  [device pve-core address 192.168.0.11/24]",
+    "created    ipam/ip-addresses #153  [device pve-core address 192.168.0.9/24]",
+    "created    ipam/ip-addresses #156  [device pve-infra address 192.168.0.12/24]",
+    "created    ipam/ip-addresses #161  [device pve-lab address 192.168.0.16/24]",
+    "created    ipam/ip-addresses #166  [device pve-compute address 192.168.0.14/24]",
+    "created    ipam/ip-addresses #175  [device pfsense address 192.168.0.1/24]",
+    "created    ipam/ip-addresses #196  [device switch address 192.168.0.3/24]",
+    "created    ipam/ip-addresses #200  [device access-point address 192.168.0.2/24]",
+    "created    ipam/ip-addresses #206  [device truenas address 192.168.0.13/24]",
+    "created    ipam/ip-addresses #217  [vm k3s-server-01 address]",
+    "created    ipam/ip-addresses #223  [vm dns-01 address]",
+    "created    ipam/ip-addresses #228  [vm pbs address]",
+    "created    ipam/ip-addresses #229  [address 192.168.0.90/24]",
+    "created    ipam/ip-addresses #230  [address 192.168.0.45/24]",
+    "created    ipam/ip-addresses #231  [address 192.168.0.21/24]",
+    "created    ipam/ip-addresses #232  [address 192.168.0.60/24]",
+    "created    ipam/ip-addresses #233  [address 192.168.0.20/24]",
+    "created    ipam/ip-addresses #240  [lxc ts-router-01 (doku-lab 306) address]",
+    "created    ipam/ip-addresses #244  [lxc ts-router-02 (doku-lab 307) address]",
+    "created    ipam/ip-addresses #245  [lease slot lab-disp-01 address]",
+    "created    ipam/ip-addresses #246  [lease slot lab-disp-02 address]",
+    "created    ipam/ip-addresses #247  [lease slot lab-disp-03 address]",
+    "created    ipam/ip-addresses #248  [lease slot lab-disp-04 address]",
+    "created    ipam/ip-ranges #61  [range 192.168.0.40-49]",
+    "created    ipam/ip-ranges #63  [range 192.168.0.50-53]",
+    "created    ipam/ip-ranges #64  [range 192.168.0.54-59]",
+    "created    ipam/ip-ranges #66  [range 192.168.0.60-69]",
+    "created    ipam/ip-ranges #68  [range 192.168.0.70-71]",
+    "created    ipam/ip-ranges #70  [range 192.168.0.72-79]",
+    "created    ipam/ip-ranges #72  [range 192.168.0.80-89]",
+    "created    ipam/ip-ranges #74  [range 192.168.0.91-99]",
+    "created    ipam/ip-ranges #75  [range 192.168.0.100-200]",
+    "created    ipam/prefixes #55  [prefix 192.168.0.0/24]",
+    "created    ipam/prefixes #56  [prefix 10.42.0.0/16]",
+    "created    ipam/prefixes #57  [prefix 10.43.0.0/16]",
+    "created    ipam/prefixes #58  [prefix 100.64.0.0/10]",
+    "created    ipam/prefixes #59  [prefix 192.168.0.240/29]",
+    "created    ipam/roles #53  [address role kubernetes]",
+    "created    ipam/roles #54  [address role overlay]",
+    "created    ipam/roles #60  [address role k3s-server]",
+    "created    ipam/roles #62  [address role storage]",
+    "created    ipam/roles #65  [address role postgresql]",
+    "created    ipam/roles #67  [address role dns]",
+    "created    ipam/roles #69  [address role edge]",
+    "created    ipam/roles #71  [address role media]",
+    "created    ipam/roles #73  [address role home-assistant]",
+    "created    ipam/services #176  [device pfsense service Web interface]",
+    "created    ipam/services #197  [device switch service Web interface]",
+    "created    ipam/services #203  [device access-point service Web interface]",
+    "created    ipam/services #209  [device truenas service TrueNAS web interface]",
+    "created    ipam/services #210  [device truenas service Forgejo]",
+    "created    ipam/services #211  [device truenas service Nextcloud]",
+    "created    ipam/services #218  [vm k3s-server-01 service Kubernetes API]",
+    "created    ipam/services #219  [vm k3s-server-01 service Ingress (Traefik)]",
+    "created    ipam/services #224  [vm dns-01 service DNS]",
+    "created    ipam/services #225  [vm dns-01 service AdGuard Home web interface]",
+    "created    virtualization/cluster-types #49  [cluster type proxmox-ve]",
+    "created    virtualization/cluster-types #51  [cluster type truenas]",
+    "created    virtualization/clusters #50  [cluster doku-lab]",
+    "created    virtualization/clusters #52  [cluster truenas]",
+    "created    virtualization/interfaces #213  [vm k3s-server-01 interface net0]",
+    "created    virtualization/interfaces #221  [vm dns-01 interface net0]",
+    "created    virtualization/interfaces #227  [vm pbs interface net0]",
+    "created    virtualization/interfaces #235  [qemu scratch (doku-lab 999) interface net0]",
+    "created    virtualization/interfaces #238  [lxc ts-router-01 (doku-lab 306) interface net0]",
+    "created    virtualization/interfaces #242  [lxc ts-router-02 (doku-lab 307) interface net0]",
+    "created    virtualization/virtual-disks #215  [vm k3s-server-01 disk scsi0]",
+    "created    virtualization/virtual-disks #216  [vm k3s-server-01 disk scsi1]",
+    "created    virtualization/virtual-machines #212  [vm k3s-server-01]",
+    "created    virtualization/virtual-machines #220  [vm dns-01]",
+    "created    virtualization/virtual-machines #226  [vm pbs]",
+    "created    virtualization/virtual-machines #234  [qemu scratch (doku-lab 999)]",
+    "created    virtualization/virtual-machines #237  [lxc ts-router-01 (doku-lab 306)]",
+    "created    virtualization/virtual-machines #241  [lxc ts-router-02 (doku-lab 307)]",
+    "created    vpn/tunnel-groups #264  [tunnel group tailscale]",
+    "created    vpn/tunnels #265  [tunnel tailscale-lan]",
+    "updated    dcim/devices #142: primary_ip4  [device pve-management]",
+    "updated    dcim/devices #146: primary_ip4  [device pve-core]",
+    "updated    dcim/devices #154: primary_ip4  [device pve-infra]",
+    "updated    dcim/devices #159: primary_ip4  [device pve-lab]",
+    "updated    dcim/devices #164: primary_ip4  [device pve-compute]",
+    "updated    dcim/devices #172: primary_ip4  [device pfsense]",
+    "updated    dcim/devices #177: primary_ip4  [device switch]",
+    "updated    dcim/devices #198: primary_ip4  [device access-point]",
+    "updated    dcim/devices #204: primary_ip4  [device truenas]",
+    "updated    dcim/interfaces #149: primary_mac_address  [device pve-core port nic0]",
+    "updated    dcim/interfaces #150: primary_mac_address  [device pve-core port wlo1]",
+    "updated    virtualization/interfaces #213: primary_mac_address  [vm k3s-server-01 interface net0]",
+    "updated    virtualization/interfaces #221: primary_mac_address  [vm dns-01 interface net0]",
+    "updated    virtualization/interfaces #235: primary_mac_address  [qemu scratch (doku-lab 999) interface net0]",
+    "updated    virtualization/interfaces #238: primary_mac_address  [lxc ts-router-01 (doku-lab 306) interface net0]",
+    "updated    virtualization/interfaces #242: primary_mac_address  [lxc ts-router-02 (doku-lab 307) interface net0]",
+    "updated    virtualization/virtual-machines #212: primary_ip4  [vm k3s-server-01]",
+    "updated    virtualization/virtual-machines #220: primary_ip4  [vm dns-01]",
+    "updated    virtualization/virtual-machines #226: primary_ip4  [vm pbs]",
+    "updated    virtualization/virtual-machines #237: primary_ip4  [lxc ts-router-01 (doku-lab 306)]",
+    "updated    virtualization/virtual-machines #241: primary_ip4  [lxc ts-router-02 (doku-lab 307)]"
+   ],
+   "only before": [
+    "applied: 257 to create, 14 to update, nothing deleted",
+    "create  address 192.168.0.20/24",
+    "create  address 192.168.0.21/24",
+    "create  address 192.168.0.45/24",
+    "create  address 192.168.0.60/24",
+    "create  address 192.168.0.90/24",
+    "create  address role dns",
+    "create  address role edge",
+    "create  address role home-assistant",
+    "create  address role k3s-server",
+    "create  address role kubernetes",
+    "create  address role media",
+    "create  address role overlay",
+    "create  address role postgresql",
+    "create  address role storage",
+    "create  cable access-point eth0 - switch 3",
+    "create  cable pfsense lan - switch 1",
+    "create  cable pve-core nic0 - switch 8",
+    "create  cable truenas enp1s0 - switch 14",
+    "create  cluster doku-lab",
+    "create  cluster truenas",
+    "create  cluster type proxmox-ve",
+    "create  cluster type truenas",
+    "create  config context platform-debian-13",
+    "create  config context platform-ubuntu-26-04",
+    "create  config context role-dns",
+    "create  config context role-edge",
+    "create  config context role-home-assistant",
+    "create  config context role-identity",
+    "create  config context role-k3s-server",
+    "create  config context role-media",
+    "create  config context role-observability",
+    "create  config context role-postgresql",
+    "create  config context role-secrets",
+    "create  config context role-storage",
+    "create  config context role-vault",
+    "create  config context site-network",
+    "create  custom field defined_in",
+    "create  custom field proxmox_vmid",
+    "create  device access-point",
+    "create  device access-point address 192.168.0.2/24",
+    "create  device access-point port eth0",
+    "create  device access-point port wlan0",
+    "create  device access-point port wlan1",
+    "create  device access-point service Web interface",
+    "create  device pfsense",
+    "create  device pfsense address 192.168.0.1/24",
+    "create  device pfsense port lan",
+    "create  device pfsense port wan",
+    "create  device pfsense service Web interface",
+    "create  device pve-compute",
+    "create  device pve-compute address 192.168.0.14/24",
+    "create  device pve-compute port enp1s0f0np0",
+    "create  device pve-compute port enp1s0f1np1",
+    "create  device pve-compute port nic0",
+    "create  device pve-compute port nic1",
+    "create  device pve-compute port vmbr0",
+    "create  device pve-compute port wlp9s0",
+    "create  device pve-core",
+    "create  device pve-core CPU",
+    "create  device pve-core Memory 1",
+    "create  device pve-core Memory 2",
+    "create  device pve-core address 192.168.0.11/24",
+    "create  device pve-core address 192.168.0.9/24",
+    "create  device pve-core nvme0n1",
+    "create  device pve-core port amt",
+    "create  device pve-core port enp1s0np0",
+    "create  device pve-core port nic0",
+    "create  device pve-core port nic0 hardware address",
+    "create  device pve-core port vmbr0",
+    "create  device pve-core port wlo1",
+    "create  device pve-core port wlo1 hardware address",
+    "create  device pve-infra",
+    "create  device pve-infra address 192.168.0.12/24",
+    "create  device pve-infra port nic0",
+    "create  device pve-infra port vmbr0",
+    "create  device pve-infra port wlp1s0",
+    "create  device pve-lab",
+    "create  device pve-lab address 192.168.0.16/24",
+    "create  device pve-lab port nic0",
+    "create  device pve-lab port vmbr0",
+    "create  device pve-lab port wlp3s0",
+    "create  device pve-management",
+    "create  device pve-management address 192.168.0.10/24",
+    "create  device pve-management port nic0",
+    "create  device pve-management port vmbr0",
+    "create  device switch",
+    "create  device switch address 192.168.0.3/24",
+    "create  device switch port 1",
+    "create  device switch port 10",
+    "create  device switch port 11",
+    "create  device switch port 12",
+    "create  device switch port 13",
+    "create  device switch port 14",
+    "create  device switch port 15",
+    "create  device switch port 16",
+    "create  device switch port 2",
+    "create  device switch port 3",
+    "create  device switch port 4",
+    "create  device switch port 5",
+    "create  device switch port 6",
+    "create  device switch port 7",
+    "create  device switch port 8",
+    "create  device switch port 9",
+    "create  device switch port mgmt",
+    "create  device switch port vlan1",
+    "create  device switch service Web interface",
+    "create  device truenas",
+    "create  device truenas address 192.168.0.13/24",
+    "create  device truenas port bond0",
+    "create  device truenas port enp1s0",
+    "create  device truenas port enp3s0",
+    "create  device truenas service Forgejo",
+    "create  device truenas service Nextcloud",
+    "create  device truenas service TrueNAS web interface",
+    "create  device type beelink-mini-s",
+    "create  device type beelink-mini-s port nic0",
+    "create  device type beelink-mini-s port wlp1s0",
+    "create  device type custom-asrock-n100m-nas",
+    "create  device type custom-asrock-n100m-nas port enp1s0",
+    "create  device type custom-asrock-n100m-nas port enp3s0",
+    "create  device type custom-ryzen-9-9950x3d-tower",
+    "create  device type custom-ryzen-9-9950x3d-tower port enp1s0f0np0",
+    "create  device type custom-ryzen-9-9950x3d-tower port enp1s0f1np1",
+    "create  device type custom-ryzen-9-9950x3d-tower port nic0",
+    "create  device type custom-ryzen-9-9950x3d-tower port nic1",
+    "create  device type custom-ryzen-9-9950x3d-tower port wlp9s0",
+    "create  device type lenovo-thinkcentre-m75q-gen-2",
+    "create  device type lenovo-thinkcentre-m75q-gen-2 port lan",
+    "create  device type lenovo-thinkcentre-m75q-gen-2 port wan",
+    "create  device type lenovo-thinkcentre-m90q",
+    "create  device type lenovo-thinkcentre-m90q port nic0",
+    "create  device type lenovo-thinkstation-p350-tiny",
+    "create  device type lenovo-thinkstation-p350-tiny port nic0",
+    "create  device type lenovo-thinkstation-p350-tiny port wlo1",
+    "create  device type origimagic-nebula-series",
+    "create  device type origimagic-nebula-series port nic0",
+    "create  device type origimagic-nebula-series port wlp3s0",
+    "create  device type qnap-qsw-m3216r-8s8t",
+    "create  device type qnap-qsw-m3216r-8s8t port 1",
+    "create  device type qnap-qsw-m3216r-8s8t port 10",
+    "create  device type qnap-qsw-m3216r-8s8t port 11",
+    "create  device type qnap-qsw-m3216r-8s8t port 12",
+    "create  device type qnap-qsw-m3216r-8s8t port 13",
+    "create  device type qnap-qsw-m3216r-8s8t port 14",
+    "create  device type qnap-qsw-m3216r-8s8t port 15",
+    "create  device type qnap-qsw-m3216r-8s8t port 16",
+    "create  device type qnap-qsw-m3216r-8s8t port 2",
+    "create  device type qnap-qsw-m3216r-8s8t port 3",
+    "create  device type qnap-qsw-m3216r-8s8t port 4",
+    "create  device type qnap-qsw-m3216r-8s8t port 5",
+    "create  device type qnap-qsw-m3216r-8s8t port 6",
+    "create  device type qnap-qsw-m3216r-8s8t port 7",
+    "create  device type qnap-qsw-m3216r-8s8t port 8",
+    "create  device type qnap-qsw-m3216r-8s8t port 9",
+    "create  device type qnap-qsw-m3216r-8s8t port mgmt",
+    "create  device type tp-link-eap720",
+    "create  device type tp-link-eap720 port eth0",
+    "create  device type tp-link-eap720 port wlan0",
+    "create  device type tp-link-eap720 port wlan1",
+    "create  inventory item role disk",
+    "create  inventory item role memory",
+    "create  inventory item role processor",
+    "create  lxc ts-router-01 (doku-lab 306)",
+    "create  lxc ts-router-01 (doku-lab 306) address",
+    "create  lxc ts-router-01 (doku-lab 306) interface net0",
+    "create  lxc ts-router-01 (doku-lab 306) interface net0 hardware address",
+    "create  lxc ts-router-02 (doku-lab 307)",
+    "create  lxc ts-router-02 (doku-lab 307) address",
+    "create  lxc ts-router-02 (doku-lab 307) interface net0",
+    "create  lxc ts-router-02 (doku-lab 307) interface net0 hardware address",
+    "create  manufacturer Beelink",
+    "create  manufacturer Custom build",
+    "create  manufacturer Kingston",
+    "create  manufacturer Lenovo",
+    "create  manufacturer ORIGIMAGIC",
+    "create  manufacturer QNAP",
+    "create  manufacturer TP-Link",
+    "create  platform debian",
+    "create  platform debian-13",
+    "create  platform home-assistant-os",
+    "create  platform linux",
+    "create  platform pfsense",
+    "create  platform proxmox-backup-server",
+    "create  platform proxmox-ve-9",
+    "create  platform qnap-qss",
+    "create  platform truenas-25-10",
+    "create  platform ubuntu-26-04",
+    "create  platform windows-11",
+    "create  prefix 10.42.0.0/16",
+    "create  prefix 10.43.0.0/16",
+    "create  prefix 100.64.0.0/10",
+    "create  prefix 192.168.0.0/24",
+    "create  prefix 192.168.0.240/29",
+    "create  qemu scratch (doku-lab 999)",
+    "create  qemu scratch (doku-lab 999) interface net0",
+    "create  qemu scratch (doku-lab 999) interface net0 hardware address",
+    "create  rack rack-01",
+    "create  range 192.168.0.100-200",
+    "create  range 192.168.0.40-49",
+    "create  range 192.168.0.50-53",
+    "create  range 192.168.0.54-59",
+    "create  range 192.168.0.60-69",
+    "create  range 192.168.0.70-71",
+    "create  range 192.168.0.72-79",
+    "create  range 192.168.0.80-89",
+    "create  range 192.168.0.91-99",
+    "create  role access-point",
+    "create  role admin-workstation",
+    "create  role backup-server",
+    "create  role ci-runner",
+    "create  role deploy-runner",
+    "create  role desktop",
+    "create  role disposable",
+    "create  role dns",
+    "create  role edge",
+    "create  role home-assistant",
+    "create  role hypervisor",
+    "create  role identity",
+    "create  role k3s-server",
+    "create  role legacy-service",
+    "create  role media",
+    "create  role nas",
+    "create  role observability",
+    "create  role postgresql",
+    "create  role router",
+    "create  role secrets",
+    "create  role storage",
+    "create  role switch",
+    "create  role tailscale-router",
+    "create  role template",
+    "create  role vault",
+    "create  site doku-lab",
+    "create  tag discovered",
+    "create  tag gone",
+    "create  tag iac",
+    "create  tag lxc",
+    "create  tag needs-review",
+    "create  tag observed",
+    "create  tunnel group tailscale",
+    "create  tunnel tailscale-lan",
+    "create  vm dns-01",
+    "create  vm dns-01 address",
+    "create  vm dns-01 interface net0",
+    "create  vm dns-01 interface net0 hardware address",
+    "create  vm dns-01 service AdGuard Home web interface",
+    "create  vm dns-01 service DNS",
+    "create  vm k3s-server-01",
+    "create  vm k3s-server-01 address",
+    "create  vm k3s-server-01 disk scsi0",
+    "create  vm k3s-server-01 disk scsi1",
+    "create  vm k3s-server-01 interface net0",
+    "create  vm k3s-server-01 interface net0 hardware address",
+    "create  vm k3s-server-01 service Ingress (Traefik)",
+    "create  vm k3s-server-01 service Kubernetes API",
+    "create  vm pbs",
+    "create  vm pbs address",
+    "create  vm pbs interface net0",
+    "update  device access-point: primary_ip4 -> 192.168.0.2/24",
+    "update  device pfsense: primary_ip4 -> 192.168.0.1/24",
+    "update  device pve-compute: primary_ip4 -> 192.168.0.14/24",
+    "update  device pve-core: primary_ip4 -> 192.168.0.11/24",
+    "update  device pve-infra: primary_ip4 -> 192.168.0.12/24",
+    "update  device pve-lab: primary_ip4 -> 192.168.0.16/24",
+    "update  device pve-management: primary_ip4 -> 192.168.0.10/24",
+    "update  device switch: primary_ip4 -> 192.168.0.3/24",
+    "update  device truenas: primary_ip4 -> 192.168.0.13/24",
+    "update  lxc ts-router-01 (doku-lab 306): primary_ip4 -> 192.168.0.36/24",
+    "update  lxc ts-router-02 (doku-lab 307): primary_ip4 -> 192.168.0.37/24",
+    "update  vm dns-01: primary_ip4 -> 192.168.0.70/24",
+    "update  vm k3s-server-01: primary_ip4 -> 192.168.0.40/24",
+    "update  vm pbs: primary_ip4 -> 192.168.0.15/24"
+   ]
+  }
+ },
+ "command/plan": {
+  "stdout": {
+   "lines in common, other order": true,
+   "only after": [
+    "create  custom field lease_expires",
+    "create  custom field lease_id",
+    "create  custom field lease_owner",
+    "create  lease slot lab-disp-01 address",
+    "create  lease slot lab-disp-02 address",
+    "create  lease slot lab-disp-03 address",
+    "create  lease slot lab-disp-04 address",
+    "create  tag disposable",
+    "plan: 265 to create, 21 to update, nothing deleted",
+    "update  device pve-core port nic0: primary hardware address",
+    "update  device pve-core port wlo1: primary hardware address",
+    "update  lxc ts-router-01 (doku-lab 306) interface net0: primary hardware address",
+    "update  lxc ts-router-02 (doku-lab 307) interface net0: primary hardware address",
+    "update  qemu scratch (doku-lab 999) interface net0: primary hardware address",
+    "update  vm dns-01 interface net0: primary hardware address",
+    "update  vm k3s-server-01 interface net0: primary hardware address"
+   ],
+   "only before": [
+    "plan: 257 to create, 14 to update, nothing deleted"
+   ]
+  }
+ },
+ "command/plan-after-apply": {
+  "stdout": {
+   "same lines, other order": true
+  }
+ },
+ "command/state": {
+  "extras/custom-fields": {
+   "only after": [
+    "{\"description\": \"The infrastructure code that defines the machine\", \"id\": \"extras/custom-fields[defined_in]\", \"label\": \"Defined in\", \"name\": \"defined_in\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"url\"}",
+    "{\"description\": \"The lease holding this slot (doku-netbox lease); empty while the slot is free\", \"id\": \"extras/custom-fields[lease_id]\", \"label\": \"Lease ID\", \"name\": \"lease_id\", \"object_types\": [\"ipam.ipaddress\", \"virtualization.virtualmachine\"], \"type\": \"text\"}",
+    "{\"description\": \"When the lease of this slot ends (ISO 8601, UTC); empty while the slot is free\", \"id\": \"extras/custom-fields[lease_expires]\", \"label\": \"Lease expires\", \"name\": \"lease_expires\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"text\"}",
+    "{\"description\": \"Who holds the lease of this slot; empty while the slot is free\", \"id\": \"extras/custom-fields[lease_owner]\", \"label\": \"Lease owner\", \"name\": \"lease_owner\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"text\"}"
+   ],
+   "only before": [
+    "{\"description\": \"The OpenTofu root of this repository that defines the machine\", \"id\": \"extras/custom-fields[defined_in]\", \"label\": \"Defined in\", \"name\": \"defined_in\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"url\"}"
+   ]
+  },
+  "extras/tags": {
+   "only after": [
+    "{\"color\": \"b0bec5\", \"description\": \"Lease slot of the disposable-VM workflow: claimed and released by doku-netbox lease\", \"id\": \"extras/tags[disposable]\", \"name\": \"Disposable\", \"slug\": \"disposable\"}"
+   ],
+   "only before": []
+  },
+  "ipam/ip-addresses": {
+   "only after": [
+    "{\"address\": \"192.168.0.241/24\", \"description\": \"Lease slot lab-disp-01 (VMID 901)\", \"id\": \"ipam/ip-addresses[192.168.0.241/24]\", \"status\": \"reserved\"}",
+    "{\"address\": \"192.168.0.242/24\", \"description\": \"Lease slot lab-disp-02 (VMID 902)\", \"id\": \"ipam/ip-addresses[192.168.0.242/24]\", \"status\": \"reserved\"}",
+    "{\"address\": \"192.168.0.243/24\", \"description\": \"Lease slot lab-disp-03 (VMID 903)\", \"id\": \"ipam/ip-addresses[192.168.0.243/24]\", \"status\": \"reserved\"}",
+    "{\"address\": \"192.168.0.244/24\", \"description\": \"Lease slot lab-disp-04 (VMID 904)\", \"id\": \"ipam/ip-addresses[192.168.0.244/24]\", \"status\": \"reserved\"}"
+   ],
+   "only before": []
+  }
+ },
+ "command/usage": {
+  "stderr": {
+   "only after": [
+    "netbox-sync: usage: netbox-sync.py discover <source> | discover-hardware [device ...] | discover-tailscale | plan | apply | icons | prune | identities | check-plan <root> <plan> | export <directory> | document <page> | doku-config [--check]"
+   ],
+   "only before": [
+    "netbox-sync: usage: netbox-sync.py discover <source> | discover-hardware [device ...] | discover-tailscale | plan | apply | icons | prune | identities | check-plan <root> <plan> | export <directory> | document <page>"
+   ]
+  }
+ },
+ "makers/apply": {
+  "operations": {
+   "lines in common, other order": true,
+   "only after": [
+    "create  custom field lease_expires",
+    "create  custom field lease_id",
+    "create  custom field lease_owner",
+    "create  lease slot lab-disp-01 address",
+    "create  lease slot lab-disp-02 address",
+    "create  lease slot lab-disp-03 address",
+    "create  lease slot lab-disp-04 address",
+    "create  tag disposable",
+    "update  device pve-core port nic0: primary hardware address",
+    "update  device pve-core port wlo1: primary hardware address",
+    "update  lxc ts-router-01 (doku-lab 306) interface net0: primary hardware address",
+    "update  lxc ts-router-02 (doku-lab 307) interface net0: primary hardware address",
+    "update  qemu scratch (doku-lab 999) interface net0: primary hardware address",
+    "update  vm dns-01 interface net0: primary hardware address",
+    "update  vm k3s-server-01 interface net0: primary hardware address"
+   ],
+   "only before": [
+    "update  manufacturer LENOVO: name: 'Lenovo' -> 'LENOVO'"
+   ]
+  },
+  "review": {
+   "same lines, other order": true
+  }
+ },
+ "makers/apply-again": {
+  "operations": {
+   "only after": [],
+   "only before": [
+    "update  manufacturer LENOVO: name: 'Lenovo' -> 'LENOVO'",
+    "update  manufacturer Lenovo: name: 'LENOVO' -> 'Lenovo'"
+   ]
+  },
+  "review": {
+   "same lines, other order": true
+  },
+  "wrote": {
+   "after": false,
+   "before": true
+  }
+ },
+ "makers/manufacturers": {
+  "after": [
+   [
+    "beelink",
+    "Beelink"
+   ],
+   [
+    "custom-build",
+    "Custom build"
+   ],
+   [
+    "lenovo",
+    "Lenovo"
+   ],
+   [
+    "origimagic",
+    "ORIGIMAGIC"
+   ],
+   [
+    "qnap",
+    "QNAP"
+   ],
+   [
+    "tp-link",
+    "TP-Link"
+   ]
+  ],
+  "before": [
+   [
+    "beelink",
+    "Beelink"
+   ],
+   [
+    "custom-build",
+    "Custom build"
+   ],
+   [
+    "lenovo",
+    "LENOVO"
+   ],
+   [
+    "origimagic",
+    "ORIGIMAGIC"
+   ],
+   [
+    "qnap",
+    "QNAP"
+   ],
+   [
+    "tp-link",
+    "TP-Link"
+   ]
+  ]
+ },
+ "makers/plan-after-apply": {
+  "operations": {
+   "only after": [],
+   "only before": [
+    "update  manufacturer Lenovo: name: 'LENOVO' -> 'Lenovo'"
+   ]
+  },
+  "review": {
+   "same lines, other order": true
+  }
+ },
+ "production/apply-empty": {
+  "operations": {
+   "lines in common, other order": true,
+   "only after": [
+    "create  custom field lease_expires",
+    "create  custom field lease_id",
+    "create  custom field lease_owner",
+    "create  lease slot lab-disp-01 address",
+    "create  lease slot lab-disp-02 address",
+    "create  lease slot lab-disp-03 address",
+    "create  lease slot lab-disp-04 address",
+    "create  tag disposable",
+    "update  device pve-core port nic0: primary hardware address",
+    "update  device pve-core port wlo1: primary hardware address",
+    "update  lxc ts-router-01 (doku-lab 306) interface net0: primary hardware address",
+    "update  lxc ts-router-02 (doku-lab 307) interface net0: primary hardware address",
+    "update  qemu scratch (doku-lab 999) interface net0: primary hardware address",
+    "update  vm dns-01 interface net0: primary hardware address",
+    "update  vm k3s-server-01 interface net0: primary hardware address"
+   ],
+   "only before": []
+  },
+  "review": {
+   "same lines, other order": true
+  }
+ },
+ "production/plan-after-apply": {
+  "review": {
+   "same lines, other order": true
+  }
+ },
+ "production/plan-empty": {
+  "operations": {
+   "lines in common, other order": true,
+   "only after": [
+    "create  custom field lease_expires",
+    "create  custom field lease_id",
+    "create  custom field lease_owner",
+    "create  lease slot lab-disp-01 address",
+    "create  lease slot lab-disp-02 address",
+    "create  lease slot lab-disp-03 address",
+    "create  lease slot lab-disp-04 address",
+    "create  tag disposable",
+    "update  device pve-core port nic0: primary hardware address",
+    "update  device pve-core port wlo1: primary hardware address",
+    "update  lxc ts-router-01 (doku-lab 306) interface net0: primary hardware address",
+    "update  lxc ts-router-02 (doku-lab 307) interface net0: primary hardware address",
+    "update  qemu scratch (doku-lab 999) interface net0: primary hardware address",
+    "update  vm dns-01 interface net0: primary hardware address",
+    "update  vm k3s-server-01 interface net0: primary hardware address"
+   ],
+   "only before": []
+  },
+  "review": {
+   "same lines, other order": true
+  }
+ },
+ "production/state": {
+  "extras/custom-fields": {
+   "only after": [
+    "{\"description\": \"The infrastructure code that defines the machine\", \"id\": \"extras/custom-fields[defined_in]\", \"label\": \"Defined in\", \"name\": \"defined_in\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"url\"}",
+    "{\"description\": \"The lease holding this slot (doku-netbox lease); empty while the slot is free\", \"id\": \"extras/custom-fields[lease_id]\", \"label\": \"Lease ID\", \"name\": \"lease_id\", \"object_types\": [\"ipam.ipaddress\", \"virtualization.virtualmachine\"], \"type\": \"text\"}",
+    "{\"description\": \"When the lease of this slot ends (ISO 8601, UTC); empty while the slot is free\", \"id\": \"extras/custom-fields[lease_expires]\", \"label\": \"Lease expires\", \"name\": \"lease_expires\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"text\"}",
+    "{\"description\": \"Who holds the lease of this slot; empty while the slot is free\", \"id\": \"extras/custom-fields[lease_owner]\", \"label\": \"Lease owner\", \"name\": \"lease_owner\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"text\"}"
+   ],
+   "only before": [
+    "{\"description\": \"The OpenTofu root of this repository that defines the machine\", \"id\": \"extras/custom-fields[defined_in]\", \"label\": \"Defined in\", \"name\": \"defined_in\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"url\"}"
+   ]
+  },
+  "extras/tags": {
+   "only after": [
+    "{\"color\": \"b0bec5\", \"description\": \"Lease slot of the disposable-VM workflow: claimed and released by doku-netbox lease\", \"id\": \"extras/tags[disposable]\", \"name\": \"Disposable\", \"slug\": \"disposable\"}"
+   ],
+   "only before": []
+  },
+  "ipam/ip-addresses": {
+   "only after": [
+    "{\"address\": \"192.168.0.241/24\", \"description\": \"Lease slot lab-disp-01 (VMID 901)\", \"id\": \"ipam/ip-addresses[192.168.0.241/24]\", \"status\": \"reserved\"}",
+    "{\"address\": \"192.168.0.242/24\", \"description\": \"Lease slot lab-disp-02 (VMID 902)\", \"id\": \"ipam/ip-addresses[192.168.0.242/24]\", \"status\": \"reserved\"}",
+    "{\"address\": \"192.168.0.243/24\", \"description\": \"Lease slot lab-disp-03 (VMID 903)\", \"id\": \"ipam/ip-addresses[192.168.0.243/24]\", \"status\": \"reserved\"}",
+    "{\"address\": \"192.168.0.244/24\", \"description\": \"Lease slot lab-disp-04 (VMID 904)\", \"id\": \"ipam/ip-addresses[192.168.0.244/24]\", \"status\": \"reserved\"}"
+   ],
+   "only before": []
+  }
+ },
+ "two/apply-after-edits": {
+  "review": {
+   "same lines, other order": true
+  }
+ },
+ "two/apply-back": {
+  "review": {
+   "same lines, other order": true
+  }
+ },
+ "two/apply-empty": {
+  "operations": {
+   "lines in common, other order": true,
+   "only after": [
+    "create  custom field lease_expires",
+    "create  custom field lease_id",
+    "create  custom field lease_owner",
+    "create  lease slot lab-disp-01 address",
+    "create  lease slot lab-disp-02 address",
+    "create  lease slot lab-disp-03 address",
+    "create  lease slot lab-disp-04 address",
+    "create  tag disposable",
+    "update  device access-point port wlan0: wireless_lans -> 1 network(s)",
+    "update  device access-point port wlan1: wireless_lans -> 1 network(s)",
+    "update  device pve-core port nic0: primary hardware address",
+    "update  device pve-core port wlo1: primary hardware address",
+    "update  lxc caddy (homelab 204) interface net0: primary hardware address",
+    "update  lxc print-server (homelab 203) interface net0: primary hardware address",
+    "update  lxc ts-router-01 (doku-lab 306) interface net0: primary hardware address",
+    "update  lxc ts-router-02 (doku-lab 307) interface net0: primary hardware address",
+    "update  qemu desktop (homelab 501) interface net0: primary hardware address",
+    "update  qemu old-monitoring (homelab 208) interface net0: primary hardware address",
+    "update  qemu scratch (doku-lab 999) interface net0: primary hardware address",
+    "update  vm dns-01 interface net0: primary hardware address",
+    "update  vm k3s-server-01 interface net0: primary hardware address"
+   ],
+   "only before": []
+  },
+  "review": {
+   "lines in common, other order": true,
+   "only after": [],
+   "only before": [
+    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it with `make netbox-prune`",
+    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it with `make netbox-prune`"
+   ]
+  }
+ },
+ "two/apply-found-again": {
+  "review": {
+   "same lines, other order": true
+  }
+ },
+ "two/apply-racked-and-cabled": {
+  "review": {
+   "lines in common, other order": true,
+   "only after": [
+    "cable truenas enp1s0 - switch 9: one of the two ports already has another cable; not changed"
+   ],
+   "only before": [
+    "cable truenas enp1s0 - switch 9: one of the two ports already has another cable in NetBox; not changed"
+   ]
+  }
+ },
+ "two/apply-renamed-in-git": {
+  "review": {
+   "same lines, other order": true
+  }
+ },
+ "two/apply-unowned-address": {
+  "operations": {
+   "only after": [
+    "update  lxc nas-proxy (homelab 215) interface net0: primary hardware address"
+   ],
+   "only before": []
+  },
+  "review": {
+   "same lines, other order": true
+  }
+ },
+ "two/apply-vanished": {
+  "review": {
+   "lines in common, other order": true,
+   "only after": [
+    "address 192.168.0.20/24: VM dns-01 is not defined",
+    "vm desktop (homelab 501): in NetBox but no longer on Proxmox; flagged 'Not on Proxmox', delete it in NetBox if it is really gone",
+    "vm old-monitoring (homelab 208): in NetBox but no longer on Proxmox; flagged 'Not on Proxmox', delete it in NetBox if it is really gone",
+    "vm print-server (homelab 203): in NetBox but no longer on Proxmox; flagged 'Not on Proxmox', delete it in NetBox if it is really gone"
+   ],
+   "only before": [
+    "address 192.168.0.20/24: VM dns-01 is not defined by any root",
+    "vm desktop (homelab 501): in NetBox but no longer on Proxmox; flagged 'Not on Proxmox', delete it in NetBox",
+    "vm old-monitoring (homelab 208): in NetBox but no longer on Proxmox; flagged 'Not on Proxmox', delete it in NetBox",
+    "vm print-server (homelab 203): in NetBox but no longer on Proxmox; flagged 'Not on Proxmox', delete it in NetBox"
+   ]
+  }
+ },
+ "two/plan-address-taken": {
+  "review": {
+   "same lines, other order": true
+  }
+ },
+ "two/plan-after-apply": {
+  "review": {
+   "same lines, other order": true
+  }
+ },
+ "two/plan-after-edits": {
+  "review": {
+   "same lines, other order": true
+  }
+ },
+ "two/plan-described-guest-without-address": {
+  "operations": {
+   "only after": [
+    "update  qemu desk-01 (doku-lab 510) interface net0: primary hardware address"
+   ],
+   "only before": []
+  },
+  "review": {
+   "lines in common, other order": true,
+   "only after": [
+    "qemu desk-01 (doku-lab 510): no static address in the Proxmox configuration (DHCP or set inside the guest); add it in NetBox"
+   ],
+   "only before": []
+  }
+ },
+ "two/plan-empty": {
+  "operations": {
+   "lines in common, other order": true,
+   "only after": [
+    "create  custom field lease_expires",
+    "create  custom field lease_id",
+    "create  custom field lease_owner",
+    "create  lease slot lab-disp-01 address",
+    "create  lease slot lab-disp-02 address",
+    "create  lease slot lab-disp-03 address",
+    "create  lease slot lab-disp-04 address",
+    "create  tag disposable",
+    "update  device pve-core port nic0: primary hardware address",
+    "update  device pve-core port wlo1: primary hardware address",
+    "update  lxc caddy (homelab 204) interface net0: primary hardware address",
+    "update  lxc print-server (homelab 203) interface net0: primary hardware address",
+    "update  lxc ts-router-01 (doku-lab 306) interface net0: primary hardware address",
+    "update  lxc ts-router-02 (doku-lab 307) interface net0: primary hardware address",
+    "update  qemu desktop (homelab 501) interface net0: primary hardware address",
+    "update  qemu old-monitoring (homelab 208) interface net0: primary hardware address",
+    "update  qemu scratch (doku-lab 999) interface net0: primary hardware address",
+    "update  vm dns-01 interface net0: primary hardware address",
+    "update  vm k3s-server-01 interface net0: primary hardware address"
+   ],
+   "only before": []
+  },
+  "review": {
+   "same lines, other order": true
+  }
+ },
+ "two/plan-empty-clash": {
+  "operations": {
+   "lines in common, other order": true,
+   "only after": [
+    "create  custom field lease_expires",
+    "create  custom field lease_id",
+    "create  custom field lease_owner",
+    "create  lease slot lab-disp-01 address",
+    "create  lease slot lab-disp-02 address",
+    "create  lease slot lab-disp-03 address",
+    "create  lease slot lab-disp-04 address",
+    "create  tag disposable",
+    "update  device pve-core port nic0: primary hardware address",
+    "update  device pve-core port wlo1: primary hardware address",
+    "update  lxc adguard (homelab 200) interface net0: primary hardware address",
+    "update  lxc caddy (homelab 204) interface net0: primary hardware address",
+    "update  lxc print-server (homelab 203) interface net0: primary hardware address",
+    "update  lxc ts-router-01 (doku-lab 306) interface net0: primary hardware address",
+    "update  lxc ts-router-02 (doku-lab 307) interface net0: primary hardware address",
+    "update  qemu desktop (homelab 501) interface net0: primary hardware address",
+    "update  qemu old-monitoring (homelab 208) interface net0: primary hardware address",
+    "update  qemu scratch (doku-lab 999) interface net0: primary hardware address",
+    "update  vm dns-01 interface net0: primary hardware address",
+    "update  vm k3s-server-01 interface net0: primary hardware address"
+   ],
+   "only before": []
+  },
+  "review": {
+   "same lines, other order": true
+  }
+ },
+ "two/plan-moved-guest": {
+  "review": {
+   "same lines, other order": true
+  }
+ },
+ "two/plan-replugged": {
+  "review": {
+   "lines in common, other order": true,
+   "only after": [
+    "cable pve-core nic0 - switch 3: one of the two ports already has another cable; not changed"
+   ],
+   "only before": [
+    "cable pve-core nic0 - switch 3: one of the two ports already has another cable in NetBox; not changed"
+   ]
+  }
+ },
+ "two/plan-retired": {
+  "review": {
+   "lines in common, other order": true,
+   "only after": [
+    "vm nas-proxy (homelab 215): in NetBox but no longer on Proxmox; flagged 'Not on Proxmox', delete it in NetBox if it is really gone"
+   ],
+   "only before": [
+    "vm nas-proxy (homelab 215): in NetBox but no longer on Proxmox; flagged 'Not on Proxmox', delete it in NetBox"
+   ]
+  }
+ },
+ "two/plan-stale": {
+  "review": {
+   "lines in common, other order": true,
+   "only after": [
+    "vm nas-proxy (homelab 215): in NetBox but no longer on Proxmox; flagged 'Not on Proxmox', delete it in NetBox if it is really gone"
+   ],
+   "only before": [
+    "vm nas-proxy (homelab 215): in NetBox but no longer on Proxmox; flagged 'Not on Proxmox', delete it in NetBox"
+   ]
+  }
+ },
+ "two/plan-stranger": {
+  "review": {
+   "same lines, other order": true
+  }
+ },
+ "two/plan-vanished-again": {
+  "review": {
+   "lines in common, other order": true,
+   "only after": [
+    "address 192.168.0.20/24: VM dns-01 is not defined",
+    "vm desktop (homelab 501): in NetBox but no longer on Proxmox; flagged 'Not on Proxmox', delete it in NetBox if it is really gone",
+    "vm old-monitoring (homelab 208): in NetBox but no longer on Proxmox; flagged 'Not on Proxmox', delete it in NetBox if it is really gone",
+    "vm print-server (homelab 203): in NetBox but no longer on Proxmox; flagged 'Not on Proxmox', delete it in NetBox if it is really gone"
+   ],
+   "only before": [
+    "address 192.168.0.20/24: VM dns-01 is not defined by any root",
+    "vm desktop (homelab 501): in NetBox but no longer on Proxmox; flagged 'Not on Proxmox', delete it in NetBox",
+    "vm old-monitoring (homelab 208): in NetBox but no longer on Proxmox; flagged 'Not on Proxmox', delete it in NetBox",
+    "vm print-server (homelab 203): in NetBox but no longer on Proxmox; flagged 'Not on Proxmox', delete it in NetBox"
+   ]
+  }
+ },
+ "two/plan-without-overlay": {
+  "review": {
+   "same lines, other order": true
+  }
+ },
+ "two/state-after-apply": {
+  "extras/custom-fields": {
+   "only after": [
+    "{\"description\": \"The infrastructure code that defines the machine\", \"id\": \"extras/custom-fields[defined_in]\", \"label\": \"Defined in\", \"name\": \"defined_in\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"url\"}",
+    "{\"description\": \"The lease holding this slot (doku-netbox lease); empty while the slot is free\", \"id\": \"extras/custom-fields[lease_id]\", \"label\": \"Lease ID\", \"name\": \"lease_id\", \"object_types\": [\"ipam.ipaddress\", \"virtualization.virtualmachine\"], \"type\": \"text\"}",
+    "{\"description\": \"When the lease of this slot ends (ISO 8601, UTC); empty while the slot is free\", \"id\": \"extras/custom-fields[lease_expires]\", \"label\": \"Lease expires\", \"name\": \"lease_expires\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"text\"}",
+    "{\"description\": \"Who holds the lease of this slot; empty while the slot is free\", \"id\": \"extras/custom-fields[lease_owner]\", \"label\": \"Lease owner\", \"name\": \"lease_owner\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"text\"}"
+   ],
+   "only before": [
+    "{\"description\": \"The OpenTofu root of this repository that defines the machine\", \"id\": \"extras/custom-fields[defined_in]\", \"label\": \"Defined in\", \"name\": \"defined_in\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"url\"}"
+   ]
+  },
+  "extras/tags": {
+   "only after": [
+    "{\"color\": \"b0bec5\", \"description\": \"Lease slot of the disposable-VM workflow: claimed and released by doku-netbox lease\", \"id\": \"extras/tags[disposable]\", \"name\": \"Disposable\", \"slug\": \"disposable\"}"
+   ],
+   "only before": []
+  },
+  "ipam/ip-addresses": {
+   "only after": [
+    "{\"address\": \"192.168.0.241/24\", \"description\": \"Lease slot lab-disp-01 (VMID 901)\", \"id\": \"ipam/ip-addresses[192.168.0.241/24]\", \"status\": \"reserved\"}",
+    "{\"address\": \"192.168.0.242/24\", \"description\": \"Lease slot lab-disp-02 (VMID 902)\", \"id\": \"ipam/ip-addresses[192.168.0.242/24]\", \"status\": \"reserved\"}",
+    "{\"address\": \"192.168.0.243/24\", \"description\": \"Lease slot lab-disp-03 (VMID 903)\", \"id\": \"ipam/ip-addresses[192.168.0.243/24]\", \"status\": \"reserved\"}",
+    "{\"address\": \"192.168.0.244/24\", \"description\": \"Lease slot lab-disp-04 (VMID 904)\", \"id\": \"ipam/ip-addresses[192.168.0.244/24]\", \"status\": \"reserved\"}"
+   ],
+   "only before": []
+  }
+ },
+ "two/state-after-edits": {
+  "extras/custom-fields": {
+   "only after": [
+    "{\"description\": \"The infrastructure code that defines the machine\", \"id\": \"extras/custom-fields[defined_in]\", \"label\": \"Defined in\", \"name\": \"defined_in\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"url\"}",
+    "{\"description\": \"The lease holding this slot (doku-netbox lease); empty while the slot is free\", \"id\": \"extras/custom-fields[lease_id]\", \"label\": \"Lease ID\", \"name\": \"lease_id\", \"object_types\": [\"ipam.ipaddress\", \"virtualization.virtualmachine\"], \"type\": \"text\"}",
+    "{\"description\": \"When the lease of this slot ends (ISO 8601, UTC); empty while the slot is free\", \"id\": \"extras/custom-fields[lease_expires]\", \"label\": \"Lease expires\", \"name\": \"lease_expires\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"text\"}",
+    "{\"description\": \"Who holds the lease of this slot; empty while the slot is free\", \"id\": \"extras/custom-fields[lease_owner]\", \"label\": \"Lease owner\", \"name\": \"lease_owner\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"text\"}"
+   ],
+   "only before": [
+    "{\"description\": \"The OpenTofu root of this repository that defines the machine\", \"id\": \"extras/custom-fields[defined_in]\", \"label\": \"Defined in\", \"name\": \"defined_in\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"url\"}"
+   ]
+  },
+  "extras/tags": {
+   "only after": [
+    "{\"color\": \"b0bec5\", \"description\": \"Lease slot of the disposable-VM workflow: claimed and released by doku-netbox lease\", \"id\": \"extras/tags[disposable]\", \"name\": \"Disposable\", \"slug\": \"disposable\"}"
+   ],
+   "only before": []
+  },
+  "ipam/ip-addresses": {
+   "only after": [
+    "{\"address\": \"192.168.0.241/24\", \"description\": \"Lease slot lab-disp-01 (VMID 901)\", \"id\": \"ipam/ip-addresses[192.168.0.241/24]\", \"status\": \"reserved\"}",
+    "{\"address\": \"192.168.0.242/24\", \"description\": \"Lease slot lab-disp-02 (VMID 902)\", \"id\": \"ipam/ip-addresses[192.168.0.242/24]\", \"status\": \"reserved\"}",
+    "{\"address\": \"192.168.0.243/24\", \"description\": \"Lease slot lab-disp-03 (VMID 903)\", \"id\": \"ipam/ip-addresses[192.168.0.243/24]\", \"status\": \"reserved\"}",
+    "{\"address\": \"192.168.0.244/24\", \"description\": \"Lease slot lab-disp-04 (VMID 904)\", \"id\": \"ipam/ip-addresses[192.168.0.244/24]\", \"status\": \"reserved\"}"
+   ],
+   "only before": []
+  }
+ },
+ "two/state-final": {
+  "extras/custom-fields": {
+   "only after": [
+    "{\"description\": \"The infrastructure code that defines the machine\", \"id\": \"extras/custom-fields[defined_in]\", \"label\": \"Defined in\", \"name\": \"defined_in\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"url\"}",
+    "{\"description\": \"The lease holding this slot (doku-netbox lease); empty while the slot is free\", \"id\": \"extras/custom-fields[lease_id]\", \"label\": \"Lease ID\", \"name\": \"lease_id\", \"object_types\": [\"ipam.ipaddress\", \"virtualization.virtualmachine\"], \"type\": \"text\"}",
+    "{\"description\": \"When the lease of this slot ends (ISO 8601, UTC); empty while the slot is free\", \"id\": \"extras/custom-fields[lease_expires]\", \"label\": \"Lease expires\", \"name\": \"lease_expires\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"text\"}",
+    "{\"description\": \"Who holds the lease of this slot; empty while the slot is free\", \"id\": \"extras/custom-fields[lease_owner]\", \"label\": \"Lease owner\", \"name\": \"lease_owner\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"text\"}"
+   ],
+   "only before": [
+    "{\"description\": \"The OpenTofu root of this repository that defines the machine\", \"id\": \"extras/custom-fields[defined_in]\", \"label\": \"Defined in\", \"name\": \"defined_in\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"url\"}"
+   ]
+  },
+  "extras/tags": {
+   "only after": [
+    "{\"color\": \"b0bec5\", \"description\": \"Lease slot of the disposable-VM workflow: claimed and released by doku-netbox lease\", \"id\": \"extras/tags[disposable]\", \"name\": \"Disposable\", \"slug\": \"disposable\"}"
+   ],
+   "only before": []
+  },
+  "ipam/ip-addresses": {
+   "only after": [
+    "{\"address\": \"192.168.0.241/24\", \"description\": \"Lease slot lab-disp-01 (VMID 901)\", \"id\": \"ipam/ip-addresses[192.168.0.241/24]\", \"status\": \"reserved\"}",
+    "{\"address\": \"192.168.0.242/24\", \"description\": \"Lease slot lab-disp-02 (VMID 902)\", \"id\": \"ipam/ip-addresses[192.168.0.242/24]\", \"status\": \"reserved\"}",
+    "{\"address\": \"192.168.0.243/24\", \"description\": \"Lease slot lab-disp-03 (VMID 903)\", \"id\": \"ipam/ip-addresses[192.168.0.243/24]\", \"status\": \"reserved\"}",
+    "{\"address\": \"192.168.0.244/24\", \"description\": \"Lease slot lab-disp-04 (VMID 904)\", \"id\": \"ipam/ip-addresses[192.168.0.244/24]\", \"status\": \"reserved\"}"
+   ],
+   "only before": []
+  }
+ },
+ "two/state-vanished": {
+  "extras/custom-fields": {
+   "only after": [
+    "{\"description\": \"The infrastructure code that defines the machine\", \"id\": \"extras/custom-fields[defined_in]\", \"label\": \"Defined in\", \"name\": \"defined_in\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"url\"}",
+    "{\"description\": \"The lease holding this slot (doku-netbox lease); empty while the slot is free\", \"id\": \"extras/custom-fields[lease_id]\", \"label\": \"Lease ID\", \"name\": \"lease_id\", \"object_types\": [\"ipam.ipaddress\", \"virtualization.virtualmachine\"], \"type\": \"text\"}",
+    "{\"description\": \"When the lease of this slot ends (ISO 8601, UTC); empty while the slot is free\", \"id\": \"extras/custom-fields[lease_expires]\", \"label\": \"Lease expires\", \"name\": \"lease_expires\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"text\"}",
+    "{\"description\": \"Who holds the lease of this slot; empty while the slot is free\", \"id\": \"extras/custom-fields[lease_owner]\", \"label\": \"Lease owner\", \"name\": \"lease_owner\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"text\"}"
+   ],
+   "only before": [
+    "{\"description\": \"The OpenTofu root of this repository that defines the machine\", \"id\": \"extras/custom-fields[defined_in]\", \"label\": \"Defined in\", \"name\": \"defined_in\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"url\"}"
+   ]
+  },
+  "extras/tags": {
+   "only after": [
+    "{\"color\": \"b0bec5\", \"description\": \"Lease slot of the disposable-VM workflow: claimed and released by doku-netbox lease\", \"id\": \"extras/tags[disposable]\", \"name\": \"Disposable\", \"slug\": \"disposable\"}"
+   ],
+   "only before": []
+  },
+  "ipam/ip-addresses": {
+   "only after": [
+    "{\"address\": \"192.168.0.241/24\", \"description\": \"Lease slot lab-disp-01 (VMID 901)\", \"id\": \"ipam/ip-addresses[192.168.0.241/24]\", \"status\": \"reserved\"}",
+    "{\"address\": \"192.168.0.242/24\", \"description\": \"Lease slot lab-disp-02 (VMID 902)\", \"id\": \"ipam/ip-addresses[192.168.0.242/24]\", \"status\": \"reserved\"}",
+    "{\"address\": \"192.168.0.243/24\", \"description\": \"Lease slot lab-disp-03 (VMID 903)\", \"id\": \"ipam/ip-addresses[192.168.0.243/24]\", \"status\": \"reserved\"}",
+    "{\"address\": \"192.168.0.244/24\", \"description\": \"Lease slot lab-disp-04 (VMID 904)\", \"id\": \"ipam/ip-addresses[192.168.0.244/24]\", \"status\": \"reserved\"}"
+   ],
+   "only before": []
+  }
+ }
+}
