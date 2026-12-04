@@ -2,20 +2,20 @@
 """Disposable Linux VM on pve-lab in one command (TASK-058): claim a NetBox slot, plan, guard, apply, configure,
 verify; and the reverse.
 
-Usage (through the Make targets, which wrap it in `doku-secrets run /pve-management /netbox -- ...`):
+Usage (through the Make targets, which wrap it in `doku-secrets run ... -- ...`):
   disposable-vm.py up   --owner WHO [--size small|medium] [--ttl 24h] [--keep-on-failure]
   disposable-vm.py down --name lab-disp-0N [--owner WHO]
   disposable-vm.py list
 
 Secrets reach this script only as environment variables set by `doku-secrets run` (PROXMOX_VE_API_TOKEN for the
-read-only preflight and for OpenTofu, the NetBox token for doku-netbox). Child processes inherit them; they are
-never put on a command line and never printed. JSON result on stdout, log on stderr.
+read-only preflight and for OpenTofu, the NetBox token for doku-netbox). Only OpenTofu and doku-netbox inherit them;
+ssh, ssh-keygen, Ansible and the host-key script run without them. They are never put on a command line and never
+printed. JSON result on stdout, log on stderr.
 
 Exit codes: 0 done, 1 tool failure, 2 refused by a guard, 3 conflict (lock, lease, slot), 4 verification failed.
 """
 
 import argparse
-import contextlib
 import datetime
 import fcntl
 import hashlib
@@ -44,17 +44,22 @@ NODE_ADDRESS = "192.168.0.16"
 TAG = "disposable"
 # The four slots of TASK-058 (192.168.0.240/29 above the DHCP pool): NetBox hands them out, this table checks them.
 SLOTS = {f"lab-disp-0{i}": (900 + i, f"192.168.0.{240 + i}") for i in range(1, 5)}
-NAME_RE = re.compile(r"^lab-disp-0[1-4]$")
+NAME_RE = re.compile(r"^lab-disp-0[1-4]\Z")
 VMID_RANGE = range(901, 905)
 SIZES = {"small": {"cores": 1, "memory_mib": 1024, "disk_gb": 8}, "medium": {"cores": 2, "memory_mib": 2048, "disk_gb": 16}}
-OWNER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}$")
-TTL_RE = re.compile(r"^[1-9][0-9]{0,2}[hd]$")
-IMAGE_RE = re.compile(r"^local:import/[A-Za-z0-9._-]*debian-13-genericcloud-amd64[A-Za-z0-9._-]*\.qcow2$")
+OWNER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}\Z")
+TTL_RE = re.compile(r"^[1-9][0-9]{0,2}[hd]\Z")
+IMAGE_RE = re.compile(r"^local:import/[A-Za-z0-9._-]*debian-13-genericcloud-amd64[A-Za-z0-9._-]*\.qcow2\Z")
+LEASE_ID_RE = re.compile(r"^[A-Za-z0-9-]{8,64}\Z")
+SECRET_NAME_RE = re.compile(r"(_TOKEN|_SECRET|_PASSWORD)\Z")
 SERVICES = ["qemu-guest-agent", "systemd-timesyncd", "alloy", "ssh"]
 MEMORY_HEADROOM = 1024 ** 3  # free memory the node keeps after the VM starts
 METRICS_WAIT = 180
 SCRAPE_INTERVAL = 60  # alloy_agent_scrape_interval
 SSH_USER = "debian"
+ACQUIRE_ATTEMPTS = 3  # doku-netbox exit 3 (slot taken meanwhile) is retried; any other failure is not
+# What a malformed answer from a tool or an API raises: turned into a Failure at the boundaries, never a traceback.
+TOOL_ERRORS = (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError)
 
 
 class Failure(Exception):
@@ -63,37 +68,61 @@ class Failure(Exception):
         self.code = code
 
 
+def as_failure(error):
+    if isinstance(error, Failure):
+        return error
+    return Failure(EXIT_ERROR, f"{type(error).__name__}: {error}")
+
+
 def log(message):
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%H:%M:%SZ")
     print(f"[{stamp}] {message}", file=sys.stderr, flush=True)
+
+
+def child_env(extra=None, secrets=False):
+    """The environment of a child process: without any token, secret or password unless it needs them."""
+    base = dict(os.environ) if secrets else {k: v for k, v in os.environ.items() if not SECRET_NAME_RE.search(k)}
+    return {**base, **(extra or {})}
 
 
 # ── Interfaces the tests fake ──────────────────────────────────────────────────────────────────────────────────
 
 
 class Runner:
-    """Child processes. Secrets travel in the inherited environment only; `env` adds non-secret variables."""
+    """Child processes. `secrets=True` only for OpenTofu and doku-netbox; `env` adds non-secret variables."""
 
-    def run(self, argv, env=None, capture=False):
+    def run(self, argv, env=None, capture=False, secrets=False):
         argv = [str(a) for a in argv]
         log("$ " + " ".join(argv))
-        result = subprocess.run(argv, env={**os.environ, **(env or {})}, text=True,
-                                stdout=subprocess.PIPE if capture else sys.stderr, stderr=sys.stderr)
+        try:
+            result = subprocess.run(argv, env=child_env(env, secrets), text=True,
+                                    stdout=subprocess.PIPE if capture else sys.stderr, stderr=sys.stderr)
+        except OSError as error:
+            log(f"cannot run {argv[0]}: {error.strerror}")
+            return 127, ""
         return result.returncode, result.stdout if capture else ""
 
 
 class Proxmox:
-    """Read-only Proxmox VE API: GET requests with verified TLS. The token is never printed."""
+    """Read-only Proxmox VE API: GET requests with verified TLS. The token is read at the first request (list needs
+    none) and never printed."""
 
     def __init__(self, endpoint, cafile=None):
-        token = os.environ.get("PROXMOX_VE_API_TOKEN")
-        if not token:
-            raise Failure(EXIT_GUARD, "PROXMOX_VE_API_TOKEN missing: run through doku-secrets run /pve-management")
         self.base = endpoint.rstrip("/") + "/api2/json"
-        self.headers = {"Authorization": f"PVEAPIToken={token}"}
-        self.context = ssl.create_default_context(cafile=cafile)
+        self.cafile = cafile
+        self.headers = None
+        self.context = None
+
+    def connect(self):
+        if self.headers is None:
+            token = os.environ.get("PROXMOX_VE_API_TOKEN")
+            if not token:
+                raise Failure(EXIT_GUARD, "PROXMOX_VE_API_TOKEN missing: run through doku-secrets run /pve-management")
+            self.headers = {"Authorization": f"PVEAPIToken={token}"}
+            self.context = ssl.create_default_context(cafile=self.cafile)
 
     def get(self, path, **params):
+        self.connect()
         url = self.base + path + (("?" + urllib.parse.urlencode(params)) if params else "")
         request = urllib.request.Request(url, headers=self.headers, method="GET")
         with urllib.request.urlopen(request, context=self.context, timeout=20) as response:
@@ -163,7 +192,8 @@ def plan_address(values):
 
 
 def plan_violations(plan, lease, action):
-    """Everything wrong with a plan: it must hold exactly one `action` ("create"|"delete") of the leased VM, nothing else."""
+    """Everything wrong with a plan: it must hold exactly one `action` ("create"|"delete") of the leased VM, nothing
+    else. A create is judged by its `after` values, a delete by its `before` values."""
     if action not in ("create", "delete"):
         raise ValueError(action)
     problems = []
@@ -200,37 +230,51 @@ def sha256(path):
 # ── Inputs, leases, files ───────────────────────────────────────────────────────────────────────────────────────
 
 
+def valid_name(name):
+    return isinstance(name, str) and bool(NAME_RE.match(name))
+
+
 def check_lease(lease):
     """A lease must name one of the four slots, with that slot's VMID and address."""
+    if not isinstance(lease, dict):
+        raise Failure(EXIT_GUARD, "lease is not a JSON object")
     for key in ("name", "vmid", "address", "lease_id", "owner", "expires"):
         if key not in lease:
             raise Failure(EXIT_GUARD, f"lease without {key}")
-    if not NAME_RE.match(str(lease["name"])):
+    if not valid_name(lease["name"]):
         raise Failure(EXIT_GUARD, f"lease names {lease['name']!r}, not a disposable slot")
     vmid, address = SLOTS[lease["name"]]
     if lease["vmid"] != vmid or host(lease["address"]) != address:
         raise Failure(EXIT_GUARD, f"lease {lease['name']}: VMID {lease['vmid']} / {lease['address']} differ from the slot ({vmid} / {address})")
-    if not re.fullmatch(r"[A-Za-z0-9-]{8,64}", str(lease["lease_id"])):
+    if not LEASE_ID_RE.match(str(lease["lease_id"])):
         raise Failure(EXIT_GUARD, "lease id has an unexpected form")
 
 
-@contextlib.contextmanager
-def flock(path, timeout, deps, what):
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    handle = open(path, "a")
-    deadline = deps.clock() + timeout
-    try:
+class Lock:
+    """An exclusive flock on a file; waits up to `timeout` seconds, then exit 3."""
+
+    def __init__(self, path, deps, what):
+        self.path, self.deps, self.what, self.handle = Path(path), deps, what, None
+
+    def acquire(self, timeout):
+        self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        handle = open(self.path, "a")
+        deadline = self.deps.clock() + timeout
         while True:
             try:
                 fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
+                self.handle = handle
+                return self
             except BlockingIOError:
-                if deps.clock() >= deadline:
-                    raise Failure(EXIT_CONFLICT, f"{what} is locked by another run ({path})") from None
-                deps.sleep(2)
-        yield
-    finally:
-        handle.close()
+                if self.deps.clock() >= deadline:
+                    handle.close()
+                    raise Failure(EXIT_CONFLICT, f"{self.what} is locked by another run ({self.path})") from None
+                self.deps.sleep(2)
+
+    def release(self):
+        if self.handle is not None:
+            self.handle.close()
+            self.handle = None
 
 
 def write_private(path, text):
@@ -249,12 +293,18 @@ class Workflow:
         self.endpoint = endpoint
 
     def lease_dir(self, name):
+        # Every path below the state directory is built from a validated slot name: no traversal, no other directory.
+        if not valid_name(name):
+            raise Failure(EXIT_GUARD, f"{name!r} is not a disposable slot (lab-disp-01..04)")
         return self.d.state_dir / name
+
+    def slot_lock(self, name):
+        return Lock(self.lease_dir(name) / ".lock", self.d, name)
 
     def tofu(self, name, *args, capture=False):
         # One TF_DATA_DIR and one state per lease: nothing shared between slots, no workspaces.
         env = {"TF_DATA_DIR": str(self.lease_dir(name) / "tf-data"), "PROXMOX_VE_ENDPOINT": self.endpoint, "TF_IN_AUTOMATION": "1"}
-        code, out = self.d.runner.run([self.d.tofu, f"-chdir={STACK}", *args], env=env, capture=capture)
+        code, out = self.d.runner.run([self.d.tofu, f"-chdir={STACK}", *args], env=env, capture=capture, secrets=True)
         if code != 0:
             raise Failure(EXIT_ERROR, f"tofu {args[0]} failed with exit code {code}")
         return out
@@ -263,10 +313,19 @@ class Workflow:
         self.tofu(name, "init", "-input=false", "-lockfile=readonly", f"-backend-config=path={self.lease_dir(name) / 'terraform.tfstate'}")
 
     def netbox(self, *args, capture=True):
-        return self.d.runner.run([self.d.doku_netbox, *args], capture=capture)
+        return self.d.runner.run([self.d.doku_netbox, *args], capture=capture, secrets=True)
 
     def vm_present(self, vmid):
         return any(r.get("vmid") == vmid for r in self.d.proxmox.vms())
+
+    def volumes(self, vmid):
+        """Volumes of a VMID on any image storage of pve-lab (an orphan would be removed by the next destroy)."""
+        found = []
+        for storage in self.d.proxmox.storages(NODE):
+            if "images" in (storage.get("content") or "").split(",") and storage.get("active", 1):
+                found += [v["volid"] for v in self.d.proxmox.storage_content(NODE, storage["storage"])
+                          if re.search(rf"(^|[:/])(base|vm)-{vmid}-", v.get("volid", ""))]
+        return found
 
     # ── up ──
     def preflight(self, size, image_id):
@@ -288,50 +347,84 @@ class Workflow:
         image_id = image_id or images[-1]
         checks["image"] = image_id
         used = {r.get("vmid") for r in self.d.proxmox.vms()}
-        if all(vmid in used for vmid, _ in SLOTS.values()):
-            raise Failure(EXIT_CONFLICT, "every slot VMID (901-904) exists on the cluster")
-        checks["slot_vmid_free"] = True
+        if all(vmid in used or self.volumes(vmid) for vmid, _ in SLOTS.values()):
+            raise Failure(EXIT_CONFLICT, "every slot VMID (901-904) exists on the cluster or has volumes on pve-lab")
+        checks["slot_free"] = True
         return checks, image_id
+
+    def acquire(self, owner, ttl):
+        for attempt in range(1, ACQUIRE_ATTEMPTS + 1):
+            code, out = self.netbox("lease", "acquire", "--role", "disposable", "--owner", owner, "--ttl", ttl)
+            if code == 0:
+                return out
+            if code != 3:
+                raise Failure(EXIT_ERROR, f"lease acquire failed with exit code {code}")
+            log(f"lease acquire: conflict (attempt {attempt} of {ACQUIRE_ATTEMPTS})")
+        raise Failure(EXIT_CONFLICT, "no slot could be leased (doku-netbox reported a conflict on every attempt)")
 
     def up(self, owner, size, ttl, image_id, ssh_public_key, keep_on_failure, lock_timeout):
         result = {"action": "up", "node": NODE, "owner": owner, "size": size, "checks": {}}
-        lease, applied = None, False
+        lease, valid, owns_dir, applied = None, False, False, False
+        claim, slot = Lock(self.d.state_dir / ".lock", self.d, "the slot claim"), None
         try:
-            # The claim is serialised: preflight, lease and lease directory under one lock.
-            with flock(self.d.state_dir / ".lock", lock_timeout, self.d, "the slot claim"):
-                result["checks"]["preflight"], image_id = self.preflight(size, image_id)
-                code, out = self.netbox("lease", "acquire", "--role", "disposable", "--owner", owner, "--ttl", ttl)
-                if code != 0:
-                    raise Failure(EXIT_CONFLICT if code == 3 else EXIT_ERROR, f"lease acquire failed with exit code {code}")
+            # The claim is serialised: preflight, lease and lease directory under one lock; the slot's own lock is
+            # taken before the claim lock is let go, so no other run can reach the slot in between.
+            claim.acquire(lock_timeout)
+            result["checks"]["preflight"], image_id = self.preflight(size, image_id)
+            out = self.acquire(owner, ttl)
+            try:
                 lease = json.loads(out)
+            except ValueError:
+                raise Failure(EXIT_ERROR, "lease acquire printed no JSON: a lease may exist, see make disposable-vm-list") from None
+            if isinstance(lease, dict):
                 result.update(name=lease.get("name"), vmid=lease.get("vmid"), address=lease.get("address"),
                               lease=lease.get("lease_id"), expires=lease.get("expires"))
-                check_lease(lease)
-                if self.vm_present(lease["vmid"]):
-                    raise Failure(EXIT_CONFLICT, f"VMID {lease['vmid']} already exists on the cluster")
-                directory = self.lease_dir(lease["name"])
-                if directory.exists():
-                    raise Failure(EXIT_CONFLICT, f"{directory} exists: an earlier run of {lease['name']} was not archived")
-                directory.mkdir(mode=0o700, parents=True)
-                os.chmod(directory, 0o700)
-                write_private(directory / "lease.json", json.dumps({**lease, "size": size, "image_id": image_id}, indent=2) + "\n")
-            with flock(self.lease_dir(lease["name"]) / ".lock", lock_timeout, self.d, lease["name"]):
-                result["plan_sha256"] = digest = self.plan_up(lease, size, image_id, ssh_public_key)
-                applied = True
-                self.apply(lease["name"], "up.tfplan", digest)
-                self.configure(lease)
-                result["checks"]["verification"] = self.verify_up(lease)
+            check_lease(lease)
+            valid = True
+            vmid = lease["vmid"]
+            if self.vm_present(vmid):
+                raise Failure(EXIT_CONFLICT, f"VMID {vmid} already exists on the cluster")
+            orphans = self.volumes(vmid)
+            if orphans:
+                raise Failure(EXIT_CONFLICT, f"VMID {vmid} has volumes on {NODE} without a VM: {orphans}")
+            directory = self.lease_dir(lease["name"])
+            if directory.exists():
+                raise Failure(EXIT_CONFLICT, f"{directory} exists: an earlier run of {lease['name']} was not archived")
+            directory.mkdir(mode=0o700, parents=True)
+            os.chmod(directory, 0o700)
+            owns_dir = True
+            slot = self.slot_lock(lease["name"]).acquire(0)
+            write_private(directory / "lease.json", json.dumps({**lease, "size": size, "image_id": image_id}, indent=2) + "\n")
+            claim.release()
+            result["plan_sha256"] = digest = self.plan_up(lease, size, image_id, ssh_public_key)
+            self.ready_to_apply(lease, "up.tfplan", digest)
+            applied = True
+            self.tofu(lease["name"], "apply", "-input=false", str(self.lease_dir(lease["name"]) / "up.tfplan"))
+            self.configure(lease)
+            result["checks"]["verification"] = self.verify_up(lease)
             result["status"] = "ok"
             return EXIT_OK, result
-        except Failure as failure:
+        except (Failure, *TOOL_ERRORS) as error:
+            failure = as_failure(error)
+            claim.release()
             result.update(status="failed", error=str(failure))
             log(f"FAILED: {failure}")
-            if lease is not None and "lease_id" in lease and "name" in lease:
-                if keep_on_failure:
-                    result["teardown"] = {"status": "kept", "reason": "--keep-on-failure"}
-                else:
-                    result["teardown"] = self.teardown_after_failure(lease, applied)
+            if lease is not None and not valid:
+                # Never release, and never build a path from, a lease that failed validation.
+                name = lease.get("name") if isinstance(lease, dict) else None
+                result["teardown"] = {"status": "manual", "reason": "lease left for manual release", "name": name,
+                                      "lease_id": lease.get("lease_id") if isinstance(lease, dict) else None}
+            elif lease is None and "lease acquire printed" in str(failure):
+                result["teardown"] = {"status": "manual", "reason": "lease left for manual release", "name": None}
+            elif valid and keep_on_failure:
+                result["teardown"] = {"status": "kept", "reason": "--keep-on-failure"}
+            elif valid:
+                result["teardown"] = self.teardown_after_failure(lease, applied, owns_dir)
             return failure.code, result
+        finally:
+            claim.release()
+            if slot is not None:
+                slot.release()
 
     def plan_up(self, lease, size, image_id, ssh_public_key):
         name, directory = lease["name"], self.lease_dir(lease["name"])
@@ -347,6 +440,8 @@ class Workflow:
         directory = self.lease_dir(lease["name"])
         digest = sha256(plan)  # first: what is shown, guarded and checked is what gets applied, or nothing is
         shown = json.loads(self.tofu(lease["name"], "show", "-json", str(plan), capture=True))
+        if not isinstance(shown, dict):
+            raise Failure(EXIT_GUARD, "plan JSON is not an object")
         plan_json = directory / f"{plan.stem}.plan.json"
         write_private(plan_json, json.dumps(shown) + "\n")
         problems = plan_violations(shown, lease, action)
@@ -360,11 +455,29 @@ class Workflow:
         log(f"{plan.name} SHA256 {digest}")
         return digest
 
-    def apply(self, name, plan_name, digest):
-        plan = self.lease_dir(name) / plan_name
-        if sha256(plan) != digest:
+    def lease_entry(self, name):
+        """NetBox's view of one slot: `lease show`, or `lease list` filtered by name where show does not exist."""
+        code, out = self.netbox("lease", "show", name)
+        if code == 0:
+            entry = json.loads(out)
+            return entry if isinstance(entry, dict) and entry.get("name") == name else None
+        if code != 2:  # 2: argparse, no such subcommand in this doku-netbox
+            raise Failure(EXIT_CONFLICT if code == 3 else EXIT_ERROR, f"lease show failed with exit code {code}")
+        matches = [e for e in self.leases() if isinstance(e, dict) and e.get("name") == name]
+        return matches[0] if len(matches) == 1 else None
+
+    def confirm_lease(self, lease):
+        """Right before an apply: NetBox still holds this slot under our lease id, or exit 3."""
+        entry = self.lease_entry(lease["name"])
+        if not entry or entry.get("state") != "leased" or entry.get("lease_id") != lease["lease_id"]:
+            raise Failure(EXIT_CONFLICT, f"NetBox no longer holds {lease['name']} under lease {lease['lease_id']}: not applied")
+        return True
+
+    def ready_to_apply(self, lease, plan_name, digest):
+        """Right before an apply: the lease is still ours and the plan file is the one that was guarded."""
+        self.confirm_lease(lease)
+        if sha256(self.lease_dir(lease["name"]) / plan_name) != digest:
             raise Failure(EXIT_GUARD, f"{plan_name} changed after the guard: not applied")
-        self.tofu(name, "apply", "-input=false", str(plan))
 
     def configure(self, lease):
         name, ip = lease["name"], host(lease["address"])
@@ -399,7 +512,10 @@ class Workflow:
         code, out = self.ssh(ip, "systemctl is-active " + " ".join(SERVICES))
         checks["services_active"] = code == 0 and out.split() == ["active"] * len(SERVICES)
         checks["metrics_node_load1"] = self.wait_for_metrics(name)
-        checks["netbox_active"] = self.netbox_holds(name, lease["lease_id"])
+        try:
+            checks["netbox_active"] = self.confirm_lease(lease)
+        except Failure:
+            checks["netbox_active"] = False
         failed = [k for k, v in checks.items() if not v]
         if failed:
             raise Failure(EXIT_VERIFY, "verification failed: " + ", ".join(failed))
@@ -411,7 +527,7 @@ class Workflow:
             try:
                 if self.d.metrics.query(f'node_load1{{instance="{name}"}}'):
                     return True
-            except OSError as error:
+            except TOOL_ERRORS as error:
                 log(f"metrics query failed: {error}")
             if self.d.clock() >= deadline:
                 return False
@@ -424,24 +540,17 @@ class Workflow:
         data = json.loads(out)
         return data.get("leases", []) if isinstance(data, dict) else data
 
-    def netbox_holds(self, name, lease_id):
-        return any(e.get("name") == name and e.get("lease_id") == lease_id and e.get("status", "active") == "active"
-                   for e in self.leases())
-
-    def teardown_after_failure(self, lease, applied):
+    def teardown_after_failure(self, lease, applied, owns_dir):
+        """Undo a failed up for a validated lease. The caller still holds the slot's lock."""
         try:
             if applied:
-                code, outcome = self.down(lease["name"], None, lock_timeout=0)
+                code, outcome = self.down(lease["name"], None, lock_timeout=0, locked=True)
                 return {"status": "ok" if code == EXIT_OK else "failed", "error": outcome.get("error"), "checks": outcome.get("checks")}
             self.release(lease)
-            lease_file = self.lease_dir(lease["name"]) / "lease.json"
-            archived = None
-            if lease_file.exists() and json.loads(lease_file.read_text()).get("lease_id") == lease["lease_id"]:
-                archived = self.archive(lease["name"])
-            return {"status": "ok", "released": True, "archived": archived}
-        except Failure as failure:
-            log(f"teardown failed: {failure}")
-            return {"status": "failed", "error": str(failure)}
+            return {"status": "ok", "released": True, "archived": self.archive(lease["name"]) if owns_dir else None}
+        except (Failure, *TOOL_ERRORS) as error:
+            log(f"teardown failed: {as_failure(error)}")
+            return {"status": "failed", "error": str(as_failure(error))}
 
     def release(self, lease):
         code, _ = self.netbox("lease", "release", lease["name"], "--lease-id", lease["lease_id"], capture=False)
@@ -449,18 +558,17 @@ class Workflow:
             raise Failure(EXIT_CONFLICT if code == 3 else EXIT_ERROR, f"lease release failed with exit code {code}")
 
     def archive(self, name):
+        source = self.lease_dir(name)
         stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
         target = self.d.state_dir / "archive" / f"{name}-{stamp}"
         target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        shutil.move(str(self.lease_dir(name)), str(target))
+        shutil.move(str(source), str(target))
         return str(target)
 
     # ── down ──
     def ownership(self, name, owner):
         """Refuse unless everything says the VM is this workflow's own, under this lease. Returns (lease, config|None)."""
         lease_file = self.lease_dir(name) / "lease.json"
-        if not lease_file.is_file():
-            raise Failure(EXIT_GUARD, f"no lease file {lease_file}: this workstation did not create {name}")
         lease = json.loads(lease_file.read_text())
         check_lease(lease)
         if lease["name"] != name:
@@ -484,61 +592,68 @@ class Workflow:
             raise Failure(EXIT_GUARD, f"VM {vmid} is named {config.get('name')}, not {name}")
         return lease, config
 
-    def down(self, name, owner, lock_timeout):
+    def down(self, name, owner, lock_timeout, locked=False):
         result = {"action": "down", "name": name, "node": NODE, "checks": {}}
+        slot = None
         try:
-            if not NAME_RE.match(name or ""):
-                raise Failure(EXIT_GUARD, f"{name!r} is not a disposable slot (lab-disp-01..04)")
             if not (self.lease_dir(name) / "lease.json").is_file():
                 raise Failure(EXIT_GUARD, f"no lease file {self.lease_dir(name) / 'lease.json'}: this workstation did not create {name}")
-            with flock(self.lease_dir(name) / ".lock", lock_timeout, self.d, name):
-                lease, config = self.ownership(name, owner)
-                result.update(vmid=lease["vmid"], address=lease["address"], lease=lease["lease_id"],
-                              owner=lease["owner"], expires=lease["expires"])
-                self.tofu_init(name)
-                in_state = self.tofu(name, "state", "list", capture=True).split()
-                if config is None and in_state:
-                    raise Failure(EXIT_GUARD, f"VMID {lease['vmid']} is gone but the state still holds {in_state}: resolve by hand")
-                if config is not None:
-                    plan = self.lease_dir(name) / "down.tfplan"
-                    self.tofu(name, "plan", "-destroy", "-input=false",
-                              f"-var-file={self.lease_dir(name) / 'disposable.tfvars.json'}", f"-out={plan}")
-                    result["plan_sha256"] = digest = self.guard_plan(lease, plan, "delete")
-                    self.apply(name, "down.tfplan", digest)
-                destroyed = self.d.clock()
-                self.d.runner.run(["ssh-keygen", "-R", host(lease["address"]), "-f", self.d.known_hosts])
-                result["checks"]["known_hosts_cleaned"] = True
-                self.release(lease)
-                result["checks"].update(self.verify_down(lease, destroyed))
-            result["archived"] = self.archive(name)
+            if not locked:
+                slot = self.slot_lock(name).acquire(lock_timeout)
+            lease, config = self.ownership(name, owner)
+            result.update(vmid=lease["vmid"], address=lease["address"], lease=lease["lease_id"],
+                          owner=lease["owner"], expires=lease["expires"])
+            self.tofu_init(name)
+            in_state = self.tofu(name, "state", "list", capture=True).split()
+            if config is None and in_state:
+                raise Failure(EXIT_GUARD, f"VMID {lease['vmid']} is gone but the state still holds {in_state}: resolve by hand")
+            if config is not None:
+                plan = self.lease_dir(name) / "down.tfplan"
+                self.tofu(name, "plan", "-destroy", "-input=false",
+                          f"-var-file={self.lease_dir(name) / 'disposable.tfvars.json'}", f"-out={plan}")
+                result["plan_sha256"] = digest = self.guard_plan(lease, plan, "delete")
+                self.ready_to_apply(lease, "down.tfplan", digest)
+                self.tofu(name, "apply", "-input=false", str(plan))
+            destroyed = self.d.clock()
+            result["checks"]["known_hosts_cleaned"] = self.forget_host_key(host(lease["address"]))
+            self.release(lease)
+            result["checks"].update(self.verify_down(lease, destroyed, result["checks"]))
+            result["archived"] = self.archive(name)  # still under the slot's lock
             result["status"] = "ok"
             return EXIT_OK, result
-        except Failure as failure:
+        except (Failure, *TOOL_ERRORS) as error:
+            failure = as_failure(error)
             result.update(status="failed", error=str(failure))
             log(f"FAILED: {failure}")
             return failure.code, result
+        finally:
+            if slot is not None:
+                slot.release()
 
-    def verify_down(self, lease, destroyed):
+    def forget_host_key(self, ip):
+        if not self.d.known_hosts.exists():
+            return True  # nothing was pinned in this file
+        code, _ = self.d.runner.run(["ssh-keygen", "-R", ip, "-f", self.d.known_hosts])
+        return code == 0
+
+    def verify_down(self, lease, destroyed, earlier):
         name, vmid = lease["name"], lease["vmid"]
         checks = {"state_empty": self.tofu(name, "state", "list", capture=True).strip() == "",
                   "vmid_absent": not self.vm_present(vmid)}
-        leftovers = []
-        for storage in self.d.proxmox.storages(NODE):
-            if "images" in (storage.get("content") or "").split(",") and storage.get("active", 1):
-                leftovers += [v["volid"] for v in self.d.proxmox.storage_content(NODE, storage["storage"])
-                              if re.search(rf"(^|[:/])(base|vm)-{vmid}-", v.get("volid", ""))]
+        leftovers = self.volumes(vmid)
         checks["volumes_absent"] = not leftovers
-        checks["slot_reserved"] = not any(e.get("name") == name and e.get("lease_id") for e in self.leases())
+        checks["slot_reserved"] = not any(isinstance(e, dict) and e.get("name") == name and (e.get("lease_id") or e.get("state") == "leased")
+                                          for e in self.leases())
         wait = destroyed + 2 * SCRAPE_INTERVAL - self.d.clock()
         if wait > 0:
             self.d.sleep(wait)
         try:
             # Two scrape intervals after the destroy, the last interval holds no sample of the VM.
             checks["series_stale"] = not self.d.metrics.query(f'count_over_time(node_load1{{instance="{name}"}}[{SCRAPE_INTERVAL}s])')
-        except OSError as error:
+        except TOOL_ERRORS as error:
             log(f"metrics query failed: {error}")
             checks["series_stale"] = False
-        failed = [k for k, v in checks.items() if not v]
+        failed = [k for k, v in {**earlier, **checks}.items() if not v]
         if failed:
             raise Failure(EXIT_VERIFY, "teardown verification failed: " + ", ".join(failed) + (f" {leftovers}" if leftovers else ""))
         return checks
@@ -588,6 +703,8 @@ def execute(args, deps):
     if args.command == "list":
         return workflow.list()
     if args.command == "down":
+        if args.owner is not None and not OWNER_RE.match(args.owner):
+            raise Failure(EXIT_GUARD, "--owner: letters, digits and . _ @ - only, at most 64 characters")
         return workflow.down(args.name, args.owner, args.lock_timeout)
     if not OWNER_RE.match(args.owner):
         raise Failure(EXIT_GUARD, "--owner: letters, digits and . _ @ - only, at most 64 characters")
@@ -597,7 +714,7 @@ def execute(args, deps):
         raise Failure(EXIT_GUARD, f"--image-id must be a Debian 13 cloud image in local:import, not {args.image_id}")
     key_file = Path(args.ssh_public_key_file)
     key = key_file.read_text().strip() if key_file.is_file() else ""
-    if not re.fullmatch(r"(ssh-ed25519|ecdsa-sha2-nistp256|ssh-rsa) [A-Za-z0-9+/=]+( \S.*)?", key):
+    if not re.fullmatch(r"(ssh-ed25519|ecdsa-sha2-nistp256|ssh-rsa) [A-Za-z0-9+/=]+( [^\n]*)?", key):
         raise Failure(EXIT_GUARD, f"no public SSH key in {key_file}")
     return workflow.up(args.owner, args.size, args.ttl, args.image_id, key, args.keep_on_failure, args.lock_timeout)
 
@@ -606,11 +723,13 @@ def main(argv=None, deps=None):
     args = parse(argv)
     try:
         if deps is None:
+            # The Proxmox client reads its token at the first request: `list` (run with /netbox only) needs none.
             deps = Deps(Runner(), Proxmox(args.pve_endpoint, args.cafile), Metrics(args.metrics_url), args.state_dir,
                         args.known_hosts, doku_netbox=tool("doku-netbox"), tofu=os.environ.get("TOFU", "tofu"),
                         ansible=tool("ansible-playbook"))
         code, result = execute(args, deps)
-    except Failure as failure:
+    except (Failure, *TOOL_ERRORS) as error:
+        failure = as_failure(error)
         log(f"FAILED: {failure}")
         code, result = failure.code, {"action": args.command, "status": "failed", "error": str(failure)}
     result["exit_code"] = code
