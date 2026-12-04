@@ -3,7 +3,11 @@
   "stdout": {
    "lines in common, other order": true,
    "only after": [
-    "applied: 261 to create, 21 to update, nothing deleted",
+    "applied: 265 to create, 21 to update, nothing deleted",
+    "create  custom field lease_expires",
+    "create  custom field lease_id",
+    "create  custom field lease_owner",
+    "create  tag disposable",
     "update  device pve-core port nic0: primary hardware address",
     "update  device pve-core port wlo1: primary hardware address",
     "update  lxc ts-router-01 (doku-lab 306) interface net0: primary hardware address",
@@ -21,7 +25,11 @@
   "stdout": {
    "lines in common, other order": true,
    "only after": [
-    "plan: 261 to create, 21 to update, nothing deleted",
+    "create  custom field lease_expires",
+    "create  custom field lease_id",
+    "create  custom field lease_owner",
+    "create  tag disposable",
+    "plan: 265 to create, 21 to update, nothing deleted",
     "update  device pve-core port nic0: primary hardware address",
     "update  device pve-core port wlo1: primary hardware address",
     "update  lxc ts-router-01 (doku-lab 306) interface net0: primary hardware address",
@@ -43,10 +51,29 @@
  "command/state": {
   "extras/custom-fields": {
    "only after": [
-    "{\"description\": \"The infrastructure code that defines the machine\", \"id\": \"extras/custom-fields[defined_in]\", \"label\": \"Defined in\", \"name\": \"defined_in\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"url\"}"
+    "{\"description\": \"The infrastructure code that defines the machine\", \"id\": \"extras/custom-fields[defined_in]\", \"label\": \"Defined in\", \"name\": \"defined_in\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"url\"}",
+    "{\"description\": \"The lease holding this slot (doku-netbox lease); empty while the slot is free\", \"id\": \"extras/custom-fields[lease_id]\", \"label\": \"Lease ID\", \"name\": \"lease_id\", \"object_types\": [\"ipam.ipaddress\", \"virtualization.virtualmachine\"], \"type\": \"text\"}",
+    "{\"description\": \"When the lease of this slot ends (ISO 8601, UTC); empty while the slot is free\", \"id\": \"extras/custom-fields[lease_expires]\", \"label\": \"Lease expires\", \"name\": \"lease_expires\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"text\"}",
+    "{\"description\": \"Who holds the lease of this slot; empty while the slot is free\", \"id\": \"extras/custom-fields[lease_owner]\", \"label\": \"Lease owner\", \"name\": \"lease_owner\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"text\"}"
    ],
    "only before": [
     "{\"description\": \"The OpenTofu root of this repository that defines the machine\", \"id\": \"extras/custom-fields[defined_in]\", \"label\": \"Defined in\", \"name\": \"defined_in\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"url\"}"
+   ]
+  },
+  "extras/tags": {
+   "only after": [
+    "{\"color\": \"b0bec5\", \"description\": \"Lease slot of the disposable-VM workflow: claimed and released by doku-netbox lease\", \"id\": \"extras/tags[disposable]\", \"name\": \"Disposable\", \"slug\": \"disposable\"}"
+   ],
+   "only before": []
+  }
+ },
+ "command/usage": {
+  "stderr": {
+   "only after": [
+    "netbox-sync: usage: netbox-sync.py discover <source> | discover-hardware [device ...] | discover-tailscale | plan | apply | icons | prune | identities | check-plan <root> <plan> | export <directory> | document <page> | doku-config [--check]"
+   ],
+   "only before": [
+    "netbox-sync: usage: netbox-sync.py discover <source> | discover-hardware [device ...] | discover-tailscale | plan | apply | icons | prune | identities | check-plan <root> <plan> | export <directory> | document <page>"
    ]
   }
  },
@@ -54,6 +81,10 @@
   "operations": {
    "lines in common, other order": true,
    "only after": [
+    "create  custom field lease_expires",
+    "create  custom field lease_id",
+    "create  custom field lease_owner",
+    "create  tag disposable",
     "update  device pve-core port nic0: primary hardware address",
     "update  device pve-core port wlo1: primary hardware address",
     "update  lxc ts-router-01 (doku-lab 306) interface net0: primary hardware address",
@@ -77,6 +108,10 @@
   "operations": {
    "lines in common, other order": true,
    "only after": [
+    "create  custom field lease_expires",
+    "create  custom field lease_id",
+    "create  custom field lease_owner",
+    "create  tag disposable",
     "update  device pve-core port nic0: primary hardware address",
     "update  device pve-core port wlo1: primary hardware address",
     "update  lxc ts-router-01 (doku-lab 306) interface net0: primary hardware address",
@@ -94,43 +129,40 @@
  "production/state": {
   "extras/custom-fields": {
    "only after": [
-    "{\"description\": \"The infrastructure code that defines the machine\", \"id\": \"extras/custom-fields[defined_in]\", \"label\": \"Defined in\", \"name\": \"defined_in\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"url\"}"
+    "{\"description\": \"The infrastructure code that defines the machine\", \"id\": \"extras/custom-fields[defined_in]\", \"label\": \"Defined in\", \"name\": \"defined_in\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"url\"}",
+    "{\"description\": \"The lease holding this slot (doku-netbox lease); empty while the slot is free\", \"id\": \"extras/custom-fields[lease_id]\", \"label\": \"Lease ID\", \"name\": \"lease_id\", \"object_types\": [\"ipam.ipaddress\", \"virtualization.virtualmachine\"], \"type\": \"text\"}",
+    "{\"description\": \"When the lease of this slot ends (ISO 8601, UTC); empty while the slot is free\", \"id\": \"extras/custom-fields[lease_expires]\", \"label\": \"Lease expires\", \"name\": \"lease_expires\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"text\"}",
+    "{\"description\": \"Who holds the lease of this slot; empty while the slot is free\", \"id\": \"extras/custom-fields[lease_owner]\", \"label\": \"Lease owner\", \"name\": \"lease_owner\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"text\"}"
    ],
    "only before": [
     "{\"description\": \"The OpenTofu root of this repository that defines the machine\", \"id\": \"extras/custom-fields[defined_in]\", \"label\": \"Defined in\", \"name\": \"defined_in\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"url\"}"
    ]
+  },
+  "extras/tags": {
+   "only after": [
+    "{\"color\": \"b0bec5\", \"description\": \"Lease slot of the disposable-VM workflow: claimed and released by doku-netbox lease\", \"id\": \"extras/tags[disposable]\", \"name\": \"Disposable\", \"slug\": \"disposable\"}"
+   ],
+   "only before": []
   }
  },
  "two/apply-after-edits": {
   "review": {
-   "lines in common, other order": true,
-   "only after": [
-    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it in NetBox",
-    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it in NetBox"
-   ],
-   "only before": [
-    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it with `make netbox-prune`",
-    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it with `make netbox-prune`"
-   ]
+   "same lines, other order": true
   }
  },
  "two/apply-back": {
   "review": {
-   "lines in common, other order": true,
-   "only after": [
-    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it in NetBox",
-    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it in NetBox"
-   ],
-   "only before": [
-    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it with `make netbox-prune`",
-    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it with `make netbox-prune`"
-   ]
+   "same lines, other order": true
   }
  },
  "two/apply-empty": {
   "operations": {
    "lines in common, other order": true,
    "only after": [
+    "create  custom field lease_expires",
+    "create  custom field lease_id",
+    "create  custom field lease_owner",
+    "create  tag disposable",
     "update  device access-point port wlan0: wireless_lans -> 1 network(s)",
     "update  device access-point port wlan1: wireless_lans -> 1 network(s)",
     "update  device pve-core port nic0: primary hardware address",
@@ -158,43 +190,23 @@
  },
  "two/apply-found-again": {
   "review": {
-   "lines in common, other order": true,
-   "only after": [
-    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it in NetBox",
-    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it in NetBox"
-   ],
-   "only before": [
-    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it with `make netbox-prune`",
-    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it with `make netbox-prune`"
-   ]
+   "same lines, other order": true
   }
  },
  "two/apply-racked-and-cabled": {
   "review": {
    "lines in common, other order": true,
    "only after": [
-    "cable truenas enp1s0 - switch 9: one of the two ports already has another cable; not changed",
-    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it in NetBox",
-    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it in NetBox"
+    "cable truenas enp1s0 - switch 9: one of the two ports already has another cable; not changed"
    ],
    "only before": [
-    "cable truenas enp1s0 - switch 9: one of the two ports already has another cable in NetBox; not changed",
-    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it with `make netbox-prune`",
-    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it with `make netbox-prune`"
+    "cable truenas enp1s0 - switch 9: one of the two ports already has another cable in NetBox; not changed"
    ]
   }
  },
  "two/apply-renamed-in-git": {
   "review": {
-   "lines in common, other order": true,
-   "only after": [
-    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it in NetBox",
-    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it in NetBox"
-   ],
-   "only before": [
-    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it with `make netbox-prune`",
-    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it with `make netbox-prune`"
-   ]
+   "same lines, other order": true
   }
  },
  "two/apply-unowned-address": {
@@ -205,15 +217,7 @@
    "only before": []
   },
   "review": {
-   "lines in common, other order": true,
-   "only after": [
-    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it in NetBox",
-    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it in NetBox"
-   ],
-   "only before": [
-    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it with `make netbox-prune`",
-    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it with `make netbox-prune`"
-   ]
+   "same lines, other order": true
   }
  },
  "two/apply-vanished": {
@@ -221,16 +225,12 @@
    "lines in common, other order": true,
    "only after": [
     "address 192.168.0.20/24: VM dns-01 is not defined",
-    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it in NetBox",
-    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it in NetBox",
     "vm desktop (homelab 501): in NetBox but no longer on Proxmox; flagged 'Not on Proxmox', delete it in NetBox if it is really gone",
     "vm old-monitoring (homelab 208): in NetBox but no longer on Proxmox; flagged 'Not on Proxmox', delete it in NetBox if it is really gone",
     "vm print-server (homelab 203): in NetBox but no longer on Proxmox; flagged 'Not on Proxmox', delete it in NetBox if it is really gone"
    ],
    "only before": [
     "address 192.168.0.20/24: VM dns-01 is not defined by any root",
-    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it with `make netbox-prune`",
-    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it with `make netbox-prune`",
     "vm desktop (homelab 501): in NetBox but no longer on Proxmox; flagged 'Not on Proxmox', delete it in NetBox",
     "vm old-monitoring (homelab 208): in NetBox but no longer on Proxmox; flagged 'Not on Proxmox', delete it in NetBox",
     "vm print-server (homelab 203): in NetBox but no longer on Proxmox; flagged 'Not on Proxmox', delete it in NetBox"
@@ -239,41 +239,17 @@
  },
  "two/plan-address-taken": {
   "review": {
-   "lines in common, other order": true,
-   "only after": [
-    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it in NetBox",
-    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it in NetBox"
-   ],
-   "only before": [
-    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it with `make netbox-prune`",
-    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it with `make netbox-prune`"
-   ]
+   "same lines, other order": true
   }
  },
  "two/plan-after-apply": {
   "review": {
-   "lines in common, other order": true,
-   "only after": [
-    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it in NetBox",
-    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it in NetBox"
-   ],
-   "only before": [
-    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it with `make netbox-prune`",
-    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it with `make netbox-prune`"
-   ]
+   "same lines, other order": true
   }
  },
  "two/plan-after-edits": {
   "review": {
-   "lines in common, other order": true,
-   "only after": [
-    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it in NetBox",
-    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it in NetBox"
-   ],
-   "only before": [
-    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it with `make netbox-prune`",
-    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it with `make netbox-prune`"
-   ]
+   "same lines, other order": true
   }
  },
  "two/plan-described-guest-without-address": {
@@ -286,20 +262,19 @@
   "review": {
    "lines in common, other order": true,
    "only after": [
-    "qemu desk-01 (doku-lab 510): no static address in the Proxmox configuration (DHCP or set inside the guest); add it in NetBox",
-    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it in NetBox",
-    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it in NetBox"
+    "qemu desk-01 (doku-lab 510): no static address in the Proxmox configuration (DHCP or set inside the guest); add it in NetBox"
    ],
-   "only before": [
-    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it with `make netbox-prune`",
-    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it with `make netbox-prune`"
-   ]
+   "only before": []
   }
  },
  "two/plan-empty": {
   "operations": {
    "lines in common, other order": true,
    "only after": [
+    "create  custom field lease_expires",
+    "create  custom field lease_id",
+    "create  custom field lease_owner",
+    "create  tag disposable",
     "update  device pve-core port nic0: primary hardware address",
     "update  device pve-core port wlo1: primary hardware address",
     "update  lxc caddy (homelab 204) interface net0: primary hardware address",
@@ -322,6 +297,10 @@
   "operations": {
    "lines in common, other order": true,
    "only after": [
+    "create  custom field lease_expires",
+    "create  custom field lease_id",
+    "create  custom field lease_owner",
+    "create  tag disposable",
     "update  device pve-core port nic0: primary hardware address",
     "update  device pve-core port wlo1: primary hardware address",
     "update  lxc adguard (homelab 200) interface net0: primary hardware address",
@@ -343,29 +322,17 @@
  },
  "two/plan-moved-guest": {
   "review": {
-   "lines in common, other order": true,
-   "only after": [
-    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it in NetBox",
-    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it in NetBox"
-   ],
-   "only before": [
-    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it with `make netbox-prune`",
-    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it with `make netbox-prune`"
-   ]
+   "same lines, other order": true
   }
  },
  "two/plan-replugged": {
   "review": {
    "lines in common, other order": true,
    "only after": [
-    "cable pve-core nic0 - switch 3: one of the two ports already has another cable; not changed",
-    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it in NetBox",
-    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it in NetBox"
+    "cable pve-core nic0 - switch 3: one of the two ports already has another cable; not changed"
    ],
    "only before": [
-    "cable pve-core nic0 - switch 3: one of the two ports already has another cable in NetBox; not changed",
-    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it with `make netbox-prune`",
-    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it with `make netbox-prune`"
+    "cable pve-core nic0 - switch 3: one of the two ports already has another cable in NetBox; not changed"
    ]
   }
  },
@@ -373,17 +340,9 @@
   "review": {
    "lines in common, other order": true,
    "only after": [
-    "retired record still in NetBox: dcim/devices {'name': 'pbs'} (The backup server is a VM on TrueNAS, not a device); remove it in NetBox",
-    "retired record still in NetBox: dcim/manufacturers {'slug': 'unknown'} (No device type uses it); remove it in NetBox",
-    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it in NetBox",
-    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it in NetBox",
     "vm nas-proxy (homelab 215): in NetBox but no longer on Proxmox; flagged 'Not on Proxmox', delete it in NetBox if it is really gone"
    ],
    "only before": [
-    "retired record still in NetBox: dcim/devices {'name': 'pbs'} (The backup server is a VM on TrueNAS, not a device); remove it with `make netbox-prune`",
-    "retired record still in NetBox: dcim/manufacturers {'slug': 'unknown'} (No device type uses it); remove it with `make netbox-prune`",
-    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it with `make netbox-prune`",
-    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it with `make netbox-prune`",
     "vm nas-proxy (homelab 215): in NetBox but no longer on Proxmox; flagged 'Not on Proxmox', delete it in NetBox"
    ]
   }
@@ -392,28 +351,16 @@
   "review": {
    "lines in common, other order": true,
    "only after": [
-    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it in NetBox",
-    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it in NetBox",
     "vm nas-proxy (homelab 215): in NetBox but no longer on Proxmox; flagged 'Not on Proxmox', delete it in NetBox if it is really gone"
    ],
    "only before": [
-    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it with `make netbox-prune`",
-    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it with `make netbox-prune`",
     "vm nas-proxy (homelab 215): in NetBox but no longer on Proxmox; flagged 'Not on Proxmox', delete it in NetBox"
    ]
   }
  },
  "two/plan-stranger": {
   "review": {
-   "lines in common, other order": true,
-   "only after": [
-    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it in NetBox",
-    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it in NetBox"
-   ],
-   "only before": [
-    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it with `make netbox-prune`",
-    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it with `make netbox-prune`"
-   ]
+   "same lines, other order": true
   }
  },
  "two/plan-vanished-again": {
@@ -421,16 +368,12 @@
    "lines in common, other order": true,
    "only after": [
     "address 192.168.0.20/24: VM dns-01 is not defined",
-    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it in NetBox",
-    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it in NetBox",
     "vm desktop (homelab 501): in NetBox but no longer on Proxmox; flagged 'Not on Proxmox', delete it in NetBox if it is really gone",
     "vm old-monitoring (homelab 208): in NetBox but no longer on Proxmox; flagged 'Not on Proxmox', delete it in NetBox if it is really gone",
     "vm print-server (homelab 203): in NetBox but no longer on Proxmox; flagged 'Not on Proxmox', delete it in NetBox if it is really gone"
    ],
    "only before": [
     "address 192.168.0.20/24: VM dns-01 is not defined by any root",
-    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it with `make netbox-prune`",
-    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it with `make netbox-prune`",
     "vm desktop (homelab 501): in NetBox but no longer on Proxmox; flagged 'Not on Proxmox', delete it in NetBox",
     "vm old-monitoring (homelab 208): in NetBox but no longer on Proxmox; flagged 'Not on Proxmox', delete it in NetBox",
     "vm print-server (homelab 203): in NetBox but no longer on Proxmox; flagged 'Not on Proxmox', delete it in NetBox"
@@ -439,55 +382,83 @@
  },
  "two/plan-without-overlay": {
   "review": {
-   "lines in common, other order": true,
-   "only after": [
-    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it in NetBox",
-    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it in NetBox"
-   ],
-   "only before": [
-    "retired record still in NetBox: virtualization/clusters {'name': 'homelab'} (The old environment joined doku-lab as pve-compute on 2026-11-24); remove it with `make netbox-prune`",
-    "retired record still in NetBox: virtualization/virtual-machines {'cluster': 'homelab'} (Guest of the old environment, replaced, moved or deleted by 2026-11-24); remove it with `make netbox-prune`"
-   ]
+   "same lines, other order": true
   }
  },
  "two/state-after-apply": {
   "extras/custom-fields": {
    "only after": [
-    "{\"description\": \"The infrastructure code that defines the machine\", \"id\": \"extras/custom-fields[defined_in]\", \"label\": \"Defined in\", \"name\": \"defined_in\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"url\"}"
+    "{\"description\": \"The infrastructure code that defines the machine\", \"id\": \"extras/custom-fields[defined_in]\", \"label\": \"Defined in\", \"name\": \"defined_in\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"url\"}",
+    "{\"description\": \"The lease holding this slot (doku-netbox lease); empty while the slot is free\", \"id\": \"extras/custom-fields[lease_id]\", \"label\": \"Lease ID\", \"name\": \"lease_id\", \"object_types\": [\"ipam.ipaddress\", \"virtualization.virtualmachine\"], \"type\": \"text\"}",
+    "{\"description\": \"When the lease of this slot ends (ISO 8601, UTC); empty while the slot is free\", \"id\": \"extras/custom-fields[lease_expires]\", \"label\": \"Lease expires\", \"name\": \"lease_expires\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"text\"}",
+    "{\"description\": \"Who holds the lease of this slot; empty while the slot is free\", \"id\": \"extras/custom-fields[lease_owner]\", \"label\": \"Lease owner\", \"name\": \"lease_owner\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"text\"}"
    ],
    "only before": [
     "{\"description\": \"The OpenTofu root of this repository that defines the machine\", \"id\": \"extras/custom-fields[defined_in]\", \"label\": \"Defined in\", \"name\": \"defined_in\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"url\"}"
    ]
+  },
+  "extras/tags": {
+   "only after": [
+    "{\"color\": \"b0bec5\", \"description\": \"Lease slot of the disposable-VM workflow: claimed and released by doku-netbox lease\", \"id\": \"extras/tags[disposable]\", \"name\": \"Disposable\", \"slug\": \"disposable\"}"
+   ],
+   "only before": []
   }
  },
  "two/state-after-edits": {
   "extras/custom-fields": {
    "only after": [
-    "{\"description\": \"The infrastructure code that defines the machine\", \"id\": \"extras/custom-fields[defined_in]\", \"label\": \"Defined in\", \"name\": \"defined_in\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"url\"}"
+    "{\"description\": \"The infrastructure code that defines the machine\", \"id\": \"extras/custom-fields[defined_in]\", \"label\": \"Defined in\", \"name\": \"defined_in\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"url\"}",
+    "{\"description\": \"The lease holding this slot (doku-netbox lease); empty while the slot is free\", \"id\": \"extras/custom-fields[lease_id]\", \"label\": \"Lease ID\", \"name\": \"lease_id\", \"object_types\": [\"ipam.ipaddress\", \"virtualization.virtualmachine\"], \"type\": \"text\"}",
+    "{\"description\": \"When the lease of this slot ends (ISO 8601, UTC); empty while the slot is free\", \"id\": \"extras/custom-fields[lease_expires]\", \"label\": \"Lease expires\", \"name\": \"lease_expires\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"text\"}",
+    "{\"description\": \"Who holds the lease of this slot; empty while the slot is free\", \"id\": \"extras/custom-fields[lease_owner]\", \"label\": \"Lease owner\", \"name\": \"lease_owner\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"text\"}"
    ],
    "only before": [
     "{\"description\": \"The OpenTofu root of this repository that defines the machine\", \"id\": \"extras/custom-fields[defined_in]\", \"label\": \"Defined in\", \"name\": \"defined_in\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"url\"}"
    ]
+  },
+  "extras/tags": {
+   "only after": [
+    "{\"color\": \"b0bec5\", \"description\": \"Lease slot of the disposable-VM workflow: claimed and released by doku-netbox lease\", \"id\": \"extras/tags[disposable]\", \"name\": \"Disposable\", \"slug\": \"disposable\"}"
+   ],
+   "only before": []
   }
  },
  "two/state-final": {
   "extras/custom-fields": {
    "only after": [
-    "{\"description\": \"The infrastructure code that defines the machine\", \"id\": \"extras/custom-fields[defined_in]\", \"label\": \"Defined in\", \"name\": \"defined_in\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"url\"}"
+    "{\"description\": \"The infrastructure code that defines the machine\", \"id\": \"extras/custom-fields[defined_in]\", \"label\": \"Defined in\", \"name\": \"defined_in\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"url\"}",
+    "{\"description\": \"The lease holding this slot (doku-netbox lease); empty while the slot is free\", \"id\": \"extras/custom-fields[lease_id]\", \"label\": \"Lease ID\", \"name\": \"lease_id\", \"object_types\": [\"ipam.ipaddress\", \"virtualization.virtualmachine\"], \"type\": \"text\"}",
+    "{\"description\": \"When the lease of this slot ends (ISO 8601, UTC); empty while the slot is free\", \"id\": \"extras/custom-fields[lease_expires]\", \"label\": \"Lease expires\", \"name\": \"lease_expires\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"text\"}",
+    "{\"description\": \"Who holds the lease of this slot; empty while the slot is free\", \"id\": \"extras/custom-fields[lease_owner]\", \"label\": \"Lease owner\", \"name\": \"lease_owner\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"text\"}"
    ],
    "only before": [
     "{\"description\": \"The OpenTofu root of this repository that defines the machine\", \"id\": \"extras/custom-fields[defined_in]\", \"label\": \"Defined in\", \"name\": \"defined_in\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"url\"}"
    ]
+  },
+  "extras/tags": {
+   "only after": [
+    "{\"color\": \"b0bec5\", \"description\": \"Lease slot of the disposable-VM workflow: claimed and released by doku-netbox lease\", \"id\": \"extras/tags[disposable]\", \"name\": \"Disposable\", \"slug\": \"disposable\"}"
+   ],
+   "only before": []
   }
  },
  "two/state-vanished": {
   "extras/custom-fields": {
    "only after": [
-    "{\"description\": \"The infrastructure code that defines the machine\", \"id\": \"extras/custom-fields[defined_in]\", \"label\": \"Defined in\", \"name\": \"defined_in\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"url\"}"
+    "{\"description\": \"The infrastructure code that defines the machine\", \"id\": \"extras/custom-fields[defined_in]\", \"label\": \"Defined in\", \"name\": \"defined_in\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"url\"}",
+    "{\"description\": \"The lease holding this slot (doku-netbox lease); empty while the slot is free\", \"id\": \"extras/custom-fields[lease_id]\", \"label\": \"Lease ID\", \"name\": \"lease_id\", \"object_types\": [\"ipam.ipaddress\", \"virtualization.virtualmachine\"], \"type\": \"text\"}",
+    "{\"description\": \"When the lease of this slot ends (ISO 8601, UTC); empty while the slot is free\", \"id\": \"extras/custom-fields[lease_expires]\", \"label\": \"Lease expires\", \"name\": \"lease_expires\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"text\"}",
+    "{\"description\": \"Who holds the lease of this slot; empty while the slot is free\", \"id\": \"extras/custom-fields[lease_owner]\", \"label\": \"Lease owner\", \"name\": \"lease_owner\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"text\"}"
    ],
    "only before": [
     "{\"description\": \"The OpenTofu root of this repository that defines the machine\", \"id\": \"extras/custom-fields[defined_in]\", \"label\": \"Defined in\", \"name\": \"defined_in\", \"object_types\": [\"virtualization.virtualmachine\"], \"type\": \"url\"}"
    ]
+  },
+  "extras/tags": {
+   "only after": [
+    "{\"color\": \"b0bec5\", \"description\": \"Lease slot of the disposable-VM workflow: claimed and released by doku-netbox lease\", \"id\": \"extras/tags[disposable]\", \"name\": \"Disposable\", \"slug\": \"disposable\"}"
+   ],
+   "only before": []
   }
  }
 }
