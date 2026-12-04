@@ -6665,6 +6665,50 @@
       ]
     },
     {
+      "id": "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
+      "title": "Forgejo 17.0.1: which workflow files Actions reads",
+      "summary": "Forgejo runs every *.yml/*.yaml found recursively in the first existing of .forgejo/workflows, .gitea/workflows, .github/workflows; IsWorkflow matches by plain path prefix",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "api-reference",
+      "status": "current",
+      "path": "docs/reference/external/forgejo-17-0-1-which-workflow-files-actions-reads.md",
+      "tags": [
+        "reference",
+        "external",
+        "forgejo",
+        "ci"
+      ],
+      "component": null,
+      "technology": "Forgejo Actions (workflow discovery)",
+      "priority": null,
+      "milestone": null,
+      "source": "https://codeberg.org/forgejo/forgejo/src/tag/v17.0.1/modules/actions/workflows.go",
+      "version": "Forgejo 17.0.1+gitea-1.22.0",
+      "headings": [
+        "Forgejo 17.0.1: which workflow files Actions reads",
+        "Purpose",
+        "Endpoint or function",
+        "Parameters",
+        "Request",
+        "Response",
+        "Usage example",
+        "Known limitations",
+        "Verification"
+      ],
+      "relations": {
+        "related_tasks": [
+          "TASK-064"
+        ]
+      },
+      "backrefs": []
+    },
+    {
       "id": "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
       "title": "Forgejo Actions 17.0: artifact actions and job logs",
       "summary": "On Forgejo 17.0.1 upstream upload/download-artifact v4 stop with GHESNotSupportedError; pin the Forgejo fork's GHES-check-disabled commits; job logs come from the jobs API by job id",
@@ -11277,12 +11321,17 @@
         {
           "from": "GUIDE-engineering-orchestration",
           "field": "related"
+        },
+        {
+          "from": "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
+          "field": "related_tasks"
         }
       ]
     }
   ],
   "by_type": {
     "api-reference": [
+      "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll"
     ],
@@ -11544,6 +11593,7 @@
       "ADR-008",
       "ADR-014",
       "GUIDE-map-ci-cd",
+      "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
       "TASK-014",
       "TASK-033"
@@ -11649,6 +11699,7 @@
       "TASK-021"
     ],
     "external": [
+      "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr"
@@ -11661,6 +11712,7 @@
       "ADR-021",
       "ARCH-dokulab-program",
       "GUIDE-map-ci-cd",
+      "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
       "TASK-014"
     ],
@@ -12034,6 +12086,7 @@
     ],
     "reference": [
       "DOC-infrastructure-inventory",
+      "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr"
