@@ -319,6 +319,10 @@
           "field": "related"
         },
         {
+          "from": "ADR-024",
+          "field": "related"
+        },
+        {
           "from": "ARCH-dokulab-program",
           "field": "related_decisions"
         },
@@ -333,6 +337,10 @@
         {
           "from": "GUIDE-map-identity",
           "field": "related_decisions"
+        },
+        {
+          "from": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
+          "field": "related"
         },
         {
           "from": "INV-pve-management-bootstrap",
@@ -1194,6 +1202,10 @@
           "field": "related"
         },
         {
+          "from": "ADR-024",
+          "field": "related"
+        },
+        {
           "from": "ARCH-data-services",
           "field": "related"
         },
@@ -1215,6 +1227,10 @@
         },
         {
           "from": "GUIDE-plane",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
           "field": "related"
         },
         {
@@ -1854,6 +1870,10 @@
           "field": "related"
         },
         {
+          "from": "ADR-024",
+          "field": "related"
+        },
+        {
           "from": "ARCH-dokulab-program",
           "field": "related_decisions"
         },
@@ -1887,6 +1907,10 @@
         },
         {
           "from": "GUIDE-plane",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
           "field": "related"
         },
         {
@@ -2117,6 +2141,10 @@
           "field": "related"
         },
         {
+          "from": "ADR-024",
+          "field": "related"
+        },
+        {
           "from": "ARCH-data-services",
           "field": "related"
         },
@@ -2130,6 +2158,10 @@
         },
         {
           "from": "GUIDE-adding-a-service",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
           "field": "related"
         },
         {
@@ -2219,6 +2251,10 @@
       "backrefs": [
         {
           "from": "ADR-022",
+          "field": "related"
+        },
+        {
+          "from": "ADR-024",
           "field": "related"
         },
         {
@@ -2550,6 +2586,70 @@
         {
           "from": "TASK-076",
           "field": "related_decisions"
+        }
+      ]
+    },
+    {
+      "id": "ADR-024",
+      "title": "Backups go to Proxmox Backup Server on TrueNAS without client-side encryption; the cluster side is applied as root over SSH",
+      "summary": "PBS 4.2 VM on TrueNAS with its datastore on backup-pool; no client-side encryption key (trusted LAN target, no circular recovery dependency); registration and jobs as root over SSH like proxmox-sso, or a dedicated token with the listed privileges",
+      "importance": 4,
+      "lifecycle": "active",
+      "topics": [
+        "pbs",
+        "backup",
+        "encryption",
+        "proxmox-privileges",
+        "recovery-bundle"
+      ],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "decision",
+      "status": "proposed",
+      "path": "docs/decisions/ADR-024-backups-go-to-proxmox-backup-server-on-truenas-without-clien.md",
+      "tags": [
+        "decision",
+        "backup",
+        "pbs",
+        "truenas",
+        "proxmox",
+        "recovery"
+      ],
+      "component": "backup",
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "ADR-024: Proxmox Backup Server on TrueNAS, no client-side encryption, cluster side as root over SSH",
+        "Context",
+        "Decision",
+        "Alternatives considered",
+        "Consequences"
+      ],
+      "relations": {
+        "related": [
+          "ADR-004",
+          "ADR-012",
+          "ADR-020",
+          "ADR-021",
+          "ADR-017"
+        ],
+        "related_tasks": [
+          "TASK-066",
+          "TASK-065"
+        ],
+        "related_milestones": [
+          "M023"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
+          "field": "related"
         }
       ]
     },
@@ -3576,6 +3676,10 @@
         {
           "from": "ADR-023",
           "field": "related"
+        },
+        {
+          "from": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
+          "field": "related"
         }
       ]
     },
@@ -3720,7 +3824,12 @@
           "Makefile"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
+          "field": "related"
+        }
+      ]
     },
     {
       "id": "GUIDE-engineering-orchestration",
@@ -4804,6 +4913,121 @@
           "field": "related"
         }
       ]
+    },
+    {
+      "id": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
+      "title": "Proxmox Backup Server on TrueNAS: install, configure, register, restore test and recover",
+      "summary": "How the PBS VM on TrueNAS is built from the repository (VM file, unattended ISO, role pbs), registered on doku-lab, monitored, restore-tested and recovered; coverage table and the lead's deployment checklist",
+      "importance": 4,
+      "lifecycle": "active",
+      "topics": [
+        "pbs",
+        "backup",
+        "restore-test",
+        "truenas-vm",
+        "recovery-bundle",
+        "monitoring"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "services/truenas/vms/pbs.yaml",
+        "scripts/truenas-vms.py",
+        "services/pbs/pbs.yaml",
+        "services/pbs/answer.toml.j2",
+        "services/pbs/first-boot.sh",
+        "services/pbs/backup-jobs.yaml",
+        "scripts/pbs-iso.py",
+        "ansible/roles/pbs",
+        "ansible/playbooks/configure-pbs.yml",
+        "ansible/inventories/pbs.yml",
+        "scripts/pbs-proxmox.py",
+        "scripts/pbs-restore-test.py",
+        "tests/pbs.py",
+        "tests/truenas-vms.py",
+        "Makefile"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md",
+      "tags": [
+        "guide",
+        "pbs",
+        "backup",
+        "truenas",
+        "proxmox",
+        "recovery"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Proxmox Backup Server on TrueNAS",
+        "The VM as a file",
+        "Unattended installation",
+        "Configuration (role pbs)",
+        "The cluster side",
+        "Coverage",
+        "Datastore estimate",
+        "Monitoring and alerts",
+        "Restore test",
+        "Recovery",
+        "Service integration",
+        "Runbook",
+        "Deployment checklist (the lead, in order)",
+        "1. Secrets: root password and SSH key (/pbs), Authentik client secret (/authentik), then the blueprint.",
+        "2. The installation ISO, then onto the NAS (TrueNAS shell or SCP as its administrator; the path of pbs.yaml).",
+        "3. The VM without its datastore disk: plan, apply, start. The installer powers the VM off when done (~10 min).",
+        "4. Installed and powered off: attach the datastore disk, start again.",
+        "5. Replace the prepared ISO on the NAS by the official one (same name): the hash and key leave the NAS.",
+        "6. Pin the host key: compare with the fingerprint on the VM's console (TrueNAS → Virtualization → pbs → Display).",
+        "7. Record the installed version (evidence), then configure: check mode first, then for real.",
+        "8. Observability: scrape, alert rules, the firewall rule for 9093 (review the diff first).",
+        "9. The cluster: plan (shows the fingerprint check), apply, plan again (empty).",
+        "10. Edge route (lan_only) and Homepage card; sign-in check.",
+        "11. First backups: run the daily job once by hand (or wait for 01:30), then the restore test.",
+        "12. NetBox: in services/netbox/inventory.yaml set the VM pbs to status active, address_status active and a new",
+        "description; run `.venv/bin/python scripts/netbox-sync.py doku-config`, update the two lines of tests/netbox.py",
+        "that expect \"offline\"/\"reserved\"; then plan and apply."
+      ],
+      "relations": {
+        "related": [
+          "TASK-066",
+          "TASK-065",
+          "TASK-067",
+          "TASK-058",
+          "ADR-024",
+          "ADR-004",
+          "ADR-012",
+          "ADR-017",
+          "ADR-020",
+          "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
+          "GUIDE-adding-a-service",
+          "GUIDE-disposable-vm"
+        ],
+        "source_paths": [
+          "services/truenas/vms/pbs.yaml",
+          "scripts/truenas-vms.py",
+          "services/pbs/pbs.yaml",
+          "services/pbs/answer.toml.j2",
+          "services/pbs/first-boot.sh",
+          "services/pbs/backup-jobs.yaml",
+          "scripts/pbs-iso.py",
+          "ansible/roles/pbs",
+          "ansible/playbooks/configure-pbs.yml",
+          "ansible/inventories/pbs.yml",
+          "scripts/pbs-proxmox.py",
+          "scripts/pbs-restore-test.py",
+          "tests/pbs.py",
+          "tests/truenas-vms.py",
+          "Makefile"
+        ]
+      },
+      "backrefs": []
     },
     {
       "id": "GUIDE-truenas-metrics-alerts-and-apps-as-files",
@@ -7167,11 +7391,19 @@
           "field": "related_milestones"
         },
         {
+          "from": "ADR-024",
+          "field": "related_milestones"
+        },
+        {
           "from": "ARCH-data-services",
           "field": "related"
         },
         {
           "from": "REF-helm-charts-bundled-data-services",
+          "field": "related_milestones"
+        },
+        {
+          "from": "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
           "field": "related_milestones"
         },
         {
@@ -7378,6 +7610,66 @@
         },
         {
           "from": "TASK-030",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
+      "title": "Proxmox Backup Server 4.2: unattended installation, proxmox-backup-manager and the cluster side",
+      "summary": "PBS 4.2-1 ISO, proxmox-auto-install-assistant 9.2.14 answer file and prepare-iso, proxmox-backup-manager datastore/job/token/ACL/OpenID/notification commands, pbs-exporter 0.11.0, Proxmox VE registration and job privileges, as researched for TASK-066",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "cli-reference",
+      "status": "current",
+      "path": "docs/reference/external/proxmox-backup-server-4-2-unattended-installation-proxmox-ba.md",
+      "tags": [
+        "reference",
+        "external",
+        "cli",
+        "pbs",
+        "backup"
+      ],
+      "component": null,
+      "technology": "Proxmox Backup Server",
+      "priority": null,
+      "milestone": null,
+      "source": "https://pbs.proxmox.com/docs/ ; https://pve.proxmox.com/wiki/Automated_Installation ; pve-manager PVE/API2/Backup.pm",
+      "version": "PBS 4.2-1 ISO (package 4.2.15-1 current), proxmox-auto-install-assistant 9.2.14, pbs-exporter 0.11.0",
+      "headings": [
+        "Proxmox Backup Server 4.2: unattended installation, proxmox-backup-manager and the cluster side",
+        "Purpose",
+        "Releases",
+        "Unattended installation (proxmox-auto-install-assistant)",
+        "proxmox-backup-manager (as the role's helper uses it)",
+        "pbs-exporter (natrontech/pbs-exporter)",
+        "Proxmox VE side",
+        "Known limitations",
+        "Verification"
+      ],
+      "relations": {
+        "related_tasks": [
+          "TASK-066"
+        ],
+        "related_milestones": [
+          "M023"
+        ],
+        "related_implementations": [
+          "scripts/pbs-iso.py",
+          "ansible/roles/pbs",
+          "scripts/pbs-proxmox.py",
+          "scripts/pbs-restore-test.py",
+          "scripts/truenas-vms.py"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
           "field": "related"
         }
       ]
@@ -11652,6 +11944,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
+          "field": "related"
+        },
+        {
           "from": "M019",
           "field": "related_tasks"
         },
@@ -12040,6 +12336,14 @@
       },
       "backrefs": [
         {
+          "from": "ADR-024",
+          "field": "related_tasks"
+        },
+        {
+          "from": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
+          "field": "related"
+        },
+        {
           "from": "M023",
           "field": "related_tasks"
         },
@@ -12105,7 +12409,19 @@
       },
       "backrefs": [
         {
+          "from": "ADR-024",
+          "field": "related_tasks"
+        },
+        {
+          "from": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
+          "field": "related"
+        },
+        {
           "from": "M023",
+          "field": "related_tasks"
+        },
+        {
+          "from": "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
           "field": "related_tasks"
         },
         {
@@ -12161,6 +12477,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
+          "field": "related"
+        },
         {
           "from": "M023",
           "field": "related_tasks"
@@ -12756,6 +13076,9 @@
       "ARCH-dokulab-program",
       "ARCH-platform"
     ],
+    "cli-reference": [
+      "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba"
+    ],
     "decision": [
       "ADR-001",
       "ADR-002",
@@ -12779,7 +13102,8 @@
       "ADR-020",
       "ADR-021",
       "ADR-022",
-      "ADR-023"
+      "ADR-023",
+      "ADR-024"
     ],
     "guide": [
       "GUIDE-adding-a-service",
@@ -12803,6 +13127,7 @@
       "GUIDE-media-stack",
       "GUIDE-plane",
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
+      "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
       "GUIDE-truenas-metrics-alerts-and-apps-as-files"
     ],
     "investigation": [
@@ -12999,7 +13324,10 @@
     ],
     "backup": [
       "ADR-012",
+      "ADR-024",
+      "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
       "M023",
+      "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
       "TASK-003",
       "TASK-004",
       "TASK-010"
@@ -13039,6 +13367,9 @@
     "claude-code": [
       "GUIDE-engineering-orchestration",
       "TASK-047"
+    ],
+    "cli": [
+      "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba"
     ],
     "cluster": [
       "ADR-010",
@@ -13086,7 +13417,8 @@
       "ADR-017",
       "ADR-020",
       "ADR-021",
-      "ADR-023"
+      "ADR-023",
+      "ADR-024"
     ],
     "decisions": [
       "GUIDE-map-decisions"
@@ -13141,6 +13473,7 @@
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
       "REF-helm-charts-bundled-data-services",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
+      "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr"
     ],
     "flux": [
@@ -13183,6 +13516,7 @@
       "GUIDE-media-stack",
       "GUIDE-plane",
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
+      "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
       "GUIDE-truenas-metrics-alerts-and-apps-as-files"
     ],
     "handoff": [
@@ -13424,6 +13758,9 @@
       "TASK-038"
     ],
     "pbs": [
+      "ADR-024",
+      "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
+      "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
       "TASK-004"
     ],
     "performance": [
@@ -13509,7 +13846,9 @@
       "ADR-002",
       "ADR-010",
       "ADR-020",
+      "ADR-024",
       "GUIDE-map-infrastructure",
+      "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
       "INV-new-proxmox-cluster-inventory",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte",
@@ -13543,6 +13882,8 @@
     ],
     "recovery": [
       "ADR-020",
+      "ADR-024",
+      "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
       "M015",
       "M023",
       "TASK-004",
@@ -13562,6 +13903,7 @@
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
       "REF-helm-charts-bundled-data-services",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
+      "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr"
     ],
     "renovate": [
@@ -13667,6 +14009,8 @@
     ],
     "truenas": [
       "ADR-012",
+      "ADR-024",
+      "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
       "M023",
       "REF-helm-charts-bundled-data-services",
       "TASK-037"
