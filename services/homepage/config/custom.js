@@ -31,6 +31,9 @@
     "windmill-service": "windmill",
     "phase-service": "phase",
     "headlamp-service": "headlamp",
+    "hubble-service": "hubble",
+    "plane-service": "plane",
+    "renovate-service": "renovate",
     "forgejo-service": "forgejo",
     "wiki-service": "wiki",
     "adguard-service": "adguard",
@@ -344,7 +347,22 @@
     return check.response_ms !== undefined ? code + " · " + check.response_ms + " ms" : code;
   }
 
+  function ago(seconds) {
+    if (seconds < 3600) return Math.max(1, Math.round(seconds / 60)) + " min ago";
+    if (seconds < 172800) return Math.round(seconds / 3600) + " h ago";
+    return Math.round(seconds / 86400) + " days ago";
+  }
+
+  /* a headless service: its CronJob's last run (kind "cronjob" in sources.json) */
+  function runLabel(check) {
+    if (!check) return "No data";
+    if (!check.state) return check.error || "No run yet";
+    var text = "Last run " + ago(check.age_seconds) + " · " + check.state;
+    return check.late ? text + " · late" : text;
+  }
+
   function healthLabel(key, check) {
+    if (check && check.kind === "cronjob") return runLabel(check);
     if (!check || check.online === false) return httpLabel(check);
     if (key === "forgejo" && check.version) {
       var parts = [check.version.replace("+gitea-", " · Gitea ")];

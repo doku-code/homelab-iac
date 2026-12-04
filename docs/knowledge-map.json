@@ -327,6 +327,10 @@
           "field": "related_decisions"
         },
         {
+          "from": "GUIDE-adding-a-service",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-map-identity",
           "field": "related_decisions"
         },
@@ -974,6 +978,10 @@
         },
         {
           "from": "DOC-project-overview",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-adding-a-service",
           "field": "related"
         },
         {
@@ -1681,6 +1689,10 @@
           "field": "related_decisions"
         },
         {
+          "from": "GUIDE-adding-a-service",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-disposable-vm",
           "field": "related"
         },
@@ -1784,6 +1796,10 @@
         {
           "from": "ARCH-dokulab-program",
           "field": "related_decisions"
+        },
+        {
+          "from": "GUIDE-adding-a-service",
+          "field": "related"
         },
         {
           "from": "GUIDE-charcoal-titanium-the-shared-design-system-and-each-service",
@@ -2039,6 +2055,10 @@
         {
           "from": "ARCH-dokulab-program",
           "field": "related_decisions"
+        },
+        {
+          "from": "GUIDE-adding-a-service",
+          "field": "related"
         },
         {
           "from": "M015",
@@ -3002,6 +3022,64 @@
           "field": "related"
         }
       ]
+    },
+    {
+      "id": "GUIDE-adding-a-service",
+      "title": "Adding a service",
+      "summary": "Where a new service's deployment goes, and the service integration contract as the checklist its change and its task must meet",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [
+        "service",
+        "homepage",
+        "integration"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "tests/service-integration.py",
+        "services/homepage/config/services.yaml",
+        "services/homepage/metrics/sources.json",
+        "AGENTS.md"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/adding-a-service.md",
+      "tags": [
+        "guide",
+        "service",
+        "homepage"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Adding a service",
+        "Where the deployment goes",
+        "Checklist (copy into the service's task as acceptance criteria)",
+        "The test"
+      ],
+      "relations": {
+        "related": [
+          "TASK-062",
+          "ADR-011",
+          "ADR-017",
+          "ADR-020",
+          "ADR-016",
+          "ADR-004"
+        ],
+        "source_paths": [
+          "tests/service-integration.py",
+          "services/homepage/config/services.yaml",
+          "services/homepage/metrics/sources.json",
+          "AGENTS.md"
+        ]
+      },
+      "backrefs": []
     },
     {
       "id": "GUIDE-charcoal-titanium-the-shared-design-system-and-each-service",
@@ -10982,7 +11060,12 @@
           "M017"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "GUIDE-adding-a-service",
+          "field": "related"
+        }
+      ]
     }
   ],
   "by_type": {
@@ -11018,6 +11101,7 @@
       "ADR-021"
     ],
     "guide": [
+      "GUIDE-adding-a-service",
       "GUIDE-charcoal-titanium-the-shared-design-system-and-each-service",
       "GUIDE-disposable-vm",
       "GUIDE-engineering-orchestration",
@@ -11380,6 +11464,7 @@
       "TASK-046"
     ],
     "guide": [
+      "GUIDE-adding-a-service",
       "GUIDE-charcoal-titanium-the-shared-design-system-and-each-service",
       "GUIDE-disposable-vm",
       "GUIDE-engineering-orchestration",
@@ -11417,6 +11502,7 @@
       "TASK-040"
     ],
     "homepage": [
+      "GUIDE-adding-a-service",
       "TASK-027",
       "TASK-039",
       "TASK-062"
@@ -11777,6 +11863,9 @@
     "security": [
       "ADR-008",
       "TASK-048"
+    ],
+    "service": [
+      "GUIDE-adding-a-service"
     ],
     "service-catalog": [
       "ADR-005"

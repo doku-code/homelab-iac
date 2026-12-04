@@ -272,6 +272,9 @@ jobs:
       - name: Test Renovate manifests and configuration offline
         run: .venv/bin/python tests/renovate.py
 
+      - name: Test the service integration contract (every routed name has its Homepage card) offline
+        run: .venv/bin/python tests/service-integration.py
+
       - name: Parse configuration and check script syntax
         run: .venv/bin/python scripts/check-quality.py
 
