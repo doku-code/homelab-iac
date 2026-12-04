@@ -118,6 +118,26 @@ def truenas(cluster, rules):
     assert (OBS / "dashboards/truenas.json").is_file()
 
 
+def backups(infra, rules):
+    """Proxmox Backup Server (TASK-066): its exporter scraped from this VM, and every backup alert asks only for what is kept."""
+    assert '{"__address__" = "192.168.0.15:10019", "instance" = "pbs"}' in infra and 'job_name        = "pbs"' in infra
+    keep = re.search(r'prometheus.relabel "pbs".*?regex\s*=\s*"([^"]+)"', infra, re.S).group(1)
+    backup_rules = {r["alert"]: r for r in rules if r["alert"].startswith("PBS")}
+    assert set(backup_rules) == {"PBSDown", "PBSDatastoreAbove80", "PBSDatastoreAbove90", "PBSBackupMissing",
+                                 "PBSWeeklyBackupMissing", "PBSJobFailed"}, sorted(backup_rules)
+    for rule in backup_rules.values():
+        for metric in re.findall(r"\bpbs_[a-z_]+", rule["expr"]):
+            assert re.fullmatch(keep, metric), f"{rule['alert']}: {metric} is dropped by the PBS allow-list"
+        assert 'job="pbs"' in rule["expr"], rule["alert"]
+    assert "> 0.8" in backup_rules["PBSDatastoreAbove80"]["expr"] and "> 0.9" in backup_rules["PBSDatastoreAbove90"]["expr"]
+    assert backup_rules["PBSDatastoreAbove90"]["labels"]["severity"] == "critical"
+    # The weekly k3s job is not late after a day; the restore test's namespace is never late.
+    weekly = {g["vmid"] for job in yaml.safe_load((ROOT / "services/pbs/backup-jobs.yaml").read_text())["jobs"]
+              if not job["schedule"][0].isdigit() for g in job["guests"]}
+    assert weekly == {310, 311, 312} and 'vm_id!~"31[0-2]"' in backup_rules["PBSBackupMissing"]["expr"]
+    assert 'namespace!="restore-test"' in backup_rules["PBSBackupMissing"]["expr"]
+
+
 def main():
     # On the VM (ADR-020): the releases are pinned, the five services are one Compose project, nothing scrapes.
     vm_defaults = yaml.safe_load((VM_ROLE / "defaults/main.yml").read_text())
@@ -159,6 +179,9 @@ def main():
     assert "flush ruleset" not in firewall and "policy drop;" in firewall
     assert 'iifname "eth0" ct state new ip saddr != { 192.168.0.72, 192.168.0.73, 192.168.0.40/29, 192.168.0.39 } drop' in firewall, \
         "the published ports are for the edge pair, the k3s servers and the workstation"
+    # The backup server and the Proxmox hosts post their failed jobs to Alertmanager, and reach nothing else (TASK-066).
+    senders = 'iifname "eth0" ct state new ip saddr { 192.168.0.15, 192.168.0.10/31, 192.168.0.12, 192.168.0.14, 192.168.0.16 } tcp dport 9093 accept'
+    assert senders in firewall and firewall.index(senders) < firewall.index("ct state new ip saddr != {"), "accepted before the drop"
     # kube-state-metrics: only the allow-list.
     docs, text = render("kube-state-metrics", "kube-state-metrics", "OBS_PROMETHEUS_REPO", "OBS_KSM_CHART", "kube-state-metrics.yaml")
     values = yaml.safe_load((OBS / "kube-state-metrics.yaml").read_text())
@@ -187,7 +210,7 @@ def main():
     # What needs no Kubernetes runs on the observability VM (outage proof of 2026-12-02): the switch, pfSense, the
     # edge pair and every probe of an address outside the cluster.
     infra = (OBS / "infrastructure.alloy").read_text()
-    assert "/proxy/" not in cluster and len(keep_regexes(cluster)) == 13 and len(keep_regexes(infra)) == 4
+    assert "/proxy/" not in cluster and len(keep_regexes(cluster)) == 13 and len(keep_regexes(infra)) == 5
     for moved in ('prometheus.exporter.snmp "switch"', 'prometheus.scrape "pfsense"', 'prometheus.scrape "edge"', 'prometheus.exporter.blackbox "net"'):
         assert moved in infra and moved not in cluster, moved
     in_cluster = set(re.findall(r'name\s*=\s*"([^"]+)"\s*\n\s*address\s*=\s*"([^"]+)"', cluster))
@@ -211,6 +234,7 @@ def main():
     assert set(edge_alerts) == {"EdgeDown", "EdgeNotRedundant", "EdgeCertificateExpiring"} and edge_alerts["EdgeDown"]["labels"]["severity"] == "critical"
     truenas(cluster, rules)
     pfsense(infra)
+    backups(infra, rules)
     assert set(re.findall(r'scrape_interval\s*=\s*"(\w+)"', cluster)) == {"60s"}
     assert set(re.findall(r'scrape_interval\s*=\s*"(\w+)"', infra)) == {"60s", "15s"}, "the switch is read more often: its byte counters are 32-bit"
     # The switch: asked over SNMPv3 for the columns it has; the sign-in is a mounted Secret, never in Git.
