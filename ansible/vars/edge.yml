@@ -17,7 +17,8 @@
 # The public tunnel's connector runs on the edge containers too: what the Cloudflare dashboard publishes
 # (git and cloud) arrives here like a request from the LAN.
 # The hosts that push their metrics and logs: the Proxmox hosts (.10, .11, .12, .14, .16) and the VMs with an
-# agent (runner .32, secret store .38, k3s .40-.47, storage and infrastructure services .48-.63, PostgreSQL .64-.69).
+# agent (runner .32, secret store .38, k3s .40-.47, storage and infrastructure services .48-.63, PostgreSQL .64-.69,
+# disposable VMs .240-.247).
 edge_managed_hosts: &managed_hosts
   - 192.168.0.10/31
   - 192.168.0.12/32
@@ -29,6 +30,8 @@ edge_managed_hosts: &managed_hosts
   - 192.168.0.48/28
   - 192.168.0.64/30
   - 192.168.0.68/31
+  # Disposable VMs of the workflow of TASK-058 (lab-disp-01..04, .241-.244 on pve-lab): their agents write metrics and logs.
+  - 192.168.0.240/29
 
 edge_sites:
   # Observability on infra-observability-01 (terraform/stacks/observability): Grafana for people, and the two
