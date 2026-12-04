@@ -139,6 +139,12 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 
 ## External references
 
+### Forgejo Actions (forgejo-runner), actions/upload-artifact and download-artifact forks
+
+| ID | Type | Status | Version | Title |
+|----|------|--------|---------|-------|
+| REF-forgejo-actions-17-0-artifact-actions-and-job-logs | api-reference | current | Forgejo 17.0.1+gitea-1.22.0; fork commits 16871d9 and d8d0a99 | [Forgejo Actions 17.0: artifact actions and job logs](/docs/reference/external/forgejo-actions-17-0-artifact-actions-and-job-logs) |
+
 ### NetBox
 
 | ID | Type | Status | Version | Title |
@@ -227,7 +233,7 @@ _No commit records. Generate with `harness history sync`._
 - **caddy**: TASK-022
 - **ceph**: ADR-012
 - **cert-manager**: TASK-022
-- **ci**: ADR-008, ADR-014, GUIDE-map-ci-cd, TASK-014, TASK-033
+- **ci**: ADR-008, ADR-014, GUIDE-map-ci-cd, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, TASK-014, TASK-033
 - **cilium**: ADR-019, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, TASK-041
 - **claude-code**: GUIDE-engineering-orchestration, TASK-047
 - **cluster**: ADR-010, INV-new-proxmox-cluster-inventory, TASK-013
@@ -248,9 +254,9 @@ _No commit records. Generate with `harness history sync`._
 - **documentation**: TASK-029, TASK-035
 - **edge**: ADR-020, M015, TASK-042, TASK-043, TASK-044, TASK-045, TASK-046
 - **etcd**: TASK-018, TASK-021
-- **external**: REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr
+- **external**: REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr
 - **flux**: ADR-006
-- **forgejo**: ADR-014, ADR-021, ARCH-dokulab-program, GUIDE-map-ci-cd, TASK-014
+- **forgejo**: ADR-014, ADR-021, ARCH-dokulab-program, GUIDE-map-ci-cd, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, TASK-014
 - **forward-auth**: TASK-027
 - **gitops**: ADR-005, TASK-024
 - **gpu**: TASK-028
@@ -316,7 +322,7 @@ _No commit records. Generate with `harness history sync`._
 - **pve-management**: ADR-009, ADR-010, GUIDE-handoff, INV-pve-management-bootstrap, M001, TASK-007, TASK-008, TASK-040
 - **rebuild**: ARCH-platform, DOC-project-overview
 - **recovery**: ADR-020, M015, TASK-004, TASK-012, TASK-042, TASK-043, TASK-044, TASK-045, TASK-046
-- **reference**: DOC-infrastructure-inventory, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr
+- **reference**: DOC-infrastructure-inventory, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr
 - **renovate**: ARCH-dokulab-program
 - **repository**: TASK-001
 - **roadmap**: GUIDE-map-history, M002, M003, M004, M005, M006, M007, M008, M009, M010, M011, M012, M013, M014
@@ -368,6 +374,7 @@ _No commit records. Generate with `harness history sync`._
 
 ## By technology
 
+- **Forgejo Actions (forgejo-runner), actions/upload-artifact and download-artifact forks**: REF-forgejo-actions-17-0-artifact-actions-and-job-logs
 - **NetBox**: REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll
 - **Wiki.js**: REF-wiki-js-3-4-requirements-container-settings-and-migration-fr
 
