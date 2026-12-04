@@ -90,7 +90,7 @@
     marker: "# {mark} homelab-iac agent_worker"
     block: |
       [safe]
-      	directory = {{ agent_worker_root }}/*
+        directory = {{ agent_worker_root }}/*
 
 - name: Write the worker's login environment (group-writable files, mise shims on PATH)
   ansible.builtin.blockinfile:
@@ -113,12 +113,12 @@
     content: |
       # Managed by homelab-iac (ansible/roles/agent_worker).
       [user]
-      	name = DokuLab worker
-      	email = claude-worker@agents.invalid
+        name = DokuLab worker
+        email = claude-worker@agents.invalid
       [init]
-      	defaultBranch = main
+        defaultBranch = main
       [core]
-      	sharedRepository = group
+        sharedRepository = group
 
 - name: Create the worker's configuration directories
   ansible.builtin.file:

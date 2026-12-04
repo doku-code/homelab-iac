@@ -9879,7 +9879,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-049-forgejo-program-conventions-organization-ci-runners-branch-p.md",
       "tags": [
         "program"
@@ -9904,6 +9904,13 @@
         "related": [
           "ARCH-dokulab-program",
           "ADR-021"
+        ],
+        "related_implementations": [
+          "ansible/playbooks/configure-ci-runner.yml",
+          "Makefile"
+        ],
+        "related_tests": [
+          "tests/ci-runner.py"
         ],
         "milestone": [
           "M017"

@@ -23,6 +23,9 @@
       cem: [CEM, "cem:docker://git.doku-lab.net/cem/cem-ci:1.0.3"]
       forgejo-custom-theme: [CUSTOM_THEME, "forgejo-theme:docker://git.doku-lab.net/doku-code/ci-base:1.0.0"]
       oss-archive: [OSS_ARCHIVE, "oss-archive:docker://git.doku-lab.net/doku-code/ci-base:1.0.0"]
+      # Organization registrations (TASK-049): every repository of the organization, label per organization.
+      doku-automation: [DOKU_AUTOMATION, "doku-ci:docker://git.doku-lab.net/doku-code/ci-base:1.0.0"]
+      doku-platform: [DOKU_PLATFORM, "doku-platform-ci:docker://git.doku-lab.net/doku-code/ci-base:1.0.0"]
     forgejo_runner_instances:
       - name: main
         service_name: forgejo-runner

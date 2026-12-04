@@ -48,13 +48,13 @@ case "$cmd" in
     slug=${1:?slug}; brief=${2:?brief file}; slug_ok "$slug"
     dir="$ROOT/$slug"; [[ -d $dir/.git ]] || die "prepare $slug first"
     install -m 0660 "$brief" "$ROOT/.$slug.brief.md"
-    as_worker "cd '$dir' && claude --bg --name '$slug' --permission-mode auto \"\$(cat '$ROOT/.$slug.brief.md')\""
+    as_worker "cd '$dir' && claude --bg --name '$slug' --permission-mode auto \"\$(cat '$ROOT/.$slug.brief.md')\" </dev/null"
     ;;
   send)
     slug=${1:?slug}; msg=${2:?message}; slug_ok "$slug"
     id=$(session_id "$slug"); [[ -n $id ]] || die "no session named $slug"
     printf '%s\n' "$msg" | install -m 0660 /dev/stdin "$ROOT/.$slug.msg.md"
-    as_worker "cd '$ROOT/$slug' && claude --bg --resume '$id' \"\$(cat '$ROOT/.$slug.msg.md')\""
+    as_worker "cd '$ROOT/$slug' && claude --bg --resume '$id' \"\$(cat '$ROOT/.$slug.msg.md')\" </dev/null"
     ;;
   list) as_worker "claude agents --json --all" ;;
   logs)

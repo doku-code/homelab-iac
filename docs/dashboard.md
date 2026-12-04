@@ -79,6 +79,7 @@ gantt
 |----|----------|-----------|-------|
 | TASK-001 | critical | M000 | [Reset repository to the agent harness and record the rebuild direction](../tasks/TASK-001-repository-reset-and-alignment.md) |
 | TASK-006 | critical | M001 | [Target repository layout, OpenTofu toolchain and management Make targets](../tasks/TASK-006-target-layout-and-service-contract.md) |
+| TASK-049 | critical | M017 | [Forgejo program conventions: organization CI runners, branch protection, package and bot credentials](../tasks/TASK-049-forgejo-program-conventions-organization-ci-runners-branch-p.md) |
 | TASK-019 | high | M008 | [Phase on k3s with the shared PostgreSQL and migration from Infisical](../tasks/TASK-019-phase-on-k3s-with-the-shared-postgresql-and-migration-from-i.md) |
 | TASK-022 | high | M010 | [Edge migration: certificates, Caddy sites on Traefik, AdGuard as code](../tasks/TASK-022-edge-migration-certificates-caddy-sites-on-traefik-adguard-a.md) |
 | TASK-041 | high | M004 | [Cilium replaces Flannel and kube-proxy on the k3s cluster, with Hubble](../tasks/TASK-041-cilium-replaces-flannel-and-kube-proxy-on-the-k3s-cluster-wi.md) |
@@ -100,7 +101,6 @@ gantt
 |----|----------|-----------|-------|
 | TASK-002 | critical | M000 | [Live read-only inventory of Proxmox hosts, guests and storage](../tasks/TASK-002-live-proxmox-inventory.md) |
 | TASK-011 | critical | M012 | [SOPS + age bootstrap secrets](../tasks/TASK-011-sops-age-bootstrap-secrets.md) |
-| TASK-049 | critical | M017 | [Forgejo program conventions: organization CI runners, branch protection, package and bot credentials](../tasks/TASK-049-forgejo-program-conventions-organization-ci-runners-branch-p.md) |
 | TASK-003 | high | M010 | [Service dependency, network/DNS and data/backup map](../tasks/TASK-003-service-dependency-and-data-map.md) |
 | TASK-004 | high | M012 | [Representative PBS restore test](../tasks/TASK-004-pbs-representative-restore.md) |
 | TASK-005 | high | M010 | [Migration order and bootstrap credential requirements](../tasks/TASK-005-migration-order-and-bootstrap-credentials.md) |

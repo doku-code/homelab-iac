@@ -13,7 +13,8 @@ from jinja2 import Environment, StrictUndefined
 ROOT = Path(__file__).resolve().parents[1]
 PLAYBOOK = ROOT / "ansible/playbooks/configure-ci-runner.yml"
 ROLE = ROOT / "ansible/roles/forgejo_runner"
-SECRETS = ["REGISTRY_USERNAME", "REGISTRY_READ_TOKEN"] + [f"{p}_CONNECTION_{f}" for p in ("HOMELAB_IAC", "CEM", "CUSTOM_THEME", "OSS_ARCHIVE")
+SECRETS = ["REGISTRY_USERNAME", "REGISTRY_READ_TOKEN"] + [f"{p}_CONNECTION_{f}" for p in ("HOMELAB_IAC", "CEM", "CUSTOM_THEME", "OSS_ARCHIVE",
+                                                                                  "DOKU_AUTOMATION", "DOKU_PLATFORM")
                                                          for f in ("UUID", "TOKEN")]
 
 

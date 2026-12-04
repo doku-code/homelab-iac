@@ -1,9 +1,9 @@
 ---
 id: TASK-049
 title: 'Forgejo program conventions: organization CI runners, branch protection, package and bot credentials'
-summary: "CI runners for the new organizations, protected main with required checks, package publish and read credentials, the Renovate bot account."
+summary: CI runners for the new organizations, protected main with required checks, package publish and read credentials, the Renovate bot account.
 type: task
-status: planned
+status: in-progress
 priority: critical
 milestone: M017
 created: 2026-12-04
@@ -15,22 +15,25 @@ related:
 - ARCH-dokulab-program
 - ADR-021
 related_decisions: []
-related_implementations: []
-related_tests: []
+related_implementations:
+- ansible/playbooks/configure-ci-runner.yml
+- Makefile
+related_tests:
+- tests/ci-runner.py
 tests_justification: ''
 verification_commands: []
 evidence: []
 program:
   repo: forgejo (doku-automation, doku-platform) + homelab-iac
-  stage: planned
+  stage: implementation
   agent: lead
   workspace: ''
-  branch: ''
+  branch: main
   pr: ''
   ci: none
   artifacts: []
   blockers:
-  - 'an admin-scoped Forgejo token (write:admin) to create bot users: operator'
+  - 'bot accounts (doku-renovate, doku-ci, a reviewer) need an admin-scoped Forgejo token: operator; until then the lead publishes packages from verified CI builds and records independent reviews as pull request comments'
   authorization: 'granted 2026-12-04: ADR-021 (bot account and tokens for approved services)'
 ---
 
@@ -67,7 +70,9 @@ Commands are fixed when the work is assigned; the release and consumer checks ar
 
 | Check | Result | Reference (commit / output / doc) | Date |
 |-------|--------|-----------------------------------|------|
-| | not verified | | |
+| Organization runner registrations | `POST /orgs/{doku-automation,doku-platform}/actions/runners`, UUID/token piped into Phase `/forgejo-runner/connections` (never printed); `make ci-runner-configure`: ok=37 changed=3 failed=0; both runners `idle` (online) in Forgejo | `.local/ci-runner-configure-task049.log` | 2026-12-04 |
+| Protected main | branch protection `main` (no direct push, block on rejected reviews, dismiss stale approvals, block outdated branch) on doku-secrets-sdk, doku-netbox-sdk, renovate-config; required checks added once CI exists | Forgejo API | 2026-12-04 |
+| Lost registrations | a quoting error lost the first two registrations' credentials before storage (nothing printed); both runner records deleted and recreated | | 2026-12-04 |
 
 ## Completion summary
 
