@@ -30,7 +30,7 @@ BLOCK = re.compile(r"(<!-- map:([a-z0-9-]+):start -->\n)(.*?)(<!-- map:\2:end --
 FRONT_MATTER = re.compile(r"\A---\n(.*?)\n---\n", re.S)
 HOST_RULE = re.compile(r"Host\(`([a-z0-9.-]+)`\)")
 SECRETS_RUN = re.compile(r"^#\s+scripts/secrets\.py run ((?:/\S* )+)-- make ([a-z0-9-]+)", re.M)
-HOST_VALUE = re.compile(r"^\s*-? ?host: \"?([a-z0-9.-]+\.[a-z]+)\"?\s*$", re.M)
+HOST_VALUE = re.compile(r"^\s*-? ?(?:host|appHost): \"?([a-z0-9.-]+\.[a-z]+)\"?\s*$", re.M)
 INVENTORY_PAGE = "docs/reference/infrastructure-inventory.md"
 POSTGRESQL_ADDRESS = "192.168.0.60"  # the virtual IP of the Patroni members (ansible/roles/patroni_postgresql)
 
@@ -206,10 +206,15 @@ def applications():
                 if file.name.endswith("-routes.yaml"):  # names of machines outside k3s, not sites of this application
                     continue
                 sites += HOST_RULE.findall(text) + HOST_VALUE.findall(text)
+        # A chart rendered by kustomize (helmCharts in the folder's kustomization) is named like a chart source.
+        charts = [f"{s['chart']} {s['targetRevision']}" for s in sources if s.get("chart")]
+        if folder and (ROOT / folder / "kustomization.yaml").is_file():
+            kustomization = yaml.safe_load((ROOT / folder / "kustomization.yaml").read_text())
+            charts += [f"{c['name']} {c['version']}" for c in kustomization.get("helmCharts", [])]
         apps.append({
             "name": app["metadata"]["name"], "file": path.relative_to(ROOT).as_posix(), "folder": folder,
             "namespace": app["spec"]["destination"]["namespace"],
-            "charts": [f"{s['chart']} {s['targetRevision']}" for s in sources if s.get("chart")],
+            "charts": charts,
             "sites": list(dict.fromkeys(site for site in sites if not site.endswith("sslip.io"))),
             "database": database,
         })
