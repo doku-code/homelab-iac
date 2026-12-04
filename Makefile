@@ -768,6 +768,10 @@ DISPOSABLE_NAME ?=
 DISPOSABLE_SIZE ?= small
 DISPOSABLE_TTL ?= 24h
 DISPOSABLE_KEEP_ON_FAILURE ?=
+# Operator input reaches the recipes only as quoted environment variables, checked whole by bash before use;
+# make never expands these values into a command line.
+export DISPOSABLE_OWNER DISPOSABLE_NAME DISPOSABLE_SIZE DISPOSABLE_TTL
+DISPOSABLE_OWNER_RE := ^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}$$
 
 .PHONY: disposable-vm-check disposable-vm-up disposable-vm-down disposable-vm-list
 
@@ -778,16 +782,16 @@ disposable-vm-check:
 
 disposable-vm-up:
 	@test "$(DISPOSABLE_VM_APPROVED)" = yes || (echo "Creating a disposable VM on pve-lab needs DISPOSABLE_VM_APPROVED=yes" >&2; exit 1)
-	@printf '%s' "$(DISPOSABLE_OWNER)" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}$$' || (echo "Set DISPOSABLE_OWNER to who the VM is for (letters, digits, . _ @ -)" >&2; exit 1)
-	@case "$(DISPOSABLE_SIZE)" in small|medium) ;; *) echo "DISPOSABLE_SIZE is small or medium" >&2; exit 1;; esac
-	@printf '%s' "$(DISPOSABLE_TTL)" | grep -Eq '^[1-9][0-9]{0,2}[hd]$$' || (echo "DISPOSABLE_TTL is hours or days, e.g. 24h" >&2; exit 1)
-	$(DOKU_SECRETS) run /pve-management /netbox -- $(DISPOSABLE_VM) up --owner "$(DISPOSABLE_OWNER)" --size "$(DISPOSABLE_SIZE)" --ttl "$(DISPOSABLE_TTL)"$(if $(filter yes,$(DISPOSABLE_KEEP_ON_FAILURE)), --keep-on-failure)
+	@[[ "$$DISPOSABLE_OWNER" =~ $(DISPOSABLE_OWNER_RE) ]] || { echo "Set DISPOSABLE_OWNER to who the VM is for (letters, digits, . _ @ -, at most 64)" >&2; exit 1; }
+	@[[ "$$DISPOSABLE_SIZE" =~ ^(small|medium)$$ ]] || { echo "DISPOSABLE_SIZE is small or medium" >&2; exit 1; }
+	@[[ "$$DISPOSABLE_TTL" =~ ^[1-9][0-9]{0,2}[hd]$$ ]] || { echo "DISPOSABLE_TTL is hours or days, e.g. 24h" >&2; exit 1; }
+	$(DOKU_SECRETS) run /pve-management /netbox -- $(DISPOSABLE_VM) up --owner "$$DISPOSABLE_OWNER" --size "$$DISPOSABLE_SIZE" --ttl "$$DISPOSABLE_TTL"$(if $(filter yes,$(DISPOSABLE_KEEP_ON_FAILURE)), --keep-on-failure)
 
 disposable-vm-down:
 	@test "$(DISPOSABLE_VM_APPROVED)" = yes || (echo "Destroying a disposable VM needs DISPOSABLE_VM_APPROVED=yes" >&2; exit 1)
-	@printf '%s' "$(DISPOSABLE_NAME)" | grep -Eq '^lab-disp-0[1-4]$$' || (echo "Set DISPOSABLE_NAME to one slot, lab-disp-01..04 (make disposable-vm-list)" >&2; exit 1)
-	@test -z "$(DISPOSABLE_OWNER)" || printf '%s' "$(DISPOSABLE_OWNER)" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}$$' || (echo "DISPOSABLE_OWNER: letters, digits, . _ @ -" >&2; exit 1)
-	$(DOKU_SECRETS) run /pve-management /netbox -- $(DISPOSABLE_VM) down --name "$(DISPOSABLE_NAME)"$(if $(DISPOSABLE_OWNER), --owner "$(DISPOSABLE_OWNER)")
+	@[[ "$$DISPOSABLE_NAME" =~ ^lab-disp-0[1-4]$$ ]] || { echo "Set DISPOSABLE_NAME to one slot, lab-disp-01..04 (make disposable-vm-list)" >&2; exit 1; }
+	@[[ -z "$$DISPOSABLE_OWNER" || "$$DISPOSABLE_OWNER" =~ $(DISPOSABLE_OWNER_RE) ]] || { echo "DISPOSABLE_OWNER: letters, digits, . _ @ -" >&2; exit 1; }
+	$(DOKU_SECRETS) run /pve-management /netbox -- $(DISPOSABLE_VM) down --name "$$DISPOSABLE_NAME" $${DISPOSABLE_OWNER:+--owner "$$DISPOSABLE_OWNER"}
 
 # Read-only: the leases NetBox holds and the lease directories on this workstation.
 disposable-vm-list:
