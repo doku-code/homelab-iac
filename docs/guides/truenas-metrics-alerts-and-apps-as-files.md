@@ -56,7 +56,8 @@ Two sources, both read by Alloy under `job="truenas"`:
 ## Apps as files
 
 `services/truenas/apps/<name>.yaml` is what TrueNAS should run: a Compose project for a custom app, or the catalog
-version and form values for a catalog app. Secrets are `${NAME}` placeholders filled from the store path `/truenas`.
+version and form values for a catalog app. Secrets are `${NAME}` placeholders filled from the store path `/truenas`,
+or from the path a file names in `secrets` (`garage`: `/garage`; add it to `run`).
 
 ```
 scripts/secrets.py run /truenas -- make truenas-plan
@@ -66,10 +67,15 @@ scripts/secrets.py run /truenas -- .venv/bin/python scripts/truenas-apps.py expo
 
 - `plan` lists what differs, by path, without showing secret values. `apply` redeploys an app that changes.
 - `TRUENAS_APPS="qbit-vpn"` limits either to the named apps.
-- `export` adopts an app as it runs now. An app without a file is reported and left alone; installing or
-  deleting an app is not done from here.
-- Described today: `qbit-vpn` (images pinned by digest) and `plex`. `forgejo` is deliberately not described;
-  `nextcloud` is not yet.
+- `export` adopts an app as it runs now (and keeps the file's `secrets` path). An app without a file is reported
+  and left alone; deleting an app is never done from here.
+- Installing (TASK-068): an app with a file that is not installed shows as `would install`, with a line per host
+  path TrueNAS does not report as a directory. `apply` installs it only when `TRUENAS_APPS_INSTALL` names it too
+  (`make truenas-apply TRUENAS_APPS=garage TRUENAS_APPS_INSTALL=garage TRUENAS_APPS_APPROVED=yes`), and refuses
+  while a host path is missing. A catalog app's values are checked offline against its form schema
+  (`services/truenas/schemas/<app>-<version>.json`, from `catalog.get_app_details`).
+- Described today: `qbit-vpn` (images pinned by digest), `plex` and `garage` ([Garage guide](/docs/guides/garage)).
+  `forgejo` is deliberately not described; `nextcloud` is not yet.
 - Updating an image: put the new digest or catalog version in the file, plan, apply.
 
 ## Storage as files

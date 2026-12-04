@@ -42,7 +42,7 @@ when they disagree, the files and the test win.
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `doku-pg` | PostgreSQL 18 (PGDG), Patroni, quorum synchronous replication; virtual address 192.168.0.60 (vip-manager) | platform: role `patroni_postgresql`, [ADR-015](/docs/decisions/adr-015-postgresql-runs-on-three-patroni-vms-outside-k3s) | databases `phase`, `grafana`, `netbox`, `windmill`, `authentik`, `vaultwarden`, `plane`, `wiki`, `seerr`, `radarr` (+`radarr_log`), `sonarr` (+`sonarr_log`), `prowlarr` (+`prowlarr_log`) — `ansible/vars/postgresql-apps.yml` | pg-01..03 (VMs 361, 362, 363 on three nodes), data disk `/var/lib/postgresql/18/doku-pg`, three copies | **none scheduled**; a full dump only during `make postgresql-upgrade` (TASK-070) | TLS and SCRAM only; `hostssl sameuser +app` per client range (`patroni_clients`: k3s nodes, media containers and the guests of the services listed), each database closed to other roles, superuser without a network rule; nftables on 5432; one role per application, no per-role connection limit yet (TASK-076) | central |
 | Patroni's etcd | etcd from Debian (`etcd-server`, not pinned) | role `patroni_postgresql` | Patroni and vip-manager only | `/var/lib/etcd/doku-pg` on pg-01..03 | rebuilt from the members | member addresses only (2379, 2380) | internal to the cluster, not offered to applications |
-| Garage (S3) | planned: TrueNAS community app 1.3.0 (Garage v2.6.0) on `backup-pool` | TASK-068 | planned: Plane attachments (TASK-071), application backups (TASK-070) | planned: data quota 120 GiB, metadata 10 GiB on `backup-pool` | — | planned: a bucket and a key per consumer | **not running**; it adds its entry to `services/data-services.yaml` when deployed |
+| Garage (S3) | TrueNAS community app 1.3.0 (Garage v2.6.0), one node, replication factor 1; `https://s3.doku-lab.net`, path style, region `garage` ([guide](/docs/guides/garage)) | TASK-068: `services/truenas/apps/garage.yaml`, buckets and keys `services/garage/buckets.yaml` | `garage-selftest` (two buckets, two keys); next: Plane attachments (TASK-071), application backups (TASK-070) | data `backup-pool/garage/data` (quota 120 GiB), metadata `backup-pool/garage/meta` (10 GiB), one copy on a USB disk | metadata snapshots every 6 h (last two) on the apps pool; data: none (TASK-070) | a bucket and a key per consumer, key in the consumer's store path; admin token only in `/garage`; S3 through the edge, LAN only; admin API not routed; no anonymous or website access | central in code; **deployment pending** (the lead's checklist in the guide) |
 
 ### Application instances and bundled services
 
@@ -73,7 +73,7 @@ checked ([chart toggles and catalog apps](/docs/reference/external/helm-charts-a
 | Observability (infra-observability-01) | VictoriaMetrics, Loki (filesystem), Alertmanager and vmalert state | the VM's data disk | none (TASK-070 scope) |
 | k3s | embedded etcd on the three servers | the servers' disks | none |
 | AdGuard Home (dns-01, dns-02) | files (configuration from Git, statistics, query log) | the guests' disks | configuration rebuilt from Git |
-| Garage (planned) | its metadata engine | `backup-pool` metadata dataset | TASK-070 |
+| Garage | LMDB (its metadata engine) | `backup-pool/garage/meta` | Garage's own snapshots every 6 h ([guide](/docs/guides/garage#backup-and-recovery)); data: TASK-070 |
 
 ### Services with no data service of their own
 
@@ -92,8 +92,8 @@ qBittorrent (configuration files on `apps-pool/apps/qbit-vpn`), cert-manager, Al
 
 ### Repository leftovers
 
-- `ansible/roles/garage` (Garage 2.4.1 for the deleted CT209) is not what TASK-068 deploys (a TrueNAS app); TASK-075
-  retires it unless TASK-068 reuses it. The scanner does not see it (a binary download, not an image or package).
+- `ansible/roles/garage` (Garage 2.4.1 for the deleted CT209) is not what TASK-068 deploys (a TrueNAS app) and is
+  not reused; TASK-075 retires it, with the legacy `garage-plan`/`garage-apply`/`garage-configure` Make targets. The scanner does not see it (a binary download, not an image or package).
 - `services/monitoring/compose.yml` (deleted VM 208) holds no data service in the ADR-023 sense; it stays out of scope.
 
 ## Key flows

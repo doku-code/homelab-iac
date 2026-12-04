@@ -69,6 +69,7 @@ is the file that names the host for Traefik.
 | `pve-lab.doku-lab.net` | 192.168.0.21 |  |  |
 | `pve-management.doku-lab.net` | 192.168.0.21 |  |  |
 | `qbit.doku-lab.net` | 192.168.0.21 |  |  |
+| `s3.doku-lab.net` | 192.168.0.21 |  |  |
 | `seerr.doku-lab.net` | 192.168.0.21 |  | [`services/media/access.yaml`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/media/access.yaml) |
 | `switch.doku-lab.net` | 192.168.0.21 |  |  |
 | `truenas.doku-lab.net` | 192.168.0.21 |  |  |
