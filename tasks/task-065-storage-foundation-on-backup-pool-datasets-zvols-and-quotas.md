@@ -4,7 +4,7 @@ description: TrueNAS datasets, zvols, quotas and NFS shares described as files w
 published: true
 tags:
 - task
-- planned
+- in-progress
 - program
 editor: markdown
 date: '2026-12-04T00:00:00.000Z'
@@ -13,7 +13,7 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # TASK-065 — Storage foundation on backup-pool: datasets, zvols and quotas as code, capacity monitoring
 
-> **ID:** TASK-065 · **Type:** task · **Status:** planned · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas.md)
+> **ID:** TASK-065 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas.md)
 
 ## Goal
 
