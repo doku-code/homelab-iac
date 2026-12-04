@@ -4,3 +4,8 @@
 # ansible/roles/alloy_agent/defaults/main.yml:6 was the SHA256 checksum of Grafana's public apt signing key (no secret); the
 # variable name contained "key". Renamed afterwards to alloy_agent_apt_signing_sha256.
 23c6d1b95023ea0e11d34fdc21372671a1796305:ansible/roles/alloy_agent/defaults/main.yml:generic-api-key:6
+# tests/plane.py at 4363a03 (TASK-055): the approval variable PLANE_SECRETS_APPROVED=yes, an empty PG_APP_PLANE_PASSWORD
+# and the deliberately invalid synthetic value "a@b/c" passed to make plane-secrets against a stand-in kubectl.
+4363a03f2a2a916abd9034a66095341fafbfbc2e:tests/plane.py:generic-api-key:243
+4363a03f2a2a916abd9034a66095341fafbfbc2e:tests/plane.py:generic-api-key:246
+4363a03f2a2a916abd9034a66095341fafbfbc2e:tests/plane.py:generic-api-key:249
