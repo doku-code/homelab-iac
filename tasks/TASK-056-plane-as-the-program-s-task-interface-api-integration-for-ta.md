@@ -60,7 +60,14 @@ Agents and the operator manage the program in Plane through its API, with one au
 - [ ] Read path (`make plane-board`) and event write path (`scripts/plane-task.py`, `agent-worker.sh --task`) used by the lead at start, recovery and every transition
 - [ ] Scheduled reconciliation in Windmill: dry-run, idempotent, one run at a time, bounded retries, failure visible
 - [ ] End to end: a real worker's assignment moves its item; review, CI and integration evidence appear; Done only after validation; a human priority or cycle change is picked up; a repeated reconciliation changes nothing; recovery rebuilds assignments without running anything twice; the schedule runs unattended
+- [ ] Worker task interface without Plane credentials: `plane-task.py mine` reads the assigned item from the clone, `report` writes to a per-worker spool, and the lead validates and relays to Plane; workers cannot set Done, priority or another item (operator's clarification, 2026-12-04)
+- [ ] Intake: every substantial new request becomes a task with a program block and dependencies, published to Plane and scheduled like the rest
 - [ ] ADR-022 accepted with field-level ownership, after the reconciliation and recovery tests
+- [ ] Collaborative model (operator's directive 2, 2026-12-04): Program Management project (HOMEL kept, renamed) plus repository projects where the work justifies them, without empty projects; relations across projects instead of duplicates
+- [ ] Restricted broker on the lead's account: workers read a mirror (assignment, backlog, comments, references) and write requests (progress, evidence, blocker, clarify, review request, ready for review, ack, create, propose dependency) enforced against assignment, project and operation policy; no Plane token reaches a worker; the shared-uid limit is documented honestly
+- [ ] Durable messages: comments on assigned items delivered once through cursors and acknowledged; only members' comments on the worker's own item are instructions; no comment bypasses an approval boundary
+- [ ] Plane-originated work: a discovered item gets a Plane id; `promote` creates a TASK document and adopts the item without duplicating it
+- [ ] Acceptance scenario with two workers and a real dependency across repositories: A discovers and registers it; the lead triages and assigns it to B; B reports; review, CI and release run; A receives the resolution and resumes; everything is visible in Plane; recovery rebuilds the state without duplicate work; synthetic content archived after the evidence
 
 ## Verification
 

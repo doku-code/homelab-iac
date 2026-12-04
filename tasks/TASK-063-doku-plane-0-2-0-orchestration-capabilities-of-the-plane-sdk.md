@@ -63,6 +63,7 @@ Relevant documents, prior decisions and existing implementations to reuse:
 - [ ] Sync: several modules per item, owned modules, create-only priority, guarded state policy, stale relations reported, drift and conflicts in the plan
 - [ ] Demo cleanup that refuses anything a person edited; project archive
 - [ ] Independent review, release 0.2.0 published, wheel and sdist checksums verified; the lead's live checks on SYNCTEST recorded
+- [ ] Collaboration surfaces (operator's directive 2): offline worker CLI (mirror reads, outbox requests) separated from the orchestrator broker (policy-validated relay, mirror export, message delivery with durable cursors and acks), create across projects with relations, adopt, program board across projects, accept-dependency; Plane CE v1.5.1 permissions researched and documented
 
 ## Verification
 

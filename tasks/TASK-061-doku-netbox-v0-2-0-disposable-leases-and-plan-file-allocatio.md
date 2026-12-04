@@ -33,6 +33,7 @@ program:
   artifacts:
   - 'PyPI doku-netbox 0.2.0 (doku-automation registry): wheel sha256 6e14892d504d69053c2e239f8538282edf304fb5d13d9f89facabc4c6862a86d (0.1.0 was never published: main moved to 0.2.0 before the publishing bot existed)'
   blockers:
+  - 'follow-up 0.2.1: apply.py:154 prints the lookup (a MAC address for dcim/mac-addresses) in the "N objects match" refusal; hardware addresses must never be printed (review-053 nit 5)'
   - 'consumer adoption in homelab-iac (TASK-053) and the first live disposable-VM run (TASK-058)'
   authorization: none
 ---
