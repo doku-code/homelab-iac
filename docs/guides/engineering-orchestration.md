@@ -217,7 +217,9 @@ that the trusted checks passed; it does not prove a hostile candidate harmless. 
      -p ProtectSystem=strict -p ProtectHome=yes -p ProtectProc=invisible -p ProcSubset=pid
      -p InaccessiblePaths=-/run/dbus -p InaccessiblePaths=-/run/cups ...      (GATE_NETWORK["inaccessible"])
      checks: -p PrivateNetwork=yes -p RestrictAddressFamilies=AF_UNIX
-     steps:  -p "IPAddressDeny=localhost link-local multicast 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 fc00::/7"
+     steps:  -p "IPAddressDeny=127.0.0.0/8 ::1/128 169.254.0.0/16 fe80::/10 224.0.0.0/4 ff00::/8 10.0.0.0/8 172.16.0.0/12
+                   192.168.0.0/16 100.64.0.0/10 fc00::/7"      (one line; explicit prefixes: systemd 259 refuses the
+                                                              names localhost, link-local, multicast in a transient unit)
              -p "IPAddressAllow=127.0.0.53/32 <addresses of git.doku-lab.net>"
              -p "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK"
      -p ReadWritePaths=/srv/merge-gate/runs/run.<sha>.<label>.<mode>.<time>.<pid>
@@ -320,8 +322,16 @@ changes (a version marker per tool); before anything else each unit checks every
 every installed file against the archive's content (`TOOLS` in the parser; `tests/merge-gate.py` keeps it, the role
 and `validate.yml` in step). Main's harness must import under the gate's `/usr/bin/python3` (with PyYAML): the lead
 imports every `harness.*` module before gating (verified on the workstation's python3 for the current harness: 29
-modules). The role proves the network rules where they apply: a unit with the steps' properties must get EPERM
-(the cgroup filter), not merely no answer, for loopback and the private ranges, and no AF_PACKET socket. The gate's
+modules). The role proves the network rules where they apply, with the lists read from `merge-gate-steps.py
+--gate-network-json` (one definition; the parser refuses anything but an explicit prefix): in a unit with the steps'
+properties, `files/gate-network-probe.py` needs EPERM for a UDP datagram to every denied range (the cgroup egress
+filter returns the drop to the sender; a datagram that is sent means not filtered), a timeout or EPERM for TCP to
+loopback port 9 (an immediate refusal or a connection means not filtered), an answer from the allowed resolver stub
+`127.0.0.53` (the positive control), and EAFNOSUPPORT for AF_PACKET. IPv6 targets outside loopback may be unroutable
+on a host without such a route; every IPv4 target must be filtered. By hand, from the main checkout:
+`sudo -n systemd-run --wait --pipe --collect --quiet --expand-environment=no -p User=claude-gate -p Group=claude-gate
+-p "IPAddressDeny=…" -p IPAddressAllow=127.0.0.53/32 -p "RestrictAddressFamilies=…" /usr/bin/python3 -I -c "$(cat
+ansible/roles/agent_worker/files/gate-network-probe.py)"` with the lists `merge-gate-steps.py --gate-network` prints. The gate's
 own git uses no system or global config and names `safe.directory` for exactly
 `candidates.git` (git 2.53 lets another account fetch from a repository it does not own, but refuses commands run
 inside one: "dubious ownership"; the exact path on the command line allows both, nothing else). `/srv/agent-work` is 3770

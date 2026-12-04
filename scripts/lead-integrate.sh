@@ -331,8 +331,8 @@ run_unit() {  # run_unit <mode> <label> <code-dir>: unit_rc, unit_out (this run'
   else
     resolve_allowed
     net_props+=(-p "IPAddressDeny=${net[deny]}" -p "IPAddressAllow=$allowed" -p "RestrictAddressFamilies=${net[families]}")
-    # localhost is denied: tests that start a local server for one case skip that case and say so.
-    [[ " ${net[deny]} " != *" localhost "* ]] || net_props+=(-p Environment=MERGE_GATE_NO_LOOPBACK=1)
+    # Loopback is denied: tests that start a local server for one case skip that case and say so.
+    [[ " ${net[deny]} " != *" 127.0.0.0/8 "* ]] || net_props+=(-p Environment=MERGE_GATE_NO_LOOPBACK=1)
   fi
   gate_argv=(systemd-run --wait --pipe --collect --quiet --expand-environment=no --unit="$unit"
     -p User="$gate_user" -p Group="$gate_group"

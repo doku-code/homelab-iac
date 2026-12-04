@@ -194,6 +194,7 @@
 - name: Prove the lead can start a sandboxed unit as the gate without a password
   when: not ansible_check_mode
   block:
+    # Transient (removed in `always`), so not a change: a re-run of a converged host reports none.
     - name: Create the proof's run directory (the gate's, 0700)
       ansible.builtin.file:
         path: "{{ agent_gate_root }}/runs/proof"
@@ -201,6 +202,7 @@
         owner: "{{ agent_gate_user }}"
         group: "{{ agent_gate_user }}"
         mode: "0700"
+      changed_when: false
 
     - name: Start a sandboxed unit as the gate
       become: true
@@ -222,10 +224,12 @@
       changed_when: false
       failed_when: agent_gate_unit.rc != 0 or agent_gate_unit.stdout != agent_gate_user
 
-    # The steps unit's network rules (GATE_NETWORK in scripts/merge-gate-steps.py; tests/merge-gate.py keeps them in
-    # step): connections to loopback and the private ranges must fail with EPERM (the cgroup filter), not merely go
-    # unanswered, and a family outside the list must be unavailable. If BPF filtering were unsupported, systemd would
-    # only warn: this is the check that it is enforced here.
+    # The steps unit's network rules, from the one definition lead-integrate.sh uses (GATE_NETWORK in
+    # scripts/merge-gate-steps.py, read through --gate-network-json: explicit prefixes only, which systemd 259
+    # requires). files/gate-network-probe.py states what it assumes: UDP to every denied range must fail with EPERM
+    # (the cgroup egress filter, not merely an unanswered packet), TCP to loopback must not be refused or connect,
+    # the allowed resolver stub must answer, and AF_PACKET must be unavailable. If BPF filtering were unsupported,
+    # systemd would only warn: this is the check that it is enforced here.
     - name: Prove the gate's network rules are enforced
       become: true
       become_user: "{{ agent_worker_lead }}"
@@ -233,39 +237,22 @@
         argv: [sudo, -n, systemd-run, --wait, --pipe, --collect, --quiet, --expand-environment=no,
                -p, "User={{ agent_gate_user }}", -p, "Group={{ agent_gate_user }}",
                -p, PrivateTmp=yes, -p, NoNewPrivileges=yes, -p, ProtectSystem=strict, -p, ProtectHome=yes,
-               -p, "IPAddressDeny=localhost link-local multicast 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 fc00::/7",
-               -p, "IPAddressAllow=127.0.0.53/32",
-               -p, "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK",
-               -p, RuntimeMaxSec=60, -p, "Environment=PATH=/usr/bin:/bin",
-               /usr/bin/python3, -I, -c, "{{ agent_gate_network_probe }}"]
+               -p, "IPAddressDeny={{ agent_gate_net.deny }}",
+               -p, "IPAddressAllow={{ agent_gate_net.allow }}",
+               -p, "RestrictAddressFamilies={{ agent_gate_net.families }}",
+               -p, RuntimeMaxSec=120, -p, "Environment=PATH=/usr/bin:/bin",
+               /usr/bin/python3, -I, -c, "{{ lookup('ansible.builtin.file', 'gate-network-probe.py') }}"]
         stdin: ""
       register: agent_gate_network
       changed_when: false
-      failed_when: agent_gate_network.rc != 0 or agent_gate_network.stdout != 'network-ok'
+      failed_when: agent_gate_network.rc != 0 or (agent_gate_network.stdout_lines | last | default('')) != 'network-ok'
   vars:
-    agent_gate_network_probe: |
-      import errno, socket
-      def refused(host, port):
-          s = socket.socket()
-          s.settimeout(3)
-          try:
-              s.connect((host, port))
-          except PermissionError:
-              return True
-          except OSError:
-              return False
-          return False
-      for host in ("127.0.0.1", "10.0.0.1", "172.16.0.1", "192.168.0.1", "100.64.0.1", "169.254.169.254"):
-          assert refused(host, 9), host
-      try:
-          socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM)
-      except OSError as error:
-          assert error.errno == errno.EAFNOSUPPORT, error
-      else:
-          raise AssertionError("AF_PACKET available")
-      print("network-ok")
+    # Read on the controller from the checkout the role runs from; the probe has no other copy of the lists.
+    agent_gate_net: "{{ lookup('ansible.builtin.pipe', (ansible_playbook_python | quote) ~ ' -I '
+                        ~ ((role_path ~ '/../../../scripts/merge-gate-steps.py') | quote) ~ ' --gate-network-json') | from_json }}"
   always:
     - name: Remove the proof's run directory
       ansible.builtin.file:
         path: "{{ agent_gate_root }}/runs/proof"
         state: absent
+      changed_when: false

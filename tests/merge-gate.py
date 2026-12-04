@@ -9,8 +9,12 @@ from __future__ import annotations
 import getpass
 import grp
 import hashlib
+import contextlib
+import errno
 import importlib.util
 import io
+import ipaddress
+import json
 import os
 from pathlib import Path
 import re
@@ -21,6 +25,7 @@ import tarfile
 import tempfile
 import textwrap
 import time
+import types
 import zipfile
 
 import yaml
@@ -32,6 +37,98 @@ INTEGRATE = ROOT / "scripts/lead-integrate.sh"
 HOOK = ROOT / ".githooks/pre-push"
 INSTALL_HOOKS = ROOT / "scripts/install-hooks.sh"
 ROLE = ROOT / "ansible/roles/agent_worker"
+
+
+def check_network_probe():
+    """The role's network proof (files/gate-network-probe.py): it covers every denied range, classifies by what the
+    kernel answers (EPERM or a TCP timeout: filtered; sent, refused or connected: not), needs the allowed resolver
+    to answer, and fails otherwise. Real sockets here go to loopback only."""
+    M = load_steps_module()
+    path = ROLE / "files/gate-network-probe.py"
+    text = path.read_text()
+    assert "%" not in text and "$" not in text, "passed inline to systemd-run: no specifier or variable characters"
+    spec = importlib.util.spec_from_file_location("gate_network_probe", path)
+    P = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(P)
+    deny = [ipaddress.ip_network(p) for p in M.GATE_NETWORK["deny"]]
+    targets = [(ipaddress.ip_address(a), required) for a, required in P.UDP_TARGETS]
+    for address, _ in targets:
+        assert any(address in net for net in deny), f"probe target {address} is not denied"
+    for net in deny:
+        assert any(address in net for address, _ in targets), f"no probe target in the denied {net}"
+    assert all(required for address, required in targets if address.version == 4), "every IPv4 target is required"
+    assert any(ipaddress.ip_address("127.0.0.53") in ipaddress.ip_network(p) for p in M.GATE_NETWORK["allow"])
+    real = P.socket
+
+    class Fake:
+        send_error = connect_error = None  # the exception each call raises (None: it succeeds)
+
+        def __init__(self, family, kind):
+            if family == real.AF_PACKET:
+                raise OSError(errno.EAFNOSUPPORT, "no")
+            self.reply = None
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            self.close()
+
+        def settimeout(self, _):
+            pass
+
+        def close(self):
+            pass
+
+        def sendto(self, data, where):
+            if where[1] == 53:
+                self.reply = data[:2] + bytes([0x81, 0x80]) + data[4:]
+                return len(data)
+            if Fake.send_error:
+                raise Fake.send_error
+            return len(data)
+
+        def recv(self, _):
+            return self.reply
+
+        def connect(self, _):
+            if Fake.connect_error:
+                raise Fake.connect_error
+
+    P.socket = types.SimpleNamespace(socket=Fake, timeout=real.timeout, AF_INET=real.AF_INET, AF_INET6=real.AF_INET6,
+                                     AF_PACKET=real.AF_PACKET, SOCK_DGRAM=real.SOCK_DGRAM, SOCK_STREAM=real.SOCK_STREAM)
+    try:
+        cases = [(PermissionError(errno.EPERM, "x"), "filtered"), (OSError(errno.ENETUNREACH, "x"), "unroutable"),
+                 (None, "sent"), (OSError(errno.EIO, "x"), "error EIO")]
+        for error, expected in cases:
+            Fake.send_error = error
+            assert P.udp("10.0.0.1") == expected, (error, expected)
+        for error, expected in [(PermissionError(errno.EPERM, "x"), "filtered"), (TimeoutError(), "filtered"),
+                                (real.timeout(), "filtered"), (ConnectionRefusedError(), "refused"), (None, "connected")]:
+            Fake.connect_error = error
+            assert P.tcp("127.0.0.1") == expected, (error, expected)
+        assert P.dns_localhost() == "answered"
+
+        def run():
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = P.main()
+            return rc, out.getvalue().splitlines()
+
+        Fake.send_error, Fake.connect_error = PermissionError(errno.EPERM, "x"), TimeoutError()
+        rc, lines = run()
+        assert rc == 0 and lines[-1] == "network-ok", lines
+        Fake.send_error = None  # nothing filtered
+        rc, lines = run()
+        assert rc == 1 and lines[-1].startswith("network-FAIL: udp 127.0.0.1 sent"), lines
+        Fake.send_error, Fake.connect_error = PermissionError(errno.EPERM, "x"), ConnectionRefusedError()
+        rc, lines = run()
+        assert rc == 1 and "tcp 127.0.0.1 refused" in lines[-1], lines
+    finally:
+        P.socket = real
+    # Unfiltered, on loopback only: not filtered, and said so.
+    assert P.udp("127.0.0.1") == "sent" and P.tcp("127.0.0.1", 2.0) in ("refused", "connected")
+    subprocess.run([sys.executable, "-I", "-c", f"compile(open({str(path)!r}).read(), 'probe', 'exec')"], check=True)
 
 
 def load_steps_module():
@@ -119,7 +216,7 @@ def check_real_workflows():
             # A skip only ever covers machine setup: a checkout action, or a run that installs into the system.
             text = raw.get("run", "")
             if (workflow, raw["name"]) in M.LOOPBACK_SKIPS:  # a check the steps unit cannot run: it needs loopback
-                assert "loopback" in entry["reason"] and "localhost" in M.GATE_NETWORK["deny"], key
+                assert "loopback" in entry["reason"] and "127.0.0.0/8" in M.GATE_NETWORK["deny"], key
                 continue
             assert "uses" in raw or any(m in text for m in ("apt-get install", "/usr/local/bin", "/opt/")), key
         else:
@@ -129,7 +226,7 @@ def check_real_workflows():
                 script = script.replace(old, new)
             assert entry["script"] == script, key
     assert used_skips == set(M.SKIPS), f"stale skips: {set(M.SKIPS) - used_skips}"
-    # The steps unit denies localhost: a test the gate runs that listens on loopback must skip that case there.
+    # The steps unit denies loopback: a test the gate runs that listens on loopback must skip that case there.
     for entry in workflow_steps:
         for test in sorted(set(re.findall(r"tests/[\w.-]+\.py", entry.get("script") or ""))):
             text = (ROOT / test).read_text()
@@ -233,14 +330,36 @@ def check_role():
     assert "at.allow" in text
     probe = next(t["ansible.builtin.command"]["argv"] for t in proof_block["block"]
                  if t.get("name") == "Prove the gate's network rules are enforced")
-    assert f"IPAddressDeny={' '.join(M.GATE_NETWORK['deny'])}" in probe, "the proof checks the gate's own deny list"
-    assert f"IPAddressAllow={' '.join(M.GATE_NETWORK['allow'])}" in probe
-    assert f"RestrictAddressFamilies={' '.join(M.GATE_NETWORK['families'])}" in probe
-    assert "PermissionError" in proof_block["vars"]["agent_gate_network_probe"]
-    # GATE_NETWORK: the steps unit cannot reach the workstation's loopback listeners or the private ranges; AF_UNIX
-    # stays because terraform and tofu need it (documented in the parser and the guide).
-    assert {"localhost", "link-local", "multicast", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
-            "100.64.0.0/10"} <= set(M.GATE_NETWORK["deny"]) and M.GATE_NETWORK["allow"] == ("127.0.0.53/32",)
+    # One definition: the proof reads GATE_NETWORK through --gate-network-json, never a copy of its lists.
+    assert "IPAddressDeny={{ agent_gate_net.deny }}" in probe and "IPAddressAllow={{ agent_gate_net.allow }}" in probe
+    assert "RestrictAddressFamilies={{ agent_gate_net.families }}" in probe
+    assert "--gate-network-json" in proof_block["vars"]["agent_gate_net"]
+    assert "scripts/merge-gate-steps.py" in proof_block["vars"]["agent_gate_net"]
+    assert probe[-1] == "{{ lookup('ansible.builtin.file', 'gate-network-probe.py') }}" and probe[-3:-1] == ["-I", "-c"]
+    check_network_probe()
+    # GATE_NETWORK: explicit prefixes only (systemd 259 refuses localhost, link-local and multicast as names in a
+    # transient unit); the steps unit cannot reach the workstation's loopback listeners, link-local, multicast or the
+    # private ranges; AF_UNIX stays because terraform and tofu need it (documented in the parser and the guide).
+    network = M.gate_network()
+    for prefix in network["deny"] + network["allow"]:
+        assert "/" in prefix and ipaddress.ip_network(prefix, strict=True), prefix
+    assert {"127.0.0.0/8", "::1/128", "169.254.0.0/16", "fe80::/10", "224.0.0.0/4", "ff00::/8", "10.0.0.0/8",
+            "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7"} <= set(network["deny"])
+    assert network["allow"] == ("127.0.0.53/32",)
+    assert json.loads(subprocess.run([sys.executable, str(STEPS), "--gate-network-json"], capture_output=True, text=True,
+                                     check=True).stdout) == {k: " ".join(v) for k, v in network.items()}
+    saved = M.GATE_NETWORK["deny"]
+    try:
+        for bad in ("localhost", "link-local", "multicast", "10.0.0.1/8"):
+            M.GATE_NETWORK["deny"] = saved + (bad,)
+            try:
+                M.gate_network()
+            except M.PlanError:
+                pass
+            else:
+                raise AssertionError(f"{bad!r} accepted in GATE_NETWORK")
+    finally:
+        M.GATE_NETWORK["deny"] = saved
     assert M.GATE_NETWORK["families"] == ("AF_UNIX", "AF_INET", "AF_INET6", "AF_NETLINK")
     assert "-/run/dbus" in M.GATE_NETWORK["inaccessible"] and all(p.startswith("-/") for p in M.GATE_NETWORK["inaccessible"])
 

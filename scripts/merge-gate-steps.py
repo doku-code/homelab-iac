@@ -66,9 +66,14 @@ WORKFLOW_ROOTS = (".forgejo", ".gitea", ".github")
 # The steps unit's network (scripts/lead-integrate.sh reads this from main's copy, never the candidate's). The checks
 # unit has no network at all (PrivateNetwork=yes). AF_UNIX stays: terraform and tofu `validate` talk to their provider
 # plugins over Unix sockets in $TMPDIR (go-plugin; traced on the workstation), so it cannot be dropped.
+# Only explicit prefixes: systemd 259 refuses the symbolic names (localhost, link-local, multicast) in a transient
+# unit's IPAddressDeny= ("Failed to parse IP address prefix"); gate_network() checks every entry before any unit starts.
+# ansible/roles/agent_worker proves these same lists on the workstation (--gate-network-json, one definition).
 GATE_NETWORK = {
-    "deny": ("localhost", "link-local", "multicast", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
-             "100.64.0.0/10", "fc00::/7"),
+    "deny": ("127.0.0.0/8", "::1/128",  # loopback: the lead's listeners, port-forwards and tunnels
+             "169.254.0.0/16", "fe80::/10",  # link-local, cloud metadata addresses included
+             "224.0.0.0/4", "ff00::/8",  # multicast
+             "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7"),
     "allow": ("127.0.0.53/32",),  # systemd-resolved's stub, for DNS
     # Homelab hosts the steps need, resolved by the lead at unit start: the package index (requirements-doku.txt) and
     # the doku.infra release asset (ansible/requirements.yml) are served by Forgejo.
@@ -83,6 +88,22 @@ LOOPBACK_SKIPS = {("validate.yml", "Contract test of the Plane adapter against t
 # The steps unit tells the steps it has no loopback (scripts/lead-integrate.sh sets it in the unit's environment):
 # tests that start a local server for one case skip that case, and say so, when it is set.
 NO_LOOPBACK_ENV = "MERGE_GATE_NO_LOOPBACK"
+
+
+def gate_network() -> dict:
+    """GATE_NETWORK, refused unless every deny and allow entry is an explicit prefix systemd parses."""
+    import ipaddress
+    for key in ("deny", "allow"):
+        for prefix in GATE_NETWORK[key]:
+            if "/" not in prefix:
+                raise PlanError(f"GATE_NETWORK {key}: {prefix!r} is not an explicit address prefix")
+            try:
+                ipaddress.ip_network(prefix, strict=True)
+            except ValueError as error:
+                raise PlanError(f"GATE_NETWORK {key}: {prefix!r}: {error}") from None
+    return GATE_NETWORK
+
+
 _CHECKOUT = "the gate checks out the exact candidate commit itself, full history, in a fresh directory"
 # (workflow, step name, sha256 of the step text) -> (reason, tools the gate must find on PATH in its place).
 SKIPS = {
@@ -665,6 +686,8 @@ def main() -> int:
     group.add_argument("--check-workflow-tree", type=Path, metavar="LS_TREE_Z",
                        help="`git ls-tree -r -z --full-tree <commit>` output: refuse workflow entries Forgejo may read")
     group.add_argument("--gate-network", action="store_true", help="print the steps unit's network configuration")
+    group.add_argument("--gate-network-json", action="store_true",
+                       help="the same as one JSON object of space-separated strings (the agent_worker role's proof)")
     group.add_argument("--workflow-changes", nargs=2, type=Path, metavar=("BASE_ROOT", "CANDIDATE_ROOT"))
     group.add_argument("--generated-files", nargs=2, type=Path, metavar=("HARNESS_DIR", "ROOT"))
     group.add_argument("--check-maps-patch", nargs=4, type=Path, metavar=("PATCH", "HARNESS_DIR", "ROOT", "LS_FILES"))
@@ -685,8 +708,16 @@ def main() -> int:
         for problem in problems:
             print(f"merge-gate-steps: workflow tree refused: {problem!r}"[:400], file=sys.stderr)
         return 1 if problems else 0
-    if args.gate_network:
-        for key, values in GATE_NETWORK.items():
+    if args.gate_network or args.gate_network_json:
+        try:
+            network = gate_network()
+        except PlanError as error:
+            print(f"merge-gate-steps: {error}", file=sys.stderr)
+            return 1
+        if args.gate_network_json:
+            print(json.dumps({key: " ".join(values) for key, values in network.items()}))
+            return 0
+        for key, values in network.items():
             print(key, " ".join(values))
         return 0
     if args.workflow_changes:
