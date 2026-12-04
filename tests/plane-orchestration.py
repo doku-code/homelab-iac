@@ -55,7 +55,7 @@ class World:
         self.store = tmp / "store.json"
         self.state = tmp / "state"
         self.env = {"PATH": os.environ["PATH"], "HOME": str(tmp), "PYTHONPATH": str(FAKE_SDK),
-                    "FAKE_PLANE_STORE": str(self.store), "PLANE_API_KEY": PLACEHOLDER, "PLANE_SYNC_DIR": str(self.state),
+                    "FAKE_PLANE_STORE": str(self.store), "PLANE_API_KEY": PLACEHOLDER, "PLANE_SYNC_FORCE_LOCAL": "yes", "PLANE_SYNC_DIR": str(self.state),
                     "PLANE_SYNC_HARNESS": "true", "PLANE_SPOOL_ROOT": str(tmp / "spool"),
                     "PLANE_MIRROR_ROOT": str(tmp / "mirror")}
 
@@ -199,6 +199,10 @@ def test_reconcile():
     w.edit(lambda s: s.update(apply_trouble={}))
     result, report = w.sync("--apply")
     assert result.returncode == 0 and w.item("TASK-907")["priority"] == "medium", "the next run retries"
+    # Run directly (not through Make), an apply asks Windmill too: without WINDMILL_TOKEN it cannot tell and refuses.
+    calls = len(w.plane()["calls"])
+    result, report = w.sync("--apply", env={"PLANE_SYNC_FORCE_LOCAL": ""})
+    assert result.returncode == 1 and "no WINDMILL_TOKEN" in result.stderr and len(w.plane()["calls"]) == calls
     # Plane down: the run fails visibly.
     w.edit(lambda s: s.update(down=True))
     result, report = w.sync("--apply")
@@ -493,7 +497,9 @@ def test_windmill():
     assert meta["concurrent_limit"] == 1 and meta["timeout"] <= 900 and meta["summary"] and meta["description"]
     assert schedule["enabled"] is False, "committed disabled: the lead enables it after the live tests"
     assert schedule["schedule"] == "0 */15 * * * *" and schedule["script_path"] == "f/plane/reconcile"
-    assert schedule["args"] == {"dry_run": False, "ownership": "git"} and schedule["no_flow_overlap"] is True
+    assert schedule["args"] == {"dry_run": False, "ownership": "plane"} and schedule["no_flow_overlap"] is True
+    assert "Never touches Plane-owned fields" not in meta["description"], "true only under plane ownership: said so"
+    assert '"PLANE_SYNC_RUNNER": "windmill"' in script, "the scheduled job is exempt from the local schedule check"
     assert 1 <= schedule["retry"]["constant"]["attempts"] <= 3, "bounded retries"
     assert 'wmill.get_variable("f/plane/api_key")' in script and "PLANE_API_KEY=" not in script
     assert 'ARCHIVE = "https://git.doku-lab.net/Homelab/homelab-iac/archive/main.tar.gz"' in script

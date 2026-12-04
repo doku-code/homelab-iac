@@ -309,7 +309,10 @@ make plane-sync-plan PLANE_OWNERSHIP=plane   # what the switch would change
 
 It creates missing items and modules, restores Git-owned fields, adds missing relations and module membership,
 reverts an unbacked Done under the guard, reports drift (`stale_relation`, `event_state`, `unbacked_done`,
-`orphaned`) and conflicts, and never touches Plane-owned fields. A second run has nothing to do. The result also
+`orphaned`) and conflicts. Under `PLANE_OWNERSHIP=plane` (the schedule's) it leaves what Plane owns as people set
+it: planning states (unless the sync itself wrote the current one), priority after creation, and labels and modules
+outside its namespaces; under `git` (the local default until the switch) it sets state and priority from Git on
+every apply. Items people file in Plane (no external id of this source) are never touched. A second run has nothing to do. The result also
 goes to `.local/plane-sync/report.json`. A write Plane refused (`failed`, the SDK's name) or one not made because the
 item changed between the plan's read and the write (`conflicts` found while applying) fails the run with exit 1, so
 the scheduled job fails and alerts; the next run retries from a fresh read.
@@ -321,14 +324,17 @@ exported in the shell, and are checked before use. Runs hold the lock `.local/pl
 (`scripts/plane_lock.py`: the reconciliation, `plane-task.py` events, replay and promotion, and the broker): a
 reconciliation waits `PLANE_SYNC_LOCK_WAIT` seconds (default 300) and then fails, an event then is queued, the
 broker never waits (exit 5). Windmill, on another host, is covered by its own `concurrent_limit: 1` and by the local
-apply's refusal while its schedule is enabled. **While the Windmill schedule is enabled** (its committed
-file `windmill/f/plane/reconcile_every_15min.schedule.yaml` says `enabled: true`), `plane-sync-apply` refuses
-unless `PLANE_SYNC_FORCE_LOCAL=yes`; the plan stays allowed.
+apply's refusal while its schedule is enabled. **While the Windmill schedule is enabled**, a local apply
+(`make plane-sync-apply`, or `scripts/plane-sync.py reconcile --apply` run directly) refuses unless
+`PLANE_SYNC_FORCE_LOCAL=yes`. It asks Windmill live (`GET /api/w/homelab/schedules/get/f/plane/reconcile_every_15min`
+with `WINDMILL_TOKEN`; the Make target runs through `doku-secrets run /plane /windmill`) and **fails closed** when it
+cannot tell (no token, an error, no answer); a 404 (not deployed) allows the apply. The committed file is not
+consulted. The plan stays allowed; the scheduled job itself (`PLANE_SYNC_RUNNER=windmill`) is not checked.
 
 ### Scheduled reconciliation (Windmill)
 
 `windmill/f/plane/reconcile.py` runs `plane-sync.py reconcile` every 15 minutes
-(`reconcile_every_15min.schedule.yaml`: cron `0 */15 * * * *` UTC, arguments `dry_run: false`, `ownership: git`).
+(`reconcile_every_15min.schedule.yaml`: cron `0 */15 * * * *` UTC, arguments `dry_run: false`, `ownership: plane`).
 Each run downloads the public repository's `main` archive (read-only), installs the hash-pinned `doku-plane` from
 that archive's `requirements-doku.txt` (DokuLab index only, `--require-hashes`) and the vendored harness, and
 reconciles. One run at a time (`concurrent_limit: 1`, no schedule overlap). Retries are bounded: the SDK retries
@@ -342,7 +348,8 @@ Phase path **`/plane`, key `PLANE_API_KEY`** (the key the Make targets use). `ma
 script and the schedule; the schedule's `enabled` follows its file on every push.
 
 The schedule is **committed disabled**. To activate it after the live tests: `enabled: true` in the file, commit,
-`make windmill-push`; from then on local applies need `PLANE_SYNC_FORCE_LOCAL=yes`. The reconciliation is a
+`make windmill-push`; from then on local applies refuse (the live check) unless `PLANE_SYNC_FORCE_LOCAL=yes`. The
+schedule runs under `ownership: plane`, ADR-022's target: enable it only once the switch is decided. The reconciliation is a
 Windmill job, not a service: no route, card or backup of its own; its health is the job history.
 
 ### Board

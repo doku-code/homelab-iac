@@ -877,10 +877,8 @@ PLANE_SYNC_REPORT := .local/plane-sync/report.json
 PLANE_SYNC_PREVIEW := .local/plane-sync/preview.json
 PLANE_SYNC_LOCK := .local/plane-sync.lock
 PLANE_SYNC_LOCK_WAIT ?= 300
-# The scheduled reconciliation in Windmill: while its committed definition says enabled, local applies are refused.
-PLANE_SYNC_SCHEDULE := windmill/f/plane/reconcile_every_15min.schedule.yaml
 # Operator input reaches the recipes only as quoted environment variables, checked whole by bash before use.
-export PLANE_URL PLANE_WORKSPACE PLANE_PROJECT PLANE_OWNERSHIP PLANE_SYNC_LOCK PLANE_SYNC_LOCK_WAIT
+export PLANE_URL PLANE_WORKSPACE PLANE_PROJECT PLANE_OWNERSHIP PLANE_SYNC_LOCK PLANE_SYNC_LOCK_WAIT PLANE_SYNC_FORCE_LOCAL
 PLANE_SYNC_FLAGS := --url "$$PLANE_URL" --workspace "$$PLANE_WORKSPACE" --project "$$PLANE_PROJECT" \
 	--source $(PLANE_SYNC_SOURCE) --ownership "$$PLANE_OWNERSHIP" --report $(PLANE_SYNC_REPORT)
 define PLANE_INPUT_CHECK
@@ -890,12 +888,12 @@ define PLANE_INPUT_CHECK
 	@[[ "$$PLANE_OWNERSHIP" =~ ^(git|plane)$$ ]] || { echo "PLANE_OWNERSHIP is git or plane" >&2; exit 1; }
 	@[[ "$$PLANE_SYNC_LOCK_WAIT" =~ ^[0-9]{1,4}$$ ]] || { echo "PLANE_SYNC_LOCK_WAIT is seconds" >&2; exit 1; }
 endef
-# $(1): empty (dry run) or --apply. The script takes the writer lock PLANE_SYNC_LOCK itself (scripts/plane_lock.py,
+# $(1): empty (dry run) or --apply; $(2): the store paths. The script takes the writer lock PLANE_SYNC_LOCK itself (scripts/plane_lock.py,
 # shared with plane-task.py and the broker), waiting PLANE_SYNC_LOCK_WAIT seconds.
 define PLANE_SYNC_RUN
 	$(PLANE_INPUT_CHECK)
 	@mkdir -p $(dir $(PLANE_SYNC_REPORT))
-	$(DOKU_SECRETS) run /plane -- $(PLANE_SYNC) reconcile $(1) $(PLANE_SYNC_FLAGS)
+	$(DOKU_SECRETS) run $(2) -- $(PLANE_SYNC) reconcile $(1) $(PLANE_SYNC_FLAGS)
 endef
 
 .PHONY: plane-sync-check plane-sync-items plane-sync-plan plane-sync-apply plane-board plane-task-replay \
@@ -915,13 +913,11 @@ plane-sync-items:
 
 # Read-only against Plane: the reconciliation's operations, drift and conflicts, as JSON (also in the report file).
 plane-sync-plan:
-	$(call PLANE_SYNC_RUN,)
+	$(call PLANE_SYNC_RUN,,/plane)
 
 plane-sync-apply:
 	@test "$(PLANE_SYNC_APPROVED)" = yes || (echo "Writing the program tasks to Plane needs PLANE_SYNC_APPROVED=yes (look at plane-sync-plan first)" >&2; exit 1)
-	@if grep -Eq '^enabled:[[:space:]]*true[[:space:]]*$$' $(PLANE_SYNC_SCHEDULE) && [ "$(PLANE_SYNC_FORCE_LOCAL)" != yes ]; then \
-	  echo "The scheduled reconciliation is enabled ($(PLANE_SYNC_SCHEDULE)): it owns the writes. Set PLANE_SYNC_FORCE_LOCAL=yes to run locally anyway" >&2; exit 1; fi
-	$(call PLANE_SYNC_RUN,--apply)
+	$(call PLANE_SYNC_RUN,--apply,/plane $(if $(filter yes,$(PLANE_SYNC_FORCE_LOCAL)),,/windmill))
 
 # The board against scripts/agent-worker.sh list (ready work, in flight, worker reports, unblocked, drift), after a
 # broker run (relays the worker outboxes, delivers messages, exports the mirror). Exit 3 on drift.

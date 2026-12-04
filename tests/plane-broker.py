@@ -77,7 +77,7 @@ class World:
         harness.write_text(FAKE_HARNESS)
         harness.chmod(0o755)
         self.env = {"PATH": os.environ["PATH"], "HOME": str(self.tmp), "PYTHONPATH": str(FAKE_SDK),
-                    "FAKE_PLANE_STORE": str(self.store), "PLANE_API_KEY": PLACEHOLDER, "PLANE_SYNC_DIR": str(self.state),
+                    "FAKE_PLANE_STORE": str(self.store), "PLANE_API_KEY": PLACEHOLDER, "PLANE_SYNC_FORCE_LOCAL": "yes", "PLANE_SYNC_DIR": str(self.state),
                     "PLANE_SYNC_HARNESS": "true", "PLANE_SPOOL_ROOT": str(self.spool), "PLANE_MIRROR_ROOT": str(self.mirror),
                     "PLANE_SESSIONS_FILE": str(self.sessions), "PLANE_HARNESS": str(harness)}
         assert self.run("plane-sync.py", "reconcile", "--root", str(self.root), "--apply").returncode == 0

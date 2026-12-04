@@ -44,6 +44,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -404,6 +406,45 @@ def write_atomic(path: Path, text: str) -> None:
         raise
 
 
+# The scheduled reconciliation in Windmill (windmill/f/plane/reconcile_every_15min.schedule.yaml): while it is
+# enabled it owns the writes, and a local apply refuses. Checked live, never from the committed file.
+WINDMILL_URL = "https://windmill.doku-lab.net"
+WINDMILL_WORKSPACE = "homelab"
+SCHEDULE_PATH = "f/plane/reconcile_every_15min"
+
+
+def schedule_refusal() -> str | None:
+    """None when a local apply may write; else why not. Asks Windmill's API whether the schedule is enabled
+    (WINDMILL_TOKEN, store path /windmill) and fails closed when it cannot tell, unless PLANE_SYNC_FORCE_LOCAL=yes.
+    The scheduled job itself (PLANE_SYNC_RUNNER=windmill, set by windmill/f/plane/reconcile.py) is not checked: it
+    is one run at a time by its own concurrency limit."""
+    if os.environ.get("PLANE_SYNC_RUNNER") == "windmill":
+        return None
+    if os.environ.get("PLANE_SYNC_FORCE_LOCAL") == "yes":
+        print("plane-sync: WARNING PLANE_SYNC_FORCE_LOCAL=yes: the Windmill schedule is not checked", file=sys.stderr)
+        return None
+    force = "; set PLANE_SYNC_FORCE_LOCAL=yes to write anyway"
+    token = os.environ.get("WINDMILL_TOKEN")
+    if not token:
+        return f"cannot tell whether the Windmill schedule {SCHEDULE_PATH} is enabled (no WINDMILL_TOKEN, store path /windmill){force}"
+    url = f"{os.environ.get('WINDMILL_URL') or WINDMILL_URL}/api/w/{WINDMILL_WORKSPACE}/schedules/get/{SCHEDULE_PATH}"
+    request = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}", "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=20) as response:
+            enabled = json.loads(response.read() or b"{}").get("enabled")
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            return None  # not deployed: nothing scheduled
+        return f"Windmill answered {error.code} for the schedule {SCHEDULE_PATH}: cannot tell whether it is enabled{force}"
+    except (OSError, ValueError, AttributeError) as error:
+        return f"Windmill cannot be asked about the schedule {SCHEDULE_PATH} ({type(error).__name__}){force}"
+    if enabled is True:
+        return f"the scheduled reconciliation {SCHEDULE_PATH} is enabled in Windmill: it owns the writes{force}"
+    if enabled is False:
+        return None
+    return f"Windmill's answer for {SCHEDULE_PATH} has no enabled flag: cannot tell{force}"
+
+
 def errors_out(errors: list[str], what: str) -> int:
     for error in errors:
         print(f"ERROR {error}", file=sys.stderr)
@@ -451,6 +492,10 @@ def main_reconcile(argv: list[str]) -> int:
     except MappingError as error:
         print(f"plane-sync: {error}", file=sys.stderr)
         return 2
+    if args.apply:
+        refusal = schedule_refusal()
+        if refusal:
+            return errors_out([refusal], "nothing sent to Plane")
     clean, line = harness_check(args.root)
     print(f"plane-sync: harness check {'clean' if clean else 'NOT clean'} ({line})", file=sys.stderr)
     document, errors = build(args.root, clean)

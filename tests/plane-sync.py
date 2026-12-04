@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "tests/fixtures/plane-sync"
@@ -282,6 +283,66 @@ def test_errors():
         assert list((root / "out").iterdir()) == [], list((root / "out").iterdir())
 
 
+class FakeWindmill:
+    """Windmill's schedules/get for f/plane/reconcile_every_15min: `answer` is (HTTP status, JSON body)."""
+
+    def __init__(self):
+        import http.server
+        import threading
+        owner = self
+        self.answer, self.requests = (200, {"enabled": False}), []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                owner.requests.append((self.path, self.headers.get("Authorization")))
+                status, body = owner.answer
+                data = json.dumps(body).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+def test_schedule_check():
+    """A local apply asks Windmill live; it fails closed when it cannot tell."""
+    windmill = FakeWindmill()
+    base = {"WINDMILL_URL": windmill.url, "WINDMILL_TOKEN": "placeholder-windmill-token"}
+    try:
+        def refusal(**env):
+            values = {"PLANE_SYNC_RUNNER": "", "PLANE_SYNC_FORCE_LOCAL": "", **base, **env}
+            with mock.patch.dict(os.environ, values):
+                return ps.schedule_refusal()
+
+        assert refusal() is None and windmill.requests[-1] == (
+            "/api/w/homelab/schedules/get/f/plane/reconcile_every_15min", "Bearer placeholder-windmill-token")
+        windmill.answer = (200, {"enabled": True})
+        assert "is enabled in Windmill" in refusal() and "PLANE_SYNC_FORCE_LOCAL=yes" in refusal()
+        assert refusal(PLANE_SYNC_FORCE_LOCAL="yes") is None, "the operator's override"
+        calls = len(windmill.requests)
+        assert refusal(PLANE_SYNC_RUNNER="windmill") is None and len(windmill.requests) == calls, "the job itself"
+        windmill.answer = (404, {"error": "not found"})
+        assert refusal() is None, "not deployed: nothing scheduled"
+        for status, body in ((401, {}), (500, {}), (200, {"other": 1})):
+            windmill.answer = (status, body)
+            assert "cannot tell" in refusal(), (status, body)
+        assert "no WINDMILL_TOKEN" in refusal(WINDMILL_TOKEN="")
+        assert "cannot be asked" in refusal(WINDMILL_URL="http://127.0.0.1:9")
+    finally:
+        windmill.close()
+
+
 def fake_secrets(tmp):
     log = tmp / "calls.log"
     secrets = tmp / "doku-secrets"
@@ -297,15 +358,15 @@ def test_make_targets():
         tmp = Path(directory)
         log, secrets = fake_secrets(tmp)
         store, report, lock = tmp / "store.json", tmp / "report.json", tmp / "plane-sync.lock"
-        schedule = tmp / "schedule.yaml"
-        schedule.write_text("enabled: false\n")
+        windmill = FakeWindmill()
 
         def make(*args, environment=None):
             log.write_text("")
             env = {"PATH": "/usr/bin:/bin", "HOME": directory, "PYTHONPATH": str(FAKE_SDK), "FAKE_PLANE_STORE": str(store),
-                   "PLANE_SYNC_HARNESS": "true", **(environment or {})}
+                   "PLANE_SYNC_HARNESS": "true", "WINDMILL_URL": windmill.url, "WINDMILL_TOKEN": "placeholder-windmill-token",
+                   **(environment or {})}
             result = subprocess.run(["make", "--no-print-directory", "-s", f"DOKU_SECRETS={secrets}", f"PLANE_SYNC_REPORT={report}",
-                                     f"PLANE_SYNC_LOCK={lock}", "PLANE_SYNC_LOCK_WAIT=0", f"PLANE_SYNC_SCHEDULE={schedule}", *args],
+                                     f"PLANE_SYNC_LOCK={lock}", "PLANE_SYNC_LOCK_WAIT=0", *args],
                                     cwd=ROOT, capture_output=True, text=True, env=env)
             calls = [line.split(" ", 1)[1] for line in log.read_text().splitlines()]
             assert PLACEHOLDER not in result.stdout + result.stderr, "the key is never printed"
@@ -361,15 +422,19 @@ def test_make_targets():
             result, calls = make("plane-sync-plan", bad)
             assert result.returncode != 0 and calls == [], bad
 
-        # The scheduled reconciliation owns the writes while it is enabled; PLANE_SYNC_FORCE_LOCAL=yes overrides.
-        schedule.write_text("summary: x\nenabled: true\n")
+        # The scheduled reconciliation owns the writes while it is enabled in Windmill (asked live, through
+        # /windmill); PLANE_SYNC_FORCE_LOCAL=yes overrides and then needs no /windmill.
+        result, calls = make("-n", "plane-sync-apply", "PLANE_SYNC_APPROVED=yes")
+        assert f"{secrets} run /plane /windmill -- " in result.stdout, result.stdout
+        windmill.answer = (200, {"enabled": True})
+        sent = len(fake_plane()["calls"])
         result, calls = make("plane-sync-apply", "PLANE_SYNC_APPROVED=yes")
-        assert result.returncode != 0 and "scheduled reconciliation is enabled" in result.stderr and calls == []
+        assert result.returncode != 0 and "is enabled in Windmill" in result.stderr and len(fake_plane()["calls"]) == sent
         result, _ = make("plane-sync-plan")
         assert result.returncode == 0, "a plan is read-only and stays allowed"
         result, calls = make("plane-sync-apply", "PLANE_SYNC_APPROVED=yes", "PLANE_SYNC_FORCE_LOCAL=yes")
-        assert result.returncode == 0 and calls, result.stderr
-        schedule.write_text("enabled: false\n")
+        assert result.returncode == 0 and calls[:3] == ["run", "/plane", "--"], (calls, result.stderr)
+        windmill.answer = (200, {"enabled": False})
 
         # Two runs never overlap: with the lock held, a run fails without calling anything.
         with open(lock, "a") as held:
@@ -391,11 +456,11 @@ def test_make_targets():
         assert f"{secrets} run /plane -- .venv/bin/python scripts/plane-board.py" in result.stdout, result.stdout
         result, _ = make("-n", "plane-task-replay")
         assert f'.venv/bin/python scripts/plane-task.py --secrets "{secrets}" replay' in result.stdout, result.stdout
+        windmill.close()
 
     section = MAKEFILE[MAKEFILE.index("# Program tasks in Plane"):MAKEFILE.index("# k3s cluster on doku-lab")]
     assert "secrets" + ".py" not in section and "PLANE_API_KEY=" not in section
-    assert "PLANE_SYNC_SCHEDULE := windmill/f/plane/reconcile_every_15min.schedule.yaml" in section
-    assert (ROOT / "windmill/f/plane/reconcile_every_15min.schedule.yaml").exists()
+    assert "PLANE_SYNC_SCHEDULE" not in section, "the schedule is checked live, never from the committed file"
 
 
 def test_ci():
@@ -409,7 +474,7 @@ def test_ci():
 
 def main():
     for test in (test_package_pin, test_targets_and_policy, test_state_table, test_fixture, test_real_tasks, test_errors,
-                 test_make_targets, test_ci):
+                 test_schedule_check, test_make_targets, test_ci):
         test()
     document = ps.build(ROOT, harness_clean=True)[0]
     print(f"PASS: plane-sync ({ps.summary(document)}); state table and lifecycle; fixture byte-identical twice; Make gate, "

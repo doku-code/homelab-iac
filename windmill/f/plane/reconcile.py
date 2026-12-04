@@ -57,7 +57,8 @@ def main(dry_run: bool = True, ownership: str = "git"):
         lib = work / "lib"
         install(root, lib)
         env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": directory, "PYTHONPATH": str(lib),
-               "PLANE_API_KEY": key, "PLANE_SYNC_HARNESS": f"{sys.executable} -m harness.cli"}
+               "PLANE_API_KEY": key, "PLANE_SYNC_HARNESS": f"{sys.executable} -m harness.cli",
+               "PLANE_SYNC_RUNNER": "windmill"}  # the schedule itself: exempt from the local schedule check
         report = work / "report.json"
         command = [sys.executable, str(root / "scripts/plane-sync.py"), "reconcile", "--root", str(root),
                    "--ownership", ownership, "--url", PLANE_URL, "--workspace", PLANE_WORKSPACE,
