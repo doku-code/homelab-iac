@@ -3989,6 +3989,7 @@
       "applies_to": [],
       "source_paths": [
         "services/plane",
+        "services/plane/access.yaml",
         "services/argocd/apps/plane.yaml",
         "ansible/vars/postgresql-apps.yml",
         "ansible/vars/dns.yml",
@@ -4032,6 +4033,7 @@
         ],
         "source_paths": [
           "services/plane",
+          "services/plane/access.yaml",
           "services/argocd/apps/plane.yaml",
           "ansible/vars/postgresql-apps.yml",
           "ansible/vars/dns.yml",
