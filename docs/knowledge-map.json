@@ -3350,6 +3350,7 @@
           "M016",
           "TASK-047",
           "TASK-048",
+          "TASK-064",
           "GUIDE-handoff",
           "ADR-021",
           "ARCH-dokulab-program"
@@ -11270,7 +11271,12 @@
           "M016"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "GUIDE-engineering-orchestration",
+          "field": "related"
+        }
+      ]
     }
   ],
   "by_type": {

@@ -11,7 +11,7 @@ last_verified: 2026-12-04
 tags: [guide, agents, orchestration, claude-code]
 topics: [orchestration, delegation, subagents, background-sessions, worktrees, backlog, session-recovery]
 source_paths: [CLAUDE.md, .claude/settings.json, .claude/worker-settings.json, scripts/agent-worker.sh, ansible/roles/agent_worker, scripts/program-board.py, scripts/lead-integrate.sh, scripts/merge-gate.sh, scripts/merge-gate-steps.py, .githooks/pre-push]
-related: [M016, TASK-047, TASK-048, GUIDE-handoff, ADR-021, ARCH-dokulab-program]
+related: [M016, TASK-047, TASK-048, TASK-064, GUIDE-handoff, ADR-021, ARCH-dokulab-program]
 ---
 
 # Engineering orchestration
@@ -118,15 +118,23 @@ results, open points). It names the commit convention: Conventional Commits, no 
 ## Integrating a change
 
 `scripts/lead-integrate.sh <worker-ref|branch> [--message M] [--no-push]`, run in `~/homelab-iac` on `main`, is the
-lead's only path to `main` in homelab-iac (TASK-064). It stops at the first failure, before `main` moves:
+lead's only path to `main` in homelab-iac
+([TASK-064](../../tasks/TASK-064-enforced-pre-merge-validation-of-homelab-iac-merge-candidate.md)). It stops at the first failure, before `main` moves:
 
 1. A fresh worktree under `.local/integrate/` from the current `origin/main`; `git merge --no-ff` of the ref. A
    conflict stops it and leaves the worktree for the lead to resolve (then run it again on the resolved branch).
 2. `harness docs index` and `make docs-maps` in the worktree; what they regenerate is folded into the merge commit.
 3. The merge commit is published to the group-readable bare repository `/srv/agent-work/.lead.git`
-   (`gate/<sha>`), and `scripts/merge-gate.sh` **of that commit** runs there as `claude-worker`
-   (`sudo -n -u claude-worker`), output in `.local/merge-gate/<sha>.log`.
-4. Only on PASS: the stamp `.local/merge-gate/<sha>.ok` (sha, tree, the gate's summary line), a fast-forward of
+   (`gate/<sha>`) and gated there as `claude-worker` (`sudo -n -u claude-worker`), output in
+   `.local/merge-gate/<sha>.log`. The gate code is the **trusted copy from `origin/main`**
+   (`scripts/merge-gate.sh` and `scripts/merge-gate-steps.py`, copied into a temporary directory under
+   `/srv/agent-work`): a candidate is never validated only by its own gate. The steps still come from the
+   candidate's own workflow YAML, because the tests change with the candidate. When the candidate changes
+   `scripts/merge-gate*`, `.githooks/` or `scripts/lead-integrate.sh`, the output says THE GATE ITSELF CHANGED,
+   main's gate runs first and the candidate's second, and both must pass. Bootstrap only: while `origin/main` has
+   no gate (the integration that introduces it), the candidate's gate runs with a warning and the stamp records
+   `gate=bootstrap`.
+4. Only on PASS: the stamp `.local/merge-gate/<sha>.ok` (sha, tree, the gates' summary lines), a fast-forward of
    `main`, and `git push origin main` (with `--no-push`, the push is left to the lead; the stamp still covers it).
 
 The gate (`scripts/merge-gate.sh <git-dir> <ref>`) checks out the exact commit with its full history in a fresh
