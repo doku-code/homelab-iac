@@ -44,6 +44,7 @@ def load() -> dict:
     for key in ("labels", "race", "calls"):
         store.setdefault(key, [])
     store.setdefault("clock", 0)
+    store.setdefault("apply_trouble", {})  # external id -> failed | conflict, at apply
     return store
 
 
@@ -300,7 +301,7 @@ class Plan:
         summary: dict = {}
         for op in self.operations:
             summary[op["op"]] = summary.get(op["op"], 0) + 1
-        return {"format": 2, "summary": summary, "operations": self.operations, "drift": self.drift, "conflicts": self.conflicts}
+        return {"format": "doku-plane-plan/2", "summary": summary, "operations": self.operations, "drift": self.drift, "conflicts": self.conflicts}
 
 
 def compute_plan(items: ItemsFile, live: dict, options: SyncOptions) -> Plan:
@@ -351,16 +352,29 @@ def compute_plan(items: ItemsFile, live: dict, options: SyncOptions) -> Plan:
 
 @dataclasses.dataclass
 class SyncResult:
-    failures: list
+    """0.2.0's names: `failed` (the plan's problems, then refused operations) and `conflicts` (the plan's, then the
+    compare-and-set mismatches found while writing)."""
+    applied: list
+    failed: list
+    conflicts: list
 
     def to_dict(self) -> dict:
-        return {"format": 2, "failures": self.failures}
+        return {"format": "doku-plane-apply/2", "applied": self.applied, "failed": self.failed, "conflicts": self.conflicts}
 
 
 def apply_plan(api: Plane, items: ItemsFile, live: dict, plan: Plan, options: SyncOptions) -> SyncResult:
     store = load()
     call(store, "apply_plan")
+    applied, failed, conflicts = [], [], list(plan.conflicts)
     for op in plan.operations:
+        trouble = store["apply_trouble"].get(op.get("external_id") or "")
+        if trouble == "failed":  # Plane refused the write (HTTP 400): recorded, the run goes on
+            failed.append({"op": op["op"], "external_id": op["external_id"], "status": 400, "reason": "injected"})
+            continue
+        if trouble == "conflict":  # the item changed between the plan's read and the write: nothing written
+            conflicts.append({"external_id": op["external_id"], "kind": "changed", "reason": "updated_at moved"})
+            continue
+        applied.append(op)
         if op["op"] in ("create_module", "update_module"):
             store["modules"][op["name"]] = {k: v for k, v in op["fields"].items() if k != "name"}
             continue
@@ -381,4 +395,4 @@ def apply_plan(api: Plane, items: ItemsFile, live: dict, plan: Plan, options: Sy
                 new_comment(store, item, comment)
             item["updated_at"], item["updated_by"] = store["clock"], "sync"
     save(store)
-    return SyncResult(failures=[])
+    return SyncResult(applied=applied, failed=failed, conflicts=conflicts)

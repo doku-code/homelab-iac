@@ -3,10 +3,11 @@
 Written against doku-plane 0.2.0 as built (TASK-063): `doku_plane.board` (BoardItem with title, cycle_active and
 state {name, group}), `doku_plane.events.transition` (EventResult status applied|unchanged|conflict|refused|failed;
 to_state=None for a label- or comment-only event), the guarded sync options (owned_modules, owned_label_groups,
-priority_policy, state_policy guarded), `ensure_states` with renames, plan/apply output format 2, and the 0.1.0
-client primitives (work items, comments, relations, members, projects). When the SDK changes, adapt the calls here
-and nowhere else: the scripts (plane-sync.py, plane-board.py, plane-task.py, plane_broker.py) see only plain
-dictionaries and the two exceptions below.
+priority_policy, state_policy guarded), `ensure_states` with renames, the output formats doku-plane-plan/2 and
+doku-plane-apply/2 (SyncResult `failed` and apply-time `conflicts`), and the 0.1.0 client primitives (work
+items, comments, relations, members, projects). When the SDK changes, adapt the calls here and nowhere else: the
+scripts (plane-sync.py, plane-board.py, plane-task.py, plane_broker.py) see only plain dictionaries and the two
+exceptions below.
 
 - `Unreachable`: Plane cannot be reached or is overloaded (no connection, timeout, HTTP 429 or 5xx after the
   SDK's own bounded retries, an event the SDK reports `failed`), or no API key is in the environment. Callers
@@ -149,7 +150,8 @@ def transition(session: Session, external_source: str, external_id: str, *, to_s
             "detail": _plain(result.detail)}
 
 
-PLAN_FORMAT = 2
+# The SDK names its output formats doku-plane-plan/N and doku-plane-apply/N.
+FORMATS = {"plan": "doku-plane-plan/2", "apply": "doku-plane-apply/2"}
 
 
 def reconcile(session: Session, document: dict, policy: dict, *, apply: bool) -> dict:
@@ -160,7 +162,9 @@ def reconcile(session: Session, document: dict, policy: dict, *, apply: bool) ->
     States are ensured first (renames keep their ids). Items carrying `plane` (a promoted Plane item, PROJECT-n)
     whose external id is not on the board yet are adopted first: the existing item gets the external source and
     id, it is never recreated. Then the items are planned with the SDK's sync; module membership is managed only
-    inside the document's modules. Returns {states, adopted, summary, operations, drift, conflicts, failures}."""
+    inside the document's modules. Returns {states, adopted, summary, operations, drift, conflicts, failed}: `failed`
+    is the SDK's SyncResult.failed (with apply: the plan's problems and every operation Plane refused), `conflicts`
+    the plan's and, with apply, the compare-and-set mismatches found while writing (nothing written for them)."""
     dp = sdk()
     desired = [{k: v for k, v in item.items() if k != "plane"} for item in document["items"]]
     try:
@@ -185,16 +189,16 @@ def reconcile(session: Session, document: dict, policy: dict, *, apply: bool) ->
     planned = _plain(plan.to_dict())
     applied = _plain(result.to_dict()) if result is not None else {}
     for what, data in (("plan", planned), ("apply", applied)):
-        if data and data.get("format", PLAN_FORMAT) != PLAN_FORMAT:
-            raise PlaneFailure(f"doku-plane {what} output format {data.get('format')} is not {PLAN_FORMAT}")
+        if data and data.get("format") != FORMATS[what]:
+            raise PlaneFailure(f"doku-plane {what} output format {data.get('format')} is not {FORMATS[what]}")
     return {
         "states": _plain(states),
         "adopted": adopted,
         "summary": planned.get("summary", {}),
         "operations": planned.get("operations", []),
         "drift": planned.get("drift", []),
-        "conflicts": planned.get("conflicts", []),
-        "failures": applied.get("failures", []),
+        "conflicts": applied.get("conflicts", []) if result is not None else planned.get("conflicts", []),
+        "failed": applied.get("failed", []) if result is not None else planned.get("problems", []),
     }
 
 

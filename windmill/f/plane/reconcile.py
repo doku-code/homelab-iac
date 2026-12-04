@@ -70,6 +70,6 @@ def main(dry_run: bool = True, ownership: str = "git"):
         if result.returncode != 0:
             raise RuntimeError(f"plane-sync reconcile failed (exit {result.returncode}); see the log above")
         outcome = json.loads(report.read_text())
-    counts = {k: len(outcome.get(k) or []) for k in ("operations", "drift", "conflicts", "failures", "stale_labels")}
+    counts = {k: len(outcome.get(k) or []) for k in ("operations", "drift", "conflicts", "failed", "stale_labels")}
     print(json.dumps({"plane_reconcile": {"mode": outcome["mode"], "ownership": ownership, **counts}}))
     return outcome

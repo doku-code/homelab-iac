@@ -310,7 +310,9 @@ make plane-sync-plan PLANE_OWNERSHIP=plane   # what the switch would change
 It creates missing items and modules, restores Git-owned fields, adds missing relations and module membership,
 reverts an unbacked Done under the guard, reports drift (`stale_relation`, `event_state`, `unbacked_done`,
 `orphaned`) and conflicts, and never touches Plane-owned fields. A second run has nothing to do. The result also
-goes to `.local/plane-sync/report.json`.
+goes to `.local/plane-sync/report.json`. A write Plane refused (`failed`, the SDK's name) or one not made because the
+item changed between the plan's read and the write (`conflicts` found while applying) fails the run with exit 1, so
+the scheduled job fails and alerts; the next run retries from a fresh read.
 
 Both live targets run through `doku-secrets run /plane`: `PLANE_API_KEY` is in the process environment only, never
 on a command line or in the output. `PLANE_URL` (`https://plane.doku-lab.net`), `PLANE_WORKSPACE` (`homelab-iac`),

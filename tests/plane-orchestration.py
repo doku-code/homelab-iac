@@ -185,6 +185,20 @@ def test_reconcile():
     # git ownership keeps running with an unclean harness check (today's behaviour does not judge Done).
     result, _ = w.sync(env={"PLANE_SYNC_HARNESS": "false"})
     assert result.returncode == 0, result.stderr
+    # A write Plane refuses, or one not made because the item changed meanwhile, fails the run (exit 1, so the
+    # Windmill job fails and alerts) and is in the report under the SDK's names (failed, conflicts).
+    w.edit(lambda s: s["items"]["TASK-907"].update(priority="low") or s.update(apply_trouble={"TASK-907": "failed"}))
+    result, report = w.sync("--apply")
+    assert result.returncode == 1 and [f["external_id"] for f in report["failed"]] == ["TASK-907"], result.stderr
+    assert "1 failed" in result.stderr and w.item("TASK-907")["priority"] == "low"
+    w.edit(lambda s: s.update(apply_trouble={"TASK-907": "conflict"}))
+    result, report = w.sync("--apply")
+    assert result.returncode == 1 and report["failed"] == [] and [c["external_id"] for c in report["conflicts"]] == ["TASK-907"]
+    result, report = w.sync()
+    assert result.returncode == 0, "a dry run plans; the conflict is found only while writing"
+    w.edit(lambda s: s.update(apply_trouble={}))
+    result, report = w.sync("--apply")
+    assert result.returncode == 0 and w.item("TASK-907")["priority"] == "medium", "the next run retries"
     # Plane down: the run fails visibly.
     w.edit(lambda s: s.update(down=True))
     result, report = w.sync("--apply")

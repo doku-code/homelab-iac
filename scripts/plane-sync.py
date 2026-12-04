@@ -462,7 +462,7 @@ def main_reconcile(argv: list[str]) -> int:
     config = plane_projects.load()
     documents, crossing = split(document, config)
     result = {"project": None, "states": {}, "adopted": [], "summary": {}, "operations": [], "drift": [],
-              "conflicts": [], "failures": []}
+              "conflicts": [], "failed": []}
     board: list[dict] = []
     try:
         session = plane_api.connect(args.url, args.workspace, args.project)
@@ -474,7 +474,7 @@ def main_reconcile(argv: list[str]) -> int:
             board += plane_api.read_board(here, args.source, ready_state=READY)
             done = plane_api.reconcile(here, part, rules, apply=args.apply)
             result["states"][project] = done["states"]
-            for key in ("adopted", "operations", "drift", "conflicts", "failures"):
+            for key in ("adopted", "operations", "drift", "conflicts", "failed"):
                 result[key] += [{**entry, "project": project} if isinstance(entry, dict) else entry for entry in done[key]]
             for op, n in done["summary"].items():
                 result["summary"][op] = result["summary"].get(op, 0) + n
@@ -488,9 +488,11 @@ def main_reconcile(argv: list[str]) -> int:
     if args.report:
         write_atomic(args.report, text)
     print(f"plane-sync: {report['mode']} ({args.ownership}): {len(report['operations'])} operation(s), "
-          f"{len(report['drift'])} drift, {len(report['conflicts'])} conflict(s), {len(report['failures'])} failure(s), "
+          f"{len(report['drift'])} drift, {len(report['conflicts'])} conflict(s), {len(report['failed'])} failed, "
           f"{len(report['stale_labels'])} stale label(s)", file=sys.stderr)
-    return 1 if report["failures"] else 0
+    # A refused operation, or (apply) a write not made because the item changed meanwhile: the job fails, so the
+    # Windmill alert fires; the next run retries from a fresh read.
+    return 1 if report["failed"] or (args.apply and report["conflicts"]) else 0
 
 
 def main(argv: list[str] | None = None) -> int:
