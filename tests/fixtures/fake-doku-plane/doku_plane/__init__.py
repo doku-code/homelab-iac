@@ -17,8 +17,14 @@ class PlaneError(RuntimeError):
         self.status, self.reason = status, reason or message
 
 
+def store_path() -> Path:
+    """FAKE_PLANE_STORE, or a file FAKE_PLANE_STORE beside the package (for a caller that clears the environment)."""
+    beside = Path(__file__).resolve().parents[1] / "FAKE_PLANE_STORE"
+    return Path(os.environ.get("FAKE_PLANE_STORE") or beside.read_text().strip())
+
+
 def load() -> dict:
-    path = Path(os.environ["FAKE_PLANE_STORE"])
+    path = store_path()
     store = json.loads(path.read_text()) if path.exists() else {}
     store.setdefault("project", {"id": "p-1", "identifier": "HOMEL"})
     store.setdefault("states", [{"name": n, "group": g} for n, g in (
@@ -33,7 +39,7 @@ def load() -> dict:
 
 
 def save(store: dict) -> None:
-    Path(os.environ["FAKE_PLANE_STORE"]).write_text(json.dumps(store, indent=1, sort_keys=True))
+    store_path().write_text(json.dumps(store, indent=1, sort_keys=True))
 
 
 def call(store: dict, what: str) -> None:

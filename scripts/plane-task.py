@@ -226,7 +226,7 @@ def replay(session, *, dry_run: bool) -> bool:
 
 
 def emit(result: dict) -> int:
-    print(json.dumps({RESULT_KEY: True, **result}, sort_keys=True))
+    print(json.dumps({RESULT_KEY: True, **{k: result[k] for k in sorted(result)}}))  # the marker first
     return result["exit"]
 
 
