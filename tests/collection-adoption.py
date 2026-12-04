@@ -1,16 +1,23 @@
 #!/usr/bin/env python3
 """Offline equivalence of the doku.infra collection (TASK-060) with homelab-iac's former roles.
 
-Renders the installed collection's nfs_server templates with its defaults and homelab-iac's adoption values
-(ansible/vars/storage.yml) and compares them byte for byte with what the former role
-(ansible/roles/nfs_server) renders from its own defaults; compares every file, mount, package, service and host
-name the three roles set. Pure Jinja rendering, configured like Ansible's template module: nothing runs
-against a host, localhost included. Needs `make collections` first.
+The former roles headless_baseline, guest_base and nfs_server were removed from ansible/roles after the live
+`--check --diff` on storage-01 showed no file or service change; the test reads them from FORMER_ROLES_COMMIT,
+the last commit that has them (`git archive`, so it needs the Git history: the Validate workflow checks out
+with fetch-depth 0). Renders the installed collection's nfs_server templates with its defaults and
+homelab-iac's adoption values (ansible/vars/storage.yml) and compares them byte for byte with what the former
+role renders from its own defaults; compares every file, mount, package, service, handler and host name the
+three roles set. Pure Jinja rendering, configured like Ansible's template module: nothing runs against a host,
+localhost included. Needs `make collections` first.
 """
 import hashlib
+import io
 import json
 import posixpath
 import re
+import subprocess
+import tarfile
+import tempfile
 from pathlib import Path
 
 import yaml
@@ -18,7 +25,9 @@ from ansible.module_utils.parsing.convert_bool import boolean
 from jinja2 import Environment, StrictUndefined
 
 ROOT = Path(__file__).resolve().parents[1]
-OLD = ROOT / "ansible/roles"
+# The last commit with the former roles in ansible/roles (main, before their removal).
+FORMER_ROLES_COMMIT = "876a533b61f963c015368999a9f2e3c8ddd5ba34"
+OLD = None  # set by main(): the former roles, extracted from FORMER_ROLES_COMMIT into a temporary directory
 NEW = ROOT / "ansible/collections/ansible_collections/doku/infra"
 REQUIREMENTS = ROOT / "ansible/requirements.yml"
 STORAGE_VARS = ROOT / "ansible/vars/storage.yml"
@@ -252,7 +261,33 @@ def test_playbooks_use_the_collection():
     assert load(PLAYBOOKS / "configure-guests.yml")[0]["roles"][0] == "doku.infra.guest_base"
 
 
+def extract_former_roles(target):
+    """ansible/roles/<former role> of FORMER_ROLES_COMMIT, extracted below `target`; returns the roles directory."""
+    paths = [f"ansible/roles/{role}" for role in FORMER_ROLES]
+    result = subprocess.run(["git", "archive", "--format=tar", FORMER_ROLES_COMMIT, *paths], cwd=ROOT,
+                            capture_output=True, timeout=60)
+    assert result.returncode == 0, (
+        f"the former roles are read from commit {FORMER_ROLES_COMMIT}, which this checkout lacks "
+        f"(shallow clone? fetch the full history): {result.stderr.decode(errors='replace').strip()}")
+    with tarfile.open(fileobj=io.BytesIO(result.stdout)) as archive:
+        names = archive.getnames()
+        archive.extractall(target, filter="data")
+    roles = Path(target) / "ansible/roles"
+    assert sorted(p.name for p in roles.iterdir()) == sorted(FORMER_ROLES), names
+    for role in FORMER_ROLES:
+        assert (roles / role / "tasks/main.yml").is_file(), f"{role} missing from {FORMER_ROLES_COMMIT}"
+        assert not (ROOT / "ansible/roles" / role).exists(), f"former role {role} is back in ansible/roles"
+    return roles
+
+
 def main():
+    global OLD
+    with tempfile.TemporaryDirectory(prefix="former-roles-") as directory:
+        OLD = extract_former_roles(directory)
+        run_tests()
+
+
+def run_tests():
     test_install_matches_pin()
     test_live_targets_reinstall_the_verified_release()
     test_nfs_server_files_byte_identical()
@@ -260,7 +295,8 @@ def main():
     test_guest_base_equivalent()
     test_playbooks_use_the_collection()
     print("PASS: doku.infra pinned and installed as released, reinstalled by every live target; nfs_server files byte-identical, "
-          "headless_baseline and guest_base equivalent; playbooks use the collection")
+          f"headless_baseline and guest_base equivalent to the former roles of {FORMER_ROLES_COMMIT[:7]}; "
+          "playbooks use the collection")
 
 
 if __name__ == "__main__":
