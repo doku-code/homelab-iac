@@ -1,0 +1,209 @@
+# Mocked plans only: no credentials, no network to Proxmox. The runs prove the plan shape the orchestrator's guard
+# (plan_violations in scripts/disposable-vm.py) accepts, the inventory output it reads, and that the root refuses
+# every input outside the slot table on its own.
+mock_provider "proxmox" {}
+
+variables {
+  name           = "lab-disp-02"
+  vmid           = 902
+  address        = "192.168.0.242"
+  node           = "pve-lab"
+  size           = "small"
+  lease_id       = "0f3c2a9e-test-lease"
+  image_id       = "local:import/20261201-debian-13-genericcloud-amd64.qcow2"
+  ssh_public_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMockKeyForTestsOnlyMockKeyForTestsOnly test@example.invalid"
+}
+
+run "small_plan_matches_the_lease" {
+  command = plan
+
+  assert {
+    condition = (
+      module.vm.vm.node_name == "pve-lab" &&
+      module.vm.vm.vm_id == 902 &&
+      module.vm.vm.name == "lab-disp-02"
+    )
+    error_message = "Placement must be the lease's: pve-lab, its VMID and its name."
+  }
+
+  assert {
+    condition     = contains(module.vm.vm.tags, "disposable")
+    error_message = "The VM must carry the disposable tag the down guard looks for."
+  }
+
+  assert {
+    condition     = module.vm.vm.initialization[0].ip_config[0].ipv4[0].address == "192.168.0.242/24"
+    error_message = "The lease address must be in initialization.ip_config, normalised to /24."
+  }
+
+  assert {
+    condition = (
+      module.vm.vm.initialization[0].ip_config[0].ipv4[0].gateway == "192.168.0.1" &&
+      module.vm.vm.initialization[0].user_account[0].username == "debian" &&
+      module.vm.vm.network_device[0].bridge == "vmbr0"
+    )
+    error_message = "The VM must sit on vmbr0 behind 192.168.0.1 with user debian."
+  }
+
+  assert {
+    condition = (
+      module.vm.vm.cpu[0].cores == 1 &&
+      module.vm.vm.memory[0].dedicated == 1024 &&
+      module.vm.vm.disk[0].size == 8 &&
+      module.vm.vm.disk[0].import_from == "local:import/20261201-debian-13-genericcloud-amd64.qcow2" &&
+      module.vm.vm.disk[0].datastore_id == "local-lvm"
+    )
+    error_message = "small is 1 core, 1 GiB and an 8 GB disk imported from the existing image on local-lvm."
+  }
+
+  assert {
+    condition     = module.vm.vm.started && !module.vm.vm.on_boot
+    error_message = "The VM starts once (the orchestrator verifies it running) and never on boot."
+  }
+
+  assert {
+    condition = output.ansible_inventory == {
+      all = { children = { disposable = { hosts = { "lab-disp-02" = {
+        ansible_host               = "192.168.0.242"
+        ansible_user               = "debian"
+        ansible_python_interpreter = "/usr/bin/python3"
+        proxmox_node               = "pve-lab"
+        vm_id                      = 902
+      } } } } }
+    }
+    error_message = "ansible_inventory must hold exactly the leased host with its bare address."
+  }
+
+  assert {
+    condition     = strcontains(local.description, "0f3c2a9e-test-lease")
+    error_message = "The description the root builds must contain the lease id."
+  }
+}
+
+# Known gap: doku-tofu-modules v1.0.0 has no description input, so the planned VM carries none and the
+# orchestrator's guard refuses the plan ("lease id not in the description"). This run fails as soon as a module
+# release passes the description through: then replace it with an assertion that it contains the lease id.
+run "module_v1_0_0_sets_no_description" {
+  command = plan
+
+  assert {
+    condition     = module.vm.vm.description == null
+    error_message = "The module now sets a description: assert it contains the lease id instead of this gap."
+  }
+}
+
+run "medium_with_cidr_address" {
+  command = plan
+
+  variables {
+    name    = "lab-disp-04"
+    vmid    = 904
+    address = "192.168.0.244/24"
+    size    = "medium"
+  }
+
+  assert {
+    condition = (
+      module.vm.vm.cpu[0].cores == 2 && module.vm.vm.memory[0].dedicated == 2048 && module.vm.vm.disk[0].size == 16 &&
+      module.vm.vm.initialization[0].ip_config[0].ipv4[0].address == "192.168.0.244/24" &&
+      output.ansible_inventory.all.children.disposable.hosts["lab-disp-04"].ansible_host == "192.168.0.244"
+    )
+    error_message = "medium is 2 cores, 2 GiB, 16 GB; an address given with /24 stays host/24 and bare in the inventory."
+  }
+}
+
+run "rejects_name_outside_the_slots" {
+  command = plan
+  variables {
+    name = "lab-disp-05"
+  }
+  expect_failures = [var.name]
+}
+
+run "rejects_vmid_outside_the_range" {
+  command = plan
+  variables {
+    vmid = 905
+  }
+  expect_failures = [var.vmid]
+}
+
+run "rejects_vmid_of_another_slot" {
+  command = plan
+  variables {
+    vmid = 901
+  }
+  expect_failures = [var.vmid]
+}
+
+run "rejects_address_outside_the_slots" {
+  command = plan
+  variables {
+    address = "192.168.0.240"
+  }
+  expect_failures = [var.address]
+}
+
+run "rejects_other_prefix" {
+  command = plan
+  variables {
+    address = "192.168.0.242/16"
+  }
+  expect_failures = [var.address]
+}
+
+run "rejects_address_of_another_slot" {
+  command = plan
+  variables {
+    address = "192.168.0.241"
+  }
+  expect_failures = [var.address]
+}
+
+run "rejects_other_node" {
+  command = plan
+  variables {
+    node = "pve-core"
+  }
+  expect_failures = [var.node]
+}
+
+run "rejects_other_size" {
+  command = plan
+  variables {
+    size = "large"
+  }
+  expect_failures = [var.size]
+}
+
+run "rejects_empty_lease_id" {
+  command = plan
+  variables {
+    lease_id = ""
+  }
+  expect_failures = [var.lease_id]
+}
+
+run "rejects_other_image" {
+  command = plan
+  variables {
+    image_id = "local:import/debian-12-genericcloud-amd64.qcow2"
+  }
+  expect_failures = [var.image_id]
+}
+
+run "rejects_non_ed25519_key" {
+  command = plan
+  variables {
+    ssh_public_key = "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQ test@example.invalid"
+  }
+  expect_failures = [var.ssh_public_key]
+}
+
+run "rejects_private_key" {
+  command = plan
+  variables {
+    ssh_public_key = "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\n-----END OPENSSH PRIVATE KEY-----"
+  }
+  expect_failures = [var.ssh_public_key]
+}
