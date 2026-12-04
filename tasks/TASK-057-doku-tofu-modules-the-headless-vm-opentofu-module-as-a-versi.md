@@ -3,7 +3,7 @@ id: TASK-057
 title: 'doku-tofu-modules: the headless-vm OpenTofu module as a versioned Git-tagged module'
 summary: Move terraform/modules/headless-vm into doku-automation/doku-tofu-modules with tests and a v1.0.0 tag; homelab-iac stacks consume it by tag with a no-change plan.
 type: task
-status: planned
+status: in-progress
 priority: medium
 milestone: M018
 created: 2026-12-04
@@ -23,14 +23,16 @@ verification_commands: []
 evidence: []
 program:
   repo: doku-automation/doku-tofu-modules
-  stage: planned
-  agent: ''
-  workspace: ''
-  branch: ''
-  pr: ''
-  ci: none
-  artifacts: []
-  blockers: []
+  stage: consumer-integration
+  agent: task-057-tofu (claude-worker)
+  workspace: /srv/agent-work/task-057-tofu
+  branch: task/task-057-tofu
+  pr: doku-automation/doku-tofu-modules#1 (merged fast-forward, main a13b0a5)
+  ci: passed
+  artifacts:
+  - git tag v1.0.0 (modules/headless-vm, modules/headless-vm-disposable)
+  blockers:
+  - 'consumer roots cannot fetch the private repository from validation CI (no credentials): operator decision on organization visibility (recommended public) before deploy-runner switches its module source'
   authorization: none
 ---
 
@@ -65,6 +67,9 @@ Commands are fixed when the work is assigned; the release and consumer checks ar
 
 | Check | Result | Reference (commit / output / doc) | Date |
 |-------|--------|-----------------------------------|------|
+| Module moved unchanged | lead diff: resource body, variables and output identical to terraform/modules/headless-vm (split into versions.tf/outputs.tf); disposable variant differs only by prevent_destroy | doku-tofu-modules a13b0a5 | 2026-12-04 |
+| Independent review (review-057) | 2 blocking (checkout unpinned, release not limited to main), 4 should-fix (tag name interpolated into shell, consumer authentication, drift check ignoring .tofu/.tf.json, exact provider pin), 4 nits; fixed in a71bef0..a13b0a5 except consumer authentication (operator decision) and the provider range (planned for 2.0.0) | review report | 2026-12-04 |
+| Lead verification and release | scripts/ci-checks.sh PASS as claude-worker (fmt, validate, tofu test incl. a destroy that fails if prevent_destroy returns); `ci / checks` success; merged fast-forward; protected tags; v1.0.0 tagged | Forgejo | 2026-12-04 |
 | | not verified | | |
 
 ## Completion summary

@@ -1,9 +1,9 @@
 ---
 id: TASK-060
 title: 'Ansible collection doku.infra: generic roles as a versioned collection'
-summary: "Generic roles move to the doku.infra collection with environment values out of defaults, tests and a release."
+summary: Generic roles move to the doku.infra collection with environment values out of defaults, tests and a release.
 type: task
-status: planned
+status: in-progress
 priority: medium
 milestone: M018
 created: 2026-12-04
@@ -23,10 +23,10 @@ verification_commands: []
 evidence: []
 program:
   repo: doku-automation/doku-ansible-collection
-  stage: planned
-  agent: ''
-  workspace: ''
-  branch: ''
+  stage: implementation
+  agent: task-060-collection (claude-worker session pending)
+  workspace: /srv/agent-work/task-060-collection
+  branch: task/task-060-collection
   pr: ''
   ci: none
   artifacts: []

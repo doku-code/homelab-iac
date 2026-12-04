@@ -10508,7 +10508,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-057-doku-tofu-modules-the-headless-vm-opentofu-module-as-a-versi.md",
       "tags": [
         "program"
@@ -10568,7 +10568,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-058-first-operational-workflow-provision-a-disposable-linux-vm-f.md",
       "tags": [
         "program"
@@ -10682,7 +10682,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-060-ansible-collection-doku-infra-generic-roles-as-a-versioned-c.md",
       "tags": [
         "program"

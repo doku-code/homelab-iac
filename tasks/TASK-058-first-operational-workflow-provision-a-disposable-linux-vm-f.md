@@ -3,7 +3,7 @@ id: TASK-058
 title: 'First operational workflow: provision a disposable Linux VM from one CLI'
 summary: 'One command: NetBox allocation, Phase credentials, OpenTofu, Ansible, monitoring and verification of a disposable VM, then teardown.'
 type: task
-status: planned
+status: in-progress
 priority: high
 milestone: M019
 created: 2026-12-04
@@ -26,10 +26,10 @@ verification_commands: []
 evidence: []
 program:
   repo: Homelab/homelab-iac
-  stage: planned
-  agent: ''
-  workspace: ''
-  branch: ''
+  stage: implementation
+  agent: task-058b-inventory (claude-worker session pending)
+  workspace: /srv/agent-work/task-058b-inventory
+  branch: task/task-058b-inventory
   pr: ''
   ci: none
   artifacts: []
