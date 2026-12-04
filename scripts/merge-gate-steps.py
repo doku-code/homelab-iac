@@ -1,22 +1,35 @@
 #!/usr/bin/env python3
 """Turn the CI workflows that run on a push to main into the merge gate's step plan (TASK-064).
 
-scripts/merge-gate.sh runs the copy beside itself (main's, when lead-integrate.sh runs it) on the candidate's
-own workflow YAML, so the gate runs the steps of the commit it validates: every `run:` step of every gated
-workflow, in order. The only steps it does not run are the
-ones in SKIPS, which set up the CI machine (checkout, tool installation into /usr/local/bin or /opt); each carries
-its reason and the tools the gate must find on PATH instead. Machine paths the remaining steps use are rewritten
-by SUBSTITUTIONS. Anything the gate cannot run faithfully (expressions, step conditions, another shell) is an
-error, never a silent skip. tests/merge-gate.py checks these tables against the real workflows.
+scripts/merge-gate.sh runs the copy beside itself (main's trusted copy, when lead-integrate.sh runs it) on the
+candidate's own workflow YAML, so the gate runs the steps of the commit it validates: every `run:` step of every
+gated workflow, in order. The only steps it does not run are the reviewed ones in SKIPS, which set up the CI
+machine (checkout, tool installation into /usr/local/bin or /opt). A skip is keyed on the workflow, the step name
+and the sha256 of the step's text (its run or uses, env and with): a changed install step is refused until the
+table is reviewed again. Machine paths are rewritten by SUBSTITUTIONS. Anything the gate cannot run faithfully
+(expressions, step conditions, another shell, defaults, an unlisted push workflow) is an error, never a silent skip.
 
-  merge-gate-steps.py --root DIR --list        print the plan
-  merge-gate-steps.py --root DIR --emit OUT    write OUT/plan.tsv and one OUT/NNN.sh per step to run
+The gate also plans the base commit (origin/main) with this same parser: a run step the candidate removes is
+printed and refused unless the lead accepts it (--accept-removed-steps in lead-integrate.sh).
+
+The tools the skipped steps would install come from root-owned paths that ansible/roles/agent_worker installs
+with the CI pins (TOOLS); --check-tools verifies every archive and installed file against them before any step runs.
+
+  merge-gate-steps.py --root DIR --list
+  merge-gate-steps.py --root DIR --emit OUT [--base-root BASE] [--accept-removed]
+  merge-gate-steps.py --check-tools DIR
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
+import os
 import shlex
+import stat
 import sys
+import tarfile
+import zipfile
 from pathlib import Path
 
 import yaml
@@ -24,43 +37,76 @@ import yaml
 WORKFLOW_DIR = ".forgejo/workflows"
 # Run in this order: the workflows a push to main triggers that validate the commit.
 GATED = ("validate.yml", "harness-docs-validate.yml")
-# Every other workflow, and why the gate does not run it.
+# Every other workflow, and why the gate does not run it. An unlisted workflow that runs on a push is refused.
 NOT_GATED = {
     "deploy.yml": "manual (workflow_dispatch) OpenTofu plan/apply on the deploy runner: an operation, not a check",
     "harness-wiki-publish.yml": "publishes the generated wiki to Forgejo: publication, not a check",
     "publish-ci-base.yml": "manual (workflow_dispatch) image build and push: publication, not a check",
 }
-# (workflow, step name) -> (reason, tools the gate must find on PATH in its place).
+_CHECKOUT = "the gate checks out the exact candidate commit itself, full history, in a fresh directory"
+# (workflow, step name, sha256 of the step text) -> (reason, tools the gate must find on PATH in its place).
 SKIPS = {
-    ("validate.yml", "Check out repository"): (
-        "the gate checks out the exact candidate commit itself, full history, in a fresh directory", ()),
-    ("validate.yml", "Install verified secret scanner"): (
-        "installs gitleaks into /usr/local/bin; the gate uses the worker's verified copy", ("gitleaks",)),
-    ("validate.yml", "Install validation tools"): (
+    ("validate.yml", "Check out repository",
+     "010d258d43bec766c81641c3ba351dcd8dd84f37bcdb333adeb7eb4e7b4dfaca"): (_CHECKOUT, ()),
+    ("validate.yml", "Install verified secret scanner",
+     "0870e28009d14c80170b05647353575fe2b394a0a83b7593b1968382ac309745"): (
+        "installs gitleaks into /usr/local/bin; the gate uses the role's verified copy", ("gitleaks",)),
+    ("validate.yml", "Install validation tools",
+     "8235dede96d9187995bd2808d63d0db51af881b448c68db2ec413e6ac7e51945"): (
         "apt-get on the CI container; the workstation has the packages", ("python3", "unzip")),
-    ("validate.yml", "Install standalone Compose v2 for static validation"): (
-        "installs docker-compose into /usr/local/bin; the gate uses the workstation's Compose v2", ("docker-compose",)),
-    ("validate.yml", "Install Terraform"): (
-        "installs terraform into /usr/local/bin; the worker has it (mise)", ("terraform",)),
-    ("validate.yml", "Install pinned controller Python"): (
+    ("validate.yml", "Install standalone Compose v2 for static validation",
+     "ea0c80f62b9819b854172f220b80afc55c09e7a71dc73280efff6d6432ca8c31"): (
+        "installs docker-compose into /usr/local/bin; the gate uses the role's verified copy", ("docker-compose",)),
+    ("validate.yml", "Install Terraform",
+     "8d547136839acb070c04ee646ab26df4125a9dad3924478abbf6bc0e37d99c78"): (
+        "installs terraform into /usr/local/bin; the gate uses the role's verified copy", ("terraform",)),
+    ("validate.yml", "Install pinned controller Python",
+     "1b797f4b429e4d01c0f675c2c63f10dc4d9d31516093512e1b362ca15c9f6dee"): (
         "unpacks Python into /opt/controller-python; the gate passes MERGE_GATE_CONTROLLER_PYTHON instead",
         ("$MERGE_GATE_CONTROLLER_PYTHON",)),
-    ("validate.yml", "Install pinned OpenTofu"): (
-        "installs tofu into /usr/local/bin; the workstation has it", ("tofu",)),
-    ("validate.yml", "Install pinned kubectl for offline Kustomize rendering"): (
-        "installs kubectl into /usr/local/bin; the worker has it (mise)", ("kubectl",)),
-    ("harness-docs-validate.yml", "Check out repository"): (
-        "the gate checks out the exact candidate commit itself, full history, in a fresh directory", ()),
-    ("harness-docs-validate.yml", "Install Python"): (
+    ("validate.yml", "Install pinned OpenTofu",
+     "f93687ef51db4a8eaa05e30c79eecab375fb890e1657b497c1c4575fbdc094e3"): (
+        "installs tofu into /usr/local/bin; the gate uses the role's verified copy", ("tofu",)),
+    ("validate.yml", "Install pinned kubectl for offline Kustomize rendering",
+     "97f16f677f97f5dab7c16ab5a550e2d4aee8dbcfdf316b0e6a8a6fe479407fea"): (
+        "installs kubectl into /usr/local/bin; the gate uses the role's verified copy", ("kubectl",)),
+    ("harness-docs-validate.yml", "Check out repository",
+     "010d258d43bec766c81641c3ba351dcd8dd84f37bcdb333adeb7eb4e7b4dfaca"): (_CHECKOUT, ()),
+    ("harness-docs-validate.yml", "Install Python",
+     "0dfe51cf37a62db6d13488991a98672cfa9e6609e2cce4a1d7dbaf60f4f0a26b"): (
         "apt-get on the CI container; the workstation has the packages", ("git", "python3")),
 }
 # workflow -> [(CI machine path, replacement)]: applied to every step of that workflow that the gate runs.
 SUBSTITUTIONS = {
     "validate.yml": [("/opt/controller-python/bin/python3", '"$MERGE_GATE_CONTROLLER_PYTHON"')],
-    # /tmp is shared by parallel jobs on the workstation: the gate's own temporary directory instead.
+    # /tmp is shared on the workstation: the gate's own temporary directory instead.
     "harness-docs-validate.yml": [("/tmp/harness-venv", '"$MERGE_GATE_TMP/harness-venv"')],
 }
+# The gate's own step, not in CI: `make docs-maps` right after the controller environment exists. Stale maps end the
+# gate with exit 3 and a patch that lead-integrate.sh applies only to the generated files.
+MAPS_AFTER = ("validate.yml", "Rebuild controller environment")
+MAPS_ALLOWLIST = ("docs/home.md", "docs/hubs/*", "docs/knowledge-map.*", "docs/dashboard.md")
 STEP_KEYS = {"name", "run", "uses", "with", "env", "working-directory", "shell", "id"}
+JOB_KEYS = {"if", "runs-on", "steps", "env", "name", "timeout-minutes", "permissions", "needs"}
+
+# The tools the skipped steps install, exactly as CI pins them (tests/merge-gate.py compares with validate.yml
+# and the role's defaults). archive: the downloaded file, kept in <tools>/archives; member: the file in it that
+# is installed as <tools>/bin/<name> (None: the download is the binary); tree: unpacked whole under <tools>/<tree>.
+TOOLS = {
+    "gitleaks": {"version": "8.30.1", "archive": "gitleaks_8.30.1_linux_x64.tar.gz",
+                 "sha256": "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb", "member": "gitleaks"},
+    "docker-compose": {"version": "2.39.4", "archive": "docker-compose-linux-x86_64",
+                       "sha256": "7af95166a730b87e172d4fc9aefea8725d3c6c7327d59149267b452114ddb7d4", "member": None},
+    "terraform": {"version": "1.16.1", "archive": "terraform_1.16.1_linux_amd64.zip",
+                  "sha256": "745d33b4b02b7980c62a38ec1beea24ee084ea8caf3f503c200554bd9a0cbe49", "member": "terraform"},
+    "tofu": {"version": "1.13.9", "archive": "tofu_1.13.9_linux_amd64.zip",
+             "sha256": "bc44eb6b06446ba83bd4072114891987f590f66cca712737a7f1147c50c539ce", "member": "tofu"},
+    "kubectl": {"version": "1.35.8", "archive": "kubectl",
+                "sha256": "874d5e72dbb819f43cff16bcd1e4f8bac5b7f2361fe1e55049b0a6c676fb0cbf", "member": None},
+    "python": {"version": "3.14.0",
+               "archive": "cpython-3.14.0+20251014-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz",
+               "sha256": "493c477b4a88bb1ea2f6c6f57fa0e88ffbe55d9e7b1405c4699f2d41c04eb154", "tree": "python"},
+}
 
 
 class PlanError(Exception):
@@ -89,30 +135,57 @@ def triggers_on_push_to_main(data: dict) -> bool:
     return branches is None or "main" in branches
 
 
+def step_digest(step: dict) -> str:
+    """sha256 of what a step does: its run or uses text, plus its env and with (pins live there)."""
+    text = json.dumps({"code": step.get("run", step.get("uses")), "env": step.get("env"), "with": step.get("with")},
+                      sort_keys=True, default=str)
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
 def _no_expression(where: str, value) -> None:
     if "${{" in str(value):
         raise PlanError(f"{where}: contains a ${{{{ }}}} expression the gate cannot evaluate")
+
+
+def _scalar(value) -> str:
+    # As CI renders env values: booleans lowercase, null empty.
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value)
 
 
 def _env(where: str, env) -> dict:
     env = env or {}
     for key, value in env.items():
         _no_expression(f"{where} env {key}", value)
-    return {str(k): "" if v is None else str(v) for k, v in env.items()}
+    return {str(k): _scalar(v) for k, v in env.items()}
+
+
+def check_workflow_set(root: Path) -> None:
+    for path in sorted((root / WORKFLOW_DIR).glob("*.y*ml")):
+        if path.name in GATED or path.name in NOT_GATED:
+            continue
+        if triggers_on_push_to_main(load(root, path.name)):
+            raise PlanError(f"{path.name}: runs on a push to main but is neither gated nor listed in NOT_GATED")
 
 
 def plan(root: Path) -> list[dict]:
-    """Every step of the gated workflows in order: {workflow, job, name, action: run|skip, ...}."""
+    """Every step of the gated workflows in order: {workflow, job, name, action: run|skip|maps, ...}."""
+    check_workflow_set(root)
     steps = []
     for workflow in GATED:
         data = load(root, workflow)
+        if "defaults" in data:
+            raise PlanError(f"{workflow}: workflow-level 'defaults' is not supported by the merge gate")
         wf_env = _env(workflow, data.get("env"))
         for job_id, job in (data.get("jobs") or {}).items():
             where = f"{workflow} job {job_id}"
+            extra = set(job) - JOB_KEYS
+            if extra:
+                raise PlanError(f"{where}: unsupported keys {sorted(extra)}")
             job_env = {**wf_env, **_env(where, job.get("env"))}
-            for unsupported in ("strategy", "container", "services", "defaults"):
-                if unsupported in job:
-                    raise PlanError(f"{where}: '{unsupported}' is not supported by the merge gate")
             for number, step in enumerate(job.get("steps") or [], 1):
                 name = str(step.get("name") or step.get("run") or step.get("uses") or f"step {number}").splitlines()[0]
                 here = f"{where} step '{name}'"
@@ -120,10 +193,14 @@ def plan(root: Path) -> list[dict]:
                 if extra:
                     # `if:`, `continue-on-error:`, `timeout-minutes:`... change what runs: refuse, never guess.
                     raise PlanError(f"{here}: unsupported keys {sorted(extra)}")
-                entry = {"workflow": workflow, "job": job_id, "name": name}
-                skip = SKIPS.get((workflow, name))
+                digest = step_digest(step)
+                entry = {"workflow": workflow, "job": job_id, "name": name, "digest": digest}
+                skip = SKIPS.get((workflow, name, digest))
                 if skip:
                     entry.update(action="skip", reason=skip[0], requires=list(skip[1]))
+                elif any(k[:2] == (workflow, name) for k in SKIPS):
+                    raise PlanError(f"{here}: changed since its skip was reviewed (sha256 {digest}); "
+                                    "review the step and update SKIPS in the trusted gate")
                 elif "uses" in step:
                     raise PlanError(f"{here}: an action (uses: {step['uses']}) the gate cannot run and SKIPS does not cover")
                 elif "run" not in step:
@@ -140,7 +217,27 @@ def plan(root: Path) -> list[dict]:
                                  env={**job_env, **_env(here, step.get("env"))},
                                  workdir=step.get("working-directory"))
                 steps.append(entry)
+                if (workflow, name) == MAPS_AFTER:
+                    steps.append({"workflow": "merge-gate", "job": "-", "name": "docs maps are current (make docs-maps)",
+                                  "action": "maps", "digest": ""})
+    if not any(e["action"] == "maps" for e in steps):
+        raise PlanError(f"cannot place the docs-maps check: no step {MAPS_AFTER[1]!r} in {MAPS_AFTER[0]}")
     return steps
+
+
+def compare(base: list[dict], candidate: list[dict]) -> tuple[list[str], list[str]]:
+    """(run steps of the base that the candidate no longer has, run steps whose script changed)."""
+    cand = {(e["workflow"], e["name"]): e for e in candidate if e["action"] == "run"}
+    removed, changed = [], []
+    for e in base:
+        if e["action"] != "run":
+            continue
+        other = cand.get((e["workflow"], e["name"]))
+        if other is None:
+            removed.append(f"{e['workflow']}: {e['name']}")
+        elif other["digest"] != e["digest"]:
+            changed.append(f"{e['workflow']}: {e['name']}")
+    return removed, changed
 
 
 def render(entry: dict) -> str:
@@ -161,10 +258,102 @@ def emit(steps: list[dict], out: Path) -> None:
             script = out / f"{index:03d}.sh"
             script.write_text(render(entry))
             rows.append(f"{index}\trun\t{label}\t{script}")
+        elif entry["action"] == "maps":
+            rows.append(f"{index}\tmaps\t{label}\t" + " ".join(MAPS_ALLOWLIST))
         else:
             rows.append(f"{index}\tskip\t{label}\t{entry['reason']}")
             rows += [f"{index}\trequire\t{label}\t{tool}" for tool in entry["requires"]]
     (out / "plan.tsv").write_text("\n".join(rows) + "\n")
+
+
+def _sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _trusted(path: Path, problems: list[str], owner_uid: int) -> bool:
+    """Not a symlink (unless allowed by the caller), owned by root, not writable by group or others."""
+    st = path.lstat()
+    if st.st_uid != owner_uid or st.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+        problems.append(f"{path}: must be owned by uid {owner_uid} and not group/other-writable")
+        return False
+    return True
+
+
+def check_tools(directory: Path, tools: dict = TOOLS, owner_uid: int = 0) -> list[str]:
+    """Problems with the installed tools; empty when every archive and installed file matches its pin."""
+    problems: list[str] = []
+    for sub in (directory, directory / "archives", directory / "bin"):
+        if not sub.is_dir() or sub.is_symlink():
+            return [f"{sub}: missing or not a directory"]
+        _trusted(sub, problems, owner_uid)
+    for name, pin in tools.items():
+        archive = directory / "archives" / pin["archive"]
+        if not archive.is_file() or archive.is_symlink():
+            problems.append(f"{name}: {archive} missing")
+            continue
+        _trusted(archive, problems, owner_uid)
+        if _file_sha256(archive) != pin["sha256"]:
+            problems.append(f"{name}: {archive} does not match the pinned sha256")
+            continue
+        if "tree" in pin:
+            problems += _check_tree(archive, directory / pin["tree"], pin["tree"], owner_uid)
+            continue
+        installed = directory / "bin" / name
+        if not installed.is_file() or installed.is_symlink():
+            problems.append(f"{name}: {installed} missing")
+            continue
+        _trusted(installed, problems, owner_uid)
+        member = pin.get("member")
+        if member is None:
+            expected = pin["sha256"]
+        elif pin["archive"].endswith(".zip"):
+            with zipfile.ZipFile(archive) as zf:
+                expected = _sha256(zf.read(member))
+        else:
+            with tarfile.open(archive) as tf:
+                expected = _sha256(tf.extractfile(member).read())
+        if _file_sha256(installed) != expected:
+            problems.append(f"{name}: {installed} differs from {member or 'the download'} in the pinned release")
+    return problems
+
+
+def _check_tree(archive: Path, target: Path, top: str, owner_uid: int) -> list[str]:
+    problems: list[str] = []
+    if not target.is_dir() or target.is_symlink():
+        return [f"{target}: missing"]
+    with tarfile.open(archive) as tf:
+        for member in tf:
+            parts = Path(member.name).parts
+            if not parts or parts[0] != top:
+                continue
+            path = target.joinpath(*parts[1:])
+            if member.isdir():
+                if not path.is_dir() or path.is_symlink():
+                    problems.append(f"{path}: missing directory")
+                else:
+                    _trusted(path, problems, owner_uid)
+            elif member.issym():
+                if not path.is_symlink() or os.readlink(path) != member.linkname:
+                    problems.append(f"{path}: symlink differs from the release")
+            elif member.isfile():
+                if not path.is_file() or path.is_symlink():
+                    problems.append(f"{path}: missing")
+                elif _file_sha256(path) != _sha256(tf.extractfile(member).read()):
+                    problems.append(f"{path}: differs from the release")
+                else:
+                    _trusted(path, problems, owner_uid)
+            if len(problems) > 20:
+                problems.append("... (stopped after 20 problems)")
+                return problems
+    return problems
 
 
 def main() -> int:
@@ -173,9 +362,27 @@ def main() -> int:
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--list", action="store_true")
     group.add_argument("--emit", type=Path)
+    group.add_argument("--check-tools", type=Path)
+    parser.add_argument("--base-root", type=Path, help="plan this tree too and refuse removed run steps")
+    parser.add_argument("--accept-removed", action="store_true")
     args = parser.parse_args()
+    if args.check_tools:
+        problems = check_tools(args.check_tools)
+        for problem in problems:
+            print(f"merge-gate-steps: TOOL {problem}", file=sys.stderr)
+        if not problems:
+            print("merge-gate-steps: tools verified: " + ", ".join(f"{n} {p['version']}" for n, p in TOOLS.items()))
+        return 1 if problems else 0
     try:
         steps = plan(args.root)
+        if args.base_root:
+            removed, changed = compare(plan(args.base_root), steps)
+            for name in changed:
+                print(f"merge-gate-steps: changed run step: {name}")
+            for name in removed:
+                print(f"merge-gate-steps: !!! REMOVED RUN STEP (main runs it, the candidate does not): {name}")
+            if removed and not args.accept_removed:
+                raise PlanError(f"{len(removed)} run step(s) removed; refused without --accept-removed-steps")
     except PlanError as error:
         print(f"merge-gate-steps: {error}", file=sys.stderr)
         return 2
