@@ -969,6 +969,10 @@
           "field": "related"
         },
         {
+          "from": "ADR-023",
+          "field": "related"
+        },
+        {
           "from": "ARCH-dokulab-program",
           "field": "related_decisions"
         },
@@ -1184,6 +1188,18 @@
         {
           "from": "ADR-020",
           "field": "related"
+        },
+        {
+          "from": "ADR-023",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-data-services",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-data-services",
+          "field": "related_decisions"
         },
         {
           "from": "ARCH-platform",
@@ -1556,6 +1572,18 @@
         {
           "from": "ADR-020",
           "field": "related"
+        },
+        {
+          "from": "ADR-023",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-data-services",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-data-services",
+          "field": "related_decisions"
         },
         {
           "from": "GUIDE-map-dependencies",
@@ -2085,6 +2113,18 @@
       },
       "backrefs": [
         {
+          "from": "ADR-023",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-data-services",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-data-services",
+          "field": "related_decisions"
+        },
+        {
           "from": "ARCH-dokulab-program",
           "field": "related_decisions"
         },
@@ -2312,6 +2352,26 @@
         {
           "from": "TASK-071",
           "field": "related"
+        },
+        {
+          "from": "TASK-072",
+          "field": "related"
+        },
+        {
+          "from": "TASK-073",
+          "field": "related"
+        },
+        {
+          "from": "TASK-074",
+          "field": "related"
+        },
+        {
+          "from": "TASK-075",
+          "field": "related"
+        },
+        {
+          "from": "TASK-076",
+          "field": "related"
         }
       ]
     },
@@ -2365,6 +2425,243 @@
         },
         {
           "from": "TASK-063",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "ADR-023",
+      "title": "Data services: PostgreSQL first on the shared cluster, Garage for S3, centralized caches and brokers, explicit exceptions",
+      "summary": "Applications use the shared PostgreSQL, Garage and central caches and brokers; a bundled data server needs a listed exception with reason and task; embedded engines are fine.",
+      "importance": 4,
+      "lifecycle": "active",
+      "topics": [
+        "postgresql",
+        "garage",
+        "s3",
+        "cache",
+        "broker",
+        "bundled-database",
+        "exceptions"
+      ],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "decision",
+      "status": "proposed",
+      "path": "docs/decisions/ADR-023-data-services-postgresql-first-on-the-shared-cluster-garage.md",
+      "tags": [
+        "decision",
+        "postgresql",
+        "garage",
+        "s3",
+        "valkey",
+        "redis",
+        "rabbitmq",
+        "data-services"
+      ],
+      "component": "data-services",
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "ADR-023: data services — PostgreSQL first, Garage for S3, central caches and brokers, explicit exceptions",
+        "Context",
+        "Decision",
+        "Alternatives considered",
+        "Consequences"
+      ],
+      "relations": {
+        "related": [
+          "ADR-012",
+          "ADR-015",
+          "ADR-020",
+          "ADR-011",
+          "ARCH-data-services",
+          "GUIDE-adding-a-service"
+        ],
+        "related_tasks": [
+          "TASK-069",
+          "TASK-068",
+          "TASK-070",
+          "TASK-071",
+          "TASK-072",
+          "TASK-073",
+          "TASK-074",
+          "TASK-075",
+          "TASK-076"
+        ],
+        "related_milestones": [
+          "M023"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ARCH-data-services",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-data-services",
+          "field": "related_decisions"
+        },
+        {
+          "from": "GUIDE-adding-a-service",
+          "field": "related"
+        },
+        {
+          "from": "TASK-072",
+          "field": "related"
+        },
+        {
+          "from": "TASK-072",
+          "field": "related_decisions"
+        },
+        {
+          "from": "TASK-073",
+          "field": "related"
+        },
+        {
+          "from": "TASK-073",
+          "field": "related_decisions"
+        },
+        {
+          "from": "TASK-074",
+          "field": "related"
+        },
+        {
+          "from": "TASK-074",
+          "field": "related_decisions"
+        },
+        {
+          "from": "TASK-075",
+          "field": "related"
+        },
+        {
+          "from": "TASK-075",
+          "field": "related_decisions"
+        },
+        {
+          "from": "TASK-076",
+          "field": "related"
+        },
+        {
+          "from": "TASK-076",
+          "field": "related_decisions"
+        }
+      ]
+    },
+    {
+      "id": "ARCH-data-services",
+      "title": "Data services: inventory and consolidation",
+      "summary": "Every database, cache, broker and object store in the homelab: version, owner, consumers, data, backup, external-service support, security boundary and the ADR-023 recommendation.",
+      "importance": 4,
+      "lifecycle": "active",
+      "topics": [
+        "postgresql",
+        "s3",
+        "cache",
+        "broker",
+        "bundled-database",
+        "backup"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "services/data-services.yaml",
+        "services/data-services-exceptions.yaml",
+        "tests/data-services.py"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "architecture",
+      "status": "current",
+      "path": "docs/architecture/data-services.md",
+      "tags": [
+        "architecture",
+        "data-services",
+        "postgresql",
+        "garage",
+        "valkey",
+        "redis",
+        "rabbitmq",
+        "minio"
+      ],
+      "component": "data-services",
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Data services: inventory and consolidation",
+        "Overview",
+        "Structure",
+        "Central services (the targets)",
+        "Application instances and bundled services",
+        "Embedded engines (not violations, ADR-023 §5)",
+        "Services with no data service of their own",
+        "Constraints",
+        "Repository leftovers",
+        "Key flows",
+        "How the check works"
+      ],
+      "relations": {
+        "related": [
+          "ADR-023",
+          "ADR-015",
+          "ADR-012",
+          "ADR-020",
+          "ARCH-platform",
+          "M023",
+          "TASK-069"
+        ],
+        "related_decisions": [
+          "ADR-023",
+          "ADR-015",
+          "ADR-012",
+          "ADR-020"
+        ],
+        "related_implementations": [
+          "services/data-services.yaml",
+          "services/data-services-exceptions.yaml",
+          "tests/data-services.py",
+          "ansible/vars/postgresql-apps.yml"
+        ],
+        "source_paths": [
+          "services/data-services.yaml",
+          "services/data-services-exceptions.yaml",
+          "tests/data-services.py"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ADR-023",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-adding-a-service",
+          "field": "related"
+        },
+        {
+          "from": "TASK-072",
+          "field": "related"
+        },
+        {
+          "from": "TASK-073",
+          "field": "related"
+        },
+        {
+          "from": "TASK-074",
+          "field": "related"
+        },
+        {
+          "from": "TASK-075",
+          "field": "related"
+        },
+        {
+          "from": "TASK-076",
           "field": "related"
         }
       ]
@@ -2560,6 +2857,26 @@
         {
           "from": "TASK-071",
           "field": "related"
+        },
+        {
+          "from": "TASK-072",
+          "field": "related"
+        },
+        {
+          "from": "TASK-073",
+          "field": "related"
+        },
+        {
+          "from": "TASK-074",
+          "field": "related"
+        },
+        {
+          "from": "TASK-075",
+          "field": "related"
+        },
+        {
+          "from": "TASK-076",
+          "field": "related"
         }
       ]
     },
@@ -2715,6 +3032,10 @@
         },
         {
           "from": "ADR-019",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-data-services",
           "field": "related"
         },
         {
@@ -3203,6 +3524,8 @@
       "applies_to": [],
       "source_paths": [
         "tests/service-integration.py",
+        "tests/data-services.py",
+        "services/data-services-exceptions.yaml",
         "services/homepage/config/services.yaml",
         "services/homepage/metrics/sources.json",
         "AGENTS.md"
@@ -3232,6 +3555,8 @@
       "relations": {
         "related": [
           "TASK-062",
+          "ADR-023",
+          "ARCH-data-services",
           "ADR-011",
           "ADR-017",
           "ADR-020",
@@ -3240,12 +3565,19 @@
         ],
         "source_paths": [
           "tests/service-integration.py",
+          "tests/data-services.py",
+          "services/data-services-exceptions.yaml",
           "services/homepage/config/services.yaml",
           "services/homepage/metrics/sources.json",
           "AGENTS.md"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "ADR-023",
+          "field": "related"
+        }
+      ]
     },
     {
       "id": "GUIDE-charcoal-titanium-the-shared-design-system-and-each-service",
@@ -6831,6 +7163,18 @@
       },
       "backrefs": [
         {
+          "from": "ADR-023",
+          "field": "related_milestones"
+        },
+        {
+          "from": "ARCH-data-services",
+          "field": "related"
+        },
+        {
+          "from": "REF-helm-charts-bundled-data-services",
+          "field": "related_milestones"
+        },
+        {
           "from": "TASK-065",
           "field": "milestone"
         },
@@ -6856,6 +7200,26 @@
         },
         {
           "from": "TASK-071",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-072",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-073",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-074",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-075",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-076",
           "field": "milestone"
         }
       ]
@@ -6898,6 +7262,63 @@
         "Verification"
       ],
       "relations": {},
+      "backrefs": []
+    },
+    {
+      "id": "REF-helm-charts-bundled-data-services",
+      "title": "Helm charts and TrueNAS apps: bundled data services and external-service settings",
+      "summary": "Chart values that switch on bundled databases, caches, brokers and object stores, their defaults and external settings; what the TrueNAS apps and Phase bundle.",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "library-reference",
+      "status": "current",
+      "path": "docs/reference/external/helm-charts-and-truenas-apps-bundled-data-services.md",
+      "tags": [
+        "reference",
+        "external",
+        "helm",
+        "truenas",
+        "phase",
+        "data-services"
+      ],
+      "component": null,
+      "technology": "Helm charts, TrueNAS apps, Phase",
+      "priority": null,
+      "milestone": null,
+      "source": "https://github.com/makeplane/helm-charts/blob/master/charts/plane-ce/README.md",
+      "version": "argo-cd 10.18.1, netbox 8.3.107, plane-ce 1.9.2, windmill 4.0.324, wiki 3.5.0; TrueNAS apps forgejo 1.2.61, nextcloud 2.3.98; Phase v2.79.0",
+      "headings": [
+        "Helm charts and TrueNAS apps: bundled data services and external-service settings",
+        "Purpose",
+        "Key APIs",
+        "Helm charts",
+        "TrueNAS catalog apps",
+        "Phase (self-hosted)",
+        "Usage in this project",
+        "Gotchas",
+        "Verification"
+      ],
+      "relations": {
+        "related_tasks": [
+          "TASK-069",
+          "TASK-071",
+          "TASK-072",
+          "TASK-073",
+          "TASK-074"
+        ],
+        "related_milestones": [
+          "M023"
+        ],
+        "related_implementations": [
+          "tests/data-services.py",
+          "services/data-services-exceptions.yaml"
+        ]
+      },
       "backrefs": []
     },
     {
@@ -11794,6 +12215,10 @@
       },
       "backrefs": [
         {
+          "from": "ADR-023",
+          "field": "related_tasks"
+        },
+        {
           "from": "M023",
           "field": "related_tasks"
         },
@@ -11852,11 +12277,43 @@
       },
       "backrefs": [
         {
+          "from": "ADR-023",
+          "field": "related_tasks"
+        },
+        {
+          "from": "ARCH-data-services",
+          "field": "related"
+        },
+        {
           "from": "M023",
           "field": "related_tasks"
         },
         {
+          "from": "REF-helm-charts-bundled-data-services",
+          "field": "related_tasks"
+        },
+        {
           "from": "TASK-071",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-072",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-073",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-074",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-075",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-076",
           "field": "depends_on"
         }
       ]
@@ -11910,8 +12367,20 @@
       },
       "backrefs": [
         {
+          "from": "ADR-023",
+          "field": "related_tasks"
+        },
+        {
           "from": "M023",
           "field": "related_tasks"
+        },
+        {
+          "from": "TASK-073",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-074",
+          "field": "depends_on"
         }
       ]
     },
@@ -11964,7 +12433,314 @@
       },
       "backrefs": [
         {
+          "from": "ADR-023",
+          "field": "related_tasks"
+        },
+        {
           "from": "M023",
+          "field": "related_tasks"
+        },
+        {
+          "from": "REF-helm-charts-bundled-data-services",
+          "field": "related_tasks"
+        }
+      ]
+    },
+    {
+      "id": "TASK-072",
+      "title": "Central Valkey for k3s applications: NetBox and Plane leave their own instances",
+      "summary": "One Valkey in k3s with an ACL user per application; NetBox's queue and cache and Plane's cache move to it, or a recorded incompatibility keeps an application instance.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-072-central-valkey-for-k3s-applications-netbox-and-plane-leave-t.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "low",
+      "milestone": "M023",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Central Valkey for k3s applications: NetBox and Plane leave their own instances",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ARCH-data-services",
+          "ADR-023",
+          "ADR-021"
+        ],
+        "related_decisions": [
+          "ADR-023"
+        ],
+        "depends_on": [
+          "TASK-069"
+        ],
+        "milestone": [
+          "M023"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ADR-023",
+          "field": "related_tasks"
+        },
+        {
+          "from": "REF-helm-charts-bundled-data-services",
+          "field": "related_tasks"
+        }
+      ]
+    },
+    {
+      "id": "TASK-073",
+      "title": "Forgejo's database moves from the TrueNAS app's bundled PostgreSQL to the shared cluster",
+      "summary": "Dump, restore into database forgejo on doku-pg, switch, verify, rollback kept; done with or before Forgejo's move to its own guest (ADR-020).",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-073-forgejo-s-database-moves-from-the-truenas-app-s-bundled-post.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "medium",
+      "milestone": "M023",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Forgejo's database moves from the TrueNAS app's bundled PostgreSQL to the shared cluster",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ARCH-data-services",
+          "ADR-023",
+          "ADR-021"
+        ],
+        "related_decisions": [
+          "ADR-023"
+        ],
+        "depends_on": [
+          "TASK-069",
+          "TASK-070"
+        ],
+        "milestone": [
+          "M023"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ADR-023",
+          "field": "related_tasks"
+        },
+        {
+          "from": "REF-helm-charts-bundled-data-services",
+          "field": "related_tasks"
+        }
+      ]
+    },
+    {
+      "id": "TASK-074",
+      "title": "Nextcloud's database moves from the TrueNAS app's bundled PostgreSQL to the shared cluster",
+      "summary": "Nextcloud described as a TrueNAS app file, its PostgreSQL moved to doku-pg with a verified rollback; its bundled Redis assessed.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-074-nextcloud-s-database-moves-from-the-truenas-app-s-bundled-po.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "medium",
+      "milestone": "M023",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Nextcloud's database moves from the TrueNAS app's bundled PostgreSQL to the shared cluster",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ARCH-data-services",
+          "ADR-023",
+          "ADR-021"
+        ],
+        "related_decisions": [
+          "ADR-023"
+        ],
+        "depends_on": [
+          "TASK-069",
+          "TASK-070"
+        ],
+        "milestone": [
+          "M023"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ADR-023",
+          "field": "related_tasks"
+        },
+        {
+          "from": "REF-helm-charts-bundled-data-services",
+          "field": "related_tasks"
+        }
+      ]
+    },
+    {
+      "id": "TASK-075",
+      "title": "Retire legacy definitions of deleted data servers: Windmill Compose, tfstate and Garage roles",
+      "summary": "services/windmill/compose.yml (CT210), ansible/roles/tfstate (CT300) and ansible/roles/garage (CT209) describe deleted guests; remove them with their CI steps and tests once nothing reads them.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-075-retire-legacy-definitions-of-deleted-data-servers-windmill-c.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "low",
+      "milestone": "M023",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Retire legacy definitions of deleted data servers: Windmill Compose, tfstate and Garage roles",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ARCH-data-services",
+          "ADR-023",
+          "ADR-021"
+        ],
+        "related_decisions": [
+          "ADR-023"
+        ],
+        "depends_on": [
+          "TASK-069"
+        ],
+        "milestone": [
+          "M023"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ADR-023",
+          "field": "related_tasks"
+        }
+      ]
+    },
+    {
+      "id": "TASK-076",
+      "title": "Per-application connection limits on the shared PostgreSQL",
+      "summary": "postgresql-apps.yml gains a connection limit per role (ALTER ROLE ... CONNECTION LIMIT), sized from observed use, so that one application cannot exhaust max_connections for the others.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-076-per-application-connection-limits-on-the-shared-postgresql.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "low",
+      "milestone": "M023",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Per-application connection limits on the shared PostgreSQL",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ARCH-data-services",
+          "ADR-023",
+          "ADR-021"
+        ],
+        "related_decisions": [
+          "ADR-023"
+        ],
+        "depends_on": [
+          "TASK-069"
+        ],
+        "milestone": [
+          "M023"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ADR-023",
           "field": "related_tasks"
         }
       ]
@@ -11976,6 +12752,7 @@
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll"
     ],
     "architecture": [
+      "ARCH-data-services",
       "ARCH-dokulab-program",
       "ARCH-platform"
     ],
@@ -12001,7 +12778,8 @@
       "ADR-019",
       "ADR-020",
       "ADR-021",
-      "ADR-022"
+      "ADR-022",
+      "ADR-023"
     ],
     "guide": [
       "GUIDE-adding-a-service",
@@ -12037,6 +12815,7 @@
       "ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte"
     ],
     "library-reference": [
+      "REF-helm-charts-bundled-data-services",
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr"
     ],
     "milestone": [
@@ -12142,7 +12921,12 @@
       "TASK-068",
       "TASK-069",
       "TASK-070",
-      "TASK-071"
+      "TASK-071",
+      "TASK-072",
+      "TASK-073",
+      "TASK-074",
+      "TASK-075",
+      "TASK-076"
     ]
   },
   "by_tag": {
@@ -12176,6 +12960,7 @@
       "TASK-018"
     ],
     "architecture": [
+      "ARCH-data-services",
       "ARCH-dokulab-program",
       "ARCH-platform",
       "GUIDE-map-architecture"
@@ -12272,6 +13057,11 @@
     "dashboard": [
       "TASK-027"
     ],
+    "data-services": [
+      "ADR-023",
+      "ARCH-data-services",
+      "REF-helm-charts-bundled-data-services"
+    ],
     "database": [
       "ADR-013",
       "ADR-015"
@@ -12295,7 +13085,8 @@
       "ADR-016",
       "ADR-017",
       "ADR-020",
-      "ADR-021"
+      "ADR-021",
+      "ADR-023"
     ],
     "decisions": [
       "GUIDE-map-decisions"
@@ -12348,6 +13139,7 @@
     ],
     "external": [
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
+      "REF-helm-charts-bundled-data-services",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr"
     ],
@@ -12364,6 +13156,10 @@
     ],
     "forward-auth": [
       "TASK-027"
+    ],
+    "garage": [
+      "ADR-023",
+      "ARCH-data-services"
     ],
     "gitops": [
       "ADR-005",
@@ -12404,6 +13200,9 @@
     "headlamp": [
       "ADR-011",
       "TASK-016"
+    ],
+    "helm": [
+      "REF-helm-charts-bundled-data-services"
     ],
     "history": [
       "GUIDE-map-history"
@@ -12547,6 +13346,9 @@
       "TASK-032",
       "TASK-033"
     ],
+    "minio": [
+      "ARCH-data-services"
+    ],
     "monitoring": [
       "TASK-037"
     ],
@@ -12631,6 +13433,7 @@
     "phase": [
       "ADR-004",
       "GUIDE-map-identity",
+      "REF-helm-charts-bundled-data-services",
       "TASK-019",
       "TASK-043"
     ],
@@ -12655,6 +13458,8 @@
     "postgresql": [
       "ADR-013",
       "ADR-015",
+      "ADR-023",
+      "ARCH-data-services",
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "TASK-018",
@@ -12690,7 +13495,12 @@
       "TASK-068",
       "TASK-069",
       "TASK-070",
-      "TASK-071"
+      "TASK-071",
+      "TASK-072",
+      "TASK-073",
+      "TASK-074",
+      "TASK-075",
+      "TASK-076"
     ],
     "prometheus": [
       "TASK-020"
@@ -12723,6 +13533,10 @@
       "TASK-008",
       "TASK-040"
     ],
+    "rabbitmq": [
+      "ADR-023",
+      "ARCH-data-services"
+    ],
     "rebuild": [
       "ARCH-platform",
       "DOC-project-overview"
@@ -12739,9 +13553,14 @@
       "TASK-045",
       "TASK-046"
     ],
+    "redis": [
+      "ADR-023",
+      "ARCH-data-services"
+    ],
     "reference": [
       "DOC-infrastructure-inventory",
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
+      "REF-helm-charts-bundled-data-services",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr"
     ],
@@ -12776,6 +13595,9 @@
       "TASK-009",
       "TASK-014",
       "TASK-033"
+    ],
+    "s3": [
+      "ADR-023"
     ],
     "sdk": [
       "ARCH-dokulab-program",
@@ -12846,11 +13668,16 @@
     "truenas": [
       "ADR-012",
       "M023",
+      "REF-helm-charts-bundled-data-services",
       "TASK-037"
     ],
     "upgrade": [
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
       "TASK-038"
+    ],
+    "valkey": [
+      "ADR-023",
+      "ARCH-data-services"
     ],
     "vaultwarden": [
       "TASK-032",
