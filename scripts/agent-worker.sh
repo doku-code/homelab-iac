@@ -15,10 +15,11 @@
 # Phase /plane through doku-secrets). A Plane failure never fails the worker command: the event is queued in
 # .local/plane-sync/pending.jsonl and a warning is printed.
 #
-# prepare also creates the Plane worker interface (docs/guides/plane.md "Worker operations"): the slug's spool
-# <root>/.plane-spool/<slug>/ (owned by the worker, group agent-work, 2770: the worker appends its outbox, the
-# lead's broker writes inbox, relayed and rejected), the mirror <root>/.plane-mirror/ (owned by the lead, 2750: the
-# broker writes, workers read), and <clone>/.plane/slug (git-ignored), from which the worker's commands learn the slug.
+# prepare also creates the Plane worker interface (docs/guides/plane.md "Worker operations"): the slug's directory
+# <root>/.plane-spool/<slug>/ (the lead's, group agent-work, 2770: the worker appends its outbox, the lead's broker
+# publishes inbox, rejected and status 0640) and <clone>/.plane/slug (git-ignored), from which the worker's commands
+# learn the slug. The spool root and the mirror <root>/.plane-mirror/ are the lead's, 2750, closed to the workers:
+# the agent_worker role creates them, prepare only when they are missing; the broker refuses a root a worker can write.
 set -euo pipefail
 
 WORKER=${AGENT_WORKER_USER:-claude-worker}
@@ -87,8 +88,9 @@ case "$cmd" in
     # The clone points at the lead's checkout; the worker cannot read it, and must not push anywhere.
     git -C "$dir" remote remove origin
     # The Plane worker interface: spool (the worker's), mirror (the lead's), and the slug for the worker's commands.
-    [[ -d $SPOOL ]] || as_worker "install -d -m 2770 -g '$GROUP' '$SPOOL'"
-    as_worker "install -d -m 2770 -g '$GROUP' '$SPOOL/$slug'"
+    [[ -d $SPOOL ]] || install -d -m 2750 -g "$GROUP" "$SPOOL"
+    [[ -O $SPOOL && $(stat -c %a "$SPOOL") == 2750 ]] || die "$SPOOL must be the lead's with mode 2750 (apply the agent_worker role)"
+    [[ -d $SPOOL/$slug ]] || install -d -m 2770 -g "$GROUP" "$SPOOL/$slug"
     [[ -d $MIRROR ]] || install -d -m 2750 -g "$GROUP" "$MIRROR"
     mkdir -p "$dir/.plane"; printf '%s\n' "$slug" > "$dir/.plane/slug"
     grep -qxF '.plane/' "$dir/.git/info/exclude" 2>/dev/null || printf '.plane/\n' >> "$dir/.git/info/exclude"

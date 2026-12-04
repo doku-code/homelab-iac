@@ -172,3 +172,17 @@
     HOME: "/home/{{ agent_worker_user }}"
   changed_when: true
   when: agent_worker_mise_missing.rc == 1
+
+# The Plane worker interface (TASK-056, docs/guides/plane.md "Worker operations"). The doku-plane broker runs as the
+# lead and refuses a spool root that is not its own or that group or others can write: the root and the mirror are
+# the lead's, 2750 in the work group (workers traverse and read, never create, rename or replace). The worker
+# directories below the spool (2770) are created by agent-worker.sh prepare; the broker's ledger stays in the lead's
+# .local/plane-sync/broker/ (0700), outside the work area.
+- name: Create the Plane spool root and mirror (the lead's, closed to the workers)
+  ansible.builtin.file:
+    path: "{{ agent_worker_root }}/{{ item }}"
+    state: directory
+    owner: "{{ agent_worker_lead }}"
+    group: "{{ agent_worker_group }}"
+    mode: "2750"
+  loop: [.plane-spool, .plane-mirror]
