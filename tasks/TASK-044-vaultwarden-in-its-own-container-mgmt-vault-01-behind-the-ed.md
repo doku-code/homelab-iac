@@ -7,7 +7,7 @@ status: in-progress
 priority: medium
 milestone: M015
 created: 2026-12-02
-updated: 2026-12-02
+updated: 2026-12-04
 tags: [vaultwarden, podman, edge, recovery]
 depends_on: [TASK-042]
 related: []
@@ -17,6 +17,15 @@ related_tests: [tests/vaultwarden.py, terraform/stacks/vaultwarden/tests/vaultwa
 tests_justification: ""
 verification_commands: [make vaultwarden-check, make edge-check, make dns-check]
 evidence: []
+program:
+  repo: Homelab/homelab-iac
+  stage: operational-verification
+  agent: none
+  ci: none
+  blockers:
+  - 'operator: confirm a sign-in from a device'
+  authorization: none
+  workstream: Security and Recovery
 ---
 
 # Vaultwarden in its own container: mgmt-vault-01 behind the edge pair
