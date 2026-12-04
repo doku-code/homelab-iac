@@ -20,7 +20,11 @@ STAGES = ("planned", "implementation", "review", "ci", "publication", "consumer-
 CI_STATES = ("none", "pending", "passed", "failed")
 OPEN = ("planned", "in-progress", "blocked")
 KEYS = ("repo", "stage", "agent", "workspace", "branch", "pr", "ci", "artifacts", "blockers",
-        "authorization")
+        "authorization", "workstream")
+# Optional program.workstream: one of these names, exactly (the child labels of Plane's `workstream` label group,
+# docs/guides/plane.md). A task without one is not yet triaged.
+WORKSTREAMS = ("Infrastructure", "Automation SDK", "Engineering Platform", "Operational Workflows", "Observability",
+               "Security and Recovery", "Experiments", "Home Services")
 
 
 def frontmatter(path: Path) -> dict:
@@ -51,6 +55,8 @@ def problems(task: dict) -> list[str]:
     ci = prog.get("ci", "none")
     if not str(ci or "").split() or str(ci).split()[0] not in CI_STATES:
         out.append(f"{tid}: program.ci must start with one of {list(CI_STATES)}")
+    if "workstream" in prog and prog["workstream"] not in WORKSTREAMS:
+        out.append(f"{tid}: program.workstream {prog['workstream']!r} not in {list(WORKSTREAMS)}")
     for key in ("artifacts", "blockers"):
         if not isinstance(prog.get(key, []), list):
             out.append(f"{tid}: program.{key} must be a list")
@@ -64,13 +70,13 @@ def problems(task: dict) -> list[str]:
 
 
 def board(tasks: list[dict], show_all: bool) -> str:
-    rows = [("TASK", "STATUS", "REPO", "STAGE", "AGENT", "BRANCH", "PR", "CI", "BLOCKERS", "AUTH")]
+    rows = [("TASK", "STATUS", "REPO", "WORKSTREAM", "STAGE", "AGENT", "BRANCH", "PR", "CI", "BLOCKERS", "AUTH")]
     for t in tasks:
         prog = t.get("program") if isinstance(t.get("program"), dict) else None
         if prog is None or (not show_all and t.get("status") not in OPEN):
             continue
         rows.append((t["id"], str(t.get("status", "")), str(prog.get("repo", "")),
-                     str(prog.get("stage", "planned")), str(prog.get("agent") or "-"),
+                     str(prog.get("workstream") or "-"), str(prog.get("stage", "planned")), str(prog.get("agent") or "-"),
                      str(prog.get("branch") or "-"), str(prog.get("pr") or "-"),
                      str(prog.get("ci", "none")), str(len(prog.get("blockers") or [])),
                      str(prog.get("authorization") or "none")))
