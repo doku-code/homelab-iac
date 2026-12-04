@@ -20,7 +20,10 @@ STAGES = ("planned", "implementation", "review", "ci", "publication", "consumer-
 CI_STATES = ("none", "pending", "passed", "failed")
 OPEN = ("planned", "in-progress", "blocked")
 KEYS = ("repo", "stage", "agent", "workspace", "branch", "pr", "ci", "artifacts", "blockers",
-        "authorization")
+        "authorization", "workstream")
+# One Plane label per task in the label group `workstream` (Plane design, "Organization"); optional here.
+WORKSTREAMS = ("Infrastructure", "Automation SDK", "Engineering Platform", "Operational Workflows",
+               "Observability", "Security and Recovery", "Experiments", "Home Services")
 
 
 def frontmatter(path: Path) -> dict:
@@ -51,6 +54,8 @@ def problems(task: dict) -> list[str]:
     ci = prog.get("ci", "none")
     if not str(ci or "").split() or str(ci).split()[0] not in CI_STATES:
         out.append(f"{tid}: program.ci must start with one of {list(CI_STATES)}")
+    if "workstream" in prog and prog["workstream"] not in WORKSTREAMS:
+        out.append(f"{tid}: program.workstream {prog['workstream']!r} not in {list(WORKSTREAMS)}")
     for key in ("artifacts", "blockers"):
         if not isinstance(prog.get(key, []), list):
             out.append(f"{tid}: program.{key} must be a list")
@@ -64,7 +69,7 @@ def problems(task: dict) -> list[str]:
 
 
 def board(tasks: list[dict], show_all: bool) -> str:
-    rows = [("TASK", "STATUS", "REPO", "STAGE", "AGENT", "BRANCH", "PR", "CI", "BLOCKERS", "AUTH")]
+    rows = [("TASK", "STATUS", "REPO", "STAGE", "AGENT", "BRANCH", "PR", "CI", "BLOCKERS", "AUTH", "WORKSTREAM")]
     for t in tasks:
         prog = t.get("program") if isinstance(t.get("program"), dict) else None
         if prog is None or (not show_all and t.get("status") not in OPEN):
@@ -73,7 +78,7 @@ def board(tasks: list[dict], show_all: bool) -> str:
                      str(prog.get("stage", "planned")), str(prog.get("agent") or "-"),
                      str(prog.get("branch") or "-"), str(prog.get("pr") or "-"),
                      str(prog.get("ci", "none")), str(len(prog.get("blockers") or [])),
-                     str(prog.get("authorization") or "none")))
+                     str(prog.get("authorization") or "none"), str(prog.get("workstream") or "-")))
     widths = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
     return "\n".join("  ".join(c.ljust(w) for c, w in zip(r, widths)).rstrip() for r in rows)
 

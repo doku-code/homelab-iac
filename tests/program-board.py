@@ -24,7 +24,8 @@ def main():
         (root / "tasks").mkdir()
         good = {"repo": "homelab-iac", "stage": "implementation", "agent": "sdk-tofu",
                 "workspace": ".claude/worktrees/task-900", "branch": "task/TASK-900", "pr": "",
-                "ci": "pending", "artifacts": [], "blockers": ["needs registry"], "authorization": "none"}
+                "ci": "pending", "artifacts": [], "blockers": ["needs registry"], "authorization": "none",
+                "workstream": "Automation SDK"}
         files = {
             "TASK-900-a.md": task("TASK-900", "in-progress", good),
             "TASK-901-b.md": task("TASK-901", "completed", {"repo": "homelab-iac", "stage": "done"}),
@@ -36,7 +37,7 @@ def main():
         assert [t["id"] for t in tasks] == ["TASK-900", "TASK-901", "TASK-902"]
         assert all(pb.problems(t) == [] for t in tasks), [pb.problems(t) for t in tasks]
         out = pb.board(tasks, show_all=False)
-        assert "TASK-900" in out and "sdk-tofu" in out and "TASK-901" not in out and "TASK-902" not in out
+        assert "TASK-900" in out and "sdk-tofu" in out and "Automation SDK" in out and "TASK-901" not in out and "TASK-902" not in out
         assert "TASK-901" in pb.board(tasks, show_all=True)
         assert pb.main(["--check", "--root", d]) == 0
 
@@ -49,6 +50,8 @@ def main():
             ({"repo": "x", "blockers": "one"}, "must be a list"),
             ({"repo": "x", "agent": "worker-1"}, "needs program.workspace"),
             ({"repo": "x", "owner": "me"}, "unknown program key"),
+            ({"repo": "x", "workstream": "SDK"}, "program.workstream"),
+            ({"repo": "x", "workstream": None}, "program.workstream"),
         ]
         for program, expected in bad:
             found = pb.problems({"id": "TASK-999", "status": "in-progress", "program": program})
