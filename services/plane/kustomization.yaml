@@ -14,6 +14,7 @@ helmCharts:
     valuesFile: values.yaml
 resources:
   - access.yaml
+  - redirects.yaml
 patches:
   # The chart's two Jobs are plain objects named after the Helm revision, which is always 1 when Argo CD renders
   # the chart: an upgrade would change the pod template of an existing Job, which Kubernetes refuses. As Argo CD
@@ -25,7 +26,10 @@ patches:
   - path: patches/redis.yaml
   - path: patches/rabbitmq.yaml
   - path: patches/minio.yaml
-  # The route: the wildcard certificate of the default TLS store and the LAN-only middleware on every path.
+  # Open sign-up off (only invited addresses and the first administrator).
+  - path: patches/signup.yaml
+  # The route: the wildcard certificate of the default TLS store and the LAN-only middleware on every path; the
+  # redirect to the trailing slash on /god-mode and /spaces.
   - path: patches/route.yaml
     target:
       group: traefik.io

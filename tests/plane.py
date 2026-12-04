@@ -194,16 +194,44 @@ def rendered():
         assert match, rule["match"]
         paths.append(match.group(1))
         assert rule["middlewares"][0] == {"name": "admin-lan"}, f"{rule['match']}: LAN only"
+        # The single-page apps under a base path get their trailing slash (the bare path renders an empty page).
+        redirected = {"name": "trailing-slash"} in rule["middlewares"]
+        assert redirected == (match.group(1) in ("/spaces", "/god-mode")), f"{rule['match']}: trailing-slash redirect"
     assert paths == ["/spaces", "/god-mode", "/api", "/auth", "/static/", "/live", "/uploads", "/"], paths
     assert len(by("IngressRoute")) == 1, "no route to the MinIO or RabbitMQ consoles"
     middlewares = by("Middleware")
     assert middlewares["admin-lan"]["spec"]["ipAllowList"]["sourceRange"] == ["192.168.0.0/24", "10.42.0.0/16"]
     assert "plane-body-limit" in middlewares
+    trailing_slash(middlewares["trailing-slash"]["spec"]["redirectRegex"])
     assert not by("Certificate") and not by("Issuer") and not by("Ingress"), "the certificate is the cluster's wildcard"
     config = by("ConfigMap")["plane-app-vars"]["data"]
     assert config["WEB_URL"] == f"https://{HOST}" and config["DEBUG"] == "0"
+    assert config["ENABLE_SIGNUP"] == "0", "no open sign-up: invited addresses and the first administrator only"
     assert ("Namespace", NAMESPACE) in {(d["kind"], d["metadata"]["name"]) for d in docs}
     network_policies(docs)
+
+
+def trailing_slash(redirect):
+    """The redirect as Traefik applies it: Go's regexp on the full URL with its query, `${n}` in the replacement
+    (Python's re agrees with RE2 on this pattern). Only the bare /god-mode and /spaces move, keeping the query."""
+    assert redirect["permanent"] is True
+    replacement = re.sub(r"\$\{(\d+)\}", r"\\g<\1>", redirect["replacement"])
+    cases = {
+        f"https://{HOST}/god-mode": f"https://{HOST}/god-mode/",
+        f"https://{HOST}/spaces": f"https://{HOST}/spaces/",
+        f"https://{HOST}/god-mode?error_code=5155": f"https://{HOST}/god-mode/?error_code=5155",
+        f"https://{HOST}/god-mode/": None,
+        f"https://{HOST}/god-mode/?error_code=5155": None,
+        f"https://{HOST}/god-mode/general/": None,
+        f"https://{HOST}/spaces/issues/abc": None,
+        f"https://{HOST}/spacesx": None,
+        f"https://{HOST}/": None,
+        f"https://{HOST}/api/instances/": None,
+    }
+    for url, expected in cases.items():
+        match = re.search(redirect["regex"], url)
+        result = re.sub(redirect["regex"], replacement, url) if match else None
+        assert result == expected, f"{url}: {result} instead of {expected}"
 
 
 def selects(selector, labels):
@@ -352,7 +380,7 @@ def main():
           "resources on every container within 2 GiB requested, no Secret and no public default key, every credential by "
           "reference, shared PostgreSQL with sslmode=require, MinIO on nvme-shared, migrator and bucket Jobs as bounded Sync "
           "hooks (BeforeHookCreation), bucket without anonymous access, ingress denied except within the namespace and "
-          "from Traefik on the service ports, LAN-only route on websecure with the wildcard certificate; plane-secrets writes five Secrets "
+          "from Traefik on the service ports, LAN-only route on websecure with the wildcard certificate, bare /god-mode and /spaces redirected to the trailing slash, open sign-up off; plane-secrets writes five Secrets "
           "without printing a value")
 
 

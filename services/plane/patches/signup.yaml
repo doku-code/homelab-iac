@@ -1,0 +1,14 @@
+# Open sign-up off (TASK-055): only invited people and the first administrator get an account. The first
+# administrator's sign-up at /god-mode/ does not read ENABLE_SIGNUP; an invited address may still sign up
+# (plane/authentication/adapter/base.py, v1.5.1). The chart has no value for it; api, worker, beat-worker and the
+# migrator read this ConfigMap.
+# Plane copies the variable into its database (instance configuration) only when that row does not exist yet, at the
+# api's first start, and reads the database from then on (SKIP_ENV_VAR=1): on an existing instance this changes
+# nothing, the setting is "Allow anyone to sign up" under /god-mode/ → Authentication (docs/guides/plane.md).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: plane-app-vars
+  namespace: plane
+data:
+  ENABLE_SIGNUP: "0"
