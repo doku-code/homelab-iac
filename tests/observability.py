@@ -266,7 +266,7 @@ def main():
     # What needs no Kubernetes runs on the observability VM (outage proof of 2026-12-02): the switch, pfSense, the
     # edge pair and every probe of an address outside the cluster.
     infra = (OBS / "infrastructure.alloy").read_text()
-    assert "/proxy/" not in cluster and len(keep_regexes(cluster)) == 14 and len(keep_regexes(infra)) == 6
+    assert "/proxy/" not in cluster and len(keep_regexes(cluster)) == 14 and len(keep_regexes(infra)) == 7
     # The wiki (TASK-088): its own endpoint, scraped inside the cluster; the alerts ask only for what is kept and for
     # what the freshness check pushes (windmill/f/wiki/freshness.py).
     wiki_keep = re.search(r'prometheus.relabel "wiki".*?regex\s*=\s*"([^"]+)"', cluster, re.S).group(1)
