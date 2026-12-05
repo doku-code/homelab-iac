@@ -12774,7 +12774,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "completed",
       "path": "tasks/TASK-068-garage-on-truenas-s3-doku-lab-net-scoped-buckets-and-keys-co.md",
       "tags": [
         "program"
@@ -12803,6 +12803,11 @@
         ],
         "depends_on": [
           "TASK-065"
+        ],
+        "related_tests": [
+          "tests/garage.py",
+          "tests/truenas.py",
+          "tests/truenas-storage.py"
         ],
         "milestone": [
           "M023"

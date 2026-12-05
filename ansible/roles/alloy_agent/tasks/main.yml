@@ -91,7 +91,7 @@
   become_user: postgres
   when:
     - alloy_agent_postgresql | bool
-    - alloy_agent_patroni_primary.status == 200
+    - (alloy_agent_patroni_primary.status | default(0)) == 200  # no status in check mode: the read is skipped
 
 - name: Grant the monitoring role read access to statistics
   community.postgresql.postgresql_membership:
@@ -103,7 +103,7 @@
   become_user: postgres
   when:
     - alloy_agent_postgresql | bool
-    - alloy_agent_patroni_primary.status == 200
+    - (alloy_agent_patroni_primary.status | default(0)) == 200  # no status in check mode: the read is skipped
 
 # The observability VM only: what infrastructure.alloy asks the switch, and the switch's SNMPv3 sign-in from the
 # controller's environment (store path /switch), readable by Alloy alone.
