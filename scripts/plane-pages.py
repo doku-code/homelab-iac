@@ -2,8 +2,9 @@
 """Generate the Plane pages from the repository's documents (TASK-056, docs/guides/plane.md "Pages"). Offline and
 deterministic: never contacts Plane, the same input gives the same bytes.
 
-Program project pages: services/plane/pages.yaml (sections quoted from the documents, links to the sources). Every
-repository project: one overview page from the registry (docs/architecture/dokulab-program.md "Registry" and
+Program project pages: services/plane/pages.yaml (sections quoted from the documents, links to the sources, and
+`portal`: documents linked on the Wiki.js portal and on Forgejo, never copied). Plane pages stay light (TASK-087):
+planning context and links; the knowledge base is read in the portal or in Git. Every repository project: one overview page from the registry (docs/architecture/dokulab-program.md "Registry" and
 "Package dependencies"), services/plane/projects.yaml and the open program tasks routed to the project.
 
 Each page states that Git is authoritative and ends with a marker line `homelab-iac page <PROJECT>/<key>, version
@@ -30,6 +31,7 @@ import yaml
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
+import plane_content  # noqa: E402
 import plane_projects  # noqa: E402
 
 FORGEJO = "https://git.doku-lab.net"
@@ -184,8 +186,17 @@ def authority(sources: list[str]) -> str:
             f"publication. Edit the sources instead: {links}.*")
 
 
-def program_page(root: Path, spec: dict) -> tuple[str, list[str]]:
-    sources = sorted({s["doc"] for s in spec["sections"]})
+def portal(docs: list[str], wiki: str | None) -> list[str]:
+    """One line per document: its Wiki.js page (when the wiki publishes it) and its source on Forgejo."""
+    out = []
+    for doc in docs:
+        url = plane_content.wiki_url(wiki, doc)
+        out.append(f"- [{doc}]({url}) ([source]({SOURCE_URL}{doc}))" if url else f"- [{doc}]({SOURCE_URL}{doc})")
+    return out
+
+
+def program_page(root: Path, spec: dict, wiki: str | None = None) -> tuple[str, list[str]]:
+    sources = sorted({s["doc"] for s in spec["sections"]}) or ["services/plane/pages.yaml"]
     parts = [spec["intro"], "", authority(sources)]
     if spec.get("milestones"):
         parts += ["", "## Milestones", "", "| Milestone | Title | Status |", "|---|---|---|"]
@@ -195,7 +206,10 @@ def program_page(root: Path, spec: dict) -> tuple[str, list[str]]:
             parts.append(f"| [{meta.get('id')}]({SOURCE_URL}{rel}) | {meta.get('title')} | {meta.get('status')} |")
     for s in spec["sections"]:
         parts += ["", f"## {s['heading']}", "", relink(section(root, s["doc"], s["heading"]), s["doc"])]
-    parts += ["", "## Sources", ""] + [f"- [{link}]({SOURCE_URL}{link})" for link in spec["links"]]
+    if spec.get("portal"):
+        parts += ["", "## In the portal", ""] + portal(spec["portal"], wiki)
+    if spec["links"]:
+        parts += ["", "## Sources", ""] + [f"- [{link}]({SOURCE_URL}{link})" for link in spec["links"]]
     return "\n".join(parts), sources
 
 
@@ -243,14 +257,14 @@ def load_spec(root: Path) -> dict:
         raise PageError(f"{path}: expected format {FORMAT} with a list `program`")
     seen = set()
     for n, page in enumerate(data["program"]):
-        if not isinstance(page, dict) or not set(keys) <= set(page) or not set(page) <= {*keys, "milestones"}:
-            raise PageError(f"{path}: program[{n}] needs {', '.join(keys)} (and optionally milestones)")
+        if not isinstance(page, dict) or not set(keys) <= set(page) or not set(page) <= {*keys, "milestones", "portal"}:
+            raise PageError(f"{path}: program[{n}] needs {', '.join(keys)} (and optionally milestones, portal)")
         if page["key"] in seen or not re.fullmatch(r"[a-z][a-z0-9-]{0,40}", str(page["key"])):
             raise PageError(f"{path}: program[{n}]: key {page['key']!r} is not unique or not lower-case")
         seen.add(page["key"])
         for s in page["sections"]:
             section(root, s["doc"], s["heading"])  # raises when a section is gone: the page would be stale
-        for link in page["links"]:
+        for link in [*page["links"], *(page.get("portal") or [])]:
             if not (root / link).exists():
                 raise PageError(f"{path}: {page['key']}: {link} does not exist")
     return data
@@ -280,8 +294,9 @@ def build(root: Path, config: dict | None = None) -> list[dict]:
     rows = registry(root)
     tasks = open_tasks(root, config)
     pages = []
+    wiki = (config.get("content") or {}).get("wiki")
     for page in spec["program"]:
-        markdown, sources = program_page(root, page)
+        markdown, sources = program_page(root, page, wiki)
         pages.append({"project": config["program"], "key": page["key"], "title": page["title"], "markdown": markdown,
                       "sources": sources})
     for repo, rspec in sorted(config["repositories"].items()):

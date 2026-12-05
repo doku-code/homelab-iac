@@ -229,9 +229,10 @@ def apply_views(web: Web, actions: list[dict]) -> None:
 
 # ---------------------------------------------------------------- pages
 
-def plan_pages(web: Web, pages: list[dict], config: dict) -> list[dict]:
+def plan_pages(web: Web, pages: list[dict], config: dict, generated: set[tuple[str, str]] | None = None) -> list[dict]:
+    """`generated`: every (project, key) the generator made (with --only, `pages` is a part of it)."""
     projects = owned_here(web, config)
-    actions, listed = [], {}
+    actions, listed, matched = [], {}, set()
     for page in pages:
         base = {"kind": "page", "key": page["key"], "project": page["project"], "name": page["title"]}
         if page["project"] not in projects:
@@ -250,6 +251,7 @@ def plan_pages(web: Web, pages: list[dict], config: dict) -> list[dict]:
             found = PAGE_MARKER.search(detail.get("description_html") or "")
             if found and found.group(1, 2) == (page["project"], page["key"]):
                 ours = {**candidate, "version": found.group(3)}
+                matched.add(str(candidate["id"]))
                 break
         if ours is None and same_name:
             actions.append({**base, "status": "foreign", "detail": "a page with this name exists without our marker: left alone"})
@@ -258,6 +260,19 @@ def plan_pages(web: Web, pages: list[dict], config: dict) -> list[dict]:
         else:
             status = "unchanged" if ours["version"] == page["version"] else "update"
             actions.append({**base, "status": status, "id": ours["id"], "path": path, "html": page["html"], "version": page["version"]})
+    # A page this module made that is no longer generated (pages.yaml dropped it): reported, never deleted; a person
+    # archives it in Plane (docs/guides/plane.md "Pages").
+    wanted = generated if generated is not None else {(p["project"], p["key"]) for p in pages}
+    for path, rows in listed.items():
+        for row in rows:
+            if str(row.get("id")) in matched or str(row.get("owned_by")) != web.me:
+                continue
+            detail = web.call("GET", web.ws(f"{path}{row['id']}/"))
+            found = PAGE_MARKER.search(detail.get("description_html") or "")
+            if found and found.group(1, 2) not in wanted and not row.get("archived_at"):
+                actions.append({"kind": "page", "key": found.group(2), "project": found.group(1), "name": row.get("name"),
+                                "id": row["id"], "status": "retired",
+                                "detail": "no longer generated: archive it in Plane (pages are never deleted from here)"})
     return actions
 
 
@@ -330,12 +345,13 @@ def main(argv: list[str] | None = None, opener=None) -> int:
             if args.apply:
                 apply_views(web, actions)
         else:
+            generated = {(p["project"], p["key"]) for p in source}
             if args.only:
                 unknown = sorted(set(args.only) - {f"{p['project']}/{p['key']}" for p in source})
                 if unknown:
                     raise ValueError(f"--only: no generated page {', '.join(unknown)}")
                 source = [p for p in source if f"{p['project']}/{p['key']}" in args.only]
-            actions = plan_pages(web, source, config)
+            actions = plan_pages(web, source, config, generated)
             if args.apply:
                 apply_pages(web, actions, update=args.update)
     except Refused as error:

@@ -1,9 +1,11 @@
 # The Plane pages of the DokuLab program (TASK-056, docs/guides/plane.md "Pages"): generated from the repository's
 # documents by scripts/plane-pages.py, never written by hand in Plane. Git stays authoritative: every page says so
-# and links its sources on Forgejo. Program pages are listed here (the sections they quote, the documents they
-# link); each repository project gets one generated overview page (responsibilities, public interface, dependencies,
-# conventions, integration status, links) from the registry (docs/architecture/dokulab-program.md), the projects
-# configuration and tasks/. Checked by tests/plane-views.py.
+# and links its sources on Forgejo. Plane pages stay light (TASK-087, ADR-022): planning context and links; the
+# knowledge base is read in the Wiki.js portal or in Git (`portal`: linked there, never copied). Program pages are
+# listed here (the sections they quote, the documents they link); each repository project gets one generated
+# overview page (responsibilities, public interface, dependencies, conventions, integration status, links) from the
+# registry (docs/architecture/dokulab-program.md), the projects configuration and tasks/. Pages dropped from this
+# file are reported `retired` by plane_web.py and archived by hand. Checked by tests/plane-views.py.
 format: homelab-iac-plane-pages/1
 program:
   - key: handbook
@@ -18,23 +20,6 @@ program:
       - docs/guides/agent-worker-rules.md
       - docs/decisions/ADR-021-autonomous-engineering-program-standing-authorization-approv.md
       - docs/decisions/ADR-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d.md
-  - key: architecture
-    title: Architecture overview
-    intro: The program's organizations, repositories and packages, and the platform they serve.
-    sections:
-      - {doc: docs/architecture/dokulab-program.md, heading: Architecture}
-      - {doc: docs/architecture/platform.md, heading: Overview}
-    links:
-      - docs/architecture/dokulab-program.md
-      - docs/architecture/platform.md
-  - key: repository-catalog
-    title: Repository catalog
-    intro: Every repository of the program, its package and its state; each has its own Plane project.
-    sections:
-      - {doc: docs/architecture/dokulab-program.md, heading: Registry}
-      - {doc: docs/architecture/dokulab-program.md, heading: Repository conventions}
-    links:
-      - services/plane/projects.yaml
   - key: roadmap
     title: Roadmap
     intro: The program's milestones and waves; each milestone is a module of this project.
@@ -43,22 +28,22 @@ program:
       - {doc: docs/architecture/dokulab-program.md, heading: Milestones and waves}
     links:
       - milestones
-  - key: operational-capabilities
-    title: Operational capabilities
-    intro: What can be operated today and with which command.
-    sections:
-      - {doc: docs/hubs/operations.md, heading: Routine}
-    links:
+  - key: portal
+    title: Portal
+    intro: Where the program's knowledge lives. Read it in the Wiki.js portal (published from Git) or in Git itself; Plane holds the work.
+    sections: []
+    portal:
+      - docs/architecture/dokulab-program.md
+      - docs/architecture/platform.md
       - docs/hubs/service-catalog.md
       - docs/hubs/operations.md
-      - docs/home.md
-  - key: recovery
-    title: Recovery guidance
-    intro: How the program's repositories, packages and credentials are recovered.
-    sections:
-      - {doc: docs/architecture/dokulab-program.md, heading: Security and recovery}
-    links:
-      - docs/decisions/ADR-004-secrets-phase-runtime-sops-bootstrap.md
-      - docs/decisions/ADR-012-external-nvme-storage-truenas-backups.md
       - docs/hubs/identity-and-secrets-map.md
       - docs/handoff.md
+      - docs/guides/plane.md
+      - docs/guides/engineering-orchestration.md
+      - docs/decisions/ADR-004-secrets-phase-runtime-sops-bootstrap.md
+      - docs/decisions/ADR-012-external-nvme-storage-truenas-backups.md
+      - docs/decisions/ADR-021-autonomous-engineering-program-standing-authorization-approv.md
+      - docs/decisions/ADR-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d.md
+    links:
+      - services/plane/projects.yaml
