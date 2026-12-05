@@ -207,10 +207,14 @@ def cloud_init_done(code, out):
     """cloud-init finished without an error. Exit code 2 is "done with recoverable errors" (cloud-init 23.4 and
     later): accepted only when the error list is empty, which is the case of a deprecation warning. Proxmox writes
     the user data's `user:` key as a string, which cloud-init 25 reports as deprecated on every guest (observed on
-    lab-disp-01, 2026-12-04: `extended_status: degraded done`, `errors: []`)."""
-    if "status: done" not in out.splitlines():
+    lab-disp-01, 2026-12-04: `extended_status: degraded done`, `errors: []`). With --wait, cloud-init writes one dot
+    per poll and then the status on the same line (25.1.4, cmd/status.py: the prefix is empty), so the first line of
+    a run that really waited is `.....status: done`: the dots are dropped (found live, 2026-12-05: both measured runs
+    failed here although cloud-init had finished)."""
+    lines = out.lstrip(".").splitlines()
+    if "status: done" not in lines:
         return False
-    return code == 0 or (code == 2 and "errors: []" in out.splitlines())
+    return code == 0 or (code == 2 and "errors: []" in lines)
 
 
 # ── Plan policy ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -538,6 +542,8 @@ class Workflow:
         # at the same time. An ordering gate, not a check moved: verify_up still checks cloud_init_done afterwards.
         code, out = self.ssh(ip, f"timeout {CLOUD_INIT_WAIT} cloud-init status --wait --long")
         if not cloud_init_done(code, out):
+            # What cloud-init said, on stderr (status lines only: no user data, no key), so a refusal can be read.
+            print(f"cloud-init status on {ip}:\n{out[-2000:]}", file=sys.stderr)
             raise Failure(EXIT_VERIFY, f"cloud-init on {ip} did not finish before configuration (exit code {code})")
         inventory = self.lease_dir(name) / "inventory.json"
         write_private(inventory, self.tofu(name, "output", "-json", "ansible_inventory", capture=True))

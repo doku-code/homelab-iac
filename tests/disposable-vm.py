@@ -159,6 +159,11 @@ def test_cloud_init_status():
     assert not dv.cloud_init_done(0, "status: running\nerrors: []\n")
     assert not dv.cloud_init_done(124, "")                        # timeout
     assert not dv.cloud_init_done(0, "extended_status: done\ndetail: status: done\n")
+    # cloud-init 25.1.4 with --wait: one dot per poll, then the status on the same line (seen live, 2026-12-05).
+    assert dv.cloud_init_done(2, "......." + degraded) and dv.cloud_init_done(0, "..status: done\nerrors: []\n")
+    assert not dv.cloud_init_done(0, "..status: running\nerrors: []\n")
+    assert not dv.cloud_init_done(2, "...status: done\nerrors:\n\t- module failed\n")
+    assert not dv.cloud_init_done(0, "extended_status: done\n..status: done\n")  # dots only before the first line
 
 
 def test_child_environment():
