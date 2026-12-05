@@ -242,20 +242,49 @@ if [[ -n $workflow_changes ]]; then
   echo "lead-integrate: !!! the candidate adds workflows or changes their triggers, runners, env or job conditions: $workflow_changes"
   changed+=${changed:+ }$workflow_changes
 fi
-# Accepted secret-scan exceptions: the candidate's own .gitleaksignore must be main's plus exactly these lines (it is
-# what CI's own scan reads after the merge), each naming a commit of the candidate. Then that change of .gitleaksignore
-# is the exception, reviewed by fingerprint, and not a gate change; any other change of it still is.
+# .gitleaksignore is what CI's own scan reads: on main and in the candidate it is a regular, non-executable file or
+# absent, never a link (whose target string git shows as its text), an executable or a directory. Checked in every run.
+ignore_re=$'^100644 blob [0-9a-f]{40,64}\t\\.gitleaksignore$'
+for rev in "$base" "$merge"; do
+  entry=$(git ls-tree "$rev" -- .gitleaksignore)
+  [[ -z $entry || $entry =~ $ignore_re ]] \
+    || die "refused: .gitleaksignore in $( [[ $rev == "$base" ]] && echo "$remote/main" || echo "the candidate" ) is not a regular file (mode 100644): $(clean <<<"$entry"); main unchanged, nothing pushed"
+done
+# Accepted secret-scan exceptions: the candidate's .gitleaksignore must be main's with exactly the accepted lines
+# added (no line removed or changed, no mode or type change), each naming a commit of the candidate. Then that change
+# of .gitleaksignore is the exception, reviewed by fingerprint, and not a gate change; any other change of it still is.
 if [[ ${#scan_exceptions[@]} -gt 0 ]]; then
-  git show "$base:.gitleaksignore" 2>/dev/null | grep -v '^[[:space:]]*$' | LC_ALL=C sort -u > "$private/ignore.main" || true
-  git show "$merge:.gitleaksignore" 2>/dev/null | grep -v '^[[:space:]]*$' | LC_ALL=C sort -u > "$private/ignore.cand" || true
-  printf '%s\n' "${scan_exceptions[@]}" | LC_ALL=C sort -u > "$private/ignore.accepted"
-  LC_ALL=C sort -u "$private/ignore.main" "$private/ignore.accepted" > "$private/ignore.expected"
-  if ! cmp -s "$private/ignore.expected" "$private/ignore.cand" || [[ -n $(LC_ALL=C comm -12 "$private/ignore.main" "$private/ignore.accepted") ]]; then
-    echo "lead-integrate: the candidate's .gitleaksignore against main's plus the accepted fingerprints (- missing, + extra):" >&2
-    LC_ALL=C comm -3 "$private/ignore.expected" "$private/ignore.cand" | sed 's/^\t/  + /; t; s/^/  - /' | clean >&2
-    LC_ALL=C comm -12 "$private/ignore.main" "$private/ignore.accepted" | sed 's/^/  already on main: /' | clean >&2
-    die "refused: --accept-scan-exception needs the candidate's own .gitleaksignore to be main's plus exactly the accepted lines (above); main unchanged, nothing pushed"
-  fi
+  ignore_diff() { git "${nohooks[@]}" -c diff.external= -c core.attributesFile=/dev/null diff --no-ext-diff --no-textconv \
+                    --no-renames --no-color "$@" "$base" "$merge" -- .gitleaksignore; }
+  raw=$(ignore_diff --raw)
+  [[ $raw =~ ^:(100644|000000)\ 100644\ [0-9a-f]+\ [0-9a-f]+\ [AM]$'\t'\.gitleaksignore$ ]] \
+    || die "refused: --accept-scan-exception needs the candidate to change .gitleaksignore as a regular file, content only ($(clean <<<"${raw:-no change}")); main unchanged, nothing pushed"
+  [[ $(ignore_diff --numstat -a) =~ ^[0-9]+$'\t'0$'\t' ]] \
+    || die "refused: --accept-scan-exception: the candidate removes or changes lines of main's .gitleaksignore; main unchanged, nothing pushed"
+  [[ $(git cat-file blob "$merge:.gitleaksignore" | LC_ALL=C tr -d '\000' | wc -c) == $(git cat-file -s "$merge:.gitleaksignore") ]] \
+    || die "refused: --accept-scan-exception: the candidate's .gitleaksignore holds a NUL byte; main unchanged, nothing pushed"
+  git show "$base:.gitleaksignore" > "$private/ignore.main" 2>/dev/null || : > "$private/ignore.main"
+  # The added lines, from the hunks only (a line of the file may itself start with "+++").
+  ignore_diff -a -U0 | LC_ALL=C awk '/^@@/ { hunk = 1; next } hunk && /^\+/ { print substr($0, 2) }' > "$private/ignore.added"
+  added_ok=1
+  declare -A accepted_seen=()
+  while IFS= read -r line; do
+    if [[ -z $line ]]; then continue; fi
+    is_accepted=0
+    for fp in "${scan_exceptions[@]}"; do [[ $line == "$fp" ]] && { is_accepted=1; accepted_seen[$fp]=1; }; done
+    if [[ $is_accepted == 0 ]]; then
+      echo "lead-integrate: the candidate's .gitleaksignore adds a line that is not an accepted fingerprint: $(clean <<<"$line" | cut -c1-200)" >&2
+      added_ok=0
+    elif grep -qxF -- "$line" "$private/ignore.main"; then
+      echo "lead-integrate: already on main: $(clean <<<"$line")" >&2
+      added_ok=0
+    fi
+  done < "$private/ignore.added"
+  for fp in "${scan_exceptions[@]}"; do
+    [[ -n ${accepted_seen[$fp]:-} ]] || { echo "lead-integrate: the candidate's .gitleaksignore does not add: $(clean <<<"$fp")" >&2; added_ok=0; }
+  done
+  [[ $added_ok == 1 ]] \
+    || die "refused: --accept-scan-exception needs the candidate's own .gitleaksignore to be main's plus exactly the accepted lines (above); main unchanged, nothing pushed"
   for fp in "${scan_exceptions[@]}"; do
     git merge-base --is-ancestor "${fp%%:*}" "$merge" 2>/dev/null && ! git merge-base --is-ancestor "${fp%%:*}" "$base" \
       || die "--accept-scan-exception: ${fp%%:*} is not a commit of the candidate; main unchanged, nothing pushed"

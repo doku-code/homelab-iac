@@ -244,8 +244,12 @@ that the trusted checks passed; it does not prove a hostile candidate harmless. 
    the secret), and the lead's run repeats them in its refusal. **A false positive in the same run**: the worker adds
    the fingerprint line to the candidate's `.gitleaksignore` in a later commit than the finding (CI's own scan reads that
    file after the merge), and the lead, having reviewed the finding, re-runs with `--accept-scan-exception <fingerprint>`
-   (repeatable). It is refused unless the candidate's `.gitleaksignore` is main's plus exactly the accepted lines, none
-   already on main, each naming a commit of the candidate (not of main); then the trusted checks use main's list plus
+   (repeatable). It is refused unless the candidate's `.gitleaksignore` is main's with exactly the accepted lines added (no
+   line of main's removed or changed, no mode or type change: `git diff --raw` and `--numstat`), none already on main,
+   each naming a commit of the candidate (not of main). In every run, with the option or not, a `.gitleaksignore`
+   on main or in the candidate that is not a regular non-executable file (`git ls-tree`: 100644 blob) is refused
+   outright: git shows a link's target string as its text, and CI's scan would follow the link to a file the
+   candidate controls; then the trusted checks use main's list plus
    those lines for this run only, that change of `.gitleaksignore` is not a gate change (no second gate run), and the
    stamp records each line as `scan_exception=`. Any other change of `.gitleaksignore` or `.gitleaks.toml` stays a gate
    change. Each unit:

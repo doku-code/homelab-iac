@@ -1929,12 +1929,49 @@ def check_integration(tmp: Path):
     refusals = [
         (("task/fp", "--accept-scan-exception", "not-a-fingerprint"), "is not a gitleaks fingerprint"),
         (("task/fp", "--accept-scan-exception", fp + "\x1b[2J"), "is not a gitleaks fingerprint"),
-        (("task/fp-extra", "--accept-scan-exception", fp), "  + something-else"),
+        (("task/fp-extra", "--accept-scan-exception", fp), "adds a line that is not an accepted fingerprint: something-else"),
         (("task/fp", "--accept-scan-exception", fp, "--accept-scan-exception", fp.replace(":1", ":2")),
-         f"  - {fp.replace(':1', ':2')}"),
+         f"does not add: {fp.replace(':1', ':2')}"),
         (("task/fp", "--accept-scan-exception", "main-ignore-entry"), "is not a gitleaks fingerprint"),
-        (("task/fp", f"--accept-scan-exception={main_commit}:x:generic-api-key:1"), f"  - {main_commit}:x"),
+        (("task/fp", f"--accept-scan-exception={main_commit}:x:generic-api-key:1"), f"does not add: {main_commit}:x"),
     ]
+    # .gitleaksignore is a regular, non-executable file or nothing, in every run: a link (git shows its target string
+    # as its text; it may hold newlines), an executable or a directory is refused, with or without the option. And the
+    # exception only adds lines: a changed line of main's is refused.
+    def ignore_branch(name, build):
+        git(lead, env, "checkout", "-q", "-b", name, finding_commit)
+        build(lead / ".gitleaksignore")
+        git(lead, env, "add", "-A")
+        git(lead, env, "commit", "-q", "-m", f"chore: {name}")
+        git(lead, env, "checkout", "-q", "main")
+
+    def link(path):
+        path.unlink()
+        target = f"main-ignore-entry\n{fp}"
+        path.symlink_to(target)
+        (lead / target).write_text("main-ignore-entry\ncreds.txt:generic-api-key:1\n")
+
+    def executable(path):
+        path.write_text(f"main-ignore-entry\n{fp}\n")
+        path.chmod(0o755)
+
+    def directory(path):
+        path.unlink()
+        path.mkdir()
+        (path / "x").write_text(f"main-ignore-entry\n{fp}\n")
+
+    def changed_line(path):
+        path.write_text(f"main-ignore-entry-changed\n{fp}\n")
+    for name, build in (("task/fp-link", link), ("task/fp-exec", executable), ("task/fp-dir", directory)):
+        ignore_branch(name, build)
+        for args in (("--accept-scan-exception", fp), ("--accept-gate-change",)):
+            calls = units()
+            rc, out = integrate(lead, env, name, *args)
+            nothing_moved(rc, out, "refused: .gitleaksignore in the candidate is not a regular file (mode 100644)")
+            assert units() == calls, "refused before any unit"
+    ignore_branch("task/fp-changed", changed_line)
+    rc, out = integrate(lead, env, "task/fp-changed", "--accept-scan-exception", fp)
+    nothing_moved(rc, out, "the candidate removes or changes lines of main's .gitleaksignore")
     for args, needle in refusals:
         calls = units()
         rc, out = integrate(lead, env, *args)
