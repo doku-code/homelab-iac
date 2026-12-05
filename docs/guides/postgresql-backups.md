@@ -1,0 +1,289 @@
+---
+id: GUIDE-postgresql-backups
+title: "PostgreSQL backups: pgBackRest into Garage, key custody, restore drill"
+summary: "Native backups of doku-pg with pgBackRest into the Garage bucket doku-pg-backup: design, sizing, key custody and recovery, alerts, the restore drill and the lead's live checklist"
+type: guide
+status: current
+importance: 4
+created: 2026-12-05
+updated: 2026-12-05
+tags: [guide, postgresql, patroni, backup, pgbackrest, garage, recovery]
+topics: [postgresql, pgbackrest, wal-archiving, point-in-time-recovery, key-recovery, restore-drill, garage]
+source_paths: [ansible/roles/pgbackrest, ansible/vars/postgresql-backup.yml, ansible/playbooks/configure-postgresql-backup.yml, ansible/playbooks/restart-postgresql-pending.yml, ansible/playbooks/restore-drill-postgresql.yml, ansible/roles/patroni_postgresql, services/garage/buckets.yaml, services/observability/alerts.yml, services/observability/log-alerts.yml, tests/postgresql-backup.py]
+related: [TASK-070, ADR-015, ADR-023, ADR-024, ADR-004, ADR-012, ARCH-backup-and-recovery, GUIDE-garage, REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro]
+---
+
+# PostgreSQL backups
+
+The shared cluster `doku-pg` (pg-01..03, Patroni, [ADR-015](../decisions/ADR-015-postgresql-runs-on-three-patroni-vms-outside-k3s.md))
+holds the databases of Phase, Authentik, Vaultwarden, NetBox, Windmill, Grafana, Plane, the wiki and the media tools.
+This page is how they are backed up natively (application-consistent, point in time), where the key lives, how a
+restore is proven, and the steps the lead runs. Where it sits among the other backups: [backup and recovery](../architecture/backup-and-recovery.md).
+Tool reference: [pgBackRest 2.60 on Garage](../reference/external/pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro.md).
+
+## Design
+
+| Question | Answer |
+|---|---|
+| Tool | **pgBackRest 2.60.1** (`2.60.1-1.pgdg13+1`, the PostgreSQL project's `trixie-pgdg` repository the members already use; Debian 13's own 2.55.1 predates PostgreSQL 18 support) |
+| Where it runs | on every member (role `pgbackrest`, `make postgresql-backup-configure`); the daily timer acts only on the member that is primary when it fires, so it works the same after a failover |
+| Repository | Garage bucket `doku-pg-backup`, path `/doku-pg`, through `https://s3.doku-lab.net` (the edge pair; the name pinned in `/etc/hosts`, no DNS needed) |
+| What is copied | the whole cluster as files (every database, roles, settings) and every WAL segment: physical, application-consistent (the backup is made consistent by its WAL) |
+| Schedule | full on Sunday, differential the other days, 04:15 (after PBS's 01:30 and 03:00 jobs); WAL continuously, at least every 15 minutes while anything is written (`archive_timeout`) |
+| Retention | two full backups and everything between them: restore to any point of the last 7 to 14 days |
+| Encryption | AES-256-CBC by pgBackRest on the member, before anything leaves it; Garage holds ciphertext only |
+| Load | one process, zstd level 3, no forced checkpoint, `Nice=10`, idle I/O class; on the primary (see *Why on the primary*) |
+
+**Why pgBackRest rather than a scheduled `pg_dump`.** A dump is one consistent copy per database per run: what was
+written since the last one is lost, a 24-hour gap at a daily schedule, and a restore replays SQL (slow, and roles and
+settings come from a separate `pg_dumpall --globals-only`). pgBackRest gives point-in-time recovery from continuous WAL
+archiving (loss bounded to 15 minutes here), differential backups (a week of daily copies costs about one full),
+client-side encryption, retention that expires backup and WAL together, verification of every file's checksum, and
+an S3 repository natively. WAL-G offers much of the same; pgBackRest is the one Patroni's documentation pairs with,
+packaged by the PostgreSQL project for this Debian release, with restore options (`--archive-mode=off`) the drill needs.
+
+**Why on the primary, not a standby.** `backup-standby` needs pgBackRest on one host to drive the others over its own
+SSH or TLS protocol: a new network path between the members, keys or certificates, and firewall rules. The load it
+would save is small here (a few GiB, at night, one process at idle priority). A follow-up can add it if the backups
+ever weigh on the primary.
+
+**What changes on the members, said explicitly:**
+
+- **No change** to `pg_hba`, replication, users, the members' firewall (it filters input only; pgBackRest connects out to
+  `192.168.0.21:443`) or the workstation's access. No root SSH: every target uses the access of `make
+  postgresql-configure` (the OpenTofu inventory of `terraform/stacks/postgresql`, SSH as the members' administrator,
+  key-only, sudo).
+- **Cluster-wide settings** (Patroni, `ansible/vars/postgresql-backup.yml` switch `postgresql_wal_archive`):
+  `archive_mode=on`, `archive_command=pgbackrest --stanza=doku-pg archive-push %p`, `archive_timeout=900`.
+- **A restart of every member**, once, for `archive_mode` (a postmaster setting): `make postgresql-restart-pending`,
+  standbys first, the primary last and in place. Every application loses its connections for the seconds PostgreSQL
+  takes to stop and start. This is the operator's approval (a restart of the shared database), not covered by the
+  backup authorization.
+- **One small database**, `backup_marker`, created by the first scheduled backup, closed to every role but the
+  superuser (`REVOKE ALL … FROM PUBLIC`; `pg_hba` admits each application to its own database only). Each backup writes
+  one row (a random nonce) just before it starts; the drill finds that row in the restored copy.
+
+## Sizing
+
+Garage's data quota is 120 GiB, shared by every bucket. `doku-pg-backup` gets a **40 GiB** quota (Garage refuses
+writes beyond it, so a runaway repository cannot take Plane's space). With
+
+- `D` the databases' total size, `c` the compressed fraction (zstd level 3 on PostgreSQL pages: about 0.25 to 0.4),
+- `d` the fraction of `D` changed per day (a differential holds all changes since the full),
+- `W` the WAL written per day, `w` its compressed fraction (segments ended early by `archive_timeout` are mostly
+  zeros and compress to almost nothing),
+
+the repository at its largest (the third full written, before the oldest is expired) is about
+
+```
+peak = 3·c·D  +  2·(1+2+…+6)·d·c·D  +  15·w·W  =  3cD + 42dcD + 15wW
+```
+
+and must stay under 80 % of the quota (32 GiB), with the bucket's own alert margin. Example: `D` = 5 GiB, `c` = 0.35,
+`d` = 2 %, `W` = 2 GiB/day, `w` = 0.25 → 5.3 + 1.5 + 7.5 = **14.3 GiB**. The real numbers come from the cluster
+(read-only, no secret):
+
+```sh
+make postgresql-backup-size
+#   prints per member: <database_bytes>|<wal_bytes since reset>|<seconds since reset>; W = wal_bytes / seconds · 86400
+```
+
+and after the first week from `make postgresql-backup-info` (each backup's repository size, the WAL range) or the
+metrics `pgbackrest_backup_last_repository_bytes`. If `peak` exceeds 32 GiB: first `pgbackrest_retention_full: 1`
+(6 to 7 days of recovery, a third less), then a larger quota in `services/garage/buckets.yaml` at the expense of the
+other consumers (record the arithmetic in TASK-070).
+
+## Key custody and recovery
+
+What a restore needs: the passphrase `PG_BACKUP_CIPHER_PASS`, the read-only key `doku-pg-backup-read`, Garage, and
+this repository. Where each lives:
+
+| Item | Where | Depends on |
+|---|---|---|
+| Passphrase and the members' write key, in use | each member, `/etc/pgbackrest/conf.d/secrets.conf` (0640 root:postgres) | the cluster |
+| Store copy | Phase `/postgresql` (`PG_BACKUP_CIPHER_PASS`, `DOKU_PG_BACKUP_*`, `DOKU_PG_BACKUP_READ_*`) | Phase, **whose own database is in these backups**: never the only copy |
+| Bundle copy | the recovery bundle: `/postgresql` is a bootstrap path (`doku-secrets.toml`), age-encrypted, off the machine | the age identity only |
+| Paper copy of the passphrase (recommended) | printed once by the operator from the bundle, kept apart from the age identity | nothing here |
+| Image copies | PBS's backups of pg-01..03 hold `secrets.conf` (encrypted with PBS's own key, ADR-024) | PBS and its key |
+
+So recovering the key needs neither Phase, nor PBS, nor Garage, nor the cluster: the bundle (or the paper) does,
+as [ADR-024](../decisions/ADR-024-backups-go-to-proxmox-backup-server-on-truenas-without-clien.md) set out for PBS and
+[ADR-004](../decisions/ADR-004-secrets-phase-runtime-sops-bootstrap.md) for bootstrap secrets. The passphrase cannot be
+changed for an existing repository: a lost passphrase loses every backup, and a new one means a new repository and a
+new full backup.
+
+**Blocker until it is done** (the handoff's open item): the operator has not yet opened the recovery bundle once and
+kept a copy outside the homelab. Until then the bundle on the workstation (VM 100, itself in PBS) is the only
+independent copy, and the drill's key-recovery run (checklist step 13) cannot be called independent. The backups are
+still worth taking meanwhile (they need the bundle or Phase, not the cluster), but TASK-070's third criterion stays
+open.
+
+**How recovery is verified.** The restore drill is run a second time with the recovery bundle as the active store
+(`.local/secret-store` = `recovery`, the handoff's procedure): it restores only if the bundle's passphrase and read key
+are the right ones. Repeat it after every bundle export and at least quarterly.
+
+## Monitoring
+
+`pgbackrest-run metrics` (timer every 10 minutes, on every member) writes `/var/lib/pgbackrest-metrics/pgbackrest.prom`;
+Alloy's textfile collector on the members (`alloy_agent_textfile_directory`, `make observability-agents`) sends it with
+the host's series (`job="node"`). Rules in `services/observability/alerts.yml`, group `postgresql-backups`, all over the
+newest value of the three members (a failover changes nothing):
+
+| Alert | Fires when |
+|---|---|
+| `PostgreSQLBackupTooOld` | the newest backup ended more than 36 hours ago |
+| `PostgreSQLBackupNeverCompleted` | the repository is readable and has held no backup for 36 hours |
+| `PostgreSQLBackupRepositoryUnreadable` | no member can read the repository for an hour (Garage, key, passphrase) |
+| `PostgreSQLWALArchiveFailing` (critical) | the primary's last archive attempt failed, for 15 minutes |
+| `PostgreSQLWALArchiveStale` | nothing archived for two hours |
+| `PostgreSQLBackupUnobserved` | no member reports for an hour (timer, Alloy, the textfile collector) |
+
+A failed run is a log alert (`services/observability/log-alerts.yml`, Loki's ruler): `PostgreSQLBackupFailed` on
+`pgbackrest-run: backup FAILED: <reason>` (printed for every failure, an unexpected error too) or systemd's
+`pgbackrest-backup@….service: Failed with result` (a run killed by its timeout). Detail: `journalctl -u
+'pgbackrest-backup@*'` and `/var/log/pgbackrest/` on the primary.
+
+## Restore drill
+
+`make postgresql-restore-drill` restores the newest backup into **one disposable VM of the existing workflow**
+([disposable VM](disposable-vm.md), lab-disp-01..04 on pve-lab; size `medium` for 16 GB of disk), never into the
+cluster:
+
+1. On the primary, read only: `pgbackrest info` (the newest good backup) and, in a read-only transaction, the marker row
+   written just before that backup began.
+2. On the VM: PostgreSQL 18 and pgBackRest of the members' versions, the repository with the **read-only key**
+   (`doku-pg-backup-read`: the drill cannot write to or remove anything from the bucket), `restore --type=immediate
+   --archive-mode=off` at the members' data path, started on a local socket only (no TCP listener, archiving off).
+3. Proof: the restored marker row equals the primary's (id and nonce), and every database opens and its catalog and
+   table statistics are read; the result line is `restore drill passed: backup <label> (<type>), marker <id:nonce>, <n>
+   databases read`.
+4. Always, pass or fail: PostgreSQL stopped, the data directory, the passphrase and the key removed from the VM;
+   `make disposable-vm-down` removes the VM.
+
+**Point in time**: `POSTGRESQL_RESTORE_TARGET="2026-12-06 10:00:00+00"` restores to that time (`--type=time`) and
+expects the newest marker written before it: it proves WAL replay as well. Cost: nothing beyond the WAL archive the
+backups already need, so it is in.
+
+Not built here (follow-ups in the [matrix's document](../architecture/backup-and-recovery.md#follow-up-tasks)): restoring
+the whole cluster in place (Patroni's custom bootstrap from pgBackRest), and restoring one database into production
+(restore to a disposable VM, `pg_dump` the database there, `pg_restore` into the cluster).
+
+## After a major-version upgrade
+
+`make postgresql-upgrade` makes a new database system: archive-push fails until the stanza knows it. Right after the
+upgrade: `pgbackrest --stanza=doku-pg stanza-upgrade` on the primary (as `postgres`), then `make postgresql-backup-now
+POSTGRESQL_BACKUP_NOW_APPROVED=yes` (a full). Until then `PostgreSQLWALArchiveFailing` fires and WAL waits in the spool
+(at most 4 GiB, then it is dropped and the old backups stay restorable with the old version only). The pgBackRest
+version must support the new major version before the upgrade.
+
+## Limits
+
+- **One disk.** Garage's data is on the USB disk `backup-pool`, the same disk as PBS's datastore: not resilient, not
+  3-2-1. The live data is on the Proxmox hosts' NVMe, the backups on the NAS: two devices, one house. A copy outside
+  `backup-pool` (pgBackRest supports a second repository, `repo2`, with its own retention) is follow-up work.
+- **The members' key can delete.** Garage has no object lock and pgBackRest expires its own backups, so the write key
+  has delete rights: a compromised member can remove the repository. PBS's images of the members and a second
+  repository are the defences.
+- **Garage down** stops backups and WAL archiving; PostgreSQL keeps running. WAL waits in the spool up to 4 GiB, then
+  is dropped (the point-in-time chain has a gap until the next full backup); `PostgreSQLWALArchiveFailing` fires within
+  15 minutes.
+
+## Live checklist (the lead)
+
+Offline first, every time: `make postgresql-backup-check postgresql-check garage-buckets-check`. Steps 9 and 13 need
+the operator (marked); everything else is the backup authorization of TASK-070.
+
+```sh
+# 1. Sizing (read only). Record D, W and the formula's result in TASK-070; adjust the quota first if peak > 32 GiB.
+make postgresql-backup-size
+#    prints three lines like "pg-01 | CHANGED | rc=0 >>" then "<database_bytes>|<wal_bytes>|<seconds>"
+
+# 2. The bucket, its two keys and its quota.
+scripts/secrets.py run /garage -- make garage-buckets-plan
+#    prints: "key doku-pg-backup: would create; its secret goes to /postgresql as DOKU_PG_BACKUP_ACCESS_KEY_ID …",
+#    the same for doku-pg-backup-read, "bucket doku-pg-backup: would create", two grants,
+#    "bucket doku-pg-backup: would set its size quota to 40.0 GiB (42949672960 bytes; now none)"; nothing else
+scripts/secrets.py run /garage -- make garage-buckets-apply GARAGE_APPLY_APPROVED=yes
+#    prints the same as done, then "after apply:" and "Garage matches services/garage/buckets.yaml"
+
+# 3. The passphrase (made once, never printed).
+make postgresql-backup-secrets POSTGRESQL_BACKUP_SECRETS_APPROVED=yes
+
+# 4. The bundle with the new values of /postgresql; copy it off the machine (OPERATOR: the copy outside the homelab,
+#    and the paper copy of the passphrase if wanted).
+scripts/secrets.py recovery-export
+
+# 5. pgBackRest on the members, check mode first: package, files, units "changed"; stanza-create skipped; no failure.
+scripts/secrets.py run /postgresql -- make postgresql-backup-configure POSTGRESQL_BACKUP_CONFIGURE_APPROVED=yes POSTGRESQL_BACKUP_CONFIGURE_ARGS=--check
+scripts/secrets.py run /postgresql -- make postgresql-backup-configure POSTGRESQL_BACKUP_CONFIGURE_APPROVED=yes
+#    recap failed=0 on pg-01..03; "Create or check the stanza" changed on the primary only
+make postgresql-backup-info
+#    each member: "stanza: doku-pg", "status: error (no valid backups)" — expected before the first backup
+
+# 6. Metrics and alerts: the textfile collector on the members, then the rules.
+scripts/secrets.py run /switch /garage -- make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes OBS_ANSIBLE_ARGS="--limit postgresql --check"
+scripts/secrets.py run /switch /garage -- make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes OBS_ANSIBLE_ARGS="--limit postgresql"
+scripts/secrets.py run / /monitoring /postgresql /authentik -- make observability-configure OBSERVABILITY_CONFIGURE_APPROVED=yes
+#    in Grafana (Explore, VictoriaMetrics): pgbackrest_info_success{instance=~"pg-0."} is 1 on three members
+
+# 7. The switch: commit postgresql_wal_archive: "pgbackrest" in ansible/vars/postgresql-backup.yml (the Patroni role
+#    refuses it on a member without step 5). Check mode, then the settings (a reload; nothing restarts):
+scripts/secrets.py run /postgresql -- make postgresql-configure POSTGRESQL_CONFIGURE_APPROVED=yes POSTGRESQL_CONFIGURE_ARGS=--check
+scripts/secrets.py run /postgresql -- make postgresql-configure POSTGRESQL_CONFIGURE_APPROVED=yes
+#    diff of /etc/patroni/dcs.yml: archive_command, archive_mode "on", archive_timeout 900; "Apply the cluster-wide
+#    Patroni settings" changed once
+make postgresql-status
+#    the three members with "Pending restart: *"
+
+# 8. Nothing archives yet (archive_mode is still off): no alert expected besides PostgreSQLBackupNeverCompleted later.
+
+# 9. OPERATOR'S APPROVAL: the restart of the shared database (seconds of interruption for every application).
+make postgresql-restart-pending POSTGRESQL_RESTART_APPROVED=yes
+#    standbys restarted one at a time, each streaming again, then the primary; "Require that nothing is pending any
+#    more" ok. make postgresql-status: no pending restart, same leader, lag 0
+
+# 10. Archiving end to end and the daily timer.
+scripts/secrets.py run /postgresql -- make postgresql-backup-configure POSTGRESQL_BACKUP_CONFIGURE_APPROVED=yes
+#    "Check archiving end to end" ok on the primary; "Schedule the daily backup" changed
+
+# 11. The first full backup (minutes; the primary's load stays at idle priority).
+make postgresql-backup-now POSTGRESQL_BACKUP_NOW_APPROVED=yes
+#    the primary's journal: "pgbackrest-run: backup succeeded (type full, marker 1, <n> s)"; the others: "not the primary"
+make postgresql-backup-info
+#    "status: ok", one full backup, its database and repository sizes, a WAL range: record them in TASK-070
+
+# 12. The restore drill into a disposable VM, then the point-in-time variant.
+make disposable-vm-up DISPOSABLE_VM_APPROVED=yes DISPOSABLE_OWNER=lead DISPOSABLE_SIZE=medium DISPOSABLE_TTL=24h
+#    JSON with "name": "lab-disp-0N", "status": "ok"
+scripts/secrets.py run /postgresql -- make postgresql-restore-drill POSTGRESQL_RESTORE_DRILL_APPROVED=yes DISPOSABLE_NAME=lab-disp-0N
+#    "restore drill passed: backup <label> (full), marker 1:<nonce>, <n> databases read"; the clean-up tasks ok
+make postgresql-backup-now POSTGRESQL_BACKUP_NOW_APPROVED=yes POSTGRESQL_BACKUP_TYPE=diff   # marker 2
+#    wait two minutes, note the time T (UTC), then:
+scripts/secrets.py run /postgresql -- make postgresql-restore-drill POSTGRESQL_RESTORE_DRILL_APPROVED=yes DISPOSABLE_NAME=lab-disp-0N POSTGRESQL_RESTORE_TARGET="<T>+00"
+#    "restore drill passed: …, marker 2:<nonce>, …" (the newest marker before T, reached by WAL replay)
+
+# 13. OPERATOR (the bundle's copy outside the homelab exists): the key-recovery run, with the bundle as the store.
+#     .local/secret-store = recovery (the handoff's procedure), SECRET_STORE unset; then
+scripts/secrets.py run /postgresql -- make postgresql-restore-drill POSTGRESQL_RESTORE_DRILL_APPROVED=yes DISPOSABLE_NAME=lab-disp-0N
+#    the same "restore drill passed" line: the bundle's passphrase and read key restore. Select phase again.
+make disposable-vm-down DISPOSABLE_VM_APPROVED=yes DISPOSABLE_NAME=lab-disp-0N
+
+# 14. Alerts reach Discord: a failed run on purpose (an unknown type fails on the primary, after nothing was written).
+.venv/bin/ansible postgresql -i .local/postgresql-inventory.json -b -m ansible.builtin.command -a "systemctl start pgbackrest-backup@induced.service"
+#    the primary: non-zero exit and "pgbackrest-run: backup FAILED: unknown backup type 'induced'";
+#    PostgreSQLBackupFailed (instance pg-0N) in Discord within ~15 minutes, resolved after
+```
+
+Record each step's output in TASK-070 (evidence), with the sizes of step 11 and the drill lines of steps 12 and 13.
+
+## Rollback
+
+- **Before step 9** (archiving not in effect): `make postgresql-backup-configure` with the switch "off" leaves the
+  backup timer stopped; the members keep pgBackRest installed, which costs nothing. Nothing of PostgreSQL changed.
+- **After step 9**: commit `postgresql_wal_archive: "retiring"`, `make postgresql-configure` (archive_command becomes
+  `/bin/true` at once: no WAL piles up), `make postgresql-backup-configure` (the timer stops), then, with the operator's
+  approval, `make postgresql-restart-pending` (archive_mode off); then commit `"off"` and `make postgresql-configure`
+  once more. Never straight from "pgbackrest" to "off" (`ansible/vars/postgresql-backup.yml` says why).
+- **Garage**: the bucket and keys stay (`garage-buckets.py` never deletes); removing them is a manual step in the
+  [Garage guide](garage.md).
+- **The marker database** stays (a few kB); `DROP DATABASE backup_marker` by hand if the backups are retired for good.

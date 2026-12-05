@@ -1,0 +1,128 @@
+---
+id: REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro
+title: "pgBackRest 2.60: S3 repository on Garage, encryption and Patroni"
+summary: "pgBackRest 2.60.1 (trixie-pgdg) for PostgreSQL 18 under Patroni: package, S3 calls Garage v2.6.0 serves, client-side encryption, settings and restore options"
+type: cli-reference
+status: current
+importance: 3
+technology: pgBackRest (PostgreSQL backup and restore), Garage S3 API, Patroni
+version: "pgBackRest 2.60.1-1.pgdg13+1 (apt.postgresql.org trixie-pgdg); PostgreSQL 18; Garage v2.6.0"
+source: https://pgbackrest.org/configuration.html
+source_authority: official
+verified: 2026-12-05
+created: 2026-12-05
+updated: 2026-12-05
+tags: [reference, external, cli, pgbackrest, postgresql, garage, s3, backup]
+related_tasks: [TASK-070]
+related_milestones: [M023]
+related_implementations: [ansible/roles/pgbackrest, ansible/playbooks/restore-drill-postgresql.yml, ansible/vars/postgresql-backup.yml]
+---
+
+<!--
+CLI reference: commands, flags and output formats of an external tool the project drives.
+Label statements: [verified: source], [observed: project], [inferred], [unverified].
+-->
+
+# pgBackRest 2.60: S3 repository on Garage, encryption and Patroni
+
+## Purpose
+
+How the role `pgbackrest` and the restore drill use pgBackRest ([guide](../../guides/postgresql-backups.md)). Sources
+read 2026-12-05: pgbackrest.org `configuration.html` and `command.html` (current release), the package indexes of
+`apt.postgresql.org` (`dists/trixie-pgdg/main/binary-amd64/Packages.gz`) and of Debian 13.8 (`deb.debian.org`, trixie
+main), Garage's `doc/book/reference-manual/s3-compatibility.md` and `doc/api/garage-admin-v2.json` at tag `v2.6.0`.
+
+## Package
+
+| Source | Version | Note |
+|---|---|---|
+| apt.postgresql.org `trixie-pgdg` | `2.60.1-1.pgdg13+1` (also 2.60.0, 2.59.3) | depends on `postgresql-common`, `libpq5`, `libssh2-1t64`, `libzstd1`, `libsystemd0` [verified: Packages index] |
+| Debian 13 `trixie` main | `2.55.1-1` | predates PostgreSQL 18 support (added in 2.56) [verified: Packages index; inferred: release notes] |
+
+The members already have the PGDG source and its key (`ansible/roles/patroni_postgresql/tasks/packages.yml`); its pin
+gives the repository priority 100, so the role installs the exact version (`pgbackrest=2.60.1-1.pgdg13+1`). [observed: project]
+
+## Commands
+
+| Command | Purpose | Notes |
+|---|---|---|
+| `pgbackrest --stanza=doku-pg stanza-create` | creates the repository's stanza; on a later run checks it against the cluster | needs the local socket; idempotent; refuses a stanza of another system id [verified: command.html] |
+| `pgbackrest --stanza=doku-pg check` | forces a WAL switch and waits for the segment in the repository | proves archive_command end to end [verified: command.html] |
+| `pgbackrest --stanza=doku-pg --type=full\|diff backup` | a backup; a diff with no full in the repository becomes a full | `expire-auto` (default on) expires after a successful backup [verified: configuration.html] |
+| `pgbackrest --stanza=doku-pg archive-push %p` | PostgreSQL's `archive_command` | with `archive-async=y` segments go through `spool-path` [verified: configuration.html] |
+| `pgbackrest --stanza=doku-pg --output=json info` | the repository: stanzas, backups, WAL range | `text` or `json` [verified: command.html] |
+| `pgbackrest --stanza=doku-pg restore` | restore into `pg1-path` | options below [verified: command.html] |
+
+Restore options the drill uses [verified: command.html]:
+
+- `--set=<label>`: the backup to restore (default the newest).
+- `--type=immediate`: recover only until the database is consistent (the end of that backup); `--type=time
+  --target="<timestamp>"`: point in time.
+- `--target-action=promote`: open the database when the target is reached (with `hot_standby=on` it controls the action).
+- `--archive-mode=off`: write `archive_mode=off` into the restored cluster, "useful when the cluster must be promoted to
+  do some work but is not intended to become the new primary … not a good idea to push WAL from the cluster into the
+  repository".
+
+`info --output=json` is a list of stanzas; each has `name`, `status.code` (0 ok), and `backup[]` with `label`, `type`
+(`full`/`diff`/`incr`), `timestamp.start`/`timestamp.stop` (epoch seconds), `info.size` (database bytes),
+`info.repository.size`/`.delta`, and `error` (true when the backup found page checksum errors). [inferred: user guide and
+command reference describe the fields; the script reads them defensively; confirm against the first real output]
+
+## Usage example
+
+```sh
+sudo -u postgres pgbackrest --stanza=doku-pg --output=json info      # the repository, read only
+sudo -u postgres pgbackrest --stanza=doku-pg --set=<label> --type=immediate --target-action=promote --archive-mode=off restore
+```
+
+## Settings used (`/etc/pgbackrest/pgbackrest.conf`)
+
+| Option | Value | Why [source] |
+|---|---|---|
+| `repo1-type`, `repo1-s3-endpoint`, `-bucket`, `-region` | `s3`, `s3.doku-lab.net`, `doku-pg-backup`, `garage` | Garage behind the edge pair [verified: configuration.html] |
+| `repo1-s3-uri-style` | `path` | "Connect to endpoint host and prepend bucket to URIs" (default `host` needs a wildcard name Garage does not have here) [verified: configuration.html] |
+| `repo1-s3-key`, `repo1-s3-key-secret` | in `conf.d/secrets.conf` | `config-include-path` defaults to `/etc/pgbackrest/conf.d` [verified: configuration.html] |
+| `repo1-cipher-type`, `repo1-cipher-pass` | `aes-256-cbc`, passphrase from `/postgresql` | "encryption is always performed client-side even if the repository type (e.g. S3) supports encryption" [verified: configuration.html] |
+| `repo1-retention-full-type`, `repo1-retention-full` | `count`, `2` | WAL older than the oldest kept full is expired with it (`repo1-retention-archive` defaults to the full retention) [verified: configuration.html] |
+| `repo1-bundle`, `repo1-block` | `y` | block incremental needs bundling first [verified: configuration.html] |
+| `backup-standby` | `n` | `y`/`prefer` need "both the primary and standby hosts be configured", i.e. pgBackRest's SSH or TLS protocol between members: a new network path, not built [verified: configuration.html] |
+| `process-max`, `start-fast`, `compress-type`/`-level` | `1`, `n`, `zst`/`3` | load spread on the primary [verified: configuration.html] |
+| `archive-async`, `spool-path`, `archive-push-queue-max` | `y`, `/var/spool/pgbackrest`, `4GiB` | beyond the queue size pgBackRest drops WAL instead of filling pg_wal [verified: configuration.html] |
+
+## Garage v2.6.0 against what pgBackRest calls
+
+pgBackRest's S3 driver lists with ListObjectsV2, writes with PutObject and multipart uploads, reads with GetObject and
+HeadObject, removes with DeleteObject/DeleteObjects. [inferred: the calls an S3 repository needs; pgBackRest's source
+not read] Garage implements every one of them (ListObjectsV2, PutObject, GetObject, HeadObject, DeleteObject,
+DeleteObjects, CreateMultipartUpload, UploadPart, CompleteMultipartUpload, AbortMultipartUpload,
+ListMultipartUploads). It has no bucket versioning and no object lock. [verified: s3-compatibility.md v2.6.0]
+
+Bucket quotas (`scripts/garage-buckets.py`): `POST /v2/UpdateBucket?id=<id>` with `{"quotas": {"maxSize", "maxObjects"}}`;
+"new values of maxSize and maxObjects must both be specified, or set to null … An absent value will be considered the
+same as a null"; `GetBucketInfo` returns `quotas`. [verified: garage-admin-v2.json v2.6.0]
+
+## Patroni
+
+- `archive_mode` is a postmaster setting: changed in Patroni's cluster-wide settings it marks every member "pending
+  restart"; nothing restarts by itself. `archive_command` and `archive_timeout` take effect on reload. [verified:
+  PostgreSQL 18 documentation, server configuration "WAL / Archiving"; inferred: Patroni's pending-restart flag]
+- `patronictl -c /etc/patroni/config.yml restart <scope> <member> --pending --force` restarts one member. [inferred:
+  patronictl help; first use is the lead's]
+- With `archive_mode=on` only the primary archives (a standby with `on`, not `always`, does not); after a failover the new
+  primary archives with the same stanza. [verified: PostgreSQL documentation, continuous archiving]
+
+## Known limitations
+
+- Garage has no object lock: the members' key can delete (pgBackRest expires its own backups). A compromised member can
+  remove the repository; PBS's image of the members and a later second copy are the defences.
+- `repo1-cipher-pass` cannot be changed for an existing repository: a new passphrase means a new repository (stanza in
+  a new path) and a new full backup. [inferred: the passphrase encrypts the repository's info files]
+- A restore needs the pgBackRest version that wrote the repository or a newer one. [inferred]
+
+## Verification
+
+| Date | Method | Result |
+|------|--------|--------|
+| 2026-12-05 | package indexes of apt.postgresql.org trixie-pgdg and Debian trixie read | 2.60.1-1.pgdg13+1 and 2.55.1-1 |
+| 2026-12-05 | configuration.html, command.html, Garage s3-compatibility.md and admin OpenAPI at v2.6.0 read | options and endpoints as above |
+| — | first live run (lead's checklist) | not verified: `stanza-create` and `check` output, the `info` JSON fields |

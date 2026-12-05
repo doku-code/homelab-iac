@@ -122,7 +122,9 @@ so it can never fall back to its public example keys. `make plane-check` runs th
 
 ## Backups
 
-Nothing is backed up automatically yet (database backups are M012, the backup initiative TASK-070). `make
+Nothing is backed up automatically yet. The database's backups are designed (pgBackRest of the whole shared cluster
+into Garage, [PostgreSQL backups](postgresql-backups.md), TASK-070, not deployed); what covers the attachments, and
+when: [backup and recovery](../architecture/backup-and-recovery.md). `make
 plane-export` (below, [Export and backup](#export-and-backup)) writes a readable record of the work items; it is
 not a backup. What to keep:
 

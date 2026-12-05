@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 4
 created: 2026-11-27
-updated: 2026-11-27
+updated: 2026-12-05
 last_verified: 2026-11-27
 tags: [guide, postgresql, patroni, upgrade]
 topics: [postgresql, patroni, etcd, pg_upgrade]
@@ -60,6 +60,10 @@ flowchart TD
 - The upgraded cluster has a new identifier, so Patroni's keys (leader, members, history) are removed from etcd;
   the cluster-wide settings (`config`) stay.
 - The leader starts first and alone. A standby started first would create a new, empty cluster.
+- With the backups' WAL archiving on (`postgresql_wal_archive: "pgbackrest"`, TASK-070), the new system needs
+  `pgbackrest --stanza=doku-pg stanza-upgrade` on the leader and a full backup right after: until then WAL archiving
+  fails and `PostgreSQLWALArchiveFailing` fires ([PostgreSQL backups](postgresql-backups.md#after-a-major-version-upgrade)).
+  The upgrade's own dump stays the way back.
 
 ## What it leaves behind
 
