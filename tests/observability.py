@@ -133,43 +133,6 @@ def truenas(cluster, rules):
     assert (OBS / "dashboards/truenas.json").is_file()
 
 
-def backups(infra, rules):
-    """Proxmox Backup Server (TASK-066): its exporter scraped from this VM, and every backup alert asks only for what is kept."""
-    assert '{"__address__" = "192.168.0.15:10019", "instance" = "pbs"}' in infra and 'job_name        = "pbs"' in infra
-    keep = re.search(r'prometheus.relabel "pbs".*?regex\s*=\s*"([^"]+)"', infra, re.S).group(1)
-    backup_rules = {r["alert"]: r for r in rules if r["alert"].startswith("PBS")}
-    assert set(backup_rules) == {"PBSDown", "PBSDatastoreAbove80", "PBSDatastoreAbove90", "PBSBackupMissing",
-                                 "PBSWeeklyBackupMissing", "PBSJobFailed"}, sorted(backup_rules)
-    for rule in backup_rules.values():
-        for metric in re.findall(r"\bpbs_[a-z_]+", rule["expr"]):
-            assert re.fullmatch(keep, metric), f"{rule['alert']}: {metric} is dropped by the PBS allow-list"
-        assert 'job="pbs"' in rule["expr"], rule["alert"]
-    assert "> 0.8" in backup_rules["PBSDatastoreAbove80"]["expr"] and "> 0.9" in backup_rules["PBSDatastoreAbove90"]["expr"]
-    assert backup_rules["PBSDatastoreAbove90"]["labels"]["severity"] == "critical"
-    # The weekly k3s job (its own namespace) is not late after a day; the restore test's namespace is never late. The
-    # rules select by namespace, so every weekly job writes to the k3s namespace and every daily job to another.
-    declaration = yaml.safe_load((ROOT / "services/pbs/backup-jobs.yaml").read_text())
-    namespaces = {s["id"]: s["namespace"] for s in declaration.get("storages", [])}
-    namespaces[declaration["storage"]["id"]] = declaration["client"]
-    daily_ns = re.search(r'namespace!~"([^"]+)"', backup_rules["PBSBackupMissing"]["expr"]).group(1)
-    weekly_ns = re.search(r'namespace=~"([^"]+)"', backup_rules["PBSWeeklyBackupMissing"]["expr"]).group(1)
-    for job in declaration["jobs"]:
-        namespace = namespaces[job.get("storage", declaration["storage"]["id"])]
-        weekly = not job["schedule"][0].isdigit()
-        assert bool(re.fullmatch(weekly_ns, namespace)) == weekly and bool(re.fullmatch(daily_ns, namespace)) == weekly, (job["id"], namespace)
-    weekly_guests = {g["vmid"] for job in declaration["jobs"] if not job["schedule"][0].isdigit() for g in job["guests"]}
-    assert weekly_guests == {310, 311, 312} and "vm_id" not in backup_rules["PBSBackupMissing"]["expr"]
-    restore_ns = declaration["restore_test_storage"]["namespace"]
-    assert re.fullmatch(daily_ns, restore_ns) and not re.fullmatch(weekly_ns, restore_ns), restore_ns
-    # Failed vzdump runs: Loki's ruler on the journal the Proxmox hosts already ship; no host posts to Alertmanager.
-    log_rules = {r["alert"]: r for g in yaml.safe_load((ROOT / "services/observability/log-alerts.yml").read_text())["groups"] for r in g["rules"]}
-    failed = log_rules["ProxmoxBackupFailed"]["expr"]
-    assert '{job="journal"}' in failed and "count_over_time" in failed
-    pattern = re.search(r'\|~ "([^"]+)"', failed).group(1)
-    for line in ("ERROR: Backup of VM 100 failed - VM is locked (backup)", "ERROR: Backup job failed - storage 'pbs' is not online"):
-        assert re.search(pattern, line), line
-    for line in ("INFO: Backup of VM 100 finished", "INFO: Backup job finished successfully", "INFO: Backup job finished with errors"):
-        assert not re.search(pattern, line), line
 def garage(infra, rules):
     """Garage (TASK-068), outside k3s: scraped on its admin port from the observability VM, probed on /health, and the
     alerts ask only for what the keep-list lets through."""
@@ -312,7 +275,6 @@ def main():
     truenas(cluster, rules)
     pfsense(infra)
     ci_runners(infra)
-    backups(infra, rules)
     garage(infra, rules)
     assert set(re.findall(r'scrape_interval\s*=\s*"(\w+)"', cluster)) == {"60s"}
     assert set(re.findall(r'scrape_interval\s*=\s*"(\w+)"', infra)) == {"60s", "15s"}, "the switch is read more often: its byte counters are 32-bit"

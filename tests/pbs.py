@@ -1797,6 +1797,50 @@ def alert_check():
             signals.signal(number, handler)
 
 
+def alerts():
+    """The exporter scraped from the observability VM, and every backup alert asks only for what is kept and selects the
+    declared namespaces. Moved from tests/observability.py, which needs helm: this part needs nothing but the files, so
+    Validate runs it with the rest of this file."""
+    infra = (ROOT / "services/observability/infrastructure.alloy").read_text()
+    rules = [rule for group in yaml.safe_load((ROOT / "services/observability/alerts.yml").read_text())["groups"] for rule in group["rules"]]
+    assert '{"__address__" = "192.168.0.15:10019", "instance" = "pbs"}' in infra and 'job_name        = "pbs"' in infra
+    keep = re.search(r'prometheus.relabel "pbs".*?regex\s*=\s*"([^"]+)"', infra, re.S).group(1)
+    backup_rules = {r["alert"]: r for r in rules if r["alert"].startswith("PBS")}
+    assert set(backup_rules) == {"PBSDown", "PBSDatastoreAbove80", "PBSDatastoreAbove90", "PBSBackupMissing",
+                                 "PBSWeeklyBackupMissing", "PBSJobFailed"}, sorted(backup_rules)
+    for rule in backup_rules.values():
+        for metric in re.findall(r"\bpbs_[a-z_]+", rule["expr"]):
+            assert re.fullmatch(keep, metric), f"{rule['alert']}: {metric} is dropped by the PBS allow-list"
+        assert 'job="pbs"' in rule["expr"], rule["alert"]
+    assert "> 0.8" in backup_rules["PBSDatastoreAbove80"]["expr"] and "> 0.9" in backup_rules["PBSDatastoreAbove90"]["expr"]
+    assert backup_rules["PBSDatastoreAbove90"]["labels"]["severity"] == "critical"
+    # The weekly k3s job (its own namespace) is not late after a day; the restore test's namespace is never late. The
+    # rules select by namespace, so every weekly job writes to the k3s namespace and every daily job to another.
+    declaration = yaml.safe_load((ROOT / "services/pbs/backup-jobs.yaml").read_text())
+    namespaces = {s["id"]: s["namespace"] for s in declaration.get("storages", [])}
+    (client,) = [c for c in yaml.safe_load((ROOT / "services/pbs/pbs.yaml").read_text())["clients"] if c["name"] == declaration["client"]]
+    namespaces[declaration["storage"]["id"]] = client["namespace"]
+    daily_ns = re.search(r'namespace!~"([^"]+)"', backup_rules["PBSBackupMissing"]["expr"]).group(1)
+    weekly_ns = re.search(r'namespace=~"([^"]+)"', backup_rules["PBSWeeklyBackupMissing"]["expr"]).group(1)
+    for job in declaration["jobs"]:
+        namespace = namespaces[job.get("storage", declaration["storage"]["id"])]
+        weekly = not job["schedule"][0].isdigit()
+        assert bool(re.fullmatch(weekly_ns, namespace)) == weekly and bool(re.fullmatch(daily_ns, namespace)) == weekly, (job["id"], namespace)
+    weekly_guests = {g["vmid"] for job in declaration["jobs"] if not job["schedule"][0].isdigit() for g in job["guests"]}
+    assert weekly_guests == {310, 311, 312} and "vm_id" not in backup_rules["PBSBackupMissing"]["expr"]
+    restore_ns = declaration["restore_test_storage"]["namespace"]
+    assert re.fullmatch(daily_ns, restore_ns) and not re.fullmatch(weekly_ns, restore_ns), restore_ns
+    # Failed vzdump runs: Loki's ruler on the journal the Proxmox hosts already ship; no host posts to Alertmanager.
+    log_rules = {r["alert"]: r for g in yaml.safe_load((ROOT / "services/observability/log-alerts.yml").read_text())["groups"] for r in g["rules"]}
+    failed = log_rules["ProxmoxBackupFailed"]["expr"]
+    assert '{job="journal"}' in failed and "count_over_time" in failed
+    pattern = re.search(r'\|~ "([^"]+)"', failed).group(1)
+    for line in ("ERROR: Backup of VM 100 failed - VM is locked (backup)", "ERROR: Backup job failed - storage 'pbs' is not online"):
+        assert re.search(pattern, line), line
+    for line in ("INFO: Backup of VM 100 finished", "INFO: Backup job finished successfully", "INFO: Backup job finished with errors"):
+        assert not re.search(pattern, line), line
+
+
 def main():
     settings()
     answer_file()
@@ -1819,6 +1863,7 @@ def main():
             signal.signal(number, handler)
     gates()
     api_endpoint_default()
+    alerts()
     if "-v" in sys.argv:
         print(text)
     print("PASS: shared settings agree, answer file selects the system disk only, the disk examined with real lsblk output "
@@ -1826,7 +1871,7 @@ def main():
           "replaced only when said lost, namespaces per client), cluster registration (encrypted, jobs held until the key's "
           "recovery is recorded, pvesm/pvesh only, read-only API plan, no repointing, secrets on stdin), keys (created, "
           "recovered with the master key, copies compared by their bytes), restore test with the key drill on fakes, alert check (no existing lock, unlock checked), master key decrypted in memory and removed on failure, "
-          "capacity (PBS's prune selection, disks from the configuration, no verdict without every guest's use), coverage of the 30 guests, Make gates")
+          "capacity (PBS's prune selection, disks from the configuration, no verdict without every guest's use), coverage of the 30 guests, Make gates, backup alerts")
 
 
 if __name__ == "__main__":
