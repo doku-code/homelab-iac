@@ -1,10 +1,11 @@
 """The Plane projects configuration, services/plane/projects.yaml (TASK-056, docs/guides/plane.md "Projects").
 
-load(path) validates and returns {program, projects, repositories, worker_projects, trusted_authors}; every
+load(path) validates and returns {program, projects, repositories, worker_projects, members, trusted_authors}; every
 problem is a ConfigError line (fails closed: no Plane operation runs on a configuration with an error).
 trusted_authors maps a role (operator, automation) to a Plane user id; trusted_ids(config) is the set of ids that
-are set (an UNSET… placeholder is ignored, so an unconfigured file trusts nobody). PLANE_PROJECTS_CONFIG names
-another file (the offline tests).
+are set (an UNSET… placeholder is ignored, so an unconfigured file trusts nobody). `members` names the roles every
+project gets as members (member_ids). route(...) is the routing rule: which project a program task's item lives in
+(docs/guides/plane.md "Routing"). PLANE_PROJECTS_CONFIG names another file (the offline tests).
 """
 from __future__ import annotations
 
@@ -16,7 +17,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 PATH = ROOT / "services/plane/projects.yaml"
-KEYS = ("program", "projects", "repositories", "worker_projects", "trusted_authors")
+KEYS = ("program", "projects", "repositories", "worker_projects", "members", "trusted_authors")
 KINDS = ("program", "repository", "sandbox")
 IDENTIFIER = re.compile(r"^[A-Z][A-Z0-9]{1,11}$")
 REF = re.compile(r"^([A-Z][A-Z0-9]{1,11})-([1-9][0-9]{0,8})$")
@@ -24,6 +25,7 @@ REPOSITORY = re.compile(r"^[a-z0-9][a-z0-9._-]{0,62}$")
 USER_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")  # a Plane user id: a UUID, lower case
 UNSET = "UNSET"
 ROLE = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
+FORGEJO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,62}/[a-z0-9][a-z0-9._-]{0,62}$")  # owner/name
 
 
 class ConfigError(ValueError):
@@ -60,9 +62,13 @@ def problems(data) -> list[str]:
     for repo, spec in repositories.items():
         if not REPOSITORY.match(str(repo)):
             out.append(f"repository {repo!r} is not a repository name")
-        if not isinstance(spec, dict) or not set(spec) <= {"project", "module"} or "project" not in spec:
-            out.append(f"repository {repo}: needs project (and optionally module)")
+        if not isinstance(spec, dict) or not set(spec) <= {"project", "module", "forgejo"} or "project" not in spec \
+                or "forgejo" not in spec:
+            out.append(f"repository {repo}: needs project and forgejo (and optionally module)")
             continue
+        if not isinstance(spec["forgejo"], str) or not FORGEJO.match(spec["forgejo"]) \
+                or spec["forgejo"].rsplit("/", 1)[1] != repo:
+            out.append(f"repository {repo}: forgejo must be <owner>/{repo}")
         kind = (projects.get(spec["project"]) or {}).get("kind") if isinstance(projects.get(spec["project"]), dict) else None
         if kind != "repository":
             out.append(f"repository {repo}: project {spec['project']!r} is not a repository project")
@@ -81,6 +87,11 @@ def problems(data) -> list[str]:
             if not isinstance(spec, dict) or spec.get("kind") != "repository":
                 out.append(f"worker_projects: {ident!r} is not a repository project")
     trusted = data["trusted_authors"]
+    wanted = data["members"]
+    if not isinstance(wanted, list) or not all(isinstance(r, str) for r in wanted):
+        out.append("members must be a list of trusted_authors roles")
+    elif isinstance(trusted, dict):
+        out += [f"members: {role!r} is not a trusted_authors role" for role in wanted if role not in trusted]
     if not isinstance(trusted, dict) or not trusted:
         out.append("trusted_authors must be a mapping, role → Plane user id")
     else:
@@ -95,6 +106,12 @@ def problems(data) -> list[str]:
 def trusted_ids(config: dict) -> set[str]:
     """The Plane user ids whose comments are instructions; placeholders are left out (an empty set trusts nobody)."""
     return {uid for uid in config["trusted_authors"].values() if not uid.startswith(UNSET)}
+
+
+def member_ids(config: dict) -> dict[str, str]:
+    """role → Plane user id of the `members` roles that are set (an UNSET… placeholder is reported, not added)."""
+    return {role: config["trusted_authors"][role] for role in config["members"]
+            if not config["trusted_authors"][role].startswith(UNSET)}
 
 
 def unset_roles(config: dict) -> list[str]:
@@ -126,3 +143,52 @@ def parse_ref(ref: str, config: dict) -> tuple[str, int]:
 def project_of_repository(repo: str, config: dict) -> tuple[str, str | None] | None:
     spec = config["repositories"].get(repo)
     return (spec["project"], spec.get("module")) if spec else None
+
+
+def route(repos: list[str], level: str | None, config: dict) -> tuple[str, str]:
+    """(project, reason) for a program task (docs/guides/plane.md "Routing"): `program.level: program` or several
+    repositories → the program project; one repository with a project → that project; one repository without one (not
+    created yet, or not a participating repository) → the program project. Promotion (`plane: PROJECT-n`) is decided
+    by the caller before this: a promoted item stays where it was filed."""
+    if level == "program":
+        return config["program"], "program.level: program"
+    if len(repos) != 1:
+        return config["program"], "several repositories" if repos else "no repository"
+    found = project_of_repository(repos[0], config)
+    if found is None:
+        return config["program"], f"{repos[0]} has no project"
+    return found[0], f"repository {repos[0]}"
+
+
+def repository_of_project(ident: str, config: dict) -> tuple[str, dict] | None:
+    """(repository, spec) of a repository project with exactly one repository; None otherwise."""
+    found = [(repo, spec) for repo, spec in config["repositories"].items() if spec["project"] == ident]
+    return found[0] if len(found) == 1 else None
+
+
+_REPO_NAME = re.compile(r"^[a-z0-9][a-z0-9._-]{0,62}$")
+
+
+def repo_names(repo: str) -> list[str]:
+    """The repository names of program.repo: 'doku-automation/doku-plane-sdk + Homelab/homelab-iac' →
+    ['doku-plane-sdk', 'homelab-iac']; the owner and a parenthesised note are dropped, names lower-cased. A part
+    that is not a repository name is a ConfigError."""
+    names = []
+    for part in re.sub(r"\([^)]*\)", "", str(repo or "")).split("+"):
+        name = part.strip().rstrip("/").rsplit("/", 1)[-1].strip().lower()
+        if not _REPO_NAME.match(name):
+            raise ConfigError(f"program.repo {repo!r}: {name!r} is not a repository name")
+        if name not in names:
+            names.append(name)
+    return sorted(names)
+
+
+def task_projects(task: dict, config: dict) -> list[str]:
+    """The projects a program task's item may be in, the authoritative one first: a promoted task's (`plane:`)
+    project only; otherwise the routed project and, when that is a repository project, the program project after it
+    (an item created there before the routing stays there until `plane-sync.py migrate` moves it)."""
+    if task.get("plane"):
+        return [parse_ref(task["plane"], config)[0]]
+    prog = task.get("program") if isinstance(task.get("program"), dict) else {}
+    project, _ = route(repo_names(prog.get("repo") or ""), prog.get("level"), config)
+    return [project] if project == config["program"] else [project, config["program"]]

@@ -153,7 +153,7 @@ def test_reconcile():
     # A setup write Plane refuses fails an applied run (exit 1) and is reported under failed (op setup:...).
     w.edit(lambda s: s.update(setup_fail=True) or s["label_parents"].update({"workstream/Automation SDK": None}))
     result, report = w.sync("--apply")
-    assert result.returncode == 1 and [f["op"] for f in report["failed"]] == ["setup:update_label"], report["failed"]
+    assert result.returncode == 1 and {f["op"] for f in report["failed"]} == {"setup:update_label"}, report["failed"]
     w.edit(lambda s: s.update(setup_fail=False))
     result, report = w.sync("--apply")
     assert result.returncode == 0 and report["failed"] == [], result.stderr
@@ -428,7 +428,7 @@ def test_queue():
     w.event("--queue-only", "message", "TASK-907", "--text", "poisoned")
     w.event("--queue-only", "message", "TASK-907", "--text", "after the poisoned one")
     entries = w.queue()
-    entries[0]["project"] = "NOPE"
+    entries[0]["projects"] = ["NOPE"]
     (w.state / "pending.jsonl").write_text("".join(json.dumps(e) + "\n" for e in entries))
     rejected = len(w.queue("rejected.jsonl"))
     result, out = w.event("message", "TASK-907", "--text", "a new event")
@@ -504,6 +504,194 @@ def test_board():
     text = w.run("plane-board.py", "--root", str(w.root), "--sessions-command", "echo []", "--no-snapshot")
     assert "Ready (assignment order):" in text.stdout and "Drift:" in text.stdout
     assert "default=f\"{HERE / 'agent-worker.sh'} list\"" in (ROOT / "scripts/plane-board.py").read_text()
+
+
+OPERATOR = "6f4dc0f3-97fc-4c7e-9187-c14a013e566a"  # services/plane/projects.yaml trusted_authors.operator
+
+
+def person_changes(w, tid, actor=OPERATOR, **fields):
+    """A person changes an item directly in Plane: the fields, the activity rows Plane writes, a new updated_at."""
+    def change(store):
+        item = store["items"][tid]
+        store["clock"] += 1
+        for field, value in fields.items():
+            item.setdefault("activities", []).append({"field": field, "old_value": item.get(field), "new_value": value,
+                                                      "actor": actor, "created_at": f"2026-12-04T00:{store['clock'] // 60:02d}:{store['clock'] % 60:02d}Z"})
+            item[field] = value
+        item["updated_at"], item["updated_by"] = store["clock"], actor
+    w.edit(change)
+
+
+def test_migration():
+    """The 55 items were created in the program project before the routing: they stay there (no duplicate) until
+    `migrate` moves them; the move copies what is Plane's, verifies, maps and retires the old copy, idempotently."""
+    w = world()
+    # As live today: every item in the program project (the repository projects exist, empty).
+    def legacy(store):
+        for n, key in enumerate(sorted(store["items"]), 1):
+            store["items"][key].update(project="HOMEL", sequence_id=n)
+        store["seq"] = {"HOMEL": len(store["items"])}
+    w.edit(legacy)
+    result, report = w.sync()
+    assert result.returncode == 0, result.stderr
+    waiting = {a["external_id"] for a in report["awaiting_migration"]}
+    assert waiting == {"TASK-902", "TASK-904", "TASK-906", "TASK-907", "TASK-908", "TASK-909", "TASK-910", "TASK-911"}
+    assert not [op for op in report["operations"] if op["op"] == "create"], "nothing is created twice"
+    assert not [d for d in report["drift"] if d["kind"] == "orphaned"], "an item awaiting migration is still managed where it is"
+    # People work in the program project meanwhile (plane ownership): a priority and a planning state, an assignment.
+    person_changes(w, "TASK-907", priority="urgent", state="Backlog")
+    w.edit(lambda s: s["items"]["TASK-908"].update(labels=s["items"]["TASK-908"]["labels"] + ["agent:w8"],
+                                                   assignees=["aaaaaaaa-0000-4000-8000-000000000002"]))
+    mapping = w.tmp / "migration.yaml"
+    before = w.plane()["items"]
+    result = w.run("plane-sync.py", "migrate", "--root", str(w.root), "--ownership", "plane", "--mapping", str(mapping))
+    plan = json.loads(result.stdout)
+    assert result.returncode == 0 and plan["mode"] == "dry-run" and len(plan["moves"]) == 8, result.stderr
+    assert {m["task"]: m["status"] for m in plan["moves"]}["TASK-907"] == "would move"
+    assert next(m for m in plan["moves"] if m["task"] == "TASK-908")["copy"] == ["agent:w8"], "labels outside the sync's"
+    assert w.plane()["items"] == before and not mapping.exists(), "a plan writes nothing"
+    # A write Plane refuses: that item is not moved, its old copy is untouched, the run fails (exit 1).
+    w.edit(lambda s: s.update(apply_trouble={"TASK-911": "failed"}))
+    result = w.run("plane-sync.py", "migrate", "--root", str(w.root), "--ownership", "plane", "--mapping", str(mapping), "--apply")
+    report = json.loads(result.stdout)
+    assert result.returncode == 1, result.stderr
+    moves = {m["task"]: m for m in report["moves"]}
+    assert moves["TASK-911"]["status"].startswith("failed") and all(
+        m["status"] == "moved" for t, m in moves.items() if t != "TASK-911"), moves
+    assert w.item("TASK-911")["project"] == "HOMEL" and w.item("TASK-911")["external_source"] == "homelab-iac/tasks"
+    # The moved items: in their project with Git's fields and what was Plane's (a person's state and priority, the
+    # assignment); the old copy kept, cancelled, out of the sync, linked both ways; old and new ids in the mapping.
+    new, old = w.item("TASK-907"), w.plane()["items"]["TASK-907@HOMEL"]
+    assert new["project"] == "IAC" and (new["priority"], new["state"]) == ("urgent", "Backlog")
+    assert new["id"] != old["id"] and old["state"] == "Cancelled" and old["external_source"] == "homelab-iac/tasks:moved"
+    assert any(c.get("key") == "TASK-907/moved-to" and "IAC-" in c["text"] for c in old["comments"])
+    assert any(c.get("key") == "TASK-907/moved-from" and "HOMEL-" in c["text"] for c in new["comments"])
+    assert "agent:w8" in w.item("TASK-908")["labels"] and w.item("TASK-908")["assignees"] == ["aaaaaaaa-0000-4000-8000-000000000002"]
+    assert w.item("TASK-904")["modules"] == w.plane()["items"]["TASK-904@HOMEL"]["modules"] == ["M018 Automation SDK foundation"], \
+        "the milestone module, now in the repository project too"
+    moved = yaml.safe_load(mapping.read_text())
+    assert moved["format"] == "homelab-iac-plane-migration/1" and "TASK-911" not in moved["moved"]
+    assert moved["moved"]["TASK-907"]["from"] == f"HOMEL-{old['sequence_id']}" and moved["moved"]["TASK-907"]["to"] == f"IAC-{new['sequence_id']}"
+    assert moved["moved"]["TASK-907"]["from_id"] == old["id"] and moved["moved"]["TASK-907"]["to_id"] == new["id"]
+    assert moved["moved"]["TASK-907"]["retired"] is True
+    # The next run resumes: only TASK-911 is left; then nothing (idempotent, the mapping unchanged).
+    w.edit(lambda s: s.update(apply_trouble={}))
+    result = w.run("plane-sync.py", "migrate", "--root", str(w.root), "--ownership", "plane", "--mapping", str(mapping), "--apply")
+    assert result.returncode == 0 and [m["task"] for m in json.loads(result.stdout)["moves"]] == ["TASK-911"], result.stderr
+    text = mapping.read_text()
+    result = w.run("plane-sync.py", "migrate", "--root", str(w.root), "--ownership", "plane", "--mapping", str(mapping), "--apply")
+    assert result.returncode == 0 and json.loads(result.stdout)["moves"] == [] and mapping.read_text() == text
+    # The reconciliation afterwards: nothing awaiting, nothing created, the person's decisions survive; the
+    # cross-project dependency (TASK-901 in the program project, blocked by TASK-902 in IAC) is a relation.
+    result, report = w.sync("--ownership", "plane", "--apply")
+    assert result.returncode == 0 and report["awaiting_migration"] == [], result.stderr
+    assert not [op for op in report["operations"] if op["op"] == "create"]
+    assert (w.item("TASK-907")["priority"], w.item("TASK-907")["state"]) == ("urgent", "Backlog")
+    cross = {(c["external_id"], c["blocked_by"]): c["status"] for c in report["cross_project"]}
+    assert cross[("TASK-901", "TASK-902")] in ("related", "present"), cross
+    assert w.item("TASK-902")["id"] in w.item("TASK-901")["relations"]["blocked_by"]
+    result, report = w.sync()
+    assert {(c["external_id"], c["blocked_by"]): c["status"] for c in report["cross_project"]}[("TASK-901", "TASK-902")] == "present"
+    # Events and the board find the moved items in their project; no item has two live copies.
+    result, out = w.event("assign", "TASK-904", "--agent", "w4")
+    assert result.returncode == 0 and out["status"] == "applied" and w.item("TASK-904")["project"] == "IAC", result.stderr
+    result, board = w.board([{"name": "w4", "status": "busy"}], "--no-snapshot")
+    assert board is not None and not [n for n in board["notes"] if n["kind"] == "two_copies"], board
+    assert {f["task"] for f in board["in_flight"]} >= {"TASK-904"}
+
+
+def test_projects_and_members():
+    """The reconciliation creates the configured projects that do not exist, as the automation account, with the
+    operator as project lead; on an existing project it adds missing members, and lists for the UI those Plane refuses."""
+    directory = tempfile.TemporaryDirectory()
+    w = World(Path(directory.name))
+    result, report = w.sync()
+    assert result.returncode == 0 and report["projects"]["IAC"]["status"] == "would create", result.stderr
+    assert "IAC" not in w.plane()["projects"], "a dry run creates nothing"
+    assert report["waiting_for_project"] and report["members"] == [
+        {"role": "automation", "member": "1d13ce47-f4b7-44e0-96dd-1e76893d8707", "status": "would add", "project": "HOMEL"},
+        {"role": "operator", "member": OPERATOR, "status": "would add", "project": "HOMEL"}], report["members"]
+    w.edit(lambda s: s["members"].extend([{"member": {"id": OPERATOR, "display_name": "operator"}},
+                                         {"member": {"id": "1d13ce47-f4b7-44e0-96dd-1e76893d8707", "display_name": "automation"}}]))
+    w.edit(lambda s: s.update(members_forbidden=["HOMEL"]))
+    result, report = w.sync("--apply")
+    assert result.returncode == 0, result.stderr
+    plane = w.plane()
+    assert set(plane["projects"]) == {"HOMEL", "SYNCTEST", "IAC", "SSDK", "NSDK", "PSDK", "TOFU", "ANSB", "RENO"}
+    assert plane["projects"]["IAC"]["name"] == "homelab-iac" and plane["projects"]["IAC"]["project_lead"] == OPERATOR
+    assert "doku-automation/doku-plane-sdk" in plane["projects"]["PSDK"]["description"]
+    members = {(m["project"], m["role"]): m["status"] for m in report["members"]}
+    assert members[("IAC", "operator")] == "present", "the operator is admin as the project lead of a created project"
+    assert members[("IAC", "automation")] == "added", "the configured automation id joins as admin"
+    assert members[("HOMEL", "operator")] == "manual", "Plane refuses (not a project admin there): the lead adds it"
+    assert "SYNCTEST" not in {m["project"] for m in report["members"]}, "a project that is not configured is not touched"
+    assert "1 member(s)" not in result.stderr and "member(s) to add by hand" in result.stderr
+    result, report = w.sync("--apply")
+    assert all(s["status"] == "unchanged" for s in report["projects"].values()), report["projects"]
+    assert [m for m in report["members"] if m["status"] == "added"] == [], "idempotent"
+    w.keep = directory
+
+
+def test_cycle():
+    """Plane-first: under plane ownership a person's priority and planning state made directly in Plane survive the
+    reconciliation and appear in the cycle (read from Plane's activities, not from a terminal message), with the
+    filed items, the unanswered blockers, the worker requests, a trusted author's comment and the free slots."""
+    w = world()
+    result, _ = w.sync("--ownership", "plane", "--apply")
+    assert result.returncode == 0, result.stderr
+    person_changes(w, "TASK-904", priority="urgent")
+    person_changes(w, "TASK-907", state="Backlog")
+    person_changes(w, "TASK-909", actor="aaaaaaaa-0000-4000-8000-000000000001", priority="low")  # the automation's own
+    result, report = w.sync("--ownership", "plane", "--apply")
+    assert result.returncode == 0, result.stderr
+    assert w.item("TASK-904")["priority"] == "urgent" and w.item("TASK-907")["state"] == "Backlog", "Plane's decisions stay"
+    assert ("people_state", "TASK-907") in {(d["kind"], d["external_id"]) for d in report["drift"]}
+    # Filed in Plane by a person, not yet a task; an operator's comment; a worker's relayed question.
+    import doku_plane
+    os.environ.update(FAKE_PLANE_STORE=str(w.store), PLANE_API_KEY=PLACEHOLDER)
+    api = doku_plane.Plane.from_environment("u", "w")
+    iac = api.resolve_project("IAC")
+    filed = api.create_work_item(iac["id"], {"name": "Renovate PR floods the queue"})
+    w.edit(lambda s: s["items"][f"#IAC-{filed['sequence_id']}"].update(created_by=OPERATOR))
+
+    def comments(store):
+        store["clock"] += 1
+        at = f"2026-12-04T00:{store['clock'] // 60:02d}:{store['clock'] % 60:02d}Z"
+        store["items"]["TASK-908"]["comments"].append({"id": "c-op", "actor": OPERATOR, "text": "<p>Ship it after the backup check</p>",
+                                                       "at": at, "key": None})
+        store["items"]["TASK-909"]["comments"].append({"id": "c-w", "actor": "aaaaaaaa-0000-4000-8000-000000000001",
+                                                       "text": "<p>Which runner label?</p>", "at": at, "key": "relay:w9:q-000001"})
+    w.edit(comments)
+    sessions = [{"name": "w1", "status": "busy"}, {"name": "w9", "status": "waiting"}]
+    result, board = w.board(sessions, "--cycle", "--since", "2026-12-04T00:00:00Z")
+    assert board is not None and "cycle" in board, result.stderr
+    cycle = board["cycle"]
+    changes = {(c["task"], c["field"], c["to"]) for c in cycle["plane_changes"]}
+    assert ("TASK-904", "priority", "urgent") in changes and ("TASK-907", "state", "Backlog") in changes, changes
+    assert all(c["trusted"] for c in cycle["plane_changes"] if c["task"] in ("TASK-904", "TASK-907"))
+    assert ("TASK-909", "priority", "low") not in changes, "the automation account's own changes are not people's"
+    assert [f["ref"] for f in cycle["filed"]] == [f"IAC-{filed['sequence_id']}"] and "promote" in cycle["filed"][0]["promote"]
+    assert [d["text"] for d in cycle["decisions"]] == ["Ship it after the backup check"]
+    assert [(r["task"], r["worker"], r["text"]) for r in cycle["worker_requests"]] == [("TASK-909", "w9", "Which runner label?")]
+    assert [b["task"] for b in cycle["blocked_waiting"]] == ["TASK-903", "TASK-910"]
+    # Actionable: Ready, no agent, dependencies done; priority first (the person's urgent TASK-904 leads).
+    assert [a["task"] for a in cycle["actionable"]][:1] == ["TASK-904"], cycle["actionable"]
+    assert (cycle["slots"], cycle["active"], cycle["free"]) == (4, 2, 2)
+    assert [s["task"] for s in cycle["suggested"]] == [a["task"] for a in cycle["actionable"]][:2]
+    assert (w.state / "cycle.json").exists(), "the next cycle starts here"
+    text = w.run("plane-board.py", "--root", str(w.root), "--sessions-command", "echo []", "--cycle", "--no-snapshot",
+                 "--since", "2026-12-04T00:00:00Z", env={"PLANE_CYCLE_SLOTS": "1"})
+    assert "Changed directly in Plane since the last cycle:" in text.stdout and "TASK-904   priority: medium -> urgent" in text.stdout
+    assert "Slots: 0 active of 1, 1 free" in text.stdout, text.stdout
+    # The queue is the same view, from the command line (read-only).
+    result, out = w.event("queue", "dependency-ready")
+    assert result.returncode == 0 and out["items"][0]["task"] == "TASK-904", (result.stderr, out)
+    result, out = w.event("queue", "blocked", "--project", "IAC")
+    assert [i["task"] for i in out["items"]] == ["TASK-910"]
+    result, out = w.event("queue")
+    assert len(out["views"]) == 10
+    result, out = w.event("queue", "nope")
+    assert result.returncode == 2 and "no view 'nope'" in out["detail"]
 
 
 def test_agent_worker():
@@ -700,10 +888,14 @@ def test_windmill():
 
 
 def main():
-    for test in (test_adapter, test_reconcile, test_events, test_queue, test_board, test_agent_worker, test_windmill):
-        test()
-    print("PASS: plane-orchestration (adapter, reconcile under git and plane ownership, compare-and-set events, queue and "
-          "replay, unbacked done refused, board drift, agent-worker --task, Windmill script, schedule and publishing)")
+    tests = (test_adapter, test_reconcile, test_projects_and_members, test_migration, test_events, test_queue, test_board,
+             test_cycle, test_agent_worker, test_windmill)
+    for test in tests:
+        if len(sys.argv) < 2 or test.__name__ in sys.argv[1:]:
+            test()
+    print("PASS: plane-orchestration (adapter, reconcile under git and plane ownership, projects created with their members, "
+          "the migration into the repository projects, compare-and-set events, queue and replay, unbacked done refused, "
+          "board drift, the Plane-first cycle and the queue, agent-worker --task, Windmill script, schedule and publishing)")
 
 
 if __name__ == "__main__":

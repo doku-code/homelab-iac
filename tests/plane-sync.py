@@ -16,6 +16,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -51,7 +52,8 @@ def test_targets_and_policy():
                             ("PLANE_PROJECT", ps.PLANE_PROJECT), ("PLANE_SYNC_SOURCE", ps.SOURCE), ("PLANE_OWNERSHIP", "git")):
         assert f"\n{variable} := {value}\n" in MAKEFILE, f"{variable}: := so that the environment cannot retarget a run"
     assert ps.SOURCE == "homelab-iac/tasks", "namespaced, never changed after the first apply"
-    assert ps.LABEL_PREFIXES == ("repo:", "milestone:") and "stage:" in ps.RETIRED_LABEL_PREFIXES
+    assert ps.LABEL_PREFIXES == ("repo:", "milestone:", "approval:") and "stage:" in ps.RETIRED_LABEL_PREFIXES
+    assert ps.RETIRED_SOURCE != ps.SOURCE and ps.RETIRED_SOURCE.startswith(ps.SOURCE), "a moved item leaves the sync"
     assert ps.LABEL_GROUPS == ("workstream",), "the workstream children are owned through their label group"
     git, plane = ps.policy("git"), ps.policy("plane")
     assert git["owned_label_groups"] == plane["owned_label_groups"] == ["workstream"]
@@ -151,6 +153,10 @@ def test_fixture():
     assert not any(lb.startswith("stage:") for i in items.values() for lb in i["labels"]), "the stage: namespace is retired"
     assert [i["external_id"] for i in items.values() if i["done_backed"]] == ["TASK-902"]
     assert items["TASK-906"]["blocked_by"] == [], "a task never blocks itself"
+    # Routing: several repositories, a repository without a project → the program project; one repository → its own.
+    assert {k: v["project"] for k, v in items.items()} == {
+        "TASK-901": "HOMEL", "TASK-903": "HOMEL", "TASK-905": "HOMEL", **{t: "IAC" for t in (
+            "TASK-902", "TASK-904", "TASK-906", "TASK-907", "TASK-908", "TASK-909", "TASK-910", "TASK-911")}}
     modules = {m["name"]: m for m in document["modules"]}
     assert {n: m["status"] for n, m in modules.items()} == {"M017 Engineering infrastructure": "in-progress",
                                                             "M018 Automation SDK foundation": "planned",
@@ -402,10 +408,21 @@ def test_make_targets():
         assert planned["mode"] == "dry-run" and planned["ownership"] == "git" and fake_plane()["items"] == {}
         assert "apply_plan" not in fake_plane()["calls"]
         document = ps.build(ROOT, harness_clean=True)[0]
-        assert planned["summary"] == {"create_module": len(document["modules"]), "create": len(document["items"])}
+        program = [i for i in document["items"] if i["project"] == "HOMEL"]
+        # The repository projects do not exist yet: the plan says it would create them, and plans their items after.
+        assert {p: s["status"] for p, s in planned["projects"].items()} == {
+            "HOMEL": "would rename", **{p: "would create" for p in ("IAC", "SSDK", "NSDK", "PSDK", "TOFU", "ANSB", "RENO")}}
+        assert planned["summary"] == {"create_module": len(document["modules"]), "create": len(program)}, planned["summary"]
+        assert sum(w["items"] for w in planned["waiting_for_project"]) == len(document["items"]) - len(program)
         result, _ = make("plane-sync-apply", "PLANE_SYNC_APPROVED=yes")
         assert result.returncode == 0, result.stderr
         assert set(fake_plane()["items"]) == {i["external_id"] for i in document["items"]}
+        assert {k: i["project"] for k, i in fake_plane()["items"].items()} == \
+            {i["external_id"]: i["project"] for i in document["items"]}, "each item in its routed project"
+        applied = json.loads(report.read_text())
+        assert {p: s["status"] for p, s in applied["projects"].items() if p != "HOMEL"} == {
+            p: "created" for p in ("IAC", "SSDK", "NSDK", "PSDK", "TOFU", "ANSB", "RENO")}
+        assert applied["awaiting_migration"] == [] and applied["failed"] == [], applied["failed"]
         assert json.loads(report.read_text())["mode"] == "apply"
         result, _ = make("plane-sync-plan")
         assert json.loads(report.read_text())["operations"] == [], "a second run has nothing to do"
@@ -483,9 +500,82 @@ def test_ci():
     assert " plane-sync" in offline and " plane-orchestration" in offline
 
 
+def registry_repositories() -> dict[str, str]:
+    """docs/architecture/dokulab-program.md "Registry": repository name → owner/name, for the repositories that exist."""
+    text = (ROOT / "docs/architecture/dokulab-program.md").read_text()
+    table = text[text.index("## Registry"):].split("\n## ", 1)[0]
+    out = {}
+    for line in table.splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        found = re.fullmatch(r"`([A-Za-z0-9._-]+/([a-z0-9._-]+))`", cells[0]) if len(cells) > 5 else None
+        if found and "not created" not in cells[5]:
+            out[found.group(2)] = found.group(1)
+    return out
+
+
+def test_routing():
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import plane_projects
+
+    config = plane_projects.load()
+    # Every repository of the registry that exists has its own project (the initialisation step of a new
+    # repository, docs/architecture/dokulab-program.md "Repository conventions"), and nothing else is configured.
+    registry = registry_repositories()
+    assert len(registry) >= 7 and "homelab-iac" in registry and "dokulab-sandbox" not in registry, registry
+    assert {repo: spec["forgejo"] for repo, spec in config["repositories"].items()} == registry, \
+        "services/plane/projects.yaml repositories = the registry's existing repositories, with their Forgejo paths"
+    projects = [spec["project"] for spec in config["repositories"].values()]
+    assert len(set(projects)) == len(projects), "one project per repository (no shared project)"
+    assert sorted(config["worker_projects"]) == sorted(projects)
+    assert all(config["projects"][p]["kind"] == "repository" for p in projects)
+    assert config["members"] == ["operator", "automation"]
+    route = plane_projects.route
+    assert route(["homelab-iac"], None, config) == ("IAC", "repository homelab-iac")
+    assert route(["homelab-iac"], "program", config)[0] == "HOMEL", "program.level: program wins"
+    assert route(["doku-plane-sdk", "homelab-iac"], None, config) == ("HOMEL", "several repositories")
+    assert route(["dokulab-sandbox"], None, config) == ("HOMEL", "dokulab-sandbox has no project")
+    assert plane_projects.task_projects({"program": {"repo": "Homelab/homelab-iac"}}, config) == ["IAC", "HOMEL"], \
+        "routed first, the program project while the item is not migrated"
+    assert plane_projects.task_projects({"plane": "PSDK-4", "program": {"repo": "homelab-iac"}}, config) == ["PSDK"]
+    # program.level is a program key; any other value is an error.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        shutil.copytree(FIXTURE / "milestones", root / "milestones")
+        write_task(root, "TASK-1", program={"repo": "homelab-iac", "stage": "planned", "level": "program"}, status="planned")
+        write_task(root, "TASK-2", program={"repo": "homelab-iac", "stage": "planned", "level": "team"}, status="planned")
+        write_task(root, "TASK-3", status="planned", program={
+            "repo": "homelab-iac", "stage": "planned", "authorization": "needs the operator: a firewall change"})
+        write_task(root, "TASK-4", status="completed", program={
+            "repo": "homelab-iac", "stage": "done", "authorization": "required: LIVE_CHANGE"})
+        document, errors = ps.build(root, harness_clean=True)
+        assert errors == ["TASK-2: program.level 'team' not in ['program', 'repository']"], errors
+        items = {i["external_id"]: i for i in document["items"]}
+        assert items["TASK-1"]["project"] == "HOMEL" and items["TASK-3"]["project"] == "IAC"
+        assert "approval:operator" in items["TASK-3"]["labels"], "an open task waiting for the operator"
+        assert "approval:operator" not in items["TASK-4"]["labels"] and "approval:operator" not in items["TASK-1"]["labels"]
+    # split: a module per milestone in the program project, a repository project the modules of its items; a
+    # dependency across projects is a crossing; an item that exists elsewhere stays there until migrated.
+    document, _ = ps.build(FIXTURE, harness_clean=True)
+    parts, crossing = ps.split(document, config)
+    assert list(parts)[0] == "HOMEL" and set(parts) == set(config["projects"]), "every configured project gets a document"
+    assert len(parts["HOMEL"]["modules"]) == 3 and [i["external_id"] for i in parts["HOMEL"]["items"]] == ["TASK-901", "TASK-903", "TASK-905"]
+    iac_modules = {m["name"] for m in parts["IAC"]["modules"]}
+    assert iac_modules == {m for i in parts["IAC"]["items"] for m in i["modules"]} and iac_modules
+    assert parts["SSDK"] == {"states": document["states"], "modules": [], "items": []}
+    assert {"external_id": "TASK-901", "item_project": "HOMEL", "blocked_by": "TASK-902", "project": "IAC"} in crossing
+    held, _ = ps.split(document, config, {"TASK-907": "HOMEL"})
+    assert "TASK-907" in [i["external_id"] for i in held["HOMEL"]["items"]]
+    assert "TASK-907" not in [i["external_id"] for i in held["IAC"]["items"]]
+    stay, awaiting = ps.locations({"HOMEL": [{"external_id": "TASK-907"}, {"external_id": "TASK-908"}],
+                                   "IAC": [{"external_id": "TASK-908"}]}, document)
+    assert stay == {"TASK-907": "HOMEL"}, "only in the program project: it stays there"
+    assert awaiting == [{"external_id": "TASK-907", "from": "HOMEL", "to": "IAC", "created": False},
+                        {"external_id": "TASK-908", "from": "HOMEL", "to": "IAC", "created": True}], awaiting
+
+
 def main():
     for test in (test_package_pin, test_targets_and_policy, test_state_table, test_fixture, test_real_tasks, test_errors,
-                 test_schedule_check, test_make_targets, test_ci):
+                 test_routing, test_schedule_check, test_make_targets, test_ci):
         test()
     document = ps.build(ROOT, harness_clean=True)[0]
     print(f"PASS: plane-sync ({ps.summary(document)}); state table and lifecycle; fixture byte-identical twice; Make gate, "

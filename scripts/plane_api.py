@@ -237,7 +237,7 @@ def reconcile(session: Session, document: dict, policy: dict, *, apply: bool) ->
     is the SDK's SyncResult.failed (with apply: the plan's problems and every operation Plane refused), `conflicts`
     the plan's and, with apply, the compare-and-set mismatches found while writing (nothing written for them)."""
     dp = sdk()
-    desired = [{k: v for k, v in item.items() if k != "plane"} for item in document["items"]]
+    desired = [{k: v for k, v in item.items() if k not in ("plane", "project")} for item in document["items"]]
     guard = policy.get("guard")
     try:
         adopted = _adopt_pending(session, document["items"], policy["external_source"], apply=apply)
@@ -318,7 +318,8 @@ def _item(record: dict, project: str) -> dict:
             "description": record.get("description_stripped") or "", "state": _state(state)[0] if isinstance(state, dict) else state,
             "priority": record.get("priority") or "none", "external_source": record.get("external_source"),
             "external_id": record.get("external_id"), "archived": bool(record.get("archived_at")),
-            "labels": list(record.get("labels") or ())}
+            "labels": list(record.get("labels") or ()), "created_at": str(record.get("created_at") or ""),
+            "created_by": str(record.get("created_by") or "")}
 
 
 def work_items(session: Session) -> list[dict]:
@@ -422,6 +423,15 @@ def block_evidence(session: Session, item_id: str, external_id: str, blocked_sta
     return {"blocked_at": iso(blocked_at), "answered_at": iso(answered)}
 
 
+def activities(session: Session, item_id: str) -> list[dict]:
+    """The item's history, oldest first: {field, old_value, new_value, actor, created_at} (Plane writes it
+    asynchronously: the newest change can be missing for a moment)."""
+    rows = _call(session.api.list_activities, session.project_id, item_id) or []
+    return [{"field": r.get("field"), "old_value": r.get("old_value"), "new_value": r.get("new_value"),
+             "actor": str(r.get("actor") or ""), "created_at": str(r.get("created_at") or "")}
+            for r in rows if isinstance(r, dict)]
+
+
 def comments(session: Session, item_id: str) -> list[dict]:
     """The item's comments, oldest first: {id, author_id, created_at, html, external_source, external_id}."""
     rows = _call(session.api.list_comments, session.project_id, item_id)
@@ -470,6 +480,136 @@ def create_item(session: Session, *, name: str, description_html: str, state: st
 
 def relate(session: Session, item_id: str, relation: str, other_ids: list[str]) -> None:
     _call(session.api.create_relation, session.project_id, item_id, relation, other_ids)
+
+
+# Projects and members (TASK-056 "one project per repository"): the public API at v1.5.1 creates a project
+# (POST projects/: the creator becomes a project admin, and so does `project_lead` when it is another user, both by
+# ProjectAPIEndpoint.post) and adds a member (POST projects/{id}/members/ {member, role}: ProjectAdminPermission, the
+# member must be an active workspace member). The SDK's client has no call for the second: it goes through the
+# client's generic `request`. A project is never archived or deleted here.
+
+ADMIN = 20  # Plane's project role: 20 admin, 15 member, 5 guest
+
+
+def ensure_project(session: Session, identifier: str, name: str, *, lead: str | None, description: str,
+                   apply: bool) -> dict:
+    """The project with this identifier exists with this name: {status unchanged|renamed|would rename|created|would
+    create, id (None until it exists), name}. Created with `lead` as project lead (a project admin besides the
+    creator); an existing project is only renamed, never re-created."""
+    found = [p for p in _call(session.api.list_projects) or [] if p.get("identifier") == identifier]
+    if found:
+        record = found[0]
+        if record.get("name") == name:
+            return {"status": "unchanged", "id": str(record["id"]), "name": name}
+        if apply:
+            _call(session.api.update_project, str(record["id"]), {"name": name})
+        return {"status": "renamed" if apply else "would rename", "from": record.get("name"), "name": name,
+                "id": str(record["id"])}
+    if not apply:
+        return {"status": "would create", "id": None, "name": name}
+    body = {"name": name, "identifier": identifier, "description": description}
+    if lead:
+        body["project_lead"] = lead
+    record = _call(session.api.create_project, body)
+    return {"status": "created", "id": str(record["id"]), "name": name}
+
+
+def ensure_members(session: Session, wanted: dict[str, str], *, apply: bool) -> list[dict]:
+    """Each wanted member (role → user id) of the project, as admin: [{role, member, status present|added|would
+    add|manual, detail}]. `manual`: Plane refused (the automation account is not a project admin there, or the
+    endpoint is missing): the lead adds the member in the UI (project settings → Members); never a failure."""
+    present = set()
+    for row in _call(session.api.list_members, session.project_id) or []:
+        member = row.get("member") if isinstance(row.get("member"), dict) else row
+        present.add(str(member.get("id") or row.get("member") or ""))
+    out = []
+    for role, uid in sorted(wanted.items()):
+        entry = {"role": role, "member": uid}
+        if uid in present:
+            out.append({**entry, "status": "present"})
+            continue
+        if not apply:
+            out.append({**entry, "status": "would add"})
+            continue
+        path = f"workspaces/{session.api.workspace}/projects/{session.project_id}/members"
+        try:
+            _call(session.api.request, "POST", path, {"member": uid, "role": ADMIN})
+            out.append({**entry, "status": "added"})
+        except PlaneFailure as error:
+            out.append({**entry, "status": "manual", "detail": f"{error}: add {role} as project admin in the UI"})
+    return out
+
+
+def project_identifiers(session: Session) -> set[str]:
+    """The identifiers of the workspace's projects."""
+    return {str(p.get("identifier")) for p in _call(session.api.list_projects) or []}
+
+
+def locate(session: Session, external_source: str, external_id: str, projects: list[str]) -> Session | None:
+    """The session of the first project in `projects` that holds the item (external source and id), or None."""
+    for identifier in projects:
+        here = project(session, identifier)
+        if item_by_external_id(here, external_source, external_id):
+            return here
+    return None
+
+
+def item_url(session: Session, ref: str) -> str:
+    """The web address of an item (PROJECT-n)."""
+    return f"{session.api.url}/{session.api.workspace}/browse/{ref}/"
+
+
+def missing_relations(session: Session, item_id: str, relation: str, other_ids: list[str], *, apply: bool) -> list[str]:
+    """Adds the `relation` to each other id the item does not have yet (cross-project ones included: Plane checks
+    the related ids workspace-wide); returns the ids added (or, without apply, that would be). Never removes one
+    (the public API has no relation delete at v1.5.1)."""
+    have = set(relations(session, item_id).get(relation, []))
+    missing = sorted(set(other_ids) - have)
+    if missing and apply:
+        relate(session, item_id, relation, missing)
+    return missing
+
+
+def comment_once(session: Session, item_id: str, html: str, source: str, key: str) -> str:
+    """A comment with an external source and id, once: `created`, or `exists` when Plane answers 409 (the key is
+    taken in this project)."""
+    try:
+        session.api.create_comment(session.project_id, item_id, {"comment_html": html, "external_source": source,
+                                                                 "external_id": key})
+    except Exception as error:  # noqa: BLE001
+        if getattr(error, "status", None) == 409:
+            return "exists"
+        raise classify(error) from error
+    return "created"
+
+
+def update_item(session: Session, item_id: str, *, state: str | None = None, priority: str | None = None,
+                add_labels: list[str] | None = None, assignees: list[str] | None = None,
+                external_source: str | None = None) -> None:
+    """Set an item's state (by name) or priority, add labels (by name, to the item's current label ids; a missing
+    label is created in the project: never one of the sync's group labels, whose Plane name differs), set assignees
+    (user ids) or the external source: the migration's copy and retirement only."""
+    body: dict = {}
+    if state is not None:
+        ids = {s["name"]: s["id"] for s in _call(session.api.list_states, session.project_id)}
+        if state not in ids:
+            raise PlaneFailure(f"project {session.project} has no state {state!r}")
+        body["state"] = ids[state]
+    if priority is not None:
+        body["priority"] = priority
+    if add_labels:
+        ids = {lb["name"]: lb["id"] for lb in _call(session.api.list_labels, session.project_id)}
+        for name in add_labels:
+            if name not in ids:
+                ids[name] = _call(session.api.create_label, session.project_id, {"name": name})["id"]
+        current = [str(i) for i in (_call(session.api.get_work_item, session.project_id, item_id) or {}).get("labels") or []]
+        body["labels"] = sorted(set(current) | {str(ids[name]) for name in add_labels})
+    if assignees is not None:
+        body["assignees"] = list(assignees)
+    if external_source is not None:
+        body["external_source"] = external_source
+    if body:
+        _call(session.api.update_work_item, session.project_id, item_id, body)
 
 
 # The SDK's worker broker (doku_plane.broker, 0.3.0): the outbox relay, message delivery and the mirror. The policy

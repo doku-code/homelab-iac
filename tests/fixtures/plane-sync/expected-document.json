@@ -92,7 +92,8 @@
           "waits for a review"
         ],
         "authorization": "granted 2026-12-04: ADR-021"
-      }
+      },
+      "project": "HOMEL"
     },
     {
       "external_id": "TASK-902",
@@ -116,7 +117,8 @@
         "artifacts": [],
         "blockers": [],
         "authorization": ""
-      }
+      },
+      "project": "IAC"
     },
     {
       "external_id": "TASK-903",
@@ -148,7 +150,8 @@
           "needs an operator login"
         ],
         "authorization": ""
-      }
+      },
+      "project": "HOMEL"
     },
     {
       "external_id": "TASK-904",
@@ -176,7 +179,8 @@
         "artifacts": [],
         "blockers": [],
         "authorization": ""
-      }
+      },
+      "project": "IAC"
     },
     {
       "external_id": "TASK-905",
@@ -203,7 +207,8 @@
         "artifacts": [],
         "blockers": [],
         "authorization": ""
-      }
+      },
+      "project": "HOMEL"
     },
     {
       "external_id": "TASK-906",
@@ -230,7 +235,8 @@
         "artifacts": [],
         "blockers": [],
         "authorization": ""
-      }
+      },
+      "project": "IAC"
     },
     {
       "external_id": "TASK-907",
@@ -257,7 +263,8 @@
         "artifacts": [],
         "blockers": [],
         "authorization": ""
-      }
+      },
+      "project": "IAC"
     },
     {
       "external_id": "TASK-908",
@@ -282,7 +289,8 @@
         "artifacts": [],
         "blockers": [],
         "authorization": ""
-      }
+      },
+      "project": "IAC"
     },
     {
       "external_id": "TASK-909",
@@ -307,7 +315,8 @@
         "artifacts": [],
         "blockers": [],
         "authorization": ""
-      }
+      },
+      "project": "IAC"
     },
     {
       "external_id": "TASK-910",
@@ -334,7 +343,8 @@
           "operator login"
         ],
         "authorization": ""
-      }
+      },
+      "project": "IAC"
     },
     {
       "external_id": "TASK-911",
@@ -361,7 +371,8 @@
         "artifacts": [],
         "blockers": [],
         "authorization": ""
-      }
+      },
+      "project": "IAC"
     }
   ]
 }

@@ -26,15 +26,20 @@ def store_path() -> Path:
     return Path(os.environ.get("FAKE_PLANE_STORE") or beside.read_text().strip())
 
 
-PROJECTS = ("HOMEL", "IAC", "PSDK", "NSDK", "ASDK")
+# The projects that exist before the first reconciliation (as live: the program project and a sandbox); the
+# repository projects are created by plane-sync.py (create_project). FAKE_PLANE_PROJECTS overrides (comma-separated).
+PROJECTS = ("HOMEL", "SYNCTEST")
+LEAD = "aaaaaaaa-0000-4000-8000-000000000001"
 
 
 def load() -> dict:
     path = store_path()
     store = json.loads(path.read_text()) if path.exists() else {}
     store.setdefault("project", {"id": "p-1", "identifier": "HOMEL"})
+    existing = tuple(filter(None, os.environ.get("FAKE_PLANE_PROJECTS", "").split(","))) or PROJECTS
     store.setdefault("projects", {ident: {"id": "p-1" if ident == "HOMEL" else f"p-{ident.lower()}", "identifier": ident,
-                                          "name": ident} for ident in PROJECTS})
+                                          "name": ident} for ident in existing})
+    store.setdefault("project_members", {ident: [LEAD] for ident in store["projects"]})
     store.setdefault("members", [{"member": {"id": "aaaaaaaa-0000-4000-8000-000000000001", "display_name": "admin"}},
                                  {"member": {"id": "aaaaaaaa-0000-4000-8000-000000000002", "display_name": "visitor"}}])
     store.setdefault("seq", {})
@@ -86,11 +91,21 @@ def new_comment(store: dict, item: dict, text: str, *, key=None, actor="aaaaaaaa
     return comment
 
 
+def external_id_of(key: str, item: dict):
+    """A synced item is keyed by its external id; a second copy in another project (a migration) carries it."""
+    return item["external_id"] if item.get("external_id") else (None if key.startswith("#") else key)
+
+
+def item_in(store: dict, ident: str, external_id: str):
+    return next(((k, i) for k, i in store["items"].items() if in_project(i, ident) and external_id_of(k, i) == external_id),
+                (None, None))
+
+
 def find(store: dict, *, item_id=None, project=None, source=None, external_id=None):
     for key, item in store["items"].items():
         if item_id is not None and item["id"] == item_id:
             return key, item
-        if external_id is not None and item.get("external_id", key) == external_id and in_project(item, project) \
+        if external_id is not None and external_id_of(key, item) == external_id and in_project(item, project) \
                 and item.get("external_source", source) == source:
             return key, item
     return None, None
@@ -99,8 +114,9 @@ def find(store: dict, *, item_id=None, project=None, source=None, external_id=No
 def record(item: dict, key: str) -> dict:
     return {"id": item["id"], "sequence_id": item.get("sequence_id"), "name": item.get("title"),
             "description_stripped": item.get("description"), "state": item["state"], "priority": item.get("priority"),
-            "external_source": item.get("external_source"), "external_id": item.get("external_id", None if key.startswith("#") else key),
-            "labels": list(item.get("labels", [])), "archived_at": None}
+            "external_source": item.get("external_source"), "external_id": external_id_of(key, item),
+            "labels": list(item.get("labels", [])), "assignees": list(item.get("assignees", [])), "archived_at": None,
+            "created_at": stamp(item.get("created", 0)), "created_by": item.get("created_by", LEAD)}
 
 
 def call(store: dict, what: str) -> None:
@@ -141,6 +157,45 @@ class Plane:
         save(store)
         return out
 
+    def list_projects(self):
+        return self._do("list_projects", lambda st: [dict(p) for p in st["projects"].values()])
+
+    def create_project(self, body):
+        """POST projects/: the creator (the key's user) is a project admin, and so is `project_lead`; the project
+        starts with Plane's five default states (the fake keeps one state list for every project)."""
+        def run(st):
+            ident = body["identifier"]
+            if ident in st["projects"] or any(p["name"] == body["name"] for p in st["projects"].values()):
+                raise PlaneError("conflict", method="POST", path="/api/v1/projects", status=409)
+            record_ = {"id": f"p-{ident.lower()}", "identifier": ident, "name": body["name"],
+                       "description": body.get("description", ""), "project_lead": body.get("project_lead")}
+            st["projects"][ident] = record_
+            st["project_members"][ident] = [LEAD] + ([body["project_lead"]] if body.get("project_lead") not in (None, LEAD) else [])
+            return dict(record_)
+        return self._do(f"create_project {body.get('identifier')}", run)
+
+    def list_members(self, project_id):
+        """projects/{id}/members/: the project's members as users (UserLiteSerializer)."""
+        return self._do("list_members", lambda st: [{"id": uid} for uid in st["project_members"].get(project_ident(st, project_id), [])])
+
+    def request(self, method, path, body=None, query=None):
+        """The client's generic call; the fake serves POST projects/{id}/members/ ({member, role}) only: 403 when
+        `members_forbidden` lists the project (the key's user is not its admin), 400 when the user is not a
+        workspace member."""
+        def run(st):
+            parts = path.strip("/").split("/")
+            if method != "POST" or parts[-1] != "members" or len(parts) != 5:
+                raise PlaneError("not found", method=method, path=path, status=404)
+            ident = project_ident(st, parts[3])
+            if ident in st.get("members_forbidden", []):
+                raise PlaneError("forbidden", method=method, path=path, status=403)
+            workspace = {(m.get("member") or {}).get("id") for m in st["members"]}
+            if body["member"] not in workspace:
+                raise PlaneError("Member not found in workspace", method=method, path=path, status=400)
+            st["project_members"].setdefault(ident, []).append(body["member"])
+            return {"member": body["member"], "role": body.get("role")}
+        return self._do(f"request {method} {path}", run)
+
     def get_project(self, project_id):
         return self._do("get_project", lambda st: dict(st["projects"][project_ident(st, project_id)]))
 
@@ -165,7 +220,16 @@ class Plane:
             key, item = find(st, item_id=item_id)
             if item is None:
                 raise PlaneError("not found", status=404)
-            item.update({k: v for k, v in body.items() if k in ("external_source", "external_id")})
+            item.update({k: v for k, v in body.items() if k in ("external_source", "external_id", "priority", "assignees")})
+            if "state" in body:
+                name = body["state"][2:] if str(body["state"]).startswith("s-") else body["state"]
+                if name != item["state"]:
+                    record_state(st, item, name)
+                item["state"] = name
+            if "labels" in body:
+                item["labels"] = sorted({lb[2:] if str(lb).startswith("l-") else lb for lb in body["labels"]})
+            st["clock"] += 1
+            item["updated_at"], item["updated_by"] = st["clock"], LEAD
             if body.get("external_id") and body["external_id"] != key:
                 st["items"][body["external_id"]] = st["items"].pop(key)
             return record(item, key)
@@ -196,7 +260,7 @@ class Plane:
         return self._do("list_labels", lambda st: [{"id": f"l-{n}", "name": n} for n in st["label_defs"]])
 
     def create_label(self, project_id, body):
-        return self._do("create_label", lambda st: st["label_defs"].append(body["name"]) or {"id": f"l-{body['name']}"})
+        return self._do("create_label", lambda st: st["label_defs"].append(body["name"]) or {"id": f"l-{body['name']}", "name": body["name"]})
 
     def list_comments(self, project_id, item_id):
         def run(st):
@@ -204,7 +268,7 @@ class Plane:
             # Event comments (the lead's and relays) carry the SDK's source doku-plane:event, a person's none.
             return [{"id": c["id"], "actor": c.get("actor", "aaaaaaaa-0000-4000-8000-000000000001"), "created_by": c.get("actor", "aaaaaaaa-0000-4000-8000-000000000001"),
                      "created_at": c.get("at", ""), "comment_html": c.get("text") or "", "external_id": c.get("key"),
-                     "external_source": "doku-plane:event" if c.get("key") else None}
+                     "external_source": c.get("source") or ("doku-plane:event" if c.get("key") else None)}
                     for c in item["comments"]]
         return self._do(f"list_comments {item_id}", run)
 
@@ -225,16 +289,24 @@ class Plane:
     def create_comment(self, project_id, item_id, body):
         def run(st):
             _, item = find(st, item_id=item_id)
+            key = body.get("external_id")
+            if key and any(c.get("key") == key for i in st["items"].values() if in_project(i, project_ident(st, project_id))
+                           for c in i["comments"]):
+                raise PlaneError("conflict", method="POST", path="/api/v1/comments", status=409)  # taken in the project
             st["clock"] += 1
-            return new_comment(st, item, body["comment_html"], actor=body.get("actor", "aaaaaaaa-0000-4000-8000-000000000001"))
+            comment = new_comment(st, item, body["comment_html"], key=key, actor=body.get("actor", LEAD))
+            if body.get("external_source"):
+                comment["source"] = body["external_source"]
+            return comment
         return self._do(f"create_comment {item_id}", run)
 
     def list_relations(self, project_id, item_id):
         def run(st):
             _, item = find(st, item_id=item_id)
             out = {k: [{"issue_id": v} for v in vs] for k, vs in item.get("relations", {}).items()}
-            ids = {k: i["id"] for k, i in st["items"].items()}
-            out["blocked_by"] = [{"issue_id": ids.get(b, b)} for b in item.get("blocked_by", [])]
+            ids = {external_id_of(k, i): i["id"] for k, i in st["items"].items() if in_project(i, item.get("project", "HOMEL"))}
+            # The sync's blocked_by (external ids in the item's project) and relations written by id (any project).
+            out["blocked_by"] = [{"issue_id": ids.get(b, b)} for b in item.get("blocked_by", [])] + out.get("blocked_by", [])
             return out
         return self._do(f"list_relations {item_id}", run)
 
@@ -364,7 +436,7 @@ def read_live(api: Plane, project_id: str, items: ItemsFile, options: SyncOption
     save(store)
     ident = project_ident(store, project_id)
     live = dict(store)
-    live["items"] = {k: i for k, i in store["items"].items() if not k.startswith("#") and in_project(i, ident)
+    live["items"] = {external_id_of(k, i): i for k, i in store["items"].items() if external_id_of(k, i) and in_project(i, ident)
                      and i.get("external_source", options.external_source) == options.external_source}
     live["project_ident"] = ident
     return live
@@ -475,14 +547,22 @@ def apply_plan(api: Plane, items: ItemsFile, live: dict, plan: Plan, options: Sy
         guarded = options.state_policy == "guarded"
         if op["op"] == "create":
             ident = live["project_ident"]
-            store["items"][op["external_id"]] = {**op["fields"], "id": f"i-{op['external_id']}", "cycle": None,
+            other = store["items"].get(op["external_id"])
+            if other is not None:  # the same task id in another project (a migration): the old copy is re-keyed
+                store["items"][f"{op['external_id']}@{other.get('project', 'HOMEL')}"] = {**store["items"].pop(op["external_id"]),
+                                                                                        "external_id": op["external_id"]}
+            seq = next_sequence(store, ident)
+            # Unique per create (a migrated task has two items): the first copy keeps the plain id i-<task>.
+            taken = {i["id"] for i in store["items"].values()}
+            item_id = f"i-{op['external_id']}" if f"i-{op['external_id']}" not in taken else f"i-{ident}-{seq}"
+            store["items"][op["external_id"]] = {**op["fields"], "id": item_id, "cycle": None,
                                                   "assignees": [], "comments": [], "updated_at": store["clock"],
                                                   "updated_by": "sync", "project": ident,
-                                                  "sequence_id": next_sequence(store, ident),
+                                                  "sequence_id": seq,
                                                   "external_source": options.external_source,
                                                   **({"sync_state": op["fields"]["state"]} if guarded else {})}
         else:
-            item = store["items"][op["external_id"]]
+            _, item = item_in(store, live["project_ident"], op["external_id"])
             fields = dict(op["fields"])
             comment = fields.pop("comment", None)
             if "state" in fields and fields["state"] != item["state"]:

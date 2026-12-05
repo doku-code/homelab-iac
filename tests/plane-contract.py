@@ -84,10 +84,16 @@ def session(server, identifier="HOMEL") -> plane_api.Session:
     return plane_api.Session(api=api, project_id=str(record["id"]), project=identifier)
 
 
-def documents(root=FIXTURE):
+def documents(root=FIXTURE, routed=False):
+    """The fixture's documents per project. By default every item in the program project (a configuration without
+    repository projects: the cases below predate the routing and test the adapter, not the routing)."""
     document, errors = ps.build(root, True)
     assert not errors, errors
-    return ps.split(document, plane_projects.load())[0]
+    config = plane_projects.load()
+    if not routed:
+        config = {**config, "repositories": {}}
+        document = {**document, "items": [{**i, "project": config["program"]} for i in document["items"]]}
+    return ps.split(document, config)[0]
 
 
 def program(server):
@@ -107,7 +113,7 @@ def new_server():
     server = FakePlane(KEY, WORKSPACE).__enter__()
     server.store.add_project("Program", "HOMEL")
     for name, identifier in (("Infrastructure as code", "IAC"), ("Plane SDK", "PSDK"), ("NetBox SDK", "NSDK"),
-                             ("Automation SDK", "ASDK")):
+                             ("Secrets SDK", "SSDK")):
         server.store.add_project(name, identifier)
     return server
 
@@ -165,6 +171,66 @@ def test_reconcile_and_setup():
 
 def labels_by_id(server):
     return {lb["id"]: lb["name"] for lb in server.store.labels[program(server)]}
+
+
+def test_projects_and_routing():
+    """TASK-056 against the release's fake: a missing project is created (and found again, not re-created); members
+    are added where the API allows and otherwise reported `manual` (the fake, like Plane's public API for a project
+    member, has no POST members); each project reconciles its own items; a dependency across projects becomes a
+    relation (relations are workspace-scoped); comments with an external id are written once (409 = exists); the
+    migration's item update (state, labels added, external source) holds."""
+    server = FakePlane(KEY, WORKSPACE).__enter__()
+    try:
+        server.store.add_project("Program", "HOMEL")
+        homel = session(server)
+        made = plane_api.ensure_project(homel, "IAC", "homelab-iac", lead=None, description="d", apply=False)
+        assert made == {"status": "would create", "id": None, "name": "homelab-iac"}
+        made = plane_api.ensure_project(homel, "IAC", "homelab-iac", lead=None, description="d", apply=True)
+        assert made["status"] == "created" and made["id"]
+        again = plane_api.ensure_project(homel, "IAC", "homelab-iac", lead=None, description="d", apply=True)
+        assert again == {"status": "unchanged", "id": made["id"], "name": "homelab-iac"}
+        assert [p["identifier"] for p in server.store.projects].count("IAC") == 1
+        iac = plane_api.project(homel, "IAC")
+        me = server.store.me["id"]
+        other = server.store.add_member("operator")["id"]
+        # The fake lists every workspace member as a project member: both are present. Its project has no POST
+        # members (nor does Plane's public API for a non-admin): an absent member is reported for the UI.
+        members = {m["member"]: m["status"] for m in plane_api.ensure_members(iac, {"automation": me, "operator": other}, apply=True)}
+        assert members == {me: "present", other: "present"}, members
+        absent = str(uuid.uuid4())
+        [entry] = plane_api.ensure_members(iac, {"operator": absent}, apply=True)
+        assert entry["status"] == "manual" and "in the UI" in entry["detail"], entry
+        # Each project its own items; the crossing dependency written as a relation.
+        docs = documents(routed=True)
+        policy = ps.policy("git", ps.SOURCE)
+        for ident in ("HOMEL", "IAC"):
+            done = plane_api.reconcile(plane_api.project(homel, ident), docs[ident], policy, apply=True)
+            assert done["failed"] == [] and done["conflicts"] == [], (ident, done["failed"])
+        document, _ = ps.build(FIXTURE, True)
+        _, crossing = ps.split(document, plane_projects.load())
+        sessions = {"HOMEL": homel, "IAC": iac}
+        entries, failed = ps.cross_relations(sessions, [c for c in crossing if c["project"] in sessions and c["item_project"] in sessions],
+                                             ps.SOURCE, apply=True)
+        assert failed == [] and entries, crossing
+        first = entries[0]
+        a = plane_api.item_by_external_id(sessions[first["item_project"]], ps.SOURCE, first["external_id"])
+        b = plane_api.item_by_external_id(sessions[first["project"]], ps.SOURCE, first["blocked_by"])
+        assert b["id"] in server.store.blocked_by(a["id"]), "a relation across projects"
+        entries, _ = ps.cross_relations(sessions, [c for c in crossing if c["project"] in sessions and c["item_project"] in sessions],
+                                        ps.SOURCE, apply=True)
+        assert all(e["status"] == "present" for e in entries), entries
+        # Comments with an external id: once.
+        assert plane_api.comment_once(iac, b["id"], "<p>moved</p>", "homelab-iac/migration", "X/moved-from") == "created"
+        assert plane_api.comment_once(iac, b["id"], "<p>moved</p>", "homelab-iac/migration", "X/moved-from") == "exists"
+        # The retirement of an old copy: Cancelled, out of the sync's source; labels only added.
+        before = set(plane_api.work_items(iac) and server.store.get_item(iac.project_id, b["id"]).get("labels") or [])
+        plane_api.update_item(iac, b["id"], state="Cancelled", external_source="homelab-iac/tasks:moved")
+        record = server.store.get_item(iac.project_id, b["id"])
+        assert server.store.state_name(iac.project_id, record["state"]) == "Cancelled"
+        assert record["external_source"] == "homelab-iac/tasks:moved" and set(record.get("labels") or []) == before
+        assert plane_api.item_by_external_id(iac, ps.SOURCE, first["blocked_by"]) is None, "no longer the sync's item"
+    finally:
+        server.__exit__()
 
 
 def test_guard_and_provenance():
@@ -565,11 +631,11 @@ def main():
     import tempfile
     with tempfile.TemporaryDirectory() as directory:
         os.environ["CONTRACT_TMP"] = directory
-        for test in (test_reconcile_and_setup, test_guard_and_provenance, test_events, test_promotion_and_classification,
-                     test_broker, test_placeholders, test_created_blocked):
+        for test in (test_reconcile_and_setup, test_projects_and_routing, test_guard_and_provenance, test_events,
+                     test_promotion_and_classification, test_broker, test_placeholders, test_created_blocked):
             test()
     print(f"PASS: plane-contract against doku-plane {dp.__version__} ({Path(dp.__file__).parent}): reconcile, setup, "
-          "failed and conflicts, guard and provenance, events, exclusive assign, release, promotion, classification, "
+          "failed and conflicts, projects, members, cross-project relations and comments once, guard and provenance, events, exclusive assign, release, promotion, classification, "
           "worker broker (relay, defang, ready-for-review, delivery, trust, ack, root check, ledger and lock, modes, "
           "item binding, budgets, aborted run, board evidence, relays never answers, inbox trust from the relay chain, "
           "pending index, fail-closed placeholders, an item created in Blocked)")

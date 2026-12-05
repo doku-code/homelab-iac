@@ -153,15 +153,13 @@ def assignments(tasks: list[dict], sessions: dict[str, dict], config: dict) -> t
         if slug not in sessions:
             continue
         task = owned[0]
-        project = config["program"]
-        if task.get("plane"):
-            try:
-                project = plane_projects.parse_ref(task["plane"], config)[0]
-            except plane_projects.ConfigError as error:
-                warnings.append(f"{task['id']}: {error}")
-                continue
-        out[slug] = {"slug": slug, "task": task["id"], "project": project, "session": sessions[slug].get("id"),
-                     "session_status": sessions[slug]["status"]}
+        try:  # routed project first; the program project while the item is not migrated (located in _apply)
+            projects = plane_projects.task_projects(task, config)
+        except plane_projects.ConfigError as error:
+            warnings.append(f"{task['id']}: {error}")
+            continue
+        out[slug] = {"slug": slug, "task": task["id"], "project": projects[0], "projects": projects,
+                     "session": sessions[slug].get("id"), "session_status": sessions[slug]["status"]}
     return out, warnings
 
 
@@ -633,14 +631,39 @@ def run(root: Path, tasks: list[dict], rows: list[dict], *, state: Path, connect
         return report
     try:
         with plane_lock.writer(wait=0):
-            _apply(report, policy, config, relay, ledger, state, connect)
+            _apply(report, policy, config, relay, ledger, state, connect, current)
             record_status(state, report)
     except plane_lock.Busy as error:
         raise Busy(str(error)) from None
     return report
 
 
-def _apply(report: dict, policy: dict, config: dict, relay: Path, ledger: Path, state: Path, connect: Callable) -> None:
+def locate_assignments(base, policy: dict, current: dict[str, dict]) -> None:
+    """Each assignment names the project its item is in now: the routed project, or the program project while the
+    item is not migrated yet (plane_projects.task_projects). Unchanged when the item is in neither."""
+    for slug, assigned in current.items():
+        if len(assigned.get("projects") or ()) < 2:
+            continue
+        target = policy["workers"][slug]["assignment"]
+        found = plane_api.locate(base, target["external_source"], target["external_id"], assigned["projects"])
+        if found is not None:
+            target["project"] = found.project
+
+
+def restrict_projects(base, policy: dict) -> list[str]:
+    """The policy names only the projects that exist (the SDK refuses a run naming one that does not: a repository
+    project not created yet by the reconciliation). Returns the configured projects left out."""
+    existing = plane_api.project_identifiers(base)
+    missing = sorted({p for w in policy["workers"].values() for p in w["projects"]} | set(policy["mirror_projects"]))
+    missing = [p for p in missing if p not in existing]
+    for worker in policy["workers"].values():
+        worker["projects"] = [p for p in worker["projects"] if p in existing]
+    policy["mirror_projects"] = [p for p in policy["mirror_projects"] if p in existing]
+    return missing
+
+
+def _apply(report: dict, policy: dict, config: dict, relay: Path, ledger: Path, state: Path, connect: Callable,
+           current: dict[str, dict] | None = None) -> None:
     """Under the writer lock; the SDK broker also takes its own lock in the ledger (one run at a time)."""
     spool, mirror = relay / "spool", relay / "mirror"
     try:
@@ -651,6 +674,11 @@ def _apply(report: dict, policy: dict, config: dict, relay: Path, ledger: Path, 
         check_relay(relay)  # before anything is written: a refused root fails the run
         mirror_ok = check_root(mirror, "mirror")
         base = connect()
+        missing = restrict_projects(base, policy)
+        if missing:
+            report["warnings"].append(f"projects not in Plane yet (run the reconciliation): {', '.join(missing)}")
+        locate_assignments(base, policy, current or {})
+        write_private(state / "broker-policy.json", json.dumps(policy, indent=1, sort_keys=True) + "\n")
         trusted = sorted(plane_projects.trusted_ids(config))
         if policy["workers"]:
             processed = plane_api.broker_process(base, policy, spool=spool, ledger=ledger, lock=lock)
