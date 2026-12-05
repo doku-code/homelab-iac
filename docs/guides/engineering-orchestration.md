@@ -263,7 +263,9 @@ that the trusted checks passed; it does not prove a hostile candidate harmless. 
      checks: -p RestrictSUIDSGID=yes   (steps: absent, they build the relay's setgid directories; refused unless
              /dev/shm is nosuid; the run directory is below runs/, 2750 for the lead and the gate's group only)
      -p ProtectSystem=strict -p ProtectHome=yes -p ProtectProc=invisible -p ProcSubset=pid
-     -p PrivatePIDs=yes   (where `systemd-run --version` reports 257 or later; otherwise a NOTE and `private_pids=no` in the stamp)
+     -p PrivatePIDs=yes   (the service manager, `systemctl show -p Version`, must be 257 or later: otherwise, or
+                           unreadable, refused, unless MERGE_GATE_ALLOW_NO_PRIVATE_PIDS=1: then a NOTE and
+                           `private_pids=no` in the stamp)
      -p InaccessiblePaths=-/run/dbus -p InaccessiblePaths=-/run/cups ...      (GATE_NETWORK["inaccessible"])
      checks: -p PrivateNetwork=yes -p RestrictAddressFamilies=AF_UNIX
      steps:  (main's merge-gate-steps.py --unit-network <code>/net writes these into <code>/net/props)

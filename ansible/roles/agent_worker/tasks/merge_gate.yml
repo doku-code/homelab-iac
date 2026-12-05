@@ -204,8 +204,9 @@
         mode: "0700"
       changed_when: false
 
-    # PrivatePIDs= needs systemd 257 or later (the workstation has 259); lead-integrate.sh sets it where systemd-run
-    # reports such a version, so a host where this proof fails on it gates without it, with a NOTE.
+    # PrivatePIDs= needs systemd 257 or later (the workstation has 259): this proof sets it unconditionally, so the role
+    # fails here on an older systemd, as lead-integrate.sh refuses to gate there unless the lead sets
+    # MERGE_GATE_ALLOW_NO_PRIVATE_PIDS=1.
     - name: Start a sandboxed unit as the gate
       become: true
       become_user: "{{ agent_worker_lead }}"

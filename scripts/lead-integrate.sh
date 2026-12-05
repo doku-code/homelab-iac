@@ -101,12 +101,20 @@ for value in "$gate_root" "$gate_tools" "$gate_path" "$gate_python"; do
   [[ $value =~ ^[A-Za-z0-9/._:-]+$ ]] || die "unexpected characters in '$value' (it becomes a systemd property)"
 done
 [[ -x $gate_python ]] || die "$gate_python missing (the role installs python3-yaml)"
-# PrivatePIDs= (systemd 257 and later): each unit's processes in a PID namespace of their own. An older systemd
-# refuses the property, so it is set where systemd-run reports 257 or later; otherwise a NOTE and the stamp say so.
-systemd_version=$(systemd-run --version 2>/dev/null | awk 'NR == 1 && $1 == "systemd" { sub(/[^0-9].*/, "", $2); print $2 }' || true)
+# PrivatePIDs= (systemd 257 and later): each unit's processes in a PID namespace of their own. The service manager
+# (PID 1), not the systemd-run client on PATH, decides whether it applies: its version is read from the manager, and
+# below 257 or unreadable the run is refused, unless the lead sets MERGE_GATE_ALLOW_NO_PRIVATE_PIDS=1 (then a NOTE
+# and the stamp's private_pids=no say so).
+systemctl_bin=${MERGE_GATE_SYSTEMCTL:-/usr/bin/systemctl}  # an override for the offline tests
+[[ $systemctl_bin =~ ^/[A-Za-z0-9/._-]+$ ]] || die "unexpected characters in '$systemctl_bin'"
+manager_version=$("$systemctl_bin" show -p Version --value 2>/dev/null | sed -n '1s/^\([0-9][0-9]*\).*/\1/p' || true)
 pid_props=() pid_note=""
-if [[ $systemd_version =~ ^[0-9]+$ ]] && (( systemd_version >= 257 )); then pid_props=(-p PrivatePIDs=yes)
-else pid_note="systemd-run reports version '$(clean <<<"${systemd_version:-unknown}")': the units run without PrivatePIDs= (systemd 257 or later)"; fi
+if [[ $manager_version =~ ^[0-9]{1,6}$ ]] && (( 10#$manager_version >= 257 )); then pid_props=(-p PrivatePIDs=yes)
+else
+  pid_note="the service manager reports version '${manager_version:-unreadable}': the units run without PrivatePIDs= (systemd 257 or later)"
+  [[ ${MERGE_GATE_ALLOW_NO_PRIVATE_PIDS:-0} == 1 ]] \
+    || die "$pid_note: refusing to gate (MERGE_GATE_ALLOW_NO_PRIVATE_PIDS=1 runs without it, recorded in the stamp)"
+fi
 
 repo=$(git rev-parse --show-toplevel)
 cd "$repo"

@@ -1301,8 +1301,8 @@ SYSTEMD_RUN_STUB = """\
 #!/usr/bin/env bash
 # Stub systemd-run: records its argv (one per line), then runs the command as a unit would: in WorkingDirectory=,
 # with nothing but the Environment= assignments (no User= switch, no sandbox).
-# The version lead-integrate.sh reads to decide on PrivatePIDs= (the workstation's systemd unless the test says).
-if [ "$1" = --version ]; then echo "systemd ${SYSTEMD_VERSION:-259} (${SYSTEMD_VERSION:-259}.9-1ubuntu1)"; echo "+PAM +AUDIT"; exit 0; fi
+# A client newer than any manager here: lead-integrate.sh must ask the manager (the systemctl stub), not this.
+if [ "$1" = --version ]; then echo "systemd 999 (999.1)"; exit 0; fi
 printf '%s\\n' "$@" > "$SYSTEMD_RUN_ARGV"
 # The lead's driver rewritten in place while a unit runs (an editor, or a checkout that writes over the file): the
 # running lead-integrate.sh must not read any of it.
@@ -1385,6 +1385,13 @@ ID_STUB = """\
 [ "$1" = -u ] && [ -e "$ID_ROOT" ] && { echo 0; exit 0; }
 exec /usr/bin/id "$@"
 """
+SYSTEMCTL_STUB = """\
+#!/usr/bin/env bash
+# Stub systemctl: the service manager's version (the workstation's 259 unless the test says; "unreadable": an error).
+[ "$*" = "show -p Version --value" ] || { echo "systemctl stub: unexpected arguments: $*" >&2; exit 64; }
+[ "${SYSTEMD_VERSION:-259}" = unreadable ] && exit 1
+echo "${SYSTEMD_VERSION:-259}.9-1ubuntu1"
+"""
 PGREP_STUB = """\
 #!/usr/bin/env bash
 # Stub pgrep: the gate account is idle unless the test says otherwise.
@@ -1404,7 +1411,7 @@ def setup_integration(tmp: Path, files: dict):
     stubs = tmp / "stubs"
     stubs.mkdir()
     for name, text in (("sudo", SUDO_STUB), ("pgrep", PGREP_STUB), ("systemd-run", SYSTEMD_RUN_STUB), ("getent", GETENT_STUB),
-                       ("findmnt", FINDMNT_STUB), ("stat", STAT_STUB), ("id", ID_STUB)):
+                       ("findmnt", FINDMNT_STUB), ("stat", STAT_STUB), ("id", ID_STUB), ("systemctl", SYSTEMCTL_STUB)):
         (stubs / name).write_text(text)
         (stubs / name).chmod(0o755)
     group = grp.getgrgid(os.getgid()).gr_name
@@ -1416,7 +1423,7 @@ def setup_integration(tmp: Path, files: dict):
     gate_bin.mkdir()
     (gate_bin / "gitleaks").write_text(GITLEAKS_STUB)
     (gate_bin / "gitleaks").chmod(0o755)
-    env.update(PATH=f"{stubs}:{env['PATH']}", MERGE_GATE_PATH=f"{gate_bin}:/usr/bin:/bin", SUDO_LOG=str(tmp / "sudo.log"), PGREP_BUSY=str(tmp / "pgrep.busy"), FINDMNT_SUID=str(tmp / "findmnt.suid"), GETENT_GROUP=str(tmp / "getent.group"), GETENT_PASSWD=str(tmp / "getent.passwd"), GETENT_FAIL=str(tmp / "getent.fail"), GETENT_NOUSER=str(tmp / "getent.nouser"), ID_ROOT=str(tmp / "id.root"), GETENT_HOME=str(tmp / "getent.home"),
+    env.update(PATH=f"{stubs}:{env['PATH']}", MERGE_GATE_PATH=f"{gate_bin}:/usr/bin:/bin", SUDO_LOG=str(tmp / "sudo.log"), PGREP_BUSY=str(tmp / "pgrep.busy"), FINDMNT_SUID=str(tmp / "findmnt.suid"), GETENT_GROUP=str(tmp / "getent.group"), GETENT_PASSWD=str(tmp / "getent.passwd"), GETENT_FAIL=str(tmp / "getent.fail"), GETENT_NOUSER=str(tmp / "getent.nouser"), ID_ROOT=str(tmp / "id.root"), MERGE_GATE_SYSTEMCTL=str(stubs / "systemctl"), GETENT_HOME=str(tmp / "getent.home"),
                SYSTEMD_RUN_ARGV=str(tmp / "systemd-run.argv"), MERGE_GATE_USER=getpass.getuser(),
                MERGE_GATE_GROUP=group, MERGE_GATE_ROOT=str(gate_root), MERGE_GATE_TOOLS="none",
                MERGE_GATE_STRAY_ROOTS=str(tmp / "stray"), MERGE_GATE_STRAY_PRUNE="", MERGE_GATE_PUBLIC_IPV4="198.51.100.7",
@@ -2191,16 +2198,28 @@ def check_integration_gate_account(tmp: Path):
         note = f"lead-integrate: NOTE the home of {env['MERGE_GATE_USER']} ('{home}') is not an existing plain directory: nothing is mounted over it"
         assert out.count(note) == 2 and note in (stamps / f"{origin_main()}.log").read_text(), out
         check_unit_argv(tmp, env, start, home=None)
-    # systemd before 257 has no PrivatePIDs=: the units run without it, and the output and the stamp say so.
+    # PrivatePIDs= from the service manager's version (the client's, 999 here, is not asked): below 257 or unreadable
+    # the run is refused, unless the lead allows it, and then the output and the stamp say so.
     (tmp / "getent.home").write_text(str(tmp / "gate-home"))
-    for version, pids in (("256", False), ("257", True), ("garbage", False)):
+    for version, allow, outcome in (("259", False, "pids"), ("257", False, "pids"), ("256", False, "refused"),
+                                    ("unreadable", False, "refused"), ("garbage", False, "refused"),
+                                    ("256", True, "without"), ("unreadable", True, "without")):
         start = origin_main()
-        worker_branch(lead, env, f"task/systemd-{version}", {"systemd.txt": f"{version}\n"})
-        rc, out = integrate(lead, env | {"SYSTEMD_VERSION": version}, f"task/systemd-{version}")
+        name = f"task/systemd-{version}-{int(allow)}"
+        worker_branch(lead, env, name, {"systemd.txt": f"{version} {allow}\n"})
+        run_env = env | {"SYSTEMD_VERSION": version} | ({"MERGE_GATE_ALLOW_NO_PRIVATE_PIDS": "1"} if allow else {})
+        rc, out = integrate(lead, run_env, name)
+        shown = "unreadable" if version in ("unreadable", "garbage") else version
+        if outcome == "refused":
+            assert rc != 0 and f"the service manager reports version '{shown}': the units run without PrivatePIDs=" in out, out
+            assert "refusing to gate (MERGE_GATE_ALLOW_NO_PRIVATE_PIDS=1" in out and origin_main() == start, out
+            drop_worktrees(lead, env)
+            continue
         assert rc == 0, out
         stamp = (stamps / f"{origin_main()}.ok").read_text()
-        assert ("without PrivatePIDs=" in out) == (not pids) and ("private_pids=no" in stamp) == (not pids), out
-        check_unit_argv(tmp, env, start, no_pid_namespace=not pids)
+        without = outcome == "without"
+        assert ("without PrivatePIDs=" in out) == without and ("private_pids=no" in stamp) == without, out
+        check_unit_argv(tmp, env, start, no_pid_namespace=without)
     # Never as root.
     (tmp / "id.root").write_text("")
     rc, out = integrate(lead, env, "task/nouser")
