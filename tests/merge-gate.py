@@ -1419,6 +1419,9 @@ def check_unit_argv(tmp, env, base):
     assert not (tmp / "systemd-run.argv.stdin").exists(), (tmp / "systemd-run.argv.stdin").read_text()
     for run_dir in run_dirs:
         assert f"-n install -d -o {env['MERGE_GATE_USER']} -g {env['MERGE_GATE_GROUP']} -m 0700 -- {run_dir} {run_dir}/home" in sudo, sudo
+        # The run directory is the gate account's alone: the lead reads the home's owner and mode as root (a plain
+        # stat passed here, where the test user owns everything, and failed on the first real run).
+        assert f"-n stat -c %U:%G:%a:%F -- {run_dir}/home" in sudo, sudo
         assert f"-n rm -rf --one-file-system -- {run_dir}" in sudo, "every run directory is removed after its run"
     return run_dirs
 
