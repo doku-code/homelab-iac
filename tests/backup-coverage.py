@@ -51,12 +51,20 @@ def missing(rows, apps, described):
     return sorted((apps | described | REQUIRED) - set(found))
 
 
-def mentioned_numbers(text):
-    """Every guest id the document names, ranges like 361–363 expanded."""
+GUEST_IDS = re.compile(r"\b(?:VMs?|CTs?) (\d{3}(?:(?:[–/-]|, )\d{3})*)")
+
+
+def mentioned_numbers(rows):
+    """The guest ids the matrix names in its "Data lives" column, after "VM", "VMs", "CT" or "CTs" (lists like
+    "VMs 302, 303", "370/371" and ranges like "361–363" expanded). Any other three-digit number (a size, a port, a
+    task, a follow-up) is not a guest."""
+    column = COLUMNS.index("Data lives")
     numbers = set()
-    for low, high in re.findall(r"\b(\d{3})[–-](\d{3})\b", text):
-        numbers |= set(range(int(low), int(high) + 1))
-    numbers |= {int(n) for n in re.findall(r"\b(\d{3})\b", text)}
+    for row in rows:
+        for group in GUEST_IDS.findall(row[column]):
+            for part in re.split(r", |/", group):
+                ends = re.split(r"[–-]", part)
+                numbers |= set(range(int(ends[0]), int(ends[-1]) + 1))
     return numbers
 
 
@@ -79,7 +87,12 @@ def main():
     guests = {g["vmid"]: g["name"] for job in jobs["jobs"] for g in job["guests"]}
     guests.update({g["vmid"]: g["name"] for g in jobs.get("excluded", []) if not str(g["name"]).startswith("w11")
                    and "Windows" not in g.get("reason", "")})
-    numbers = mentioned_numbers(text)
+    numbers = mentioned_numbers(rows)
+    # Only the column counts: a number elsewhere in a row, or a guest word in another column, names no guest.
+    probe = [[""] * len(COLUMNS)]
+    probe[0][COLUMNS.index("Data lives")] = "VMs 361–363, data disk 300 GiB, port 8008; CTs 372/373; VMs 302, 303; VM 100"
+    probe[0][COLUMNS.index("Covered by")] = "VM 999"
+    assert mentioned_numbers(probe) == {361, 362, 363, 372, 373, 302, 303, 100}, mentioned_numbers(probe)
     unnamed = sorted(f"{vmid} {name}" for vmid, name in guests.items() if vmid not in numbers)
     assert not unnamed, f"PBS guests the matrix does not mention: {unnamed}"
     # Every consumer bucket in Garage is named (the self-test's are not data).
