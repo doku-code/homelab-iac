@@ -20,9 +20,12 @@ verification_commands: []
 evidence:
 - '2026-12-04/05 live, approved by the operator: ansible-playbook configure-agent-worker.yml applied on mgmt-control-01. First apply stopped at its own network proof (systemd 259 rejects the symbolic names in IPAddressDeny of a transient unit); fixed with explicit prefixes and a real probe (worker commit 094f2ea). Probe as claude-gate: every IPv4 UDP target filtered, fd00::1 unroutable, TCP loopback filtered, DNS to 127.0.0.53 answered, AF_PACKET EAFNOSUPPORT, network-ok. Role then converged: ok=60 changed=0 failed=0'
 - '2026-12-05 verified: claude-gate (uid 997) has no sudo and only its own group; as claude-gate /home/ubuntu, .local, /srv/agent-work, /srv/plane-relay/spool, /home/claude-worker and /root are unreadable and /srv/merge-gate is not writable; five pinned tools in /opt/merge-gate-tools/bin (root-owned); make agent-worker-probe: 0 failures'
+- '2026-12-05 re-review of the final fixes (review-0644): put the gate in use now; items 2 to 8 fixed, item 1 stated as a limit; findings in .local/reviews/064-refix-verdict.md'
+- '2026-12-05 network probe run by hand as claude-gate from the candidate: network-ok (loopback, LAN, link-local, multicast, NAT64 and the site address filtered; DNS through 1.1.1.1 and 9.9.9.9; resolved varlink socket inaccessible)'
+- '2026-12-05 role applied from the candidate after a check run with no change: ok=61 changed=0 failed=0 (the network proof ran); stdin hand-off through sudo-rs byte-exact with and without a terminal; mkdir -m 0700 in the work area keeps the setgid bit and the group'
 program:
   repo: homelab-iac
-  stage: implementation
+  stage: integration
   agent: task-064-merge-gate (claude-worker, claude-opus-5-5, medium); lead integrates
   workspace: /srv/agent-work/task-064-merge-gate
   branch: task/task-064-merge-gate
@@ -30,7 +33,8 @@ program:
   ci: none
   artifacts: []
   blockers:
-  - 'final review (review-0644): merge after fixing the brief-file write through a planted symlink; also the lead-side chmod -R and rm -rf over worker trees, the 127.0.0.53 allowance on every port, and the allowed host being the whole edge address; with the worker (.local/reviews/064-final-findings.md)'
+  - sandbox verification of the final head (cand/064, 849d15630) running; then merge to main, first gate run with --accept-gate-change, hooks
+  - 'follow-up: resolve git.doku-lab.net through the public path so the edge address leaves the allowance (review-0644, .local/reviews/064-refix-verdict.md)'
   authorization: none
   workstream: Engineering Platform
 ---
