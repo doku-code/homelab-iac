@@ -451,7 +451,9 @@ repository has no project):
 
 Each repository entry names its project and its Forgejo path (`owner/name`). **The reconciliation creates a
 configured project that does not exist** (as the automation account, with the operator as project lead, the
-description naming the repository; the same nine states and the owned label groups are set up by the same run) and
+description naming the repository, modules and saved views switched on: Plane creates a project with both off and
+then refuses its modules, found at the first live apply; a project of ours on which Plane reports one off gets it
+switched on, never off; the same nine states and the owned label groups are set up by the same run) and
 then makes the configured `members` (operator, automation) project members as admin. What it cannot do is reported,
 never a failure: Plane's API adds a project member only for a project admin (`ProjectAdminPermission`), and the
 member must already be in the workspace. In a project the automation account created it is admin; in HOMEL it is a
