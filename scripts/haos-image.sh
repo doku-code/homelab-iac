@@ -24,13 +24,17 @@ case "$storage" in local|local-lvm|lab-vms) echo "refused: $storage is node-loca
 ssh -o BatchMode=yes "root@$node" bash -s -- "$version" "$sha256" "$storage" <<'REMOTE'
 set -euo pipefail
 version="$1" sha256="$2" storage="$3"
-# Active and shared on this node, or nothing happens (pvesm status: name type status total used available %).
-state="$(pvesm status --storage "$storage" 2>/dev/null | awk -v s="$storage" '$1 == s {print $3}')"
+# Active, shared and with the import content on this node, or nothing happens. `|| true`: a missing storage makes
+# pvesm fail, and the refusal below must still be printed (set -e would end the script silently).
+state="$(pvesm status --storage "$storage" 2>/dev/null | awk -v s="$storage" '$1 == s {print $3}' || true)"
 if [ "$state" != active ]; then
-  echo "refused: storage $storage is not active on $(hostname) (NAS down or not registered: make pve-media-plan); no fallback to node-local storage" >&2
+  echo "refused: storage $storage is not active on $(hostname) (NAS down or not registered: see the installation media guide); no fallback to node-local storage" >&2
   exit 3
 fi
-pvesh get "/storage/$storage" --output-format json | grep -q '"content":"[^"]*import' || { echo "refused: storage $storage has no import content type" >&2; exit 3; }
+# This node's entry for the storage (GET /nodes/<node>/storage: one JSON object per storage, split on braces).
+entry="$(pvesh get "/nodes/$(hostname)/storage" --output-format json 2>/dev/null | tr '{}' '\n\n' | grep -F "\"storage\":\"$storage\"" || true)"
+case "$entry" in *'"shared":1'*) ;; *) echo "refused: storage $storage is not shared on $(hostname)" >&2; exit 3;; esac
+case "$entry" in *'"content":"'*import*) ;; *) echo "refused: storage $storage has no import content type" >&2; exit 3;; esac
 directory="$(pvesm path "$storage:import/placeholder.qcow2" | xargs dirname)"
 target="$directory/haos_ova-$version.qcow2"
 mkdir -p "$directory"
@@ -38,6 +42,8 @@ mkdir -p "$directory"
 exec 9>"$directory/.haos_ova-$version.lock"
 flock --wait 1800 9 || { echo "refused: another run holds the lock for haos_ova-$version" >&2; exit 4; }
 if [ -s "$target" ]; then echo "already there: $storage:import/haos_ova-$version.qcow2"; exit 0; fi
+# Work directories of an interrupted run (older than a day, so never one in use) are removed before a new one starts.
+find "$directory" -maxdepth 1 -type d -name '.haos.??????' -mmin +1440 -exec rm -rf -- {} + 2>/dev/null || true
 work="$(mktemp -d "$directory/.haos.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \

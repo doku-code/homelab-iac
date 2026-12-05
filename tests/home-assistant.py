@@ -35,6 +35,9 @@ def main():
     assert image.index("sha256sum --check") < image.index("xz --decompress") < image.index('mv "$work/image.qcow2" "$target"'), "verified before it is unpacked and published"
     assert not re.search(r"\|\s*(ba)?sh\b", image), "nothing downloaded is run"
     assert 'pvesm status --storage "$storage"' in image and "no fallback to node-local storage" in image, "media must be active on the node"
+    assert "awk -v s=\"$storage\" '$1 == s {print $3}' || true)" in image, "a missing storage still reaches the refusal under set -e"
+    assert '*\'"shared":1\'*' in image and "has no import content type" in image, "shared and the import content are checked"
+    assert "-name '.haos.??????' -mmin +1440" in image, "leftover work directories older than a day are cleaned"
     assert image.index("flock --wait") < image.index('if [ -s "$target" ]') < image.index("curl "), "the lock is taken before the image is looked for or fetched"
     for arguments in (("192.168.0.13", version, "a" * 64), ("192.168.0.10", "18.5.rc1", "a" * 64), ("192.168.0.10", version, "abc"),
                       ("192.168.0.10", version, "a" * 64, "local"), ("192.168.0.10", version, "a" * 64, "$(id)")):
