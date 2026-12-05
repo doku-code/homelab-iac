@@ -1,21 +1,21 @@
 ---
 id: REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba
 title: "Proxmox Backup Server 4.2: unattended installation, proxmox-backup-manager and the cluster side"
-summary: PBS 4.2-1 ISO, proxmox-auto-install-assistant 9.2.14 answer file and prepare-iso, proxmox-backup-manager datastore/job/token/ACL/OpenID/notification commands, pbs-exporter 0.11.0, Proxmox VE registration and job privileges, as researched for TASK-066
+summary: PBS 4.2-1 ISO, proxmox-auto-install-assistant 9.2.14 answer file and prepare-iso, proxmox-backup-manager datastore/job/token/ACL/OpenID commands, proxmox-backup-client 4.2.15 key commands and client-side encryption, pbs-exporter 0.11.0, Proxmox VE storage encryption options, API privileges and vzdump's journal lines, as researched for TASK-066
 type: cli-reference
 status: current
 importance: 3
 technology: Proxmox Backup Server
-version: "PBS 4.2-1 ISO (package 4.2.15-1 current), proxmox-auto-install-assistant 9.2.14, pbs-exporter 0.11.0"
-source: https://pbs.proxmox.com/docs/ ; https://pve.proxmox.com/wiki/Automated_Installation ; pve-manager PVE/API2/Backup.pm
+version: "PBS 4.2-1 ISO (package 4.2.15-1 current), proxmox-backup-client 4.2.15-1, proxmox-auto-install-assistant 9.2.14, pbs-exporter 0.11.0, Proxmox VE 9 (pve-manager, pve-storage, pve-guest-common at HEAD of git.proxmox.com, 2026-12-05)"
+source: https://pbs.proxmox.com/docs/ ; https://pve.proxmox.com/wiki/Automated_Installation ; https://pve.proxmox.com/wiki/Storage:_Proxmox_Backup_Server ; https://pve.proxmox.com/pve-docs/pvesm.1.html ; git.proxmox.com pve-manager PVE/API2/Backup.pm, PVE/API2/Cluster/Notifications.pm, PVE/VZDump.pm ; pve-storage src/PVE/Storage/PBSPlugin.pm, src/PVE/API2/Storage/Config.pm ; pve-guest-common src/PVE/VZDump/Plugin.pm
 source_authority: official
-verified: 2026-12-04
+verified: 2026-12-05
 created: 2026-12-04
 updated: 2026-12-05
 tags: [reference, external, cli, pbs, backup]
 related_tasks: [TASK-066]
 related_milestones: [M023]
-related_implementations: [scripts/pbs-iso.py, ansible/roles/pbs, scripts/pbs-proxmox.py, scripts/pbs-restore-test.py, scripts/truenas-vms.py]
+related_implementations: [scripts/pbs-iso.py, ansible/roles/pbs, scripts/pbs-proxmox.py, scripts/pbs-keys.py, scripts/pbs-capacity.py, scripts/pbs-restore-test.py, scripts/truenas-vms.py, services/observability/log-alerts.yml]
 ---
 
 # Proxmox Backup Server 4.2: unattended installation, proxmox-backup-manager and the cluster side
@@ -80,14 +80,17 @@ All accept `--output-format json` for reading. [verified: Command Syntax appendi
 | `user create <userid> [--comment]`, `user generate-token <userid> <name> --output-format json`, `user list-tokens <userid>`, `user delete-token` | identities | the token's secret is printed once (`value`) [inferred field name] |
 | `acl update <path> <role> --auth-id <user or token>` | rights | a token's rights are the intersection of its own ACL and its user's |
 | `openid create <realm> --issuer-url --client-id [--client-key] [--username-claim] [--autocreate] [--scopes] [--default]` | sign-in realm | **no group claim** in PBS 4.2: autocreated users have no rights |
-| `notification endpoint webhook create <name> --url --method post [--header name=..,value=<base64>] [--body <base64>] [--secret name=..,value=<base64>]` | target | body and header values base64 [inferred from PVE's identical API] |
-| `notification matcher create <name> --target <t> --match-severity error` | routing | `--expression` (JSON) is the newer form; `match-*` still accepted |
 | `cert info` | the certificate and its SHA-256 fingerprint | what Proxmox VE pins |
 
-Notification events: `gc`, `prune`, `verification`, `sync`, `tape-backup`, `tape-load`, `acme`, `package-updates`,
-`system-mail`; fields `type`, `datastore`, `hostname`, `job-id`, `media-pool`. Webhook templates (Handlebars):
-`{{ title }}`, `{{ message }}`, `{{ severity }}`, `{{ timestamp }}`, `{{ fields.<name> }}`, `{{ secrets.<name> }}`, helpers
-`escape`, `url-encode`, `json`. Targets: sendmail, SMTP, Gotify, webhook (since 3.3). [verified: notifications chapter]
+PBS's notification system (sendmail, SMTP, Gotify, webhook targets) is not used: TASK-066 alerts from the exporter's
+metrics and the Proxmox hosts' journals (ADR-024 item 5).
+
+Namespaces: `proxmox-backup-manager` has no namespace command; the role creates the directory `ns/<a>/ns/<b>` of the
+datastore owned by `backup` (PBS's on-disk layout); `proxmox-backup-client namespace create` and the API
+(`POST /admin/datastore/{store}/namespace`, also `proxmox-backup-debug api create …`) are the supported ways. ACL paths
+`/datastore/<store>/<namespace>`; `DatastoreBackup` grants `Datastore.Backup` (back up, read and restore own groups);
+pruning and removing need `Datastore.Prune` or `Datastore.Modify`. [verified: command syntax for the client and
+proxmox-backup-debug api; inferred for the directory layout and the role's privileges from the API's permission texts]
 
 Datastore filesystem: a directory on ext4, xfs or ZFS with at least 65,538 subdirectories per directory (65,536 chunk
 directories); FAT is not supported. [verified: storage chapter]
@@ -96,6 +99,26 @@ Repositories: the subscription-less repository is the deb822 stanza
 `Types: deb / URIs: http://download.proxmox.com/debian/pbs / Suites: trixie / Components: pbs-no-subscription /
 Signed-By: /usr/share/keyrings/proxmox-archive-keyring.gpg`; the enterprise one (`pbs-enterprise.sources`) is disabled
 with `Enabled: false`. [verified: installation chapter]
+
+## proxmox-backup-client (keys and client-side encryption)
+
+Package `proxmox-backup-client` 4.2.15-1 (pbs-no-subscription, trixie); `scripts/pbs-keys.py` runs it in the assistant's
+pinned `debian:13-slim`. [verified: Packages index 2026-12-05]
+
+| Command | Purpose | Notes |
+|---|---|---|
+| `key create [<path>] [--kdf none\|scrypt\|pbkdf2] [--hint]` | client key (AES-256-GCM) | default scrypt (password); Proxmox VE's `autogen` runs `key create --kdf none <storage>.enc` |
+| `key create-master-key` | RSA master key pair | asks for the master password; writes `master-public.pem`, `master-private.pem` in the current directory |
+| `key import-with-master-key [<path>] --encrypted-keyfile <f> --master-keyfile <f> [--kdf …]` | recover the client key from a backup's `rsa-encrypted.key` | asks for the master password |
+| `key show [<path>] [--output-format text\|json\|json-pretty]` | a key's fingerprint, kdf, dates | |
+| `key paperkey [<path>] [--output-format text\|html] [--subject]` | printable copy (QR code + text) | works for master private keys too |
+| `restore <snapshot> rsa-encrypted.key <target> [--ns] [--repository]` | fetch the encrypted key copy | needs no encryption key |
+| `snapshot list [<group>] [--ns] [--output-format json]` | snapshots | |
+| `namespace create [<ns>]` | namespaces | |
+
+Environment: `PBS_REPOSITORY` (`user@realm!token@host:datastore`), `PBS_PASSWORD` (a token secret works),
+`PBS_FINGERPRINT`, `PBS_ENCRYPTION_PASSWORD` (+ `_FD`, `_FILE`, `_CMD`). Each encrypted backup made with a master
+public key carries `rsa-encrypted.key`. [verified: client chapter and command syntax]
 
 ## pbs-exporter (natrontech/pbs-exporter)
 
@@ -109,19 +132,43 @@ with `Audit` on `/` sees every job. Its README says it was tested with PBS 3.x. 
 ## Proxmox VE side
 
 - Storage: `pvesm add pbs <id> --server --datastore --username user@realm!token --password <secret> --fingerprint
-  <sha256> [--namespace] [--nodes] --content backup --prune-backups keep-all=1`; needs `Datastore.Allocate` on
-  `/storage`. [verified: pvesm; inferred for the privilege from the storage API]
-- Backup jobs (`/cluster/backup`, pve-manager `PVE/API2/Backup.pm`): list and read need `Sys.Audit` on `/`; create,
-  update and delete need `Sys.Modify` on `/`, plus `Datastore.Allocate` on `/storage/<storage>`; a job selecting a pool
-  needs `VM.Backup` on `/pool/<pool>`; `tmpdir`, `dumpdir`, `script`, `job-id` are root-only. Running a backup by hand
-  needs `VM.Backup` on the guest and `Datastore.AllocateSpace` on the storage. [verified: Backup.pm]
-- Notifications (since PVE 8.3): `/cluster/notifications/endpoints/webhook`, `/cluster/notifications/matchers`;
-  `--match-field exact:type=vzdump` selects backup jobs. [inferred from the shared proxmox-notify implementation]
+  <sha256> [--namespace] [--nodes] --content backup --prune-backups keep-all=1 [--encryption-key <key JSON>|autogen]
+  [--master-pubkey <base64 of the PEM>]`; `pvesm set <id> … [--delete <options>]`. [verified: pvesm(1)]
+- Encryption (pve-storage `PBSPlugin.pm`): sensitive properties `password`, `encryption-key`, `master-pubkey` (not
+  written to `storage.cfg`); a given key must be JSON with `data`, is written to `/etc/pve/priv/storage/<id>.enc`, and
+  `storage.cfg` keeps `encryption-key <the key's fingerprint>` (or `1` without one); the master key is base64-decoded to
+  `/etc/pve/priv/storage/<id>.master.pem`, `storage.cfg` keeps `master-pubkey 1`; `master-pubkey` on add needs an
+  encryption key; autogen renames an existing `.enc` to `.enc.old`; removing the storage deletes `.enc` and
+  `.master.pem`; backups get `--crypt-mode=encrypt --keyfd`, `--master-pubkey-fd`, restores `--keyfd` only.
+  [verified: source]. The wiki: "Without a copy of the private key recovery is not possible!" and `paperkey` for both
+  keys. [verified: wiki]
+- Storage API (pve-storage `API2/Storage/Config.pm`): `GET /storage` lists only storages with `Datastore.Audit` or
+  `Datastore.AllocateSpace` on `/storage/<id>` (`user => 'all'`); `GET /storage/{id}` needs `Datastore.Allocate`;
+  create and update need `Datastore.Allocate` on `/storage` [verified: source]. That `GET /storage` returns the
+  `encryption-key` fingerprint and `master-pubkey` as stored is [inferred: the index does not strip keys].
+- Backup jobs (`/cluster/backup`, pve-manager `PVE/API2/Backup.pm`, re-read 2026-12-05): index and read need
+  `Sys.Audit` on `/`; create and update need `Sys.Modify` on `/`, plus `Datastore.Allocate` on `/storage/<storage>`
+  (`assert_param_permission_create|update`); a job selecting a pool needs `VM.Backup` on `/pool/<pool>`; `bwlimit`,
+  `ionice`, `performance` need `Sys.Modify` on `/`; `tmpdir`, `dumpdir`, `script` are root@pam-only. Running a backup by
+  hand needs `VM.Backup` on the guest and `Datastore.AllocateSpace` on the storage. [verified: Backup.pm]
+- Read-only comparison of TASK-066's declaration: `Sys.Audit` on `/` and `Datastore.Audit` on each storage path;
+  `GET /access/permissions?path=<p>` tells the caller its own privileges. [verified: the two sources above]
+- Guest disk use: `/cluster/resources?type=vm` (`maxdisk`, `disk`; a VM's `disk` is 0) needs `VM.Audit` per guest;
+  `GET /nodes/{node}/qemu/{vmid}/agent/get-fsinfo` (`{"result": [{name, mountpoint, type, used-bytes, total-bytes}]}`)
+  needs `VM.GuestAgent.Audit` (PVE 9). [verified for VM.Audit; inferred for the answer's fields from the agent's
+  guest-get-fsinfo]
+- Notifications (`/cluster/notifications/…`, `Notifications.pm`): listing webhook targets needs `Mapping.Audit` on
+  `/mapping/notifications`; creating one needs `Mapping.Modify` there and `Sys.Audit`+`Sys.Modify` or
+  `Sys.AccessNetwork` on `/`. Not used by TASK-066. [verified: source]
+- vzdump's journal lines (pve-manager `VZDump.pm` `debugmsg(…, $syslog=1)`, pve-guest-common `VZDump/Plugin.pm`
+  `syslog($level, "$pre $msg")`): `ERROR: Backup of VM <vmid> failed - <reason>` per guest, `ERROR: Backup job failed -
+  <reason>`, `INFO: Backup job finished with errors`. [verified: source]. That a guest locked with `qm set --lock backup`
+  fails inside the per-guest step (and so writes the first line) is [inferred].
 
 ## Known limitations
 
 - PBS's OpenID realm has no group claim (4.2): rights are granted per person by root.
-- Field names of `--output-format json` for webhook headers and token generation are inferred; the role's helper runs in
+- Field names of `--output-format json` for token generation are inferred; the role's helper runs in
   check mode first (`PBS_ANSIBLE_ARGS=--check`), so a mismatch shows before anything changes. A `generate-token` answer
   without `value` is kept whole (`<name>_UNPARSED`) for the store before the run fails.
 - `proxmox-backup-manager cert info --output-format json` is not confirmed to exist with that output; `scripts/pbs-proxmox.py`
@@ -130,7 +177,10 @@ with `Audit` on `/` sees every job. Its README says it was tested with PBS 3.x. 
 - Deleting an API token removes its ACL entries (the helper grants them again after replacing a token). [inferred]
 - `verify <store> --ns <namespace>` limiting a manual verification to one namespace [inferred from the verify job's
   `ns` option]; the restore test also checks the snapshot's verification state as the cluster lists it.
-- pbs-exporter is community software, tested by its authors against PBS 3.x.
+- pbs-exporter is community software, tested by its authors against PBS 3.x; its namespace label for nested namespaces
+  (`doku-lab/restore-test`) is [inferred]: the alert excludes `(.*/)?restore-test`.
+- `key import-with-master-key … --kdf none` writing an unprotected key without asking for a new password, and
+  `key create-master-key` asking for the password on the container's terminal, are [inferred from the option list].
 
 ## Verification
 
@@ -139,3 +189,5 @@ with `Audit` on `/` sees every job. Its README says it was tested with PBS 3.x. 
 | 2026-12-04 | ISO and keyring checksums fetched from enterprise.proxmox.com; Packages index of pbs-no-subscription read | as listed above |
 | 2026-12-04 | pbs-exporter v0.11.0 asset downloaded, SHA-256 computed | equal to its checksums.txt |
 | 2026-12-04 | `tests/pbs.py` exercises the commands above on a fake proxmox-backup-manager | pass; not verified against a live PBS |
+| 2026-12-05 | pvesm(1), the PBS storage wiki page, PBS client chapter and command syntax read; pve-manager Backup.pm, Notifications.pm, VZDump.pm, pve-storage PBSPlugin.pm and Config.pm, pve-guest-common VZDump/Plugin.pm read at HEAD; Packages index (proxmox-backup-client 4.2.15-1) | as labelled above |
+| 2026-12-05 | `tests/pbs.py` exercises encryption, key recovery, the drill, the read-only plan and the capacity arithmetic on fakes | pass; not verified against a live PBS 4.2 / PVE 9.2 |
