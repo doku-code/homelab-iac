@@ -2354,6 +2354,74 @@ def check_integration_drivers(tmp: Path):
     assert not list(tmp.glob("marker.*")), [p.name for p in tmp.glob("marker.*")]
 
 
+HIDDEN_WORKFLOW = """\
+name: Hidden
+on:
+  push:
+    branches: [main]
+jobs:
+  run:
+    runs-on: homelab-iac
+    steps:
+      - run: echo credentialed
+"""
+EXPORT_TEXT = "$Id$ $Format:%H$"
+
+
+def check_integration_attribute_reads(tmp: Path):
+    """lead-integrate.sh reads candidate content as its blobs say, never through git archive: an export-ignored
+    workflow the candidate adds is still an added workflow (a gate change), and a workflow under export-subst and ident
+    reaches main's parser as the blob has it. The attribute lines are on main first, so the refusal of new ones does
+    not apply; added by the candidate itself, the same line is refused."""
+    docs = TOY_DOCS.format(marks=tmp / "marks").replace("- name: docs", f"- name: docs {EXPORT_TEXT}")
+    attributes = (".forgejo/workflows/hidden.yml export-ignore\n"
+                  ".forgejo/workflows/harness-docs-validate.yml export-subst ident\n")
+    env, origin, lead = setup_integration(tmp, fake_gate_files("main") | {
+        ".gitattributes": attributes, ".forgejo/workflows/harness-docs-validate.yml": docs})
+    start = git(lead, env, "--git-dir", str(origin), "rev-parse", "main")
+    worker_branch(lead, env, "task/hidden", {".forgejo/workflows/hidden.yml": HIDDEN_WORKFLOW})
+    worker_branch(lead, env, "task/hidden-own", {".forgejo/workflows/other.yml": HIDDEN_WORKFLOW,
+                                                 ".gitattributes": attributes + ".forgejo/workflows/other.yml export-ignore\n"})
+    worker_branch(lead, env, "task/plain", {"feature-1.txt": "one\n"})
+    rc, out = integrate(lead, env, "task/hidden")
+    assert rc != 0 and "the candidate adds workflows or changes their triggers" in out and "hidden.yml(added)" in out, out
+    assert "refused: the candidate touches the gate" in out, out
+    drop_worktrees(lead, env)
+    # Accepted, the workflow reaches main's parser, which refuses a push workflow that is neither gated nor listed.
+    rc, out = integrate(lead, env, "task/hidden", "--accept-gate-change")
+    assert rc != 0 and "hidden.yml: runs on push but is neither gated nor listed" in out, out
+    drop_worktrees(lead, env)
+    for flags in ((), ("--accept-gate-change",)):
+        rc, out = integrate(lead, env, "task/hidden-own", *flags)
+        assert rc != 0 and "  .gitattributes: .forgejo/workflows/other.yml export-ignore" in out, out
+        assert "--accept-gate-change does not waive this" in out, out
+        drop_worktrees(lead, env)
+    assert git(lead, env, "--git-dir", str(origin), "rev-parse", "main") == start
+    # The step's name as the blob has it: no $Id$ or $Format$ expansion, and so no CHANGED RUN STEP either.
+    rc, out = integrate(lead, env, "task/plain")
+    assert rc == 0 and f"harness-docs-validate.yml: docs {EXPORT_TEXT}\n" in out, out
+    assert "CHANGED RUN STEP" not in out, out
+
+
+def check_gate_attribute_reads(tmp: Path):
+    """merge-gate.sh's own plan reads the workflows as their blobs say, not from the checkout (ident) or through git
+    archive (export-subst): the step runs the blob's text, and main's copy compares equal to the candidate's."""
+    env = toy_env(tmp)
+    marks = tmp / "marks"
+    marks.mkdir()
+    repo = tmp / "toy-gate"
+    body = f"printf '%s\\n' '{EXPORT_TEXT}' >> \"$MARKS/export\""
+    write_files(repo, toy_gate_files(marks, body=body) | {".gitattributes": ".forgejo/workflows/*.yml export-subst ident\n"})
+    git(repo, env, "init", "-q")
+    base = commit_all(repo, env, "toy: base")
+    write_files(repo, {"unrelated.txt": "one\n"})
+    commit_all(repo, env, "toy: candidate")
+    result = run(["bash", str(GATE), ".", "main"], repo, dict(env, MERGE_GATE_BASE=base), check=False)
+    out = result.stdout + result.stderr
+    assert result.returncode == 0 and "CHANGED RUN STEP" not in out, out
+    assert (marks / "export").read_text() == EXPORT_TEXT + "\n", (marks / "export").read_text()
+
+
 def check_weakened_gate(tmp: Path):
     """The real gate on main fails a candidate whose own gate was weakened to pass at once."""
     marks = tmp / "marks"
@@ -2562,7 +2630,7 @@ def main():
     drop_root()
     check_real_workflows()
     check_role()
-    for check in (check_parser, check_tools, check_gate, check_integration, check_integration_bootstrap, check_integration_self_rewrite, check_integration_gate_account, check_integration_drivers,
+    for check in (check_parser, check_tools, check_gate, check_integration, check_integration_bootstrap, check_integration_self_rewrite, check_integration_gate_account, check_integration_drivers, check_integration_attribute_reads, check_gate_attribute_reads,
                   check_weakened_gate, check_tool_verification, check_hook):
         with tempfile.TemporaryDirectory(prefix="merge-gate-test.") as tmp:
             check(Path(tmp))

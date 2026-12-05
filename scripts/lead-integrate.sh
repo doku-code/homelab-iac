@@ -217,11 +217,33 @@ has_gate() { local f; for f in "${gate_files[@]}"; do git cat-file -e "$1:$f" 2>
 bootstrap=0
 has_gate "$base" || bootstrap=1
 
-# main's trusted files: extracted from the commit, never from a working tree.
+# Files of a commit as their blobs say, for every read that decides something: ls-tree and cat-file blob, which apply
+# no attribute (git archive takes export-ignore, export-subst, ident, eol and working-tree-encoding from the commit's
+# own .gitattributes, so a candidate could hide a workflow from the check or show main's parser other text than the
+# blob Forgejo runs). Regular files only: a link or a submodule is printed and refused by the caller.
+blobs_to() {  # blobs_to <rev> <dir> <path>...
+  local rev=$1 dir=$2 entry meta path mode oid
+  shift 2
+  while IFS= read -r -d '' entry; do
+    meta=${entry%%$'\t'*} path=${entry#*$'\t'}
+    mode=${meta%% *} oid=${meta##* }
+    if [[ $mode != 100644 && $mode != 100755 ]] || [[ /$path/ == *//* || /$path/ == */./* || /$path/ == */../* ]]; then
+      printf '%s (mode %s)\n' "$path" "$mode" | clean >&2
+      return 1
+    fi
+    mkdir -p -- "$dir/$(dirname -- "$path")"
+    git cat-file blob "$oid" > "$dir/$path" || return 1
+    if [[ $mode == 100755 ]]; then chmod +x -- "$dir/$path"; fi
+  done < <(git ls-tree -r -z --full-tree "$rev" -- "$@")
+}
+
+# main's trusted files: from the commit's blobs, never from a working tree.
 mkdir -p "$private/base" "$private/cand"
-git archive "$base" -- "${trusted_paths[@]}" | tar -x -C "$private/base" \
-  || die "$remote/main lacks one of ${trusted_paths[*]}"
-[[ -z $(find "$private/base" -type l -print -quit) ]] || die "$remote/main's trusted files contain a symbolic link"
+for path in "${trusted_paths[@]}"; do
+  git cat-file -e "$base:$path" 2>/dev/null || die "$remote/main lacks $path"
+done
+blobs_to "$base" "$private/base" "${trusted_paths[@]}" \
+  || die "$remote/main's trusted files contain a symbolic link or a submodule (above)"
 # The trusted harness must import under the gate's interpreter (the role's python3 with PyYAML).
 "$gate_python" -I -B - "$private/base/tools/agent-harness" <<'PY' || die "main's harness does not import under $gate_python"
 import importlib, pkgutil, sys
@@ -244,7 +266,7 @@ fi
 merge=$(git -C "$wt" rev-parse HEAD)
 
 # Attributes that select a program (filter, diff, merge) or rewrite content on export or checkout (ident, export-subst),
-# and .lfsconfig, which points git-lfs at a server of its own: the repository uses none of them, so a merge result
+# or hide a file from an export (export-ignore), and .lfsconfig, which points git-lfs at a server of its own: the repository uses none of them, so a merge result
 # that adds one is refused outright, --accept-gate-change or not (a line already at the same path on main stays). Read
 # from the tree, every depth; a .gitattributes that is not a regular file is refused too. Tokens split as git splits
 # them (space, tab, CR); an unset (-name, !name, no value) selects nothing and passes; a pattern that happens to look
@@ -257,7 +279,7 @@ driver_tokens() {  # driver_tokens <line>: prints the line's tokens that set a d
   for token in $1; do
     [[ $token =~ ^[-!][^=]*$ ]] && continue
     name=${token#[-!]}; name=${name%%=*}; name=${name#\[attr\]}
-    case $name in filter|diff|merge|ident|export-subst) printf '%s\n' "$token" ;; esac
+    case $name in filter|diff|merge|ident|export-subst|export-ignore) printf '%s\n' "$token" ;; esac
   done
 }
 while IFS= read -r -d '' entry; do
@@ -275,7 +297,7 @@ while IFS= read -r -d '' entry; do
 done < <(git ls-tree -r -z --full-tree "$merge")
 if [[ ${#attr_refusals[@]} -gt 0 ]]; then
   printf '%s\n' "${attr_refusals[@]}" | clean | cut -c1-300 | sed 's/^/  /' >&2
-  die "refused: the candidate adds .lfsconfig or attributes that select a filter, diff or merge driver or rewrite content (ident, export-subst) (above); --accept-gate-change does not waive this; main unchanged, nothing pushed"
+  die "refused: the candidate adds .lfsconfig or attributes that select a filter, diff or merge driver or rewrite or hide content (ident, export-subst, export-ignore) (above); --accept-gate-change does not waive this; main unchanged, nothing pushed"
 fi
 
 if [[ $bootstrap == 1 ]]; then
@@ -286,7 +308,7 @@ if [[ $bootstrap == 1 ]]; then
 else
   parser_rev=$base
 fi
-git show "$parser_rev:scripts/merge-gate-steps.py" > "$private/merge-gate-steps.py" \
+git cat-file blob "$parser_rev:scripts/merge-gate-steps.py" > "$private/merge-gate-steps.py" \
   || die "no merge-gate-steps.py in $parser_rev"
 steps() { "$gate_python" -I -B "$private/merge-gate-steps.py" "$@"; }
 
@@ -297,12 +319,12 @@ steps --check-workflow-tree "$private/tree" 2> >(clean >&2) \
   || die "the candidate has workflow files Forgejo may read that the gate cannot check (above); main unchanged, nothing pushed"
 
 # The candidate's workflows and harness.yaml, as data for main's parser.
-git archive "$merge" -- .forgejo/workflows | tar -x -C "$private/cand" || die "the candidate has no .forgejo/workflows"
-git show "$merge:harness.yaml" > "$private/candidate-harness.yaml" 2>/dev/null || rm -f -- "$private/candidate-harness.yaml"
-[[ -z $(find "$private/cand" -type l -print -quit) ]] || die "the candidate's workflows contain a symbolic link"
+blobs_to "$merge" "$private/cand" .forgejo/workflows || die "the candidate's workflows contain a symbolic link (above)"
+[[ -d $private/cand/.forgejo/workflows ]] || die "the candidate has no .forgejo/workflows"
+git cat-file blob "$merge:harness.yaml" > "$private/candidate-harness.yaml" 2>/dev/null || rm -f -- "$private/candidate-harness.yaml"
 
 # Does the candidate touch the gate?
-install_hooks_target() { git show "$1:Makefile" 2>/dev/null | sed -n '/^install-hooks:/,/^$/p'; }
+install_hooks_target() { git cat-file blob "$1:Makefile" 2>/dev/null | sed -n '/^install-hooks:/,/^$/p'; }
 changed=$(git -C "$wt" diff --name-only "$base" HEAD -- "${gate_paths[@]}" | clean | tr '\n' ' ')
 changed=${changed% }
 [[ $(install_hooks_target "$base") == "$(install_hooks_target "$merge")" ]] \
@@ -343,7 +365,7 @@ if [[ ${#scan_exceptions[@]} -gt 0 ]]; then
     || die "refused: --accept-scan-exception: the candidate removes or changes lines of main's .gitleaksignore; main unchanged, nothing pushed"
   [[ $(git cat-file blob "$merge:.gitleaksignore" | LC_ALL=C tr -d '\000' | wc -c) == $(git cat-file -s "$merge:.gitleaksignore") ]] \
     || die "refused: --accept-scan-exception: the candidate's .gitleaksignore holds a NUL byte; main unchanged, nothing pushed"
-  git show "$base:.gitleaksignore" > "$private/ignore.main" 2>/dev/null || : > "$private/ignore.main"
+  git cat-file blob "$base:.gitleaksignore" > "$private/ignore.main" 2>/dev/null || : > "$private/ignore.main"
   # The added lines, from the hunks only (a line of the file may itself start with "+++").
   ignore_diff -a -U0 | LC_ALL=C awk '/^@@/ { hunk = 1; next } hunk && /^\+/ { print substr($0, 2) }' > "$private/ignore.added"
   added_ok=1
@@ -441,11 +463,11 @@ copy_gate() {  # copy_gate <commit>: gate_dir= a lead-owned, read-only (2550/044
   copies+=("$gate_dir")
   for f in "${gate_files[@]}"; do
     name=$(basename "$f")
-    git show "$1:$f" > "$private/$name"
+    git cat-file blob "$1:$f" > "$private/$name"
     install -m 0640 -T "$private/$name" "$gate_dir/$name"
   done
   cp -R --no-dereference --no-preserve=all -- "$private/base/tools/agent-harness" "$gate_dir/agent-harness"
-  git show "$base:.gitleaksignore" > "$private/gitleaksignore" 2>/dev/null || rm -f -- "$private/gitleaksignore"
+  git cat-file blob "$base:.gitleaksignore" > "$private/gitleaksignore" 2>/dev/null || rm -f -- "$private/gitleaksignore"
   # The accepted exceptions, for this run only: appended to the trusted copy of main's list (checked above).
   if [[ ${#scan_exceptions[@]} -gt 0 ]]; then
     [[ ! -s $private/gitleaksignore || -z $(tail -c1 "$private/gitleaksignore") ]] || echo >> "$private/gitleaksignore"

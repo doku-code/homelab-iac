@@ -171,11 +171,28 @@ if [[ $mode == steps ]]; then
   [[ ! -w $plan && ! -w $plan/plan.tsv ]] || fail "the plan in $plan is writable by the gate"
   plan_source=lead
 else
+  # The workflows as their blobs say, as Forgejo reads them: not the checkout (ident, eol and working-tree-encoding
+  # rewrite it) and not git archive (export-ignore, export-subst); the tree's rules are checked on the commit itself.
+  blobs_to() {  # blobs_to <rev> <dir>: the regular files of .forgejo/workflows, no attribute applied
+    local entry meta path mode
+    while IFS= read -r -d '' entry; do
+      meta=${entry%%$'\t'*} path=${entry#*$'\t'} mode=${entry%% *}
+      [[ ($mode == 100644 || $mode == 100755) && /$path/ != *//* && /$path/ != */./* && /$path/ != */../* ]] \
+        || fail "$(printf '%s' "$path" | tr -d '\000-\037\177') (mode $mode) in $1's workflows: not a regular file"
+      mkdir -p "$2/$(dirname -- "$path")"
+      git -C "$co" cat-file blob "${meta##* }" > "$2/$path"
+    done < <(git -C "$co" ls-tree -r -z --full-tree "$1" -- .forgejo/workflows)
+  }
+  git -C "$co" ls-tree -r -z --full-tree "$sha" > "$work/tree"
+  "$plan_python" -I -B "$steps_parser" --check-workflow-tree "$work/tree" \
+    || fail "the candidate has workflow files Forgejo may read that the gate cannot check (above)"
+  mkdir -p "$work/cand"
+  blobs_to "$sha" "$work/cand"
   plan=$work/plan
-  plan_args=(--root "$co" --emit "$plan")
+  plan_args=(--root "$work/cand" --emit "$plan")
   if [[ $base_sha != none ]]; then
     mkdir -p "$work/base"
-    git -C "$co" archive "$base_sha" .forgejo/workflows | tar -x -C "$work/base"
+    blobs_to "$base_sha" "$work/base"
     plan_args+=(--base-root "$work/base")
     [[ ${MERGE_GATE_ACCEPT_REMOVED:-0} == 1 ]] && plan_args+=(--accept-removed)
   fi
