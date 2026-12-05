@@ -319,6 +319,10 @@
           "field": "related"
         },
         {
+          "from": "ADR-024",
+          "field": "related"
+        },
+        {
           "from": "ARCH-dokulab-program",
           "field": "related_decisions"
         },
@@ -337,6 +341,10 @@
         {
           "from": "GUIDE-map-identity",
           "field": "related_decisions"
+        },
+        {
+          "from": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
+          "field": "related"
         },
         {
           "from": "INV-pve-management-bootstrap",
@@ -654,8 +662,16 @@
           "field": "related"
         },
         {
+          "from": "ADR-025",
+          "field": "related"
+        },
+        {
           "from": "ARCH-platform",
           "field": "related_decisions"
+        },
+        {
+          "from": "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
+          "field": "related"
         },
         {
           "from": "GUIDE-disposable-vm",
@@ -1234,6 +1250,10 @@
           "field": "related"
         },
         {
+          "from": "ADR-024",
+          "field": "related"
+        },
+        {
           "from": "ARCH-data-services",
           "field": "related"
         },
@@ -1255,6 +1275,14 @@
         },
         {
           "from": "GUIDE-plane",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-proxmox-installation-media",
           "field": "related"
         },
         {
@@ -1505,11 +1533,19 @@
           "field": "related"
         },
         {
+          "from": "ADR-025",
+          "field": "related"
+        },
+        {
           "from": "ARCH-platform",
           "field": "related_decisions"
         },
         {
           "from": "DOC-project-overview",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
           "field": "related"
         },
         {
@@ -1894,6 +1930,10 @@
           "field": "related"
         },
         {
+          "from": "ADR-024",
+          "field": "related"
+        },
+        {
           "from": "ARCH-dokulab-program",
           "field": "related_decisions"
         },
@@ -1927,6 +1967,14 @@
         },
         {
           "from": "GUIDE-plane",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-wiki",
           "field": "related"
         },
         {
@@ -1975,6 +2023,10 @@
         },
         {
           "from": "TASK-055",
+          "field": "related_decisions"
+        },
+        {
+          "from": "TASK-088",
           "field": "related_decisions"
         }
       ]
@@ -2157,6 +2209,14 @@
           "field": "related"
         },
         {
+          "from": "ADR-024",
+          "field": "related"
+        },
+        {
+          "from": "ADR-025",
+          "field": "related"
+        },
+        {
           "from": "ARCH-data-services",
           "field": "related"
         },
@@ -2174,6 +2234,10 @@
         },
         {
           "from": "GUIDE-garage",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
           "field": "related"
         },
         {
@@ -2266,6 +2330,14 @@
           "field": "related"
         },
         {
+          "from": "ADR-024",
+          "field": "related"
+        },
+        {
+          "from": "ADR-025",
+          "field": "related"
+        },
+        {
           "from": "ARCH-dokulab-program",
           "field": "related"
         },
@@ -2287,6 +2359,10 @@
         },
         {
           "from": "GUIDE-plane",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-proxmox-installation-media",
           "field": "related"
         },
         {
@@ -2477,6 +2553,7 @@
         "Context",
         "Decision",
         "Revision 2: projects, bidirectional origin and the worker broker (operator's directive, 2026-12-04)",
+        "Revision 3: self-contained work items and who owns which documentation (operator, 2026-12-05; TASK-087)",
         "Alternatives considered",
         "Consequences"
       ],
@@ -2491,7 +2568,8 @@
         ],
         "related_tasks": [
           "TASK-055",
-          "TASK-056"
+          "TASK-056",
+          "TASK-087"
         ]
       },
       "backrefs": [
@@ -2512,6 +2590,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-wiki",
+          "field": "related"
+        },
+        {
           "from": "TASK-056",
           "field": "related_decisions"
         },
@@ -2522,6 +2604,14 @@
         {
           "from": "TASK-087",
           "field": "related_decisions"
+        },
+        {
+          "from": "TASK-088",
+          "field": "related_decisions"
+        },
+        {
+          "from": "TASK-089",
+          "field": "related"
         }
       ]
     },
@@ -2612,6 +2702,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-plane",
+          "field": "related"
+        },
+        {
           "from": "TASK-072",
           "field": "related"
         },
@@ -2650,6 +2744,149 @@
         {
           "from": "TASK-076",
           "field": "related_decisions"
+        }
+      ]
+    },
+    {
+      "id": "ADR-024",
+      "title": "Backups go to Proxmox Backup Server on TrueNAS, encrypted by the clients from the first backup; the cluster side is a declared file applied as a controlled operation",
+      "summary": "PBS 4.2 VM on TrueNAS, datastore on backup-pool; client-side encryption with independently recoverable keys (master key on paper and in the bundle's companion) and jobs created only after a verified key-recovery drill; one identity and namespace per client with DatastoreBackup only, retention on the server; storage and jobs reconciled from services/pbs/backup-jobs.yaml by the lead over the existing SSH access (pvesm, pvesh), a read-only token plan; /pbs and the PBS recovery material in the recovery bundle; alerts from metrics and the hosts' journals, no inbound port",
+      "importance": 4,
+      "lifecycle": "active",
+      "topics": [
+        "pbs",
+        "backup",
+        "encryption",
+        "key-recovery",
+        "proxmox-privileges",
+        "recovery-bundle",
+        "alerting",
+        "capacity"
+      ],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "decision",
+      "status": "accepted",
+      "path": "docs/decisions/ADR-024-backups-go-to-proxmox-backup-server-on-truenas-without-clien.md",
+      "tags": [
+        "decision",
+        "backup",
+        "pbs",
+        "truenas",
+        "proxmox",
+        "recovery",
+        "encryption"
+      ],
+      "component": "backup",
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "ADR-024: Proxmox Backup Server on TrueNAS, client-side encryption, the cluster side as a controlled operation",
+        "Context",
+        "Decision",
+        "Alternatives considered",
+        "Consequences"
+      ],
+      "relations": {
+        "related": [
+          "ADR-004",
+          "ADR-012",
+          "ADR-020",
+          "ADR-021",
+          "ADR-017"
+        ],
+        "related_tasks": [
+          "TASK-066",
+          "TASK-065"
+        ],
+        "related_milestones": [
+          "M023"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "ADR-025",
+      "title": "CI execution architecture: one validation label on a general-purpose runner pool, trusted publication and deployment apart",
+      "summary": "Fork-reachable registrations on pool runners; ci-runner-01 trusted, publication off by default; label validation; node by memory preflight; egress rule an open decision.",
+      "importance": 4,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "decision",
+      "status": "proposed",
+      "path": "docs/decisions/ADR-025-ci-execution-architecture-one-validation-label-on-a-general.md",
+      "tags": [
+        "decision",
+        "ci",
+        "runner",
+        "security",
+        "capacity"
+      ],
+      "component": "execution",
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "ADR-025: CI execution architecture",
+        "Context",
+        "Decision",
+        "Placement by trust",
+        "Options compared for publication",
+        "Residual risk, stated plainly",
+        "Capacity policy",
+        "Numbers (recommended)",
+        "Pull requests, public repositories and the network",
+        "Monitoring without a write path",
+        "Further isolation of the pool (follow-up, not implemented)",
+        "Cache and image policy (outline; details are TASK-079)",
+        "Alternatives considered",
+        "Consequences"
+      ],
+      "relations": {
+        "related": [
+          "ADR-008",
+          "ADR-014",
+          "ADR-020",
+          "ADR-021",
+          "ARCH-dokulab-program",
+          "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
+          "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
+          "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr"
+        ],
+        "related_tasks": [
+          "TASK-077",
+          "TASK-078",
+          "TASK-079",
+          "TASK-081"
+        ],
+        "related_milestones": [
+          "M024"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
+          "field": "related"
+        },
+        {
+          "from": "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
+          "field": "related"
         }
       ]
     },
@@ -2795,7 +3032,8 @@
         "packages",
         "forgejo",
         "renovate",
-        "plane"
+        "plane",
+        "wiki"
       ],
       "component": "program",
       "technology": null,
@@ -2817,7 +3055,7 @@
         "Milestones and waves",
         "Key flows",
         "Acceptance scenarios",
-        "Infrastructure dependencies",
+        "Documentation portal",
         "Constraints",
         "Security and recovery",
         "Adoption procedure",
@@ -2830,6 +3068,7 @@
           "GUIDE-engineering-orchestration",
           "GUIDE-plane",
           "GUIDE-agent-worker-rules",
+          "GUIDE-wiki",
           "ARCH-platform",
           "M016",
           "M017",
@@ -2855,11 +3094,19 @@
           "field": "related"
         },
         {
+          "from": "ADR-025",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-engineering-orchestration",
           "field": "related"
         },
         {
           "from": "GUIDE-plane",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-wiki",
           "field": "related"
         },
         {
@@ -3016,6 +3263,10 @@
         },
         {
           "from": "TASK-082",
+          "field": "related"
+        },
+        {
+          "from": "TASK-088",
           "field": "related"
         }
       ]
@@ -3720,6 +3971,10 @@
         {
           "from": "GUIDE-garage",
           "field": "related"
+        },
+        {
+          "from": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
+          "field": "related"
         }
       ]
     },
@@ -3870,6 +4125,75 @@
       ]
     },
     {
+      "id": "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
+      "title": "CI runners: the pool, the publication process, rebuild and capacity expansion",
+      "summary": "Which runner serves whom, how to deploy, rebuild or add a runner, how to run a publication, and how to verify parallel jobs, the volume boundary and the fork pull-request gate.",
+      "importance": 4,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [
+        "ansible/playbooks/configure-ci-runner.yml",
+        "ansible/roles/forgejo_runner",
+        "terraform/stacks/ci-runner",
+        "terraform/stacks/ci-runner-pool",
+        "scripts/ci-runner-pool-preflight.py",
+        "tests/ci-runner.py"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/ci-runners.md",
+      "tags": [
+        "guide",
+        "ci",
+        "runner",
+        "forgejo"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "CI runners: the pool, the publication process, rebuild and capacity expansion",
+        "What runs where",
+        "First deployment (TASK-078), in order",
+        "Rebuild a runner",
+        "Add capacity",
+        "Clean-up and limits"
+      ],
+      "relations": {
+        "related": [
+          "ADR-025",
+          "ADR-008",
+          "ADR-014",
+          "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
+          "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr"
+        ],
+        "source_paths": [
+          "ansible/playbooks/configure-ci-runner.yml",
+          "ansible/roles/forgejo_runner",
+          "terraform/stacks/ci-runner",
+          "terraform/stacks/ci-runner-pool",
+          "scripts/ci-runner-pool-preflight.py",
+          "tests/ci-runner.py"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ADR-025",
+          "field": "related"
+        },
+        {
+          "from": "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
+          "field": "related"
+        }
+      ]
+    },
+    {
       "id": "GUIDE-disposable-vm",
       "title": "Disposable VM: one command for a verified, monitored Linux VM on pve-lab, and its removal",
       "summary": "How make disposable-vm-up|down|list|check claim a NetBox slot, plan and guard one VM, apply, configure and verify it, and remove it again; exit codes, state, guards and recovery.",
@@ -3939,7 +4263,12 @@
           "Makefile"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
+          "field": "related"
+        }
+      ]
     },
     {
       "id": "GUIDE-engineering-orchestration",
@@ -4126,6 +4455,7 @@
         "Client settings",
         "Deployment checklist (the lead, at the workstation)",
         "Adding a consumer",
+        "S3 consumers (audit, TASK-071)",
         "Backup and recovery",
         "Monitoring",
         "Verification"
@@ -4140,6 +4470,8 @@
           "ADR-020",
           "ADR-004",
           "REF-garage-v2-admin-api",
+          "REF-plane-external-s3-garage",
+          "GUIDE-plane",
           "ARCH-data-services",
           "GUIDE-truenas-metrics-alerts-and-apps-as-files",
           "GUIDE-adding-a-service"
@@ -4158,7 +4490,12 @@
           "services/observability/infrastructure.alloy"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "GUIDE-plane",
+          "field": "related"
+        }
+      ]
     },
     {
       "id": "GUIDE-handoff",
@@ -5012,11 +5349,19 @@
         "rabbitmq",
         "valkey",
         "backup",
-        "authentik"
+        "authentik",
+        "garage",
+        "s3",
+        "object-storage"
       ],
       "applies_to": [],
       "source_paths": [
         "services/plane",
+        "services/plane/object-store.yaml",
+        "services/plane/mirror/cronjob.yaml",
+        "services/plane/mirror/verify.yaml",
+        "scripts/plane-objects.py",
+        "tests/plane-objects.py",
         "services/plane/projects.yaml",
         "services/plane/broker",
         "scripts/plane-sync.py",
@@ -5036,7 +5381,9 @@
         "services/argocd/apps/plane.yaml",
         "ansible/vars/postgresql-apps.yml",
         "ansible/vars/dns.yml",
-        "tests/plane.py"
+        "tests/plane.py",
+        "services/plane/migration.yaml",
+        "scripts/plane_web.py"
       ],
       "last_verified": null,
       "review_after": null,
@@ -5063,10 +5410,18 @@
         "Sign-up: invitations only",
         "Deployment",
         "Backups",
+        "Object storage",
+        "How the store is selected",
+        "Migration tool",
+        "The mirror (the second copy)",
+        "Live steps (the lead, in this order)",
+        "Retiring the bundled MinIO (not prepared here)",
         "Program tasks in Plane",
         "Projects",
         "What is published",
         "States",
+        "Work-item content",
+        "Export and backup",
         "Ownership",
         "Reconciliation",
         "Scheduled reconciliation (Windmill)",
@@ -5075,6 +5430,14 @@
         "Worker operations (the broker)",
         "Messages",
         "Work originating in Plane",
+        "Routing",
+        "Migration",
+        "Rollback",
+        "Views",
+        "Pages",
+        "Optional web session",
+        "Cycle",
+        "What stays manual",
         "Outage and recovery",
         "Troubleshooting: blank admin page",
         "Operating notes"
@@ -5083,6 +5446,9 @@
         "related": [
           "TASK-055",
           "TASK-056",
+          "TASK-071",
+          "REF-plane-external-s3-garage",
+          "GUIDE-garage",
           "ADR-005",
           "ADR-011",
           "ADR-012",
@@ -5090,12 +5456,18 @@
           "ADR-017",
           "ADR-021",
           "ADR-022",
+          "ADR-023",
           "GUIDE-engineering-orchestration",
           "GUIDE-agent-worker-rules",
           "ARCH-dokulab-program"
         ],
         "source_paths": [
           "services/plane",
+          "services/plane/object-store.yaml",
+          "services/plane/mirror/cronjob.yaml",
+          "services/plane/mirror/verify.yaml",
+          "scripts/plane-objects.py",
+          "tests/plane-objects.py",
           "services/plane/projects.yaml",
           "services/plane/broker",
           "scripts/plane-sync.py",
@@ -5115,7 +5487,9 @@
           "services/argocd/apps/plane.yaml",
           "ansible/vars/postgresql-apps.yml",
           "ansible/vars/dns.yml",
-          "tests/plane.py"
+          "tests/plane.py",
+          "services/plane/migration.yaml",
+          "scripts/plane_web.py"
         ]
       },
       "backrefs": [
@@ -5136,7 +5510,15 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-garage",
+          "field": "related"
+        },
+        {
           "from": "TASK-063",
+          "field": "related"
+        },
+        {
+          "from": "TASK-089",
           "field": "related"
         }
       ]
@@ -5207,6 +5589,300 @@
       ]
     },
     {
+      "id": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
+      "title": "Proxmox Backup Server on TrueNAS: install, configure, register, restore test and recover",
+      "summary": "How the PBS VM on TrueNAS is built from the repository (VM file, unattended ISO, role pbs), its clients and their encryption keys, registered on doku-lab as a controlled operation, monitored, capacity-checked, restore-tested with a key-recovery drill and recovered; the lead's deployment checklist",
+      "importance": 4,
+      "lifecycle": "active",
+      "topics": [
+        "pbs",
+        "backup",
+        "restore-test",
+        "truenas-vm",
+        "recovery-bundle",
+        "monitoring",
+        "encryption",
+        "key-recovery",
+        "capacity"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "services/truenas/vms/pbs.yaml",
+        "scripts/truenas-vms.py",
+        "services/pbs/pbs.yaml",
+        "services/pbs/answer.toml.j2",
+        "services/pbs/first-boot.sh",
+        "services/pbs/backup-jobs.yaml",
+        "scripts/pbs-iso.py",
+        "ansible/roles/pbs",
+        "ansible/playbooks/configure-pbs.yml",
+        "ansible/inventories/pbs.yml",
+        "scripts/pbs-proxmox.py",
+        "scripts/pbs-keys.py",
+        "scripts/pbs-capacity.py",
+        "scripts/pbs-restore-test.py",
+        "services/observability/log-alerts.yml",
+        "tests/pbs.py",
+        "tests/truenas-vms.py",
+        "Makefile"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md",
+      "tags": [
+        "guide",
+        "pbs",
+        "backup",
+        "truenas",
+        "proxmox",
+        "recovery"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Proxmox Backup Server on TrueNAS",
+        "The VM as a file",
+        "Unattended installation",
+        "Configuration (role pbs)",
+        "The cluster side",
+        "Clients",
+        "Encryption and key custody",
+        "on a (rebuilt) cluster: pvesm reads the key from a file; a root-only temporary one, removed afterwards",
+        "Coverage",
+        "Datastore estimate",
+        "Monitoring and alerts",
+        "Restore test and key-recovery drill",
+        "Recovery",
+        "Service integration",
+        "Runbook",
+        "Deployment checklist (the lead, in order)",
+        "0. Capacity, read-only (record the numbers in TASK-066; see \"Datastore estimate\").",
+        "prints: a table per node (guests, allocated GiB from each guest's disks, used GiB known, use unknown counted at its",
+        "allocation), \"first backup: L to H GiB … of a 500 GiB datastore (N% at most)\", one \"with retention, R%/day changed\"",
+        "line per rate, then \"assumptions:\" (retention, factors per job, garbage collection, disks left out) and any guest",
+        "not declared. The verdict (\"fits under the 80% alert\" / \"fits, above the 80% alert\" / \"does NOT fit\") appears only",
+        "when every guest's use and disks are known; otherwise \"no verdict: the use or the disks of some guests are",
+        "unknown\", one \"VM N: use unknown, <reason>\" line each (not running, no agent answer, no file system on scsi1,",
+        "the file systems on scsi1 cover 40 of 100 GiB, virtio1 has no serial, no discard=on on scsi0). Without discard=on on the data disks there is no verdict: decide on the bounds. Above 400 GiB at 2%/day: the adjustments of \"Datastore estimate\" first.",
+        "1. Secrets: root password and SSH key (/pbs), the Authentik client (/authentik), then the blueprint.",
+        "prints: what ensure-secrets created or kept for PBS_ROOT_PASSWORD, then \"/pbs: SSH key pair created\" (or",
+        "\"…exists, kept\"); \"/pbs could not be read (exit N): nothing created\" means the store failed: fix that first.",
+        "2. The prepared ISO, in .local/pbs/ (official ISO checked against its SHA-256, answer file 0600, assistant in a",
+        "pinned container), then onto the media dataset as the VM's CD-ROM.",
+        "prints: \".local/pbs/pbs-installer.iso: sha256 <hex>\" and \"next: copy it to the NAS as /mnt/backup-pool/media/…\"",
+        "3. The VM without its datastore disk: plan, apply, start. The installer runs unattended (~10 min; watch it on the",
+        "VM's display: TrueNAS → Virtualization → pbs → Display) and powers the VM off when done.",
+        "prints: \"pbs: to create (2 vCPU, 4096 MiB)\", four devices \"to attach (order 1000…1004)\", the datastore disk",
+        "\"attached after the installation (run again with --installed)\". \"exists … and is not managed here\" means another",
+        "VM has the name: check it, then rename it in TrueNAS or add TRUENAS_VMS_ADOPT=yes to plan and apply.",
+        "prints: the plan, \"pbs: created (id N)\", \"pbs: attached …\" for each device; exit 0",
+        "prints: \"pbs: started (console: the VM's display in the TrueNAS interface)\". Wait until TrueNAS shows it stopped.",
+        "4. Installed and powered off: the official ISO replaces the prepared one under the same name before anything starts",
+        "the VM again (the CD-ROM must point at an existing file; the hash and key leave the shared dataset), and the",
+        "local prepared ISO and answer file go.",
+        "prints: 2fb299deac3929253712c9c3dfc9237edbe70af83c8848467616b771a1d5453e (the official ISO, services/pbs/pbs.yaml)",
+        "5. Attach the datastore disk to the stopped VM, start it again.",
+        "prints: \"pbs: exists (id N, STOPPED)\" and \"device DISK /dev/zvol/backup-pool/pbs-datastore: to attach (order 1003)\"",
+        "6. Pin the host key: compare with the fingerprints the first boot wrote on the VM's login screen (its display).",
+        "prints: the ED25519 fingerprint, asks \"Type yes to pin it\", then \"pinned\"",
+        "7. Record the installed version (evidence), then configure: check mode first, then for real; then the configuration",
+        "archive for the bundle's companion.",
+        "prints: proxmox-backup-server 4.2.x running version …",
+        "prints: the disk examination (\"state\": \"empty\"), \"No secret in the store for doku-lab@pbs!pve … generated or",
+        "replaced\", and under \"Show what changed\" the list of actions (create datastore main, create namespace doku-lab",
+        "and doku-lab/restore-test, create prune-job main-doku-lab, …, generate token …); nothing is changed. A refusal of",
+        "the disk (\"…; nothing formatted\") stops here.",
+        "prints: the same actions done, then \"new token secrets stored under /pbs\". Run it again: \"Show what changed\" is [].",
+        "prints: \"<sha256>  .local/pbs/config-<date>.tar.gz\"",
+        "8. Encryption keys (the operator types the master passphrase twice), the paper copy, the bundle and its companion.",
+        "prints: \"PBS_DOKU_LAB_ENCRYPTION_KEY: encryption key <fingerprint> created\", \"PBS_MASTER_PUBKEY: master key pair",
+        "created; private half and paper copy in .local/pbs/keys/ …\", then \"new keys stored under /pbs\"",
+        "(lp works too but leaves a copy in the CUPS spool and sends it over the LAN: \"Encryption and key custody\")",
+        "prints: \"<sha256>  .local/recovery/pbs-recovery-<date>.tar.age\" and the reminder to copy it off the machine",
+        "Copy the companion and the bundle off the workstation AND off TrueNAS (the workstation is backed up to PBS on",
+        "TrueNAS: a copy only there is lost with the NAS), e.g. to two USB sticks kept apart. Decide and write down in",
+        "TASK-066 where the age identity that decrypts them lives: not beside them, not only on the workstation (which may",
+        "be what was lost), and not on TrueNAS. Without that identity the companion and the bundle are unreadable.",
+        "9. Observability: the Loki ruler and its log alert, the PBS scrape and rules (review the diff first). No new port.",
+        "prints: loki.yml with the ruler block, \"Copy the log alerts\" changed, nothing in firewall.nft",
+        "10. The cluster, first pass: the storages (encrypted from the start); the jobs are held.",
+        "prints today: \"the API token lacks Datastore.Audit on /storage/pbs; Datastore.Audit on /storage/pbs-restore-test;",
+        "Sys.Audit on / …\" (exit 1) until the operator grants those read-only rights; then the same lines as below.",
+        "prints: \"storage pbs: to create on 192.168.0.15 (main, namespace doku-lab), to encrypt with <fingerprint>, master",
+        "public key to write\", the same for pbs-restore-test (namespace doku-lab/restore-test), and three",
+        "\"job …: to create (…): held until the key's recovery is verified (no record of the key's recovery)\"",
+        "prints: the plan, \"storage-create pbs: done\", \"storage-create pbs-restore-test: done\", then \"3 job change(s) held",
+        "until the key's recovery is verified: …\"; exit 0",
+        "Not verified live: pvesm reads a bare `--password` from standard input when that is not a terminal (PVE::PTY",
+        "read_password); the command pipes it there. If pvesm prompted instead, the add fails and writes nothing: check",
+        "`ssh root@192.168.0.10 pvesm status` lists pbs and pbs-restore-test as active, and record what it printed.",
+        "11. The key-recovery drill and the copies, from the companion file (never .local/pbs/keys), then the jobs.",
+        "PBS_RECOVERY_FILE: the companion of step 8; the target decrypts its master key into memory (XDG_RUNTIME_DIR) with",
+        "DOKU_SECRETS_AGE_IDENTITY (else AGE_IDENTITY_FILE) and removes it when it ends, also on failure. Every check asks",
+        "for the master passphrase. SECRET_STORE must be unset in the shell (`unset SECRET_STORE`): it overrides",
+        ".local/secret-store for scripts/secrets.py, and the key check takes the store from it the same way.",
+        "prints one JSON result: checks backup, verify, key_recovered, restore, boot, marker \"ok\", cleanup and",
+        "drill_storage \"removed\", \"restore test passed with the key recovered by the master key\", exit 0",
+        "prints: the snapshot, the fingerprints (recovered, pbs-restore-test, pbs, phase: all equal), \"key_data_equal\": true,",
+        "\"master_key\": \"companion\", then \"phase copy of the encryption key verified with the companion master key; recorded in …\"",
+        "a refusal \"the active store is …\" means .local/secret-store (or SECRET_STORE) is not phase",
+        "then select the recovery bundle as the store (.local/secret-store = recovery, the handoff's procedure):",
+        "prints: the same with \"bundle\"; select phase again as the store afterwards",
+        "prints: \"forget vm/901/<time> as doku-lab@pbs!pve: refused by PBS (… 403 …); the client cannot remove backups\"",
+        "\"PBS REMOVED …\" (exit 1) means the token's rights are too broad: stop, fix the role, nothing else proceeds",
+        "the token doku-lab@pbs!pve: one entry, path /datastore/main/doku-lab, DatastoreBackup, propagate 1; nothing on a",
+        "child namespace (the forget check proves the restore-test namespace only)",
+        "prints: \"storage …: no change\", \"paper copy of the master key: NOT verified yet; job changes are held 7 days after",
+        "the first job (…)\" and three \"job …: to create (…)\"",
+        "(no longer held). Still held? The line says why: no record for the storages' key, the storages hold different",
+        "keys, copies not verified, or master-private.pem still in .local/pbs/keys.",
+        "prints: \"job-create pbs-recovery-daily: done\" … ; then pbs-proxmox-plan prints \"no change\" for every line and",
+        "\"job changes are held from <date>\": record that date (jobs_created_at) in TASK-066",
+        "11b. Within the first week, the paper path (guide, \"Key custody\"): the PEM rebuilt from the printout on another",
+        "machine, on a USB stick; the record gets master_key_checks.paper and the plan stops printing \"NOT verified\".",
+        "Not done 7 days after the first job: \"HOLD: …\", job changes held, plan and apply exit 3 (PBS_PAPER_GATE=yes: from",
+        "the start).",
+        "prints: as above with \"master_key\": \"paper\"; then delete the file from the stick",
+        "12. Alerts reach Discord: a failed backup (the disposable VM locked on purpose, unlocked and checked after) and the",
+        "datastore alert's route (a test alert posted from this workstation).",
+        "prints: \"VM 901 unlocked\", \"induced: a failed backup of VM 901; expect ProxmoxBackupFailed (instance pve-lab) in",
+        "Discord within about 2 minutes\", then \"posted: a test PBSDatastoreAbove80 …\". Refused (exit 2) when VM 901 is not",
+        "lab-disp-01 tagged disposable, already has a lock, or its NetBox lease is another run's (the target reads",
+        "disposable-vm.py list with /netbox). Exit 3 \"VM 901 IS STILL LOCKED …: unlock it by hand: ssh",
+        "root@192.168.0.16 qm unlock 901\": do that before anything else. Check Discord for both, then:",
+        "13. Edge route (LAN only) and Homepage card; the sign-in check; a first real backup by hand (or wait for 01:30).",
+        "Optional, once that backup exists: the same key check against the newest backup in storage pbs (namespace doku-lab)",
+        "prints: \"storage\": \"pbs\", the snapshot of VM 309, the same fingerprints, \"key_data_equal\": true",
+        "14. NetBox: in services/netbox/inventory.yaml set the VM pbs to status active, address_status active and a new",
+        "description; run `.venv/bin/python scripts/netbox-sync.py doku-config`, update the two lines of tests/netbox.py",
+        "that expect \"offline\"/\"reserved\"; then plan and apply."
+      ],
+      "relations": {
+        "related": [
+          "TASK-066",
+          "TASK-065",
+          "TASK-067",
+          "TASK-058",
+          "ADR-024",
+          "ADR-004",
+          "ADR-012",
+          "ADR-017",
+          "ADR-020",
+          "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
+          "GUIDE-adding-a-service",
+          "GUIDE-disposable-vm"
+        ],
+        "source_paths": [
+          "services/truenas/vms/pbs.yaml",
+          "scripts/truenas-vms.py",
+          "services/pbs/pbs.yaml",
+          "services/pbs/answer.toml.j2",
+          "services/pbs/first-boot.sh",
+          "services/pbs/backup-jobs.yaml",
+          "scripts/pbs-iso.py",
+          "ansible/roles/pbs",
+          "ansible/playbooks/configure-pbs.yml",
+          "ansible/inventories/pbs.yml",
+          "scripts/pbs-proxmox.py",
+          "scripts/pbs-keys.py",
+          "scripts/pbs-capacity.py",
+          "scripts/pbs-restore-test.py",
+          "services/observability/log-alerts.yml",
+          "tests/pbs.py",
+          "tests/truenas-vms.py",
+          "Makefile"
+        ]
+      },
+      "backrefs": []
+    },
+    {
+      "id": "GUIDE-proxmox-installation-media",
+      "title": "Proxmox installation media on the shared storage media",
+      "summary": "The NFS storage media on the NAS holds every ISO, template and import image once; registration, privileges, adding and retiring images, audit, NAS outages, the lead's checklist",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [
+        "terraform/stacks/pve-media-storage",
+        "terraform/stacks/pve-media",
+        "terraform/modules/media-datastore",
+        "scripts/pve-media-storage.py",
+        "scripts/tofu-plan-policy.py",
+        "scripts/media-audit.py",
+        "scripts/haos-image.sh",
+        "scripts/disposable-vm.py"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/proxmox-installation-media.md",
+      "tags": [
+        "guide",
+        "proxmox",
+        "storage",
+        "truenas"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Proxmox installation media on the shared storage `media`",
+        "Decisions (operator, 2026-12-05)",
+        "What is where",
+        "Privileges (PVE API documentation, apidoc of 2026-11-25; verify on the cluster)",
+        "Steady grant (the downloads root, the module, the audit)",
+        "Temporary grant (controlled operation: the import and a reconciliation plan of the definition)",
+        "… make pve-media-storage-import / make pve-media-storage-plan …",
+        "Registration (once, as root)",
+        "Mount options and content",
+        "Changing the definition",
+        "Adding an image",
+        "Retiring an image",
+        "Audit: where images are downloaded or referenced in the repository (2026-12-04, updated 2026-12-05)",
+        "Live roots: migration notes for the lead",
+        "Consolidating node-local copies",
+        "When the NAS is down",
+        "Recovery (stalled NAS)",
+        "Failure domain",
+        "Deployment checklist for the lead (two parts)",
+        "Part 1: storage, roots, module, audit, policy, targets, docs (branch `task-067-part1`)",
+        "Part 2: consumers (branch `task-067-part2`, after part 1's step 13)"
+      ],
+      "relations": {
+        "related": [
+          "TASK-067",
+          "TASK-065",
+          "TASK-083",
+          "ADR-012",
+          "ADR-021",
+          "GUIDE-truenas-metrics-alerts-and-apps-as-files",
+          "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file"
+        ],
+        "source_paths": [
+          "terraform/stacks/pve-media-storage",
+          "terraform/stacks/pve-media",
+          "terraform/modules/media-datastore",
+          "scripts/pve-media-storage.py",
+          "scripts/tofu-plan-policy.py",
+          "scripts/media-audit.py",
+          "scripts/haos-image.sh",
+          "scripts/disposable-vm.py"
+        ]
+      },
+      "backrefs": []
+    },
+    {
       "id": "GUIDE-truenas-metrics-alerts-and-apps-as-files",
       "title": "TrueNAS: metrics, alerts, apps and storage as files",
       "summary": "How the NAS is watched, and how its apps and its datasets, zvols and NFS shares are described, compared and applied from the repository",
@@ -5248,6 +5924,112 @@
       "backrefs": [
         {
           "from": "GUIDE-garage",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-proxmox-installation-media",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "GUIDE-wiki",
+      "title": "Wiki.js documentation portal: publication, navigation, provenance, failure detection and access",
+      "summary": "How the DokuLab documentation reaches Wiki.js from Git: the export, the portal and domain pages, provenance, removed pages, the SDK repositories, the alerts, who can read it and what to back up.",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [
+        "wiki",
+        "forgejo",
+        "ci",
+        "observability",
+        "backup",
+        "sdk",
+        "security"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "scripts/wiki-export.py",
+        "scripts/wiki-admin.py",
+        ".forgejo/workflows/harness-wiki-publish.yml",
+        "services/wiki/values.yaml",
+        "services/wiki/access.yaml",
+        "windmill/f/wiki/freshness.py",
+        "services/observability/alerts.yml",
+        "services/observability/cluster.alloy",
+        "tests/wiki.py"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/wiki.md",
+      "tags": [
+        "guide",
+        "wiki",
+        "ci",
+        "monitoring"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Wiki.js documentation portal",
+        "Publication",
+        "What is published",
+        "Navigation",
+        "Provenance",
+        "Removed and renamed pages",
+        "Failure detection",
+        "Read access and sensitive content",
+        "Backup and recovery",
+        "Live steps after a change of this chain",
+        "1. the wiki's metrics endpoint (configure changes only what differs)",
+        "2. the scrape (services/observability/cluster.alloy) reaches the cluster through Argo CD's `monitoring` application;",
+        "the rules (alerts.yml) through the observability VM:",
+        "3. the freshness check: make windmill-push, one manual run of f/wiki/freshness, then",
+        "enabled: true in windmill/f/wiki/freshness_every_15min.schedule.yaml and make windmill-push again",
+        "4. the wiki holds what the export published"
+      ],
+      "relations": {
+        "related": [
+          "TASK-088",
+          "TASK-029",
+          "TASK-035",
+          "TASK-070",
+          "TASK-087",
+          "ADR-017",
+          "ADR-022",
+          "ARCH-dokulab-program",
+          "REF-wiki-js-3-5-git-storage-navigation-and-metrics",
+          "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr"
+        ],
+        "source_paths": [
+          "scripts/wiki-export.py",
+          "scripts/wiki-admin.py",
+          ".forgejo/workflows/harness-wiki-publish.yml",
+          "services/wiki/values.yaml",
+          "services/wiki/access.yaml",
+          "windmill/f/wiki/freshness.py",
+          "services/observability/alerts.yml",
+          "services/observability/cluster.alloy",
+          "tests/wiki.py"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ARCH-dokulab-program",
+          "field": "related"
+        },
+        {
+          "from": "REF-wiki-js-3-5-git-storage-navigation-and-metrics",
+          "field": "related"
+        },
+        {
+          "from": "TASK-088",
           "field": "related"
         }
       ]
@@ -7360,6 +8142,10 @@
         {
           "from": "TASK-063",
           "field": "milestone"
+        },
+        {
+          "from": "TASK-089",
+          "field": "milestone"
         }
       ]
     },
@@ -7657,8 +8443,16 @@
           "field": "related_milestones"
         },
         {
+          "from": "ADR-024",
+          "field": "related_milestones"
+        },
+        {
           "from": "ARCH-data-services",
           "field": "related"
+        },
+        {
+          "from": "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
+          "field": "related_milestones"
         },
         {
           "from": "REF-garage-v2-admin-api",
@@ -7666,6 +8460,14 @@
         },
         {
           "from": "REF-helm-charts-bundled-data-services",
+          "field": "related_milestones"
+        },
+        {
+          "from": "REF-plane-external-s3-garage",
+          "field": "related_milestones"
+        },
+        {
+          "from": "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
           "field": "related_milestones"
         },
         {
@@ -7752,6 +8554,18 @@
       "relations": {},
       "backrefs": [
         {
+          "from": "ADR-025",
+          "field": "related_milestones"
+        },
+        {
+          "from": "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
+          "field": "related_milestones"
+        },
+        {
+          "from": "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
+          "field": "related_milestones"
+        },
+        {
           "from": "TASK-077",
           "field": "milestone"
         },
@@ -7774,6 +8588,62 @@
         {
           "from": "TASK-082",
           "field": "milestone"
+        }
+      ]
+    },
+    {
+      "id": "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
+      "title": "bpg/proxmox 0.112.0: NFS storage, download_file and datastores on Proxmox VE 9.2",
+      "summary": "proxmox_storage_nfs, proxmox_download_file and proxmox_datastores in provider 0.112.0, their replacement and checksum behaviour, mock limits, and the Proxmox privileges they need",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "api-reference",
+      "status": "current",
+      "path": "docs/reference/external/bpg-proxmox-0-112-shared-nfs-storage-and-download-file.md",
+      "tags": [
+        "reference",
+        "external",
+        "proxmox",
+        "opentofu",
+        "storage"
+      ],
+      "component": null,
+      "technology": "bpg/proxmox OpenTofu provider, Proxmox VE storage API",
+      "priority": null,
+      "milestone": null,
+      "source": "provider schema (`tofu providers schema -json` of 0.112.0), mocked tofu test runs in terraform/stacks/pve-media and pve-media-storage (2026-12-05); Proxmox privileges read from the permission checks in the PVE API viewer's apidoc.js (pve.proxmox.com, Last-Modified 2026-11-25), not yet observed on the cluster",
+      "version": "bpg/proxmox 0.112.0 (the version pinned by every root); Proxmox VE 9.2; OpenTofu 1.13.9",
+      "headings": [
+        "bpg/proxmox 0.112.0: NFS storage, download_file and datastores",
+        "Purpose",
+        "Endpoint or function",
+        "Parameters",
+        "Request",
+        "Response",
+        "Usage example",
+        "Known limitations",
+        "Proxmox privileges",
+        "Unverified until the live run (record the outcome here)",
+        "Verification",
+        "Sources"
+      ],
+      "relations": {
+        "related_tasks": [
+          "TASK-067"
+        ],
+        "related_milestones": [
+          "M023"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-proxmox-installation-media",
+          "field": "related"
         }
       ]
     },
@@ -7822,6 +8692,72 @@
       "backrefs": []
     },
     {
+      "id": "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
+      "title": "Forgejo 17 Actions: workflows of fork pull requests need approval",
+      "summary": "Which pull requests need approval before their workflows run in Forgejo 17, who approves, trust and its expiry, pull_request_target; the API that lists jobs waiting for a label.",
+      "importance": 4,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "api-reference",
+      "status": "current",
+      "path": "docs/reference/external/forgejo-17-actions-workflows-of-fork-pull-requests-need-appr.md",
+      "tags": [
+        "reference",
+        "external",
+        "ci",
+        "forgejo",
+        "security"
+      ],
+      "component": null,
+      "technology": "forgejo",
+      "priority": null,
+      "milestone": null,
+      "source": "https://forgejo.org/docs/latest/user/actions/security-pull-request/",
+      "version": "17.0",
+      "headings": [
+        "Forgejo 17 Actions: workflows of fork pull requests need approval",
+        "Purpose",
+        "Endpoint or function",
+        "Parameters",
+        "Jobs waiting for a runner (used before starting the publication process)",
+        "Request",
+        "Response",
+        "Usage example",
+        "Known limitations",
+        "Verification"
+      ],
+      "relations": {
+        "related": [
+          "ADR-025",
+          "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa"
+        ],
+        "related_tasks": [
+          "TASK-078"
+        ],
+        "related_milestones": [
+          "M024"
+        ],
+        "related_implementations": [
+          "ansible/playbooks/configure-ci-runner.yml",
+          ".forgejo/workflows/publish-ci-base.yml"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ADR-025",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
+          "field": "related"
+        }
+      ]
+    },
+    {
       "id": "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
       "title": "Forgejo Actions 17.0: artifact actions and job logs",
       "summary": "On Forgejo 17.0.1 upstream upload/download-artifact v4 stop with GHESNotSupportedError; pin the Forgejo fork's GHES-check-disabled commits; job logs come from the jobs API by job id",
@@ -7860,6 +8796,64 @@
       ],
       "relations": {},
       "backrefs": []
+    },
+    {
+      "id": "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
+      "title": "forgejo-runner 13.0.0 configuration: capacity, timeouts, container options and limits, valid volumes, cache",
+      "summary": "What config.yml of forgejo-runner 13.0.0 offers for capacity, job and shutdown timeouts, container resource limits, valid_volumes, docker_host and the cache server, verified in the v13.0.0 source.",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "cli-reference",
+      "status": "current",
+      "path": "docs/reference/external/forgejo-runner-13-0-0-configuration-capacity-timeouts-contai.md",
+      "tags": [
+        "reference",
+        "external",
+        "cli",
+        "ci",
+        "runner"
+      ],
+      "component": null,
+      "technology": "forgejo-runner",
+      "priority": null,
+      "milestone": null,
+      "source": "https://code.forgejo.org/forgejo/runner/src/tag/v13.0.0",
+      "version": "13.0.0",
+      "headings": [
+        "forgejo-runner 13.0.0 configuration: capacity, timeouts, container options and limits, valid volumes, cache",
+        "Purpose",
+        "Commands",
+        "Usage example",
+        "Known limitations",
+        "Verification"
+      ],
+      "relations": {
+        "related_tasks": [
+          "TASK-078"
+        ],
+        "related_milestones": [
+          "M024"
+        ],
+        "related_implementations": [
+          "ansible/roles/forgejo_runner/templates/config.yml.j2",
+          "ansible/playbooks/configure-ci-runner.yml"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ADR-025",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
+          "field": "related"
+        }
+      ]
     },
     {
       "id": "REF-garage-v2-admin-api",
@@ -8041,6 +9035,137 @@
       ]
     },
     {
+      "id": "REF-plane-external-s3-garage",
+      "title": "Plane 1.5.1 on an external S3 store, and Garage v2.6.0's S3 API",
+      "summary": "Which values and variables of plane-ce 1.9.2 and Plane 1.5.1 select an external S3 store, how uploads and downloads reach the browser, and what Garage v2.6.0 supports of what Plane uses",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "library-reference",
+      "status": "current",
+      "path": "docs/reference/external/plane-1-5-1-external-s3-and-garage-s3-api.md",
+      "tags": [
+        "reference",
+        "external",
+        "plane",
+        "garage",
+        "s3",
+        "minio"
+      ],
+      "component": null,
+      "technology": "Plane Community Edition (Django, boto3), Helm chart plane-ce, Garage S3 API",
+      "priority": null,
+      "milestone": null,
+      "source": "https://github.com/makeplane/plane/blob/v1.5.1/apps/api/plane/settings/storage.py",
+      "version": "Plane v1.5.1 (boto3 1.34.96), chart plane-ce 1.9.2, Garage v2.6.0",
+      "headings": [
+        "Plane 1.5.1 on an external S3 store, and Garage v2.6.0's S3 API",
+        "Purpose",
+        "Usage in this project",
+        "Key APIs",
+        "Chart plane-ce 1.9.2: what selects the store",
+        "Plane 1.5.1: the variables and the client",
+        "Garage v2.6.0: what Plane uses",
+        "Gotchas",
+        "Verification"
+      ],
+      "relations": {
+        "related_tasks": [
+          "TASK-071",
+          "TASK-068",
+          "TASK-055"
+        ],
+        "related_milestones": [
+          "M023"
+        ],
+        "related_implementations": [
+          "services/plane/object-store.yaml",
+          "scripts/plane-objects.py",
+          "services/plane/patches/minio.yaml",
+          "services/plane/mirror/cronjob.yaml",
+          "services/garage/buckets.yaml"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-garage",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-plane",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
+      "title": "Proxmox Backup Server 4.2: unattended installation, proxmox-backup-manager and the cluster side",
+      "summary": "PBS 4.2-1 ISO, proxmox-auto-install-assistant 9.2.14 answer file and prepare-iso, proxmox-backup-manager datastore/job/token/ACL/OpenID commands, proxmox-backup-client 4.2.15 key commands and client-side encryption, pbs-exporter 0.11.0, Proxmox VE storage encryption options, API privileges and vzdump's journal lines, as researched for TASK-066",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "cli-reference",
+      "status": "current",
+      "path": "docs/reference/external/proxmox-backup-server-4-2-unattended-installation-proxmox-ba.md",
+      "tags": [
+        "reference",
+        "external",
+        "cli",
+        "pbs",
+        "backup"
+      ],
+      "component": null,
+      "technology": "Proxmox Backup Server",
+      "priority": null,
+      "milestone": null,
+      "source": "https://pbs.proxmox.com/docs/ ; https://pve.proxmox.com/wiki/Automated_Installation ; https://pve.proxmox.com/wiki/Storage:_Proxmox_Backup_Server ; https://pve.proxmox.com/pve-docs/pvesm.1.html ; git.proxmox.com pve-manager PVE/API2/Backup.pm, PVE/API2/Cluster/Notifications.pm, PVE/VZDump.pm ; pve-storage src/PVE/Storage/PBSPlugin.pm, src/PVE/API2/Storage/Config.pm ; pve-guest-common src/PVE/VZDump/Plugin.pm",
+      "version": "PBS 4.2-1 ISO (package 4.2.15-1 current), proxmox-backup-client 4.2.15-1, proxmox-auto-install-assistant 9.2.14, pbs-exporter 0.11.0, Proxmox VE 9 (pve-manager, pve-storage, pve-guest-common at HEAD of git.proxmox.com, 2026-12-05)",
+      "headings": [
+        "Proxmox Backup Server 4.2: unattended installation, proxmox-backup-manager and the cluster side",
+        "Purpose",
+        "Releases",
+        "Unattended installation (proxmox-auto-install-assistant)",
+        "proxmox-backup-manager (as the role's helper uses it)",
+        "proxmox-backup-client (keys and client-side encryption)",
+        "pbs-exporter (natrontech/pbs-exporter)",
+        "Proxmox VE side",
+        "Known limitations",
+        "Verification"
+      ],
+      "relations": {
+        "related_tasks": [
+          "TASK-066"
+        ],
+        "related_milestones": [
+          "M023"
+        ],
+        "related_implementations": [
+          "scripts/pbs-iso.py",
+          "ansible/roles/pbs",
+          "scripts/pbs-proxmox.py",
+          "scripts/pbs-keys.py",
+          "scripts/pbs-capacity.py",
+          "scripts/pbs-restore-test.py",
+          "scripts/truenas-vms.py",
+          "services/observability/log-alerts.yml"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
+          "field": "related"
+        }
+      ]
+    },
+    {
       "id": "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
       "title": "Wiki.js 3.4: requirements, container settings and migration from 2.x",
       "summary": "Wiki.js 3 needs PostgreSQL 17 or 18 with ltree and pg_trgm; a 2.x wiki is not upgraded in place but exported as a package from its administration area and imported into a new 3.x instance.",
@@ -8085,7 +9210,77 @@
       },
       "backrefs": [
         {
+          "from": "GUIDE-wiki",
+          "field": "related"
+        },
+        {
+          "from": "REF-wiki-js-3-5-git-storage-navigation-and-metrics",
+          "field": "related"
+        },
+        {
           "from": "TASK-029",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "REF-wiki-js-3-5-git-storage-navigation-and-metrics",
+      "title": "Wiki.js 3.5: Git storage pull, navigation menus, guest access and the metrics endpoint",
+      "summary": "Wiki.js 3.5.0 from its source: a pull applies the diff since the last agreed commit (deletes, moves), dotfiles ignored, menus in the database, guests denied, metrics endpoint.",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [
+        "wiki",
+        "gitops",
+        "monitoring"
+      ],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "library-reference",
+      "status": "current",
+      "path": "docs/reference/external/wiki-js-3-5-git-storage-navigation-and-metrics.md",
+      "tags": [
+        "reference",
+        "external",
+        "wiki"
+      ],
+      "component": null,
+      "technology": "Wiki.js",
+      "priority": null,
+      "milestone": null,
+      "source": "https://github.com/requarks/wiki/tree/3.5.0/backend (modules/storage/git/storage.ts, helpers/storageFiles.ts, api/navigation.ts, models/navigationAutomation.ts, models/sites.ts, models/groups.ts, models/metrics.ts, controllers/metrics.ts, api/system.ts)",
+      "version": "3.5.0",
+      "headings": [
+        "Wiki.js 3.5: Git storage pull, navigation menus, guest access and the metrics endpoint",
+        "Purpose",
+        "Usage in this project",
+        "Key APIs",
+        "Gotchas",
+        "Verification"
+      ],
+      "relations": {
+        "related": [
+          "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
+          "GUIDE-wiki"
+        ],
+        "related_tasks": [
+          "TASK-088",
+          "TASK-029"
+        ],
+        "related_implementations": [
+          "scripts/wiki-export.py",
+          "scripts/wiki-admin.py"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-wiki",
+          "field": "related"
+        },
+        {
+          "from": "TASK-088",
           "field": "related"
         }
       ]
@@ -8123,6 +9318,7 @@
         "Response",
         "Usage example",
         "Windmill: schedule error handler",
+        "Windmill: queued and running jobs of a script",
         "VictoriaMetrics: import API",
         "Known limitations",
         "Verification"
@@ -8133,6 +9329,7 @@
         ],
         "related_implementations": [
           "windmill/f/plane/reconcile.py",
+          "scripts/plane-sync.py",
           "scripts/plane_broker.py",
           "services/observability/alerts.yml"
         ]
@@ -10328,7 +11525,15 @@
       },
       "backrefs": [
         {
+          "from": "GUIDE-wiki",
+          "field": "related"
+        },
+        {
           "from": "M010",
+          "field": "related_tasks"
+        },
+        {
+          "from": "REF-wiki-js-3-5-git-storage-navigation-and-metrics",
           "field": "related_tasks"
         },
         {
@@ -10723,6 +11928,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "GUIDE-wiki",
+          "field": "related"
+        },
         {
           "from": "M010",
           "field": "related_tasks"
@@ -12179,6 +13388,10 @@
           "field": "related_tasks"
         },
         {
+          "from": "REF-plane-external-s3-garage",
+          "field": "related_tasks"
+        },
+        {
           "from": "TASK-056",
           "field": "depends_on"
         },
@@ -12388,6 +13601,10 @@
       "backrefs": [
         {
           "from": "GUIDE-disposable-vm",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
           "field": "related"
         },
         {
@@ -12731,6 +13948,10 @@
         "related": [
           "ADR-021"
         ],
+        "related_tests": [
+          "tests/merge-gate.py",
+          "tests/agent-worker.py"
+        ],
         "milestone": [
           "M016"
         ]
@@ -12799,7 +14020,19 @@
       },
       "backrefs": [
         {
+          "from": "ADR-024",
+          "field": "related_tasks"
+        },
+        {
           "from": "GUIDE-garage",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-proxmox-installation-media",
           "field": "related"
         },
         {
@@ -12872,7 +14105,19 @@
       },
       "backrefs": [
         {
+          "from": "ADR-024",
+          "field": "related_tasks"
+        },
+        {
+          "from": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
+          "field": "related"
+        },
+        {
           "from": "M023",
+          "field": "related_tasks"
+        },
+        {
+          "from": "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
           "field": "related_tasks"
         },
         {
@@ -12929,7 +14174,19 @@
       },
       "backrefs": [
         {
+          "from": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-proxmox-installation-media",
+          "field": "related"
+        },
+        {
           "from": "M023",
+          "field": "related_tasks"
+        },
+        {
+          "from": "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
           "field": "related_tasks"
         }
       ]
@@ -13000,6 +14257,10 @@
         },
         {
           "from": "REF-garage-v2-admin-api",
+          "field": "related_tasks"
+        },
+        {
+          "from": "REF-plane-external-s3-garage",
           "field": "related_tasks"
         },
         {
@@ -13158,6 +14419,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-wiki",
+          "field": "related"
+        },
+        {
           "from": "M023",
           "field": "related_tasks"
         },
@@ -13187,7 +14452,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-071-object-storage-consolidation-plane-s-bundled-minio-and-other.md",
       "tags": [
         "program"
@@ -13218,6 +14483,11 @@
           "TASK-068",
           "TASK-069"
         ],
+        "related_tests": [
+          "tests/plane-objects.py",
+          "tests/plane.py",
+          "tests/garage.py"
+        ],
         "milestone": [
           "M023"
         ]
@@ -13232,11 +14502,19 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-plane",
+          "field": "related"
+        },
+        {
           "from": "M023",
           "field": "related_tasks"
         },
         {
           "from": "REF-helm-charts-bundled-data-services",
+          "field": "related_tasks"
+        },
+        {
+          "from": "REF-plane-external-s3-garage",
           "field": "related_tasks"
         }
       ]
@@ -13584,6 +14862,10 @@
       },
       "backrefs": [
         {
+          "from": "ADR-025",
+          "field": "related_tasks"
+        },
+        {
           "from": "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
           "field": "related_tasks"
         },
@@ -13648,7 +14930,19 @@
       },
       "backrefs": [
         {
+          "from": "ADR-025",
+          "field": "related_tasks"
+        },
+        {
           "from": "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
+          "field": "related_tasks"
+        },
+        {
+          "from": "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
+          "field": "related_tasks"
+        },
+        {
+          "from": "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
           "field": "related_tasks"
         },
         {
@@ -13707,6 +15001,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "ADR-025",
+          "field": "related_tasks"
+        },
         {
           "from": "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
           "field": "related_tasks"
@@ -13825,6 +15123,10 @@
       },
       "backrefs": [
         {
+          "from": "ADR-025",
+          "field": "related_tasks"
+        },
+        {
           "from": "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
           "field": "related_tasks"
         },
@@ -13928,7 +15230,12 @@
           "M019"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "GUIDE-proxmox-installation-media",
+          "field": "related"
+        }
+      ]
     },
     {
       "id": "TASK-084",
@@ -14062,7 +15369,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-087-self-contained-plane-work-items-and-the-documentation-owners.md",
       "tags": [],
       "component": null,
@@ -14096,7 +15403,19 @@
       },
       "backrefs": [
         {
+          "from": "ADR-022",
+          "field": "related_tasks"
+        },
+        {
+          "from": "GUIDE-wiki",
+          "field": "related"
+        },
+        {
           "from": "TASK-088",
+          "field": "related"
+        },
+        {
+          "from": "TASK-089",
           "field": "related"
         }
       ]
@@ -14104,7 +15423,7 @@
     {
       "id": "TASK-088",
       "title": "Wiki.js as the DokuLab documentation portal: domain navigation, provenance, several repositories, publication checks",
-      "summary": "The existing one-way publication (CI export, branch wiki, pull-only Git storage) gains domain navigation, source revision on every page, pages from the SDK repositories, failure detection and a backup requirement",
+      "summary": "The one-way publication to Wiki.js gains a portal home, domain pages, provenance, SDK repositories, freshness alerts and a backup requirement",
       "importance": null,
       "lifecycle": "active",
       "topics": [],
@@ -14113,9 +15432,12 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-088-wiki-js-as-the-dokulab-documentation-portal-domain-navigatio.md",
-      "tags": [],
+      "tags": [
+        "wiki",
+        "documentation"
+      ],
       "component": null,
       "technology": null,
       "priority": "medium",
@@ -14129,7 +15451,8 @@
         "Scope",
         "Acceptance criteria",
         "Context",
-        "Acceptance criteria",
+        "What was done (2026-12-05, worker, offline)",
+        "Acceptance status (2026-12-05)",
         "Verification",
         "Tests",
         "Evidence",
@@ -14139,13 +15462,88 @@
         "related": [
           "TASK-035",
           "TASK-070",
-          "TASK-087"
+          "TASK-087",
+          "GUIDE-wiki",
+          "REF-wiki-js-3-5-git-storage-navigation-and-metrics",
+          "ARCH-dokulab-program"
+        ],
+        "related_decisions": [
+          "ADR-017",
+          "ADR-022"
         ],
         "depends_on": [
           "TASK-029"
         ],
+        "related_implementations": [
+          "scripts/wiki-export.py",
+          "scripts/wiki-admin.py",
+          "windmill/f/wiki/freshness.py",
+          "services/observability/alerts.yml",
+          "services/observability/cluster.alloy"
+        ],
+        "related_tests": [
+          "tests/wiki.py",
+          "tests/observability.py",
+          "tests/windmill-k3s.py",
+          "tests/plane-orchestration.py"
+        ],
         "milestone": [
           "M017"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-wiki",
+          "field": "related"
+        },
+        {
+          "from": "REF-wiki-js-3-5-git-storage-navigation-and-metrics",
+          "field": "related_tasks"
+        }
+      ]
+    },
+    {
+      "id": "TASK-089",
+      "title": "doku-plane: description write policy (overwrite or unless-edited) and tables and task lists in the editor's form",
+      "summary": "SyncOptions.description = overwrite | unless-edited with the body and metadata digest rule, and Markdown tables and task lists rendered as the Plane editor stores them, so the homelab-iac adapter no longer drops the description from an operation itself.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-089-doku-plane-description-write-policy-overwrite-or-unless-edit.md",
+      "tags": [
+        "plane",
+        "sdk"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "medium",
+      "milestone": "M018",
+      "source": null,
+      "version": null,
+      "headings": [
+        "doku-plane: description write policy (overwrite or unless-edited) and tables and task lists in the editor's form",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ADR-022",
+          "TASK-087",
+          "GUIDE-plane"
+        ],
+        "milestone": [
+          "M018"
         ]
       },
       "backrefs": []
@@ -14153,7 +15551,9 @@
   ],
   "by_type": {
     "api-reference": [
+      "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
       "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
+      "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
       "REF-garage-v2-admin-api",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
@@ -14163,6 +15563,10 @@
       "ARCH-data-services",
       "ARCH-dokulab-program",
       "ARCH-platform"
+    ],
+    "cli-reference": [
+      "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
+      "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba"
     ],
     "decision": [
       "ADR-001",
@@ -14187,12 +15591,15 @@
       "ADR-020",
       "ADR-021",
       "ADR-022",
-      "ADR-023"
+      "ADR-023",
+      "ADR-024",
+      "ADR-025"
     ],
     "guide": [
       "GUIDE-adding-a-service",
       "GUIDE-agent-worker-rules",
       "GUIDE-charcoal-titanium-the-shared-design-system-and-each-service",
+      "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
       "GUIDE-disposable-vm",
       "GUIDE-engineering-orchestration",
       "GUIDE-garage",
@@ -14213,7 +15620,10 @@
       "GUIDE-media-stack",
       "GUIDE-plane",
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
-      "GUIDE-truenas-metrics-alerts-and-apps-as-files"
+      "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
+      "GUIDE-proxmox-installation-media",
+      "GUIDE-truenas-metrics-alerts-and-apps-as-files",
+      "GUIDE-wiki"
     ],
     "investigation": [
       "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
@@ -14227,7 +15637,9 @@
     ],
     "library-reference": [
       "REF-helm-charts-bundled-data-services",
-      "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr"
+      "REF-plane-external-s3-garage",
+      "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
+      "REF-wiki-js-3-5-git-storage-navigation-and-metrics"
     ],
     "milestone": [
       "M000",
@@ -14350,7 +15762,8 @@
       "TASK-085",
       "TASK-086",
       "TASK-087",
-      "TASK-088"
+      "TASK-088",
+      "TASK-089"
     ]
   },
   "by_tag": {
@@ -14424,7 +15837,10 @@
     ],
     "backup": [
       "ADR-012",
+      "ADR-024",
+      "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
       "M023",
+      "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
       "TASK-003",
       "TASK-004",
       "TASK-010"
@@ -14442,6 +15858,9 @@
     "caddy": [
       "TASK-022"
     ],
+    "capacity": [
+      "ADR-025"
+    ],
     "ceph": [
       "ADR-012"
     ],
@@ -14451,10 +15870,15 @@
     "ci": [
       "ADR-008",
       "ADR-014",
+      "ADR-025",
+      "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
       "GUIDE-map-ci-cd",
+      "GUIDE-wiki",
       "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
       "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
+      "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
+      "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
       "TASK-014",
       "TASK-033"
     ],
@@ -14466,6 +15890,10 @@
     "claude-code": [
       "GUIDE-engineering-orchestration",
       "TASK-047"
+    ],
+    "cli": [
+      "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
+      "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba"
     ],
     "cluster": [
       "ADR-010",
@@ -14514,7 +15942,9 @@
       "ADR-017",
       "ADR-020",
       "ADR-021",
-      "ADR-023"
+      "ADR-023",
+      "ADR-024",
+      "ADR-025"
     ],
     "decisions": [
       "GUIDE-map-decisions"
@@ -14550,7 +15980,8 @@
     ],
     "documentation": [
       "TASK-029",
-      "TASK-035"
+      "TASK-035",
+      "TASK-088"
     ],
     "edge": [
       "ADR-020",
@@ -14561,17 +15992,26 @@
       "TASK-045",
       "TASK-046"
     ],
+    "encryption": [
+      "ADR-024"
+    ],
     "etcd": [
       "TASK-018",
       "TASK-021"
     ],
     "external": [
+      "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
       "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
+      "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
+      "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
       "REF-garage-v2-admin-api",
       "REF-helm-charts-bundled-data-services",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
+      "REF-plane-external-s3-garage",
+      "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
+      "REF-wiki-js-3-5-git-storage-navigation-and-metrics",
       "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet"
     ],
     "flux": [
@@ -14581,8 +16021,10 @@
       "ADR-014",
       "ADR-021",
       "ARCH-dokulab-program",
+      "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
       "GUIDE-map-ci-cd",
       "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
+      "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
       "TASK-014"
     ],
@@ -14593,7 +16035,8 @@
       "ADR-023",
       "ARCH-data-services",
       "GUIDE-garage",
-      "REF-garage-v2-admin-api"
+      "REF-garage-v2-admin-api",
+      "REF-plane-external-s3-garage"
     ],
     "gitops": [
       "ADR-005",
@@ -14611,6 +16054,7 @@
       "GUIDE-adding-a-service",
       "GUIDE-agent-worker-rules",
       "GUIDE-charcoal-titanium-the-shared-design-system-and-each-service",
+      "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
       "GUIDE-disposable-vm",
       "GUIDE-engineering-orchestration",
       "GUIDE-garage",
@@ -14619,7 +16063,10 @@
       "GUIDE-media-stack",
       "GUIDE-plane",
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
-      "GUIDE-truenas-metrics-alerts-and-apps-as-files"
+      "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
+      "GUIDE-proxmox-installation-media",
+      "GUIDE-truenas-metrics-alerts-and-apps-as-files",
+      "GUIDE-wiki"
     ],
     "handoff": [
       "GUIDE-handoff"
@@ -14784,9 +16231,11 @@
       "TASK-033"
     ],
     "minio": [
-      "ARCH-data-services"
+      "ARCH-data-services",
+      "REF-plane-external-s3-garage"
     ],
     "monitoring": [
+      "GUIDE-wiki",
       "TASK-037"
     ],
     "netbox": [
@@ -14826,6 +16275,7 @@
       "ADR-003",
       "GUIDE-disposable-vm",
       "GUIDE-map-deployment",
+      "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
       "TASK-006",
       "TASK-008",
       "TASK-014",
@@ -14862,6 +16312,9 @@
       "TASK-038"
     ],
     "pbs": [
+      "ADR-024",
+      "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
+      "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
       "TASK-004"
     ],
     "performance": [
@@ -14883,7 +16336,9 @@
       "ADR-022",
       "ARCH-dokulab-program",
       "GUIDE-agent-worker-rules",
-      "GUIDE-plane"
+      "GUIDE-plane",
+      "REF-plane-external-s3-garage",
+      "TASK-089"
     ],
     "planning": [
       "M000",
@@ -14955,11 +16410,15 @@
       "ADR-002",
       "ADR-010",
       "ADR-020",
+      "ADR-024",
       "GUIDE-map-infrastructure",
+      "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
+      "GUIDE-proxmox-installation-media",
       "INV-new-proxmox-cluster-inventory",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte",
       "M015",
+      "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
       "TASK-002",
       "TASK-013",
       "TASK-021",
@@ -14989,6 +16448,8 @@
     ],
     "recovery": [
       "ADR-020",
+      "ADR-024",
+      "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
       "M015",
       "M023",
       "TASK-004",
@@ -15005,12 +16466,18 @@
     ],
     "reference": [
       "DOC-infrastructure-inventory",
+      "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
       "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
+      "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
+      "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
       "REF-garage-v2-admin-api",
       "REF-helm-charts-bundled-data-services",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
+      "REF-plane-external-s3-garage",
+      "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
+      "REF-wiki-js-3-5-git-storage-navigation-and-metrics",
       "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet"
     ],
     "renovate": [
@@ -15041,6 +16508,9 @@
     "runner": [
       "ADR-008",
       "ADR-014",
+      "ADR-025",
+      "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
+      "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
       "TASK-009",
       "TASK-014",
       "TASK-033"
@@ -15051,11 +16521,13 @@
     "s3": [
       "ADR-023",
       "GUIDE-garage",
-      "REF-garage-v2-admin-api"
+      "REF-garage-v2-admin-api",
+      "REF-plane-external-s3-garage"
     ],
     "sdk": [
       "ARCH-dokulab-program",
-      "M016"
+      "M016",
+      "TASK-089"
     ],
     "secrets": [
       "ADR-004",
@@ -15066,6 +16538,8 @@
     ],
     "security": [
       "ADR-008",
+      "ADR-025",
+      "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
       "TASK-048"
     ],
     "service": [
@@ -15100,8 +16574,10 @@
     ],
     "storage": [
       "ADR-012",
+      "GUIDE-proxmox-installation-media",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "M023",
+      "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
       "TASK-017"
     ],
     "strategy": [
@@ -15121,7 +16597,10 @@
     ],
     "truenas": [
       "ADR-012",
+      "ADR-024",
       "GUIDE-garage",
+      "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
+      "GUIDE-proxmox-installation-media",
       "M023",
       "REF-garage-v2-admin-api",
       "REF-helm-charts-bundled-data-services",
@@ -15147,9 +16626,13 @@
       "DOC-project-overview"
     ],
     "wiki": [
+      "ARCH-dokulab-program",
+      "GUIDE-wiki",
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
+      "REF-wiki-js-3-5-git-storage-navigation-and-metrics",
       "TASK-029",
-      "TASK-035"
+      "TASK-035",
+      "TASK-088"
     ],
     "windmill": [
       "ADR-005",

@@ -38,9 +38,11 @@ prometheus.relabel "host" {
 prometheus.exporter.unix "host" {
   set_collectors = {{ (alloy_agent_collectors + (alloy_agent_hardware_collectors if alloy_agent_hardware | bool else [])) | to_json }}
 
+  // Network mounts (fs type nfs/nfs4) and the Proxmox storage mounts under /mnt/pve are never statted: a stalled NAS
+  // would otherwise stall the scrape (TASK-067, the shared storage media).
   filesystem {
     fs_types_exclude     = "^(tmpfs|devtmpfs|overlay|squashfs|proc|sysfs|cgroup2?|nsfs|nfs4?|efivarfs|vfat|ramfs|autofs|tracefs|debugfs|securityfs|pstore|bpf|configfs|fusectl|mqueue|hugetlbfs|devpts|binfmt_misc)$"
-    mount_points_exclude = "^/(dev|proc|sys|run|var/lib/(kubelet|rancher|containerd)/.+)($|/)"
+    mount_points_exclude = "^/(dev|proc|sys|run|mnt/pve|var/lib/(kubelet|rancher|containerd)/.+)($|/)"
   }
 
   netdev {

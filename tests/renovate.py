@@ -227,11 +227,12 @@ def repository_config():
         deps = [m.groupdict() for m in match.finditer(text)]
         assert len(deps) == annotations, f"{relative}: every annotation sits right above its variable"
         for dep in deps:
-            assert dep["datasource"] in ("github-releases", "docker"), dep
+            assert dep["datasource"] in ("github-releases", "docker", "forgejo-releases"), dep
             found.setdefault(dep["depName"], set()).add(dep["currentValue"])
-    for name in ("k3s-io/k3s", "opentofu/opentofu", "traefik/traefik", "ghcr.io/goauthentik/server"):
+    for name in ("k3s-io/k3s", "opentofu/opentofu", "traefik/traefik", "ghcr.io/goauthentik/server", "forgejo/runner"):
         assert name in found, f"{name}: pin not annotated"
     assert len(found["k3s-io/k3s"]) == 1, "both k3s pins move together (tests/k3s-cluster.py)"
+    assert len(found["forgejo/runner"]) == 1, "the CI and deployment runners move together (tests/deploy-runner.py)"
     (notes,) = [r for r in rules if r.get("matchManagers") == ["custom.regex"]]
     assert notes["pinDigests"] is False, "the annotated pins have no digest"
     assert "no CI" in notes["prBodyNotes"][0] and "-check" in notes["prBodyNotes"][0], "the reviewer runs the offline check"

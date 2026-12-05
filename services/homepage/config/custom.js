@@ -34,6 +34,7 @@
     "hubble-service": "hubble",
     "plane-service": "plane",
     "renovate-service": "renovate",
+    "ci-runners-service": "runners",
     "forgejo-service": "forgejo",
     "wiki-service": "wiki",
     "adguard-service": "adguard",
@@ -43,6 +44,7 @@
     "router-service": "router",
     "switch-service": "switch",
     "truenas-service": "truenas",
+    "pbs-service": "pbs",
     "garage-service": "garage",
     "jellyfin-service": "jellyfin",
     "seerr-service": "seerr",
@@ -362,8 +364,18 @@
     return check.late ? text + " · late" : text;
   }
 
+  /* headless machines: how many agents report (kind "hosts" in sources.json) */
+  function hostsLabel(check) {
+    if (!check) return "No data";
+    if (check.error) return check.error;
+    var text = check.reporting + " of " + check.total + " reporting";
+    if (check.missing && check.missing.length) return text + " · " + check.missing.join(", ") + " silent";
+    return check.load !== undefined ? text + " · load " + check.load : text;
+  }
+
   function healthLabel(key, check) {
     if (check && check.kind === "cronjob") return runLabel(check);
+    if (check && check.kind === "hosts") return hostsLabel(check);
     if (!check || check.online === false) return httpLabel(check);
     if (key === "forgejo" && check.version) {
       var parts = [check.version.replace("+gitea-", " · Gitea ")];

@@ -1,0 +1,23 @@
+# Copy to terraform.tfvars (git-ignored). The storage `media` is defined in terraform/stacks/pve-media-storage
+# (registered by root, imported); this root only downloads into it.
+proxmox_endpoint = "https://192.168.0.10:8006/"
+
+# One entry per file on the shared storage. Each is downloaded once, by pve-management, and checked by Proxmox
+# against the published checksum. A new version is a new key (and a new file). Never just remove a key: the plan is
+# refused. Retire an image with `tofu state rm` and an entry in retired-images.yaml (guide, Retiring an image).
+images = {
+  # https://cloud.debian.org/images/cloud/trixie/20261116-2664/SHA512SUMS
+  debian-13-genericcloud-20261116-2664 = {
+    content_type       = "import"
+    url                = "https://cloud.debian.org/images/cloud/trixie/20261116-2664/debian-13-genericcloud-amd64-20261116-2664.qcow2"
+    checksum           = "37cb32b320820417eb04b335afcf489bfb4cecce4a957190d09cb2bffbe02b56a1cadd62d78c6ead92aa7839d5ea65e4260f994bbb4b54490df59fdf11ee1d97"
+    checksum_algorithm = "sha512"
+  }
+  # The SHA512 of pveam's index (the same template and checksum as the edge, vaultwarden and media roots).
+  debian-13-standard-13-6-1 = {
+    content_type       = "vztmpl"
+    url                = "http://download.proxmox.com/images/system/debian-13-standard_13.6-1_amd64.tar.zst"
+    checksum           = "4c0c27ca6ceab5ef0b84db57825a00f26157ef1854bafe97297813e1cbe8ecb8cc9c453cab6b3b0efe1ba193a50c47ece1e41d950e411b8730b835b71e9e754b"
+    checksum_algorithm = "sha512"
+  }
+}

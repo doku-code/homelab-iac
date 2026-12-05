@@ -2,6 +2,7 @@
 # Bootstrap deployment runner (ADR-014). Same pinned binary as the CT301 role (tests/deploy-runner.py
 # keeps them equal); host-mode label: jobs run as `runner` without credentials, privileged work only
 # through /usr/local/sbin/homelab-deploy as `deploy`.
+# renovate: datasource=forgejo-releases depName=forgejo/runner extractVersion=^v(?<version>.+)$
 deploy_runner_version: "13.0.0"
 deploy_runner_checksum: "sha256:cfcfe65e9ed5c9a4b344acfdbc3c32210b274c005a5888f46967c4d988177707"
 deploy_runner_binary: /usr/local/bin/forgejo-runner

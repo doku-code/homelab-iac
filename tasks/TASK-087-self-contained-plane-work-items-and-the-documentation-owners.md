@@ -3,30 +3,35 @@ id: TASK-087
 title: Self-contained Plane work items and the documentation ownership model (Plane, Git and Forgejo, Wiki.js)
 summary: Plane work items carry the full task content (goal, scope, acceptance, verification, evidence, decisions) with immutable source links; ADR-022 records who owns what; durable exports and Plane backup
 type: task
-status: planned
+status: in-progress
 priority: high
 milestone: M017
 created: 2026-12-05
 updated: 2026-12-05
 tags: []
-depends_on: [TASK-056]
+depends_on:
+- TASK-056
 related: []
-related_decisions: [ADR-022]
+related_decisions:
+- ADR-022
 related_implementations: []
 related_tests: []
-tests_justification: ""
+tests_justification: ''
 verification_commands: []
-evidence: []
+evidence:
+- '2026-12-05 round e parts 1 and 2 merged to main through the merge gate after three review rounds (review-056d: merge now while ownership stays git): self-contained descriptions with digests and held edits, ADR-022 revision 3, exports; findings and reports in .local/reviews/056e-*'
 program:
   repo: homelab-iac
-  stage: planned
-  agent: none
-  workspace: ''
-  branch: ''
+  stage: operational-verification
+  agent: task-056c-orch (claude-worker, claude-opus-5-5, medium), stopped; lead for deployment
+  workspace: /srv/agent-work/task-056c-orch
+  branch: task/task-056e
   pr: ''
   ci: none
   artifacts: []
-  blockers: ['starts after the round d merge of TASK-056 (same files: scripts/plane-sync.py)']
+  blockers:
+  - 'live: apply from origin/main, second plan and one Windmill dry run with zero description writes, three items checked in the UI, plane-export, editor no-op-save check before any ownership switch'
+  - 'decision taken by the lead, the operator may overrule: an assignment changes through a trusted comment or the brief, never by editing the description (trusted-author edits need a confirmed Plane 1.5.1 activity endpoint)'
   authorization: 'granted 2026-12-04: ADR-021 standing authorization; operator directive of 2026-12-05'
   workstream: Engineering Platform
 ---

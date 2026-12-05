@@ -1,0 +1,55 @@
+# Proxmox Backup Server (TASK-066), a VM run by TrueNAS itself: scripts/truenas-vms.py plans and applies this file
+# (make truenas-vms-plan / truenas-vms-apply). Its two disks are zvols of the storage file of TASK-065: the system on
+# the SSD pool, the datastore on backup-pool (a single USB disk, not resilient). Guide: docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md.
+name: pbs
+description: Proxmox Backup Server (TASK-066), pbs.doku-lab.net, 192.168.0.15. Managed by scripts/truenas-vms.py
+vcpus: 2
+cores: 1
+threads: 1
+# The host's processor as it is: SHA-NI and AES-NI of the N100 make chunk hashing and TLS cheap.
+cpu_mode: HOST-PASSTHROUGH
+memory: 4096           # MiB: PBS asks 4 GiB for itself plus about 1 GiB per TiB of datastore (0.5 TiB here)
+bootloader: UEFI
+autostart: true
+time: UTC
+shutdown_timeout: 120
+# A console in the TrueNAS interface: the installer's progress, and the SSH host key the first boot prints.
+ensure_display_device: true
+
+devices:
+  # The system disk. Serial PBS-OS is what the answer file selects (filter.ID_SERIAL): nothing else is installed on.
+  - dtype: DISK
+    path: /dev/zvol/apps-pool/vms/pbs-os
+    type: VIRTIO
+    serial: PBS-OS
+    order: 1000
+  # The installation media dataset backup-pool/media (TASK-065/067; a Proxmox NFS storage, hence template/iso/). The
+  # prepared, unattended ISO (scripts/pbs-iso.py) lies here only during the installation: once the installer has
+  # powered the VM off, the official ISO replaces it under the same name (the guide's checklist). After the system
+  # disk, so an installed system boots from its own disk.
+  - dtype: CDROM
+    path: /mnt/backup-pool/media/template/iso/pbs-installer.iso
+    order: 1001
+  # On the LAN through the NAS's bond (macvtap; the API offers no bridge on this NAS). Fixed address so the answer
+  # file can select this card by name (enx + address) and NetBox records it.
+  - dtype: NIC
+    type: VIRTIO
+    nic_attach: bond0
+    mac: "00:a0:98:66:00:15"
+    order: 1002
+  # The datastore disk. Attached only after the installation (attach: after-install): the installer never sees it.
+  # Its serial is what configure-pbs.yml looks for before it formats anything.
+  - dtype: DISK
+    path: /dev/zvol/backup-pool/pbs-datastore
+    type: VIRTIO
+    serial: PBS-DATASTORE
+    order: 1003
+    attach: after-install
+  # The console in the TrueNAS interface (SPICE through its web client, bound to the NAS's loopback only): the
+  # installer's progress, and the SSH host key fingerprints the first boot prints, the second channel for pinning it.
+  - dtype: DISPLAY
+    type: SPICE
+    bind: 127.0.0.1
+    web: true
+    resolution: 1024x768
+    order: 1004

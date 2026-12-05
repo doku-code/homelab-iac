@@ -1,0 +1,31 @@
+# Rendered by the role pbs into part of the helper's description: one user and one token per client with
+# DatastoreBackup on its namespace only (a token's rights are the intersection of its own and its user's), the
+# exporter's read-only identity, and Admin for the people named in pbs_admins. `stored` tells the helper whether the
+# secret store holds a token's secret (the client's: in the environment of the run, loaded from /pbs; the exporter's:
+# its environment file on the server); a token whose secret is not stored is replaced, never kept useless.
+users:
+{% for client in pbs_clients %}
+  - {userid: "{{ client.name }}@pbs", comment: "{{ client.comment }}"}
+{% endfor %}
+  - {userid: "{{ pbs_metrics_user }}", comment: "Prometheus exporter (read-only)"}
+tokens:
+{% for client in pbs_clients %}
+  - {userid: "{{ client.name }}@pbs", name: "{{ client.token }}", comment: "{{ client.comment }}", store_as: "{{ client.store_as }}", stored: {{ (lookup('ansible.builtin.env', client.store_as) | length > 0) | string | lower }}}
+{% endfor %}
+  - {userid: "{{ pbs_metrics_user }}", name: "{{ pbs_metrics_token }}", comment: pbs-exporter, store_as: PBS_EXPORTER_TOKEN, stored: {{ (not pbs_exporter_token_lost | bool) | string | lower }}}
+acls:
+{% for client in pbs_clients %}
+  - {path: "/datastore/{{ pbs_datastore }}/{{ client.namespace }}", role: DatastoreBackup, auth_id: "{{ client.name }}@pbs"}
+  - {path: "/datastore/{{ pbs_datastore }}/{{ client.namespace }}", role: DatastoreBackup, auth_id: "{{ client.name }}@pbs!{{ client.token }}"}
+{% endfor %}
+  - {path: /, role: Audit, auth_id: "{{ pbs_metrics_user }}"}
+  - {path: /, role: Audit, auth_id: "{{ pbs_metrics_user }}!{{ pbs_metrics_token }}"}
+{% for person in pbs_admins %}
+  - {path: /, role: Admin, auth_id: "{{ person }}"}
+{% endfor %}
+# Retention per client namespace (max-depth 0: the restore test's namespace below it keeps only its last backup).
+prune_jobs:
+{% for client in pbs_clients %}
+  - {{ {'id': pbs_datastore ~ '-' ~ client.name, 'store': pbs_datastore, 'ns': client.namespace, 'max-depth': 0} | combine(pbs_prune) | to_json }}
+{% endfor %}
+  - {id: "{{ pbs_datastore }}-restore-test", store: "{{ pbs_datastore }}", ns: "{{ pbs_restore_test_namespace }}", schedule: "{{ pbs_prune.schedule }}", keep-last: 1}

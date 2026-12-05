@@ -104,7 +104,7 @@ scripts/secrets.py run /truenas -- make truenas-storage-apply TRUENAS_STORAGE_AP
 | Object | Kind | Size | Notes |
 |---|---|---|---|
 | `backup-pool/pbs-datastore` | zvol, reserved | 500 GiB | volblocksize 64K (PBS writes chunk files of up to 4 MiB into its own filesystem) |
-| `backup-pool/media` | dataset | quota 100 GiB | recordsize 1M; NFS to the five Proxmox hosts .10, .11, .12, .14, .16, root kept as root |
+| `backup-pool/media` | dataset | quota 100 GiB | recordsize 1M; NFS to the five Proxmox hosts .10, .11, .12, .14, .16, root kept as root; the Proxmox storage `media` ([installation media guide](proxmox-installation-media.md)) |
 | `backup-pool/garage/data` | dataset | quota 120 GiB | recordsize 1M (Garage's 1 MiB blocks) |
 | `backup-pool/garage/meta` | dataset | quota 10 GiB | recordsize 16K (metadata database) |
 | `apps-pool/vms/pbs-os` | zvol, reserved | 32 GiB | PBS system disk on the SSD pool |

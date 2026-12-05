@@ -1,4 +1,8 @@
-# MinIO: attachments and uploads of Plane (backed up: docs/guides/plane.md).
+# MinIO: attachments and uploads of Plane (backed up: docs/guides/plane.md). Its root account stays in plane-doc-store,
+# the Secret it reads today: the chart names doc_store_existingSecret here, and the switch to Garage (TASK-071) points
+# that value at plane-garage-store, so this pins MinIO to plane-doc-store in both positions. With Plane on MinIO this
+# renders exactly what the chart renders (no change to the running pod, nothing to create first). envFrom has no
+# merge key: this list replaces the chart's.
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -9,6 +13,10 @@ spec:
     spec:
       containers:
         - name: plane-minio
+          envFrom:
+            - secretRef:
+                name: plane-doc-store
+                optional: false
           resources:
             requests: {cpu: 25m, memory: 128Mi}
             limits: {cpu: 500m, memory: 512Mi}

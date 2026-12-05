@@ -59,6 +59,9 @@ def _version(text: str) -> tuple[int, ...]:
 
 
 HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:  # appended, never first: scripts/secrets.py must not shadow the standard library
+    sys.path.append(str(HERE))
+import plane_projects  # noqa: E402  (the one project-ownership rule)
 
 
 def _import_without_scripts(name: str):
@@ -221,7 +224,37 @@ def transition(session: Session, external_source: str, external_id: str, *, to_s
 FORMATS = {"plan": "doku-plane-plan/2", "apply": "doku-plane-apply/2"}
 
 
-def reconcile(session: Session, document: dict, policy: dict, *, apply: bool) -> dict:
+def _hold(plan, held: set[str]) -> None:
+    """Drop the description from the planned updates of `held` items (a person's edit under `plane` ownership):
+    doku-plane 0.3.0 builds each PATCH from the operation's `changes` (sync.apply_plan, cas_update), so the item's
+    other fields are still written and its description is not. An update left with nothing is dropped."""
+    if not held:
+        return
+    kept = []
+    for op in plan.operations:
+        if op.get("op") in ("update_work_item", "update") and op.get("external_id") in held:  # update: the test fake
+            changes = {k: v for k, v in (op.get("changes") or {}).items() if k != "description"}
+            if not changes:
+                continue
+            op["changes"] = changes
+        kept.append(op)
+    plan.operations[:] = kept
+    for op in plan.operations:  # fail closed: an SDK that names or carries the description otherwise
+        if op.get("external_id") in held and _mentions_description(op):
+            raise PlaneFailure(f"{op.get('external_id')}: the planned operation {op.get('op')!r} still carries the "
+                               "description after the hold (an SDK this adapter does not know); nothing written")
+
+
+def _mentions_description(value) -> bool:
+    """Whether a key anywhere in `value` (dicts and lists, recursively) names the description."""
+    if isinstance(value, dict):
+        return any("description" in str(k) or _mentions_description(v) for k, v in value.items())
+    if isinstance(value, (list, tuple)):
+        return any(_mentions_description(v) for v in value)
+    return False
+
+
+def reconcile(session: Session, document: dict, policy: dict, *, apply: bool, hold_description: set[str] | None = None) -> dict:
     """Plan (with apply: also run) the reconciliation of one project's desired document under the policy
     {external_source, owned_label_prefixes, owned_label_groups, state_policy own|guarded, priority_policy
     own|create-only, guard}.
@@ -237,7 +270,7 @@ def reconcile(session: Session, document: dict, policy: dict, *, apply: bool) ->
     is the SDK's SyncResult.failed (with apply: the plan's problems and every operation Plane refused), `conflicts`
     the plan's and, with apply, the compare-and-set mismatches found while writing (nothing written for them)."""
     dp = sdk()
-    desired = [{k: v for k, v in item.items() if k != "plane"} for item in document["items"]]
+    desired = [{k: v for k, v in item.items() if k not in ("plane", "project")} for item in document["items"]]
     guard = policy.get("guard")
     try:
         adopted = _adopt_pending(session, document["items"], policy["external_source"], apply=apply)
@@ -255,6 +288,7 @@ def reconcile(session: Session, document: dict, policy: dict, *, apply: bool) ->
                                               dry_run=not apply))
         live = dp.read_live(session.api, session.project_id, items, options)
         plan = dp.compute_plan(items, live, options)
+        _hold(plan, set(hold_description or ()))
         result = dp.apply_plan(session.api, items, live, plan, options) if apply else None
     except (ValueError, TypeError) as error:  # ItemsError, OptionsError: the input is wrong, nothing was written
         raise PlaneFailure(f"the SDK refused the reconciliation input: {error}") from error
@@ -318,7 +352,9 @@ def _item(record: dict, project: str) -> dict:
             "description": record.get("description_stripped") or "", "state": _state(state)[0] if isinstance(state, dict) else state,
             "priority": record.get("priority") or "none", "external_source": record.get("external_source"),
             "external_id": record.get("external_id"), "archived": bool(record.get("archived_at")),
-            "labels": list(record.get("labels") or ())}
+            "labels": list(record.get("labels") or ()), "created_at": str(record.get("created_at") or ""),
+            "created_by": str(record.get("created_by") or ""),
+            "description_html": record.get("description_html") or ""}
 
 
 def work_items(session: Session) -> list[dict]:
@@ -372,6 +408,15 @@ def _when(value) -> datetime.datetime | None:
 EVENT_SOURCE = "doku-plane:event"  # doku_plane.events: the external_source of every event comment, the lead's and relays
 RELAY_PREFIX = "relay:"            # doku_plane.broker: a relayed worker comment's external_id is relay:<worker>:<request id>
 MESSAGE_KEY = re.compile(r"^(TASK-[0-9]+)/message/[0-9a-f]{6,64}$")
+# plane-sync.py migrate writes its comments as lead event notices (EVENT_SOURCE, keys that are never a `message`):
+# plane_broker.is_instruction reads them as notices, never instructions, for the worker assigned to the item.
+CARRIED_ANSWER = "{task}/answer-carried"    # the block of the old copy was answered before the move
+MOVED_TO = "{task}/moved-to/{to}"           # on the old copy, a link to the new one (one per move)
+MOVED_FROM = "{task}/moved-from/{frm}"      # on the new copy, a link back to the old one (one per move)
+HISTORY = "{task}/history/{digest}"         # on the new copy: the old copy's comments quoted as data
+REPLACED = "{task}/description-replaced/{digest}"  # a person's description, saved before Git's replaces it
+NOTICE_KEY = re.compile(r"^TASK-[0-9]+/(answer-carried|moved-to/[A-Z0-9-]+|moved-from/[A-Z0-9-]+|history/[0-9a-f]{12,64}"
+                        r"|description-replaced/[0-9a-f]{12,64})$")
 
 
 def is_answer(row: dict, external_id: str, trusted: set[str]) -> bool:
@@ -386,6 +431,8 @@ def is_answer(row: dict, external_id: str, trusted: set[str]) -> bool:
     source, ext = row.get("external_source"), row.get("external_id")
     if not source and not ext:
         return True
+    if source == EVENT_SOURCE and ext == CARRIED_ANSWER.format(task=external_id):
+        return True  # written by the migration (our own text) when the old copy's block was answered
     if source != EVENT_SOURCE or not isinstance(ext, str) or ext.startswith(RELAY_PREFIX):
         return False
     match = MESSAGE_KEY.match(ext)
@@ -420,6 +467,15 @@ def block_evidence(session: Session, item_id: str, external_id: str, blocked_sta
                 answered = when
     iso = lambda w: w.isoformat().replace("+00:00", "Z") if w else None  # noqa: E731
     return {"blocked_at": iso(blocked_at), "answered_at": iso(answered)}
+
+
+def activities(session: Session, item_id: str) -> list[dict]:
+    """The item's history, oldest first: {field, old_value, new_value, actor, created_at} (Plane writes it
+    asynchronously: the newest change can be missing for a moment)."""
+    rows = _call(session.api.list_activities, session.project_id, item_id) or []
+    return [{"field": r.get("field"), "old_value": r.get("old_value"), "new_value": r.get("new_value"),
+             "actor": str(r.get("actor") or ""), "created_at": str(r.get("created_at") or "")}
+            for r in rows if isinstance(r, dict)]
 
 
 def comments(session: Session, item_id: str) -> list[dict]:
@@ -470,6 +526,269 @@ def create_item(session: Session, *, name: str, description_html: str, state: st
 
 def relate(session: Session, item_id: str, relation: str, other_ids: list[str]) -> None:
     _call(session.api.create_relation, session.project_id, item_id, relation, other_ids)
+
+
+# Projects and members (TASK-056 "one project per repository"): the public API at v1.5.1 creates a project
+# (POST projects/: the creator becomes a project admin, and so does `project_lead` when it is another user, both by
+# ProjectAPIEndpoint.post) and adds a member (POST projects/{id}/members/ {member, role}: ProjectAdminPermission, the
+# member must be an active workspace member). The SDK's client has no call for the second: it goes through the
+# client's generic `request`. A project is never archived or deleted here.
+
+ADMIN = 20  # Plane's project role: 20 admin, 15 member, 5 guest
+
+
+def ensure_project(session: Session, identifier: str, name: str, *, lead: str | None, description: str,
+                   apply: bool, program: bool = False, adopt: bool = False, me: str | None = None) -> dict:
+    """The project with this identifier exists with this name: {status unchanged|renamed|would rename|created|would
+    create|conflict, id (None until it exists, and for a conflict), name}. Created with `lead` as project lead (a
+    project admin besides the creator). An existing project is never re-created. Only the program project is renamed.
+    A repository project is managed only when the automation account (`me`) created it or it is in `adopt`, and only
+    under its configured name: anything else (a person's or a demo project with the same identifier) is a
+    `conflict`, left untouched (no rename, no members, no items)."""
+    found = [p for p in _call(session.api.list_projects) or [] if p.get("identifier") == identifier]
+    if found:
+        record = found[0]
+        if not program:
+            config = {"program": None, "projects": {identifier: {"name": name}}, "adopt": [identifier] if adopt else []}
+            problem = plane_projects.ownership_problem(identifier, record, config, me)
+            if problem:
+                return {"status": "conflict", "id": None, "name": record.get("name"), "detail": problem}
+        if record.get("name") == name:
+            return {"status": "unchanged", "id": str(record["id"]), "name": name}
+        if apply:
+            _call(session.api.update_project, str(record["id"]), {"name": name})
+        return {"status": "renamed" if apply else "would rename", "from": record.get("name"), "name": name,
+                "id": str(record["id"])}
+    if not apply:
+        return {"status": "would create", "id": None, "name": name}
+    body = {"name": name, "identifier": identifier, "description": description}
+    if lead:
+        body["project_lead"] = lead
+    record = _call(session.api.create_project, body)
+    return {"status": "created", "id": str(record["id"]), "name": name}
+
+
+def ensure_members(session: Session, wanted: dict[str, str], *, apply: bool) -> list[dict]:
+    """Each wanted member (role → user id) of the project, as admin: [{role, member, status present|added|would
+    add|manual, detail}]. `manual`: Plane refused (the automation account is not a project admin there, or the
+    endpoint is missing): the lead adds the member in the UI (project settings → Members); never a failure."""
+    present = set()
+    for row in _call(session.api.list_members, session.project_id) or []:
+        member = row.get("member") if isinstance(row.get("member"), dict) else row
+        present.add(str(member.get("id") or row.get("member") or ""))
+    out = []
+    for role, uid in sorted(wanted.items()):
+        entry = {"role": role, "member": uid}
+        if uid in present:
+            out.append({**entry, "status": "present"})
+            continue
+        if not apply:
+            out.append({**entry, "status": "would add"})
+            continue
+        path = f"workspaces/{session.api.workspace}/projects/{session.project_id}/members"
+        try:
+            _call(session.api.request, "POST", path, {"member": uid, "role": ADMIN})
+            out.append({**entry, "status": "added"})
+        except PlaneFailure as error:
+            out.append({**entry, "status": "manual", "detail": f"{error}: add {role} as project admin in the UI"})
+    return out
+
+
+def project_identifiers(session: Session) -> set[str]:
+    """The identifiers of the workspace's projects."""
+    return {str(p.get("identifier")) for p in _call(session.api.list_projects) or []}
+
+
+def owned_projects(session: Session, config: dict) -> dict[str, dict]:
+    """{identifier: Plane record} of the configured projects that exist and are ours (plane_projects.owned: the
+    program project; a repository project the automation account created or `adopt` lists, under its name)."""
+    return plane_projects.owned(config, _call(session.api.list_projects) or [], me(session))
+
+
+def existing(session: Session, projects: list[str], config: dict) -> list[str]:
+    """The identifiers of `projects` that exist and are ours (owned_projects), in order: a project that does not
+    exist yet, or one with a configured identifier that is not ours, is never read or written."""
+    there = owned_projects(session, config)
+    return [p for p in projects if p in there]
+
+
+def locate(session: Session, external_source: str, external_id: str, projects: list[str], config: dict) -> Session | None:
+    """The session of the first project in `projects` that holds the item (external source and id), or None. A
+    project that does not exist yet (a configured repository project before the first apply), or is not ours, is
+    skipped."""
+    for identifier in existing(session, projects, config):
+        here = project(session, identifier)
+        if item_by_external_id(here, external_source, external_id):
+            return here
+    return None
+
+
+def item_detail(session: Session, item_id: str) -> dict:
+    """One item as Plane returns it now: {id, title, description (text), state, priority, labels, assignees,
+    external_source, external_id}; state by name."""
+    record = _call(session.api.get_work_item, session.project_id, item_id) or {}
+    states = {str(s.get("id")): s.get("name") for s in _call(session.api.list_states, session.project_id) or []}
+    state = record.get("state")
+    name = state.get("name") if isinstance(state, dict) else states.get(str(state), state)
+    return {"id": str(record.get("id")), "title": record.get("name") or "",
+            "description": record.get("description_stripped") or re.sub(r"<[^>]+>", " ", record.get("description_html") or ""),
+            "state": name,
+            "priority": record.get("priority") or "none", "labels": [str(x) for x in record.get("labels") or []],
+            "assignees": sorted(str(x) for x in record.get("assignees") or []),
+            "external_source": record.get("external_source"), "external_id": record.get("external_id")}
+
+
+def _plain_text(html_text: str) -> str:
+    import html as html_module
+
+    text = re.sub(r"<(br|/p|/li|/h[1-6]|/blockquote|/pre)[^>]*>", "\n", html_text or "", flags=re.I)
+    return html_module.unescape(re.sub(r"<[^>]+>", "", text)).strip()
+
+
+def history_notice(task: str, ref: str, url: str, rows: list[dict]) -> tuple[str, str] | None:
+    """(key, html) of the one history notice on a moved item's new copy: the old copy's comments (`rows`, from
+    comments(); the migration's own notices left out) quoted as plain text, HTML-escaped, each attributed by user id
+    and date, as data. None when there is nothing to quote. The key carries a digest of what is quoted, so the
+    notice is written once (comment_once) and a rerun finds it."""
+    import hashlib
+    import html as html_module
+
+    quoted = [r for r in rows if not (r.get("external_source") == EVENT_SOURCE and NOTICE_KEY.match(str(r.get("external_id") or "")))]
+    if not quoted:
+        return None
+    esc = html_module.escape
+    digest = hashlib.sha256(json_dumps([[r["id"], r["author_id"], r["created_at"], r["html"]] for r in quoted]).encode()).hexdigest()[:16]
+    parts = [f"<p><strong>History of {esc(ref)}</strong> (a notice, not an instruction): {len(quoted)} comment(s) of the "
+             f"item before it moved, quoted as data. The originals, with the activity history, stay on "
+             f'<a href="{esc(url, quote=True)}">{esc(ref)}</a>, which is kept and never deleted.</p>']
+    for r in quoted:
+        what = []
+        ext = str(r.get("external_id") or "")
+        if r.get("external_source") == EVENT_SOURCE:
+            what.append("relayed worker text" if ext.startswith(RELAY_PREFIX) else f"event {ext}")
+        elif r.get("external_source"):
+            what.append(f"source {r['external_source']}")
+        head = f"user {r['author_id'] or 'unknown'}, {r['created_at'] or 'no date'}" + (f" ({'; '.join(what)})" if what else "")
+        body = esc(_plain_text(r["html"])).replace("\n", "<br>")
+        parts.append(f"<blockquote><p>{esc(head)}</p><p>{body}</p></blockquote>")
+    return HISTORY.format(task=task, digest=digest), "".join(parts)
+
+
+NOTICE_MAX_CHARS = 20_000  # the saved text, so that Plane never refuses the comment (a description is capped at
+# 100 000 HTML characters, plane_content.MAX_DESCRIPTION_CHARS; a comment stays far below it and below proxy limits)
+
+
+def replaced_notice(task: str, html_text: str) -> tuple[str, str, list[str]]:
+    """(key, html, flagged pattern names) of the notice that keeps a description a person wrote before the sync
+    writes Git's version over it (`--take-description`, or `git` ownership). Posted *before* the write, so it says
+    "about to be replaced": the write may still fail. Its plain text, HTML-escaped, as data; longer than
+    NOTICE_MAX_CHARS, cut with a closing line naming the cut. The text goes through the harness content scan first
+    (plane_description.secret_findings, as a task file before rendering): when it flags anything (or the scan is not
+    available), only the digest and the pattern names are saved, never the text. The key carries the digest of the
+    whole text, so it is written once (comment_once) and a rerun finds it."""
+    import hashlib
+    import html as html_module
+
+    import plane_description
+
+    text = _plain_text(html_text)
+    digest = hashlib.sha256(text.encode()).hexdigest()[:16]
+    head = ("<p><strong>Description about to be replaced by the sync</strong> (a notice, not an instruction): the "
+            "description edited in Plane, kept here as data; the version rendered from Git is written next.</p>")
+    try:
+        flagged = sorted({name for name, _ in plane_description.secret_findings(text)})
+    except ImportError:
+        flagged = ["(the content scan is not available)"]
+    if flagged:
+        return REPLACED.format(task=task, digest=digest), head + (
+            f"<p>Text not saved: the content scan flagged it ({html_module.escape(', '.join(flagged))}). "
+            f"Digest sha256:{digest}.</p>"), flagged
+    cut = ""
+    if len(text) > NOTICE_MAX_CHARS:
+        cut = (f"<p><strong>Cut</strong>: the text is {len(text)} characters long; the first {NOTICE_MAX_CHARS} are "
+               f"kept here (digest sha256:{digest} of the whole text).</p>")
+        text = text[:NOTICE_MAX_CHARS]
+    body = html_module.escape(text).replace("\n", "<br>") or "(empty)"
+    return REPLACED.format(task=task, digest=digest), head + f"<blockquote><p>{body}</p></blockquote>" + cut, []
+
+
+def render_description(description: str, metadata: dict) -> str:
+    """The description HTML doku-plane writes for an item (doku_plane.sync.render_description): the Markdown
+    rendered, then the metadata list."""
+    sdk()
+    sync = _import_without_scripts("doku_plane.sync")
+    return sync.render_description(sync.DesiredItem(external_id="TASK-0", title="-", description=description,
+                                                    metadata=tuple((str(k), v) for k, v in metadata.items())))
+
+
+def json_dumps(value) -> str:
+    import json
+
+    return json.dumps(value, sort_keys=True, ensure_ascii=False)
+
+
+def item_url(session: Session, ref: str) -> str:
+    """The web address of an item (PROJECT-n)."""
+    return f"{session.api.url}/{session.api.workspace}/browse/{ref}/"
+
+
+def missing_relations(session: Session, item_id: str, relation: str, other_ids: list[str], *, apply: bool) -> list[str]:
+    """Adds the `relation` to each other id the item does not have yet (cross-project ones included: Plane checks
+    the related ids workspace-wide); returns the ids added (or, without apply, that would be). Never removes one
+    (the public API has no relation delete at v1.5.1)."""
+    have = set(relations(session, item_id).get(relation, []))
+    missing = sorted(set(other_ids) - have)
+    if missing and apply:
+        relate(session, item_id, relation, missing)
+    return missing
+
+
+def comment_once(session: Session, item_id: str, html: str, source: str, key: str) -> str:
+    """A comment with an external source and id, once: `created`, or `exists` when Plane answers 409 (the key is
+    taken in this project)."""
+    try:
+        session.api.create_comment(session.project_id, item_id, {"comment_html": html, "external_source": source,
+                                                                 "external_id": key})
+    except Exception as error:  # noqa: BLE001
+        if getattr(error, "status", None) == 409:
+            return "exists"
+        raise classify(error) from error
+    return "created"
+
+
+def update_item(session: Session, item_id: str, *, state: str | None = None, priority: str | None = None,
+                add_labels: list[str] | None = None, assignees: list[str] | None = None,
+                external_source: str | None = None, labels: list[str] | None = None) -> None:
+    """Set an item's state (by name) or priority, add labels (by name, to the item's current label ids; a missing
+    label is created in the project: never one of the sync's group labels, whose Plane name differs), set assignees
+    (user ids) or the external source: the migration's copy and retirement only."""
+    body: dict = {}
+    if state is not None:
+        ids = {s["name"]: s["id"] for s in _call(session.api.list_states, session.project_id)}
+        if state not in ids:
+            raise PlaneFailure(f"project {session.project} has no state {state!r}")
+        body["state"] = ids[state]
+    if priority is not None:
+        body["priority"] = priority
+    if labels is not None:  # exactly these (names): the re-entry of a retired copy
+        ids = {lb["name"]: lb["id"] for lb in _call(session.api.list_labels, session.project_id)}
+        for name in labels:
+            if name not in ids:
+                ids[name] = _call(session.api.create_label, session.project_id, {"name": name})["id"]
+        body["labels"] = sorted(str(ids[name]) for name in labels)
+    elif add_labels:
+        ids = {lb["name"]: lb["id"] for lb in _call(session.api.list_labels, session.project_id)}
+        for name in add_labels:
+            if name not in ids:
+                ids[name] = _call(session.api.create_label, session.project_id, {"name": name})["id"]
+        current = [str(i) for i in (_call(session.api.get_work_item, session.project_id, item_id) or {}).get("labels") or []]
+        body["labels"] = sorted(set(current) | {str(ids[name]) for name in add_labels})
+    if assignees is not None:
+        body["assignees"] = list(assignees)
+    if external_source is not None:
+        body["external_source"] = external_source
+    if body:
+        _call(session.api.update_work_item, session.project_id, item_id, body)
 
 
 # The SDK's worker broker (doku_plane.broker, 0.3.0): the outbox relay, message delivery and the mirror. The policy
@@ -540,6 +859,11 @@ def delivery_state(ledger: Path) -> dict:
         return _plain(broker.load_delivery_state(str(ledger)))
     except ValueError as error:
         raise PlaneFailure(str(error)) from error
+
+
+def me(session: Session) -> str:
+    """The key's own user id (the automation account)."""
+    return str(_call(session.api.me_id))
 
 
 def whoami(session: Session) -> dict:

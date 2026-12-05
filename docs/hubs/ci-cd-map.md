@@ -16,9 +16,13 @@ source_paths: [scripts/docs-maps.py]
 
 # CI/CD map
 
-Two runners, separated by trust: `ci-runner-01` (label `homelab-iac`) validates and holds no infrastructure
-credential; `deploy-runner-01` (label `homelab-deploy`) runs the gated deployments. No workflow on these runners is
-started by a pull request.
+Runners, separated by trust ([ADR-025](../decisions/ADR-025-ci-execution-architecture-one-validation-label-on-a-general.md),
+[guide](../guides/ci-runners.md)): the pool runner `ci-runner-02` takes every registration a fork pull request can
+reach (homelab-iac and the organizations; label `validation`, and the older labels such as `homelab-iac`), with no
+infrastructure credential and no host path; the trusted `ci-runner-01` serves the private repositories, and its
+second process (label `homelab-publish`, this repository only, off unless the lead starts it for a dispatch) is the
+one place a job may mount the socket; `deploy-runner-01` (label `homelab-deploy`) runs the gated deployments. No
+workflow of this repository is started by a pull request.
 
 ## Workflows
 
@@ -28,7 +32,7 @@ started by a pull request.
 | [Deploy](../../.forgejo/workflows/deploy.yml) | workflow_dispatch | `homelab-deploy` | `DEPLOY_RUNNER_APPROVED` | deploy |
 | [Documentation validation](../../.forgejo/workflows/harness-docs-validate.yml) | push to main, workflow_dispatch | `homelab-iac` | `CI_QUALITY_APPROVED` | check |
 | [Wiki publication](../../.forgejo/workflows/harness-wiki-publish.yml) | push to main, workflow_dispatch | `homelab-iac` | `CI_QUALITY_APPROVED` | publish |
-| [Publish CI base image](../../.forgejo/workflows/publish-ci-base.yml) | workflow_dispatch | `homelab-iac` |  | publish |
+| [Publish CI base image](../../.forgejo/workflows/publish-ci-base.yml) | workflow_dispatch | `homelab-publish` |  | publish |
 | [Validate](../../.forgejo/workflows/validate.yml) | push to main, workflow_dispatch | `homelab-iac` | `CI_QUALITY_APPROVED` | validate |
 <!-- map:workflows:end -->
 
@@ -50,7 +54,7 @@ The verification commands of [`harness.yaml`](../../harness.yaml): all offline, 
 | `k3s-cluster-check` | OpenTofu root k3s (fmt, validate, mocked tofu test), configure-k3s syntax, host-key script, role/template/kubeconfig/Make guard tests; offline |
 | `storage-check` | OpenTofu root storage (fmt, validate, mocked tofu test), playbook syntax, NFS role/StorageClass/Make guard tests; offline |
 | `postgresql-check` | OpenTofu root postgresql (fmt, validate, mocked tofu test), playbook syntax, Patroni role/access/Make guard tests; offline |
-| `ci-runner-check` | OpenTofu root ci-runner (fmt, validate, mocked tofu test), playbook syntax, runner configuration and Make guard tests; offline |
+| `ci-runner-check` | OpenTofu roots ci-runner and ci-runner-pool (fmt, validate, mocked tofu test; the pool root fetches doku-tofu-modules v1.1.0), playbook syntax, rendered runner pool configuration, clean-up script, Homepage card and Make guard tests; offline |
 | `dns-check` | OpenTofu root dns (fmt, validate, mocked tofu test), playbook syntax, AdGuard Home role/configuration/Make guard tests; offline |
 | `truenas-check` |  |
 | `theme-check` | The NAS's apps as files, placeholders for secrets, gated apply; offline |
@@ -58,6 +62,7 @@ The verification commands of [`harness.yaml`](../../harness.yaml): all offline, 
 | `vaultwarden-check` | OpenTofu root vaultwarden (fmt, validate, mocked tofu test), playbook syntax, the service's unit, firewall, edge route and Make guard tests; offline |
 | `media-check` | OpenTofu root media (fmt, validate, mocked tofu test), playbook syntax, Compose project, NAS protection, firewall, routes and Make guard tests; offline |
 | `home-assistant-check` | Home Assistant OS root, pinned image, guest network script and Make guards; offline |
+| `pve-media-check` | Shared installation media roots pve-media-storage and pve-media and module media-datastore (fmt, validate, mocked tofu test), plan policy, the definition's decisions, haos-image.sh refusals, media audit against fake API answers; offline |
 | `phase-check` | OpenTofu root phase (fmt, validate, mocked tofu test), its playbook, the Compose project, the edge route and Make guards, and scripts/secrets.py with fake stores (workstation only; needs age) |
 | `observability-check` | Renders the four pinned observability charts, checks allow-lists against dashboard and alert queries, routes and agent templates (workstation only; needs helm and the chart downloads) |
 | `ingress-check` | Renders the pinned cert-manager chart and checks issuer, wildcard certificate, Traefik store and the routes carried over from the legacy Caddy (workstation only; needs helm and the chart download) |

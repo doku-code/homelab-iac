@@ -35,7 +35,6 @@ EXEMPT = {
     "metrics.doku-lab.net": "write endpoint of the agents (/api/v1/write), nothing to open",
     "logs.doku-lab.net": "write endpoint of the agents (/loki/api/v1/push), nothing to open",
     "plex.doku-lab.net": "card removed by the operator (c72c8fb); Jellyfin is the media card, Plex stays a widget source",
-    "pbs.doku-lab.net": "backup server not running (ansible/vars/edge.yml); gets a card when it is back",
     "dropper.doku-lab.net": "the operator's own service on a Windows VM, not running (ansible/vars/edge.yml)",
 }
 
@@ -82,11 +81,13 @@ def cards():
 
 
 def service_dirs():
-    """Directory under services/ -> (holds a CronJob, holds a Host rule)."""
+    """Directory under services/ -> (holds a CronJob, holds a Host rule or a chart's route of CHART_ROUTES)."""
     found = {}
+    chart_routed = {Path(values).parts[1] for values, _ in CHART_ROUTES.values()}
     for directory in sorted(p for p in (ROOT / "services").iterdir() if p.is_dir()):
         text = "".join(p.read_text(errors="replace") for p in directory.rglob("*.y*ml"))
-        found[directory.name] = (re.search(r"^kind: CronJob\b", text, re.M) is not None, "Host(" in text)
+        found[directory.name] = (re.search(r"^kind: CronJob\b", text, re.M) is not None,
+                                 "Host(" in text or directory.name in chart_routed)
     return found
 
 

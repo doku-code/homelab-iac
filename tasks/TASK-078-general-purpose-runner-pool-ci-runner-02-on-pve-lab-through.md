@@ -25,18 +25,18 @@ evidence:
 - 2026-12-05 worker branch imported (3 commits), merged as cand/078, decision renumbered ADR-025, verification passed; reviewed, not merged, not live
 - '2026-12-05 Forgejo read-only: homelab-iac, the five doku-automation repositories and renovate-config are public with pull requests and Actions enabled; no fork and no fork pull request exists'
 - '2026-12-05 review round 1 fixed by the worker (head bd3c764a3): fork-reachable registrations on the pool runner only, publication off by default with its registration removed, digest-pinned base image, job memory slice, scrape monitoring without widening the edge allow-list, read-only pool preflight'
+- '2026-12-05 reviewed implementation merged to main through the merge gate (pool root, runner role with trusted placement, publication label homelab-publish off by default, capacity from size, monitoring by scrape); publish-ci-base.yml now asks for homelab-publish and is manual only: do not dispatch it before the publication process is enabled'
 program:
   repo: homelab-iac
-  stage: review
-  agent: task-078-runner-pool (claude-worker, claude-opus-5-5, medium)
+  stage: operational-verification
+  agent: task-078-runner-pool (claude-worker, claude-opus-5-5, medium), stopped; lead for deployment
   workspace: /srv/agent-work/task-078-runner-pool
   branch: task/task-078-runner-pool
   pr: ''
   ci: none
   artifacts: []
   blockers:
-  - round 2 with review-078; candidate cand/078 (762395f68) in sandbox verification
-  - 'pve-lab refused by the preflight on the repository figures even at 5 GiB: the lead chooses the node from the live preflight'
+  - 'operator decisions before any live step: apply the egress filter or accept its absence in writing (recommended: apply), the node for ci-runner-02, the optional trusted label on ci-runner-01'
   authorization: 'granted 2026-12-04: the operator''s CI/CD performance directive (additional runner capacity on pve-lab through IaC, runner identities and registration)'
   workstream: Engineering Platform
 ---

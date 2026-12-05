@@ -1,4 +1,7 @@
 ---
+# Renovate proposes the version; forgejo_runner_checksum below (and deploy_runner_version/_checksum, kept equal by
+# tests/deploy-runner.py) are updated by hand in the same pull request from the release's .sha256 file.
+# renovate: datasource=forgejo-releases depName=forgejo/runner extractVersion=^v(?<version>.+)$
 forgejo_runner_version: "13.0.0"
 forgejo_runner_arch: amd64
 forgejo_runner_binary: /usr/local/bin/forgejo-runner
@@ -39,6 +42,8 @@ forgejo_runner_registry_token: ""
 forgejo_runner_connection_tokens: {}
 forgejo_runner_connection_uuids: {}
 forgejo_runner_registry_auth_dir: /etc/forgejo-runner/registry
+# Holds the .restart-<instance> markers between a changed configuration and its restart (tasks/main.yml).
+forgejo_runner_restart_marker_dir: /etc/forgejo-runner
 forgejo_runner_registry_auth_file: "{{ forgejo_runner_registry_auth_dir }}/config.json"
 forgejo_runner_instances:
   - name: main

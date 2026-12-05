@@ -1,13 +1,31 @@
 ---
-# CI runner ci-runner-01 (TASK-033): the Forgejo Actions runner that validates every repository. Run through
-# `make ci-runner-configure` from the operator workstation; the inventory comes from the OpenTofu outputs of
-# terraform/stacks/ci-runner, the registrations and the registry login from the controller environment (store
-# paths /forgejo-runner/connections and /forgejo-runner/registry). Never logged, never in Git.
+# The CI runners (TASK-033, TASK-078, ADR-025): ci-runner-01 (terraform/stacks/ci-runner) and the pool runners of
+# terraform/stacks/ci-runner-pool (ci-runner-02, …), all in group ci_runner. Run through `make ci-runner-configure`
+# (ci-runner-01) and `make ci-runner-pool-configure` (the pool) from the operator workstation; the registrations and
+# the registry login come from the controller environment only, never logged, never in Git. Store paths:
+#   /forgejo-runner/registry       REGISTRY_USERNAME, REGISTRY_READ_TOKEN (every runner)
+#   /forgejo-runner/connections    ci-runner-01's validation registrations: <env>_CONNECTION_UUID / _TOKEN
+#   /forgejo-runner/publish        ci-runner-01's publication registration: PUBLISH_HOMELAB_IAC_CONNECTION_UUID / _TOKEN
+#   /forgejo-runner/<host>         a pool runner: <HOST>_<env>_CONNECTION_UUID / _TOKEN, e.g. CI_RUNNER_02_HOMELAB_IAC_…
 #
-# One runner, one registration per repository or organisation: a registration decides who may send jobs, its
-# label decides the image the job runs in. A new repository is one more entry in ci_runner_connections and one
-# more UUID/token pair in the store. The runner holds no infrastructure credentials (ADR-008).
-- name: Configure the CI runner
+# Placement by trust (ADR-025):
+#   ci-runner-01  the trusted runner: the private Homelab repositories (cem, forgejo-custom-theme, oss-archive), whose
+#                 code only their collaborators write, and the publication process. No registration that a fork
+#                 pull request can reach.
+#   pool          ci-runner-02, …: every registration of a public repository or organization (homelab-iac,
+#                 doku-automation, doku-platform), fork pull requests included. No publication material, no host path.
+# A registration marked `public` never lands on a runner that holds a publication registration (asserted below).
+#
+# Two runner processes, separated by what a job may mount:
+#   main     the validation registrations of this host; valid_volumes are only the named work caches of the
+#            registrations this host holds (never a host path, never the socket); capacity from the host's vCPU and
+#            memory; every job container in ci-jobs.slice, capped at the VM's memory less the reserve.
+#   publish  ci-runner-01 only, the homelab-iac repository's label homelab-publish: the one place a job may mount the
+#            rootful Podman socket (publish-ci-base.yml). Off unless asked for (-e ci_runner_publish_enabled=true,
+#            `make ci-runner-configure CI_RUNNER_PUBLISH=enabled`): when off, its service is stopped and disabled and its
+#            configuration (the registration) is removed from the VM.
+# No runner of this group holds an infrastructure, deployment or publication credential (ADR-008, ADR-014).
+- name: Configure the CI runners
   hosts: ci_runner
   become: true
   gather_facts: true
@@ -18,68 +36,335 @@
     forgejo_runner_registry_auth_required: true
     forgejo_runner_registry_username: "{{ lookup('ansible.builtin.env', 'REGISTRY_USERNAME') }}"
     forgejo_runner_registry_token: "{{ lookup('ansible.builtin.env', 'REGISTRY_READ_TOKEN') }}"
-    # name: [environment prefix of its UUID/token pair, label]
+
+    # Validation registrations: name -> env (prefix of its UUID/token pair), the runners that hold one, its labels,
+    # whether a fork pull request can reach it (a public repository or organization: Forgejo 17.0.1 on 2026-12-05),
+    # and the named work caches its jobs may mount.
     ci_runner_connections:
-      homelab-iac: [HOMELAB_IAC, "homelab-iac:docker://git.doku-lab.net/doku-code/ci-base:1.0.0"]
-      cem: [CEM, "cem:docker://git.doku-lab.net/cem/cem-ci:1.0.3"]
-      forgejo-custom-theme: [CUSTOM_THEME, "forgejo-theme:docker://git.doku-lab.net/doku-code/ci-base:1.0.0"]
-      oss-archive: [OSS_ARCHIVE, "oss-archive:docker://git.doku-lab.net/doku-code/ci-base:1.0.0"]
-      # Organization registrations (TASK-049): every repository of the organization, label per organization.
-      doku-automation: [DOKU_AUTOMATION, "doku-ci:docker://git.doku-lab.net/doku-code/ci-base:1.0.0"]
-      doku-platform: [DOKU_PLATFORM, "doku-platform-ci:docker://git.doku-lab.net/doku-code/ci-base:1.0.0"]
-    forgejo_runner_instances:
-      - name: main
-        service_name: forgejo-runner
-        user: runner
-        group: runner
-        working_directory: "{{ forgejo_runner_home }}"
-        config_file: /etc/forgejo-runner/config.yml
-        config_owner: runner
-        config_group: runner
-        podman_socket: "{{ forgejo_runner_podman_socket }}"
-        container_options: ""
-        capacity: 2
-        # The socket is for trusted publication workflows only; oss-archive-cache is that project's work cache.
-        valid_volumes:
-          - /run/podman/podman.sock
-          - oss-archive-cache
-        supplementary_groups:
-          - podman
-        connections: "{{ ci_runner_connection_map }}"
+      homelab-iac:
+        env: HOMELAB_IAC
+        scope: repos/Homelab/homelab-iac
+        public: true
+        hosts: [ci-runner-02]
+        labels:
+          - homelab-iac:docker://git.doku-lab.net/doku-code/ci-base:1.0.0
+          - validation:docker://git.doku-lab.net/doku-code/ci-base:1.0.0
+      cem:
+        env: CEM
+        scope: repos/Homelab/cem
+        public: false
+        hosts: [ci-runner-01]
+        labels:
+          - cem:docker://git.doku-lab.net/cem/cem-ci:1.0.3
+      forgejo-custom-theme:
+        env: CUSTOM_THEME
+        scope: repos/Homelab/forgejo-custom-theme
+        public: false
+        hosts: [ci-runner-01]
+        labels:
+          - forgejo-theme:docker://git.doku-lab.net/doku-code/ci-base:1.0.0
+          - validation:docker://git.doku-lab.net/doku-code/ci-base:1.0.0
+      oss-archive:
+        env: OSS_ARCHIVE
+        scope: repos/Homelab/oss-archive
+        public: false
+        hosts: [ci-runner-01]
+        volumes: [oss-archive-cache]
+        labels:
+          - oss-archive:docker://git.doku-lab.net/doku-code/ci-base:1.0.0
+          - validation:docker://git.doku-lab.net/doku-code/ci-base:1.0.0
+      # Organization registrations (TASK-049): every repository of the organization, fork pull requests included.
+      doku-automation:
+        env: DOKU_AUTOMATION
+        scope: orgs/doku-automation
+        public: true
+        hosts: [ci-runner-02]
+        labels:
+          - doku-ci:docker://git.doku-lab.net/doku-code/ci-base:1.0.0
+          - validation:docker://git.doku-lab.net/doku-code/ci-base:1.0.0
+      doku-platform:
+        env: DOKU_PLATFORM
+        scope: orgs/doku-platform
+        public: true
+        hosts: [ci-runner-02]
+        labels:
+          - doku-platform-ci:docker://git.doku-lab.net/doku-code/ci-base:1.0.0
+          - validation:docker://git.doku-lab.net/doku-code/ci-base:1.0.0
+    # Trusted publication: one repository registration, one label, one runner. Its workflows run on push or
+    # dispatch by the repository's writers; never give this label a pull_request workflow.
+    ci_runner_publish_connections:
+      homelab-iac:
+        env: PUBLISH_HOMELAB_IAC
+        hosts: [ci-runner-01]
+        labels:
+          - homelab-publish:docker://git.doku-lab.net/doku-code/ci-base:1.0.0
+    # Off by default: the lead turns it on for a dispatch of publish-ci-base.yml and off again (ADR-025, the guide).
+    ci_runner_publish_enabled: false
+
+    # Slots per runner from its own size (ADR-025): one per vCPU at most, and 1.5 GiB of memory per slot after
+    # 1.5 GiB for the system, the runner and the Podman service. Memory is counted in whole GiB as Proxmox assigns
+    # it (the guest sees a little less). 4 vCPU / 6 GiB -> 3, 4 vCPU / 5 GiB -> 2, 2 vCPU / 4 GiB -> 1.
+    # Extra vars (-e ci_runner_capacity=N) override it; play vars outrank inventory variables.
+    ci_runner_reserved_mib: 1536
+    ci_runner_slot_mib: 1536
+    ci_runner_memory_gib: "{{ (ansible_facts['memtotal_mb'] / 1024) | round | int }}"
+    ci_runner_capacity: >-
+      {{ [ansible_facts['processor_vcpus'] | int,
+          ((ci_runner_memory_gib | int) * 1024 - ci_runner_reserved_mib) // ci_runner_slot_mib] | min }}
+    # Every job container and its service containers (the runner passes container.options to both): at most 2 GiB
+    # and 2 CPUs each, and all of them together in ci-jobs.slice, whose MemoryMax is what the VM sees less the
+    # reserve. The per-container limits overlap (slots × 2 GiB is more than the VM has); the slice keeps their sum
+    # below the runner, the Podman service and the exporter, so an out-of-memory kill stays inside a job.
+    # A workflow may ask for less memory, never more; it cannot set --cgroup-parent (forgejo-runner 13.0.0,
+    # act/container/docker/run.go mergeJobOptions).
+    ci_runner_jobs_slice: ci-jobs.slice
+    ci_runner_jobs_memory_max_mib: "{{ ansible_facts['memtotal_mb'] | int - ci_runner_reserved_mib }}"
+    ci_runner_container_options: >-
+      --memory 2g --memory-swap 2g --cpus 2 --pids-limit 4096 --cgroup-parent={{ ci_runner_jobs_slice }}
+    # A job longer than this is cancelled (Validate: p90 191 s, max 297 s on 2026-12-04). A restart of the runner
+    # (reconfiguration) waits this long for running jobs; systemd waits a minute longer.
+    ci_runner_job_timeout: 1h
+    ci_runner_shutdown_timeout: 10m
+    # The kernel kills a job before a runner process when memory runs out (the slice should prevent it).
+    ci_runner_oom_score_adjust: -500
+
+    # The base image publish-ci-base.yml builds from, kept by the clean-up (tests/ci-runner.py: equal to the workflow's).
+    ci_runner_publish_base_image: docker.io/library/node:22-bookworm@sha256:452a97b71465cc1dfb61eddf8e5f3b6f156bab7de21f37d25d8a61eaccc24844
+    # The observability VM, the only address that may read the node exporter (services/observability/infrastructure.alloy).
+    ci_runner_metrics_reader: 192.168.0.55
+    # Egress of job containers (ADR-025, "Network", an open operator decision): when true, the runner's own table drops
+    # traffic forwarded from the Podman bridges to the LAN, except the resolver and the edge address (git.doku-lab.net).
+    # Off until the operator decides; the decision is this one variable (-e ci_runner_egress_filter=true, or here).
+    # It covers the pool hosts only (ci_runner_pool_hosts: exactly the hosts with a public registration, checked below);
+    # ci-runner-01's private jobs and the publication build are never filtered: every other host gets the "off" branch.
+    ci_runner_egress_filter: false
+    ci_runner_pool_hosts: [ci-runner-02]
+    ci_runner_egress_filtered: "{{ ci_runner_egress_filter | bool and inventory_hostname in ci_runner_pool_hosts }}"
+    ci_runner_egress_lan: 192.168.0.0/24
+    ci_runner_egress_allowed:
+      - {address: 192.168.0.20, proto: udp, port: 53}
+      - {address: 192.168.0.20, proto: tcp, port: 53}
+      - {address: 192.168.0.21, proto: tcp, port: 443}
+    ci_runner_egress_table: |
+      #!/usr/sbin/nft -f
+      # Managed by Ansible (configure-ci-runner.yml, ADR-025). Own table only: job containers (the Podman bridges) reach
+      # the LAN only at the resolver and the edge address; the internet and the runner itself (input: its cache server)
+      # are not affected. Replies to the LAN's answers enter on the LAN interface and are not matched.
+      table inet ci_runner_egress
+      delete table inet ci_runner_egress
+      table inet ci_runner_egress {
+        chain forward {
+          type filter hook forward priority -10; policy accept;
+      {% for rule in ci_runner_egress_allowed %}
+          iifname "podman*" ip daddr {{ rule.address }} {{ rule.proto }} dport {{ rule.port }} accept
+      {% endfor %}
+          iifname "podman*" ip daddr {{ ci_runner_egress_lan }} drop
+        }
+      }
+
+    # Each registration's scope, read anonymously at configure time: a repository or organization Forgejo shows to
+    # an anonymous client is public (200), one it hides is private (404); either must match `public` below.
+    ci_runner_forgejo_api: https://git.doku-lab.net/api/v1
+    ci_runner_verify_visibility: true
+
+    ci_runner_main_instance:
+      name: main
+      service_name: forgejo-runner
+      user: runner
+      group: runner
+      working_directory: "{{ forgejo_runner_home }}"
+      config_file: /etc/forgejo-runner/config.yml
+      config_owner: runner
+      config_group: runner
+      podman_socket: "{{ forgejo_runner_podman_socket }}"
+      container_options: "{{ ci_runner_container_options }}"
+      capacity: "{{ ci_runner_capacity | int }}"
+      timeout: "{{ ci_runner_job_timeout }}"
+      shutdown_timeout: "{{ ci_runner_shutdown_timeout }}"
+      oom_score_adjust: "{{ ci_runner_oom_score_adjust }}"
+      # Only the named work caches of this host's registrations: no host path, no socket.
+      valid_volumes: "{{ ci_runner_host_volumes }}"
+      supplementary_groups:
+        - podman
+      connections: "{{ ci_runner_main_map }}"
+    ci_runner_publish_instance:
+      name: publish
+      service_name: forgejo-runner-publish
+      enabled: "{{ ci_runner_publish_enabled | bool }}"
+      user: runner
+      group: runner
+      working_directory: "{{ forgejo_runner_home }}/publish"
+      config_file: /etc/forgejo-runner/publish.yml
+      config_owner: runner
+      config_group: runner
+      podman_socket: "{{ forgejo_runner_podman_socket }}"
+      container_options: "{{ ci_runner_container_options }}"
+      capacity: 1
+      timeout: 2h
+      shutdown_timeout: "{{ ci_runner_shutdown_timeout }}"
+      oom_score_adjust: "{{ ci_runner_oom_score_adjust }}"
+      # No cache server: nothing a publication job restores can come from elsewhere.
+      cache_enabled: false
+      # The root-equivalent socket, for trusted publication workflows only (publish-ci-base.yml).
+      valid_volumes:
+        - /run/podman/podman.sock
+      supplementary_groups:
+        - podman
+      connections: "{{ ci_runner_publish_map }}"
+    forgejo_runner_instances: >-
+      {{ [ci_runner_main_instance] + ([ci_runner_publish_instance] if ci_runner_host_publish | length > 0 else []) }}
+
+    # The nightly clean-up keeps the images of this runner's labels (and, where publication runs, its base image)
+    # and the named volumes a job may mount.
+    ci_runner_prune_keep_images: >-
+      {{ ((ci_runner_host_connections.values() | list + ci_runner_host_publish.values() | list)
+          | map(attribute='labels') | flatten | map('regex_replace', '^[^:]+:docker://', '') | list
+          + ([ci_runner_publish_base_image | regex_replace(':[^:/@]+@', '@')] if ci_runner_host_publish | length > 0 else []))
+         | unique | sort }}
+    ci_runner_prune_keep_volumes: "{{ ci_runner_host_volumes }}"
   pre_tasks:
-    - name: Require every registration and the registry login in the environment
+    - name: Select this runner's registrations
+      ansible.builtin.set_fact:
+        ci_runner_host_connections: >-
+          {{ ci_runner_connections | dict2items | selectattr('value.hosts', 'contains', inventory_hostname) | items2dict }}
+        ci_runner_host_publish: >-
+          {{ ci_runner_publish_connections | dict2items | selectattr('value.hosts', 'contains', inventory_hostname) | items2dict }}
+        # ci-runner-01 keeps the names it has in the store; another runner's names start with its own.
+        ci_runner_env_prefix: "{{ '' if inventory_hostname == 'ci-runner-01' else (inventory_hostname | upper | replace('-', '_') ~ '_') }}"
+
+    - name: Select the work caches and the registrations whose secrets this run needs
+      ansible.builtin.set_fact:
+        ci_runner_host_volumes: >-
+          {{ ci_runner_host_connections.values() | map(attribute='volumes', default=[]) | flatten | unique | sort }}
+        ci_runner_needed_envs: >-
+          {{ ci_runner_host_connections.values() | map(attribute='env') | list
+             + (ci_runner_host_publish.values() | map(attribute='env') | list if ci_runner_publish_enabled | bool else []) }}
+
+    - name: Require registrations for this runner, trusted placement and the publication label on ci-runner-01 only
       ansible.builtin.assert:
         that:
-          - lookup('ansible.builtin.env', item) | length > 0
-        fail_msg: "Set {{ item }} in the environment (store paths /forgejo-runner/connections and /forgejo-runner/registry)."
+          - ci_runner_host_connections | length > 0
+          - inventory_hostname == 'ci-runner-01' or ci_runner_host_publish | length == 0
+          - ci_runner_host_publish | length == 0 or ci_runner_host_connections.values() | selectattr('public') | list | length == 0
+          - ci_runner_host_connections.values() | rejectattr('public', 'defined') | list | length == 0
+          - ci_runner_host_volumes | select('search', '/') | list | length == 0
+          - (inventory_hostname in ci_runner_pool_hosts) == (ci_runner_host_connections.values() | selectattr('public') | list | length > 0)
+        fail_msg: >-
+          {{ inventory_hostname }} has no validation registration in ci_runner_connections, a publication registration
+          it must not hold, a public registration beside the publication process, a registration without `public`, a
+          host path among its work caches, or is listed in ci_runner_pool_hosts (the egress filter's hosts) although
+          it holds no public registration, or the other way round.
+
+    - name: Read each registration's visibility from Forgejo, anonymously
+      ansible.builtin.uri:
+        url: "{{ ci_runner_forgejo_api }}/{{ item.value.scope }}"
+        method: GET
+        status_code: [200, 404]
+        validate_certs: true
+        # Really anonymous: no ~/.netrc credentials (the module's default) and no basic authentication.
+        use_netrc: false
+        force_basic_auth: false
+      register: ci_runner_visibility
+      loop: "{{ ci_runner_host_connections | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+      delegate_to: localhost
+      become: false
+      when: ci_runner_verify_visibility | bool
+
+    - name: Require every registration's `public` to match what Forgejo shows an anonymous client
+      ansible.builtin.assert:
+        that:
+          - (item.status == 200) == (item.item.value.public | bool)
+        fail_msg: >-
+          {{ item.item.key }} ({{ item.item.value.scope }}): Forgejo answers {{ item.status }} anonymously, so it is
+          {{ 'public' if item.status == 200 else 'private' }}, but ci_runner_connections says public: {{ item.item.value.public }}.
+          Correct the playbook (and the placement) before configuring.
+      loop: "{{ ci_runner_visibility.results | default([]) | rejectattr('skipped', 'defined') | list }}"
+      loop_control:
+        label: "{{ item.item.key }}"
+      when: ci_runner_verify_visibility | bool
+
+    - name: Require every registration this run writes and the registry login in the environment
+      ansible.builtin.assert:
+        that:
+          - lookup('ansible.builtin.env', item) | trim | length > 0
+        fail_msg: "Set {{ item }} in the environment (store paths /forgejo-runner/registry and /forgejo-runner/connections, /forgejo-runner/publish or /forgejo-runner/{{ inventory_hostname }})."
       loop: "{{ ['REGISTRY_USERNAME', 'REGISTRY_READ_TOKEN']
-                + (ci_runner_connections.values() | map('first') | map('regex_replace', '$', '_CONNECTION_UUID') | list)
-                + (ci_runner_connections.values() | map('first') | map('regex_replace', '$', '_CONNECTION_TOKEN') | list) }}"
+                + ci_runner_needed_envs | map('regex_replace', '^', ci_runner_env_prefix) | map('regex_replace', '$', '_CONNECTION_UUID') | list
+                + ci_runner_needed_envs | map('regex_replace', '^', ci_runner_env_prefix) | map('regex_replace', '$', '_CONNECTION_TOKEN') | list }}"
       delegate_to: localhost
       become: false
       no_log: true
 
     - name: Map the registrations in memory
       ansible.builtin.set_fact:
-        ci_runner_connection_map: >-
-          {{ ci_runner_connection_map | default({}) | combine({item.key: {
+        ci_runner_main_map: >-
+          {{ ci_runner_main_map | default({}) | combine({item.key: {
                'url': 'https://git.doku-lab.net/',
-               'uuid': lookup('ansible.builtin.env', item.value[0] ~ '_CONNECTION_UUID'),
-               'labels': [item.value[1]]}}) }}
+               'uuid': lookup('ansible.builtin.env', ci_runner_env_prefix ~ item.value.env ~ '_CONNECTION_UUID') | trim,
+               'labels': item.value.labels}}) }}
         forgejo_runner_connection_tokens: >-
-          {{ {'main': (forgejo_runner_connection_tokens.main | default({}))
-                      | combine({item.key: lookup('ansible.builtin.env', item.value[0] ~ '_CONNECTION_TOKEN')})} }}
-      loop: "{{ ci_runner_connections | dict2items }}"
+          {{ (forgejo_runner_connection_tokens | default({})) | combine({'main': (forgejo_runner_connection_tokens.main | default({}))
+               | combine({item.key: lookup('ansible.builtin.env', ci_runner_env_prefix ~ item.value.env ~ '_CONNECTION_TOKEN') | trim})}) }}
+      loop: "{{ ci_runner_host_connections | dict2items }}"
       loop_control:
         label: "{{ item.key }}"
       no_log: true
 
-    - name: Require one distinct registration per connection
+    - name: Map the publication registration in memory
+      ansible.builtin.set_fact:
+        ci_runner_publish_map: >-
+          {{ ci_runner_publish_map | default({}) | combine({item.key: {
+               'url': 'https://git.doku-lab.net/',
+               'uuid': lookup('ansible.builtin.env', ci_runner_env_prefix ~ item.value.env ~ '_CONNECTION_UUID') | trim,
+               'labels': item.value.labels}}) }}
+        forgejo_runner_connection_tokens: >-
+          {{ (forgejo_runner_connection_tokens | default({})) | combine({'publish': (forgejo_runner_connection_tokens.publish | default({}))
+               | combine({item.key: lookup('ansible.builtin.env', ci_runner_env_prefix ~ item.value.env ~ '_CONNECTION_TOKEN') | trim})}) }}
+      loop: "{{ ci_runner_host_publish | dict2items if ci_runner_publish_enabled | bool else [] }}"
+      loop_control:
+        label: "{{ item.key }}"
+      no_log: true
+
+    - name: No publication registration in memory when publication is off or not on this runner
+      ansible.builtin.set_fact:
+        ci_runner_publish_map: {}
+      when: ci_runner_host_publish | length == 0 or not ci_runner_publish_enabled | bool
+
+    - name: Require one distinct registration per connection, and the socket on the publication process only
       ansible.builtin.assert:
         that:
-          - ci_runner_connection_map.values() | map(attribute='uuid') | map('lower') | unique | length == ci_runner_connections | length
-        fail_msg: "Each connection needs its own Forgejo registration."
+          - (ci_runner_main_map.values() | list + ci_runner_publish_map.values() | list) | map(attribute='uuid') | map('lower') | unique | length
+            == ci_runner_main_map | length + ci_runner_publish_map | length
+          - ci_runner_main_instance.valid_volumes | select('search', 'podman.sock') | list | length == 0
+          - ci_runner_capacity | int >= 1
+        fail_msg: "Each connection needs its own Forgejo registration; the validation process never gets the Podman socket; the runner needs at least one slot."
       no_log: true
+
+    # Before the runner role starts any process: job containers ask for this parent (container.options).
+    - name: Cap the memory of every job container together
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/{{ ci_runner_jobs_slice }}"
+        content: |
+          # Managed by Ansible (configure-ci-runner.yml). Every CI job container and its service containers
+          # (--cgroup-parent in the runner's container.options) and the publication build (podman build
+          # --cgroup-parent): together at most the VM's memory less {{ ci_runner_reserved_mib }} MiB, without swap.
+          [Unit]
+          Description=CI job containers (memory cap)
+          [Slice]
+          MemoryAccounting=yes
+          MemoryMax={{ ci_runner_jobs_memory_max_mib }}M
+          MemorySwapMax=0
+        owner: root
+        group: root
+        mode: "0644"
+      register: ci_runner_slice
+
+    - name: Load the job slice
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+      when: ci_runner_slice is changed
   roles:
     - doku.infra.headless_baseline
     - forgejo_runner
@@ -98,34 +383,82 @@
         validate: /usr/sbin/sshd -t -f %s
       notify: Reload SSH
 
-    - name: Install the nightly clean-up of job images nothing has used for two weeks
+    # Created here, as a plain local volume, before any job can name it: a volume a job's mount created first would
+    # carry whatever that job asked for.
+    - name: Create the work caches of this runner's registrations
+      ansible.builtin.command:
+        argv: [podman, volume, create, --ignore, "{{ item }}"]
+      register: ci_runner_volume
+      changed_when: false
+      loop: "{{ ci_runner_host_volumes }}"
+
+    - name: Install the nightly clean-up of job images, leftover containers and volumes
       ansible.builtin.copy:
-        dest: "/etc/systemd/system/ci-runner-prune.{{ item.key }}"
-        content: "{{ item.value }}"
+        dest: "{{ item.key }}"
+        content: "{{ item.value.content }}"
         owner: root
         group: root
-        mode: "0644"
-      loop: "{{ ci_runner_prune_units | dict2items }}"
+        mode: "{{ item.value.mode }}"
+      loop: "{{ ci_runner_prune_files | dict2items }}"
       loop_control:
         label: "{{ item.key }}"
       vars:
-        ci_runner_prune_units:
-          service: |
-            # Managed by Ansible (configure-ci-runner.yml). Named volumes (work caches) are never touched.
-            [Unit]
-            Description=Remove CI job images unused for two weeks
-            [Service]
-            Type=oneshot
-            ExecStart=/usr/bin/podman image prune --all --force --filter until=336h
-          timer: |
-            # Managed by Ansible (configure-ci-runner.yml)
-            [Unit]
-            Description=Nightly clean-up of CI job images
-            [Timer]
-            OnCalendar=*-*-* 04:17:00
-            Persistent=true
-            [Install]
-            WantedBy=timers.target
+        ci_runner_prune_files:
+          /usr/local/sbin/ci-runner-prune:
+            mode: "0755"
+            content: |
+              #!/bin/sh
+              # Managed by Ansible (configure-ci-runner.yml). Keeps the images of this runner's labels, the base image
+              # of the publication build and the named volumes a job may mount; removes everything else nothing uses:
+              # stopped job containers older than a day, other images, and volumes no container uses that are older
+              # than a day (jobs that were killed). Skipped while the publication process runs: a build in progress
+              # holds intermediate images no container references yet.
+              set -u
+              if systemctl is-active --quiet forgejo-runner-publish.service; then
+                echo 'ci-runner-prune: the publication process is running, skipped' >&2
+                exit 0
+              fi
+              keep_images='{{ ci_runner_prune_keep_images | join(" ") }}'
+              keep_volumes='{{ ci_runner_prune_keep_volumes | join(" ") }}'
+              podman container prune --force --filter until=24h >/dev/null
+              podman image prune --force >/dev/null
+              # Kept by name and tag, or by name and digest (an image pulled by digest has no tag).
+              podman images --quiet --no-trunc | sort -u | while read -r id; do
+                names=$(podman image inspect --format '{{ '{{' }}range .RepoTags{{ '}}' }}{{ '{{' }}.{{ '}}' }} {{ '{{' }}end{{ '}}' }}{{ '{{' }}range .RepoDigests{{ '}}' }}{{ '{{' }}.{{ '}}' }} {{ '{{' }}end{{ '}}' }}' "$id" 2>/dev/null) || continue
+                keep=no
+                for name in $names; do
+                  case " $keep_images " in *" $name "*) keep=yes ;; esac
+                done
+                [ "$keep" = yes ] && continue
+                # An image a container uses is refused; that is the point.
+                podman rmi "$id" >/dev/null 2>&1 || true
+              done
+              podman volume ls --quiet --filter dangling=true --filter until=24h | while read -r volume; do
+                case " $keep_volumes " in *" $volume "*) continue ;; esac
+                podman volume rm "$volume" >/dev/null 2>&1 || true
+              done
+              exit 0
+          /etc/systemd/system/ci-runner-prune.service:
+            mode: "0644"
+            content: |
+              # Managed by Ansible (configure-ci-runner.yml)
+              [Unit]
+              Description=Remove CI job images, containers and volumes nothing uses
+              [Service]
+              Type=oneshot
+              ExecStart=/usr/local/sbin/ci-runner-prune
+          /etc/systemd/system/ci-runner-prune.timer:
+            mode: "0644"
+            content: |
+              # Managed by Ansible (configure-ci-runner.yml)
+              [Unit]
+              Description=Nightly clean-up of CI job images, containers and volumes
+              [Timer]
+              OnCalendar=*-*-* 04:17:00
+              RandomizedDelaySec=15m
+              Persistent=true
+              [Install]
+              WantedBy=timers.target
 
     - name: Enable the nightly clean-up
       ansible.builtin.systemd_service:
@@ -133,8 +466,119 @@
         enabled: true
         state: started
         daemon_reload: true
+
+    # Monitoring without write access (ADR-025, "Network"): the runner pushes nothing; the observability VM reads
+    # this exporter. It listens on the LAN address only, and its own nftables table answers the observability VM
+    # only (job containers reach the VM's address too). The table is loaded on its own, never through
+    # /etc/nftables.conf, whose `flush ruleset` would remove Podman's network rules while jobs run; at boot the
+    # nftables service loads it before Podman starts.
+    - name: Install the node exporter and nftables
+      ansible.builtin.apt:
+        name: [prometheus-node-exporter, nftables]
+        state: present
+
+    - name: Listen on the LAN address only
+      ansible.builtin.copy:
+        dest: /etc/default/prometheus-node-exporter
+        content: |
+          # Managed by Ansible (configure-ci-runner.yml). Read by {{ ci_runner_metrics_reader }} only (nftables table ci_runner_exporter).
+          ARGS="--web.listen-address={{ ansible_facts['default_ipv4']['address'] }}:9100"
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart the node exporter
+
+    - name: Create the firewall drop-in directory
+      ansible.builtin.file:
+        path: /etc/nftables.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    - name: Admit the observability VM, and nobody else, to the node exporter
+      ansible.builtin.copy:
+        dest: /etc/nftables.d/ci-runner-exporter.nft
+        content: |
+          #!/usr/sbin/nft -f
+          # Managed by Ansible (configure-ci-runner.yml). Own table only: the node exporter (9100) for the observability VM.
+          table inet ci_runner_exporter
+          delete table inet ci_runner_exporter
+          table inet ci_runner_exporter {
+            chain input {
+              type filter hook input priority 0; policy accept;
+              ip saddr {{ ci_runner_metrics_reader }} tcp dport 9100 accept
+              tcp dport 9100 drop
+            }
+          }
+        owner: root
+        group: root
+        mode: "0600"
+        validate: /usr/sbin/nft -c -f %s
+      notify: Load the exporter's firewall table
+
+    - name: Filter the job containers' traffic to the LAN (ci_runner_egress_filter, pool hosts only)
+      ansible.builtin.copy:
+        dest: /etc/nftables.d/ci-runner-egress.nft
+        content: "{{ ci_runner_egress_table }}"
+        owner: root
+        group: root
+        mode: "0600"
+        validate: /usr/sbin/nft -c -f %s
+      when: ci_runner_egress_filtered | bool
+      register: ci_runner_egress_file
+
+    # Loaded on every run, not only when the file changed: a table missing from the live ruleset (deleted by hand, a
+    # lost handler) comes back. Idempotent: the file deletes and recreates its own table only.
+    - name: Load the egress table (ci_runner_egress_filter on a pool host)
+      ansible.builtin.command:
+        argv: [nft, -f, /etc/nftables.d/ci-runner-egress.nft]
+      changed_when: ci_runner_egress_file.changed
+      when: ci_runner_egress_filtered | bool
+
+    - name: No egress table when the filter is off or the host is not a pool host
+      ansible.builtin.file:
+        path: /etc/nftables.d/ci-runner-egress.nft
+        state: absent
+      when: not ci_runner_egress_filtered | bool
+      register: ci_runner_egress_removed
+
+    - name: Remove the loaded egress table when the filter is off
+      ansible.builtin.command:
+        argv: [nft, delete, table, inet, ci_runner_egress]
+      register: ci_runner_egress_delete
+      changed_when: ci_runner_egress_delete.rc == 0
+      failed_when: false
+      when: not ci_runner_egress_filtered | bool
+
+    - name: Load the exporter's firewall table at boot
+      ansible.builtin.lineinfile:
+        path: /etc/nftables.conf
+        line: include "/etc/nftables.d/*.nft"
+      notify: Load the exporter's firewall table
+
+    - name: Enable nftables at boot (never restart it on a runner)
+      ansible.builtin.systemd_service:
+        name: nftables
+        enabled: true
+
+    - name: Start the node exporter
+      ansible.builtin.systemd_service:
+        name: prometheus-node-exporter
+        enabled: true
+        state: started
   handlers:
     - name: Reload SSH
       ansible.builtin.systemd_service:
         name: ssh
         state: reloaded
+
+    - name: Load the exporter's firewall table
+      ansible.builtin.command:
+        argv: [nft, -f, /etc/nftables.d/ci-runner-exporter.nft]
+      changed_when: true
+
+    - name: Restart the node exporter
+      ansible.builtin.systemd_service:
+        name: prometheus-node-exporter
+        state: restarted

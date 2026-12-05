@@ -1,0 +1,40 @@
+---
+# Proxmox Backup Server, a VM on TrueNAS (TASK-066). Run through `make pbs-configure` from the operator workstation,
+# as root with the key from the secret store (path /pbs); the inventory is ansible/inventories/pbs.yml. The server
+# was installed from the prepared ISO (scripts/pbs-iso.py) and its datastore disk attached afterwards.
+- name: Make Proxmox Backup Server usable for Ansible
+  hosts: pbs_servers
+  gather_facts: false
+  tasks:
+    # The installer's system has no Python; Ansible's modules need it.
+    - name: Install Python
+      ansible.builtin.raw: command -v python3 >/dev/null || (apt-get update -qq && apt-get install -y -qq python3 >/dev/null && echo installed)
+      register: pbs_python
+      changed_when: "'installed' in pbs_python.stdout"
+      check_mode: false
+
+- name: Configure Proxmox Backup Server
+  hosts: pbs_servers
+  gather_facts: true
+  force_handlers: true
+  roles:
+    - pbs
+  post_tasks:
+    - name: Keep SSH key-only (root@pam keeps its password for the web interface and the console)
+      ansible.builtin.copy:
+        dest: /etc/ssh/sshd_config.d/10-homelab.conf
+        content: |
+          # Managed by Ansible (configure-pbs.yml)
+          PasswordAuthentication no
+          KbdInteractiveAuthentication no
+          PermitRootLogin prohibit-password
+        owner: root
+        group: root
+        mode: "0644"
+        validate: /usr/sbin/sshd -t -f %s
+      notify: Reload SSH
+  handlers:
+    - name: Reload SSH
+      ansible.builtin.systemd_service:
+        name: ssh
+        state: reloaded

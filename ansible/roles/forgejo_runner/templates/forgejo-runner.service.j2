@@ -8,6 +8,9 @@ User={{ runner_instance.user }}
 Group={{ runner_instance.group }}
 SupplementaryGroups={{ runner_instance.supplementary_groups | join(' ') }}
 Environment="DOCKER_HOST={{ runner_instance.podman_socket }}"
+# Each process its own home: the cache server's database ($HOME/.cache/actcache/bolt.db) is locked by the process
+# that opens it, and a trusted process never shares its caches with validation jobs.
+Environment="HOME={{ runner_instance.working_directory }}"
 {% if forgejo_runner_registry_auth_required %}
 Environment="DOCKER_CONFIG={{ forgejo_runner_registry_auth_dir }}"
 Environment="REGISTRY_AUTH_FILE={{ forgejo_runner_registry_auth_file }}"
@@ -16,6 +19,14 @@ WorkingDirectory={{ runner_instance.working_directory }}
 ExecStart={{ forgejo_runner_binary }} daemon -c {{ runner_instance.config_file }}
 Restart=on-failure
 RestartSec=5s
+{% if runner_instance.shutdown_timeout is defined %}
+# The runner's shutdown_timeout (whole minutes, "10m"), and one minute more to report and exit.
+TimeoutStopSec={{ (runner_instance.shutdown_timeout | regex_replace('m$', '') | int) + 1 }}min
+{% endif %}
+{% if runner_instance.oom_score_adjust is defined %}
+# Out of memory, the kernel picks a job container before the runner (the jobs' slice should prevent it).
+OOMScoreAdjust={{ runner_instance.oom_score_adjust }}
+{% endif %}
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectHome=read-only

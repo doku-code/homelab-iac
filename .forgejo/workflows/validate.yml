@@ -188,7 +188,7 @@ jobs:
           tofu -chdir=terraform/stacks/disposable-vm test
 
       # Offline only: mocked provider, rendered runner configuration; no registration, no token.
-      - name: Validate OpenTofu root terraform/stacks/ci-runner, runner playbook and Make guards offline
+      - name: Validate OpenTofu roots terraform/stacks/ci-runner and terraform/stacks/ci-runner-pool, runner playbook and Make guards offline
         run: make ci-runner-check
 
       # Offline only: mocked provider, rendered templates, fake tofu/ansible; no cluster, no token.
@@ -249,6 +249,10 @@ jobs:
 
       - name: Validate OpenTofu root terraform/stacks/home-assistant, its image and network scripts and Make guards offline
         run: make home-assistant-check
+
+      # Offline only: mocked provider, no backend, no Proxmox credentials, no NAS.
+      - name: Validate OpenTofu roots terraform/stacks/pve-media-storage and terraform/stacks/pve-media, the media-datastore module, the plan policy and the media audit offline
+        run: make pve-media-check
 
       - name: Validate monitoring Compose configuration
         run: docker-compose -f services/monitoring/compose.yml config --quiet
@@ -314,6 +318,10 @@ jobs:
       - name: Test the data-service policy (bundled data services are central or listed exceptions) offline
         run: .venv/bin/python tests/data-services.py
 
+      # Offline only: two fake S3 servers on 127.0.0.1 (MinIO and Garage), no call to Plane, MinIO or Garage.
+      - name: Test Plane's object-storage migration tool and its settings offline
+        run: .venv/bin/python tests/plane-objects.py
+
       # make setup-controller installed them from the Forgejo index with --require-hashes; anonymous read, no token.
       - name: Check the hash-pinned DokuLab packages
         run: |
@@ -347,10 +355,24 @@ jobs:
       - name: Test the Plane worker broker, promotion and worker interface offline
         run: .venv/bin/python tests/plane-broker.py
 
+      # The ten scheduling views, the generated pages, and the optional web-session module against a fake web API.
+      - name: Test the Plane views, pages and web-session module offline
+        run: .venv/bin/python tests/plane-views.py
+
       # plane_api.py and plane_broker.py against the pinned doku-plane release (--require-hashes, anonymous read of the
       # DokuLab index) and the SDK's fake Plane from the pinned sdist (hash checked); loopback only, no credential.
       - name: Contract test of the Plane adapter against the pinned doku-plane release
         run: make plane-contract-check CONTROLLER_PYTHON=/opt/controller-python/bin/python3
+
+      # Before a merge, not only when the export publishes on main: credential patterns, links, domains (TASK-088).
+      # The chart part prints SKIPPED where helm is not installed; no credential, no network for the export.
+      - name: Test the Wiki.js portal export and its checks offline
+        run: |
+          set -euo pipefail
+          .venv/bin/python tests/wiki.py
+          out="$(mktemp -d)"
+          .venv/bin/python scripts/wiki-export.py --out "$out/tree" --no-repositories
+          rm -rf "$out"
 
       - name: Parse configuration and check script syntax
         run: .venv/bin/python scripts/check-quality.py

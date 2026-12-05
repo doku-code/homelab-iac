@@ -6,6 +6,7 @@ patches) and check pins, replicas, resources, Secrets, route, hooks and the data
 Needs `kubectl` (its built-in kustomize), `helm` and the chart download; no cluster access.
 """
 import json
+from collections import Counter
 import os
 import re
 import shutil
@@ -24,12 +25,19 @@ VERSION = "v1.5.1"
 DATABASE = "192.168.0.60"
 NAMESPACE = "plane"
 SECRETS = {"plane-app-keys", "plane-app-env", "plane-live-env", "plane-doc-store", "plane-rabbitmq"}
+# Object storage (TASK-071, services/plane/object-store.yaml): plane-doc-store stays the bundled MinIO's; Plane on
+# Garage reads plane-garage-store; the mirror's read-only Garage key is plane-objects-mirror.
+GARAGE_SECRET, MIRROR_SECRET = "plane-garage-store", "plane-objects-mirror"
+MIRROR_IMAGE = re.compile(r"python:\d+\.\d+\.\d+-alpine@sha256:[0-9a-f]{64}")
 # The chart's public example values: they must never reach the cluster.
 PUBLIC_DEFAULTS = ("60gp0byfz2dvffa45cxl20p1scy9xbpf6d8c5y0geejgkyp1b5", "htbqvBJAgpm9bzvf3r4urJer0ENReatceh")
 SYNTHETIC = {  # shapes of the real values (hexadecimal, from scripts/ensure-secrets.py), not values
     "PLANE_SECRET_KEY": "a1" * 32, "PLANE_LIVE_SERVER_SECRET_KEY": "b2" * 32, "PLANE_MINIO_ROOT_PASSWORD": "c3" * 32,
     "PLANE_RABBITMQ_PASSWORD": "d4" * 32, "PG_APP_PLANE_PASSWORD": "e5" * 32,
 }
+# Plane's Garage keys in the shapes garage-buckets.py writes to /plane (TASK-071), not values: its own, the read-only one.
+GARAGE_KEY = {"PLANE_UPLOADS_ACCESS_KEY_ID": "GK" + "f6" * 12, "PLANE_UPLOADS_SECRET_ACCESS_KEY": "a7" * 32,
+              "PLANE_UPLOADS_READ_ACCESS_KEY_ID": "GK" + "b8" * 12, "PLANE_UPLOADS_READ_SECRET_ACCESS_KEY": "c9" * 32}
 sys.dont_write_bytecode = True
 
 
@@ -52,7 +60,7 @@ def mebibytes(quantity):
     return int(match.group(1)) * units[match.group(2)] if match.group(2) else int(match.group(1)) / 2**20
 
 
-def build(edit_values=None):
+def build(edit_values=None, edit_dir=None):
     """What Argo CD renders from services/plane, in two steps on a copy: `helm template` of the chart exactly as the
     kustomization's helmCharts entry names it, then kustomize with the same resources and patches on that output.
     (kubectl's built-in kustomize runs its Helm step only with Helm 3; Argo CD's repo server ships Helm 3, this
@@ -64,6 +72,8 @@ def build(edit_values=None):
             values = yaml.safe_load((work / "values.yaml").read_text())
             edit_values(values)
             (work / "values.yaml").write_text(yaml.safe_dump(values))
+        if edit_dir:
+            edit_dir(work)
         kustomization = yaml.safe_load((work / "kustomization.yaml").read_text())
         (chart,) = kustomization.pop("helmCharts")
         helm = subprocess.run(["helm", "template", chart["releaseName"], chart["name"], "--repo", chart["repo"], "--version",
@@ -74,7 +84,9 @@ def build(edit_values=None):
         (work / "chart-rendered.yaml").write_text(helm.stdout)
         kustomization["resources"] = ["chart-rendered.yaml", *kustomization["resources"]]
         (work / "kustomization.yaml").write_text(yaml.safe_dump(kustomization))
-        return subprocess.run(["kubectl", "kustomize", str(work)], capture_output=True, text=True)
+        result = subprocess.run(["kubectl", "kustomize", str(work)], capture_output=True, text=True)
+        result.chart = helm.stdout  # the chart's own output, before the kustomization's patches
+        return result
 
 
 def pins():
@@ -96,7 +108,8 @@ def pins():
     assert values["env"]["requireExplicitSecrets"] is True
     assert values["postgres"]["local_setup"] is False, "the shared PostgreSQL, not a bundled one"
     assert values["minio"]["local_setup"] is True and values["minio"]["storageClass"] == "nvme-shared", "uploads on the shared NVMe"
-    assert set(values["external_secrets"].values()) >= SECRETS
+    named = set(values["external_secrets"].values())
+    assert named - {GARAGE_SECRET} >= SECRETS - {"plane-doc-store"} and len(named & {"plane-doc-store", GARAGE_SECRET}) == 1, named
     apps = yaml.safe_load((ROOT / "ansible/vars/postgresql-apps.yml").read_text())["postgresql_apps"]
     assert "plane" in [a["name"] for a in apps], "database and role plane on the shared PostgreSQL"
     project = (ROOT / "services/argocd/access.yaml").read_text()
@@ -111,10 +124,84 @@ def pins():
         assert values[section][key] == "", f"{section}.{key} comes from a Secret"
 
 
+def switched(work):
+    """The other position of the object-store switch than the committed one: what the switch commit changes, and only
+    that (doc_store_existingSecret and the mirror's suspend)."""
+    values = (work / "values.yaml").read_text()
+    on_garage = "doc_store_existingSecret: plane-garage-store" in values
+    flips = {"values.yaml": ("doc_store_existingSecret: plane-doc-store", "doc_store_existingSecret: plane-garage-store"),
+             "mirror/cronjob.yaml": ("  suspend: true\n", "  suspend: false\n"),
+             "mirror/verify.yaml": ("  suspend: true\n", "  suspend: false\n")}
+    for name, (minio, garage) in flips.items():
+        text = (work / name).read_text()
+        old, new = (garage, minio) if on_garage else (minio, garage)
+        assert text.count(old) == 1, (name, old)
+        (work / name).write_text(text.replace(old, new))
+
+
 def rendered():
-    result = build()
-    assert result.returncode == 0, result.stderr
-    docs = [d for d in yaml.safe_load_all(result.stdout) if d]
+    committed = yaml.safe_load((DIR / "values.yaml").read_text())["external_secrets"]["doc_store_existingSecret"]
+    assert committed in ("plane-doc-store", GARAGE_SECRET)
+    positions = {}
+    for edit in (None, switched):
+        result = build(edit_dir=edit)
+        assert result.returncode == 0, result.stderr
+        docs = [d for d in yaml.safe_load_all(result.stdout) if d]
+        secret = next(d for d in docs if d["kind"] == "Deployment" and d["metadata"]["name"] == "plane-api-wl")
+        refs = [e["secretRef"]["name"] for e in secret["spec"]["template"]["spec"]["containers"][0]["envFrom"] if "secretRef" in e]
+        positions["garage" if GARAGE_SECRET in refs else "minio"] = (result, docs)
+    assert set(positions) == {"minio", "garage"}, "the switch changes the Secret Plane reads"
+    for name, (result, docs) in positions.items():
+        rendered_position(name, result, docs)
+    chart_minio(positions["minio"][0].chart)
+    # Between the two positions only Plane's Secret reference and the mirror's suspend differ.
+    minio, garage = (positions[n][0].stdout for n in ("minio", "garage"))
+    a, b = Counter(minio.splitlines()), Counter(garage.splitlines())
+    changed = {line.strip() for line in (a - b) + (b - a)}
+    assert changed == {"name: plane-doc-store", "name: plane-garage-store", "suspend: true", "suspend: false"}, changed
+
+
+def chart_minio(chart):
+    """What the chart itself renders for MinIO and its bucket Job while Plane uses MinIO (the live position until the
+    switch) is exactly the envFrom the patches pin: so the patches change neither template, and integrating them
+    restarts nothing. Should a chart update render another entry, or drop `optional`, this fails before MinIO restarts."""
+    pinned = [{"secretRef": {"name": "plane-doc-store", "optional": False}}]
+    docs = {(d["kind"], d["metadata"]["name"]): d for d in yaml.safe_load_all(chart) if d}
+    for kind, name, patch in (("StatefulSet", "plane-minio-wl", "minio.yaml"), ("Job", "plane-minio-bucket-1", "bucket-job.yaml")):
+        (container,) = docs[(kind, name)]["spec"]["template"]["spec"]["containers"]
+        (patched,) = [c for c in yaml.safe_load((DIR / "patches" / patch).read_text())["spec"]["template"]["spec"]["containers"]
+                      if c["name"] == container["name"]]
+        assert container["envFrom"] == patched["envFrom"] == pinned, (name, container["envFrom"], patched["envFrom"])
+
+
+STORE_VARIABLE = re.compile(r"USE_MINIO|AWS_.*|MINIO_.*")
+
+
+def store_variables_only_from_the_secret(docs, workloads, store_secret):
+    """Plane's object-store settings come from the store Secret alone: no env entry of api, worker, beat-worker or the
+    migrator, and no ConfigMap they read, sets USE_MINIO, AWS_* or MINIO_* (env, and a later envFrom source, would win
+    over plane-garage-store). One exception, rendered by the chart: MINIO_ENDPOINT_SSL=0 in plane-app-vars, which Plane
+    1.5.1 reads only with USE_MINIO=1 (docs/reference/external/plane-1-5-1-external-s3-and-garage-s3-api.md), and
+    which comes before the store Secret, so the Secret wins anyway."""
+    allowed = {("plane-app-vars", "MINIO_ENDPOINT_SSL")}
+    configmaps = {d["metadata"]["name"]: d.get("data") or {} for d in docs if d["kind"] == "ConfigMap"}
+    assert {(c, k) for c, data in configmaps.items() for k in data if STORE_VARIABLE.fullmatch(k)} == allowed
+    for name, workload in workloads.items():
+        (container,) = workload["spec"]["template"]["spec"]["containers"]
+        assert not [e["name"] for e in container.get("env", []) if STORE_VARIABLE.fullmatch(e["name"])], name
+        sources = container.get("envFrom", [])
+        store_at = [i for i, e in enumerate(sources) if e.get("secretRef", {}).get("name") == store_secret]
+        assert len(store_at) == 1, (name, sources)
+        for index, source in enumerate(sources):
+            if "configMapRef" in source:
+                found = {(source["configMapRef"]["name"], k) for k in configmaps[source["configMapRef"]["name"]] if STORE_VARIABLE.fullmatch(k)}
+                assert found <= allowed and (not found or index < store_at[0]), (name, found, index)
+        for volume in workload["spec"]["template"]["spec"].get("volumes", []):
+            if "configMap" in volume:
+                assert not [k for k in configmaps.get(volume["configMap"]["name"], {}) if STORE_VARIABLE.fullmatch(k)], name
+
+
+def rendered_position(position, result, docs):
     assert all(d["metadata"].get("namespace", NAMESPACE) == NAMESPACE for d in docs)
     kinds = [d["kind"] for d in docs]
     assert "Secret" not in kinds, "every credential comes from the Secrets written by `make plane-secrets`"
@@ -160,7 +247,23 @@ def rendered():
     for name in statefulsets:
         (container,) = statefulsets[name]["spec"]["template"]["spec"]["containers"]
         referenced |= {e["secretRef"]["name"] for e in container.get("envFrom", []) if "secretRef" in e}
-    assert referenced == SECRETS, referenced ^ SECRETS
+    expected = SECRETS | ({GARAGE_SECRET} if position == "garage" else set())
+    assert referenced == expected, referenced ^ expected
+    # TASK-071: the bundled MinIO and its bucket Job read plane-doc-store in both positions, exactly as the chart renders
+    # it with Plane on MinIO (so integrating this needs no new Secret first); Plane's workloads read the position's.
+    for workload in (statefulsets["plane-minio-wl"], jobs["plane-minio-bucket-1"]):
+        (container,) = workload["spec"]["template"]["spec"]["containers"]
+        assert container["envFrom"] == [{"secretRef": {"name": "plane-doc-store", "optional": False}}], workload["metadata"]["name"]
+    for name in ("plane-api-wl", "plane-worker-wl", "plane-beat-worker-wl", "plane-api-migrate-1"):
+        (container,) = (deployments.get(name) or jobs[name])["spec"]["template"]["spec"]["containers"]
+        refs = [e["secretRef"]["name"] for e in container["envFrom"] if "secretRef" in e]
+        assert refs.count(GARAGE_SECRET if position == "garage" else "plane-doc-store") == 1, (position, name, refs)
+        assert position == "minio" or "plane-doc-store" not in refs, f"{name}: no MinIO credential reaches Plane on Garage"
+        assert MIRROR_SECRET not in refs, name
+    store_variables_only_from_the_secret(docs, {n: deployments.get(n) or jobs[n] for n in (
+        "plane-api-wl", "plane-worker-wl", "plane-beat-worker-wl", "plane-api-migrate-1")},
+        GARAGE_SECRET if position == "garage" else "plane-doc-store")
+    mirror(position, docs)
 
     # Volumes: MinIO on the shared NVMe, the transient services on the node.
     classes = {n: s["spec"]["volumeClaimTemplates"][0]["spec"]["storageClassName"] for n, s in statefulsets.items()}
@@ -325,31 +428,80 @@ def make_targets():
     assert "apply -f services/argocd/apps/plane.yaml" in recipe("plane-deploy") and "helm " not in recipe("plane-deploy")
     assert "tests/plane.py" in recipe("plane-check")
 
-    with tempfile.TemporaryDirectory(prefix="plane-kubectl-") as tmp:
-        fake = Path(tmp) / "kubectl"
-        fake.write_text(FAKE_KUBECTL)
-        fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+    def plane_secrets(tmp, extra, values=None):
+        """`make plane-secrets` against the stand-in kubectl: (result, {Secret: data} or None when nothing was applied)."""
         log = Path(tmp) / "applied.jsonl"
-        env = {**os.environ, **SYNTHETIC, "PATH": f"{tmp}:{os.environ['PATH']}", "FAKE_KUBECTL_LOG": str(log)}
-        missing = subprocess.run(["make", "-C", str(ROOT), "--no-print-directory", "plane-secrets", "PLANE_SECRETS_APPROVED=yes"],
-                                 capture_output=True, text=True, env={**env, "PG_APP_PLANE_PASSWORD": ""})
-        assert missing.returncode != 0 and "PG_APP_PLANE_PASSWORD" in missing.stderr and not log.exists()
-        unsafe = subprocess.run(["make", "-C", str(ROOT), "--no-print-directory", "plane-secrets", "PLANE_SECRETS_APPROVED=yes"],
-                                capture_output=True, text=True, env={**env, "PLANE_RABBITMQ_PASSWORD": "a@b/c"})
-        assert unsafe.returncode != 0 and "goes into a URL" in unsafe.stderr and not log.exists()
-        done = subprocess.run(["make", "-C", str(ROOT), "--no-print-directory", "plane-secrets", "PLANE_SECRETS_APPROVED=yes"],
-                              capture_output=True, text=True, env=env)
-        assert done.returncode == 0, done.stderr
-        printed = done.stdout + done.stderr
-        assert not any(v in printed for v in SYNTHETIC.values()), "no value is printed"
+        if log.exists():
+            log.unlink()
+        env = {**os.environ, **SYNTHETIC, "PATH": f"{tmp}:{os.environ['PATH']}", "FAKE_KUBECTL_LOG": str(log), **extra}
+        for name in ("PLANE_OBJECTS_CONFIG", "PLANE_OBJECTS_VALUES", *GARAGE_KEY):
+            env.pop(name, None)
+        env.update(extra)
+        if values:
+            env["PLANE_OBJECTS_VALUES"] = str(values)
+        result = subprocess.run(["make", "-C", str(ROOT), "--no-print-directory", "plane-secrets", "PLANE_SECRETS_APPROVED=yes"],
+                                capture_output=True, text=True, env=env)
+        if not log.exists():
+            return result, None
         applied = [json.loads(line) for line in log.read_text().splitlines()]
         objects = [yaml.safe_load(a["stdin"]) for a in applied]
         assert all(a["args"][:2] == ["--context", "doku-lab"] for a in applied)
         assert all(a["args"][2:4] == ["-n", NAMESPACE] for a in applied[1:]), "the Secrets go to the namespace plane"
         assert objects[0]["kind"] == "Namespace"
-        secrets = {o["metadata"]["name"]: o["stringData"] for o in objects[1:]}
-    assert set(secrets) == SECRETS
+        return result, {o["metadata"]["name"]: o["stringData"] for o in objects[1:]}
+
+    with tempfile.TemporaryDirectory(prefix="plane-kubectl-") as tmp:
+        fake = Path(tmp) / "kubectl"
+        fake.write_text(FAKE_KUBECTL)
+        fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+        missing, applied = plane_secrets(tmp, {"PG_APP_PLANE_PASSWORD": ""})
+        assert missing.returncode != 0 and "PG_APP_PLANE_PASSWORD" in missing.stderr and applied is None
+        unsafe, applied = plane_secrets(tmp, {"PLANE_RABBITMQ_PASSWORD": "a@b/c"})
+        assert unsafe.returncode != 0 and "goes into a URL" in unsafe.stderr and applied is None
+        # Both positions of the switch (TASK-071): values.yaml naming plane-doc-store and plane-garage-store, nothing else
+        # changed; the committed file itself is one of them.
+        committed = (DIR / "values.yaml").read_text()
+        assert len(re.findall(r"^  doc_store_existingSecret: plane-(?:doc|garage)-store$", committed, re.M)) == 1
+        position = {}
+        for name, secret in (("minio", "plane-doc-store"), ("garage", GARAGE_SECRET)):
+            position[name] = Path(tmp) / f"values-{name}.yaml"
+            position[name].write_text(re.sub(r"^  doc_store_existingSecret: \S+$", f"  doc_store_existingSecret: {secret}", committed, flags=re.M))
+        default, _ = plane_secrets(tmp, GARAGE_KEY)
+        assert default.returncode == 0, default.stderr
+        assert "Plane's object store: " in default.stdout
+        # On MinIO, before Garage's keys exist: the five Secrets, plane-doc-store as before TASK-071.
+        done, secrets = plane_secrets(tmp, {}, position["minio"])
+        assert done.returncode == 0, done.stderr
+        printed = done.stdout + done.stderr
+        assert not any(v in printed for v in SYNTHETIC.values()), "no value is printed"
+        assert "Plane's object store: minio (http://plane-minio:9000, bucket uploads; Secret plane-doc-store)" in done.stdout, done.stdout
+        # On MinIO with the keys in /plane: the two Garage Secrets are written ahead of the switch, nothing else changes.
+        ahead, ahead_secrets = plane_secrets(tmp, GARAGE_KEY, position["minio"])
+        assert ahead.returncode == 0 and set(ahead_secrets) == SECRETS | {GARAGE_SECRET, MIRROR_SECRET}, ahead.stderr
+        assert {k: v for k, v in ahead_secrets.items() if k in SECRETS} == secrets
+        # On Garage without its keys: nothing is applied, not even the namespace.
+        without_key, applied = plane_secrets(tmp, {}, position["garage"])
+        assert without_key.returncode != 0 and "PLANE_UPLOADS_ACCESS_KEY_ID" in without_key.stderr and applied is None, without_key.stderr
+        partial = {k: v for k, v in GARAGE_KEY.items() if "READ" not in k}
+        without_read, applied = plane_secrets(tmp, partial, position["garage"])
+        assert without_read.returncode != 0 and "PLANE_UPLOADS_READ_ACCESS_KEY_ID" in without_read.stderr and applied is None
+        on_garage, garage_secrets = plane_secrets(tmp, GARAGE_KEY, position["garage"])
+        assert on_garage.returncode == 0, on_garage.stderr
+        assert not any(v in on_garage.stdout + on_garage.stderr for v in [*SYNTHETIC.values(), *GARAGE_KEY.values()])
+        assert "Plane's object store: garage (https://s3.doku-lab.net, bucket plane-uploads; Secret plane-garage-store)" in on_garage.stdout, on_garage.stdout
+        assert "plane-garage-store plane-objects-mirror applied" in on_garage.stdout
     s = SYNTHETIC
+    values = yaml.safe_load((DIR / "values.yaml").read_text())
+    # In both positions plane-doc-store is the bundled MinIO's, unchanged: the switch adds Secrets, it changes none.
+    assert {k: v for k, v in garage_secrets.items() if k in SECRETS} == secrets, "the switch changes no existing Secret"
+    # On Garage: Plane's own key, Garage's endpoint, region and bucket, USE_MINIO=0 (presigned URLs for the endpoint);
+    # no MinIO credential reaches Plane.
+    assert garage_secrets[GARAGE_SECRET] == {
+        "FILE_SIZE_LIMIT": values["env"]["doc_upload_size_limit"], "AWS_S3_BUCKET_NAME": "plane-uploads", "USE_MINIO": "0",
+        "AWS_ACCESS_KEY_ID": GARAGE_KEY["PLANE_UPLOADS_ACCESS_KEY_ID"], "AWS_SECRET_ACCESS_KEY": GARAGE_KEY["PLANE_UPLOADS_SECRET_ACCESS_KEY"],
+        "AWS_S3_ENDPOINT_URL": "https://s3.doku-lab.net", "AWS_REGION": "garage"}
+    # The mirror: the read-only key, nothing else (never Plane's write key, never the admin key).
+    assert garage_secrets[MIRROR_SECRET] == {k: v for k, v in GARAGE_KEY.items() if "_READ_" in k}
     assert secrets["plane-app-keys"] == {"SECRET_KEY": s["PLANE_SECRET_KEY"], "LIVE_SERVER_SECRET_KEY": s["PLANE_LIVE_SERVER_SECRET_KEY"]}
     app = secrets["plane-app-env"]
     assert app["DATABASE_URL"] == f"postgresql://plane:{s['PG_APP_PLANE_PASSWORD']}@{DATABASE}:5432/plane?sslmode=require", \
@@ -360,8 +512,52 @@ def make_targets():
     store = secrets["plane-doc-store"]
     assert store["USE_MINIO"] == "1" and store["AWS_S3_BUCKET_NAME"] == "uploads" and store["AWS_S3_ENDPOINT_URL"] == "http://plane-minio:9000"
     assert store["MINIO_ROOT_USER"] == store["AWS_ACCESS_KEY_ID"] and store["MINIO_ROOT_PASSWORD"] == store["AWS_SECRET_ACCESS_KEY"] == s["PLANE_MINIO_ROOT_PASSWORD"]
-    values = yaml.safe_load((DIR / "values.yaml").read_text())
+    assert set(store) == {"FILE_SIZE_LIMIT", "AWS_S3_BUCKET_NAME", "USE_MINIO", "MINIO_ROOT_USER", "MINIO_ROOT_PASSWORD",
+                          "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_S3_ENDPOINT_URL"}, "on MinIO: as before TASK-071"
     assert store["FILE_SIZE_LIMIT"] == values["env"]["doc_upload_size_limit"]
+
+
+def mirror(position, docs):
+    """The hourly Garage -> MinIO mirror (services/plane/mirror/cronjob.yaml): suspended while Plane uses MinIO, enabled
+    by the switch; pinned image, the scripts from the generated ConfigMap, the read-only key and MinIO's root account
+    only, nothing that reaches the Kubernetes API."""
+    cronjobs = {d["metadata"]["name"]: d for d in docs if d["kind"] == "CronJob"}
+    assert set(cronjobs) == {"plane-objects-mirror", "plane-objects-verify"}
+    cron = cronjobs["plane-objects-mirror"]
+    spec = cron["spec"]
+    assert cron["metadata"]["name"] == "plane-objects-mirror" and spec["schedule"] == "17 * * * *", "hourly"
+    assert spec["suspend"] is (position == "minio"), f"{position}: the mirror runs only while Plane uses Garage"
+    assert spec["concurrencyPolicy"] == "Forbid" and spec["jobTemplate"]["spec"]["backoffLimit"] == 0
+    assert 0 < spec["jobTemplate"]["spec"]["activeDeadlineSeconds"] < 3600, "a run ends before the next one"
+    pod = spec["jobTemplate"]["spec"]["template"]["spec"]
+    assert pod["automountServiceAccountToken"] is False and pod["securityContext"]["runAsNonRoot"] is True
+    (container,) = pod["containers"]
+    assert MIRROR_IMAGE.fullmatch(container["image"]), "pinned by digest (Renovate's kubernetes manager tracks it)"
+    assert container["command"] == ["python3", "-I", "-B", "/opt/plane-objects/plane-objects.py", "mirror"], "nothing installed"
+    assert container["securityContext"]["readOnlyRootFilesystem"] is True and "envFrom" not in container
+    refs = {(e["name"], e["valueFrom"]["secretKeyRef"]["name"], e["valueFrom"]["secretKeyRef"]["key"]) for e in container["env"] if "valueFrom" in e}
+    assert refs == {("PLANE_UPLOADS_READ_ACCESS_KEY_ID", MIRROR_SECRET, "PLANE_UPLOADS_READ_ACCESS_KEY_ID"),
+                    ("PLANE_UPLOADS_READ_SECRET_ACCESS_KEY", MIRROR_SECRET, "PLANE_UPLOADS_READ_SECRET_ACCESS_KEY"),
+                    ("MINIO_ROOT_USER", "plane-doc-store", "MINIO_ROOT_USER"),
+                    ("MINIO_ROOT_PASSWORD", "plane-doc-store", "MINIO_ROOT_PASSWORD")}, refs
+    plain = {e["name"]: e["value"] for e in container["env"] if "value" in e}
+    assert plain["PLANE_OBJECTS_GARAGE_URL"] == "https://s3.doku-lab.net" and plain["PLANE_OBJECTS_MINIO_URL"] == "http://plane-minio:9000"
+    (volume,) = pod["volumes"]
+    (config,) = [d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == volume["configMap"]["name"]]
+    assert config["metadata"]["name"].startswith("plane-objects-mirror-scripts-"), "generated, with its content hash"
+    for name in ("plane-objects.py", "garage-selftest.py"):
+        assert config["data"][name] == (ROOT / "scripts" / name).read_text(), f"{name}: the ConfigMap holds the repository's script"
+    # The weekly full verify: enabled with the mirror, the same pod and Secrets, a full read that writes nothing.
+    verify = cronjobs["plane-objects-verify"]["spec"]
+    assert verify["suspend"] is spec["suspend"] and verify["concurrencyPolicy"] == "Forbid"
+    verify_pod = verify["jobTemplate"]["spec"]["template"]["spec"]
+    (verify_container,) = verify_pod["containers"]
+    assert verify_container["command"] == ["python3", "-I", "-B", "/opt/plane-objects/plane-objects.py", "mirror-verify"]
+    assert verify_container["image"] == container["image"] and verify_pod["volumes"] == pod["volumes"]
+    assert {(e["name"], e["valueFrom"]["secretKeyRef"]["name"], e["valueFrom"]["secretKeyRef"]["key"])
+            for e in verify_container["env"] if "valueFrom" in e} == refs
+    for name, job in cronjobs.items():
+        assert job["spec"]["jobTemplate"]["metadata"]["labels"]["app.kubernetes.io/name"] == name, "kubectl get jobs -l finds its runs"
 
 
 def documentation():
@@ -372,16 +568,24 @@ def documentation():
 
 def main():
     pins()
-    rendered()
-    explicit_secrets()
+    missing = [tool for tool in ("helm", "kubectl") if not shutil.which(tool)]
+    if missing:
+        # Everything rendered needs both: the chart's own envFrom for plane-minio-wl and plane-minio-bucket-1, both
+        # positions of the switch, the CronJobs, the store variables and the explicit-secrets render.
+        print(f"SKIPPED rendered, explicit_secrets: {' and '.join(missing)} not installed (chart render and kustomize)")
+    else:
+        rendered()
+        explicit_secrets()
     make_targets()
     documentation()
     print(f"PASS: Plane {VERSION} (chart plane-ce {make_var('PLANE_CHART_VERSION')}) rendered through kustomize: one replica each, "
           "resources on every container within 2 GiB requested, no Secret and no public default key, every credential by "
           "reference, shared PostgreSQL with sslmode=require, MinIO on nvme-shared, migrator and bucket Jobs as bounded Sync "
           "hooks (BeforeHookCreation), bucket without anonymous access, ingress denied except within the namespace and "
-          "from Traefik on the service ports, LAN-only route on websecure with the wildcard certificate, bare /god-mode and /spaces redirected to the trailing slash, open sign-up off; plane-secrets writes five Secrets "
-          "without printing a value")
+          "from Traefik on the service ports, LAN-only route on websecure with the wildcard certificate, bare /god-mode and /spaces redirected to the trailing slash, open sign-up off; plane-secrets writes its Secrets "
+          "without printing a value; both positions of the object-store switch (MinIO keeps plane-doc-store, Plane on "
+          "plane-garage-store, the mirror and weekly verify CronJobs suspended on MinIO and enabled on Garage, pinned, read-only key; "
+          "the chart's own envFrom of MinIO and its bucket Job equals the pin; store variables only from the store Secret)")
 
 
 if __name__ == "__main__":

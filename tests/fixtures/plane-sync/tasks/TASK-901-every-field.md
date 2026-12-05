@@ -30,3 +30,11 @@ program:
 ---
 
 # Every field of a program task
+
+## Goal
+
+Ship the example SDK so that a worker can build on it without reading this file.
+
+## Acceptance criteria
+
+- [ ] The example package builds from a clean clone

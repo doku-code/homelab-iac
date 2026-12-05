@@ -1,0 +1,1690 @@
+#!/usr/bin/env python3
+"""Proxmox Backup Server (TASK-066), offline: the shared settings agree everywhere, the answer file selects only the
+system disk, the role formats only an empty disk, the configuration helper and the cluster and restore scripts behave
+on fakes (create, update, never remove, refuse), the coverage of every guest, and the Make gates. Nothing is contacted.
+"""
+import base64
+import contextlib
+import copy
+import importlib.util
+import io
+import ipaddress
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import tempfile
+import tomllib
+from pathlib import Path
+
+import jinja2
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+ROLE = ROOT / "ansible/roles/pbs"
+SETTINGS = yaml.safe_load((ROOT / "services/pbs/pbs.yaml").read_text())
+JOBS = yaml.safe_load((ROOT / "services/pbs/backup-jobs.yaml").read_text())
+HASH = "$6$synthetic$" + "a" * 86  # the shape of a SHA-512 crypt string, not one of a real password
+KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAISYNTHETICSYNTHETICSYNTHETICSYNTHETIC00 root@pbs.doku-lab.net (homelab-iac)"
+
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, ROOT / path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def recipe(target):
+    return re.search(rf"^{target}:.*?(?=^\S)", (ROOT / "Makefile").read_text() + "\nend:\n", re.M | re.S).group(0)
+
+
+def settings():
+    """One address, one name, one card: the VM file, the edge, DNS, NetBox and the inventory agree with pbs.yaml."""
+    vm = yaml.safe_load((ROOT / "services/truenas/vms/pbs.yaml").read_text())
+    (nic,) = [d for d in vm["devices"] if d["dtype"] == "NIC"]
+    assert nic["mac"] == SETTINGS["mac"]
+    (cdrom,) = [d for d in vm["devices"] if d["dtype"] == "CDROM"]
+    assert cdrom["path"] == SETTINGS["nas_iso_path"]
+    address = SETTINGS["address"]
+    assert ipaddress.ip_address(address) in ipaddress.ip_network("192.168.0.0/24") and SETTINGS["fqdn"] == "pbs.doku-lab.net"
+    edge = {s["name"]: s for s in yaml.safe_load((ROOT / "ansible/vars/edge.yml").read_text())["edge_sites"]}
+    assert edge["pbs"]["backend"] == f"https://{address}:8007" and edge["pbs"]["lan_only"] is True
+    rewrites = {r["domain"]: r["answer"] for r in yaml.safe_load((ROOT / "ansible/vars/dns.yml").read_text())["adguard_rewrites"]}
+    assert rewrites["pbs.doku-lab.net"] == "192.168.0.21", "served by the edge pair"
+    netbox = yaml.safe_load((ROOT / "services/netbox/inventory.yaml").read_text())
+    (record,) = [v for v in netbox["virtual_machines"] if v["name"] == "pbs"]
+    assert record["address"] == f"{address}/24" and (record["vcpus"], record["memory"]) == (vm["vcpus"], vm["memory"])
+    inventory = yaml.safe_load((ROOT / "ansible/inventories/pbs.yml").read_text())
+    assert inventory["all"]["children"]["pbs_servers"]["hosts"]["pbs"]["ansible_host"] == address
+    assert JOBS["storage"]["server"] == address and JOBS["storage"]["datastore"] == SETTINGS["datastore"]
+    (cluster_client,) = [c for c in SETTINGS["clients"] if c["name"] == JOBS["client"]]
+    defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
+    assert JOBS["restore_test_storage"]["namespace"] == defaults["pbs_restore_test_namespace"] == cluster_client["namespace"] + "/restore-test"
+    assert "username" not in JOBS["storage"] and JOBS["storage"]["encrypted"] is True and "notifications" not in JOBS
+    assert "192.168.0.10" in cluster_client["hosts"], "pve-management is a member of doku-lab: the cluster's identity covers it"
+    names = [n for c in SETTINGS["clients"] for n in (c["store_as"], c["encryption_key_as"])] + [SETTINGS["encryption"]["master_pubkey_as"]]
+    assert len(names) == len(set(names)) and all(re.fullmatch(r"PBS_[A-Z0-9_]+", n) for n in names)
+    assert len({c["namespace"] for c in SETTINGS["clients"]}) == len(SETTINGS["clients"]), "one namespace per client"
+    assert re.fullmatch(r"[0-9a-f]{64}", SETTINGS["iso"]["sha256"]) and SETTINGS["iso"]["url"].startswith("https://enterprise.proxmox.com/iso/")
+    assert re.fullmatch(r"docker\.io/library/debian:13-slim@sha256:[0-9a-f]{64}", SETTINGS["assistant"]["image"])
+    assert re.fullmatch(r"[0-9a-f]{64}", SETTINGS["assistant"]["keyring_sha256"])
+    cards = (ROOT / "services/homepage/config/services.yaml").read_text()
+    assert "id: pbs-service" in cards and '"pbs-service": "pbs"' in (ROOT / "services/homepage/config/custom.js").read_text()
+
+
+def answer_file():
+    iso = load("pbs_iso", "scripts/pbs-iso.py")
+    text = iso.render_answer(SETTINGS, HASH, KEY)
+    answer = tomllib.loads(text)
+    g, net, disk = answer["global"], answer["network"], answer["disk-setup"]
+    assert g["fqdn"] == "pbs.doku-lab.net" and g["root-password-hashed"] == HASH and g["root-ssh-keys"] == [KEY]
+    assert "root-password" not in g, "only the hash is in the ISO"
+    assert g["reboot-mode"] == "power-off", "the datastore disk is attached to a stopped VM"
+    assert net == {"source": "from-answer", "cidr": "192.168.0.15/24", "gateway": "192.168.0.1", "dns": "192.168.0.20",
+                   "filter": {"ID_NET_NAME_MAC": "enx00a098660015"}}
+    assert disk["filesystem"] == "ext4" and disk["filter"] == {"ID_SERIAL": "PBS-OS"} and "disk-list" not in disk
+    assert "PBS-DATASTORE" not in text and answer["first-boot"]["source"] == "from-iso"
+    assert not [k for section in answer.values() for k in section if "_" in k], "kebab-case keys (snake_case is deprecated)"
+    # Refusals: a clear password or a broken key line never reaches the file.
+    for password_hash, key in (("clear-text-password", KEY), (HASH, 'ssh-ed25519 AAAA"; injected = "x'), (HASH, "not a key")):
+        try:
+            iso.render_answer(SETTINGS, password_hash, key)
+            raise AssertionError("accepted")
+        except SystemExit as stop:
+            assert stop.code == 1
+    script = iso.container_script(SETTINGS, "proxmox-backup-server_4.2-1.iso")
+    assert f"{SETTINGS['assistant']['keyring_sha256']}  /usr/share/keyrings/proxmox-archive-keyring.gpg' | sha256sum -c" in script
+    assert f"proxmox-auto-install-assistant={SETTINGS['assistant']['package_version']}" in script
+    assert script.index("sha256sum -c") < script.index("apt-get install -y -qq --no-install-recommends proxmox-auto-install-assistant")
+    assert "validate-answer /work/answer.toml" in script and "--fetch-from iso" in script and "--on-first-boot /work/first-boot.sh" in script
+    source = (ROOT / "scripts/pbs-iso.py").read_text()
+    assert '"-stdin"' in source and "PBS_ROOT_PASSWORD" in source and "print(os.environ" not in source
+    first_boot = (ROOT / "services/pbs/first-boot.sh").read_text()
+    assert first_boot.startswith("#!/bin/sh\n") and "ssh-keygen -lf" in first_boot
+
+
+def identities_for(defaults, environment, **overrides):
+    """identities.yml.j2 rendered as Ansible would, lookup('ansible.builtin.env', …) answered from `environment`."""
+    env = jinja2.Environment(undefined=jinja2.StrictUndefined, trim_blocks=True)
+    env.globals["lookup"] = lambda kind, name: environment.get(name, "") if kind == "ansible.builtin.env" else None
+    env.filters["bool"] = lambda value: value in (True, "true", "True", "yes", 1)
+    env.filters["combine"] = lambda a, b: {**a, **b}
+    env.filters["to_json"] = json.dumps
+    values = {**defaults, "pbs_datastore": "main", "pbs_exporter_token_lost": False, "pbs_clients": SETTINGS["clients"], **overrides}
+    return yaml.safe_load(env.from_string((ROLE / "templates/identities.yml.j2").read_text()).render(**values))
+
+
+# What `lsblk -rnso NAME,TYPE <root device>` prints: on a PBS installed on LVM (the installer's ext4 layout: root is
+# pbs/root on the third partition) and, observed 2026-12-05 on mgmt-control-01, on a plain partition.
+LSBLK_PBS_LVM = "pbs-root lvm\nvda3 part\nvda disk\n"
+LSBLK_PARTITION = "sda2 part\nsda disk\n"
+FAKE_TOOLS = {
+    "readlink": 'case "$2" in /dev/disk/by-id/*) echo "$FAKE_DISK";; /dev/mapper/pbs-root) echo /dev/dm-0;; *) echo "$2";; esac',
+    "findmnt": 'echo "$FAKE_ROOT"',
+    "blockdev": '[ -n "$FAKE_SIZE" ] && echo "$FAKE_SIZE"',
+    "lsblk": '[ "$1" = -rnso ] && [ "$2" = NAME,TYPE ] || exit 9; printf "$FAKE_LSBLK"',
+    "blkid": '[ "$1" = -p ] || exit 9; printf "%b" "$FAKE_BLKID_OUT"; printf "%b" "$FAKE_BLKID_ERR" >&2; exit "$FAKE_BLKID_RC"',
+    "wipefs": 'case "$*" in *-a*|*--all*) exit 9;; esac; printf "%b" "$FAKE_WIPEFS"',
+}
+
+
+def datastore_disk():
+    """files/datastore-disk.sh with fake tools fed real lsblk output: it never calls the system disk or a disk it
+    could not probe empty, and only an agreeing pair of probes makes a disk "empty"."""
+    import tempfile
+    script = ROLE / "files/datastore-disk.sh"
+    with tempfile.TemporaryDirectory(prefix="pbs-disk-") as directory:
+        for name, body in FAKE_TOOLS.items():
+            path = Path(directory) / name
+            path.write_text(f"#!/bin/bash\n{body}\n")
+            path.chmod(0o755)
+
+        def examine(**fake):
+            env = {"PATH": f"{directory}:/usr/bin:/bin", "FAKE_DISK": "/dev/vdb", "FAKE_ROOT": "/dev/mapper/pbs-root",
+                   "FAKE_SIZE": str(500 * 2**30), "FAKE_LSBLK": LSBLK_PBS_LVM, "FAKE_BLKID_OUT": "", "FAKE_BLKID_ERR": "",
+                   "FAKE_BLKID_RC": "2", "FAKE_WIPEFS": "", **fake}
+            result = subprocess.run(["bash", str(script), "/dev/disk/by-id/virtio-PBS-DATASTORE", "pbs-datastore", "xfs",
+                                     str(400 * 2**30)], capture_output=True, text=True, env=env)
+            return result.returncode, (json.loads(result.stdout) if result.returncode == 0 else result.stderr)
+
+        assert examine() == (0, {"disk": "/dev/vdb", "bytes": 500 * 2**30, "state": "empty"})
+        assert examine(FAKE_BLKID_RC="0", FAKE_BLKID_OUT="UUID=1\nTYPE=xfs\nLABEL=pbs-datastore\n")[1]["state"] == "ours"
+        for fake, message in (
+                ({"FAKE_DISK": "/dev/vda"}, "is the system disk"),                            # LVM: the disk under pbs-root
+                ({"FAKE_DISK": "/dev/sda", "FAKE_ROOT": "/dev/sda2", "FAKE_LSBLK": LSBLK_PARTITION}, "is the system disk"),
+                ({"FAKE_LSBLK": ""}, "no disk found under the root filesystem"),
+                ({"FAKE_SIZE": str(32 * 2**30)}, "not the datastore disk"),
+                ({"FAKE_SIZE": ""}, "cannot be read"),
+                ({"FAKE_BLKID_ERR": "blkid: /dev/vdb: Permission denied\n"}, "could not be probed"),  # exit 2 with an error
+                ({"FAKE_BLKID_RC": "4"}, "could not be probed"),
+                ({"FAKE_WIPEFS": "xfs\n"}, "though blkid found nothing"),
+                ({"FAKE_BLKID_RC": "0", "FAKE_BLKID_OUT": "PTUUID=x\nPTTYPE=gpt\n"}, "already carries"),
+                ({"FAKE_BLKID_RC": "0", "FAKE_BLKID_OUT": "TYPE=ext4\nLABEL=pbs-datastore\n"}, "already carries"),
+                ({"FAKE_BLKID_RC": "0", "FAKE_BLKID_OUT": "TYPE=xfs\nLABEL=other\n"}, "already carries")):
+            code, text = examine(**fake)
+            assert code == 1 and message in text and "nothing formatted" in text, (fake, code, text)
+    # The tree form the first version parsed prints glyphs: never used again.
+    code = "\n".join(line for line in script.read_text().splitlines() if not line.lstrip().startswith("#"))
+    assert "lsblk -nso NAME" not in code and "lsblk -rnso NAME,TYPE" in code
+
+
+def role():
+    defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
+    tasks = yaml.safe_load((ROLE / "tasks/main.yml").read_text())
+    by_name = {t["name"]: t for t in tasks}
+    # Retention and schedules as TASK-066 sets them.
+    assert {k: v for k, v in defaults["pbs_prune"].items() if k.startswith("keep-")} == {"keep-last": 3, "keep-daily": 7, "keep-weekly": 4, "keep-monthly": 3}
+    assert defaults["pbs_gc_schedule"].split()[0] in ("mon", "tue", "wed", "thu", "fri", "sat", "sun"), "weekly"
+    assert defaults["pbs_verify"]["schedule"] and defaults["pbs_verify"]["outdated-after"] == 30
+    # The disk: formatted only when blkid finds nothing; refused when it is the system disk, too small, or carries
+    # anything but our own filesystem; mounted by UUID; the mount point immutable while empty.
+    mkfs = by_name["Create the datastore filesystem on the empty disk"]
+    assert mkfs["when"] == "pbs_disk_facts.state == 'empty'" and mkfs["ansible.builtin.command"].startswith("mkfs.xfs -L ")
+    for text in ((ROLE / "tasks/main.yml").read_text(), (ROLE / "files/datastore-disk.sh").read_text()):
+        for line in [l for l in text.splitlines() if "mkfs" in l and not l.lstrip().startswith("#")]:
+            assert not re.search(r"\s-[a-zA-Z]*f\b|--force", line), f"mkfs is never forced: {line}"
+    assert defaults["pbs_datastore_filesystem"] == "xfs" and defaults["pbs_datastore_disk"] == "/dev/disk/by-id/virtio-PBS-DATASTORE"
+    order = [t["name"] for t in tasks]
+    examine = by_name["Examine the datastore disk (system disk, size, signatures)"]
+    assert order.index(examine["name"]) < order.index(mkfs["name"]) and examine["ansible.builtin.script"].startswith("datastore-disk.sh ")
+    assert examine["check_mode"] is False and "failed_when" not in examine, "a refusal of the script stops the run"
+    mount = by_name["Mount the datastore filesystem by UUID"]["ansible.posix.mount"]
+    assert mount["src"] == "UUID={{ pbs_uuid.stdout }}" and "noatime" not in mount["opts"], "garbage collection relies on access times"
+    assert order.index("Make the empty mount point immutable") < order.index("Mount the datastore filesystem by UUID")
+    # Repository: the subscription-less one, the enterprise one disabled, nothing removed.
+    repo = by_name["Use the subscription-less repository"]["ansible.builtin.copy"]["content"]
+    assert "Components: pbs-no-subscription" in repo and "Enabled: false" == by_name["Disable the enterprise repository"]["ansible.builtin.lineinfile"]["line"]
+    assert not [t for t in tasks if "state" in str(t.get("ansible.builtin.file", {})) and "absent" in str(t)], "the role removes nothing"
+    # Secrets: never logged; client tokens to .local on the workstation only; the exporter's token on the server only.
+    write = "Write the new client token secrets for the secret store (workstation, .local only)"
+    for name in ("Make the configuration match", "Read the helper's answer", write, "Write the exporter's environment (its token)"):
+        assert by_name[name]["no_log"] is True, name
+    assert by_name[write]["delegate_to"] == "localhost"
+    # A generated secret is never lost: the helper's failure does not stop the play before the secrets are written,
+    # and where they go is checked (and not holding an earlier run's secrets) before anything is generated.
+    helper_task = by_name["Make the configuration match"]
+    assert helper_task["failed_when"] is False and helper_task["changed_when"] is False
+    stop = "Stop when the configuration could not be made to match"
+    assert by_name[stop]["when"] == "pbs_answer.failed | default(false)"
+    assert order.index("Make the configuration match") < order.index(write) < order.index(stop)
+    for check in ("Require the secret store's /pbs path in the environment", "Check where new token secrets will be written (workstation, .local only)",
+                  "Refuse to overwrite token secrets an earlier run left unstored", "Create the directory of new token secrets"):
+        assert order.index(check) < order.index("Make the configuration match"), check
+    assert "PBS_ROOT_PASSWORD" in by_name["Require the secret store's /pbs path in the environment"]["ansible.builtin.assert"]["that"]
+    # Without the Authentik client secret (recovery without the store) the realm is left alone: not described at all.
+    description = by_name["Describe the configuration"]["ansible.builtin.set_fact"]["pbs_description"]
+    assert description["openid"].endswith("if pbs_oidc_client_key | length > 0 else [] }}")
+    assert by_name["Warn that the sign-in realm is left alone without its client secret"]["when"] == "pbs_oidc_client_key | length == 0"
+    assert defaults["pbs_new_secrets_file"].endswith("/.local/pbs/new-secrets.env")
+    assert re.fullmatch(r"\d+\.\d+\.\d+", str(defaults["pbs_exporter_version"])) and re.fullmatch(r"[0-9a-f]{64}", defaults["pbs_exporter_sha256"])
+    assert "# renovate: datasource=github-releases depName=natrontech/pbs-exporter" in (ROLE / "defaults/main.yml").read_text()
+    # Identities: one backup identity per client with DatastoreBackup on the datastore only; the exporter only audits.
+    env = jinja2.Environment(undefined=jinja2.StrictUndefined, trim_blocks=True)
+    values = dict(defaults, pbs_datastore="main", pbs_exporter_token_lost=False, pbs_admins=["someone@authentik"])
+    identities = identities_for(defaults, {}, pbs_exporter_token_lost=False, pbs_admins=["someone@authentik"])
+    assert [u["userid"] for u in identities["users"]] == ["doku-lab@pbs", "metrics@pbs"]
+    assert {(a["path"], a["role"], a["auth_id"]) for a in identities["acls"]} == {
+        ("/datastore/main/doku-lab", "DatastoreBackup", "doku-lab@pbs"), ("/datastore/main/doku-lab", "DatastoreBackup", "doku-lab@pbs!pve"),
+        ("/", "Audit", "metrics@pbs"), ("/", "Audit", "metrics@pbs!exporter"), ("/", "Admin", "someone@authentik")}
+    assert identities["tokens"][0] == {"userid": "doku-lab@pbs", "name": "pve", "comment": "Proxmox VE cluster doku-lab (storage pbs)",
+                                       "store_as": "PBS_DOKU_LAB_TOKEN_SECRET", "stored": False}
+    assert identities["tokens"][1]["stored"] is True, "the exporter's environment file exists"
+    # `stored` follows the run's environment (the store's /pbs path) and the exporter's file, never a default.
+    assert identities_for(defaults, {"PBS_DOKU_LAB_TOKEN_SECRET": "x"})["tokens"][0]["stored"] is True
+    assert identities_for(defaults, {}, pbs_exporter_token_lost=True)["tokens"][1]["stored"] is False
+    # Retention per client namespace on the server (the clients cannot prune): the client's own (not below it), and the
+    # restore test's namespace below it with only its last backup.
+    assert identities["prune_jobs"] == [
+        dict({"id": "main-doku-lab", "store": "main", "ns": "doku-lab", "max-depth": 0}, **defaults["pbs_prune"]),
+        {"id": "main-restore-test", "store": "main", "ns": "doku-lab/restore-test", "schedule": "daily 04:30", "keep-last": 1}]
+    # A standalone host is one more entry in pbs.yaml: its user, token, namespace, rights and retention, no code change.
+    host = {"name": "standalone", "token": "pve", "namespace": "standalone", "comment": "c", "hosts": ["192.168.0.30"],
+            "store_as": "PBS_STANDALONE_TOKEN_SECRET", "encryption_key_as": "PBS_STANDALONE_ENCRYPTION_KEY"}
+    two = identities_for(defaults, {}, pbs_clients=SETTINGS["clients"] + [host])
+    assert ("/datastore/main/standalone", "DatastoreBackup", "standalone@pbs!pve") in {(a["path"], a["role"], a["auth_id"]) for a in two["acls"]}
+    assert [j["ns"] for j in two["prune_jobs"]] == ["doku-lab", "standalone", "doku-lab/restore-test"]
+    assert [t["store_as"] for t in two["tokens"]] == ["PBS_DOKU_LAB_TOKEN_SECRET", "PBS_STANDALONE_TOKEN_SECRET", "PBS_EXPORTER_TOKEN"]
+    assert defaults["pbs_clients"] == "{{ pbs_settings.clients }}" and "pbs_clients | map(attribute='namespace')" in defaults["pbs_namespaces"]
+    assert description["datastores"][0]["namespaces"] == "{{ pbs_namespaces }}" and "prune_jobs" not in description
+    assert "webhooks" not in description and "matchers" not in description, "PBS sends nothing: its exporter's metrics alert"
+    firewall = env.from_string((ROLE / "templates/firewall.nft.j2").read_text()).render(**defaults)
+    assert "tcp dport 10019 ip saddr != { 192.168.0.55 } drop" in firewall and "flush ruleset" not in firewall
+    assert "pbs_alertmanager_url" not in defaults and not (ROLE / "files/alertmanager-body.json").exists()
+
+
+class FakePBS:
+    """proxmox-backup-manager on a fresh server: lists and creates from memory, records every command."""
+
+    def __init__(self):
+        self.state = {"datastore": [], "prune-job": [], "verify-job": [], "user": [], "acl": [], "openid": [],
+                      "webhook": [], "matcher": []}
+        self.tokens, self.calls, self.namespaces = {}, [], set()
+
+    def __call__(self, argv):
+        self.calls.append(argv)
+        assert argv[0] == "proxmox-backup-manager"
+        args = [a for a in argv[1:]]
+        if args[-2:] == ["--output-format", "json"]:
+            args = args[:-2]
+        options = {}
+        positional = []
+        i = 0
+        while i < len(args):
+            if args[i].startswith("--"):
+                options.setdefault(args[i][2:], []).append(args[i + 1])
+                i += 2
+            else:
+                positional.append(args[i])
+                i += 1
+        single = {k: (v if len(v) > 1 or k in ("target", "match-severity", "header") else v[0]) for k, v in options.items()}
+        kind = {"notification": positional[2] if positional[1] == "endpoint" else "matcher"}.get(positional[0], positional[0])
+        verb = positional[{"notification": 3 if positional[1] == "endpoint" else 2}.get(positional[0], 1)]
+        rest = positional[positional.index(verb) + 1:]
+        if verb == "list":
+            return json.dumps(self.state[kind])
+        if verb == "show":
+            return json.dumps(next(d for d in self.state["datastore"] if d["name"] == rest[0]))
+        if verb == "list-tokens":
+            return json.dumps([{"tokenid": t} for t in self.tokens if t.startswith(rest[0] + "!")])
+        if verb == "generate-token":
+            tokenid = f"{rest[0]}!{rest[1]}"
+            assert tokenid not in self.tokens
+            self.tokens[tokenid] = f"synthetic-secret-{len(self.tokens)}"
+            return json.dumps({"tokenid": tokenid, "value": self.tokens[tokenid]})
+        if verb == "delete-token":
+            tokenid = f"{rest[0]}!{rest[1]}"
+            del self.tokens[tokenid]
+            # Like PBS (inferred, not verified on 4.2): a deleted token's ACL entries go with it.
+            self.state["acl"] = [a for a in self.state["acl"] if a["ugid"] != tokenid]
+            return ""
+        if kind == "acl":
+            self.state["acl"].append({"path": rest[0], "roleid": rest[1], "ugid": single["auth-id"]})
+            return ""
+        key = {"datastore": "name", "user": "userid", "openid": "realm", "webhook": "name", "matcher": "name"}.get(kind, "id")
+        if verb == "create":
+            record = {key: rest[0], **single}
+            if kind == "datastore":
+                record["path"] = rest[1]
+            self.state[kind].append(record)
+            return ""
+        if verb == "update":
+            next(r for r in self.state[kind] if r[key] == rest[0]).update(single)
+            return ""
+        raise AssertionError(f"unexpected command {argv}")
+
+
+def helper():
+    apply = load("pbs_apply", "ansible/roles/pbs/files/pbs-apply.py")
+    defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
+    identities = identities_for(defaults, {})  # a fresh server: the store holds no client secret yet
+    description = {
+        "datastores": [{"name": "main", "path": "/mnt/datastore/main", "gc-schedule": "sun 05:30",
+                        "notification-mode": "notification-system", "comment": "c", "namespaces": ["doku-lab/restore-test", "doku-lab"]}],
+        "verify_jobs": [dict({"id": "main-verify", "store": "main"}, **defaults["pbs_verify"])],
+        "openid": [dict(defaults["pbs_oidc"], **{"rotate-client-key": False})],
+        **identities,
+    }
+    fake, made = FakePBS(), []
+    mounted = {"/mnt/datastore/main"}
+    server = apply.Server(runner=fake, ismount=lambda p: p in mounted, environ={"PBS_OIDC_CLIENT_KEY": "synthetic-oidc"},
+                          isdir=lambda p: p in made, mkdir=lambda store, ns: made.append(apply.namespace_path(store, ns)))
+    # Check mode on a fresh server: everything is listed, nothing is changed, no secret appears.
+    answer = server.apply(dict(description, check=True))
+    assert answer["changed"] is False and answer["secrets"] == {} and len(answer["actions"]) >= 14
+    assert all(c[1] in ("datastore", "prune-job", "verify-job", "user", "acl", "openid", "notification") and
+               ("list" in c or "list-tokens" in c or "show" in c) for c in fake.calls), "check mode only reads"
+    # Apply: the datastore, its namespace, the jobs, the identities, the realm, the target and the matcher.
+    server = apply.Server(runner=fake, ismount=lambda p: p in mounted, environ={"PBS_OIDC_CLIENT_KEY": "synthetic-oidc"},
+                          isdir=lambda p: p in made, mkdir=lambda store, ns: made.append(apply.namespace_path(store, ns)))
+    answer = server.apply(description)
+    assert answer["changed"] and set(answer["secrets"]) == {"PBS_DOKU_LAB_TOKEN_SECRET", "PBS_EXPORTER_TOKEN"}
+    # Tokens come after everything else that can fail, and their rights right after them.
+    verbs = [" ".join(c[1:4]) for c in fake.calls]
+    first_token = verbs.index("user generate-token doku-lab@pbs")
+    assert first_token > max(i for i, v in enumerate(verbs) if v.startswith("openid create"))
+    # Namespaces: parents first, nested as PBS lays them out (ns/a/ns/b); no notification object is made.
+    assert made == ["/mnt/datastore/main/ns/doku-lab", "/mnt/datastore/main/ns/doku-lab/ns/restore-test"], made
+    assert not [v for v in verbs if v.startswith("notification")]
+    token_grant = next(i for i, c in enumerate(fake.calls) if c[1:3] == ["acl", "update"] and "!" in c[-1])
+    assert token_grant > first_token and all("!" not in c[-1] for c in fake.calls[:first_token] if c[1:3] == ["acl", "update"])
+    store = fake.state["datastore"][0]
+    assert store["path"] == "/mnt/datastore/main" and store["gc-schedule"] == "sun 05:30" and "reuse-datastore" not in store
+    (retention,) = [j for j in fake.state["prune-job"] if j["id"] == "main-doku-lab"]
+    assert (retention["keep-last"], retention["keep-daily"], retention["keep-weekly"], retention["keep-monthly"], retention["max-depth"]) == ("3", "7", "4", "3", "0")
+    assert {(a["path"], a["roleid"], a["ugid"]) for a in fake.state["acl"]} >= {("/datastore/main/doku-lab", "DatastoreBackup", "doku-lab@pbs!pve")}
+    assert not [a for a in fake.state["acl"] if a["path"] == "/datastore/main"], "no client holds rights on the whole datastore"
+    (realm,) = fake.state["openid"]
+    assert realm["client-key"] == "synthetic-oidc" and realm["issuer-url"] == "https://auth.doku-lab.net/application/o/pbs/"
+    assert not [c for c in fake.calls if any(w in c for w in ("remove", "delete"))], "nothing removed"
+    secret_calls = [c for c in fake.calls if "synthetic-oidc" in c]
+    assert len(secret_calls) == 1 and "create" in secret_calls[0]
+    # A second run, its secrets now in the store, changes nothing and creates no token (secrets cannot be read back).
+    description = dict(description, **identities_for(defaults, {"PBS_DOKU_LAB_TOKEN_SECRET": "stored"}))
+    fake.calls.clear()
+    again = apply.Server(runner=fake, ismount=lambda p: p in mounted, environ={}, isdir=lambda p: p in made, mkdir=lambda store, ns: made.append(apply.namespace_path(store, ns))).apply(description)
+    assert again == {"changed": False, "actions": [], "secrets": {}}, again
+    # A changed schedule is an update of that key only.
+    changed = copy.deepcopy(description)
+    changed["prune_jobs"][0]["schedule"] = "daily 05:00"
+    again = apply.Server(runner=fake, ismount=lambda p: p in mounted, environ={}, isdir=lambda p: p in made, mkdir=lambda store, ns: made.append(apply.namespace_path(store, ns))).apply(changed)
+    assert again["actions"] == ["update prune-job main-doku-lab: schedule"]
+    # A token whose secret the store lacks (said explicitly: stored false) is replaced, and its rights granted again
+    # (PBS drops a deleted token's ACL entries); the only deletion there is.
+    lost = dict(description, **identities_for(defaults, {}, pbs_exporter_token_lost=True))
+    again = apply.Server(runner=fake, ismount=lambda p: p in mounted, environ={}, isdir=lambda p: p in made, mkdir=lambda store, ns: made.append(apply.namespace_path(store, ns))).apply(lost)
+    assert [a for a in again["actions"] if "token" in a or "!" in a] == [
+        "delete token doku-lab@pbs!pve (the secret store holds no secret for it; replaced)", "generate token doku-lab@pbs!pve",
+        "delete token metrics@pbs!exporter (the secret store holds no secret for it; replaced)", "generate token metrics@pbs!exporter",
+        "grant DatastoreBackup on /datastore/main/doku-lab to doku-lab@pbs!pve", "grant Audit on / to metrics@pbs!exporter"]
+    assert set(again["secrets"]) == {"PBS_DOKU_LAB_TOKEN_SECRET", "PBS_EXPORTER_TOKEN"}
+    # Never silently: a token without `stored` or `store_as` is refused before anything is generated.
+    for key in ("stored", "store_as"):
+        unsaid = copy.deepcopy(description)
+        del unsaid["tokens"][0][key]
+        try:
+            never = FakePBS()
+            apply.Server(runner=never, ismount=lambda p: True, environ={"PBS_OIDC_CLIENT_KEY": "k"}, isdir=lambda p: False,
+                         mkdir=lambda store, ns: None).apply(unsaid)
+            raise AssertionError(key)
+        except apply.Failure as error:
+            assert "stored: true or false" in str(error) and not never.tokens, error
+    failures_keep_secrets(apply, description)
+    # Refusals: an unmounted datastore path, a datastore elsewhere, a system account, a realm without its key.
+    for broken, message in (
+            (lambda d, s: s.update(ismount=lambda p: False), "not a mounted filesystem"),
+            (lambda d, s: d["datastores"][0].update(path="/mnt/other"), "not a mounted filesystem"),
+            (lambda d, s: d["users"].append({"userid": "root@pam"}), "system accounts"),
+            (lambda d, s: d["openid"][0].update(realm="other"), "PBS_OIDC_CLIENT_KEY")):
+        description_copy = copy.deepcopy(description)
+        server = apply.Server(runner=FakePBS(), ismount=lambda p: p in mounted, environ={}, isdir=lambda p: False, mkdir=lambda store, ns: None)
+        broken(description_copy, server.__dict__)
+        try:
+            server.apply(description_copy)
+            raise AssertionError(message)
+        except apply.Failure as error:
+            assert message in str(error), (message, error)
+    moved = FakePBS()
+    moved.state["datastore"].append({"name": "main", "path": "/srv/elsewhere"})
+    try:
+        apply.Server(runner=moved, ismount=lambda p: True, environ={}, isdir=lambda p: False, mkdir=lambda store, ns: None).apply(description)
+        raise AssertionError("a datastore at another path must be refused")
+    except apply.Failure as error:
+        assert "not /mnt/datastore/main" in str(error)
+    # A reinstalled server finds the chunks of the surviving disk: the datastore is taken over.
+    reused = FakePBS()
+    apply.Server(runner=reused, ismount=lambda p: True, environ={"PBS_OIDC_CLIENT_KEY": "k"},
+                 isdir=lambda p: p.endswith("/.chunks"), mkdir=lambda store, ns: None).apply(description)
+    assert reused.state["datastore"][0]["reuse-datastore"] == "true"
+
+
+def failures_keep_secrets(apply, description):
+    """Whatever fails after a token was generated (a refusal, an unexpected CLI answer), the helper's answer still
+    carries its secret, and main() prints it with failed: true for the role to write before it stops."""
+    fresh = dict(description, tokens=[dict(t, stored=False) for t in description["tokens"]])
+
+    def run_main(fake):
+        server = apply.Server(runner=fake, ismount=lambda p: True, environ={"PBS_OIDC_CLIENT_KEY": "k"},
+                              isdir=lambda p: False, mkdir=lambda store, ns: None)
+        saved = apply.Server, sys.stdin, sys.stdout
+        apply.Server, sys.stdin, sys.stdout = (lambda: server), io.StringIO(json.dumps(fresh)), io.StringIO()
+        try:
+            code = apply.main()
+            return code, json.loads(sys.stdout.getvalue())
+        finally:
+            apply.Server, sys.stdin, sys.stdout = saved
+
+    class GrantFails(FakePBS):  # the token's rights cannot be granted: a Failure after the token exists
+        def __call__(self, argv):
+            if argv[1:3] == ["acl", "update"] and "!" in argv[-1]:
+                raise apply.Failure("acl update: synthetic refusal")
+            return super().__call__(argv)
+
+    class ListBreaks(FakePBS):  # an inferred field is missing: a KeyError, not a Failure
+        def __call__(self, argv):
+            if argv[1:3] == ["acl", "list"] and any(c[1:3] == ["user", "generate-token"] for c in self.calls):
+                self.calls.append(argv)
+                return json.dumps([{"path": "/"}])
+            return super().__call__(argv)
+
+    class OtherField(FakePBS):  # generate-token answers without "value"
+        def __call__(self, argv):
+            out = super().__call__(argv)
+            return out.replace('"value"', '"secret"') if argv[1:3] == ["user", "generate-token"] else out
+
+    for fake, message in ((GrantFails(), "synthetic refusal"), (ListBreaks(), "KeyError")):
+        code, answer = run_main(fake)
+        assert code == 1 and answer["failed"] and message in answer["msg"], answer
+        assert answer["secrets"] == {n: fake.tokens[t] for n, t in (("PBS_DOKU_LAB_TOKEN_SECRET", "doku-lab@pbs!pve"),
+                                                                    ("PBS_EXPORTER_TOKEN", "metrics@pbs!exporter"))}
+    code, answer = run_main(OtherField())
+    assert code == 1 and "no 'value'" in answer["msg"] and "synthetic-secret-0" in answer["secrets"]["PBS_DOKU_LAB_TOKEN_SECRET_UNPARSED"]
+
+
+def coverage():
+    """Every guest of the cluster once: in a job or excluded with a reason; the Windows VMs excluded."""
+    listed = [g for job in JOBS["jobs"] for g in job["guests"]] + JOBS["excluded"]
+    vmids = [g["vmid"] for g in listed]
+    assert len(vmids) == len(set(vmids)) == 30, len(vmids)
+    windows = {g["vmid"] for g in JOBS["excluded"] if g["name"].startswith(("w10-", "w11-"))}
+    assert windows == {501, 502, 700, 701} and sum(g["gib"] for g in JOBS["excluded"] if g["vmid"] in windows) == 788
+    assert all(g.get("reason") for g in JOBS["excluded"]) and all(g.get("why") for job in JOBS["jobs"] for g in job["guests"])
+    daily = {g["vmid"] for g in JOBS["jobs"][0]["guests"]}
+    # Recovery-critical (ADR-020, ADR-015) and management guests every night.
+    assert {100, 308, 309, 354, 355, 361, 362, 363, 370, 371, 372, 373} <= daily and JOBS["jobs"][0]["schedule"] == "01:30"
+    assert {g["vmid"] for g in JOBS["jobs"][1]["guests"]} == {381, 382, 383, 384, 385}, "the media containers"
+    assert round(sum(g["gib"] + g.get("data_gib", 0) for g in JOBS["jobs"][0]["guests"]), 1) == 841.2
+
+
+# Synthetic key material in the shape proxmox-backup-client writes (`key create --kdf none`): not a real key.
+KEY_FP = "ab:" * 31 + "ab"
+KEY_DATA = base64.b64encode(b"synthetic-key-data-32-bytes-long").decode()
+KEY_JSON = json.dumps({"kdf": None, "created": "2026-12-05T10:00:00Z", "modified": "2026-12-05T10:00:00Z",
+                       "data": KEY_DATA, "fingerprint": KEY_FP}, indent=2)
+OTHER_KEY_JSON = KEY_JSON.replace(KEY_FP, "cd:" * 31 + "cd")
+# The right label, other key bytes: what a mangled copy that still parses looks like.
+DAMAGED_KEY_JSON = KEY_JSON.replace(KEY_DATA, base64.b64encode(b"synthetic-key-data-32-bytes-LONG").decode())
+PVESM_SANDBOX = []
+# The fake pvesm: what pve-storage's PVE/CLI/pvesm.pm does with the options this repository passes. encryption-key and
+# master-pubkey are file names (the master key's content is base64-encoded); --password without a value is read from
+# standard input when that is not a terminal (PVE/JSONSchema.pm get_options, PVE/PTY.pm read_password).
+FAKE_PVESM = """import base64, json, os, sys
+args = sys.argv[1:]
+record = {"argv": args, "files": {}}
+verb = args[0]
+name, rest = (args[2], args[3:]) if verb == "add" else (args[1], args[2:])
+assert (verb == "add" and args[1] == "pbs") or verb == "set", args
+record.update(verb=verb, name=name, options={})
+i = 0
+while i < len(rest):
+    option = rest[i][2:]
+    if option == "password" and (i + 1 == len(rest) or rest[i + 1].startswith("--")):
+        assert not sys.stdin.isatty()
+        record["options"]["password"] = sys.stdin.readline().rstrip("\\n")
+        i += 1
+        continue
+    value = rest[i + 1]
+    if option in ("encryption-key", "master-pubkey"):
+        record["files"][option] = value
+        content = open(value, "rb").read()
+        value = base64.b64encode(content).decode() if option == "master-pubkey" else content.decode()
+    record["options"][option] = value
+    i += 2
+with open(os.environ["PVESM_LOG"], "a") as log:
+    log.write(json.dumps(record) + "\\n")
+"""
+
+
+def pvesm_sandbox():
+    if not PVESM_SANDBOX:
+        import atexit
+        import shutil
+        import tempfile
+        directory = Path(tempfile.mkdtemp(prefix="pbs-pvesm-"))
+        atexit.register(shutil.rmtree, directory, True)
+        (directory / "bin").mkdir()
+        (directory / "bin/pvesm").write_text(f"#!{sys.executable}\n" + FAKE_PVESM)
+        (directory / "bin/pvesm").chmod(0o755)
+        PVESM_SANDBOX.append(directory)
+    return PVESM_SANDBOX[0]
+
+
+PUNCTUATION = set("();<>|&")
+
+
+def assert_pvesm_shape(command, verbs=(("pvesm", "add", "pbs"), ("pvesm", "set"))):
+    """The only form of a remote shell command (ADR-024 item 2, review-066 m2): a fixed prelude, one `read` per value,
+    the two fixed file writes, and one pvesm add|set whose words hold no shell operator and no expansion but the two
+    file names. Returns the pvesm words."""
+    parts = command.split("; ")
+    assert parts[:5] == ["set -eu", "umask 077", "d=$(mktemp -d -p /run pbs-pvesm.XXXXXX)", """trap 'rm -rf "$d"' EXIT""",
+                         "trap 'exit 129' HUP INT TERM"], command
+    rest = parts[5:]
+    while rest and rest[0].startswith("IFS= read -r "):
+        assert re.fullmatch(r"IFS= read -r (password|encryption_key|master_pubkey)", rest.pop(0)), command
+    writes = {"""printf '%s\\n' "$encryption_key" > "$d/key.json\"""", """printf '%s' "$master_pubkey" | base64 -d > "$d/master-public.pem\""""}
+    while len(rest) > 1:
+        assert rest.pop(0) in writes, command
+    match = re.fullmatch(r"""printf '%s\\n' "\$password" \| (pvesm [^;\n]*) --password""", rest[0])
+    assert match, command
+    lexer = shlex.shlex(match.group(1), posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    words = list(lexer)
+    assert not [w for w in words if set(w) <= PUNCTUATION], ("a shell operator", words)
+    assert not [w for w in words if "\n" in w or "\r" in w], ("a newline in a word", words)
+    files = {"--encryption-key": "$d/key.json", "--master-pubkey": "$d/master-public.pem"}
+    for i, word in enumerate(words):
+        assert "$" not in word and "`" not in word or (words[i - 1] in files and files[words[i - 1]] == word), ("an expansion", word)
+    assert any(tuple(words[:len(v)]) == v for v in verbs), words
+    return words
+
+
+def run_pvesm(command, stdin):
+    """Runs the remote shell command for real against the fake pvesm: what pvesm received, and the temporary directory
+    removed."""
+    assert_pvesm_shape(command)
+    sandbox = pvesm_sandbox()
+    log = sandbox / "pvesm.log"
+    log.unlink(missing_ok=True)
+    # /run is the node's; here the sandbox stands in for it (the shape above was checked with /run).
+    command = command.replace("mktemp -d -p /run ", f"mktemp -d -p {sandbox} ")
+    result = subprocess.run(["sh", "-c", command], input=stdin, capture_output=True, text=True,
+                            env={"PATH": f"{sandbox / 'bin'}:{os.environ['PATH']}", "PVESM_LOG": str(log), "TMPDIR": str(sandbox)})
+    assert result.returncode == 0, result.stderr
+    (record,) = [json.loads(line) for line in log.read_text().splitlines()]
+    assert not [p for p in sandbox.iterdir() if p.name.startswith("pbs-pvesm.")], "the remote temporary directory is removed"
+    assert all(not Path(f).exists() for f in record["files"].values())
+    return record
+MASTER_B64 = base64.b64encode(b"-----BEGIN PUBLIC KEY-----\nc3ludGhldGlj\n-----END PUBLIC KEY-----\n").decode()
+SECRETS = {"password": "synthetic-token-secret", "encryption-key": KEY_JSON, "master-pubkey": MASTER_B64}
+
+
+class FakeCluster:
+    """ssh to pve-management and to the server: pvesh, pvesm and proxmox-backup-manager cert info, from memory.
+    A storage keeps what Proxmox VE keeps: the key's fingerprint under encryption-key, 1 under master-pubkey."""
+
+    def __init__(self, fingerprint="aa:" * 31 + "aa", cert_info="json"):
+        self.storages, self.jobs, self.backups = [], [], []
+        self.fingerprint, self.calls, self.cert_info = fingerprint, [], cert_info
+        self.pvesm_argv = []
+
+    def __call__(self, host, command, stdin=None):
+        self.calls.append((host, command, stdin))
+        text = command if isinstance(command, str) else " ".join(command)
+        if host == "192.168.0.15":
+            if command == ["proxmox-backup-manager", "cert", "info", "--output-format", "json"]:
+                if self.cert_info == "missing":
+                    raise PROXMOX.Failure("192.168.0.15: proxmox-backup-manager cert info…: unknown option")
+                if self.cert_info == "text":
+                    return f"Subject: CN=pbs\nFingerprint (sha256): {self.fingerprint}\n"
+                return json.dumps({"fingerprint": self.fingerprint})
+            assert command == ["openssl", "x509", "-in", "/etc/proxmox-backup/proxy.pem", "-noout", "-fingerprint", "-sha256"], command
+            return f"sha256 Fingerprint={self.fingerprint.upper()}\n"
+        assert host == "192.168.0.10"
+        if text.startswith("pvesh get /storage"):
+            return json.dumps(self.storages)
+        if text.startswith("pvesh get /cluster/backup"):
+            return json.dumps(self.jobs)
+        if text.startswith("pvesh get /nodes/pve-lab/storage/pbs-restore-test/content"):
+            return json.dumps(self.backups)
+        if text.startswith("pvesh get /nodes/pve-lab/storage/pbs/content"):
+            return json.dumps(getattr(self, "main_backups", []))
+        if isinstance(command, str):
+            # The sensitive values: on standard input, then files and a piped password on pve-management; run for real
+            # against a fake pvesm, which also sees its own arguments.
+            received = run_pvesm(command, stdin)
+            self.pvesm_argv.append(received["argv"])
+            options = dict(received["options"])
+            if "encryption-key" in options:
+                options["_key"] = options["encryption-key"].strip()
+                options["encryption-key"] = json.loads(options["_key"])["fingerprint"]
+            if "master-pubkey" in options:
+                options["_master"], options["master-pubkey"] = options["master-pubkey"], 1
+            if received["verb"] == "add":
+                self.storages.append({"storage": received["name"], "type": "pbs", **options})
+            else:
+                next(s for s in self.storages if s["storage"] == received["name"]).update(options)
+            return ""
+        if text.startswith("pvesh create /cluster/backup"):
+            self.jobs.append(dict(zip([w[2:] for w in command[3::2]], command[4::2])))
+            return ""
+        if text.startswith("pvesh set /cluster/backup/"):
+            return ""
+        raise AssertionError(f"unexpected command {text}")
+
+
+def verified_record(path, fingerprint=KEY_FP, drill=True, copies=("phase", "bundle"), data_match=True, paper=False,
+                    companion=True, jobs_created_at=None):
+    entry = {"copies": {c: {"at": "2026-12-05T12:00:00Z", "data_match": data_match} for c in copies},
+             "master_key_checks": {**({"companion": {"at": "2026-12-05T12:00:00Z"}} if companion else {}),
+                                   **({"paper": {"at": "2026-12-06"}} if paper else {})}}
+    if drill:
+        entry["restore_drill"] = {"source": 901}
+    if jobs_created_at:
+        entry["jobs_created_at"] = jobs_created_at
+    path.write_text(json.dumps({"keys": {fingerprint: entry, "ef:" * 31 + "ef": {"restore_drill": {"source": 902}}}}))
+
+
+def assert_allowed_on_cluster(command):
+    if isinstance(command, str):
+        assert_pvesm_shape(command)
+        return
+    assert all(isinstance(w, str) for w in command) and len(command) >= 3, command
+    allowed = (command[:2] == ["pvesh", "get"] and re.fullmatch(r"(/[A-Za-z0-9_.-]+)+", command[2]) and ".." not in command[2]
+               or command[:3] == ["pvesh", "create", "/cluster/backup"]
+               or command[:2] == ["pvesh", "set"] and re.fullmatch(r"/cluster/backup/[A-Za-z0-9_-]+", command[2]))
+    assert allowed, f"not an allowed command on the cluster: {command}"
+
+
+def expect_failure(module, call, *words):
+    try:
+        call()
+    except module.Failure as error:
+        assert all(w in str(error) for w in words), (words, str(error))
+        return str(error)
+    raise AssertionError(f"accepted, expected a refusal naming {words}")
+
+
+def proxmox(tmp):
+    global PROXMOX
+    module = PROXMOX = load("pbs_proxmox", "scripts/pbs-proxmox.py")
+    document = module.load()
+    client = document["_client"]
+    assert client["hosts"][0] == "192.168.0.10" and module.username(client) == "doku-lab@pbs!pve"
+    record = tmp / "key-copies-verified.json"
+    same = lambda host: "AA:" * 31 + "AA"
+    original = tmp / "keys/master-private.pem"
+    cluster_for = lambda fake, **kw: module.Cluster("192.168.0.10", document, runner=fake, fingerprint=kw.pop("presented", same),
+                                                    verified=record, master_original=original, **{"secrets": dict(SECRETS), **kw})
+    fake = FakeCluster()
+    cluster = cluster_for(fake)
+    changes = cluster.plan()
+    # Encrypted from the first backup: the storages are created with the key and the master public key; the jobs wait.
+    assert [(kind, name, sensitive) for kind, name, _, sensitive in changes] == [
+        ("storage-create", "pbs", ("password", "encryption-key", "master-pubkey")),
+        ("storage-create", "pbs-restore-test", ("password", "encryption-key", "master-pubkey"))]
+    assert [name for _, name, _, _ in cluster.held] == ["pbs-recovery-daily", "pbs-media-daily", "pbs-k3s-weekly"]
+    assert "job pbs-recovery-daily: to create (01:30, 17 guests): held until the key's recovery is verified (no record of the key's recovery)" in cluster.lines
+    assert f"storage pbs: to create on 192.168.0.15 (main, namespace doku-lab), to encrypt with {KEY_FP}, master public key to write" in cluster.lines
+    # Nothing is written without every sensitive value; each refusal names the store's name for it.
+    for missing, name in (("password", "PBS_DOKU_LAB_TOKEN_SECRET"), ("encryption-key", "PBS_DOKU_LAB_ENCRYPTION_KEY"),
+                          ("master-pubkey", "PBS_MASTER_PUBKEY")):
+        lacking = cluster_for(fake, secrets=dict(SECRETS, **{missing: ""}))
+        lacking.plan()
+        expect_failure(module, lacking.apply, name, "nothing applied")
+    assert not [c for _, c, _ in fake.calls if "pvesm" in str(c)]
+    cluster.apply()
+    (main_storage,) = [s for s in fake.storages if s["storage"] == "pbs"]
+    (test,) = [s for s in fake.storages if s["storage"] == "pbs-restore-test"]
+    assert main_storage["namespace"] == "doku-lab" and main_storage["username"] == "doku-lab@pbs!pve"
+    assert test["namespace"] == "doku-lab/restore-test" and test["nodes"] == "pve-lab" and test["namespace"].startswith(main_storage["namespace"] + "/")
+    for storage in (main_storage, test):
+        assert storage["encryption-key"] == KEY_FP and storage["master-pubkey"] == 1 and storage["_master"] == MASTER_B64
+        assert json.loads(storage["_key"]) == json.loads(KEY_JSON) and "\n" not in storage["_key"], "the key file as one line"
+        assert storage["password"] == "synthetic-token-secret" and storage["prune-backups"] == "keep-all=1"
+        assert storage["fingerprint"] == "aa:" * 31 + "aa"
+    commands = [c for _, c, _ in fake.calls if "pvesm" in str(c)]
+    assert len(commands) == 2 and not [c for c in commands if "synthetic" in c or "c3ludGhldGlj" in c], "secrets on stdin only"
+    # Nor on pvesm's command line on the host, where /proc/<pid>/cmdline is readable by every local account (m5).
+    assert len(fake.pvesm_argv) == 2 and not [a for a in fake.pvesm_argv if "synthetic" in " ".join(a) or "c3ludGhldGlj" in " ".join(a)]
+    assert fake.pvesm_argv[0][-1] == "--password", "the password option last, without a value: read from standard input"
+    assert not fake.jobs, "no job before the key's recovery is verified"
+    # Every command run on the cluster is exactly one of the allowed forms (ADR-024 item 2): pvesh get; pvesh create
+    # /cluster/backup; pvesh set /cluster/backup/<id>; the pvesm add pbs|set shell command, matched whole.
+    for host, command, _ in fake.calls:
+        if host == "192.168.0.10":
+            assert_allowed_on_cluster(command)
+    for bad in (["pvesh", "set", "/cluster/backup/x/../../access"], ["pvesh", "create", "/access/users"], ["pvesh", "delete", "/storage/pbs"],
+                ["pvesm", "remove", "pbs"], "x; " + commands[0], commands[0] + "; pvesm remove pbs", commands[0].replace("--password", "--password; id"),
+                commands[0].replace("pvesm add pbs pbs", "pvesm add pbs pbs $(id)"),
+                # A newline is a command separator to the shell: neither between words nor inside a quoted word.
+                commands[0].replace("pvesm add pbs pbs", "pvesm add pbs pbs\nid"),
+                commands[0].replace("pvesm add pbs pbs", "pvesm add pbs pbs --content 'backup\nid'"),
+                commands[0].replace("trap 'exit 129' HUP INT TERM; ", "")):
+        try:
+            assert_allowed_on_cluster(bad)
+        except AssertionError:
+            continue
+        raise AssertionError(f"the allow-list accepted {bad}")
+    # The record of pbs-restore-test and pbs-key-check releases the jobs, and only when complete and for this key.
+    for partial, why in ((dict(drill=False), "no restore with the key recovered"), (dict(copies=("phase",)), "copies not verified: bundle"),
+                         (dict(data_match=False), "copies not verified: phase, bundle"),
+                         (dict(fingerprint="cd:" * 31 + "cd"), f"no record for key {KEY_FP}")):
+        verified_record(record, **partial)
+        held = cluster_for(fake)
+        assert held.plan() == [] and len(held.held) == 3 and any(why in line for line in held.lines), (partial, held.lines)
+    # The original master private key still on the workstation (backed up nightly): held.
+    verified_record(record)
+    original.parent.mkdir()
+    original.write_text("synthetic")
+    held = cluster_for(fake)
+    assert held.plan() == [] and len(held.held) == 3 and any("master-private.pem is still in .local/pbs/keys" in l for l in held.lines)
+    original.unlink()
+    # The two storages with different keys (the key not in the environment, so not compared): held, both named.
+    split = FakeCluster()
+    split.storages = copy.deepcopy(fake.storages)
+    split.storages[1]["encryption-key"] = "cd:" * 31 + "cd"
+    held = cluster_for(split, secrets=dict(SECRETS, **{"encryption-key": ""}))
+    assert held.plan() == [] and any("the storages hold different keys" in l and "pbs-restore-test cd:" in l for l in held.lines), held.lines
+    # Only a check with the companion file's master key counts (a self-declared one cannot stand in for it).
+    verified_record(record, companion=False)
+    held = cluster_for(fake)
+    assert held.plan() == [] and any("no check with the companion file's master key" in line for line in held.lines)
+    verified_record(record)
+    released = cluster_for(fake)
+    assert [kind for kind, *_ in released.plan()] == ["job-create"] * 3 and released.held == []
+    assert any("paper copy of the master key: NOT verified yet; job changes are held 7 days after the first job" in line for line in released.lines)
+    # The paper copy unchecked: job changes held 7 days after the first job (plan and apply exit 3), or from the start
+    # with PBS_PAPER_GATE=yes; before the 7 days the plan names the date.
+    import datetime
+    at = lambda text: (lambda: datetime.datetime.fromisoformat(text))
+    verified_record(record, jobs_created_at="2026-12-06T02:00:00Z")
+    early = cluster_for(fake, now=at("2026-12-10T00:00:00+00:00"))
+    assert len(early.plan()) == 3 and not early.paper_hold and any("held from 2026-12-13" in line for line in early.lines)
+    late = cluster_for(fake, now=at("2026-12-13T03:00:00+00:00"))
+    assert late.plan() == [] and late.paper_hold and len(late.held) == 3
+    assert any(line.startswith("HOLD: the paper copy of the master key is still not verified 7 days after the first job") for line in late.lines)
+    verified_record(record)
+    gated = cluster_for(fake, paper_gate=True)
+    assert gated.plan() == [] and any("PBS_PAPER_GATE=yes" in line for line in gated.lines) and not gated.paper_hold
+    verified_record(record, paper=True, jobs_created_at="2026-11-01T00:00:00Z")
+    checked = cluster_for(fake, paper_gate=True)
+    assert len(checked.plan()) == 3 and not any("paper copy" in line for line in checked.lines)
+    verified_record(record, paper=True)
+    released.apply()
+    first = json.loads(record.read_text())["keys"][KEY_FP]["jobs_created_at"]
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", first), "the first job's date is recorded once"
+    released.record_first_jobs()
+    assert json.loads(record.read_text())["keys"][KEY_FP]["jobs_created_at"] == first
+    jobs = {j["id"]: j for j in fake.jobs}
+    assert jobs["pbs-recovery-daily"]["vmid"].split(",")[0] == "100" and jobs["pbs-k3s-weekly"]["schedule"] == "sun 02:30"
+    assert all(j["storage"] == "pbs" and j["notification-mode"] == "notification-system" for j in jobs.values())
+    assert "501" not in ",".join(j["vmid"] for j in jobs.values()).split(","), "the Windows VMs are not backed up"
+    # During the paper hold, PBS_PAPER_HOLD_OVERRIDE lets job updates through (a safety fix), never creates; the reason
+    # and the date are recorded in the key's entry.
+    verified_record(record, jobs_created_at="2026-11-01T00:00:00Z")
+    saved = [dict(j) for j in fake.jobs]
+    fake.jobs[0]["schedule"] = "05:00"
+    fake.jobs.pop()
+    held_all = cluster_for(fake)
+    assert held_all.plan() == [] and held_all.paper_hold and sorted(k for k, *_ in held_all.held) == ["job-create", "job-update"]
+    reason = "pbs-recovery-daily: drop a destroyed guest"
+    overriding = cluster_for(fake, paper_override=reason, now=at("2026-12-20T09:00:00+00:00"))
+    changes = overriding.plan()
+    assert [(k, n) for k, n, *_ in changes] == [("job-update", "pbs-recovery-daily")] and [k for k, *_ in overriding.held] == ["job-create"]
+    assert any(line.endswith(f"paper hold overridden ({reason})") for line in overriding.lines)
+    with contextlib.redirect_stdout(io.StringIO()) as printed:
+        overriding.apply()
+    assert "paper hold overridden for pbs-recovery-daily" in printed.getvalue()
+    entry = json.loads(record.read_text())["keys"][KEY_FP]
+    assert entry["paper_hold_overrides"] == [{"at": "2026-12-20T09:00:00Z", "reason": reason, "jobs": ["pbs-recovery-daily"]}]
+    assert entry["jobs_created_at"] == "2026-11-01T00:00:00Z", "kept"
+    assert module.override_reason(None) is None and module.override_reason("  ") is None and module.override_reason(" x ") == "x"
+    for bad in ("two\nlines", "x" * 201):
+        expect_failure(module, lambda: module.override_reason(bad), "PBS_PAPER_HOLD_OVERRIDE")
+    # The record is written atomically: no temporary file is left beside it.
+    assert [p.name for p in record.parent.iterdir() if p.name.startswith(f".{record.name}.")] == []
+    before = record.read_text()
+    try:
+        module.write_json(record, {"unserializable": object()})
+    except TypeError:
+        pass
+    assert record.read_text() == before, "a failed write leaves the record whole"
+    assert [p.name for p in record.parent.iterdir() if p.name.startswith(f".{record.name}.")] == [], "and no temporary file"
+    fake.jobs[:] = saved
+    verified_record(record, paper=True)
+    # Applied: the next plan is empty; a job of the cluster not in the file is left alone; the key is not needed to plan.
+    fake.jobs.append({"id": "operator-own", "schedule": "sat 12:00"})
+    again = cluster_for(fake, presented=lambda host: "aa:" * 31 + "aa", secrets=dict(SECRETS, **{"encryption-key": ""}))
+    assert again.plan() == [] and "job operator-own: on the cluster without an entry here (left alone)" in again.lines
+    assert f"storage pbs: no change, encryption key {KEY_FP} (not compared: PBS_DOKU_LAB_ENCRYPTION_KEY is not in the environment)" in again.lines
+    # A drifted job is updated, never recreated.
+    fake.jobs[0]["schedule"] = "02:00"
+    assert cluster_for(fake).plan() == [("job-update", "pbs-recovery-daily", {"schedule": "01:30"}, ())]
+    fake.jobs[0]["schedule"] = "01:30"
+    # Another key in the store than on the cluster: refused, the cluster's backups would lose their key.
+    expect_failure(module, cluster_for(fake, secrets=dict(SECRETS, **{"encryption-key": OTHER_KEY_JSON})).plan, "another key", "refused")
+    # A storage made before encryption gets the key and the master key, and its jobs wait again for the record.
+    plain = FakeCluster()
+    plain.storages = [{k: v for k, v in s.items() if k not in ("encryption-key", "master-pubkey", "_key", "_master")} for s in fake.storages]
+    record.unlink()
+    upgrade = cluster_for(plain)
+    assert [(k, n, s) for k, n, _, s in upgrade.plan()] == [("storage-update", "pbs", ("password", "encryption-key", "master-pubkey")),
+                                                           ("storage-update", "pbs-restore-test", ("password", "encryption-key", "master-pubkey"))]
+    assert f"storage pbs: to encrypt with {KEY_FP}, master public key to write, token secret to write" in upgrade.lines
+    upgrade.apply()
+    assert all(s["encryption-key"] == KEY_FP and s["master-pubkey"] == 1 for s in plain.storages)
+    # Refusals: a certificate on the network that is not the server's own; a storage of that name of another type.
+    expect_failure(module, cluster_for(FakeCluster(), presented=lambda host: "bb:" * 31 + "bb").plan, "not the server's own")
+    other = FakeCluster()
+    other.storages.append({"storage": "pbs", "type": "nfs"})
+    expect_failure(module, cluster_for(other).plan, "not a Proxmox Backup Server storage")
+    # The certificate read with openssl when cert info has no JSON form (or no such command): same check, same refusal.
+    for form in ("text", "missing"):
+        for presented, accepted in (("aa:" * 31 + "aa", True), ("bb:" * 31 + "bb", False)):
+            cluster = cluster_for(FakeCluster(cert_info=form), presented=lambda host: presented)
+            try:
+                cluster.plan()
+                assert accepted, form
+            except module.Failure as error:
+                assert not accepted and "not the server's own" in str(error), (form, error)
+    # A storage of that name pointing at another server, datastore, user or namespace is refused, never repointed.
+    for key, value in (("server", "192.168.0.99"), ("username", "root@pam"), ("datastore", "old"), ("namespace", "")):
+        elsewhere = FakeCluster()
+        elsewhere.storages.append(dict(fake.storages[0], **{key: value}))
+        expect_failure(module, cluster_for(elsewhere).plan, "points elsewhere", key)
+    # A rebuilt server (new certificate): the storages are updated with the fingerprint and the token secret, which
+    # travels on standard input; the key is not sent again (the storage has it).
+    rebuilt = FakeCluster(fingerprint="cc:" * 31 + "cc")
+    rebuilt.storages, rebuilt.jobs = copy.deepcopy(fake.storages), copy.deepcopy(fake.jobs)
+    verified_record(record)
+    cluster = cluster_for(rebuilt, presented=lambda host: "cc:" * 31 + "cc", secrets=dict(SECRETS, password="new-synthetic-secret"))
+    assert [(k, n, o, s) for k, n, o, s in cluster.plan()] == [("storage-update", "pbs", {"fingerprint": "cc:" * 31 + "cc"}, ("password",)),
+                                                              ("storage-update", "pbs-restore-test", {"fingerprint": "cc:" * 31 + "cc"}, ("password",))]
+    assert "storage pbs: to update fingerprint, token secret to write" in cluster.lines
+    cluster.apply()
+    assert all(s["password"] == "new-synthetic-secret" and s["fingerprint"] == "cc:" * 31 + "cc" for s in rebuilt.storages)
+    assert not [c for _, c, _ in rebuilt.calls if "new-synthetic-secret" in str(c)], "the secret never on a command line here"
+    # After pbs-configure replaced the token, only the secret differs: PBS_PROXMOX_SET_PASSWORD writes it.
+    assert cluster_for(rebuilt, presented=lambda host: "cc:" * 31 + "cc").plan() == []
+    forced = cluster_for(rebuilt, presented=lambda host: "cc:" * 31 + "cc", set_password=True, secrets=dict(SECRETS, password="third-synthetic-secret"))
+    assert forced.plan() == [("storage-update", "pbs", {}, ("password",)), ("storage-update", "pbs-restore-test", {}, ("password",))]
+    forced.apply()
+    assert all(s["password"] == "third-synthetic-secret" for s in rebuilt.storages)
+    # Values pbs-configure / pbs-keys could not store yet are newer than the environment's; the file is read as data.
+    newer = tmp / "new-secrets.env"
+    newer.write_text("PBS_DOKU_LAB_TOKEN_SECRET=from-file\n$(touch /tmp/never)=x\nnot a line\n")
+    picked = module.secrets_for(client, document["_encryption"], {"PBS_DOKU_LAB_TOKEN_SECRET": "from-env", "PBS_MASTER_PUBKEY": "m"}, newer)
+    assert picked == {"password": "from-file", "encryption-key": "", "master-pubkey": "m"}
+    # The key's bytes, not its label: a KDF-protected key, short key data or data that is not base64 are refused.
+    assert module.key_material(KEY_JSON) == (KEY_FP, b"synthetic-key-data-32-bytes-long")
+    for broken, words in ((KEY_JSON.replace('"kdf": null', '"kdf": "scrypt"'), "KDF"), (KEY_JSON.replace(KEY_DATA, "c2hvcnQ="), "5 bytes"),
+                          (KEY_JSON.replace(KEY_DATA, "not base64!"), "not base64")):
+        expect_failure(module, lambda: module.key_material(broken), words)
+    # The read-only plan with the automation token: it checks its privileges first and names what is missing, and runs
+    # nothing over SSH (nothing as root, not even on the server).
+    class FakeApi:
+        def __init__(self, privileges):
+            self.privileges, self.paths = privileges, []
+
+        def get(self, api_path, **params):
+            path = api_path
+            self.paths.append((path, params))
+            if path == "/access/permissions":
+                return {params["path"]: {p: 1 for p in self.privileges.get(params["path"], [])}}
+            return json.loads(fake(("192.168.0.10"), ["pvesh", "get", path, "--output-format", "json"]))
+
+    full = {"/": ["Sys.Audit"], "/storage/pbs": ["Datastore.Audit"], "/storage/pbs-restore-test": ["Datastore.Audit"]}
+    assert module.required_privileges(document) == full
+    no_ssh = lambda host, command, stdin=None: (_ for _ in ()).throw(AssertionError(f"ssh in API mode: {command}"))
+    for lacking, words in (("/", ("Sys.Audit on /",)), ("/storage/pbs", ("Datastore.Audit on /storage/pbs",))):
+        api = FakeApi({k: v for k, v in full.items() if k != lacking})
+        expect_failure(module, module.Cluster("192.168.0.10", document, runner=no_ssh, fingerprint=same, api=api, verified=record).plan, *words)
+    api = FakeApi(full)
+    read_only = module.Cluster("192.168.0.10", document, runner=no_ssh, fingerprint=lambda host: "aa:" * 31 + "aa", api=api,
+                               verified=record, secrets=dict(SECRETS))
+    assert read_only.plan() == [] and any("compared with what port 8007 presents only" in line for line in read_only.lines)
+    assert {p for p, _ in api.paths} == {"/access/permissions", "/storage", "/cluster/backup"}
+    # Only the client's hosts; apply never with --api; the gate first.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PBS_")}
+    for argv, extra, message in ((["apply"], {"PBS_PROXMOX_APPROVED": "yes", "PBS_PROXMOX_HOST": "192.168.0.99"}, "not one of the hosts"),
+                                 (["apply", "--api"], {"PBS_PROXMOX_APPROVED": "yes"}, "--api is read-only"),
+                                 (["plan", "--api"], {"PROXMOX_VE_ENDPOINT": ""}, "PROXMOX_VE_ENDPOINT")):
+        result = subprocess.run([sys.executable, str(ROOT / "scripts/pbs-proxmox.py"), *argv], capture_output=True, text=True,
+                                env={**{k: v for k, v in env.items() if k != "PROXMOX_VE_API_TOKEN"}, **extra})
+        assert result.returncode == 1 and message in result.stderr, (argv, result.stderr)
+    source = (ROOT / "scripts/pbs-proxmox.py").read_text()
+    assert not re.search(r"pvesm (remove|delete)|pvesh delete|qm destroy|notifications", source), "never removes; no notification objects"
+
+
+def keys(tmp):
+    """scripts/pbs-keys.py on a fake container: what is created, where it goes, the recovery check and its record."""
+    module = load("pbs_keys", "scripts/pbs-keys.py")
+    calls = []
+
+    def container(settings, lines, workdir, env_names=(), interactive=None, recovered=KEY_JSON):
+        script = " && ".join(lines)
+        calls.append((script, env_names, interactive, {n: os.environ.get(n) for n in env_names}))
+        assert "PBS_PASSWORD" not in script and "synthetic" not in script, "values pass by name, never in the command"
+        if "key create --kdf none /work/encryption-key.json" in script:
+            (workdir / "encryption-key.json").write_text(KEY_JSON)
+        if "key create-master-key" in script:
+            assert interactive is True, "the master passphrase is typed"
+            (workdir / "master-public.pem").write_text("-----BEGIN PUBLIC KEY-----\nsynthetic\n-----END PUBLIC KEY-----\n")
+            (workdir / "master-private.pem").write_text("-----BEGIN ENCRYPTED PRIVATE KEY-----\nsynthetic\n-----END ENCRYPTED PRIVATE KEY-----\n")
+            assert "key paperkey /work/master-private.pem --output-format text > /work/master-paperkey.txt" in script
+            (workdir / "master-paperkey.txt").write_text("paper\n")
+        if "import-with-master-key" in script:
+            assert "--master-keyfile /work/master-private.pem --encrypted-keyfile /work/rsa-encrypted.key --kdf none" in script
+            assert 'restore "$PBS_SNAPSHOT" rsa-encrypted.key' in script and (workdir / "master-private.pem").is_file()
+            (workdir / "recovered.json").write_text(container.recovered)
+        return 0
+    container.recovered = KEY_JSON
+    works = []
+
+    def work():
+        path = tmp / f"work-{len(works)}"
+        path.mkdir()
+        works.append(path)
+        return path
+
+    store = tmp / "secret-store"
+
+    def keys_for(environ, **kw):
+        return module.Keys(settings=SETTINGS, runner=container, environ=environ, keys=tmp / "keys", new_keys=tmp / "new-keys.env",
+                           record=tmp / "record.json", now=lambda: "2026-12-05T12:00:00Z", work=work, store_file=store, **kw)
+
+    # create: the key and the master key pair; the store gets the key and the public half, the private half and its
+    # paper copy stay in .local/pbs/keys (0600); the working directory is removed.
+    assert keys_for({}).create() == 0
+    stored = PROXMOX.read_env_file(tmp / "new-keys.env")
+    assert set(stored) == {"PBS_DOKU_LAB_ENCRYPTION_KEY", "PBS_MASTER_PUBKEY"} and PROXMOX.key_fingerprint(stored["PBS_DOKU_LAB_ENCRYPTION_KEY"]) == KEY_FP
+    assert base64.b64decode(stored["PBS_MASTER_PUBKEY"]).startswith(b"-----BEGIN PUBLIC KEY-----")
+    assert "PRIVATE" not in (tmp / "new-keys.env").read_text(), "the master private key never goes to the store"
+    assert sorted(p.name for p in (tmp / "keys").iterdir()) == ["master-paperkey.txt", "master-private.pem", "master-public.pem"]
+    assert all(oct(p.stat().st_mode & 0o777) == "0o600" for p in (tmp / "keys").iterdir())
+    assert not any(p.exists() for p in works), "the working directory is removed"
+    expect_failure(module, keys_for({}).create, "not stored yet", "nothing created")
+    (tmp / "new-keys.env").unlink()
+    # Never a second master key while one exists; a second client gets only its key; nothing when the store has both.
+    expect_failure(module, keys_for({}).create, "master-private.pem exists", "nothing created")
+    calls.clear()
+    assert keys_for({"PBS_MASTER_PUBKEY": "m"}).create() == 0 and "create-master-key" not in calls[0][0]
+    assert set(PROXMOX.read_env_file(tmp / "new-keys.env")) == {"PBS_DOKU_LAB_ENCRYPTION_KEY"}
+    (tmp / "new-keys.env").unlink()
+    calls.clear()
+    assert keys_for({"PBS_MASTER_PUBKEY": "m", "PBS_DOKU_LAB_ENCRYPTION_KEY": KEY_JSON}).create() == 0 and not calls
+    # check: the key recovered with the master key from the restore test's newest backup equals the storage's and the
+    # copy's; each copy is recorded; a difference records nothing.
+    document = PROXMOX.load()
+    fake = FakeCluster()
+    fake.storages = [{"storage": "pbs-restore-test", "type": "pbs", "server": "192.168.0.15", "datastore": "main",
+                      "username": "doku-lab@pbs!pve", "namespace": "doku-lab/restore-test", "fingerprint": "aa:" * 31 + "aa",
+                      "encryption-key": KEY_FP, "master-pubkey": 1}]
+    fake.backups = [{"volid": "pbs-restore-test:backup/vm/901/2026-12-05T10:00:00Z", "content": "backup", "ctime": 2},
+                    {"volid": "pbs-restore-test:backup/vm/901/2026-12-04T10:00:00Z", "content": "backup", "ctime": 1}]
+    fake.storages.append(dict(fake.storages[0], storage="pbs", namespace="doku-lab"))
+    cluster = PROXMOX.Cluster("192.168.0.10", document, runner=fake)
+    # The original master key in .local/pbs/keys is refused (also through a link to it): a recovery copy is exercised.
+    original = tmp / "keys/master-private.pem"
+    (tmp / "recovery").mkdir()
+    master = tmp / "recovery/master-private.pem"
+    master.write_text(original.read_text())
+    (tmp / "recovery/link.pem").symlink_to(original)
+    environ = {"PBS_DOKU_LAB_TOKEN_SECRET": "synthetic-token-secret", "PBS_DOKU_LAB_ENCRYPTION_KEY": KEY_JSON}
+    store.write_text("phase\n")
+    for given in (original, tmp / "recovery/link.pem", tmp / "keys/../keys/master-private.pem"):
+        expect_failure(module, lambda: keys_for(environ).check(cluster, "phase", given, "companion"), "the original master key")
+    expect_failure(module, lambda: keys_for(environ).check(cluster, "phase", tmp / "absent.pem", "companion"), "no master private key")
+    expect_failure(module, lambda: keys_for({"PBS_DOKU_LAB_ENCRYPTION_KEY": KEY_JSON}).check(cluster, "phase", master, "companion"), "PBS_DOKU_LAB_TOKEN_SECRET")
+    # The copy's label must be the active store's (.local/secret-store): bundle only with the recovery store selected.
+    for word, copy_label in (("phase", "bundle"), ("recovery", "phase"), ("", "phase"), ("infisical", "bundle")):
+        store.write_text(word + "\n")
+        expect_failure(module, lambda: keys_for(environ).check(cluster, copy_label, master, "companion"), "the active store")
+    # As scripts/secrets.py: SECRET_STORE in the environment first, the file only without it.
+    store.write_text("phase\n")
+    error = expect_failure(module, lambda: keys_for(dict(environ, SECRET_STORE="recovery")).check(cluster, "phase", master, "companion"),
+                           "the active store is 'recovery'", "SECRET_STORE in the environment")
+    assert module.active_store(store, {"SECRET_STORE": "recovery"}) == "recovery" and module.active_store(store, {"SECRET_STORE": ""}) == "phase"
+    assert module.active_store(store, {}) == "phase"
+    calls.clear()
+    assert keys_for(environ).check(cluster, "phase", master, "companion") == 0
+    script, names, _, values = calls[0]
+    assert set(names) == {"PBS_PASSWORD", "PBS_FINGERPRINT", "PBS_REPOSITORY", "PBS_NS", "PBS_SNAPSHOT"}
+    assert values["PBS_SNAPSHOT"] == "vm/901/2026-12-05T10:00:00Z" and values["PBS_NS"] == "doku-lab/restore-test", "the newest backup"
+    assert values["PBS_REPOSITORY"] == "doku-lab@pbs!pve@192.168.0.15:main" and values["PBS_PASSWORD"] == "synthetic-token-secret"
+    assert "PBS_PASSWORD" not in os.environ or os.environ["PBS_PASSWORD"] != "synthetic-token-secret", "restored after the run"
+    store.write_text("recovery\n")
+    keys_for(environ).check(cluster, "bundle", master, "paper")
+    entry = json.loads((tmp / "record.json").read_text())["keys"][KEY_FP]
+    assert set(entry["copies"]) == {"phase", "bundle"} and all(c["data_match"] is True for c in entry["copies"].values())
+    assert set(entry["master_key_checks"]) == {"companion", "paper"}
+    # Optional once a job has run: the same check against the newest backup of the client's storage (namespace doku-lab).
+    store.write_text("phase\n")
+    expect_failure(module, lambda: keys_for(environ).check(cluster, "phase", master, "companion", "pbs"), "no backup on pbs", "first job")
+    expect_failure(module, lambda: keys_for(environ).check(cluster, "phase", master, "companion", "local"), "--from-storage")
+    fake.main_backups = [{"volid": "pbs:backup/vm/100/2026-12-07T01:30:00Z", "content": "backup", "ctime": 2},
+                         {"volid": "pbs:backup/ct/300/2026-12-06T01:30:00Z", "content": "backup", "ctime": 1}]
+    calls.clear()
+    assert keys_for(environ).check(cluster, "phase", master, "companion", "pbs") == 0
+    values = calls[0][3]
+    assert values["PBS_SNAPSHOT"] == "vm/100/2026-12-07T01:30:00Z" and values["PBS_NS"] == "doku-lab", "the client's namespace"
+    entry = json.loads((tmp / "record.json").read_text())["keys"][KEY_FP]
+    assert entry["master_key_checks"]["companion"]["storage"] == "pbs" and entry["copies"]["bundle"]["storage"] == "pbs-restore-test"
+    store.write_text("recovery\n")
+    before = (tmp / "record.json").read_text()
+    # A recovered key with another label, a copy with another label, a copy with the right label and other key bytes
+    # (damaged): refused, nothing recorded.
+    container.recovered = OTHER_KEY_JSON
+    expect_failure(module, lambda: keys_for(environ).check(cluster, "bundle", master, "companion"), "fingerprints differ")
+    container.recovered = KEY_JSON
+    expect_failure(module, lambda: keys_for(dict(environ, PBS_DOKU_LAB_ENCRYPTION_KEY=OTHER_KEY_JSON)).check(cluster, "bundle", master, "companion"), "fingerprints differ")
+    expect_failure(module, lambda: keys_for(dict(environ, PBS_DOKU_LAB_ENCRYPTION_KEY=DAMAGED_KEY_JSON)).check(cluster, "bundle", master, "companion"),
+                   "not the same key data", "damaged")
+    container.recovered = DAMAGED_KEY_JSON
+    expect_failure(module, lambda: keys_for(environ).check(cluster, "bundle", master, "companion"), "not the same key data")
+    container.recovered = KEY_JSON
+    # The cluster's two storages with different keys: refused.
+    fake.storages[1]["encryption-key"] = "cd:" * 31 + "cd"
+    expect_failure(module, lambda: keys_for(environ).check(cluster, "bundle", master, "companion"), "fingerprints differ")
+    fake.storages[1]["encryption-key"] = KEY_FP
+    assert (tmp / "record.json").read_text() == before, "a failed check records nothing"
+    # The record is keyed by the key's fingerprint: another key's entry never resets this one.
+    keys_for(environ).write_record("cd:" * 31 + "cd", restore_drill={"source": 901})
+    keys = json.loads((tmp / "record.json").read_text())["keys"]
+    assert keys["cd:" * 31 + "cd"] == {"restore_drill": {"source": 901}} and keys[KEY_FP] == entry
+    # Working directories left by a killed run (its process gone) are removed; a live run's are not.
+    (tmp / "sweep").mkdir()
+    dead, alive = tmp / "sweep/pbs-work-999999999-x", tmp / f"sweep/pbs-work-{os.getpid()}-y"
+    dead.mkdir()
+    alive.mkdir()
+    (dead / "recovered.json").write_text("synthetic")
+    assert module.sweep([tmp / "sweep"]) == [dead] and alive.is_dir() and not dead.exists()
+    # forget-check: the cluster's token asks PBS to forget the newest restore-test snapshot; only a 403 passes.
+    def forgetting(answer):
+        def run(settings, lines, workdir, env_names=(), interactive=None):
+            script = " && ".join(lines)
+            assert 'snapshot forget "$PBS_SNAPSHOT" --ns "$PBS_NS"' in script and "synthetic" not in script
+            assert os.environ["PBS_SNAPSHOT"] == "vm/901/2026-12-05T10:00:00Z" and os.environ["PBS_NS"] == "doku-lab/restore-test"
+            (workdir / "result").write_text(answer[0] + "\n")
+            (workdir / "forget.err").write_text(answer[1])
+            return 0
+        return module.Keys(settings=SETTINGS, runner=run, environ=environ, keys=tmp / "keys", record=tmp / "record.json", work=work)
+    assert forgetting(("refused", "Error: permission check failed. (403)")).forget_check(cluster) == 0
+    expect_failure(module, lambda: forgetting(("removed", "")).forget_check(cluster), "PBS REMOVED", "before any job")
+    expect_failure(module, lambda: forgetting(("refused", "Error: connection refused")).forget_check(cluster), "not for permissions")
+    expect_failure(PROXMOX, lambda: PROXMOX.key_fingerprint('{"data": "x"}'), "no key data or no fingerprint")
+    expect_failure(PROXMOX, lambda: PROXMOX.key_fingerprint("not json"), "not a proxmox-backup-client key file")
+    lines = " && ".join(module.install_lines(SETTINGS))
+    assert f"proxmox-backup-client={SETTINGS['encryption']['client_package_version']}" in lines and "sha256sum -c" in lines
+
+
+def capacity():
+    """scripts/pbs-capacity.py on the inventory the declaration records (2026-12-04): PBS's prune selection, disks from
+    each guest's configuration, per node, estimate, retention, no verdict without every guest's use."""
+    module = load("pbs_capacity", "scripts/pbs-capacity.py")
+    gib = module.GIB
+    import datetime
+    # PBS's prune selection: the options in order, each only on periods no previous option kept (PBS docs, "Prune").
+    day = lambda d, h=2: datetime.datetime(2027, 3, 1, h) - datetime.timedelta(days=d)
+    two_a_day = [day(d, h) for d in range(10) for h in (2, 14)]
+    kept = module.prune_keep(two_a_day, {"keep-last": 1, "keep-daily": 2})
+    assert kept == [day(0, 14), day(1, 14), day(2, 14)], "keep-last takes today's newest; keep-daily skips today, the newest of each older day"
+    daily_runs = [day(d) for d in range(400)]
+    keep = module.retention()
+    assert keep == {"keep-last": 3, "keep-daily": 7, "keep-weekly": 4, "keep-monthly": 3}, "the role's pbs_prune"
+    kept = module.prune_keep(daily_runs, keep)
+    assert len(kept) == 17 and kept[:10] == daily_runs[:10], "3 last + 7 daily + 4 weekly + 3 monthly: stacked, not overlapping"
+    assert len({t.isocalendar()[:2] for t in kept[10:14]}) == 4 and len({(t.year, t.month) for t in kept[14:]}) == 3
+    weekly_runs = [t for t in daily_runs if t.weekday() == 6]
+    assert len(module.prune_keep(weekly_runs, keep)) == 17, "keep-daily keeps seven more weekly snapshots, one per day it ran"
+    factors = module.retention_factors(keep)
+    assert factors["daily"]["snapshots"] == 17 and factors["weekly"]["snapshots"] == 17
+    assert 3.5 < factors["daily"][0.02] < 3.9 and 4.6 < factors["weekly"][0.02] < 5.1, factors
+    fewer = module.retention_factors(dict(keep, **{"keep-monthly": 1}))
+    assert 0.30 < 1 - fewer["daily"][0.02] / factors["daily"][0.02] < 0.36, "keep-monthly 3 to 1: about a third less"
+    assert module.schedule_kind("sun 02:30") == "weekly" and module.schedule_kind("01:30") == "daily"
+    # Disks from the configuration: all of a VM's but CD-ROMs and backup=0; a container's rootfs and backup=1 mount points.
+    vm = {"scsi0": "local-lvm:vm-361-disk-0,size=16G", "scsi1": "local-lvm:vm-361-disk-1,iothread=1,size=40G",
+          "ide2": "local:iso/x.iso,media=cdrom,size=600M", "scsi2": "local-lvm:vm-361-disk-2,backup=0,size=100G",
+          "efidisk0": "local-lvm:vm-361-disk-3,efitype=4m,size=528K", "net0": "virtio=BC:24:11:00:00:01,bridge=vmbr0", "ide0": "none,media=cdrom"}
+    included, excluded = module.disks("qemu", vm)
+    assert [k for k, _ in included] == ["efidisk0", "scsi0", "scsi1"] and abs(sum(v for _, v in included) - 56.0005) < 0.001
+    assert excluded == [("scsi2", 100.0, "backup=0")]
+    ct = {"rootfs": "local-lvm:vm-381-disk-0,size=8G", "mp0": "local-lvm:vm-381-disk-1,mp=/data,backup=1,size=10G",
+          "mp1": "local-lvm:vm-381-disk-2,mp=/cache,size=50G", "mp2": "/mnt/nas,mp=/media"}
+    included, excluded = module.disks("lxc", ct)
+    assert included == [("mp0", 10.0), ("rootfs", 8.0)] and [k for k, *_ in excluded] == ["mp1", "mp2"]
+    # The cluster as the declaration records it; each guest's configuration with its boot and data disks.
+    guests = [g for job in JOBS["jobs"] for g in job["guests"]]
+    resources = [{"vmid": g["vmid"], "name": g["name"], "node": g["node"], "type": g["kind"], "maxdisk": int(g["gib"] * gib),
+                  "disk": int(g.get("used", 0) * gib), "status": "running"} for g in guests]
+    resources += [{"vmid": g["vmid"], "name": g["name"], "node": g["node"], "type": g["kind"], "maxdisk": int(g["gib"] * gib), "disk": 0}
+                  for g in JOBS["excluded"]]
+    resources += [{"vmid": 950, "name": "new-guest", "node": "pve-lab", "type": "qemu", "maxdisk": 32 * gib, "disk": 0},
+                  {"vmid": 9000, "name": "template", "node": "pve-lab", "type": "qemu", "maxdisk": 8 * gib, "disk": 0, "template": 1},
+                  {"id": "storage/pve-lab/local", "type": "storage"}]
+    by_id = {g["vmid"]: g for g in guests}
+
+    discard = {"on": False}
+    unreadable = set()
+
+    def config(node, kind, vmid):
+        g = by_id[vmid]
+        if vmid in unreadable:
+            return None
+        if kind == "lxc":
+            return {"rootfs": f"local-lvm:vm-{vmid}-disk-0,size={g['gib']}G"}
+        flag = ",discard=on" if discard["on"] else ""
+        found = {"scsi0": f"local-lvm:vm-{vmid}-disk-0{flag},size={g['gib']}G", "ide2": "none,media=cdrom"}
+        if g.get("data_gib"):
+            found["scsi1"] = f"local-lvm:vm-{vmid}-disk-1{flag},size={g['data_gib']}G"
+        return found
+
+    def fs(name, mountpoint, used, total, serial, kind="ext4"):
+        """One file system of a get-fsinfo answer, as qemu-ga reports it: dev is the partition, serial the disk's."""
+        return {"name": name, "mountpoint": mountpoint, "type": kind, "used-bytes": int(used * gib), "total-bytes": int(total * gib),
+                "disk": [{"dev": f"/dev/{name}", "serial": serial, "bus-type": "scsi", "bus": 0, "target": 0, "unit": 0}]}
+
+    def answer(used_gib, vmid, keys=None):
+        """A get-fsinfo answer for a VM of the declaration: one file system filling each of its disks (or only `keys`),
+        with QEMU's default SCSI serials; the used space on the first."""
+        g = by_id[vmid]
+        sizes = {"scsi0": g["gib"], **({"scsi1": g["data_gib"]} if g.get("data_gib") else {})}
+        return {"result": [fs(f"sd{chr(97 + i)}1", f"/m{i}", used_gib if i == 0 else 0, sizes[key] * 0.97,
+                              f"0QEMU_QEMU_HARDDISK_drive-{key}") for i, key in enumerate(keys or sizes)]}
+
+    containers = sum(g.get("used", 0) for g in guests if g["kind"] == "lxc")
+    vms = sum(g["gib"] + g.get("data_gib", 0) for g in guests if g["kind"] == "qemu")
+    assert sum(g.get("data_gib", 0) for g in guests) == 420, "pg-01..03 40 GiB each, storage-01 300 GiB"
+    result = module.estimate(resources, JOBS, 500, config=config)
+    assert result["total"]["guests"] == 25 and [g["vmid"] for g in result["unlisted_guests"]] == [950]
+    assert abs(result["first_backup_gib"]["low"] - containers) < 0.2 and abs(result["first_backup_gib"]["high"] - containers - vms) < 0.5
+    assert abs(result["total"]["allocated"] - sum(g["gib"] + g.get("data_gib", 0) for g in guests)) < 0.5, "second disks counted"
+    assert sum(n["guests"] for n in result["nodes"].values()) == 25 and set(result["nodes"]) == {"pve-management", "pve-core", "pve-infra", "pve-compute", "pve-lab"}
+    assert result["allocation_from_maxdisk_only"] == [] and len(result["use_unknown"]) == sum(g["kind"] == "qemu" for g in guests)
+    # Without the configuration: maxdisk (the boot disk), and the guests named.
+    boot_only = module.estimate(resources, JOBS, 500)
+    assert boot_only["total"]["allocated"] < result["total"]["allocated"] - 419 and len(boot_only["allocation_from_maxdisk_only"]) == 25
+    # A running VM's use comes from its agent (get-fsinfo): each device once, read-only images left out; no answer, unknown.
+    fsinfo = {"result": [{"name": "sda1", "mountpoint": "/", "type": "ext4", "used-bytes": 6 * gib, "total-bytes": 20 * gib},
+                         {"name": "sda1", "mountpoint": "/var/lib/x", "type": "ext4", "used-bytes": 6 * gib, "total-bytes": 20 * gib},
+                         {"name": "loop0", "mountpoint": "/snap/core", "type": "squashfs", "used-bytes": 1 * gib, "total-bytes": 1 * gib},
+                         {"name": "sdb", "mountpoint": "/data", "type": "xfs", "used-bytes": 2 * gib, "total-bytes": 40 * gib}]}
+    assert module.agent_used(fsinfo) == 8.0 and module.agent_used({"result": []}) is None and module.agent_used("refused") is None
+    # Disks are matched by serial (serial=, or QEMU's default drive-<key> for SCSI), never counted.
+    assert module.expected_serial("scsi1", "local-lvm:vm-1-disk-1,size=8G") == "drive-scsi1"
+    assert module.expected_serial("virtio1", "local-lvm:vm-1-disk-1,serial=data1,size=8G") == "data1"
+    assert module.expected_serial("virtio1", "local-lvm:vm-1-disk-1,size=8G") is None and module.expected_serial("sata0", "x,size=8G") is None
+    assert module.serial_matches("0QEMU_QEMU_HARDDISK_drive-scsi1", "drive-scsi1") and not module.serial_matches("0QEMU_QEMU_HARDDISK_drive-scsi10", "drive-scsi1")
+    assert module.agent_disk_cover(fsinfo) == [], "no serial, no match"
+    for r in resources:
+        if r.get("vmid") == 308:
+            r["status"] = "stopped"
+    asked = []
+
+    class Source:
+        answers = {100: answer(8.0, 100)}
+
+        def resources(self):
+            return resources
+
+        def config(self, node, kind, vmid):
+            return config(node, kind, vmid)
+
+        def fsinfo(self, node, vmid):
+            asked.append(vmid)
+            return self.answers.get(vmid)
+
+    # The agent's figure is what vzdump reads only with every data disk reported and discard=on: otherwise unknown.
+    without_discard = module.estimate(resources, JOBS, 500, fsinfo=Source().fsinfo, config=config)
+    assert "no discard=on on scsi0" in without_discard["why_unknown"][100] and 100 in without_discard["use_unknown"]
+    assert without_discard["why_unknown"][308] == "not running" and without_discard["why_unknown"][355] == "no agent answer"
+    discard["on"] = True
+    asked.clear()
+    with_agent = module.estimate(resources, JOBS, 500, fsinfo=Source().fsinfo, config=config)
+    assert 308 not in asked and 100 in asked and not [v for v in asked if v in (306, 307, 381)], "only running VMs ask their agent"
+    assert 100 not in with_agent["use_unknown"] and 100 not in with_agent["why_unknown"]
+    assert abs(with_agent["first_backup_gib"]["low"] - containers - 8.0) < 0.2 and abs(with_agent["first_backup_gib"]["high"] - (containers + vms - 120 + 8)) < 0.5
+    Source.answers = {100: answer(8.0, 100), 361: answer(5.0, 361, keys=["scsi0"])}
+    partial = module.estimate(resources, JOBS, 500, fsinfo=Source().fsinfo, config=config)
+    assert partial["why_unknown"][361].startswith("the agent reports no file system on scsi1 (serial drive-scsi1)"), partial["why_unknown"]
+    # review-066 round 4: storage-01 (350), a cloud-image boot disk with / and /boot/efi (two partitions, one disk) and
+    # a raw 300 GiB scsi1, all discard=on: two file systems, but nothing on scsi1, so the use is unknown.
+    boot = "0QEMU_QEMU_HARDDISK_drive-scsi0"
+    two_partitions = {"result": [fs("sda1", "/", 3, 15.4, boot), fs("sda15", "/boot/efi", 0.01, 0.1, boot, "vfat")]}
+    vm, why = module.vm_use(two_partitions, config("pve-compute", "qemu", 350), [("scsi0", 16.0), ("scsi1", 300.0)])
+    assert vm == 0.0 and "no file system on scsi1" in why, why
+    # A mounted disk marked backup=0 cannot stand in for a raw included one.
+    found = {"scsi0": "l:vm-1-disk-0,discard=on,size=16G", "scsi1": "l:vm-1-disk-1,discard=on,size=100G",
+             "scsi2": "l:vm-1-disk-2,discard=on,backup=0,size=100G"}
+    included, _ = module.disks("qemu", found)
+    stand_in = {"result": [fs("sda1", "/", 3, 15.5, boot), fs("sdc1", "/scratch", 50, 97, "0QEMU_QEMU_HARDDISK_drive-scsi2")]}
+    assert "no file system on scsi1" in module.vm_use(stand_in, found, included)[1]
+    # A disk partly covered (a partition left raw, an LVM PV with free extents): unknown. virtio-blk without serial=:
+    # unknown; with serial=: matched.
+    partly = {"result": [fs("sda1", "/", 3, 15.5, boot), fs("sdb1", "/data", 10, 40, "0QEMU_QEMU_HARDDISK_drive-scsi1")]}
+    assert "cover 40 of 100 GiB" in module.vm_use(partly, found, included)[1]
+    virtio = {"virtio0": "l:vm-1-disk-0,discard=on,size=16G", "virtio1": "l:vm-1-disk-1,discard=on,size=50G"}
+    on_virtio = {"result": [fs("vda1", "/", 3, 15.5, "boot0"), fs("vdb1", "/d", 1, 49, "data1")]}
+    assert "virtio0 has no serial" in module.vm_use(on_virtio, virtio, module.disks("qemu", virtio)[0])[1]
+    virtio = {"virtio0": "l:vm-1-disk-0,discard=on,serial=boot0,size=16G", "virtio1": "l:vm-1-disk-1,discard=on,serial=data1,size=50G"}
+    assert module.vm_use(on_virtio, virtio, module.disks("qemu", virtio)[0]) == (4.0, None)
+    out = io.StringIO()
+    import contextlib
+    with contextlib.redirect_stdout(out):
+        assert module.main([], source=Source()) == 0
+    text = out.getvalue()
+    assert "first backup:" in text and "with retention, 2%/day changed" in text and "950 new-guest on pve-lab" in text
+    assert "w11-game" not in text, "excluded guests are not unlisted"
+    assert "fits" not in text and text.count("no verdict: the use or the disks of some guests are unknown") == 3, "no verdict from an estimate without agent data"
+    assert "VM 361: use unknown, the agent reports no file system on scsi1" in text and "VM 308: use unknown, not running" in text
+    assert "assumptions:" in text and "keep-last 3, keep-daily 7, keep-weekly 4, keep-monthly 3" in text and "daily job: up to 17 snapshots" in text
+    # Every guest's use known (308 running, every agent reporting every disk, discard=on): a verdict.
+    resources[[r.get("vmid") for r in resources].index(308)]["status"] = "running"
+    Source.answers = {g["vmid"]: answer(1.0, g["vmid"]) for g in guests if g["kind"] == "qemu"}
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        assert module.main([], source=Source()) == 0
+    assert "no verdict" not in out.getvalue() and "fits under the 80% alert" in out.getvalue()
+    # A guest whose configuration cannot be read (here a container: its mount points would count as nothing): no verdict.
+    unreadable.add(381)
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        assert module.main([], source=Source()) == 0
+    assert "fits" not in out.getvalue() and "configuration not readable: 381" in out.getvalue()
+    unreadable.clear()
+    discard["on"] = False
+    for r in resources:
+        r.pop("status", None)
+    preview = module.render(module.estimate(resources, JOBS, 500, config=config))
+    return result, preview
+
+
+class FakeKeys:
+    def __init__(self, recovered=KEY_JSON):
+        self.recovered, self.records, self.asked = recovered, [], []
+
+    def recover(self, storage, snapshot, master_key, client):
+        self.asked.append((storage["storage"], snapshot, master_key, client["name"]))
+        if self.recovered is None:
+            raise PROXMOX.Failure("proxmox-backup-client failed")
+        return self.recovered
+
+    def write_record(self, fingerprint, **updates):
+        self.records.append((fingerprint, updates))
+
+    def refuse_original(self, master_key):
+        if str(master_key).startswith("/synthetic/keys/"):
+            raise PROXMOX.Failure(f"{master_key} is the original master key")
+
+
+class FakeLab:
+    """ssh to pve-lab and to the server for the restore test: a running disposable VM 901 with an agent, the encrypted
+    storage pbs-restore-test, and the drill's temporary storage when the test adds it."""
+
+    def __init__(self, marker_survives=True, target_exists=False, drill_exists=False):
+        self.vms = {901: {"vmid": 901, "name": "lab-disp-01", "status": "running"}}
+        if target_exists:
+            self.vms[999] = {"vmid": 999, "name": "someone-elses", "status": "stopped"}
+        self.storages = [{"storage": "pbs-restore-test", "type": "pbs", "server": "192.168.0.15", "datastore": "main",
+                          "username": "doku-lab@pbs!pve", "namespace": "doku-lab/restore-test", "fingerprint": "aa:" * 31 + "aa",
+                          "encryption-key": KEY_FP, "master-pubkey": 1}]
+        if drill_exists:
+            self.storages.append({"storage": "pbs-key-drill", "type": "pbs"})
+        self.files, self.backups, self.calls, self.marker_survives, self.restored_from = {}, [], [], marker_survives, None
+        self.pvesm_argv = []
+
+    def __call__(self, host, command, stdin=None):
+        self.calls.append((host, command, stdin))
+        if host == "192.168.0.15":
+            assert command[:3] == ["proxmox-backup-manager", "verify", "main"] and command[command.index("--ns") + 1] == "doku-lab/restore-test"
+            for backup in self.backups:
+                backup["verification"] = {"state": "ok"}
+            return ""
+        assert host == "192.168.0.16"
+        if isinstance(command, str):
+            assert "--master-pubkey" not in command
+            received = run_pvesm(command, stdin)
+            assert received["verb"] == "add" and received["name"] == "pbs-key-drill"
+            self.pvesm_argv.append(received["argv"])
+            options = dict(received["options"])
+            options["encryption-key"] = json.loads(options["encryption-key"])["fingerprint"]
+            self.storages.append({"storage": received["name"], **options})
+            return ""
+        c = command
+        if c[:3] == ["pvesh", "get", "/storage"]:
+            return json.dumps(self.storages)
+        if c[:3] == ["pvesm", "remove", "pbs-key-drill"]:
+            self.storages = [s for s in self.storages if s["storage"] != "pbs-key-drill"]
+            return ""
+        if c[:3] == ["pvesh", "get", "/nodes/pve-lab/qemu"]:
+            return json.dumps(list(self.vms.values()))
+        if c[:2] == ["qm", "agent"]:
+            if int(c[2]) not in self.vms or self.vms[int(c[2])]["status"] != "running":
+                raise RESTORE.Stop(1, "agent not running")
+            return ""
+        if c[:3] == ["qm", "guest", "exec"]:
+            vmid, script = int(c[3]), c[-1]
+            if script.startswith("echo "):
+                self.files[vmid] = script.split()[1]
+                return json.dumps({"exitcode": 0})
+            return json.dumps({"exitcode": 0, "out-data": (self.files.get(901, "") if self.marker_survives else "other") + "\n"})
+        if c[0] == "vzdump":
+            assert c[1] == "901" and c[c.index("--storage") + 1] == "pbs-restore-test"
+            self.backups.append({"volid": "pbs-restore-test:backup/vm/901/2026-12-04T10:00:00Z", "content": "backup", "ctime": 1})
+            return ""
+        if c[:3] == ["pvesh", "get", "/nodes/pve-lab/storage/pbs-restore-test/content"]:
+            return json.dumps(self.backups)
+        if c[0] == "qmrestore":
+            assert c[2] == "999" and "--unique" in c
+            self.restored_from = c[1]
+            drill = [s for s in self.storages if s["storage"] == c[1].split(":")[0]]
+            assert drill and drill[0]["encryption-key"] == KEY_FP, "restored through a storage holding the recovered key"
+            self.vms[999] = {"vmid": 999, "name": "lab-disp-01", "status": "stopped"}
+            return ""
+        if c[:3] == ["pvesh", "get", "/nodes/pve-lab/qemu/999/config"]:
+            return json.dumps({"net0": "virtio=BC:24:11:00:00:01,bridge=vmbr0"})
+        if c[:3] == ["qm", "set", "999"]:
+            assert c[c.index("--net0") + 1].endswith(",link_down=1"), "the copy is cut from the network"
+            self.vms[999]["name"] = c[c.index("--name") + 1]
+            return ""
+        if c[:2] == ["qm", "start"]:
+            self.vms[int(c[2])]["status"] = "running"
+            return ""
+        if c[:2] == ["qm", "stop"]:
+            assert c[2] == "999"
+            self.vms[999]["status"] = "stopped"
+            return ""
+        if c[:2] == ["qm", "destroy"]:
+            assert c[2] == "999" and self.vms[999]["name"] in ("pbs-restore-test", "lab-disp-01")
+            del self.vms[999]
+            return ""
+        raise AssertionError(f"unexpected command {c}")
+
+
+def restore_test():
+    global RESTORE
+    RESTORE = load("pbs_restore_test", "scripts/pbs-restore-test.py")
+    environ = {"PBS_DOKU_LAB_TOKEN_SECRET": "synthetic-token-secret"}
+    test = lambda lab, keys=None, master="/synthetic/master-private.pem", **kw: RESTORE.RestoreTest(
+        runner=lab, sleep=lambda s: None, nonce="synthetic-nonce", keys=keys or FakeKeys(), master_key=master, environ=environ, **{"master_source": "companion", **kw})
+    # The drill: the key recovered from this backup with the master key, the copy restored through a temporary storage
+    # that holds only that key, then the copy and the temporary storage removed; the record says the drill passed.
+    lab, keys_ = FakeLab(), FakeKeys()
+    result = test(lab, keys_).test(901)
+    assert result["exit_code"] == 0 and "with the key recovered by the master key" in result["result"], result
+    assert result["checks"] == {"backup": "ok", "verify": "ok", "key_recovered": "ok", "restore": "ok", "boot": "ok", "marker": "ok",
+                                "cleanup": "removed", "drill_storage": "removed"}
+    assert lab.restored_from == "pbs-key-drill:backup/vm/901/2026-12-04T10:00:00Z", "not through the cluster's own key"
+    assert keys_.asked == [("pbs-restore-test", "vm/901/2026-12-04T10:00:00Z", "/synthetic/master-private.pem", "doku-lab")]
+    assert keys_.records == [(KEY_FP, {"restore_drill": {"source": 901, "snapshot": "backup/vm/901/2026-12-04T10:00:00Z", "master_key": "companion"},
+                                       "master_key_checks": {"companion": {"snapshot": "backup/vm/901/2026-12-04T10:00:00Z", "by": "restore drill"}}})]
+    assert len(lab.pvesm_argv) == 1 and "synthetic" not in " ".join(lab.pvesm_argv[0]) and lab.pvesm_argv[0][-1] == "--password"
+    assert [s["storage"] for s in lab.storages] == ["pbs-restore-test"] and 999 not in lab.vms and lab.vms[901]["status"] == "running"
+    drill_commands = [c for _, c, _ in lab.calls if isinstance(c, str)]
+    assert len(drill_commands) == 1 and "synthetic-token-secret" not in drill_commands[0] and "c3ludGhldGlj" not in drill_commands[0]
+    assert not [c for _, c, _ in lab.calls if not isinstance(c, str) and c[:2] in (["qm", "destroy"], ["qm", "stop"]) and c[2] != "999"]
+    assert not [c for _, c, _ in lab.calls if not isinstance(c, str) and c[:2] == ["pvesm", "remove"] and c[2] != "pbs-key-drill"]
+    # A recovered key that is not the storage's, or no recovery at all: failed (4), no temporary storage, no record.
+    for recovered, state in ((OTHER_KEY_JSON, "differs"), (None, "failed")):
+        lab, keys_ = FakeLab(), FakeKeys(recovered)
+        result = test(lab, keys_).test(901)
+        assert result["exit_code"] == 4 and result["checks"]["key_recovered"] == state and not keys_.records, result
+        assert "drill_storage" not in result["checks"] and not [c for _, c, _ in lab.calls if isinstance(c, str)] and 999 not in lab.vms
+    # A marker that differs fails the test (4); the copy and the temporary storage are still removed; no record.
+    lab, keys_ = FakeLab(marker_survives=False), FakeKeys()
+    result = test(lab, keys_).test(901)
+    assert result["exit_code"] == 4 and result["checks"]["marker"] == "differs" and result["checks"]["cleanup"] == "removed"
+    assert result["checks"]["drill_storage"] == "removed" and not keys_.records
+    # Guards: only a disposable VM as source; an existing 999 or drill storage is never touched; an encrypted storage
+    # needs the master key's recovery copy and the token secret.
+    assert test(FakeLab()).test(100)["exit_code"] == 2
+    lab = FakeLab(target_exists=True)
+    result = test(lab).test(901)
+    assert result["exit_code"] == 2 and lab.vms[999]["name"] == "someone-elses" and "cleanup" not in result["checks"]
+    assert not [c for _, c, _ in lab.calls if not isinstance(c, str) and (c[0] in ("vzdump", "qmrestore") or c[:2] == ["qm", "destroy"])]
+    lab = FakeLab(drill_exists=True)
+    result = test(lab).test(901)
+    assert result["exit_code"] == 2 and "pbs-key-drill exists" in result["result"] and len(lab.storages) == 2
+    assert not [c for _, c, _ in lab.calls if not isinstance(c, str) and c[0] in ("vzdump", "pvesm")]
+    result = test(FakeLab(), master=None).test(901)
+    assert result["exit_code"] == 2 and "PBS_MASTER_KEY_FILE" in result["result"]
+    lab = FakeLab()
+    result = test(lab, master="/synthetic/keys/master-private.pem").test(901)
+    assert result["exit_code"] == 2 and "the original master key" in result["result"]
+    assert not [c for _, c, _ in lab.calls if not isinstance(c, str) and c[0] in ("vzdump", "pvesm")]
+    result = RESTORE.RestoreTest(runner=FakeLab(), sleep=lambda s: None, keys=FakeKeys(), master_key="/m", environ={}, master_source="companion").test(901)
+    assert result["exit_code"] == 2 and "PBS_DOKU_LAB_TOKEN_SECRET" in result["result"]
+    result = RESTORE.RestoreTest(runner=FakeLab(), sleep=lambda s: None, keys=FakeKeys(), master_key="/m", environ=environ).test(901)
+    assert result["exit_code"] == 2 and "PBS_MASTER_SOURCE must be companion or paper" in result["result"], "no default source"
+
+
+def gates():
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("PBS_", "SSO_"))}
+    for target, variable in (("pbs-configure", "PBS_CONFIGURE_APPROVED"), ("pbs-proxmox-apply", "PBS_PROXMOX_APPROVED"),
+                             ("pbs-restore-test", "PBS_RESTORE_TEST_APPROVED"), ("pbs-secrets", "PBS_SECRETS_APPROVED"),
+                             ("pbs-keys", "PBS_KEYS_APPROVED"), ("pbs-alert-check", "PBS_ALERT_CHECK_APPROVED"),
+                             ("pbs-key-check", "PBS_KEY_COPY")):
+        refused = subprocess.run(["make", "--no-print-directory", target], cwd=ROOT, capture_output=True, text=True, env=env)
+        assert refused.returncode != 0 and variable in refused.stderr, (target, refused.stderr)
+    refused = subprocess.run(["make", "--no-print-directory", "pbs-restore-test", "PBS_RESTORE_TEST_APPROVED=yes", "PBS_RESTORE_SOURCE=100"],
+                             cwd=ROOT, capture_output=True, text=True, env=env)
+    assert refused.returncode != 0 and "901-904" in refused.stderr
+    script = subprocess.run([sys.executable, str(ROOT / "scripts/pbs-proxmox.py"), "apply"], capture_output=True, text=True, env=env)
+    assert script.returncode == 1 and "PBS_PROXMOX_APPROVED=yes" in script.stderr
+    for target in ("pbs-configure", "pbs-proxmox-plan", "pbs-proxmox-apply", "pbs-restore-test", "pbs-config-backup"):
+        assert "PBS_WITH_KEY" in recipe(target), f"{target}: the key comes from the store, through a file removed after the run"
+    assert 'trap \'rm -f "$$key"\' EXIT' in (ROOT / "Makefile").read_text()
+    configure = recipe("pbs-configure")
+    assert "scripts/secrets.py set /pbs" in configure and 'rm -f "$(PBS_NEW_SECRETS)"' in configure
+    # The secrets are stored even when the playbook failed, the file kept when storing fails, the playbook's status kept.
+    assert "|| rc=$$?" in configure and configure.index("|| rc=$$?") < configure.index("scripts/secrets.py set /pbs") < configure.index("exit $$rc")
+    assert "they stay in $(PBS_NEW_SECRETS)" in configure
+    # Without the Authentik client secret: a warning, not a refusal (recovery without the store).
+    assert "warning: SSO_PBS_CLIENT_SECRET is not set" in configure and "SSO_PBS_CLIENT_SECRET:-}\" || {" not in configure
+    # pbs-secrets: "no key" (exit 10 of the inner shell) is not "the store failed" (anything else stops).
+    secrets_recipe = recipe("pbs-secrets")
+    assert "|| exit 10" in secrets_recipe and '"$$rc" -ne 10' in secrets_recipe and "nothing created" in secrets_recipe
+    assert ".local/" in (ROOT / ".gitignore").read_text()
+    refused = subprocess.run(["make", "--no-print-directory", "pbs-alert-check", "PBS_ALERT_CHECK_APPROVED=yes", "PBS_RESTORE_SOURCE=100"],
+                             cwd=ROOT, capture_output=True, text=True, env=env)
+    assert refused.returncode != 0 and "901-904" in refused.stderr
+    refused = subprocess.run(["make", "--no-print-directory", "pbs-key-check", "PBS_KEY_COPY=phase"], cwd=ROOT, capture_output=True, text=True, env=env)
+    assert refused.returncode != 0 and "PBS_MASTER_KEY_FILE" in refused.stderr
+    # The read-only plan and the capacity estimate need no root key; the apply passes no secret itself (the script reads
+    # the environment and .local/pbs/new-secrets.env as data).
+    for target in ("pbs-proxmox-plan-api", "pbs-capacity", "pbs-key-check"):
+        assert "PBS_WITH_KEY" not in recipe(target), target
+    assert "plan --api" in recipe("pbs-proxmox-plan-api") and "new-secrets" not in recipe("pbs-proxmox-apply").split("\n", 1)[1]
+    keys_recipe = recipe("pbs-keys")
+    assert "scripts/secrets.py set /pbs < .local/pbs/new-keys.env" in keys_recipe and "rm -f .local/pbs/new-keys.env" in keys_recipe
+    export = recipe("pbs-recovery-export")
+    assert 'age -R "$(AGE_RECIPIENTS_FILE)"' in export and "keys/master-private.pem" in export and "config-*.tar.gz" in export
+    assert "scripts/pbs-alert-check.py --source" in recipe("pbs-alert-check")
+    export = recipe("pbs-recovery-export")
+    assert export.index("age -R") < export.index("rm -f .local/pbs/config-*.tar.gz"), "the archives go once encrypted"
+    assert 'for old in .local/pbs/config-*.tar.gz; do [ "$$old" = "$$out" ] || rm -f "$$old"; done' in recipe("pbs-config-backup")
+    assert "PBS_MASTER_SHELL" in recipe("pbs-restore-test") and """ "$${key:-}"' EXIT;""" in (ROOT / "Makefile").read_text(), \
+        "the wrapper's trap keeps removing PBS_WITH_KEY's root key file"
+    master_wrapper(env)
+    # The recovery bundle holds /pbs (ADR-024 item 4).
+    assert "/pbs" in tomllib.loads((ROOT / "doku-secrets.toml").read_text())["recovery"]["bootstrap_paths"]
+
+
+def master_wrapper(env):
+    """PBS_MASTER_SHELL, run for real with fake age and a fake interpreter that fails: the companion's master key is
+    decrypted into a directory in memory, given to the script with its source, and removed although the step failed."""
+    import shutil
+    import tarfile
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        (tmp / "bin").mkdir()
+        (tmp / "venv/bin").mkdir(parents=True)
+        (tmp / "run").mkdir()
+        payload = tmp / "companion.tar"
+        (tmp / "keys").mkdir()
+        (tmp / "keys/master-private.pem").write_text("synthetic master key\n")
+        with tarfile.open(payload, "w") as archive:
+            archive.add(tmp / "keys/master-private.pem", arcname="keys/master-private.pem")
+        (tmp / "bin/age").write_text(f"#!/bin/sh\nprintf '%s\\n' \"$@\" > {tmp}/age-args\nexec cat {payload}\n")
+        (tmp / "venv/bin/python").write_text("#!/bin/sh\n"
+                                              f'echo "$@ $PBS_MASTER_SOURCE" > {tmp}/seen; cat "$PBS_MASTER_KEY_FILE" >> {tmp}/seen; '
+                                              f'dirname "$PBS_MASTER_KEY_FILE" >> {tmp}/seen; exit 7\n')
+        for name in ("bin/age", "venv/bin/python"):
+            (tmp / name).chmod(0o755)
+        identity = tmp / "identity.txt"
+        identity.write_text("synthetic")
+        result = subprocess.run(["make", "--no-print-directory", "pbs-key-check", "PBS_KEY_COPY=bundle", f"PBS_RECOVERY_FILE={payload}",
+                                 f"VENV={tmp / 'venv'}"], cwd=ROOT, capture_output=True, text=True,
+                                env={**env, "PATH": f"{tmp / 'bin'}:{env['PATH']}", "XDG_RUNTIME_DIR": str(tmp / "run"),
+                                     "DOKU_SECRETS_AGE_IDENTITY": str(identity)})
+        assert result.returncode != 0, result
+        seen = (tmp / "seen").read_text().splitlines()
+        assert "--copy bundle" in seen[0] and seen[0].endswith("--master-source companion companion") and seen[1] == "synthetic master key"
+        assert seen[2].startswith(str(tmp / "run" / "pbs-master-")), "decrypted into memory ($XDG_RUNTIME_DIR)"
+        assert not list((tmp / "run").iterdir()), "the decrypted master key is removed although the step failed"
+        assert (tmp / "age-args").read_text().splitlines()[:3] == ["-d", "-i", str(identity)]
+        # The identity as scripts/secrets.py also finds it: DOKU_SECRETS_AGE_IDENTITY, else AGE_IDENTITY_FILE; neither, refused.
+        bare = {k: v for k, v in env.items() if k not in ("DOKU_SECRETS_AGE_IDENTITY", "AGE_IDENTITY_FILE")}
+        fallback = tmp / "fallback.txt"
+        fallback.write_text("synthetic")
+        for extra, expected in (({"AGE_IDENTITY_FILE": str(fallback)}, str(fallback)), ({}, None)):
+            (tmp / "seen").unlink(missing_ok=True)
+            result = subprocess.run(["make", "--no-print-directory", "pbs-key-check", "PBS_KEY_COPY=bundle", f"PBS_RECOVERY_FILE={payload}",
+                                     f"VENV={tmp / 'venv'}"], cwd=ROOT, capture_output=True, text=True,
+                                    env={**bare, **extra, "PATH": f"{tmp / 'bin'}:{env['PATH']}", "XDG_RUNTIME_DIR": str(tmp / "run")})
+            if expected:
+                assert (tmp / "age-args").read_text().splitlines()[2] == expected and (tmp / "seen").is_file()
+            else:
+                assert result.returncode != 0 and "Set DOKU_SECRETS_AGE_IDENTITY or AGE_IDENTITY_FILE" in result.stderr
+                assert not (tmp / "seen").exists(), "nothing runs without the identity"
+        # A copy rebuilt from the paper: given as it is, recorded as paper whatever PBS_MASTER_SOURCE says.
+        for claim in ([], ["PBS_MASTER_SOURCE=companion"]):
+            result = subprocess.run(["make", "--no-print-directory", "pbs-key-check", "PBS_KEY_COPY=phase", f"PBS_MASTER_KEY_FILE={tmp / 'keys/master-private.pem'}",
+                                     f"VENV={tmp / 'venv'}", *claim], cwd=ROOT, capture_output=True, text=True,
+                                    env={**env, "PBS_MASTER_SOURCE": "companion"})
+            assert (tmp / "seen").read_text().splitlines()[0].endswith("--master-source paper paper"), claim
+        shutil.rmtree(tmp / "run", ignore_errors=True)
+
+
+def alert_check():
+    """scripts/pbs-alert-check.py on a fake pve-lab: only the disposable slot without a lock; the unlock is checked."""
+    import contextlib
+    module = load("pbs_alert_check", "scripts/pbs-alert-check.py")
+
+    class Lab:
+        def __init__(self, config, unlock_code=0, unlock_clears=True, vzdump_code=255):
+            self.config, self.calls, self.unlock_code, self.unlock_clears, self.vzdump_code = config, [], unlock_code, unlock_clears, vzdump_code
+
+        def __call__(self, command):
+            self.calls.append(command)
+            if command[:2] == ["pvesh", "get"]:
+                assert command[2] == "/nodes/pve-lab/qemu/901/config"
+                return 0, json.dumps(self.config)
+            if command == ["qm", "set", "901", "--lock", "backup"]:
+                self.config["lock"] = "backup"
+                return 0, ""
+            if command[0] == "vzdump":
+                assert command[1:] == ["901", "--storage", "pbs-restore-test", "--mode", "snapshot"]
+                return self.vzdump_code, ""
+            if command == ["qm", "unlock", "901"]:
+                if self.unlock_clears and self.unlock_code == 0:
+                    self.config.pop("lock", None)
+                return self.unlock_code, ""
+            raise AssertionError(f"unexpected command {command}")
+
+    posted = []
+    free = {"leases": [], "local": []}
+    run = lambda lab, leases=free: module.AlertCheck(901, "http://alertmanager", runner=lab, poster=lambda url, body: posted.append(body),
+                                                     out=lambda m: None, leases=leases)
+    disposable = {"name": "lab-disp-01", "tags": "disposable"}
+    lab = Lab(dict(disposable))
+    check = run(lab)
+    assert check.failed_backup() == 0 and check.datastore_alert() == 0 and "lock" not in lab.config
+    assert [c[:2] for c in lab.calls] == [["pvesh", "get"], ["qm", "set"], ["vzdump", "901"], ["qm", "unlock"], ["pvesh", "get"]]
+    assert posted[0][0]["labels"]["alertname"] == "PBSDatastoreAbove80" and posted[0][0]["labels"]["induced"] == "pbs-alert-check"
+    # Refused before anything changes: a lock already there (qm set --lock would overwrite it), not the slot's name or tag.
+    for config in (dict(disposable, lock="migrate"), {"name": "pg-01", "tags": "disposable"}, {"name": "lab-disp-01", "tags": "keep"}):
+        lab = Lab(dict(config))
+        assert run(lab).failed_backup() == 2 and len(lab.calls) == 1, config
+    never = Lab({})
+    assert module.AlertCheck(100, "x", runner=never, poster=None, out=print, leases=free).failed_backup() == 2 and not never.calls
+    # The slot's NetBox lease (disposable-vm.py list): unleased, or this workstation's lease id; anything else refused
+    # before a command runs.
+    lease = {"name": "lab-disp-01", "vmid": 901, "lease_id": "11", "owner": "someone", "state": "leased"}
+    ours = {"leases": [lease], "local": [{"name": "lab-disp-01", "lease_id": "11"}]}
+    other_slot = {"leases": [dict(lease, name="lab-disp-02")], "local": []}
+    for leases in (ours, other_slot):
+        lab = Lab(dict(disposable))
+        with contextlib.redirect_stderr(io.StringIO()):
+            assert run(lab, leases).failed_backup() == 0, leases
+    for leases, why in (({"leases": [lease], "local": []}, "leased by 'someone' (lease 11), not by this workstation"),
+                        ({"leases": [lease], "local": [{"name": "lab-disp-01", "lease_id": "12"}]}, "not by this workstation"),
+                        ({"leases": [dict(lease, state="expired")], "local": [{"name": "lab-disp-01", "lease_id": "11"}]}, "lease is expired"),
+                        ({"leases": [dict(lease, state="inconsistent")], "local": []}, "lease is inconsistent"),
+                        (None, "no lease list"), ({"error": "x"}, "no lease list")):
+        lab, err = Lab(dict(disposable)), io.StringIO()
+        with contextlib.redirect_stderr(err):
+            assert run(lab, leases).failed_backup() == 2 and not lab.calls, leases
+        assert why in err.getvalue(), err.getvalue()
+    # A failed unlock, or one that leaves the lock: exit 3, the manual command printed; a backup that did not fail: 1.
+    for lab in (Lab(dict(disposable), unlock_code=2), Lab(dict(disposable), unlock_clears=False)):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            assert run(lab).failed_backup() == 3
+        assert "IS STILL LOCKED" in err.getvalue() and "ssh root@192.168.0.16 qm unlock 901" in err.getvalue()
+    lab = Lab(dict(disposable), vzdump_code=0)
+    with contextlib.redirect_stderr(io.StringIO()):
+        assert run(lab).failed_backup() == 1 and "lock" not in lab.config, "unlocked whatever the backup did"
+
+    # The unlock's own failure (the runner raises, the configuration is not JSON): exit 3 with the manual command.
+    class Raising(Lab):
+        def __init__(self, config, on, error):
+            super().__init__(config)
+            self.on, self.error = on, error
+
+        def __call__(self, command):
+            # Armed once the lock is set: the check's own reads before it work.
+            if command[:len(self.on)] == self.on and ["qm", "set", "901", "--lock", "backup"] in self.calls:
+                self.calls.append(command)
+                raise self.error
+            return super().__call__(command)
+
+    for on, error in ((["qm", "unlock"], OSError("ssh: connection reset")), (["pvesh", "get"], ValueError("not JSON"))):
+        lab, err = Raising(dict(disposable), on, error), io.StringIO()
+        with contextlib.redirect_stderr(err):
+            assert run(lab).failed_backup() == 3, on
+        assert "IS STILL LOCKED" in err.getvalue() and "qm unlock 901" in err.getvalue()
+    # A signal during the backup (SIGTERM, SIGHUP, SIGINT): the VM is still unlocked and checked, then exit 130.
+    interrupted = Raising(dict(disposable), ["vzdump"], module.Interrupted("SIGTERM"))
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        assert run(interrupted).failed_backup() == 130
+    assert "lock" not in interrupted.config and interrupted.calls[-2] == ["qm", "unlock", "901"] and "interrupted (SIGTERM)" in err.getvalue()
+    import signal as signals
+    # A real SIGTERM delivered during the unlock (the handlers of main() installed): ignored, the unlock completes.
+    previous = {n: signals.getsignal(n) for n in module.SIGNALS}
+
+    class SignalledLab(Lab):
+        def __call__(self, command):
+            if command == ["qm", "unlock", "901"]:
+                os.kill(os.getpid(), signals.SIGTERM)
+            return super().__call__(command)
+
+    try:
+        for number in module.SIGNALS:
+            signals.signal(number, module.interrupted)
+        lab = SignalledLab(dict(disposable))
+        assert run(lab).failed_backup() == 0 and "lock" not in lab.config and lab.calls[-1][:2] == ["pvesh", "get"]
+        assert all(signals.getsignal(n) == signals.SIG_IGN for n in module.SIGNALS)
+    finally:
+        for number, handler in previous.items():
+            signals.signal(number, handler)
+    previous = {n: signals.getsignal(n) for n in (signals.SIGTERM, signals.SIGHUP, signals.SIGINT)}
+    try:
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stderr(io.StringIO()) as err:
+            assert module.main(["--source", "901", "--alertmanager", "x", "--leases", str(Path(tmp) / "missing.json")]) == 2
+            assert "the lease list could not be read" in err.getvalue()
+            assert signals.getsignal(signals.SIGTERM) is module.interrupted and signals.getsignal(signals.SIGHUP) is module.interrupted
+    finally:
+        for number, handler in previous.items():
+            signals.signal(number, handler)
+
+
+def main():
+    settings()
+    answer_file()
+    datastore_disk()
+    role()
+    helper()
+    coverage()
+    with tempfile.TemporaryDirectory() as tmp:
+        proxmox(Path(tmp))
+    with tempfile.TemporaryDirectory() as tmp:
+        keys(Path(tmp))
+    result, text = capacity()
+    restore_test()
+    import signal
+    handlers = {n: signal.getsignal(n) for n in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)}
+    try:
+        alert_check()  # the check ignores these signals from its unlock on: the test process gets its own back
+    finally:
+        for number, handler in handlers.items():
+            signal.signal(number, handler)
+    gates()
+    if "-v" in sys.argv:
+        print(text)
+    print("PASS: shared settings agree, answer file selects the system disk only, the disk examined with real lsblk output "
+          "and formatted only when both probes find nothing, configuration helper (tokens last, secrets kept on failure, "
+          "replaced only when said lost, namespaces per client), cluster registration (encrypted, jobs held until the key's "
+          "recovery is recorded, pvesm/pvesh only, read-only API plan, no repointing, secrets on stdin), keys (created, "
+          "recovered with the master key, copies compared by their bytes), restore test with the key drill on fakes, alert check (no existing lock, unlock checked), master key decrypted in memory and removed on failure, "
+          "capacity (PBS's prune selection, disks from the configuration, no verdict without every guest's use), coverage of the 30 guests, Make gates")
+
+
+if __name__ == "__main__":
+    main()

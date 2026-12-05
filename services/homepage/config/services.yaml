@@ -27,6 +27,13 @@
         icon: forgejo.png
         href: https://git.doku-lab.net
         description: Git hosting · CI
+    # The CI runners have no interface of their own (ADR-025): the card opens the Actions page of homelab-iac,
+    # its status line says how many runner VMs the observability VM scrapes (metrics/sources.json, kind "hosts").
+    - CI runners:
+        id: ci-runners-service
+        icon: forgejo.png
+        href: https://git.doku-lab.net/Homelab/homelab-iac/actions
+        description: Pool ci-runner-02 · trusted ci-runner-01
     - Windmill:
         id: windmill-service
         icon: windmill.png
@@ -175,6 +182,11 @@
         icon: truenas.png
         href: https://truenas.doku-lab.net
         description: ZFS · SMB · NFS · apps
+    - Proxmox Backup Server:
+        id: pbs-service
+        icon: proxmox.png
+        href: https://pbs.doku-lab.net
+        description: Backups of the cluster's guests · VM on TrueNAS
 
 - Remote desktop:
     - Remote Desktop:

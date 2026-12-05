@@ -6,10 +6,10 @@ type: architecture
 status: current
 importance: 5
 created: 2026-12-04
-updated: 2026-12-04
-tags: [architecture, program, sdk, packages, forgejo, renovate, plane]
+updated: 2026-12-05
+tags: [architecture, program, sdk, packages, forgejo, renovate, plane, wiki]
 component: program
-related: [ADR-021, ADR-022, GUIDE-engineering-orchestration, GUIDE-plane, GUIDE-agent-worker-rules, ARCH-platform, M016, M017, M018, M019, M020, M021, M022]
+related: [ADR-021, ADR-022, GUIDE-engineering-orchestration, GUIDE-plane, GUIDE-agent-worker-rules, GUIDE-wiki, ARCH-platform, M016, M017, M018, M019, M020, M021, M022]
 related_decisions: [ADR-021, ADR-004, ADR-005, ADR-011, ADR-016, ADR-017, ADR-020]
 related_implementations: []
 ---
@@ -84,9 +84,13 @@ mechanics in the [Plane guide](../guides/plane.md#program-tasks-in-plane)). Proj
 
 | Project | Holds |
 |---|---|
-| HOMEL "Program Management" | the TASK-xxx program items: objectives, milestones (modules), cross-repository dependencies, global priorities, integration and release coordination |
-| IAC (homelab-iac), PSDK (doku-plane-sdk), NSDK (doku-netbox-sdk) | implementation work of one repository: bugs, improvements, tests, technical debt |
-| ASDK "Automation SDKs" | doku-secrets-sdk, doku-tofu-modules, doku-ansible-collection, a module each |
+| HOMEL "Program Management" | program-level items: objectives, milestones (modules), cross-repository work, global priorities, integration and release coordination |
+| one per repository: IAC homelab-iac, SSDK doku-secrets-sdk, NSDK doku-netbox-sdk, PSDK doku-plane-sdk, TOFU doku-tofu-modules, ANSB doku-ansible-collection, RENO renovate-config | the work of one repository: its one-repository program tasks, bugs, improvements, tests, technical debt |
+
+A task with one repository goes to that repository's project; `program.level: program` or several repositories
+keep it in Program Management ([routing](../guides/plane.md#routing)). Missing projects are created by the
+reconciliation. Each project has generated pages (handbook, roadmap, catalog, repository overview) and the program
+has ten scheduling views ([views](../guides/plane.md#views), [pages](../guides/plane.md#pages)).
 
 Workstreams (Infrastructure, Automation SDK, Engineering Platform, Operational Workflows, Observability, Security
 and Recovery, Experiments, Home Services) are labels, not projects. One authoritative item per piece of work,
@@ -128,23 +132,27 @@ Every program repository has, before its first release: a README (purpose, insta
 configuration, examples), `AGENTS.md` (scope, commands, rules; a harness integration only where the operator
 adds it), `CHANGELOG.md`, native packaging (Python: `pyproject.toml`), offline tests, `.forgejo/workflows/`
 with pull-request validation and a `v*` tag release, a protected `main` (pull request and required checks), a
-Renovate configuration extending `local>doku-platform/renovate-config`, and a security note (what it touches,
-which credentials it expects from its caller, never stores). Versions follow SemVer; `0.x` until a consumer has
+Renovate configuration extending `local>doku-platform/renovate-config`, a security note (what it touches,
+which credentials it expects from its caller, never stores), and a Plane project: a line in
+`services/plane/projects.yaml` `repositories` (identifier, Forgejo path) and `worker_projects`, created by the next
+reconciliation (`tests/plane-sync.py` fails for a registered repository without one). Versions follow SemVer; `0.x` until a consumer has
 adopted the interface. A release is complete when the lead has installed the published artifact and a consumer
 uses it.
 
 ## Registry
 
-Actual state; update with each release and adoption. Forgejo host: the project's Forgejo (`origin`).
+Actual state; update with each release and adoption. Forgejo host: the project's Forgejo (`origin`). A release
+names its tag and the tag's full commit (`vX.Y.Z (commit <40-character hash>)`): the wiki export publishes a public repository's
+documentation at that tag only while the tag still points at that commit.
 
 | Repository | Purpose | Package / artifact | Version | Consumers | Status | Task |
 |---|---|---|---|---|---|---|
 | `Homelab/homelab-iac` | authoritative infrastructure consumer | none | n/a | operator | live, public | |
 | `doku-automation/doku-secrets-sdk` | secret-store client (Phase, recovery bundle) | PyPI `doku-secrets` | 0.1.0 merged, not published (publishing bot) | homelab-iac (planned) | public | TASK-050, TASK-051 |
-| `doku-automation/doku-netbox-sdk` | inventory, IPAM, reconciliation, disposable leases | PyPI `doku-netbox` | 0.2.1 published (tag v0.2.1; wheel and sdist pinned by hash) | homelab-iac (`requirements-doku.txt`: `scripts/netbox-sync.py`, `scripts/disposable-vm.py`) | public | TASK-052, TASK-053, TASK-061 |
-| `doku-platform/renovate-config` | shared Renovate presets, onboarded repositories | presets | v1.0.0 | Renovate | public | TASK-054 |
-| `doku-automation/doku-tofu-modules` | OpenTofu modules (headless-vm, headless-vm-disposable) | Git tags | v1.0.0 | homelab-iac (disposable-vm root, in progress) | public | TASK-057 |
-| `doku-automation/doku-ansible-collection` | `doku.infra` collection | collection archive (release asset) | v0.1.0 | homelab-iac (planned) | public | TASK-060 |
+| `doku-automation/doku-netbox-sdk` | inventory, IPAM, reconciliation, disposable leases | PyPI `doku-netbox` | 0.2.1 published (tag v0.2.1, commit 9f332b17e26884ec4400ebae2d23bf175b356bf8; wheel and sdist pinned by hash) | homelab-iac (`requirements-doku.txt`: `scripts/netbox-sync.py`, `scripts/disposable-vm.py`) | public | TASK-052, TASK-053, TASK-061 |
+| `doku-platform/renovate-config` | shared Renovate presets, onboarded repositories | presets | v1.0.0 (commit 0fc8fce241ffefb35ae61c33b4b5372658c82616) | Renovate | public | TASK-054 |
+| `doku-automation/doku-tofu-modules` | OpenTofu modules (headless-vm, headless-vm-disposable) | Git tags | v1.0.0 (commit a13b0a54412c07e89b2116868f01f3630098ffab) | homelab-iac (disposable-vm root, in progress) | public | TASK-057 |
+| `doku-automation/doku-ansible-collection` | `doku.infra` collection | collection archive (release asset) | v0.1.0 (commit 3fc773407d39bd6799d66d8cc60d88a4d6efa019) | homelab-iac (planned) | public | TASK-060 |
 | `doku-automation/doku-plane-sdk` | Plane API client and work-item sync | PyPI `doku-plane` | in development | lead session | public, created 2026-12-04 | TASK-056 |
 | `doku-platform/dokulab-sandbox` | independent consumer | none | planned | | not created | TASK-059 |
 
@@ -222,7 +230,28 @@ Release: tag, CI publishes, lead installs, consumer pins. Update: Renovate pull 
 5. One command produces a monitored disposable VM and removes it again (M019).
 6. The sandbox repository runs scenario 5 with published artifacts only (M020).
 
-## Infrastructure dependencies
+## Documentation portal
+
+Each repository owns its documentation; Wiki.js (`wiki.doku-lab.net`) is the one place where it is read
+([guide](../guides/wiki.md), TASK-088). Evaluation of the repositories other than homelab-iac (2026-12-05):
+
+- The wiki has one Git storage target, so all repositories have to arrive in one branch. Options: (a) extend
+  homelab-iac's export to read each SDK repository at its release; (b) a dedicated publication repository assembled
+  by its own CI; (c) one wiki storage target per repository (the site's storage
+  settings hold one Git target, as `wiki-admin.py` reads them: not available without a second site).
+- Chosen: (a), implemented. The registry above is the list: a repository whose status column has `public` as one of
+  its parts and whose version names a tag and its full commit (`vX.Y.Z (commit <40-character hash>)`) is cloned at that tag,
+  anonymously, by the export on homelab-iac's `main`, after checking that the tag still points at that commit. Its
+  tracked Markdown goes to `repositories/<name>/`, each page with repository, commit and tag. The job token of
+  homelab-iac is not needed for this, since every program repository is public (audit above). A row that is not
+  public, or names no tag, is skipped and named in the export's output; a public row whose tag cannot be read, or no
+  longer points at the pinned commit, stops the export (left out, its pages would be deleted at the next pull).
+  Today: doku-netbox-sdk v0.2.1, renovate-config v1.0.0, doku-tofu-modules v1.0.0, doku-ansible-collection v0.1.0.
+  doku-secrets-sdk and doku-plane-sdk name no release tag yet; dokulab-sandbox is not public.
+- A release reaches the portal when its registry row is updated. That change of `docs/` runs the export: no new
+  trigger, credential or repository. Not chosen: (b) adds a repository, a workflow and a token for what one script
+  already does.
+
 
 Forgejo 17.0.1 (TrueNAS app; its migration is a separate, later plan), ci-runner-01 (Podman jobs, capacity 2),
 k3s (3 servers, about 9 GiB memory headroom on 2026-12-04), shared PostgreSQL, Garage S3, Phase, Traefik,

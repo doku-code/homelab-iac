@@ -751,22 +751,28 @@ deploy-runner-configure:
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-deploy-runner.yml --diff
 
 # ─────────────────────────────────────────────
-# CI runner ci-runner-01 (TASK-033, OpenTofu): the validation runner of every repository. No infrastructure
-# credentials ever reach it (ADR-008); deployments stay on deploy-runner-01.
+# CI runner ci-runner-01 (TASK-033, OpenTofu, ADR-025): the trusted runner, for the private Homelab repositories
+# and the publication process; no registration a fork pull request can reach. No infrastructure credentials ever
+# reach it (ADR-008); deployments stay on deploy-runner-01.
 # ─────────────────────────────────────────────
 CI_RUNNER_DIR := terraform/stacks/ci-runner
 CI_RUNNER_PLAN := ci-runner.tfplan
-CI_RUNNER_SECRETS := REGISTRY_USERNAME REGISTRY_READ_TOKEN HOMELAB_IAC_CONNECTION_UUID HOMELAB_IAC_CONNECTION_TOKEN CEM_CONNECTION_UUID CEM_CONNECTION_TOKEN CUSTOM_THEME_CONNECTION_UUID CUSTOM_THEME_CONNECTION_TOKEN OSS_ARCHIVE_CONNECTION_UUID OSS_ARCHIVE_CONNECTION_TOKEN DOKU_AUTOMATION_CONNECTION_UUID DOKU_AUTOMATION_CONNECTION_TOKEN DOKU_PLATFORM_CONNECTION_UUID DOKU_PLATFORM_CONNECTION_TOKEN
+CI_RUNNER_SECRETS := REGISTRY_USERNAME REGISTRY_READ_TOKEN CEM_CONNECTION_UUID CEM_CONNECTION_TOKEN CUSTOM_THEME_CONNECTION_UUID CUSTOM_THEME_CONNECTION_TOKEN OSS_ARCHIVE_CONNECTION_UUID OSS_ARCHIVE_CONNECTION_TOKEN
+# The publication process: off unless CI_RUNNER_PUBLISH=enabled (then its registration, store path /forgejo-runner/publish,
+# is required too); a configure without it stops the process and removes its registration from the VM.
+CI_RUNNER_PUBLISH ?= disabled
+CI_RUNNER_PUBLISH_SECRETS := PUBLISH_HOMELAB_IAC_CONNECTION_UUID PUBLISH_HOMELAB_IAC_CONNECTION_TOKEN
 
 .PHONY: ci-runner-check ci-runner-plan ci-runner-apply ci-runner-hostkeys ci-runner-configure
 
-# Offline only: no credentials, no backend, mocked provider.
+# Offline only: no credentials, no backend, mocked provider. Both runner roots (ci-runner and ci-runner-pool; the
+# pool root fetches doku-tofu-modules v1.1.0 anonymously at init), the playbook and the runner tests.
 ci-runner-check:
-	@set -euo pipefail; d="$(DEPLOY_RUNNER_CHECK_DATA)/ci-runner"; mkdir -p "$$d"; \
-	$(TOFU) -chdir=$(CI_RUNNER_DIR) fmt -check -recursive; \
-	TF_DATA_DIR="$$d" $(TOFU) -chdir=$(CI_RUNNER_DIR) init -backend=false -input=false -lockfile=readonly -no-color >/dev/null; \
-	TF_DATA_DIR="$$d" $(TOFU) -chdir=$(CI_RUNNER_DIR) validate -no-color >/dev/null; \
-	TF_DATA_DIR="$$d" $(TOFU) -chdir=$(CI_RUNNER_DIR) test -no-color | tail -n 1
+	@set -euo pipefail; for r in $(CI_RUNNER_DIR) $(CI_RUNNER_POOL_DIR); do d="$(DEPLOY_RUNNER_CHECK_DATA)/$$(basename "$$r")"; mkdir -p "$$d"; \
+	$(TOFU) -chdir=$$r fmt -check -recursive; \
+	TF_DATA_DIR="$$d" $(TOFU) -chdir=$$r init -backend=false -input=false -lockfile=readonly -no-color >/dev/null; \
+	TF_DATA_DIR="$$d" $(TOFU) -chdir=$$r validate -no-color >/dev/null; \
+	TF_DATA_DIR="$$d" $(TOFU) -chdir=$$r test -no-color | tail -n 1; done
 	$(ANSIBLE) ansible/playbooks/configure-ci-runner.yml --syntax-check -i ansible/inventories/homelab.yml
 	$(VENV)/bin/python tests/ci-runner.py
 
@@ -798,16 +804,95 @@ ci-runner-hostkeys:
 	jq -r '{"pve-management":"192.168.0.10","pve-core":"192.168.0.11","pve-compute":"192.168.0.14","pve-infra":"192.168.0.12","pve-lab":"192.168.0.16"} as $$pve | .all.children.ci_runner.hosts | to_entries[] | "\($$pve[.value.proxmox_node]) \(.value.vm_id) \(.value.ansible_host)"' | \
 	while read -r node vmid ip; do scripts/pin-guest-hostkey.sh "$$node" "$$vmid" "$$ip"; done
 
-# Registrations and registry login come from the environment only:
+# Registrations and registry login come from the environment only. Run it only while Forgejo shows the runner idle:
+# a restart gives running jobs 10 minutes (the first configure after TASK-078: none, the old unit cancels them).
 #   scripts/secrets.py run /forgejo-runner/connections /forgejo-runner/registry -- make ci-runner-configure CI_RUNNER_CONFIGURE_APPROVED=yes
+#   scripts/secrets.py run /forgejo-runner/connections /forgejo-runner/publish /forgejo-runner/registry -- make ci-runner-configure CI_RUNNER_CONFIGURE_APPROVED=yes CI_RUNNER_PUBLISH=enabled
+# CI_RUNNER_ANSIBLE_ARGS adds arguments to ansible-playbook, e.g. --check (a dry run) or --limit.
 ci-runner-configure:
 	@test "$(CI_RUNNER_CONFIGURE_APPROVED)" = yes || (echo "Approve configuration of ci-runner-01 with CI_RUNNER_CONFIGURE_APPROVED=yes" >&2; exit 1)
-	@for v in $(CI_RUNNER_SECRETS); do test -n "$${!v:-}" || { echo "Set $$v in the environment (store paths /forgejo-runner/connections and /forgejo-runner/registry)" >&2; exit 1; }; done
+	@case "$(CI_RUNNER_PUBLISH)" in enabled|disabled) ;; *) echo "CI_RUNNER_PUBLISH is enabled or disabled (default)" >&2; exit 1;; esac
+	@for v in $(CI_RUNNER_SECRETS) $(if $(filter enabled,$(CI_RUNNER_PUBLISH)),$(CI_RUNNER_PUBLISH_SECRETS)); do test -n "$${!v:-}" || { echo "Set $$v in the environment (store paths /forgejo-runner/connections, /forgejo-runner/registry$(if $(filter enabled,$(CI_RUNNER_PUBLISH)), and /forgejo-runner/publish))" >&2; exit 1; }; done
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
 	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
 	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/ci-runner-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
 	$(TOFU) -chdir=$(CI_RUNNER_DIR) output -json ansible_inventory > "$$inventory"; \
-	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-ci-runner.yml --diff
+	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-ci-runner.yml --diff \
+	  -e ci_runner_publish_enabled=$(if $(filter enabled,$(CI_RUNNER_PUBLISH)),true,false) $(CI_RUNNER_ANSIBLE_ARGS)
+
+# ─────────────────────────────────────────────
+# General-purpose CI runner pool (TASK-078, ADR-025, OpenTofu on doku-tofu-modules v1.1.0): ci-runner-02, more
+# runners as entries of `runners` in the private terraform.tfvars. Same playbook as ci-runner-01: the public
+# registrations, no publication label, no infrastructure credential. Order of a first deployment (docs/guides/ci-runners.md):
+#   make ci-runner-pool-preflight CI_RUNNER_POOL_RUNNER=<node>:304:5120 MGMT_INPUT_SOURCE=…   (read-only; the operator picks the node)
+#   make ci-runner-pool-plan CI_RUNNER_POOL_ALLOCATION_REVIEWED=yes CI_RUNNER_POOL_NEW_STATE=yes MGMT_INPUT_SOURCE=…
+#   make ci-runner-pool-apply CI_RUNNER_POOL_APPLY_APPROVED=yes CI_RUNNER_POOL_PLAN_SHA256=<printed by the plan> MGMT_INPUT_SOURCE=…
+#   make ci-runner-pool-hostkeys
+#   scripts/secrets.py run /forgejo-runner/registry /forgejo-runner/ci-runner-02 -- make ci-runner-pool-configure CI_RUNNER_POOL_CONFIGURE_APPROVED=yes
+# ─────────────────────────────────────────────
+CI_RUNNER_POOL_DIR := terraform/stacks/ci-runner-pool
+CI_RUNNER_POOL_PLAN := ci-runner-pool.tfplan
+# ci-runner-02's registrations: store path /forgejo-runner/ci-runner-02 (a runner's own names start with its name).
+CI_RUNNER_POOL_SECRETS := REGISTRY_USERNAME REGISTRY_READ_TOKEN CI_RUNNER_02_HOMELAB_IAC_CONNECTION_UUID CI_RUNNER_02_HOMELAB_IAC_CONNECTION_TOKEN CI_RUNNER_02_DOKU_AUTOMATION_CONNECTION_UUID CI_RUNNER_02_DOKU_AUTOMATION_CONNECTION_TOKEN CI_RUNNER_02_DOKU_PLATFORM_CONNECTION_UUID CI_RUNNER_02_DOKU_PLATFORM_CONNECTION_TOKEN
+
+.PHONY: ci-runner-pool-check ci-runner-pool-preflight ci-runner-pool-plan ci-runner-pool-apply ci-runner-pool-hostkeys ci-runner-pool-configure
+
+# Offline: the one check of both runner roots, their playbook and tests.
+ci-runner-pool-check: ci-runner-check
+
+# Read-only (GET): does a proposed runner fit its node? CI_RUNNER_POOL_RUNNER=<node>:<vmid>:<memory MiB>; the plan
+# target runs the same check on its saved plan. CI_RUNNER_POOL_EXCLUDE_STOPPED=<vmid>,… leaves out stopped guests the
+# operator keeps stopped (printed as excluded; a running one is refused); give the plan the same list.
+# Reserve: scripts/ci-runner-pool-preflight.py.
+ci-runner-pool-preflight:
+	@test -n "$(CI_RUNNER_POOL_RUNNER)" || (echo "Set CI_RUNNER_POOL_RUNNER=<node>:<vmid>:<memory MiB>, e.g. pve-core:304:5120" >&2; exit 1)
+	$(MGMT_REQUIRE_SOURCE)
+	$(call MGMT_RUN,$(VENV)/bin/python scripts/ci-runner-pool-preflight.py $(foreach r,$(CI_RUNNER_POOL_RUNNER),--runner $(r)) --exclude-stopped "$(CI_RUNNER_POOL_EXCLUDE_STOPPED)")
+
+ci-runner-pool-plan:
+	@test "$(CI_RUNNER_POOL_ALLOCATION_REVIEWED)" = yes || (echo "Confirm the allocation in $(CI_RUNNER_POOL_DIR)/terraform.tfvars (reserved in NetBox), then set CI_RUNNER_POOL_ALLOCATION_REVIEWED=yes" >&2; exit 1)
+	$(MGMT_REQUIRE_SOURCE)
+	@test -f "$(CI_RUNNER_POOL_DIR)/terraform.tfvars" || (echo "Create the private $(CI_RUNNER_POOL_DIR)/terraform.tfvars from terraform.tfvars.example" >&2; exit 1)
+	@test -f "$(CI_RUNNER_POOL_DIR)/terraform.tfstate" || test "$(CI_RUNNER_POOL_NEW_STATE)" = yes || (echo "No $(CI_RUNNER_POOL_DIR)/terraform.tfstate here. Only the first creation starts from an empty state (CI_RUNNER_POOL_NEW_STATE=yes); otherwise copy the state from the workstation that holds it." >&2; exit 1)
+	@test ! -e "$(CI_RUNNER_POOL_DIR)/$(CI_RUNNER_POOL_PLAN)" || mv -f "$(CI_RUNNER_POOL_DIR)/$(CI_RUNNER_POOL_PLAN)" "$(CI_RUNNER_POOL_DIR)/ci-runner-pool.previous.tfplan"
+	$(TOFU) -chdir=$(CI_RUNNER_POOL_DIR) init -input=false -lockfile=readonly
+	$(call MGMT_RUN,$(TOFU) -chdir=$(CI_RUNNER_POOL_DIR) plan -input=false -out=$(CI_RUNNER_POOL_PLAN))
+	$(call NETBOX_ALLOCATION,ci-runner-pool,$(CI_RUNNER_POOL_PLAN))
+	@set -euo pipefail; umask 077; json="$(CURDIR)/.local/ci-runner-pool-plan.json"; mkdir -p "$(CURDIR)/.local"; \
+	$(TOFU) -chdir=$(CI_RUNNER_POOL_DIR) show -json $(CI_RUNNER_POOL_PLAN) > "$$json"
+	$(call MGMT_RUN,$(VENV)/bin/python scripts/ci-runner-pool-preflight.py --plan-json $(CURDIR)/.local/ci-runner-pool-plan.json --exclude-stopped "$(CI_RUNNER_POOL_EXCLUDE_STOPPED)") || \
+	  { rm -f "$(CURDIR)/.local/ci-runner-pool-plan.json"; mv -f "$(CI_RUNNER_POOL_DIR)/$(CI_RUNNER_POOL_PLAN)" "$(CI_RUNNER_POOL_DIR)/ci-runner-pool.refused.tfplan"; exit 1; }
+	@rm -f "$(CURDIR)/.local/ci-runner-pool-plan.json"
+	@shasum -a 256 "$(CI_RUNNER_POOL_DIR)/$(CI_RUNNER_POOL_PLAN)"
+
+# Mutates the doku-lab cluster (the pool runners): only with explicit approval of the exact saved plan.
+ci-runner-pool-apply:
+	@test "$(CI_RUNNER_POOL_APPLY_APPROVED)" = yes || (echo "Explicit approval of the exact saved plan required: CI_RUNNER_POOL_APPLY_APPROVED=yes" >&2; exit 1)
+	@test -n "$(CI_RUNNER_POOL_PLAN_SHA256)" || (echo "Supply CI_RUNNER_POOL_PLAN_SHA256 as printed by make ci-runner-pool-plan" >&2; exit 1)
+	$(MGMT_REQUIRE_SOURCE)
+	@printf '%s  %s\n' '$(CI_RUNNER_POOL_PLAN_SHA256)' '$(CI_RUNNER_POOL_DIR)/$(CI_RUNNER_POOL_PLAN)' | shasum -a 256 -c
+	$(call MGMT_RUN,$(TOFU) -chdir=$(CI_RUNNER_POOL_DIR) apply -input=false $(CI_RUNNER_POOL_PLAN))
+	@mv -f "$(CI_RUNNER_POOL_DIR)/$(CI_RUNNER_POOL_PLAN)" "$(CI_RUNNER_POOL_DIR)/ci-runner-pool.applied.tfplan"
+	@chmod 0600 "$(CI_RUNNER_POOL_DIR)/terraform.tfstate"
+	@echo "State updated locally: $(CI_RUNNER_POOL_DIR)/terraform.tfstate (this workstation only, never in Git)"
+
+ci-runner-pool-hostkeys:
+	@set -euo pipefail; \
+	$(TOFU) -chdir=$(CI_RUNNER_POOL_DIR) output -json ansible_inventory | \
+	jq -r '{"pve-management":"192.168.0.10","pve-core":"192.168.0.11","pve-compute":"192.168.0.14","pve-infra":"192.168.0.12","pve-lab":"192.168.0.16"} as $$pve | .all.children.ci_runner.hosts | to_entries[] | "\($$pve[.value.proxmox_node]) \(.value.vm_id) \(.value.ansible_host)"' | \
+	while read -r node vmid ip; do scripts/pin-guest-hostkey.sh "$$node" "$$vmid" "$$ip"; done
+
+# Registrations and registry login come from the environment only; run it while Forgejo shows the pool runners idle.
+#   scripts/secrets.py run /forgejo-runner/registry /forgejo-runner/ci-runner-02 -- make ci-runner-pool-configure CI_RUNNER_POOL_CONFIGURE_APPROVED=yes
+# CI_RUNNER_POOL_ANSIBLE_ARGS adds arguments to ansible-playbook, e.g. --check (a dry run) or --limit ci-runner-02.
+ci-runner-pool-configure:
+	@test "$(CI_RUNNER_POOL_CONFIGURE_APPROVED)" = yes || (echo "Approve configuration of the pool runners with CI_RUNNER_POOL_CONFIGURE_APPROVED=yes" >&2; exit 1)
+	@for v in $(CI_RUNNER_POOL_SECRETS); do test -n "$${!v:-}" || { echo "Set $$v in the environment (store paths /forgejo-runner/registry and /forgejo-runner/ci-runner-02)" >&2; exit 1; }; done
+	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
+	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
+	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/ci-runner-pool-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
+	$(TOFU) -chdir=$(CI_RUNNER_POOL_DIR) output -json ansible_inventory > "$$inventory"; \
+	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-ci-runner.yml --diff $(CI_RUNNER_POOL_ANSIBLE_ARGS)
 
 # Approval of a runner plan happens here, over SSH, never in a Forgejo job (whose logs are public and whose
 # code any branch can change). Review shows the saved plan from the runner itself; approve writes the
@@ -919,11 +1004,12 @@ endef
 define PLANE_SYNC_RUN
 	$(PLANE_INPUT_CHECK)
 	@mkdir -p $(dir $(PLANE_SYNC_REPORT))
-	$(DOKU_SECRETS) run $(2) -- $(PLANE_SYNC) reconcile $(1) $(PLANE_SYNC_FLAGS)
+	$(DOKU_SECRETS) run $(2) -- $(PLANE_SYNC) $(or $(3),reconcile) $(1) $(PLANE_SYNC_FLAGS) $(4)
 endef
 
 .PHONY: plane-sync-check plane-contract-check plane-sync-items plane-sync-plan plane-sync-apply plane-board plane-task-replay \
-	plane-broker plane-broker-install plane-trusted-ids
+	plane-broker plane-broker-install plane-trusted-ids plane-cycle plane-queue plane-views-checklist plane-views-plan \
+	plane-views-apply plane-pages plane-pages-plan plane-pages-apply plane-migrate-plan plane-migrate-apply plane-export
 
 # Offline only: mapping, state table, determinism, the SDK adapter against a fake SDK, events, board drift, Make
 # guards; nothing contacted.
@@ -931,6 +1017,7 @@ plane-sync-check:
 	$(VENV)/bin/python tests/plane-sync.py
 	$(VENV)/bin/python tests/plane-orchestration.py
 	$(VENV)/bin/python tests/plane-broker.py
+	$(VENV)/bin/python tests/plane-views.py
 
 # Contract: scripts/plane_api.py and plane_broker.py against the pinned doku-plane release (requirements-doku.txt,
 # --require-hashes) in .local/plane-contract/venv, with the SDK's own fake Plane (tests/fakeplane.py, read from the
@@ -973,6 +1060,13 @@ plane-sync-apply:
 plane-board:
 	$(DOKU_SECRETS) run /plane -- $(PLANE_BOARD)
 
+# Read-only: every work item of our projects (fields, description, comments with author and date, relations) to
+# .local/plane-export/plane-export-<UTC>.md and .json, readable without Plane (TASK-087). Not a backup: Plane's
+# database and uploads are TASK-070's.
+plane-export:
+	$(DOKU_SECRETS) run /plane -- $(VENV)/bin/python scripts/plane-export.py --url $(PLANE_URL) --workspace $(PLANE_WORKSPACE) \
+	  --project $(PLANE_PROJECT)
+
 # Send the orchestration events queued while Plane was unreachable (each is compare-and-set, applied once).
 plane-task-replay:
 	$(PLANE_TASK) --secrets "$(DOKU_SECRETS)" replay
@@ -981,6 +1075,66 @@ plane-task-replay:
 # services/plane/projects.yaml trusted_authors. Ids are configuration, not secrets.
 plane-trusted-ids:
 	$(PLANE_TASK) --secrets "$(DOKU_SECRETS)" members
+
+# The Plane-first cycle (read-only): actionable work by priority and dependencies, assignments against the live
+# sessions, free slots (PLANE_CYCLE_SLOTS, default 4) and suggestions, items filed in Plane, blockers and worker
+# requests, trusted authors' comments and the changes people made in Plane since the last cycle (PLANE_CYCLE_SINCE,
+# an ISO time; default the previous cycle's, .local/plane-orchestration/cycle.json). Guide: plane.md "Cycle".
+PLANE_CYCLE_SINCE ?=
+plane-cycle:
+	@[[ -z "$(PLANE_CYCLE_SINCE)" || "$(PLANE_CYCLE_SINCE)" =~ ^[0-9T:.+Z-]{10,32}$$ ]] || { echo "PLANE_CYCLE_SINCE is an ISO time" >&2; exit 1; }
+	$(DOKU_SECRETS) run /plane -- $(PLANE_BOARD) --cycle $(if $(PLANE_CYCLE_SINCE),--since "$(PLANE_CYCLE_SINCE)")
+
+# Read-only: one scheduling view of services/plane/views.yaml over every project's live board (VIEW=<key>; no VIEW
+# lists them; PROJECT=<identifier> narrows to one project). No saved view in Plane is needed.
+VIEW ?=
+PROJECT ?=
+plane-queue:
+	@[[ -z "$(VIEW)" || "$(VIEW)" =~ ^[a-z0-9-]{1,48}$$ ]] || { echo "VIEW is a view key (make plane-queue)" >&2; exit 1; }
+	@[[ -z "$(PROJECT)" || "$(PROJECT)" =~ ^[A-Z0-9]{1,12}$$ ]] || { echo "PROJECT is a project identifier" >&2; exit 1; }
+	$(PLANE_TASK) --secrets "$(DOKU_SECRETS)" queue $(VIEW) $(if $(PROJECT),--project $(PROJECT))
+
+# Offline: the exact filters of the ten views, to create them by hand in Plane.
+plane-views-checklist:
+	$(VENV)/bin/python scripts/plane_views.py checklist
+
+# Optional (scripts/plane_web.py, Plane 1.5.1 only): the saved views through the web application's API, signed in as
+# the automation account (PLANE_AUTOMATION_EMAIL/PASSWORD from /plane). Creates and updates only its own views;
+# PLANE_VIEWS_REMOVE=yes deletes them (only them).
+PLANE_VIEWS_REMOVE ?=
+plane-views-plan:
+	$(DOKU_SECRETS) run /plane -- $(VENV)/bin/python scripts/plane_web.py views $(if $(filter yes,$(PLANE_VIEWS_REMOVE)),--remove)
+
+plane-views-apply:
+	@test "$(PLANE_VIEWS_APPROVED)" = yes || (echo "Writing saved views to Plane needs PLANE_VIEWS_APPROVED=yes (look at plane-views-plan first)" >&2; exit 1)
+	$(DOKU_SECRETS) run /plane -- $(VENV)/bin/python scripts/plane_web.py views --apply $(if $(filter yes,$(PLANE_VIEWS_REMOVE)),--remove)
+
+# Offline: the program and repository pages from the documents into .local/plane-pages (and the list to paste).
+plane-pages:
+	$(VENV)/bin/python scripts/plane-pages.py --list
+
+# Optional (scripts/plane_web.py): publish the generated pages; updates only pages carrying its marker, never deletes.
+# PLANE_PAGES_ONLY="HOMEL/handbook": only those pages (the single-page canary of the first live apply);
+# PLANE_PAGES_UPDATE=yes: also replace the content of our changed pages (held otherwise; plane.md "Pages").
+PLANE_WEB_PAGES_FLAGS = $(foreach page,$(PLANE_PAGES_ONLY),--only $(page)) $(if $(filter yes,$(PLANE_PAGES_UPDATE)),--update)
+plane-pages-plan: plane-pages
+	$(DOKU_SECRETS) run /plane -- $(VENV)/bin/python scripts/plane_web.py pages $(PLANE_WEB_PAGES_FLAGS)
+
+plane-pages-apply: plane-pages
+	@test "$(PLANE_PAGES_APPROVED)" = yes || (echo "Publishing pages to Plane needs PLANE_PAGES_APPROVED=yes (look at plane-pages-plan first)" >&2; exit 1)
+	$(DOKU_SECRETS) run /plane -- $(VENV)/bin/python scripts/plane_web.py pages --apply $(PLANE_WEB_PAGES_FLAGS)
+
+# The migration of the items created in the program project before the routing (plane.md "Migration"): plan, then
+# apply; appends to services/plane/migration.yaml (commit it). Never deletes: the old item is cancelled and linked.
+# The apply asks Windmill once, at its start: the schedule disabled or absent (404) and no queued or running
+# reconcile job; no override (PLANE_SYNC_LOCAL=1 does not apply), so the Windmill token is always provided.
+PLANE_MIGRATE_REPORT := .local/plane-sync/migrate.json
+plane-migrate-plan:
+	$(call PLANE_SYNC_RUN,,/plane,migrate,--report $(PLANE_MIGRATE_REPORT))
+
+plane-migrate-apply:
+	@test "$(PLANE_MIGRATE_APPROVED)" = yes || (echo "Moving items between Plane projects needs PLANE_MIGRATE_APPROVED=yes (look at plane-migrate-plan first)" >&2; exit 1)
+	$(call PLANE_SYNC_RUN,--apply,/plane /windmill,migrate,--report $(PLANE_MIGRATE_REPORT))
 
 # One broker run now (the systemd user timer runs it every two minutes). Exit 5: another run holds the lock.
 plane-broker:
@@ -1634,7 +1788,7 @@ edge-status:
 # ─────────────────────────────────────────────
 # Home Assistant OS (TASK-040): home-assistant-01 on pve-management, the home automation hub. An appliance:
 # no cloud-init, no SSH user, no Ansible. Order of a first deployment:
-#   make home-assistant-image HOME_ASSISTANT_IMAGE_APPROVED=yes      the pinned image on the node, checksum verified
+#   make home-assistant-image HOME_ASSISTANT_IMAGE_APPROVED=yes      the pinned image on the media storage, checksum verified
 #   scripts/secrets.py run /pve-management -- make home-assistant-plan MGMT_INPUT_SOURCE=env HOME_ASSISTANT_ALLOCATION_REVIEWED=yes HOME_ASSISTANT_NEW_STATE=yes
 #   scripts/secrets.py run /pve-management -- make home-assistant-apply MGMT_INPUT_SOURCE=env HOME_ASSISTANT_APPLY_APPROVED=yes HOME_ASSISTANT_PLAN_SHA256=...
 #   make home-assistant-network HOME_ASSISTANT_NETWORK_APPROVED=yes  the fixed address, set inside the guest
@@ -1670,7 +1824,7 @@ home-assistant-check:
 
 # Writes one file on pve-management (its import directory); nothing else changes.
 home-assistant-image:
-	@test "$(HOME_ASSISTANT_IMAGE_APPROVED)" = yes || (echo "Approve the download of Home Assistant OS $(HAOS_VERSION) to pve-management with HOME_ASSISTANT_IMAGE_APPROVED=yes" >&2; exit 1)
+	@test "$(HOME_ASSISTANT_IMAGE_APPROVED)" = yes || (echo "Approve the download of Home Assistant OS $(HAOS_VERSION) to the shared media storage (through pve-management) with HOME_ASSISTANT_IMAGE_APPROVED=yes" >&2; exit 1)
 	@scripts/haos-image.sh $(HOME_ASSISTANT_NODE) $(HAOS_VERSION) $(HAOS_SHA256)
 
 home-assistant-plan:
@@ -1712,6 +1866,97 @@ home-assistant-config:
 
 home-assistant-config-status:
 	@$(VENV)/bin/python scripts/home-assistant-config.py status
+
+# ─────────────────────────────────────────────
+# Shared installation media (TASK-067): the cluster-wide NFS storage `media` (TrueNAS backup-pool/media) and the one
+# copy of every image the roots install from. Guide: docs/guides/proxmox-installation-media.md.
+#   make pve-media-check                       offline: both roots and the module (fmt, validate, mocked tests), the
+#                                              plan policy, the definition's decisions, the media audit
+# Definition (controlled operation: written by root with pvesm, imported, then only compared):
+#   make pve-media-storage-command             prints the one-time `pvesm add` (run as root on one node) and the checks
+#   scripts/secrets.py run /pve-management -- make pve-media-storage-import MGMT_INPUT_SOURCE=env PVE_MEDIA_STORAGE_GRANT=temporary
+#   scripts/secrets.py run /pve-management -- make pve-media-storage-plan MGMT_INPUT_SOURCE=env PVE_MEDIA_STORAGE_GRANT=temporary
+#   (both need the temporary Datastore.Allocate on /storage/media of the guide, removed right after; never applied)
+# Downloads (steady token: Datastore.Audit and Datastore.AllocateTemplate on /storage/media, Sys.AccessNetwork on the node):
+#   scripts/secrets.py run /pve-management -- make pve-media-plan MGMT_INPUT_SOURCE=env [PVE_MEDIA_NEW_STATE=yes]
+#   scripts/secrets.py run /pve-management -- make pve-media-apply MGMT_INPUT_SOURCE=env PVE_MEDIA_APPLY_APPROVED=yes PVE_MEDIA_PLAN_SHA256=...
+# Read-only, steady token (Datastore.Audit), compares the definition too:
+#   scripts/secrets.py run /pve-management -- make media-audit MGMT_INPUT_SOURCE=env [MEDIA_AUDIT_CHECKSUM=yes] [MEDIA_AUDIT_JSON=yes]
+# ─────────────────────────────────────────────
+PVE_MEDIA_DIR := terraform/stacks/pve-media
+PVE_MEDIA_PLAN := pve-media.tfplan
+PVE_MEDIA_STORAGE_DIR := terraform/stacks/pve-media-storage
+PVE_MEDIA_STORAGE_PLAN := pve-media-storage.tfplan
+MEDIA_DATASTORE_MODULE_DIR := terraform/modules/media-datastore
+define PVE_MEDIA_STORAGE_REQUIRE_GRANT
+	@test "$(PVE_MEDIA_STORAGE_GRANT)" = temporary || (echo "Controlled operation: grant the token Datastore.Allocate on /storage/media first (guide, Registration), remove it right after, and set PVE_MEDIA_STORAGE_GRANT=temporary" >&2; exit 1)
+endef
+
+.PHONY: pve-media-check pve-media-plan pve-media-apply pve-media-storage-command pve-media-storage-import pve-media-storage-plan media-audit
+
+# Offline only: no credentials, no backend, mocked provider.
+pve-media-check:
+	@set -euo pipefail; for dir in $(PVE_MEDIA_STORAGE_DIR) $(PVE_MEDIA_DIR) $(MEDIA_DATASTORE_MODULE_DIR); do \
+	d="$(DEPLOY_RUNNER_CHECK_DATA)/$$(basename "$$dir")"; mkdir -p "$$d"; \
+	$(TOFU) -chdir=$$dir fmt -check -recursive; \
+	TF_DATA_DIR="$$d" $(TOFU) -chdir=$$dir init -backend=false -input=false -lockfile=readonly -no-color >/dev/null; \
+	TF_DATA_DIR="$$d" $(TOFU) -chdir=$$dir validate -no-color >/dev/null; \
+	TF_DATA_DIR="$$d" $(TOFU) -chdir=$$dir test -no-color | tail -n 1; done
+	bash -n scripts/haos-image.sh
+	$(VENV)/bin/python tests/pve-media.py
+	$(VENV)/bin/python tests/media-audit.py
+
+pve-media-plan:
+	$(MGMT_REQUIRE_SOURCE)
+	@test -f "$(PVE_MEDIA_DIR)/terraform.tfvars" || (echo "Create the private $(PVE_MEDIA_DIR)/terraform.tfvars from terraform.tfvars.example" >&2; exit 1)
+	@test -f "$(PVE_MEDIA_DIR)/terraform.tfstate" || test "$(PVE_MEDIA_NEW_STATE)" = yes || (echo "No $(PVE_MEDIA_DIR)/terraform.tfstate here. Only the first download starts from an empty state (PVE_MEDIA_NEW_STATE=yes); otherwise copy the state from the workstation that holds it." >&2; exit 1)
+	@test ! -e "$(PVE_MEDIA_DIR)/$(PVE_MEDIA_PLAN)" || mv -f "$(PVE_MEDIA_DIR)/$(PVE_MEDIA_PLAN)" "$(PVE_MEDIA_DIR)/pve-media.previous.tfplan"
+	$(TOFU) -chdir=$(PVE_MEDIA_DIR) init -input=false -lockfile=readonly
+	$(call MGMT_RUN,$(TOFU) -chdir=$(PVE_MEDIA_DIR) plan -input=false -out=$(PVE_MEDIA_PLAN))
+	@$(TOFU) -chdir=$(PVE_MEDIA_DIR) show -json $(PVE_MEDIA_PLAN) | $(VENV)/bin/python scripts/tofu-plan-policy.py - --forbid-delete proxmox_download_file || { rm -f "$(PVE_MEDIA_DIR)/$(PVE_MEDIA_PLAN)"; exit 1; }
+	@shasum -a 256 "$(PVE_MEDIA_DIR)/$(PVE_MEDIA_PLAN)"
+
+# Mutates the doku-lab cluster (files on media): only with explicit approval of the exact saved plan, after the policy.
+pve-media-apply:
+	@test "$(PVE_MEDIA_APPLY_APPROVED)" = yes || (echo "Explicit approval of the exact saved plan required: PVE_MEDIA_APPLY_APPROVED=yes" >&2; exit 1)
+	@test -n "$(PVE_MEDIA_PLAN_SHA256)" || (echo "Supply PVE_MEDIA_PLAN_SHA256 as printed by make pve-media-plan" >&2; exit 1)
+	$(MGMT_REQUIRE_SOURCE)
+	@printf '%s  %s\n' '$(PVE_MEDIA_PLAN_SHA256)' '$(PVE_MEDIA_DIR)/$(PVE_MEDIA_PLAN)' | shasum -a 256 -c
+	@$(TOFU) -chdir=$(PVE_MEDIA_DIR) show -json $(PVE_MEDIA_PLAN) | $(VENV)/bin/python scripts/tofu-plan-policy.py - --forbid-delete proxmox_download_file
+	$(call MGMT_RUN,$(TOFU) -chdir=$(PVE_MEDIA_DIR) apply -input=false $(PVE_MEDIA_PLAN))
+	@mv -f "$(PVE_MEDIA_DIR)/$(PVE_MEDIA_PLAN)" "$(PVE_MEDIA_DIR)/pve-media.applied.tfplan"
+	@chmod 0600 "$(PVE_MEDIA_DIR)/terraform.tfstate"
+	@echo "State updated locally: $(PVE_MEDIA_DIR)/terraform.tfstate (this workstation only, never in Git)"
+
+# Prints only: the one-time registration (as root, one node) and the read-only checks on the five nodes.
+pve-media-storage-command:
+	@$(VENV)/bin/python scripts/pve-media-storage.py command
+	@$(VENV)/bin/python scripts/pve-media-storage.py verify
+
+# Controlled operation, once: adopts the definition root wrote into a new local state. Writes nothing to the cluster.
+pve-media-storage-import:
+	$(PVE_MEDIA_STORAGE_REQUIRE_GRANT)
+	$(MGMT_REQUIRE_SOURCE)
+	@test -f "$(PVE_MEDIA_STORAGE_DIR)/terraform.tfvars" || (echo "Create the private $(PVE_MEDIA_STORAGE_DIR)/terraform.tfvars from terraform.tfvars.example" >&2; exit 1)
+	@test ! -f "$(PVE_MEDIA_STORAGE_DIR)/terraform.tfstate" || (echo "$(PVE_MEDIA_STORAGE_DIR)/terraform.tfstate exists: the definition is already imported; use make pve-media-storage-plan" >&2; exit 1)
+	$(TOFU) -chdir=$(PVE_MEDIA_STORAGE_DIR) init -input=false -lockfile=readonly
+	$(call MGMT_RUN,$(TOFU) -chdir=$(PVE_MEDIA_STORAGE_DIR) import -input=false proxmox_storage_nfs.media media)
+	@chmod 0600 "$(PVE_MEDIA_STORAGE_DIR)/terraform.tfstate"
+
+# Controlled operation: compares the imported definition with Git; refuses any change (the root is never applied).
+pve-media-storage-plan:
+	$(PVE_MEDIA_STORAGE_REQUIRE_GRANT)
+	$(MGMT_REQUIRE_SOURCE)
+	@test -f "$(PVE_MEDIA_STORAGE_DIR)/terraform.tfstate" || (echo "No $(PVE_MEDIA_STORAGE_DIR)/terraform.tfstate: run make pve-media-storage-import first (the definition is never created by OpenTofu)" >&2; exit 1)
+	$(TOFU) -chdir=$(PVE_MEDIA_STORAGE_DIR) init -input=false -lockfile=readonly
+	$(call MGMT_RUN,$(TOFU) -chdir=$(PVE_MEDIA_STORAGE_DIR) plan -input=false -out=$(PVE_MEDIA_STORAGE_PLAN))
+	@$(TOFU) -chdir=$(PVE_MEDIA_STORAGE_DIR) show -json $(PVE_MEDIA_STORAGE_PLAN) | $(VENV)/bin/python scripts/tofu-plan-policy.py - --no-change
+	@rm -f "$(PVE_MEDIA_STORAGE_DIR)/$(PVE_MEDIA_STORAGE_PLAN)"
+
+# Read-only.
+media-audit:
+	$(MGMT_REQUIRE_SOURCE)
+	$(call MGMT_RUN,$(VENV)/bin/python scripts/media-audit.py $(if $(filter yes,$(MEDIA_AUDIT_CHECKSUM)),--checksum) $(if $(filter yes,$(MEDIA_AUDIT_JSON)),--json))
 
 # ─────────────────────────────────────────────
 # TrueNAS (TASK-037): the NAS's apps as files in services/truenas/apps, compared with and applied to TrueNAS
@@ -1792,6 +2037,218 @@ truenas-storage-plan:
 truenas-storage-apply:
 	@test "$(TRUENAS_STORAGE_APPROVED)" = yes || (echo "Read 'make truenas-storage-plan' first, then approve with TRUENAS_STORAGE_APPROVED=yes" >&2; exit 1)
 	@TRUENAS_STORAGE_APPROVED=yes $(VENV)/bin/python scripts/truenas-storage.py apply
+
+# The NAS's virtual machines as files (TASK-066): services/truenas/vms/<name>.yaml. Creates and updates, never
+# deletes; a device marked attach: after-install (the PBS datastore disk) waits for TRUENAS_VMS_INSTALLED=yes.
+#   scripts/secrets.py run /truenas -- make truenas-vms-plan [TRUENAS_VMS=pbs] [TRUENAS_VMS_INSTALLED=yes]
+.PHONY: truenas-vms-check truenas-vms-plan truenas-vms-apply truenas-vms-start
+# TRUENAS_VMS_ADOPT=yes takes over a VM of the same name that lacks the "Managed by scripts/truenas-vms.py" marker.
+TRUENAS_VMS_FLAGS = $(if $(filter yes,$(TRUENAS_VMS_INSTALLED)),--installed) $(if $(filter yes,$(TRUENAS_VMS_ADOPT)),--adopt)
+
+truenas-vms-check:
+	$(VENV)/bin/python tests/truenas-vms.py
+
+truenas-vms-plan:
+	@$(VENV)/bin/python scripts/truenas-vms.py plan $(TRUENAS_VMS) $(TRUENAS_VMS_FLAGS); rc=$$?; test $$rc -eq 0 -o $$rc -eq 2
+
+truenas-vms-apply:
+	@test "$(TRUENAS_VMS_APPROVED)" = yes || (echo "Read 'make truenas-vms-plan' first, then approve with TRUENAS_VMS_APPROVED=yes" >&2; exit 1)
+	@TRUENAS_VMS_APPROVED=yes $(VENV)/bin/python scripts/truenas-vms.py apply $(TRUENAS_VMS) $(TRUENAS_VMS_FLAGS)
+
+truenas-vms-start:
+	@test "$(TRUENAS_VMS_APPROVED)" = yes || (echo "Starting a VM of the NAS needs TRUENAS_VMS_APPROVED=yes and TRUENAS_VMS=<name>" >&2; exit 1)
+	@TRUENAS_VMS_APPROVED=yes $(VENV)/bin/python scripts/truenas-vms.py start $(TRUENAS_VMS)
+
+# ─────────────────────────────────────────────
+# Proxmox Backup Server on TrueNAS (TASK-066, ADR-024): the VM is services/truenas/vms/pbs.yaml, installed unattended
+# from a prepared ISO, configured by Ansible as root with the key from the secret store (path /pbs). The cluster's
+# storages and jobs (services/pbs/backup-jobs.yaml) are a controlled operation of the lead over the existing SSH access
+# to pve-management (pvesm and pvesh only), planned read-only with the automation token. Backups are encrypted on the
+# client; the jobs wait until the key's recovery is verified. Guide and deployment checklist:
+# docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md.
+# ─────────────────────────────────────────────
+PBS_HOST := 192.168.0.15
+PBS_NEW_SECRETS := .local/pbs/new-secrets.env
+# The server's root key, from PBS_ROOT_SSH_PRIVATE_KEY (store path /pbs, base64), in a file only this run reads.
+define PBS_WITH_KEY
+	@set -euo pipefail; umask 077; : "$${PBS_ROOT_SSH_PRIVATE_KEY:?run under scripts/secrets.py run /pbs -- make …}"; \
+	key="$$(mktemp)"; trap 'rm -f "$$key"' EXIT; printf '%s' "$$PBS_ROOT_SSH_PRIVATE_KEY" | base64 -d > "$$key"; \
+	export PBS_SSH_IDENTITY="$$key"; $(1)
+endef
+# The master private key for a key check or drill, never the original in .local/pbs/keys (the scripts refuse it):
+# PBS_RECOVERY_FILE, the recovery bundle's PBS companion, decrypted with the bundle's age identity
+# (DOKU_SECRETS_AGE_IDENTITY, else AGE_IDENTITY_FILE as scripts/secrets.py uses) into a directory in memory
+# ($$XDG_RUNTIME_DIR) removed when the recipe ends, fails or is interrupted: recorded as source companion. Or
+# PBS_MASTER_KEY_FILE, a copy rebuilt from the paper: recorded as paper, whatever else is set.
+PBS_MASTER_SHELL = umask 077; \
+	if [ -n "$(PBS_RECOVERY_FILE)" ]; then \
+	  command -v age >/dev/null || { echo "Install age first" >&2; exit 1; }; \
+	  identity="$${DOKU_SECRETS_AGE_IDENTITY:-$${AGE_IDENTITY_FILE:-}}"; \
+	  test -n "$$identity" || { echo "Set DOKU_SECRETS_AGE_IDENTITY or AGE_IDENTITY_FILE to the age identity file of the recovery bundle" >&2; exit 1; }; \
+	  dir="$$(mktemp -d "$${XDG_RUNTIME_DIR:-$${TMPDIR:-/tmp}}/pbs-master-XXXXXX")"; \
+	  trap 'rm -rf "$$dir"; rm -f "$${key:-}"' EXIT; trap 'exit 130' INT TERM HUP; \
+	  age -d -i "$$identity" "$(PBS_RECOVERY_FILE)" | tar -xf - -C "$$dir" keys/master-private.pem; \
+	  export PBS_MASTER_KEY_FILE="$$dir/keys/master-private.pem" PBS_MASTER_SOURCE=companion; \
+	else \
+	  test -n "$(PBS_MASTER_KEY_FILE)" || { echo "Set PBS_RECOVERY_FILE (the bundle's PBS companion) or PBS_MASTER_KEY_FILE (rebuilt from the paper copy)" >&2; exit 1; }; \
+	  export PBS_MASTER_KEY_FILE="$(PBS_MASTER_KEY_FILE)" PBS_MASTER_SOURCE=paper; \
+	fi;
+
+.PHONY: pbs-check pbs-secrets pbs-iso pbs-hostkey pbs-configure pbs-keys pbs-key-check pbs-forget-check pbs-key-sweep pbs-recovery-export pbs-capacity \
+	pbs-proxmox-plan pbs-proxmox-plan-api pbs-proxmox-apply pbs-restore-test pbs-alert-check pbs-config-backup
+
+# Offline: the files, the helper, the scripts on fakes, the playbook's syntax.
+pbs-check:
+	$(VENV)/bin/python tests/pbs.py
+	$(VENV)/bin/python tests/truenas-vms.py
+	$(ANSIBLE) --syntax-check -i ansible/inventories/pbs.yml ansible/playbooks/configure-pbs.yml
+
+# Creates what /pbs does not hold yet (the root password; the root SSH key pair, private half base64); never
+# replaces a value, never prints one.
+pbs-secrets:
+	@test "$(PBS_SECRETS_APPROVED)" = yes || (echo "Approve the creation of the missing PBS secrets with PBS_SECRETS_APPROVED=yes" >&2; exit 1)
+	scripts/ensure-secrets.py /pbs PBS_ROOT_PASSWORD
+	@# /pbs is not empty now (the password): exit 10 from the inner shell means "no key", any other failure is the store's.
+	@set -euo pipefail; umask 077; rc=0; \
+	scripts/secrets.py run /pbs -- sh -c 'test -n "$${PBS_ROOT_SSH_PUBLIC_KEY:-}" || exit 10' || rc=$$?; \
+	if [ "$$rc" -eq 0 ]; then echo "/pbs: the SSH key exists, kept"; \
+	elif [ "$$rc" -ne 10 ]; then echo "/pbs could not be read (exit $$rc): nothing created" >&2; exit 1; else \
+	  d="$$(mktemp -d)"; trap 'rm -rf "$$d"' EXIT; ssh-keygen -q -t ed25519 -N "" -C "root@pbs.doku-lab.net (homelab-iac)" -f "$$d/key"; \
+	  { printf 'PBS_ROOT_SSH_PUBLIC_KEY=%s\n' "$$(cat "$$d/key.pub")"; printf 'PBS_ROOT_SSH_PRIVATE_KEY=%s\n' "$$(base64 -w0 "$$d/key")"; } \
+	    | scripts/secrets.py set /pbs >/dev/null; echo "/pbs: SSH key pair created"; fi
+
+# The unattended installation ISO in .local/pbs/ (official ISO checked, answer file rendered, assistant in a container).
+#   scripts/secrets.py run /pbs -- make pbs-iso
+pbs-iso:
+	$(VENV)/bin/python scripts/pbs-iso.py $(if $(PBS_ISO_SOURCE),--source "$(PBS_ISO_SOURCE)")
+
+# Pins the server's SSH host key after the operator compared it with the fingerprint on the VM's console.
+pbs-hostkey:
+	@set -euo pipefail; key="$$(ssh-keyscan -T 5 -t ed25519 $(PBS_HOST) 2>/dev/null | awk '$$2 == "ssh-ed25519"')"; \
+	test -n "$$key" || { echo "no SSH host key from $(PBS_HOST)" >&2; exit 1; }; \
+	printf '%s\n' "$$key" | ssh-keygen -lf -; \
+	read -r -p "Same fingerprint as on the VM's console in TrueNAS? Type yes to pin it: " answer; test "$$answer" = yes; \
+	ssh-keygen -R $(PBS_HOST) >/dev/null 2>&1 || true; printf '%s\n' "$$key" >> "$$HOME/.ssh/known_hosts"; echo "pinned"
+
+#   scripts/secrets.py run /pbs /authentik -- make pbs-configure PBS_CONFIGURE_APPROVED=yes [PBS_ANSIBLE_ARGS=--check]
+# New client token secrets come back in $(PBS_NEW_SECRETS) and go to the store (path /pbs), even when the playbook
+# failed after generating them; the file is removed only once they are stored. Without SSO_PBS_CLIENT_SECRET
+# (/authentik not loaded, e.g. while recovering the store) the sign-in realm is left alone and root@pam is the way in.
+pbs-configure:
+	@test "$(PBS_CONFIGURE_APPROVED)" = yes || (echo "Approve the configuration of Proxmox Backup Server with PBS_CONFIGURE_APPROVED=yes" >&2; exit 1)
+	@test -n "$${SSO_PBS_CLIENT_SECRET:-}" || echo "warning: SSO_PBS_CLIENT_SECRET is not set (store path /authentik): the sign-in realm is left alone" >&2
+	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
+	$(call PBS_WITH_KEY,rc=0; ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i ansible/inventories/pbs.yml --private-key "$$key" ansible/playbooks/configure-pbs.yml --diff $(PBS_ANSIBLE_ARGS) || rc=$$?; \
+	  if [ -s "$(PBS_NEW_SECRETS)" ]; then \
+	    scripts/secrets.py set /pbs < "$(PBS_NEW_SECRETS)" >/dev/null || { echo "the new token secrets could not be stored: they stay in $(PBS_NEW_SECRETS); store them with scripts/secrets.py set /pbs" >&2; exit 1; }; \
+	    rm -f "$(PBS_NEW_SECRETS)"; echo "new token secrets stored under /pbs"; fi; exit $$rc)
+
+# The client's encryption key and, once, the master key pair (scripts/pbs-keys.py, proxmox-backup-client in the pinned
+# container; asks for the master passphrase). The key and the master public key go to /pbs; the master private key and
+# its paper copy stay in .local/pbs/keys/ for pbs-recovery-export and the printer. Never replaces a key.
+#   scripts/secrets.py run /pbs -- make pbs-keys PBS_KEYS_APPROVED=yes
+pbs-keys:
+	@test "$(PBS_KEYS_APPROVED)" = yes || (echo "Approve the creation of the missing PBS encryption keys with PBS_KEYS_APPROVED=yes" >&2; exit 1)
+	@set -euo pipefail; umask 077; $(VENV)/bin/python scripts/pbs-keys.py create; \
+	if [ -s .local/pbs/new-keys.env ]; then \
+	  scripts/secrets.py set /pbs < .local/pbs/new-keys.env >/dev/null || { echo "the new keys could not be stored: they stay in .local/pbs/new-keys.env; store them with scripts/secrets.py set /pbs" >&2; exit 1; }; \
+	  rm -f .local/pbs/new-keys.env; echo "new keys stored under /pbs"; fi
+
+# Decrypts the restore test's newest backup's key with a recovery copy of the master key (PBS_MASTER_SHELL above),
+# compares it with both storages' (fingerprint) and with the copy in the environment (key bytes): PBS_KEY_COPY=phase
+# with the store phase selected, bundle with the store recovery selected (.local/secret-store; refused otherwise).
+# Records the result for pbs-proxmox-apply. Reads only (pvesh get on pve-management, a restore from PBS).
+#   scripts/secrets.py run /pbs -- make pbs-key-check PBS_KEY_COPY=phase PBS_RECOVERY_FILE=.local/recovery/pbs-recovery-….tar.age
+#   scripts/secrets.py run /pbs -- make pbs-key-check PBS_KEY_COPY=phase PBS_MASTER_KEY_FILE=/media/usb/master-private.pem  (paper)
+pbs-key-check:
+	@[[ "$(PBS_KEY_COPY)" =~ ^(phase|bundle)$$ ]] || { echo "PBS_KEY_COPY is phase or bundle: which copy of the key the environment holds" >&2; exit 1; }
+	@set -euo pipefail; $(PBS_MASTER_SHELL) \
+	$(VENV)/bin/python scripts/pbs-keys.py check --copy "$(PBS_KEY_COPY)" --master-key "$$PBS_MASTER_KEY_FILE" --master-source "$$PBS_MASTER_SOURCE" \
+	  $(if $(PBS_KEY_FROM),--from-storage "$(PBS_KEY_FROM)")
+
+# The cluster's token cannot remove a backup: PBS must answer 403 to `snapshot forget` of the restore test's newest
+# snapshot (scripts/pbs-keys.py forget-check, in the pinned container; pvesh get on pve-management, nothing as root).
+#   scripts/secrets.py run /pbs -- make pbs-forget-check
+pbs-forget-check:
+	$(VENV)/bin/python scripts/pbs-keys.py forget-check
+
+# Removes working directories with key material that a killed pbs-keys run left (its process gone).
+pbs-key-sweep:
+	$(VENV)/bin/python scripts/pbs-keys.py sweep
+
+# The recovery bundle's PBS companion (ADR-024): the master key pair (private half passphrase-protected) and the newest
+# configuration archive of pbs-config-backup, encrypted to the bundle's age recipients, next to the bundle. The
+# encryption key and the other /pbs values are in the bundle itself (/pbs is a bootstrap path). Never in Git.
+PBS_RECOVERY_DIR ?= .local/recovery
+pbs-recovery-export:
+	@command -v age >/dev/null || (echo "Install age first" >&2; exit 1)
+	@test -f "$(AGE_RECIPIENTS_FILE)" || (echo "Set AGE_RECIPIENTS_FILE to the public age recipients file" >&2; exit 1)
+	@set -euo pipefail; umask 077; test -f .local/pbs/keys/master-private.pem || { echo "no .local/pbs/keys/master-private.pem (make pbs-keys)" >&2; exit 1; }; \
+	config="$$(ls -1t .local/pbs/config-*.tar.gz 2>/dev/null | head -n 1)"; test -n "$$config" || { echo "no configuration archive (make pbs-config-backup)" >&2; exit 1; }; \
+	mkdir -p "$(PBS_RECOVERY_DIR)"; out="$(PBS_RECOVERY_DIR)/pbs-recovery-$$(date -u +%Y%m%dT%H%M%SZ).tar.age"; \
+	tar -cf - -C .local/pbs keys/master-private.pem keys/master-public.pem "$$(basename "$$config")" | age -R "$(AGE_RECIPIENTS_FILE)" -o "$$out"; \
+	sha256sum "$$out"; rm -f .local/pbs/config-*.tar.gz; \
+	echo "configuration archives removed from .local/pbs (they are in the companion now)"; \
+	echo "copy it off this machine with the bundle; print .local/pbs/keys/master-paperkey.txt (guide step 8), then delete it"
+
+# Read-only: the guests' allocated and used disk per node, a first-backup estimate and the retention arithmetic
+# against the datastore (automation token, VM.Audit; PBS_CAPACITY_SSH=<node> reads with pvesh as root instead).
+#   scripts/secrets.py run /pve-management -- make pbs-capacity
+pbs-capacity:
+	$(VENV)/bin/python scripts/pbs-capacity.py $(if $(PBS_CAPACITY_SSH),--ssh "$(PBS_CAPACITY_SSH)")
+
+#   scripts/secrets.py run /pbs -- make pbs-proxmox-plan
+pbs-proxmox-plan:
+	$(call PBS_WITH_KEY,rc=0; $(VENV)/bin/python scripts/pbs-proxmox.py plan || rc=$$?; test $$rc -eq 0 -o $$rc -eq 2)
+
+# The same comparison with the automation token, nothing as root: needs Sys.Audit on / and Datastore.Audit on
+# /storage/pbs and /storage/pbs-restore-test (it says which are missing).
+#   scripts/secrets.py run /pve-management /pbs -- make pbs-proxmox-plan-api
+pbs-proxmox-plan-api:
+	@rc=0; $(VENV)/bin/python scripts/pbs-proxmox.py plan --api || rc=$$?; test $$rc -eq 0 -o $$rc -eq 2
+
+# The lead's controlled operation (ADR-024): as root on pve-management over the existing SSH access, pvesm add/set
+# (storages) and pvesh create/set /cluster/backup (jobs), nothing else. Jobs wait for the key's recovery record.
+#   scripts/secrets.py run /pbs -- make pbs-proxmox-apply PBS_PROXMOX_APPROVED=yes [PBS_PROXMOX_SET_PASSWORD=yes]
+# PBS_PROXMOX_SET_PASSWORD=yes rewrites the token secret on both storages (after pbs-configure replaced the token).
+# Values pbs-configure or pbs-keys could not store yet ($(PBS_NEW_SECRETS)) are newer than the store's: the script
+# uses them, read as data.
+pbs-proxmox-apply:
+	@test "$(PBS_PROXMOX_APPROVED)" = yes || (echo "Read 'make pbs-proxmox-plan' first, then approve with PBS_PROXMOX_APPROVED=yes" >&2; exit 1)
+	$(call PBS_WITH_KEY,PBS_PROXMOX_APPROVED=yes PBS_PROXMOX_SET_PASSWORD="$(PBS_PROXMOX_SET_PASSWORD)" $(VENV)/bin/python scripts/pbs-proxmox.py apply)
+
+# Backs up a running disposable VM (make disposable-vm-up), verifies, recovers the key from that backup with the master
+# key's recovery copy and restores through a temporary storage holding only that key (encrypted storage), as VMID 999
+# on pve-lab, boots it, checks a marker, removes the copy and the temporary storage. Prints the JSON result.
+#   scripts/secrets.py run /pbs -- make pbs-restore-test PBS_RESTORE_TEST_APPROVED=yes PBS_RESTORE_SOURCE=901 \
+#     PBS_RECOVERY_FILE=.local/recovery/pbs-recovery-….tar.age   (or PBS_MASTER_KEY_FILE=<rebuilt from the paper copy>)
+pbs-restore-test:
+	@test "$(PBS_RESTORE_TEST_APPROVED)" = yes || (echo "Approve the restore test (a copy of a disposable VM on pve-lab, removed afterwards) with PBS_RESTORE_TEST_APPROVED=yes" >&2; exit 1)
+	@[[ "$(PBS_RESTORE_SOURCE)" =~ ^90[1-4]$$ ]] || { echo "PBS_RESTORE_SOURCE is the VMID of a running disposable VM, 901-904 (make disposable-vm-list)" >&2; exit 1; }
+	$(call PBS_WITH_KEY,$(PBS_MASTER_SHELL) $(VENV)/bin/python scripts/pbs-restore-test.py --source $(PBS_RESTORE_SOURCE))
+
+# Induced failures for the alert path (guide step 12, scripts/pbs-alert-check.py): a backup of a disposable VM locked
+# on purpose fails (ProxmoxBackupFailed from pve-lab's journal through Loki's ruler), then the lock is removed and
+# checked (a VM that already has a lock, or is not the disposable slot, is refused; a failed unlock prints the manual
+# command and exits 3; a slot leased by another run is refused: the lease list comes from disposable-vm.py list with
+# /netbox); and a test alert named like the datastore one, posted from this workstation to Alertmanager,
+# proves the route to Discord. Root on pve-lab: pvesh get, qm set --lock backup, vzdump, qm unlock.
+#   make pbs-alert-check PBS_ALERT_CHECK_APPROVED=yes PBS_RESTORE_SOURCE=901
+PBS_ALERTMANAGER := http://192.168.0.55:9093
+pbs-alert-check:
+	@test "$(PBS_ALERT_CHECK_APPROVED)" = yes || (echo "Approve the induced failures (a locked disposable VM's backup, a test alert) with PBS_ALERT_CHECK_APPROVED=yes" >&2; exit 1)
+	@[[ "$(PBS_RESTORE_SOURCE)" =~ ^90[1-4]$$ ]] || { echo "PBS_RESTORE_SOURCE is the VMID of a disposable VM on pve-lab, 901-904" >&2; exit 1; }
+	@set -euo pipefail; listing="$$(mktemp)"; trap 'rm -f "$$listing"' EXIT; \
+	$(DOKU_SECRETS) run /netbox -- $(DISPOSABLE_VM) list > "$$listing"; \
+	$(VENV)/bin/python scripts/pbs-alert-check.py --source $(PBS_RESTORE_SOURCE) --alertmanager "$(PBS_ALERTMANAGER)" --leases "$$listing"
+
+# Read-only: a copy of the server's configuration (/etc/proxmox-backup, secrets included) in .local/pbs/, for the
+# recovery bundle's companion copy; older copies are removed (only the newest is kept; pbs-recovery-export removes it
+# once it is in the companion). Nothing on the server changes.
+#   scripts/secrets.py run /pbs -- make pbs-config-backup
+pbs-config-backup:
+	$(call PBS_WITH_KEY,mkdir -p .local/pbs; out=".local/pbs/config-$$(date -u +%Y%m%dT%H%M%SZ).tar.gz"; ssh -o BatchMode=yes -i "$$key" -o IdentitiesOnly=yes root@$(PBS_HOST) tar czf - -C / etc/proxmox-backup > "$$out"; sha256sum "$$out"; \
+	  for old in .local/pbs/config-*.tar.gz; do [ "$$old" = "$$out" ] || rm -f "$$old"; done)
 
 # ─────────────────────────────────────────────
 # Media services (TASK-036): one container per service on pve-infra, outside k3s (operator's choice): Jellyfin,
@@ -2121,7 +2578,7 @@ wiki-export:
 	$(VENV)/bin/python scripts/wiki-export.py --out $(WIKI_EXPORT_DIR)
 
 wiki-publish:
-	@test "$(WIKI_PUBLISH_APPROVED)" = yes || (echo "Approve the push to the branch wiki of $(WIKI_REMOTE) with WIKI_PUBLISH_APPROVED=yes" >&2; exit 1)
+	@test "$(WIKI_PUBLISH_APPROVED)" = yes || (echo "Approve the push to the branch wiki of $(WIKI_REMOTE) with WIKI_PUBLISH_APPROVED=yes (only from a commit on its main: any other is refused)" >&2; exit 1)
 	$(VENV)/bin/python scripts/wiki-export.py --publish $(WIKI_REMOTE)
 
 #   scripts/secrets.py run /wiki -- make wiki-sync
@@ -2160,17 +2617,27 @@ plane-secrets-init:
 	scripts/ensure-secrets.py /postgresql PG_APP_PLANE_PASSWORD
 	scripts/ensure-secrets.py /plane PLANE_SECRET_KEY PLANE_LIVE_SERVER_SECRET_KEY PLANE_MINIO_ROOT_PASSWORD PLANE_RABBITMQ_PASSWORD
 
-# Writes the five Secrets the chart is told to use (services/plane/values.yaml, external_secrets) from the
-# environment only; nothing is printed. The database URL is assembled here: role and database `plane` on the
-# shared PostgreSQL, encrypted (sslmode=require).
+# Writes the Secrets the chart is told to use (services/plane/values.yaml, external_secrets) from the environment
+# only; nothing is printed. The database URL is assembled here: role and database `plane` on the shared
+# PostgreSQL, encrypted (sslmode=require). Object storage (TASK-071, services/plane/object-store.yaml):
+# plane-doc-store always, exactly as before (the bundled MinIO: MinIO, its bucket Job and, on MinIO, Plane read it);
+# plane-garage-store (Plane on Garage, Plane's own key) and plane-objects-mirror (the mirror's read-only key) when
+# their keys are in /plane (written by garage-buckets-apply). While values.yaml points Plane at plane-garage-store both
+# are required, and nothing is applied without them.
 #   scripts/secrets.py run /plane /postgresql -- make plane-secrets PLANE_SECRETS_APPROVED=yes
 plane-secrets:
 	@test "$(PLANE_SECRETS_APPROVED)" = yes || (echo "Approve writing the Plane Secrets with PLANE_SECRETS_APPROVED=yes" >&2; exit 1)
 	@for v in $(PLANE_SECRET_INPUTS); do test -n "$${!v:-}" || { echo "Set $$v in the environment (store paths /plane and /postgresql; make plane-secrets-init creates what is missing)" >&2; exit 1; }; done
 	@safe='^[A-Za-z0-9._~-]+$$'; for v in PLANE_MINIO_ROOT_PASSWORD PLANE_RABBITMQ_PASSWORD PG_APP_PLANE_PASSWORD; do \
 	  [[ "$${!v}" =~ $$safe ]] || { echo "$$v goes into a URL: letters, digits and . _ ~ - only (plane-secrets-init generates such values)" >&2; exit 1; }; done
+	@set -euo pipefail; position="$$($(PLANE_OBJECTS) store)"; \
+	  for v in PLANE_UPLOADS_ACCESS_KEY_ID PLANE_UPLOADS_SECRET_ACCESS_KEY PLANE_UPLOADS_READ_ACCESS_KEY_ID PLANE_UPLOADS_READ_SECRET_ACCESS_KEY; do \
+	    case "$$position" in garage*) test -n "$${!v:-}" || { echo "Plane uses Garage (services/plane/values.yaml): set $$v (/plane, garage-buckets-apply)" >&2; exit 1; };; esac; done
 	@kubectl --context doku-lab create namespace plane --dry-run=client -o yaml | kubectl --context doku-lab apply -f - >/dev/null
-	@set -euo pipefail; k="kubectl --context doku-lab -n plane"; \
+	@set -euo pipefail; k="kubectl --context doku-lab -n plane"; written=""; \
+	  doc_store="$$($(PLANE_OBJECTS) secret-env plane-doc-store)"; garage=""; mirror=""; \
+	  if [ -n "$${PLANE_UPLOADS_ACCESS_KEY_ID:-}" ]; then garage="$$($(PLANE_OBJECTS) secret-env plane-garage-store)"; fi; \
+	  if [ -n "$${PLANE_UPLOADS_READ_ACCESS_KEY_ID:-}" ]; then mirror="$$($(PLANE_OBJECTS) secret-env plane-objects-mirror)"; fi; \
 	  $$k create secret generic plane-app-keys --dry-run=client -o yaml \
 	    --from-env-file=<(printf 'SECRET_KEY=%s\nLIVE_SERVER_SECRET_KEY=%s\n' "$$PLANE_SECRET_KEY" "$$PLANE_LIVE_SERVER_SECRET_KEY") \
 	    | $$k apply -f - >/dev/null; \
@@ -2181,14 +2648,18 @@ plane-secrets:
 	  $$k create secret generic plane-live-env --dry-run=client -o yaml \
 	    --from-env-file=<(printf 'REDIS_URL=$(PLANE_REDIS_URL)\n') \
 	    | $$k apply -f - >/dev/null; \
-	  $$k create secret generic plane-doc-store --dry-run=client -o yaml \
-	    --from-env-file=<(printf 'FILE_SIZE_LIMIT=20971520\nAWS_S3_BUCKET_NAME=uploads\nUSE_MINIO=1\nMINIO_ROOT_USER=plane\nMINIO_ROOT_PASSWORD=%s\nAWS_ACCESS_KEY_ID=plane\nAWS_SECRET_ACCESS_KEY=%s\nAWS_S3_ENDPOINT_URL=http://plane-minio:9000\n' \
-	      "$$PLANE_MINIO_ROOT_PASSWORD" "$$PLANE_MINIO_ROOT_PASSWORD") \
+	  $$k create secret generic plane-doc-store --dry-run=client -o yaml --from-env-file=<(printf '%s\n' "$$doc_store") \
 	    | $$k apply -f - >/dev/null; \
+	  if [ -n "$$garage" ]; then written="$$written plane-garage-store"; \
+	    $$k create secret generic plane-garage-store --dry-run=client -o yaml --from-env-file=<(printf '%s\n' "$$garage") \
+	      | $$k apply -f - >/dev/null; fi; \
+	  if [ -n "$$mirror" ]; then written="$$written plane-objects-mirror"; \
+	    $$k create secret generic plane-objects-mirror --dry-run=client -o yaml --from-env-file=<(printf '%s\n' "$$mirror") \
+	      | $$k apply -f - >/dev/null; fi; \
 	  $$k create secret generic plane-rabbitmq --dry-run=client -o yaml \
 	    --from-env-file=<(printf 'RABBITMQ_DEFAULT_USER=plane\nRABBITMQ_DEFAULT_PASS=%s\n' "$$PLANE_RABBITMQ_PASSWORD") \
 	    | $$k apply -f - >/dev/null; \
-	  echo "secrets plane-app-keys plane-app-env plane-live-env plane-doc-store plane-rabbitmq applied"
+	  echo "secrets plane-app-keys plane-app-env plane-live-env plane-doc-store plane-rabbitmq$$written applied; Plane's object store: $$($(PLANE_OBJECTS) store)"
 
 # Writes the Secrets, then hands Plane to Argo CD and waits until it is in sync and healthy. The database and its
 # role must exist first (`make postgresql-configure` with PG_APP_PLANE_PASSWORD in the environment).
@@ -2198,6 +2669,80 @@ plane-deploy:
 	@$(MAKE) --no-print-directory plane-secrets PLANE_SECRETS_APPROVED=yes
 	kubectl --context doku-lab apply -f services/argocd/apps/plane.yaml
 	$(call ARGOCD_WAIT,plane)
+
+# Plane's attachments between the bundled MinIO and Garage (TASK-071, docs/guides/plane.md "Object storage"):
+# scripts/plane-objects.py with the two stores of services/plane/object-store.yaml. The source is only read (GET and
+# HEAD); nothing is deleted on either side; copy skips what is already identical, so it resumes; verify reads both
+# sides and compares size, SHA-256 and Content-Type, exit 1 on any difference. copy and verify write a report under
+# .local/plane-objects/ (mode 0600). Each command prints its direction and both endpoints first. MinIO is reached
+# through a port-forward:
+#   kubectl --context doku-lab -n plane port-forward svc/plane-minio 9000         (in another shell)
+#   scripts/secrets.py run /plane -- make plane-objects-plan
+#   scripts/secrets.py run /plane -- make plane-objects-copy PLANE_OBJECTS_APPROVED=yes [PLANE_OBJECTS_MISSING_ONLY=yes]
+#     (PLANE_OBJECTS_MISSING_ONLY=yes: only what the destination lacks, for the catch-up towards the live store;
+#      PLANE_OBJECTS_RECHECK=yes: read both sides of same-size objects, to repair what a verify found damaged;
+#      a copy into the store Plane uses, as the working tree's values.yaml names it, is refused unless missing-only or
+#      PLANE_OBJECTS_OVERWRITE_LIVE=yes, which, like the direction, counts only on make's command line)
+#   scripts/secrets.py run /plane -- make plane-objects-verify
+#   scripts/secrets.py run /garage -- make plane-objects-cors-plan
+#   scripts/secrets.py run /garage -- make plane-objects-cors PLANE_OBJECTS_CORS_APPROVED=yes
+# The direction is to-garage unless make's command line says otherwise (the rollback: PLANE_OBJECTS_DIRECTION=to-minio
+# after the target name). A PLANE_OBJECTS_DIRECTION in the environment stops the target: a value left exported must
+# never choose a direction.
+PLANE_OBJECTS := $(VENV)/bin/python scripts/plane-objects.py
+PLANE_OBJECTS_DIRECTION_ARG = $(if $(filter command line,$(origin PLANE_OBJECTS_DIRECTION)),$(PLANE_OBJECTS_DIRECTION),$(if $(filter undefined,$(origin PLANE_OBJECTS_DIRECTION)),to-garage,FROM-ENVIRONMENT))
+PLANE_OBJECTS_DIRECTION_CHECK = @test "$(PLANE_OBJECTS_DIRECTION_ARG)" != FROM-ENVIRONMENT || { echo "PLANE_OBJECTS_DIRECTION is set in the environment: unset it; give the direction on make's command line (make $@ PLANE_OBJECTS_DIRECTION=to-minio)" >&2; exit 1; }
+PLANE_OBJECTS_OVERWRITE_CHECK = @test "$(filter-out undefined command line,$(origin PLANE_OBJECTS_OVERWRITE_LIVE))" = "" || { echo "PLANE_OBJECTS_OVERWRITE_LIVE is set in the environment: unset it; give it on make's command line (make $@ PLANE_OBJECTS_OVERWRITE_LIVE=yes)" >&2; exit 1; }
+PLANE_OBJECTS_FLAGS = --direction "$(PLANE_OBJECTS_DIRECTION_ARG)"$(if $(filter yes,$(PLANE_OBJECTS_MISSING_ONLY)), --missing-only)$(if $(filter yes,$(PLANE_OBJECTS_RECHECK)), --recheck)$(if $(and $(filter command line,$(origin PLANE_OBJECTS_OVERWRITE_LIVE)),$(filter yes,$(PLANE_OBJECTS_OVERWRITE_LIVE))), --overwrite-live)
+# The key names each Secret about Plane's object store must hold (scripts/plane-objects.py secret-env writes them;
+# tests/plane-objects.py checks the two lists agree): plane-objects-secrets-check compares names, never values.
+PLANE_OBJECTS_SECRET_KEYS = plane-doc-store:FILE_SIZE_LIMIT,AWS_S3_BUCKET_NAME,USE_MINIO,MINIO_ROOT_USER,MINIO_ROOT_PASSWORD,AWS_ACCESS_KEY_ID,AWS_SECRET_ACCESS_KEY,AWS_S3_ENDPOINT_URL \
+  plane-garage-store:FILE_SIZE_LIMIT,AWS_S3_BUCKET_NAME,USE_MINIO,AWS_ACCESS_KEY_ID,AWS_SECRET_ACCESS_KEY,AWS_S3_ENDPOINT_URL,AWS_REGION \
+  plane-objects-mirror:PLANE_UPLOADS_READ_ACCESS_KEY_ID,PLANE_UPLOADS_READ_SECRET_ACCESS_KEY
+.PHONY: plane-objects-check plane-objects-plan plane-objects-copy plane-objects-verify plane-objects-cors-plan plane-objects-cors \
+  plane-objects-secrets-check plane-objects-mirror-files
+
+plane-objects-check:
+	$(VENV)/bin/python tests/plane-objects.py
+
+plane-objects-plan:
+	$(PLANE_OBJECTS_DIRECTION_CHECK)
+	@$(PLANE_OBJECTS) plan --direction "$(PLANE_OBJECTS_DIRECTION_ARG)"; rc=$$?; test $$rc -eq 0 -o $$rc -eq 2
+
+plane-objects-copy:
+	@test "$(PLANE_OBJECTS_APPROVED)" = yes || (echo "Read 'make plane-objects-plan' first, then approve the copy with PLANE_OBJECTS_APPROVED=yes" >&2; exit 1)
+	$(PLANE_OBJECTS_DIRECTION_CHECK)
+	$(PLANE_OBJECTS_OVERWRITE_CHECK)
+	@PLANE_OBJECTS_APPROVED=yes $(PLANE_OBJECTS) copy $(PLANE_OBJECTS_FLAGS)
+
+plane-objects-verify:
+	$(PLANE_OBJECTS_DIRECTION_CHECK)
+	@$(PLANE_OBJECTS) verify --direction "$(PLANE_OBJECTS_DIRECTION_ARG)"
+
+plane-objects-cors-plan:
+	@$(PLANE_OBJECTS) cors-plan; rc=$$?; test $$rc -eq 0 -o $$rc -eq 2
+
+plane-objects-cors:
+	@test "$(PLANE_OBJECTS_CORS_APPROVED)" = yes || (echo "Read 'make plane-objects-cors-plan' first, then approve with PLANE_OBJECTS_CORS_APPROVED=yes" >&2; exit 1)
+	@PLANE_OBJECTS_CORS_APPROVED=yes $(PLANE_OBJECTS) cors
+
+# Read-only: the Secrets the switch to Garage and the two CronJobs read exist in the namespace and hold every expected
+# key (step 9's precondition). A go-template lists the key names of each; no value is ever read out.
+plane-objects-secrets-check:
+	@missing=0; for entry in $(PLANE_OBJECTS_SECRET_KEYS); do \
+	  secret=$${entry%%:*}; \
+	  names=$$(kubectl --context doku-lab -n plane get secret "$$secret" -o go-template='{{range $$name, $$_ := .data}}{{$$name}} {{end}}') \
+	    || { missing=1; continue; }; \
+	  echo "secret/$$secret: $$names"; \
+	  for name in $$(echo "$${entry#*:}" | tr , ' '); do \
+	    case " $$names " in *" $$name "*) ;; *) echo "secret/$$secret has no key $$name" >&2; missing=1;; esac; \
+	  done; \
+	done; \
+	test $$missing -eq 0 || { echo "Missing: run 'scripts/secrets.py run /plane /postgresql -- make plane-secrets PLANE_SECRETS_APPROVED=yes' after garage-buckets-apply" >&2; exit 1; }
+
+# The mirror's scripts are copies under services/plane/mirror (kustomize reads only below services/plane).
+plane-objects-mirror-files:
+	cp scripts/plane-objects.py scripts/garage-selftest.py services/plane/mirror/
 
 # ─────────────────────────────────────────────
 # NetBox (M013, ADR-016): inventory and IPAM on k3s (services/netbox), official chart, shared PostgreSQL.
@@ -2383,7 +2928,7 @@ windmill-push:
 AUTHENTIK_DIR := terraform/stacks/authentik
 AUTHENTIK_PLAN := authentik.tfplan
 # One OIDC client secret per application that signs in through Authentik: SSO_<NAME>_CLIENT_SECRET.
-AUTHENTIK_CLIENTS := ARGOCD GRAFANA HEADLAMP NETBOX PROXMOX WIKI WINDMILL
+AUTHENTIK_CLIENTS := ARGOCD GRAFANA HEADLAMP NETBOX PBS PROXMOX WIKI WINDMILL
 # Applications without a login of their own, protected by forward authentication at Traefik (no secret to share).
 AUTHENTIK_FORWARD_AUTH := HOMEPAGE HUBBLE MEDIA
 AUTHENTIK_SECRET_INPUTS := AUTHENTIK_SECRET_KEY AUTHENTIK_BOOTSTRAP_PASSWORD AUTHENTIK_BOOTSTRAP_TOKEN $(foreach c,$(AUTHENTIK_CLIENTS),SSO_$(c)_CLIENT_SECRET)

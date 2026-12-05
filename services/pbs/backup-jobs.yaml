@@ -1,0 +1,88 @@
+# What the doku-lab cluster backs up to Proxmox Backup Server (TASK-066), reconciled by scripts/pbs-proxmox.py: a
+# read-only plan with the automation token (make pbs-proxmox-plan-api) or over SSH (make pbs-proxmox-plan), and an
+# apply that the lead runs as a controlled operation over the existing SSH access to pve-management, as root, with
+# pvesm and pvesh only (ADR-024).
+# Every guest of the cluster appears exactly once: in a job or under `excluded` with its reason (tests/pbs.py).
+# Sizes: `gib` the boot disk as /cluster/resources reports it (maxdisk), `data_gib` a VM's second disk from its OpenTofu
+# root (terraform/stacks/postgresql, storage), and for containers the space used (Proxmox inventory of 2026-12-04; VMs
+# report no use without their agent's file system information). Only the offline preview reads them:
+# scripts/pbs-capacity.py sums each guest's disks from its configuration on the cluster.
+
+# The storage the cluster writes to. The fingerprint is not written here: pbs-proxmox.py reads it from the server
+# over SSH (pinned host key) and checks it against the certificate the server presents on 8007 before using it.
+# Retention is the server's prune jobs (role pbs): the cluster keeps everything it is given (keep-all=1).
+# The client (services/pbs/pbs.yaml) gives the identity (username <name>@pbs!<token>), the namespace, the secret names
+# and the hosts the storage may be registered from.
+client: doku-lab
+storage:
+  id: pbs
+  server: 192.168.0.15
+  datastore: main
+  content: backup
+  prune-backups: keep-all=1
+  # Client-side encryption with the client's key and the master public key (ADR-024). The jobs are created only once
+  # the key's recovery has been verified (.local/pbs/key-copies-verified.json: make pbs-restore-test, pbs-key-check).
+  encrypted: true
+# The restore test's storage (scripts/pbs-restore-test.py): same datastore, key and identity, the namespace below the
+# client's, pve-lab only.
+restore_test_storage:
+  id: pbs-restore-test
+  namespace: doku-lab/restore-test
+  nodes: pve-lab
+
+# Failed backup jobs are not sent from the cluster: vzdump writes "ERROR: Backup of VM <id> failed" to each node's
+# journal, which Alloy already ships to Loki; Loki's ruler alerts (services/observability/log-alerts.yml). No port is
+# opened on the observability VM for it.
+
+jobs:
+  # Recovery-critical and management guests (ADR-020, ADR-015), every night. 17 guests, 841 GiB provisioned (421 GiB boot disks).
+  - id: pbs-recovery-daily
+    schedule: "01:30"
+    mode: snapshot
+    comment: Recovery-critical and management guests (TASK-066)
+    guests:
+      - {vmid: 100, name: mgmt-control-01, node: pve-management, kind: qemu, gib: 120, why: "operator workstation; holds the only OpenTofu state of pve-management-control"}
+      - {vmid: 302, name: deploy-runner-01, node: pve-compute, kind: qemu, gib: 24, why: "deployment runner of main (ADR-014)"}
+      - {vmid: 306, name: ts-router-01, node: pve-core, kind: lxc, gib: 7.8, used: 0.8, why: "remote access to the LAN"}
+      - {vmid: 307, name: ts-router-02, node: pve-management, kind: lxc, gib: 7.8, used: 0.8, why: "remote access to the LAN"}
+      - {vmid: 308, name: mgmt-secrets-01, node: pve-compute, kind: qemu, gib: 20, why: "Phase, the secret store"}
+      - {vmid: 309, name: mgmt-vault-01, node: pve-compute, kind: lxc, gib: 5.8, used: 1.4, why: "Vaultwarden"}
+      - {vmid: 350, name: storage-01, node: pve-compute, kind: qemu, gib: 16, data_gib: 300, why: "storage services (ADR-012)"}
+      - {vmid: 354, name: infra-identity-01, node: pve-lab, kind: qemu, gib: 20, why: "Authentik"}
+      - {vmid: 355, name: infra-observability-01, node: pve-management, kind: qemu, gib: 48, why: "metrics, logs, alerts"}
+      - {vmid: 361, name: pg-01, node: pve-core, kind: qemu, gib: 16, data_gib: 40, why: "shared PostgreSQL (ADR-015)"}
+      - {vmid: 362, name: pg-02, node: pve-lab, kind: qemu, gib: 16, data_gib: 40, why: "shared PostgreSQL (ADR-015)"}
+      - {vmid: 363, name: pg-03, node: pve-compute, kind: qemu, gib: 16, data_gib: 40, why: "shared PostgreSQL (ADR-015)"}
+      - {vmid: 370, name: dns-01, node: pve-core, kind: qemu, gib: 16, why: "LAN DNS"}
+      - {vmid: 371, name: dns-02, node: pve-lab, kind: qemu, gib: 16, why: "LAN DNS"}
+      - {vmid: 372, name: infra-edge-01, node: pve-infra, kind: lxc, gib: 3.9, used: 1.1, why: "edge proxy"}
+      - {vmid: 373, name: infra-edge-02, node: pve-core, kind: lxc, gib: 3.9, used: 1.1, why: "edge proxy"}
+      - {vmid: 390, name: home-assistant-01, node: pve-management, kind: qemu, gib: 64, why: "Home Assistant"}
+  # The media containers: small, their libraries live on the NAS. Every night, after the first job.
+  - id: pbs-media-daily
+    schedule: "03:00"
+    mode: snapshot
+    comment: Media containers (TASK-036, TASK-066)
+    guests:
+      - {vmid: 381, name: jellyfin, node: pve-infra, kind: lxc, gib: 31.2, used: 3.8, why: "media server settings and metadata"}
+      - {vmid: 382, name: seerr, node: pve-infra, kind: lxc, gib: 11.7, used: 3.6, why: "requests"}
+      - {vmid: 383, name: radarr, node: pve-infra, kind: lxc, gib: 7.8, used: 1.1, why: "films"}
+      - {vmid: 384, name: sonarr, node: pve-infra, kind: lxc, gib: 7.8, used: 1.1, why: "series"}
+      - {vmid: 385, name: prowlarr, node: pve-infra, kind: lxc, gib: 5.8, used: 1.1, why: "indexers"}
+  # The k3s servers: their data is rebuilt from Git and the shared PostgreSQL, but a weekly image shortens a
+  # full-cluster recovery (etcd included). Sunday, before the server's garbage collection.
+  - id: pbs-k3s-weekly
+    schedule: "sun 02:30"
+    mode: snapshot
+    comment: k3s servers, weekly (TASK-066)
+    guests:
+      - {vmid: 310, name: k3s-server-01, node: pve-compute, kind: qemu, gib: 64, why: "k3s server, etcd member"}
+      - {vmid: 311, name: k3s-server-02, node: pve-core, kind: qemu, gib: 64, why: "k3s server, etcd member"}
+      - {vmid: 312, name: k3s-server-03, node: pve-lab, kind: qemu, gib: 64, why: "k3s server, etcd member"}
+
+excluded:
+  - {vmid: 303, name: ci-runner-01, node: pve-compute, kind: qemu, gib: 48, reason: "validation runner, rebuilt from terraform/stacks/ci-runner and its role; holds only caches"}
+  - {vmid: 501, name: w11-game, node: pve-core, kind: qemu, gib: 500, reason: "stopped Windows VM; the four Windows VMs are 788 GiB provisioned on a 500 GiB datastore. The operator's own data; back it up deliberately if it is ever needed (a one-off vzdump), not nightly"}
+  - {vmid: 502, name: w11-dev, node: pve-core, kind: qemu, gib: 160, reason: "stopped Windows VM (same reason as w11-game)"}
+  - {vmid: 700, name: w10-d2services, node: pve-core, kind: qemu, gib: 64, reason: "stopped Windows VM (same reason as w11-game)"}
+  - {vmid: 701, name: w10-d2farmers, node: pve-core, kind: qemu, gib: 64, reason: "stopped Windows VM (same reason as w11-game)"}

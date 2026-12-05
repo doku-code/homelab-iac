@@ -213,6 +213,53 @@ groups:
         for: 15m
         labels: {severity: warning}
         annotations: {summary: "{{ $labels.namespace }}/{{ $labels.pod }} is not running"}
+      # Plane's second copy (TASK-071): the hourly Garage -> MinIO mirror (services/plane/mirror/cronjob.yaml). A run
+      # that fails (copy or final verify), and, while it is enabled, a last success older than two runs (two hours,
+      # held 30 minutes) or none at all for two hours. kube-state-metrics' CronJob and Job series. Both CronJobs
+      # exist in either position from integration on: their series missing for an hour (CronJob deleted,
+      # kube-state-metrics not scraped, allow-list regressed) is an alert of its own, or every other rule is silent.
+      - alert: PlaneObjectsMirrorFailed
+        expr: 'kube_job_status_failed{namespace="plane", job_name=~"plane-objects-mirror-.+"} > 0'
+        for: 1m
+        labels: {severity: warning}
+        annotations: {summary: "Plane's attachment mirror (Garage to MinIO) failed in {{ $labels.job_name }}: an upload may have one copy only"}
+      - alert: PlaneObjectsMirrorStale
+        expr: '(time() - kube_cronjob_status_last_successful_time{namespace="plane", cronjob="plane-objects-mirror"} > 7200) and on(namespace, cronjob) (kube_cronjob_spec_suspend{namespace="plane", cronjob="plane-objects-mirror"} == 0)'
+        for: 30m
+        labels: {severity: warning}
+        annotations: {summary: "Plane's attachment mirror (Garage to MinIO) last succeeded {{ $value | humanizeDuration }} ago: uploads since have one copy only"}
+      - alert: PlaneObjectsMirrorNeverSucceeded
+        expr: 'absent(kube_cronjob_status_last_successful_time{namespace="plane", cronjob="plane-objects-mirror"}) and on() (kube_cronjob_spec_suspend{namespace="plane", cronjob="plane-objects-mirror"} == 0)'
+        for: 2h
+        labels: {severity: warning}
+        annotations: {summary: "Plane's attachment mirror (Garage to MinIO) is enabled and has never succeeded: Plane's attachments have one copy only"}
+      - alert: PlaneObjectsMirrorUnobserved
+        expr: 'absent(kube_cronjob_spec_suspend{namespace="plane", cronjob="plane-objects-mirror"})'
+        for: 1h
+        labels: {severity: warning}
+        annotations: {summary: "No series of the CronJob plane/plane-objects-mirror: it is gone or kube-state-metrics does not report it, and the mirror's alerts cannot fire"}
+      # The weekly full read of both copies (services/plane/mirror/verify.yaml): a run that fails, and, while it is
+      # enabled, a last success older than eight days or none at all for eight days (vmalert restarts reset `for`).
+      - alert: PlaneObjectsVerifyFailed
+        expr: 'kube_job_status_failed{namespace="plane", job_name=~"plane-objects-verify-.+"} > 0'
+        for: 1m
+        labels: {severity: warning}
+        annotations: {summary: "The weekly verify of Plane's attachment mirror failed in {{ $labels.job_name }}: MinIO's copy differs from Garage (repair: docs/guides/plane.md)"}
+      - alert: PlaneObjectsVerifyStale
+        expr: '(time() - kube_cronjob_status_last_successful_time{namespace="plane", cronjob="plane-objects-verify"} > 691200) and on(namespace, cronjob) (kube_cronjob_spec_suspend{namespace="plane", cronjob="plane-objects-verify"} == 0)'
+        for: 1h
+        labels: {severity: warning}
+        annotations: {summary: "The weekly verify of Plane's attachment mirror last succeeded {{ $value | humanizeDuration }} ago"}
+      - alert: PlaneObjectsVerifyNeverSucceeded
+        expr: 'absent(kube_cronjob_status_last_successful_time{namespace="plane", cronjob="plane-objects-verify"}) and on() (kube_cronjob_spec_suspend{namespace="plane", cronjob="plane-objects-verify"} == 0)'
+        for: 8d
+        labels: {severity: warning}
+        annotations: {summary: "The weekly verify of Plane's attachment mirror is enabled and has not succeeded in eight days"}
+      - alert: PlaneObjectsVerifyUnobserved
+        expr: 'absent(kube_cronjob_spec_suspend{namespace="plane", cronjob="plane-objects-verify"})'
+        for: 1h
+        labels: {severity: warning}
+        annotations: {summary: "No series of the CronJob plane/plane-objects-verify: it is gone or kube-state-metrics does not report it, and the verify's alerts cannot fire"}
       - alert: VolumeAlmostFull
         expr: 'kubelet_volume_stats_used_bytes / kubelet_volume_stats_capacity_bytes > 0.85'
         for: 15m
@@ -239,10 +286,67 @@ groups:
         for: 30m
         labels: {severity: warning}
         annotations: {summary: "Cilium on {{ $labels.node }} drops {{ $value | humanize }} packets per second by policy"}
+  # Proxmox Backup Server (TASK-066): its exporter on the server, scraped from this VM (infrastructure.alloy). The
+  # server's own failed jobs also arrive directly from it (notification target alertmanager); these rules cover what
+  # no notification says: the server silent, the datastore filling, a guest whose backup stopped arriving.
+  - name: backups
+    rules:
+      - alert: PBSDown
+        expr: 'absent(pbs_up{job="pbs"}) or pbs_up{job="pbs"} == 0'
+        for: 10m
+        labels: {severity: critical}
+        annotations: {summary: "Proxmox Backup Server has not answered its exporter for 10 minutes"}
+      - alert: PBSDatastoreAbove80
+        expr: 'pbs_used{job="pbs"} / pbs_size{job="pbs"} > 0.8'
+        for: 30m
+        labels: {severity: warning}
+        annotations: {summary: "Datastore {{ $labels.datastore }} of Proxmox Backup Server is over 80% full"}
+      - alert: PBSDatastoreAbove90
+        expr: 'pbs_used{job="pbs"} / pbs_size{job="pbs"} > 0.9'
+        for: 15m
+        labels: {severity: critical}
+        annotations: {summary: "Datastore {{ $labels.datastore }} of Proxmox Backup Server is over 90% full"}
+      # Daily jobs: late after 36 hours. The k3s servers (weekly job) and the restore test's namespace are apart.
+      - alert: PBSBackupMissing
+        expr: 'time() - pbs_snapshot_vm_last_timestamp{job="pbs",namespace!~"(.*/)?restore-test",vm_id!~"31[0-2]"} > 129600'
+        for: 1h
+        labels: {severity: warning}
+        annotations: {summary: "No backup of {{ $labels.vm_name }} ({{ $labels.vm_id }}) for over 36 hours"}
+      - alert: PBSWeeklyBackupMissing
+        expr: 'time() - pbs_snapshot_vm_last_timestamp{job="pbs",vm_id=~"31[0-2]"} > 691200'
+        for: 1h
+        labels: {severity: warning}
+        annotations: {summary: "No backup of {{ $labels.vm_name }} ({{ $labels.vm_id }}) for over 8 days"}
+      - alert: PBSJobFailed
+        expr: 'pbs_job_last_run_success{job="pbs"} == 0'
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "The {{ $labels.type }} job {{ $labels.id }} of Proxmox Backup Server failed its last run"}
   # Scheduled automation outside Prometheus' reach: the Plane worker broker (systemd user timer on mgmt-control-01,
   # every 2 minutes) and the Windmill reconciliation f/plane/reconcile (every 15 minutes) push their status to
   # VictoriaMetrics after each run (homelab_job_*, docs/guides/plane.md "Failure visibility"). last_over_time keeps a
   # job that stopped pushing visible for a week; a job that never succeeded is caught by the failure count.
+  # The documentation portal (TASK-088). The export's lag behind main is the job wiki-publication of the group
+  # `automation` below (windmill/f/wiki/freshness). Here: the wiki itself holds what the export published.
+  - name: wiki
+    rules:
+      - alert: WikiPagesNotPulled
+        expr: 'max(wiki_pages_total{job="wiki"}) != max(last_over_time(homelab_wiki_export_pages{job="wiki-publication"}[1h]))'
+        # An hour: an export and the next pulls take minutes; a count off for that long is a pull that does not happen.
+        for: 1h
+        labels: {severity: warning}
+        annotations: {summary: "The wiki holds {{ $value }} pages, not the number the last export published: its Git pull is failing or stale (make wiki-status)"}
+      - alert: WikiSchedulerStopped
+        expr: 'max(wiki_scheduler_healthy{job="wiki"}) == 0'
+        for: 15m
+        labels: {severity: warning}
+        annotations: {summary: "No wiki instance queues scheduled jobs: the Git pull of the documentation has stopped (restart the wiki pod)"}
+      # Without the wiki's series the two rules above can never fire: a 401 or 403 on /metrics, or the endpoint off.
+      - alert: WikiMetricsMissing
+        expr: 'max(up{job="wiki"}) == 0 or absent(up{job="wiki"})'
+        for: 30m
+        labels: {severity: warning}
+        annotations: {summary: "The wiki's metrics endpoint is not scraped: the page-count alert is blind (make wiki-configure turns the endpoint on; check its anonymous access)"}
   - name: automation
     rules:
       - alert: AutomationJobFailing
