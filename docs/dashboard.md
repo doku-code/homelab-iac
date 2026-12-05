@@ -94,9 +94,11 @@ gantt
 | TASK-055 | high | M017 | [Plane Community Edition on k3s: deployment, data services, authentication and backups](../tasks/TASK-055-plane-community-edition-on-k3s-deployment-data-services-auth.md) |
 | TASK-061 | high | M018 | [doku-netbox v0.2.0: disposable leases and plan-file allocation checks](../tasks/TASK-061-doku-netbox-v0-2-0-disposable-leases-and-plan-file-allocatio.md) |
 | TASK-067 | high | M023 | [Shared Proxmox installation media on TrueNAS NFS: storage on every node, audit and consolidation, consumers](../tasks/TASK-067-shared-proxmox-installation-media-on-truenas-nfs-storage-on.md) |
+| TASK-070 | high | M023 | [Backup and recovery integration: PostgreSQL, Plane, Forgejo, Phase, Authentik, Vaultwarden, NetBox, state](../tasks/TASK-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha.md) |
 | TASK-077 | high | M024 | [CI baseline and execution architecture: runner topology, measured bottlenecks, pool and trust-boundary decision](../tasks/TASK-077-ci-baseline-and-execution-architecture-runner-topology-measu.md) |
 | TASK-078 | high | M024 | [General-purpose runner pool: ci-runner-02 on pve-lab through IaC, shared label, tuned capacity on ci-runner-01](../tasks/TASK-078-general-purpose-runner-pool-ci-runner-02-on-pve-lab-through.md) |
 | TASK-087 | high | M017 | [Self-contained Plane work items and the documentation ownership model (Plane, Git and Forgejo, Wiki.js)](../tasks/TASK-087-self-contained-plane-work-items-and-the-documentation-owners.md) |
+| TASK-091 | high | M015 | [Guests keep resolving internal names: no public resolver beside the internal pair, and an alert when a guest cannot resolve one](../tasks/TASK-091-guests-keep-resolving-internal-names-no-public-resolver-besi.md) |
 | TASK-035 | medium | M010 | [Documentation maps: hub pages generated from the repository and a wiki with a curated sidebar](../tasks/TASK-035-documentation-maps-hub-pages-generated-from-the-repository-a.md) |
 | TASK-036 | medium | M010 | [Media services on pve-infra: Jellyfin, Seerr, Radarr, Sonarr and Prowlarr, one container each](../tasks/TASK-036-media-stack-on-pve-infra-jellyfin-seerr-radarr-sonarr-prowla.md) |
 | TASK-037 | medium | M010 | [TrueNAS under management: metrics in Grafana, apps as code, housekeeping](../tasks/TASK-037-truenas-under-management-metrics-in-grafana-apps-as-code-hou.md) |
@@ -127,9 +129,7 @@ gantt
 |----|----------|-----------|-------|
 | TASK-003 | high | M010 | [Service dependency, network/DNS and data/backup map](../tasks/TASK-003-service-dependency-and-data-map.md) |
 | TASK-005 | high | M010 | [Migration order and bootstrap credential requirements](../tasks/TASK-005-migration-order-and-bootstrap-credentials.md) |
-| TASK-070 | high | M023 | [Backup and recovery integration: PostgreSQL, Plane, Forgejo, Phase, Authentik, Vaultwarden, NetBox, state](../tasks/TASK-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha.md) |
 | TASK-079 | high | M024 | [CI runtime images and caching: prebuilt, digest-pinned tools instead of per-run installation](../tasks/TASK-079-ci-runtime-images-and-caching-prebuilt-digest-pinned-tools-i.md) |
-| TASK-091 | high | M015 | [Guests keep resolving internal names: no public resolver beside the internal pair, and an alert when a guest cannot resolve one](../tasks/TASK-091-guests-keep-resolving-internal-names-no-public-resolver-besi.md) |
 | TASK-004 | medium | M012 | [Representative PBS restore test](../tasks/TASK-004-pbs-representative-restore.md) |
 | TASK-011 | medium | M012 | [SOPS + age bootstrap secrets](../tasks/TASK-011-sops-age-bootstrap-secrets.md) |
 | TASK-012 | medium | M012 | [Independent bootstrap and recovery runbook](../tasks/TASK-012-bootstrap-and-recovery-runbook.md) |

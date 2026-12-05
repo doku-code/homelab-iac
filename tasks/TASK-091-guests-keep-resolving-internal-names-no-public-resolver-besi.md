@@ -3,7 +3,7 @@ id: TASK-091
 title: 'Guests keep resolving internal names: no public resolver beside the internal pair, and an alert when a guest cannot resolve one'
 summary: systemd-resolved on a guest moved to the public fallback resolver in its list and stayed there, so internal names failed and eight services were reported down for two hours; remove the trap from the roots and make the condition visible.
 type: task
-status: planned
+status: in-progress
 priority: high
 milestone: M015
 created: 2026-12-05
@@ -16,22 +16,32 @@ depends_on: []
 related:
 - ADR-020
 - TASK-088
-related_decisions: []
+related_decisions:
+- ADR-026
 related_implementations: []
-related_tests: []
+related_tests:
+- tests/resolver.py
+- tests/observability.py
+- tests/disposable-vm.py
 tests_justification: ''
 verification_commands: []
-evidence: []
+evidence:
+- '2026-12-05 live (lead, read-only unless said): the resolver of infra-observability-01 was on the public entry again by about 15:21Z, an hour after the 14:15Z restart of systemd-resolved (ServiceNotAnswering firing again from 15:27Z). AdGuard Home''s query log on dns-01 shows no error and no slow answer for that client around either moment; resolved''s journal at its default level has no line about a server change since 11:30Z; no UDP receive, checksum or reassembly error and no drop on the link. What makes resolved leave the internal pair is not established. The guests'' links carry the three servers and the search domain doku-lab.net (netplan from cloud-init), so the first design (global route-only domains) could not work as built. The five Proxmox hosts use 192.168.0.20 only, without systemd-resolved.'
+- '2026-12-05 16:02Z temporary measure by the lead, infra-observability-01 only, runtime only (lost at a reboot or a networkd reload): the link''s list set to the internal pair with resolvectl and the cache flushed; internal and public names resolve afterwards and the alerts cleared. The role replaces it at the guide''s step 5.'
+- '2026-12-05 delivered by the worker in three rounds (branch task/task-091-resolver, head 7d4272abd): role internal_resolvers (checks first: refuses the DNS guests by group or address, a public server kept on purpose, two default routes, a DHCP link; skips without networkd; a networkd drop-in for the netplan-generated unit with the internal pair only; networkctl reload; then waits for the configured state and verifies the link''s list, every link and the global setting, the addresses and the default route), the Alertmanager container with its own dns list (public entry last, timeout 10 s), ADR-026 as option (a), the guide docs/guides/name-resolution-on-guests.md with the live checklist, the Alloy probe and the alert InternalNamesNotResolving, tests/resolver.py and additions to tests/observability.py, two Validate steps, make resolver-configure.'
+- '2026-12-05 review (review-091, opus, medium): round 1 merge after one major (containers take their upstreams from the uplink file: led to the redesign), round 2 merge after two minors (post-check racing the reload, no refusal for a DHCP link) and two nits, all done; round 3 confirmation requested. Findings and the lead''s decisions: .local/reviews/091-resolver-findings.md and 091-resolver-r2-findings.md (not in Git). On the candidate: tests/resolver.py, tests/disposable-vm.py, tests/observability.py exit 0; 41 of 41 playbooks pass the syntax check.'
+- 'Not done yet (live, lead): the guide''s checklist in the order disposable VM, infra-identity-01, infra-observability-01, mgmt-secrets-01 (check mode first), the k3s and PostgreSQL hosts'' resolvers read before the probe''s rollout, and the probe on one host before the others.'
 program:
   repo: homelab-iac
-  stage: planned
-  agent: none
-  workspace: ''
-  branch: ''
+  stage: review
+  agent: task-091-resolver (claude-worker, claude-opus-5-5, medium), three sessions, idle after its report; reviewer review-091 (in-process, opus, medium)
+  workspace: /srv/agent-work/task-091-resolver
+  branch: task/task-091-resolver
   pr: ''
   ci: none
   artifacts: []
-  blockers: []
+  blockers:
+  - 'ADR-026 is proposed: option (a) (no public resolver on these guests; with both DNS guests down they resolve nothing, alert delivery keeps its own list) is the lead''s choice and the operator can overrule it.'
   authorization: 'granted 2026-12-04: ADR-021 standing authorization; no change of DNS records, of the DNS guests or of pfSense under this task without the operator''s go'
   workstream: Infrastructure
 ---

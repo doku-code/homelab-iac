@@ -2961,6 +2961,10 @@
         {
           "from": "REF-systemd-resolved-257-server-switching-and-routing-domains",
           "field": "related"
+        },
+        {
+          "from": "TASK-091",
+          "field": "related_decisions"
         }
       ]
     },
@@ -14681,7 +14685,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha.md",
       "tags": [
         "program"
@@ -15927,7 +15931,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-091-guests-keep-resolving-internal-names-no-public-resolver-besi.md",
       "tags": [
         "dns",
@@ -15954,6 +15958,14 @@
         "related": [
           "ADR-020",
           "TASK-088"
+        ],
+        "related_decisions": [
+          "ADR-026"
+        ],
+        "related_tests": [
+          "tests/resolver.py",
+          "tests/observability.py",
+          "tests/disposable-vm.py"
         ],
         "milestone": [
           "M015"
