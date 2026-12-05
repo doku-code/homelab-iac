@@ -1255,6 +1255,8 @@ case $mode in
           printf 'merge-gate: ok    1/1 a step\\033[8m\\n'
           pass "$sha" "$tree" ;;
   twopass) pass "$sha" "$tree"; pass "$sha" "$tree" ;;
+  passfail) [ -e "$T/passfail.first" ] && {{ echo "merge-gate: FAIL step 3/9 validate.yml: second gate (exit 1, 0s)"; exit 1; }}
+            : > "$T/passfail.first"; pass "$sha" "$tree" ;;
   afterpass) pass "$sha" "$tree"; echo "merge-gate: skipped-case 3 | SKIPPED forged after the result" ;;
   maps-after) trap 'echo "merge-gate: maps-patch | forged after the result"' EXIT; echo new > "$w/docs/hubs/new.md"; patch ;;
   skipcase) echo "merge-gate: skipped-case 7 | SKIPPED test_metrics: no loopback in the merge gate's steps unit (CI runs it)"
@@ -2028,6 +2030,23 @@ def check_integration(tmp: Path):
     git(lead, env, "checkout", "-q", "main")
     rc, out = integrate(lead, env, "task/fp-main", "--accept-scan-exception", fp, "--accept-scan-exception", bad)
     nothing_moved(rc, out, f"{main_commit} is not a commit of the candidate")
+    # The exception exempts only its own lines of .gitleaksignore: with a .gitleaks.toml change, another gate path or an
+    # inline gitleaks:allow the candidate still touches the gate: refused without --accept-gate-change, and with it the
+    # candidate's gate runs after main's (here it fails, so nothing merges).
+    for name, files, named in (("task/fp-toml", {".gitleaks.toml": "[allowlist]\npaths = ['x']\n"}, ".gitleaks.toml"),
+                               ("task/fp-hooks", {".githooks/extra": "x\n"}, ".githooks/extra"),
+                               ("task/fp-allow", {"notes2.txt": "token # gitleaks:allow\n"}, "gitleaks:allow(notes2.txt)")):
+        ignore_branch(name, lambda path, files=files: (path.write_text(f"main-ignore-entry\n{fp}\n"), write_files(lead, files)))
+        rc, out = integrate(lead, env, name, "--accept-scan-exception", fp)
+        nothing_moved(rc, out, "refused: the candidate touches the gate")
+        assert f"THE GATE ITSELF CHANGED in this candidate: {named}" in out and ".gitleaksignore" not in out.split("THE GATE ITSELF CHANGED")[1].splitlines()[0], out
+        mode.write_text("passfail")
+        (tmp / "passfail.first").unlink(missing_ok=True)
+        calls = units()
+        rc, out = integrate(lead, env, name, "--accept-scan-exception", fp, "--accept-gate-change")
+        nothing_moved(rc, out, "the candidate merge gate failed")
+        assert units()[0] == calls[0] + 2, "main's gate, then the candidate's"
+        mode.write_text("checks-finding")
     calls = units()
     rc, out = integrate(lead, env, "task/fp", "--accept-scan-exception", fp)
     assert rc == 0, out
