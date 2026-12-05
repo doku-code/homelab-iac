@@ -8,6 +8,7 @@ Needs `kubectl` (for kustomize); no cluster, Proxmox or network access.
 import hashlib
 import importlib.util
 import json
+import os
 import re
 import subprocess
 import sys
@@ -231,6 +232,13 @@ def widget_api():
     assert snapshot["plex"] == snapshot["jellyfin"] == snapshot["qbit"] == {"configured": False} and "truenas" not in snapshot
     assert snapshot["summary"]["compute"]["cores"] == 0
 
+    text = (DIR / "metrics/server.py").read_text()
+    assert "do_POST" not in text and "do_PUT" not in text and "do_DELETE" not in text
+    for line in text.splitlines():
+        assert not re.search(r"print\(.*(token|password|key)", line, re.I), "credentials are never printed"
+    if os.environ.get("MERGE_GATE_NO_LOOPBACK") == "1":  # the merge gate's steps unit denies localhost (TASK-064)
+        print("SKIPPED widget_api server: no loopback in the merge gate's steps unit (CI runs it)")
+        return
     # The server answers three kinds of address and nothing else, and never anything but GET.
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler(state, sources))
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
@@ -250,10 +258,6 @@ def widget_api():
                 assert error.code in (404, 501), (path, error.code)
     finally:
         httpd.shutdown()
-    text = (DIR / "metrics/server.py").read_text()
-    assert "do_POST" not in text and "do_PUT" not in text and "do_DELETE" not in text
-    for line in text.splitlines():
-        assert not re.search(r"print\(.*(token|password|key)", line, re.I), "credentials are never printed"
 
 
 def make_targets():

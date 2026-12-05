@@ -155,6 +155,9 @@ def call(command, args=(), env=None):
 
 
 def buckets():
+    if os.environ.get("MERGE_GATE_NO_LOOPBACK") == "1":  # the merge gate's steps unit denies localhost (TASK-064)
+        print("SKIPPED buckets: no loopback in the merge gate's steps unit (CI runs it)")
+        return
     config = buckets_tool.load()
     # The committed file: only the self-test's two keys and buckets, each key on its own bucket only.
     assert set(config["keys"]) == {"garage-selftest-a", "garage-selftest-b"} == set(config["buckets"])
@@ -380,6 +383,9 @@ def signature():
 
 
 def selftests():
+    if os.environ.get("MERGE_GATE_NO_LOOPBACK") == "1":  # the merge gate's steps unit denies localhost (TASK-064)
+        print("SKIPPED selftests: no loopback in the merge gate's steps unit (CI runs it)")
+        return
     keys = {"GKa": "secret-a", "GKb": "secret-b"}
     env = {"GARAGE_SELFTEST_A_ACCESS_KEY_ID": "GKa", "GARAGE_SELFTEST_A_SECRET_ACCESS_KEY": "secret-a",
            "GARAGE_SELFTEST_B_ACCESS_KEY_ID": "GKb", "GARAGE_SELFTEST_B_SECRET_ACCESS_KEY": "secret-b", "GARAGE_S3_REGION": "garage"}

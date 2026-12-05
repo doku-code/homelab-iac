@@ -340,19 +340,21 @@ def check_real_workflows():
                 script = script.replace(old, new)
             assert entry["script"] == script, key
     assert used_skips == set(M.SKIPS), f"stale skips: {set(M.SKIPS) - used_skips}"
-    # Only the gate sets MERGE_GATE_NO_LOOPBACK, and only the two tests with a loopback case read it: a workflow or a
+    # Only the gate sets MERGE_GATE_NO_LOOPBACK, and only the tests with a loopback case read it: a workflow or a
     # Makefile naming it would make CI skip those cases after the merge (lead-integrate.sh also flags an added one).
     named = set(subprocess.run(["git", "grep", "-l", "-I", "-e", M.NO_LOOPBACK_ENV, "--", ".", ":!docs/knowledge-map.*"],
                                cwd=ROOT, capture_output=True, text=True).stdout.split())
     assert named <= {"scripts/merge-gate-steps.py", "scripts/lead-integrate.sh", "tests/merge-gate.py",
-                     "tests/plane-sync.py", "tests/plane-broker.py", "docs/guides/engineering-orchestration.md"}, named
-    assert "tests/plane-sync.py" in named and "tests/plane-broker.py" in named, named
-    # The steps unit denies loopback: a test the gate runs that listens on loopback must skip that case there.
-    for entry in workflow_steps:
-        for test in sorted(set(re.findall(r"tests/[\w.-]+\.py", entry.get("script") or ""))):
-            text = (ROOT / test).read_text()
-            if re.search(r"\(\s*[\"']127\.0\.0\.1[\"']\s*,\s*0\s*\)", text):
-                assert f'os.environ.get("{M.NO_LOOPBACK_ENV}") == "1"' in text, f"{test} listens on loopback"
+                     "tests/plane-sync.py", "tests/plane-broker.py", "tests/garage.py", "tests/homepage-k3s.py",
+                     "docs/guides/engineering-orchestration.md"}, named
+    assert {"tests/plane-sync.py", "tests/plane-broker.py", "tests/garage.py"} <= named, named
+    # The steps unit denies loopback: a test that listens on loopback must skip that case there. Every test file is
+    # held to it, whether a step names it or reaches it through a Make target (the first real run failed on one that
+    # a step ran through make).
+    for path in sorted((ROOT / "tests").glob("*.py")):
+        text = path.read_text()
+        if path.name != "merge-gate.py" and re.search(r"\(\s*[\"']127\.0\.0\.1[\"']\s*,\s*0\s*\)", text):
+            assert f'os.environ.get("{M.NO_LOOPBACK_ENV}") == "1"' in text, f"tests/{path.name} listens on loopback"
     for workflow, pairs in M.SUBSTITUTIONS.items():
         for old, _new in pairs:
             assert any(old in raw.get("run", "") for wf, raw in expected if wf == workflow), f"stale substitution {old}"
