@@ -61,7 +61,7 @@
         id: plane-service
         icon: plane.png
         href: https://plane.doku-lab.net
-        description: Projects and work items · operator and agents
+        description: Legacy · being replaced by OpenProject
     # Renovate has no interface of its own: the card opens the bot's Forgejo page (its pull requests and
     # activity); its status line is the last run of the CronJob (metrics/sources.json, kind "cronjob").
     - Renovate:
@@ -147,11 +147,13 @@
         icon: postgres.png
         href: https://grafana.doku-lab.net
         description: Shared database · Patroni · three members
+    # Garage's S3 API (s3.doku-lab.net) has no page: until its administration interface and the object browser are
+    # routed (TASK-101) the card opens the guide. Its status line is Garage's own health endpoint.
     - Garage:
         id: garage-service
         icon: garage.png
-        href: https://s3.doku-lab.net
-        description: Shared S3 · TrueNAS · a bucket and key per consumer
+        href: https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/garage.md
+        description: Shared S3 · TrueNAS · API only · opens its guide
     - PVE Management:
         id: pve-management-service
         icon: proxmox.png
@@ -186,7 +188,7 @@
         id: pbs-service
         icon: proxmox.png
         href: https://pbs.doku-lab.net
-        description: Backups of the cluster's guests · VM on TrueNAS
+        description: Guest backups · VM on TrueNAS · being installed
 
 - Remote desktop:
     - Remote Desktop:
