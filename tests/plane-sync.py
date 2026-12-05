@@ -301,6 +301,7 @@ class FakeWindmill:
         import threading
         owner = self
         self.answer, self.requests = (200, DISABLED), []
+        self.queue = (200, [])  # jobs/queue/list: the queued and running jobs of a script
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def log_message(self, *args):
@@ -308,7 +309,7 @@ class FakeWindmill:
 
             def do_GET(self):
                 owner.requests.append((self.path, self.headers.get("Authorization")))
-                status, body = owner.answer
+                status, body = owner.queue if "/jobs/queue/list" in self.path else owner.answer
                 data = json.dumps(body).encode()
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
@@ -353,6 +354,33 @@ def test_schedule_check():
             assert "cannot tell" in refusal(), (status, body)
         assert "no WINDMILL_TOKEN" in refusal(WINDMILL_TOKEN="")
         assert "cannot be asked" in refusal(WINDMILL_URL="http://127.0.0.1:9")
+
+        # The migration: stricter. PLANE_SYNC_LOCAL=1 does not apply; the schedule disabled or absent AND no queued
+        # or running job of the reconciliation; PLANE_MIGRATE_NO_SCHEDULE=1 only while no schedule is deployed.
+        def migrate(**env):
+            values = {"PLANE_SYNC_RUNNER": "", "PLANE_SYNC_LOCAL": "", "PLANE_MIGRATE_NO_SCHEDULE": "", **base, **env}
+            with mock.patch.dict(os.environ, values):
+                return ps.migrate_refusal()
+
+        windmill.answer = (200, DISABLED)
+        assert migrate() is None
+        assert windmill.requests[-1][0] == "/api/w/homelab/jobs/queue/list?script_path_exact=f/plane/reconcile"
+        windmill.answer = (404, {"error": "not found"})
+        assert migrate() is None, "no schedule deployed: nothing schedules the reconciliation"
+        windmill.queue = (200, [{"id": "j1", "running": True}])
+        assert "queued or running" in migrate(), "a job of the reconciliation may have read the boards already"
+        windmill.queue = (200, [])
+        windmill.answer = (200, ENABLED)
+        assert "not disabled" in migrate() and "not disabled" in migrate(PLANE_SYNC_LOCAL="1"), "the local override does not apply"
+        windmill.answer = (500, {})
+        assert "cannot be asked" in migrate()
+        assert "no WINDMILL_TOKEN" in migrate(WINDMILL_TOKEN="") and "PLANE_MIGRATE_NO_SCHEDULE=1" in migrate(WINDMILL_TOKEN="")
+        calls = len(windmill.requests)
+        assert migrate(PLANE_MIGRATE_NO_SCHEDULE="1") is None and len(windmill.requests) == calls
+        assert migrate(PLANE_SYNC_RUNNER="windmill") == "the migration never runs as the scheduled job"
+        windmill.queue = (200, {"not": "a list"})
+        windmill.answer = (200, DISABLED)
+        assert "not a list" in migrate()
     finally:
         windmill.close()
 
@@ -566,11 +594,29 @@ def test_routing():
     held, _ = ps.split(document, config, {"TASK-907": "HOMEL"})
     assert "TASK-907" in [i["external_id"] for i in held["HOMEL"]["items"]]
     assert "TASK-907" not in [i["external_id"] for i in held["IAC"]["items"]]
-    stay, awaiting = ps.locations({"HOMEL": [{"external_id": "TASK-907"}, {"external_id": "TASK-908"}],
-                                   "IAC": [{"external_id": "TASK-908"}]}, document)
-    assert stay == {"TASK-907": "HOMEL"}, "only in the program project: it stays there"
+    stay, awaiting, kept = ps.locations({"HOMEL": [{"external_id": "TASK-907", "state": "Ready"},
+                                                   {"external_id": "TASK-908", "state": "Ready"},
+                                                   {"external_id": "TASK-909", "state": "Done"}],
+                                         "IAC": [{"external_id": "TASK-908", "state": "Ready"}]}, document)
+    assert stay == {"TASK-907": "HOMEL", "TASK-909": "HOMEL"}, "only in the program project: it stays there"
     assert awaiting == [{"external_id": "TASK-907", "from": "HOMEL", "to": "IAC", "created": False},
                         {"external_id": "TASK-908", "from": "HOMEL", "to": "IAC", "created": True}], awaiting
+    assert kept == [{"external_id": "TASK-909", "project": "HOMEL", "state": "Done"}], "finished work is never moved"
+    # A retired copy in a project: nothing is created there (retired_here), the dependency on it is dropped.
+    parts, _ = ps.split(document, config)
+    refused = ps.drop_retired(parts, {"IAC": []}, {"IAC": {"TASK-902": {"ref": "IAC-9"}}})
+    assert [r["external_id"] for r in refused] == ["TASK-902"] and refused[0]["retired"] == "IAC-9"
+    assert "TASK-902" not in [i["external_id"] for i in parts["IAC"]["items"]]
+    assert not [i for i in parts["IAC"]["items"] if "TASK-902" in i["blocked_by"]]
+    parts, _ = ps.split(document, config)
+    assert ps.drop_retired(parts, {"IAC": [{"external_id": "TASK-902"}]}, {"IAC": {"TASK-902": {"ref": "IAC-9"}}}) == [], \
+        "a live copy beside a retired one is managed (a reactivated item)"
+    # routing: program (the rollback) sends every task to the program project; the repository project comes second.
+    flipped = {**config, "routing": "program"}
+    assert plane_projects.task_projects({"program": {"repo": "homelab-iac"}}, flipped) == ["HOMEL", "IAC"]
+    assert plane_projects.task_projects({"program": {"repo": "homelab-iac"}}, config) == ["IAC", "HOMEL"]
+    assert plane_projects.problems({**config, "routing": "sideways"}) and plane_projects.problems({**config, "adopt": ["HOMEL"]})
+    assert plane_projects.problems({**config, "adopt": ["IAC"]}) == []
 
 
 def main():

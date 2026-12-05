@@ -183,12 +183,21 @@ def test_projects_and_routing():
     try:
         server.store.add_project("Program", "HOMEL")
         homel = session(server)
-        made = plane_api.ensure_project(homel, "IAC", "homelab-iac", lead=None, description="d", apply=False)
+        me = plane_api.me(homel)
+        made = plane_api.ensure_project(homel, "IAC", "homelab-iac", lead=None, description="d", apply=False, me=me)
         assert made == {"status": "would create", "id": None, "name": "homelab-iac"}
-        made = plane_api.ensure_project(homel, "IAC", "homelab-iac", lead=None, description="d", apply=True)
+        made = plane_api.ensure_project(homel, "IAC", "homelab-iac", lead=None, description="d", apply=True, me=me)
         assert made["status"] == "created" and made["id"]
-        again = plane_api.ensure_project(homel, "IAC", "homelab-iac", lead=None, description="d", apply=True)
-        assert again == {"status": "unchanged", "id": made["id"], "name": "homelab-iac"}
+        again = plane_api.ensure_project(homel, "IAC", "homelab-iac", lead=None, description="d", apply=True, me=me)
+        assert again == {"status": "unchanged", "id": made["id"], "name": "homelab-iac"}, "created_by is the key's user"
+        # A project the automation account did not create (seeded without created_by): a conflict, untouched.
+        server.store.add_project("Tofu demo", "TOFU")
+        clash = plane_api.ensure_project(homel, "TOFU", "opentofu-modules", lead=None, description="d", apply=True, me=me)
+        assert clash["status"] == "conflict" and clash["id"] is None and "not created by the automation account" in clash["detail"]
+        assert next(p for p in server.store.projects if p["identifier"] == "TOFU")["name"] == "Tofu demo"
+        renamed = plane_api.ensure_project(homel, "HOMEL", "DokuLab program", lead=None, description="d", apply=True,
+                                           program=True, me=me)
+        assert renamed["status"] == "renamed", "only the program project is renamed"
         assert [p["identifier"] for p in server.store.projects].count("IAC") == 1
         iac = plane_api.project(homel, "IAC")
         me = server.store.me["id"]
@@ -219,6 +228,17 @@ def test_projects_and_routing():
         entries, _ = ps.cross_relations(sessions, [c for c in crossing if c["project"] in sessions and c["item_project"] in sessions],
                                         ps.SOURCE, apply=True)
         assert all(e["status"] == "present" for e in entries), entries
+        # The migration reads an old copy's relations in both directions (the blocked item names it under
+        # `blocking`) and recreates them on the new copy; item_detail reads the fields it verifies.
+        assert a["id"] in plane_api.relations(sessions[first["project"]], b["id"]).get("blocking", []), "seen from the other end"
+        fresh = server.store.add_item(iac.project_id, name="copy of b", external_source="homelab-iac/test", external_id="COPY-1",
+                                      description_html="<p>tasks/TASK-902-x.md</p>")
+        copied, missed = ps.copy_relations(iac, iac, b["id"], fresh["id"], {})
+        assert missed == [] and {"kind": "blocking", "item": a["id"]} in copied, copied
+        assert fresh["id"] in server.store.blocked_by(a["id"]), "the item b blocked is now blocked by the copy too"
+        detail = plane_api.item_detail(iac, fresh["id"])
+        assert detail["title"] == "copy of b" and detail["state"] and detail["priority"] == "none"
+        assert "tasks/TASK-902-x.md" in detail["description"] and detail["external_id"] == "COPY-1"
         # Comments with an external id: once.
         assert plane_api.comment_once(iac, b["id"], "<p>moved</p>", "homelab-iac/migration", "X/moved-from") == "created"
         assert plane_api.comment_once(iac, b["id"], "<p>moved</p>", "homelab-iac/migration", "X/moved-from") == "exists"

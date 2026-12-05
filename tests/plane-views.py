@@ -180,9 +180,12 @@ def test_pages():
 
 # ---------------------------------------------------------------- a fake of Plane v1.5.1's web application API
 
+SIGN_IN = "correct horse"  # the sign-in the fake accepts (a test value)
+
+
 class FakeWeb:
     def __init__(self, version="1.5.1"):
-        self.version, self.password = version, "correct horse"
+        self.version, self.accepted = version, SIGN_IN
         self.projects = {"HOMEL": "p-homel", "IAC": "p-iac"}
         self.views = {"views/": [], "projects/p-homel/views/": [], "projects/p-iac/views/": []}
         self.pages = {"projects/p-homel/pages/": [], "projects/p-iac/pages/": []}
@@ -222,7 +225,7 @@ class FakeWeb:
                     form = urllib.parse.parse_qs(raw.decode())
                     if form.get("csrfmiddlewaretoken") != ["t0"] or self.headers.get("X-CSRFToken") != "t0":
                         return self.reply(403, {"detail": "CSRF"})
-                    if form.get("password") != [fake.password]:
+                    if form.get("password") != [fake.accepted]:
                         return self.reply(302, None, [("Location", "/?error_code=5005&error_message=AUTHENTICATION_FAILED")])
                     return self.reply(302, None, [("Location", "/"), ("Set-Cookie", "session-id=s1; Path=/; HttpOnly"),
                                                   ("Set-Cookie", "csrftoken=t1; Path=/")])
@@ -300,8 +303,9 @@ def serve(fake):
 
 def web(url, *args, env=None):
     environment = {k: v for k, v in os.environ.items() if not k.startswith("PLANE_AUTOMATION")}
+    environment["PLANE_WEB_LOOPBACK_TEST"] = "1"  # the fake listens on http://127.0.0.1
     environment.update(env if env is not None else {"PLANE_AUTOMATION_EMAIL": "automation@example.invalid",
-                                                     "PLANE_AUTOMATION_PASSWORD": "correct horse"})
+                                                     "PLANE_AUTOMATION_PASSWORD": SIGN_IN})
     result = subprocess.run([sys.executable, str(ROOT / "scripts/plane_web.py"), *args, "--url", url], capture_output=True,
                             text=True, env=environment, timeout=120)
     return result, (json.loads(result.stdout) if result.returncode == 0 else None)
@@ -317,11 +321,20 @@ def test_web_views():
         assert result.returncode == 2 and "PLANE_AUTOMATION_PASSWORD" in result.stderr and fake.log == []
         result, _ = web(url, "views", "--password", "x")
         assert result.returncode == 2 and "unrecognized arguments" in result.stderr
-        # A wrong password: refused, the password never printed.
-        fake.password = "other"
+        # A sign-in the fake does not accept: refused, the value never printed.
+        fake.accepted = "other"
         result, _ = web(url, "views")
-        assert result.returncode == 2 and "5005" in result.stderr and "correct horse" not in result.stderr + result.stdout
-        fake.password = "correct horse"
+        assert result.returncode == 2 and "5005" in result.stderr and SIGN_IN not in result.stderr + result.stdout
+        fake.accepted = SIGN_IN
+        # The sign-in goes only to https on the configured host: any other URL is refused before any request.
+        before = len(fake.log)
+        for other in ("http://plane.doku-lab.net", "https://plane.example.invalid", "https://plane.doku-lab.net:8443",
+                      "https://user@plane.doku-lab.net", "https://plane.doku-lab.net/x", url.replace("127.0.0.1", "localhost")):
+            result, _ = web(other, "views")
+            assert result.returncode == 2 and "only https://plane.doku-lab.net" in result.stderr, (other, result.stderr)
+        result, _ = web(url, "views", env={"PLANE_AUTOMATION_EMAIL": "a@example.invalid", "PLANE_AUTOMATION_PASSWORD": SIGN_IN,
+                                           "PLANE_WEB_LOOPBACK_TEST": ""})
+        assert result.returncode == 2 and "refused" in result.stderr and len(fake.log) == before, "loopback only for the tests"
         # Plan: 10 workspace views + 10 per project; the person's view of the same name is foreign.
         result, plan = web(url, "views")
         assert result.returncode == 0, result.stderr
@@ -388,8 +401,16 @@ def test_web_pages():
             html_path.write_text(text)
             first["version"] = "0123456789ab"
             (out / "index.json").write_text(json.dumps(index))
+            # An update is held without --update (the collaborative document: first a single-page canary).
             result, again = web(url, "pages", "--pages", str(out), "--apply")
-            assert [a["key"] for a in again["actions"] if a["status"] == "updated"] == ["handbook"]
+            assert result.returncode == 0 and [a["key"] for a in again["actions"] if a["status"].startswith("update held")] == ["handbook"]
+            assert not [m for m, _ in fake.log if m == "PATCH"]
+            result, _ = web(url, "pages", "--pages", str(out), "--only", "HOMEL/nothing", "--apply", "--update")
+            assert result.returncode == 1 and "no generated page HOMEL/nothing" in result.stderr
+            result, _ = web(url, "views", "--only", "HOMEL/handbook")
+            assert result.returncode == 2 and "--only and --update are for pages" in result.stderr
+            result, again = web(url, "pages", "--pages", str(out), "--only", "HOMEL/handbook", "--apply", "--update")
+            assert [(a["key"], a["status"]) for a in again["actions"]] == [("handbook", "updated")], again
             assert ("PATCH", f"/api/workspaces/homelab-iac/projects/p-homel/pages/{next(p['id'] for p in homel if p['name'] == 'Handbook')}/description/") in fake.log
             assert not [m for m, _ in fake.log if m == "DELETE"], "pages are never deleted"
             result = subprocess.run([sys.executable, str(ROOT / "scripts/plane_web.py"), "pages", "--remove", "--url", url],
@@ -403,6 +424,9 @@ def test_wiring():
                    "plane-pages", "plane-pages-plan", "plane-pages-apply", "plane-migrate-plan", "plane-migrate-apply"):
         assert re.search(rf"^{target}:", makefile, re.M), target
     assert "PLANE_VIEWS_APPROVED" in makefile and "PLANE_PAGES_APPROVED" in makefile and "PLANE_MIGRATE_APPROVED" in makefile
+    assert "$(if $(filter 1,$(PLANE_MIGRATE_NO_SCHEDULE)),,/windmill),migrate" in makefile, "the migration asks Windmill"
+    assert "$(foreach page,$(PLANE_PAGES_ONLY),--only $(page)) $(if $(filter yes,$(PLANE_PAGES_UPDATE)),--update)" in makefile
+    assert makefile.count("$(PLANE_WEB_PAGES_FLAGS)") == 2, "plan and apply see the same pages"
     assert "tests/plane-views.py" in (ROOT / ".forgejo/workflows/validate.yml").read_text()
     assert "SUPPORTED = (\"1.5.1\",)" in (ROOT / "scripts/plane_web.py").read_text()
     for name in ("plane_web.py", "plane-pages.py", "plane_views.py"):

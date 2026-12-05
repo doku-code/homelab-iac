@@ -37,8 +37,10 @@ def load() -> dict:
     store = json.loads(path.read_text()) if path.exists() else {}
     store.setdefault("project", {"id": "p-1", "identifier": "HOMEL"})
     existing = tuple(filter(None, os.environ.get("FAKE_PLANE_PROJECTS", "").split(","))) or PROJECTS
+    # A project that exists before the test was created by the automation account (the key's user, LEAD), as if
+    # by an earlier run; `foreign_projects` names the ones a person created (a conflict for the reconciliation).
     store.setdefault("projects", {ident: {"id": "p-1" if ident == "HOMEL" else f"p-{ident.lower()}", "identifier": ident,
-                                          "name": ident} for ident in existing})
+                                          "name": ident, "created_by": LEAD} for ident in existing})
     store.setdefault("project_members", {ident: [LEAD] for ident in store["projects"]})
     store.setdefault("members", [{"member": {"id": "aaaaaaaa-0000-4000-8000-000000000001", "display_name": "admin"}},
                                  {"member": {"id": "aaaaaaaa-0000-4000-8000-000000000002", "display_name": "visitor"}}])
@@ -122,6 +124,12 @@ def record(item: dict, key: str) -> dict:
 def call(store: dict, what: str) -> None:
     if store.get("down"):
         raise PlaneError("connection refused", method="GET", path=f"/api/v1/{what.split()[0]}", status=None)
+    # Injected failures: {"prefix": "update_work_item i-x", "status": 400 (None: unreachable), "times": 1}
+    for rule in store.get("fail_calls", []):
+        if what.startswith(rule["prefix"]) and rule.get("times", 1) > 0:
+            rule["times"] = rule.get("times", 1) - 1
+            save(store)
+            raise PlaneError("injected failure", method="POST", path=f"/api/v1/{what.split()[0]}", status=rule.get("status", 400))
     store["calls"].append(what)
 
 
@@ -154,11 +162,19 @@ class Plane:
         store = load()
         call(store, what)
         out = function(store)
+        # {"prefix": …, "times": 1} in fail_after: the write lands, its answer is lost (an unreachable Plane)
+        for rule in store.get("fail_after", []):
+            if what.startswith(rule["prefix"]) and rule.get("times", 1) > 0:
+                rule["times"] = rule.get("times", 1) - 1
+                save(store)
+                raise PlaneError("connection reset after the write", method="PATCH", path=f"/api/v1/{what.split()[0]}", status=None)
         save(store)
         return out
 
     def list_projects(self):
-        return self._do("list_projects", lambda st: [dict(p) for p in st["projects"].values()])
+        return self._do("list_projects", lambda st: [{**p, "created_by": "f0000000-0000-4000-8000-00000000000f"}
+                                                     if p["identifier"] in st.get("foreign_projects", []) else dict(p)
+                                                     for p in st["projects"].values()])
 
     def create_project(self, body):
         """POST projects/: the creator (the key's user) is a project admin, and so is `project_lead`; the project
@@ -167,7 +183,7 @@ class Plane:
             ident = body["identifier"]
             if ident in st["projects"] or any(p["name"] == body["name"] for p in st["projects"].values()):
                 raise PlaneError("conflict", method="POST", path="/api/v1/projects", status=409)
-            record_ = {"id": f"p-{ident.lower()}", "identifier": ident, "name": body["name"],
+            record_ = {"id": f"p-{ident.lower()}", "identifier": ident, "name": body["name"], "created_by": LEAD,
                        "description": body.get("description", ""), "project_lead": body.get("project_lead")}
             st["projects"][ident] = record_
             st["project_members"][ident] = [LEAD] + ([body["project_lead"]] if body.get("project_lead") not in (None, LEAD) else [])
@@ -220,6 +236,8 @@ class Plane:
             key, item = find(st, item_id=item_id)
             if item is None:
                 raise PlaneError("not found", status=404)
+            for dropped in st.get("ignore_fields", []):  # a field Plane drops from the write
+                body.pop(dropped, None)
             item.update({k: v for k, v in body.items() if k in ("external_source", "external_id", "priority", "assignees")})
             if "state" in body:
                 name = body["state"][2:] if str(body["state"]).startswith("s-") else body["state"]
@@ -301,13 +319,32 @@ class Plane:
         return self._do(f"create_comment {item_id}", run)
 
     def list_relations(self, project_id, item_id):
+        """Like Plane: grouped by type, from both ends (an item blocked by X is listed under X's `blocking`;
+        relates_to and duplicate from either end). The sync's blocked_by are external ids in the item's project;
+        relations written by id may name any project's item."""
+        reverse = {"blocked_by": "blocking", "blocking": "blocked_by", "relates_to": "relates_to", "duplicate": "duplicate",
+                   "start_before": "start_after", "start_after": "start_before", "finish_before": "finish_after",
+                   "finish_after": "finish_before"}
+
+        def edges(st, other):
+            here = {external_id_of(k, i): i["id"] for k, i in st["items"].items() if in_project(i, other.get("project", "HOMEL"))}
+            for b in other.get("blocked_by", []):
+                yield "blocked_by", here.get(b, b)
+            for kind, vs in other.get("relations", {}).items():
+                for v in vs:
+                    yield kind, v
+
         def run(st):
             _, item = find(st, item_id=item_id)
-            out = {k: [{"issue_id": v} for v in vs] for k, vs in item.get("relations", {}).items()}
-            ids = {external_id_of(k, i): i["id"] for k, i in st["items"].items() if in_project(i, item.get("project", "HOMEL"))}
-            # The sync's blocked_by (external ids in the item's project) and relations written by id (any project).
-            out["blocked_by"] = [{"issue_id": ids.get(b, b)} for b in item.get("blocked_by", [])] + out.get("blocked_by", [])
-            return out
+            out: dict = {}
+            for kind, target in edges(st, item):
+                out.setdefault(kind, set()).add(target)
+            for other in st["items"].values():
+                if other is not item:
+                    for kind, target in edges(st, other):
+                        if target == item["id"]:
+                            out.setdefault(reverse.get(kind, kind), set()).add(other["id"])
+            return {k: [{"issue_id": v} for v in sorted(vs)] for k, vs in out.items()}
         return self._do(f"list_relations {item_id}", run)
 
     def create_relation(self, project_id, item_id, relation_type, item_ids):
@@ -370,6 +407,9 @@ class SyncOptions:
             raise ValueError("state_policy guarded needs a state guard (people_states, event_states, done_state)")
         if self.state_policy != "guarded" and self.guard is not None:
             raise ValueError("a state guard is used only with state_policy guarded")
+        for prefix in self.owned_label_prefixes:  # as doku-plane 0.3.0: a namespace, never one exact label
+            if not prefix.endswith((":", "/")) or len(prefix) < 2:
+                raise ValueError(f"owned label prefix {prefix!r}: must end with ':' or '/' (e.g. 'repo:'), so that it names a namespace")
         for item in (items.items if items else ()):
             for label in item["labels"]:
                 if not label.startswith(self.owned()):
