@@ -1,12 +1,18 @@
 #!/usr/bin/env python3
 """A durable export of the Plane work items (TASK-087, docs/guides/plane.md "Export and backup").
 
-Read-only: every work item of the projects that are ours (plane_api.owned_projects: the program project and the
-repository projects the automation account created or adopted), whatever its source (Git's tasks, a person's
-item, a retired copy of a moved task): its fields, its description (as text, and the HTML Plane holds), its
+Read-only: every **active** work item of the projects that are ours (plane_api.owned_projects: the program project
+and the repository projects the automation account created or adopted), whatever its source (Git's tasks, a
+person's item, a retired copy of a moved task): its fields, its description (as text, and the HTML Plane holds), its
 comments (author id and display name, date, external key) and its relations (as references). Written as
 `plane-export-<UTC time>.json` (complete) and `.md` (for a person, without Plane) under `--out`
 (default `.local/plane-export/`, git-ignored: comments are people's text and are not published from here).
+
+Not exported (EXCLUDED, printed at the top of both files): archived work items (Plane archives closed items
+automatically after the project's auto-archive period), intake (triage) and draft items, and archived projects.
+doku-plane 0.3.0's client lists only active items (`list_work_items`) and active projects; it has no listing of
+archived or intake work items, and this script calls no endpoint the SDK does not document. Plane's database
+backup (TASK-070) holds them.
 
 This is a readable record, not a backup: Plane's database and uploads belong to the backup initiative (TASK-070).
 Nothing here is needed to recover the infrastructure; the task files in Git stay the record of what Git owns.
@@ -29,7 +35,10 @@ sys.path.insert(0, str(HERE))
 import plane_api  # noqa: E402
 import plane_projects  # noqa: E402
 
-FORMAT = "homelab-iac-plane-export/1"
+FORMAT = "homelab-iac-plane-export/2"
+EXCLUDED = ("Not included: archived work items (Plane archives closed items automatically), intake (triage) and draft "
+            "items, and archived projects: doku-plane 0.3.0 lists only active items and projects. Plane's database "
+            "backup (TASK-070) holds them.")
 
 
 def _names(rows) -> dict[str, str]:
@@ -52,7 +61,7 @@ def export_project(session: plane_api.Session, people: dict[str, str]) -> list[d
             "state": state.get("name") if isinstance(state, dict) else states.get(str(state), str(state or "")),
             "priority": item["priority"], "labels": sorted(labels.get(str(x), str(x)) for x in record.get("labels") or ()),
             "assignees": [{"id": str(a), "name": people.get(str(a), "")} for a in sorted(str(x) for x in record.get("assignees") or ())],
-            "external_source": item["external_source"], "external_id": item["external_id"], "archived": item["archived"],
+            "external_source": item["external_source"], "external_id": item["external_id"],
             "created_at": item["created_at"], "updated_at": str(record.get("updated_at") or ""),
             "description_text": plane_api._plain_text(item["description_html"]) or item["description"],
             "description_html": item["description_html"], "comments": comments,
@@ -70,20 +79,21 @@ def collect(session: plane_api.Session, config: dict) -> dict:
     refs = {i["id"]: i["ref"] for i in items}
     for item in items:
         item["relations"] = {kind: [refs.get(other, other) for other in others] for kind, others in sorted(item["relations"].items())}
-    return {"format": FORMAT, "projects": {p: str(projects[p].get("name") or "") for p in sorted(projects)}, "items": items}
+    counts = {p: sum(1 for i in items if i["project"] == p) for p in sorted(projects)}
+    return {"format": FORMAT, "excluded": EXCLUDED, "projects": {p: str(projects[p].get("name") or "") for p in sorted(projects)},
+            "counts": counts, "items": items}
 
 
 def markdown(data: dict, stamp: str) -> str:
     lines = [f"# Plane export {stamp}", "",
              f"Format {data['format']}; {len(data['items'])} work item(s) in {', '.join(data['projects']) or 'no project'}. "
-             "Comments are people's and workers' text, quoted as data.", ""]
+             "Comments are people's and workers' text, quoted as data.", "", f"**{data['excluded']}**", ""]
     for item in data["items"]:
         lines += [f"## {item['ref']} {item['title']}", ""]
         fields = [("State", item["state"]), ("Priority", item["priority"]), ("Labels", ", ".join(item["labels"])),
                   ("Assignees", ", ".join(f"{a['name'] or '?'} ({a['id']})" for a in item["assignees"])),
                   ("Source", f"{item['external_source'] or '-'} {item['external_id'] or ''}".strip()),
-                  ("Created", item["created_at"]), ("Updated", item["updated_at"]),
-                  ("Archived", "yes" if item["archived"] else "")]
+                  ("Created", item["created_at"]), ("Updated", item["updated_at"])]
         fields += [(f"Relation {kind}", ", ".join(refs)) for kind, refs in item["relations"].items()]
         lines += [f"- **{k}**: {v}" for k, v in fields if v] + [""]
         if item["description_text"]:
@@ -93,6 +103,7 @@ def markdown(data: dict, stamp: str) -> str:
             for c in item["comments"]:
                 lines.append(f"- {c['at']} {c['author'] or '?'} ({c['author_id']})" + (f" [{c['key']}]" if c["key"] else "") + ":")
                 lines += ["", *("    " + x if x else "" for x in (c["text"] or "").split("\n")), ""]
+    lines += ["## Items per project", "", *(f"- {p}: {n}" for p, n in data["counts"].items()), ""]
     return "\n".join(lines).rstrip() + "\n"
 
 
@@ -101,7 +112,7 @@ def write(out: Path, data: dict, now: datetime.datetime) -> tuple[Path, Path]:
     out.mkdir(parents=True, exist_ok=True)
     os.chmod(out, 0o700)
     paths = (out / f"plane-export-{stamp}.json", out / f"plane-export-{stamp}.md")
-    texts = (json.dumps({**data, "exported_at": now.isoformat()}, indent=1, ensure_ascii=False) + "\n", markdown(data, stamp))
+    texts = (json.dumps({"excluded": data["excluded"], **data, "exported_at": now.isoformat()}, indent=1, ensure_ascii=False) + "\n", markdown(data, stamp))
     for path, text in zip(paths, texts):
         temporary = path.with_suffix(path.suffix + ".tmp")
         temporary.write_text(text, encoding="utf-8")
@@ -125,6 +136,9 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     paths = write(args.out, data, datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0))
     print(f"plane-export: {len(data['items'])} work item(s) → {paths[1]} (and {paths[0].name})", file=sys.stderr)
+    print(f"plane-export: {EXCLUDED}", file=sys.stderr)
+    for project, count in data["counts"].items():  # to compare with the board
+        print(f"plane-export: {project}: {count} item(s)", file=sys.stderr)
     return 0
 
 

@@ -439,7 +439,12 @@ def test_export():
     assert re.fullmatch(r"plane-export-\d{8}T\d{6}Z\.json", data_path.name) and data_path.stem == text_path.stem
     assert oct(out.stat().st_mode & 0o777) == "0o700" and oct(data_path.stat().st_mode & 0o777) == "0o600"
     data = json.loads(data_path.read_text())
-    assert data["format"] == "homelab-iac-plane-export/1" and data["exported_at"]
+    assert data["format"] == "homelab-iac-plane-export/2" and data["exported_at"]
+    assert list(data)[0] == "excluded" and "archived work items" in data["excluded"] and "intake" in data["excluded"]
+    assert "archived" not in data["items"][0], "no field that could only ever be false"
+    assert sum(data["counts"].values()) == len(data["items"]) and data["counts"]["IAC"] == sum(1 for i in data["items"] if i["project"] == "IAC")
+    for project, count in data["counts"].items():
+        assert f"plane-export: {project}: {count} item(s)" in result.stderr
     items = {i["external_id"]: i for i in data["items"]}
     assert set(items) == set(w.plane()["items"]), "every item of the store (keyed by external id)"
     first = items["TASK-904"]
@@ -448,6 +453,7 @@ def test_export():
                                      "source": None, "text": "Please keep this & that"}
     assert items["TASK-901"]["relations"].get("blocked_by") == [items["TASK-902"]["ref"]], items["TASK-901"]["relations"]
     text = text_path.read_text()
+    assert text.split("\n\n")[2].startswith("**Not included: archived work items") and "## Items per project" in text
     assert f"## {first['ref']} " in text and "### Comments" in text and "u-op" in text and "Please keep this & that" in text
     assert "    ## Acceptance criteria" not in text and "Acceptance criteria" in text
     make = (ROOT / "Makefile").read_text()
