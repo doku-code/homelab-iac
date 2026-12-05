@@ -622,6 +622,13 @@ def test_garage_outage():
         assert "pgbackrest_archive_dropped_segments 260" in prom, "400, 401 from .1 and 402 from the log, once each"
         code, prom, _ = run(1765113100)
         assert "pgbackrest_archive_dropped_segments 260" in prom, "nothing counted twice"
+        # The same segments named by the other log a run later (a run boundary between the two), and by an overlapping
+        # run: not counted again. The gap keeps first, last and the count, not the names.
+        drops(async_log, 401, 2)
+        code, prom, _ = run(1765113150)
+        assert "pgbackrest_archive_dropped_segments 260" in prom
+        gap = json.loads((metrics_dir / "wal-gap.json").read_text())
+        assert (gap["first_segment"], gap["last_segment"]) == ("000000010000000B00000000", "000000010000000B00000192"), gap
         # A log missing for a while keeps its position; the new one is read from its start.
         sync_log.unlink()
         code, prom, _ = run(1765113200)

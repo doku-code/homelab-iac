@@ -385,7 +385,14 @@ def update_gap(path, info, archiver, now, dropped=(), previous=None):
         segment = dropped[0] if dropped else (archiver or {}).get("last_wal", "")
         gap = gap or {"detected": int(now), "segment": segment, "dropped": 0, "reasons": []}
         gap["last"] = int(now)
-        gap["dropped"] = gap.get("dropped", 0) + len(dropped)
+        # Distinct segments, bounded: pgBackRest drops in order and a WAL name sorts by timeline and position, so a
+        # name up to the last one recorded was counted already (the other log, a run boundary between the two, two
+        # overlapping runs).
+        fresh = sorted(name for name in set(dropped) if name > gap.get("last_segment", ""))
+        if fresh:
+            gap["first_segment"] = min(gap.get("first_segment") or fresh[0], fresh[0])
+            gap["last_segment"] = fresh[-1]
+        gap["dropped"] = gap.get("dropped", 0) + len(fresh)
         gap["reasons"] = sorted(set(gap.get("reasons", [])) | set(reasons))
     elif gap is not None and info is not None:
         backups = [b for stanza in info for b in stanza.get("backup") or [] if not b.get("error")]
