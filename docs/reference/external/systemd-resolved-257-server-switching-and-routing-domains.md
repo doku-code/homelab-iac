@@ -16,7 +16,7 @@ tags: [reference, external, cli, dns]
 related: [ADR-026, GUIDE-name-resolution-on-guests]
 related_tasks: [TASK-091]
 related_milestones: [M015]
-related_implementations: [ansible/roles/resolver_routing]
+related_implementations: [ansible/roles/internal_resolvers, ansible/roles/observability]
 ---
 
 <!--
@@ -73,15 +73,48 @@ internal entry (or one at the second after an earlier switch) and stay there whi
   `git.doku-lab.net`, against `DNS_SCOPE_MAYBE` for a link that is only a default route: the link's servers are not
   asked. A global `~.` scores 0, still above a default route: every name goes to the global servers only.
 - A link that carries the same domain itself (a search domain from DHCP or cloud-init) ties with the global scope:
-  both are asked and the first success wins [verified: as above]. Check with `resolvectl domain`.
+  both are asked and the first success wins [verified: as above]. The VMs from the repository's roots do carry
+  `doku-lab.net` on their link [observed: project, `infra-observability-01`, 2026-12-05], so a global route-only
+  domain cannot keep internal names off the link's servers there.
+- The global scope is also a default route for names no routing domain matches, beside the links that are
+  [verified: `dns_scope_good_domain` returns `DNS_SCOPE_MAYBE` for both].
+- `/run/systemd/resolve/resolv.conf` (the "uplink" file) lists the global servers before the links' ones; glibc and
+  Docker read its first three [verified: `manager_compile_dns_servers`, `resolved-manager.c`: system-wide servers, then per link; observed: fact D of TASK-091].
 - `/etc/hosts` is answered before any routing [verified: `dns_query_try_etc_hosts` first in `dns_query_go`].
+
+## systemd-networkd: the link's list
+
+- A `.network` file's drop-in directory `<name>.network.d/` may live in `/etc/systemd/network` even when the file is in
+  `/run/systemd/network` (netplan's units); drop-ins in `/etc` take precedence [verified: systemd.network(5)].
+- `DNS=` with an empty value clears the servers assigned before it, the main file's included [verified:
+  systemd.network(5), `DNS=`].
+- `networkctl reload` re-reads the files; a file whose stats changed, drop-ins included, becomes a new network, and
+  only the links using a changed one are reconfigured [verified: networkctl(1) `reload`; `network_reload` compares
+  `stats_by_path`, which `config_parse_many` fills for the drop-ins too].
+- That reconfiguration (flags 0, not clean) drops only dynamic configuration (DHCP, NDisc, IPv4LL, DHCP-PD) and
+  configures the link again from the new network: static addresses and routes of the same file are requested again,
+  not removed first [verified: `link_reconfigure_impl`, `link_drop_dynamic_config`, `networkd-link.c`]. The live
+  checklist checks it with a ping running [unverified live].
+- `networkctl status <if>` prints `Network File: <path>` [verified: `networkctl-status-link.c`].
+
+## Docker 26.1.5 embedded resolver (containers on these VMs)
+
+- Upstreams: the container's `dns:` list if given, else the nameservers of the host file Docker reads (the uplink
+  file when the host uses the stub), at most three [verified: `sandbox_dns_unix.go` `loadResolvConf`,
+  `libnetwork/resolver.go` `maxExtDNS = 3`].
+- Per query, in order: an upstream that times out (4 s, `extIOTimeout`), fails to connect, or answers `SERVFAIL` or
+  `REFUSED` is skipped for the next; no current server is kept [verified: `forwardExtDNS`].
+- `dns_opt` values replace the options written into the container's `resolv.conf` [verified: `OverrideOptions`]; the
+  Go resolver reads `timeout:n` (default 5 s, 2 attempts) [verified: Go 1.24 `net/dnsconfig_unix.go`].
 
 ## Commands
 
 | Command | Purpose | Notes |
 |---------|---------|-------|
 | `resolvectl status` | global and per-link lists, **Current DNS Server**, domains, default route | read-only |
-| `resolvectl domain` | routing domains: `Global: …` then `Link N (ifname): …` | read-only; parsed by `resolver_routing` |
+| `resolvectl domain` | routing domains: `Global: …` then `Link N (ifname): …` | read-only |
+| `resolvectl dns <if>` | `Link N (if): <servers>` | read-only; checked by `internal_resolvers` |
+| `resolvectl log-level debug` | logs every switch and its reason | runtime only; `info` to undo |
 | `resolvectl query --cache=no git.doku-lab.net` | one lookup through the routing, without the cache | read-only |
 | `systemctl restart systemd-resolved` | re-read `resolved.conf.d/`, start again from each list's first server | lookups pause briefly |
 | `networkctl` `DNS=` in a `.network` file | per-link list; an empty assignment clears earlier ones | systemd.network(5) [verified] |
@@ -89,11 +122,13 @@ internal entry (or one at the second after an earlier switch) and stay there whi
 ## Usage example
 
 ```
-# /etc/systemd/resolved.conf.d/20-internal-names.conf (role resolver_routing)
-[Resolve]
-DNS=192.168.0.20 192.168.0.70 192.168.0.71
-Domains=~doku-lab.net ~home.arpa ~0.168.192.in-addr.arpa
+# /etc/systemd/network/10-netplan-eth0.network.d/50-internal-resolvers.conf (role internal_resolvers)
+[Network]
+DNS=
+DNS=192.168.0.70
+DNS=192.168.0.71
 ```
+then `networkctl reload`.
 
 ## Known limitations
 
@@ -107,4 +142,6 @@ Domains=~doku-lab.net ~home.arpa ~0.168.192.in-addr.arpa
 | Date | Method | Result |
 |------|--------|--------|
 | 2026-12-05 | Read man pages and `src/resolve/*.c` at tag v257.13; Debian trixie package page | statements above marked [verified] |
-| 2026-12-05 | Behaviour on a guest | not verified (live checklist in the guide) |
+| 2026-12-05 | Read networkd and networkctl at v257.13, Docker's libnetwork at v26.1.5, Go 1.24 `net` | sections above |
+| 2026-12-05 | Facts on `infra-observability-01` read by the lead (link search domain, uplink file) | observed |
+| 2026-12-05 | The drop-in and reload on a guest | not verified (live checklist in the guide) |

@@ -2904,8 +2904,8 @@
     },
     {
       "id": "ADR-026",
-      "title": "Guests route internal names to the internal DNS servers only; a public resolver serves only other names",
-      "summary": "Proposed: a global systemd-resolved route-only domain for doku-lab.net, home.arpa and the LAN's reverse zone keeps internal names off a public resolver; the public entry stays for everything else.",
+      "title": "Guests route internal names to the internal DNS servers only; the VMs outside k3s list the internal pair alone",
+      "summary": "Proposed: the VMs outside k3s list the internal DNS pair alone on their link (networkd drop-in); Alertmanager keeps a public entry last. Both DNS guests down: they resolve nothing.",
       "importance": 4,
       "lifecycle": "active",
       "topics": [
@@ -2934,7 +2934,7 @@
       "source": null,
       "version": null,
       "headings": [
-        "ADR-026: guests route internal names to the internal DNS servers only",
+        "ADR-026: the VMs outside k3s list the internal DNS pair alone",
         "Context",
         "Options",
         "Decision",
@@ -5406,20 +5406,22 @@
     {
       "id": "GUIDE-name-resolution-on-guests",
       "title": "Name resolution on guests",
-      "summary": "Which resolver list each guest gets, why systemd-resolved stuck on a public resolver (2026-12-05), the internal-name routing, the alert, the runbook and the live checklist.",
+      "summary": "Which resolver list each guest gets, why systemd-resolved stuck on a public resolver, the internal pair as the VMs' only resolvers, the alert, the runbook and the live checklist.",
       "importance": 4,
       "lifecycle": "active",
       "topics": [
         "dns",
         "systemd-resolved",
+        "systemd-networkd",
         "resolver",
         "probes"
       ],
       "applies_to": [],
       "source_paths": [
-        "ansible/roles/resolver_routing",
+        "ansible/roles/internal_resolvers",
         "ansible/playbooks/configure-resolver.yml",
         "ansible/roles/alloy_agent",
+        "ansible/roles/observability",
         "services/observability/alerts.yml"
       ],
       "last_verified": null,
@@ -5441,11 +5443,16 @@
       "version": null,
       "headings": [
         "Name resolution on guests",
-        "Findings (TASK-091, 2026-12-05)",
+        "Findings",
         "Which guest gets which list, and from where",
         "How systemd-resolved chooses, and when it switches",
+        "Why the first design (a global route-only domain) does not work",
+        "Why resolved left a server that was answering",
+        "and a capture to compare query IDs with AdGuard's log (fragments included):",
+        "What changes (ADR-026, option (a))",
+        "The VMs' link lists the internal pair alone",
+        "What containers get, and alert delivery",
         "What a guest loses when the internal pair is unreachable",
-        "What changes (ADR-026, option (b))",
         "Telling \"this guest cannot resolve\" from \"the services are down\"",
         "Live checklist (lead)"
       ],
@@ -5457,9 +5464,10 @@
           "TASK-091"
         ],
         "source_paths": [
-          "ansible/roles/resolver_routing",
+          "ansible/roles/internal_resolvers",
           "ansible/playbooks/configure-resolver.yml",
           "ansible/roles/alloy_agent",
+          "ansible/roles/observability",
           "services/observability/alerts.yml"
         ]
       },
@@ -9357,9 +9365,11 @@
         "Purpose",
         "Server selection and switching",
         "Routing a name to scopes",
+        "systemd-networkd: the link's list",
+        "Docker 26.1.5 embedded resolver (containers on these VMs)",
         "Commands",
         "Usage example",
-        "/etc/systemd/resolved.conf.d/20-internal-names.conf (role resolver_routing)",
+        "/etc/systemd/network/10-netplan-eth0.network.d/50-internal-resolvers.conf (role internal_resolvers)",
         "Known limitations",
         "Verification"
       ],
@@ -9375,7 +9385,8 @@
           "M015"
         ],
         "related_implementations": [
-          "ansible/roles/resolver_routing"
+          "ansible/roles/internal_resolvers",
+          "ansible/roles/observability"
         ]
       },
       "backrefs": [
