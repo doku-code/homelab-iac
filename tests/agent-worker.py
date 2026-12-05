@@ -120,7 +120,7 @@ def check_fetch():
                                 env={**env, "AGENT_WORKER_BUNDLE_MAX_MIB": "0"}, capture_output=True, text=True)
         assert result.returncode != 0 and "larger than 0 MiB: refused" in result.stderr, result
         assert git("rev-parse", "refs/remotes/worker/one", cwd=lead) == worker_head
-        # A malformed object in the worker's branch fails transfer.fsckObjects.
+        # A malformed object in the worker's branch is refused on every git (the helper checks the pack itself).
         tree = git("rev-parse", "HEAD^{tree}", cwd=clone)
         bad = subprocess.run(["git", "hash-object", "-t", "commit", "-w", "--literally", "--stdin"], cwd=clone, env=env,
                              input=f"tree {tree}\nparent {git('rev-parse', 'HEAD', cwd=clone)}\nauthor bad <x> nodate\n"
@@ -129,18 +129,10 @@ def check_fetch():
         good_head = git("rev-parse", "HEAD", cwd=clone)
         git("update-ref", "refs/heads/task/one", bad, cwd=clone)
         result = helper("fetch", "one", str(lead))
-        if result.returncode == 0:
-            # A git that does not check the objects of a bundle: 2.39 in the CI image does not, the lead's 2.53 does,
-            # and the merge gate runs this case with the lead's git on every integration. From 2.53 on the case is
-            # mandatory; below it, the case cannot be shown and says so.
-            version = subprocess.run(["git", "version"], capture_output=True, text=True, check=True).stdout.split()[2]
-            assert tuple(int(part) for part in version.split(".")[:2]) < (2, 53), \
-                f"git {version} imported a malformed object from a bundle"
-            print(f"SKIPPED check_fetch malformed object: git {version} does not check a bundle's objects")
-            git("update-ref", "refs/remotes/worker/one", worker_head, cwd=lead)
-        else:
-            assert "transfer.fsckObjects" in result.stderr, result
-            assert git("rev-parse", "refs/remotes/worker/one", cwd=lead) == worker_head
+        assert result.returncode != 0 and "fails the object check" in result.stderr, result
+        assert git("rev-parse", "refs/remotes/worker/one", cwd=lead) == worker_head
+        present = subprocess.run(["git", "cat-file", "-e", bad], cwd=lead, env=env, capture_output=True)
+        assert present.returncode != 0, "the malformed object is not in the lead's repository"
         git("update-ref", "refs/heads/task/one", good_head, cwd=clone)
         # What the worker wrote is not a valid bundle: refused, nothing fetched.
         (clone / "d.txt").write_text("d\n")

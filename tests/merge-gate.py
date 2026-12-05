@@ -1532,6 +1532,22 @@ def check_integration(tmp: Path):
     rc, out = integrate(lead, dict(env, MERGE_GATE_STRAY_PRUNE=str(engine)), "task/one")
     nothing_moved(rc, out, f"files of {env['MERGE_GATE_USER']} exist outside {runs}")
     assert f"  {engine / 'layer-file'}" in out and "not searched" not in out, out
+    # The same directory seen as root:root 0700 (a stat stub for that path only) is left out and named; a file of the
+    # account beside it is still found; a name that is a pattern is refused.
+    real_stat, stubs = shutil.which("stat", path="/usr/bin:/bin"), Path(env["PATH"].split(":")[0])
+    (stubs / "stat").write_text(f'#!/bin/sh\nfor a; do last=$a; done\n[ "$last" = "{engine}" ] && [ "$2" = "%U:%G:%a" ] && '
+                                f'{{ echo root:root:700; exit 0; }}\nexec {real_stat} "$@"\n')
+    (stubs / "stat").chmod(0o755)
+    (tmp / "stray/beside").write_text("x\n")
+    rc, out = integrate(lead, dict(env, MERGE_GATE_STRAY_PRUNE=str(engine)), "task/one")
+    nothing_moved(rc, out, f"files of {env['MERGE_GATE_USER']} exist outside {runs}")
+    assert f"not searched for files of {env['MERGE_GATE_USER']}: {engine}" in out, out
+    assert f"  {tmp / 'stray/beside'}" in out and str(engine / "layer-file") not in out, out
+    assert f"( -path {runs} -o -path {engine} ) -prune -o -user " in (tmp / "sudo.log").read_text()
+    (tmp / "stray/beside").unlink()
+    rc, out = integrate(lead, dict(env, MERGE_GATE_STRAY_PRUNE=str(tmp / "stray/*")), "task/one")
+    nothing_moved(rc, out, "is not a plain absolute path")
+    (stubs / "stat").unlink()
     (engine / "layer-file").unlink()
     engine.rmdir()
     assert units() == calls_before

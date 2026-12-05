@@ -300,11 +300,14 @@ gate_idle() {  # nothing may run as the gate account, and it may own nothing out
   read -r -a roots <<<"$stray_roots"
   # A container engine's storage holds image layers whose files carry numeric owners from inside the images; one of
   # them can equal the gate account's uid without being its file. Such a directory is left out only while it is a
-  # real directory of root that no other account can enter or write (so the gate account cannot have put anything
-  # there); each one left out is named.
-  local dir prune=()
-  for dir in $stray_prune; do
-    [[ -d $dir && ! -L $dir && $(stat -c '%U:%a' -- "$dir") =~ ^root:7[01][01]$ ]] || continue
+  # real directory of root:root that no other account can enter (700 or 710, so the gate account cannot have put
+  # anything there); each one left out is named. A name is a plain absolute path: find's -path takes a pattern.
+  local dir dirs prune=()
+  read -r -a dirs <<<"$stray_prune"
+  for dir in "${dirs[@]}"; do
+    [[ $dir =~ ^/[A-Za-z0-9._/-]*[A-Za-z0-9._-]$ && $dir != *..* && $dir != *//* ]] \
+      || die "MERGE_GATE_STRAY_PRUNE: $dir is not a plain absolute path"
+    [[ -d $dir && ! -L $dir && $(stat -c '%U:%G:%a' -- "$dir") =~ ^root:root:7[01]0$ ]] || continue
     prune+=(-o -path "$dir")
     echo "lead-integrate: not searched for files of $gate_user: $dir (root-only container storage)"
   done
