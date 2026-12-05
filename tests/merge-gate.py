@@ -2427,6 +2427,27 @@ def check_integration_worktree_config(tmp: Path):
     assert not list(tmp.glob("marker.*")), [p.name for p in tmp.glob("marker.*")]
 
 
+def check_integration_env_overrides(tmp: Path):
+    """Every MERGE_GATE_* and LEAD_INTEGRATE_* variable set for a run is named in a NOTE and in the stamp
+    (env_override=<name>), never with its value; the pre-push hook still accepts the stamp (the push succeeds)."""
+    env, origin, lead = setup_integration(tmp, fake_gate_files("main"))
+    env.update(LEAD_INTEGRATE_REMOTE="origin", MERGE_GATE_UNKNOWN_KNOB="knob-value-17")
+    worker_branch(lead, env, "task/env", {"feature-1.txt": "one\n"})
+    rc, out = integrate(lead, env, "task/env")
+    assert rc == 0 and "pushed main" in out, out
+    names = sorted(n for n in env if n.startswith(("MERGE_GATE_", "LEAD_INTEGRATE_")))
+    assert {"MERGE_GATE_PATH", "MERGE_GATE_PUBLIC_IPV4", "MERGE_GATE_IF_INET6", "MERGE_GATE_STRAY_ROOTS"} <= set(names), names
+    assert f"lead-integrate: NOTE environment overrides for this run (names only, recorded in the stamp): {' '.join(names)}\n" in out, out
+    stamp = (lead / f".local/merge-gate/{git(lead, env, 'rev-parse', 'main')}.ok").read_text()
+    assert [line[len("env_override="):] for line in stamp.splitlines() if line.startswith("env_override=")] == names, stamp
+    for name in ("MERGE_GATE_PUBLIC_IPV4", "MERGE_GATE_UNKNOWN_KNOB", "MERGE_GATE_IF_INET6", "MERGE_GATE_STRAY_ROOTS"):
+        assert env[name] not in stamp, (name, stamp)
+    for value in (env["MERGE_GATE_PUBLIC_IPV4"], "knob-value-17"):
+        assert value not in out, (value, out)
+        for log in (lead / ".local/merge-gate").glob("integrate.*.log"):
+            assert value not in log.read_text(), (value, log)
+
+
 def check_integration_attribute_reads(tmp: Path):
     """lead-integrate.sh reads candidate content as its blobs say, never through git archive: an export-ignored
     workflow the candidate adds is still an added workflow (a gate change), and a workflow under export-subst and ident
@@ -2709,7 +2730,7 @@ def main():
     drop_root()
     check_real_workflows()
     check_role()
-    for check in (check_parser, check_tools, check_gate, check_integration, check_integration_bootstrap, check_integration_self_rewrite, check_integration_gate_account, check_integration_drivers, check_integration_attribute_reads, check_gate_attribute_reads, check_integration_binary_tripwires, check_integration_worktree_config,
+    for check in (check_parser, check_tools, check_gate, check_integration, check_integration_bootstrap, check_integration_self_rewrite, check_integration_gate_account, check_integration_drivers, check_integration_attribute_reads, check_gate_attribute_reads, check_integration_binary_tripwires, check_integration_worktree_config, check_integration_env_overrides,
                   check_weakened_gate, check_tool_verification, check_hook):
         with tempfile.TemporaryDirectory(prefix="merge-gate-test.") as tmp:
             check(Path(tmp))

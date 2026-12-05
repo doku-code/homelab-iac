@@ -45,6 +45,13 @@ die() { echo "lead-integrate: $*" >&2; exit 1; }
 clean() { LC_ALL=C tr -d '\000-\010\013-\037\177' | LC_ALL=C sed -u 's/\xc2[\x80-\x9f]//g'; }
 # The lead runs it, never root: as root every check of an owner below would hold trivially and sudo would add nothing.
 (( EUID != 0 )) && [[ $(id -u) != 0 ]] || die "refusing to run as root: run it as the lead (it uses sudo -n itself for the units and the run directories)"
+# Every MERGE_GATE_* and LEAD_INTEGRATE_* variable set for this run changes what it checks or where (the gate's PATH
+# and interpreter, the roots searched for strays, the addresses the steps unit may not reach, ...): named in a NOTE
+# and in the stamp (env_override=<name>), never with its value (MERGE_GATE_PUBLIC_IPV4 is the site's address).
+env_overrides=()
+mapfile -t env_overrides < <(compgen -e | LC_ALL=C grep -E '^(MERGE_GATE|LEAD_INTEGRATE)_[A-Za-z0-9_]*$' | LC_ALL=C sort || true)
+[[ ${#env_overrides[@]} == 0 ]] \
+  || echo "lead-integrate: NOTE environment overrides for this run (names only, recorded in the stamp): ${env_overrides[*]}"
 ref="" message="" push=1 accept_gate=0 accept_removed=0 scan_exceptions=()
 while [[ $# -gt 0 ]]; do
   case $1 in
@@ -659,8 +666,21 @@ run_unit() {  # run_unit <mode> <label> <code-dir>: unit_rc, unit_out (this run'
     -p Environment=MERGE_GATE_BASE="$base" -p Environment=MERGE_GATE_TAIL=200
     /bin/bash --noprofile --norc "$dir/merge-gate.sh" "$gate_root/candidates.git" "$sha")
   [[ -z $pid_note ]] || echo "lead-integrate: NOTE $pid_note" | tee -a "$log"
+  # Shown and logged as run, except the addresses that are this host's and the site's (its global IPv6 addresses and the
+  # public IPv4, from MERGE_GATE_PUBLIC_IPV4 or learned by DNS): counted, never printed.
+  local shown_argv=() arg a kept extra
+  for arg in "${gate_argv[@]}"; do
+    if [[ $arg == IPAddressDeny=* ]]; then
+      kept="" extra=0
+      for a in ${arg#IPAddressDeny=}; do
+        if [[ " ${net[deny]} " == *" $a "* ]]; then kept+=${kept:+ }$a; else extra=$((extra + 1)); fi
+      done
+      arg="IPAddressDeny=$kept (+$extra of this host and the site, not shown)"
+    fi
+    shown_argv+=("$arg")
+  done
   { echo "lead-integrate: running the $label gate ($mode) from $dir as $gate_user in unit $unit"
-    printf 'lead-integrate: sudo -n'; printf ' %q' "${gate_argv[@]}"; echo; } | tee -a "$log"
+    printf 'lead-integrate: sudo -n'; printf ' %q' "${shown_argv[@]}"; echo; } | tee -a "$log"
   current_unit=$unit
   set +e
   # Control characters out, long lines folded, and nothing kept past output_max (a marker says so; a cut PASS line
@@ -824,6 +844,7 @@ stamp=$stamps/$sha.ok
   printf '%s' "$skipped_cases"
   printf 'network_limit=%s\n' "$edge_limit"
   [[ -z $pid_note ]] || printf 'private_pids=no (%s)\n' "$pid_note"
+  [[ ${#env_overrides[@]} == 0 ]] || printf 'env_override=%s\n' "${env_overrides[@]}"
   printf '%s' "$maps_stat"
   [[ $bootstrap == 0 ]] || printf 'gate=bootstrap (candidate gate; %s/main had none)\n' "$remote"
   [[ $gate_tools != none ]] || printf 'tools=unverified (MERGE_GATE_TOOLS=none)\n'
