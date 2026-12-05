@@ -2612,6 +2612,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-plane",
+          "field": "related"
+        },
+        {
           "from": "TASK-072",
           "field": "related"
         },
@@ -5029,6 +5033,7 @@
       "source_paths": [
         "services/plane",
         "services/plane/object-store.yaml",
+        "services/plane/mirror/cronjob.yaml",
         "scripts/plane-objects.py",
         "tests/plane-objects.py",
         "services/plane/projects.yaml",
@@ -5080,6 +5085,7 @@
         "Object storage",
         "How the store is selected",
         "Migration tool",
+        "The mirror (the second copy)",
         "Live steps (the lead, in this order)",
         "Retiring the bundled MinIO (not prepared here)",
         "Program tasks in Plane",
@@ -5112,6 +5118,7 @@
           "ADR-017",
           "ADR-021",
           "ADR-022",
+          "ADR-023",
           "GUIDE-engineering-orchestration",
           "GUIDE-agent-worker-rules",
           "ARCH-dokulab-program"
@@ -5119,6 +5126,7 @@
         "source_paths": [
           "services/plane",
           "services/plane/object-store.yaml",
+          "services/plane/mirror/cronjob.yaml",
           "scripts/plane-objects.py",
           "tests/plane-objects.py",
           "services/plane/projects.yaml",
@@ -8125,6 +8133,7 @@
           "services/plane/object-store.yaml",
           "scripts/plane-objects.py",
           "services/plane/patches/minio.yaml",
+          "services/plane/mirror/cronjob.yaml",
           "services/garage/buckets.yaml"
         ]
       },
