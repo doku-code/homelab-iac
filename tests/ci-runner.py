@@ -12,6 +12,8 @@ own templates render their result and the role's own loop expressions select wha
 remove; the clean-up script runs against a fake podman, the preflight against a fake Proxmox API. No credentials,
 no network, nothing is installed."""
 import contextlib
+import http.server
+import threading
 import copy
 import importlib.util
 import io
@@ -189,6 +191,7 @@ def fixture(play, directory):
     variables = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
     variables.update(copy.deepcopy(play["vars"]))
     variables["outdir"] = str(directory)
+    variables["ci_runner_forgejo_api"] = FORGEJO.url
     pre_tasks = copy.deepcopy(play["pre_tasks"])
     for task in pre_tasks:
         if task["name"] == "Cap the memory of every job container together":
@@ -242,6 +245,34 @@ def fixture(play, directory):
     }
     return [{"hosts": "all", "connection": "local", "gather_facts": True, "vars": variables,
              "pre_tasks": pre_tasks, "tasks": [write, decide, prune]}]
+
+
+class FakeForgejo:
+    """Anonymous Forgejo API: 200 for what is public, 404 for what is hidden (the private repositories)."""
+
+    def __init__(self):
+        self.public = {"repos/Homelab/homelab-iac", "orgs/doku-automation", "orgs/doku-platform"}
+        self.seen = []
+        fake = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                scope = self.path.removeprefix("/api/v1/")
+                fake.seen.append((scope, self.headers.get("Authorization")))
+                self.send_response(200 if scope in fake.public else 404)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(b"{}")
+
+            def log_message(self, *_args):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}/api/v1"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+
+FORGEJO = FakeForgejo()
 
 
 def run_play(play, directory, env, hosts="ci-runner-01,ci-runner-02,", extra=()):
@@ -349,6 +380,11 @@ def executed_checks(play):
         host_path = copy.deepcopy(play)
         host_path["vars"]["ci_runner_connections"]["oss-archive"]["volumes"] = ["/"]
         enabled = ("-e", "ci_runner_publish_enabled=true")
+        visibility = "Require every registration's `public` to match what Forgejo shows an anonymous client"
+        # Every registration of both runners was read anonymously: no credential reaches the API.
+        scopes = {scope for scope, _auth in FORGEJO.seen}
+        assert scopes == {c["scope"] for c in play["vars"]["ci_runner_connections"].values()}, scopes
+        assert all(auth is None for _scope, auth in FORGEJO.seen), "anonymous GET only"
         for label, variant, env, hosts, extra, task in (
             ("missing publication token when publication is on", play,
              {k: v for k, v in secrets.items() if k != "PUBLISH_HOMELAB_IAC_CONNECTION_TOKEN"}, "ci-runner-01,", enabled, environment),
@@ -362,8 +398,13 @@ def executed_checks(play):
             ("a registration that does not say whether it is public", no_flag, secrets, "ci-runner-01,", (), placement),
             ("a host path as a work cache", host_path, secrets, "ci-runner-01,", (), placement),
             ("unknown runner", play, secrets, "ci-runner-09,", (), placement),
+            ("a private repository Forgejo shows publicly", "cem-public", secrets, "ci-runner-01,", (), visibility),
         ):
+            if variant == "cem-public":
+                FORGEJO.public.add("repos/Homelab/cem")
+                variant = play
             refused = run_play(variant, directory, {**clean, **env}, hosts, extra)
+            FORGEJO.public.discard("repos/Homelab/cem")
             assert refused.returncode != 0, label
             failed = re.findall(r"^TASK \[(.*?)\]", refused.stdout.split("fatal:")[0], re.M)[-1]
             assert failed == task, f"{label}: stopped at {failed!r}, not at {task!r}"
@@ -428,6 +469,23 @@ def preflight_checks():
     ok, lines = preflight.assess("pve-lab", 28 * gib, guests, [("pve-lab", 304, 6144, "ci-runner-02")], 3072)
     assert not ok and "REFUSED, 4096 MiB over" in lines[-1], lines
     # A runner that exists already counts once, at its planned size.
+    # Stopped guests the operator keeps stopped may be excluded, explicitly and visibly; a running or absent one never.
+    core = [{"vmid": 311, "name": "k3s-server-02", "maxmem": 8 * gib, "status": "running"},
+            {"vmid": 700, "name": "old-a", "maxmem": 8 * gib, "status": "stopped"},
+            {"vmid": 701, "name": "old-b", "maxmem": 8 * gib, "status": "stopped"}]
+    runner = [("pve-core", 304, 5120, "ci-runner-02")]
+    ok, lines = preflight.assess("pve-core", 31 * gib, core, runner, 3072)
+    assert not ok and "29696 MiB of 28672 MiB" in lines[-1], lines
+    ok, lines = preflight.assess("pve-core", 31 * gib, core, runner, 3072, {700, 701})
+    assert ok and "13312 MiB of 28672 MiB" in lines[-1], lines
+    assert sum("excluded (stopped, --exclude-stopped)" in line for line in lines) == 2, lines
+    for bad, message in (({311}, "is running"), ({999}, "not on this node")):
+        try:
+            preflight.assess("pve-core", 31 * gib, core, runner, 3072, bad)
+        except preflight.ExcludeError as error:
+            assert message in str(error), error
+        else:
+            raise AssertionError(f"excluding {bad} must be refused")
     ok, _ = preflight.assess("pve-core", 31 * gib, guests + [{"vmid": 304, "name": "ci-runner-02", "maxmem": 64 * gib}],
                              [("pve-core", 304, 5120, "ci-runner-02")], 3072)
     assert ok
@@ -463,6 +521,10 @@ def preflight_checks():
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                 code = preflight.main(["--runner", "pve-lab:304:8192"])
             assert code == 1 and "refused" in err.getvalue()
+            err = io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = preflight.main(["--runner", "pve-lab:304:5120", "--exclude-stopped", "312"])
+            assert code == 1 and "only a stopped guest may be excluded" in err.getvalue(), err.getvalue()
             assert token not in out.getvalue() + err.getvalue()
             path.write_text(json.dumps({"resource_changes": []}))
             with contextlib.redirect_stdout(out):
@@ -474,6 +536,75 @@ def preflight_checks():
     plan_target = makefile.split("\nci-runner-pool-plan:")[1].split("\n\n")[0]
     assert "scripts/ci-runner-pool-preflight.py --plan-json" in plan_target and "ci-runner-pool.refused.tfplan" in plan_target
     assert plan_target.index("ci-runner-pool-preflight.py") < plan_target.index("shasum -a 256"), "no checksum for a refused plan"
+
+
+def egress_filter(play):
+    """The job containers' egress rule (ADR-025, an open operator decision): off by default, rendered as the runner's
+    own table that drops forwarded traffic from the Podman bridges to the LAN except DNS and the edge's 443."""
+    variables = play["vars"]
+    assert variables["ci_runner_egress_filter"] is False, "the operator's decision, not ours"
+    env = Environment(trim_blocks=True)
+    table = env.from_string(variables["ci_runner_egress_table"]).render(**variables)
+    lines = [line.strip() for line in table.splitlines() if line.strip() and not line.strip().startswith("#")]
+    assert lines[:3] == ["table inet ci_runner_egress", "delete table inet ci_runner_egress", "table inet ci_runner_egress {"]
+    assert "type filter hook forward priority -10; policy accept;" in lines
+    rules = [line for line in lines if line.startswith("iifname")]
+    assert rules == ['iifname "podman*" ip daddr 192.168.0.20 udp dport 53 accept',
+                     'iifname "podman*" ip daddr 192.168.0.20 tcp dport 53 accept',
+                     'iifname "podman*" ip daddr 192.168.0.21 tcp dport 443 accept',
+                     'iifname "podman*" ip daddr 192.168.0.0/24 drop'], rules
+    assert "flush" not in table and "hook input" not in table, "the runner's own cache server (input) is untouched"
+    tasks = {t["name"]: t for t in play["tasks"]}
+    install = tasks["Filter the job containers' traffic to the LAN (ci_runner_egress_filter)"]
+    assert install["when"] == "ci_runner_egress_filter | bool" and install["ansible.builtin.copy"]["validate"] == "/usr/sbin/nft -c -f %s"
+    assert tasks["No egress table when the filter is off"]["when"] == "not ci_runner_egress_filter | bool"
+    assert tasks["Remove the loaded egress table when the filter is off"]["ansible.builtin.command"]["argv"] == ["nft", "delete", "table", "inet", "ci_runner_egress"]
+    handler = next(h for h in play["handlers"] if h["name"] == "Load the egress table")
+    assert handler["ansible.builtin.command"]["argv"] == ["nft", "-f", "/etc/nftables.d/ci-runner-egress.nft"]
+
+
+def restart_selection():
+    """The role restarts only what changed (review round 2, F): toggling publication leaves main and its jobs alone."""
+    tasks = {t["name"]: t for t in yaml.safe_load((ROLE / "tasks/main.yml").read_text())}
+    select = tasks["Select the runner instances to restart"]
+    notified = {t.get("notify") for t in tasks.values()} - {None}
+    assert notified == {"Restart Podman socket"}, notified
+    assert [h["name"] for h in yaml.safe_load((ROLE / "handlers/main.yml").read_text())] == ["Restart Podman socket"]
+    main_, publish = {"name": "main"}, {"name": "publish", "enabled": True}
+    off = {"name": "publish", "enabled": False}
+
+    def result(changed, key, names):
+        return {"results": [{"changed": n in changed, key: {"name": n}} for n in names]}
+
+    cases = (
+        ("publication turned on: only publish starts, nothing restarts", [main_, publish], set(), {"publish"}, set(), {"publish"}, False, []),
+        ("publication turned off: main untouched", [main_, off], set(), set(), set(), set(), False, []),
+        ("main's configuration changed", [main_, off], {"main"}, set(), set(), set(), False, ["main"]),
+        ("publish's unit changed while it runs", [main_, publish], set(), {"publish"}, set(), set(), False, ["publish"]),
+        ("new binary: every running instance", [main_, publish], set(), set(), set(), set(), True, ["main", "publish"]),
+        ("new binary, publish off", [main_, off], set(), set(), set(), set(), True, ["main"]),
+    )
+    with tempfile.TemporaryDirectory(dir=ROOT / "tmp") as directory:
+        plays = []
+        for label, instances, config, unit, _unused, started, everything, _expected in cases:
+            names = [i["name"] for i in instances]
+            plays.append({"hosts": "localhost", "connection": "local", "gather_facts": False, "vars": {
+                "forgejo_runner_selected_instances": instances, "forgejo_runner_service_state": "started",
+                "forgejo_runner_registry_auth_result": {"changed": False},
+                "forgejo_runner_binary_result": {"changed": everything},
+                "forgejo_runner_config_results": result(config, "instance", [n for n in names if not (n == "publish" and instances[1] is off)]),
+                "forgejo_runner_unit_results": result(unit, "instance", names),
+                "forgejo_runner_service_results": result(started, "item", names)},
+                "tasks": [select, {"ansible.builtin.copy": {"dest": f"{directory}/{len(plays)}.json",
+                                                             "content": "{{ forgejo_runner_restart_names | to_json }}"}}]})
+        path = Path(directory) / "play.yml"
+        path.write_text(yaml.safe_dump(plays, sort_keys=False))
+        run = subprocess.run([str(ROOT / ".venv/bin/ansible-playbook"), "-i", "localhost,", str(path)], cwd=ROOT, text=True,
+                             capture_output=True, env={**os.environ, "ANSIBLE_LOCAL_TEMP": directory, "ANSIBLE_PYTHON_INTERPRETER": sys.executable})
+        assert run.returncode == 0, run.stdout[-3000:]
+        for number, (label, *_rest, expected) in enumerate(cases):
+            got = json.loads((Path(directory) / f"{number}.json").read_text())
+            assert got == expected, f"{label}: restarts {got}, expected {expected}"
 
 
 def homepage_card():
@@ -567,6 +698,8 @@ def main():
     (ROOT / "tmp").mkdir(exist_ok=True)
     preflight_checks()
     make_guards()
+    egress_filter(play)
+    restart_selection()
     executed_checks(play)
     print("PASS: trusted placement (public registrations on the pool, publication on ci-runner-01 only and off by "
           "default), registrations from the environment only, no infrastructure credential, validation label beside "

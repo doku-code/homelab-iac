@@ -4,13 +4,15 @@
 Usage (through `make ci-runner-pool-plan`, after the plan and before its checksum is printed, or on its own through
 `make ci-runner-pool-preflight`; both apply pve-auth-guard.py first):
   ci-runner-pool-preflight.py --plan-json <tofu show -json of the saved plan>
-  ci-runner-pool-preflight.py --endpoint https://192.168.0.10:8006/ --runner pve-lab:304:5120
+  ci-runner-pool-preflight.py --endpoint https://192.168.0.10:8006/ --runner pve-core:304:5120 [--exclude-stopped 700,701]
 
 For each node that would hold a planned runner, it adds up the configured maximum memory of every guest on the node
 (VMs and containers, running or stopped: what they may take), the disposable slots at their largest size (four slots
 of 2 GiB on pve-lab, in place of whatever slot guests exist right now) and the planned runners (in place of the same
 VMIDs if they exist already), and refuses when the sum is above the node's memory less the reserve (3 GiB by default:
-the Proxmox host itself, its page cache and the guests' overhead). It prints the sum per node and never a credential.
+the Proxmox host itself, its page cache and the guests' overhead). --exclude-stopped names stopped guests the operator
+does not count (they stay stopped while the runner exists): each is printed as excluded, and a running guest or one
+that is not on the node is refused. It prints the sum per node and never a credential.
 TLS is always verified (the cluster's authority keys/pve-management-root-ca.crt, or --cafile).
 """
 
@@ -45,13 +47,27 @@ def planned_runners(plan):
     return runners
 
 
-def assess(node, total_bytes, guests, runners, reserve_mib):
-    """guests: [{'vmid', 'name', 'maxmem' (bytes)}] on the node; runners: the planned ones on it."""
+class ExcludeError(ValueError):
+    pass
+
+
+def assess(node, total_bytes, guests, runners, reserve_mib, exclude=frozenset()):
+    """guests: [{'vmid', 'name', 'maxmem' (bytes), 'status'}] on the node; runners: the planned ones on it; exclude:
+    VMIDs of stopped guests the operator does not count. Raises ExcludeError for a running or absent excluded guest."""
     planned = {vmid for _node, vmid, _memory, _name in runners}
+    present = {int(g["vmid"]): g for g in guests}
+    for vmid in sorted(exclude):
+        if vmid not in present:
+            raise ExcludeError(f"{node}: guest {vmid} is not on this node; exclude only stopped guests of the node checked")
+        if present[vmid].get("status") != "stopped":
+            raise ExcludeError(f"{node}: guest {vmid} ({present[vmid].get('name', '?')}) is {present[vmid].get('status', 'in an unknown state')}; only a stopped guest may be excluded")
     lines, used = [], 0
     for guest in sorted(guests, key=lambda g: int(g["vmid"])):
         vmid = int(guest["vmid"])
         if vmid in planned or (node == SLOT_NODE and vmid in SLOT_VMIDS):
+            continue
+        if vmid in exclude:
+            lines.append(f"  {vmid:>5} {guest.get('name', '?'):<24} {int(guest.get('maxmem', 0)) // MIB:>6} MiB excluded (stopped, --exclude-stopped)")
             continue
         mib = int(guest.get("maxmem", 0)) // MIB
         used += mib
@@ -89,6 +105,7 @@ def main(argv=None):
     parser.add_argument("--runner", action="append", default=[], help="node:vmid:memory_mib of a proposed runner")
     parser.add_argument("--endpoint", help="default: the plan's proxmox_endpoint, else https://192.168.0.10:8006/")
     parser.add_argument("--reserve-mib", type=int, default=DEFAULT_RESERVE_MIB)
+    parser.add_argument("--exclude-stopped", default="", help="comma-separated VMIDs of stopped guests not to count")
     default_ca = ROOT / "keys/pve-management-root-ca.crt"
     parser.add_argument("--cafile", default=os.environ.get("PVE_CA_FILE") or (str(default_ca) if default_ca.exists() else None))
     args = parser.parse_args(argv)
@@ -118,7 +135,15 @@ def main(argv=None):
         except urllib.error.URLError as error:
             print(f"ci-runner-pool-preflight: cannot read {node}: {error.reason}", file=sys.stderr)
             return 1
-        verdict, lines = assess(node, total, guests, [r for r in runners if r[0] == node], args.reserve_mib)
+        exclude = {int(v) for v in args.exclude_stopped.split(",") if v.strip()}
+        if len({r[0] for r in runners}) > 1:
+            # Several nodes checked at once: each VMID applies to the node that has it.
+            exclude &= {int(g["vmid"]) for g in guests}
+        try:
+            verdict, lines = assess(node, total, guests, [r for r in runners if r[0] == node], args.reserve_mib, exclude)
+        except ExcludeError as error:
+            print(f"ci-runner-pool-preflight: refused: {error}", file=sys.stderr)
+            return 1
         print("\n".join(lines))
         ok = ok and verdict
     if not ok:

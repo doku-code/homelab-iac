@@ -1,7 +1,7 @@
 ---
 id: REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr
 title: "Forgejo 17 Actions: workflows of fork pull requests need approval"
-summary: Which pull requests need approval before their workflows run in Forgejo 17, who approves, Approve once and Approve always, the three-month expiry, pull_request_target.
+summary: Which pull requests need approval before their workflows run in Forgejo 17, who approves, trust and its expiry, pull_request_target; the API that lists jobs waiting for a label.
 type: api-reference
 status: current
 importance: 4
@@ -47,13 +47,33 @@ to it). No API call is used by this project. [verified: source]
 | Which workflow files run | for a trusted author, the pull request's own, except for `pull_request_target`, which always runs the base branch's; for an untrusted pull request a trusted user triggers, the target branch's [verified: source] |
 | Secrets | the page does not say what a fork pull request's run receives [unverified] |
 
+### Jobs waiting for a runner (used before starting the publication process)
+
+`GET /api/v1/repos/{owner}/{repo}/actions/runners/jobs?labels=<comma-separated labels>` — "Search for repository's
+action jobs according filter conditions" (also `/orgs/{org}/…`, `/user/…`, `/admin/…`). It returns the repository's
+jobs in status **waiting or running** whose `runs-on` matches the labels (`ItRunsOn`), as `ActionRunJob` objects:
+`id`, `run_id`, `name`, `runs_on`, `status`, `attempt`, `task_id`, `html_url`. Without `labels` it returns every
+waiting or running job. Read in the v17.0 branch: `templates/swagger/v1_json.tmpl` and
+`routers/api/v1/shared/runners.go` `GetActionRunJobs` [verified: source]. `GET …/actions/tasks` is not a substitute:
+it lists tasks, which exist only once a runner has picked a job up [verified: review round 2].
+
+`POST /api/v1/repos/{owner}/{repo}/actions/runs/{run_id}/cancel` — cancels a pending or running run; 204 on success
+[verified: swagger v17.0].
+
 ## Request
 
-Not applicable (web interface).
+```http
+GET /api/v1/repos/Homelab/homelab-iac/actions/runners/jobs?labels=homelab-publish
+Authorization: token <a token with read access to the repository's Actions>
+```
 
 ## Response
 
-Not applicable.
+```json
+[{"id": 1234, "run_id": 567, "name": "publish", "runs_on": ["homelab-publish"], "status": "waiting"}]
+```
+
+(shape from the swagger definition; values illustrative)
 
 ## Usage example
 
@@ -76,3 +96,4 @@ always" for an account the operator does not own.
 | Date | Method | Result |
 |------|--------|--------|
 | 2026-12-05 | read the official documentation (v17.0) | as above; not yet verified against git.doku-lab.net (no fork pull request has been opened there) |
+| 2026-12-05 | read the v17.0 branch's swagger and `GetActionRunJobs` (codeberg.org/forgejo/forgejo, branch v17.0/forgejo) | the job search and cancel endpoints as above; not yet called against git.doku-lab.net |

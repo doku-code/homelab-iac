@@ -1,7 +1,7 @@
 ---
 id: ADR-025
 title: "CI execution architecture: one validation label on a general-purpose runner pool, trusted publication and deployment apart"
-summary: "Fork-reachable registrations on pool runners; ci-runner-01 trusted, publication off by default; label validation; slots from size; node chosen by a memory preflight; runners scraped."
+summary: "Fork-reachable registrations on pool runners; ci-runner-01 trusted, publication off by default; label validation; node by memory preflight; egress rule an open decision."
 type: decision
 status: proposed
 importance: 4
@@ -59,14 +59,18 @@ Measured by the lead on 2026-12-04 and 2026-12-05 (read-only; Forgejo 17.0.1, fo
 1. **Every registration a fork pull request can reach lives on pool runners**, which hold no publication or
    infrastructure material and offer no host path: `valid_volumes` are the named work caches of the registrations a
    runner holds, none on the pool. The playbook marks each registration `public` and refuses one on a runner that
-   holds a publication registration; a registration without the mark is refused too.
+   holds a publication registration; a registration without the mark is refused too. At every configure it reads
+   each registration's repository or organization anonymously from Forgejo (200: public, 404: hidden) and refuses a
+   mark that disagrees, so a repository made public later cannot stay on ci-runner-01 unnoticed.
 2. **ci-runner-01 runs only code the operator's collaborators write**: the private repositories, and publication.
 3. **Publication is off by default.** The `publish` process (homelab-iac's repository registration, label
    `homelab-publish`, capacity 1, its own home, no cache server, the only `valid_volumes` entry for the socket) is
    started only for a publication: the lead cancels queued `homelab-publish` jobs (Forgejo gives a new runner the
    oldest pending one), configures with `CI_RUNNER_PUBLISH=enabled`, dispatches, and configures again without it,
-   which stops and disables the service and removes its configuration — its registration — from the VM. Turning it
-   on permanently is a later decision once the fork pull-request gate is verified live (the guide's step 10).
+   which stops and disables the service and removes its configuration — its registration — from the VM. The role
+   restarts only an instance whose own configuration or unit changed, so the toggle leaves the `main` process and its
+   jobs alone. Turning it on permanently is a later decision once the fork pull-request gate is verified live (the
+   guide's step 10).
 4. **One general-purpose label, `validation`**, always `ci-base`, on every ci-base registration. The old labels stay
    as aliases until every workflow has moved. Each runner has its own registration per scope; no instance-wide one.
 5. **Trusted builds use pinned inputs**: an image a `homelab-publish` job runs or builds from is fully qualified and
@@ -94,8 +98,21 @@ Measured by the lead on 2026-12-04 and 2026-12-05 (read-only; Forgejo 17.0.1, fo
   approval is the only gate, so whoever approves reads the pull request's workflow changes first (the guide's rule).
   With publication off, a request for `homelab-publish` waits in the queue: hence the cancellation before each start.
   If the live check of step 10 fails, publication moves to a private repository.
-- **Pool runners run untrusted code by design**: a container escape there reaches the runner's own registrations and
-  the registry *read* login, and the LAN (below). Nothing on them publishes or deploys.
+- **Pool runners run untrusted code beside trusted jobs**: the label `homelab-iac` is served only by the pool once
+  ci-runner-01's homelab-iac registration is retired, and it carries homelab-iac's own main-only workflows:
+  `validate.yml`, `harness-docs-validate.yml` and `harness-wiki-publish.yml`, which passes `forgejo.token` with write
+  access to the repository and its wiki. The organizations' release or publication workflows, if any, run there too
+  (the guide's step 1 lists them). They run on the same VM and the same rootful Podman as approved fork pull
+  requests: a container escape from a fork pull request's job could take the token of a main job running at the same
+  time, the runner's registrations and the registry *read* login, and reach the LAN (below). This is not worse than
+  today, where all of it shares ci-runner-01 with the socket.
+- **Operator decision, not implemented: a trusted label for public repositories' main-only jobs.** homelab-iac's
+  main-only workflows (and an organization's release workflows) could move to a label served only by ci-runner-01,
+  e.g. `homelab-trusted`, registered like `homelab-publish` (homelab-iac's repository registration on ci-runner-01,
+  behind the same approval gate: an approved fork pull request could ask for it too, so the approver's rule covers it).
+  The placement guard would need a notion of "a trusted label of a public repository" (a publication-like
+  registration that is allowed beside the private ones and refused from `pull_request` workflows), and those jobs
+  would take ci-runner-01's slots. It trades the escape-to-main-token path above for the approval gate alone.
 
 ### Capacity policy
 
@@ -133,11 +150,20 @@ slots come from ci-runner-03 (VM 305, .35), not from ci-runner-01.
 - A workflow that reads a credential runs on push to a protected ref or on dispatch; it must not restore a cache an
   untrusted ref could have written (the runner's cache server scopes caches by repository, not by ref).
 - `homelab-publish` never gets a `pull_request` or `pull_request_target` workflow (`tests/ci-runner.py`).
-- **Network**: a job container is masqueraded behind its runner VM's address and reaches the LAN and the internet.
-  Jobs need `192.168.0.21:443` (`git.doku-lab.net`), so no cheap L3/L4 rule separates them from the edge's other
-  names. **Proposed, not implemented** (a firewall change, operator decision): an nftables rule on the pool runners
-  dropping forwarded traffic from container networks to `192.168.0.0/24` except the resolver `.20` (53) and `.21`
-  (443).
+- **Network — open operator decision, to be taken before ci-runner-02 takes the public registrations**: a job
+  container is masqueraded behind its runner VM's address and reaches all of `192.168.0.0/24` — the Proxmox APIs, the
+  operator workstation, Phase, NetBox, pfSense's interface — and the internet. The operator's rule "do not execute
+  untrusted contributed code on runners that possess … unrestricted access to the management network" is not met
+  while this stays open. Either:
+  - **apply**: `ci_runner_egress_filter: true` in `configure-ci-runner.yml`. The runner's own `inet` table
+    `ci_runner_egress` (forward hook, priority −10) accepts traffic from the Podman bridges (`podman*`) to
+    `192.168.0.20:53` (udp, tcp) and `192.168.0.21:443` and drops the rest to `192.168.0.0/24`; the internet, and input
+    to the runner itself (its cache server), are unaffected. Implemented and tested (`tests/ci-runner.py` renders the
+    table), **off by default**; the probe in the guide checks it. Jobs then still reach every name behind the edge
+    on 443 (each needs its own credential), not the hosts behind it directly; IPv6 is not filtered (the LAN routes
+    none today).
+  - **accept in writing** (in TASK-078), with the reason.
+  The guide's step 5 stops until one of the two is recorded.
 
 ### Monitoring without a write path
 
@@ -154,6 +180,16 @@ slots come from ci-runner-03 (VM 305, .35), not from ci-runner-01.
   store at configure time, write it root-only to the VM and send it in `prometheus.remote_write` and `loki.write`
   `bearer_token_file`. The source-address allow-list stays as a second check. A runner could then push only with a
   token it never holds; until then it does not push at all.
+
+### Further isolation of the pool (follow-up, not implemented)
+
+- **User namespaces**: rootful Podman with `userns = "auto"` (`/etc/containers/containers.conf`) gives each job
+  container its own range of host UIDs, so root in a job is an unprivileged UID on the VM and a container escape
+  lands without host root. To check before turning it on: forgejo-runner 13 passes no `--userns`, so the engine's
+  default applies to job and service containers; `/etc/subuid` and `/etc/subgid` need a `containers` range large
+  enough for the slots; the workspace volumes are created by the runner and must be writable by the mapped root
+  (Podman chowns `:U`-style only on request); images unpacked per mapping cost disk on first use. Candidate for the
+  pool only, after a probe run; not for ci-runner-01's publication build, which needs the real socket.
 
 ### Cache and image policy (outline; details are TASK-079)
 
@@ -181,6 +217,8 @@ slots come from ci-runner-03 (VM 305, .35), not from ci-runner-01.
 - `publish-ci-base.yml` runs on `homelab-publish`. Other repositories need no change on the day; they move to
   `runs-on: validation` at their next change. A workflow elsewhere that mounts the socket stops working (the guide's
   first step looks for one).
+- Open operator decisions: the egress rule (before ci-runner-02 takes the public registrations); a trusted label for
+  public repositories' main-only jobs; the per-agent write credential.
 - Follow-ups: move homelab-iac's own validation workflows to `validation`; remove the alias labels; ci-runner-03 for
-  public capacity; decide the egress rule and the per-agent write credential; option b if the residual becomes
-  unacceptable; verify the doku-tofu-modules tag protection (or pin the commit).
+  public capacity; user namespaces on the pool; option b if the residual becomes unacceptable; verify the
+  doku-tofu-modules tag protection (or pin the commit).

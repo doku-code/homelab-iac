@@ -2680,7 +2680,7 @@
     {
       "id": "ADR-025",
       "title": "CI execution architecture: one validation label on a general-purpose runner pool, trusted publication and deployment apart",
-      "summary": "Fork-reachable registrations on pool runners; ci-runner-01 trusted, publication off by default; label validation; slots from size; node chosen by a memory preflight; runners scraped.",
+      "summary": "Fork-reachable registrations on pool runners; ci-runner-01 trusted, publication off by default; label validation; node by memory preflight; egress rule an open decision.",
       "importance": 4,
       "lifecycle": "active",
       "topics": [],
@@ -2715,6 +2715,7 @@
         "Numbers (recommended)",
         "Pull requests, public repositories and the network",
         "Monitoring without a write path",
+        "Further isolation of the pool (follow-up, not implemented)",
         "Cache and image policy (outline; details are TASK-079)",
         "Alternatives considered",
         "Consequences"
@@ -7950,7 +7951,7 @@
     {
       "id": "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
       "title": "Forgejo 17 Actions: workflows of fork pull requests need approval",
-      "summary": "Which pull requests need approval before their workflows run in Forgejo 17, who approves, Approve once and Approve always, the three-month expiry, pull_request_target.",
+      "summary": "Which pull requests need approval before their workflows run in Forgejo 17, who approves, trust and its expiry, pull_request_target; the API that lists jobs waiting for a label.",
       "importance": 4,
       "lifecycle": "active",
       "topics": [],
@@ -7979,6 +7980,7 @@
         "Purpose",
         "Endpoint or function",
         "Parameters",
+        "Jobs waiting for a runner (used before starting the publication process)",
         "Request",
         "Response",
         "Usage example",

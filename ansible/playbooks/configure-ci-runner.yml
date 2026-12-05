@@ -43,6 +43,7 @@
     ci_runner_connections:
       homelab-iac:
         env: HOMELAB_IAC
+        scope: repos/Homelab/homelab-iac
         public: true
         hosts: [ci-runner-02]
         labels:
@@ -50,12 +51,14 @@
           - validation:docker://git.doku-lab.net/doku-code/ci-base:1.0.0
       cem:
         env: CEM
+        scope: repos/Homelab/cem
         public: false
         hosts: [ci-runner-01]
         labels:
           - cem:docker://git.doku-lab.net/cem/cem-ci:1.0.3
       forgejo-custom-theme:
         env: CUSTOM_THEME
+        scope: repos/Homelab/forgejo-custom-theme
         public: false
         hosts: [ci-runner-01]
         labels:
@@ -63,6 +66,7 @@
           - validation:docker://git.doku-lab.net/doku-code/ci-base:1.0.0
       oss-archive:
         env: OSS_ARCHIVE
+        scope: repos/Homelab/oss-archive
         public: false
         hosts: [ci-runner-01]
         volumes: [oss-archive-cache]
@@ -72,6 +76,7 @@
       # Organization registrations (TASK-049): every repository of the organization, fork pull requests included.
       doku-automation:
         env: DOKU_AUTOMATION
+        scope: orgs/doku-automation
         public: true
         hosts: [ci-runner-02]
         labels:
@@ -79,6 +84,7 @@
           - validation:docker://git.doku-lab.net/doku-code/ci-base:1.0.0
       doku-platform:
         env: DOKU_PLATFORM
+        scope: orgs/doku-platform
         public: true
         hosts: [ci-runner-02]
         labels:
@@ -126,6 +132,36 @@
     ci_runner_publish_base_image: docker.io/library/node:22-bookworm@sha256:452a97b71465cc1dfb61eddf8e5f3b6f156bab7de21f37d25d8a61eaccc24844
     # The observability VM, the only address that may read the node exporter (services/observability/infrastructure.alloy).
     ci_runner_metrics_reader: 192.168.0.55
+    # Egress of job containers (ADR-025, "Network", an open operator decision): when true, the runner's own table drops
+    # traffic forwarded from the Podman bridges to the LAN, except the resolver and the edge address (git.doku-lab.net).
+    # Off until the operator decides; the decision is this one variable (-e ci_runner_egress_filter=true, or here).
+    ci_runner_egress_filter: false
+    ci_runner_egress_lan: 192.168.0.0/24
+    ci_runner_egress_allowed:
+      - {address: 192.168.0.20, proto: udp, port: 53}
+      - {address: 192.168.0.20, proto: tcp, port: 53}
+      - {address: 192.168.0.21, proto: tcp, port: 443}
+    ci_runner_egress_table: |
+      #!/usr/sbin/nft -f
+      # Managed by Ansible (configure-ci-runner.yml, ADR-025). Own table only: job containers (the Podman bridges) reach
+      # the LAN only at the resolver and the edge address; the internet and the runner itself (input: its cache server)
+      # are not affected. Replies to the LAN's answers enter on the LAN interface and are not matched.
+      table inet ci_runner_egress
+      delete table inet ci_runner_egress
+      table inet ci_runner_egress {
+        chain forward {
+          type filter hook forward priority -10; policy accept;
+      {% for rule in ci_runner_egress_allowed %}
+          iifname "podman*" ip daddr {{ rule.address }} {{ rule.proto }} dport {{ rule.port }} accept
+      {% endfor %}
+          iifname "podman*" ip daddr {{ ci_runner_egress_lan }} drop
+        }
+      }
+
+    # Each registration's scope, read anonymously at configure time: a repository or organization Forgejo shows to
+    # an anonymous client is public (200), one it hides is private (404); either must match `public` below.
+    ci_runner_forgejo_api: https://git.doku-lab.net/api/v1
+    ci_runner_verify_visibility: true
 
     ci_runner_main_instance:
       name: main
@@ -212,6 +248,33 @@
           {{ inventory_hostname }} has no validation registration in ci_runner_connections, a publication registration
           it must not hold, a public registration beside the publication process, a registration without `public`, or a
           host path among its work caches.
+
+    - name: Read each registration's visibility from Forgejo, anonymously
+      ansible.builtin.uri:
+        url: "{{ ci_runner_forgejo_api }}/{{ item.value.scope }}"
+        method: GET
+        status_code: [200, 404]
+        validate_certs: true
+      register: ci_runner_visibility
+      loop: "{{ ci_runner_host_connections | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+      delegate_to: localhost
+      become: false
+      when: ci_runner_verify_visibility | bool
+
+    - name: Require every registration's `public` to match what Forgejo shows an anonymous client
+      ansible.builtin.assert:
+        that:
+          - (item.status == 200) == (item.item.value.public | bool)
+        fail_msg: >-
+          {{ item.item.key }} ({{ item.item.value.scope }}): Forgejo answers {{ item.status }} anonymously, so it is
+          {{ 'public' if item.status == 200 else 'private' }}, but ci_runner_connections says public: {{ item.item.value.public }}.
+          Correct the playbook (and the placement) before configuring.
+      loop: "{{ ci_runner_visibility.results | default([]) | rejectattr('skipped', 'defined') | list }}"
+      loop_control:
+        label: "{{ item.item.key }}"
+      when: ci_runner_verify_visibility | bool
 
     - name: Require every registration this run writes and the registry login in the environment
       ansible.builtin.assert:
@@ -445,6 +508,32 @@
         validate: /usr/sbin/nft -c -f %s
       notify: Load the exporter's firewall table
 
+    - name: Filter the job containers' traffic to the LAN (ci_runner_egress_filter)
+      ansible.builtin.copy:
+        dest: /etc/nftables.d/ci-runner-egress.nft
+        content: "{{ ci_runner_egress_table }}"
+        owner: root
+        group: root
+        mode: "0600"
+        validate: /usr/sbin/nft -c -f %s
+      when: ci_runner_egress_filter | bool
+      notify: Load the egress table
+
+    - name: No egress table when the filter is off
+      ansible.builtin.file:
+        path: /etc/nftables.d/ci-runner-egress.nft
+        state: absent
+      when: not ci_runner_egress_filter | bool
+      register: ci_runner_egress_removed
+
+    - name: Remove the loaded egress table when the filter is off
+      ansible.builtin.command:
+        argv: [nft, delete, table, inet, ci_runner_egress]
+      register: ci_runner_egress_delete
+      changed_when: ci_runner_egress_delete.rc == 0
+      failed_when: false
+      when: not ci_runner_egress_filter | bool
+
     - name: Load the exporter's firewall table at boot
       ansible.builtin.lineinfile:
         path: /etc/nftables.conf
@@ -470,6 +559,11 @@
     - name: Load the exporter's firewall table
       ansible.builtin.command:
         argv: [nft, -f, /etc/nftables.d/ci-runner-exporter.nft]
+      changed_when: true
+
+    - name: Load the egress table
+      ansible.builtin.command:
+        argv: [nft, -f, /etc/nftables.d/ci-runner-egress.nft]
       changed_when: true
 
     - name: Restart the node exporter

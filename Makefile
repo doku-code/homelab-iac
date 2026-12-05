@@ -806,7 +806,7 @@ ci-runner-configure:
 # General-purpose CI runner pool (TASK-078, ADR-025, OpenTofu on doku-tofu-modules v1.1.0): ci-runner-02, more
 # runners as entries of `runners` in the private terraform.tfvars. Same playbook as ci-runner-01: the public
 # registrations, no publication label, no infrastructure credential. Order of a first deployment (docs/guides/ci-runners.md):
-#   make ci-runner-pool-preflight CI_RUNNER_POOL_RUNNER=pve-lab:304:5120 MGMT_INPUT_SOURCE=…   (read-only, optional)
+#   make ci-runner-pool-preflight CI_RUNNER_POOL_RUNNER=<node>:304:5120 MGMT_INPUT_SOURCE=…   (read-only; the operator picks the node)
 #   make ci-runner-pool-plan CI_RUNNER_POOL_ALLOCATION_REVIEWED=yes CI_RUNNER_POOL_NEW_STATE=yes MGMT_INPUT_SOURCE=…
 #   make ci-runner-pool-apply CI_RUNNER_POOL_APPLY_APPROVED=yes CI_RUNNER_POOL_PLAN_SHA256=<printed by the plan> MGMT_INPUT_SOURCE=…
 #   make ci-runner-pool-hostkeys
@@ -823,11 +823,13 @@ CI_RUNNER_POOL_SECRETS := REGISTRY_USERNAME REGISTRY_READ_TOKEN CI_RUNNER_02_HOM
 ci-runner-pool-check: ci-runner-check
 
 # Read-only (GET): does a proposed runner fit its node? CI_RUNNER_POOL_RUNNER=<node>:<vmid>:<memory MiB>; the plan
-# target runs the same check on its saved plan. Reserve: scripts/ci-runner-pool-preflight.py.
+# target runs the same check on its saved plan. CI_RUNNER_POOL_EXCLUDE_STOPPED=<vmid>,… leaves out stopped guests the
+# operator keeps stopped (printed as excluded; a running one is refused); give the plan the same list.
+# Reserve: scripts/ci-runner-pool-preflight.py.
 ci-runner-pool-preflight:
-	@test -n "$(CI_RUNNER_POOL_RUNNER)" || (echo "Set CI_RUNNER_POOL_RUNNER=<node>:<vmid>:<memory MiB>, e.g. pve-lab:304:5120" >&2; exit 1)
+	@test -n "$(CI_RUNNER_POOL_RUNNER)" || (echo "Set CI_RUNNER_POOL_RUNNER=<node>:<vmid>:<memory MiB>, e.g. pve-core:304:5120" >&2; exit 1)
 	$(MGMT_REQUIRE_SOURCE)
-	$(call MGMT_RUN,$(VENV)/bin/python scripts/ci-runner-pool-preflight.py $(foreach r,$(CI_RUNNER_POOL_RUNNER),--runner $(r)))
+	$(call MGMT_RUN,$(VENV)/bin/python scripts/ci-runner-pool-preflight.py $(foreach r,$(CI_RUNNER_POOL_RUNNER),--runner $(r)) --exclude-stopped "$(CI_RUNNER_POOL_EXCLUDE_STOPPED)")
 
 ci-runner-pool-plan:
 	@test "$(CI_RUNNER_POOL_ALLOCATION_REVIEWED)" = yes || (echo "Confirm the allocation in $(CI_RUNNER_POOL_DIR)/terraform.tfvars (reserved in NetBox), then set CI_RUNNER_POOL_ALLOCATION_REVIEWED=yes" >&2; exit 1)
@@ -840,7 +842,7 @@ ci-runner-pool-plan:
 	$(call NETBOX_ALLOCATION,ci-runner-pool,$(CI_RUNNER_POOL_PLAN))
 	@set -euo pipefail; umask 077; json="$(CURDIR)/.local/ci-runner-pool-plan.json"; mkdir -p "$(CURDIR)/.local"; \
 	$(TOFU) -chdir=$(CI_RUNNER_POOL_DIR) show -json $(CI_RUNNER_POOL_PLAN) > "$$json"
-	$(call MGMT_RUN,$(VENV)/bin/python scripts/ci-runner-pool-preflight.py --plan-json $(CURDIR)/.local/ci-runner-pool-plan.json) || \
+	$(call MGMT_RUN,$(VENV)/bin/python scripts/ci-runner-pool-preflight.py --plan-json $(CURDIR)/.local/ci-runner-pool-plan.json --exclude-stopped "$(CI_RUNNER_POOL_EXCLUDE_STOPPED)") || \
 	  { rm -f "$(CURDIR)/.local/ci-runner-pool-plan.json"; mv -f "$(CI_RUNNER_POOL_DIR)/$(CI_RUNNER_POOL_PLAN)" "$(CI_RUNNER_POOL_DIR)/ci-runner-pool.refused.tfplan"; exit 1; }
 	@rm -f "$(CURDIR)/.local/ci-runner-pool-plan.json"
 	@shasum -a 256 "$(CI_RUNNER_POOL_DIR)/$(CI_RUNNER_POOL_PLAN)"

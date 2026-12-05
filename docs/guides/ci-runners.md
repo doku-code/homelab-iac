@@ -55,6 +55,17 @@ minutes.
    ```
 
    Prints nothing when no workflow needs the socket. A hit needs its own trusted label first (ADR-025); stop and decide.
+   Then list the workflows of the public organizations that use a secret or the job token: they run on the pool VM
+   beside approved fork pull requests (ADR-025, "Residual risk").
+
+   ```sh
+   for repo in <every repository of doku-automation and doku-platform>; do
+     grep -rnE 'secrets\.|forgejo\.token|github\.token|gitea\.token' \
+       ".local/probe/$repo/.forgejo/workflows" ".local/probe/$repo/.gitea/workflows" ".local/probe/$repo/.github/workflows" 2>/dev/null; done
+   ```
+
+   Record the hits (workflow, trigger, what the secret can do) in TASK-078; they inform the operator's decision on a
+   trusted label (ADR-025).
 2. **NetBox**: reserve VMID 304 and `192.168.0.34/24` for `ci-runner-02` (role CI runner). After the merge,
    `scripts/secrets.py run /netbox -- make netbox-plan` lists the range 192.168.0.33–.35 and root `ci-runner-pool`
    as additions and nothing else; then `make netbox-apply NETBOX_APPLY_APPROVED=yes`.
@@ -73,16 +84,23 @@ minutes.
 4. **ci-runner-02's size** (read-only): try the size on its node first.
 
    ```sh
-   make ci-runner-pool-preflight CI_RUNNER_POOL_RUNNER=pve-lab:304:5120 MGMT_INPUT_SOURCE=…
+   make ci-runner-pool-preflight CI_RUNNER_POOL_RUNNER=<node>:304:5120 MGMT_INPUT_SOURCE=…
+   # stopped guests the operator keeps stopped, listed explicitly (a running one is refused):
+   make ci-runner-pool-preflight CI_RUNNER_POOL_RUNNER=pve-core:304:5120 CI_RUNNER_POOL_EXCLUDE_STOPPED=700,701 MGMT_INPUT_SOURCE=…
    ```
 
    Prints every guest of the node with its configured maximum memory, `slots disposable lab-disp-01..04 8192 MiB`,
    the runner, and `pve-lab: <sum> MiB of <limit> MiB (<total> MiB less a 3072 MiB reserve): fits` or `REFUSED, <n>
    MiB over`. By the repository's own examples (k3s-server-03 6, infra-identity-01 4, pg-02 4, dns-02 1 GiB on a
-   28 GiB node) pve-lab is refused even at 5 GiB: then try another node (`pve-core:304:5120`; its stopped guests
-   count at their configured size) and write the node that fits into the private tfvars. Never apply a size the
-   preflight refused.
-5. **ci-runner-02**:
+   28 GiB node) pve-lab is refused even at 5 GiB. Run it for each candidate node; stopped guests count at their
+   configured size unless named in `CI_RUNNER_POOL_EXCLUDE_STOPPED` (each printed `excluded (stopped,
+   --exclude-stopped)`; a running guest or one not on the node is refused). **The operator chooses the node** from
+   these outputs; write it into the private tfvars (the example's placeholder node fails validation) and give the
+   plan the same `CI_RUNNER_POOL_EXCLUDE_STOPPED`. Never apply a size the preflight refused.
+5. **ci-runner-02**. Before its configure (which gives it the public registrations), the operator decides the
+   egress rule (ADR-025, "Network", open decision): job containers otherwise reach all of 192.168.0.0/24. **Yes**:
+   set `ci_runner_egress_filter: true` in `configure-ci-runner.yml` (a one-line commit, so every later configure
+   keeps it). **No**: the operator's written acceptance in TASK-078. Without one of the two, stop here.
 
    ```sh
    cp terraform/stacks/ci-runner-pool/terraform.tfvars.example terraform/stacks/ci-runner-pool/terraform.tfvars
@@ -98,8 +116,11 @@ minutes.
    VM 304, 4 cores, 5120 MiB, 48 GB on `local-lvm`), then the preflight's `fits` line, then the plan's checksum; a
    refused plan is renamed `ci-runner-pool.refused.tfplan` and no checksum is printed. After configure: three
    `active`, `capacity: 2`, `timeout: 1h`, `valid_volumes: []`, `--cgroup-parent=ci-jobs.slice` in `options`,
-   `MemoryMax=` about 3.4 GiB in bytes. In Forgejo the three records `ci-runner-02/…` are idle. homelab-iac and the
-   organizations are now served by both ci-runner-01 (old configuration) and ci-runner-02.
+   `MemoryMax=` about 3.4 GiB in bytes. The configure first reads every registration's scope anonymously from
+   Forgejo and stops if one that the playbook marks public is hidden, or the other way round. With the egress rule
+   on, `sudo nft list table inet ci_runner_egress` shows the three accepts and the drop. In Forgejo the three records
+   `ci-runner-02/…` are idle. homelab-iac and the organizations are now served by both ci-runner-01 (old
+   configuration) and ci-runner-02.
 6. **Monitoring by scrape**: the observability VM reads the runners' node exporters (`infrastructure.alloy`); the
    runners push nothing and are not among the edge's managed hosts.
 
@@ -109,9 +130,12 @@ minutes.
    ssh debian@192.168.0.34 'curl -s -m 3 http://192.168.0.34:9100/metrics >/dev/null; echo $?'           # 28: refused from anywhere else
    ```
 
-   ci-runner-01's exporter answers after step 7. In Grafana `node_load1{instance=~"ci-runner-0[12]"}` returns both
+   ci-runner-01's exporter answers after step 7: until then its target in the `ci-runners` job is down (`up == 0`)
+   and the card says "1 of 2 reporting"; that is expected. In Grafana `node_load1{instance=~"ci-runner-0[12]"}` returns both
    once step 7 is done; the Homepage card "CI runners" then says "2 of 2 reporting".
-7. **ci-runner-01**, when Forgejo shows it idle (not during a Validate run), with publication off:
+7. **ci-runner-01**, when Forgejo shows it idle (not during a Validate run), with publication off. First confirm
+   that ci-runner-02 serves homelab-iac: the log of one homelab-iac run since step 5 names the runner
+   `ci-runner-02/homelab-iac` in its first lines (after this step it is the only runner of that label). Then:
 
    ```sh
    scripts/secrets.py run /forgejo-runner/connections /forgejo-runner/registry -- make ci-runner-configure CI_RUNNER_CONFIGURE_APPROVED=yes
@@ -159,15 +183,24 @@ minutes.
              hostname
              for p in /s /h/etc /host/etc /var/run/docker.sock /dev/vda; do test ! -e "$p" || { echo "LEAK $p"; exit 1; }; done
              test "$(cat /proc/1/comm)" != systemd || { echo "LEAK host pid"; exit 1; }
-             grep -q CapEff:.*000001ffffffffff /proc/self/status && { echo "LEAK capabilities"; exit 1; }
+             eff=$(awk '/^CapEff/ {print $2}' /proc/self/status)
+             # Within Podman's default set 0x800405fb (a non-root user has none); CAP_SYS_ADMIN is bit 21, never in it.
+             [ $(( 0x$eff & ~0x800405fb )) -eq 0 ] || { echo "LEAK capabilities $eff"; exit 1; }
+             [ $(( 0x$eff & 0x200000 )) -eq 0 ] || { echo "LEAK CAP_SYS_ADMIN"; exit 1; }
              cat /proc/self/cgroup
+             # Egress (only when ci_runner_egress_filter is on): the edge answers, a Proxmox API does not.
+             curl -s -o /dev/null -m 5 https://git.doku-lab.net/ || { echo "edge unreachable"; exit 1; }
+             if [ "${EGRESS_FILTER:-off}" = on ]; then
+               curl -s -o /dev/null -m 5 -k https://192.168.0.10:8006/ && { echo "LEAK LAN reachable"; exit 1; }
+             fi
              echo "volume boundary held"
    ```
 
    Dispatch it on that branch until the job logs name both runner records (`ci-runner-02/homelab-iac` here,
    `ci-runner-01/oss-archive` in oss-archive). Pass: every matrix job succeeds and prints `volume boundary held` and
    a cgroup path under `ci-jobs.slice`; the log shows `[/run/podman/podman.sock] is not a valid volume, will be
-   ignored` and `[/] is not a valid volume, will be ignored`. On ci-runner-02, `sudo podman volume ls` lists no
+   ignored` and `[/] is not a valid volume, will be ignored`. With the egress rule on, set `env: {EGRESS_FILTER: on}`
+   on the job in homelab-iac's copy: the Proxmox API must time out. On ci-runner-02, `sudo podman volume ls` lists no
    `oss-archive-cache` afterwards. Delete both branches.
 9. **Parallel jobs on two runners.** Dispatch Validate in homelab-iac and, at the same moment, a workflow of
    Homelab/oss-archive (or cem), then:
@@ -199,11 +232,15 @@ minutes.
 11. **A publication** (publish-ci-base.yml; each time one is needed):
 
     ```sh
-    # 1. no queued homelab-publish job may be waiting: Forgejo gives a new runner the oldest pending job
-    curl -s -H "Authorization: token $FORGEJO_TOKEN" 'https://git.doku-lab.net/api/v1/repos/Homelab/homelab-iac/actions/tasks?limit=50' \
-      | jq -r '.workflow_runs[] | select(.status=="waiting" or .status=="queued") | "\(.id) \(.name) \(.head_branch)"'
-    #    cancel every one listed (Actions page → the run → Cancel); the command must print nothing before you go on
-    # 2. start the process (idle ci-runner-01 only)
+    # 1. no homelab-publish job may be waiting: Forgejo gives a new runner the oldest pending job. This endpoint
+    #    lists the repository's waiting and running jobs whose runs-on matches the label (Forgejo 17.0.1)
+    api=https://git.doku-lab.net/api/v1/repos/Homelab/homelab-iac/actions
+    curl -s -H "Authorization: token $FORGEJO_TOKEN" "$api/runners/jobs?labels=homelab-publish" \
+      | jq -r '.[]? | "\(.run_id) \(.id) \(.name) \(.status)"'
+    #    cancel each listed run unless it is the dispatch you are about to make (none yet), then list again:
+    #    curl -s -X POST -H "Authorization: token $FORGEJO_TOKEN" "$api/runs/<run_id>/cancel"   # 204
+    #    the list must print nothing before you go on
+    # 2. start the process (idle ci-runner-01 only, see below)
     scripts/secrets.py run /forgejo-runner/connections /forgejo-runner/publish /forgejo-runner/registry -- \
       make ci-runner-configure CI_RUNNER_CONFIGURE_APPROVED=yes CI_RUNNER_PUBLISH=enabled
     # 3. dispatch publish-ci-base.yml on main once, wait for it to finish
@@ -212,7 +249,10 @@ minutes.
     ssh debian@192.168.0.33 'systemctl is-active forgejo-runner-publish; test ! -e /etc/forgejo-runner/publish.yml && echo removed'
     ```
 
-    Step 2 prints `forgejo-runner-publish` started; the record `ci-runner-01/publish` goes idle in Forgejo. The run's
+    The role restarts only the instance whose configuration changed: turning publication on or off starts or stops
+    `forgejo-runner-publish` and leaves `forgejo-runner` (main) and its jobs alone. "Idle" still holds for the first
+    toggle after this change is deployed and whenever the binary or the registry login changed, which restart main
+    too. Step 2 prints `forgejo-runner-publish` started; the record `ci-runner-01/publish` goes idle in Forgejo. The run's
     log shows the job image by digest, `podman build --pull=always --no-cache`, and a push of `ci-base:1.0.0`. Step 4
     prints `inactive` and `removed`; the record goes offline.
 
