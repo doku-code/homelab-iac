@@ -16492,7 +16492,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-092-openproject-on-k3s-through-argo-cd-external-postgresql-garag.md",
       "tags": [
         "openproject",
@@ -16633,7 +16633,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-094-openproject-engineering-structure-as-code-project-hierarchy.md",
       "tags": [
         "openproject",

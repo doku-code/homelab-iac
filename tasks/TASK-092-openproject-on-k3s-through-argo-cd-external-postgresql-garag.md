@@ -3,7 +3,7 @@ id: TASK-092
 title: 'OpenProject on k3s through Argo CD: external PostgreSQL, Garage attachments, Phase, edge route and the platform integrations'
 summary: OpenProject Community Edition pinned and deployed by the official chart with the shared PostgreSQL, a Garage bucket, Phase credentials, DNS/TLS/route, Homepage, monitoring, NetBox, Renovate and backup
 type: task
-status: planned
+status: in-progress
 priority: critical
 milestone: M025
 created: 2026-12-05
@@ -385,12 +385,580 @@ evidence:
 - '2'
 - '7'
 - )
+- '2'
+- '0'
+- '2'
+- '6'
+- '-'
+- '1'
+- '2'
+- '-'
+- '0'
+- '5'
+- ':'
+- ' '
+- f
+- i
+- r
+- s
+- t
+- ' '
+- d
+- e
+- l
+- i
+- v
+- e
+- r
+- y
+- ' '
+- (
+- c
+- h
+- a
+- r
+- t
+- ' '
+- '1'
+- '5'
+- .
+- '0'
+- .
+- '0'
+- ','
+- ' '
+- i
+- m
+- a
+- g
+- e
+- ' '
+- '1'
+- '8'
+- .
+- '0'
+- .
+- '1'
+- '-'
+- s
+- l
+- i
+- m
+- ' '
+- b
+- y
+- ' '
+- d
+- i
+- g
+- e
+- s
+- t
+- ','
+- ' '
+- e
+- x
+- t
+- e
+- r
+- n
+- a
+- l
+- ' '
+- P
+- o
+- s
+- t
+- g
+- r
+- e
+- S
+- Q
+- L
+- ' '
+- w
+- i
+- t
+- h
+- ' '
+- a
+- l
+- l
+- o
+- w
+- '-'
+- l
+- i
+- s
+- t
+- e
+- d
+- ' '
+- e
+- x
+- t
+- e
+- n
+- s
+- i
+- o
+- n
+- s
+- ','
+- ' '
+- G
+- a
+- r
+- a
+- g
+- e
+- ' '
+- b
+- u
+- c
+- k
+- e
+- t
+- ' '
+- w
+- i
+- t
+- h
+- ' '
+- q
+- u
+- o
+- t
+- a
+- ' '
+- a
+- n
+- d
+- ' '
+- C
+- O
+- R
+- S
+- ','
+- ' '
+- s
+- e
+- c
+- r
+- e
+- t
+- s
+- ' '
+- f
+- r
+- o
+- m
+- ' '
+- P
+- h
+- a
+- s
+- e
+- ','
+- ' '
+- L
+- A
+- N
+- '-'
+- o
+- n
+- l
+- y
+- ' '
+- r
+- o
+- u
+- t
+- e
+- ','
+- ' '
+- l
+- o
+- c
+- a
+- l
+- ' '
+- a
+- c
+- c
+- o
+- u
+- n
+- t
+- s
+- )
+- .
+- ' '
+- T
+- h
+- e
+- ' '
+- l
+- e
+- a
+- d
+- ' '
+- r
+- e
+- n
+- d
+- e
+- r
+- e
+- d
+- ' '
+- t
+- h
+- e
+- ' '
+- c
+- h
+- a
+- r
+- t
+- ' '
+- w
+- i
+- t
+- h
+- ' '
+- h
+- e
+- l
+- m
+- ' '
+- a
+- n
+- d
+- ' '
+- c
+- o
+- r
+- r
+- e
+- c
+- t
+- e
+- d
+- ' '
+- t
+- w
+- o
+- ' '
+- w
+- o
+- r
+- k
+- l
+- o
+- a
+- d
+- ' '
+- n
+- a
+- m
+- e
+- s
+- ' '
+- i
+- n
+- ' '
+- t
+- h
+- e
+- ' '
+- t
+- e
+- s
+- t
+- .
+- ' '
+- R
+- e
+- v
+- i
+- e
+- w
+- ' '
+- r
+- o
+- u
+- n
+- d
+- ' '
+- '1'
+- ':'
+- ' '
+- o
+- n
+- e
+- ' '
+- b
+- l
+- o
+- c
+- k
+- e
+- r
+- ' '
+- (
+- t
+- h
+- e
+- ' '
+- S
+- '3'
+- ' '
+- k
+- e
+- y
+- ' '
+- S
+- e
+- c
+- r
+- e
+- t
+- ' '
+- s
+- h
+- a
+- r
+- e
+- d
+- ' '
+- a
+- ' '
+- n
+- a
+- m
+- e
+- ' '
+- w
+- i
+- t
+- h
+- ' '
+- a
+- ' '
+- S
+- e
+- c
+- r
+- e
+- t
+- ' '
+- t
+- h
+- e
+- ' '
+- c
+- h
+- a
+- r
+- t
+- ' '
+- r
+- e
+- n
+- d
+- e
+- r
+- s
+- )
+- ','
+- ' '
+- t
+- h
+- r
+- e
+- e
+- ' '
+- m
+- a
+- j
+- o
+- r
+- s
+- ' '
+- (
+- r
+- e
+- n
+- d
+- e
+- r
+- e
+- d
+- ' '
+- c
+- h
+- e
+- c
+- k
+- s
+- ' '
+- n
+- e
+- v
+- e
+- r
+- ' '
+- r
+- a
+- n
+- ' '
+- w
+- i
+- t
+- h
+- o
+- u
+- t
+- ' '
+- h
+- e
+- l
+- m
+- ','
+- ' '
+- t
+- h
+- e
+- ' '
+- A
+- r
+- g
+- o
+- ' '
+- C
+- D
+- ' '
+- p
+- r
+- o
+- j
+- e
+- c
+- t
+- ' '
+- s
+- t
+- e
+- p
+- ' '
+- m
+- i
+- s
+- s
+- i
+- n
+- g
+- ' '
+- f
+- r
+- o
+- m
+- ' '
+- t
+- h
+- e
+- ' '
+- o
+- r
+- d
+- e
+- r
+- ','
+- ' '
+- n
+- o
+- ' '
+- N
+- e
+- t
+- w
+- o
+- r
+- k
+- P
+- o
+- l
+- i
+- c
+- y
+- ' '
+- f
+- o
+- r
+- ' '
+- t
+- h
+- e
+- ' '
+- u
+- n
+- a
+- u
+- t
+- h
+- e
+- n
+- t
+- i
+- c
+- a
+- t
+- e
+- d
+- ' '
+- c
+- a
+- c
+- h
+- e
+- )
+- ;
+- ' '
+- w
+- o
+- r
+- k
+- e
+- r
+- ' '
+- o
+- n
+- ' '
+- t
+- h
+- e
+- m
+- .
+- ' '
+- N
+- o
+- t
+- ' '
+- d
+- e
+- p
+- l
+- o
+- y
+- e
+- d
 program:
   repo: homelab-iac
-  stage: planned
-  agent: none
-  workspace: ''
-  branch: ''
+  stage: review
+  agent: worker session task-092-openproject (claude-opus-5-5, medium); reviewer review-092 (opus, high)
+  workspace: /srv/agent-work/task-092-openproject
+  branch: wt/task-092-openproject (lead integration branch integrate/task-092)
   pr: ''
   ci: none
   artifacts: []

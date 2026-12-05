@@ -3,7 +3,7 @@ id: TASK-094
 title: 'OpenProject engineering structure as code: project hierarchy, types, statuses, workflows, roles, custom fields, saved queries and boards'
 summary: The Program Management parent with a project per participating repository, the engineering state model, worker and lead roles, saved queries and boards, applied idempotently through API v3
 type: task
-status: planned
+status: in-progress
 priority: high
 milestone: M025
 created: 2026-12-05
@@ -24,13 +24,147 @@ related_implementations: []
 related_tests: []
 tests_justification: ''
 verification_commands: []
-evidence: []
+evidence:
+- '2'
+- '0'
+- '2'
+- '6'
+- '-'
+- '1'
+- '2'
+- '-'
+- '0'
+- '5'
+- ':'
+- ' '
+- s
+- t
+- a
+- r
+- t
+- e
+- d
+- ' '
+- w
+- i
+- t
+- h
+- ' '
+- t
+- h
+- e
+- ' '
+- b
+- r
+- i
+- e
+- f
+- ' '
+- f
+- o
+- r
+- ' '
+- T
+- A
+- S
+- K
+- '-'
+- '0'
+- '9'
+- '4'
+- ' '
+- a
+- n
+- d
+- ' '
+- T
+- A
+- S
+- K
+- '-'
+- '0'
+- '9'
+- '5'
+- ' '
+- (
+- c
+- l
+- i
+- e
+- n
+- t
+- ','
+- ' '
+- s
+- t
+- r
+- u
+- c
+- t
+- u
+- r
+- e
+- ' '
+- f
+- i
+- l
+- e
+- ','
+- ' '
+- p
+- l
+- a
+- n
+- ' '
+- a
+- n
+- d
+- ' '
+- a
+- p
+- p
+- l
+- y
+- ','
+- ' '
+- m
+- i
+- g
+- r
+- a
+- t
+- i
+- o
+- n
+- ' '
+- t
+- o
+- o
+- l
+- )
+- ;
+- ' '
+- n
+- o
+- ' '
+- d
+- e
+- l
+- i
+- v
+- e
+- r
+- y
+- ' '
+- y
+- e
+- t
 program:
   repo: homelab-iac
-  stage: planned
-  agent: none
-  workspace: ''
-  branch: ''
+  stage: implementation
+  agent: worker session task-094-openproject-structure (claude-opus-5-5, medium)
+  workspace: /srv/agent-work/task-094-openproject-structure
+  branch: task/task-094-openproject-structure
   pr: ''
   ci: none
   artifacts: []
