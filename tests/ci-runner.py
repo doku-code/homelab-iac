@@ -279,8 +279,16 @@ def fixture(play, directory):
         "loop_control": {"loop_var": "runner_instance"},
         "no_log": True,
     }
+    # The play sizes capacity and the jobs slice from the host's memory and CPU facts. Where the test host hides them
+    # (the merge gate's steps unit: ProcSubset=pid leaves no /proc/meminfo), the fixture supplies fixed ones as real
+    # facts (cacheable: into ansible_facts); a host that has them keeps its own. The arithmetic itself is tested
+    # with explicit facts above, whatever the host.
+    facts = {"name": "Fixture: memory and CPU facts where the test host hides them",
+             "ansible.builtin.set_fact": {"memtotal_mb": "{{ ansible_facts['memtotal_mb'] | default(8192) }}",
+                                          "processor_vcpus": "{{ ansible_facts['processor_vcpus'] | default(4) }}",
+                                          "cacheable": True}}
     return [{"hosts": "all", "connection": "local", "gather_facts": True, "vars": variables,
-             "pre_tasks": pre_tasks, "tasks": [write, decide, prune]}]
+             "pre_tasks": [facts] + pre_tasks, "tasks": [write, decide, prune]}]
 
 
 VISIBILITY_TASK = "Read each registration's visibility from Forgejo, anonymously"
