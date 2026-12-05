@@ -152,10 +152,16 @@ def split_task(text: str) -> tuple[dict, str]:
     return (meta if isinstance(meta, dict) else {}), (text[end + 4:] if end != -1 else text)
 
 
+def html_length(markdown: str) -> int:
+    """The length of the description HTML doku-plane writes for this Markdown (plane_content's cap, `fit`)."""
+    return len(_sdk_markdown().to_html(markdown))
+
+
 def render_inputs(root: Path, path: str, text: str, config: dict, commit: str | None, docs: dict[str, str]) -> dict:
+    """The keyword arguments of plane_content.render for one task file, as the reconciliation renders it."""
     _, body = split_task(text)
     return {"body": body, "path": path, "links": links_of(config), "commit": commit, "docs": docs,
-            "flagged": secret_findings(text) or None}
+            "flagged": secret_findings(text) or None, "measure": html_length}
 
 
 def task_file(root: Path, task_id: str) -> Path | None:

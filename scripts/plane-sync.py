@@ -415,7 +415,7 @@ def build(root: Path, harness_clean: bool = False, config: dict | None = None, c
                 end = text.find("\n---", 4) if text.startswith("---\n") else -1
                 body = text[end + 4:] if end != -1 else text
                 render = {"body": body, "path": path, "links": links, "commit": commit, "docs": docs,
-                          "flagged": secret_findings(text) or None}
+                          "flagged": secret_findings(text) or None, "measure": plane_description.html_length}
             item = item_of(meta, path, published, statuses, module_names, harness_clean, render)
             item["project"] = plane_projects.task_projects(meta, config)[0]
             if meta.get("plane"):
@@ -646,6 +646,20 @@ def rerender(item: dict, commit: str | None) -> None:
     item["metadata"] = {**metadata, "content": content_digest(item["description"], metadata)}
 
 
+DESCRIPTION_REFUSED = (400, 413)  # Plane's validation, or a request body above a proxy's limit
+
+
+def description_refused(done: dict) -> list[dict]:
+    """The failed writes of items whose planned write carried a description that Plane (or a proxy) refused (400,
+    413): reported as `description_refused`, apart from the other failures. doku-plane records each failure for its
+    item and goes on, so the project's other items are written; the run still exits 1 (the alert fires)."""
+    with_description = {op.get("external_id") for op in done.get("operations", [])
+                        if "description" in (op.get("changes") or op.get("fields") or {})}
+    return [entry for entry in done.get("failed", []) if isinstance(entry, dict)
+            and entry.get("op") in ("create_work_item", "update_work_item", "create", "update")
+            and entry.get("status") in DESCRIPTION_REFUSED and entry.get("external_id") in with_description]
+
+
 def settle_descriptions(part: dict, live: dict[str, dict], ownership: str, take: set[str], commit: str | None,
                         root: Path | None = None) -> dict:
     """Before the reconciliation of one project: each existing item's description against what Plane holds
@@ -837,7 +851,7 @@ def main_reconcile(argv: list[str]) -> int:
     rules, clean, document, config = ready
     result = {"projects": {}, "members": [], "states": {}, "labels": {}, "adopted": [], "summary": {}, "operations": [],
               "drift": [], "conflicts": [], "failed": [], "awaiting_migration": [], "kept_completed": [],
-              "retired_here": [], "waiting_for_project": [], "cross_project": [], "descriptions": [], "not_rendered": [
+              "retired_here": [], "waiting_for_project": [], "cross_project": [], "descriptions": [], "description_refused": [], "not_rendered": [
                   i["external_id"] for i in document["items"] if plane_content.NOT_RENDERED in i["description"]]}
     result["replaced_saved"], result["source_commit"] = [], {"commit": args.commit, "why": "; ".join(SOURCE_NOTE)}
     relinked = dead_links = 0
@@ -878,8 +892,11 @@ def main_reconcile(argv: list[str]) -> int:
             done = plane_api.reconcile(here, part, rules, apply=args.apply, hold_description=settled["held"])
             result["states"][project] = done["states"]
             result["labels"][project] = done["labels"]
+            refused = description_refused(done)
+            result["description_refused"] += [{**entry, "project": project} for entry in refused]
             for key in ("adopted", "operations", "drift", "conflicts", "failed"):
-                result[key] += [{**entry, "project": project} if isinstance(entry, dict) else entry for entry in done[key]]
+                result[key] += [{**entry, "project": project} if isinstance(entry, dict) else entry for entry in done[key]
+                                if not (key == "failed" and entry in refused)]
             for op, n in done["summary"].items():
                 result["summary"][op] = result["summary"].get(op, 0) + n
         result["cross_project"], failed = cross_relations(sessions, crossing, args.source, apply=args.apply)
@@ -907,13 +924,13 @@ def main_reconcile(argv: list[str]) -> int:
         write_atomic(args.report, text)
     manual = [m for m in report["members"] if m["status"] == "manual"]
     print(f"plane-sync: {report['mode']} ({args.ownership}): {len(report['operations'])} operation(s), "
-          f"{len(report['drift'])} drift, {len(report['conflicts'])} conflict(s), {len(report['failed'])} failed, "
+          f"{len(report['drift'])} drift, {len(report['conflicts'])} conflict(s), {len(report['failed'])} failed, {len(report['description_refused'])} description(s) refused, "
           f"{len(report['stale_labels'])} stale label(s), {len(report['awaiting_migration'])} awaiting migration, "
           f"{len(manual)} member(s) to add by hand", file=sys.stderr)
     # A refused operation (a retired copy where an item would be created, a project in conflict included), or
     # (apply) a write not made because the item changed meanwhile: the job fails, so the
     # Windmill alert fires; the next run retries from a fresh read.
-    return 1 if report["failed"] or (args.apply and report["conflicts"]) else 0
+    return 1 if report["failed"] or report["description_refused"] or (args.apply and report["conflicts"]) else 0
 
 
 # The migration (docs/guides/plane.md "Migration"): Plane CE v1.5.1 cannot move a work item to another project
