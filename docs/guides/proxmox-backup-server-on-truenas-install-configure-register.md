@@ -707,7 +707,8 @@ scripts/secrets.py run /truenas -- make truenas-vms-plan TRUENAS_VMS=pbs
 #        device DISK /dev/zvol/backup-pool/pbs-datastore: attached after the installation (run again with --installed)
 #        device DISPLAY: to attach (order 1004); password: set from the environment
 #    "manual: pbs: device DISK … serial is 'X', the file says 'Y'; TrueNAS 25.10.7 does not change a disk's serial
-#    after creation …" (exit 1): record 'X' in services/truenas/vms/pbs.yaml, prepare and copy the ISO again (step 2).
+#    after creation …" (exit 1): record 'X' in services/truenas/vms/pbs.yaml, then **repeat step 2 (make pbs-iso, the
+#    copy, "600 0", both checksums)**: the ISO's filter changes with the file.
 #    "manual: … TRUENAS_VM_DISPLAY_PASSWORD_PBS is not set" means make truenas-vms-secrets has not run.
 #    "exists … and is not managed here" means another VM has the name: check it, then rename it in TrueNAS or add
 #    TRUENAS_VMS_ADOPT=yes to plan and apply.
@@ -729,7 +730,8 @@ scripts/secrets.py run /truenas -- make truenas-vms-apply TRUENAS_VMS=pbs TRUENA
 #      services/truenas/vms/pbs.yaml (serial: 'X'), then rebuild what was derived from it (…)
 #      truenas-vms: pbs: every device of this run is attached, the VM left as it was (not started); running the plan
 #      again is safe: it shows the serial as a manual line until the file records it
-#    (exit 1): record 'X' in the file (a commit through the lead), repeat step 2 (the ISO's filter changes), plan again.
+#    (exit 1): record 'X' in the file (a commit through the lead), **repeat step 2 (make pbs-iso, the copy, "600 0",
+#    both checksums)**: the ISO's filter changes with the file; then plan again.
 #    For the VM of the first run: "pbs: attached DISPLAY"; exit 0. Live check: the plan right after the display is
 #    attached shows neither `differs from the store` nor `not comparable` for the display's password; record in
 #    TASK-066 what it showed (no line: compared and equal; "not comparable": vm.query does not return it).
@@ -741,6 +743,15 @@ scripts/secrets.py run /truenas -- make truenas-vms-plan TRUENAS_VMS=pbs
 #    prints: "pbs: exists (id N, STOPPED)" and only the datastore disk "attached after the installation …", and
 #    possibly "device DISPLAY (id N): password: not comparable (TrueNAS does not return it)", the line recorded
 #    above (whether vm.query returns the password is not observed yet); exit 0
+#    **The last check before the start: the ISO on the NAS selects the disk the file records.** Nothing in the tool
+#    checks the ISO: if services/truenas/vms/pbs.yaml's system serial changed after step 2 ran (the fresh-NAS case
+#    above, any edit of that line), **repeat step 2 first**. A stale ISO selects no disk and the installer stops on its
+#    error (reboot-on-error = false; not observed here), so nothing is installed: no harm, but no installation either.
+grep '^filter.ID_SERIAL' .local/pbs/answer.toml
+#    prints: filter.ID_SERIAL = "<the system disk's serial in services/truenas/vms/pbs.yaml>" (LvZQ5aZp today)
+ssh root@192.168.0.10 sha256sum /mnt/pve/media/template/iso/pbs-installer.iso
+sha256sum .local/pbs/pbs-installer.iso
+#    prints: the same hex twice (the copy on the NAS is the ISO prepared from that answer file); otherwise repeat step 2
 scripts/secrets.py run /truenas -- make truenas-vms-start TRUENAS_VMS=pbs TRUENAS_VMS_APPROVED=yes
 #    prints: "pbs: started (console: the VM's display in the TrueNAS interface)". Wait until TrueNAS shows it stopped.
 #    "pbs: not started: … pbs-installer.iso … Permission denied" (or similar): the root-only ISO ("File mode"). Never

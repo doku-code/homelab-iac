@@ -975,6 +975,15 @@ def guide_iso_steps():
     assert "not the\n#    'PBS-DATASTORE' sent" in step5 and 'prints exactly "pbs: exists (id N, STOPPED)", and' in step5
     assert 'possibly the "password: not comparable" line recorded in\n#    step 3 (exit 0)' in step5
     assert 'possibly "device DISPLAY (id N): password: not comparable (TrueNAS does not return it)"' in step3
+    # A stale ISO is caught by nothing in the code: step 3's last commands before the start are the filter's grep and
+    # the checksum of the NAS copy against the local ISO, and every remedy that changes the serial repeats step 2, in bold.
+    start = step3.index("make truenas-vms-start")
+    last = step3[step3.rindex("make truenas-vms-plan"):start]
+    assert last.index("**The last check before the start") < last.index("grep '^filter.ID_SERIAL' .local/pbs/answer.toml") \
+        < last.index("ssh root@192.168.0.10 sha256sum /mnt/pve/media/template/iso/pbs-installer.iso") \
+        < last.index("sha256sum .local/pbs/pbs-installer.iso") and "**repeat step 2 first**" in last
+    assert step3.count('**repeat step 2 (make pbs-iso, the\n#    copy, "600 0", both checksums)**') + \
+        step3.count('**repeat step 2 (make pbs-iso, the copy, "600 0",\n#    both checksums)**') == 2
     assert step5.count("make truenas-vms-plan TRUENAS_VMS=pbs TRUENAS_VMS_INSTALLED=yes") == 2
     assert step5.rindex("make truenas-vms-plan") < step5.index("make truenas-vms-start")
 

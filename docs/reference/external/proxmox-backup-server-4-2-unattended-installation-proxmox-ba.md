@@ -64,6 +64,9 @@ wins), `[disk-setup]` (`filesystem = ext4 | xfs | zfs`; `disk-list` or `filter.*
   [TrueNAS VM API reference](truenas-25-10-7-virtual-machine-api.md)]. TASK-066 therefore selects the system disk by the
   serial `services/truenas/vms/pbs.yaml` records (`LvZQ5aZp`, fixed by TrueNAS at creation) **and** attaches
   the datastore disk only after the installation (`attach: after-install`, `scripts/truenas-vms.py --installed`).
+- A disk filter that matches no disk (an ISO prepared for another serial): the installer is expected to stop with an
+  error and, with `reboot-on-error = false`, stay on it, installing nothing. [unverified: neither read in the
+  installer's source nor observed]
 - Logs on the installer: `/tmp/fetch_answer.log`, `/tmp/auto_installer.log`, `/tmp/install-low-level-start-session.log`.
 - The assistant is a Debian package; the workstation is Ubuntu, so `scripts/pbs-iso.py` runs it in
   `debian:13-slim` pinned by digest, after checking the keyring's SHA-256.
