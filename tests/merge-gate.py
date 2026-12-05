@@ -1112,7 +1112,7 @@ def check_gate(tmp: Path):
     assert scanned.name == "candidate.git" and scanned.parent.name.startswith("merge-gate."), argv  # the bare copy
     assert not (marks / "order").exists(), "the trusted checks run nothing of the candidate"
     finding = {"Fingerprint": f"{lead_planned}:creds.txt:generic-api-key:3", "File": "creds.txt", "RuleID": "generic-api-key",
-               "StartLine": 3, "Secret": "VALUE-NEVER-PRINTED", "Match": "api_key = VALUE-NEVER-PRINTED",
+               "StartLine": 3, "Secret": "VALUE-NEVER-PRINTED", "Match": "VALUE-NEVER-PRINTED in context",
                "Description": "x\x1b[2J"}
     (tmp / "gitleaks.finds").write_text(json.dumps([finding, dict(finding, File="evil\x1b]0;t\x07.txt")]))
     result = run(["bash", str(gate), str(repo), lead_planned], tmp, checks_env, check=False)
@@ -1909,7 +1909,7 @@ def check_integration(tmp: Path):
     # run only when the candidate's own .gitleaksignore is main's plus exactly the accepted lines.
     mode.write_text("checks-finding")
     git(lead, env, "checkout", "-q", "-b", "task/fp", "origin/main")
-    write_files(lead, {"creds.txt": "api_key = not-really-a-secret\n"})
+    write_files(lead, {"creds.txt": "a line the fake scanner reports\n"})
     finding_commit = commit_all(lead, env, "feat: a false positive")
     fp = f"{finding_commit}:creds.txt:generic-api-key:1"
     (tmp / "finding.fp").write_text(fp)
