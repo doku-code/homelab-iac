@@ -117,8 +117,17 @@ same as a null"; `GetBucketInfo` returns `quotas`. [verified: garage-admin-v2.js
 - `archive_mode` is a postmaster setting: changed in Patroni's cluster-wide settings it marks every member "pending
   restart"; nothing restarts by itself. `archive_command` and `archive_timeout` take effect on reload. [verified:
   PostgreSQL 18 documentation, server configuration "WAL / Archiving"; inferred: Patroni's pending-restart flag]
-- `patronictl -c /etc/patroni/config.yml restart <scope> <member> --pending --force` restarts one member. [inferred:
-  patronictl help; first use is the lead's]
+- `patronictl -c /etc/patroni/config.yml restart <scope> <member> --pending --force` restarts one member: `--pending`
+  keeps only members whose `pending_restart` is set, `--force` skips the confirmation; a restart cannot be scheduled
+  while the cluster is paused. patronictl calls the member's REST API (`POST /restart`) with basic authentication from
+  `ctl.authentication` or, failing that, `restapi.authentication` of the configuration file it is given. [verified:
+  Patroni 4.0.7 source, `patroni/ctl.py` restart, `patroni/request.py`; Debian 13 ships 4.0.7-3~deb13u1]
+- `GET /cluster` needs no authentication (only the unsafe methods call `check_access`). Its JSON: `members[]` with
+  `name`, `role` (`leader`, `standby_leader`, `sync_standby`, `quorum_standby`, `replica`), `state` (for a non-leader its
+  replication state, `streaming`, when known, else the member's state: `running`, `stopped`, `starting`, …), `api_url`,
+  `host`, `port`, `timeline`, `pending_restart` (and `pending_restart_reason`) when set, `lag` (bytes, or `unknown`) for
+  non-leaders; `pause: true` in maintenance mode; `scheduled_switchover` when one is scheduled. There is **no** `scope`
+  field. [verified: Patroni 4.0.7 source, `patroni/utils.py` `cluster_as_json`, `patroni/api.py`]
 - With `archive_mode=on` only the primary archives (a standby with `on`, not `always`, does not); after a failover the new
   primary archives with the same stanza. [verified: PostgreSQL documentation, continuous archiving]
 

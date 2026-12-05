@@ -556,6 +556,75 @@ def test_drill():
     assert 'MARKER_DATABASE = "backup_marker"' in source and "-d, backup_marker" in (ROOT / "ansible/playbooks/restore-drill-postgresql.yml").read_text()
 
 
+def expression(text, **values):
+    """A Jinja expression of a playbook, evaluated as Ansible would, with the one Ansible filter the playbooks use."""
+    env = jinja2.Environment()
+    env.filters["regex_replace"] = lambda value, pattern, replacement: re.sub(pattern, replacement.replace("\\\\", "\\"), value)
+    inner = text.strip()
+    assert inner.startswith("{{") and inner.endswith("}}"), text
+    return env.compile_expression(inner[2:-2])(**values)
+
+
+def test_restart_pending():
+    """The rolling restart: a healthy cluster first, standbys one at a time, the primary last and only when every
+    standby streams again; every refusal names the member. Patroni 4.0.7's /cluster fields (source: patroni/utils.py
+    cluster_as_json)."""
+    plays = load_yaml("ansible/playbooks/restart-postgresql-pending.yml")
+    check, rolling, last = plays
+    assert check["tasks"][0]["name"] == "Require the approval" and "POSTGRESQL_RESTART_APPROVED" in check["tasks"][0]["ansible.builtin.assert"]["that"]
+    assert [t["name"] for t in check["tasks"]] == ["Require the approval", "Read the cluster", "Refuse unless the cluster is healthy"]
+    assert not any("ansible.builtin.command" in t for t in check["tasks"]), "the check play restarts nothing"
+    assert rolling["serial"] == 1 and rolling["any_errors_fatal"] is True
+    problems = check["vars"]["pg_cluster_problems"]
+    assert last["vars"]["pg_cluster_problems"] == problems
+    assert last["tasks"][1]["name"] == "Refuse the primary's restart unless every standby streams again"
+    assert [t["name"] for t in last["tasks"]].index("Restart PostgreSQL on the primary") > 1
+    groups = {"postgresql": ["pg-01", "pg-02", "pg-03"]}
+
+    def member(name, role="replica", state="streaming", lag=0, pending=None):
+        item = {"name": name, "role": role, "state": state, "api_url": f"http://{name}:8008/patroni"}
+        if role != "leader":
+            item["lag"] = lag
+        if pending is not None:
+            item["pending_restart"] = pending
+        return item
+
+    healthy = [member("pg-01", "leader", "running", pending=True), member("pg-02", pending=True), member("pg-03", pending=True)]
+    assert expression(problems, pg_cluster={"json": {"members": healthy}}, groups=groups) == []
+    for members, extra, expected in (
+            (healthy, {"pause": True}, "Patroni is paused"),
+            ([member("pg-01"), member("pg-02"), member("pg-03")], {}, "the cluster has 0 leaders, not one"),
+            (healthy[:2], {}, "pg-03 is not a member of the cluster"),
+            ([member("pg-01", "leader", "stopped")] + healthy[1:], {}, "pg-01, the leader, is not running"),
+            (healthy[:2] + [member("pg-03", state="running")], {}, "pg-03 is not streaming from the leader"),
+            (healthy[:2] + [member("pg-03", "sync_standby", state="starting")], {}, "pg-03 is not streaming from the leader"),
+            (healthy[:2] + [member("pg-03", lag="unknown")], {}, "pg-03 has an unknown replication lag")):
+        found = expression(problems, pg_cluster={"json": {"members": members, **extra}}, groups=groups)
+        assert expected in "; ".join(found), (expected, found)
+
+    # The order: standbys first; the primary only once no standby is pending (its turn in the last play otherwise).
+    facts = {t["name"]: t for t in rolling["tasks"]}
+    describe = facts["Describe this member"]["ansible.builtin.set_fact"]
+    now_expr = facts["Leave the primary for last"]["ansible.builtin.set_fact"]["pg_restart_now"]
+
+    def restart_now(name, members):
+        cluster = {"json": {"members": members}}
+        me = expression(describe["pg_member"], pg_cluster=cluster, inventory_hostname=name)
+        standbys = expression(describe["pg_pending_standbys"], pg_cluster=cluster)
+        return expression(now_expr, pg_member=me, pg_pending_standbys=standbys)
+    assert [restart_now(n, healthy) for n in ("pg-01", "pg-02", "pg-03")] == [False, True, True]
+    only_leader = [member("pg-01", "leader", "running", pending=True), member("pg-02", pending=False), member("pg-03")]
+    assert [restart_now(n, only_leader) for n in ("pg-01", "pg-02", "pg-03")] == [True, False, False]
+    leader_expr = last["tasks"][2]["ansible.builtin.set_fact"]["pg_pending_leader"]
+    assert expression(leader_expr, pg_cluster={"json": {"members": only_leader}}) == "pg-01"
+    assert expression(leader_expr, pg_cluster={"json": {"members": [member("pg-01", "leader", "running")]}}) == ""
+    # patronictl's restart: the role's scope (no scope field in /cluster), the pending flag, no prompt.
+    argv = facts["Restart PostgreSQL on this member"]["ansible.builtin.command"]["argv"]
+    assert "'restart', pg_scope, inventory_hostname, '--pending', '--force'" in argv
+    assert rolling["vars"]["pg_scope"] == load_yaml("ansible/roles/patroni_postgresql/defaults/main.yml")["patroni_scope"]
+    assert "json.scope" not in (ROOT / "ansible/playbooks/restart-postgresql-pending.yml").read_text()
+
+
 def test_keys_and_gates():
     buckets = load_yaml("services/garage/buckets.yaml")
     assert buckets["buckets"]["doku-pg-backup"]["grants"] == {"doku-pg-backup": ["read", "write"], "doku-pg-backup-read": ["read"]}
@@ -598,6 +667,7 @@ def main():
     test_alerts(metrics_text)
     test_drill_expect()
     test_drill()
+    test_restart_pending()
     test_keys_and_gates()
     print("PASS: WAL-archiving switch (off, pgbackrest, retiring) in the Patroni settings with its guard; pgBackRest role "
           "(encrypted S3 repository in Garage, secrets apart and unlogged, nothing of PostgreSQL restarted or opened); "

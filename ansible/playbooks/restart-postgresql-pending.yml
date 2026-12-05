@@ -3,7 +3,54 @@
 # archive_mode changed: TASK-070). Run only through `make postgresql-restart-pending POSTGRESQL_RESTART_APPROVED=yes`.
 # Standbys first, one at a time, each streaming again before the next; the primary last, restarted in place by Patroni
 # (no switchover): every application loses its connections for the seconds PostgreSQL takes to stop and start.
-# A member that is not pending is not touched. Same access as make postgresql-configure; no credential needed.
+# A member that is not pending is not touched. Same access as make postgresql-configure; no credential needed on the
+# workstation: patronictl authenticates to the REST API with restapi.authentication from /etc/patroni/config.yml.
+#
+# Nothing restarts unless, first, the cluster is healthy: Patroni not paused, exactly one leader and it running, every
+# member of the inventory in the cluster, every other member streaming from the leader with a known lag. The same check
+# runs again before the primary's turn. Patroni 4.0.7's GET /cluster: members[].name, role (leader, replica,
+# sync_standby, ...), state (a replica's replication_state, "streaming", else its state, "running", ...), lag,
+# pending_restart; "pause": true in maintenance mode; no scope field (the scope is the role's patroni_scope).
+- name: Check the cluster before restarting anything
+  hosts: postgresql
+  become: true
+  gather_facts: false
+  any_errors_fatal: true
+  vars:
+    pg_cluster_problems: &cluster_problems >-
+      {{ (['Patroni is paused (maintenance mode): patronictl resume, or wait for whoever paused it']
+          if pg_cluster.json.pause | default(false) else [])
+         + (['the cluster has ' ~ (pg_cluster.json.members | selectattr('role', 'equalto', 'leader') | list | length)
+             ~ ' leaders, not one'] if (pg_cluster.json.members | selectattr('role', 'equalto', 'leader') | list | length) != 1 else [])
+         + (groups['postgresql'] | reject('in', pg_cluster.json.members | map(attribute='name') | list)
+            | map('regex_replace', '^(.*)$', '\\1 is not a member of the cluster') | list)
+         + (pg_cluster.json.members | selectattr('role', 'equalto', 'leader') | rejectattr('state', 'equalto', 'running')
+            | map(attribute='name') | map('regex_replace', '^(.*)$', '\\1, the leader, is not running') | list)
+         + (pg_cluster.json.members | rejectattr('role', 'equalto', 'leader') | rejectattr('state', 'equalto', 'streaming')
+            | map(attribute='name') | map('regex_replace', '^(.*)$', '\\1 is not streaming from the leader') | list)
+         + (pg_cluster.json.members | rejectattr('role', 'equalto', 'leader') | selectattr('lag', 'equalto', 'unknown')
+            | map(attribute='name') | map('regex_replace', '^(.*)$', '\\1 has an unknown replication lag') | list) }}
+  tasks:
+    - name: Require the approval
+      ansible.builtin.assert:
+        that: lookup('ansible.builtin.env', 'POSTGRESQL_RESTART_APPROVED') == 'yes'
+        fail_msg: Restarting PostgreSQL interrupts every application; approve with POSTGRESQL_RESTART_APPROVED=yes.
+      run_once: true
+
+    - name: Read the cluster
+      ansible.builtin.uri:
+        url: "http://{{ ansible_host }}:8008/cluster"
+        return_content: true
+      register: pg_cluster
+      check_mode: false
+      run_once: true
+
+    - name: Refuse unless the cluster is healthy
+      ansible.builtin.assert:
+        that: pg_cluster_problems | length == 0
+        fail_msg: "Nothing restarted: {{ pg_cluster_problems | join('; ') }}"
+      run_once: true
+
 - name: Restart the pending members of doku-pg
   hosts: postgresql
   become: true
@@ -13,12 +60,7 @@
   order: sorted
   vars:
     pg_patronictl: [patronictl, -c, /etc/patroni/config.yml]
-  pre_tasks:
-    - name: Require the approval
-      ansible.builtin.assert:
-        that: lookup('ansible.builtin.env', 'POSTGRESQL_RESTART_APPROVED') == 'yes'
-        fail_msg: Restarting PostgreSQL interrupts every application; approve with POSTGRESQL_RESTART_APPROVED=yes.
-      run_once: true
+    pg_scope: doku-pg # patroni_scope (ansible/roles/patroni_postgresql/defaults/main.yml)
   tasks:
     - name: Read the cluster
       ansible.builtin.uri:
@@ -43,7 +85,7 @@
 
     - name: Restart PostgreSQL on this member
       ansible.builtin.command:
-        argv: "{{ pg_patronictl + ['restart', pg_cluster.json.scope | default('doku-pg'), inventory_hostname, '--pending', '--force'] }}"
+        argv: "{{ pg_patronictl + ['restart', pg_scope, inventory_hostname, '--pending', '--force'] }}"
       become_user: postgres
       when: pg_restart_now | bool
 
@@ -62,12 +104,21 @@
   become: true
   gather_facts: false
   any_errors_fatal: true
+  vars:
+    pg_scope: doku-pg
+    pg_cluster_problems: *cluster_problems
   tasks:
     - name: Read the cluster again
       ansible.builtin.uri:
         url: "http://{{ ansible_host }}:8008/cluster"
         return_content: true
       register: pg_cluster
+      run_once: true
+
+    - name: Refuse the primary's restart unless every standby streams again
+      ansible.builtin.assert:
+        that: pg_cluster_problems | length == 0
+        fail_msg: "The primary was not restarted: {{ pg_cluster_problems | join('; ') }}"
       run_once: true
 
     - name: Name the pending primary
@@ -79,7 +130,7 @@
 
     - name: Restart PostgreSQL on the primary
       ansible.builtin.command:
-        argv: [patronictl, -c, /etc/patroni/config.yml, restart, "{{ pg_cluster.json.scope | default('doku-pg') }}", "{{ inventory_hostname }}", --pending, --force]
+        argv: [patronictl, -c, /etc/patroni/config.yml, restart, "{{ pg_scope }}", "{{ inventory_hostname }}", --pending, --force]
       become_user: postgres
       when: inventory_hostname == pg_pending_leader
 

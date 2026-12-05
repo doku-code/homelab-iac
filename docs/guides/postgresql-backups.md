@@ -272,8 +272,10 @@ make postgresql-status
 
 # 9. OPERATOR'S APPROVAL: the restart of the shared database (seconds of interruption for every application).
 make postgresql-restart-pending POSTGRESQL_RESTART_APPROVED=yes
-#    standbys restarted one at a time, each streaming again, then the primary; "Require that nothing is pending any
-#    more" ok. make postgresql-status: no pending restart, same leader, lag 0
+#    "Refuse unless the cluster is healthy" ok first (not paused, one running leader, every member streaming with a
+#    known lag; otherwise nothing restarts and the message names the member); standbys restarted one at a time, each
+#    streaming again, then the check once more and the primary; "Require that nothing is pending any more" ok.
+#    make postgresql-status: no pending restart, same leader, lag 0
 
 # 10. Archiving end to end and the daily timer.
 scripts/secrets.py run /postgresql -- make postgresql-backup-configure POSTGRESQL_BACKUP_CONFIGURE_APPROVED=yes
