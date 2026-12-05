@@ -30,7 +30,7 @@ Plane keeps running until a cutover is decided; nothing here touches it.
 | web (Puma) | Deployment `openproject-web`, 1 replica | Service `openproject:8080`, probes on `/health_checks/default` |
 | background jobs (GoodJob) | Deployment `openproject-worker-default`, 1 replica, 4 threads | mail, notifications, exports, cleanup |
 | seeder | Job `openproject-seeder-1`, Argo CD **Sync** hook, recreated at each sync | migrations and seed; waits for the database (`dbInit`, `pg_isready`) |
-| cache | Deployment `openproject-memcached` (the chart's, 64 MiB) | the one bundled data service, listed exception (`services/data-services-exceptions.yaml`, TASK-072) |
+| cache | Deployment `openproject-cache` (the chart's, 64 MiB) | the one bundled data service, listed exception (`services/data-services-exceptions.yaml`, TASK-072) |
 | database | the shared PostgreSQL 18 (`192.168.0.60:5432`, database and role `openproject`, TLS) | [ADR-015](../decisions/ADR-015-postgresql-runs-on-three-patroni-vms-outside-k3s.md) |
 | attachments | Garage bucket `openproject-attachments`, key `openproject-attachments` | `https://s3.doku-lab.net`, path style, region `garage` |
 | route | Traefik IngressRoute (`services/openproject/access.yaml`), LAN and pods only | wildcard certificate of Traefik's default store; DNS answer `192.168.0.45` |

@@ -340,9 +340,13 @@ def check_rendered(docs):
     assert environment["OPENPROJECT_SELF__REGISTRATION"] == "0" and environment["OPENPROJECT_SKIP_OPTIONAL_MIGRATIONS"] == "true"
 
     workloads = {d["metadata"]["name"]: d for d in docs if d["kind"] in ("Deployment", "Job")}
-    assert set(workloads) == {"openproject-web", "openproject-worker-default", "openproject-memcached", "openproject-seeder-1"}, sorted(workloads)
-    for name in ("openproject-web", "openproject-worker-default", "openproject-memcached"):
+    # As chart 15.0.0 renders (read with helm on 2026-12-05): the cache Deployment is named <release>-cache, and a
+    # disabled cron is still a Deployment, with no replica.
+    assert set(workloads) == {"openproject-web", "openproject-worker-default", "openproject-cache", "openproject-cron",
+                              "openproject-seeder-1"}, sorted(workloads)
+    for name in ("openproject-web", "openproject-worker-default", "openproject-cache"):
         assert workloads[name]["spec"]["replicas"] == 1, name
+    assert workloads["openproject-cron"]["spec"]["replicas"] == 0, "no incoming mail: the cron Deployment runs nothing"
     seeder = workloads["openproject-seeder-1"]
     assert seeder["metadata"]["annotations"]["argocd.argoproj.io/hook"] == "Sync"
     assert seeder["metadata"]["annotations"]["argocd.argoproj.io/hook-delete-policy"] == "BeforeHookCreation"
@@ -356,11 +360,15 @@ def check_rendered(docs):
                 f"{where}: {container['image']}: tag and digest"
             limits, requests = container["resources"].get("limits", {}), container["resources"].get("requests", {})
             assert "memory" in limits and "memory" in requests, f"{where}: requests and limits"
-            if name == "openproject-memcached":
+            if name == "openproject-cache":
                 continue
             sources = [e["secretRef"]["name"] for e in container.get("envFrom", []) if "secretRef" in e]
             if sources:
-                assert sources[-1] == "openproject-seed-admin", f"{where}: the administrator's password from the store wins over the chart's inline default"
+                # The last source wins. Only the cron Deployment (no replica) has one more after it: its own
+                # environment Secret, which the chart does not render when cron is off and which holds IMAP settings.
+                after = sources[sources.index("openproject-seed-admin") + 1:]
+                assert after == (["openproject-cron-environment"] if name == "openproject-cron" else []), \
+                    f"{where}: the administrator's password from the store wins over the chart's inline default ({after})"
                 assert "openproject-s3" in sources and "openproject-core" in sources, where
             references = {e["name"]: e["valueFrom"]["secretKeyRef"] for e in container.get("env", []) if "valueFrom" in e and "secretKeyRef" in e["valueFrom"]}
             if "SECRET_KEY_BASE" in references:
