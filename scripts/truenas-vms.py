@@ -15,9 +15,11 @@ has it). A VM of the same name without it (an older one, someone else's) is left
 --adopt says to take it over (make … TRUENAS_VMS_ADOPT=yes): the next update writes the marker.
 
 Never deletes a VM or a device, never touches a VM without a file, never attaches a disk another VM uses, and only
-calls the methods of the installed API (.reference/truenas-api-25.10.7.json, TrueNAS 25.10.7). That API has no
-method to change or remove a device: a device that differs from its file is reported with what to change in the
-TrueNAS interface, and the run ends with 1 until it matches.
+calls the methods of the installed API (TrueNAS 25.10.7: .reference/truenas-api-25.10.7.json, and vm.device.update,
+listed live by core.get_methods on 2026-12-05). A disk is created with the file's serial; a disk whose serial differs
+(TrueNAS 25.10.7 stored a generated one on the first live run) is corrected through vm.device.update, only while the VM
+is stopped ("serial to set"; otherwise manual). Every other device difference is reported as manual, with what to
+change in the TrueNAS interface: this tool changes no other device setting, and the run ends with 1 until it matches.
 Environment: TRUENAS_API_KEY, TRUENAS_URL and TRUENAS_VERIFY as for services/observability/truenas-exporter.py.
 """
 import argparse
@@ -139,11 +141,11 @@ def describe(device):
 
 class Plan:
     def __init__(self):
-        self.create_vm, self.update_vm, self.create_devices = {}, {}, {}
+        self.create_vm, self.update_vm, self.create_devices, self.update_devices = {}, {}, {}, {}
         self.waiting, self.manual, self.lines, self.foreign = {}, [], [], []
 
     def changes(self):
-        return bool(self.create_vm or self.update_vm or self.create_devices)
+        return bool(self.create_vm or self.update_vm or self.create_devices or self.update_devices)
 
 
 def managed(vm):
@@ -194,9 +196,21 @@ def compare(session, documents, installed=False, adopt=False):
                            if key not in OWN_KEYS and live["attributes"].get(key) != value}
                 if "order" in device and live.get("order") != device["order"]:
                     differs["order"] = (live.get("order"), device["order"])
+                if device["dtype"] == "DISK" and "serial" in differs:
+                    now, then = differs.pop("serial")
+                    state = vm.get("status", {}).get("state")
+                    if state == "STOPPED":
+                        # The whole attribute set as TrueNAS holds it, with the file's serial: nothing else changes.
+                        attrs = dict(live["attributes"], serial=then)
+                        plan.update_devices.setdefault(name, []).append((live["id"], attrs, device))
+                        out(f"  device {describe(device)} (id {live['id']}): serial to set ({now!r} -> {then!r})")
+                    else:
+                        plan.manual.append(f"{name}: device {describe(device)} serial is {now!r}, the file says {then!r}; "
+                                           f"this tool sets it only while the VM is stopped (it is {state or 'in an unknown state'}): "
+                                           "stop the VM, then apply")
                 for key, (now, then) in differs.items():
-                    plan.manual.append(f"{name}: device {describe(device)} {key} is {now!r}, the file says {then!r}; "
-                                       "no API method changes a device: edit it in the TrueNAS interface")
+                    plan.manual.append(f"{name}: device {describe(device)} {key} is {now!r}, the file says {then!r}; this "
+                                       "tool changes no device setting but a disk's serial: edit it in the TrueNAS interface")
                 continue
             if device.get("attach") == "after-install" and not installed:
                 plan.waiting.setdefault(name, []).append(device)
@@ -231,6 +245,21 @@ def compare(session, documents, installed=False, adopt=False):
     return plan
 
 
+def set_serials(session, plan):
+    """The disks whose serial differs, on stopped VMs: vm.device.update with the attributes as read and the file's
+    serial, then read back (TrueNAS must have kept it)."""
+    for name, updates in plan.update_devices.items():
+        for device_id, attrs, device in updates:
+            session.call("vm.device.update", device_id, {"attributes": attrs})
+            (kept,) = [d for vm in session.call("vm.query") if vm["name"] == name for d in vm.get("devices", [])
+                       if d["id"] == device_id] or [{}]
+            if kept.get("attributes", {}).get("serial") != attrs["serial"]:
+                die(f"{name}: TrueNAS did not keep serial {attrs['serial']!r} on {describe(device)} (it reads "
+                    f"{kept.get('attributes', {}).get('serial')!r}): set it in the TrueNAS interface (the VM's devices, "
+                    "the disk, Serial) and run the plan again")
+            print(f"{name}: set the serial of {describe(device)} to {attrs['serial']!r}")
+
+
 def apply(session, documents, installed=False, adopt=False):
     plan = compare(session, documents, installed, adopt)
     print("\n".join(plan.lines))
@@ -244,6 +273,7 @@ def apply(session, documents, installed=False, adopt=False):
     for name, (vm_id, changed) in plan.update_vm.items():
         session.call("vm.update", vm_id, changed)
         print(f"{name}: updated {', '.join(sorted(changed))} (a running VM takes it at its next start)")
+    set_serials(session, plan)
     if plan.create_devices:
         vms = {vm["name"]: vm["id"] for vm in session.call("vm.query")}
         for name, devices in plan.create_devices.items():
@@ -254,6 +284,10 @@ def apply(session, documents, installed=False, adopt=False):
                 session.call("vm.device.create", payload)
                 print(f"{name}: attached {describe(device)}")
     left = compare(session, documents, installed, adopt)
+    if left.update_devices and not (left.manual or left.create_vm or left.update_vm or left.create_devices):
+        # A disk just created with a serial TrueNAS replaced (seen on 25.10.7): the VM is still stopped, set it now.
+        set_serials(session, left)
+        left = compare(session, documents, installed, adopt)
     return 1 if left.changes() or left.manual else 0
 
 

@@ -41,10 +41,20 @@ it is in the repository; facts about PBS and its tools, with versions and source
 `scripts/truenas-vms.py` (`make truenas-vms-plan|apply|start`) compares `services/truenas/vms/*.yaml` with TrueNAS
 through its JSON-RPC API (the client of `services/observability/truenas-exporter.py`, key in `/truenas`) and only calls
 methods of the installed API (TrueNAS 25.10.7): `vm.query`, `vm.create`, `vm.update`, `vm.device.create`,
-`vm.device.disk_choices`, `vm.device.nic_attach_choices`, `filesystem.stat`, `vm.start`. It creates a missing VM and
-missing devices and updates VM settings; it never deletes a VM or a device and leaves a VM without a file alone. That API
-has no method to change or remove a device: a device that differs is reported as *manual* (change it in the TrueNAS
-interface); the plan ends with 1 and `apply` changes nothing at all until it matches. A disk is an existing zvol
+`vm.device.update`, `vm.device.disk_choices`, `vm.device.nic_attach_choices`, `filesystem.stat`, `vm.start`. It creates
+a missing VM and missing devices and updates VM settings; it never deletes a VM or a device and leaves a VM without a
+file alone. A disk is created with the file's serial (`attributes.serial`). On the first live run TrueNAS 25.10.7 stored
+a generated serial (`LvZQ5aZp`) for `pbs-os` all the same, and the answer file selects the installation disk by
+`PBS-OS`, so the installer would have found no disk. A disk whose serial differs is therefore set through
+`vm.device.update` (the attributes as TrueNAS returns them, with the file's serial; then read back), **only while the VM
+is stopped**: the plan says `serial to set ('LvZQ5aZp' -> 'PBS-OS')`; on a running VM it is *manual* (stop it, apply).
+Every other device difference is *manual* (change it in the TrueNAS interface: this tool changes no other device
+setting); the plan ends with 1 and `apply` changes nothing at all until it matches. From the API's own schema on
+25.10.7: `serial` is an attribute of DISK and RAW devices (`null` for auto-generated), and `vm.device.update` exists
+(`core.get_methods`). **Not verified, the lead confirms live**: the shape `vm.device.update` accepts (its `accepts` was
+not dumped; the tool sends `(id, {"attributes": {…}})` with every attribute as read), that it keeps the serial (the tool
+reads it back and stops with the manual way if not), and why the serial sent on creation was not kept (the tool sent
+`serial: PBS-OS` in `vm.device.create` at every commit; the cause is not known here). A disk is an existing zvol
 (TASK-065 creates them), never one another VM uses. `attach: after-install` keeps the datastore disk away from the
 installer: it is attached only with `TRUENAS_VMS_INSTALLED=yes`, to an existing, stopped VM.
 
