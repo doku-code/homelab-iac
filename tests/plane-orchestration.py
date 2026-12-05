@@ -1210,7 +1210,7 @@ def test_projects_and_members():
     assert result.returncode == 0, result.stderr
     plane = w.plane()
     assert set(plane["projects"]) == {"HOMEL", "SYNCTEST", "IAC", "SSDK", "NSDK", "PSDK", "TOFU", "ANSB", "RENO"}
-    assert plane["projects"]["IAC"]["name"] == "homelab-iac" and plane["projects"]["IAC"]["project_lead"] == OPERATOR
+    assert plane["projects"]["IAC"]["name"] == "homelab iac" and plane["projects"]["IAC"]["project_lead"] == OPERATOR
     assert "doku-automation/doku-plane-sdk" in plane["projects"]["PSDK"]["description"]
     members = {(m["project"], m["role"]): m["status"] for m in report["members"]}
     assert members[("IAC", "operator")] == "present", "the operator is admin as the project lead of a created project"
@@ -1235,7 +1235,7 @@ def test_project_conflict():
 
     def people(store):
         store["projects"]["TOFU"]["name"] = "Tofu demo"
-        store["projects"]["RENO"]["name"] = "renovate-config"
+        store["projects"]["RENO"]["name"] = "renovate config"
         store["projects"]["IAC"]["name"] = "Infrastructure"
         store["foreign_projects"] = ["TOFU", "RENO", "IAC"]
     w.edit(people)

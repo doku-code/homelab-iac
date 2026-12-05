@@ -9,31 +9,34 @@
 # repository has a project of its own: the reconciliation creates a configured project that does not exist (public
 # API, with the nine states and the owned label groups) and adds the `members` below. Domain projects
 # (Engineering Platform, Observability, Security and Recovery) stay workstream labels.
+# A project's name is its repository's name with spaces for hyphens: Plane 1.5.1 refuses a project name or identifier
+# that holds any of & + , : ; $ ^ } { * = ? @ # | ' < > . ( ) % ! - (Project.FORBIDDEN_IDENTIFIER_CHARS_PATTERN, read in the
+# installed image on 2026-12-05). The repository itself is named under `repositories` below.
 program: HOMEL
 projects:
   HOMEL:
     name: Program Management
     kind: program
   IAC:
-    name: homelab-iac
+    name: homelab iac
     kind: repository
   SSDK:
-    name: doku-secrets-sdk
+    name: doku secrets sdk
     kind: repository
   NSDK:
-    name: doku-netbox-sdk
+    name: doku netbox sdk
     kind: repository
   PSDK:
-    name: doku-plane-sdk
+    name: doku plane sdk
     kind: repository
   TOFU:
-    name: doku-tofu-modules
+    name: doku tofu modules
     kind: repository
   ANSB:
-    name: doku-ansible-collection
+    name: doku ansible collection
     kind: repository
   RENO:
-    name: renovate-config
+    name: renovate config
     kind: repository
 # Repository → its project and its Forgejo path (owner/name: the links of the generated pages). A new repository
 # gets a line here and a project above in the change that registers it (docs/architecture/dokulab-program.md

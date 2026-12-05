@@ -199,6 +199,10 @@ class Plane:
         starts with Plane's five default states (the fake keeps one state list for every project)."""
         def run(st):
             ident = body["identifier"]
+            # As Plane 1.5.1 (Project.FORBIDDEN_IDENTIFIER_CHARS_PATTERN): found at the first live apply, 2026-12-05.
+            if any(c in "&+,:;$^}{*=?@#|'<>.()%!-" for c in str(body["name"]) + str(ident)):
+                raise PlaneError("non_field_errors: Project name cannot contain special characters.", method="POST",
+                                 path="/api/v1/projects", status=400)
             if ident in st["projects"] or any(p["name"] == body["name"] for p in st["projects"].values()):
                 raise PlaneError("conflict", method="POST", path="/api/v1/projects", status=409)
             record_ = {"id": f"p-{ident.lower()}", "identifier": ident, "name": body["name"], "created_by": LEAD,
