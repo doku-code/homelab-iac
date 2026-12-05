@@ -252,8 +252,14 @@ def plan_pages(web: Web, pages: list[dict]) -> list[dict]:
     return actions
 
 
-def apply_pages(web: Web, actions: list[dict]) -> None:
+def apply_pages(web: Web, actions: list[dict], *, update: bool = False) -> None:
+    """Creates the pages that do not exist; replaces the content of our pages whose version changed only with
+    `update` (PATCH …/description/ with an empty description_binary: not verified live against a page's
+    collaborative document, so the first update is a single-page canary checked in the UI)."""
     for action in actions:
+        if action["status"] == "update" and not update:
+            action["status"] = "update held (pass --update)"
+            continue
         if action["status"] == "create":
             action["id"] = web.call("POST", web.ws(action["path"]),
                                     {"name": action["name"], "description_html": action["html"], "access": 0})["id"]
@@ -270,6 +276,20 @@ def load_pages(directory: Path) -> list[dict]:
             for entry in index]
 
 
+def url_refusal(url: str) -> str | None:
+    """None for https on the configured Plane host (no credentials, path, query or other port in the URL); the
+    password is posted there. A loopback http address only for the offline tests (PLANE_WEB_LOOPBACK_TEST=1)."""
+    parts = urllib.parse.urlparse(url)
+    host = urllib.parse.urlparse(URL).hostname
+    if os.environ.get("PLANE_WEB_LOOPBACK_TEST") == "1" and parts.scheme == "http" and parts.hostname == "127.0.0.1" \
+            and parts.path in ("", "/") and not parts.username:
+        return None
+    if parts.scheme != "https" or parts.hostname != host or parts.port not in (None, 443) or parts.username \
+            or parts.password is not None or parts.path not in ("", "/") or parts.query or parts.fragment:
+        return f"--url {url!r}: only https://{host} (the automation account's password is sent there)"
+    return None
+
+
 def main(argv: list[str] | None = None, opener=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("what", choices=("views", "pages"))
@@ -277,11 +297,20 @@ def main(argv: list[str] | None = None, opener=None) -> int:
     ap.add_argument("--remove", action="store_true", help="views only: delete the views this module created")
     ap.add_argument("--pages", type=Path, default=ROOT / ".local/plane-pages", help="scripts/plane-pages.py's output")
     ap.add_argument("--views", type=Path, default=plane_views.PATH)
-    ap.add_argument("--url", default=URL)
+    ap.add_argument("--url", default=URL, help=f"only https://{urllib.parse.urlparse(URL).hostname} (the password is sent there)")
+    ap.add_argument("--only", action="append", default=[], metavar="PROJECT/KEY",
+                    help="pages: only these (the single-page canary of the first live apply)")
+    ap.add_argument("--update", action="store_true", help="pages: also replace the content of our changed pages")
     ap.add_argument("--workspace", default=WORKSPACE)
     args = ap.parse_args(argv)
     if args.remove and args.what != "views":
         ap.error("--remove is for views; pages are never deleted")
+    if (args.only or args.update) and args.what != "pages":
+        ap.error("--only and --update are for pages")
+    refusal = url_refusal(args.url)
+    if refusal:
+        print(f"plane_web: refused: {refusal}", file=sys.stderr)
+        return 2
     web = Web(args.url, args.workspace, opener)
     try:
         config = plane_projects.load()
@@ -292,9 +321,14 @@ def main(argv: list[str] | None = None, opener=None) -> int:
             if args.apply:
                 apply_views(web, actions)
         else:
+            if args.only:
+                unknown = sorted(set(args.only) - {f"{p['project']}/{p['key']}" for p in source})
+                if unknown:
+                    raise ValueError(f"--only: no generated page {', '.join(unknown)}")
+                source = [p for p in source if f"{p['project']}/{p['key']}" in args.only]
             actions = plan_pages(web, source)
             if args.apply:
-                apply_pages(web, actions)
+                apply_pages(web, actions, update=args.update)
     except Refused as error:
         print(f"plane_web: refused: {error}", file=sys.stderr)
         return 2
