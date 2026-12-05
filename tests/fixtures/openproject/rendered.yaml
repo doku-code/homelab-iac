@@ -1,0 +1,1248 @@
+# Chart openproject as `make openproject-render` renders it with services/openproject/values.yaml (TASK-092).
+# Generated, never edited by hand. Values of the chart's Secrets left out (key names kept).
+# chart: openproject 15.0.0 https://charts.openproject.org
+# values.yaml sha256: 8d78f147e5d037d27d97b00768e1c5a48370f21502fc2d9765bb3558efd9bbe3
+# image: docker.io/openproject/openproject:18.0.1-slim@sha256:8dc8ce665d08be13f30b9949aba683773941cffc3740e6edbd2da03252e3f3b3
+# image: docker.io/postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+# image: docker.io/memcached:1.6.45-alpine@sha256:084fb554292d1447bc2c68b80c2331b98834514f56c866bc21a61be3c2ee376d
+---
+apiVersion: v1
+data: null
+kind: Secret
+metadata:
+  labels:
+    app.kubernetes.io/component: openproject
+    app.kubernetes.io/instance: openproject
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: openproject
+    app.kubernetes.io/version: 18.0.0
+    helm.sh/chart: openproject-15.0.0
+  name: openproject-core
+  namespace: openproject
+stringData:
+  DATABASE_HOST: ''
+  DATABASE_PORT: ''
+  DATABASE_URL: ''
+  OPENPROJECT_DB_SSLMODE: ''
+  OPENPROJECT_HOST__NAME: ''
+  OPENPROJECT_HSTS: ''
+  OPENPROJECT_HTTPS: ''
+  OPENPROJECT_RAILS__CACHE__STORE: ''
+  OPENPROJECT_RAILS__RELATIVE__URL__ROOT: ''
+  OPENPROJECT_SEED_ADMIN_USER_MAIL: ''
+  OPENPROJECT_SEED_ADMIN_USER_NAME: ''
+  OPENPROJECT_SEED_ADMIN_USER_PASSWORD: ''
+  OPENPROJECT_SEED_ADMIN_USER_PASSWORD_RESET: ''
+  POSTGRES_STATEMENT_TIMEOUT: ''
+---
+apiVersion: v1
+data: null
+kind: Secret
+metadata:
+  labels:
+    app.kubernetes.io/component: openproject
+    app.kubernetes.io/instance: openproject
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: openproject
+    app.kubernetes.io/version: 18.0.0
+    helm.sh/chart: openproject-15.0.0
+  name: openproject-environment
+  namespace: openproject
+stringData:
+  OPENPROJECT_LOGIN__REQUIRED: ''
+  OPENPROJECT_REMOTE__STORAGE__DOWNLOAD__HOST: ''
+  OPENPROJECT_REMOTE__STORAGE__UPLOAD__HOST: ''
+  OPENPROJECT_SELF__REGISTRATION: ''
+  OPENPROJECT_SKIP_OPTIONAL_MIGRATIONS: ''
+---
+apiVersion: v1
+data: null
+kind: Secret
+metadata:
+  labels:
+    app.kubernetes.io/component: memcached
+    app.kubernetes.io/instance: openproject
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: openproject
+    app.kubernetes.io/version: 18.0.0
+    helm.sh/chart: openproject-15.0.0
+  name: openproject-memcached
+  namespace: openproject
+stringData:
+  OPENPROJECT_CACHE__MEMCACHE__SERVER: ''
+---
+apiVersion: v1
+data: null
+kind: Secret
+metadata:
+  labels:
+    app.kubernetes.io/component: s3
+    app.kubernetes.io/instance: openproject
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: openproject
+    app.kubernetes.io/version: 18.0.0
+    helm.sh/chart: openproject-15.0.0
+  name: openproject-s3
+  namespace: openproject
+stringData:
+  OPENPROJECT_ATTACHMENTS__STORAGE: ''
+  OPENPROJECT_DIRECT__UPLOADS: ''
+  OPENPROJECT_FOG_CREDENTIALS_AWS__SIGNATURE__VERSION: ''
+  OPENPROJECT_FOG_CREDENTIALS_ENABLE__SIGNATURE__V4__STREAMING: ''
+  OPENPROJECT_FOG_CREDENTIALS_ENDPOINT: ''
+  OPENPROJECT_FOG_CREDENTIALS_HOST: ''
+  OPENPROJECT_FOG_CREDENTIALS_PATH__STYLE: ''
+  OPENPROJECT_FOG_CREDENTIALS_PORT: ''
+  OPENPROJECT_FOG_CREDENTIALS_PROVIDER: ''
+  OPENPROJECT_FOG_CREDENTIALS_REGION: ''
+  OPENPROJECT_FOG_CREDENTIALS_USE__IAM__PROFILE: ''
+  OPENPROJECT_FOG_DIRECTORY: ''
+---
+apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    app.kubernetes.io/instance: openproject
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: openproject
+    app.kubernetes.io/version: 18.0.0
+    helm.sh/chart: openproject-15.0.0
+  name: openproject-cache
+  namespace: openproject
+spec:
+  ports:
+  - name: memcached
+    port: 11211
+    protocol: TCP
+    targetPort: memcached
+  selector:
+    app.kubernetes.io/instance: openproject
+    app.kubernetes.io/name: openproject
+    openproject/process: cache
+  type: ClusterIP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    app.kubernetes.io/component: openproject
+    app.kubernetes.io/instance: openproject
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: openproject
+    app.kubernetes.io/version: 18.0.0
+    helm.sh/chart: openproject-15.0.0
+  name: openproject
+  namespace: openproject
+spec:
+  ports:
+  - name: http
+    port: 8080
+    protocol: TCP
+    targetPort: http
+  selector:
+    app.kubernetes.io/instance: openproject
+    app.kubernetes.io/name: openproject
+    openproject/process: web
+  type: ClusterIP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app.kubernetes.io/component: cron
+    app.kubernetes.io/instance: openproject
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: openproject
+    app.kubernetes.io/version: 18.0.0
+    helm.sh/chart: openproject-15.0.0
+    openproject/process: cron
+  name: openproject-cron
+  namespace: openproject
+spec:
+  replicas: 0
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: openproject
+      app.kubernetes.io/name: openproject
+      openproject/process: cron
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      annotations:
+        checksum/env-core: be1771e6307f460e1a1c6c18f1e564ab406aa0c2d94096a93cd4ab9052b41775
+        checksum/env-cron-environment: 01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b
+        checksum/env-environment: 6a33e26e2b14861eefcc561bea276f70e00637aed9a55ddae44edacefd729f96
+        checksum/env-memcached: 2f009fa3ec8d293f02d18a92ffc09ec9b4b0529cd11ddd1c00e61067d00145f8
+        checksum/env-oidc: 01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b
+        checksum/env-s3: ac4bce2ae04c12cfe30059b89e56614a8f3611f90e7ff4b631910aa8f61c1200
+      labels:
+        app.kubernetes.io/component: cron
+        app.kubernetes.io/instance: openproject
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/name: openproject
+        app.kubernetes.io/version: 18.0.0
+        helm.sh/chart: openproject-15.0.0
+        openproject/process: cron
+    spec:
+      containers:
+      - args:
+        - bash
+        - /app/docker/prod/cron
+        env:
+        - name: TMPDIR
+          value: /tmp/ruby
+        - name: OPENPROJECT_DB_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              key: password
+              name: openproject-database
+        - name: PGPASSWORD
+          valueFrom:
+            secretKeyRef:
+              key: password
+              name: openproject-database
+        - name: SECRET_KEY_BASE
+          valueFrom:
+            secretKeyRef:
+              key: secret-key-base
+              name: openproject-secret-key-base
+        envFrom:
+        - secretRef:
+            name: openproject-core
+        - secretRef:
+            name: openproject-s3
+        - secretRef:
+            name: openproject-s3-credentials
+        - secretRef:
+            name: openproject-memcached
+        - secretRef:
+            name: openproject-environment
+        - secretRef:
+            name: openproject-seed-admin
+        - secretRef:
+            name: openproject-cron-environment
+        image: docker.io/openproject/openproject:18.0.1-slim@sha256:8dc8ce665d08be13f30b9949aba683773941cffc3740e6edbd2da03252e3f3b3
+        imagePullPolicy: IfNotPresent
+        livenessProbe:
+          exec:
+            command:
+            - bash
+            - -c
+            - kill -0 1
+          failureThreshold: 3
+          initialDelaySeconds: 120
+          periodSeconds: 15
+          successThreshold: 1
+          timeoutSeconds: 5
+        name: cron
+        readinessProbe:
+          exec:
+            command:
+            - bash
+            - -c
+            - kill -0 1
+          failureThreshold: 3
+          initialDelaySeconds: 0
+          periodSeconds: 10
+          successThreshold: 1
+          timeoutSeconds: 5
+        resources:
+          limits:
+            cpu: '1'
+            memory: 1Gi
+          requests:
+            cpu: 250m
+            memory: 256Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          readOnlyRootFilesystem: true
+          runAsGroup: 1000
+          runAsNonRoot: true
+          runAsUser: 1000
+          seccompProfile:
+            type: RuntimeDefault
+        volumeMounts:
+        - mountPath: /tmp
+          name: tmp
+        - mountPath: /app/tmp
+          name: app-tmp
+      initContainers:
+      - command:
+        - sh
+        - -c
+        - mkdir -p /tmp/ruby && chmod 1777 /tmp/ruby
+        image: docker.io/openproject/openproject:18.0.1-slim@sha256:8dc8ce665d08be13f30b9949aba683773941cffc3740e6edbd2da03252e3f3b3
+        imagePullPolicy: IfNotPresent
+        name: prepare-tmpdir
+        resources:
+          limits:
+            memory: 1Gi
+          requests:
+            cpu: 50m
+            memory: 512Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          readOnlyRootFilesystem: true
+          runAsGroup: 1000
+          runAsNonRoot: true
+          runAsUser: 1000
+          seccompProfile:
+            type: RuntimeDefault
+        volumeMounts:
+        - mountPath: /tmp
+          name: tmp
+        - mountPath: /app/tmp
+          name: app-tmp
+      - args:
+        - bash
+        - /app/docker/prod/wait-for-db
+        env:
+        - name: TMPDIR
+          value: /tmp/ruby
+        - name: OPENPROJECT_DB_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              key: password
+              name: openproject-database
+        - name: PGPASSWORD
+          valueFrom:
+            secretKeyRef:
+              key: password
+              name: openproject-database
+        - name: SECRET_KEY_BASE
+          valueFrom:
+            secretKeyRef:
+              key: secret-key-base
+              name: openproject-secret-key-base
+        envFrom:
+        - secretRef:
+            name: openproject-core
+        - secretRef:
+            name: openproject-s3
+        - secretRef:
+            name: openproject-s3-credentials
+        - secretRef:
+            name: openproject-memcached
+        - secretRef:
+            name: openproject-environment
+        - secretRef:
+            name: openproject-seed-admin
+        - secretRef:
+            name: openproject-cron-environment
+        image: docker.io/openproject/openproject:18.0.1-slim@sha256:8dc8ce665d08be13f30b9949aba683773941cffc3740e6edbd2da03252e3f3b3
+        imagePullPolicy: IfNotPresent
+        name: wait-for-db
+        resources:
+          limits:
+            memory: 1Gi
+          requests:
+            cpu: 50m
+            memory: 512Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          readOnlyRootFilesystem: true
+          runAsGroup: 1000
+          runAsNonRoot: true
+          runAsUser: 1000
+          seccompProfile:
+            type: RuntimeDefault
+        volumeMounts:
+        - mountPath: /tmp
+          name: tmp
+        - mountPath: /app/tmp
+          name: app-tmp
+      securityContext:
+        fsGroup: 1000
+      serviceAccountName: openproject
+      volumes:
+      - ephemeral:
+          volumeClaimTemplate:
+            metadata:
+              creationTimestamp: null
+            spec:
+              accessModes:
+              - ReadWriteOnce
+              resources:
+                requests:
+                  storage: 1Gi
+              storageClassName: local-path
+        name: tmp
+      - ephemeral:
+          volumeClaimTemplate:
+            metadata:
+              creationTimestamp: null
+            spec:
+              accessModes:
+              - ReadWriteOnce
+              resources:
+                requests:
+                  storage: 1Gi
+              storageClassName: local-path
+        name: app-tmp
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app.kubernetes.io/instance: openproject
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: openproject
+    app.kubernetes.io/version: 18.0.0
+    helm.sh/chart: openproject-15.0.0
+  name: openproject-cache
+  namespace: openproject
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: openproject
+      app.kubernetes.io/name: openproject
+      openproject/process: cache
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/instance: openproject
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/name: openproject
+        app.kubernetes.io/version: 18.0.0
+        helm.sh/chart: openproject-15.0.0
+        openproject/process: cache
+    spec:
+      automountServiceAccountToken: false
+      containers:
+      - args:
+        - memcached
+        - -m
+        - '64'
+        - -U
+        - '0'
+        image: docker.io/memcached:1.6.45-alpine@sha256:084fb554292d1447bc2c68b80c2331b98834514f56c866bc21a61be3c2ee376d
+        imagePullPolicy: IfNotPresent
+        livenessProbe:
+          failureThreshold: 3
+          initialDelaySeconds: 120
+          periodSeconds: 15
+          successThreshold: 1
+          tcpSocket:
+            port: memcached
+          timeoutSeconds: 5
+        name: memcached
+        ports:
+        - containerPort: 11211
+          name: memcached
+          protocol: TCP
+        readinessProbe:
+          failureThreshold: 3
+          initialDelaySeconds: 0
+          periodSeconds: 10
+          successThreshold: 1
+          tcpSocket:
+            port: memcached
+          timeoutSeconds: 5
+        resources:
+          limits:
+            memory: 128Mi
+          requests:
+            cpu: 10m
+            memory: 96Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          readOnlyRootFilesystem: true
+          runAsGroup: 11211
+          runAsNonRoot: true
+          runAsUser: 11211
+          seccompProfile:
+            type: RuntimeDefault
+      securityContext:
+        fsGroup: 1000
+      serviceAccountName: default
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app.kubernetes.io/component: web
+    app.kubernetes.io/instance: openproject
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: openproject
+    app.kubernetes.io/version: 18.0.0
+    helm.sh/chart: openproject-15.0.0
+    openproject/process: web
+  name: openproject-web
+  namespace: openproject
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: openproject
+      app.kubernetes.io/name: openproject
+      openproject/process: web
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      annotations:
+        checksum/env-core: be1771e6307f460e1a1c6c18f1e564ab406aa0c2d94096a93cd4ab9052b41775
+        checksum/env-environment: 6a33e26e2b14861eefcc561bea276f70e00637aed9a55ddae44edacefd729f96
+        checksum/env-memcached: 2f009fa3ec8d293f02d18a92ffc09ec9b4b0529cd11ddd1c00e61067d00145f8
+        checksum/env-oidc: 01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b
+        checksum/env-s3: ac4bce2ae04c12cfe30059b89e56614a8f3611f90e7ff4b631910aa8f61c1200
+      labels:
+        app.kubernetes.io/component: web
+        app.kubernetes.io/instance: openproject
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/name: openproject
+        app.kubernetes.io/version: 18.0.0
+        helm.sh/chart: openproject-15.0.0
+        openproject/process: web
+    spec:
+      containers:
+      - args:
+        - /app/docker/prod/web
+        env:
+        - name: TMPDIR
+          value: /tmp/ruby
+        - name: OPENPROJECT_DB_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              key: password
+              name: openproject-database
+        - name: PGPASSWORD
+          valueFrom:
+            secretKeyRef:
+              key: password
+              name: openproject-database
+        - name: SECRET_KEY_BASE
+          valueFrom:
+            secretKeyRef:
+              key: secret-key-base
+              name: openproject-secret-key-base
+        envFrom:
+        - secretRef:
+            name: openproject-core
+        - secretRef:
+            name: openproject-s3
+        - secretRef:
+            name: openproject-s3-credentials
+        - secretRef:
+            name: openproject-memcached
+        - secretRef:
+            name: openproject-environment
+        - secretRef:
+            name: openproject-seed-admin
+        image: docker.io/openproject/openproject:18.0.1-slim@sha256:8dc8ce665d08be13f30b9949aba683773941cffc3740e6edbd2da03252e3f3b3
+        imagePullPolicy: IfNotPresent
+        livenessProbe:
+          failureThreshold: 3
+          httpGet:
+            httpHeaders:
+            - name: Host
+              value: localhost
+            path: /health_checks/default
+            port: 8080
+          initialDelaySeconds: 120
+          periodSeconds: 15
+          successThreshold: 1
+          timeoutSeconds: 5
+        name: openproject
+        ports:
+        - containerPort: 8080
+          name: http
+          protocol: TCP
+        readinessProbe:
+          failureThreshold: 3
+          httpGet:
+            httpHeaders:
+            - name: Host
+              value: localhost
+            path: /health_checks/default
+            port: 8080
+          initialDelaySeconds: 0
+          periodSeconds: 10
+          successThreshold: 1
+          timeoutSeconds: 5
+        resources:
+          limits:
+            cpu: '2'
+            memory: 3Gi
+          requests:
+            cpu: 250m
+            memory: 1536Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          readOnlyRootFilesystem: true
+          runAsGroup: 1000
+          runAsNonRoot: true
+          runAsUser: 1000
+          seccompProfile:
+            type: RuntimeDefault
+        startupProbe:
+          failureThreshold: 10
+          httpGet:
+            httpHeaders:
+            - name: Host
+              value: localhost
+            path: /health_checks/default
+            port: 8080
+          initialDelaySeconds: 60
+          periodSeconds: 15
+          successThreshold: 1
+          timeoutSeconds: 5
+        volumeMounts:
+        - mountPath: /tmp
+          name: tmp
+        - mountPath: /app/tmp
+          name: app-tmp
+      initContainers:
+      - command:
+        - sh
+        - -c
+        - mkdir -p /tmp/ruby && chmod 1777 /tmp/ruby
+        image: docker.io/openproject/openproject:18.0.1-slim@sha256:8dc8ce665d08be13f30b9949aba683773941cffc3740e6edbd2da03252e3f3b3
+        imagePullPolicy: IfNotPresent
+        name: prepare-tmpdir
+        resources:
+          limits:
+            memory: 1Gi
+          requests:
+            cpu: 50m
+            memory: 512Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          readOnlyRootFilesystem: true
+          runAsGroup: 1000
+          runAsNonRoot: true
+          runAsUser: 1000
+          seccompProfile:
+            type: RuntimeDefault
+        volumeMounts:
+        - mountPath: /tmp
+          name: tmp
+        - mountPath: /app/tmp
+          name: app-tmp
+      - args:
+        - /app/docker/prod/wait-for-db
+        env:
+        - name: TMPDIR
+          value: /tmp/ruby
+        - name: OPENPROJECT_DB_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              key: password
+              name: openproject-database
+        - name: PGPASSWORD
+          valueFrom:
+            secretKeyRef:
+              key: password
+              name: openproject-database
+        - name: SECRET_KEY_BASE
+          valueFrom:
+            secretKeyRef:
+              key: secret-key-base
+              name: openproject-secret-key-base
+        envFrom:
+        - secretRef:
+            name: openproject-core
+        - secretRef:
+            name: openproject-s3
+        - secretRef:
+            name: openproject-s3-credentials
+        - secretRef:
+            name: openproject-memcached
+        - secretRef:
+            name: openproject-environment
+        - secretRef:
+            name: openproject-seed-admin
+        image: docker.io/openproject/openproject:18.0.1-slim@sha256:8dc8ce665d08be13f30b9949aba683773941cffc3740e6edbd2da03252e3f3b3
+        imagePullPolicy: IfNotPresent
+        name: wait-for-db
+        resources:
+          limits:
+            memory: 1Gi
+          requests:
+            cpu: 50m
+            memory: 512Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          readOnlyRootFilesystem: true
+          runAsGroup: 1000
+          runAsNonRoot: true
+          runAsUser: 1000
+          seccompProfile:
+            type: RuntimeDefault
+        volumeMounts:
+        - mountPath: /tmp
+          name: tmp
+        - mountPath: /app/tmp
+          name: app-tmp
+      securityContext:
+        fsGroup: 1000
+      serviceAccountName: openproject
+      volumes:
+      - ephemeral:
+          volumeClaimTemplate:
+            metadata:
+              creationTimestamp: null
+            spec:
+              accessModes:
+              - ReadWriteOnce
+              resources:
+                requests:
+                  storage: 1Gi
+              storageClassName: local-path
+        name: tmp
+      - ephemeral:
+          volumeClaimTemplate:
+            metadata:
+              creationTimestamp: null
+            spec:
+              accessModes:
+              - ReadWriteOnce
+              resources:
+                requests:
+                  storage: 1Gi
+              storageClassName: local-path
+        name: app-tmp
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app.kubernetes.io/component: worker-default
+    app.kubernetes.io/instance: openproject
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: openproject
+    app.kubernetes.io/version: 18.0.0
+    helm.sh/chart: openproject-15.0.0
+    openproject/process: worker-default
+  name: openproject-worker-default
+  namespace: openproject
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: openproject
+      app.kubernetes.io/name: openproject
+      openproject/process: worker-default
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      annotations:
+        checksum/env-core: be1771e6307f460e1a1c6c18f1e564ab406aa0c2d94096a93cd4ab9052b41775
+        checksum/env-environment: 6a33e26e2b14861eefcc561bea276f70e00637aed9a55ddae44edacefd729f96
+        checksum/env-memcached: 2f009fa3ec8d293f02d18a92ffc09ec9b4b0529cd11ddd1c00e61067d00145f8
+        checksum/env-oidc: 01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b
+        checksum/env-s3: ac4bce2ae04c12cfe30059b89e56614a8f3611f90e7ff4b631910aa8f61c1200
+      labels:
+        app.kubernetes.io/component: worker-default
+        app.kubernetes.io/instance: openproject
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/name: openproject
+        app.kubernetes.io/version: 18.0.0
+        helm.sh/chart: openproject-15.0.0
+        openproject/process: worker-default
+    spec:
+      containers:
+      - args:
+        - bash
+        - /app/docker/prod/worker
+        env:
+        - name: TMPDIR
+          value: /tmp/ruby
+        - name: OPENPROJECT_DB_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              key: password
+              name: openproject-database
+        - name: PGPASSWORD
+          valueFrom:
+            secretKeyRef:
+              key: password
+              name: openproject-database
+        - name: SECRET_KEY_BASE
+          valueFrom:
+            secretKeyRef:
+              key: secret-key-base
+              name: openproject-secret-key-base
+        - name: OPENPROJECT_GOOD_JOB_QUEUES
+          value: ''
+        - name: OPENPROJECT_GOOD_JOB_SHUTDOWN_TIMEOUT
+          value: '60'
+        - name: OPENPROJECT_GOOD_JOB_MAX_THREADS
+          value: '4'
+        - name: RAILS_MAX_THREADS
+          value: '7'
+        - name: GOOD_JOB_PROBE_PORT
+          value: '7001'
+        envFrom:
+        - secretRef:
+            name: openproject-core
+        - secretRef:
+            name: openproject-s3
+        - secretRef:
+            name: openproject-s3-credentials
+        - secretRef:
+            name: openproject-memcached
+        - secretRef:
+            name: openproject-environment
+        - secretRef:
+            name: openproject-seed-admin
+        image: docker.io/openproject/openproject:18.0.1-slim@sha256:8dc8ce665d08be13f30b9949aba683773941cffc3740e6edbd2da03252e3f3b3
+        imagePullPolicy: IfNotPresent
+        livenessProbe:
+          failureThreshold: 3
+          httpGet:
+            path: /status/connected
+            port: 7001
+          initialDelaySeconds: 120
+          periodSeconds: 15
+          successThreshold: 1
+          timeoutSeconds: 5
+        name: openproject
+        readinessProbe:
+          failureThreshold: 3
+          httpGet:
+            path: /status
+            port: 7001
+          initialDelaySeconds: 0
+          periodSeconds: 10
+          successThreshold: 1
+          timeoutSeconds: 5
+        resources:
+          limits:
+            cpu: '1'
+            memory: 2Gi
+          requests:
+            cpu: 100m
+            memory: 768Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          readOnlyRootFilesystem: true
+          runAsGroup: 1000
+          runAsNonRoot: true
+          runAsUser: 1000
+          seccompProfile:
+            type: RuntimeDefault
+        volumeMounts:
+        - mountPath: /tmp
+          name: tmp
+        - mountPath: /app/tmp
+          name: app-tmp
+      initContainers:
+      - command:
+        - sh
+        - -c
+        - mkdir -p /tmp/ruby && chmod 1777 /tmp/ruby
+        image: docker.io/openproject/openproject:18.0.1-slim@sha256:8dc8ce665d08be13f30b9949aba683773941cffc3740e6edbd2da03252e3f3b3
+        imagePullPolicy: IfNotPresent
+        name: prepare-tmpdir
+        resources:
+          limits:
+            memory: 1Gi
+          requests:
+            cpu: 50m
+            memory: 512Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          readOnlyRootFilesystem: true
+          runAsGroup: 1000
+          runAsNonRoot: true
+          runAsUser: 1000
+          seccompProfile:
+            type: RuntimeDefault
+        volumeMounts:
+        - mountPath: /tmp
+          name: tmp
+        - mountPath: /app/tmp
+          name: app-tmp
+      - args:
+        - bash
+        - /app/docker/prod/wait-for-db
+        env:
+        - name: TMPDIR
+          value: /tmp/ruby
+        - name: OPENPROJECT_DB_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              key: password
+              name: openproject-database
+        - name: PGPASSWORD
+          valueFrom:
+            secretKeyRef:
+              key: password
+              name: openproject-database
+        - name: SECRET_KEY_BASE
+          valueFrom:
+            secretKeyRef:
+              key: secret-key-base
+              name: openproject-secret-key-base
+        envFrom:
+        - secretRef:
+            name: openproject-core
+        - secretRef:
+            name: openproject-s3
+        - secretRef:
+            name: openproject-s3-credentials
+        - secretRef:
+            name: openproject-memcached
+        - secretRef:
+            name: openproject-environment
+        - secretRef:
+            name: openproject-seed-admin
+        image: docker.io/openproject/openproject:18.0.1-slim@sha256:8dc8ce665d08be13f30b9949aba683773941cffc3740e6edbd2da03252e3f3b3
+        imagePullPolicy: IfNotPresent
+        name: wait-for-db
+        resources:
+          limits:
+            memory: 1Gi
+          requests:
+            cpu: 50m
+            memory: 512Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          readOnlyRootFilesystem: true
+          runAsGroup: 1000
+          runAsNonRoot: true
+          runAsUser: 1000
+          seccompProfile:
+            type: RuntimeDefault
+        volumeMounts:
+        - mountPath: /tmp
+          name: tmp
+        - mountPath: /app/tmp
+          name: app-tmp
+      securityContext:
+        fsGroup: 1000
+      serviceAccountName: openproject
+      terminationGracePeriodSeconds: 90
+      volumes:
+      - ephemeral:
+          volumeClaimTemplate:
+            metadata:
+              creationTimestamp: null
+            spec:
+              accessModes:
+              - ReadWriteOnce
+              resources:
+                requests:
+                  storage: 1Gi
+              storageClassName: local-path
+        name: tmp
+      - ephemeral:
+          volumeClaimTemplate:
+            metadata:
+              creationTimestamp: null
+            spec:
+              accessModes:
+              - ReadWriteOnce
+              resources:
+                requests:
+                  storage: 1Gi
+              storageClassName: local-path
+        name: app-tmp
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+  labels:
+    app.kubernetes.io/component: seeder
+    app.kubernetes.io/instance: openproject
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: openproject
+    app.kubernetes.io/version: 18.0.0
+    helm.sh/chart: openproject-15.0.0
+  name: openproject-seeder-1
+  namespace: openproject
+spec:
+  template:
+    metadata:
+      annotations:
+        argocd.argoproj.io/hook: Sync
+        argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+      labels:
+        app.kubernetes.io/component: seeder
+        app.kubernetes.io/instance: openproject
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/name: openproject
+        app.kubernetes.io/version: 18.0.0
+        helm.sh/chart: openproject-15.0.0
+        openproject/process: seeder
+    spec:
+      containers:
+      - args:
+        - bash
+        - /app/docker/prod/seeder
+        - --skip-migrate
+        env:
+        - name: TMPDIR
+          value: /tmp/ruby
+        - name: OPENPROJECT_DB_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              key: password
+              name: openproject-database
+        - name: PGPASSWORD
+          valueFrom:
+            secretKeyRef:
+              key: password
+              name: openproject-database
+        - name: SECRET_KEY_BASE
+          valueFrom:
+            secretKeyRef:
+              key: secret-key-base
+              name: openproject-secret-key-base
+        envFrom:
+        - secretRef:
+            name: openproject-core
+        - secretRef:
+            name: openproject-s3
+        - secretRef:
+            name: openproject-s3-credentials
+        - secretRef:
+            name: openproject-memcached
+        - secretRef:
+            name: openproject-environment
+        - secretRef:
+            name: openproject-seed-admin
+        image: docker.io/openproject/openproject:18.0.1-slim@sha256:8dc8ce665d08be13f30b9949aba683773941cffc3740e6edbd2da03252e3f3b3
+        imagePullPolicy: IfNotPresent
+        name: seeder
+        resources:
+          limits:
+            memory: 1Gi
+          requests:
+            cpu: 100m
+            memory: 512Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          readOnlyRootFilesystem: true
+          runAsGroup: 1000
+          runAsNonRoot: true
+          runAsUser: 1000
+          seccompProfile:
+            type: RuntimeDefault
+        volumeMounts:
+        - mountPath: /tmp
+          name: tmp
+        - mountPath: /app/tmp
+          name: app-tmp
+      initContainers:
+      - command:
+        - sh
+        - -c
+        - mkdir -p /tmp/ruby && chmod 1777 /tmp/ruby
+        image: docker.io/openproject/openproject:18.0.1-slim@sha256:8dc8ce665d08be13f30b9949aba683773941cffc3740e6edbd2da03252e3f3b3
+        imagePullPolicy: IfNotPresent
+        name: prepare-tmpdir
+        resources:
+          limits:
+            memory: 1Gi
+          requests:
+            cpu: 50m
+            memory: 512Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          readOnlyRootFilesystem: true
+          runAsGroup: 1000
+          runAsNonRoot: true
+          runAsUser: 1000
+          seccompProfile:
+            type: RuntimeDefault
+        volumeMounts:
+        - mountPath: /tmp
+          name: tmp
+        - mountPath: /app/tmp
+          name: app-tmp
+      - command:
+        - sh
+        - -c
+        - until pg_isready -h $DATABASE_HOST -p $DATABASE_PORT -U openproject; do
+          echo "waiting for database $DATABASE_HOST:$DATABASE_PORT"; sleep 2; done;
+        env:
+        - name: TMPDIR
+          value: /tmp/ruby
+        - name: OPENPROJECT_DB_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              key: password
+              name: openproject-database
+        - name: PGPASSWORD
+          valueFrom:
+            secretKeyRef:
+              key: password
+              name: openproject-database
+        - name: SECRET_KEY_BASE
+          valueFrom:
+            secretKeyRef:
+              key: secret-key-base
+              name: openproject-secret-key-base
+        envFrom:
+        - secretRef:
+            name: openproject-core
+        - secretRef:
+            name: openproject-s3
+        - secretRef:
+            name: openproject-s3-credentials
+        - secretRef:
+            name: openproject-memcached
+        - secretRef:
+            name: openproject-environment
+        - secretRef:
+            name: openproject-seed-admin
+        image: docker.io/postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+        imagePullPolicy: IfNotPresent
+        name: check-db-ready
+        resources:
+          limits:
+            memory: 64Mi
+          requests:
+            cpu: 10m
+            memory: 32Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          readOnlyRootFilesystem: true
+          runAsGroup: 1000
+          runAsNonRoot: true
+          runAsUser: 1000
+          seccompProfile:
+            type: RuntimeDefault
+        volumeMounts:
+        - mountPath: /tmp
+          name: tmp
+        - mountPath: /app/tmp
+          name: app-tmp
+      - args:
+        - bash
+        - /app/docker/prod/migrate
+        env:
+        - name: TMPDIR
+          value: /tmp/ruby
+        - name: OPENPROJECT_DB_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              key: password
+              name: openproject-database
+        - name: PGPASSWORD
+          valueFrom:
+            secretKeyRef:
+              key: password
+              name: openproject-database
+        - name: SECRET_KEY_BASE
+          valueFrom:
+            secretKeyRef:
+              key: secret-key-base
+              name: openproject-secret-key-base
+        envFrom:
+        - secretRef:
+            name: openproject-core
+        - secretRef:
+            name: openproject-s3
+        - secretRef:
+            name: openproject-s3-credentials
+        - secretRef:
+            name: openproject-memcached
+        - secretRef:
+            name: openproject-environment
+        - secretRef:
+            name: openproject-seed-admin
+        image: docker.io/openproject/openproject:18.0.1-slim@sha256:8dc8ce665d08be13f30b9949aba683773941cffc3740e6edbd2da03252e3f3b3
+        imagePullPolicy: IfNotPresent
+        name: migrate
+        resources:
+          limits:
+            memory: 1Gi
+          requests:
+            cpu: 100m
+            memory: 512Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          readOnlyRootFilesystem: true
+          runAsGroup: 1000
+          runAsNonRoot: true
+          runAsUser: 1000
+          seccompProfile:
+            type: RuntimeDefault
+        volumeMounts:
+        - mountPath: /tmp
+          name: tmp
+        - mountPath: /app/tmp
+          name: app-tmp
+      restartPolicy: OnFailure
+      securityContext:
+        fsGroup: 1000
+      serviceAccountName: openproject
+      volumes:
+      - ephemeral:
+          volumeClaimTemplate:
+            metadata:
+              creationTimestamp: null
+            spec:
+              accessModes:
+              - ReadWriteOnce
+              resources:
+                requests:
+                  storage: 1Gi
+              storageClassName: local-path
+        name: tmp
+      - ephemeral:
+          volumeClaimTemplate:
+            metadata:
+              creationTimestamp: null
+            spec:
+              accessModes:
+              - ReadWriteOnce
+              resources:
+                requests:
+                  storage: 1Gi
+              storageClassName: local-path
+        name: app-tmp
+  ttlSecondsAfterFinished: 86400

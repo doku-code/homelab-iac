@@ -9,7 +9,7 @@ created: 2026-12-04
 updated: 2026-12-05
 tags: [architecture, program, sdk, packages, forgejo, renovate, plane, wiki]
 component: program
-related: [ADR-021, ADR-022, GUIDE-engineering-orchestration, GUIDE-plane, GUIDE-agent-worker-rules, GUIDE-wiki, ARCH-platform, M016, M017, M018, M019, M020, M021, M022]
+related: [ADR-021, ADR-022, GUIDE-engineering-orchestration, GUIDE-plane, GUIDE-openproject, GUIDE-agent-worker-rules, GUIDE-wiki, ARCH-platform, M016, M017, M018, M019, M020, M021, M022]
 related_decisions: [ADR-021, ADR-004, ADR-005, ADR-011, ADR-016, ADR-017, ADR-020]
 related_implementations: []
 ---
@@ -74,6 +74,9 @@ flowchart LR
   sandbox repository proves the SDKs need nothing from homelab-iac.
 - **Platform** (`doku-platform`): what the engineering process itself needs (Renovate presets, sandbox).
   Services (Renovate, Plane) are deployed from homelab-iac like every other service (ADR-011).
+  OpenProject Community Edition (`https://openproject.doku-lab.net`, TASK-092) is deployed beside Plane as a candidate
+  project-management tool with an MCP server for agents; Plane stays the operational interface until the operator
+  decides a cutover ([OpenProject guide](../guides/openproject.md)).
 
 ## Projects and collaboration in Plane
 

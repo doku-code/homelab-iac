@@ -49,6 +49,7 @@ spec:
     - https://prometheus-community.github.io/helm-charts
     - https://grafana.github.io/helm-charts
     - https://windmill-labs.github.io/windmill-helm-charts/
+    - https://charts.openproject.org
   destinations:
     - {server: https://kubernetes.default.svc, namespace: netbox}
     - {server: https://kubernetes.default.svc, namespace: headlamp}
@@ -59,6 +60,7 @@ spec:
     - {server: https://kubernetes.default.svc, namespace: wiki}
     - {server: https://kubernetes.default.svc, namespace: plane}
     - {server: https://kubernetes.default.svc, namespace: renovate}
+    - {server: https://kubernetes.default.svc, namespace: openproject}
   clusterResourceWhitelist:
     - {group: "", kind: Namespace}
     - {group: rbac.authorization.k8s.io, kind: ClusterRole}

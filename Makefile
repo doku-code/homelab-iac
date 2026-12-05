@@ -2408,11 +2408,17 @@ ARGOCD_HELM_ARGS := argocd argo-cd --repo $(ARGOCD_REPO) --version $(ARGOCD_CHAR
 # Waits until the named application is in sync with Git and healthy.
 ARGOCD_WAIT = kubectl --context doku-lab -n argocd wait --timeout=900s --for=jsonpath='{.status.sync.status}'=Synced application/$(1) && kubectl --context doku-lab -n argocd wait --timeout=900s --for=jsonpath='{.status.health.status}'=Healthy application/$(1)
 
-.PHONY: argocd-check argocd-deploy argocd-password
+.PHONY: argocd-check argocd-deploy argocd-access argocd-password
 
 # Offline: renders the pinned chart with our values and checks route, project and applications (needs the chart download).
 argocd-check:
 	$(VENV)/bin/python tests/argocd.py
+
+# Applies only services/argocd/access.yaml (the projects: which repositories and namespaces each may use, and Argo CD's
+# route), without upgrading Argo CD: needed before an application that uses a new chart repository or namespace.
+argocd-access:
+	@test "$(ARGOCD_ACCESS_APPROVED)" = yes || (echo "Approve applying services/argocd/access.yaml with ARGOCD_ACCESS_APPROVED=yes" >&2; exit 1)
+	kubectl --context doku-lab apply -f services/argocd/access.yaml
 
 # Argo CD generates its own keys and the first admin password (see argocd-password). The only input is the
 # client secret of the single sign-on (ADR-017), written as the Secret `argocd-sso` that oidc.config refers to:
@@ -2780,6 +2786,90 @@ plane-objects-secrets-check:
 # The mirror's scripts are copies under services/plane/mirror (kustomize reads only below services/plane).
 plane-objects-mirror-files:
 	cp scripts/plane-objects.py scripts/garage-selftest.py services/plane/mirror/
+
+# ─────────────────────────────────────────────
+# OpenProject Community Edition (TASK-092): project and work management on k3s (services/openproject), official chart
+# `openproject`, shared PostgreSQL, attachments on Garage, the chart's memcached. Installed and kept in sync by Argo CD
+# (services/argocd/apps/openproject.yaml pins the chart). Local accounts only: single sign-on is an Enterprise feature
+# of OpenProject (exception to ADR-017, docs/guides/openproject.md). Order of a first installation (the guide's
+# "Deployment"): openproject-check, openproject-secrets-init, postgresql-configure, garage-buckets-apply, dns-apply,
+# argocd-access, openproject-deploy; then homepage-deploy, observability-agents (probe), observability-configure (alerts).
+# ─────────────────────────────────────────────
+
+OPENPROJECT_CHART_VERSION := 15.0.0
+OPENPROJECT_REPO := https://charts.openproject.org
+OPENPROJECT_URL := https://openproject.doku-lab.net
+# Store paths: /openproject (secret key base, administrator's password, the Garage key written by garage-buckets-apply)
+# and /postgresql (the database role's password).
+OPENPROJECT_SECRET_INPUTS := OPENPROJECT_SECRET_KEY_BASE OPENPROJECT_ADMIN_PASSWORD PG_APP_OPENPROJECT_PASSWORD \
+  OPENPROJECT_ATTACHMENTS_ACCESS_KEY_ID OPENPROJECT_ATTACHMENTS_SECRET_ACCESS_KEY
+
+.PHONY: openproject-check openproject-render openproject-secrets-init openproject-secrets openproject-deploy openproject-status
+
+# Offline: checks pins, values, route, secrets wiring and the Make targets; renders the pinned chart where helm and
+# the chart download are available (a SKIPPED line otherwise); runs openproject-secrets against a stand-in kubectl.
+openproject-check:
+	$(VENV)/bin/python tests/openproject.py
+
+# Rewrites tests/fixtures/openproject/rendered.yaml: the pinned chart rendered by helm with services/openproject/values.yaml
+# (downloads the chart, reaches no cluster). Run after changing the values or the chart pin, then commit the result.
+openproject-render:
+	$(VENV)/bin/python tests/openproject.py --write-fixture
+
+# Generates the values the store does not hold yet (never replaces one, never prints one). The administrator's
+# password follows OpenProject's default rules (upper, lower, digit, special: --mixed). The Garage key is not
+# generated here: garage-buckets-apply creates it and writes it to /openproject.
+openproject-secrets-init:
+	@test "$(OPENPROJECT_SECRETS_INIT_APPROVED)" = yes || (echo "Approve the creation of the missing OpenProject secrets with OPENPROJECT_SECRETS_INIT_APPROVED=yes" >&2; exit 1)
+	scripts/ensure-secrets.py /postgresql PG_APP_OPENPROJECT_PASSWORD
+	scripts/ensure-secrets.py /openproject OPENPROJECT_SECRET_KEY_BASE
+	scripts/ensure-secrets.py --mixed /openproject OPENPROJECT_ADMIN_PASSWORD
+
+# Writes the four Secrets services/openproject/values.yaml names, from the environment only; values never on a command
+# line or in the output (printf is a shell builtin; kubectl reads them from a file descriptor). Only the names are printed.
+#   scripts/secrets.py run /openproject /postgresql -- make openproject-secrets OPENPROJECT_SECRETS_APPROVED=yes
+openproject-secrets:
+	@test "$(OPENPROJECT_SECRETS_APPROVED)" = yes || (echo "Approve writing the OpenProject Secrets with OPENPROJECT_SECRETS_APPROVED=yes" >&2; exit 1)
+	@for v in $(OPENPROJECT_SECRET_INPUTS); do test -n "$${!v:-}" || { echo "Set $$v in the environment (store paths /openproject and /postgresql; make openproject-secrets-init and garage-buckets-apply create them)" >&2; exit 1; }; done
+	@safe='^[A-Za-z0-9._~-]+$$'; for v in $(OPENPROJECT_SECRET_INPUTS); do \
+	  [[ "$${!v}" =~ $$safe ]] || { echo "$$v: letters, digits and . _ ~ - only (the generators write such values)" >&2; exit 1; }; done
+	@kubectl --context doku-lab create namespace openproject --dry-run=client -o yaml | kubectl --context doku-lab apply -f - >/dev/null
+	@set -euo pipefail; k="kubectl --context doku-lab -n openproject"; \
+	  $$k create secret generic openproject-secret-key-base --dry-run=client -o yaml \
+	    --from-env-file=<(printf 'secret-key-base=%s\n' "$$OPENPROJECT_SECRET_KEY_BASE") | $$k apply -f - >/dev/null; \
+	  $$k create secret generic openproject-database --dry-run=client -o yaml \
+	    --from-env-file=<(printf 'password=%s\n' "$$PG_APP_OPENPROJECT_PASSWORD") | $$k apply -f - >/dev/null; \
+	  $$k create secret generic openproject-s3-credentials --dry-run=client -o yaml \
+	    --from-env-file=<(printf 'OPENPROJECT_FOG_CREDENTIALS_AWS__ACCESS__KEY__ID=%s\nOPENPROJECT_FOG_CREDENTIALS_AWS__SECRET__ACCESS__KEY=%s\n' \
+	      "$$OPENPROJECT_ATTACHMENTS_ACCESS_KEY_ID" "$$OPENPROJECT_ATTACHMENTS_SECRET_ACCESS_KEY") | $$k apply -f - >/dev/null; \
+	  $$k create secret generic openproject-seed-admin --dry-run=client -o yaml \
+	    --from-env-file=<(printf 'OPENPROJECT_SEED_ADMIN_USER_PASSWORD=%s\n' "$$OPENPROJECT_ADMIN_PASSWORD") | $$k apply -f - >/dev/null; \
+	  echo "secrets openproject-secret-key-base openproject-database openproject-s3-credentials openproject-seed-admin applied"
+
+# Writes the Secrets, then hands OpenProject to Argo CD and waits until it is in sync and healthy (the first sync runs
+# the migrations and the seed: several minutes). The database with its extensions (make postgresql-configure) and the
+# bucket with its key (make garage-buckets-apply) must exist first, and Argo CD's project must allow the chart
+# repository and the namespace (make argocd-access): the target refuses otherwise, before writing anything.
+#   scripts/secrets.py run /openproject /postgresql -- make openproject-deploy OPENPROJECT_DEPLOY_APPROVED=yes
+openproject-deploy:
+	@test "$(OPENPROJECT_DEPLOY_APPROVED)" = yes || (echo "Approve the OpenProject deployment with OPENPROJECT_DEPLOY_APPROVED=yes" >&2; exit 1)
+	@set -euo pipefail; p="kubectl --context doku-lab -n argocd get appproject platform -o jsonpath"; \
+	  repos=" $$($$p='{.spec.sourceRepos[*]}') "; spaces=" $$($$p='{.spec.destinations[*].namespace}') "; \
+	  [[ "$$repos" == *" $(OPENPROJECT_REPO) "* && "$$spaces" == *" openproject "* ]] || { \
+	    echo "Argo CD's project platform does not allow $(OPENPROJECT_REPO) and the namespace openproject yet: make argocd-access ARGOCD_ACCESS_APPROVED=yes first" >&2; exit 1; }
+	@$(MAKE) --no-print-directory openproject-secrets OPENPROJECT_SECRETS_APPROVED=yes
+	kubectl --context doku-lab apply -f services/argocd/apps/openproject.yaml
+	$(call ARGOCD_WAIT,openproject)
+
+# Read-only: Argo CD's view, the workloads and their resource use, the health check, and /mcp refusing a call without
+# a token (expected: HTTP 401). No credential is read.
+openproject-status:
+	@kubectl --context doku-lab -n argocd get application openproject -o jsonpath='{"application openproject: "}{.status.sync.status}{" "}{.status.health.status}{"\n"}'
+	@kubectl --context doku-lab -n openproject get deployments,jobs,pods
+	@kubectl --context doku-lab -n openproject top pods || echo "(no resource metrics: metrics-server unavailable)"
+	@curl -sS --max-time 15 -o /dev/null -w 'health check: HTTP %{http_code}\n' $(OPENPROJECT_URL)/health_checks/default
+	@curl -sS --max-time 15 -o /dev/null -w '/mcp without a token: HTTP %{http_code}\n' -X POST -H 'Content-Type: application/json' \
+	  --data '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' $(OPENPROJECT_URL)/mcp
 
 # ─────────────────────────────────────────────
 # NetBox (M013, ADR-016): inventory and IPAM on k3s (services/netbox), official chart, shared PostgreSQL.

@@ -40,6 +40,13 @@ FAMILIES = {
 }
 # A token that makes an image a companion of a data service rather than the server itself.
 NOT_A_SERVER = {"exporter", "client", "cli", "mc", "operator", "backup", "ui"}
+# Per values file, keys whose image runs a client of a data service, not a server (its subtree is skipped there only):
+# file -> {key: what it runs}.
+CLIENT_KEYS = {
+    "services/openproject/values.yaml": {
+        "dbInit": "OpenProject's chart: pg_isready against the shared cluster in the seeder's init container (TASK-092)",
+    },
+}
 # Component -> Debian package names of the server (with or without a version or a Jinja expression).
 PACKAGES = {
     "postgresql": r"postgresql(-\d+|-\{\{.*\}\})?",
@@ -64,6 +71,8 @@ CHART_TOGGLES = {
                  (("rabbitmq", "local_setup"), True, "rabbitmq"), (("minio", "local_setup"), True, "object-storage")],
     "windmill": [(("postgresql", "enabled"), True, "postgresql"), (("minio", "enabled"), False, "object-storage")],
     "wiki": [(("postgresql", "enabled"), True, "postgresql")],
+    "openproject": [(("postgresql", "bundled"), True, "postgresql"), (("memcached", "bundled"), True, "memcached"),
+                    (("rustfs", "bundled"), False, "object-storage")],
     "headlamp": [],
     "cert-manager": [],
     "kube-state-metrics": [],
@@ -100,11 +109,14 @@ def package_component(package):
     return None
 
 
-def images(node):
-    """Image references in parsed YAML: `image` strings, `*_image` strings, {repository: ...} under `image`."""
+def images(node, client_keys=()):
+    """Image references in parsed YAML: `image` strings, `*_image` strings, {repository: ...} under `image`; the keys
+    in client_keys (at any depth) are skipped."""
     if isinstance(node, dict):
         for key, value in node.items():
             key = str(key)
+            if key in client_keys:
+                continue
             if (key == "image" or key.endswith("_image")) and isinstance(value, str):
                 yield value
             elif key == "image" and isinstance(value, dict) and isinstance(value.get("repository"), str):
@@ -112,10 +124,10 @@ def images(node):
             elif key.endswith("_images") and isinstance(value, dict):
                 yield from (v for v in value.values() if isinstance(v, str))
             else:
-                yield from images(value)
+                yield from images(value, client_keys)
     elif isinstance(node, list):
         for item in node:
-            yield from images(item)
+            yield from images(item, client_keys)
 
 
 class Loader(yaml.SafeLoader):
@@ -174,7 +186,7 @@ class Scan:
                 parts = path.relative_to(self.root).parts
                 service = parts[1] if top == "services" else f"gitops/{parts[1]}"
                 for document in load_all(path):
-                    for image in images(document):
+                    for image in images(document, CLIENT_KEYS.get(self.rel(path), {})):
                         component = image_component(image)
                         if component:
                             self.add(service, component, f"{self.rel(path)}: image {image}")
@@ -344,6 +356,9 @@ def self_test():
     assert package_component("postgresql-client") is None and package_component("postgresql-common") is None
     assert package_component("etcd-server") == "etcd" and package_component("etcd-client") is None
     assert package_component("sqlite3") is None, "embedded engines are not data services to centralize"
+    client = {"dbInit": {"image": {"repository": "postgres", "tag": "18"}}, "memcached": {"image": {"repository": "memcached"}}}
+    assert list(images(client, {"dbInit"})) == ["memcached"], "a client key's image is skipped, its neighbours are not"
+    assert list(images(client)) == ["postgres", "memcached"], "only in the file that names the key"
 
     scan = Scan(FIXTURE).run()
     found = scan.findings
@@ -398,7 +413,7 @@ def main():
         print("FAIL: data-service policy (ADR-023)\n  " + "\n  ".join(failures))
         sys.exit(1)
     # The audit's findings (TASK-069): a change to the scanner that stops seeing one fails here.
-    expected = {("argocd", "redis"), ("netbox", "redis"), ("plane", "redis"), ("plane", "rabbitmq"),
+    expected = {("argocd", "redis"), ("netbox", "redis"), ("plane", "redis"), ("plane", "rabbitmq"), ("openproject", "memcached"),
                 ("plane", "object-storage"), ("phase_console", "redis"), ("windmill", "postgresql"),
                 ("tfstate", "postgresql"), ("patroni_postgresql", "postgresql"), ("patroni_postgresql", "etcd")}
     assert expected <= set(scan.findings), sorted(expected - set(scan.findings))

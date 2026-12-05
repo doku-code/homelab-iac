@@ -225,6 +225,11 @@ def main():
     # Plane and Renovate (TASK-062): the application card and the headless card, each with its check.
     assert entries["plane-service"]["href"] == "https://plane.doku-lab.net" and health["plane-service"] == "plane"
     assert sources["services"]["plane"]["url"] == "https://plane.doku-lab.net/api/instances/", "the API and its database, not the page"
+    # OpenProject (TASK-092): routed by its IngressRoute, card in the Services group, status from the health check.
+    assert hosts["openproject.doku-lab.net"] == "services/openproject/access.yaml" and dns["openproject.doku-lab.net"] == CLUSTER
+    assert entries["openproject-service"]["href"] == "https://openproject.doku-lab.net" and health["openproject-service"] == "openproject"
+    assert entries["openproject-service"]["group"] == "Services" and entries["openproject-service"]["icon"] == "openproject.png"
+    assert sources["services"]["openproject"]["url"] == "https://openproject.doku-lab.net/health_checks/default", "the application and its database"
     renovate = sources["services"]["renovate"]
     cronjob = yaml.safe_load((ROOT / "services/renovate/cronjob.yaml").read_text())
     assert renovate["kind"] == "cronjob" and health["renovate-service"] == "renovate"

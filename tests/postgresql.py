@@ -158,7 +158,26 @@ def test_role():
     assert "NOSUPERUSER" in role["community.postgresql.postgresql_user"]["role_attr_flags"]
     assert "PG_APP_" in role["community.postgresql.postgresql_user"]["password"]
     listed = yaml.safe_load((ROOT / "ansible/vars/postgresql-apps.yml").read_text())["postgresql_apps"]
-    assert all(set(app) <= {"name", "helper_roles", "extra_databases"} for app in listed), "the application list holds names only, never credentials"
+    assert all(set(app) <= {"name", "helper_roles", "extra_databases", "extensions"} for app in listed), "the application list holds names only, never credentials"
+    # Extensions (TASK-092): created by the superuser in the application's database, from an allow-list of contrib
+    # modules; created only (no version, so never updated), never dropped, after the database exists.
+    allowed = defaults["postgresql_app_extensions_allowed"]
+    assert set(allowed) == {"pg_trgm", "btree_gist", "unaccent"}, "contrib modules of the server package only"
+    for app in listed:
+        for extension in app.get("extensions", []):
+            assert set(extension) <= {"name", "schema"} and extension["name"] in allowed, (app["name"], extension)
+    openproject = next(app for app in listed if app["name"] == "openproject")
+    assert openproject["extensions"] == [{"name": n, "schema": "pg_catalog"} for n in ("pg_trgm", "btree_gist", "unaccent")], \
+        "OpenProject's migrations expect them in pg_catalog, where its role cannot create them"
+    extension = apps["Create the extensions an application expects"]["community.postgresql.postgresql_ext"]
+    assert extension["state"] == "present" and "version" not in extension and "cascade" not in extension
+    assert extension["login_db"] == "{{ item.0.name }}" and "subelements('extensions'" in apps["Create the extensions an application expects"]["loop"]
+    order = list(apps)
+    assert order.index("Validate the extensions") < order.index("Create the group role that marks application logins"), \
+        "the declared extensions are validated before any role, database or extension is created"
+    assert order[:2] == ["Validate the application list and its passwords", "Validate the extensions"]
+    assert order.index("Create the application databases") < order.index("Create the extensions an application expects")
+    assert "postgresql_app_extensions_allowed" in str(apps["Validate the extensions"]["ansible.builtin.assert"]["that"])
     helper = apps["Create the helper roles an application expects"]["community.postgresql.postgresql_user"]
     assert helper["role_attr_flags"].startswith("NOLOGIN,NOSUPERUSER,NOCREATEDB,NOCREATEROLE,NOREPLICATION"), "helper roles cannot log in"
     assert "password" not in helper

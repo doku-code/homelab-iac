@@ -187,6 +187,12 @@ prometheus.exporter.blackbox "web" {
 	}
 
 	target {
+		name    = "openproject"
+		address = "https://openproject.doku-lab.net/health_checks/default"
+		module  = "http"
+	}
+
+	target {
 		name    = "vaultwarden"
 		address = "https://vault.doku-lab.net/alive"
 		module  = "http"

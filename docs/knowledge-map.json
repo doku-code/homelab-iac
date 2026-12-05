@@ -1061,6 +1061,10 @@
           "field": "related_decisions"
         },
         {
+          "from": "GUIDE-openproject",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-plane",
           "field": "related"
         },
@@ -1095,6 +1099,10 @@
         {
           "from": "M015",
           "field": "related_decisions"
+        },
+        {
+          "from": "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
+          "field": "related"
         },
         {
           "from": "TASK-015",
@@ -1670,6 +1678,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-openproject",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-plane",
           "field": "related"
         },
@@ -1970,6 +1982,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-openproject",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-plane",
           "field": "related"
         },
@@ -1992,6 +2008,10 @@
         {
           "from": "M026",
           "field": "related_decisions"
+        },
+        {
+          "from": "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
+          "field": "related"
         },
         {
           "from": "TASK-026",
@@ -2434,6 +2454,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-openproject",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-plane",
           "field": "related"
         },
@@ -2850,12 +2874,20 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-openproject",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-plane",
           "field": "related"
         },
         {
           "from": "M025",
           "field": "related_decisions"
+        },
+        {
+          "from": "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
+          "field": "related"
         },
         {
           "from": "TASK-072",
@@ -3373,6 +3405,7 @@
           "ADR-022",
           "GUIDE-engineering-orchestration",
           "GUIDE-plane",
+          "GUIDE-openproject",
           "GUIDE-agent-worker-rules",
           "GUIDE-wiki",
           "ARCH-platform",
@@ -4798,6 +4831,10 @@
       },
       "backrefs": [
         {
+          "from": "GUIDE-openproject",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-plane",
           "field": "related"
         }
@@ -5714,6 +5751,104 @@
       ]
     },
     {
+      "id": "GUIDE-openproject",
+      "title": "OpenProject Community Edition: deployment, secrets, data services, live checklist, backup scope and rollback",
+      "summary": "OpenProject 18.0.1 CE on k3s via Argo CD: shared PostgreSQL, Garage attachments, Phase secrets, local accounts only (ADR-017 exception), live checklist, backup scope, rollback (TASK-092)",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [
+        "openproject",
+        "project-management",
+        "k3s",
+        "argocd",
+        "postgresql",
+        "garage",
+        "s3",
+        "secrets",
+        "backup",
+        "mcp"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "services/openproject/values.yaml",
+        "services/openproject/access.yaml",
+        "services/argocd/apps/openproject.yaml",
+        "services/garage/buckets.yaml",
+        "ansible/vars/postgresql-apps.yml",
+        "ansible/roles/patroni_postgresql/tasks/apps.yml",
+        "scripts/garage-buckets.py",
+        "scripts/ensure-secrets.py",
+        "tests/openproject.py"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/openproject.md",
+      "tags": [
+        "guide",
+        "openproject",
+        "k3s",
+        "argocd",
+        "postgresql",
+        "garage"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "OpenProject Community Edition",
+        "What runs where",
+        "Sign-in: local accounts only (exception to ADR-017)",
+        "Secrets",
+        "Deployment",
+        "Live checklist",
+        "Integrations",
+        "Resources",
+        "Backup",
+        "Recovering from a failed seeder",
+        "Rollback"
+      ],
+      "relations": {
+        "related": [
+          "TASK-072",
+          "TASK-070",
+          "ADR-011",
+          "ADR-015",
+          "ADR-017",
+          "ADR-021",
+          "ADR-023",
+          "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
+          "GUIDE-garage",
+          "GUIDE-plane"
+        ],
+        "source_paths": [
+          "services/openproject/values.yaml",
+          "services/openproject/access.yaml",
+          "services/argocd/apps/openproject.yaml",
+          "services/garage/buckets.yaml",
+          "ansible/vars/postgresql-apps.yml",
+          "ansible/roles/patroni_postgresql/tasks/apps.yml",
+          "scripts/garage-buckets.py",
+          "scripts/ensure-secrets.py",
+          "tests/openproject.py"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ARCH-dokulab-program",
+          "field": "related"
+        },
+        {
+          "from": "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
+          "field": "related"
+        }
+      ]
+    },
+    {
       "id": "GUIDE-plane",
       "title": "Plane Community Edition on k3s: deployment, sign-in, backups and operation",
       "summary": "Plane CE in k3s: deployment, sign-in, backups, and the program in Plane: projects, states, ownership, reconciliation, events, the worker broker, messages, promotion, recovery.",
@@ -5896,6 +6031,10 @@
         },
         {
           "from": "GUIDE-garage",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-openproject",
           "field": "related"
         },
         {
@@ -9799,6 +9938,75 @@
       ]
     },
     {
+      "id": "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
+      "title": "OpenProject 18.0.1 Helm chart 15.0.0 external PostgreSQL Garage MCP",
+      "summary": "OpenProject 18.0.1 and chart 15.0.0 under Argo CD: pins, lookup values, external PostgreSQL and extensions, S3 on Garage, editions, MCP, API v3, sizing; sourced, UNVERIFIED marked",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "api-reference",
+      "status": "current",
+      "path": "docs/reference/external/openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar.md",
+      "tags": [
+        "reference",
+        "external",
+        "openproject",
+        "helm",
+        "argocd",
+        "postgresql",
+        "garage",
+        "s3",
+        "mcp"
+      ],
+      "component": null,
+      "technology": "OpenProject Community Edition (Rails, fog/CarrierWave, GoodJob), Helm chart openproject, Garage admin API v2",
+      "priority": null,
+      "milestone": null,
+      "source": "https://github.com/opf/helm-charts/releases/download/openproject-15.0.0/openproject-15.0.0.tgz",
+      "version": "OpenProject v18.0.1, chart openproject 15.0.0 (appVersion 18.0.0), openproject-token 8.17.0, Garage v2.6.0",
+      "headings": [
+        "OpenProject 18.0.1 Helm chart 15.0.0 external PostgreSQL Garage MCP",
+        "Purpose",
+        "Releases and pins",
+        "Community versus Enterprise",
+        "Chart 15.0.0 values the project uses (CH:values.yaml)",
+        "Argo CD",
+        "PostgreSQL",
+        "Attachments on S3 (fog)",
+        "Settings and seeding",
+        "MCP server and API v3",
+        "Sizing",
+        "Known limitations",
+        "Verification"
+      ],
+      "relations": {
+        "related": [
+          "GUIDE-openproject",
+          "REF-plane-external-s3-garage",
+          "ADR-011",
+          "ADR-017",
+          "ADR-023"
+        ],
+        "related_implementations": [
+          "services/openproject/values.yaml",
+          "services/argocd/apps/openproject.yaml",
+          "services/garage/buckets.yaml",
+          "ansible/vars/postgresql-apps.yml",
+          "scripts/garage-buckets.py"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-openproject",
+          "field": "related"
+        }
+      ]
+    },
+    {
       "id": "REF-plane-external-s3-garage",
       "title": "Plane 1.5.1 on an external S3 store, and Garage v2.6.0's S3 API",
       "summary": "Which values and variables of plane-ce 1.9.2 and Plane 1.5.1 select an external S3 store, how uploads and downloads reach the browser, and what Garage v2.6.0 supports of what Plane uses",
@@ -9861,6 +10069,10 @@
         },
         {
           "from": "GUIDE-plane",
+          "field": "related"
+        },
+        {
+          "from": "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
           "field": "related"
         }
       ]
@@ -15316,6 +15528,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-openproject",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-wiki",
           "field": "related"
         },
@@ -15470,6 +15686,10 @@
         {
           "from": "ADR-023",
           "field": "related_tasks"
+        },
+        {
+          "from": "GUIDE-openproject",
+          "field": "related"
         },
         {
           "from": "REF-helm-charts-bundled-data-services",
@@ -17445,6 +17665,7 @@
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
       "REF-garage-v2-admin-api",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
+      "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
       "REF-truenas-25-10-7-virtual-machine-api",
       "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet"
     ],
@@ -17511,6 +17732,7 @@
       "GUIDE-map-services",
       "GUIDE-media-stack",
       "GUIDE-name-resolution-on-guests",
+      "GUIDE-openproject",
       "GUIDE-plane",
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
@@ -17733,7 +17955,9 @@
       "ADR-006",
       "ADR-011",
       "GUIDE-map-deployment",
+      "GUIDE-openproject",
       "GUIDE-plane",
+      "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
       "TASK-024",
       "TASK-026",
       "TASK-092"
@@ -17952,6 +18176,7 @@
       "REF-garage-v2-admin-api",
       "REF-helm-charts-bundled-data-services",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
+      "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
       "REF-plane-external-s3-garage",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
       "REF-systemd-resolved-257-server-switching-and-routing-domains",
@@ -17982,7 +18207,9 @@
       "ADR-023",
       "ARCH-data-services",
       "GUIDE-garage",
+      "GUIDE-openproject",
       "REF-garage-v2-admin-api",
+      "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
       "REF-plane-external-s3-garage",
       "TASK-092",
       "TASK-100",
@@ -18012,6 +18239,7 @@
       "GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest",
       "GUIDE-media-stack",
       "GUIDE-name-resolution-on-guests",
+      "GUIDE-openproject",
       "GUIDE-plane",
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
@@ -18037,6 +18265,7 @@
     ],
     "helm": [
       "REF-helm-charts-bundled-data-services",
+      "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
       "TASK-090"
     ],
     "history": [
@@ -18118,6 +18347,7 @@
       "ADR-019",
       "ADR-020",
       "GUIDE-map-services",
+      "GUIDE-openproject",
       "GUIDE-plane",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "TASK-015",
@@ -18183,6 +18413,7 @@
     ],
     "mcp": [
       "ADR-027",
+      "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
       "TASK-096"
     ],
     "media": [
@@ -18253,7 +18484,9 @@
     ],
     "openproject": [
       "ADR-027",
+      "GUIDE-openproject",
       "M025",
+      "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
       "TASK-092",
       "TASK-093",
       "TASK-094",
@@ -18357,8 +18590,10 @@
       "ADR-015",
       "ADR-023",
       "ARCH-data-services",
+      "GUIDE-openproject",
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
+      "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
       "TASK-018",
       "TASK-038",
       "TASK-092"
@@ -18480,6 +18715,7 @@
       "REF-garage-v2-admin-api",
       "REF-helm-charts-bundled-data-services",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
+      "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
       "REF-plane-external-s3-garage",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
       "REF-systemd-resolved-257-server-switching-and-routing-domains",
@@ -18538,6 +18774,7 @@
       "ADR-023",
       "GUIDE-garage",
       "REF-garage-v2-admin-api",
+      "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
       "REF-plane-external-s3-garage",
       "TASK-101"
     ],

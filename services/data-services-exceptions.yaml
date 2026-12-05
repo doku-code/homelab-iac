@@ -17,6 +17,13 @@ exceptions:
     component: redis
     reason: the chart's bundled Valkey (cache, transient); no central cache exists yet
     task: TASK-072
+  - service: openproject
+    component: memcached
+    reason: >-
+      the chart's bundled memcached as OpenProject's Rails cache (64 MiB, no volume, transient: losing it costs a
+      slower page, never data); no central cache exists yet. Whether OpenProject's cache can use the central Valkey
+      (a Redis cache store) is checked with TASK-072, not assumed
+    task: TASK-072
   - service: netbox
     component: redis
     reason: a pinned Valkey of its own (services/netbox/access.yaml) for NetBox's job queue and cache; no central cache exists yet

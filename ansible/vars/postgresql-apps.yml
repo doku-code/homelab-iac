@@ -4,6 +4,9 @@
 # (secret store path /postgresql). Removing an entry never drops anything.
 # helper_roles: roles without login that the application expects to exist and to be a member of.
 # extra_databases: further databases owned by the same role (reachable by that role only).
+# extensions: extensions the cluster's superuser creates in the application's database, in the schema named, before
+#   the application starts: for an application that expects one where its role may not create it. Each must ship
+#   with the server package (contrib is part of postgresql-18); created once, never updated or dropped here.
 postgresql_apps:
   - name: phase # Phase Console (M008)
   - name: grafana # Grafana users, folders and edited dashboards (TASK-020)
@@ -16,6 +19,11 @@ postgresql_apps:
   - name: vaultwarden # Vaultwarden (TASK-032); moved from SQLite on the old host
   - name: plane # Plane CE (TASK-055); its migrator Job creates the schema
   - name: wiki # Wiki.js (TASK-029); it creates the trusted extensions ltree and pg_trgm itself, as owner of its database
+  - name: openproject # OpenProject CE (TASK-092); its migrations create these WITH SCHEMA pg_catalog, which its role may not
+    extensions:
+      - {name: pg_trgm, schema: pg_catalog}
+      - {name: btree_gist, schema: pg_catalog}
+      - {name: unaccent, schema: pg_catalog}
   # Media stack on media-01 (TASK-036, Docker Compose outside k3s). The Arr tools need two databases each and
   # do not create them; Jellyfin supports SQLite only and keeps its database on the VM.
   - name: seerr # Seerr, the request interface
