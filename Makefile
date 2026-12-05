@@ -2041,15 +2041,25 @@ truenas-storage-apply:
 # The NAS's virtual machines as files (TASK-066): services/truenas/vms/<name>.yaml. Creates and updates, never
 # deletes; a device marked attach: after-install (the PBS datastore disk) waits for TRUENAS_VMS_INSTALLED=yes.
 #   scripts/secrets.py run /truenas -- make truenas-vms-plan [TRUENAS_VMS=pbs] [TRUENAS_VMS_INSTALLED=yes]
-.PHONY: truenas-vms-check truenas-vms-plan truenas-vms-apply truenas-vms-start
+#   (/truenas also holds TRUENAS_VM_DISPLAY_PASSWORD_<VM>, the display password TrueNAS requires: make truenas-vms-secrets)
+.PHONY: truenas-vms-check truenas-vms-secrets truenas-vms-plan truenas-vms-apply truenas-vms-start
+# One display password per VM file with a display device: 32 hexadecimal characters (SPICE refuses over 60).
+TRUENAS_VM_DISPLAY_PASSWORDS = TRUENAS_VM_DISPLAY_PASSWORD_PBS
 # TRUENAS_VMS_ADOPT=yes takes over a VM of the same name that lacks the "Managed by scripts/truenas-vms.py" marker.
 TRUENAS_VMS_FLAGS = $(if $(filter yes,$(TRUENAS_VMS_INSTALLED)),--installed) $(if $(filter yes,$(TRUENAS_VMS_ADOPT)),--adopt)
 
 truenas-vms-check:
 	$(VENV)/bin/python tests/truenas-vms.py
 
+# Creates the display passwords /truenas does not hold yet; never replaces one, prints names only.
+truenas-vms-secrets:
+	@test "$(TRUENAS_VMS_SECRETS_APPROVED)" = yes || (echo "Approve the creation of the missing VM display passwords with TRUENAS_VMS_SECRETS_APPROVED=yes" >&2; exit 1)
+	scripts/ensure-secrets.py --hex-chars 32 /truenas $(TRUENAS_VM_DISPLAY_PASSWORDS)
+
+# Exit 0 nothing to do and 2 changes to apply are the plan's success; 1 (an error, a manual difference) and 3 (a VM
+# not ready yet: libvirt) fail the target (make: "Error 1" / "Error 3").
 truenas-vms-plan:
-	@$(VENV)/bin/python scripts/truenas-vms.py plan $(TRUENAS_VMS) $(TRUENAS_VMS_FLAGS); rc=$$?; test $$rc -eq 0 -o $$rc -eq 2
+	@$(VENV)/bin/python scripts/truenas-vms.py plan $(TRUENAS_VMS) $(TRUENAS_VMS_FLAGS); rc=$$?; test $$rc -eq 0 -o $$rc -eq 2 || exit $$rc
 
 truenas-vms-apply:
 	@test "$(TRUENAS_VMS_APPROVED)" = yes || (echo "Read 'make truenas-vms-plan' first, then approve with TRUENAS_VMS_APPROVED=yes" >&2; exit 1)
