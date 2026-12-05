@@ -48,6 +48,9 @@ pbs_namespace_prune:
 # and written to the secret store by `make pbs-configure` (path /pbs, under the name `store_as`). A run without that
 # name in its environment (the store lost it) replaces the token: say so in the plan.
 pbs_clients: "{{ pbs_settings.clients }}"
+# The prune jobs' ids (main-<id>): a client named like a pbs_namespace_prune entry or "restore-test" would make two jobs
+# with one id; the role refuses that, and a namespace listed twice, before it changes anything.
+pbs_prune_job_ids: "{{ pbs_clients | map(attribute='name') | list + ['restore-test'] + pbs_namespace_prune | map(attribute='id') | list }}"
 pbs_namespaces: "{{ pbs_clients | map(attribute='namespace') | list + [pbs_restore_test_namespace] + pbs_namespace_prune | map(attribute='namespace') | list }}"
 
 # Read-only identity of the exporter (Audit on /). Its token never leaves the server: it is written to the exporter's

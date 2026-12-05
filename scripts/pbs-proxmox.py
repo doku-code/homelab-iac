@@ -208,6 +208,12 @@ def load(path=JOBS, settings_path=SETTINGS):
     ids = [s["id"] for s in all_storages(document)]
     if len(ids) != len(set(ids)):
         raise Failure(f"a storage id is used twice in {Path(path).name}")
+    # One storage per namespace: a second storage on the restore test's namespace (or another's) would put its job's
+    # backups under that namespace's prune job (the restore test's keeps only the last one).
+    namespaces = [s["namespace"] for s in all_storages(document)]
+    twice = sorted({n for n in namespaces if namespaces.count(n) > 1})
+    if twice:
+        raise Failure(f"namespace {', '.join(twice)} is used by two storages in {Path(path).name}")
     for extra in document.get("storages", []):
         if not str(extra.get("namespace", "")).startswith(namespace + "/"):
             raise Failure(f"storage {extra.get('id')}: namespace {extra.get('namespace')!r} is not below the client's ({namespace})")

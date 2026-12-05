@@ -264,7 +264,19 @@ def role():
     assert ("/datastore/main/standalone", "DatastoreBackup", "standalone@pbs!pve") in {(a["path"], a["role"], a["auth_id"]) for a in two["acls"]}
     assert [j["ns"] for j in two["prune_jobs"]] == ["doku-lab", "standalone", "doku-lab/restore-test", "doku-lab/k3s"]
     assert [t["store_as"] for t in two["tokens"]] == ["PBS_DOKU_LAB_TOKEN_SECRET", "PBS_STANDALONE_TOKEN_SECRET", "PBS_EXPORTER_TOKEN"]
-    assert defaults["pbs_clients"] == "{{ pbs_settings.clients }}" and "pbs_clients | map(attribute='namespace')" in defaults["pbs_namespaces"]
+    assert defaults["pbs_clients"] == "{{ pbs_settings.clients }}"
+    # The namespaces the role creates, rendered: parents first (PBS creates a namespace only below an existing one).
+    assert role_value("pbs_namespaces", defaults) == ["doku-lab", "doku-lab/restore-test", "doku-lab/k3s"]
+    assert role_value("pbs_prune_job_ids", defaults) == ["doku-lab", "restore-test", "k3s"]
+    # Refused before any change: a namespace or a prune job id used twice (a client named k3s or restore-test).
+    (guard,) = [t for t in tasks if t["name"] == "Refuse a namespace or a prune job id used twice"]
+    assert tasks.index(guard) < tasks.index(by_name["Use the subscription-less repository"]), "before the first change"
+    holds = lambda **over: all(role_value(that, defaults, **over) is True for that in guard["ansible.builtin.assert"]["that"])
+    assert holds() and holds(pbs_clients=SETTINGS["clients"] + [host])
+    for name in ("k3s", "restore-test"):
+        assert not holds(pbs_clients=SETTINGS["clients"] + [dict(host, name=name)]), name
+    assert not holds(pbs_clients=SETTINGS["clients"] + [dict(host, namespace="doku-lab/k3s")])
+    assert not holds(pbs_namespace_prune=defaults["pbs_namespace_prune"] + [{"id": "k3s-2", "namespace": "doku-lab/restore-test", "prune": {}}])
     assert description["datastores"][0]["namespaces"] == "{{ pbs_namespaces }}" and "prune_jobs" not in description
     assert "webhooks" not in description and "matchers" not in description, "PBS sends nothing: its exporter's metrics alert"
     firewall = env.from_string((ROLE / "templates/firewall.nft.j2").read_text()).render(**defaults)
@@ -684,6 +696,18 @@ def expect_failure(module, call, *words):
     raise AssertionError(f"accepted, expected a refusal naming {words}")
 
 
+def role_value(expression, defaults, **overrides):
+    """A role default (by name) or an expression, rendered as Ansible would, with pbs_clients from pbs.yaml."""
+    from jinja2.nativetypes import NativeEnvironment
+    env = NativeEnvironment(undefined=jinja2.StrictUndefined)
+    values = dict(defaults, pbs_clients=SETTINGS["clients"])
+    values.update(overrides)
+    for name in ("pbs_namespaces", "pbs_prune_job_ids"):
+        if name not in overrides:
+            values[name] = env.from_string(defaults[name]).render(**values)
+    return values[expression] if expression in values else env.from_string("{{ " + expression + " }}").render(**values)
+
+
 def proxmox(tmp):
     global PROXMOX
     module = PROXMOX = load("pbs_proxmox", "scripts/pbs-proxmox.py")
@@ -698,7 +722,11 @@ def proxmox(tmp):
     for change, words in ((lambda d: d["storages"][0].update(namespace="k3s"), "is not below the client's"),
                           (lambda d: d["storages"][0].update(namespace="doku-labx/k3s"), "is not below the client's"),
                           (lambda d: d["jobs"][2].update(storage="pbs-restore-test"), "is not a storage of"),
-                          (lambda d: d["storages"][0].update(id="pbs"), "used twice")):
+                          (lambda d: d["storages"][0].update(id="pbs"), "used twice"),
+                          (lambda d: d["storages"][0].update(namespace="doku-lab/restore-test"),
+                           "namespace doku-lab/restore-test is used by two storages"),
+                          (lambda d: d["storages"].append(dict(d["storages"][0], id="pbs-k3s-2")),
+                           "namespace doku-lab/k3s is used by two storages")):
         changed = copy.deepcopy(source)
         change(changed)
         bad = tmp / "bad-jobs.yaml"

@@ -14,6 +14,14 @@
     fail_msg: "proxmox-backup-server {{ pbs_version.stdout }} is installed; this role knows {{ pbs_major_version }}.x"
     quiet: true
 
+- name: Refuse a namespace or a prune job id used twice
+  ansible.builtin.assert:
+    that:
+      - pbs_namespaces | unique | list | length == pbs_namespaces | length
+      - pbs_prune_job_ids | unique | list | length == pbs_prune_job_ids | length
+    fail_msg: "namespaces {{ pbs_namespaces }}, prune job ids {{ pbs_prune_job_ids }}: each must be used once"
+    quiet: true
+
 # ── Repository: the subscription-less one; the enterprise one (installed by default) is disabled, not removed.
 - name: Use the subscription-less repository
   ansible.builtin.copy:
