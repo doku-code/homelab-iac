@@ -61,15 +61,16 @@ libvirt`, and the next try outlasted the client's 30 s while creating the VM all
 `vm.start` therefore wait up to 300 s (the exporter keeps its 30 s); `vm.create` is tried at most 4 times, 30 s apart,
 with `vm.query` read before each try, so a VM made by an unanswered call is found and never created twice. A VM in
 state `ERROR` right after its creation (`Libvirt Domain for pbs does not exist`; it read `STOPPED` a few minutes later)
-gets no device yet: `libvirt not ready yet: run the plan again` (exit 2). A disk is an existing zvol
+gets no device yet: `libvirt not ready yet: run the plan again` (exit 3). A disk is an existing zvol
 (TASK-065 creates them), never one another VM uses. `attach: after-install` keeps the datastore disk away from the
 installer: it is attached only with `TRUENAS_VMS_INSTALLED=yes`, to an existing, stopped VM.
 
-**Exit codes.** The script exits 0 (nothing to do), 1 (a manual line, a refusal) or 2 (something to apply, or a VM not
-ready yet). The Make targets pass that on, `truenas-vms-plan` included, so through make anything but 0 shows as make's
-own exit 2 with `make: *** [Makefile:<line>: truenas-vms-plan] Error 1` (or `Error 2`) on its last line: `Error 2` from
-the plan means "something to apply" (or "not ready"), not a failure of the tool; `Error 1` means read the manual lines.
-"exit 1" and "exit 2" below are the script's codes, as make's `Error` line shows them.
+**Exit codes.** The script exits 0 (nothing to do), 2 (changes to apply: the plan's other success), 3 (a VM not ready
+yet: `libvirt not ready yet: run the plan again`, and if it still says so after ten minutes, look at the VM in the
+TrueNAS interface) or 1 (an error, a manual difference, a refusal); apply and start use 3 for "not ready" as well.
+`make truenas-vms-plan` succeeds on 0 and 2. Every other code, and any non-zero code of apply and start, fails the
+target: make exits 2 itself and ends with `make: *** [Makefile:<line>: <target>] Error 1` (or `Error 3`, or `Error 2`
+for an apply that left changes). "exit 1", "exit 3" below are the script's codes, as make's `Error` line shows them.
 
 A VM this tool manages ends its description with `Managed by scripts/truenas-vms.py` (each file's description carries
 it, so a VM it creates has it). A VM of the same name without it is reported and left alone, and the run stops: NetBox
@@ -677,7 +678,7 @@ sha256sum .local/pbs/pbs-installer.iso
 # 3. The VM without its datastore disk: plan, apply, start. The installer runs unattended (~10 min; watch it on the
 #    VM's display: TrueNAS → Virtualization → pbs → Display) and powers the VM off when done.
 scripts/secrets.py run /truenas -- make truenas-vms-plan TRUENAS_VMS=pbs
-#    prints (make ends it with "Error 2": something to apply), for a NAS without the VM: "pbs: to create (2 vCPU, 4096 MiB)", "device DISK /dev/zvol/apps-pool/vms/pbs-os:
+#    prints (the script's exit 2, changes to apply: the target succeeds), for a NAS without the VM: "pbs: to create (2 vCPU, 4096 MiB)", "device DISK /dev/zvol/apps-pool/vms/pbs-os:
 #    to attach (order 1000)", the CD-ROM (1001), the NIC (1002), "device DISPLAY: to attach (order 1004); password: set
 #    from the environment", and the datastore disk "attached after the installation (run again with --installed)".
 #    For the VM the first live run left (id 2, STOPPED, its disk with serial 'LvZQ5aZp', no display):
@@ -696,7 +697,7 @@ scripts/secrets.py run /truenas -- make truenas-vms-apply TRUENAS_VMS=pbs TRUENA
 #      pbs: created (id N, ERROR)
 #      pbs: libvirt not ready yet: run the plan again (if it still says so after ten minutes, look at the VM in
 #      the TrueNAS interface: Virtualization → pbs) (its devices are attached then)
-#    (exit 2: the run stops there; either try may also just succeed). A few minutes later the plan shows
+#    (exit 3, make: "Error 3": the run stops there; either try may also just succeed). A few minutes later the plan shows
 #    "pbs: exists (id N, STOPPED)" and the devices to attach; apply again: "pbs: attached DISK …", "… CDROM …",
 #    "… NIC …", "… DISPLAY", and "pbs: set the serial of DISK /dev/zvol/apps-pool/vms/pbs-os to 'PBS-OS'" when TrueNAS
 #    stored another serial (as it did live); exit 0. For the VM of the first run: "pbs: set the serial of DISK
@@ -725,7 +726,7 @@ rm -f .local/pbs/pbs-installer.iso .local/pbs/answer.toml
 # 5. Attach the datastore disk to the stopped VM, start it again.
 scripts/secrets.py run /truenas -- make truenas-vms-plan TRUENAS_VMS=pbs TRUENAS_VMS_INSTALLED=yes
 #    prints: "pbs: exists (id N, STOPPED)" and "device DISK /dev/zvol/backup-pool/pbs-datastore: to attach (order 1003)"
-#    (make: "Error 2", something to apply)
+#    (exit 2, changes to apply: the target succeeds)
 scripts/secrets.py run /truenas -- make truenas-vms-apply TRUENAS_VMS=pbs TRUENAS_VMS_INSTALLED=yes TRUENAS_VMS_APPROVED=yes
 #    prints: "pbs: attached DISK /dev/zvol/backup-pool/pbs-datastore", and, when TrueNAS stored a serial of its own
 #    for it (as it did for pbs-os), "pbs: set the serial of DISK /dev/zvol/backup-pool/pbs-datastore to

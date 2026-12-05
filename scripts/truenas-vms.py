@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """The virtual machines of the NAS as files (TASK-066): services/truenas/vms/<name>.yaml is what TrueNAS should run.
 
-  plan [vm…]     compare the files with TrueNAS; exit 2 when something would change, 1 when something differs
-                 that this tool cannot change (it says what to do instead)
+  plan [vm…]     compare the files with TrueNAS; exit 0 when nothing would change, 2 when something would, 3 when
+                 a VM is not ready yet (libvirt), 1 for an error or a difference this tool cannot change (it says
+                 what to do instead). apply and start use 3 for "not ready" as well
   apply [vm…]    create the VMs and devices that are missing and update VM settings (TRUENAS_VMS_APPROVED=yes);
                  refused while the plan lists a manual difference
   start <vm>     start a VM that has a file (TRUENAS_VMS_APPROVED=yes); its autostart covers every later boot.
@@ -30,7 +31,7 @@ that gave no answer is found and never created twice. After any timeout the WebS
 one opened (a reply cut between a frame's header and its payload would leave the old one out of step). A try refused
 because the name exists already (a create that became visible late) or "Libvirt Domain … does not exist" is followed by
 the same re-read. A VM in state ERROR (libvirt has no domain for it yet) gets no
-device: "libvirt not ready yet: run the plan again" (exit 2).
+device: "libvirt not ready yet: run the plan again" (exit 3, EXIT_NOT_READY).
 
 A display device needs a password on TrueNAS 25.10.7 ("Password is required for display devices"): it is read from
 TRUENAS_VM_DISPLAY_PASSWORD_<VM> (the VM's name in capitals, other characters as _; in the store's /truenas, this
@@ -75,6 +76,8 @@ LIBVIRT_DOWN = "Failed to connect to libvirt"
 # vm.create refusals worth another look at vm.query: libvirt starting, or a VM made by an earlier, unanswered call.
 RETRY_AFTER = (LIBVIRT_DOWN, "already exists", "Libvirt Domain")
 DISPLAY_PASSWORD_LENGTH = (16, 60)
+# Exit codes: 0 nothing to do, 1 an error or a manual difference, 2 changes to apply (plan), 3 a VM not ready yet.
+EXIT_NOT_READY = 3
 NOT_READY = ("libvirt not ready yet: run the plan again (if it still says so after ten minutes, look at the VM in "
              "the TrueNAS interface: Virtualization → pbs)")
 
@@ -132,7 +135,7 @@ def find_vm(session, name):
     try:
         return next((vm for vm in long_call(session, "vm.query") if vm["name"] == name), None)
     except TimeoutError:
-        die(f"{name}: vm.query gave no answer within {LONG_CALL_SECONDS} s: {NOT_READY}", 2)
+        die(f"{name}: vm.query gave no answer within {LONG_CALL_SECONDS} s: {NOT_READY}", EXIT_NOT_READY)
 
 
 def create_vm(session, name, settings):
@@ -164,7 +167,7 @@ def create_vm(session, name, settings):
     if found is not None:
         print(f"{name}: found (id {found['id']}): created by an earlier vm.create that gave no answer")
         return found["id"]
-    die(f"{name}: not created after {CREATE_ATTEMPTS} tries ({reason}): {NOT_READY}", 2)
+    die(f"{name}: not created after {CREATE_ATTEMPTS} tries ({reason}): {NOT_READY}", EXIT_NOT_READY)
 
 
 def display_variable(name):
@@ -471,7 +474,7 @@ def apply(session, documents, installed=False, adopt=False):
                     die(f"{name}: {describe(device)} could not be attached: {message}")
                 print(f"{name}: attached {describe(device)}")
     if plan.not_ready:
-        return 2
+        return EXIT_NOT_READY
     left = compare(session, documents, installed, adopt)
     if left.update_devices and not (left.manual or left.create_vm or left.update_vm or left.create_devices):
         # A disk just created with a serial TrueNAS replaced (seen on 25.10.7): the VM is still stopped, set it now.
@@ -501,7 +504,7 @@ def main(argv=None):
         # device's own refusal is handled where it is created (never TrueNAS's text there).
         die(f"TrueNAS: {error}")
     except TimeoutError as error:
-        die(f"TrueNAS gave no answer ({error}): {NOT_READY}", 2)
+        die(f"TrueNAS gave no answer ({error}): {NOT_READY}", EXIT_NOT_READY)
     finally:
         if session is not None:
             session.close()
@@ -511,7 +514,7 @@ def run(args, documents, session):
     if args.command == "plan":
         plan = compare(session, documents, args.installed, args.adopt)
         print("\n".join(plan.lines))
-        return 1 if plan.manual else 2 if plan.changes() or plan.not_ready else 0
+        return 1 if plan.manual else EXIT_NOT_READY if plan.not_ready else 2 if plan.changes() else 0
     if args.command == "apply":
         return apply(session, documents, args.installed, args.adopt)
     (name,) = args.vms

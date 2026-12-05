@@ -2056,10 +2056,10 @@ truenas-vms-secrets:
 	@test "$(TRUENAS_VMS_SECRETS_APPROVED)" = yes || (echo "Approve the creation of the missing VM display passwords with TRUENAS_VMS_SECRETS_APPROVED=yes" >&2; exit 1)
 	scripts/ensure-secrets.py --hex-chars 32 /truenas $(TRUENAS_VM_DISPLAY_PASSWORDS)
 
-# The script's exit is the target's, as for apply and start: 0 nothing to do, 1 manual, 2 something to apply or a VM
-# not ready yet (make: "Error 1" / "Error 2"). No code is read as success but 0.
+# Exit 0 nothing to do and 2 changes to apply are the plan's success; 1 (an error, a manual difference) and 3 (a VM
+# not ready yet: libvirt) fail the target (make: "Error 1" / "Error 3").
 truenas-vms-plan:
-	@$(VENV)/bin/python scripts/truenas-vms.py plan $(TRUENAS_VMS) $(TRUENAS_VMS_FLAGS)
+	@$(VENV)/bin/python scripts/truenas-vms.py plan $(TRUENAS_VMS) $(TRUENAS_VMS_FLAGS); rc=$$?; test $$rc -eq 0 -o $$rc -eq 2 || exit $$rc
 
 truenas-vms-apply:
 	@test "$(TRUENAS_VMS_APPROVED)" = yes || (echo "Read 'make truenas-vms-plan' first, then approve with TRUENAS_VMS_APPROVED=yes" >&2; exit 1)

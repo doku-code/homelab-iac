@@ -490,8 +490,8 @@ def libvirt_first_use(documents):
         methods = [m for m, _ in fake.calls]
         first, second = [i for i, m in enumerate(methods) if m == "vm.create"]
         assert "vm.query" in methods[first + 1:second] and methods[second + 1] == "vm.query"
-        # ERROR right after the creation: not a failure, no device yet, exit 2 and the line to run the plan again.
-        assert code == 2 and "pbs: libvirt not ready yet: run the plan again" in text and fake.vms[0]["devices"] == []
+        # ERROR right after the creation: no device yet, exit 3 (not ready) and the line to run the plan again.
+        assert code == 3 and "pbs: libvirt not ready yet: run the plan again" in text and fake.vms[0]["devices"] == []
         assert fake.sock.waited == [("vm.create", 300), ("vm.create", 300)] and fake.sock.timeout == 30, "30 s again after"
         plan = vms.compare(fake, documents)
         assert plan.not_ready == ["pbs"] and "pbs: exists (id 101, ERROR): libvirt not ready yet: run the plan again (if it still says so after ten minutes, look at the VM in the TrueNAS interface: Virtualization → pbs)" in plan.lines
@@ -501,11 +501,11 @@ def libvirt_first_use(documents):
             fake.call("vm.query")
         code, text = quiet(vms.apply, fake, documents)
         assert code == 0 and len(fake.vms) == 1 and [d["attributes"]["dtype"] for d in fake.vms[0]["devices"]] == ["DISK", "CDROM", "NIC", "DISPLAY"], text
-        # libvirt never comes up: CREATE_ATTEMPTS tries, nothing made, exit 2 with the same advice.
+        # libvirt never comes up: CREATE_ATTEMPTS tries, nothing made, exit 3 with the same advice.
         paused.clear()
         fake = FakeTrueNAS(creates=("libvirt",) * vms.CREATE_ATTEMPTS)
         code, text = quiet(vms.apply, fake, documents)
-        assert code == 2 and fake.vms == [] and len(paused) == vms.CREATE_ATTEMPTS - 1
+        assert code == 3 and fake.vms == [] and len(paused) == vms.CREATE_ATTEMPTS - 1
         assert f"not created after {vms.CREATE_ATTEMPTS} tries" in text and "libvirt not ready yet: run the plan again" in text
         # Any other refusal is not retried.
         class Refusing(FakeTrueNAS):
@@ -564,7 +564,7 @@ def more_paths(documents):
         assert code == 0 and len(fake.vms) == 1 and "pbs: found (id" in text, text
         fake = FakeTrueNAS(creates=last + ("late",))
         code, text = quiet(vms.apply, fake, documents)
-        assert code == 2 and fake.vms == [] and f"not created after {vms.CREATE_ATTEMPTS} tries (no answer within 300 s" in text
+        assert code == 3 and fake.vms == [] and f"not created after {vms.CREATE_ATTEMPTS} tries (no answer within 300 s" in text
         # vm.start gives no answer: said in one line, exit 1, the session opened again.
         os.environ["TRUENAS_VMS_APPROVED"] = "yes"
 
@@ -600,7 +600,7 @@ def more_paths(documents):
         code, text = quiet(vms.apply, fake, documents, True)
         assert code == 1 and "TrueNAS refused the serial update of DISK /dev/zvol/apps-pool/vms/pbs-os" in text
         assert "Extra inputs are not permitted" in text and fake.vms[0]["devices"][0]["attributes"]["serial"] == "LvZQ5aZp"
-        # A failing vm.query: one line from main, no traceback; a vm.query without answer: not ready, exit 2.
+        # A failing vm.query: one line from main, no traceback; a vm.query without answer: not ready, exit 3.
         class Failing(FakeTrueNAS):
             def call(self, method, *params):
                 if method == "vm.query":
@@ -613,28 +613,42 @@ def more_paths(documents):
         silent.query_timeouts = 1
         vms.connect = lambda: silent
         code, text = quiet(vms.main, ["plan", "pbs"])
-        assert code == 2 and "TrueNAS gave no answer" in text and "not ready" in text
+        assert code == 3 and "TrueNAS gave no answer" in text and "not ready" in text
     finally:
         vms.pause, vms.connect = original_pause, original_connect
         os.environ.pop("TRUENAS_VMS_APPROVED", None)
 
 
 def plan_target_exit():
-    """make truenas-vms-plan passes the script's exit on: 2 (to apply, or not ready) fails the target as 1 does."""
+    """make truenas-vms-plan: 0 (nothing to do) and 2 (changes to apply) succeed; 1 (an error, a manual difference)
+    and 3 (a VM not ready yet) fail the target with the script's code."""
     recipe = re.search(r"^truenas-vms-plan:.*?(?=^\S|\Z)", (ROOT / "Makefile").read_text(), re.M | re.S).group(0)
-    assert "rc -eq 2" not in recipe and "|| true" not in recipe and "; rc=" not in recipe, recipe
+    assert "|| true" not in recipe, recipe
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:
         fake = Path(tmp) / "bin/python"
         fake.parent.mkdir()
-        for code in (0, 1, 2):
+        for code in (0, 1, 2, 3):
             fake.write_text(f"#!/bin/sh\nexit {code}\n")
             fake.chmod(0o755)
             result = subprocess.run(["make", "--no-print-directory", "truenas-vms-plan", f"VENV={tmp}"], cwd=ROOT,
                                     capture_output=True, text=True)
-            assert (result.returncode == 0) == (code == 0), (code, result.returncode)
-            if code:
+            assert (result.returncode == 0) == (code in (0, 2)), (code, result.returncode)
+            if code in (1, 3):
                 assert f"Error {code}" in result.stderr, result.stderr
+    # The script's plan: 3 for a VM not ready, before 2 (changes) and after 1 (manual); 2 for changes alone.
+    os.environ["TRUENAS_VM_DISPLAY_PASSWORD_PBS"] = DISPLAY_SECRET
+    original = vms.connect
+    try:
+        for state_vms, expected in (([], 2), ([{"id": 9, "name": "pbs", "description": vms.MARKER, "devices": [],
+                                                 "status": {"state": "ERROR"}}], 3)):
+            fake = FakeTrueNAS(vms=state_vms)
+            vms.connect = lambda: fake
+            code, text = quiet(vms.main, ["plan", "pbs"])
+            assert code == expected, (expected, code, text)
+        assert "if it still says so after ten minutes" in text
+    finally:
+        vms.connect = original
 
 
 def reconnects(documents):
@@ -650,7 +664,7 @@ def reconnects(documents):
         code, text = quiet(vms.apply, session, documents)
         assert code == 0 and session.reconnects == 1 and len(fake.vms) == 1, text
         assert ("vm.query", ()) in fake.calls and fake.sock.timeout == 30
-        # vm.query under load: 300 s too, and its timeout ends the run as "not ready" (exit 2), not a traceback.
+        # vm.query under load: 300 s too, and its timeout ends the run as "not ready" (exit 3), not a traceback.
 
         class SlowQuery(FakeTrueNAS):
             def call(self, method, *params):
@@ -661,7 +675,7 @@ def reconnects(documents):
         slow = SlowQuery(creates=("libvirt",))
         session = vms.Reconnecting(lambda: slow)
         code, text = quiet(vms.apply, session, documents)
-        assert code == 2 and "vm.query gave no answer within 300 s: libvirt not ready yet: run the plan again" in text
+        assert code == 3 and "vm.query gave no answer within 300 s: libvirt not ready yet: run the plan again" in text
         assert session.reconnects == 1 and "Traceback" not in text
         # A create that became visible late: refused as existing, re-read, taken; one VM.
         paused.clear()
@@ -741,9 +755,11 @@ def guide_iso_steps():
     step4 = text[text.index("# 4. Installed and powered off"):text.index("# 5. Attach the datastore disk")]
     assert "scp .local/pbs/proxmox-backup-server_4.2-1.iso" in step4 and "chmod 0644" in step4
     assert "never widened to 0644" in text
-    # The guide reads make's lines right (the script's 1 and 2 are make's "Error 1"/"Error 2"), states the call shape
-    # read live, and step 5 names the datastore disk's serial line.
-    assert "Error 2" in text and "Error 1" in text and "(id, {attributes, vm, order})" in text
+    # The guide reads make's lines right (1 and 3 are make's "Error 1"/"Error 3"; 2 is a plan's success), states the
+    # call shape read live, and step 5 names the datastore disk's serial line.
+    assert "Error 3" in text and "Error 1" in text and "(id, {attributes, vm, order})" in text
+    assert "exits 0 (nothing to do), 2 (changes to apply: the plan's other success), 3 (a VM not ready" in text.replace("\n", " ")
+    assert "`make truenas-vms-plan` succeeds on 0 and 2" in text
     assert "the shape `vm.device.update` accepts (its `accepts` was" not in text
     step5 = text[text.index("# 5. Attach the datastore disk"):text.index("# 6. Pin the host key")]
     assert "set the serial of DISK /dev/zvol/backup-pool/pbs-datastore to" in step5
