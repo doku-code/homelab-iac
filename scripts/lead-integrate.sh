@@ -379,9 +379,21 @@ run_unit() {  # run_unit <mode> <label> <code-dir>: unit_rc, unit_out (this run'
       || die "the steps unit's network properties are incomplete ($dir/net/props)"
     echo "lead-integrate: NOTE $edge_limit" | tee -a "$log"
   fi
+  # RestrictSUIDSGID= refuses every chmod with a set-id bit, directories included, and the steps make setgid
+  # directories (the worker relay's 2750 and 2770, which tests/agent-worker.py and tests/plane-broker.py build): the
+  # steps units run without it, the checks unit (nothing of the candidate runs) keeps it. What holds instead: no
+  # process of the unit gains privileges from a set-id file (NoNewPrivileges=); the only places the unit can write
+  # are its run directory, removed after the unit and below $gate_runs, which nobody but the lead and the gate's
+  # group can enter (checked above: 2750), its private /tmp, and /dev/shm, refused here unless mounted nosuid.
+  local setid_props=(-p RestrictSUIDSGID=yes)
+  if [[ $mode == steps ]]; then
+    setid_props=()
+    [[ ,$(findmnt -n -o OPTIONS --target /dev/shm), == *,nosuid,* ]] \
+      || die "/dev/shm is not mounted nosuid: refusing to run steps without RestrictSUIDSGID="
+  fi
   gate_argv=(systemd-run --wait --pipe --collect --quiet --expand-environment=no --unit="$unit"
     -p User="$gate_user" -p Group="$gate_group"
-    -p PrivateTmp=yes -p PrivateDevices=yes -p NoNewPrivileges=yes -p RestrictSUIDSGID=yes -p RemoveIPC=yes
+    -p PrivateTmp=yes -p PrivateDevices=yes -p NoNewPrivileges=yes "${setid_props[@]}" -p RemoveIPC=yes
     -p ProtectSystem=strict -p ProtectHome=yes -p ProtectProc=invisible -p ProcSubset=pid
     "${net_props[@]}" -p ReadWritePaths="$run" "${home_props[@]}"
     -p KillMode=control-group -p RuntimeMaxSec="$runtime_max" -p MemoryMax="$memory_max" -p TasksMax="$tasks_max"

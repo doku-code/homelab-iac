@@ -170,7 +170,10 @@ def check_network_probe():
         finally:
             P.socket = real
     # Unfiltered, on loopback only: not filtered, and said so.
-    assert P.udp("127.0.0.1") == "sent" and P.tcp("127.0.0.1", P.PORT, 2.0) in ("refused", "connected")
+    if os.environ.get(M.NO_LOOPBACK_ENV) == "1":  # the gate's own steps unit: loopback is denied and the probe says so
+        assert P.udp("127.0.0.1") == "filtered" and P.tcp("127.0.0.1", P.PORT, 2.0) == "filtered"
+    else:
+        assert P.udp("127.0.0.1") == "sent" and P.tcp("127.0.0.1", P.PORT, 2.0) in ("refused", "connected")
     subprocess.run([sys.executable, "-I", "-c", f"compile(open({str(path)!r}).read(), 'probe', 'exec')"], check=True)
 
 
@@ -1271,6 +1274,12 @@ exec /usr/bin/getent "$@"
 IF_INET6 = ("20010db8000000000000000000000099 02 40 00 80 eth0\n"
             "fe800000000000000000000000000001 02 40 20 80 eth0\n"
             "00000000000000000000000000000001 01 80 10 80 lo\n")
+FINDMNT_STUB = """\
+#!/usr/bin/env bash
+# Stub findmnt: /dev/shm is mounted nosuid unless the test says otherwise.
+[ -e "$FINDMNT_SUID" ] && { echo rw,nodev,relatime; exit 0; }
+echo rw,nosuid,nodev,inode64
+"""
 PGREP_STUB = """\
 #!/usr/bin/env bash
 # Stub pgrep: the gate account is idle unless the test says otherwise.
@@ -1289,7 +1298,8 @@ def setup_integration(tmp: Path, files: dict):
     env = toy_env(tmp)
     stubs = tmp / "stubs"
     stubs.mkdir()
-    for name, text in (("sudo", SUDO_STUB), ("pgrep", PGREP_STUB), ("systemd-run", SYSTEMD_RUN_STUB), ("getent", GETENT_STUB)):
+    for name, text in (("sudo", SUDO_STUB), ("pgrep", PGREP_STUB), ("systemd-run", SYSTEMD_RUN_STUB), ("getent", GETENT_STUB),
+                       ("findmnt", FINDMNT_STUB)):
         (stubs / name).write_text(text)
         (stubs / name).chmod(0o755)
     group = grp.getgrgid(os.getgid()).gr_name
@@ -1301,7 +1311,7 @@ def setup_integration(tmp: Path, files: dict):
     gate_bin.mkdir()
     (gate_bin / "gitleaks").write_text(GITLEAKS_STUB)
     (gate_bin / "gitleaks").chmod(0o755)
-    env.update(PATH=f"{stubs}:{env['PATH']}", MERGE_GATE_PATH=f"{gate_bin}:/usr/bin:/bin", SUDO_LOG=str(tmp / "sudo.log"), PGREP_BUSY=str(tmp / "pgrep.busy"), GETENT_FAIL=str(tmp / "getent.fail"),
+    env.update(PATH=f"{stubs}:{env['PATH']}", MERGE_GATE_PATH=f"{gate_bin}:/usr/bin:/bin", SUDO_LOG=str(tmp / "sudo.log"), PGREP_BUSY=str(tmp / "pgrep.busy"), FINDMNT_SUID=str(tmp / "findmnt.suid"), GETENT_FAIL=str(tmp / "getent.fail"),
                SYSTEMD_RUN_ARGV=str(tmp / "systemd-run.argv"), MERGE_GATE_USER=getpass.getuser(),
                MERGE_GATE_GROUP=group, MERGE_GATE_ROOT=str(gate_root), MERGE_GATE_TOOLS="none",
                MERGE_GATE_STRAY_ROOTS=str(tmp / "stray"), MERGE_GATE_STRAY_PRUNE="", MERGE_GATE_PUBLIC_IPV4="198.51.100.7",
@@ -1372,7 +1382,9 @@ def expected_unit_argv(env, run_dir, code_dir, base, sha, mode):
     home_bind = ["-p", f"BindPaths={run_dir}/home:{home}"] if os.path.isdir(home) and not os.path.islink(home) else []
     return ["--wait", "--pipe", "--collect", "--quiet", "--expand-environment=no", None,  # --unit=<varies>
             "-p", f"User={user}", "-p", f"Group={group}",
-            "-p", "PrivateTmp=yes", "-p", "PrivateDevices=yes", "-p", "NoNewPrivileges=yes", "-p", "RestrictSUIDSGID=yes",
+            "-p", "PrivateTmp=yes", "-p", "PrivateDevices=yes", "-p", "NoNewPrivileges=yes",
+            # Only the checks unit refuses set-id bits: the steps build the relay's setgid directories.
+            *(["-p", "RestrictSUIDSGID=yes"] if mode == "checks" else []),
             "-p", "RemoveIPC=yes", "-p", "ProtectSystem=strict", "-p", "ProtectHome=yes",
             "-p", "ProtectProc=invisible", "-p", "ProcSubset=pid",
             *[a for path in M.GATE_NETWORK["inaccessible"] for a in ("-p", f"InaccessiblePaths={path}")],
@@ -1567,6 +1579,15 @@ def check_integration(tmp: Path):
     (engine / "layer-file").unlink()
     engine.rmdir()
     assert units() == calls_before
+
+    # The steps units run without RestrictSUIDSGID= (they build setgid directories): refused when /dev/shm, the one
+    # shared place they can write, would honour a set-id file. The checks unit has run by then; nothing moves.
+    (tmp / "findmnt.suid").write_text("")
+    rc, out = integrate(lead, env, "task/one")
+    nothing_moved(rc, out, "/dev/shm is not mounted nosuid")
+    assert units()[0] == calls_before[0] and units()[1] == calls_before[1] + 1, "the checks ran, no steps unit started"
+    (tmp / "findmnt.suid").unlink()
+    calls_before = units()
 
     # The gate tree must be the lead's, 2750, and not a link.
     (tmp / "merge-gate").chmod(0o2770)

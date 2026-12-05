@@ -217,7 +217,9 @@ that the trusted checks passed; it does not prove a hostile candidate harmless. 
    ```text
    sudo -n systemd-run --wait --pipe --collect --quiet --expand-environment=no --unit=merge-gate-<sha>-<label>-<mode>-...
      -p User=claude-gate -p Group=claude-gate
-     -p PrivateTmp=yes -p PrivateDevices=yes -p NoNewPrivileges=yes -p RestrictSUIDSGID=yes -p RemoveIPC=yes
+     -p PrivateTmp=yes -p PrivateDevices=yes -p NoNewPrivileges=yes -p RemoveIPC=yes
+     checks: -p RestrictSUIDSGID=yes   (steps: absent, they build the relay's setgid directories; refused unless
+             /dev/shm is nosuid; the run directory is below runs/, 2750 for the lead and the gate's group only)
      -p ProtectSystem=strict -p ProtectHome=yes -p ProtectProc=invisible -p ProcSubset=pid
      -p InaccessiblePaths=-/run/dbus -p InaccessiblePaths=-/run/cups ...      (GATE_NETWORK["inaccessible"])
      checks: -p PrivateNetwork=yes -p RestrictAddressFamilies=AF_UNIX
