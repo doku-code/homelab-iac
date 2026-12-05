@@ -165,7 +165,7 @@ attachments on Garage and every secret from Phase. Implementation and live check
 - **Password rules**: `password_active_rules` default `lowercase uppercase numeric special`, and the minimum number of
   rules to meet is the number of active rules (OP:lib/open_project/passwords.rb `min_adhered_rules`), length ≥ 10.
   A hexadecimal password does not conform; the project generates the administrator's with
-  `ensure-secrets.py --mixed`. Whether the seeder validates the seeded password: [unverified]. — [verified: source], 2026-12-05
+  `ensure-secrets.py --mixed`. Whether the seeder checks the seeded value against these rules is [unverified]. — [verified: source], 2026-12-05
 - Admin seeding (`OPENPROJECT_SEED_ADMIN_USER_PASSWORD`, `_PASSWORD_RESET`, `_NAME`, `_MAIL`, `_LOCKED`) applies to the
   first setup only; login `admin`. Demo projects are seeded when `Project.count.zero?`, no switch found. MCP
   configuration and a disabled mobile OAuth app are seeded. — [verified: source]

@@ -5429,6 +5429,7 @@
         "Integrations",
         "Resources",
         "Backup",
+        "Recovering from a failed seeder",
         "Rollback"
       ],
       "relations": {

@@ -161,10 +161,12 @@ none of it has been observed yet.
 | 11 | Resource use after the rollout | `make openproject-status` (`top pods`), a day later | web under 1.5 GiB, worker under 768 MiB at rest; otherwise adjust the requests in `values.yaml` |
 | 12 | Monitoring | Grafana *Service health*; Homepage | probe `openproject` up; the card's status line green |
 
-Not checked offline and therefore part of this list: the chart rendering under Argo CD (helm was unavailable where
-the change was written), Garage v2.6.0 honouring `corsRules`, the administrator's password from
-`openproject-seed-admin` winning over the chart's inline default (step 7), the extensions as created by the role, and whether the members have them
-(deployment step 3).
+Not checked offline and therefore part of this list: Argo CD's ordering of the seeder hook and the Deployments, and
+its retry of a failed sync; Garage v2.6.0 honouring `corsRules`; Renovate's handling of a `tag@digest` value in
+`values.yaml` (its first pull request for these files); that the dashboard icon `openproject.png` exists; the three
+extensions on the members (deployment step 3) and as created by the role; the administrator's password from
+`openproject-seed-admin` winning over the chart's inline default (step 7); Cilium admitting the kubelet's probes under
+the default-deny policy (step 5: web and worker `1/1`).
 
 ## Integrations
 
