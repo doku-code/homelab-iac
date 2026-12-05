@@ -6,6 +6,9 @@
                      grants; a new key's secret goes to its store path through scripts/secrets.py set (stdin)
   store-key <key>    write an existing key's secret to its store path again (after a failed write, or a new store)
 
+A bucket that declares `quota` or `cors` gets exactly that setting through UpdateBucket (TASK-092); a bucket that
+declares neither is never updated, whatever Garage holds for it (Plane's CORS rule is put by plane-objects.py).
+
 Never deletes a bucket or a key, never revokes a permission, never changes a layout that exists: those are listed
 as "left alone" and done by hand (docs/guides/garage.md). Secrets are never printed.
 Environment: GARAGE_ADMIN_TOKEN (store path /garage), GARAGE_ADMIN_URL (optional, overrides the file's admin_url).
@@ -27,6 +30,8 @@ ROOT = Path(__file__).resolve().parent.parent
 CONFIG = ROOT / "services/garage/buckets.yaml"
 SECRETS = [sys.executable, str(ROOT / "scripts/secrets.py"), "set"]
 PERMISSIONS = ("read", "write", "owner")
+CORS_METHODS = ("GET", "HEAD", "PUT", "POST", "DELETE")
+CORS_ORIGIN = re.compile(r"https://[a-z0-9.-]+")  # one exact origin: scheme and host, no wildcard, no path
 BUCKET_NAME = re.compile(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]")  # S3 bucket naming rules, as Garage checks them
 KEY_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 STORE_PATH = re.compile(r"/[a-z0-9-]+")
@@ -89,6 +94,26 @@ def load(path=CONFIG):
                 problems.append(f"bucket {name}: grant to {key}, which is not in keys")
             if not permissions or set(permissions) - set(PERMISSIONS):
                 problems.append(f"bucket {name}: grant to {key}: permissions are some of {', '.join(PERMISSIONS)}")
+        bucket = bucket or {}
+        if set(bucket) - {"grants", "quota", "cors"}:
+            problems.append(f"bucket {name}: unknown settings {sorted(set(bucket) - {'grants', 'quota', 'cors'})}")
+        if "quota" in bucket:
+            quota = bucket["quota"] or {}
+            if set(quota) - {"max_size", "max_objects"} or not quota or not all(
+                    isinstance(v, int) and not isinstance(v, bool) and v > 0 for v in quota.values()):
+                problems.append(f"bucket {name}: quota is max_size (bytes) and/or max_objects, positive integers")
+        for rule in bucket.get("cors", []) if "cors" in bucket else []:
+            rule = rule or {}
+            if set(rule) - {"origins", "methods", "headers", "expose", "max_age"}:
+                problems.append(f"bucket {name}: cors rule with unknown fields {sorted(set(rule) - {'origins', 'methods', 'headers', 'expose', 'max_age'})}")
+            if not rule.get("origins") or not all(CORS_ORIGIN.fullmatch(str(o)) for o in rule["origins"]):
+                problems.append(f"bucket {name}: cors origins are exact https origins (https://host)")
+            if not rule.get("methods") or set(rule["methods"]) - set(CORS_METHODS):
+                problems.append(f"bucket {name}: cors methods are some of {', '.join(CORS_METHODS)}")
+            if "max_age" in rule and not (isinstance(rule["max_age"], int) and rule["max_age"] >= 0):
+                problems.append(f"bucket {name}: cors max_age is seconds")
+        if "cors" in bucket and not bucket["cors"]:
+            problems.append(f"bucket {name}: cors is a list of rules")
     if problems:
         die(f"{Path(path).name}: " + "; ".join(problems))
     return config
@@ -111,14 +136,36 @@ def store_secret(store, key, access_key_id, secret):
             f"{result.returncode}); fix the store, then run: scripts/garage-buckets.py store-key {key}")
 
 
+def wanted_quotas(bucket):
+    """The file's quota in the API's shape (both values: UpdateBucket replaces the pair)."""
+    quota = bucket["quota"]
+    return {"maxSize": quota.get("max_size"), "maxObjects": quota.get("max_objects")}
+
+
+def cors_rule(rule):
+    """A CORS rule in one comparable shape: the API's field names, sorted lists, no ID, nothing empty."""
+    fields = {"AllowedOrigin": rule.get("AllowedOrigin"), "AllowedMethod": rule.get("AllowedMethod"),
+              "AllowedHeader": rule.get("AllowedHeader"), "ExposeHeader": rule.get("ExposeHeader")}
+    shaped = {k: sorted(v) for k, v in fields.items() if v}
+    if rule.get("MaxAgeSeconds") is not None:
+        shaped["MaxAgeSeconds"] = int(rule["MaxAgeSeconds"])
+    return shaped
+
+
+def wanted_cors(bucket):
+    """The file's CORS rules in the API's shape (cors.Rule of the v2.6.0 OpenAPI document)."""
+    return [cors_rule({"AllowedOrigin": r["origins"], "AllowedMethod": r["methods"], "AllowedHeader": r.get("headers"),
+                       "ExposeHeader": r.get("expose"), "MaxAgeSeconds": r.get("max_age")}) for r in bucket["cors"]]
+
+
 def state(admin):
-    """What Garage holds: layout, nodes, buckets by alias, keys by name, grants per bucket."""
+    """What Garage holds: layout, nodes, buckets by alias, keys by name, grants, quotas and CORS rules per bucket."""
     layout = admin.call("GetClusterLayout")
     status = admin.call("GetClusterStatus")
     if not layout.get("roles"):
         # Without a layout Garage answers every table read with HTTP 500 "Layout not ready" (observed on v2.6.0,
         # 2026-12-05): nothing can exist yet, so there is nothing to list.
-        return {"layout": layout, "nodes": status.get("nodes", []), "buckets": {}, "keys": {}, "grants": {}}
+        return {"layout": layout, "nodes": status.get("nodes", []), "buckets": {}, "keys": {}, "grants": {}, "settings": {}}
     buckets = {}
     for item in admin.call("ListBuckets"):
         for alias in item.get("globalAliases", []):
@@ -126,11 +173,14 @@ def state(admin):
     keys = {}
     for item in admin.call("ListKeys"):
         keys.setdefault(item["name"], []).append(item["id"])
-    grants = {}
+    grants, settings = {}, {}
     for alias, bucket_id in buckets.items():
         info = admin.call("GetBucketInfo", {"id": bucket_id})
         grants[alias] = {k["accessKeyId"]: {p for p in PERMISSIONS if k["permissions"].get(p)} for k in info.get("keys", [])}
-    return {"layout": layout, "nodes": status.get("nodes", []), "buckets": buckets, "keys": keys, "grants": grants}
+        quotas = info.get("quotas") or {}
+        settings[alias] = {"quotas": {"maxSize": quotas.get("maxSize"), "maxObjects": quotas.get("maxObjects")},
+                           "cors": [cors_rule(r) for r in info.get("corsRules") or []]}
+    return {"layout": layout, "nodes": status.get("nodes", []), "buckets": buckets, "keys": keys, "grants": grants, "settings": settings}
 
 
 def plan(config, current):
@@ -178,6 +228,21 @@ def plan(config, current):
             extra = permissions - set(bucket.get("grants", {}).get(key, []))
             if extra:
                 notes.append(f"grant {key} on {name}: has {', '.join(p for p in PERMISSIONS if p in extra)} beyond the file (left alone)")
+    for name, bucket in config["buckets"].items():
+        have = current["settings"].get(name, {"quotas": {"maxSize": None, "maxObjects": None}, "cors": []})
+        change = {}
+        if "quota" in bucket and have["quotas"] != wanted_quotas(bucket):
+            change["quotas"] = wanted_quotas(bucket)
+            print(f"bucket {name}: would set the quota to {json.dumps(change['quotas'])} (now {json.dumps(have['quotas'])})")
+        if "cors" in bucket and sorted(map(json.dumps, have["cors"])) != sorted(map(json.dumps, wanted_cors(bucket))):
+            change["corsRules"] = wanted_cors(bucket)
+            print(f"bucket {name}: would set the CORS rules to {json.dumps(change['corsRules'])} (now {json.dumps(have['cors'])})")
+        if change:
+            actions.append(("settings", name, change))
+        if "quota" not in bucket and any(v is not None for v in have["quotas"].values()):
+            notes.append(f"bucket {name}: has a quota {json.dumps(have['quotas'])} the file does not declare (left alone)")
+        if "cors" not in bucket and have["cors"]:
+            notes.append(f"bucket {name}: has CORS rules the file does not declare (left alone)")
     for name in sorted(set(current["buckets"]) - set(config["buckets"])):
         notes.append(f"bucket {name}: in Garage, not in the file (left alone)")
     for name in sorted(set(current["keys"]) - set(config["keys"])):
@@ -215,6 +280,11 @@ def execute(admin, config, actions):
             admin.call("AllowBucketKey", body={"bucketId": buckets[bucket], "accessKeyId": keys[key],
                                                 "permissions": {p: True for p in permissions}})
             print(f"grant {key} on {bucket}: allowed {', '.join(permissions)}")
+        elif action[0] == "settings":
+            # Only the fields the file declares are sent: UpdateBucket leaves an absent field unchanged.
+            _, bucket, change = action
+            admin.call("UpdateBucket", {"id": buckets[bucket]}, body=change)
+            print(f"bucket {bucket}: set {' and '.join('the quota' if k == 'quotas' else 'the CORS rules' for k in change)}")
 
 
 def connect(config):

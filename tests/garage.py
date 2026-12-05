@@ -55,7 +55,7 @@ class FakeGarage:
     def __init__(self):
         self.node = "a1" * 32
         self.layout = {"version": 0, "roles": [], "stagedRoleChanges": [], "parameters": {"zoneRedundancy": "maximum"}, "partitionSize": 0}
-        self.buckets, self.keys, self.calls = {}, {}, []
+        self.buckets, self.keys, self.calls, self.updates = {}, {}, [], []
 
     def handle(self, method, endpoint, query, body):
         self.calls.append(endpoint)
@@ -81,7 +81,18 @@ class FakeGarage:
         if endpoint == "GetBucketInfo":
             bucket = self.buckets[query["id"]]
             return {"id": query["id"], "globalAliases": bucket["aliases"], "keys": [
-                {"accessKeyId": k, "name": self.keys[k]["name"], "permissions": p, "bucketLocalAliases": []} for k, p in bucket["grants"].items()]}
+                {"accessKeyId": k, "name": self.keys[k]["name"], "permissions": p, "bucketLocalAliases": []} for k, p in bucket["grants"].items()],
+                "quotas": dict(bucket.get("quotas") or {"maxSize": None, "maxObjects": None}), "corsRules": bucket.get("corsRules")}
+        if endpoint == "UpdateBucket":
+            # An absent field is left unchanged; quotas are replaced as a pair (v2.6.0 OpenAPI document).
+            assert method == "POST" and set(body) <= {"quotas", "corsRules"}, body
+            self.updates.append((query["id"], body))
+            bucket = self.buckets[query["id"]]
+            if "quotas" in body:
+                bucket["quotas"] = {"maxSize": body["quotas"].get("maxSize"), "maxObjects": body["quotas"].get("maxObjects")}
+            if "corsRules" in body:
+                bucket["corsRules"] = [dict(r, ID=f"rule-{n}") for n, r in enumerate(body["corsRules"])]
+            return {"id": query["id"]}
         if endpoint == "CreateKey":
             key = "GK" + uuid.uuid4().hex[:24]
             self.keys[key] = {"name": body["name"], "secret": uuid.uuid4().hex * 2}
@@ -156,10 +167,20 @@ def call(command, args=(), env=None):
 
 def buckets():
     config = buckets_tool.load()
-    # The committed file: the self-test's two keys and buckets, and Plane's bucket with its three keys (TASK-071).
+    # The committed file: the self-test's two keys and buckets, Plane's bucket with its three keys (TASK-071) and
+    # OpenProject's bucket with its one key, quota and CORS rule (TASK-092).
     plane_keys = {"plane-uploads", "plane-uploads-read", "plane-uploads-admin"}
-    assert set(config["keys"]) == {"garage-selftest-a", "garage-selftest-b"} | plane_keys
-    assert set(config["buckets"]) == {"garage-selftest-a", "garage-selftest-b", "plane-uploads"}
+    assert set(config["keys"]) == {"garage-selftest-a", "garage-selftest-b", "openproject-attachments"} | plane_keys
+    assert set(config["buckets"]) == {"garage-selftest-a", "garage-selftest-b", "plane-uploads", "openproject-attachments"}
+    openproject = config["buckets"]["openproject-attachments"]
+    assert openproject["grants"] == {"openproject-attachments": ["read", "write"]}, "one key of its own, never owner"
+    assert openproject["quota"] == {"max_size": 20 * 1024 ** 3} and openproject["quota"]["max_size"] < config["layout"]["capacity"]
+    assert openproject["cors"] == [{"origins": ["https://openproject.doku-lab.net"], "methods": ["GET", "HEAD"], "max_age": 3600}], \
+        "GET and HEAD of presigned downloads, from OpenProject's origin only"
+    values = yaml.safe_load((ROOT / "services/openproject/values.yaml").read_text())
+    assert values["s3"]["bucketName"] == "openproject-attachments" and urllib.parse.urlsplit(values["s3"]["endpoint"]).hostname == "s3.doku-lab.net"
+    assert "quota" not in config["buckets"]["plane-uploads"] and "cors" not in config["buckets"]["plane-uploads"], \
+        "Plane's CORS rule stays with scripts/plane-objects.py; a bucket without settings is never updated"
     for name in ("garage-selftest-a", "garage-selftest-b"):
         assert config["buckets"][name]["grants"] == {name: ["read", "write"]}, f"{name}: one key, its own bucket"
     assert config["buckets"]["plane-uploads"]["grants"] == {
@@ -180,7 +201,8 @@ def buckets():
     assert config["admin_url"] == "http://192.168.0.13:30190"
     assert {n: k["store"] for n, k in config["keys"].items()} == {"garage-selftest-a": "/garage-selftest", "garage-selftest-b": "/garage-selftest",
                                                                  "plane-uploads": "/plane", "plane-uploads-read": "/plane",
-                                                                 "plane-uploads-admin": "/garage"}, "each key to its consumer's store path"
+                                                                 "plane-uploads-admin": "/garage", "openproject-attachments": "/openproject"}, \
+        "each key to its consumer's store path"
 
     # From here on a fake admin API on loopback: the committed file is checked above in the gate too.
     if os.environ.get("MERGE_GATE_NO_LOOPBACK") == "1":  # the merge gate's steps unit denies localhost (TASK-064)
@@ -197,11 +219,15 @@ def buckets():
     code, out = call(buckets_tool.cmd_apply, env=env)
     assert code == 1 and "GARAGE_APPLY_APPROVED=yes" in out and not garage.calls
 
-    # First plan on an empty Garage: layout, five keys, three buckets, their grants; nothing changes.
+    # First plan on an empty Garage: layout, six keys, four buckets, their grants, one bucket's settings; nothing changes.
     code, out = call(buckets_tool.cmd_plan, env=env)
     assert code == 2, out
     assert f"layout: would assign node {garage.node[:16]} to zone doku-lab with capacity 128.8 GB and apply layout version 1" in out
-    assert out.count("would create") == 8 and out.count("would allow read, write\n") == 3, out
+    assert out.count("would create") == 10 and out.count("would allow read, write\n") == 4, out
+    assert 'bucket openproject-attachments: would set the quota to {"maxSize": 21474836480, "maxObjects": null}' in out, out
+    assert 'bucket openproject-attachments: would set the CORS rules to [{"AllowedOrigin": ["https://openproject.doku-lab.net"], ' \
+           '"AllowedMethod": ["GET", "HEAD"], "MaxAgeSeconds": 3600}]' in out, out
+    assert out.count("would set") == 2, "only the bucket that declares settings"
     assert "grant plane-uploads-read on plane-uploads: would allow read\n" in out, out
     assert "grant plane-uploads-admin on plane-uploads: would allow owner\n" in out and out.count("owner") == 1, out
     assert "key plane-uploads: would create; its secret goes to /plane as PLANE_UPLOADS_ACCESS_KEY_ID and PLANE_UPLOADS_SECRET_ACCESS_KEY" in out, out
@@ -212,20 +238,28 @@ def buckets():
     assert code == 0 and "Garage matches services/garage/buckets.yaml" in out, out
     assert garage.layout["version"] == 1 and garage.layout["roles"][0]["capacity"] == 128849018880 and garage.layout["roles"][0]["zone"] == "doku-lab"
     names = {k["name"]: i for i, k in garage.keys.items()}
-    assert set(names) == {"garage-selftest-a", "garage-selftest-b", "plane-uploads", "plane-uploads-read", "plane-uploads-admin"}
+    assert set(names) == {"garage-selftest-a", "garage-selftest-b", "plane-uploads", "plane-uploads-read", "plane-uploads-admin",
+                          "openproject-attachments"}
     by_alias = {b["aliases"][0]: b for b in garage.buckets.values()}
     for side in "ab":
         assert by_alias[f"garage-selftest-{side}"]["grants"] == {names[f"garage-selftest-{side}"]: {"read": True, "write": True, "owner": False}}
     assert by_alias["plane-uploads"]["grants"] == {names["plane-uploads"]: {"read": True, "write": True, "owner": False},
                                                    names["plane-uploads-read"]: {"read": True, "write": False, "owner": False},
                                                    names["plane-uploads-admin"]: {"read": False, "write": False, "owner": True}}
+    assert by_alias["openproject-attachments"]["grants"] == {names["openproject-attachments"]: {"read": True, "write": True, "owner": False}}
+    assert by_alias["openproject-attachments"]["quotas"] == {"maxSize": 21474836480, "maxObjects": None}
+    assert by_alias["openproject-attachments"]["corsRules"] == [{"AllowedOrigin": ["https://openproject.doku-lab.net"],
+                                                                "AllowedMethod": ["GET", "HEAD"], "MaxAgeSeconds": 3600, "ID": "rule-0"}]
+    (update,) = garage.updates
+    assert update[0] == next(i for i, b in garage.buckets.items() if b["aliases"] == ["openproject-attachments"]), "the one bucket with settings"
     written = stored.read_text()
     for name, key in names.items():
         prefix = name.upper().replace("-", "_")
         assert f"{prefix}_ACCESS_KEY_ID={key}\n{prefix}_SECRET_ACCESS_KEY={garage.keys[key]['secret']}\n" in written
         assert garage.keys[key]["secret"] not in out, "a secret is never printed"
     assert written.count("/garage-selftest\n") == 2 and written.count("/plane\n") == 2 and written.count("/garage\n") == 1
-    assert not {c for c in garage.calls if re.match(r"(Delete|Deny|Remove|Revert|Purge|Update(Key|Bucket)$)", c)}, "never deletes or revokes"
+    assert written.count("/openproject\n") == 1
+    assert not {c for c in garage.calls if re.match(r"(Delete|Deny|Remove|Revert|Purge|UpdateKey$)", c)}, "never deletes or revokes"
 
     # Idempotent; what the file does not name is reported and left alone.
     calls = len(garage.calls)
@@ -240,6 +274,24 @@ def buckets():
     assert "grant someone-else on garage-selftest-a: has read beyond the file (left alone)" in out
     assert "grant garage-selftest-b on garage-selftest-b: has owner beyond the file (left alone)" in out
     assert all(c.startswith(("Get", "List")) for c in garage.calls[calls:]), "plan only reads"
+
+    # Settings: a drift of a declared one is set back (only the drifted field is sent); undeclared ones are left alone.
+    openproject_bucket = by_alias["openproject-attachments"]
+    openproject_bucket["quotas"] = {"maxSize": 1, "maxObjects": None}
+    plane_bucket = by_alias["plane-uploads"]
+    plane_bucket["corsRules"] = [{"AllowedOrigin": ["https://plane.doku-lab.net"], "AllowedMethod": ["GET"], "ID": "plane"}]
+    plane_bucket["quotas"] = {"maxSize": 5, "maxObjects": None}
+    code, out = call(buckets_tool.cmd_plan, env=env)
+    assert code == 2 and "bucket openproject-attachments: would set the quota" in out and "CORS rules to" not in out, out
+    assert "bucket plane-uploads: has CORS rules the file does not declare (left alone)" in out
+    assert "bucket plane-uploads: has a quota" in out and "(left alone)" in out
+    code, out = call(buckets_tool.cmd_apply, env={**env, "GARAGE_APPLY_APPROVED": "yes"})
+    assert code == 0 and garage.updates[-1][1] == {"quotas": {"maxSize": 21474836480, "maxObjects": None}}, (out, garage.updates)
+    assert plane_bucket["corsRules"][0]["ID"] == "plane" and plane_bucket["quotas"]["maxSize"] == 5, "never touched"
+    openproject_bucket["corsRules"] = [dict(openproject_bucket["corsRules"][0], AllowedMethod=["GET", "HEAD", "PUT"])]
+    code, out = call(buckets_tool.cmd_apply, env={**env, "GARAGE_APPLY_APPROVED": "yes"})
+    assert code == 0 and set(garage.updates[-1][1]) == {"corsRules"} and openproject_bucket["corsRules"][0]["AllowedMethod"] == ["GET", "HEAD"], out
+    del plane_bucket["corsRules"], plane_bucket["quotas"]
 
     # A layout that exists is never changed; staged changes and two keys of one name stop the script.
     garage.layout["roles"][0]["capacity"] = 10
@@ -278,6 +330,11 @@ def buckets():
                                    "buckets": {"B": {"grants": {"nobody": ["read", "delete"]}}}}))
     code, out = call(lambda _: buckets_tool.load(bad))
     assert code == 1 and all(text in out for text in ("store must be", "not a valid bucket name", "not in keys", "permissions are")), out
+    bad.write_text(yaml.safe_dump({"admin_url": url, "layout": {"zone": "z", "capacity": 1}, "keys": {"k": {"store": "/k"}},
+                                   "buckets": {"b-one": {"grants": {"k": ["read"]}, "quota": {"max_size": -1}, "website": True,
+                                                         "cors": [{"origins": ["https://*.doku-lab.net", "http://x"], "methods": ["GET", "PATCH"]}]}}}))
+    code, out = call(lambda _: buckets_tool.load(bad))
+    assert code == 1 and all(text in out for text in ("quota is max_size", "unknown settings", "exact https origins", "cors methods are")), out
 
     # A wrong token is an error message, not a traceback.
     wrong = subprocess.run([sys.executable, str(ROOT / "scripts/garage-buckets.py"), "plan"], capture_output=True, text=True,
@@ -290,7 +347,7 @@ def buckets():
     assert refused.returncode != 0 and "GARAGE_APPLY_APPROVED=yes" in refused.stderr, "the Make target is gated too"
     used = set(re.findall(r'call\("([A-Za-z]+)"', source))
     assert used == {"GetClusterLayout", "GetClusterStatus", "ListBuckets", "ListKeys", "GetBucketInfo", "GetKeyInfo", "UpdateClusterLayout",
-                    "ApplyClusterLayout", "CreateKey", "CreateBucket", "AllowBucketKey"}, used
+                    "ApplyClusterLayout", "CreateKey", "CreateBucket", "AllowBucketKey", "UpdateBucket"}, used
 
 
 # ------------------------------------------------------------------------------------------------- fake S3 server
@@ -465,7 +522,7 @@ def main():
     signature()
     buckets()
     selftests()
-    print("PASS: garage-buckets.py plans and applies layout, keys, buckets and grants on a fake admin API v2 (never deletes or "
+    print("PASS: garage-buckets.py plans and applies layout, keys, buckets, grants and declared bucket settings (quota, CORS) on a fake admin API v2 (never deletes or "
           "revokes, secrets to the store only, idempotent); garage-selftest.py signs as AWS's reference and passes all 14 checks "
           "on a fake S3, failing when a key reaches the other bucket")
 
