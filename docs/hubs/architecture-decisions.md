@@ -14,7 +14,7 @@ dateCreated: '2026-11-25T00:00:00.000Z'
 
 # Architecture decisions
 
-> **ID:** GUIDE-map-decisions · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [932a2ba321d8](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/932a2ba321d8af2caccdee60bdf9cef3d4a2a915/docs/hubs/architecture-decisions.md) · `docs/hubs/architecture-decisions.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/architecture-decisions.md)
+> **ID:** GUIDE-map-decisions · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [0bbdc360050e](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/0bbdc360050ef81df4498c23e4542957fb19ebe7/docs/hubs/architecture-decisions.md) · `docs/hubs/architecture-decisions.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/architecture-decisions.md)
 >
 > **Related:** [homelab-iac — project vision and overview](/docs/project-overview)
 
@@ -50,6 +50,7 @@ replaces it, it is not rewritten. New one: `.venv/bin/harness new decision "<tit
 | ADR-024 | [Backups go to Proxmox Backup Server on TrueNAS, encrypted by the clients from the first backup; the cluster side is a declared file applied as a controlled operation](/docs/decisions/adr-024-backups-go-to-proxmox-backup-server-on-truenas-without-clien) | accepted | 2026-12-04 |  |
 | ADR-025 | [CI execution architecture: one validation label on a general-purpose runner pool, trusted publication and deployment apart](/docs/decisions/adr-025-ci-execution-architecture-one-validation-label-on-a-general) | proposed | 2026-12-05 |  |
 | ADR-026 | [Guests route internal names to the internal DNS servers only; the VMs outside k3s list the internal pair alone](/docs/decisions/adr-026-guests-route-internal-names-to-the-internal-dns-servers-only) | proposed | 2026-12-05 |  |
+| ADR-027 | [OpenProject Community Edition replaces Plane as the operational project-management system](/docs/decisions/adr-027-openproject-community-edition-replaces-plane-as-the-operatio) | accepted | 2026-12-05 |  |
 <!-- map:decisions:end -->
 
 Which decision governs which concern: [architecture map](/docs/hubs/architecture-map), "Responsibilities".

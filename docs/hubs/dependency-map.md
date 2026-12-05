@@ -15,7 +15,7 @@ dateCreated: '2026-11-25T00:00:00.000Z'
 
 # Dependency map
 
-> **ID:** GUIDE-map-dependencies · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [2d98eb62e939](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/2d98eb62e9396f6ccd7959bc3974bd33fe2d29e7/docs/hubs/dependency-map.md) · `docs/hubs/dependency-map.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/dependency-map.md)
+> **ID:** GUIDE-map-dependencies · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [45a7a0c1d024](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/45a7a0c1d02460af0cb65c81199b2f2569269568/docs/hubs/dependency-map.md) · `docs/hubs/dependency-map.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/dependency-map.md)
 >
 > **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [ADR-001: Rolling infrastructure rebuild](/docs/decisions/adr-001-rolling-infrastructure-rebuild) · [ADR-015: PostgreSQL runs on three Patroni VMs outside k3s](/docs/decisions/adr-015-postgresql-runs-on-three-patroni-vms-outside-k3s) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in)
 
@@ -93,6 +93,8 @@ flowchart LR
   M022["M022<br/>Advanced infrastructure engineering"]
   M023["M023<br/>P0 storage: backup-pool, Proxmox Backup Server, shared installation media, Garage and centralized data services"]
   M024["M024<br/>CI/CD performance: runner pool, runtime images, caching, workflow architecture and observability"]
+  M025["M025<br/>OpenProject replaces Plane: native MCP, project hierarchy and work packages as the operational backlog"]
+  M026["M026<br/>Platform accessibility and authentication: every service reachable, signed in and verified as a person uses it"]
   M001 --> M002
   M002 --> M003
   M002 --> M004
@@ -119,6 +121,6 @@ flowchart LR
   classDef completed fill:#1f5f3a,stroke:#2ea043,color:#fff
   class M001,M002,M003,M004,M005,M006,M007,M008 completed
   classDef active fill:#1f4b7a,stroke:#388bfd,color:#fff
-  class M000,M009,M010,M013,M014,M015,M016,M017,M018,M019,M023,M024 active
+  class M000,M009,M010,M013,M014,M015,M016,M017,M018,M019,M023,M024,M025,M026 active
 ```
 <!-- map:milestone-graph:end -->
