@@ -30,7 +30,7 @@ cross-check. The cutover itself (freezing Plane, switching the agents) belongs t
 | 2. Relations | `depends_on` (all 88 pairs; the export's `blocked_by` is the cross-check of the 53 program pairs) | `blocked` relation from the dependent work package | `GET /relations?filters=[involved]`, either direction |
 | 3. Versions | `milestone` | the parent project's version `M0xx <title>` | a version a person set is kept and reported |
 | 4. Labels | workstream, operator approval | `Workstream: …`, `Approval: operator` | added to the labels present, none removed |
-| 5. Comments | the export's `comments` | a **quoted note** posted by the migration's account: "Imported comment from Plane item HOMEL-68, written by <name> (Plane user <id>) on <time>", the text as a quote, a key line `plane-comment:<ref>:<hash>` | the key line |
+| 5. Comments | the export's `comments` | a **quoted note** posted by the migration's account: "Imported comment from Plane item HOMEL-68, written by <name> (Plane user <id>) on <time>", the text as a quote, a key line `plane-comment:<ref>:<hash>` last | the key line, counted only as the last line of a note whose author is `dokulab-migration` |
 | 6. Attachments | an attachments manifest (below) | uploaded to the work package, then SHA-256 compared | file name; a mismatch stops the run |
 | 7. Closed milestones | `milestones/` with `completed` or `cancelled` | the version's status `closed` | the status |
 
@@ -46,6 +46,27 @@ tracked, has `visibility: private`, or contains text that looks like a credentia
 title, fields and a link to the source, and the description "Content withheld"; the plan lists it as UNSUPPORTED.
 A link into a hidden folder (`.local/…`) becomes its plain text. A Plane comment that looks like a credential stops
 the run before it is posted. The harness content scan's findings withhold the body as for Plane.
+
+### Untrusted text and notifications
+
+Everything from Plane that goes into a note (comment text, author names, event keys, refs, titles, labels, the
+values kept by a decision) and the decision's own reason and author pass through one function,
+`neutral()` in `scripts/openproject-migrate.py`, and are quoted line by line:
+
+- HTML (`<mention>`, `<macro>`, any tag) and `&` become entities; every ASCII punctuation character CommonMark
+  lets a backslash escape is escaped, so no Markdown structure, link or image comes out of the text;
+- OpenProject's link forms (`#12`, `##12`, `###12`, `version#3`, `version:"…"`, `project#`, `user#4`, `user:"…"`,
+  `meeting#`, `document#`, `message#`, `attachment:`, `commit:`, `source:`, `r43`, …) get the documented `!` prefix
+  ("`!#12` will prevent linking", user guide "Links to OpenProject resources");
+- what the documentation gives no escape for (`{{macro}}`, double-bracket wiki links, `@name` typed as text) gets an invisible
+  WORD JOINER (U+2060) between its characters.
+
+The tests run a corpus of hostile strings through it and check both the Markdown and what it renders to. A key line
+(`plane-comment:…`, `plane-decision:…`) counts only as the last line of a note whose author, read through the API,
+is the migration account: a key quoted in imported text, or posted by anyone else, is ignored. Every write the API
+documents `notify` for (create and update a work package, post a note) is sent with `notify=false`. A Plane comment
+or a kept value that looks like a credential is a `PROBLEM` in the plan already, named by the hash of its key, never
+quoted.
 
 ### History: what is not kept
 
@@ -216,3 +237,8 @@ owns ending the freeze.
 - The rendering of the descriptions in OpenProject's Markdown (CommonMark with GitHub tables and task lists, as the
   documentation says) and the description size limit.
 - Rate limiting under ~400 requests for a full run.
+- Whether OpenProject's link and macro processing honours the `!` prefix after Markdown escaping (`\!\#12`), skips
+  code spans, or turns a plain `@login` into a mention; and whether the word joiner keeps `{{…}}` and double-bracket wiki links inert.
+  Check in the scratch run with the corpus of `tests/openproject-migrate.py` (HOSTILE) posted as one note.
+- That `notify=false` suppresses the mails and in-app notifications of notes and work packages (documented, not
+  observed), and that an activity's `_links.user` names the author of a note as the tool assumes.

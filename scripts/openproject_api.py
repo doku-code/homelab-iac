@@ -243,8 +243,8 @@ class Client:
     def get(self, path: str, params: dict | None = None):
         return self.request("GET", path, params=params)
 
-    def post(self, path: str, payload: Any):
-        return self.request("POST", path, payload)
+    def post(self, path: str, payload: Any, params: dict | None = None):
+        return self.request("POST", path, payload, params=params)
 
     # -- collections and forms ----------------------------------------------------------------------------------
     def pages(self, path: str, filters: list | None = None, page_size: int = PAGE_SIZE,
@@ -279,7 +279,7 @@ class Client:
             errors[attribute] = (error or {}).get("errorIdentifier") or "invalid"
         return embedded.get("payload") or {}, errors
 
-    def update(self, path: str, change: dict | Callable[[dict], dict | None]) -> dict | None:
+    def update(self, path: str, change: dict | Callable[[dict], dict | None], params: dict | None = None) -> dict | None:
         """PATCH with the resource's lockVersion; a 409 UpdateConflict re-reads and retries (LOCK_RETRIES).
         `change` is the payload or a function of the current resource (None: nothing to change)."""
         for attempt in range(LOCK_RETRIES + 1):
@@ -289,7 +289,7 @@ class Client:
                 return current
             payload = dict(payload, lockVersion=current.get("lockVersion"))
             try:
-                return self.request("PATCH", path, payload)
+                return self.request("PATCH", path, payload, params=params)
             except OpenProjectError as error:
                 if error.status == 409 and error.identifier in (CONFLICT, None) and attempt < LOCK_RETRIES:
                     continue

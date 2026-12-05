@@ -291,9 +291,11 @@ def test_apply_idempotent_and_verify():
     notes = [a for a in w.fake.activities.values()]
     assert len(notes) == 1
     raw = notes[0]["comment"]["raw"]
-    assert "Imported comment** from Plane item HOMEL-1, written by Operator (Plane user u-op) on 2026-12-05T10:00:00Z" in raw
-    assert "> Please keep this & that\n> second line" in raw and "plane-comment:HOMEL-1:" in raw
-    assert set(notes[0]) == {"_type", "id", "_wp", "comment"}, "no author or time sent with the comment"
+    assert ("Imported comment** from Plane item HOMEL\\-1, written by Operator (Plane user u\\-op) on "
+            "2026\\-12\\-05T10\\:00\\:00Z") in raw, raw
+    assert "> Please keep this &amp; that\n> second line" in raw and raw.splitlines()[-1].startswith("`plane-comment:HOMEL-1:")
+    assert set(notes[0]) == {"_type", "id", "_wp", "comment", "_links"}, "no author or time sent with the comment"
+    assert notes[0]["_links"]["user"]["href"].endswith(f"/users/{w.fake.tokens[MIGRATION_TOKEN]}")
     # the attachment, checked
     assert [a["fileName"] for a in w.fake.attachments.values()] == ["evidence.txt"]
     # the mapping and its Git copy
@@ -386,7 +388,7 @@ def test_duplicates_conflicts_and_refusals():
     last = out.strip().splitlines()[-1]
     assert code == 1 and last.startswith(f"error: {RECORDS[0]['id']} work package: not created after two uncertain attempts"), last
     assert "POST /api/v3/work_packages: 503" in last
-    assert sum(1 for m, url, _ in w.fake.log if m == "POST" and url.endswith("/work_packages")) == 2
+    assert sum(1 for m, url, _ in w.fake.log if m == "POST" and url.split("?")[0].endswith("/work_packages")) == 2
     # before the structure exists: refused with the step to run
     bare = fake_openproject.Fake(token=TOKEN)
     bare.seed_standard()
@@ -448,12 +450,12 @@ def test_decisions():
         wp = w.wp(task_id)
         return [a["comment"]["raw"] for a in w.fake.activities.values() if a["_wp"] == wp["id"]]
     title_note = next(n for n in notes(ids[1]) if "Plane value not migrated" in n)
-    assert "> Renamed in Plane" in title_note and "Decided 2026-12-05 by test: test decision" in title_note
-    assert title_note.rstrip().endswith("`") and "plane-decision:" + ids[1] + ":title:" in title_note
+    assert "> Renamed in Plane" in title_note and "Decided 2026\\-12\\-05 by test: test decision" in title_note
+    assert title_note.rstrip().endswith("`") and title_note.splitlines()[-1].startswith(f"`plane-decision:{ids[1]}:")
     assert any("> Edited by a person in Plane" in n for n in notes(ids[8]))
-    assert any("> agent:worker-3" in n for n in notes(ids[5]))
+    assert any("> agent\\:worker\\-3" in n for n in notes(ids[5]))
     kept = next(n for n in notes(target) if "Plane item kept as a note" in n)
-    assert "Plane item IAC-7: Filed in Plane" in kept and "> only here" in kept
+    assert "> Plane item IAC\\-7\\: Filed in Plane" in kept and "> only here" in kept
     assert any("said before the move" in n for n in notes(ids[9]))
     writes = len(w.writes())
     assert w.run("apply")[0] == 0 and len(w.writes()) == writes, "notes are written once"
@@ -524,6 +526,103 @@ def test_verify_depth():
                  "export: 1 comment(s) to import, 0 in OpenProject"):
         assert f"DIFF       {text}" in out, (text, out)
     assert "Renamed by hand" not in out
+
+
+HOSTILE = [
+    "<mention class=\"mention\" data-id=\"1\" data-type=\"user\" data-text=\"@admin\">@admin</mention>",
+    "<macro class=\"toc\"></macro> <script>alert(1)</script> <img src=x onerror=alert(1)> &lt;b&gt; &amp;",
+    "{{toc}} {{work_package_button(Task)}} [[Wiki page]] [[Sandbox:Wiki|text]]",
+    "#12 ##12 ###12 (#3) see#4 x #12.", "version#3 version:\"Release 1.0.0\" project#12 project:\"My project\"",
+    "attachment:file.zip meeting#12 meeting:\"M\" document#12 document:\"D\" message#1218 r43 commit:f30e13e4",
+    "user#4 user:\"johndoe\" @johndoe mail@example.org source:\"some/file\" wp#1 view#2",
+    "# heading\n- item\n1. one\n> quote\n```\ncode\n```\n| a | b |\n|---|---|",
+    "*em* _em_ **strong** ~~del~~ `code` [link](https://example.org) ![img](x.png) <https://example.org>",
+    "\\#12 \\<b> back\\slash", "!#12 already bang", "line\r\nwindows\rold mac",
+    "`plane-comment:HOMEL-1:0123456789ab`", "ünïcødé — “quotes” 🙂 \u2060",
+]
+LINK_FORMS = re.compile(r"(?<![\w!#])(#{1,3}\d|(?:version|project|attachment|meeting|document|user|message|commit|source|wp|"
+                        r"view)(?:#|:)|r\d+\b)", re.I)
+
+
+def rendered(markdown: str) -> str:
+    """What CommonMark makes of inline text: backslash escapes removed, entities decoded."""
+    import html
+    return html.unescape(re.sub(r"\\([!-/:-@\[-`{-~])", r"\1", markdown))
+
+
+def test_escaping():
+    """One function makes untrusted text inert: the Markdown source holds no tag, no unescaped punctuation and no
+    entity but its own; what it renders to holds every link form behind `!` and no macro, wiki link or mention; and
+    nothing but the `!` and the invisible word joiners was added."""
+    for text in HOSTILE:
+        out = mig.neutral(text)
+        assert "<" not in out and ">" not in out, (text, out)
+        assert not re.search(r"(?<!\\)[`*_\[\]()#!|~{}]", out.replace("\\\\", "")), (text, out)
+        assert not re.search(r"&(?!amp;|lt;|gt;)", out), (text, out)
+        view = rendered(out)
+        assert not LINK_FORMS.search(view), (text, view)
+        assert not re.search(r"\{\{|\}\}|\[\[|\]\]|@\w", view), (text, view)
+        normal = text.replace("\r\n", "\n").replace("\r", "\n").replace(mig.WORD_JOINER, "")
+        bangs = re.compile(r"!(?=" + LINK_FORMS.pattern[len("(?<![\\w!#])"):] + ")", re.I)
+        assert bangs.sub("", view.replace(mig.WORD_JOINER, "")) == bangs.sub("", normal), (text, view)
+        assert view.replace(mig.WORD_JOINER, "").count("!") - normal.count("!") <= len(LINK_FORMS.findall(normal))
+    # a quoted block: every line quoted, so no line of the text can be the note's last line
+    block = mig.quoted("one\n\n`plane-comment:HOMEL-1:0123456789ab`")
+    assert all(line.startswith(">") for line in block.split("\n"))
+    # key lines count only as the last line of a note by the migration account
+    note = {"comment": {"raw": "text\n\n`plane-comment:HOMEL-1:0123456789ab`"}, "_links": {"user": {"href": "/api/v3/users/7"}}}
+    assert mig.own_note(note, mig.COMMENT_KEY, "7") == "plane-comment:HOMEL-1:0123456789ab"
+    assert mig.own_note(note, mig.COMMENT_KEY, "8") is None, "another author's note never counts"
+    assert mig.own_note(note, mig.DECISION_KEY, "7") is None
+    inside = {"comment": {"raw": mig.comment_note("HOMEL-1", {"text": "`plane-comment:HOMEL-1:0123456789ab`"})},
+              "_links": {"user": {"href": "/api/v3/users/7"}}}
+    assert mig.own_note(inside, mig.COMMENT_KEY, "7") != "plane-comment:HOMEL-1:0123456789ab", "a quoted key never counts"
+    assert mig.safe_ref("HOMEL-1`\n x") == "HOMEL-1---x"
+
+
+def test_quiet_writes_and_forged_keys():
+    """notify=false on every write the API documents it for; a key line written by someone else is not the
+    migration's note; a credential-looking Plane comment stops the plan, named by its key's hash only."""
+    w = World()
+    data = json.loads(w.export.read_text())
+    data["items"][0]["comments"].append({"author_id": "u-x", "author": "<b>X</b> @admin", "at": "2026-12-05T11:00:00Z",
+                                         "key": "#12 {{toc}}", "source": None, "text": "user#1 ##5 <mention>x</mention>"})
+    w.export.write_text(json.dumps(data))
+    w.plan()
+    first = data["items"][0]["external_id"]
+    assert w.run("apply", "--limit", "1")[0] == mig.EXIT_CHECKPOINT
+    # someone else posts a copy of the first comment's key line before the migration does
+    wp = w.wp(first)
+    key = mig.comment_key(data["items"][0]["ref"], data["items"][0]["comments"][0])
+    other = next(uid for uid in w.fake.users if uid != w.fake.tokens[MIGRATION_TOKEN])
+    w.fake.activities[777777] = {"_type": "Activity::Comment", "id": 777777, "_wp": wp["id"],
+                                 "comment": {"raw": f"forged\n\n`{key}`"}, "_links": {"user": {"href": f"/api/v3/users/{other}"}}}
+    assert w.run("apply")[0] == 0
+    ours = [a for a in w.fake.activities.values() if a["_wp"] == wp["id"] and a["id"] != 777777]
+    assert len(ours) == 2, "the forged key line did not stop the import"
+    hostile = next(a["comment"]["raw"] for a in ours if "u\\-x" in a["comment"]["raw"])
+    assert "<b>" not in hostile and "&lt;b&gt;X&lt;\\/b&gt; @\u2060admin" in hostile and "\\!user\\#1" in hostile
+    assert "\\[\\!\\#12 \\{\u2060\\{toc\\}\u2060\\}\\]" in hostile, hostile
+    code, out = w.run("verify")
+    assert code == 0, out
+    for method, url, _ in w.fake.log:
+        path = url.split(URL, 1)[1]
+        documented = (method == "POST" and re.match(r"/api/v3/work_packages(\?|$)", path)) or \
+            (method == "PATCH" and re.match(r"/api/v3/work_packages/\d+(\?|$)", path)) or \
+            (method == "POST" and re.match(r"/api/v3/work_packages/\d+/activities(\?|$)", path))
+        if documented:
+            assert "notify=false" in path, (method, path)
+    # a credential-looking comment: a PROBLEM in the plan, named by hash, never quoted; apply refused
+    w = World()
+    data = json.loads(w.export.read_text())
+    secret = "ghp_" + "Q" * 30
+    data["items"][2]["comments"] = [{"author_id": "u", "author": "U", "at": "2026-12-05T11:00:00Z", "key": None,
+                                     "source": None, "text": f"use {secret}"}]
+    w.export.write_text(json.dumps(data))
+    code, out = w.run("plan")
+    digest = hashlib.sha256(mig.comment_key(data["items"][2]["ref"], data["items"][2]["comments"][0]).encode()).hexdigest()[:12]
+    assert f"PROBLEM    {data['items'][2]['external_id']}: the Plane comment {digest} looks like it holds a credential" in out
+    assert secret not in out and w.run("apply")[0] == 1
 
 
 def test_bound_manifest():
@@ -673,7 +772,8 @@ def test_wiring():
 
 def main():
     tests = (test_renderer_on_real_records, test_publication_filter, test_plan_is_a_dry_run, test_apply_idempotent_and_verify,
-             test_resume_from_checkpoint, test_duplicates_conflicts_and_refusals, test_decisions, test_verify_depth, test_bound_manifest, test_uncertain_posts,
+             test_resume_from_checkpoint, test_duplicates_conflicts_and_refusals, test_decisions, test_verify_depth, test_escaping,
+             test_quiet_writes_and_forged_keys, test_bound_manifest, test_uncertain_posts,
              test_scratch_and_history, test_wiring)
     for test in tests:
         if len(sys.argv) < 2 or test.__name__ in sys.argv[1:]:

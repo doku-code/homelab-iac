@@ -83,6 +83,79 @@ PLANE_STATES = {
 PLANE_PRIORITIES = {"urgent": "critical", "high": "high", "medium": "medium", "low": "low"}
 ACCEPTANCE = re.compile(r"^#{2,3}\s+Acceptance criteria\s*$", re.M | re.I)
 COMMENT_KEY = "plane-comment"
+DECISION_KEY = "plane-decision"
+# API v3 18.0.1 documents `notify` on POST and PATCH work_packages and on POST work_packages/{id}/activities: the
+# migration sends no notification and no mail. Relations and attachments document no such parameter.
+QUIET = {"notify": "false"}
+
+# -- untrusted text ------------------------------------------------------------------------------------------------
+# Text from Plane (comments, titles, labels, names, keys, descriptions) is posted inside a note and must render as
+# the characters it holds: no HTML, mention, macro, Markdown structure or OpenProject link may come out of it.
+# - HTML (`<mention>`, `<macro>`, any tag) and entities: `&`, `<`, `>` as entities.
+# - Markdown: every ASCII punctuation character CommonMark lets a backslash escape, escaped.
+# - OpenProject's link forms (docs/user-guide/wysiwyg "Links to OpenProject resources": #12, ##12, ###12,
+#   version#3, version:"…", project#, project:"…", attachment:…, meeting#, document#, user#4, user:"…", message#,
+#   r43, commit:…, source:"…", [[Wiki]]): the documented `!` prefix ("`!#12` will prevent linking").
+# - What the documentation gives no escape for (`{{macro}}`, `[[…]]` and `@name` typed as text): a WORD JOINER
+#   (U+2060, invisible) between the characters, so no form exists in the text the formatter sees.
+_PUNCTUATION = re.compile(r"([\\`*_{}\[\]()#+\-.!|~:\"'=^$%/?,])")
+_LINK_FORM = re.compile(r"(?<![\w!])((?:#{1,3}\d)|(?:(?:version|project|attachment|meeting|document|user|message|"
+                        r"commit|source|export|wiki|group|view|work_package|wp)(?:#|:))|(?:r\d+\b))", re.IGNORECASE)
+_JOINED = re.compile(r"(\{\{|\}\}|\[\[|\]\]|@(?=\w))")
+WORD_JOINER = "\u2060"
+
+
+def neutral(text) -> str:
+    """Untrusted text as inline Markdown that renders as the text: no element, mention, macro or link."""
+    value = str(text if text is not None else "").replace("\r\n", "\n").replace("\r", "\n")
+    value = _JOINED.sub(lambda m: m.group(1)[0] + WORD_JOINER + m.group(1)[1:], value)
+    value = _LINK_FORM.sub(lambda m: "!" + m.group(1), value)
+    value = _PUNCTUATION.sub(r"\\\1", value)
+    return value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def quoted(text) -> str:
+    """Untrusted text as a Markdown block quote, line by line, each line neutral."""
+    return "\n".join(f"> {neutral(line)}" if line.strip() else ">" for line in str(text or "").split("\n"))
+
+
+def key_line(key: str) -> str:
+    return f"`{key}`"
+
+
+def own_note(activity: dict, key_prefix: str, me_id: str) -> str | None:
+    """The key of a note the migration wrote: the last line is a key line of this kind and the activity's author is
+    the migration account (a key quoted inside imported text is never the last line, and nobody else counts)."""
+    if op.href_id(((activity.get("_links") or {}).get("user"))) != str(me_id):
+        return None
+    lines = [line for line in str((activity.get("comment") or {}).get("raw") or "").strip().split("\n") if line.strip()]
+    last = lines[-1].strip() if lines else ""
+    match = re.fullmatch(r"`(" + re.escape(key_prefix) + r":[^`\s]+)`", last)
+    return match.group(1) if match else None
+
+
+def note_keys(client: op.Client, wp_id, key_prefix: str, me_id: str) -> list[str]:
+    return [k for k in (own_note(a, key_prefix, me_id) for a in client.collection(f"work_packages/{wp_id}/activities")) if k]
+
+
+def credential_problems(records: list[dict], by_task: dict, lines: list[dict]) -> list[str]:
+    """Plane text that would be posted and looks like it holds a credential (scripts/wiki-export.py SENSITIVE): named
+    by the hash of its key, never quoted."""
+    patterns = [p for _, p in _wiki_export().SENSITIVE]
+    flagged = lambda text: any(p.search(str(text or "")) for p in patterns)  # noqa: E731
+    out = []
+    for task_id, item in sorted(by_task.items()):
+        for comment in item.get("comments") or []:
+            if flagged(comment.get("text")):
+                out.append(f"{task_id}: the Plane comment {hashlib.sha256(comment_key(item['ref'], comment).encode()).hexdigest()[:12]} "
+                           "looks like it holds a credential: remove it in Plane (and rotate the credential), export again")
+    for entry in lines:
+        raw = entry.get("_raw")
+        if note_target(entry) and flagged(json.dumps(raw) if not isinstance(raw, str) else raw):
+            out.append(f"{entry['subject']}: the Plane {entry['field']} kept as a note "
+                       f"({hashlib.sha256(json.dumps([entry['plane'], entry['git']]).encode()).hexdigest()[:12]}) looks like "
+                       "it holds a credential: decide exclude, or clean it in Plane and export again")
+    return out
 EXIT_DIFFERENCES = 2
 EXIT_CHECKPOINT = 3
 
@@ -211,20 +284,24 @@ def load_attachments(path: Path | None) -> dict[str, list[dict]]:
     return out
 
 
+def safe_ref(ref) -> str:
+    """A Plane reference as it may stand in a key line: letters, digits and hyphens."""
+    return re.sub(r"[^A-Za-z0-9-]", "-", str(ref))[:40] or "-"
+
+
 def comment_key(ref: str, comment: dict) -> str:
     raw = json.dumps([ref, comment.get("at"), comment.get("author_id"), comment.get("text")], sort_keys=True)
-    return f"{COMMENT_KEY}:{ref}:{hashlib.sha256(raw.encode()).hexdigest()[:12]}"
+    return f"{COMMENT_KEY}:{safe_ref(ref)}:{hashlib.sha256(raw.encode()).hexdigest()[:12]}"
 
 
 def comment_note(ref: str, comment: dict) -> str:
     """A Plane comment as a quoted note: the original author, time and source named; nobody impersonated."""
     who = str(comment.get("author") or "").strip() or "unknown"
-    author = f"{who} (Plane user {comment.get('author_id') or '?'})"
-    quoted = "\n".join(f"> {line}" if line else ">" for line in str(comment.get("text") or "").split("\n"))
-    event = f" [{comment['key']}]" if comment.get("key") else ""
-    return (f"**Imported comment** from Plane item {ref}, written by {author} on {comment.get('at') or '?'}"
-            f"{event}. Posted by the migration; "
-            f"the text is quoted as written:\n\n{quoted}\n\n`{comment_key(ref, comment)}`")
+    author = f"{neutral(who)} (Plane user {neutral(comment.get('author_id') or '?')})"
+    event = f" \\[{neutral(comment['key'])}\\]" if comment.get("key") else ""
+    return (f"**Imported comment** from Plane item {neutral(ref)}, written by {author} on {neutral(comment.get('at') or '?')}"
+            f"{event}. Posted by the migration; the text is quoted as written:\n\n{quoted(comment.get('text'))}\n\n"
+            f"{key_line(comment_key(ref, comment))}")
 
 
 def token(value) -> str:
@@ -442,12 +519,17 @@ def decide(lines: list[dict], decisions: dict) -> list[dict]:
     return [entry for n, entry in enumerate(decisions["decisions"]) if n not in used]
 
 
+def decision_key(entry_line: dict) -> str:
+    digest = hashlib.sha256(json.dumps([entry_line["field"], entry_line["plane"], entry_line["git"]]).encode()).hexdigest()
+    return f"{DECISION_KEY}:{safe_ref(entry_line['subject'])}:{digest[:12]}"
+
+
 def decision_note(entry_line: dict, export: dict) -> tuple[str, str]:
-    """(key, text) of the note that keeps a Plane value Git replaced, or a Plane item excluded into a work package."""
+    """(key, text) of the note that keeps a Plane value Git replaced, or a Plane item kept on a work package. Every
+    value from Plane or the decisions file goes in neutral; the key line is the last line."""
     raw = entry_line["_raw"]
     decided = entry_line["decided"]
-    key = f"plane-decision:{entry_line['subject']}:{entry_line['field']}:" \
-          f"{hashlib.sha256(json.dumps([entry_line['plane'], entry_line['git']]).encode()).hexdigest()[:12]}"
+    key = decision_key(entry_line)
     if isinstance(raw, dict):  # a Plane item noted on a work package
         body = [f"Plane item {raw.get('ref')}: {raw.get('title') or ''}", f"State: {raw.get('state') or '?'}; "
                 f"priority: {raw.get('priority') or '?'}; labels: {', '.join(raw.get('labels') or []) or '-'}", "",
@@ -455,16 +537,14 @@ def decision_note(entry_line: dict, export: dict) -> tuple[str, str]:
         for comment in raw.get("comments") or []:
             body += ["", f"Comment by {comment.get('author') or '?'} (Plane user {comment.get('author_id') or '?'}) "
                      f"on {comment.get('at') or '?'}:", str(comment.get("text") or "")]
-        head = (f"**Plane item kept as a note** (TASK-095): {entry_line['text']}. Decided {decided['date']} by "
-                f"{decided['by']}: {decided['reason']}")
+        head = f"**Plane item kept as a note** (TASK-095): {neutral(entry_line['text'])}."
     else:
-        value = raw if isinstance(raw, str) else json.dumps(raw)
-        body = value.split("\n")
-        head = (f"**Plane value not migrated** (TASK-095): Plane item {entry_line['ref']} held this {entry_line['field']} "
-                f"in the export of {export.get('exported_at') or '?'}; Git's value was kept. Decided {decided['date']} by "
-                f"{decided['by']}: {decided['reason']}")
-    quoted = "\n".join(f"> {text}" if text else ">" for text in body)
-    return key, f"{head}\n\n{quoted}\n\n`{key}`"
+        body = (raw if isinstance(raw, str) else json.dumps(raw)).split("\n")
+        head = (f"**Plane value not migrated** (TASK-095): Plane item {neutral(entry_line['ref'])} held this "
+                f"{neutral(entry_line['field'])} in the export of {neutral(export.get('exported_at') or '?')}; Git's value "
+                "was kept.")
+    head += f" Decided {neutral(decided['date'])} by {neutral(decided['by'])}: {neutral(decided['reason'])}"
+    return key, f"{head}\n\n{quoted(chr(10).join(body))}\n\n{key_line(key)}"
 
 
 ITEM_FIELDS = ("plane-only item", "second item", "missing record", "moved copy")
@@ -726,6 +806,7 @@ def multipart(file_name: str, content: bytes) -> tuple[bytes, str]:
 
 def apply(client, config, records, by_task, attachments, mapping: Mapping, args, out, lines, export) -> int:  # noqa: C901
     dest = Destination(client, config)
+    me_id = str(dest.me["id"])
     run = {"at": datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat(), "created": 0}
     mapping.data["runs"].append(run)
     say = lambda line: print(line, file=out)  # noqa: E731
@@ -752,7 +833,7 @@ def apply(client, config, records, by_task, attachments, mapping: Mapping, args,
             say(f"checkpoint: stopped after {created} creation(s); run again to resume")
             return EXIT_CHECKPOINT
         payload = wp_payload(record, dest, by_task.get(record["id"]))
-        wp = create_once(lambda: client.post("work_packages", payload),
+        wp = create_once(lambda: client.post("work_packages", payload, QUIET),
                          lambda record=record: dest.find_work_packages(record["id"]), f"{record['id']} work package", say)
         dest.work_packages[record["id"]] = wp
         created += 1
@@ -798,7 +879,7 @@ def apply(client, config, records, by_task, attachments, mapping: Mapping, args,
             if not set(wanted) <= set(held_labels):
                 payload["_links"]["labels"] = [href("labels", i) for i in sorted(set(held_labels) | set(wanted), key=int)]
             return payload if payload["_links"] else None
-        client.update(f"work_packages/{wp_id}", change)
+        client.update(f"work_packages/{wp_id}", change, QUIET)
         mapping.entry(record["id"])["fields"] = run["at"]
     mapping.save()
     # 5. comments
@@ -807,17 +888,17 @@ def apply(client, config, records, by_task, attachments, mapping: Mapping, args,
         if not item or not item.get("comments"):
             continue
         wp_id = dest.work_packages[record["id"]]["id"]
-        existing = " ".join(str((a.get("comment") or {}).get("raw") or "") for a in client.collection(f"work_packages/{wp_id}/activities"))
+        existing = set(note_keys(client, wp_id, COMMENT_KEY, me_id))
         for comment in item["comments"]:
             key = comment_key(item["ref"], comment)
             if key in existing:
                 continue
             if any(p.search(str(comment.get("text") or "")) for _, p in _wiki_export().SENSITIVE):
-                raise Refused(f"{record['id']}: a Plane comment looks like it holds a credential; nothing more imported")
+                raise Refused(f"{record['id']}: the Plane comment {hashlib.sha256(key.encode()).hexdigest()[:12]} looks "
+                              "like it holds a credential; nothing more imported")
             create_once(lambda wp_id=wp_id, item=item, comment=comment: client.post(
-                            f"work_packages/{wp_id}/activities", {"comment": {"raw": comment_note(item["ref"], comment)}}),
-                        lambda wp_id=wp_id, key=key: [a for a in client.collection(f"work_packages/{wp_id}/activities")
-                                                      if key in str((a.get("comment") or {}).get("raw") or "")],
+                            f"work_packages/{wp_id}/activities", {"comment": {"raw": comment_note(item["ref"], comment)}}, QUIET),
+                        lambda wp_id=wp_id, key=key: [k for k in note_keys(client, wp_id, COMMENT_KEY, me_id) if k == key],
                         f"{record['id']} comment {key}", say)
             say(f"comment    {record['id']} from {item['ref']}")
         mapping.entry(record["id"])["comments"] = len(item["comments"])
@@ -830,12 +911,10 @@ def apply(client, config, records, by_task, attachments, mapping: Mapping, args,
             continue
         wp_id = dest.work_packages[target]["id"]
         key, text = decision_note(entry_line, export or {})
-        existing = " ".join(str((a.get("comment") or {}).get("raw") or "") for a in client.collection(f"work_packages/{wp_id}/activities"))
-        if key in existing:
+        if key in note_keys(client, wp_id, DECISION_KEY, me_id):
             continue
-        create_once(lambda wp_id=wp_id, text=text: client.post(f"work_packages/{wp_id}/activities", {"comment": {"raw": text}}),
-                    lambda wp_id=wp_id, key=key: [a for a in client.collection(f"work_packages/{wp_id}/activities")
-                                                  if key in str((a.get("comment") or {}).get("raw") or "")],
+        create_once(lambda wp_id=wp_id, text=text: client.post(f"work_packages/{wp_id}/activities", {"comment": {"raw": text}}, QUIET),
+                    lambda wp_id=wp_id, key=key: [k for k in note_keys(client, wp_id, DECISION_KEY, me_id) if k == key],
                     f"{target} note {key}", say)
         say(f"note       {target}: {entry_line['field']} ({decided['choose']})")
     # 6. attachments
@@ -930,10 +1009,9 @@ def verify(client, config, manifest: dict, out) -> int:  # noqa: C901
             diffs.append(f"{task_id}: source reference {wp.get(dest.fields['source'])!r} (expected {want['source']!r})")
         for rel in involved(client, wp["id"]):
             relations[str(rel.get("id"))] = rel
-        activities = [str((a.get("comment") or {}).get("raw") or "")
-                      for a in client.collection(f"work_packages/{wp['id']}/activities")]
-        imported = sum(1 for text in activities if f"{COMMENT_KEY}:" in text)
-        kept = sum(1 for text in activities if "`plane-decision:" in text)
+        activities = client.collection(f"work_packages/{wp['id']}/activities")
+        imported = sum(1 for a in activities if own_note(a, COMMENT_KEY, str(dest.me["id"])))
+        kept = sum(1 for a in activities if own_note(a, DECISION_KEY, str(dest.me["id"])))
         comments_found += imported
         if imported != want["comments"]:
             diffs.append(f"{task_id}: {imported} imported comment(s) (expected {want['comments']})")
@@ -1032,6 +1110,7 @@ def build(args, root: Path, config: dict, commit: str | None, decisions_path: Pa
     by_task, lines, skipped = cross_check(records, export, config)
     decisions, problems = load_decisions(decisions_path, {r["id"] for r in records})
     unused = decide(lines, decisions)
+    problems += credential_problems(records, by_task, lines)
     count = sum(len(v) for v in attachments.values())
     if export is not None and decisions["attachments_in_plane"] is None:
         problems.append("migration-decisions.yaml: attachments_in_plane is required: the number of attachments in "

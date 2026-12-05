@@ -437,7 +437,8 @@ class Fake:
                 return self.collection([a for a in self.activities.values() if a["_wp"] == wid], query)
             if method == "POST":
                 aid = self.new_id()
-                self.activities[aid] = {"_type": "Activity::Comment", "id": aid, "_wp": wid, "comment": payload["comment"]}
+                self.activities[aid] = {"_type": "Activity::Comment", "id": aid, "_wp": wid, "comment": payload["comment"],
+                                        "_links": {"user": _href("users", self.me)}}  # the author: the caller
                 return self.ok(self.activities[aid], 201)
         if head == "work_packages" and len(parts) == 3 and parts[2] == "attachments":
             wid = int(parts[1])
