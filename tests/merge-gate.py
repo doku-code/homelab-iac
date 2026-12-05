@@ -1267,7 +1267,14 @@ SUDO_STUB = """\
 # Stub sudo: records its arguments, drops its own options, runs the rest as the current user.
 echo "$*" >> "$SUDO_LOG"
 while [ $# -gt 0 ]; do case "$1" in -u|-g) shift 2 ;; -*) shift ;; *) break ;; esac; done
-exec "$@"
+[ -n "${SUDO_LOCKED:-}" ] || exec "$@"
+# The run directories as on the host: the gate account's 0700, which the lead (the caller) cannot enter. Modelled by
+# mode 000 between sudo calls: only a command run through sudo gets in (as root does).
+[ -f "$SUDO_LOCKED" ] && while read -r d; do [ -d "$d" ] && chmod 700 "$d"; done < "$SUDO_LOCKED"
+"$@"; rc=$?
+if [ "$1" = install ]; then for d in "$@"; do case $d in */runs/run.*/home) ;; */runs/run.*) echo "$d" >> "$SUDO_LOCKED" ;; esac; done; fi
+[ -f "$SUDO_LOCKED" ] && while read -r d; do [ -d "$d" ] && chmod 000 "$d"; done < "$SUDO_LOCKED"
+exit $rc
 """
 SYSTEMD_RUN_STUB = """\
 #!/usr/bin/env bash
@@ -1315,6 +1322,11 @@ if [ "$1" = group ] && [ $# -eq 2 ]; then
   printf '%s:\\n' "$(/usr/bin/getent group "$2" | cut -d: -f1-3)"
   exit 0
 fi
+# The gate account's own entry: none when the test says so, else its home is the one the test gives.
+if [ "$1" = passwd ] && [ $# -eq 2 ] && [ "$2" = "$(id -un)" ]; then
+  [ -e "$GETENT_NOUSER" ] && exit 2
+  [ -e "$GETENT_HOME" ] && { printf '%s:x:%s:%s::%s:/usr/sbin/nologin\n' "$2" "$(id -u)" "$(id -g)" "$(cat "$GETENT_HOME")"; exit 0; }
+fi
 if [ "$1" = passwd ] && [ $# -eq 1 ]; then
   /usr/bin/getent passwd "$(id -un)"
   [ -e "$GETENT_PASSWD" ] && cat "$GETENT_PASSWD"
@@ -1333,6 +1345,16 @@ FINDMNT_STUB = """\
 [ "$*" = "--task 1 -n -o OPTIONS --target /dev/shm" ] || { echo "findmnt stub: unexpected arguments: $*" >&2; exit 64; }
 [ -e "$FINDMNT_SUID" ] && { echo rw,nodev,relatime; exit 0; }
 echo rw,nosuid,nodev,inode64
+"""
+STAT_STUB = """\
+#!/usr/bin/env bash
+# Stub stat: with SUDO_LOCKED (see the sudo stub), a closed run directory shows the mode it has on the host (0700:
+# the gate account's alone), not the 000 that models it here; anything else as the real stat says.
+[ -n "${SUDO_LOCKED:-}" ] && [ -f "$SUDO_LOCKED" ] || exec /usr/bin/stat "$@"
+out=$(/usr/bin/stat "$@") || exit $?
+last=${!#}
+if grep -qxF -- "$last" "$SUDO_LOCKED"; then out=${out/:0:/:700:}; fi
+printf '%s\n' "$out"
 """
 PGREP_STUB = """\
 #!/usr/bin/env bash
@@ -1353,7 +1375,7 @@ def setup_integration(tmp: Path, files: dict):
     stubs = tmp / "stubs"
     stubs.mkdir()
     for name, text in (("sudo", SUDO_STUB), ("pgrep", PGREP_STUB), ("systemd-run", SYSTEMD_RUN_STUB), ("getent", GETENT_STUB),
-                       ("findmnt", FINDMNT_STUB)):
+                       ("findmnt", FINDMNT_STUB), ("stat", STAT_STUB)):
         (stubs / name).write_text(text)
         (stubs / name).chmod(0o755)
     group = grp.getgrgid(os.getgid()).gr_name
@@ -1365,12 +1387,15 @@ def setup_integration(tmp: Path, files: dict):
     gate_bin.mkdir()
     (gate_bin / "gitleaks").write_text(GITLEAKS_STUB)
     (gate_bin / "gitleaks").chmod(0o755)
-    env.update(PATH=f"{stubs}:{env['PATH']}", MERGE_GATE_PATH=f"{gate_bin}:/usr/bin:/bin", SUDO_LOG=str(tmp / "sudo.log"), PGREP_BUSY=str(tmp / "pgrep.busy"), FINDMNT_SUID=str(tmp / "findmnt.suid"), GETENT_GROUP=str(tmp / "getent.group"), GETENT_PASSWD=str(tmp / "getent.passwd"), GETENT_FAIL=str(tmp / "getent.fail"),
+    env.update(PATH=f"{stubs}:{env['PATH']}", MERGE_GATE_PATH=f"{gate_bin}:/usr/bin:/bin", SUDO_LOG=str(tmp / "sudo.log"), PGREP_BUSY=str(tmp / "pgrep.busy"), FINDMNT_SUID=str(tmp / "findmnt.suid"), GETENT_GROUP=str(tmp / "getent.group"), GETENT_PASSWD=str(tmp / "getent.passwd"), GETENT_FAIL=str(tmp / "getent.fail"), GETENT_NOUSER=str(tmp / "getent.nouser"), GETENT_HOME=str(tmp / "getent.home"),
                SYSTEMD_RUN_ARGV=str(tmp / "systemd-run.argv"), MERGE_GATE_USER=getpass.getuser(),
                MERGE_GATE_GROUP=group, MERGE_GATE_ROOT=str(gate_root), MERGE_GATE_TOOLS="none",
                MERGE_GATE_STRAY_ROOTS=str(tmp / "stray"), MERGE_GATE_STRAY_PRUNE="", MERGE_GATE_PUBLIC_IPV4="198.51.100.7",
                MERGE_GATE_IF_INET6=str(tmp / "if_inet6"))
     (tmp / "if_inet6").write_text(IF_INET6)
+    # The gate account's home in the password database: a plain directory of the test's (the real one is the role's).
+    (tmp / "gate-home").mkdir()
+    (tmp / "getent.home").write_text(str(tmp / "gate-home"))
     (tmp / "gate.calls").write_text("")
     origin = tmp / "origin.git"
     git(tmp, env, "init", "-q", "--bare", str(origin))
@@ -1428,12 +1453,11 @@ def drop_runs(tmp):
         shutil.rmtree(kept)
 
 
-def expected_unit_argv(env, run_dir, code_dir, base, sha, mode):
-    """The exact systemd-run command line lead-integrate.sh must use (what sudo -n is given)."""
+def expected_unit_argv(env, run_dir, code_dir, base, sha, mode, home):
+    """The exact systemd-run command line lead-integrate.sh must use (what sudo -n is given). `home`: the account's
+    home of the password database the run's home is mounted over (where `echo ~user` points), or None: no mount."""
     user, group = env["MERGE_GATE_USER"], env["MERGE_GATE_GROUP"]
-    # The run's home is mounted over the account's home of the password database (where `echo ~user` points).
-    home = pwd.getpwnam(user).pw_dir
-    home_bind = ["-p", f"BindPaths={run_dir}/home:{home}"] if os.path.isdir(home) and not os.path.islink(home) else []
+    home_bind = ["-p", f"BindPaths={run_dir}/home:{home}"] if home else []
     return ["--wait", "--pipe", "--collect", "--quiet", "--expand-environment=no", None,  # --unit=<varies>
             "-p", f"User={user}", "-p", f"Group={group}",
             "-p", "PrivateTmp=yes", "-p", "PrivateDevices=yes", "-p", "NoNewPrivileges=yes",
@@ -1465,8 +1489,9 @@ def expected_unit_argv(env, run_dir, code_dir, base, sha, mode):
             str(Path(env["MERGE_GATE_ROOT"]) / "candidates.git"), sha]
 
 
-def check_unit_argv(tmp, env, base):
+def check_unit_argv(tmp, env, base, home="default"):
     """Both units (trusted checks, then steps): exact argv, distinct 0700 run directories, stdin not the caller's."""
+    home = tmp / "gate-home" if home == "default" else home
     run_dirs = []
     for mode in ("checks", "steps"):
         argv = (tmp / f"systemd-run.argv.{mode}").read_text().splitlines()
@@ -1474,7 +1499,7 @@ def check_unit_argv(tmp, env, base):
         code_dir = str(Path(argv[-3]).parent)
         assert Path(run_dir).parent == tmp / "merge-gate/runs" and Path(code_dir).parent == tmp / "merge-gate", argv
         assert re.fullmatch(rf"run\.[0-9a-f]{{12}}\.{mode[0]}[tmc]\.[0-9]{{6}}\.[0-9]+", Path(run_dir).name), run_dir
-        expected = expected_unit_argv(env, run_dir, code_dir, base, argv[-1], mode)
+        expected = expected_unit_argv(env, run_dir, code_dir, base, argv[-1], mode, home)
         assert argv[5].startswith("--unit=merge-gate-") and f"-{mode}-" in argv[5], argv[5]
         assert argv[:5] + argv[6:] == expected[:5] + expected[6:], \
             "\n".join(f"{a!r} != {b!r}" for a, b in zip(argv, expected) if a != b) or (argv, expected)
@@ -2043,6 +2068,44 @@ def check_integration_self_rewrite(tmp: Path):
     assert lines[-1] == 'main "$@"; exit $?' and lines[-2] == "}" and "\nmain() {\n" in INTEGRATE.read_text(), lines[-3:]
 
 
+def check_integration_gate_account(tmp: Path):
+    """The gate account as on the host, where the tests' account stands in for it: its run directories are closed to
+    the lead (only sudo gets in), its home is mounted over only when it is a plain directory (a NOTE otherwise), and
+    without a passwd entry the run stops with a message before anything happens."""
+    env, origin, lead = setup_integration(tmp, fake_gate_files("main"))
+    stamps = lead / ".local/merge-gate"
+
+    def origin_main():
+        return git(lead, env, "--git-dir", str(origin), "rev-parse", "main")
+
+    # Run directories the caller cannot enter: everything the lead does inside one goes through sudo.
+    locked = tmp / "sudo.locked"
+    worker_branch(lead, env, "task/locked", {"locked.txt": "x\n"})
+    rc, out = integrate(lead, env | {"SUDO_LOCKED": str(locked)}, "task/locked")
+    assert rc == 0, out
+    assert len(locked.read_text().split()) == 2, "both units' run directories were closed to the caller"
+    check_unit_argv(tmp, env, git(lead, env, "rev-parse", "main~1"))
+    # A home that is not an existing plain directory: no mount, and a NOTE in the output and the log.
+    (tmp / "home-file").write_text("")
+    (tmp / "home-link").symlink_to(tmp / "gate-home")
+    for home in (tmp / "home-file", tmp / "home-link", tmp / "no-such-home", "/home/with space", "relative/home"):
+        (tmp / "getent.home").write_text(str(home))
+        start = origin_main()
+        worker_branch(lead, env, f"task/home-{len(str(home))}-{Path(str(home)).name.replace(' ', '-')}", {"home.txt": f"{home}\n"})
+        rc, out = integrate(lead, env, f"task/home-{len(str(home))}-{Path(str(home)).name.replace(' ', '-')}")
+        assert rc == 0, out
+        note = f"lead-integrate: NOTE the home of {env['MERGE_GATE_USER']} ('{home}') is not an existing plain directory: nothing is mounted over it"
+        assert out.count(note) == 2 and note in (stamps / f"{origin_main()}.log").read_text(), out
+        check_unit_argv(tmp, env, start, home=None)
+    # No passwd entry: a message, not a silent end under set -e.
+    (tmp / "getent.nouser").write_text("")
+    worker_branch(lead, env, "task/nouser", {"nouser.txt": "x\n"})
+    start = origin_main()
+    rc, out = integrate(lead, env, "task/nouser")
+    assert rc != 0 and f"the gate account {env['MERGE_GATE_USER']} has no passwd entry" in out, out
+    assert origin_main() == start
+
+
 def check_weakened_gate(tmp: Path):
     """The real gate on main fails a candidate whose own gate was weakened to pass at once."""
     marks = tmp / "marks"
@@ -2236,7 +2299,7 @@ def main():
     drop_root()
     check_real_workflows()
     check_role()
-    for check in (check_parser, check_tools, check_gate, check_integration, check_integration_bootstrap, check_integration_self_rewrite,
+    for check in (check_parser, check_tools, check_gate, check_integration, check_integration_bootstrap, check_integration_self_rewrite, check_integration_gate_account,
                   check_weakened_gate, check_tool_verification, check_hook):
         with tempfile.TemporaryDirectory(prefix="merge-gate-test.") as tmp:
             check(Path(tmp))

@@ -71,7 +71,8 @@ gate_runs=$gate_root/runs
 # The gate account's home in the password database. Tools that ask the database rather than $HOME (Ansible's
 # `echo ~user` for its temporary directory over the local connection) would write there, and it is read-only in the
 # unit: each run's own home directory is mounted over it for that unit.
-gate_home=$(getent passwd "$gate_user" | cut -d: -f6)
+gate_entry=$(getent passwd "$gate_user") || die "the gate account $gate_user has no passwd entry (the role creates it): refusing to gate"
+gate_home=$(cut -d: -f6 <<<"$gate_entry")
 gate_tools=${MERGE_GATE_TOOLS:-/opt/merge-gate-tools}
 gate_path=${MERGE_GATE_PATH:-/usr/bin:/bin}
 gate_python=${MERGE_GATE_PYTHON:-/usr/bin/python3}
