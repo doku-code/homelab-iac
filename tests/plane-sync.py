@@ -248,6 +248,55 @@ def test_content():
     assert plane_projects.problems({**config, "content": {"other": "https://x.example"}})
 
 
+def test_renderer():
+    """TASK-087 round e, findings 6 to 9: code is never rewritten (a `# comment` in a fence is not a heading, a
+    comment in a fence stays, a link in inline code stays), an escaped pipe stays in its cell, a numbered task item
+    gets its box, a link whose text is another address shows its target; a description above the cap is cut."""
+    import plane_content
+    from doku_plane import markdown
+
+    links = {"forgejo": plane_content.FORGEJO, "wiki": "https://wiki.doku-lab.net"}
+
+    def body(text):
+        return plane_content.body_markdown(text, "tasks/TASK-1-x.md", links, None)
+
+    # 6: a fenced comment line is code, not an H1; the sections after the block are not swallowed by it.
+    out = body("## Verification\n\n```sh\n# apply\nmake plane-sync-apply\n```\n\n## Tests\n\nReal text.\n")
+    assert "```sh\n# apply\nmake plane-sync-apply\n```" in out and "## Tests\n\nReal text." in out, out
+    html_text = markdown.to_html(out)
+    assert "<h2>Tests</h2>" in html_text and html_text.count("<pre>") == 1, html_text
+    only = body("## Rollback\n\n```sh\n# apply\n```\n\n## Next\n\nText.\n")
+    assert "# apply" in only and "## Rollback" in only, "a section holding only code is content"
+    # 8: comments in a fence stay; outside, they go.
+    out = body("<!-- template -->\n## Notes\n\n```html\n<!-- keep me -->\n```\n")
+    assert "<!-- keep me -->" in out and "template" not in out, out
+    # 8: a link inside inline code is not rewritten; outside it is.
+    out = body("See `[x](../docs/a.md)` and [y](../docs/a.md).\n")
+    assert "`[x](../docs/a.md)`" in out and "[y](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/a.md)" in out, out
+    # 8: an escaped pipe and a pipe in inline code stay in their cell.
+    out = body("| Check | Result |\n|---|---|\n| a \\| b | `x|y` |\n")
+    assert out == "- **Check**: a | b; **Result**: `x|y`", out
+    # 8: a top-level numbered task item gets its box (numbering kept); nested ones are marked.
+    out = body("1. [ ] first\n2. [x] second\n   - [ ] nested\n")
+    assert out.split("\n") == ["1. ☐ first", "2. ☑ second", "- ↳ ☐ nested"], out
+    # 9: link text that looks like another address shows the real target; the same address is not repeated.
+    out = body("[https://git.doku-lab.net/x](https://evil.example/y) and [https://e.example/](https://e.example/)\n")
+    assert "[https://git.doku-lab.net/x](https://evil.example/y) (https://evil.example/y)" in out, out
+    assert out.endswith("[https://e.example/](https://e.example/)"), out
+    # 7: the cap. Evidence goes first, then body sections from the end; a line names the cut and links the task.
+    meta = {"summary": "S.", "status": "completed", "evidence": ["e" * 200]}
+    text = "## Goal\n\n" + "g" * 300 + "\n\n## Evidence\n\n" + "v" * 300 + "\n\n## Notes\n\n" + "n" * 300 + "\n"
+    full = plane_content.render(meta, text, "tasks/TASK-1-x.md", links=links, commit=None, docs={}, measure=len, limit=10_000)
+    assert "## Evidence" in full and "### Evidence (task record)" in full and "**Cut**" not in full
+    cut = plane_content.render(meta, text, "tasks/TASK-1-x.md", links=links, commit=None, docs={}, measure=len, limit=1300)
+    assert "## Goal" in cut and "## Notes" in cut and "## Evidence" not in cut and "### Evidence (task record)" not in cut, cut
+    assert "**Cut**" in cut and "the record's evidence, Evidence" in cut and "src/branch/main/tasks/TASK-1-x.md" in cut
+    assert len(cut) <= 1300
+    small = plane_content.render(meta, text, "tasks/TASK-1-x.md", links=links, commit=None, docs={}, measure=len, limit=900)
+    assert "## Notes" not in small and "## Goal" in small and "Notes" in small.split("**Cut**")[1], small
+    assert plane_content.MAX_DESCRIPTION_CHARS == 100_000
+
+
 def test_real_tasks():
     document, errors = ps.build(ROOT, harness_clean=True)
     assert errors == [], errors
@@ -264,6 +313,15 @@ def test_real_tasks():
         assert item["state"] in names and item["blocked_by"] == sorted(set(item["blocked_by"]) & published, key=ps.task_number)
         assert all(label.startswith(ps.LABEL_PREFIXES + tuple(f"{g}/" for g in ps.LABEL_GROUPS)) for label in item["labels"])
         assert set(item["modules"]) <= modules and item["done_backed"] == (item["state"] == "Done")
+    # The cap (plane_content.MAX_DESCRIPTION_CHARS): today's largest description, measured and printed.
+    import plane_content
+
+    sizes = sorted((ps.plane_description.html_length(i["description"]), i["external_id"]) for i in document["items"])
+    largest = sizes[-1]
+    print(f"plane-sync: the largest description renders to {largest[0]} HTML characters ({largest[1]}); "
+          f"the cap is {plane_content.MAX_DESCRIPTION_CHARS}", file=sys.stderr)
+    assert largest[0] < plane_content.MAX_DESCRIPTION_CHARS / 2, largest
+    assert not any("**Cut**" in i["description"] for i in document["items"]), "no real task is cut"
     for meta in ps.program_board.load(ROOT):
         if isinstance(meta.get("program"), dict):
             stage = meta["program"].get("stage", "planned")
@@ -686,7 +744,7 @@ def test_routing():
 
 
 def main():
-    for test in (test_package_pin, test_targets_and_policy, test_state_table, test_fixture, test_content, test_real_tasks, test_errors,
+    for test in (test_package_pin, test_targets_and_policy, test_state_table, test_fixture, test_content, test_renderer, test_real_tasks, test_errors,
                  test_routing, test_schedule_check, test_make_targets, test_ci):
         test()
     document = ps.build(ROOT, harness_clean=True)[0]

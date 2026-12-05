@@ -351,6 +351,20 @@ def test_descriptions():
         assert result.returncode == 0 and w.item("TASK-907")["description_html"] == html_text, name
         assert ("description_edited", "TASK-907") in {(d["kind"], d["external_id"]) for d in report["drift"]}, name
     w.edit(lambda s: s["items"]["TASK-907"].update(description_html=None))
+    # Finding 7: Plane (or a proxy) refuses one item's description (400/413): reported as description_refused, the
+    # project's other items are still written, the run exits 1.
+    path904 = next((w.root / "tasks").glob("TASK-904-*.md"))
+    path904.write_text(path904.read_text().replace("_Not completed._", "_Not completed yet._"))
+    path907 = next((w.root / "tasks").glob("TASK-907-*.md"))
+    path907.write_text(path907.read_text() + "\nOne more line from Git.\n")
+    w.edit(lambda s: s.update(apply_trouble={"TASK-904": "failed"}))
+    result, report = w.sync("--source-commit", sha_b, "--apply")
+    assert result.returncode == 1 and [e["external_id"] for e in report["description_refused"]] == ["TASK-904"], report
+    assert not [e for e in report["failed"] if e["external_id"] == "TASK-904"] and "1 description(s) refused" in result.stderr
+    assert "One more line from Git." in w.item("TASK-907")["description"], "the other items are written"
+    w.edit(lambda s: s.update(apply_trouble={}))
+    result, report = w.sync("--source-commit", sha_b, "--apply")
+    assert result.returncode == 0 and report["description_refused"] == [] and "_Not completed yet._" in w.item("TASK-904")["description"]
     # A description written before TASK-087 (the summary and the task-file link, no digest) is not an edit.
     def old(store):
         item = store["items"]["TASK-905"]
