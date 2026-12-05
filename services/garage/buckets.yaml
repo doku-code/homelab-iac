@@ -22,9 +22,15 @@ keys:
   # that key A is refused on bucket B.
   garage-selftest-a: {store: /garage-selftest}
   garage-selftest-b: {store: /garage-selftest}
-  # Plane's attachments and uploads (TASK-071): Plane's own key, in Plane's store path (/plane, as
-  # PLANE_UPLOADS_ACCESS_KEY_ID and PLANE_UPLOADS_SECRET_ACCESS_KEY), on its own bucket only.
+  # Plane's attachments and uploads (TASK-071), three keys on the one bucket plane-uploads, none of them with another
+  # grant. No runtime key is owner: an owner key can change the bucket's CORS, website and lifecycle settings and
+  # delete the bucket once empty, and a lifecycle rule is a second way to delete every object.
+  #   plane-uploads        Plane's own (api, worker, beat-worker; the migration's writes): read, write
+  #   plane-uploads-read   the mirror to MinIO, the migration's reads and the backups: read
+  #   plane-uploads-admin  the CORS rule only (`make plane-objects-cors`), in /garage, never in a workload: owner
   plane-uploads: {store: /plane}
+  plane-uploads-read: {store: /plane}
+  plane-uploads-admin: {store: /garage}
 
 buckets:
   garage-selftest-a:
@@ -33,10 +39,10 @@ buckets:
   garage-selftest-b:
     grants:
       garage-selftest-b: [read, write]
-  # Plane (TASK-071, docs/guides/plane.md "Object storage"). owner on its own bucket only, because Garage lets only an
-  # owner key put the bucket's CORS rule (PutBucketCors), which browsers need for Plane's presigned uploads and
-  # downloads at https://s3.doku-lab.net; `make plane-objects-cors` puts it with this key. owner adds no reach beyond
-  # this bucket: no other bucket, no key, no admin API.
+  # Plane (TASK-071, docs/guides/plane.md "Object storage"). Final before the first apply: garage-buckets.py never
+  # revokes a permission, so a grant given here stays until someone removes it by hand.
   plane-uploads:
     grants:
-      plane-uploads: [read, write, owner]
+      plane-uploads: [read, write]
+      plane-uploads-read: [read]
+      plane-uploads-admin: [owner]

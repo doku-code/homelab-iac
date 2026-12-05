@@ -156,19 +156,31 @@ def call(command, args=(), env=None):
 
 def buckets():
     config = buckets_tool.load()
-    # The committed file: the self-test's two keys and buckets, and Plane's (TASK-071); each key on its own bucket only.
-    assert set(config["keys"]) == {"garage-selftest-a", "garage-selftest-b", "plane-uploads"} == set(config["buckets"])
-    for name, bucket in config["buckets"].items():
-        assert list(bucket["grants"]) == [name], f"{name}: one key, its own bucket"
+    # The committed file: the self-test's two keys and buckets, and Plane's bucket with its three keys (TASK-071).
+    plane_keys = {"plane-uploads", "plane-uploads-read", "plane-uploads-admin"}
+    assert set(config["keys"]) == {"garage-selftest-a", "garage-selftest-b"} | plane_keys
+    assert set(config["buckets"]) == {"garage-selftest-a", "garage-selftest-b", "plane-uploads"}
     for name in ("garage-selftest-a", "garage-selftest-b"):
-        assert config["buckets"][name]["grants"][name] == ["read", "write"], f"{name}: no owner right"
-    # Plane's key: owner of its own bucket only, for the CORS rule its browser uploads need (only an owner key may put it).
-    assert config["buckets"]["plane-uploads"]["grants"] == {"plane-uploads": ["read", "write", "owner"]}
-    assert sum(name in bucket["grants"] for bucket in config["buckets"].values() for name in ["plane-uploads"]) == 1, "no grant elsewhere"
+        assert config["buckets"][name]["grants"] == {name: ["read", "write"]}, f"{name}: one key, its own bucket"
+    assert config["buckets"]["plane-uploads"]["grants"] == {
+        "plane-uploads": ["read", "write"], "plane-uploads-read": ["read"], "plane-uploads-admin": ["owner"]}
+    # Every key holds grants on one bucket only.
+    for key in config["keys"]:
+        assert sum(key in bucket["grants"] for bucket in config["buckets"].values()) == 1, f"{key}: a grant on one bucket only"
+    # No key is owner, except an admin key (name ending in -admin): owner alone, kept in /garage, never in a workload's
+    # store path. An owner key can change a bucket's CORS, website and lifecycle settings (a lifecycle rule can delete
+    # every object) and delete the bucket once empty.
+    for bucket in config["buckets"].values():
+        for key, permissions in bucket["grants"].items():
+            if key.endswith("-admin"):
+                assert permissions == ["owner"] and config["keys"][key]["store"] == "/garage", f"{key}: owner alone, in /garage"
+            else:
+                assert "owner" not in permissions, f"{key}: a runtime key is never owner"
     assert config["layout"]["capacity"] == 120 * 1024 ** 3, "the data dataset's quota (TASK-065)"
     assert config["admin_url"] == "http://192.168.0.13:30190"
     assert {n: k["store"] for n, k in config["keys"].items()} == {"garage-selftest-a": "/garage-selftest", "garage-selftest-b": "/garage-selftest",
-                                                                 "plane-uploads": "/plane"}, "each key to its consumer's store path"
+                                                                 "plane-uploads": "/plane", "plane-uploads-read": "/plane",
+                                                                 "plane-uploads-admin": "/garage"}, "each key to its consumer's store path"
 
     garage = FakeGarage()
     server, url = serve(admin_handler(garage))
@@ -181,12 +193,13 @@ def buckets():
     code, out = call(buckets_tool.cmd_apply, env=env)
     assert code == 1 and "GARAGE_APPLY_APPROVED=yes" in out and not garage.calls
 
-    # First plan on an empty Garage: layout, two keys, two buckets, two grants; nothing changes.
+    # First plan on an empty Garage: layout, five keys, three buckets, their grants; nothing changes.
     code, out = call(buckets_tool.cmd_plan, env=env)
     assert code == 2, out
     assert f"layout: would assign node {garage.node[:16]} to zone doku-lab with capacity 128.8 GB and apply layout version 1" in out
-    assert out.count("would create") == 6 and out.count("would allow read, write\n") == 2, out
-    assert "grant plane-uploads on plane-uploads: would allow read, write, owner" in out, out
+    assert out.count("would create") == 8 and out.count("would allow read, write\n") == 3, out
+    assert "grant plane-uploads-read on plane-uploads: would allow read\n" in out, out
+    assert "grant plane-uploads-admin on plane-uploads: would allow owner\n" in out and out.count("owner") == 1, out
     assert "key plane-uploads: would create; its secret goes to /plane as PLANE_UPLOADS_ACCESS_KEY_ID and PLANE_UPLOADS_SECRET_ACCESS_KEY" in out, out
     assert not garage.keys and not garage.buckets and garage.layout["version"] == 0
 
@@ -195,17 +208,19 @@ def buckets():
     assert code == 0 and "Garage matches services/garage/buckets.yaml" in out, out
     assert garage.layout["version"] == 1 and garage.layout["roles"][0]["capacity"] == 128849018880 and garage.layout["roles"][0]["zone"] == "doku-lab"
     names = {k["name"]: i for i, k in garage.keys.items()}
-    assert set(names) == {"garage-selftest-a", "garage-selftest-b", "plane-uploads"}
+    assert set(names) == {"garage-selftest-a", "garage-selftest-b", "plane-uploads", "plane-uploads-read", "plane-uploads-admin"}
     by_alias = {b["aliases"][0]: b for b in garage.buckets.values()}
     for side in "ab":
         assert by_alias[f"garage-selftest-{side}"]["grants"] == {names[f"garage-selftest-{side}"]: {"read": True, "write": True, "owner": False}}
-    assert by_alias["plane-uploads"]["grants"] == {names["plane-uploads"]: {"read": True, "write": True, "owner": True}}
+    assert by_alias["plane-uploads"]["grants"] == {names["plane-uploads"]: {"read": True, "write": True, "owner": False},
+                                                   names["plane-uploads-read"]: {"read": True, "write": False, "owner": False},
+                                                   names["plane-uploads-admin"]: {"read": False, "write": False, "owner": True}}
     written = stored.read_text()
     for name, key in names.items():
         prefix = name.upper().replace("-", "_")
         assert f"{prefix}_ACCESS_KEY_ID={key}\n{prefix}_SECRET_ACCESS_KEY={garage.keys[key]['secret']}\n" in written
         assert garage.keys[key]["secret"] not in out, "a secret is never printed"
-    assert written.count("/garage-selftest\n") == 2 and written.count("/plane\n") == 1
+    assert written.count("/garage-selftest\n") == 2 and written.count("/plane\n") == 2 and written.count("/garage\n") == 1
     assert not {c for c in garage.calls if re.match(r"(Delete|Deny|Remove|Revert|Purge|Update(Key|Bucket)$)", c)}, "never deletes or revokes"
 
     # Idempotent; what the file does not name is reported and left alone.
