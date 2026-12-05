@@ -206,7 +206,9 @@ class Plane:
             if ident in st["projects"] or any(p["name"] == body["name"] for p in st["projects"].values()):
                 raise PlaneError("conflict", method="POST", path="/api/v1/projects", status=409)
             record_ = {"id": f"p-{ident.lower()}", "identifier": ident, "name": body["name"], "created_by": LEAD,
-                       "description": body.get("description", ""), "project_lead": body.get("project_lead")}
+                       "description": body.get("description", ""), "project_lead": body.get("project_lead"),
+                       # As Plane 1.5.1: both off unless the request turns them on (Project model defaults).
+                       "module_view": body.get("module_view", False), "issue_views_view": body.get("issue_views_view", False)}
             st["projects"][ident] = record_
             st["project_members"][ident] = [LEAD] + ([body["project_lead"]] if body.get("project_lead") not in (None, LEAD) else [])
             return dict(record_)
@@ -624,6 +626,11 @@ def apply_plan(api: Plane, items: ItemsFile, live: dict, plan: Plan, options: Sy
             continue
         if trouble == "conflict":  # the item changed between the plan's read and the write: nothing written
             conflicts.append({"external_id": op["external_id"], "kind": "changed", "reason": "updated_at moved"})
+            continue
+        if op["op"] in ("create_module", "update_module") and \
+                store["projects"].get(live["project_ident"], {}).get("module_view") is False:
+            failed.append({"op": op["op"], "external_id": None, "status": 400,  # as Plane 1.5.1's module serializer
+                           "reason": "non_field_errors: Modules are not enabled for this project"})
             continue
         applied.append(op)
         if op["op"] in ("create_module", "update_module"):
