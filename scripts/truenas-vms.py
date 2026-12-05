@@ -541,7 +541,12 @@ def apply(session, documents, installed=False, adopt=False):
                 print(f"{name}: attached {describe(device)}")
                 if device["dtype"] == "DISK" and "serial" in device:
                     # Read back at once: the serial cannot be changed later (SERIAL_FIXED).
-                    stored = stored_serial(session, name, device["path"])
+                    try:
+                        stored = stored_serial(session, name, device["path"])
+                    except (RuntimeError, OSError) as error:  # OSError: a timeout or a closed connection
+                        die(f"{name}: {describe(device)} was attached, but its serial could not be read back ({error}); "
+                            "the remaining devices of this run were not attached: run the plan again, it shows the "
+                            "state (a serial that differs from the file as a manual line)")
                     if stored != device["serial"]:
                         replaced.append(name)
                         print(f"truenas-vms: {name}: TrueNAS stored serial {stored!r} for {describe(device)}, not the "

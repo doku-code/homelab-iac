@@ -411,6 +411,21 @@ def serials(documents):
     finally:
         vms.connect = original
         del os.environ["TRUENAS_VMS_APPROVED"]
+    # vm.query fails in the read-back right after a disk's creation: said with the state the run leaves, exit 1.
+    class FailingReadBack(FakeTrueNAS):
+        def call(self, method, *params):
+            if method == "vm.query" and any(m == "vm.device.create" for m, _ in self.calls):
+                self.calls.append((method, params))
+                for error in self.errors:
+                    raise error
+            return super().call(method, *params)
+    for error in (RuntimeError("vm.query: [EFAULT] middleware busy"), TimeoutError("The read operation timed out")):
+        fake = FailingReadBack()
+        fake.errors = [error]
+        code, text = quiet(vms.apply, fake, documents)
+        assert code == 1 and len(fake.vms[0]["devices"]) == 1, (error, text)
+        assert (f"pbs: DISK /dev/zvol/apps-pool/vms/pbs-os was attached, but its serial could not be read back ({error}); "
+                "the remaining devices of this run were not attached: run the plan again, it shows the state") in text
     # The fake refuses a serial change as TrueNAS does; the tool's source never calls vm.device.update.
     try:
         fake.call("vm.device.update", 6, {"attributes": dict(live, serial="PBS-OS")})
