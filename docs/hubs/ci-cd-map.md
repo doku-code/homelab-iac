@@ -40,6 +40,7 @@ The verification commands of [`harness.yaml`](../../harness.yaml): all offline, 
 | Check | What it proves |
 |---|---|
 | `whitespace` | No whitespace errors in the working tree (also enforced in CI) |
+| `merge-gate` | The complete CI suite (every run step of validate.yml and harness-docs-validate.yml) on one commit in a clean checkout; scripts/lead-integrate.sh runs main's trusted copy as claude-gate before main moves |
 | `harness-check` | Frontmatter, links, indexes and sensitive-data rules for docs/, milestones/, tasks/ |
 | `quality` | Parses every tracked YAML/Python/shell file and guards the CI activation gate |
 | `terraform-fmt` |  |
