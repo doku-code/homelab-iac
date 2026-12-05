@@ -158,6 +158,7 @@ This project uses the agent harness (v0.1.0). Keep context small: read what the 
 ### Verification commands
 
 - `git diff --check` — whitespace
+- `scripts/merge-gate.sh . HEAD` — merge-gate (every `run:` step of `validate.yml` and `harness-docs-validate.yml` on one commit in a clean checkout; `scripts/lead-integrate.sh` runs main's trusted copy as `claude-gate` before `main` moves)
 - `.venv/bin/harness check` — harness-check
 - `.venv/bin/python scripts/check-quality.py` — quality
 - `terraform fmt -check -recursive terraform` — terraform-fmt
