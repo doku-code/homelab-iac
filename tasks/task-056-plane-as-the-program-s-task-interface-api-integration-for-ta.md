@@ -7,13 +7,13 @@ tags:
 - in-progress
 - program
 editor: markdown
-date: '2026-12-04T00:00:00.000Z'
+date: '2026-12-05T00:00:00.000Z'
 dateCreated: '2026-12-04T00:00:00.000Z'
 ---
 
 # TASK-056 — Plane as the program's task interface: API integration for tasks, dependencies, boards and agent assignments
 
-> **ID:** TASK-056 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-056-plane-as-the-program-s-task-interface-api-integration-for-ta.md)
+> **ID:** TASK-056 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-05 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-056-plane-as-the-program-s-task-interface-api-integration-for-ta.md)
 
 ## Goal
 

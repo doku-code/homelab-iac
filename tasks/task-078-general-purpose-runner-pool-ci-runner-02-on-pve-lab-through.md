@@ -4,16 +4,16 @@ description: A second CI runner VM on pve-lab from the published modules and col
 published: true
 tags:
 - task
-- planned
+- in-progress
 - program
 editor: markdown
-date: '2026-12-04T00:00:00.000Z'
+date: '2026-12-05T00:00:00.000Z'
 dateCreated: '2026-12-04T00:00:00.000Z'
 ---
 
 # TASK-078 — General-purpose runner pool: ci-runner-02 on pve-lab through IaC, shared label, tuned capacity on ci-runner-01
 
-> **ID:** TASK-078 · **Type:** task · **Status:** planned · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-078-general-purpose-runner-pool-ci-runner-02-on-pve-lab-through.md)
+> **ID:** TASK-078 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-05 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-078-general-purpose-runner-pool-ci-runner-02-on-pve-lab-through.md)
 
 ## Goal
 

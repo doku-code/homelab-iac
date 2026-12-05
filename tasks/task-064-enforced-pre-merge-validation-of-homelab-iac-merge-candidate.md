@@ -6,13 +6,13 @@ tags:
 - task
 - in-progress
 editor: markdown
-date: '2026-12-04T00:00:00.000Z'
+date: '2026-12-05T00:00:00.000Z'
 dateCreated: '2026-12-04T00:00:00.000Z'
 ---
 
 # TASK-064 — Enforced pre-merge validation of homelab-iac merge candidates
 
-> **ID:** TASK-064 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-064-enforced-pre-merge-validation-of-homelab-iac-merge-candidate.md)
+> **ID:** TASK-064 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-05 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-064-enforced-pre-merge-validation-of-homelab-iac-merge-candidate.md)
 
 ## Goal
 

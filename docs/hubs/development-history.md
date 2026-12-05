@@ -50,16 +50,16 @@ Git is the history; milestones and tasks record why and with what evidence. Prog
 | TASK-053 | [homelab-iac adopts doku-netbox: netbox-sync and the autosync timer use the pinned package](/tasks/task-053-homelab-iac-adopts-doku-netbox-netbox-sync-and-the-autosync) | in-progress | M021 | 2026-12-04 |
 | TASK-054 | [Renovate on k3s: scheduled CronJob, shared presets, explicit onboarding, pull requests only](/tasks/task-054-renovate-on-k3s-scheduled-cronjob-shared-presets-explicit-on) | in-progress | M017 | 2026-12-04 |
 | TASK-055 | [Plane Community Edition on k3s: deployment, data services, authentication and backups](/tasks/task-055-plane-community-edition-on-k3s-deployment-data-services-auth) | in-progress | M017 | 2026-12-04 |
-| TASK-056 | [Plane as the program's task interface: API integration for tasks, dependencies, boards and agent assignments](/tasks/task-056-plane-as-the-program-s-task-interface-api-integration-for-ta) | in-progress | M017 | 2026-12-04 |
+| TASK-056 | [Plane as the program's task interface: API integration for tasks, dependencies, boards and agent assignments](/tasks/task-056-plane-as-the-program-s-task-interface-api-integration-for-ta) | in-progress | M017 | 2026-12-05 |
 | TASK-057 | [doku-tofu-modules: the headless-vm OpenTofu module as a versioned Git-tagged module](/tasks/task-057-doku-tofu-modules-the-headless-vm-opentofu-module-as-a-versi) | in-progress | M018 | 2026-12-04 |
 | TASK-058 | [First operational workflow: provision a disposable Linux VM from one CLI](/tasks/task-058-first-operational-workflow-provision-a-disposable-linux-vm-f) | in-progress | M019 | 2026-12-04 |
 | TASK-059 | [Independent sandbox consumer repository using only published artifacts](/tasks/task-059-independent-sandbox-consumer-repository-using-only-published) | planned | M020 | 2026-12-04 |
 | TASK-061 | [doku-netbox v0.2.0: disposable leases and plan-file allocation checks](/tasks/task-061-doku-netbox-v0-2-0-disposable-leases-and-plan-file-allocatio) | in-progress | M018 | 2026-12-04 |
 | TASK-062 | [Service integration contract: Homepage, catalog and platform integration for every deployed service](/tasks/task-062-service-integration-contract-homepage-catalog-and-platform-i) | in-progress | M017 | 2026-12-04 |
 | TASK-063 | [doku-plane 0.2.0: orchestration capabilities of the Plane SDK](/tasks/task-063-doku-plane-0-2-0-orchestration-capabilities-of-the-plane-sdk) | in-progress | M018 | 2026-12-04 |
-| TASK-064 | [Enforced pre-merge validation of homelab-iac merge candidates](/tasks/task-064-enforced-pre-merge-validation-of-homelab-iac-merge-candidate) | in-progress | M016 | 2026-12-04 |
-| TASK-066 | [Proxmox Backup Server on TrueNAS through IaC: datastore, retention, verification, Proxmox registration, restore test](/tasks/task-066-proxmox-backup-server-on-truenas-through-iac-datastore-reten) | in-progress | M023 | 2026-12-04 |
-| TASK-067 | [Shared Proxmox installation media on TrueNAS NFS: storage on every node, audit and consolidation, consumers](/tasks/task-067-shared-proxmox-installation-media-on-truenas-nfs-storage-on) | in-progress | M023 | 2026-12-04 |
+| TASK-064 | [Enforced pre-merge validation of homelab-iac merge candidates](/tasks/task-064-enforced-pre-merge-validation-of-homelab-iac-merge-candidate) | in-progress | M016 | 2026-12-05 |
+| TASK-066 | [Proxmox Backup Server on TrueNAS through IaC: datastore, retention, verification, Proxmox registration, restore test](/tasks/task-066-proxmox-backup-server-on-truenas-through-iac-datastore-reten) | in-progress | M023 | 2026-12-05 |
+| TASK-067 | [Shared Proxmox installation media on TrueNAS NFS: storage on every node, audit and consolidation, consumers](/tasks/task-067-shared-proxmox-installation-media-on-truenas-nfs-storage-on) | in-progress | M023 | 2026-12-05 |
 | TASK-070 | [Backup and recovery integration: PostgreSQL, Plane, Forgejo, Phase, Authentik, Vaultwarden, NetBox, state](/tasks/task-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha) | planned | M023 | 2026-12-04 |
 | TASK-071 | [Object-storage consolidation: Plane's bundled MinIO and other S3 consumers move to Garage](/tasks/task-071-object-storage-consolidation-plane-s-bundled-minio-and-other) | planned | M023 | 2026-12-04 |
 | TASK-072 | [Central Valkey for k3s applications: NetBox and Plane leave their own instances](/tasks/task-072-central-valkey-for-k3s-applications-netbox-and-plane-leave-t) | planned | M023 | 2026-12-04 |
@@ -67,12 +67,13 @@ Git is the history; milestones and tasks record why and with what evidence. Prog
 | TASK-074 | [Nextcloud's database moves from the TrueNAS app's bundled PostgreSQL to the shared cluster](/tasks/task-074-nextcloud-s-database-moves-from-the-truenas-app-s-bundled-po) | planned | M023 | 2026-12-04 |
 | TASK-075 | [Retire legacy definitions of deleted data servers: Windmill Compose, tfstate and Garage roles](/tasks/task-075-retire-legacy-definitions-of-deleted-data-servers-windmill-c) | planned | M023 | 2026-12-04 |
 | TASK-076 | [Per-application connection limits on the shared PostgreSQL](/tasks/task-076-per-application-connection-limits-on-the-shared-postgresql) | planned | M023 | 2026-12-04 |
-| TASK-077 | [CI baseline and execution architecture: runner topology, measured bottlenecks, pool and trust-boundary decision](/tasks/task-077-ci-baseline-and-execution-architecture-runner-topology-measu) | in-progress | M024 | 2026-12-04 |
-| TASK-078 | [General-purpose runner pool: ci-runner-02 on pve-lab through IaC, shared label, tuned capacity on ci-runner-01](/tasks/task-078-general-purpose-runner-pool-ci-runner-02-on-pve-lab-through) | planned | M024 | 2026-12-04 |
+| TASK-077 | [CI baseline and execution architecture: runner topology, measured bottlenecks, pool and trust-boundary decision](/tasks/task-077-ci-baseline-and-execution-architecture-runner-topology-measu) | in-progress | M024 | 2026-12-05 |
+| TASK-078 | [General-purpose runner pool: ci-runner-02 on pve-lab through IaC, shared label, tuned capacity on ci-runner-01](/tasks/task-078-general-purpose-runner-pool-ci-runner-02-on-pve-lab-through) | in-progress | M024 | 2026-12-05 |
 | TASK-079 | [CI runtime images and caching: prebuilt, digest-pinned tools instead of per-run installation](/tasks/task-079-ci-runtime-images-and-caching-prebuilt-digest-pinned-tools-i) | planned | M024 | 2026-12-04 |
 | TASK-080 | [Workflow architecture: parallel jobs, superseded runs, merge-gate evidence reuse, reusable conventions for repositories](/tasks/task-080-workflow-architecture-parallel-jobs-superseded-runs-merge-ga) | planned | M024 | 2026-12-04 |
 | TASK-081 | [Runner observability: host metrics, Forgejo Actions queue and duration metrics, dashboard and alerts](/tasks/task-081-runner-observability-host-metrics-forgejo-actions-queue-and) | planned | M024 | 2026-12-04 |
 | TASK-082 | [CI throughput verification: representative concurrent workloads against the baseline](/tasks/task-082-ci-throughput-verification-representative-concurrent-workloa) | planned | M024 | 2026-12-04 |
+| TASK-083 | [Disposable VM: provisioning waits 15 minutes for a guest agent that Ansible installs later](/tasks/task-083-disposable-vm-provisioning-waits-15-minutes-for-a-guest-agen) | planned | M019 | 2026-12-05 |
 <!-- map:tasks:end -->
 
 ## Milestones

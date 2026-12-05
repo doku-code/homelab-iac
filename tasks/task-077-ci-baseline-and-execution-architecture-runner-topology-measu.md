@@ -7,13 +7,13 @@ tags:
 - in-progress
 - program
 editor: markdown
-date: '2026-12-04T00:00:00.000Z'
+date: '2026-12-05T00:00:00.000Z'
 dateCreated: '2026-12-04T00:00:00.000Z'
 ---
 
 # TASK-077 — CI baseline and execution architecture: runner topology, measured bottlenecks, pool and trust-boundary decision
 
-> **ID:** TASK-077 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-077-ci-baseline-and-execution-architecture-runner-topology-measu.md)
+> **ID:** TASK-077 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-05 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-077-ci-baseline-and-execution-architecture-runner-topology-measu.md)
 
 ## Goal
 
