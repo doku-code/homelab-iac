@@ -25,26 +25,37 @@ reviewed decision. Behaviour of the wiki itself: [Wiki.js 3.5 reference](../refe
 1. A push to `main` that touches what the export reads runs [`harness-wiki-publish.yml`](../../.forgejo/workflows/harness-wiki-publish.yml)
    (main only, `homelab-iac` runner, the job's own token, no other credential).
 2. [`scripts/wiki-export.py`](../../scripts/wiki-export.py) builds the tree and pushes it to the branch `wiki` of
-   homelab-iac as one commit on top of the previous export (never forced). Same commits, same tree.
+   homelab-iac as one commit on top of the previous export (never forced). Same commits, same tree. The job's token
+   is taken out of the process's environment at start and handed to the one `git push` only. An export never
+   replaces a newer one: when the branch holds the export of a commit the job's commit does not contain (two runs
+   overlapping, or an old job run again), it pushes nothing; a push refused because another export landed meanwhile
+   is checked again once, never forced.
 3. The wiki's Git storage pulls that branch every five minutes (`syncMode: pull`, `scripts/wiki-admin.py`) and applies
    the diff since the commit it last pulled: new and changed files are imported, deleted ones deleted, renamed ones
    moved.
 
 `make wiki-export WIKI_EXPORT_DIR=…` writes the same tree locally (`--no-repositories` in the script leaves the SDK
-repositories out when offline). The Forgejo wiki (TASK-035) is a second generated view of the same files, not a
+repositories out when offline). Validation CI (`validate.yml`) runs `tests/wiki.py` and an export with
+`--no-repositories` on every candidate, so a document that trips the checks fails before it merges, not when the
+publication runs on `main`. The Forgejo wiki (TASK-035) is a second generated view of the same files, not a
 second source.
 
 ## What is published
 
 - **homelab-iac**: `README.md` (as `repositories/homelab-iac`), `AGENTS.md`, `docs/` without the archive,
   `milestones/`, `tasks/`, `history/`. Only files Git tracks: an untracked file or anything under `.local/` is never
-  read.
+  read. Only regular files: a symbolic link (mode 120000, or a link on disk), a submodule, a path through a link or
+  out of the repository, a document over 1 MB or not UTF-8 is left out and named in the job's log. This holds for
+  the SDK repositories too, whose content the export does not review.
 - **SDK repositories**: every repository of the [registry](../architecture/dokulab-program.md#registry) whose status
-  says public and whose version cell names a release tag (`vX.Y.Z`): its tracked Markdown at that tag (README,
-  CHANGELOG, module READMEs; not `tests/` or hidden folders), under `repositories/<name>/`. Read anonymously; each
-  repository stays the owner of its documentation. A tag that cannot be read stops the export, because a repository
-  left out would delete its pages at the next pull. To publish a new release, update the registry row: the change of
-  `docs/` runs the export.
+  column has `public` as one of its comma-separated parts and whose version cell names a release tag and its commit
+  (`vX.Y.Z (commit <hash>)`): its tracked Markdown at that tag (README, CHANGELOG, module READMEs; not `tests/` or
+  hidden folders), under `repositories/<name>/`. Read anonymously; each repository stays the owner of its
+  documentation. A row that is not public or names no tag is skipped and named in the output. A public row with a
+  tag but no commit, a tag that no longer points at the pinned commit, a clone that fails or takes over two minutes,
+  or a checkout over 200 MB stops the export, naming the repository: a repository left out would delete its pages at
+  the next pull. To publish a new release, update the registry row (tag and commit): the change of `docs/` runs the
+  export.
 - **Generated pages**: the portal home (the wiki's home page), `domains` and `domains/<domain>`, one index per
   folder. `tasks` is labelled as the historical record: the work state of tasks belongs to Plane (ADR-022, TASK-087);
   the Git record (goal, scope, evidence) stays published, read-only like every page.
@@ -93,8 +104,9 @@ found" after the next pull.
 
 | Failure | Signal | Alert |
 |---------|--------|-------|
-| Export failed or did not run | `windmill/f/wiki/freshness` (every 15 minutes, read-only, anonymous) runs `wiki-export.py --freshness`: the commit in `.wiki-export.json` against main's newest commit touching the export's paths. Pushes `homelab_job_*{job="wiki-publication"}`; the last success stays at the first commit not exported | `AutomationJobStale` (behind for 30 minutes), `AutomationJobFailing` (the check failed 3 runs in a row) |
-| Wiki's pull stale or failing | The wiki's own `/metrics` (turned on by `make wiki-configure`, anonymous from private addresses, scraped by Alloy in the cluster): `wiki_pages_total` against `homelab_wiki_export_pages` | `WikiPagesNotPulled` (different for 30 minutes) |
+| Export failed or did not run | `windmill/f/wiki/freshness` (every 15 minutes, read-only, anonymous) runs `wiki-export.py --freshness`: the commit in `.wiki-export.json` against the commits on main's first-parent line that touch the export's paths. Pushes `homelab_job_*{job="wiki-publication"}`; while behind, the last success is the time the check first saw the oldest pending commit (kept in the script state; without a state, that commit's time on the first-parent line), so a commit written hours before its merge does not fire the alert | `AutomationJobStale` (behind for 30 minutes), `AutomationJobFailing` (the check failed 3 runs in a row) |
+| Wiki's pull stale or failing | The wiki's own `/metrics` (turned on by `make wiki-configure`, anonymous from private addresses, scraped by Alloy from the Service; the route does not serve `/metrics`): `wiki_pages_total` against `homelab_wiki_export_pages` | `WikiPagesNotPulled` (different for an hour) |
+| Metrics endpoint off or refused (the rule above would be blind) | `up{job="wiki"}` | `WikiMetricsMissing` (0 or absent for 30 minutes) |
 | Wiki scheduler stopped (no pull at all) | `wiki_scheduler_healthy` | `WikiSchedulerStopped` |
 | Wiki down | blackbox probe `wiki` | `ServiceNotAnswering` (existing) |
 
@@ -114,10 +126,15 @@ of its file. A page created by hand makes `WikiPagesNotPulled` fire. Both are in
   (infrastructure inventory, network map, investigations), operating procedures, the decision and task records, and
   the agents' instructions. Opening the portal beyond the LAN, or to guests, is an operator decision. Nothing in this
   task changes it.
-- **Rule**: only tracked files are exported; a document whose front matter says `visibility: private` is left out;
-  a page that looks like it holds a private key, an authorization header, an access token, an AWS key or an age
-  secret key stops the export. The file is named, the value never printed. Secrets live only in Phase and `.local/`
-  (AGENTS.md), which the export never reads. `tests/wiki.py` (`sensitive_and_private`) covers all of it.
+- **Rule**: only tracked regular files are exported; a document whose front matter says `visibility: private` is
+  left out. Secrets live only in Phase and `.local/` (AGENTS.md), which the export never reads. The real control
+  against a committed credential is gitleaks in validation CI. The export's own patterns are a second net only: a
+  private key, an authorization header with a value, GitHub/GitLab tokens, an AWS key (AWS's documented `…EXAMPLE`
+  keys allowed), an age secret key, a NetBox `nbt_` token, a Phase `pss_service:`/`pss_user:` token, and a 40-character
+  hexadecimal value assigned to `token`, `password`, `secret` or `api_key` (Forgejo and Authentik tokens). A match
+  stops the export, naming the file, never the value. `tests/wiki.py` (`sensitive_and_private`) covers all of it.
+- **Raw HTML**: Markdown from an SDK README can hold raw HTML, which Wiki.js renders. Its sanitization setting is the
+  control (live step 7).
 
 ## Backup and recovery
 
@@ -141,9 +158,20 @@ scripts/secrets.py run /wiki /authentik -- make wiki-configure WIKI_CONFIGURE_AP
 # 2. the scrape (services/observability/cluster.alloy) reaches the cluster through Argo CD's `monitoring` application;
 #    the rules (alerts.yml) through the observability VM:
 scripts/secrets.py run / /monitoring /postgresql /authentik -- make observability-configure OBSERVABILITY_CONFIGURE_APPROVED=yes
-# 3. the freshness check: make windmill-push, one manual run of f/wiki/freshness ("current": true), then
+# 3. the freshness check: make windmill-push, one manual run of f/wiki/freshness, then
 #    enabled: true in windmill/f/wiki/freshness_every_15min.schedule.yaml and make windmill-push again
 scripts/secrets.py run /windmill -- make windmill-push
 # 4. the wiki holds what the export published
 scripts/secrets.py run /wiki -- make wiki-status
 ```
+
+5. Before the schedule is enabled, the manual run of `f/wiki/freshness` must print `"current": true` (after an
+   export). That run is also the only proof that the Windmill worker image has `git` (unverified) and that the
+   exporter finds its `pyyaml` through `PYTHONPATH`; with the schedule on and either missing, `AutomationJobFailing`
+   fires.
+6. `curl -s -o /dev/null -w '%{http_code}\n' https://wiki.doku-lab.net/metrics` from the LAN answers 404 (no longer
+   served through the route), while the `up{job="wiki"}` series in VictoriaMetrics is 1.
+7. Administration → Security (or the site's editor settings): HTML sanitization is on, so raw HTML from an SDK
+   README cannot run script in a reader's session. Record the setting in the task.
+8. Forgejo: the release tags of the published repositories are protected (Settings → Tags), so a tag cannot be
+   moved by a push. The pinned commit in the registry stops an export from a moved tag either way.

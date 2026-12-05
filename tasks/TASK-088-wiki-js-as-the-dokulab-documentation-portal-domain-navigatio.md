@@ -100,43 +100,23 @@ them.
 
 ## What was done (2026-12-05, worker, offline)
 
-1. **Domain navigation**: the export writes the portal home (the wiki's home page, `README.md` of the tree), `domains`
-   and one `domains/<slug>` per domain that has documents (16 today). Membership comes from each document's
-   `tags`, `topics` and `type` (`DOMAINS` in `scripts/wiki-export.py`: a vocabulary of terms, not a list of documents).
-   The maps of `docs/hubs` are listed on the home page and under their subject. The sidebar of Wiki.js 3.5 is
-   database state: with the navigation automations a 3.x site has on by default (`includeStorageOperations`
-   included), the imported `domains` page and folder reach the menus with no admin call. If the live site has them
-   off: Administration → Navigation → Automations, or a `Domains` link in the site-wide menu (guide, "Navigation").
-2. **Provenance**: every repository page states repository, the commit that last gave the file its content
-   (`src/commit/<sha>/<path>`, as `git log -1` says), the path and the branch or tag link. The front matter's
-   relations are links. The home page names the export's commit.
-3. **Removed and renamed pages**: verified in the 3.5.0 source. A pull applies `git diff --name-status -M` from the
-   commit last agreed: D deletes the page, R moves it, a rename git does not see is D plus A. A force push or another
-   branch makes the next pull apply nothing, and `importAll` never deletes. The export pushes one commit on top,
-   never forced (tested). The repository README moves to `repositories/homelab-iac`; the home page becomes the
-   portal.
-4. **Failure detection**, no new credential: `wiki-export.py --freshness` compares `.wiki-export.json` on the branch
-   with main's newest change to what the export reads. `windmill/f/wiki/freshness` (committed disabled) pushes
-   `homelab_job_*{job="wiki-publication"}`, so the existing `AutomationJobStale` and `AutomationJobFailing` fire, and
-   `homelab_wiki_export_pages`. The wiki's own metrics endpoint (turned on by `wiki-admin.py configure`, anonymous from
-   private addresses) is scraped by Alloy in the cluster. New rules: `WikiPagesNotPulled` (page counts differ for 30
-   minutes) and `WikiSchedulerStopped`.
-5. **Read access**: LAN and cluster only; Wiki.js 3.5 denies guests by default and nothing here changes groups, so
-   only signed-in users read: the local administrator and `homelab-admins` through Authentik, all administrators.
-   Everything exported is already in the public repository (and its GitHub mirror). If the portal were opened, the
-   new exposure is the aggregation: addresses and guest layout (inventory, network map, investigations),
-   procedures, agent instructions. Rule: tracked files only, `visibility: private` left out, credential-shaped text
-   stops the export (tested). Who may read is unchanged; that is the operator's choice.
-6. **Several repositories**: implemented by extending the export: public registry entries with a release tag are
-   cloned at the tag, anonymously, and published under `repositories/<name>/` with provenance. Today: 4 repositories,
-   12 documents. Evaluation and the alternatives: architecture document.
-7. **Tasks**: stay published as the Git record (goal, scope, evidence), read-only; the index is titled "Tasks
-   (historical record)" and says Plane owns the work state (ADR-022, TASK-087). Recommendation for ADR-022 (owned
-   by the Plane worker, not edited here): "The wiki publishes `tasks/` read-only as the Git record of each task; it
-   shows no work state and is never an input to Plane or to the reconciliation. Plane is not published to the wiki."
-8. **Backup requirement** recorded in TASK-070 and the guide: database `wiki` (covered by the PostgreSQL backup),
-   configuration in Git plus Phase `/wiki`, no volume and no uploaded assets. Nothing needs the wiki to recover:
-   every page is generated from Git, the deployment has no volume, and no Make target, role or root reads it.
+How the portal works (publication, domains, provenance, removed pages, SDK repositories, alerts, access, backup,
+live steps) is in the [guide](../docs/guides/wiki.md); the evaluation of several repositories is in the
+[architecture document](../docs/architecture/dokulab-program.md#documentation-portal). Only what neither says:
+
+- **Tasks in the portal**: recommendation for ADR-022 (owned by the Plane worker, not edited here): "The wiki
+  publishes `tasks/` read-only as the Git record of each task; it shows no work state and is never an input to Plane
+  or to the reconciliation. Plane is not published to the wiki."
+- **Review round 1 (review-088)**, all ten findings fixed with tests: regular files only (links, submodules,
+  oversized and binary documents left out) and the token given to `git push` only (1); the first time a pending
+  commit was seen, kept in the Windmill state, with the first-parent line as fallback (2); no export over a newer
+  one, a refused push checked again (3); the metrics settings written whole, the fake refusing a partial object (4);
+  `PYTHONPATH` passed to the exporter, a full fetch (5); `tests/wiki.py` and an offline export in `validate.yml` (6);
+  credential patterns widened, AWS example keys allowed (7); registry tags pinned to their commit, clone timeout and
+  size caps (8); `/metrics` out of the route, `WikiPagesNotPulled` for 1h, `WikiMetricsMissing` (9); the registry's
+  status column parsed, skipped rows named, decisions and procedures domains link to their index (10).
+- `tests/observability.py` and `tests/windmill-k3s.py` are not in `validate.yml`: both render charts with `helm`
+  and download them, which the CI container does not have. `tests/wiki.py` prints `SKIPPED` for its chart part there.
 
 ## Acceptance status (2026-12-05)
 
@@ -157,7 +137,7 @@ them.
 ```
 
 Live (the lead), in order: `scripts/secrets.py run /wiki /authentik -- make wiki-configure WIKI_CONFIGURE_APPROVED=yes`
-(expect `metrics: updated …`), `scripts/secrets.py run / /monitoring /postgresql /authentik -- make observability-configure
+(expect `metrics: updated …`; the PUT carries the whole object), `scripts/secrets.py run / /monitoring /postgresql /authentik -- make observability-configure
 OBSERVABILITY_CONFIGURE_APPROVED=yes`, `scripts/secrets.py run /windmill -- make windmill-push`, one manual run of
 `f/wiki/freshness` (expect `"current": true`), then enable its schedule; after the first export of this change,
 `scripts/secrets.py run /wiki -- make wiki-status` (expect the page count "the same" as the export, `metrics endpoint: on at /metrics`).
@@ -169,8 +149,8 @@ alert, a freshness run against a main ahead of the branch (or the workflow disab
 
 | Test file | Covers | Command | Result |
 |-----------|--------|---------|--------|
-| tests/wiki.py | export: portal, domains, provenance, related links, links; privacy and credential rule; removal and rename between exports; freshness; registry and SDK repositories; Windmill metrics; metrics configuration | `.venv/bin/python tests/wiki.py` | PASS 2026-12-05 |
-| tests/observability.py | wiki scrape keep-list, wiki alerts ask only for kept series | `.venv/bin/python tests/observability.py` | PASS 2026-12-05 |
+| tests/wiki.py | export: portal, domains, provenance, related links, links; regular files only (links, oversized, binary); privacy and credential rule; token only in the push; no forced push; removal and rename between exports; no export over a newer one (both orders, re-run, shallow clone, refused push); freshness on the first-parent line; registry columns, tag pinning, size cap; Windmill first-seen state and child environment; metrics configuration written whole; route without `/metrics` | `.venv/bin/python tests/wiki.py` | PASS 2026-12-05 (round 1; chart part run with helm) |
+| tests/observability.py | wiki scrape keep-list, wiki alerts ask only for kept series, `WikiMetricsMissing` on `up` | `.venv/bin/python tests/observability.py` | PASS 2026-12-05 |
 | tests/windmill-k3s.py | the new script and schedule are published; no token in it | `.venv/bin/python tests/windmill-k3s.py` | PASS 2026-12-05 |
 | tests/plane-orchestration.py | Plane schedule found among several | `.venv/bin/python tests/plane-orchestration.py` | PASS 2026-12-05 |
 
@@ -181,7 +161,9 @@ alert, a freshness run against a main ahead of the branch (or the workflow disab
 | Export of this repository with the SDK repositories (network to git.doku-lab.net, anonymous) | 223 pages; 16 domains; 4 repositories (doku-netbox-sdk v0.2.1, renovate-config v1.0.0, doku-tofu-modules v1.0.0, doku-ansible-collection v0.1.0) | `scripts/wiki-export.py --out` | 2026-12-05 |
 | tests/wiki.py, tests/observability.py, tests/windmill-k3s.py, tests/plane-orchestration.py | PASS | worker branch | 2026-12-05 |
 | Wiki.js 3.5.0 Git storage, navigation, guests, metrics | read in the source of the tag | REF-wiki-js-3-5-git-storage-navigation-and-metrics | 2026-12-05 |
-| Live wiki (sidebar, page count, guest access, alerts) | not verified (no access from the worker) | | |
+| Export after review round 1, registry tags pinned (anonymous, git.doku-lab.net) | 226 files; 4 repositories checked against their pinned commits; doku-secrets-sdk, doku-plane-sdk (no tag) and dokulab-sandbox (not public) named as skipped | `scripts/wiki-export.py --out` | 2026-12-05 |
+| Mutation check of the round 1 fixes (each fix reverted alone, tests/wiki.py run) | 13 of 13 reverted fixes make tests/wiki.py fail | worker job directory, not committed | 2026-12-05 |
+| Live wiki (sidebar, page count, guest access, alerts, HTML sanitization, tag protection) | not verified (no access from the worker) | | |
 
 ## Completion summary
 

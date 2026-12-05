@@ -59,7 +59,10 @@ The export pushes one commit on top of the previous one (never forced), the wiki
 ## Gotchas
 
 - Never force-push the branch: a remote head the wiki's agreed commit is not an ancestor of makes the next pull apply
-  nothing, and the import that follows never deletes. `tests/wiki.py` checks the export has no `--force`.
+  nothing, and the import that follows never deletes. `tests/wiki.py` checks every push of the export (no `-f`,
+  `--force*`, `--mirror` or `+` refspec) and that an older commit's export never lands on top of a newer one.
+- Metrics settings are written whole: `wiki-admin.py` sends the object read back with its changes, as it does for
+  the security settings; whether the endpoint accepts a partial object is [unverified].
 - The page count is the only health signal of the pull the metrics give; the storage status
   (`GET /_api/sites/{site}/storage/status`) needs an administrator session (`make wiki-status`).
 - With `includeStorageOperations` on, the menus follow the imported tree: a new top-level page or folder of the
