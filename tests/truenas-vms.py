@@ -741,6 +741,12 @@ def guide_iso_steps():
     step4 = text[text.index("# 4. Installed and powered off"):text.index("# 5. Attach the datastore disk")]
     assert "scp .local/pbs/proxmox-backup-server_4.2-1.iso" in step4 and "chmod 0644" in step4
     assert "never widened to 0644" in text
+    # The guide reads make's lines right (the script's 1 and 2 are make's "Error 1"/"Error 2"), states the call shape
+    # read live, and step 5 names the datastore disk's serial line.
+    assert "Error 2" in text and "Error 1" in text and "(id, {attributes, vm, order})" in text
+    assert "the shape `vm.device.update` accepts (its `accepts` was" not in text
+    step5 = text[text.index("# 5. Attach the datastore disk"):text.index("# 6. Pin the host key")]
+    assert "set the serial of DISK /dev/zvol/backup-pool/pbs-datastore to" in step5
 
 
 def foreign(documents):

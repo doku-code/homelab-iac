@@ -51,10 +51,12 @@ is stopped**: the plan says `serial to set ('LvZQ5aZp' -> 'PBS-OS')`; on a runni
 Every other device difference is *manual* (change it in the TrueNAS interface: this tool changes no other device
 setting); the plan ends with 1 and `apply` changes nothing at all until it matches. From the API's own schema on
 25.10.7: `serial` is an attribute of DISK and RAW devices (`null` for auto-generated), and `vm.device.update` exists
-(`core.get_methods`). **Not verified, the lead confirms live**: the shape `vm.device.update` accepts (its `accepts` was
-not dumped; the tool sends `(id, {"attributes": {…}})` with every attribute as read), that it keeps the serial (the tool
-reads it back and stops with the manual way if not), and why the serial sent on creation was not kept (the tool sent
-`serial: PBS-OS` in `vm.device.create` at every commit; the cause is not known here). TrueNAS starts libvirt on first use: on a NAS that never ran a VM, `vm.create` answered `[EFAULT] Failed to connect to
+(`core.get_methods`); its call shape, read from the live schema on 2026-12-05, is `(id, {attributes, vm, order})`, and
+the tool sends `(id, {"attributes": {…}})` with every attribute as read. **Not verified, the lead confirms live**: that
+it accepts the zvol keys TrueNAS returns and echoes back (`create_zvol`, `zvol_name`, `zvol_volsize`), that it keeps
+the serial (the tool reads it back and stops with the manual way if not; a refused update is reported and stops the
+run), and why the serial sent on creation was not kept (the tool sent `serial: PBS-OS` in `vm.device.create` at every
+commit; the cause is not known here). TrueNAS starts libvirt on first use: on a NAS that never ran a VM, `vm.create` answered `[EFAULT] Failed to connect to
 libvirt`, and the next try outlasted the client's 30 s while creating the VM all the same (seen live). `vm.create` and
 `vm.start` therefore wait up to 300 s (the exporter keeps its 30 s); `vm.create` is tried at most 4 times, 30 s apart,
 with `vm.query` read before each try, so a VM made by an unanswered call is found and never created twice. A VM in
@@ -62,6 +64,12 @@ state `ERROR` right after its creation (`Libvirt Domain for pbs does not exist`;
 gets no device yet: `libvirt not ready yet: run the plan again` (exit 2). A disk is an existing zvol
 (TASK-065 creates them), never one another VM uses. `attach: after-install` keeps the datastore disk away from the
 installer: it is attached only with `TRUENAS_VMS_INSTALLED=yes`, to an existing, stopped VM.
+
+**Exit codes.** The script exits 0 (nothing to do), 1 (a manual line, a refusal) or 2 (something to apply, or a VM not
+ready yet). The Make targets pass that on, `truenas-vms-plan` included, so through make anything but 0 shows as make's
+own exit 2 with `make: *** [Makefile:<line>: truenas-vms-plan] Error 1` (or `Error 2`) on its last line: `Error 2` from
+the plan means "something to apply" (or "not ready"), not a failure of the tool; `Error 1` means read the manual lines.
+"exit 1" and "exit 2" below are the script's codes, as make's `Error` line shows them.
 
 A VM this tool manages ends its description with `Managed by scripts/truenas-vms.py` (each file's description carries
 it, so a VM it creates has it). A VM of the same name without it is reported and left alone, and the run stops: NetBox
@@ -669,7 +677,7 @@ sha256sum .local/pbs/pbs-installer.iso
 # 3. The VM without its datastore disk: plan, apply, start. The installer runs unattended (~10 min; watch it on the
 #    VM's display: TrueNAS → Virtualization → pbs → Display) and powers the VM off when done.
 scripts/secrets.py run /truenas -- make truenas-vms-plan TRUENAS_VMS=pbs
-#    prints, for a NAS without the VM: "pbs: to create (2 vCPU, 4096 MiB)", "device DISK /dev/zvol/apps-pool/vms/pbs-os:
+#    prints (make ends it with "Error 2": something to apply), for a NAS without the VM: "pbs: to create (2 vCPU, 4096 MiB)", "device DISK /dev/zvol/apps-pool/vms/pbs-os:
 #    to attach (order 1000)", the CD-ROM (1001), the NIC (1002), "device DISPLAY: to attach (order 1004); password: set
 #    from the environment", and the datastore disk "attached after the installation (run again with --installed)".
 #    For the VM the first live run left (id 2, STOPPED, its disk with serial 'LvZQ5aZp', no display):
@@ -717,7 +725,11 @@ rm -f .local/pbs/pbs-installer.iso .local/pbs/answer.toml
 # 5. Attach the datastore disk to the stopped VM, start it again.
 scripts/secrets.py run /truenas -- make truenas-vms-plan TRUENAS_VMS=pbs TRUENAS_VMS_INSTALLED=yes
 #    prints: "pbs: exists (id N, STOPPED)" and "device DISK /dev/zvol/backup-pool/pbs-datastore: to attach (order 1003)"
+#    (make: "Error 2", something to apply)
 scripts/secrets.py run /truenas -- make truenas-vms-apply TRUENAS_VMS=pbs TRUENAS_VMS_INSTALLED=yes TRUENAS_VMS_APPROVED=yes
+#    prints: "pbs: attached DISK /dev/zvol/backup-pool/pbs-datastore", and, when TrueNAS stored a serial of its own
+#    for it (as it did for pbs-os), "pbs: set the serial of DISK /dev/zvol/backup-pool/pbs-datastore to
+#    'PBS-DATASTORE'" (configure-pbs.yml formats the datastore disk only by that serial); exit 0
 scripts/secrets.py run /truenas -- make truenas-vms-start TRUENAS_VMS=pbs TRUENAS_VMS_APPROVED=yes
 
 # 6. Pin the host key: compare with the fingerprints the first boot wrote on the VM's login screen (its display).
@@ -866,4 +878,6 @@ ssh root@192.168.0.10 pvesm list pbs | grep -E '/31[012]/' || echo 'none in doku
 
 After step 13, record in TASK-066: the capacity output (step 0), the PBS version, the plans' outputs, the restore
 test's JSON, the key-check outputs, the forget check, the alert check, the first job's duration and `pbs_used` after a
-week; and, when done, the paper check (11b) and step 15 (the k3s namespace's snapshots and the exporter's label).
+week; the VM tool's live checks (step 2's "600 0" on the node's NFS mount, whether `vm.device.update` accepted
+the echoed zvol keys and kept the serial in step 3, the display opening with the stored password in step 6, and why
+TrueNAS replaced the serial sent on creation, if found); and, when done, the paper check (11b) and step 15 (the k3s namespace's snapshots and the exporter's label).
