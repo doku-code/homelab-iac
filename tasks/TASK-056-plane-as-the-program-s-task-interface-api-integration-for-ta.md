@@ -34,10 +34,9 @@ program:
   ci: none
   artifacts: []
   blockers:
-  - 'round d in progress: one project per repository created by the reconciliation, migration with a mapping, views as declared filters, generated pages, plane-cycle (brief .local/reviews/briefs/full-task-056d.md)'
-  - 'broker timer installed then disabled on 2026-12-05: its first runs failed, first on PATH (fixed, 1ece00682), then on RefError no project ASDK: the repository projects do not exist yet'
-  - 'Plane CE 1.5.1 public API has no views and no pages: operator decision on the unpublished session API'
-  - 'not deployed yet: Windmill reconcile schedule (make windmill-push), alert rules, acceptance scenarios with a worker; ADR-022 acceptance after validation'
+  - 'round d reviewed (review-056d): ship after fixing majors: retired copies invisible to the reconciliation, lookups failing while a routed project is missing, relations and comments not mapped by the migration, narrow copy verification; with the worker (.local/reviews/056d-round1-findings.md)'
+  - 'operator action: set dokulab-automation to Admin on Program Management in the Plane UI (the public API cannot change a project role)'
+  - 'after the merge: plane-sync-apply (projects), migration, broker timer, views and pages (operator approved the optional module on 2026-12-05), the eight-step demonstration; ADR-022 acceptance after validation'
   authorization: 'granted 2026-12-04: ADR-021 (new SDK repository in doku-automation)'
   workstream: Engineering Platform
 ---

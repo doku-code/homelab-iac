@@ -21,17 +21,21 @@ related_implementations: []
 related_tests: []
 tests_justification: ''
 verification_commands: []
-evidence: []
+evidence:
+- 2026-12-05 worker branch imported (3 commits), merged as cand/078, decision renumbered ADR-025, verification passed; reviewed, not merged, not live
+- '2026-12-05 Forgejo read-only: homelab-iac, the five doku-automation repositories and renovate-config are public with pull requests and Actions enabled; no fork and no fork pull request exists'
 program:
   repo: homelab-iac
-  stage: implementation
+  stage: review
   agent: task-078-runner-pool (claude-worker, claude-opus-5-5, medium)
   workspace: /srv/agent-work/task-078-runner-pool
   branch: task/task-078-runner-pool
   pr: ''
   ci: none
   artifacts: []
-  blockers: []
+  blockers:
+  - 'review round 1 (review-078): digest-pinned image for the publication job and build, publication off any VM that runs untrusted code (or disabled by default), per-host valid volumes, memory limits, pve-lab headroom preflight, no widening of the metrics write allow-list; fix request written (.local/reviews/078-round1-findings.md), sent when a slot frees'
+  - 'before starting the publish process: verify Forgejo approval of fork pull request runs live'
   authorization: 'granted 2026-12-04: the operator''s CI/CD performance directive (additional runner capacity on pve-lab through IaC, runner identities and registration)'
   workstream: Engineering Platform
 ---

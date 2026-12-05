@@ -21,7 +21,8 @@ related_implementations: []
 related_tests: []
 tests_justification: ''
 verification_commands: []
-evidence: []
+evidence:
+- 2026-12-05 round-1 fixes imported (head 829d1117), merged as cand/066, verification passed after a .gitleaksignore entry for a Make macro call
 program:
   repo: homelab-iac
   stage: implementation
@@ -32,8 +33,7 @@ program:
   ci: none
   artifacts: []
   blockers:
-  - 'review round 1: 4 major and 8 minor findings sent to the worker (.local/reviews/066-round1-findings.md)'
-  - 'operator decisions: ADR-024 (cluster side as root over SSH or a token with Sys.Modify; no client-side encryption), /pbs in the recovery bundle, Alertmanager port 9093 from the PBS and Proxmox hosts'
+  - 'round 2 with the worker: the operator decisions of 2026-12-05 (no standing root key or Sys.Modify token, client-side encryption with independently recoverable keys, /pbs in the recovery bundle, narrow port 9093, capacity check); then review round 2 by review-066'
   authorization: 'granted 2026-12-04: the operator''s P0 storage directive (PBS deployment); a restore only into a disposable guest'
   workstream: Security and Recovery
 ---
