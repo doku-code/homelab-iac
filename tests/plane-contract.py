@@ -150,6 +150,12 @@ def test_reconcile_and_setup():
             assert seen["stored"] and seen["body"] == seen["stored"], (tid, seen)
         assert "☐" in live["TASK-904"]["description_html"] and "<pre><code>" in live["TASK-904"]["description_html"]
         assert "&lt;script&gt;" in live["TASK-904"]["description_html"] and "<script" not in live["TASK-904"]["description_html"]
+        # The export reads the real SDK's records: state and label names, comments, relations as references.
+        export = load("plane_export", ROOT / "scripts/plane-export.py").collect(session(server), plane_projects.load())
+        exported = {i["external_id"]: i for i in export["items"] if i["project"] == "HOMEL"}
+        assert exported["TASK-904"]["state"] == "Ready" and "milestone:M018" in exported["TASK-904"]["labels"], exported["TASK-904"]
+        assert "Acceptance criteria" in exported["TASK-904"]["description_text"]
+        assert exported["TASK-901"]["relations"].get("blocked_by") == [exported["TASK-902"]["ref"]], exported["TASK-901"]["relations"]
         person = server.store.add_member("editor")
         server.store.person_edit(pid, item(server, "TASK-904")["id"], person["id"], description_html="<p>mine now</p>")
         record = next(i for i in plane_api.work_items(session(server)) if i["external_id"] == "TASK-904")

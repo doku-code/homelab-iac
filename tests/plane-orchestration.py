@@ -18,6 +18,7 @@ import importlib.util
 import json
 import re as ps_re
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -313,6 +314,44 @@ def test_descriptions():
     assert result.returncode == 0 and "TASK-905" in updates(report), report["drift"]
     assert not any(d["external_id"] == "TASK-905" and d["kind"].startswith("description") for d in report["drift"])
     assert dict(w.item("TASK-905")["metadata"])["content"].startswith("sha256:")
+
+
+def test_export():
+    """TASK-087: `make plane-export` writes every work item of our projects (fields, description, comments with
+    author and date, relations) to a dated JSON and Markdown file a person reads without Plane; read-only."""
+    w = world()
+    w.edit(lambda s: s["items"]["TASK-904"]["comments"].append(
+        {"id": "c-op", "text": "<p>Please keep <b>this</b> &amp; that</p>", "actor": "u-op", "at": "2026-12-05T10:00:00Z"}))
+    calls = len(w.plane()["calls"])
+    out = w.tmp / "export"
+    result = w.run("plane-export.py", "--out", str(out))
+    assert result.returncode == 0, result.stderr
+    writes = [c for c in w.plane()["calls"][calls:] if c.split()[0].startswith(
+        ("create", "update", "delete", "archive", "add", "remove", "apply", "transition", "comment", "relate", "set"))]
+    assert any(c.startswith("list_comments") for c in w.plane()["calls"][calls:]), "the export read the comments"
+    assert writes == [], writes
+    (data_path,), (text_path,) = sorted(out.glob("plane-export-*.json")), sorted(out.glob("plane-export-*.md"))
+    assert re.fullmatch(r"plane-export-\d{8}T\d{6}Z\.json", data_path.name) and data_path.stem == text_path.stem
+    assert oct(out.stat().st_mode & 0o777) == "0o700" and oct(data_path.stat().st_mode & 0o777) == "0o600"
+    data = json.loads(data_path.read_text())
+    assert data["format"] == "homelab-iac-plane-export/1" and data["exported_at"]
+    items = {i["external_id"]: i for i in data["items"]}
+    assert set(items) == set(w.plane()["items"]), "every item of the store (keyed by external id)"
+    first = items["TASK-904"]
+    assert first["ref"].startswith("IAC-") and first["state"] and first["labels"] and "Acceptance criteria" in first["description_text"]
+    assert first["comments"][-1] == {"author_id": "u-op", "author": "", "at": "2026-12-05T10:00:00Z", "key": None,
+                                     "source": None, "text": "Please keep this & that"}
+    assert items["TASK-901"]["relations"].get("blocked_by") == [items["TASK-902"]["ref"]], items["TASK-901"]["relations"]
+    text = text_path.read_text()
+    assert f"## {first['ref']} " in text and "### Comments" in text and "u-op" in text and "Please keep this & that" in text
+    assert "    ## Acceptance criteria" not in text and "Acceptance criteria" in text
+    make = (ROOT / "Makefile").read_text()
+    target = make[make.index("\nplane-export:"):].split("\n\n")[0]
+    assert "$(DOKU_SECRETS) run /plane -- $(VENV)/bin/python scripts/plane-export.py" in target and "/windmill" not in target
+    # Plane down: nothing written, exit 1.
+    w.edit(lambda s: s.update(down=True))
+    result = w.run("plane-export.py", "--out", str(w.tmp / "none"))
+    assert result.returncode == 1 and not (w.tmp / "none").exists()
 
 
 def test_events():
@@ -1341,7 +1380,7 @@ def test_windmill():
 
 
 def main():
-    tests = (test_adapter, test_reconcile, test_descriptions, test_projects_and_members, test_project_conflict, test_missing_project, test_foreign_project_everywhere,
+    tests = (test_adapter, test_reconcile, test_descriptions, test_export, test_projects_and_members, test_project_conflict, test_missing_project, test_foreign_project_everywhere,
                  test_migration, test_migration_relation_loss, test_events, test_queue, test_board,
              test_cycle, test_agent_worker, test_windmill)
     for test in tests:
