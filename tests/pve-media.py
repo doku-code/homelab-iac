@@ -164,6 +164,19 @@ def test_tfvars_example_is_complete():
         assert result.returncode == 0 and "1 passed, 0 failed" in result.stdout, result.stdout + result.stderr
 
 
+def test_host_metrics_skip_the_media_mount():
+    """A stalled NAS must not stall the hosts' collector: the filesystem collector never stats an NFS mount or a
+    Proxmox storage mount (node_exporter filters by type and mount point before statfs)."""
+    template = (ROOT / "ansible/roles/alloy_agent/templates/config.alloy.j2").read_text()
+    block = template.split("filesystem {", 1)[1].split("}", 1)[0]
+    types = re.search(r'fs_types_exclude\s*=\s*"([^"]+)"', block).group(1)
+    points = re.search(r'mount_points_exclude\s*=\s*"([^"]+)"', block).group(1)
+    assert re.search(types, "nfs") and re.search(types, "nfs4") and not re.search(types, "ext4")
+    assert re.search(points, "/mnt/pve/media") and re.search(points, "/mnt/pve") and not re.search(points, "/")
+    assert not re.search(points, "/var/lib/vz") and not re.search(points, "/mnt/data")
+    assert "filesystem" in yaml.safe_load((ROOT / "ansible/roles/alloy_agent/defaults/main.yml").read_text())["alloy_agent_collectors"]
+
+
 def target(makefile, name):
     match = re.search(rf"^{re.escape(name)}:.*?(?=^\S|\Z)", makefile, flags=re.S | re.M)
     assert match, name
