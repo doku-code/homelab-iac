@@ -142,12 +142,17 @@ def test_reconcile_and_setup():
         assert "workstream/Automation SDK" in [labels_by_id(server)[i] for i in item(server, "TASK-901")["labels"]]
         again = reconcile(server)
         assert again["operations"] == [] and again["failed"] == [], again["operations"]
-        # TASK-087: what Plane stores after its sanitiser (lxml, nh3) still matches the digest the sync wrote, so
-        # settle_descriptions sees no edit; an edit made in Plane is seen.
+        # TASK-087: what Plane stores after its sanitiser (lxml, nh3) still matches both digests the sync wrote (body
+        # and metadata), so settle_descriptions sees no edit; the fake's render_description is the release's.
+        import plane_description
+
         live = {i["external_id"]: i for i in plane_api.work_items(session(server)) if i["external_id"]}
         for tid, record in live.items():
-            seen = ps.live_description(record["description_html"])
-            assert seen["stored"] and seen["body"] == seen["stored"], (tid, seen)
+            changed, seen = plane_description.edited(record["description_html"])
+            assert seen["stored_body"] and seen["stored_meta"] and not changed, (tid, seen)
+        desired = {i["external_id"]: i for i in documents()["HOMEL"]["items"]}
+        assert plane_description.canonical(plane_api.render_description(desired["TASK-901"]["description"], desired["TASK-901"]["metadata"])) \
+            == plane_description.canonical(live["TASK-901"]["description_html"]), "plane_api.render_description is what the SDK writes"
         assert "☐" in live["TASK-904"]["description_html"] and "<pre><code>" in live["TASK-904"]["description_html"]
         assert "&lt;script&gt;" in live["TASK-904"]["description_html"] and "<script" not in live["TASK-904"]["description_html"]
         # The export reads the real SDK's records: state and label names, comments, relations as references.
@@ -156,11 +161,31 @@ def test_reconcile_and_setup():
         assert exported["TASK-904"]["state"] == "Ready" and "milestone:M018" in exported["TASK-904"]["labels"], exported["TASK-904"]
         assert "Acceptance criteria" in exported["TASK-904"]["description_text"]
         assert exported["TASK-901"]["relations"].get("blocked_by") == [exported["TASK-902"]["ref"]], exported["TASK-901"]["relations"]
+        # A person types a note at the end (after the metadata list, through Plane's sanitiser): an edit.
         person = server.store.add_member("editor")
-        server.store.person_edit(pid, item(server, "TASK-904")["id"], person["id"], description_html="<p>mine now</p>")
+        appended = live["TASK-904"]["description_html"] + "<p>my note at the end</p>"
+        server.store.person_edit(pid, item(server, "TASK-904")["id"], person["id"], description_html=appended)
         record = next(i for i in plane_api.work_items(session(server)) if i["external_id"] == "TASK-904")
-        seen = ps.live_description(record["description_html"])
-        assert seen["body"] != seen["stored"], "an edit in Plane is detected"
+        assert "my note at the end" in record["description_html"] and plane_description.edited(record["description_html"])[0]
+        # The hold with the real SDK (finding 3): the item stays in the document, a Git-owned field changes, the
+        # plan's description change is dropped: doku-plane 0.3.0 writes the labels and not the description.
+        docs = documents()
+        held = next(i for i in docs["HOMEL"]["items"] if i["external_id"] == "TASK-904")
+        held["labels"] = sorted(held["labels"] + ["milestone:M019"])
+        held["description"] = held["description"] + "\n\nGit changed too."
+        part = docs["HOMEL"]
+        policy = ps.policy("plane", ps.SOURCE)
+        planned = plane_api.reconcile(session(server), part, policy, apply=False, hold_description={"TASK-904"})
+        ops = [op for op in planned["operations"] if op.get("external_id") == "TASK-904"]
+        assert ops and all("description" not in op["changes"] for op in ops) and any("labels" in op["changes"] for op in ops), ops
+        assert not [o for o in planned.get("drift", []) if o.get("external_id") == "TASK-904" and o.get("kind") == "orphaned"]
+        unheld = plane_api.reconcile(session(server), part, policy, apply=False)
+        assert any("description" in op["changes"] for op in unheld["operations"] if op.get("external_id") == "TASK-904")
+        applied = plane_api.reconcile(session(server), part, policy, apply=True, hold_description={"TASK-904"})
+        assert applied["failed"] == [], applied["failed"]
+        after = item(server, "TASK-904")
+        assert "my note at the end" in after["description_html"] and "Git changed too" not in after["description_html"]
+        assert "milestone:M019" in [labels_by_id(server).get(i) for i in after["labels"]], "the other fields are written"
         reconcile(server)
         board = plane_api.read_board(session(server), ps.SOURCE, ready_state=ps.READY)
         first = next(b for b in board if b["external_id"] == "TASK-904")

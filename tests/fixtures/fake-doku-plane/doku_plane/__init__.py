@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from . import markdown  # the release's renderer, unchanged
+from . import sync  # the release's render_description, unchanged
 
 __version__ = "0.3.0"
 PRIORITY_RANK = {"urgent": 0, "high": 1, "medium": 2, "low": 3, "none": 4}
@@ -125,16 +126,8 @@ def description_html(item: dict) -> str:
     edit made in Plane (`description_html` set directly in the store) is returned as is."""
     if item.get("description_html") is not None:
         return item["description_html"]
-    body = markdown.to_html(item.get("description") or "")
-    meta = item.get("metadata") or {}
-    rows = [(k, v) for k, v in pairs(meta) if v not in (None, "", [], {})]
-    if rows:
-        def value(v):
-            return ", ".join(str(x) for x in v) if isinstance(v, (list, tuple)) else str(v)
-        body += "<h3>Metadata</h3><ul>" + "".join(
-            f"<li><p><strong>{markdown.inline(k)}</strong>: {markdown.html.escape(value(v), quote=False)}</p></li>"
-            for k, v in rows) + "</ul>"
-    return body or "<p></p>"
+    return sync.render_description(sync.DesiredItem(external_id="-", title="-", description=item.get("description") or "",
+                                                    metadata=tuple((k, v) for k, v in pairs(item.get("metadata")))))
 
 
 def record(item: dict, key: str) -> dict:
@@ -520,6 +513,10 @@ class Plan:
         return {"format": "doku-plane-plan/2", "summary": summary, "operations": self.operations, "drift": self.drift, "conflicts": self.conflicts}
 
 
+def change_of(field: str) -> str:
+    return {"metadata": "description", "description_html": "description", "comment": "state"}.get(field, field)
+
+
 def compute_plan(items: ItemsFile, live: dict, options: SyncOptions) -> Plan:
     ops, drift = [], []
     for module in items.modules:
@@ -579,7 +576,9 @@ def compute_plan(items: ItemsFile, live: dict, options: SyncOptions) -> Plan:
             else:
                 fields["state"] = item["state"]
         if fields:
-            ops.append({"op": "update", "external_id": item["external_id"], "fields": fields})
+            # as 0.3.0: the write is built from the operation's `changes` (an adapter may drop one: plane_api._hold)
+            ops.append({"op": "update", "external_id": item["external_id"], "fields": fields,
+                        "changes": {change_of(k): {} for k in fields}})
     for external_id in sorted(set(live["items"]) - {i["external_id"] for i in items.items}):
         drift.append({"kind": "orphaned", "external_id": external_id})
     return Plan(operations=ops, drift=drift, conflicts=[])
@@ -633,7 +632,7 @@ def apply_plan(api: Plane, items: ItemsFile, live: dict, plan: Plan, options: Sy
                                                   **({"sync_state": op["fields"]["state"]} if guarded else {})}
         else:
             _, item = item_in(store, live["project_ident"], op["external_id"])
-            fields = dict(op["fields"])
+            fields = {k: v for k, v in op["fields"].items() if change_of(k) in op.get("changes", {change_of(k): {}})}
             comment = fields.pop("comment", None)
             if "state" in fields and fields["state"] != item["state"]:
                 record_state(store, item, fields["state"])

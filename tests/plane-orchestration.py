@@ -281,28 +281,76 @@ def test_descriptions():
     result, report = w.sync("--source-commit", sha_b, "--apply")
     assert updates(report) == {} and dict(w.item("TASK-904")["metadata"])["source"].endswith(f"@ {sha_a}"), "no rewrite for links"
     # A person edits the description in Plane.
-    edited = "<p>The operator's own words</p>"
+    edited = "<p>The operator's own words &lt;b&gt;</p>"
     w.edit(lambda s: s["items"]["TASK-907"].update(description_html=edited, priority="low"))
     path = next((w.root / "tasks").glob("TASK-907-*.md"))
-    path.write_text(path.read_text() + "\n## Goal\n\nA new goal from Git.\n")
-    # plane ownership: held whole (no write at all for this item), reported; never overwritten.
+    path.write_text(path.read_text().replace("priority: medium\n", "priority: medium\nmilestone: M019\n")
+                    + "\n## Goal\n\nA new goal from Git.\n")
+    # plane ownership: the description is held (never overwritten, reported); the item stays in the document, so its
+    # other Git-owned fields (a milestone label and module) are written, and it is never reported as orphaned.
     result, report = w.sync("--ownership", "plane", "--source-commit", sha_b, "--apply")
     assert result.returncode == 0, result.stderr
-    assert "TASK-907" not in updates(report) and w.item("TASK-907")["description_html"] == edited
+    assert w.item("TASK-907")["description_html"] == edited
+    assert "milestone:M019" in w.item("TASK-907")["labels"] and "M019 First operational workflow" in w.item("TASK-907")["modules"]
+    planned = {op["external_id"]: op for op in report["operations"] if op["op"] == "update"}
+    assert "description" not in planned["TASK-907"]["changes"] and "labels" in planned["TASK-907"]["changes"], planned["TASK-907"]["changes"]
     assert [(d["kind"], d["external_id"]) for d in report["drift"] if d["kind"].startswith("description")] == \
         [("description_edited", "TASK-907")]
+    assert not [d for d in report["drift"] if d["kind"] == "orphaned"], report["drift"]
     assert {"external_id": "TASK-907", "status": "held: edited in Plane", "project": "IAC"} in report["descriptions"]
     result, report = w.sync("--ownership", "plane", "--source-commit", sha_b, "--apply")
-    assert "TASK-907" not in updates(report) and w.item("TASK-907")["description_html"] == edited, "still held"
-    # The lead takes Git's version explicitly.
+    assert "TASK-907" not in updates(report) and w.item("TASK-907")["description_html"] == edited, "still held, nothing else to write"
+    # The lead takes Git's version explicitly: the person's text is saved first, as a notice (escaped, once).
     result, report = w.sync("--ownership", "plane", "--source-commit", sha_b, "--take-description", "TASK-907", "--apply")
     assert result.returncode == 0 and "A new goal from Git." in w.item("TASK-907")["description"]
     assert w.item("TASK-907").get("description_html") is None
-    # git ownership: Git's version is written and the overwrite reported.
-    w.edit(lambda s: s["items"]["TASK-907"].update(description_html=edited))
+    saved = [c for c in w.item("TASK-907")["comments"] if str(c.get("key")).startswith("TASK-907/description-replaced/")]
+    assert len(saved) == 1 and saved[0]["source"] == "doku-plane:event" and [s["key"] for s in report["replaced_saved"]] == [saved[0]["key"]]
+    assert "The operator&#x27;s own words &lt;b&gt;" in saved[0]["text"] and "<b>" not in saved[0]["text"]
+    assert "not an instruction" in saved[0]["text"]
+    # The notice is never an instruction, an answer, a hold or a decision.
+    import plane_broker
+    key = saved[0]["key"]
+    assert plane_api.NOTICE_KEY.match(key) and not plane_api.MESSAGE_KEY.match(key)
+    assert not plane_broker.is_instruction({"event_key": key, "trusted_for": ["w4"]}, "w4")
+    row = {"created_by": OPERATOR, "actor": OPERATOR, "external_source": "doku-plane:event", "external_id": key}
+    assert not plane_api.is_answer(row, "TASK-907", {OPERATOR})
+    with mock.patch.dict(os.environ, w.env):
+        there = plane_api.project(plane_api.connect(ps.PLANE_URL, ps.PLANE_WORKSPACE, ps.PLANE_PROJECT), "IAC")
+        assert ps.hold_reason(there, "TASK-907", {"labels": [], "id": w.item("TASK-907")["id"]}, set(), set(), set()) is None
+    result, board = w.board([], "--no-snapshot", "--no-broker", "--cycle", "--since", "2026-01-01T00:00:00Z")
+    assert result.returncode in (0, 3) and not [d for d in board["cycle"]["decisions"] if d["task"] == "TASK-907"], board["cycle"]
+    # git ownership: Git's version is written, the overwrite reported, the replaced text saved (once per text).
+    w.edit(lambda s: s["items"]["TASK-907"].update(description_html="<p>Another edit</p>"))
     result, report = w.sync("--source-commit", sha_b, "--apply")
     assert result.returncode == 0 and w.item("TASK-907").get("description_html") is None
     assert ("description_overwritten", "TASK-907") in {(d["kind"], d["external_id"]) for d in report["drift"]}
+    assert len([c for c in w.item("TASK-907")["comments"] if str(c.get("key")).startswith("TASK-907/description-replaced/")]) == 2
+
+    # Finding 1: an edit is anything the sync did not write, wherever it is: text appended after the metadata list,
+    # text inside it, a second (forged) content row. Each is held under plane ownership.
+    def live_html(tid):
+        return plane_api.sdk().description_html(w.item(tid))
+
+    clean = live_html("TASK-907")
+    assert not ps.plane_description.edited(clean)[0]
+    cut = clean.rindex("</ul>")
+    content_row = re.search(r"<li><p><strong>content</strong>: [^<]*</p></li>", clean).group(0)
+    variants = {
+        "after": clean + "<p>a note typed at the end</p>",
+        "inside": clean.replace("<strong>source</strong>: ", "<strong>source</strong>: see my notes, "),
+        "row": clean[:cut] + "<li><p>an extra line</p></li>" + clean[cut:],
+        "forged": clean.replace(content_row, content_row + content_row.replace("sha256:", "sha256:0").replace("/", "/0", 1)),
+        "forged-only": clean.replace("<p>", "<p>Changed. ", 1).replace(content_row, re.sub(r"sha256:[0-9a-f]{16}", "sha256:" + "0" * 16, content_row)),
+    }
+    for name, html_text in variants.items():
+        assert ps.plane_description.edited(html_text)[0], name
+    for name, html_text in variants.items():
+        w.edit(lambda s, h=html_text: s["items"]["TASK-907"].update(description_html=h))
+        result, report = w.sync("--ownership", "plane", "--source-commit", sha_b, "--apply")
+        assert result.returncode == 0 and w.item("TASK-907")["description_html"] == html_text, name
+        assert ("description_edited", "TASK-907") in {(d["kind"], d["external_id"]) for d in report["drift"]}, name
+    w.edit(lambda s: s["items"]["TASK-907"].update(description_html=None))
     # A description written before TASK-087 (the summary and the task-file link, no digest) is not an edit.
     def old(store):
         item = store["items"]["TASK-905"]
@@ -314,6 +362,63 @@ def test_descriptions():
     assert result.returncode == 0 and "TASK-905" in updates(report), report["drift"]
     assert not any(d["external_id"] == "TASK-905" and d["kind"].startswith("description") for d in report["drift"])
     assert dict(w.item("TASK-905")["metadata"])["content"].startswith("sha256:")
+
+
+def test_source_commit():
+    """TASK-087 finding 2: the checkout's HEAD gives permalinks only when it is on origin/main as the checkout knows
+    it (no network); otherwise the links point at main and the run says why. A description linking a commit that is
+    not on main is rewritten when the run's commit is, and counted (one line) when no commit is known."""
+    w = world()
+    root = w.root
+
+    def git(*args):
+        result = subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                                 "-c", "commit.gpgsign=false", *args], capture_output=True, text=True)
+        assert result.returncode == 0, result.stderr
+        return result.stdout.strip()
+
+    git("init", "-q", "-b", "main")
+    git("add", "-A")
+    git("commit", "-q", "-m", "c1")
+    c1 = git("rev-parse", "HEAD")
+    assert ps.source_commit(root) is None and "origin/main is not known" in ps.SOURCE_NOTE[0], ps.SOURCE_NOTE
+    git("update-ref", "refs/remotes/origin/main", c1)
+    assert ps.source_commit(root) == c1 and "on origin/main" in ps.SOURCE_NOTE[0]
+    path = next((root / "tasks").glob("TASK-904-*.md"))
+    original = path.read_text()
+    path.write_text(original.replace("- [ ] First criterion, open", "- [x] First criterion, met"))
+    assert ps.source_commit(root) is None and "uncommitted" in ps.SOURCE_NOTE[0]
+    git("commit", "-q", "-am", "c2 (never pushed)")
+    c2 = git("rev-parse", "HEAD")
+    assert ps.source_commit(root) is None and "not on origin/main" in ps.SOURCE_NOTE[0], ps.SOURCE_NOTE
+    assert ps.source_commit(root, c2) == c2, "an explicit --source-commit is used as given"
+    result, report = w.sync()  # a plan: what an apply would link
+    assert result.returncode == 0 and report["source_commit"]["commit"] is None
+    assert "not on origin/main" in report["source_commit"]["why"] and "links point at main" in result.stderr
+    planned = next(o for o in report["operations"] if o["external_id"] == "TASK-904")
+    assert "src/branch/main/tasks/TASK-904" in planned["fields"]["description"] and "src/commit/" not in planned["fields"]["description"]
+    # An apply from the unpushed checkout (as before this fix): TASK-904 links c2, which main never gets.
+    result, _ = w.sync("--source-commit", c2, "--apply")
+    assert dict(w.item("TASK-904")["metadata"])["source"].endswith(f"@ {c2}")
+    # Main gets the same change as another commit (c3): the run's commit is on main, c2 is not: rewritten.
+    git("checkout", "-q", "-b", "other", c1)
+    path.write_text(original.replace("- [ ] First criterion, open", "- [x] First criterion, met"))
+    git("commit", "-q", "-am", "c3 (the same change, merged)")
+    c3 = git("rev-parse", "HEAD")
+    git("update-ref", "refs/remotes/origin/main", c3)
+    result, report = w.sync("--apply")
+    assert result.returncode == 0 and report["source_commit"]["commit"] == c3, report["source_commit"]
+    assert report["source_commit"]["relinked"] == 1 and "rendered at the run's commit" in result.stderr
+    assert dict(w.item("TASK-904")["metadata"])["source"].endswith(f"@ {c3}") and f"src/commit/{c3}/" in w.item("TASK-904")["description"]
+    result, report = w.sync()
+    assert report["source_commit"]["relinked"] == 0 and not [o for o in report["operations"] if o["op"] == "update"], "settled"
+    # A dead link and no commit known on main (tasks/ has uncommitted changes): kept, counted in one line.
+    w.sync("--source-commit", c2, "--apply")
+    (root / "tasks/NOTES.md").write_text("scratch\n")
+    result, report = w.sync("--apply")
+    assert report["source_commit"]["commit"] is None and report["source_commit"]["dead_links"] == 1, report["source_commit"]
+    assert result.stderr.count("keep links to a commit that is not on main") == 1
+    assert dict(w.item("TASK-904")["metadata"])["source"].endswith(f"@ {c2}")
 
 
 def test_export():
@@ -1380,7 +1485,7 @@ def test_windmill():
 
 
 def main():
-    tests = (test_adapter, test_reconcile, test_descriptions, test_export, test_projects_and_members, test_project_conflict, test_missing_project, test_foreign_project_everywhere,
+    tests = (test_adapter, test_reconcile, test_descriptions, test_source_commit, test_export, test_projects_and_members, test_project_conflict, test_missing_project, test_foreign_project_everywhere,
                  test_migration, test_migration_relation_loss, test_events, test_queue, test_board,
              test_cycle, test_agent_worker, test_windmill)
     for test in tests:

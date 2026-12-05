@@ -215,7 +215,7 @@ def test_content():
                      "<h2>Evidence</h2>", "not run", "<h1>"):
         assert unwanted not in html, unwanted
     assert item["metadata"]["source"] == "tasks/TASK-904-not-started.md @ main"
-    assert item["metadata"]["content"] == ps.content_digest(item["description"])
+    assert item["metadata"]["content"] == ps.content_digest(item["description"], {k: v for k, v in item["metadata"].items() if k != "content"})
     first = next(i for i in document["items"] if i["external_id"] == "TASK-901")["description"]
     assert "TASK-999 (no document with this id)" in first, "a missing reference is named, never a failure"
     assert ps.render(ps.build(FIXTURE, harness_clean=True)[0]) == ps.render(document), "deterministic"
