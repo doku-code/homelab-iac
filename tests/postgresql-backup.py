@@ -325,14 +325,37 @@ def test_script():
         locked = {**config, "lock_file": os.path.join(directory, "run.lock")}
         with open(locked["lock_file"], "a") as holder:
             run_module.fcntl.flock(holder, run_module.fcntl.LOCK_EX | run_module.fcntl.LOCK_NB)
+            # The timer's run: a quiet skip, exit 0.
             fake = FakeCommands()
             with redirect_stdout(io.StringIO()) as out:
-                assert run_module.backup("full", locked, runner=fake, opener=primary, today=monday) == 0
+                assert run_module.backup("auto", locked, runner=fake, opener=primary, today=monday) == 0
             assert not fake.calls and "holds the lock" in out.getvalue()
+            # An explicit run waits up to the bound, then fails with one line (make postgresql-backup-now fails).
+            clock = iter(range(0, 100000, 30))
+            naps = []
+            fake = FakeCommands()
+            try:
+                run_module.backup("full", {**locked, "lock_wait": 7200}, runner=fake, opener=primary, today=monday,
+                                  sleep=naps.append, clock=lambda: next(clock))
+                raise AssertionError("an explicit run behind the lock must fail")
+            except run_module.Failure as error:
+                assert "held the lock for 7200 s; no full backup was taken" in str(error)
+            assert not fake.calls and 100 <= len(naps) <= 240 and max(naps) <= 30, len(naps)  # 30-s naps over 7200 s
+            assert run_module.settings({})["lock_wait"] == 7200 and run_module.settings({"LOCK_WAIT_SECONDS": "60"})["lock_wait"] == 60
         fake = FakeCommands()
         with redirect_stdout(io.StringIO()):
             assert run_module.backup("full", locked, runner=fake, opener=primary, today=monday) == 0
         assert any(c[-1] == "backup" for c in fake.calls), "the lock is free again"
+        # Released while the explicit run waits: it takes the backup.
+        holder = open(locked["lock_file"], "a")
+        run_module.fcntl.flock(holder, run_module.fcntl.LOCK_EX | run_module.fcntl.LOCK_NB)
+
+        def release(_seconds):
+            holder.close()
+        fake = FakeCommands()
+        with redirect_stdout(io.StringIO()):
+            assert run_module.backup("diff", locked, runner=fake, opener=primary, today=monday, sleep=release) == 0
+        assert any(c[-1] == "backup" for c in fake.calls), "taken once the lock was free"
         # The timer's catch-up on a new primary: a backup of that kind less than twelve hours old, so nothing; an
         # explicit full or diff (make postgresql-backup-now) still runs, and so does an older one's kind.
         recent = [{**INFO[0], "backup": INFO[0]["backup"][:2]}]  # the diff stopped at 1765087000

@@ -38,6 +38,7 @@ def settings(env=os.environ):
             "full_weekday": int(env.get("FULL_WEEKDAY", "7")),
             "metrics_directory": env.get("METRICS_DIRECTORY", "/var/lib/pgbackrest-metrics"),
             "lock_file": env.get("LOCK_FILE", "/var/spool/pgbackrest/pgbackrest-run.lock"),
+            "lock_wait": int(env.get("LOCK_WAIT_SECONDS", "7200")),
             "log_directory": env.get("LOG_DIRECTORY", "/var/log/pgbackrest"),
             "queue_max": size_bytes(env.get("ARCHIVE_PUSH_QUEUE_MAX", "4GiB"))}
 
@@ -100,18 +101,29 @@ def write_marker(runner=run):
     return int(marker.splitlines()[0]), nonce
 
 
-def backup(requested, config, runner=run, opener=urllib.request.urlopen, today=None, now=None):
+def backup(requested, config, runner=run, opener=urllib.request.urlopen, today=None, now=None, sleep=time.sleep,
+           clock=time.monotonic):
     if not is_primary(config["patroni_api"], opener):
         print("pgbackrest-run: not the primary; the primary takes the backup")
         return 0
     # One run at a time on this member: the timer's and a manual one would collide on pgBackRest's own lock, fail the
-    # second (a FAILED line, an alert) and leave a marker row for a backup that never ran.
+    # second (a FAILED line, an alert) and leave a marker row for a backup that never ran. The timer's run skips
+    # quietly; an explicit full or diff (make postgresql-backup-now) waits up to LOCK_WAIT_SECONDS (two hours), then
+    # fails, so that the make target does not look successful.
     with open(config["lock_file"], "a") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            print("pgbackrest-run: another backup run of this member holds the lock; this one does nothing")
-            return 0
+        deadline = clock() + (config["lock_wait"] if requested != "auto" else 0)
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if requested == "auto":
+                    print("pgbackrest-run: another backup run of this member holds the lock; this one does nothing")
+                    return 0
+                if clock() >= deadline:
+                    raise Failure(f"another backup run of this member held the lock for {config['lock_wait']} s; "
+                                  f"no {requested} backup was taken") from None
+                sleep(min(30, max(deadline - clock(), 0.01)))
         return locked_backup(requested, config, runner, today, now)
 
 
