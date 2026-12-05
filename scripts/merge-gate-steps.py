@@ -1,0 +1,914 @@
+#!/usr/bin/env python3
+"""Turn the CI workflows that run on a push to main into the merge gate's step plan (TASK-064).
+
+scripts/merge-gate.sh runs the copy beside itself (main's trusted copy, when lead-integrate.sh runs it) on the
+candidate's own workflow YAML, so the gate runs the steps of the commit it validates: every `run:` step of every
+gated workflow, in order. The only steps it does not run are the reviewed ones in SKIPS, which set up the CI
+machine (checkout, tool installation into /usr/local/bin or /opt). A skip is keyed on the workflow, the step name
+and the sha256 of the step's text (its run or uses, env and with): a changed install step is refused until the
+table is reviewed again. Machine paths are rewritten by SUBSTITUTIONS. Anything the gate cannot run faithfully
+(expressions, step conditions, another shell, defaults, an unlisted push workflow) is an error, never a silent skip.
+
+The gate also plans the base commit (origin/main) with this same parser: a run step the candidate removes is
+printed and refused unless the lead accepts it (--accept-removed-steps in lead-integrate.sh).
+
+The tools the skipped steps would install come from root-owned paths that ansible/roles/agent_worker installs
+with the CI pins (TOOLS); --check-tools verifies every archive and installed file against them before any step runs.
+
+  merge-gate-steps.py --root DIR --list
+  merge-gate-steps.py --root DIR --emit OUT [--base-root BASE] [--accept-removed]
+  merge-gate-steps.py --check-tools DIR
+  merge-gate-steps.py --harness-config-diff BASE.yaml CANDIDATE.yaml   (lead-integrate.sh: paths/documents changed?)
+  merge-gate-steps.py --generated-files HARNESS_DIR ROOT               (what the gate's patch may create or modify)
+  merge-gate-steps.py --check-maps-patch PATCH HARNESS_DIR ROOT LS_FILES  (lead-integrate.sh, before `git apply`)
+"""
+from __future__ import annotations
+
+import argparse
+import ast
+import fnmatch
+import hashlib
+import json
+import os
+import re
+import shlex
+import stat
+import sys
+import tarfile
+import zipfile
+from pathlib import Path
+
+import yaml
+
+WORKFLOW_DIR = ".forgejo/workflows"
+# Run in this order: the workflows a push to main triggers that validate the commit.
+GATED = ("validate.yml", "harness-docs-validate.yml")
+# Every other workflow, why the gate does not run it, and the only triggers it may have: "triggers" lists the
+# allowed keys of `on:`, "on_sha256" pins `on:` exactly (sha256 of its canonical JSON). A listed workflow with other
+# triggers, and an unlisted one that runs on a push, a workflow_run or a schedule, are refused.
+NOT_GATED = {
+    "deploy.yml": {"reason": "manual OpenTofu plan/apply on the deploy runner: an operation, not a check",
+                   "triggers": ("workflow_dispatch",)},
+    "harness-wiki-publish.yml": {"reason": "publishes the generated wiki to Forgejo: publication, not a check",
+                                 "on_sha256": "63046e43ad3c1d363ead0f1bd0184e4658cfe887822a2f6e54033870b7ef25b5"},
+    "publish-ci-base.yml": {"reason": "manual image build and push: publication, not a check",
+                            "triggers": ("workflow_dispatch",)},
+}
+# An unlisted workflow may only be started by hand: anything else (push, schedule, workflow_run, create, release,
+# issue_comment, pull_request_target, ...) would run code on a runner without the gate.
+UNLISTED_TRIGGERS = ("workflow_dispatch",)
+# Forgejo 17.0.1 (modules/actions/workflows.go) runs every *.yml/*.yaml found recursively in the first of these
+# directories that exists, and IsWorkflow() matches by plain prefix: only top-level regular files of
+# .forgejo/workflows are accepted; anything else under these prefixes is refused.
+WORKFLOW_PREFIXES = (".forgejo/workflows", ".gitea/workflows", ".github/workflows")
+WORKFLOW_ROOTS = (".forgejo", ".gitea", ".github")
+
+# The steps unit's network (scripts/lead-integrate.sh and the agent_worker role's proof both take it from main's copy
+# through --unit-network, never from the candidate's). The checks unit has no network at all (PrivateNetwork=yes).
+# AF_UNIX stays: terraform and tofu `validate` talk to their provider plugins over Unix sockets in $TMPDIR (go-plugin;
+# traced on the workstation), so it cannot be dropped. Only explicit prefixes: systemd 259 refuses the names
+# localhost, link-local and multicast in a transient unit's IPAddressDeny=; gate_network() checks every entry.
+# Nothing on loopback is allowed, the resolver stub 127.0.0.53 included (a listener on 0.0.0.0 or :: answers there
+# too): the unit gets a resolv.conf naming public resolvers and a hosts file with the addresses the lead resolved for
+# `hosts`, bound over /etc/resolv.conf and /etc/hosts, and systemd-resolved's varlink sockets are inaccessible, so
+# glibc cannot ask the stub through nss-resolve either.
+GATE_NETWORK = {
+    "deny": ("127.0.0.0/8", "::1/128",  # loopback: the lead's listeners, port-forwards and tunnels
+             "169.254.0.0/16", "fe80::/10",  # link-local, cloud metadata addresses included
+             "224.0.0.0/4", "ff00::/8", "255.255.255.255/32",  # multicast and broadcast
+             "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7",
+             "64:ff9b::/96", "64:ff9b:1::/48"),  # NAT64: an IPv4 address behind a translator
+    # Public resolvers for the steps' DNS (outbound UDP and TCP 53 to them is not denied).
+    "resolvers": ("1.1.1.1", "9.9.9.9"),
+    # Homelab hosts the steps need, resolved by the lead at unit start (getent: the LAN's DNS) and written into the
+    # unit's hosts file: the DokuLab package index (requirements-doku.txt, installed by `make setup-controller` with
+    # pip --isolated, so the step cannot be pointed at a pre-fetched copy) and the doku.infra release asset
+    # (ansible/requirements.yml). LIMIT: git.doku-lab.net is the edge pair's shared address, and IPAddressAllow= is
+    # per address, every port: every name and port the edge pair serves is reachable from the steps unit. Follow-up:
+    # a filtering forward proxy, or a per-uid nftables rule (needs the operator's approval).
+    "hosts": ("git.doku-lab.net",),
+    "families": ("AF_UNIX", "AF_INET", "AF_INET6", "AF_NETLINK"),
+    # Path sockets and trees on this workstation the gate has no business reaching ("-": no error where absent).
+    "inaccessible": ("-/run/dbus", "-/run/cups", "-/run/docker.sock", "-/run/containerd", "-/run/snapd.socket",
+                     "-/run/snapd-snap.socket", "-/run/avahi-daemon", "-/run/xrdp", "-/run/user",
+                     "-/run/systemd/resolve/io.systemd.Resolve", "-/run/systemd/resolve/io.systemd.Resolve.Monitor",
+                     "-/srv/agent-work", "-/srv/plane-relay", "-/srv/agent-review"),
+}
+EDGE_LIMIT = ("every name and port on the edge pair's shared address is reachable from the steps unit "
+              "(IPAddressAllow= is per address)")
+# Checks (not machine setup) in SKIPS: each is skipped only because the steps unit has no loopback.
+LOOPBACK_SKIPS = {("validate.yml", "Contract test of the Plane adapter against the pinned doku-plane release")}
+# The steps unit tells the steps it has no loopback (--unit-network sets it in the unit's environment): tests that
+# start a local server for one case skip that case, and say so, when it is set.
+NO_LOOPBACK_ENV = "MERGE_GATE_NO_LOOPBACK"
+
+
+def gate_network() -> dict:
+    """GATE_NETWORK, refused unless every deny entry is an explicit prefix and every resolver an address systemd
+    and glibc parse, and no resolver is in a denied range."""
+    import ipaddress
+    for prefix in GATE_NETWORK["deny"]:
+        if "/" not in prefix:
+            raise PlanError(f"GATE_NETWORK deny: {prefix!r} is not an explicit address prefix")
+        try:
+            ipaddress.ip_network(prefix, strict=True)
+        except ValueError as error:
+            raise PlanError(f"GATE_NETWORK deny: {prefix!r}: {error}") from None
+    for resolver in GATE_NETWORK["resolvers"]:
+        try:
+            address = ipaddress.ip_address(resolver)
+        except ValueError as error:
+            raise PlanError(f"GATE_NETWORK resolvers: {resolver!r}: {error}") from None
+        if any(address in ipaddress.ip_network(p) for p in GATE_NETWORK["deny"]):
+            raise PlanError(f"GATE_NETWORK resolvers: {resolver} is in a denied range")
+    return GATE_NETWORK
+
+
+def _resolve(host: str) -> list[str]:
+    """The addresses the lead's resolver gives for host (getent ahosts, as before), sorted, IPv4 first."""
+    import ipaddress
+    import subprocess
+    out = subprocess.run(["getent", "ahosts", host], capture_output=True, text=True).stdout
+    found = set()
+    for line in out.splitlines():
+        try:
+            found.add(ipaddress.ip_address(line.split()[0]))
+        except (ValueError, IndexError):
+            continue
+    return [str(a) for a in sorted(found, key=lambda a: (a.version, a))]
+
+
+def _own_global_ipv6() -> list[str]:
+    """This host's global IPv6 addresses (/proc/net/if_inet6, scope 00): reached from the unit they are local."""
+    import ipaddress
+    path = Path(os.environ.get("MERGE_GATE_IF_INET6", "/proc/net/if_inet6"))
+    try:
+        lines = path.read_text().splitlines()
+    except OSError:
+        return []
+    found = set()
+    for line in lines:
+        fields = line.split()
+        if len(fields) >= 4 and fields[3] == "00" and re.fullmatch(r"[0-9a-f]{32}", fields[0]):
+            found.add(ipaddress.IPv6Address(bytes.fromhex(fields[0])))
+    return [str(a) for a in sorted(found)]
+
+
+def _public_ipv4() -> str:
+    """The site's public IPv4 (hairpin through the firewall's port forwards): MERGE_GATE_PUBLIC_IPV4 if set, else
+    what the first public resolver sees (TXT whoami.cloudflare, class CH, answered by 1.1.1.1)."""
+    import ipaddress
+    import socket
+    import struct
+    given = os.environ.get("MERGE_GATE_PUBLIC_IPV4")
+    if given:
+        return str(ipaddress.IPv4Address(given))
+    ident = os.getpid() & 0xFFFF
+    query = (struct.pack(">HHHHHH", ident, 0x0100, 1, 0, 0, 0) + b"\x06whoami\x0acloudflare\x00"
+             + struct.pack(">HH", 16, 3))
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.settimeout(5)
+        sock.sendto(query, ("1.1.1.1", 53))
+        reply = sock.recv(512)
+    if len(reply) < 12 or struct.unpack(">H", reply[:2])[0] != ident or struct.unpack(">H", reply[6:8])[0] < 1:
+        raise PlanError("cannot learn the site's public IPv4 (whoami.cloudflare); set MERGE_GATE_PUBLIC_IPV4")
+    at = 12
+    while reply[at]:  # the question's name
+        at += reply[at] + 1
+    at += 5  # its end, type, class
+    at += 2 if reply[at] & 0xC0 == 0xC0 else len(reply[at:].split(b"\x00", 1)[0]) + 1  # the answer's name
+    rtype, _cls, _ttl, length = struct.unpack(">HHIH", reply[at:at + 10])
+    data = reply[at + 10:at + 10 + length]
+    if rtype != 16 or not data:
+        raise PlanError("cannot learn the site's public IPv4 (no TXT answer); set MERGE_GATE_PUBLIC_IPV4")
+    return str(ipaddress.IPv4Address(data[1:1 + data[0]].decode("ascii", "replace")))
+
+
+def unit_network(outdir: Path) -> tuple[list[str], list[str]]:
+    """The steps unit's network properties and the addresses resolved at unit start that the role's proof checks.
+    Writes outdir/resolv.conf and outdir/hosts (bound over /etc) and outdir/props (one property per line)."""
+    import ipaddress
+    net = gate_network()
+    if not re.fullmatch(r"/[A-Za-z0-9._/-]+", str(outdir)):
+        raise PlanError(f"--unit-network: {str(outdir)!r} is not a plain absolute path")
+    hosts = {}
+    for host in net["hosts"]:
+        hosts[host] = _resolve(host)
+        if not hosts[host]:
+            raise PlanError(f"cannot resolve {host}, which the steps need (GATE_NETWORK hosts)")
+    dynamic = _own_global_ipv6() + [_public_ipv4()]
+    deny = list(net["deny"]) + [f"{a}/{ipaddress.ip_address(a).max_prefixlen}" for a in dynamic]
+    allow = sorted({f"{a}/{ipaddress.ip_address(a).max_prefixlen}" for addrs in hosts.values() for a in addrs})
+    outdir.mkdir(parents=True, exist_ok=True)
+    (outdir / "resolv.conf").write_text("# merge gate: public resolvers only (GATE_NETWORK resolvers)\n"
+                                        + "".join(f"nameserver {r}\n" for r in net["resolvers"]) + "options edns0\n")
+    (outdir / "hosts").write_text("# merge gate: the hosts the steps need, as the lead resolved them at unit start\n"
+                                  "127.0.0.1 localhost\n::1 localhost ip6-localhost ip6-loopback\n"
+                                  + "".join(f"{a} {h}\n" for h, addrs in hosts.items() for a in addrs))
+    props = [f"InaccessiblePaths={p}" for p in net["inaccessible"]] + [
+        f"IPAddressDeny={' '.join(deny)}", f"IPAddressAllow={' '.join(allow)}",
+        f"RestrictAddressFamilies={' '.join(net['families'])}",
+        f"BindReadOnlyPaths={outdir}/resolv.conf:/etc/resolv.conf", f"BindReadOnlyPaths={outdir}/hosts:/etc/hosts",
+        f"Environment={NO_LOOPBACK_ENV}=1"]
+    (outdir / "props").write_text("".join(p + "\n" for p in props))
+    return props, dynamic
+
+
+_CHECKOUT = "the gate checks out the exact candidate commit itself, full history, in a fresh directory"
+# (workflow, step name, sha256 of the step text) -> (reason, tools the gate must find on PATH in its place).
+SKIPS = {
+    ("validate.yml", "Check out repository",
+     "010d258d43bec766c81641c3ba351dcd8dd84f37bcdb333adeb7eb4e7b4dfaca"): (_CHECKOUT, ()),
+    ("validate.yml", "Install verified secret scanner",
+     "0870e28009d14c80170b05647353575fe2b394a0a83b7593b1968382ac309745"): (
+        "installs gitleaks into /usr/local/bin; the gate uses the role's verified copy", ("gitleaks",)),
+    ("validate.yml", "Install validation tools",
+     "8235dede96d9187995bd2808d63d0db51af881b448c68db2ec413e6ac7e51945"): (
+        "apt-get on the CI container; the workstation has the packages", ("python3", "unzip")),
+    ("validate.yml", "Install standalone Compose v2 for static validation",
+     "ea0c80f62b9819b854172f220b80afc55c09e7a71dc73280efff6d6432ca8c31"): (
+        "installs docker-compose into /usr/local/bin; the gate uses the role's verified copy", ("docker-compose",)),
+    ("validate.yml", "Install Terraform",
+     "8d547136839acb070c04ee646ab26df4125a9dad3924478abbf6bc0e37d99c78"): (
+        "installs terraform into /usr/local/bin; the gate uses the role's verified copy", ("terraform",)),
+    ("validate.yml", "Install pinned controller Python",
+     "1b797f4b429e4d01c0f675c2c63f10dc4d9d31516093512e1b362ca15c9f6dee"): (
+        "unpacks Python into /opt/controller-python; the gate passes MERGE_GATE_CONTROLLER_PYTHON instead",
+        ("$MERGE_GATE_CONTROLLER_PYTHON",)),
+    ("validate.yml", "Install pinned OpenTofu",
+     "f93687ef51db4a8eaa05e30c79eecab375fb890e1657b497c1c4575fbdc094e3"): (
+        "installs tofu into /usr/local/bin; the gate uses the role's verified copy", ("tofu",)),
+    ("validate.yml", "Install pinned kubectl for offline Kustomize rendering",
+     "97f16f677f97f5dab7c16ab5a550e2d4aee8dbcfdf316b0e6a8a6fe479407fea"): (
+        "installs kubectl into /usr/local/bin; the gate uses the role's verified copy", ("kubectl",)),
+    # The one check the gate does not run: the SDK's fake Plane listens on a loopback port, and the steps unit denies
+    # localhost (a candidate must not reach the workstation's loopback listeners); CI runs it on the push to main.
+    ("validate.yml", "Contract test of the Plane adapter against the pinned doku-plane release",
+     "ad6ee09b639eb88d281e195de9ba8411f7a348cfdc8eeaef1fd7a0dc47a08bd5"): (
+        "needs a loopback port (the SDK's fake Plane), which the steps unit denies; CI runs it on the push to main and "
+        "the lead can run `make plane-contract-check` in the main checkout", ()),
+    ("harness-docs-validate.yml", "Check out repository",
+     "010d258d43bec766c81641c3ba351dcd8dd84f37bcdb333adeb7eb4e7b4dfaca"): (_CHECKOUT, ()),
+    ("harness-docs-validate.yml", "Install Python",
+     "0dfe51cf37a62db6d13488991a98672cfa9e6609e2cce4a1d7dbaf60f4f0a26b"): (
+        "apt-get on the CI container; the workstation has the packages", ("git", "python3")),
+}
+# workflow -> [(CI machine path, replacement)]: applied to every step of that workflow that the gate runs.
+SUBSTITUTIONS = {
+    "validate.yml": [("/opt/controller-python/bin/python3", '"$MERGE_GATE_CONTROLLER_PYTHON"')],
+    # /tmp is shared on the workstation: the gate's own temporary directory instead.
+    "harness-docs-validate.yml": [("/tmp/harness-venv", '"$MERGE_GATE_TMP/harness-venv"')],
+}
+# The gate's own step, not in CI: the trusted `harness docs index` and the candidate's `make docs-maps`, right after
+# the controller environment exists. Stale generated files end the gate with exit 3 and a patch that
+# lead-integrate.sh applies only to the generated files.
+MAPS_AFTER = ("validate.yml", "Rebuild controller environment")
+STEP_KEYS = {"name", "run", "uses", "with", "env", "working-directory", "shell", "id"}
+JOB_KEYS = {"if", "runs-on", "steps", "env", "name", "timeout-minutes", "permissions", "needs"}
+
+# The tools the skipped steps install, exactly as CI pins them (tests/merge-gate.py compares with validate.yml
+# and the role's defaults). archive: the downloaded file, kept in <tools>/archives; member: the file in it that
+# is installed as <tools>/bin/<name> (None: the download is the binary); tree: unpacked whole under <tools>/<tree>.
+TOOL_OWNER_UID = 0  # the role installs them as root
+TOOLS = {
+    "gitleaks": {"version": "8.30.1", "archive": "gitleaks_8.30.1_linux_x64.tar.gz",
+                 "sha256": "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb", "member": "gitleaks"},
+    "docker-compose": {"version": "2.39.4", "archive": "docker-compose-linux-x86_64",
+                       "sha256": "7af95166a730b87e172d4fc9aefea8725d3c6c7327d59149267b452114ddb7d4", "member": None},
+    "terraform": {"version": "1.16.1", "archive": "terraform_1.16.1_linux_amd64.zip",
+                  "sha256": "745d33b4b02b7980c62a38ec1beea24ee084ea8caf3f503c200554bd9a0cbe49", "member": "terraform"},
+    "tofu": {"version": "1.13.9", "archive": "tofu_1.13.9_linux_amd64.zip",
+             "sha256": "bc44eb6b06446ba83bd4072114891987f590f66cca712737a7f1147c50c539ce", "member": "tofu"},
+    "kubectl": {"version": "1.35.8", "archive": "kubectl",
+                "sha256": "874d5e72dbb819f43cff16bcd1e4f8bac5b7f2361fe1e55049b0a6c676fb0cbf", "member": None},
+    "python": {"version": "3.14.0",
+               "archive": "cpython-3.14.0+20251014-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz",
+               "sha256": "493c477b4a88bb1ea2f6c6f57fa0e88ffbe55d9e7b1405c4699f2d41c04eb154", "tree": "python"},
+}
+
+
+class PlanError(Exception):
+    pass
+
+
+class StrictLoader(yaml.SafeLoader):
+    """SafeLoader that refuses what Forgejo's YAML 1.2 reader and PyYAML's YAML 1.1 would read differently, or what
+    only serves to blow up: aliases (and so alias bombs), duplicate keys (last wins in PyYAML, silently), and keys
+    YAML 1.1 reads as booleans, except the bare `on` (normalized by load()) and never together with a quoted "on"."""
+
+    def compose_node(self, parent, index):
+        if self.check_event(yaml.AliasEvent):
+            event = self.peek_event()
+            raise yaml.composer.ComposerError(None, None, "YAML aliases are refused", event.start_mark)
+        return super().compose_node(parent, index)
+
+    def construct_mapping(self, node, deep=False):
+        seen = {}
+        for key_node, _ in node.value:
+            key = self.construct_object(key_node, deep=True)
+            if isinstance(key, bool) and not (key_node.tag == "tag:yaml.org,2002:bool" and key_node.value == "on"
+                                              and key_node.style is None):
+                raise yaml.constructor.ConstructorError(
+                    None, None, f"key {key_node.value!r} reads as a boolean in YAML 1.1 and as a string in 1.2", key_node.start_mark)
+            try:
+                hash(key)
+            except TypeError:
+                raise yaml.constructor.ConstructorError(None, None, "unhashable key", key_node.start_mark) from None
+            if key in seen:
+                raise yaml.constructor.ConstructorError(None, None, f"duplicate key {key_node.value!r}", key_node.start_mark)
+            seen[key] = key_node
+        if True in seen and "on" in seen:
+            raise yaml.constructor.ConstructorError(None, None, "both `on` and \"on\": one of them would be ignored",
+                                                    node.start_mark)
+        return super().construct_mapping(node, deep=deep)
+
+
+def strict_load(text: str):
+    return yaml.load(text, Loader=StrictLoader)  # noqa: S506 (a SafeLoader subclass)
+
+
+def load(root: Path, workflow: str) -> dict:
+    try:
+        data = strict_load((root / WORKFLOW_DIR / workflow).read_text())
+    except yaml.YAMLError as error:
+        raise PlanError(f"{workflow}: {error}") from None
+    if not isinstance(data, dict):
+        raise PlanError(f"{workflow}: not a mapping")
+    if True in data:  # PyYAML reads the bare key `on` as True
+        data["on"] = data.pop(True)
+    return data
+
+
+def check_workflow_entries(entries: list[tuple[str, str]]) -> list[str]:
+    """Problems with (mode, path) entries of a commit's tree (`git ls-tree -r`): only top-level regular files of
+    .forgejo/workflows may exist under the workflow prefixes Forgejo reads."""
+    problems = []
+    for mode, path in entries:
+        if path in WORKFLOW_ROOTS:
+            problems.append(f"{path}: not a directory (mode {mode})")
+            continue
+        if not path.startswith(WORKFLOW_PREFIXES):
+            continue
+        name = path[len(WORKFLOW_DIR) + 1:] if path.startswith(WORKFLOW_DIR + "/") else None
+        if name is None:
+            problems.append(f"{path}: Forgejo may read it as a workflow; only top-level files of {WORKFLOW_DIR} are allowed")
+        elif "/" in name:
+            problems.append(f"{path}: in a subdirectory (Forgejo lists workflows recursively)")
+        elif mode != "100644":
+            problems.append(f"{path}: mode {mode}, not a regular 100644 file")
+    return problems
+
+
+def _workflow_tree_problems(root: Path) -> list[str]:
+    """The same rules on a directory tree (local runs and the lead's extracted copy)."""
+    entries = []
+    for top in WORKFLOW_ROOTS:
+        base = root / top
+        if not os.path.lexists(base):
+            continue
+        if base.is_symlink() or not base.is_dir():
+            entries.append(("120000" if base.is_symlink() else "100644", top))
+            continue
+        for dirpath, dirnames, filenames in os.walk(base):
+            for name in dirnames + filenames:
+                full = Path(dirpath) / name
+                rel = full.relative_to(root).as_posix()
+                if not rel.startswith(WORKFLOW_PREFIXES):
+                    continue
+                st = os.lstat(full)
+                if stat.S_ISDIR(st.st_mode) and rel == WORKFLOW_DIR:
+                    continue
+                kind = "120000" if stat.S_ISLNK(st.st_mode) else "040000" if stat.S_ISDIR(st.st_mode) else \
+                    ("100755" if st.st_mode & 0o111 else "100644") if stat.S_ISREG(st.st_mode) else "other"
+                entries.append((kind, rel + ("/" if kind == "040000" and rel != WORKFLOW_DIR else "")))
+    return check_workflow_entries(entries)
+
+
+def _triggers(data: dict) -> dict:
+    on = data.get("on") or {}
+    if isinstance(on, str):
+        return {on: None}
+    if isinstance(on, list):
+        return {name: None for name in on}
+    return dict(on)
+
+
+def _branch_matches(patterns, branch: str) -> bool:
+    """CI's branch filter: the last matching pattern wins, a leading ! negates (`*` and `**` both match main)."""
+    matched = False
+    for pattern in patterns:
+        negate = pattern.startswith("!")
+        if fnmatch.fnmatchcase(branch, pattern[1:] if negate else pattern):
+            matched = not negate
+    return matched
+
+
+def triggers_on_push_to_main(data: dict) -> bool:
+    on = _triggers(data)
+    if "push" not in on:
+        return False
+    push = on["push"]
+    if not isinstance(push, dict):
+        return True
+    if "branches" in push:
+        return _branch_matches(push["branches"] or [], "main")
+    if "branches-ignore" in push:
+        return not _branch_matches(push["branches-ignore"] or [], "main")
+    # Only tag filters: a branch push does not trigger it.
+    return not ("tags" in push or "tags-ignore" in push)
+
+
+def _on_digest(data: dict) -> str:
+    return hashlib.sha256(json.dumps(data.get("on"), sort_keys=True, default=str).encode()).hexdigest()
+
+
+def step_digest(step: dict) -> str:
+    """sha256 of what a step does: its run or uses text, plus its env and with (pins live there)."""
+    text = json.dumps({"code": step.get("run", step.get("uses")), "env": step.get("env"), "with": step.get("with")},
+                      sort_keys=True, default=str)
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def _no_expression(where: str, value) -> None:
+    if "${{" in str(value):
+        raise PlanError(f"{where}: contains a ${{{{ }}}} expression the gate cannot evaluate")
+
+
+def _scalar(value) -> str:
+    # As CI renders env values: booleans lowercase, null empty.
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value)
+
+
+def _env(where: str, env) -> dict:
+    env = env or {}
+    for key, value in env.items():
+        _no_expression(f"{where} env {key}", value)
+    return {str(k): _scalar(v) for k, v in env.items()}
+
+
+def check_workflow_set(root: Path) -> None:
+    problems = _workflow_tree_problems(root)
+    if problems:
+        raise PlanError("; ".join(problems))
+    for path in sorted((root / WORKFLOW_DIR).glob("*.y*ml")):
+        if path.name in GATED:
+            continue
+        data = load(root, path.name)
+        rule = NOT_GATED.get(path.name)
+        if rule is None:
+            other = sorted(set(_triggers(data)) - set(UNLISTED_TRIGGERS))
+            if other:
+                raise PlanError(f"{path.name}: runs on {', '.join(other)} but is neither gated nor listed in NOT_GATED "
+                                "(an unlisted workflow may only have workflow_dispatch)")
+        elif "on_sha256" in rule:
+            if _on_digest(data) != rule["on_sha256"]:
+                raise PlanError(f"{path.name}: its triggers changed (on: sha256 {_on_digest(data)}); review NOT_GATED")
+        elif not set(_triggers(data)) <= set(rule["triggers"]):
+            raise PlanError(f"{path.name}: may only run on {', '.join(rule['triggers'])}, not {sorted(_triggers(data))}")
+
+
+def plan(root: Path) -> list[dict]:
+    """Every step of the gated workflows in order: {workflow, job, name, action: run|skip|maps, ...}."""
+    check_workflow_set(root)
+    steps = []
+    for workflow in GATED:
+        data = load(root, workflow)
+        if "defaults" in data:
+            raise PlanError(f"{workflow}: workflow-level 'defaults' is not supported by the merge gate")
+        wf_env = _env(workflow, data.get("env"))
+        for job_id, job in (data.get("jobs") or {}).items():
+            where = f"{workflow} job {job_id}"
+            extra = set(job) - JOB_KEYS
+            if extra:
+                raise PlanError(f"{where}: unsupported keys {sorted(extra)}")
+            job_env = {**wf_env, **_env(where, job.get("env"))}
+            for number, step in enumerate(job.get("steps") or [], 1):
+                name = str(step.get("name") or step.get("run") or step.get("uses") or f"step {number}").splitlines()[0]
+                here = f"{where} step '{name}'"
+                extra = set(step) - STEP_KEYS
+                if extra:
+                    # `if:`, `continue-on-error:`, `timeout-minutes:`... change what runs: refuse, never guess.
+                    raise PlanError(f"{here}: unsupported keys {sorted(extra)}")
+                digest = step_digest(step)
+                entry = {"workflow": workflow, "job": job_id, "name": name, "digest": digest}
+                skip = SKIPS.get((workflow, name, digest))
+                if skip:
+                    entry.update(action="skip", reason=skip[0], requires=list(skip[1]))
+                elif any(k[:2] == (workflow, name) for k in SKIPS):
+                    raise PlanError(f"{here}: changed since its skip was reviewed (sha256 {digest}); "
+                                    "review the step and update SKIPS in the trusted gate")
+                elif "uses" in step:
+                    raise PlanError(f"{here}: an action (uses: {step['uses']}) the gate cannot run and SKIPS does not cover")
+                elif "run" not in step:
+                    raise PlanError(f"{here}: neither run nor uses")
+                else:
+                    if step.get("shell", "bash") != "bash":
+                        raise PlanError(f"{here}: shell '{step['shell']}' is not supported (bash only)")
+                    script = str(step["run"])
+                    _no_expression(here, script)
+                    _no_expression(here, step.get("working-directory", ""))
+                    for old, new in SUBSTITUTIONS.get(workflow, []):
+                        script = script.replace(old, new)
+                    entry.update(action="run", script=script,
+                                 env={**job_env, **_env(here, step.get("env"))},
+                                 workdir=step.get("working-directory"))
+                steps.append(entry)
+                if (workflow, name) == MAPS_AFTER:
+                    steps.append({"workflow": "merge-gate", "job": "-",
+                                  "name": "generated docs are current (harness docs index, make docs-maps)",
+                                  "action": "maps", "digest": ""})
+    if not any(e["action"] == "maps" for e in steps):
+        raise PlanError(f"cannot place the docs-maps check: no step {MAPS_AFTER[1]!r} in {MAPS_AFTER[0]}")
+    return steps
+
+
+def _keyed(steps: list[dict]) -> dict:
+    """Run steps by (workflow, name, occurrence): two steps of the same name stay two steps."""
+    seen: dict = {}
+    keyed = {}
+    for e in steps:
+        if e["action"] != "run":
+            continue
+        n = seen[(e["workflow"], e["name"])] = seen.get((e["workflow"], e["name"]), 0) + 1
+        keyed[(e["workflow"], e["name"], n)] = e
+    return keyed
+
+
+def _label(key) -> str:
+    return f"{key[0]}: {key[1]}" + (f" (#{key[2]})" if key[2] > 1 else "")
+
+
+def compare(base: list[dict], candidate: list[dict]) -> tuple[list[str], list[str], list[str], list[str]]:
+    """(run steps of the base that the candidate no longer has, run steps with the same name and another body,
+    run steps that both have but in another order, run steps only the candidate has). Order matters: a step runs
+    with what the steps before it did."""
+    base_keyed, cand_keyed = _keyed(base), _keyed(candidate)
+    removed = [_label(k) for k in base_keyed if k not in cand_keyed]
+    changed = [_label(k) for k, e in base_keyed.items() if k in cand_keyed and cand_keyed[k]["digest"] != e["digest"]]
+    common_base = [k for k in base_keyed if k in cand_keyed]
+    common_cand = [k for k in cand_keyed if k in base_keyed]
+    moved = [f"{_label(k)} (was {common_base.index(k) + 1}., now {i + 1}. of the steps both run)"
+             for i, k in enumerate(common_cand) if common_base[i] != k]
+    added = [_label(k) for k in cand_keyed if k not in base_keyed]
+    return removed, changed, moved, added
+
+
+def workflow_gate_changes(base_root: Path, cand_root: Path) -> list[str]:
+    """Workflow changes that count as gate changes: an added workflow, another `on:`, another `runs-on:`, and what no
+    step digest covers: the workflow's `env:`, a job's `env:` and a job's `if:` (CI skips a job whose `if:` is false
+    and gives every step the job's environment, which could make test cases skip themselves after the merge)."""
+    def jobs_key(data, key):
+        return {name: job.get(key) for name, job in (data.get("jobs") or {}).items() if isinstance(job, dict)}
+
+    def jobs_runs_on(data):
+        return jobs_key(data, "runs-on")
+    base_files = {p.name for p in (base_root / WORKFLOW_DIR).glob("*.y*ml")}
+    changes = []
+    for path in sorted((cand_root / WORKFLOW_DIR).glob("*.y*ml")):
+        if path.name not in base_files:
+            changes.append(f"{path.name}(added)")
+            continue
+        base, cand = load(base_root, path.name), load(cand_root, path.name)
+        if base.get("on") != cand.get("on"):
+            changes.append(f"{path.name}(on)")
+        if jobs_runs_on(base) != jobs_runs_on(cand):
+            changes.append(f"{path.name}(runs-on)")
+        if base.get("env") != cand.get("env"):
+            changes.append(f"{path.name}(env)")
+        for key in ("env", "if"):
+            before, after = jobs_key(base, key), jobs_key(cand, key)
+            for job in sorted(set(before) | set(after)):
+                if before.get(job) != after.get(job):
+                    changes.append(f"{path.name}(job {job} {key})")
+    return changes
+
+
+HARNESS_GUARDED = ("paths", "documents")
+
+
+def harness_config_diff(base_file: Path, candidate_file: Path) -> list[str]:
+    """Keys of harness.yaml that decide where the harness reads and writes, and differ between base and candidate."""
+    def read(path):
+        if not path.is_file():
+            return None
+        return strict_load(path.read_text()) or {}
+    base, cand = read(base_file), read(candidate_file)
+    if base is None or cand is None:
+        return [] if base is cand else ["harness.yaml (added or removed)"]
+    return [key for key in HARNESS_GUARDED if base.get(key) != cand.get(key)]
+
+
+def generated_files(harness_dir: Path, root: Path) -> tuple[list[str], list[str]]:
+    """(files the trusted harness writes and may create, patterns of the pages docs-maps may rewrite).
+
+    Both come from main's trusted code: the harness's own `generated_paths` for main's harness.yaml, and the PAGES of
+    main's scripts/docs-maps.py (a .md file, or every *.md directly in a folder). docs-maps never creates a page.
+    """
+    sys.path.insert(0, str(harness_dir))
+    from harness.core.config import load as load_config  # noqa: E402  (the trusted copy, from origin/main)
+    from harness.hooks import generated_paths  # noqa: E402
+    new = sorted({str(p) for p in generated_paths(load_config(root)) if p})
+    pages = []
+    tree = ast.parse((root / "scripts/docs-maps.py").read_text())
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(getattr(x, "id", "") == "PAGES" for x in node.targets):
+            pages = [p if p.endswith(".md") else p.rstrip("/") + "/*.md" for p in ast.literal_eval(node.value)]
+    if not pages:
+        raise PlanError("scripts/docs-maps.py at the base defines no PAGES")
+    return new, pages
+
+
+_HEADER_OK = re.compile(r"^(index [0-9a-f]+\.\.[0-9a-f]+( 100644)?|new file mode 100644|--- (a/\S+|/dev/null)|\+\+\+ b/\S+)$")
+
+
+def check_maps_patch(text: str, new: list[str], pages: list[str], existing: dict) -> tuple[list[str], list[str]]:
+    """(problems, touched paths) of the gate's generated-docs patch. `existing`: path -> index mode at the merge.
+
+    Allowed: modifications of existing regular files (100644) that are generated (`new` or a page pattern, a `*`
+    never crossing a /), and new 100644 files under exactly the names in `new`. Anything else is a problem: a
+    deletion, rename, copy, mode change, symlink (120000), binary patch, quoted path, or a header git would read
+    differently from this parser.
+    """
+    problems, touched = [], []
+
+    def generated(path):
+        return path in new or any(fnmatch.fnmatchcase(path, pattern) and path.count("/") == pattern.count("/")
+                                  for pattern in pages)
+
+    blocks = re.split(r"(?m)^(?=diff --git )", text)
+    if blocks and blocks[0].strip():
+        problems.append("text before the first `diff --git`")
+    for block in blocks[1:]:
+        lines = block.split("\n")
+        match = re.fullmatch(r"diff --git a/(\S+) b/(\S+)", lines[0])
+        if not match or match.group(1) != match.group(2):
+            problems.append(f"unusable header: {lines[0]!r} (quoted, renamed or with spaces)")
+            continue
+        path = match.group(1)
+        touched.append(path)
+        created = False
+        for line in lines[1:]:
+            if line.startswith("@@") or line == "":
+                break
+            if not _HEADER_OK.match(line):
+                problems.append(f"{path}: not a plain text modification ({line!r})")
+                break
+            if line == "new file mode 100644":
+                created = True
+            if line.startswith(("--- a/", "+++ b/")) and line[6:] != path:
+                problems.append(f"{path}: header names another path ({line!r})")
+            if line.startswith("index ") and not created and not line.endswith(" 100644"):
+                problems.append(f"{path}: index line without mode 100644 ({line!r})")
+        if created:
+            if path in existing:
+                problems.append(f"{path}: created, but it exists")
+            elif path not in new:
+                problems.append(f"{path}: a new file outside the generated names ({', '.join(new)})")
+        elif path not in existing:
+            problems.append(f"{path}: modified, but it does not exist")
+        elif existing[path] != "100644":
+            problems.append(f"{path}: index mode {existing[path]}, not 100644")
+        elif not generated(path):
+            problems.append(f"{path}: not a generated file ({', '.join(new + pages)})")
+    if len(set(touched)) != len(touched):
+        problems.append("a path appears twice")
+    if not touched:
+        problems.append("an empty patch")
+    return problems, touched
+
+
+def render(entry: dict) -> str:
+    lines = [f"# {entry['workflow']} / {entry['job']} / {entry['name']}"]
+    lines += [f"export {key}={shlex.quote(value)}" for key, value in entry["env"].items()]
+    if entry.get("workdir"):
+        lines.append(f"cd {shlex.quote(entry['workdir'])}")
+    lines.append(entry["script"])
+    return "\n".join(lines) + "\n"
+
+
+def emit(steps: list[dict], out: Path) -> None:
+    out.mkdir(parents=True, exist_ok=True)
+    rows = []
+    for index, entry in enumerate(steps, 1):
+        label = re.sub(r"[\x00-\x1f\x7f]", " ", f"{entry['workflow']}: {entry['name']}")  # one TSV row, no escapes
+        if entry["action"] == "run":
+            script = out / f"{index:03d}.sh"
+            script.write_text(render(entry))
+            rows.append(f"{index}\trun\t{label}\t{script}")
+        elif entry["action"] == "maps":
+            rows.append(f"{index}\tmaps\t{label}\tthe generated files of main's harness and docs-maps")
+        else:
+            rows.append(f"{index}\tskip\t{label}\t{entry['reason']}")
+            rows += [f"{index}\trequire\t{label}\t{tool}" for tool in entry["requires"]]
+    (out / "plan.tsv").write_text("\n".join(rows) + "\n")
+
+
+def _sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _trusted(path: Path, problems: list[str], owner_uid: int) -> bool:
+    """Not a symlink (unless allowed by the caller), owned by root, not writable by group or others."""
+    st = path.lstat()
+    if st.st_uid != owner_uid or st.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+        problems.append(f"{path}: must be owned by uid {owner_uid} and not group/other-writable")
+        return False
+    return True
+
+
+def check_tools(directory: Path, tools: dict = TOOLS, owner_uid: int = 0) -> list[str]:
+    """Problems with the installed tools; empty when every archive and installed file matches its pin."""
+    problems: list[str] = []
+    for sub in (directory, directory / "archives", directory / "bin"):
+        if not sub.is_dir() or sub.is_symlink():
+            return [f"{sub}: missing or not a directory"]
+        _trusted(sub, problems, owner_uid)
+    for name, pin in tools.items():
+        archive = directory / "archives" / pin["archive"]
+        if not archive.is_file() or archive.is_symlink():
+            problems.append(f"{name}: {archive} missing")
+            continue
+        _trusted(archive, problems, owner_uid)
+        if _file_sha256(archive) != pin["sha256"]:
+            problems.append(f"{name}: {archive} does not match the pinned sha256")
+            continue
+        if "tree" in pin:
+            problems += _check_tree(archive, directory / pin["tree"], pin["tree"], owner_uid)
+            continue
+        installed = directory / "bin" / name
+        if not installed.is_file() or installed.is_symlink():
+            problems.append(f"{name}: {installed} missing")
+            continue
+        _trusted(installed, problems, owner_uid)
+        member = pin.get("member")
+        if member is None:
+            expected = pin["sha256"]
+        elif pin["archive"].endswith(".zip"):
+            with zipfile.ZipFile(archive) as zf:
+                expected = _sha256(zf.read(member))
+        else:
+            with tarfile.open(archive) as tf:
+                expected = _sha256(tf.extractfile(member).read())
+        if _file_sha256(installed) != expected:
+            problems.append(f"{name}: {installed} differs from {member or 'the download'} in the pinned release")
+    return problems
+
+
+def _check_tree(archive: Path, target: Path, top: str, owner_uid: int) -> list[str]:
+    problems: list[str] = []
+    if not target.is_dir() or target.is_symlink():
+        return [f"{target}: missing"]
+    with tarfile.open(archive) as tf:
+        for member in tf:
+            parts = Path(member.name).parts
+            if not parts or parts[0] != top:
+                continue
+            path = target.joinpath(*parts[1:])
+            if member.isdir():
+                if not path.is_dir() or path.is_symlink():
+                    problems.append(f"{path}: missing directory")
+                else:
+                    _trusted(path, problems, owner_uid)
+            elif member.issym():
+                if not path.is_symlink() or os.readlink(path) != member.linkname:
+                    problems.append(f"{path}: symlink differs from the release")
+            elif member.isfile():
+                if not path.is_file() or path.is_symlink():
+                    problems.append(f"{path}: missing")
+                elif _file_sha256(path) != _sha256(tf.extractfile(member).read()):
+                    problems.append(f"{path}: differs from the release")
+                else:
+                    _trusted(path, problems, owner_uid)
+            if len(problems) > 20:
+                problems.append("... (stopped after 20 problems)")
+                return problems
+    return problems
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("--list", action="store_true")
+    group.add_argument("--emit", type=Path)
+    group.add_argument("--check-tools", type=Path)
+    group.add_argument("--harness-config-diff", nargs=2, type=Path, metavar=("BASE", "CANDIDATE"))
+    group.add_argument("--check-workflow-tree", type=Path, metavar="LS_TREE_Z",
+                       help="`git ls-tree -r -z --full-tree <commit>` output: refuse workflow entries Forgejo may read")
+    group.add_argument("--gate-network", action="store_true", help="print the steps unit's network configuration")
+    group.add_argument("--gate-network-json", action="store_true",
+                       help="the same as one JSON object of space-separated strings (the agent_worker role's proof)")
+    group.add_argument("--unit-network", metavar="DIR",
+                       help="write DIR/resolv.conf, DIR/hosts and DIR/props for the steps unit; print the properties "
+                            "and, as target=ADDR, the addresses resolved now that the proof must find filtered")
+    group.add_argument("--workflow-changes", nargs=2, type=Path, metavar=("BASE_ROOT", "CANDIDATE_ROOT"))
+    group.add_argument("--generated-files", nargs=2, type=Path, metavar=("HARNESS_DIR", "ROOT"))
+    group.add_argument("--check-maps-patch", nargs=4, type=Path, metavar=("PATCH", "HARNESS_DIR", "ROOT", "LS_FILES"))
+    parser.add_argument("--base-root", type=Path, help="plan this tree too and refuse removed run steps")
+    parser.add_argument("--accept-removed", action="store_true")
+    args = parser.parse_args()
+    if args.harness_config_diff:
+        for key in harness_config_diff(*args.harness_config_diff):
+            print(key)
+        return 0
+    if args.check_workflow_tree:
+        entries = []
+        for record in args.check_workflow_tree.read_bytes().split(b"\0"):
+            if record:
+                meta, _, path = record.decode("utf-8", "surrogateescape").partition("\t")
+                entries.append((meta.split()[0], path))
+        problems = check_workflow_entries(entries)
+        for problem in problems:
+            print(f"merge-gate-steps: workflow tree refused: {problem!r}"[:400], file=sys.stderr)
+        return 1 if problems else 0
+    if args.unit_network:
+        try:
+            props, dynamic = unit_network(Path(args.unit_network))
+        except (PlanError, OSError, ValueError) as error:
+            print(f"merge-gate-steps: {error}", file=sys.stderr)
+            return 1
+        print("\n".join(props + [f"target={a}" for a in dynamic]))
+        return 0
+    if args.gate_network or args.gate_network_json:
+        try:
+            network = gate_network()
+        except PlanError as error:
+            print(f"merge-gate-steps: {error}", file=sys.stderr)
+            return 1
+        if args.gate_network_json:
+            print(json.dumps({key: " ".join(values) for key, values in network.items()}))
+            return 0
+        for key, values in network.items():
+            print(key, " ".join(values))
+        return 0
+    if args.workflow_changes:
+        try:
+            for change in workflow_gate_changes(*args.workflow_changes):
+                print(change)
+        except (OSError, yaml.YAMLError, PlanError) as error:
+            print(f"merge-gate-steps: cannot compare the workflows: {error}", file=sys.stderr)
+            return 2
+        return 0
+    if args.generated_files:
+        new, pages = generated_files(*args.generated_files)
+        print("\n".join([f"new {p}" for p in new] + [f"page {p}" for p in pages]))
+        return 0
+    if args.check_maps_patch:
+        patch, harness_dir, root, ls_files = args.check_maps_patch
+        new, pages = generated_files(harness_dir, root)
+        existing = {}
+        for line in ls_files.read_text().splitlines():  # `git ls-files -s`: mode sha stage\tpath
+            meta, _, path = line.partition("\t")
+            existing[path] = meta.split()[0]
+        problems, touched = check_maps_patch(patch.read_text(), new, pages, existing)
+        for problem in problems:
+            print(f"merge-gate-steps: maps patch refused: {problem}", file=sys.stderr)
+        print("\n".join(touched))
+        return 1 if problems else 0
+    if args.check_tools:
+        problems = check_tools(args.check_tools, TOOLS, TOOL_OWNER_UID)
+        for problem in problems:
+            print(f"merge-gate-steps: TOOL {problem}", file=sys.stderr)
+        if not problems:
+            print("merge-gate-steps: tools verified: " + ", ".join(f"{n} {p['version']}" for n, p in TOOLS.items()))
+        return 1 if problems else 0
+    try:
+        steps = plan(args.root)
+        if args.base_root:
+            removed, changed, moved, added = compare(plan(args.base_root), steps)
+            for name in changed:
+                print(f"merge-gate-steps: !!! CHANGED RUN STEP (same name, other body): {name}")
+            for name in moved:
+                print(f"merge-gate-steps: !!! MOVED RUN STEP (another order than main): {name}")
+            for name in added:
+                print(f"merge-gate-steps: !!! ADDED RUN STEP (the candidate runs it, main does not): {name}")
+            for name in removed:
+                print(f"merge-gate-steps: !!! REMOVED RUN STEP (main runs it, the candidate does not): {name}")
+            if removed and not args.accept_removed:
+                raise PlanError(f"{len(removed)} run step(s) removed; refused without --accept-removed-steps")
+    except PlanError as error:
+        print(f"merge-gate-steps: {error}", file=sys.stderr)
+        return 2
+    if args.emit:
+        emit(steps, args.emit)
+    else:
+        for index, entry in enumerate(steps, 1):
+            note = f"  ({entry['reason']})" if entry["action"] == "skip" else ""
+            print(f"{index:3d} {entry['action']:4s} {entry['workflow']}: {entry['name']}{note}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

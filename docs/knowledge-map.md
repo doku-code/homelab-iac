@@ -26,7 +26,7 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 | M014 | active | medium | [Single sign-on with Authentik](../milestones/M014-single-sign-on-with-authentik.md) | completed: 1 | Authentik runs on k3s and signs the operator in to the web interfaces of the platform; each new service is added to it in the same change, and every service keeps a local administrator. |
 | M015 | active | high | [Recovery-critical services outside k3s](../milestones/M015-recovery-critical-services-outside-k3s.md) | blocked: 1, completed: 1, in-progress: 3 | Edge proxy pair, then Phase, observability, Forgejo, Authentik and Vaultwarden on their own Proxmox guests (ADR-020). |
 | M016 | active | high | [Engineering orchestration and the modular platform program](../milestones/M016-engineering-orchestration-and-the-modular-platform-program.md) | completed: 2, in-progress: 2 | One lead Claude Code session coordinates up to four delegated agents across repositories, with a durable backlog in tasks/ and a verified recovery procedure; foundation for the modular SDK initiative. |
-| M017 | active | high | [Engineering infrastructure: Forgejo organizations, package publication, Renovate and Plane](../milestones/M017-engineering-infrastructure-forgejo-organizations-package-pub.md) | in-progress: 5 | Program M02: organizations and repository conventions, native package publication from CI, Renovate proposing pull requests, Plane operational with API-driven task management. |
+| M017 | active | high | [Engineering infrastructure: Forgejo organizations, package publication, Renovate and Plane](../milestones/M017-engineering-infrastructure-forgejo-organizations-package-pub.md) | in-progress: 5, planned: 2 | Program M02: organizations and repository conventions, native package publication from CI, Renovate proposing pull requests, Plane operational with API-driven task management. |
 | M018 | active | high | [Automation SDK foundation](../milestones/M018-automation-sdk-foundation.md) | cancelled: 1, completed: 2, in-progress: 3 | Program M03: independently versioned secrets and NetBox SDKs, reusable OpenTofu modules, an Ansible collection, a reusable automation runtime and a deployment engine. |
 | M019 | active | high | [First operational workflow: a disposable Linux VM end to end](../milestones/M019-first-operational-workflow-a-disposable-linux-vm-end-to-end.md) | completed: 1, in-progress: 1, planned: 2 | Program M04: one documented CLI (later Windmill) provisions a disposable VM with inventory-based allocation, Phase credentials, OpenTofu, Ansible, monitoring and post-deployment verification. |
 | M023 | active | critical | [P0 storage: backup-pool, Proxmox Backup Server, shared installation media, Garage and centralized data services](../milestones/M023-p0-storage-backup-pool-proxmox-backup-server-shared-installa.md) | completed: 3, in-progress: 2, planned: 7 | backup-pool carries the PBS datastore, shared Proxmox installation media and Garage S3; data services centralized, PostgreSQL first; backups proven by restores. |
@@ -99,6 +99,8 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 | TASK-082 | planned | medium | M024 | [CI throughput verification: representative concurrent workloads against the baseline](../tasks/TASK-082-ci-throughput-verification-representative-concurrent-workloa.md) | Real workflows from several repositories run concurrently after the changes; capacity, queueing and durations compared with the baseline; trusted paths shown intact. |
 | TASK-084 | planned | medium | M019 | [Windmill form for the disposable VM workflow (same versioned entry point)](../tasks/TASK-084-windmill-form-for-the-disposable-vm-workflow-same-versioned.md) | A Windmill form and flow that call scripts/disposable-vm.py up/down/list with the published SDK versions; Windmill stays an interface, never the engine or a recovery dependency (ADR-005). |
 | TASK-086 | planned | low | M019 | [Serial console getty restart loop on the Debian cloud-image VMs](../tasks/TASK-086-serial-console-getty-restart-loop-on-the-debian-cloud-image.md) | serial-getty@ttyS0 restarts every 10 s on VMs without a serial device (kernel console=ttyS0): give the VMs a serial device through the module or mask the unit in the baseline role, fleet-wide |
+| TASK-087 | planned | high | M017 | [Self-contained Plane work items and the documentation ownership model (Plane, Git and Forgejo, Wiki.js)](../tasks/TASK-087-self-contained-plane-work-items-and-the-documentation-owners.md) | Plane work items carry the full task content (goal, scope, acceptance, verification, evidence, decisions) with immutable source links; ADR-022 records who owns what; durable exports and Plane backup |
+| TASK-088 | planned | medium | M017 | [Wiki.js as the DokuLab documentation portal: domain navigation, provenance, several repositories, publication checks](../tasks/TASK-088-wiki-js-as-the-dokulab-documentation-portal-domain-navigatio.md) | The existing one-way publication (CI export, branch wiki, pull-only Git storage) gains domain navigation, source revision on every page, pages from the SDK repositories, failure detection and a backup requirement |
 | TASK-007 | completed | critical | M001 | [Scoped Proxmox API token and SSH access for pve-management](../tasks/TASK-007-pve-management-access.md) | Define and verify the dedicated automation identity, role and token on pve-management, and SSH access for Ansible. |
 | TASK-008 | completed | critical | M001 | [Reusable OpenTofu guest module and management VM root](../tasks/TASK-008-proxmox-guest-module-and-management-vm.md) | Write modules/opentofu/proxmox-guest (bpg/proxmox, cloud-init) and the stacks/management root that creates the Ubuntu management VM. |
 | TASK-009 | completed | high | M001 | [Ansible baseline for the management VM (toolchain and runner)](../tasks/TASK-009-management-vm-ansible-baseline.md) | Configure the management VM with Ansible: SSH hardening, guest agent, OpenTofu, Ansible environment, SOPS/age. No runner in M001 (ADR-008). |
@@ -171,6 +173,12 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 | ID | Type | Status | Version | Title |
 |----|------|--------|---------|-------|
 | REF-forgejo-actions-17-0-artifact-actions-and-job-logs | api-reference | current | Forgejo 17.0.1+gitea-1.22.0; fork commits 16871d9 and d8d0a99 | [Forgejo Actions 17.0: artifact actions and job logs](reference/external/forgejo-actions-17-0-artifact-actions-and-job-logs.md) |
+
+### Forgejo Actions (workflow discovery)
+
+| ID | Type | Status | Version | Title |
+|----|------|--------|---------|-------|
+| REF-forgejo-17-0-1-which-workflow-files-actions-reads | api-reference | current | Forgejo 17.0.1+gitea-1.22.0 | [Forgejo 17.0.1: which workflow files Actions reads](reference/external/forgejo-17-0-1-which-workflow-files-actions-reads.md) |
 
 ### Garage (S3-compatible object store), TrueNAS community catalog app garage
 
@@ -290,7 +298,7 @@ _No commit records. Generate with `harness history sync`._
 - **caddy**: TASK-022
 - **ceph**: ADR-012
 - **cert-manager**: TASK-022
-- **ci**: ADR-008, ADR-014, GUIDE-map-ci-cd, INV-ci-cd-baseline-and-runner-topology-2026-12-04, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, TASK-014, TASK-033
+- **ci**: ADR-008, ADR-014, GUIDE-map-ci-cd, INV-ci-cd-baseline-and-runner-topology-2026-12-04, REF-forgejo-17-0-1-which-workflow-files-actions-reads, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, TASK-014, TASK-033
 - **cilium**: ADR-019, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, TASK-041
 - **claude-code**: GUIDE-engineering-orchestration, TASK-047
 - **cluster**: ADR-010, INV-new-proxmox-cluster-inventory, TASK-013
@@ -312,9 +320,9 @@ _No commit records. Generate with `harness history sync`._
 - **documentation**: TASK-029, TASK-035
 - **edge**: ADR-020, M015, TASK-042, TASK-043, TASK-044, TASK-045, TASK-046
 - **etcd**: TASK-018, TASK-021
-- **external**: REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-garage-v2-admin-api, REF-helm-charts-bundled-data-services, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet
+- **external**: REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, REF-forgejo-17-0-1-which-workflow-files-actions-reads, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-garage-v2-admin-api, REF-helm-charts-bundled-data-services, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet
 - **flux**: ADR-006
-- **forgejo**: ADR-014, ADR-021, ARCH-dokulab-program, GUIDE-map-ci-cd, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, TASK-014
+- **forgejo**: ADR-014, ADR-021, ARCH-dokulab-program, GUIDE-map-ci-cd, REF-forgejo-17-0-1-which-workflow-files-actions-reads, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, TASK-014
 - **forward-auth**: TASK-027
 - **garage**: ADR-023, ARCH-data-services, GUIDE-garage, REF-garage-v2-admin-api
 - **gitops**: ADR-005, TASK-024
@@ -386,7 +394,7 @@ _No commit records. Generate with `harness history sync`._
 - **rebuild**: ARCH-platform, DOC-project-overview
 - **recovery**: ADR-020, M015, M023, TASK-004, TASK-012, TASK-042, TASK-043, TASK-044, TASK-045, TASK-046
 - **redis**: ADR-023, ARCH-data-services
-- **reference**: DOC-infrastructure-inventory, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-garage-v2-admin-api, REF-helm-charts-bundled-data-services, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet
+- **reference**: DOC-infrastructure-inventory, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, REF-forgejo-17-0-1-which-workflow-files-actions-reads, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-garage-v2-admin-api, REF-helm-charts-bundled-data-services, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet
 - **renovate**: ARCH-dokulab-program
 - **repository**: TASK-001
 - **roadmap**: GUIDE-map-history, M002, M003, M004, M005, M006, M007, M008, M009, M010, M011, M012, M013, M014
@@ -445,6 +453,7 @@ _No commit records. Generate with `harness history sync`._
 ## By technology
 
 - **Forgejo Actions (forgejo-runner), actions/upload-artifact and download-artifact forks**: REF-forgejo-actions-17-0-artifact-actions-and-job-logs
+- **Forgejo Actions (workflow discovery)**: REF-forgejo-17-0-1-which-workflow-files-actions-reads
 - **Garage (S3-compatible object store), TrueNAS community catalog app garage**: REF-garage-v2-admin-api
 - **Helm charts, TrueNAS apps, Phase**: REF-helm-charts-bundled-data-services
 - **NetBox**: REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll

@@ -23,9 +23,10 @@ tests_justification: ''
 verification_commands: []
 evidence:
 - 2026-12-05 round-1 fixes imported (head 829d1117), merged as cand/066, verification passed after a .gitleaksignore entry for a Make macro call
+- '2026-12-05 round 2 imported (head effd3891): identities per namespace, client-side encryption with jobs held until three key copies are verified, read-only plan, capacity estimate (not validated: 44 GiB to 1633 GiB with retention until live per-VM usage is read), alerts through the Loki ruler, no Alertmanager port; lead added /pbs to the bootstrap paths; sandbox verification passed'
 program:
   repo: homelab-iac
-  stage: implementation
+  stage: review
   agent: task-066-pbs (claude-worker, claude-opus-5-5, medium)
   workspace: /srv/agent-work/task-066-pbs
   branch: task/task-066-pbs
@@ -33,7 +34,7 @@ program:
   ci: none
   artifacts: []
   blockers:
-  - 'round 2 with the worker: the operator decisions of 2026-12-05 (no standing root key or Sys.Modify token, client-side encryption with independently recoverable keys, /pbs in the recovery bundle, narrow port 9093, capacity check); then review round 2 by review-066'
+  - round 2 with review-066 (keys, recovery independence, controlled root operation); candidate cand/066 verified in the sandbox (gitleaks-ok after two recorded false positives)
   authorization: 'granted 2026-12-04: the operator''s P0 storage directive (PBS deployment); a restore only into a disposable guest'
   workstream: Security and Recovery
 ---

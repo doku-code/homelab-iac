@@ -321,6 +321,9 @@ class FakeWindmill:
 
 def test_schedule_check():
     """A local apply asks Windmill live; it fails closed when it cannot tell."""
+    if os.environ.get("MERGE_GATE_NO_LOOPBACK") == "1":  # the merge gate's steps unit denies localhost (TASK-064)
+        print("SKIPPED test_schedule_check: no loopback in the merge gate's steps unit (CI runs it)")
+        return
     windmill = FakeWindmill()
     base = {"WINDMILL_URL": windmill.url, "WINDMILL_TOKEN": "placeholder-windmill-token"}
     try:

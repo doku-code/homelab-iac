@@ -2,8 +2,11 @@
 
 Checks the agent_worker role, its playbooks and the lead-side helper without touching any host.
 """
+import os
 from pathlib import Path
+import re
 import subprocess
+import tempfile
 
 import yaml
 
@@ -13,6 +16,226 @@ ROLE = ROOT / "ansible/roles/agent_worker"
 
 def tasks_by_module(tasks, module):
     return [t for t in tasks if module in t]
+
+
+SUDO_STUB = """\
+#!/usr/bin/env bash
+# Stub sudo: records its arguments, drops its options, runs the rest as the current user; with $SUDO_JUNK present,
+# a bundle the "worker" writes is junk.
+echo "$*" >> "$SUDO_LOG"
+while [ $# -gt 0 ]; do case "$1" in -u|-g) shift 2 ;; --) shift; break ;; -*) shift ;; *) break ;; esac; done
+if [ -e "$SUDO_JUNK" ] && [[ " $* " == *" bundle create "* ]]; then echo "# v2 git bundle"; echo junk; exit 0; fi
+exec "$@"
+"""
+
+
+def check_fetch():
+    """fetch: the worker (sudo -u) bundles its branch into the lead's file; the lead fetches only from that file."""
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        home = tmp / "home"
+        home.mkdir()
+        (home / ".gitconfig").write_text("[user]\n\tname = T\n\temail = t@example.invalid\n[init]\n\tdefaultBranch = main\n")
+        stubs = tmp / "stubs"
+        stubs.mkdir()
+        (stubs / "sudo").write_text(SUDO_STUB)
+        (stubs / "sudo").chmod(0o755)
+        area = tmp / "area"
+        area.mkdir()
+        # prepare needs the Plane relay as the role makes it: a copy of the helper with its two fixed relay lines
+        # pointed at a temporary relay owned by the test's uid (as tests/plane-broker.py does).
+        relay = tmp / "relay"
+        for path, mode in ((relay, 0o755), (relay / "spool", 0o2750), (relay / "mirror", 0o2750)):
+            path.mkdir()
+            os.chmod(path, mode)
+        (relay / "lead-uid").write_text(f"{os.getuid()}\n")
+        os.chmod(relay / "lead-uid", 0o644)
+        script = tmp / "scripts/agent-worker.sh"
+        script.parent.mkdir()
+        original = (ROOT / "scripts/agent-worker.sh").read_text()
+        fixed = "\nRELAY=/srv/plane-relay\nRELAY_OWNER=0\n"
+        assert fixed in original
+        script.write_text(original.replace(fixed, f"\nRELAY={relay}\nRELAY_OWNER={os.getuid()}\n"))
+        script.chmod(0o755)
+        group = subprocess.run(["id", "-gn"], capture_output=True, text=True, check=True).stdout.strip()
+        env = {**os.environ, "HOME": str(home), "GIT_CONFIG_NOSYSTEM": "1", "AGENT_WORKER_ROOT": str(area),
+               "AGENT_WORKER_GROUP": group,
+               "AGENT_WORKER_REEXEC": "1", "PATH": f"{stubs}:{os.environ['PATH']}", "SUDO_LOG": str(tmp / "sudo.log"),
+               "SUDO_JUNK": str(tmp / "junk"), "TMPDIR": str(tmp)}
+        git = lambda *a, cwd=tmp: subprocess.run(["git", *a], cwd=cwd, env=env, check=True,  # noqa: E731
+                                                 capture_output=True, text=True).stdout.strip()
+        lead = tmp / "lead"
+        lead.mkdir()
+        git("init", "-q", cwd=lead)
+        (lead / "a.txt").write_text("a\n")
+        git("add", "-A", cwd=lead)
+        git("commit", "-q", "-m", "base", cwd=lead)
+        helper = lambda *a: subprocess.run([str(script), *a], cwd=lead, env=env,  # noqa: E731
+                                           capture_output=True, text=True)
+        # prepare: whatever a worker put in the work area under the slug first never becomes the clone.
+        (area / "raced").mkdir()
+        (area / "linked").symlink_to(tmp / "elsewhere")
+        (tmp / "elsewhere").mkdir()
+        for slug in ("raced", "linked"):
+            result = helper("prepare", slug, str(lead))
+            assert result.returncode != 0 and "exists or cannot be created: refusing" in result.stderr, result
+        assert list((area / "raced").iterdir()) == [] and list((tmp / "elsewhere").iterdir()) == []
+        helper_text = (ROOT / "scripts/agent-worker.sh").read_text()
+        prepare = helper_text[helper_text.index("  prepare)"):helper_text.index("  start)")]
+        # The clone is shared last: contents while the top is 0700 (links never followed), then the top itself.
+        assert "chmod -R" not in helper_text
+        assert (prepare.index('mkdir -m 0700 -- "$dir"') < prepare.index("lead_git clone")
+                < prepare.index('find "$dir" -mindepth 1 ! -type l -exec chmod g+rwX {} +') < prepare.index('chmod g+rwX -- "$dir"'))
+        result = helper("prepare", "one", str(lead))
+        assert result.returncode == 0, result
+        clone = area / "one"
+        assert (clone / ".plane/slug").read_text() == "one\n" and (relay / "spool/one").is_dir()
+        assert git("status", "--porcelain", cwd=clone) == "", ".plane/ is excluded in the clone"
+        assert git("remote", cwd=clone) == "" and git("config", "core.sharedRepository", cwd=clone) == "group"
+        (clone / "b.txt").write_text("b\n")
+        git("add", "-A", cwd=clone)
+        git("commit", "-q", "-m", "feat: the worker's change", cwd=clone)
+        worker_head = git("rev-parse", "HEAD", cwd=clone)
+        result = helper("fetch", "one", str(lead))
+        assert result.returncode == 0 and "feat: the worker's change" in result.stdout, result
+        assert git("rev-parse", "refs/remotes/worker/one", cwd=lead) == worker_head
+        sudo = (tmp / "sudo.log").read_text()
+        assert f"-n -u claude-worker -H -- git -c core.fsmonitor=false -C {clone} bundle create --quiet - task/one --not " in sudo, sudo
+        assert not list(tmp.glob("agent-worker.one.*")), "the bundle file is removed"
+        # The lead's HEAD is a commit the clone does not know: the whole branch is bundled.
+        (lead / "c.txt").write_text("c\n")
+        git("add", "-A", cwd=lead)
+        git("commit", "-q", "-m", "lead moved on", cwd=lead)
+        result = helper("fetch", "one", str(lead))
+        assert result.returncode == 0 and "bundling the whole branch" in result.stderr, result
+        assert git("rev-parse", "refs/remotes/worker/one", cwd=lead) == worker_head
+        # A bundle past the size cap is refused (cap 0 MiB here).
+        (clone / "e.txt").write_text("e\n")
+        git("add", "-A", cwd=clone)
+        git("commit", "-q", "-m", "too big for the cap", cwd=clone)
+        result = subprocess.run([str(script), "fetch", "one", str(lead)], cwd=lead,
+                                env={**env, "AGENT_WORKER_BUNDLE_MAX_MIB": "0"}, capture_output=True, text=True)
+        assert result.returncode != 0 and "larger than 0 MiB: refused" in result.stderr, result
+        assert git("rev-parse", "refs/remotes/worker/one", cwd=lead) == worker_head
+        # A malformed object in the worker's branch fails transfer.fsckObjects.
+        tree = git("rev-parse", "HEAD^{tree}", cwd=clone)
+        bad = subprocess.run(["git", "hash-object", "-t", "commit", "-w", "--literally", "--stdin"], cwd=clone, env=env,
+                             input=f"tree {tree}\nparent {git('rev-parse', 'HEAD', cwd=clone)}\nauthor bad <x> nodate\n"
+                                   "committer bad <x> 0 +0000\n\nmalformed\n",
+                             capture_output=True, text=True, check=True).stdout.strip()
+        good_head = git("rev-parse", "HEAD", cwd=clone)
+        git("update-ref", "refs/heads/task/one", bad, cwd=clone)
+        result = helper("fetch", "one", str(lead))
+        assert result.returncode != 0 and "transfer.fsckObjects" in result.stderr, result
+        assert git("rev-parse", "refs/remotes/worker/one", cwd=lead) == worker_head
+        git("update-ref", "refs/heads/task/one", good_head, cwd=clone)
+        # What the worker wrote is not a valid bundle: refused, nothing fetched.
+        (clone / "d.txt").write_text("d\n")
+        git("add", "-A", cwd=clone)
+        git("commit", "-q", "-m", "another", cwd=clone)
+        (tmp / "junk").write_text("")
+        result = helper("fetch", "one", str(lead))
+        assert result.returncode != 0 and "does not verify" in result.stderr, result
+        assert git("rev-parse", "refs/remotes/worker/one", cwd=lead) == worker_head
+        (tmp / "junk").unlink()
+        check_lead_writes(script, env, area, lead, tmp)
+
+
+def check_lead_writes(script, env, area, lead, tmp):
+    """start and send write nothing into the work area (a name there may be a worker's link); remove has the worker
+    delete the contents and the lead only rmdir the top; neither follows a link."""
+    stubs = Path(env["PATH"].split(":")[0])
+    calls = tmp / "claude.calls"
+    (stubs / "claude").write_text(f"""#!/usr/bin/env bash
+if [ "$1" = agents ]; then echo '[{{"name": "one", "sessionId": "s-1", "status": "idle"}}]'; exit 0; fi
+printf '%s\\0' "$@" >> {calls}
+""")
+    (stubs / "claude").chmod(0o755)
+    run = lambda *a: subprocess.run([str(script), *a], cwd=lead, env=env, capture_output=True, text=True)  # noqa: E731
+    victim = tmp / "terraform.tfstate"
+    victim.write_text("the only state file\n")
+    brief = tmp / "brief.md"
+    brief.write_text("the brief: do the work\n")
+    for planted in ("link", "file"):
+        for name in (".one.brief.md", ".one.msg.md"):
+            path = area / name
+            path.unlink(missing_ok=True)
+            if planted == "link":
+                path.symlink_to(victim)
+            else:
+                path.write_text("the worker's own file\n")
+        result = run("start", "one", str(brief))
+        assert result.returncode == 0, result
+        result = run("send", "one", "a follow-up message")
+        assert result.returncode == 0, result
+        assert victim.read_text() == "the only state file\n", "a planted link was written through"
+        if planted == "file":
+            assert (area / ".one.brief.md").read_text() == "the worker's own file\n"
+            assert (area / ".one.msg.md").read_text() == "the worker's own file\n"
+        args = calls.read_text().split("\0")
+        assert "the brief: do the work" in args and "a follow-up message" in args, args
+        calls.unlink()
+    helper = script.read_text()
+    assert "install -m 0660" not in helper and '> "$ROOT/' not in helper and '>> "$ROOT/' not in helper
+    # remove: a link inside the clone to the lead's files is deleted as a link; its target stays.
+    outside = tmp / "lead-files"
+    outside.mkdir()
+    (outside / "keep.txt").write_text("keep\n")
+    clone = area / "one"
+    (clone / "evil").symlink_to(outside)
+    (clone / "deep/er").mkdir(parents=True)
+    (clone / "deep/er/f").write_text("x")
+    result = run("remove", "one")
+    assert result.returncode == 0, result
+    assert not clone.exists() and (outside / "keep.txt").read_text() == "keep\n" and victim.exists()
+    assert not (area / ".one.brief.md").exists() and not (area / ".one.msg.md").exists(), "the former files are unlinked"
+    sudo = (tmp / "sudo.log").read_text()
+    assert f"bash -lc find '{clone}' -mindepth 1 -delete" in sudo, "the worker deletes the contents"
+    remove = helper[helper.index("  stop|remove)"):helper.index("  probe)")]
+    assert "rm -rf" not in remove and 'rmdir -- "$dir"' in remove
+    assert 'sticky=$(mktemp "$ROOT/.sticky-probe.XXXXXX")' in helper
+
+
+def check_role_check_mode():
+    """--check runs through: every read a later task depends on runs in check mode (check_mode: false, changed_when:
+    false); every task that acts (starts a unit, installs) is skipped in check mode, and nothing consumes its result
+    there; tasks reading what a first apply has not created yet are guarded."""
+    def walk(tasks, guards=()):
+        for task in tasks:
+            own = guards + ((str(task["when"]),) if "when" in task else ())
+            yield task, own
+            for key in ("block", "always", "rescue"):
+                if key in task:
+                    yield from walk(task[key], own)
+    acting = {"Install the worker's missing tools", "Start a sandboxed unit as the gate",
+              "Write the steps unit's network for the proof", "Prove the gate's network rules are enforced"}
+    seen = set()
+    for name in ("main.yml", "merge_gate.yml", "merge_gate_tool.yml"):
+        for task, guards in walk(yaml.safe_load((ROLE / "tasks" / name).read_text())):
+            module = next((k for k in task if k in ("ansible.builtin.command", "ansible.builtin.shell", "ansible.builtin.script", "ansible.builtin.getent")), None)
+            if module is None:
+                continue
+            seen.add(task["name"])
+            if task["name"] in acting:
+                assert any("not ansible_check_mode" in g for g in guards), f"{name}: {task['name']} must be skipped in check mode"
+            else:
+                assert task.get("check_mode") is False and task.get("changed_when") is False, \
+                    f"{name}: the read {task['name']!r} must run in check mode with changed_when: false"
+    assert acting <= seen and {"Read the worker's groups", "Read the worker's sudo rights", "Read the gate's groups",
+                               "Read the gate's sudo rights"} <= seen
+    tasks = {t["name"]: t for t in yaml.safe_load((ROLE / "tasks/main.yml").read_text())}
+    assert "agent_worker_account_exists" in tasks["Require no privileged group and no sudo right"]["when"]
+    assert "agent_worker_account_exists" in tasks["Find the worker's declared tools that are not installed yet"]["when"]
+    # The Plane relay (TASK-056): its lookup is a read that runs in check mode, before the task that consumes it; the
+    # relay's file and copy tasks are check-mode aware themselves and stay unguarded, so --check reports them.
+    names = [t["name"] for t in yaml.safe_load((ROLE / "tasks/main.yml").read_text())]
+    relay_read, relay_uid = "Look up the lead's uid for the Plane relay", "Record the lead's uid in the Plane relay"
+    assert relay_read in seen and names.index(relay_read) < names.index(relay_uid)
+    for name in (relay_uid, "Create the Plane relay root (root's, outside the work area)",
+                 "Create the Plane spool root and mirror (the lead's, closed to the workers)"):
+        assert "when" not in tasks[name] and "check_mode" not in tasks[name], name
+    # The gate's tasks come after the relay: their getent lookups replace getent_passwd, which the relay consumes.
+    assert names.index(relay_uid) < names.index("Set up the merge gate's account, directories and pinned tools (TASK-064)")
 
 
 def main():
@@ -37,7 +260,18 @@ def main():
              if "path" in t["ansible.builtin.file"]}
     assert files["/home/{{ agent_worker_user }}"]["mode"] == "0700"
     area = files["{{ agent_worker_root }}"]
-    assert area["mode"] == "2770" and area["owner"] == "root" and area["group"] == "{{ agent_worker_group }}"
+    assert area["mode"] == "3770" and area["owner"] == "root" and area["group"] == "{{ agent_worker_group }}"
+    # The gate account (tasks/merge_gate.yml) is not the worker and not in its group; tests/merge-gate.py checks it.
+    assert defaults["agent_gate_user"] != user and defaults["agent_gate_root"] != defaults["agent_worker_root"]
+
+    # The lead's git never trusts a worker clone: no system-wide safe.directory; the worker trusts them for itself.
+    gitconfig = next(t for t in tasks if t.get("name") == "Remove the system-wide safe.directory of the earlier design")
+    assert gitconfig["ansible.builtin.blockinfile"]["state"] == "absent"
+    assert not any("/etc/gitconfig" in str(t) and "directory =" in str(t) for t in tasks)
+    worker_gitconfig = next(t["ansible.builtin.copy"] for t in tasks_by_module(tasks, "ansible.builtin.copy")
+                            if t["ansible.builtin.copy"].get("dest", "").endswith("/.gitconfig"))
+    assert "[safe]" in worker_gitconfig["content"] and "directory = {{ agent_worker_root }}/*" in worker_gitconfig["content"]
+    assert worker_gitconfig["dest"] == "/home/{{ agent_worker_user }}/.gitconfig"
 
     asserts = " ".join(str(t["ansible.builtin.assert"]["that"]) for t in tasks_by_module(tasks, "ansible.builtin.assert"))
     for needle in ("roth", "xoth", "intersect(agent_worker_forbidden_groups)", "is not allowed to run sudo"):
@@ -65,6 +299,51 @@ def main():
     for check in ("docker.sock", "sudo -n true", "/proc/", "/run/user/", "BatchMode=yes"):
         assert check in helper, check
     assert "--dangerously-skip-permissions" not in helper and "bypassPermissions" not in helper
+
+    # The lead's git in a worker clone: every call overrides what the clone's config could make it run, and `configs`
+    # (also part of the probe) reports a clone whose config sets an executable option at all.
+    lead_git = re.compile(r"(?:^|[\s(;|&$])git (?!config --no-includes --file)")
+    for line in helper.splitlines():
+        code = line.split("#", 1)[0]
+        worker_side = code.lstrip().startswith(("if as_worker", "as_worker", "deny "))  # runs as the worker
+        assert worker_side or not lead_git.search(code) or "lead_git()" in code or "worker_git()" in code, \
+            f"a bare git call: {line.strip()}"
+    # No lead-side git call names a clone after it is shared: fetch goes through the worker's bundle.
+    fetch = helper[helper.index("  fetch)"):helper.index("  stop|remove)")]
+    assert 'lead_git -c transfer.fsckObjects=true -C "$repo" fetch --quiet "$bundle"' in fetch and "lead_git -C \"$clone\"" not in fetch
+    assert "lead_git -C \"$ROOT" not in helper and 'worker_git -C "$clone" bundle create --quiet - "$@"' in fetch
+    assert 'bundle_from_worker "$branch" --not "$base_sha"' in fetch
+    with tempfile.TemporaryDirectory() as tmp:
+        env = {**os.environ, "AGENT_WORKER_ROOT": tmp, "AGENT_WORKER_REEXEC": "1", "GIT_CONFIG_NOSYSTEM": "1"}
+        for name in ("clean", "hooked"):
+            subprocess.run(["git", "init", "-q", f"{tmp}/{name}"], check=True, env=env)
+        configs = lambda: subprocess.run([str(ROOT / "scripts/agent-worker.sh"), "configs"], env=env,  # noqa: E731
+                                         capture_output=True, text=True)
+        assert configs().returncode == 0
+        for key, value in (("core.fsmonitor", "touch /tmp/owned"), ("core.hooksPath", "/tmp"), ("core.pager", "sh"),
+                           ("filter.x.clean", "sh"), ("diff.x.command", "sh"), ("credential.helper", "!sh"),
+                           ("include.path", "/tmp/x"), ("includeIf.gitdir:/.path", "/tmp/x"),
+                           ("uploadpack.packObjectsHook", "sh"), ("core.sshCommand", "sh")):
+            subprocess.run(["git", "-C", f"{tmp}/hooked", "config", key, value], check=True, env=env)
+            result = configs()
+            assert result.returncode != 0 and "hooked/.git/config sets an executable option" in result.stdout, (key, result)
+            assert "clean/" not in result.stdout
+            subprocess.run(["git", "-C", f"{tmp}/hooked", "config", "--unset", key], check=True, env=env)
+        assert configs().returncode == 0
+        # A config that does not parse, and a .git that is a file (it can point anywhere), fail the report too.
+        (Path(tmp) / "hooked/.git/config").write_text((Path(tmp) / "hooked/.git/config").read_text() + "[broken\n")
+        result = configs()
+        assert result.returncode != 0 and "hooked/.git/config does not parse" in result.stdout, result
+        subprocess.run(["rm", "-rf", f"{tmp}/hooked"], check=True)
+        os.makedirs(f"{tmp}/gitfile")
+        Path(f"{tmp}/gitfile/.git").write_text("gitdir: /home/someone/else/.git\n")
+        result = configs()
+        assert result.returncode != 0 and "gitfile/.git is not a directory" in result.stdout, result
+        subprocess.run(["rm", "-rf", f"{tmp}/gitfile"], check=True)
+        assert configs().returncode == 0
+
+    check_fetch()
+    check_role_check_mode()
 
     # Make: configure is approval-gated; the probe is a separate target.
     make = (ROOT / "Makefile").read_text()
