@@ -178,7 +178,7 @@ gantt
 - `.venv/bin/harness check` — harness-check
 - `.venv/bin/python scripts/check-quality.py` — quality
 - `terraform fmt -check -recursive terraform` — terraform-fmt
-- `d="$(mktemp -d)"; for r in terraform/stacks/*/ terraform/examples/cloud-image-vm/; do case "$r" in terraform/stacks/pve-management-control/|terraform/stacks/deploy-runner/|terraform/stacks/ci-runner/|terraform/stacks/ci-disposable/|terraform/stacks/k3s/|terraform/stacks/storage/|terraform/stacks/postgresql/|terraform/stacks/dns/|terraform/stacks/edge/|terraform/stacks/phase/|terraform/stacks/vaultwarden/|terraform/stacks/authentik/|terraform/stacks/observability/|terraform/stacks/media/|terraform/stacks/home-assistant/|terraform/stacks/disposable-vm/) continue;; esac; n="$d/$(basename "$r")"; TF_DATA_DIR="$n" terraform -chdir="$r" init -backend=false -input=false -lockfile=readonly >/dev/null && TF_DATA_DIR="$n" terraform -chdir="$r" validate >/dev/null || { echo "FAIL $r"; exit 1; }; done; rm -rf "$d"` — terraform-validate
+- `d="$(mktemp -d)"; for r in terraform/stacks/*/ terraform/examples/cloud-image-vm/; do case "$r" in terraform/stacks/pve-management-control/|terraform/stacks/deploy-runner/|terraform/stacks/ci-runner/|terraform/stacks/ci-disposable/|terraform/stacks/k3s/|terraform/stacks/storage/|terraform/stacks/postgresql/|terraform/stacks/dns/|terraform/stacks/edge/|terraform/stacks/phase/|terraform/stacks/vaultwarden/|terraform/stacks/authentik/|terraform/stacks/observability/|terraform/stacks/media/|terraform/stacks/home-assistant/|terraform/stacks/disposable-vm/|terraform/stacks/pve-media/|terraform/stacks/pve-media-storage/) continue;; esac; n="$d/$(basename "$r")"; TF_DATA_DIR="$n" terraform -chdir="$r" init -backend=false -input=false -lockfile=readonly >/dev/null && TF_DATA_DIR="$n" terraform -chdir="$r" validate >/dev/null || { echo "FAIL $r"; exit 1; }; done; rm -rf "$d"` — terraform-validate
 - `make mgmt-check` — mgmt-check
 - `make deploy-runner-check` — deploy-runner-check
 - `make k3s-cluster-check` — k3s-cluster-check
@@ -192,6 +192,7 @@ gantt
 - `make vaultwarden-check` — vaultwarden-check
 - `make media-check` — media-check
 - `make home-assistant-check` — home-assistant-check
+- `make pve-media-check` — pve-media-check
 - `make phase-check` — phase-check
 - `make observability-check` — observability-check
 - `make ingress-check` — ingress-check

@@ -70,7 +70,7 @@ The table lists paths, never values.
 | `/phase` | `make phase-configure` |
 | `/plane` | `make plane-deploy`, `make plane-secrets`, `make windmill-bootstrap` |
 | `/postgresql` | `make authentik-deploy`, `make media-configure`, `make netbox-deploy`, `make observability-configure`, `make phase-configure`, `make plane-deploy`, `make plane-secrets`, `make postgresql-configure`, `make postgresql-upgrade`, `make vaultwarden-configure`, `make wiki-deploy`, `make windmill-deploy` |
-| `/pve-management` | `make home-assistant-apply`, `make home-assistant-plan`, `make netbox-autosync`, `make netbox-discover` |
+| `/pve-management` | `make home-assistant-apply`, `make home-assistant-plan`, `make media-audit`, `make netbox-autosync`, `make netbox-discover`, `make pve-media-apply`, `make pve-media-plan`, `make pve-media-storage-import`, `make pve-media-storage-plan` |
 | `/renovate` | `make renovate-deploy`, `make renovate-secret` |
 | `/switch` | `make observability-agents` |
 | `/truenas` | `make observability-deploy`, `make truenas-apply`, `make truenas-plan`, `make truenas-storage-apply`, `make truenas-storage-plan` |
