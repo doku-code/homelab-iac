@@ -2191,11 +2191,19 @@ pbs-recovery-export:
 	echo "configuration archives removed from .local/pbs (they are in the companion now)"; \
 	echo "copy it off this machine with the bundle; print .local/pbs/keys/master-paperkey.txt (guide step 8), then delete it"
 
-# Read-only: the guests' allocated and used disk per node, a first-backup estimate and the retention arithmetic
-# against the datastore (automation token, VM.Audit; PBS_CAPACITY_SSH=<node> reads with pvesh as root instead).
-#   scripts/secrets.py run /pve-management -- make pbs-capacity
+# The API endpoint of the read-only targets: store path /pve-management holds PROXMOX_VE_API_TOKEN but no endpoint, so
+# pve-management's (MGMT_ENDPOINT) unless PROXMOX_VE_ENDPOINT is in the environment.
+PBS_API_ENV = PROXMOX_VE_ENDPOINT="$${PROXMOX_VE_ENDPOINT:-$(MGMT_ENDPOINT)}"
+
+# Read-only: the guests' allocated and used disk per node and per job, a first-backup estimate and the retention
+# arithmetic against the datastore (automation token, VM.Audit; PBS_CAPACITY_SSH=<node> reads with pvesh as root
+# instead). PBS_CAPACITY_JSON=<file> recomputes from a saved `--json` measurement without reading the cluster (keep it
+# in .local/: it is per guest); PBS_CAPACITY_ARGS for the rest (--prune keep-daily=14,keep-weekly=2, --json, …).
+#   scripts/secrets.py run /pve-management -- make pbs-capacity PBS_CAPACITY_ARGS=--json > .local/pbs/capacity.json
+#   make pbs-capacity PBS_CAPACITY_JSON=.local/pbs/capacity.json PBS_CAPACITY_ARGS="--prune keep-daily=7,keep-weekly=2"
 pbs-capacity:
-	$(VENV)/bin/python scripts/pbs-capacity.py $(if $(PBS_CAPACITY_SSH),--ssh "$(PBS_CAPACITY_SSH)")
+	@$(PBS_API_ENV) $(VENV)/bin/python scripts/pbs-capacity.py $(if $(PBS_CAPACITY_SSH),--ssh "$(PBS_CAPACITY_SSH)") \
+	  $(if $(PBS_CAPACITY_JSON),--from-json "$(PBS_CAPACITY_JSON)") $(PBS_CAPACITY_ARGS)
 
 #   scripts/secrets.py run /pbs -- make pbs-proxmox-plan
 pbs-proxmox-plan:
@@ -2205,7 +2213,7 @@ pbs-proxmox-plan:
 # /storage/pbs and /storage/pbs-restore-test (it says which are missing).
 #   scripts/secrets.py run /pve-management /pbs -- make pbs-proxmox-plan-api
 pbs-proxmox-plan-api:
-	@rc=0; $(VENV)/bin/python scripts/pbs-proxmox.py plan --api || rc=$$?; test $$rc -eq 0 -o $$rc -eq 2
+	@rc=0; $(PBS_API_ENV) $(VENV)/bin/python scripts/pbs-proxmox.py plan --api || rc=$$?; test $$rc -eq 0 -o $$rc -eq 2
 
 # The lead's controlled operation (ADR-024): as root on pve-management over the existing SSH access, pvesm add/set
 # (storages) and pvesh create/set /cluster/backup (jobs), nothing else. Jobs wait for the key's recovery record.

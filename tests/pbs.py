@@ -1531,6 +1531,25 @@ def master_wrapper(env):
         shutil.rmtree(tmp / "run", ignore_errors=True)
 
 
+def api_endpoint_default():
+    """make pbs-capacity and pbs-proxmox-plan-api: pve-management's endpoint (MGMT_ENDPOINT) when the environment has
+    none (store path /pve-management holds only the token); an endpoint in the environment wins."""
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        (tmp / "venv/bin").mkdir(parents=True)
+        fake = tmp / "venv/bin/python"
+        fake.write_text(f'#!/bin/sh\necho "$PROXMOX_VE_ENDPOINT" >> {tmp}/seen\n')
+        fake.chmod(0o755)
+        bare = {k: v for k, v in os.environ.items() if k not in ("PROXMOX_VE_ENDPOINT", "MGMT_ENDPOINT")}
+        for target in ("pbs-capacity", "pbs-proxmox-plan-api"):
+            for extra, expected in (({}, "https://192.168.0.10:8006/"), ({"PROXMOX_VE_ENDPOINT": "https://192.168.0.11:8006/"}, "https://192.168.0.11:8006/")):
+                (tmp / "seen").unlink(missing_ok=True)
+                result = subprocess.run(["make", "--no-print-directory", target, f"VENV={tmp / 'venv'}"], cwd=ROOT,
+                                        capture_output=True, text=True, env={**bare, **extra})
+                assert result.returncode == 0, result.stderr
+                assert (tmp / "seen").read_text().strip() == expected, (target, extra)
+
+
 def alert_check():
     """scripts/pbs-alert-check.py on a fake pve-lab: only the disposable slot without a lock; the unlock is checked."""
     import contextlib
@@ -1676,6 +1695,7 @@ def main():
         for number, handler in handlers.items():
             signal.signal(number, handler)
     gates()
+    api_endpoint_default()
     if "-v" in sys.argv:
         print(text)
     print("PASS: shared settings agree, answer file selects the system disk only, the disk examined with real lsblk output "
