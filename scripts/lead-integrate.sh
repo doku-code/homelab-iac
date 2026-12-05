@@ -130,6 +130,11 @@ cd "$repo"
 # such attributes in the candidate (below) is the main line; this is the second. GIT_LFS_SKIP_SMUDGE, GIT_ATTR_NOSYSTEM
 # and core.attributesFile=/dev/null are belt and braces: no filter of git-lfs runs once its filter config is empty,
 # and the attributes of /etc/gitattributes or the lead's own attributes file name no driver the candidate chose.
+# core.hooksPath set in any scope (or the environment) would make the push, the one call that runs hooks, use a hooks
+# directory other than .git/hooks, possibly one inside a working tree the candidate's files reach: refused. (The
+# script's own -c core.hooksPath=/dev/null per call is not config and is not seen here.)
+hooks_path=$(git config --get-all core.hooksPath 2>/dev/null | clean | tr '\n' ' ' || true)
+[[ -z $hooks_path ]] || die "core.hooksPath is set for the lead (${hooks_path% }): unset it in every scope (git config --show-origin --get-all core.hooksPath) before integrating; the pre-push hook lives in .git/hooks (make install-hooks)"
 neutral=()
 while IFS= read -r -d '' record; do
   key=${record%%$'\n'*}

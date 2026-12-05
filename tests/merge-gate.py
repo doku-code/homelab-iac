@@ -2252,6 +2252,13 @@ def check_integration_gate_account(tmp: Path):
     rc, out = integrate(lead, env, "task/nouser")
     assert rc != 0 and "refusing to run as root" in out, out
     (tmp / "id.root").unlink()
+    # core.hooksPath in any scope refuses the run (the push would run hooks from elsewhere than .git/hooks).
+    for scope in ([], ["--global"]):
+        git(lead, env, "config", *scope, "core.hooksPath", ".githooks")
+        start = origin_main()
+        rc, out = integrate(lead, env, "task/nouser")
+        assert rc != 0 and "core.hooksPath is set for the lead (.githooks)" in out and origin_main() == start, out
+        git(lead, env, "config", *scope, "--unset", "core.hooksPath")
     # No passwd entry: a message, not a silent end under set -e.
     (tmp / "getent.nouser").write_text("")
     worker_branch(lead, env, "task/nouser", {"nouser.txt": "x\n"})
