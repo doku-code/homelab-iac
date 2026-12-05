@@ -542,6 +542,17 @@ def test_up_and_down():
             got, result = run(w, "down", "--name", "lab-disp-02")
             assert got == code and w.applies() == ["up.tfplan"] and 902 in w.proxmox.vm, result
 
+    # A lease created before TASK-067 stored image_id local:import/…: down still plans and applies its destroy.
+    with world() as w:
+        assert run(w, "up", "--owner", "fixture-owner")[0] == 0
+        tfvars_file = lease_dir(w) / "disposable.tfvars.json"
+        old = {**json.loads(tfvars_file.read_text()), "image_id": "local:import/debian-13-genericcloud-amd64-20261116-2664.qcow2"}
+        tfvars_file.write_text(json.dumps(old))
+        code, result = run(w, "down", "--name", "lab-disp-02")
+        assert code == 0, result
+        assert w.applies() == ["up.tfplan", "down.tfplan"] and 902 not in w.proxmox.vm and not w.leases
+        assert any("disposable.tfvars.json" in " ".join(c) for c in w.commands("tofu")), "down plans with the stored tfvars"
+
     # A lease past its expiry is still ours (same lease id): down removes the VM.
     with world() as w:
         assert run(w, "up", "--owner", "fixture-owner")[0] == 0

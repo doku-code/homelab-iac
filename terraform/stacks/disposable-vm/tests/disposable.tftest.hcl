@@ -226,13 +226,17 @@ run "rejects_two_key_lines" {
   expect_failures = [var.ssh_public_key]
 }
 
-# TASK-067: the image comes from the shared media storage only; a node-local copy is refused, not used as a fallback.
-run "rejects_a_node_local_copy_of_the_image" {
+# TASK-067: new VMs come from media:import (the orchestrator's preflight refuses local:import for `up`); the root still
+# accepts the stored tfvars of a lease created before, so `down` can plan its destroy.
+run "accepts_a_lease_created_before_the_media_storage" {
   command = plan
   variables {
     image_id = "local:import/20261201-debian-13-genericcloud-amd64.qcow2"
   }
-  expect_failures = [var.image_id]
+  assert {
+    condition     = module.vm.vm.disk[0].import_from == "local:import/20261201-debian-13-genericcloud-amd64.qcow2"
+    error_message = "An old lease's tfvars must still plan, so its VM can be destroyed."
+  }
 }
 
 run "rejects_a_node_local_media_datastore" {

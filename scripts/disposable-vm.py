@@ -767,6 +767,7 @@ def execute(args, deps):
     if ttl_seconds(args.ttl) > ttl_seconds(MAX_TTL):
         raise Failure(EXIT_GUARD, f"--ttl: at most {MAX_TTL} (leases.max_ttl of {NETBOX_CONFIG.relative_to(ROOT)})")
     if args.image_id and not IMAGE_RE.match(args.image_id):
+        # Only `up` chooses an image; `down` reuses the lease's stored tfvars, whatever storage they name.
         raise Failure(EXIT_GUARD, f"--image-id must be a Debian 13 cloud image in {MEDIA_DATASTORE}:import, not {args.image_id}")
     key_file = Path(args.ssh_public_key_file)
     key = key_file.read_text().strip() if key_file.is_file() else ""

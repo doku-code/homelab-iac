@@ -76,11 +76,11 @@ variable "media_datastore" {
 }
 
 variable "image_id" {
-  description = "Existing Debian 13 cloud image on the shared media storage: media:import/…debian-13-genericcloud-amd64….qcow2."
+  description = "Existing Debian 13 cloud image: media:import/…debian-13-genericcloud-amd64….qcow2 for a new VM. local:import is accepted only so a lease created before TASK-067 can still be destroyed with its stored tfvars; `up` refuses it (scripts/disposable-vm.py)."
   type        = string
   validation {
-    condition     = can(regex("^${var.media_datastore}:import/[A-Za-z0-9._-]*debian-13-genericcloud-amd64[A-Za-z0-9._-]*\\.qcow2$", var.image_id))
-    error_message = "image_id must be an existing Debian 13 generic cloud image in the media storage's import content (media:import/…debian-13-genericcloud-amd64….qcow2), never local:import."
+    condition     = can(regex("^(${var.media_datastore}|local):import/[A-Za-z0-9._-]*debian-13-genericcloud-amd64[A-Za-z0-9._-]*\\.qcow2$", var.image_id))
+    error_message = "image_id must be a Debian 13 generic cloud image in media:import (…debian-13-genericcloud-amd64….qcow2)."
   }
 }
 
