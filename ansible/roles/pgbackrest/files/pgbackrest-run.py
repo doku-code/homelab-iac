@@ -4,6 +4,7 @@
     pgbackrest-run backup auto|full|diff   on the primary only: a marker row, then the backup; a no-op elsewhere
     pgbackrest-run metrics                 the repository's state as node_exporter text, for Alloy's textfile collector
     pgbackrest-run drill-expect [TARGET]   read only: the backup the restore drill restores and the marker it must find
+    pgbackrest-run expire 1|2              on the primary only: expire, keeping that many full backups (a full quota)
 
 Runs as postgres (local socket, peer authentication). Every outcome is one line on stdout, which systemd puts in the
 journal that Alloy ships to Loki: "pgbackrest-run: backup FAILED …" is what the alert PostgreSQLBackupFailed matches.
@@ -108,6 +109,22 @@ def backup(requested, config, runner=run, opener=urllib.request.urlopen, today=N
         raise Failure(f"backup {newest['label']} completed with invalid page checksums in the database "
                       "(pgbackrest info --set=<label> lists the files): the data on the primary is damaged")
     print(f"pgbackrest-run: backup succeeded (type {kind}, marker {marker}, {time.monotonic() - started:.0f} s)")
+    return 0
+
+
+def expire(keep, config, runner=run, opener=urllib.request.urlopen):
+    """A manual expire on the primary, keeping `keep` full backups (and what depends on them), for a bucket whose quota
+    is full: pgBackRest's own expire runs only after a successful backup, which a full quota prevents. Deletes backups:
+    only through make postgresql-backup-expire with its approval."""
+    if keep not in ("1", "2"):
+        raise Failure(f"keep {keep!r}: 1 or 2 full backups")
+    if not is_primary(config["patroni_api"], opener):
+        print("pgbackrest-run: not the primary; the primary expires")
+        return 0
+    result = runner(["pgbackrest", f"--stanza={config['stanza']}", f"--repo1-retention-full={keep}", "expire"], check=False)
+    if result.returncode != 0:
+        raise Failure(f"pgbackrest expire exited {result.returncode}: {result.stderr.strip()[-400:]}")
+    print(f"pgbackrest-run: expire done, {keep} full backup(s) kept")
     return 0
 
 
@@ -355,6 +372,12 @@ def main(argv):
         return code
     if argv == ["metrics"]:
         return metrics(config, runner=run)
+    if len(argv) == 2 and argv[0] == "expire":
+        try:
+            return expire(argv[1], config, runner=run)
+        except Failure as error:
+            print(f"pgbackrest-run: expire FAILED: {error}", flush=True)
+            return 1
     if argv[:1] == ["drill-expect"] and len(argv) <= 2:
         try:
             print(json.dumps(drill_expect(config, argv[1] if len(argv) == 2 else "", runner=run)))

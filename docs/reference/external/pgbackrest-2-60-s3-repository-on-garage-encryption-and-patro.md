@@ -109,6 +109,11 @@ not read] Garage implements every one of them (ListObjectsV2, PutObject, GetObje
 DeleteObjects, CreateMultipartUpload, UploadPart, CompleteMultipartUpload, AbortMultipartUpload,
 ListMultipartUploads). It has no bucket versioning and no object lock. [verified: s3-compatibility.md v2.6.0]
 
+Garage's quota check (`check_quotas`, called by PutObject and CompleteMultipartUpload) refuses a write only when it
+adds objects or bytes past the quota; deletions and writes that do not grow the bucket pass. `GetBucketInfo` reports the
+bucket's `bytes` and `objects`; `/metrics` has no series per bucket. [verified: Garage v2.6.0 source `src/api/s3/put.rs`,
+`doc/api/garage-admin-v2.json`, the metrics registered under `src/`]
+
 Bucket quotas (`scripts/garage-buckets.py`): `POST /v2/UpdateBucket?id=<id>` with `{"quotas": {"maxSize", "maxObjects"}}`;
 "new values of maxSize and maxObjects must both be specified, or set to null … An absent value will be considered the
 same as a null"; `GetBucketInfo` returns `quotas`. [verified: garage-admin-v2.json v2.6.0]

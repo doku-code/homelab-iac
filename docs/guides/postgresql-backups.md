@@ -165,6 +165,29 @@ and `/var/log/pgbackrest/doku-pg-archive-push-async.log` on the primary say whic
 recovery is possible to the end of an existing backup, not to a point between them past the gap. The record is on the
 member that was primary when it was seen; after a failover the new primary starts without it.
 
+### A full bucket
+
+Garage refuses a write that would take the bucket past its size quota ("Bucket size quota is reached"); deletions and
+writes that do not grow the bucket pass (Garage v2.6.0, `src/api/s3/put.rs` `check_quotas`). A full `doku-pg-backup`
+stops both the backups and the WAL pushes (`PostgreSQLWALArchiveFailing`, then `PostgreSQLBackupFailed`), and nothing
+frees space by itself: pgBackRest expires only after a successful backup. `make garage-buckets-plan` prints what each
+bucket holds beside its quota and warns when a quota is at or below it, or above 80 % of it.
+
+No alert watches the quota: Garage's `/metrics` (v2.6.0) has no series per bucket; the bucket's size is only in the
+admin API (`GetBucketInfo` `bytes`), which nothing scrapes. That is the missing piece (a scrape of the admin API, or a
+textfile series from the members with the quota as a setting); until then the plan's warning and `make
+postgresql-backup-info` are where to look.
+
+To recover, in order:
+
+1. **Raise the quota** if Garage has room (`GarageAlmostFull` quiet): `quota.max_size` in `services/garage/buckets.yaml`,
+   reviewed, then `make garage-buckets-plan` and `make garage-buckets-apply GARAGE_APPLY_APPROVED=yes`. Archiving resumes
+   on its own; take a full backup if WAL was dropped meanwhile ("Dropped WAL").
+2. Otherwise **expire by hand**, which deletes backups: `make postgresql-backup-expire POSTGRESQL_BACKUP_EXPIRE_APPROVED=yes
+   POSTGRESQL_BACKUP_EXPIRE_KEEP=1` keeps the newest full backup with its differentials and WAL and removes the older
+   one (on the primary only; the others print "not the primary"). pgBackRest then rewrites its `backup.info`, smaller
+   than before, which the quota lets through (inferred from both sources, *not observed*).
+
 ## Restore drill
 
 `make postgresql-restore-drill` restores the newest backup into **one disposable VM of the existing workflow**

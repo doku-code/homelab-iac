@@ -325,6 +325,22 @@ def test_script():
         assert "archive_mode is not on" in str(error)
     assert not [c for c in fake.calls if c[0] == "pgbackrest" or "INSERT" in c[-1]]
 
+    # A full quota: a manual expire, on the primary only, keeping one or two full backups; nothing elsewhere.
+    fake = FakeCommands()
+    with redirect_stdout(io.StringIO()) as out:
+        assert run_module.expire("1", config, runner=fake, opener=primary) == 0
+    assert fake.calls == [["pgbackrest", "--stanza=doku-pg", "--repo1-retention-full=1", "expire"]] and "1 full backup(s) kept" in out.getvalue()
+    fake = FakeCommands()
+    with redirect_stdout(io.StringIO()):
+        assert run_module.expire("2", config, runner=fake, opener=standby) == 0
+    assert not fake.calls
+    for keep in ("0", "3", "all"):
+        try:
+            run_module.expire(keep, config, runner=FakeCommands(), opener=primary)
+            raise AssertionError(keep)
+        except run_module.Failure as error:
+            assert "1 or 2" in str(error)
+
     # Patroni's API silent: a failure, never a guess.
     def silent(url, timeout):
         raise run_module.urllib.error.URLError("refused")
@@ -743,7 +759,8 @@ def test_keys_and_gates():
                              ("postgresql-backup-configure", "POSTGRESQL_BACKUP_CONFIGURE_APPROVED"),
                              ("postgresql-restart-pending", "POSTGRESQL_RESTART_APPROVED"),
                              ("postgresql-backup-now", "POSTGRESQL_BACKUP_NOW_APPROVED"),
-                             ("postgresql-restore-drill", "POSTGRESQL_RESTORE_DRILL_APPROVED")):
+                             ("postgresql-restore-drill", "POSTGRESQL_RESTORE_DRILL_APPROVED"),
+                             ("postgresql-backup-expire", "POSTGRESQL_BACKUP_EXPIRE_APPROVED")):
         result = subprocess.run(["make", "--no-print-directory", target], cwd=ROOT, capture_output=True, text=True, env=env)
         assert result.returncode != 0 and variable in result.stderr, (target, result.stderr)
     for extra, message in ((["DISPOSABLE_NAME=pg-01"], "lab-disp-01..04"),
@@ -755,6 +772,9 @@ def test_keys_and_gates():
     result = subprocess.run(["make", "--no-print-directory", "postgresql-backup-configure", "POSTGRESQL_BACKUP_CONFIGURE_APPROVED=yes"],
                             cwd=ROOT, capture_output=True, text=True, env=env)
     assert result.returncode != 0 and "DOKU_PG_BACKUP_ACCESS_KEY_ID" in result.stderr, result.stderr
+    result = subprocess.run(["make", "--no-print-directory", "postgresql-backup-expire", "POSTGRESQL_BACKUP_EXPIRE_APPROVED=yes",
+                             "POSTGRESQL_BACKUP_EXPIRE_KEEP=0"], cwd=ROOT, capture_output=True, text=True, env=env)
+    assert result.returncode != 0 and "1 or 2" in result.stderr, result.stderr
     result = subprocess.run(["make", "--no-print-directory", "postgresql-backup-now", "POSTGRESQL_BACKUP_NOW_APPROVED=yes",
                              "POSTGRESQL_BACKUP_TYPE=incr"], cwd=ROOT, capture_output=True, text=True, env=env)
     assert result.returncode != 0 and "full or diff" in result.stderr

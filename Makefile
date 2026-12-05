@@ -1520,7 +1520,7 @@ postgresql-upgrade:
 # PostgreSQL native backups (TASK-070, docs/guides/postgresql-backups.md): pgBackRest on pg-01..03 into the Garage
 # bucket doku-pg-backup, encrypted on the members. Every target that reaches the members uses the access of
 # postgresql-configure (the OpenTofu inventory, SSH as the members' administrator, sudo): no root SSH, no new client.
-.PHONY: postgresql-backup-check postgresql-backup-secrets postgresql-backup-configure postgresql-restart-pending postgresql-backup-now postgresql-backup-size postgresql-backup-info postgresql-restore-drill
+.PHONY: postgresql-backup-check postgresql-backup-secrets postgresql-backup-configure postgresql-restart-pending postgresql-backup-now postgresql-backup-expire postgresql-backup-size postgresql-backup-info postgresql-restore-drill
 POSTGRESQL_BACKUP_SECRETS := DOKU_PG_BACKUP_ACCESS_KEY_ID DOKU_PG_BACKUP_SECRET_ACCESS_KEY PG_BACKUP_CIPHER_PASS
 POSTGRESQL_DRILL_SECRETS := DOKU_PG_BACKUP_READ_ACCESS_KEY_ID DOKU_PG_BACKUP_READ_SECRET_ACCESS_KEY PG_BACKUP_CIPHER_PASS
 POSTGRESQL_INVENTORY = set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/postgresql-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
@@ -1572,6 +1572,16 @@ postgresql-backup-now:
 
 # Read only, for the bucket's sizing (the guide's formula): on each member, the databases' total size in bytes, the
 # WAL written since the statistics were reset, and the seconds since then.
+# A full quota (docs/guides/postgresql-backups.md, "A full bucket"): raise the quota first; this deletes backups.
+# POSTGRESQL_BACKUP_EXPIRE_KEEP full backups (1 or 2) stay, with their differentials and WAL; on the primary only.
+POSTGRESQL_BACKUP_EXPIRE_KEEP ?=
+postgresql-backup-expire:
+	@test "$(POSTGRESQL_BACKUP_EXPIRE_APPROVED)" = yes || (echo "Expiring deletes backups from Garage; approve with POSTGRESQL_BACKUP_EXPIRE_APPROVED=yes" >&2; exit 1)
+	@case "$(POSTGRESQL_BACKUP_EXPIRE_KEEP)" in 1|2) ;; *) echo "POSTGRESQL_BACKUP_EXPIRE_KEEP is 1 or 2 (full backups kept)" >&2; exit 1;; esac
+	@$(POSTGRESQL_INVENTORY); \
+	ANSIBLE_HOST_KEY_CHECKING=True $(VENV)/bin/ansible postgresql -i "$$inventory" -b --become-user postgres -m ansible.builtin.shell \
+	  -a "set -a; . /etc/default/pgbackrest-run; exec /usr/bin/python3 /usr/local/sbin/pgbackrest-run expire $(POSTGRESQL_BACKUP_EXPIRE_KEEP)"
+
 postgresql-backup-size:
 	@$(POSTGRESQL_INVENTORY); \
 	ANSIBLE_HOST_KEY_CHECKING=True $(VENV)/bin/ansible postgresql -i "$$inventory" -b --become-user postgres -m ansible.builtin.command \

@@ -80,7 +80,8 @@ class FakeGarage:
             return [{"id": i, "name": k["name"], "expired": False} for i, k in self.keys.items()]
         if endpoint == "GetBucketInfo":
             bucket = self.buckets[query["id"]]
-            return {"id": query["id"], "globalAliases": bucket["aliases"], "quotas": bucket.get("quotas", {"maxSize": None, "maxObjects": None}), "keys": [
+            return {"id": query["id"], "globalAliases": bucket["aliases"], "bytes": bucket.get("bytes", 0), "objects": 0,
+                    "quotas": bucket.get("quotas", {"maxSize": None, "maxObjects": None}), "keys": [
                 {"accessKeyId": k, "name": self.keys[k]["name"], "permissions": p, "bucketLocalAliases": []} for k, p in bucket["grants"].items()]}
         if endpoint == "CreateKey":
             key = "GK" + uuid.uuid4().hex[:24]
@@ -248,8 +249,17 @@ def buckets():
     by_alias["doku-pg-backup"]["quotas"] = {"maxSize": 1, "maxObjects": 500}
     by_alias["plane-uploads"]["quotas"] = {"maxSize": 7, "maxObjects": None}
     code, out = call(buckets_tool.cmd_plan, env=env)
-    assert code == 2 and "bucket doku-pg-backup: would set its size quota to 40.0 GiB (42949672960 bytes; now 0.0 GiB)" in out, out
+    assert code == 2 and "bucket doku-pg-backup: would set its size quota to 40.0 GiB (42949672960 bytes; now 0.0 GiB; holds 0.0 GiB)" in out, out
     assert "bucket plane-uploads: has a size quota of 7 bytes the file does not give (left alone)" in out
+    # What the bucket holds stands beside its quota; a quota below it (every write fails) or close to it is said.
+    by_alias["doku-pg-backup"]["bytes"] = 45 * 2 ** 30
+    code, out = call(buckets_tool.cmd_plan, env=env)
+    assert "(42949672960 bytes; now 0.0 GiB; holds 45.0 GiB)" in out, out
+    assert "WARNING bucket doku-pg-backup: holds 45.0 GiB, at or above its quota of 40.0 GiB" in out, out
+    by_alias["doku-pg-backup"]["bytes"] = 35 * 2 ** 30
+    code, out = call(buckets_tool.cmd_plan, env=env)
+    assert "bucket doku-pg-backup: holds 35.0 GiB, 88 % of its quota of 40.0 GiB" in out and "WARNING" not in out, out
+    by_alias["doku-pg-backup"]["bytes"] = 0
     assert call(buckets_tool.cmd_apply, env={**env, "GARAGE_APPLY_APPROVED": "yes"})[0] == 0
     assert by_alias["doku-pg-backup"]["quotas"] == {"maxSize": 42949672960, "maxObjects": 500}
     by_alias["plane-uploads"]["quotas"] = {"maxSize": None, "maxObjects": None}

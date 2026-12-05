@@ -125,7 +125,8 @@ def state(admin):
     if not layout.get("roles"):
         # Without a layout Garage answers every table read with HTTP 500 "Layout not ready" (observed on v2.6.0,
         # 2026-12-05): nothing can exist yet, so there is nothing to list.
-        return {"layout": layout, "nodes": status.get("nodes", []), "buckets": {}, "keys": {}, "grants": {}, "quotas": {}}
+        return {"layout": layout, "nodes": status.get("nodes", []), "buckets": {}, "keys": {}, "grants": {}, "quotas": {},
+                "usage": {}}
     buckets = {}
     for item in admin.call("ListBuckets"):
         for alias in item.get("globalAliases", []):
@@ -133,13 +134,15 @@ def state(admin):
     keys = {}
     for item in admin.call("ListKeys"):
         keys.setdefault(item["name"], []).append(item["id"])
-    grants, quotas = {}, {}
+    grants, quotas, usage = {}, {}, {}
     for alias, bucket_id in buckets.items():
         info = admin.call("GetBucketInfo", {"id": bucket_id})
         grants[alias] = {k["accessKeyId"]: {p for p in PERMISSIONS if k["permissions"].get(p)} for k in info.get("keys", [])}
         quotas[alias] = info.get("quotas") or {}
+        # GetBucketInfo's "bytes": the objects' total size, what the size quota is measured against (v2.6.0 OpenAPI).
+        usage[alias] = int(info.get("bytes") or 0)
     return {"layout": layout, "nodes": status.get("nodes", []), "buckets": buckets, "keys": keys, "grants": grants,
-            "quotas": quotas}
+            "quotas": quotas, "usage": usage}
 
 
 def plan(config, current):
@@ -188,15 +191,25 @@ def plan(config, current):
             if extra:
                 notes.append(f"grant {key} on {name}: has {', '.join(p for p in PERMISSIONS if p in extra)} beyond the file (left alone)")
     # Quotas: set where the file gives one and Garage holds another (or none); a quota the file does not give is left
-    # alone. Garage refuses writes beyond it, so a consumer that runs away cannot fill the others' space.
+    # alone. Garage refuses writes beyond it, so a consumer that runs away cannot fill the others' space; a full quota
+    # also stops that consumer (for pgBackRest: backups and WAL pushes, and expire runs only after a successful
+    # backup), so the plan shows what each bucket holds and warns when a quota is below it or close to it.
     for name, bucket in config["buckets"].items():
         wanted = (bucket.get("quota") or {}).get("max_size")
         have = current["quotas"].get(name, {})
+        used = current.get("usage", {}).get(name)
+        held = f"; holds {used / 2 ** 30:.1f} GiB" if used is not None else ""
         if wanted is not None and have.get("maxSize") != wanted:
             actions.append(("quota", name, wanted))
             was = f"{have['maxSize'] / 2 ** 30:.1f} GiB" if have.get("maxSize") else "none"
-            print(f"bucket {name}: would set its size quota to {wanted / 2 ** 30:.1f} GiB ({wanted} bytes; now {was})")
-        elif wanted is None and have.get("maxSize"):
+            print(f"bucket {name}: would set its size quota to {wanted / 2 ** 30:.1f} GiB ({wanted} bytes; now {was}{held})")
+        if wanted is not None and used is not None and used >= wanted:
+            notes.append(f"WARNING bucket {name}: holds {used / 2 ** 30:.1f} GiB, at or above its quota of {wanted / 2 ** 30:.1f} "
+                         "GiB: every write to it fails until it shrinks or the quota grows")
+        elif wanted is not None and used is not None and used > 0.8 * wanted:
+            notes.append(f"bucket {name}: holds {used / 2 ** 30:.1f} GiB, {100 * used / wanted:.0f} % of its quota of "
+                         f"{wanted / 2 ** 30:.1f} GiB")
+        if wanted is None and have.get("maxSize"):
             notes.append(f"bucket {name}: has a size quota of {have['maxSize']} bytes the file does not give (left alone)")
     for name in sorted(set(current["buckets"]) - set(config["buckets"])):
         notes.append(f"bucket {name}: in Garage, not in the file (left alone)")
