@@ -966,6 +966,16 @@ def check_gate(tmp: Path):
     assert result.returncode == 2 and f"longer than {limit} bytes" in result.stderr, result.stderr
     assert not list(tmp.glob("merge-gate.*")) and (marks / "order").read_text().split()[-1] == "docs"
     assert run(["bash", str(gate), ".", "main"], repo, dict(env, MERGE_GATE_TMPDIR_MAX=str(limit + 1)), check=False).returncode == 0
+    # Measured in bytes, in any locale: a parent with multibyte characters, under a UTF-8 locale, where ${#work} would
+    # count three characters fewer.
+    wide = tmp / "ééé"
+    wide.mkdir()
+    limit = len(str(wide).encode()) + len("/merge-gate.XXXXXX/tmp") - 1
+    utf8 = dict(env, MERGE_GATE_TMPDIR=str(wide), LC_ALL="C.UTF-8", MERGE_GATE_TMPDIR_MAX=str(limit))
+    result = run(["bash", str(gate), ".", "main"], repo, utf8, check=False)
+    assert result.returncode == 2 and f"longer than {limit} bytes" in result.stderr, result.stderr
+    assert run(["bash", str(gate), ".", "main"], repo, dict(utf8, MERGE_GATE_TMPDIR_MAX=str(limit + 1)), check=False).returncode == 0
+    assert not list(wide.iterdir())
     (repo / "untracked.txt").unlink()
 
     # A test case that skips itself prints a line starting with SKIPPED ("SKIPPED name: why", "SKIPPED: why", indented):
@@ -1578,6 +1588,9 @@ def check_integration(tmp: Path):
             "MERGE_GATE_BASE", "MERGE_GATE_TAIL"} | ({M.NO_LOOPBACK_ENV} if unit_mode == "steps" else set()), gate_env
         assert gate_env["PATH"] == env["MERGE_GATE_PATH"] and gate_env["HOME"].startswith(str(runs)), gate_env
         assert gate_env["MERGE_GATE_MODE"] == unit_mode
+        # The raised socket-path limit is the stub unit's own (the toy paths are long); the real unit never sets it.
+        assert gate_env["MERGE_GATE_TMPDIR_MAX"] == "4096", gate_env
+        assert not any("MERGE_GATE_TMPDIR_MAX" in a for a in (tmp / f"systemd-run.argv.{unit_mode}").read_text().splitlines())
     drop_worktrees(lead, env)
 
     # Exit 0 is not enough: the PASS line must name the candidate's sha, tree and the lead's plan.
@@ -2248,6 +2261,21 @@ def check_hook(tmp: Path):
 
 
 # ── 6. Make's default goal and the documentation ──────────────────────────────────────────────────────────────
+def check_tmpdir_worst_case():
+    """The longest TMPDIR a real steps unit gives its steps fits merge-gate.sh's default limit, from the texts that
+    make it: lead-integrate.sh's gate root and run name, merge-gate.sh's work directory template and limit."""
+    integrate, gate = INTEGRATE.read_text(), GATE.read_text()
+    assert "gate_root=${MERGE_GATE_ROOT:-/srv/merge-gate}" in integrate and "gate_runs=$gate_root/runs" in integrate
+    assert "  run=$gate_runs/run.${sha:0:12}.${mode:0:1}${label:0:1}.$(date +%H%M%S).$$\n" in integrate
+    assert "-p Environment=MERGE_GATE_TMPDIR=\"$run\"" in integrate
+    assert 'work=$(mktemp -d "$parent/merge-gate.XXXXXX")' in gate and gate.count("${MERGE_GATE_TMPDIR_MAX:-80}") == 2
+    pid = len(str(2 ** 22))  # PID_MAX_LIMIT on 64-bit Linux: pid_max never exceeds 4194304, seven digits
+    worst = len("/srv/merge-gate/runs/run.") + 12 + 1 + 2 + 1 + 6 + 1 + pid + len("/merge-gate.XXXXXX") + len("/tmp")
+    assert worst == 77, worst
+    # terraform's and tofu's plugin sockets need about 17 bytes more (observed limit 88), forkserver's 28 (107 at most).
+    assert worst <= 80 and 80 + 17 <= 107 and worst + 28 <= 107
+
+
 def check_default_goal_and_docs():
     makefile = (ROOT / "Makefile").read_text()
     assert ".DEFAULT_GOAL := help" in makefile
@@ -2304,6 +2332,7 @@ def main():
         with tempfile.TemporaryDirectory(prefix="merge-gate-test.") as tmp:
             check(Path(tmp))
     check_default_goal_and_docs()
+    check_tmpdir_worst_case()
     print("merge gate: parser, tools, gate, integration, pre-push hook, role and default goal ok")
 
 
