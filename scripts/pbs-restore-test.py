@@ -14,6 +14,14 @@ Checks, in order: backup task ok; the snapshot verified by the server (proxmox-b
 then the snapshot's verification state "ok" as the cluster lists it); restore ok; the copy boots and its agent answers;
 the marker read inside the copy equals the one written before the backup. Exit 0 all passed, 2 refused by a guard,
 4 a check failed, 1 a tool failed. Runs as root over SSH on pve-lab and on the server, like the other live targets.
+
+Key-recovery drill (the storage is encrypted, ADR-024): the restore does not use the cluster's key. The backup's
+rsa-encrypted.key is fetched and decrypted with the master private key given (PBS_MASTER_KEY_FILE: the copy from the
+recovery bundle's companion file or typed from the paper copy; scripts/pbs-keys.py asks for its passphrase); the
+recovered key's fingerprint must equal the storage's; a temporary storage pbs-key-drill (pve-lab only, same server,
+datastore, identity and namespace, the recovered key, no master key) is added, the copy restored from it, and the
+temporary storage removed (only that name, only when this run added it; Proxmox VE removes its key file with it).
+A passed drill is recorded in .local/pbs/key-copies-verified.json (restore_drill), which the backup jobs wait for.
 """
 import argparse
 import json
@@ -32,6 +40,15 @@ NODE, NODE_ADDRESS = "pve-lab", "192.168.0.16"
 SOURCES = range(901, 905)
 TARGET, TARGET_NAME = 999, "pbs-restore-test"
 MARKER = "/var/lib/pbs-restore-test"
+DRILL = "pbs-key-drill"
+
+
+def module(name, path):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(name, ROOT / path)
+    loaded = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(loaded)
+    return loaded
 
 
 class Stop(Exception):
@@ -43,23 +60,31 @@ class Stop(Exception):
 def ssh(host, command, stdin=None):
     # The server's root key comes from the secret store (path /pbs) as a file the Make target writes and removes.
     identity = os.environ.get("PBS_SSH_IDENTITY") if host == PBS_HOST else None
-    result = subprocess.run(["ssh", "-o", "BatchMode=yes", *(["-i", identity, "-o", "IdentitiesOnly=yes"] if identity else []), f"root@{host}", shlex.join(command)],
+    remote = command if isinstance(command, str) else shlex.join(command)
+    result = subprocess.run(["ssh", "-o", "BatchMode=yes", *(["-i", identity, "-o", "IdentitiesOnly=yes"] if identity else []), f"root@{host}", remote],
                             input=stdin, capture_output=True, text=True)
     if result.returncode != 0:
-        raise Stop(1, f"{host}: {' '.join(command[:3])}…: {result.stderr.strip()[:300]}")
+        raise Stop(1, f"{host}: {remote[:40]}…: {result.stderr.strip()[:300]}")
     return result.stdout
 
 
 class RestoreTest:
-    def __init__(self, runner=ssh, sleep=time.sleep, nonce=None, disk_storage="local-lvm"):
-        settings = yaml.safe_load((ROOT / "services/pbs/backup-jobs.yaml").read_text())
+    def __init__(self, runner=ssh, sleep=time.sleep, nonce=None, disk_storage="local-lvm", keys=None, master_key=None,
+                 environ=os.environ):
+        proxmox = module("pbs_proxmox", "scripts/pbs-proxmox.py")
+        settings = proxmox.load()
+        self.key_fingerprint, self.client = proxmox.key_fingerprint, settings["_client"]
         self.storage = settings["restore_test_storage"]["id"]
         self.namespace = settings["restore_test_storage"]["namespace"]
         self.datastore = settings["storage"]["datastore"]
         self.server = settings["storage"]["server"]
-        self.run, self.sleep = runner, sleep
+        self.encrypted = bool(settings["storage"].get("encrypted"))
+        self.run, self.sleep, self.environ = runner, sleep, environ
+        self.keys = keys if keys is not None or not self.encrypted else module("pbs_keys", "scripts/pbs-keys.py").Keys()
+        self.master_key = master_key
         self.nonce = nonce or os.urandom(16).hex()  # not the module secrets: scripts/secrets.py would shadow it
         self.checks, self.created, self.disk_storage, self.source_name = {}, False, disk_storage, None
+        self.drill_created, self.recovered_fp = False, None
 
     def pve(self, *command):
         return self.run(NODE_ADDRESS, list(command))
@@ -97,6 +122,13 @@ class RestoreTest:
             raise Stop(2, f"VMID {TARGET} exists on {NODE}; remove the previous test's copy first")
         if not self.wait_agent(source, minutes=1):
             raise Stop(2, f"the guest agent of VM {source} does not answer")
+        if self.encrypted:
+            if not self.master_key:
+                raise Stop(2, "the storage is encrypted: give the master private key's recovery copy (PBS_MASTER_KEY_FILE)")
+            if not self.environ.get(self.client["store_as"]):
+                raise Stop(2, f"{self.client['store_as']} is not set (store path /pbs): the drill's storage needs it")
+            if DRILL in {s["storage"] for s in self.pve_json("pvesh", "get", "/storage")}:
+                raise Stop(2, f"a storage {DRILL} exists: remove the previous drill's storage first")
 
     def backup(self, source):
         self.guest_exec(source, f"echo {self.nonce} > {MARKER} && sync")
@@ -118,6 +150,29 @@ class RestoreTest:
         self.checks["verify"] = state or "missing"
         if state != "ok":
             raise Stop(4, f"the snapshot {volid} is not verified ok ({state})")
+
+    def drill(self, volid):
+        """The key recovered from the backup with the master key, and a temporary storage that holds only that key."""
+        storage = {s["storage"]: s for s in self.pve_json("pvesh", "get", "/storage")}[self.storage]
+        snapshot = volid.split(":", 1)[1].removeprefix("backup/")
+        try:
+            key = self.keys.recover(storage, snapshot, self.master_key, self.client)
+            self.recovered_fp = self.key_fingerprint(key, "the recovered key")
+        except Exception as error:  # the key tools' Failure: a check that failed, not a tool of this script
+            self.checks["key_recovered"] = "failed"
+            raise Stop(4, f"the key could not be recovered with the master key: {error}") from None
+        if self.recovered_fp != str(storage.get("encryption-key", "")).lower():
+            self.checks["key_recovered"] = "differs"
+            raise Stop(4, f"the recovered key {self.recovered_fp} is not the storage's ({storage.get('encryption-key')})")
+        self.checks["key_recovered"] = "ok"
+        options = ["pvesm", "add", "pbs", DRILL, "--server", storage["server"], "--datastore", storage["datastore"],
+                   "--username", storage["username"], "--namespace", storage["namespace"], "--fingerprint", storage["fingerprint"],
+                   "--content", "backup", "--nodes", NODE, "--prune-backups", "keep-all=1"]
+        self.drill_created = True
+        self.run(NODE_ADDRESS, "set -eu; IFS= read -r secret; IFS= read -r key; " + shlex.join(options)
+                 + ' --password "$secret" --encryption-key "$key"',
+                 stdin=self.environ[self.client["store_as"]] + "\n" + json.dumps(json.loads(key), separators=(",", ":")) + "\n")
+        return f"{DRILL}:{volid.split(':', 1)[1]}"
 
     def restore(self, volid):
         self.created = True
@@ -152,15 +207,22 @@ class RestoreTest:
         self.pve("qm", "destroy", str(TARGET), "--purge", "1")
         self.checks["cleanup"] = "removed"
 
+    def remove_drill(self):
+        if self.drill_created:
+            self.pve("pvesm", "remove", DRILL)
+            self.checks["drill_storage"] = "removed"
+
     def test(self, source):
         self.source = source
         try:
             self.preflight(source)
             volid = self.backup(source)
             self.verify(source, volid)
-            self.restore(volid)
+            self.restore(self.drill(volid) if self.encrypted else volid)
             self.boot()
-            code, message = 0, "restore test passed"
+            code, message = 0, "restore test passed" + (" with the key recovered by the master key" if self.encrypted else "")
+            if self.encrypted:
+                self.keys.write_record(self.recovered_fp, restore_drill={"source": source, "snapshot": volid.split(":", 1)[1]})
         except Stop as stop:
             code, message = stop.code, str(stop)
         finally:
@@ -168,6 +230,10 @@ class RestoreTest:
                 self.cleanup()
             except Stop as stop:
                 self.checks["cleanup"] = f"failed: {stop}"
+            try:
+                self.remove_drill()
+            except Stop as stop:
+                self.checks["drill_storage"] = f"left: {stop}"
         return {"source": source, "target": TARGET, "storage": self.storage, "checks": self.checks,
                 "result": message, "exit_code": code}
 
@@ -176,8 +242,10 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--source", type=int, required=True, help="VMID of a running disposable VM (901-904)")
     parser.add_argument("--storage", default="local-lvm", help="where the copy's disks go on pve-lab (the disposable VMs' own)")
+    parser.add_argument("--master-key", default=os.environ.get("PBS_MASTER_KEY_FILE") or None,
+                        help="the master private key's recovery copy (encrypted storage)")
     args = parser.parse_args(argv)
-    result = RestoreTest(disk_storage=args.storage).test(args.source)
+    result = RestoreTest(disk_storage=args.storage, master_key=args.master_key).test(args.source)
     print(json.dumps(result, indent=2))
     return result["exit_code"]
 
