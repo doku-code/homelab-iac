@@ -1238,6 +1238,9 @@ SYSTEMD_RUN_STUB = """\
 # Stub systemd-run: records its argv (one per line), then runs the command as a unit would: in WorkingDirectory=,
 # with nothing but the Environment= assignments (no User= switch, no sandbox).
 printf '%s\\n' "$@" > "$SYSTEMD_RUN_ARGV"
+# The lead's driver rewritten in place while a unit runs (an editor, or a checkout that writes over the file): the
+# running lead-integrate.sh must not read any of it.
+if [ -n "${REWRITE_DRIVER:-}" ] && [ -e "$REWRITE_DRIVER.junk" ]; then cat "$REWRITE_DRIVER.junk" > "$REWRITE_DRIVER"; fi
 for a in "$@"; do case $a in Environment=MERGE_GATE_MODE=*) cp "$SYSTEMD_RUN_ARGV" "$SYSTEMD_RUN_ARGV.${a##*=}" ;; esac; done
 [ -t 0 ] && echo "stdin is a terminal" >> "$SYSTEMD_RUN_ARGV.stdin"
 read -r -t 0.1 line && echo "stdin had data: $line" >> "$SYSTEMD_RUN_ARGV.stdin"
@@ -1906,6 +1909,29 @@ def check_integration_bootstrap(tmp: Path):
     assert "gate=bootstrap" in (lead / f".local/merge-gate/{sha}.ok").read_text()
 
 
+def check_integration_self_rewrite(tmp: Path):
+    """lead-integrate.sh fast-forwards the checkout it is read from: a rewrite of the running script, in place and
+    longer than the original, while its units run, changes nothing about the integration in progress."""
+    env, origin, lead = setup_integration(tmp, fake_gate_files("main"))
+    driver = tmp / "driver/lead-integrate.sh"
+    driver.parent.mkdir()
+    shutil.copy(INTEGRATE, driver)
+    junk = Path(f"{driver}.junk")
+    junk.write_text("echo REWRITTEN-DRIVER-RAN >&2; exit 7\n" * 4000)
+    assert junk.stat().st_size > driver.stat().st_size
+    env["REWRITE_DRIVER"] = str(driver)
+    worker_branch(lead, env, "task/rewrite", {"feature-r.txt": "r\n"})
+    result = run(["bash", str(driver), "task/rewrite"], lead, env, check=False, stdin="")
+    out = result.stdout + result.stderr
+    assert driver.read_text() == junk.read_text(), "the stub rewrote the running driver"
+    assert result.returncode == 0 and "REWRITTEN-DRIVER-RAN" not in out, out
+    sha = git(lead, env, "--git-dir", str(origin), "rev-parse", "main")
+    assert (lead / f".local/merge-gate/{sha}.ok").is_file() and "pushed main" in out, out
+    # The structure that makes it so: one function, called with the exit on the last line.
+    lines = INTEGRATE.read_text().rstrip("\n").splitlines()
+    assert lines[-1] == 'main "$@"; exit $?' and lines[-2] == "}" and "\nmain() {\n" in INTEGRATE.read_text(), lines[-3:]
+
+
 def check_weakened_gate(tmp: Path):
     """The real gate on main fails a candidate whose own gate was weakened to pass at once."""
     marks = tmp / "marks"
@@ -2099,7 +2125,7 @@ def main():
     drop_root()
     check_real_workflows()
     check_role()
-    for check in (check_parser, check_tools, check_gate, check_integration, check_integration_bootstrap,
+    for check in (check_parser, check_tools, check_gate, check_integration, check_integration_bootstrap, check_integration_self_rewrite,
                   check_weakened_gate, check_tool_verification, check_hook):
         with tempfile.TemporaryDirectory(prefix="merge-gate-test.") as tmp:
             check(Path(tmp))

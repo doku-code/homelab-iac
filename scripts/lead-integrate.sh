@@ -28,6 +28,10 @@
 #     `git push origin main` (which the installed pre-push hook checks against the stamp).
 # Any failure stops the chain before main moves or anything is pushed.
 set -euo pipefail
+# bash reads a script while it runs it, and this one fast-forwards the checkout it is read from (and a lead may edit
+# it during a two-hour run): everything below is one function, parsed whole before anything runs, called on the last
+# line together with the exit, so no later change to this file reaches the running integration.
+main() {
 
 die() { echo "lead-integrate: $*" >&2; exit 1; }
 # Everything derived from the candidate (names, paths, unit output) passes through this before a terminal or a stamp.
@@ -255,7 +259,7 @@ plan_notes=$(grep -aE '^merge-gate-steps: !!! (CHANGED|MOVED|REMOVED|ADDED) RUN 
 # The units' network, from the same trusted parser. The checks unit takes the inaccessible paths from --gate-network;
 # the steps unit takes everything from --unit-network (in copy_gate): the denied ranges with this host's global IPv6
 # addresses and the site's public IPv4, the allowed homelab hosts resolved now, and its own resolv.conf and hosts.
-declare -A net=()
+declare -gA net=()
 while read -r key value; do
   [[ $key =~ ^(deny|resolvers|hosts|families|inaccessible)$ && $value =~ ^[A-Za-z0-9.:/_\ -]+$ ]] \
     || die "unexpected network configuration line from the parser: $(clean <<<"$key $value")"
@@ -560,3 +564,6 @@ if [[ $push == 1 ]]; then
 else
   echo "lead-integrate: --no-push: main is at $sha locally; 'git push $remote main' when ready (the stamp covers it)"
 fi
+
+}
+main "$@"; exit $?
