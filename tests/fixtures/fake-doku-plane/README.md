@@ -9,9 +9,11 @@ owned modules, guarded state, create-only priority), `ensure_states`, `read_live
 `PYTHONPATH`; the real package is never needed.
 
 State lives in the JSON file named by `FAKE_PLANE_STORE` (or in a file of that name beside the package), so several
-processes (Make, plane-task.py, plane-board.py) see one Plane. Projects HOMEL, IAC, PSDK, NSDK and ASDK exist;
-`items` holds the synced items keyed by external id (`project` defaults to HOMEL) and Plane-owned items keyed
-`#PROJECT-n`. Members: `aaaaaaaa-0000-4000-8000-000000000001` (admin) and `aaaaaaaa-0000-4000-8000-000000000002` (visitor). Switches: `"down": true` makes every call fail
+processes (Make, plane-task.py, plane-board.py) see one Plane. Projects HOMEL and SYNCTEST exist, like the live
+workspace before TASK-056 (`FAKE_PLANE_PROJECTS`, comma-separated, overrides); the reconciliation creates the others
+(`create_project`, `list_projects`). `items` holds the synced items keyed by external id (`project` defaults to HOMEL)
+and Plane-owned items keyed `#PROJECT-n`; when a task's item is created in a second project (a migration) the older
+copy is re-keyed `TASK-x@PROJECT`, and the new item gets its own id. Members: `aaaaaaaa-0000-4000-8000-000000000001` (admin) and `aaaaaaaa-0000-4000-8000-000000000002` (visitor). Switches: `"down": true` makes every call fail
 like an unreachable server; `"fail_events": true` makes `transition` answer `failed`; `"race": ["TASK-x"]` moves the
 item's `updated_at` between the read and the write of the next transition (a concurrent edit); `"apply_trouble":
 {"TASK-x": "failed" | "conflict"}` makes `apply_plan` record that item's operations as refused or as a
@@ -30,6 +32,12 @@ refuses a spool root, ledger or lock directory not owned by the user or writable
 required argument. `"broker_abort": "<reason>"` makes `process_outbox` answer `aborted` (a 401, 403 or 404 off the
 item). It tests the deployment around the broker (`scripts/plane_broker.py`); the SDK's own validation, framing,
 budgets and trust rule are checked against the release by `tests/plane-contract.py`.
+
+TASK-056 (repository projects): `list_members`/`request` (POST `projects/<id>/members`, refused with 403 for a
+project in `"members_forbidden"`, 400 for a user who is not a workspace member), `update_work_item` with priority,
+assignees, labels and `external_source` (the migration's retirement), comments with an external source and id (409 on
+a duplicate in the project, like Plane), relations across projects (workspace-scoped), items with `created_at`,
+`created_by` and the `activities` a test writes (`field`, `old_value`, `new_value`, `actor`) for the cycle.
 
 Since the review of 3de4d09: `list_activities` (a state activity, stamped with the fake's clock, for every state
 change by an event, the sync or the broker; `stamp(clock)` is the time format), comments carry `created_by`, the

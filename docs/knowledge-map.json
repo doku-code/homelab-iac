@@ -2477,6 +2477,7 @@
         "Context",
         "Decision",
         "Revision 2: projects, bidirectional origin and the worker broker (operator's directive, 2026-12-04)",
+        "Revision 3: self-contained work items and who owns which documentation (operator, 2026-12-05; TASK-087)",
         "Alternatives considered",
         "Consequences"
       ],
@@ -2491,7 +2492,8 @@
         ],
         "related_tasks": [
           "TASK-055",
-          "TASK-056"
+          "TASK-056",
+          "TASK-087"
         ]
       },
       "backrefs": [
@@ -5018,6 +5020,8 @@
       "source_paths": [
         "services/plane",
         "services/plane/projects.yaml",
+        "services/plane/migration.yaml",
+        "scripts/plane_web.py",
         "services/plane/broker",
         "scripts/plane-sync.py",
         "scripts/plane_api.py",
@@ -5067,6 +5071,8 @@
         "Projects",
         "What is published",
         "States",
+        "Work-item content",
+        "Export and backup",
         "Ownership",
         "Reconciliation",
         "Scheduled reconciliation (Windmill)",
@@ -5075,6 +5081,14 @@
         "Worker operations (the broker)",
         "Messages",
         "Work originating in Plane",
+        "Routing",
+        "Migration",
+        "Rollback",
+        "Views",
+        "Pages",
+        "Optional web session",
+        "Cycle",
+        "What stays manual",
         "Outage and recovery",
         "Troubleshooting: blank admin page",
         "Operating notes"
@@ -5097,6 +5111,8 @@
         "source_paths": [
           "services/plane",
           "services/plane/projects.yaml",
+          "services/plane/migration.yaml",
+          "scripts/plane_web.py",
           "services/plane/broker",
           "scripts/plane-sync.py",
           "scripts/plane_api.py",
@@ -8123,6 +8139,7 @@
         "Response",
         "Usage example",
         "Windmill: schedule error handler",
+        "Windmill: queued and running jobs of a script",
         "VictoriaMetrics: import API",
         "Known limitations",
         "Verification"
@@ -8133,6 +8150,7 @@
         ],
         "related_implementations": [
           "windmill/f/plane/reconcile.py",
+          "scripts/plane-sync.py",
           "scripts/plane_broker.py",
           "services/observability/alerts.yml"
         ]
@@ -14095,6 +14113,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "ADR-022",
+          "field": "related_tasks"
+        },
         {
           "from": "TASK-088",
           "field": "related"

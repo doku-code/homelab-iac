@@ -153,15 +153,13 @@ def assignments(tasks: list[dict], sessions: dict[str, dict], config: dict) -> t
         if slug not in sessions:
             continue
         task = owned[0]
-        project = config["program"]
-        if task.get("plane"):
-            try:
-                project = plane_projects.parse_ref(task["plane"], config)[0]
-            except plane_projects.ConfigError as error:
-                warnings.append(f"{task['id']}: {error}")
-                continue
-        out[slug] = {"slug": slug, "task": task["id"], "project": project, "session": sessions[slug].get("id"),
-                     "session_status": sessions[slug]["status"]}
+        try:  # routed project first; the program project while the item is not migrated (located in _apply)
+            projects = plane_projects.task_projects(task, config)
+        except plane_projects.ConfigError as error:
+            warnings.append(f"{task['id']}: {error}")
+            continue
+        out[slug] = {"slug": slug, "task": task["id"], "project": projects[0], "projects": projects,
+                     "session": sessions[slug].get("id"), "session_status": sessions[slug]["status"]}
     return out, warnings
 
 
@@ -425,6 +423,61 @@ def inbox_view(slug: str, relay: Path | None = None, owner: int | None = None) -
     return out
 
 
+MAX_MIRROR_ITEM = 4 * 1024 * 1024  # bytes read of one mirrored item (the largest description is far below)
+
+
+def annotate_descriptions(mirror: Path, root: Path, config: dict, source: str) -> list[str]:
+    """Every mirrored item with a description gets `description_verified` and `description_check`
+    (plane_description.verify: Plane holds what the sync wrote, and that is the rendering of the task file in the
+    lead's checkout at the stored commit). Always set by the lead, never read from the description: an item of
+    another source, an edited description or one that cannot be checked is false, and `plane-task.py mine` says the
+    description is information only (docs/guides/agent-worker-rules.md). Written like the export: relative to the
+    mirror's directory descriptors, files 0640. Returns problems (one per item that could not be annotated)."""
+    import plane_description
+
+    problems: list[str] = []
+    fd = _open_dir(mirror, f"mirror {mirror}", owner=os.geteuid())
+    try:
+        try:
+            items = _open_dir("items", f"mirror {mirror}/items", owner=os.geteuid(), dir_fd=fd)
+        except FileNotFoundError:
+            return problems
+        try:
+            docs = None
+            for name in sorted(os.listdir(items)):
+                if not name.endswith(".json") or name.startswith("."):
+                    continue
+                try:
+                    handle = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0), dir_fd=items)
+                    with os.fdopen(handle, "rb") as stream:
+                        data = json.loads(stream.read(MAX_MIRROR_ITEM).decode())
+                except (OSError, ValueError) as error:
+                    problems.append(f"mirror item {name}: not annotated ({type(error).__name__})")
+                    continue
+                if not isinstance(data, dict) or "description_html" not in data:
+                    continue
+                task = str(data.get("external_id") or "") if data.get("external_source") == source else None
+                if docs is None:
+                    docs = plane_description.doc_index(root)
+                data.update(plane_description.verify(str(data.get("description_html") or ""), task, root, config, docs))
+                text = (json.dumps(data, indent=1, ensure_ascii=False, sort_keys=True) + "\n").encode()
+                tmp = f".{name}.tmp"
+                out = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0), 0o640, dir_fd=items)
+                try:
+                    os.fchmod(out, 0o640)
+                    view = memoryview(text)
+                    while view:
+                        view = view[os.write(out, view):]
+                finally:
+                    os.close(out)
+                os.replace(tmp, name, src_dir_fd=items, dst_dir_fd=items)
+        finally:
+            os.close(items)
+    finally:
+        os.close(fd)
+    return problems
+
+
 def write_pending(mirror: Path, delivery: dict, workers, at: str) -> None:
     """The pending index in the mirror (the lead's, 0640): per worker of the policy, the messages still pending in
     the ledger's delivery state, as {message_id, comment_id, version, item}. Written relative to the mirror's
@@ -633,14 +686,47 @@ def run(root: Path, tasks: list[dict], rows: list[dict], *, state: Path, connect
         return report
     try:
         with plane_lock.writer(wait=0):
-            _apply(report, policy, config, relay, ledger, state, connect)
+            _apply(report, policy, config, relay, ledger, state, connect, current, root=root, source=source)
             record_status(state, report)
     except plane_lock.Busy as error:
         raise Busy(str(error)) from None
     return report
 
 
-def _apply(report: dict, policy: dict, config: dict, relay: Path, ledger: Path, state: Path, connect: Callable) -> None:
+def locate_assignments(base, policy: dict, current: dict[str, dict], config: dict) -> None:
+    """Each assignment names the project its item is in now: the routed project, or the program project while the
+    item is not migrated yet (plane_projects.task_projects). A project that does not exist yet is skipped; when the
+    item is found nowhere and its routed project does not exist, the assignment names the program project (the SDK
+    refuses a policy naming a missing project)."""
+    there = set(plane_api.owned_projects(base, config))
+    program = config["program"]
+    for slug, assigned in current.items():
+        target = (policy["workers"].get(slug) or {}).get("assignment")
+        if not target:
+            continue
+        candidates = [p for p in (assigned.get("projects") or [target["project"]]) if p in there]
+        found = plane_api.locate(base, target["external_source"], target["external_id"], candidates, config) if candidates else None
+        if found is not None:
+            target["project"] = found.project
+        elif target["project"] not in there and program in there:
+            target["project"] = program
+
+
+def restrict_projects(base, policy: dict, config: dict) -> list[str]:
+    """The policy names only the projects that exist and are ours (plane_projects.owned; the SDK refuses a run
+    naming one that does not exist: a repository project not created yet by the reconciliation; a project with a
+    configured identifier that is not ours is never read or written). Returns the configured projects left out."""
+    existing = set(plane_api.owned_projects(base, config))
+    missing = sorted({p for w in policy["workers"].values() for p in w["projects"]} | set(policy["mirror_projects"]))
+    missing = [p for p in missing if p not in existing]
+    for worker in policy["workers"].values():
+        worker["projects"] = [p for p in worker["projects"] if p in existing]
+    policy["mirror_projects"] = [p for p in policy["mirror_projects"] if p in existing]
+    return missing
+
+
+def _apply(report: dict, policy: dict, config: dict, relay: Path, ledger: Path, state: Path, connect: Callable,
+           current: dict[str, dict] | None = None, *, root: Path, source: str) -> None:
     """Under the writer lock; the SDK broker also takes its own lock in the ledger (one run at a time)."""
     spool, mirror = relay / "spool", relay / "mirror"
     try:
@@ -651,6 +737,12 @@ def _apply(report: dict, policy: dict, config: dict, relay: Path, ledger: Path, 
         check_relay(relay)  # before anything is written: a refused root fails the run
         mirror_ok = check_root(mirror, "mirror")
         base = connect()
+        missing = restrict_projects(base, policy, config)
+        if missing:
+            report["warnings"].append(f"projects not in Plane yet or not ours (run the reconciliation; a conflict is "
+                                      f"in its report): {', '.join(missing)}")
+        locate_assignments(base, policy, current or {}, config)
+        write_private(state / "broker-policy.json", json.dumps(policy, indent=1, sort_keys=True) + "\n")
         trusted = sorted(plane_projects.trusted_ids(config))
         if policy["workers"]:
             processed = plane_api.broker_process(base, policy, spool=spool, ledger=ledger, lock=lock)
@@ -670,6 +762,11 @@ def _apply(report: dict, policy: dict, config: dict, relay: Path, ledger: Path, 
             check_root(mirror, "mirror")
             exported = plane_api.broker_mirror(base, policy, mirror, trusted)
             report["problems"] += exported.get("problems", [])
+            try:  # a failure here never stops delivery: the items stay unflagged, which reads as unverified
+                report["problems"] += annotate_descriptions(mirror, root, config, source)
+            except Exception as error:  # noqa: BLE001
+                report["problems"].append(f"descriptions not checked ({type(error).__name__}: {str(error)[:200]}): "
+                                          "every description reads as not verified")
             write_pending(mirror, plane_api.delivery_state(ledger), policy["workers"], report["at"])
         else:
             report["warnings"].append(f"{mirror} does not exist (the agent_worker role creates it): no mirror written")

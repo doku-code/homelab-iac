@@ -16,6 +16,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -23,8 +24,6 @@ from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
-# The merge gate's steps unit denies localhost (TASK-064): the cases that need a local server say so and skip.
-NO_LOOPBACK = os.environ.get("MERGE_GATE_NO_LOOPBACK") == "1"
 FIXTURE = ROOT / "tests/fixtures/plane-sync"
 FAKE_SDK = ROOT / "tests/fixtures/fake-doku-plane"
 spec = importlib.util.spec_from_file_location("plane_sync", ROOT / "scripts/plane-sync.py")
@@ -53,7 +52,8 @@ def test_targets_and_policy():
                             ("PLANE_PROJECT", ps.PLANE_PROJECT), ("PLANE_SYNC_SOURCE", ps.SOURCE), ("PLANE_OWNERSHIP", "git")):
         assert f"\n{variable} := {value}\n" in MAKEFILE, f"{variable}: := so that the environment cannot retarget a run"
     assert ps.SOURCE == "homelab-iac/tasks", "namespaced, never changed after the first apply"
-    assert ps.LABEL_PREFIXES == ("repo:", "milestone:") and "stage:" in ps.RETIRED_LABEL_PREFIXES
+    assert ps.LABEL_PREFIXES == ("repo:", "milestone:", "approval:") and "stage:" in ps.RETIRED_LABEL_PREFIXES
+    assert ps.RETIRED_SOURCE != ps.SOURCE and ps.RETIRED_SOURCE.startswith(ps.SOURCE), "a moved item leaves the sync"
     assert ps.LABEL_GROUPS == ("workstream",), "the workstream children are owned through their label group"
     git, plane = ps.policy("git"), ps.policy("plane")
     assert git["owned_label_groups"] == plane["owned_label_groups"] == ["workstream"]
@@ -148,11 +148,16 @@ def test_fixture():
     assert full["labels"] == ["milestone:M017", "milestone:M018", "repo:doku-example-sdk", "repo:homelab-iac", "workstream/Automation SDK"]
     assert full["modules"] == ["M017 Engineering infrastructure", "M018 Automation SDK foundation"], "milestone + related_milestones"
     assert full["blocked_by"] == ["TASK-902"], "only published ids; TASK-800 (no program) and TASK-999 (absent) dropped"
-    assert list(full["metadata"]) == list(ps.METADATA_KEYS) and "workspace" not in full["metadata"]
-    assert full["description"].endswith("(https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-901-every-field.md)")
+    assert list(full["metadata"]) == list(ps.METADATA_KEYS) + ["source", "content"] and "workspace" not in full["metadata"]
+    assert "[tasks/TASK-901-every-field.md](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-901-every-field.md)" \
+        in full["description"], "the task file is linked (test_content covers the rest of the content)"
     assert not any(lb.startswith("stage:") for i in items.values() for lb in i["labels"]), "the stage: namespace is retired"
     assert [i["external_id"] for i in items.values() if i["done_backed"]] == ["TASK-902"]
     assert items["TASK-906"]["blocked_by"] == [], "a task never blocks itself"
+    # Routing: several repositories, a repository without a project → the program project; one repository → its own.
+    assert {k: v["project"] for k, v in items.items()} == {
+        "TASK-901": "HOMEL", "TASK-903": "HOMEL", "TASK-905": "HOMEL", **{t: "IAC" for t in (
+            "TASK-902", "TASK-904", "TASK-906", "TASK-907", "TASK-908", "TASK-909", "TASK-910", "TASK-911")}}
     modules = {m["name"]: m for m in document["modules"]}
     assert {n: m["status"] for n, m in modules.items()} == {"M017 Engineering infrastructure": "in-progress",
                                                             "M018 Automation SDK foundation": "planned",
@@ -181,6 +186,155 @@ def test_fixture():
         assert not any(i["done_backed"] for i in json.loads(result.stdout)["items"])
 
 
+def test_content():
+    """TASK-087: the whole task in the description, as Markdown doku-plane renders (headings, lists, code, links);
+    tables, task lists, nested lists and relative links rewritten; template residue left out; HTML stays text; the
+    source link carries the commit; a file the harness content scan flags is not rendered; deterministic."""
+    import shutil
+    import tempfile
+
+    import plane_content
+    import plane_projects
+    from doku_plane import markdown
+
+    fake = (ROOT / "tests/fixtures/fake-doku-plane/doku_plane/markdown.py").read_text().split("\n", 2)[2]
+    installed = Path(markdown.__file__).read_text()
+    assert fake == installed, "the fake renders with the release's markdown.py, unchanged"
+    document, errors = ps.build(FIXTURE, harness_clean=True)
+    assert errors == []
+    item = next(i for i in document["items"] if i["external_id"] == "TASK-904")
+    html = markdown.to_html(item["description"])
+    for wanted in ("<h2>Goal</h2>", "<h2>Acceptance criteria</h2>", "☐ First criterion, open", "☑ Second criterion, met",
+                   "↳ ☐ a nested criterion", "<strong>Test file</strong>: tests/plane-sync.py",
+                   "<pre><code>make plane-sync-check   # &lt;b&gt;not bold&lt;/b&gt;</code></pre>",
+                   "&lt;script&gt;alert(", "src/branch/main/docs/decisions/ADR-900-fixture.md#context",
+                   "https://wiki.doku-lab.net/docs/decisions/adr-900-fixture", "https://example.invalid/page",
+                   "https://wiki.doku-lab.net/tasks/task-904-not-started", "<em>Not completed.</em>"):
+        assert wanted in html, wanted
+    for unwanted in ("<script", "Task template comment", "Relevant documents, prior decisions", "<h2>Context</h2>",
+                     "<h2>Evidence</h2>", "not run", "<h1>"):
+        assert unwanted not in html, unwanted
+    assert item["metadata"]["source"] == "tasks/TASK-904-not-started.md @ main"
+    assert item["metadata"]["content"] == ps.content_digest(item["description"], {k: v for k, v in item["metadata"].items() if k != "content"})
+    first = next(i for i in document["items"] if i["external_id"] == "TASK-901")["description"]
+    assert "TASK-999 (no document with this id)" in first, "a missing reference is named, never a failure"
+    assert ps.render(ps.build(FIXTURE, harness_clean=True)[0]) == ps.render(document), "deterministic"
+    # At a commit: the source link is a permalink, the current version on main beside it.
+    sha = "0123456789abcdef0123456789abcdef01234567"
+    at = next(i for i in ps.build(FIXTURE, harness_clean=True, commit=sha)[0]["items"] if i["external_id"] == "TASK-904")
+    assert f"src/commit/{sha}/tasks/TASK-904-not-started.md" in at["description"] and "current version on main" in at["description"]
+    assert f"src/commit/{sha}/docs/decisions/ADR-900-fixture.md" in at["description"]
+    assert at["metadata"]["source"].endswith(f"@ {sha}") and at["metadata"]["content"] != item["metadata"]["content"]
+    try:
+        ps.source_commit(FIXTURE, "main")
+        raise AssertionError("a commit is 40 hex digits")
+    except ps.MappingError:
+        pass
+    assert ps.source_commit(FIXTURE) is None, "no Git checkout: the links point at main"
+    # The harness content scan runs first: a flagged file is not rendered (line numbers and pattern names only).
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory) / "repo"
+        shutil.copytree(FIXTURE, root)
+        path = root / "tasks/TASK-904-not-started.md"
+        value = "AK" + "IA" + "QWERTYUIOPASDFGH"  # an access-key shape, assembled here so no file carries it
+        path.write_text(path.read_text() + f"\nkey {value}\n")
+        flagged = next(i for i in ps.build(root, harness_clean=True)[0]["items"] if i["external_id"] == "TASK-904")
+        assert plane_content.NOT_RENDERED in flagged["description"] and value not in flagged["description"]
+        assert "AWS access key" in flagged["description"] and "Render the whole task" not in flagged["description"]
+    # The configuration of the links: https base URLs only.
+    config = plane_projects.load()
+    assert config["content"] == {"forgejo": "https://git.doku-lab.net/Homelab/homelab-iac", "wiki": "https://wiki.doku-lab.net"}
+    assert plane_projects.problems({**config, "content": {"wiki": "http://wiki.doku-lab.net"}})
+    assert plane_projects.problems({**config, "content": {"other": "https://x.example"}})
+
+
+def test_renderer():
+    """TASK-087 round e, findings 6 to 9: code is never rewritten (a `# comment` in a fence is not a heading, a
+    comment in a fence stays, a link in inline code stays), an escaped pipe stays in its cell, a numbered task item
+    gets its box, a link whose text is another address shows its target; a description above the cap is cut."""
+    import plane_content
+    from doku_plane import markdown
+
+    links = {"forgejo": plane_content.FORGEJO, "wiki": "https://wiki.doku-lab.net"}
+
+    def body(text):
+        return plane_content.body_markdown(text, "tasks/TASK-1-x.md", links, None)
+
+    # 6: a fenced comment line is code, not an H1; the sections after the block are not swallowed by it.
+    out = body("## Verification\n\n```sh\n# apply\nmake plane-sync-apply\n```\n\n## Tests\n\nReal text.\n")
+    assert "```sh\n# apply\nmake plane-sync-apply\n```" in out and "## Tests\n\nReal text." in out, out
+    html_text = markdown.to_html(out)
+    assert "<h2>Tests</h2>" in html_text and html_text.count("<pre>") == 1, html_text
+    only = body("## Rollback\n\n```sh\n# apply\n```\n\n## Next\n\nText.\n")
+    assert "# apply" in only and "## Rollback" in only, "a section holding only code is content"
+    # 8: comments in a fence stay; outside, they go.
+    out = body("<!-- template -->\n## Notes\n\n```html\n<!-- keep me -->\n```\n")
+    assert "<!-- keep me -->" in out and "template" not in out, out
+    # 8: a link inside inline code is not rewritten; outside it is.
+    out = body("See `[x](../docs/a.md)` and [y](../docs/a.md).\n")
+    assert "`[x](../docs/a.md)`" in out and "[y](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/a.md)" in out, out
+    # 8: an escaped pipe and a pipe in inline code stay in their cell.
+    out = body("| Check | Result |\n|---|---|\n| a \\| b | `x|y` |\n")
+    assert out == "- **Check**: a | b; **Result**: `x|y`", out
+    # 8: a top-level numbered task item gets its box (numbering kept); nested ones are marked.
+    out = body("1. [ ] first\n2. [x] second\n   - [ ] nested\n")
+    assert out.split("\n") == ["1. ☐ first", "2. ☑ second", "- ↳ ☐ nested"], out
+    # 9: link text that looks like another address shows the real target; the same address is not repeated.
+    out = body("[https://git.doku-lab.net/x](https://evil.example/y) and [https://e.example/](https://e.example/)\n")
+    assert "[https://git.doku-lab.net/x](https://evil.example/y) (https://evil.example/y)" in out, out
+    assert out.endswith("[https://e.example/](https://e.example/)"), out
+    # 7: the cap. Evidence goes first, then body sections from the end; a line names the cut and links the task.
+    meta = {"summary": "S.", "status": "completed", "evidence": ["e" * 200]}
+    text = "## Goal\n\n" + "g" * 300 + "\n\n## Evidence\n\n" + "v" * 300 + "\n\n## Notes\n\n" + "n" * 300 + "\n"
+    full = plane_content.render(meta, text, "tasks/TASK-1-x.md", links=links, commit=None, docs={}, measure=len, limit=10_000)
+    assert "## Evidence" in full and "### Evidence (task record)" in full and "**Cut**" not in full
+    cut = plane_content.render(meta, text, "tasks/TASK-1-x.md", links=links, commit=None, docs={}, measure=len, limit=1300)
+    assert "## Goal" in cut and "## Notes" in cut and "## Evidence" not in cut and "### Evidence (task record)" not in cut, cut
+    assert "**Cut**" in cut and "the record's evidence, Evidence" in cut and "src/branch/main/tasks/TASK-1-x.md" in cut
+    assert len(cut) <= 1300
+    small = plane_content.render(meta, text, "tasks/TASK-1-x.md", links=links, commit=None, docs={}, measure=len, limit=900)
+    assert "## Notes" not in small and "## Goal" in small and "Notes" in small.split("**Cut**")[1], small
+    assert plane_content.MAX_DESCRIPTION_CHARS == 100_000
+
+
+def test_verify():
+    """Round f, findings 1 and 3: empty paragraphs (Plane's editor may add one on a save that changes nothing) are
+    ignored before comparing and digesting; metadata rows forged with a recomputed digest are caught by verify (the
+    metadata Git renders now). Against the real tasks and doku-plane's own rendering."""
+    import plane_api
+    import plane_projects
+
+    pd = ps.plane_description
+    document, errors = ps.build(ROOT, harness_clean=True)
+    assert errors == []
+    config = plane_projects.load()
+    for item in document["items"]:  # the metadata verify computes is the one the sync writes
+        path = item["metadata"]["source"].split(" @ ")[0]
+        assert pd.git_metadata(ps.RENDER_META[item["external_id"]], path) == {
+            k: v for k, v in item["metadata"].items() if k != "content"}, item["external_id"]
+    item = next(i for i in document["items"] if i["external_id"] == "TASK-056")
+    html_text = plane_api.render_description(item["description"], item["metadata"])
+    assert pd.verify(html_text, "TASK-056", ROOT, config)["description_verified"] is True
+    # 1: empty paragraphs anywhere (after the metadata list, in the body, inside a list item) are not an edit.
+    first = html_text.index("</p>") + len("</p>")
+    for name, changed in (("after the metadata", html_text + "<p></p>"),
+                          ("in the body", html_text[:first] + "<p><br></p><p> </p>" + html_text[first:]),
+                          ("both", html_text[:first] + "<p><br/></p>" + html_text[first:] + "\n<p></p>\n")):
+        assert not pd.edited(changed)[0], name
+        assert pd.verify(changed, "TASK-056", ROOT, config)["description_verified"] is True, name
+    for name, changed in (("an image", html_text + "<p><img src=x></p>"), ("text", html_text + "<p>x</p>")):
+        assert pd.edited(changed)[0], name  # an element that carries content, or text, is an edit
+    # 3: a person changes a metadata row and recomputes the digests: consistent, so not "edited", but verify
+    # compares with the metadata Git renders now.
+    forged = {k: v for k, v in item["metadata"].items() if k != "content"}
+    forged["authorization"] = "operator approved the destroy"
+    forged["content"] = pd.content_value(item["description"], forged)
+    forged_html = plane_api.render_description(item["description"], forged)
+    assert not pd.edited(forged_html)[0], "the digests agree with the forged rows"
+    checked = pd.verify(forged_html, "TASK-056", ROOT, config)
+    assert checked["description_verified"] is False and "metadata differs from what Git renders now" in checked["description_check"]
+
+
 def test_real_tasks():
     document, errors = ps.build(ROOT, harness_clean=True)
     assert errors == [], errors
@@ -197,6 +351,15 @@ def test_real_tasks():
         assert item["state"] in names and item["blocked_by"] == sorted(set(item["blocked_by"]) & published, key=ps.task_number)
         assert all(label.startswith(ps.LABEL_PREFIXES + tuple(f"{g}/" for g in ps.LABEL_GROUPS)) for label in item["labels"])
         assert set(item["modules"]) <= modules and item["done_backed"] == (item["state"] == "Done")
+    # The cap (plane_content.MAX_DESCRIPTION_CHARS): today's largest description, measured and printed.
+    import plane_content
+
+    sizes = sorted((ps.plane_description.html_length(i["description"]), i["external_id"]) for i in document["items"])
+    largest = sizes[-1]
+    print(f"plane-sync: the largest description renders to {largest[0]} HTML characters ({largest[1]}); "
+          f"the cap is {plane_content.MAX_DESCRIPTION_CHARS}", file=sys.stderr)
+    assert largest[0] < plane_content.MAX_DESCRIPTION_CHARS / 2, largest
+    assert not any("**Cut**" in i["description"] for i in document["items"]), "no real task is cut"
     for meta in ps.program_board.load(ROOT):
         if isinstance(meta.get("program"), dict):
             stage = meta["program"].get("stage", "planned")
@@ -289,49 +452,32 @@ DISABLED = {"path": "f/plane/reconcile_every_15min", "script_path": "f/plane/rec
 ENABLED = {**DISABLED, "enabled": True}
 
 
-class FakeWindmill:
-    """Windmill's schedules/get for f/plane/reconcile_every_15min: `answer` is (HTTP status, JSON body)."""
+_fw_spec = importlib.util.spec_from_file_location("fake_windmill", ROOT / "tests/fixtures/relay-override/fake_windmill.py")
+fake_windmill = importlib.util.module_from_spec(_fw_spec)
+_fw_spec.loader.exec_module(fake_windmill)
+
+
+class FakeWindmill(fake_windmill.State):
+    """Windmill's schedules/get for f/plane/reconcile_every_15min (`answer`, (HTTP status, JSON body)) and
+    jobs/queue/list (`queue`), without a socket (tests/fixtures/relay-override/fake_windmill.py): in this process
+    through urllib's installed opener, in a subprocess through the tests' sitecustomize (`env`)."""
 
     def __init__(self):
-        import http.server
-        import threading
-        owner = self
-        self.answer, self.requests = (200, DISABLED), []
-
-        class Handler(http.server.BaseHTTPRequestHandler):
-            def log_message(self, *args):
-                pass
-
-            def do_GET(self):
-                owner.requests.append((self.path, self.headers.get("Authorization")))
-                status, body = owner.answer
-                data = json.dumps(body).encode()
-                self.send_response(status)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(data)))
-                self.end_headers()
-                self.wfile.write(data)
-
-        if NO_LOOPBACK:  # nothing listens: the address answers like the steps unit's denied loopback (an URLError)
-            self.server, self.url = None, "http://127.0.0.1:9"
-            return
-        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        import urllib.request
+        self._dir = tempfile.TemporaryDirectory()
+        super().__init__(Path(self._dir.name) / "windmill.json", schedule=(200, DISABLED))
+        self._saved = urllib.request._opener
+        urllib.request.install_opener(fake_windmill.opener(self.path))
 
     def close(self):
-        if self.server is not None:
-            self.server.shutdown()
-            self.server.server_close()
-
+        import urllib.request
+        urllib.request.install_opener(self._saved)
+        self._dir.cleanup()
 
 def test_schedule_check():
     """A local apply asks Windmill live; it fails closed when it cannot tell."""
-    if NO_LOOPBACK:
-        print("SKIPPED test_schedule_check: no loopback in the merge gate's steps unit (CI runs it)")
-        return
     windmill = FakeWindmill()
-    base = {"WINDMILL_URL": windmill.url, "WINDMILL_TOKEN": "placeholder-windmill-token"}
+    base = {"WINDMILL_URL": "", "WINDMILL_TOKEN": "placeholder-windmill-token"}  # the production URL, answered by the fake
     try:
         def refusal(**env):
             values = {"PLANE_SYNC_RUNNER": "", "PLANE_SYNC_LOCAL": "", **base, **env}
@@ -356,6 +502,33 @@ def test_schedule_check():
             assert "cannot tell" in refusal(), (status, body)
         assert "no WINDMILL_TOKEN" in refusal(WINDMILL_TOKEN="")
         assert "cannot be asked" in refusal(WINDMILL_URL="http://127.0.0.1:9")
+
+        # The migration: stricter. PLANE_SYNC_LOCAL=1 does not apply and there is no override: the schedule disabled
+        # or absent (404, not deployed) AND no queued or running job of the reconciliation, asked once at the start.
+        def migrate(**env):
+            values = {"PLANE_SYNC_RUNNER": "", "PLANE_SYNC_LOCAL": "", **base, **env}
+            with mock.patch.dict(os.environ, values):
+                return ps.migrate_refusal()
+
+        windmill.answer = (200, DISABLED)
+        assert migrate() is None
+        assert windmill.requests[-1][0] == "/api/w/homelab/jobs/queue/list?script_path_exact=f/plane/reconcile"
+        windmill.answer = (404, {"error": "not found"})
+        assert migrate() is None, "no schedule deployed: nothing schedules the reconciliation; the queue is still asked"
+        assert windmill.requests[-1][0].startswith("/api/w/homelab/jobs/queue/list")
+        windmill.queue = (200, [{"id": "j1", "running": True}])
+        assert "queued or running" in migrate(), "a job of the reconciliation may have read the boards already"
+        windmill.queue = (200, [])
+        windmill.answer = (200, ENABLED)
+        assert "not disabled" in migrate() and "not disabled" in migrate(PLANE_SYNC_LOCAL="1"), "the local override does not apply"
+        windmill.answer = (500, {})
+        assert "cannot be asked" in migrate()
+        assert "no WINDMILL_TOKEN" in migrate(WINDMILL_TOKEN="")
+        assert "no WINDMILL_TOKEN" in migrate(WINDMILL_TOKEN="", PLANE_MIGRATE_NO_SCHEDULE="1"), "no override any more"
+        assert migrate(PLANE_SYNC_RUNNER="windmill") == "the migration never runs as the scheduled job"
+        windmill.queue = (200, {"not": "a list"})
+        windmill.answer = (200, DISABLED)
+        assert "not a list" in migrate()
     finally:
         windmill.close()
 
@@ -379,8 +552,9 @@ def test_make_targets():
 
         def make(*args, environment=None):
             log.write_text("")
-            env = {"PATH": "/usr/bin:/bin", "HOME": directory, "PYTHONPATH": str(FAKE_SDK), "FAKE_PLANE_STORE": str(store),
-                   "PLANE_SYNC_HARNESS": "true", "WINDMILL_URL": windmill.url, "WINDMILL_TOKEN": "placeholder-windmill-token",
+            env = {"PATH": "/usr/bin:/bin", "HOME": directory, "PYTHONPATH": f"{ROOT / 'tests/fixtures/relay-override'}:{FAKE_SDK}",
+                   "FAKE_PLANE_STORE": str(store), "PLANE_SYNC_HARNESS": "true", **windmill.env,
+                   "WINDMILL_TOKEN": "placeholder-windmill-token",
                    **(environment or {})}
             result = subprocess.run(["make", "--no-print-directory", "-s", f"DOKU_SECRETS={secrets}", f"PLANE_SYNC_REPORT={report}",
                                      f"PLANE_SYNC_LOCK={lock}", "PLANE_SYNC_LOCK_WAIT=0", *args],
@@ -411,12 +585,21 @@ def test_make_targets():
         assert planned["mode"] == "dry-run" and planned["ownership"] == "git" and fake_plane()["items"] == {}
         assert "apply_plan" not in fake_plane()["calls"]
         document = ps.build(ROOT, harness_clean=True)[0]
-        assert planned["summary"] == {"create_module": len(document["modules"]), "create": len(document["items"])}
-        # Without loopback the apply cannot ask the fake Windmill: it runs with the operator's override there.
-        local = ("PLANE_SYNC_LOCAL=1",) if NO_LOOPBACK else ()
-        result, _ = make("plane-sync-apply", "PLANE_SYNC_APPROVED=yes", *local)
+        program = [i for i in document["items"] if i["project"] == "HOMEL"]
+        # The repository projects do not exist yet: the plan says it would create them, and plans their items after.
+        assert {p: s["status"] for p, s in planned["projects"].items()} == {
+            "HOMEL": "would rename", **{p: "would create" for p in ("IAC", "SSDK", "NSDK", "PSDK", "TOFU", "ANSB", "RENO")}}
+        assert planned["summary"] == {"create_module": len(document["modules"]), "create": len(program)}, planned["summary"]
+        assert sum(w["items"] for w in planned["waiting_for_project"]) == len(document["items"]) - len(program)
+        result, _ = make("plane-sync-apply", "PLANE_SYNC_APPROVED=yes")
         assert result.returncode == 0, result.stderr
         assert set(fake_plane()["items"]) == {i["external_id"] for i in document["items"]}
+        assert {k: i["project"] for k, i in fake_plane()["items"].items()} == \
+            {i["external_id"]: i["project"] for i in document["items"]}, "each item in its routed project"
+        applied = json.loads(report.read_text())
+        assert {p: s["status"] for p, s in applied["projects"].items() if p != "HOMEL"} == {
+            p: "created" for p in ("IAC", "SSDK", "NSDK", "PSDK", "TOFU", "ANSB", "RENO")}
+        assert applied["awaiting_migration"] == [] and applied["failed"] == [], applied["failed"]
         assert json.loads(report.read_text())["mode"] == "apply"
         result, _ = make("plane-sync-plan")
         assert json.loads(report.read_text())["operations"] == [], "a second run has nothing to do"
@@ -451,11 +634,7 @@ def test_make_targets():
         windmill.answer = (200, ENABLED)
         sent = len(fake_plane()["calls"])
         result, calls = make("plane-sync-apply", "PLANE_SYNC_APPROVED=yes")
-        if NO_LOOPBACK:  # it still fails closed, for the other reason: Windmill cannot be asked
-            print("SKIPPED the enabled schedule's refusal through make: no loopback in the merge gate's steps unit (CI runs it)")
-            assert result.returncode != 0 and "cannot be asked" in result.stderr and len(fake_plane()["calls"]) == sent
-        else:
-            assert result.returncode != 0 and "is enabled in Windmill" in result.stderr and len(fake_plane()["calls"]) == sent
+        assert result.returncode != 0 and "is enabled in Windmill" in result.stderr and len(fake_plane()["calls"]) == sent
         result, _ = make("plane-sync-plan")
         assert result.returncode == 0, "a plan is read-only and stays allowed"
         result, calls = make("plane-sync-apply", "PLANE_SYNC_APPROVED=yes", "PLANE_SYNC_LOCAL=1")
@@ -498,9 +677,100 @@ def test_ci():
     assert " plane-sync" in offline and " plane-orchestration" in offline
 
 
+def registry_repositories() -> dict[str, str]:
+    """docs/architecture/dokulab-program.md "Registry": repository name → owner/name, for the repositories that exist."""
+    text = (ROOT / "docs/architecture/dokulab-program.md").read_text()
+    table = text[text.index("## Registry"):].split("\n## ", 1)[0]
+    out = {}
+    for line in table.splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        found = re.fullmatch(r"`([A-Za-z0-9._-]+/([a-z0-9._-]+))`", cells[0]) if len(cells) > 5 else None
+        if found and "not created" not in cells[5]:
+            out[found.group(2)] = found.group(1)
+    return out
+
+
+def test_routing():
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import plane_projects
+
+    config = plane_projects.load()
+    # Every repository of the registry that exists has its own project (the initialisation step of a new
+    # repository, docs/architecture/dokulab-program.md "Repository conventions"), and nothing else is configured.
+    registry = registry_repositories()
+    assert len(registry) >= 7 and "homelab-iac" in registry and "dokulab-sandbox" not in registry, registry
+    assert {repo: spec["forgejo"] for repo, spec in config["repositories"].items()} == registry, \
+        "services/plane/projects.yaml repositories = the registry's existing repositories, with their Forgejo paths"
+    projects = [spec["project"] for spec in config["repositories"].values()]
+    assert len(set(projects)) == len(projects), "one project per repository (no shared project)"
+    assert sorted(config["worker_projects"]) == sorted(projects)
+    assert all(config["projects"][p]["kind"] == "repository" for p in projects)
+    assert config["members"] == ["operator", "automation"]
+    route = plane_projects.route
+    assert route(["homelab-iac"], None, config) == ("IAC", "repository homelab-iac")
+    assert route(["homelab-iac"], "program", config)[0] == "HOMEL", "program.level: program wins"
+    assert route(["doku-plane-sdk", "homelab-iac"], None, config) == ("HOMEL", "several repositories")
+    assert route(["dokulab-sandbox"], None, config) == ("HOMEL", "dokulab-sandbox has no project")
+    assert plane_projects.task_projects({"program": {"repo": "Homelab/homelab-iac"}}, config) == ["IAC", "HOMEL"], \
+        "routed first, the program project while the item is not migrated"
+    assert plane_projects.task_projects({"plane": "PSDK-4", "program": {"repo": "homelab-iac"}}, config) == ["PSDK"]
+    # program.level is a program key; any other value is an error.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        shutil.copytree(FIXTURE / "milestones", root / "milestones")
+        write_task(root, "TASK-1", program={"repo": "homelab-iac", "stage": "planned", "level": "program"}, status="planned")
+        write_task(root, "TASK-2", program={"repo": "homelab-iac", "stage": "planned", "level": "team"}, status="planned")
+        write_task(root, "TASK-3", status="planned", program={
+            "repo": "homelab-iac", "stage": "planned", "authorization": "needs the operator: a firewall change"})
+        write_task(root, "TASK-4", status="completed", program={
+            "repo": "homelab-iac", "stage": "done", "authorization": "required: LIVE_CHANGE"})
+        document, errors = ps.build(root, harness_clean=True)
+        assert errors == ["TASK-2: program.level 'team' not in ['program', 'repository']"], errors
+        items = {i["external_id"]: i for i in document["items"]}
+        assert items["TASK-1"]["project"] == "HOMEL" and items["TASK-3"]["project"] == "IAC"
+        assert "approval:operator" in items["TASK-3"]["labels"], "an open task waiting for the operator"
+        assert "approval:operator" not in items["TASK-4"]["labels"] and "approval:operator" not in items["TASK-1"]["labels"]
+    # split: a module per milestone in the program project, a repository project the modules of its items; a
+    # dependency across projects is a crossing; an item that exists elsewhere stays there until migrated.
+    document, _ = ps.build(FIXTURE, harness_clean=True)
+    parts, crossing = ps.split(document, config)
+    assert list(parts)[0] == "HOMEL" and set(parts) == set(config["projects"]), "every configured project gets a document"
+    assert len(parts["HOMEL"]["modules"]) == 3 and [i["external_id"] for i in parts["HOMEL"]["items"]] == ["TASK-901", "TASK-903", "TASK-905"]
+    iac_modules = {m["name"] for m in parts["IAC"]["modules"]}
+    assert iac_modules == {m for i in parts["IAC"]["items"] for m in i["modules"]} and iac_modules
+    assert parts["SSDK"] == {"states": document["states"], "modules": [], "items": []}
+    assert {"external_id": "TASK-901", "item_project": "HOMEL", "blocked_by": "TASK-902", "project": "IAC"} in crossing
+    held, _ = ps.split(document, config, {"TASK-907": "HOMEL"})
+    assert "TASK-907" in [i["external_id"] for i in held["HOMEL"]["items"]]
+    assert "TASK-907" not in [i["external_id"] for i in held["IAC"]["items"]]
+    stay, awaiting, kept = ps.locations({"HOMEL": [{"external_id": "TASK-907", "state": "Ready"},
+                                                   {"external_id": "TASK-908", "state": "Ready"},
+                                                   {"external_id": "TASK-909", "state": "Done"}],
+                                         "IAC": [{"external_id": "TASK-908", "state": "Ready"}]}, document)
+    assert stay == {"TASK-907": "HOMEL", "TASK-909": "HOMEL"}, "only in the program project: it stays there"
+    assert awaiting == [{"external_id": "TASK-907", "from": "HOMEL", "to": "IAC", "created": False},
+                        {"external_id": "TASK-908", "from": "HOMEL", "to": "IAC", "created": True}], awaiting
+    assert kept == [{"external_id": "TASK-909", "project": "HOMEL", "state": "Done"}], "finished work is never moved"
+    # A retired copy in a project: nothing is created there (retired_here), the dependency on it is dropped.
+    parts, _ = ps.split(document, config)
+    refused = ps.drop_retired(parts, {"IAC": []}, {"IAC": {"TASK-902": {"ref": "IAC-9"}}})
+    assert [r["external_id"] for r in refused] == ["TASK-902"] and refused[0]["retired"] == "IAC-9"
+    assert "TASK-902" not in [i["external_id"] for i in parts["IAC"]["items"]]
+    assert not [i for i in parts["IAC"]["items"] if "TASK-902" in i["blocked_by"]]
+    parts, _ = ps.split(document, config)
+    assert ps.drop_retired(parts, {"IAC": [{"external_id": "TASK-902"}]}, {"IAC": {"TASK-902": {"ref": "IAC-9"}}}) == [], \
+        "a live copy beside a retired one is managed (a reactivated item)"
+    # routing: program (the rollback) sends every task to the program project; the repository project comes second.
+    flipped = {**config, "routing": "program"}
+    assert plane_projects.task_projects({"program": {"repo": "homelab-iac"}}, flipped) == ["HOMEL", "IAC"]
+    assert plane_projects.task_projects({"program": {"repo": "homelab-iac"}}, config) == ["IAC", "HOMEL"]
+    assert plane_projects.problems({**config, "routing": "sideways"}) and plane_projects.problems({**config, "adopt": ["HOMEL"]})
+    assert plane_projects.problems({**config, "adopt": ["IAC"]}) == []
+
+
 def main():
-    for test in (test_package_pin, test_targets_and_policy, test_state_table, test_fixture, test_real_tasks, test_errors,
-                 test_schedule_check, test_make_targets, test_ci):
+    for test in (test_package_pin, test_targets_and_policy, test_state_table, test_fixture, test_content, test_renderer, test_verify, test_real_tasks, test_errors,
+                 test_routing, test_schedule_check, test_make_targets, test_ci):
         test()
     document = ps.build(ROOT, harness_clean=True)[0]
     print(f"PASS: plane-sync ({ps.summary(document)}); state table and lifecycle; fixture byte-identical twice; Make gate, "

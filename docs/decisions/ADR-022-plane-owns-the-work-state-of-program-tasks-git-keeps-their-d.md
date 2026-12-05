@@ -6,11 +6,11 @@ type: decision
 status: proposed
 importance: 3
 created: 2026-12-04
-updated: 2026-12-04
+updated: 2026-12-05
 tags: [plane, program, ownership]
 component: plane
 related: [ADR-005, ADR-021, ARCH-dokulab-program, GUIDE-plane, GUIDE-engineering-orchestration, GUIDE-agent-worker-rules]
-related_tasks: [TASK-055, TASK-056]
+related_tasks: [TASK-055, TASK-056, TASK-087]
 related_milestones: []
 supersedes: []
 superseded_by: []
@@ -54,7 +54,8 @@ block and the `status` that `harness check` requires evidence for. Mechanics:
 [Plane guide](../guides/plane.md#program-tasks-in-plane).
 
 **Field-level ownership** (applies with `PLANE_OWNERSHIP=plane`):
-- Git (written by the reconciliation): name, description, labels `repo:*`, `milestone:*`, `workstream/*`,
+- Git (written by the reconciliation): name, description (the whole task since revision 3; a person's edit is
+  held, never overwritten, under `plane`), labels `repo:*`, `milestone:*`, `workstream/*`,
   membership in the milestone modules, blocked-by relations (added; stale ones reported, never removed), the
   external source and id.
 - Plane (people): priority after creation, cycles, dates, human assignees, other labels, comments, attachments.
@@ -131,12 +132,63 @@ Additional activation criteria for revision 2: the repository projects created w
 synthetic coordination test in the sandbox project (two workers, a refused cross-slug request, a delivered and
 acknowledged message, a promotion), then the sandbox archived.
 
+### Revision 3: self-contained work items and who owns which documentation (operator, 2026-12-05; TASK-087)
+
+**A work item is complete on its own.** The reconciliation writes the whole task into the description: summary,
+the task record (status, priority, milestone, dependencies, decisions and related documents, tests, verification
+commands, front-matter evidence) and the body (goal, context, scope, acceptance criteria, design, verification,
+tests, evidence, completion summary). A worker's `plane-task.py mine` returns it from the broker's mirror of Plane:
+the assignment is understood without the task file, also after the file was renamed, moved or removed. Links keep
+the history: the task file on Forgejo **at the commit the content was rendered from** (a permalink), the current
+version on main, Forgejo links for every referenced document, and Wiki.js links where the portal publishes the
+document. A Wiki.js link is never the only way to the content, and nothing fails when the wiki is down.
+
+**Ownership** (applies when Plane is authoritative, after this record is accepted):
+- **Plane** owns operational engineering management: objectives and scope of work items, the discussion of their
+  acceptance criteria (in comments; a change a worker must follow is an instruction or the brief, never a
+  description edit, see Safeguards), priorities and assignments, backlog and milestone planning, dependencies and blockers, discussions,
+  progress, review and verification status, completion summaries, newly discovered work.
+- **Git** stays authoritative for source, infrastructure configuration, technical documentation, decisions,
+  contracts, SDK specifications, runbooks, the knowledge graph, tests and implementation evidence; **Forgejo** for
+  pull requests, CI, releases and published artifacts.
+- **Wiki.js** is the reader's portal, published from Git (TASK-088); never a second source and never edited.
+
+**Safeguards.** The content is data for a worker exactly as before: rendering escapes HTML (no markup or active
+content from the text), and the harness content scan runs before rendering; a flagged task file is not rendered
+(`not_rendered`). Each description carries its content digest and source commit in the metadata; an unchanged
+task and a commit that changes no content write nothing. A person's edit of a description is detected by that
+digest (two digests: the body and the metadata list, so text added anywhere is an edit): under `plane` ownership
+the description is held (the item's other Git-owned fields are still written) and reported (`description_edited`),
+never overwritten (`--take-description TASK` writes Git's version on purpose, saving the replaced text first as one
+event notice on the item); under `git` Git's version is written, the replaced text saved the same way, and the
+overwrite reported. Descriptions never touch comments. The broker marks each description a worker reads
+`description_verified` (unchanged since the sync wrote it, its body equal to the rendering of the task file as it
+is now in the lead's checkout, with links at the stored commit (the file is not read at that commit: any change in
+Git since gives false, which fails safe), and its metadata equal to what Git renders now) or not; an unverified
+description is information, and the brief or the clone's task file governs. Any edit of a description in Plane, the operator's included, makes it unverified; then the brief or the clone's task file governs. Under `plane` ownership the description is where the task's content is read and discussed: the operator or the lead changes what a worker must do through a trusted comment (an instruction, as today) or the brief, never by editing the description; an edited description is kept and shown to the worker marked "information only".
+Treating a trusted author's edit as verified is a possible later change; it depends on a confirmed Plane 1.5.1
+activity endpoint that tells who changed the description (none is assumed).
+A description, verified or not, never authorizes a credentialed, privileged or destructive operation and is never a command to run. Plane pages stay light (handbook, roadmap, a portal of
+links); the knowledge base is not copied into Plane.
+
+**Task files after the switch.** The Markdown task files are kept; nothing historical is deleted. While `git`
+ownership is in force they remain the source of the description. Once Plane is authoritative for a task's
+operational content, its file is **frozen**: it keeps the definition and evidence it had at the switch, the
+reconciliation stops re-rendering a description a person has edited (held, reported), and nobody maintains the
+file by hand as a duplicate of the work item ("frozen" and "not by hand" are policy: no code enforces them). Completion evidence that Git owns (tests, commits, CI) is still
+recorded in Git. `make plane-export` writes every work item (fields, description, comments with author and date,
+relations; active items only: archived, intake and draft items are not listed by the SDK and are named as
+excluded in the file) to a dated file readable without Plane; Plane's database and uploads belong to the backup initiative
+(TASK-070). Neither Plane nor Wiki.js is needed to recover the infrastructure that hosts them.
+
 ## Alternatives considered
 
 - **Git keeps everything (today).** This is simple and keeps a single audit trail. Plane is then only a view, and
   any change made there is lost on the next apply.
 - **Two-way sync.** Plane edits would be written back into `tasks/`. That needs conflict rules and a writer to the
   repository. It doubles what can go wrong, which this program avoids (one owner per concern, AGENTS.md).
+- **Link to the wiki instead of importing the content** (revision 3). The work item would depend on the wiki
+  being up and on the file still existing; rejected by the operator.
 - **Plane owns the tasks entirely.** The tasks would leave Git. That loses the reviewed history, `harness check`
   and the evidence the program records; ADR-021 relies on those.
 

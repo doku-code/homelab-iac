@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import dataclasses
 
-from . import call, in_project, load, new_comment, project_ident, save, record_state
+from . import call, in_project, item_in, load, new_comment, project_ident, save, record_state
 
 
 @dataclasses.dataclass
@@ -24,8 +24,8 @@ def transition(api, project_id, external_source, external_id, *, to_state, expec
                exclusive_label_prefix=None) -> EventResult:
     store = load()
     call(store, f"transition {external_id} {to_state} {event_key}")
-    item = store["items"].get(external_id)
-    if item is not None and not in_project(item, project_ident(store, project_id)):
+    _, item = item_in(store, project_ident(store, project_id), external_id)
+    if item is not None and item.get("external_source", external_source) != external_source:
         item = None
     if store.get("fail_events"):  # the write failed after the SDK's retries (0.2.0 answers `failed`, never raises)
         status = None if store["fail_events"] == "none" else 503 if store["fail_events"] is True else store["fail_events"]

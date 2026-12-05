@@ -350,7 +350,7 @@ def check_real_workflows():
     assert named <= {"scripts/merge-gate-steps.py", "scripts/lead-integrate.sh", "tests/merge-gate.py",
                      "tests/plane-sync.py", "tests/plane-broker.py", "tests/garage.py", "tests/homepage-k3s.py",
                      "docs/guides/engineering-orchestration.md"}, named
-    assert {"tests/plane-sync.py", "tests/plane-broker.py", "tests/garage.py"} <= named, named
+    assert {"tests/plane-broker.py", "tests/garage.py"} <= named, named
     # The steps unit denies loopback: a test that listens on loopback must skip that case there. Every test file is
     # held to it, whether a step names it or reaches it through a Make target (the first real run failed on one that
     # a step ran through make).

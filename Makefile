@@ -919,11 +919,12 @@ endef
 define PLANE_SYNC_RUN
 	$(PLANE_INPUT_CHECK)
 	@mkdir -p $(dir $(PLANE_SYNC_REPORT))
-	$(DOKU_SECRETS) run $(2) -- $(PLANE_SYNC) reconcile $(1) $(PLANE_SYNC_FLAGS)
+	$(DOKU_SECRETS) run $(2) -- $(PLANE_SYNC) $(or $(3),reconcile) $(1) $(PLANE_SYNC_FLAGS) $(4)
 endef
 
 .PHONY: plane-sync-check plane-contract-check plane-sync-items plane-sync-plan plane-sync-apply plane-board plane-task-replay \
-	plane-broker plane-broker-install plane-trusted-ids
+	plane-broker plane-broker-install plane-trusted-ids plane-cycle plane-queue plane-views-checklist plane-views-plan \
+	plane-views-apply plane-pages plane-pages-plan plane-pages-apply plane-migrate-plan plane-migrate-apply plane-export
 
 # Offline only: mapping, state table, determinism, the SDK adapter against a fake SDK, events, board drift, Make
 # guards; nothing contacted.
@@ -931,6 +932,7 @@ plane-sync-check:
 	$(VENV)/bin/python tests/plane-sync.py
 	$(VENV)/bin/python tests/plane-orchestration.py
 	$(VENV)/bin/python tests/plane-broker.py
+	$(VENV)/bin/python tests/plane-views.py
 
 # Contract: scripts/plane_api.py and plane_broker.py against the pinned doku-plane release (requirements-doku.txt,
 # --require-hashes) in .local/plane-contract/venv, with the SDK's own fake Plane (tests/fakeplane.py, read from the
@@ -973,6 +975,13 @@ plane-sync-apply:
 plane-board:
 	$(DOKU_SECRETS) run /plane -- $(PLANE_BOARD)
 
+# Read-only: every work item of our projects (fields, description, comments with author and date, relations) to
+# .local/plane-export/plane-export-<UTC>.md and .json, readable without Plane (TASK-087). Not a backup: Plane's
+# database and uploads are TASK-070's.
+plane-export:
+	$(DOKU_SECRETS) run /plane -- $(VENV)/bin/python scripts/plane-export.py --url $(PLANE_URL) --workspace $(PLANE_WORKSPACE) \
+	  --project $(PLANE_PROJECT)
+
 # Send the orchestration events queued while Plane was unreachable (each is compare-and-set, applied once).
 plane-task-replay:
 	$(PLANE_TASK) --secrets "$(DOKU_SECRETS)" replay
@@ -981,6 +990,66 @@ plane-task-replay:
 # services/plane/projects.yaml trusted_authors. Ids are configuration, not secrets.
 plane-trusted-ids:
 	$(PLANE_TASK) --secrets "$(DOKU_SECRETS)" members
+
+# The Plane-first cycle (read-only): actionable work by priority and dependencies, assignments against the live
+# sessions, free slots (PLANE_CYCLE_SLOTS, default 4) and suggestions, items filed in Plane, blockers and worker
+# requests, trusted authors' comments and the changes people made in Plane since the last cycle (PLANE_CYCLE_SINCE,
+# an ISO time; default the previous cycle's, .local/plane-orchestration/cycle.json). Guide: plane.md "Cycle".
+PLANE_CYCLE_SINCE ?=
+plane-cycle:
+	@[[ -z "$(PLANE_CYCLE_SINCE)" || "$(PLANE_CYCLE_SINCE)" =~ ^[0-9T:.+Z-]{10,32}$$ ]] || { echo "PLANE_CYCLE_SINCE is an ISO time" >&2; exit 1; }
+	$(DOKU_SECRETS) run /plane -- $(PLANE_BOARD) --cycle $(if $(PLANE_CYCLE_SINCE),--since "$(PLANE_CYCLE_SINCE)")
+
+# Read-only: one scheduling view of services/plane/views.yaml over every project's live board (VIEW=<key>; no VIEW
+# lists them; PROJECT=<identifier> narrows to one project). No saved view in Plane is needed.
+VIEW ?=
+PROJECT ?=
+plane-queue:
+	@[[ -z "$(VIEW)" || "$(VIEW)" =~ ^[a-z0-9-]{1,48}$$ ]] || { echo "VIEW is a view key (make plane-queue)" >&2; exit 1; }
+	@[[ -z "$(PROJECT)" || "$(PROJECT)" =~ ^[A-Z0-9]{1,12}$$ ]] || { echo "PROJECT is a project identifier" >&2; exit 1; }
+	$(PLANE_TASK) --secrets "$(DOKU_SECRETS)" queue $(VIEW) $(if $(PROJECT),--project $(PROJECT))
+
+# Offline: the exact filters of the ten views, to create them by hand in Plane.
+plane-views-checklist:
+	$(VENV)/bin/python scripts/plane_views.py checklist
+
+# Optional (scripts/plane_web.py, Plane 1.5.1 only): the saved views through the web application's API, signed in as
+# the automation account (PLANE_AUTOMATION_EMAIL/PASSWORD from /plane). Creates and updates only its own views;
+# PLANE_VIEWS_REMOVE=yes deletes them (only them).
+PLANE_VIEWS_REMOVE ?=
+plane-views-plan:
+	$(DOKU_SECRETS) run /plane -- $(VENV)/bin/python scripts/plane_web.py views $(if $(filter yes,$(PLANE_VIEWS_REMOVE)),--remove)
+
+plane-views-apply:
+	@test "$(PLANE_VIEWS_APPROVED)" = yes || (echo "Writing saved views to Plane needs PLANE_VIEWS_APPROVED=yes (look at plane-views-plan first)" >&2; exit 1)
+	$(DOKU_SECRETS) run /plane -- $(VENV)/bin/python scripts/plane_web.py views --apply $(if $(filter yes,$(PLANE_VIEWS_REMOVE)),--remove)
+
+# Offline: the program and repository pages from the documents into .local/plane-pages (and the list to paste).
+plane-pages:
+	$(VENV)/bin/python scripts/plane-pages.py --list
+
+# Optional (scripts/plane_web.py): publish the generated pages; updates only pages carrying its marker, never deletes.
+# PLANE_PAGES_ONLY="HOMEL/handbook": only those pages (the single-page canary of the first live apply);
+# PLANE_PAGES_UPDATE=yes: also replace the content of our changed pages (held otherwise; plane.md "Pages").
+PLANE_WEB_PAGES_FLAGS = $(foreach page,$(PLANE_PAGES_ONLY),--only $(page)) $(if $(filter yes,$(PLANE_PAGES_UPDATE)),--update)
+plane-pages-plan: plane-pages
+	$(DOKU_SECRETS) run /plane -- $(VENV)/bin/python scripts/plane_web.py pages $(PLANE_WEB_PAGES_FLAGS)
+
+plane-pages-apply: plane-pages
+	@test "$(PLANE_PAGES_APPROVED)" = yes || (echo "Publishing pages to Plane needs PLANE_PAGES_APPROVED=yes (look at plane-pages-plan first)" >&2; exit 1)
+	$(DOKU_SECRETS) run /plane -- $(VENV)/bin/python scripts/plane_web.py pages --apply $(PLANE_WEB_PAGES_FLAGS)
+
+# The migration of the items created in the program project before the routing (plane.md "Migration"): plan, then
+# apply; appends to services/plane/migration.yaml (commit it). Never deletes: the old item is cancelled and linked.
+# The apply asks Windmill once, at its start: the schedule disabled or absent (404) and no queued or running
+# reconcile job; no override (PLANE_SYNC_LOCAL=1 does not apply), so the Windmill token is always provided.
+PLANE_MIGRATE_REPORT := .local/plane-sync/migrate.json
+plane-migrate-plan:
+	$(call PLANE_SYNC_RUN,,/plane,migrate,--report $(PLANE_MIGRATE_REPORT))
+
+plane-migrate-apply:
+	@test "$(PLANE_MIGRATE_APPROVED)" = yes || (echo "Moving items between Plane projects needs PLANE_MIGRATE_APPROVED=yes (look at plane-migrate-plan first)" >&2; exit 1)
+	$(call PLANE_SYNC_RUN,--apply,/plane /windmill,migrate,--report $(PLANE_MIGRATE_REPORT))
 
 # One broker run now (the systemd user timer runs it every two minutes). Exit 5: another run holds the lock.
 plane-broker:
