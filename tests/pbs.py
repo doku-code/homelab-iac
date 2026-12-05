@@ -1142,6 +1142,15 @@ def keys(tmp):
     fake.storages = saved_storages
     expect_failure(module, lambda: forgetting(("removed", "")).forget_check(cluster), "PBS REMOVED", "before any job")
     expect_failure(module, lambda: forgetting(("refused", "Error: connection refused")).forget_check(cluster), "not for permissions")
+    # Only PBS's refusal counts: a local permission error (the client could not read a file) fails the check.
+    local = "Error: unable to open file - Permission denied (os error 13)"
+    expect_failure(module, lambda: forgetting(("refused", local)).forget_check(cluster), "not for permissions")
+    expect_failure(module, lambda: forgetting(("refused", "Error: permission check failed. (403)"), ("refused", local)).forget_check(cluster),
+                   "namespace 'doku-lab'", "did not refuse the forget for permissions")
+    for refusal in ("Error: permission check failed.", "Error: HTTP Error 403 Forbidden: permission check failed"):
+        assert forgetting(("refused", refusal), ("refused", refusal)).forget_check(cluster) == 0, refusal
+    for other in ("Error: snapshot 1403 not found", "Permission denied (publickey)", "403"):
+        assert not module.Keys.PBS_REFUSAL.search(other), other
     expect_failure(PROXMOX, lambda: PROXMOX.key_fingerprint('{"data": "x"}'), "no key data or no fingerprint")
     expect_failure(PROXMOX, lambda: PROXMOX.key_fingerprint("not json"), "not a proxmox-backup-client key file")
     lines = " && ".join(module.install_lines(SETTINGS))

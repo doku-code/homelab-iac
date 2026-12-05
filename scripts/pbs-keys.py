@@ -43,6 +43,7 @@ import base64
 import datetime
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -247,6 +248,9 @@ class Keys:
     # snapshot up (proxmox-backup src/api2/admin/datastore.rs, delete_snapshot: check_privs_and_load_store first), so a
     # client with DatastoreBackup only gets 403, and one with more gets "not found": nothing real is at risk there.
     PROBE_SNAPSHOT = "ct/0/2000-01-01T00:00:00Z"
+    # PBS's own refusal only: its message ("permission check failed") or the HTTP status 403. A local "Permission
+    # denied (os error 13)" (a key file, the working directory) is not PBS refusing anything and fails the check.
+    PBS_REFUSAL = re.compile(r"permission check failed|\(403\)|\b403 Forbidden\b|status(?: code)?:? 403\b")
 
     def forget(self, storage, secret, snapshot):
         work = self.workdir()
@@ -260,7 +264,7 @@ class Keys:
             shutil.rmtree(work, ignore_errors=True)
         if code != 0 or not result:
             raise Failure(f"the forget check did not run (container exit {code})")
-        return result, error, "403" in error or "permission" in error.lower()
+        return result, error, bool(self.PBS_REFUSAL.search(error))
 
     def forget_check(self, cluster):
         """The cluster's token asks PBS to forget the restore test's newest snapshot, then a snapshot that cannot exist
