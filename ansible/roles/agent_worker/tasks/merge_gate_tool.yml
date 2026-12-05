@@ -1,0 +1,68 @@
+---
+# One of the gate's tools (merge_gate.yml loops here with agent_gate_tool = {key, value}). The marker records the
+# version and sha256 that are installed; a different pin reinstalls, the same pin changes nothing.
+
+- name: "Read the installed version of {{ agent_gate_tool.key }}"
+  ansible.builtin.command:
+    argv: [cat, "{{ agent_gate_tools_dir }}/versions/{{ agent_gate_tool.key }}"]
+  register: agent_gate_tool_marker
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: "Report what check mode would install: {{ agent_gate_tool.key }}"
+  ansible.builtin.debug:
+    msg: "would install {{ agent_gate_tool.key }} {{ agent_gate_tool.value.version }} (installed: {{ agent_gate_tool_marker.stdout | default('', true) or 'nothing' }})"
+  when: ansible_check_mode and agent_gate_tool_marker.stdout != agent_gate_tool_wanted
+  vars:
+    agent_gate_tool_wanted: "{{ agent_gate_tool.value.version }} {{ agent_gate_tool.value.sha256 }}"
+
+- name: "Install {{ agent_gate_tool.key }} {{ agent_gate_tool.value.version }}"
+  when: not ansible_check_mode and agent_gate_tool_marker.stdout != agent_gate_tool_wanted
+  vars:
+    agent_gate_tool_wanted: "{{ agent_gate_tool.value.version }} {{ agent_gate_tool.value.sha256 }}"
+    agent_gate_tool_archive: "{{ agent_gate_tools_dir }}/archives/{{ agent_gate_tool.value.archive }}"
+  block:
+    - name: "Install the single-file tool {{ agent_gate_tool.key }}"
+      ansible.builtin.copy:
+        src: "{{ agent_gate_tool_archive }}"
+        dest: "{{ agent_gate_tools_dir }}/bin/{{ agent_gate_tool.key }}"
+        remote_src: true
+        owner: root
+        group: root
+        mode: "0755"
+      when: agent_gate_tool.value.member is not defined and agent_gate_tool.value.tree is not defined
+
+    - name: "Unpack {{ agent_gate_tool.key }} from its archive"
+      ansible.builtin.unarchive:
+        src: "{{ agent_gate_tool_archive }}"
+        dest: "{{ agent_gate_tools_dir }}/bin"
+        remote_src: true
+        include: ["{{ agent_gate_tool.value.member }}"]
+        owner: root
+        group: root
+        mode: "0755"
+      when: agent_gate_tool.value.member is defined
+
+    # The gate compares the whole tree with the archive: an older version's files must not remain.
+    - name: "Remove the previous {{ agent_gate_tool.key }} tree"
+      ansible.builtin.file:
+        path: "{{ agent_gate_tools_dir }}/{{ agent_gate_tool.value.tree }}"
+        state: absent
+      when: agent_gate_tool.value.tree is defined
+
+    - name: "Unpack the {{ agent_gate_tool.key }} tree (root-owned, umask permissions)"
+      ansible.builtin.unarchive:
+        src: "{{ agent_gate_tool_archive }}"
+        dest: "{{ agent_gate_tools_dir }}"
+        remote_src: true
+        extra_opts: [--no-same-owner, --no-same-permissions]
+      when: agent_gate_tool.value.tree is defined
+
+    - name: "Record the installed version of {{ agent_gate_tool.key }}"
+      ansible.builtin.copy:
+        content: "{{ agent_gate_tool_wanted }}\n"
+        dest: "{{ agent_gate_tools_dir }}/versions/{{ agent_gate_tool.key }}"
+        owner: root
+        group: root
+        mode: "0644"

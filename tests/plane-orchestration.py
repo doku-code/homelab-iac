@@ -36,6 +36,11 @@ sys.path.insert(0, str(FAKE_SDK))
 sys.path.insert(1, str(ROOT / "scripts"))
 
 
+# `sudo … bash -lc CMD` (agent-worker.sh as_worker) or `sudo … -- git …` (worker_git): run it in place.
+SUDO_IN_PLACE = ('#!/bin/bash\nwhile [[ $# -gt 0 && $1 != bash && $1 != -- ]]; do shift; done\n'
+                 'if [[ $1 == -- ]]; then shift; exec "$@"; fi; exec bash -c "$3"\n')
+
+
 def load(name, path):
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
@@ -516,7 +521,7 @@ def test_agent_worker():
         (area / "w1").mkdir(parents=True)
         subprocess.run(["git", "init", "-q", "-b", "task/w1", str(area / "w1")], check=True)
         log = tmp / "calls.log"
-        (stand_ins / "sudo").write_text('#!/bin/bash\nwhile [[ $1 != bash ]]; do shift; done; exec bash -c "$3"\n')
+        (stand_ins / "sudo").write_text(SUDO_IN_PLACE)
         (stand_ins / "claude").write_text(f'#!/bin/sh\necho "claude $*" >> "{log}"\n[ "$1" = agents ] && echo "[]"\nexit 0\n')
         recorder = tmp / "python"
         recorder.write_text(f'#!/bin/sh\necho "plane-task $*" >> "{log}"\nexit ${{PLANE_EXIT:-0}}\n')

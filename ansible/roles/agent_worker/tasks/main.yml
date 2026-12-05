@@ -37,13 +37,14 @@
     append: true
 
 # setgid: every clone and file below stays in the work group, readable and writable by lead and worker.
+# sticky (3770): an account renames or removes only the entries it owns, so a worker cannot swap the lead's.
 - name: Create the shared work area
   ansible.builtin.file:
     path: "{{ agent_worker_root }}"
     state: directory
     owner: root
     group: "{{ agent_worker_group }}"
-    mode: "2770"
+    mode: "3770"
 
 - name: Read the lead's home permissions
   ansible.builtin.stat:
@@ -58,39 +59,58 @@
       - agent_worker_lead_home.stat.gr_name != agent_worker_group
     fail_msg: The lead's home must not be readable or traversable by other users (chmod o-rwx), or the worker reaches its credentials.
 
+# Reads run in check mode too (check_mode: false, changed_when: false): later tasks depend on them. On a first apply
+# in check mode the account does not exist yet, so what needs it is skipped.
+- name: Look up the worker account
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ agent_worker_user }}"
+    fail_key: false
+  check_mode: false
+  changed_when: false
+
+- name: Note whether the worker account exists
+  ansible.builtin.set_fact:
+    agent_worker_account_exists: "{{ ansible_facts.getent_passwd[agent_worker_user] is not none }}"
+
 - name: Read the worker's groups
   ansible.builtin.command:
     argv: [id, -nG, "{{ agent_worker_user }}"]
   register: agent_worker_groups
+  check_mode: false
   changed_when: false
+  failed_when: agent_worker_groups.rc != 0 and agent_worker_account_exists
 
 - name: Read the worker's sudo rights
   ansible.builtin.command:
     argv: [sudo, -n, -l, -U, "{{ agent_worker_user }}"]
   register: agent_worker_sudo
+  check_mode: false
   changed_when: false
   failed_when: false
 
 - name: Require no privileged group and no sudo right
+  when: not ansible_check_mode or agent_worker_account_exists
   ansible.builtin.assert:
     that:
       - agent_worker_groups.stdout.split() | intersect(agent_worker_forbidden_groups) | length == 0
       - "'is not allowed to run sudo' in agent_worker_sudo.stdout"
     fail_msg: The worker must not be in {{ agent_worker_forbidden_groups }} nor have a sudo entry.
 
-# Clones in the work area are owned by whichever account created them; git refuses another owner's repository
-# unless it is declared safe. Only this directory is.
-- name: Trust repositories in the work area for every account
+# The lead's git never trusts a worker clone: no system-wide safe.directory (an earlier version of this role set one
+# in /etc/gitconfig for every account; it goes). The worker trusts the clones the lead prepares for it in its own
+# ~/.gitconfig (below); the gate names candidates.git on its own command lines (scripts/merge-gate.sh).
+- name: Look for the system Git configuration
+  ansible.builtin.stat:
+    path: /etc/gitconfig
+  register: agent_worker_system_gitconfig
+
+- name: Remove the system-wide safe.directory of the earlier design
   ansible.builtin.blockinfile:
     path: /etc/gitconfig
-    create: true
-    owner: root
-    group: root
-    mode: "0644"
     marker: "# {mark} homelab-iac agent_worker"
-    block: |
-      [safe]
-        directory = {{ agent_worker_root }}/*
+    state: absent
+  when: agent_worker_system_gitconfig.stat.exists
 
 - name: Write the worker's login environment (group-writable files, mise shims on PATH)
   ansible.builtin.blockinfile:
@@ -119,6 +139,10 @@
         defaultBranch = main
       [core]
         sharedRepository = group
+      # The clones the lead prepares (owned by the lead) and the lead's review repository: for this account only.
+      [safe]
+        directory = {{ agent_worker_root }}/*
+        directory = {{ agent_review_root }}/*
 
 - name: Create the worker's configuration directories
   ansible.builtin.file:
@@ -159,8 +183,16 @@
   environment:
     HOME: "/home/{{ agent_worker_user }}"
   register: agent_worker_mise_missing
+  check_mode: false
   changed_when: false
   failed_when: agent_worker_mise_missing.rc not in [0, 1]
+  when: not ansible_check_mode or agent_worker_account_exists
+
+- name: Report what check mode would install for the worker
+  ansible.builtin.debug:
+    msg: "{{ 'would install the worker tools mise reports missing' if (agent_worker_mise_missing.rc | default(1)) == 1
+             else 'the worker tools are installed' }}"
+  when: ansible_check_mode
 
 - name: Install the worker's missing tools
   become: true
@@ -171,10 +203,11 @@
   environment:
     HOME: "/home/{{ agent_worker_user }}"
   changed_when: true
-  when: agent_worker_mise_missing.rc == 1
+  when: not ansible_check_mode and agent_worker_mise_missing.rc == 1
 
 # The Plane worker interface (TASK-056, docs/guides/plane.md "Worker operations"). The relay lives outside the work
-# area: /srv/agent-work is the workers' (2770, no sticky bit), so a worker could rename and replace anything in it.
+# area: /srv/agent-work is the workers' (3770: sticky, so a worker cannot rename what the lead owns there, but it can
+# create any name there, a link included, and replace its own entries).
 # The relay root is root's, 0755: nothing in it can be renamed or replaced by a worker, and the SDK's writes by path
 # below it cannot be raced. lead-uid records the lead's uid for readers (the workers' inbox and ack checks verify
 # every link against it, never against their own uid). The spool root and the mirror are the lead's, 2750 in the
@@ -184,6 +217,8 @@
   ansible.builtin.getent:
     database: passwd
     key: "{{ agent_worker_lead }}"
+  check_mode: false
+  changed_when: false
 
 - name: Create the Plane relay root (root's, outside the work area)
   ansible.builtin.file:
@@ -217,3 +252,6 @@
     path: "{{ agent_worker_root }}/{{ item }}"
     state: absent
   loop: [.plane-spool, .plane-mirror]
+
+- name: Set up the merge gate's account, directories and pinned tools (TASK-064)
+  ansible.builtin.import_tasks: merge_gate.yml

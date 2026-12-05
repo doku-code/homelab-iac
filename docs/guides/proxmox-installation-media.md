@@ -244,7 +244,8 @@ running guest may still name) and downloads it again. **Do not switch in place.*
   repointing it is an in-place update of the running workstation's configuration. Leave as is; when the ISO is no
   longer needed, ejecting it (`file_id = "none"`) plus a `removed` block is the clean end, an operator decision.
 - **`home-assistant`**: switched in part 2; it calls `media-datastore` for `pve-management`; plan shows no change
-  (`import_from` is ignored), but a plan during a NAS outage stops at the precondition.
+  (`import_from` is ignored). The check only blocks a plan that creates the VM; for the existing VM an unusable
+  `media` is a warning, so a change to the running hub can be planned during a NAS outage.
 - **`disposable-vm`**: switched in part 2; the next `make disposable-vm-up` needs the Debian image on `media`
   (`pve-media` apply) and `Datastore.Audit` on `/storage/media` for the `/pve-management` token. A lease created
   before keeps `local:import/…` in its stored tfvars: the root accepts it so `down` can destroy that VM.
@@ -279,17 +280,50 @@ on `media` before the local copy goes.
 
 ## When the NAS is down
 
+Two different failures. **Unreachable** (TrueNAS off, network cut): the NFS port does not answer. **Stalled** (the
+NAS answers on port 2049 but its I/O hangs: the USB disk hangs, ZFS suspends `backup-pool`): worse, see below.
+
+Both:
+
 - **Running guests are unaffected**: their disks are on the nodes' NVMe; nothing on `media` is read while they run.
-  Exception: a VM with an ISO from `media` still in its CD-ROM drive; a read of that drive waits until the NAS is
-  back (hard mount), and starting or migrating that VM waits for the storage. Eject installation ISOs after use.
-  No snippets live on `media`, so no VM depends on it to start.
+  Backups (`vzdump` to Proxmox Backup Server) are unaffected. No snippets live on `media`, so no VM needs it to start.
+- **A VM with an ISO from `media` in its CD-ROM drive**: starting or migrating it hangs until the NAS answers
+  (hard mount). Eject installation ISOs after use.
 - **Installations wait**: creating a VM from `media:import`, a container from `media:vztmpl` or booting an ISO fails
   with the module's message (OpenTofu) or the workflow's refusal (disposable VMs); there is no node-local fallback.
-  Plans of `pve-media` and of `home-assistant` stop at the precondition; the running Home Assistant VM is untouched.
-- **Processes touching `/mnt/pve/media` wait** (hard mount): `ls` or `df` on that path in a shell hangs until the NAS
-  answers; `pvestatd` checks the server before it reads the mount and marks `media` inactive (a question mark in the
-  interface) instead of hanging. Do not run `umount -f` while a guest uses an ISO from it.
-- Nothing needs to be done when the NAS returns.
+  Plans of `pve-media` stop at the precondition; a plan of `home-assistant` only warns for the existing VM (it stops
+  only when it would create the VM).
+- **Processes touching `/mnt/pve/media` wait** (hard mount): `ls` or `df` on that path hangs until the NAS answers.
+
+Unreachable only: `pvestatd` first checks that the NFS port answers, finds it closed and marks `media` inactive (a
+question mark on that storage); everything else stays green.
+
+Stalled only: the port answers, so `pvestatd` reads the mount, and its `statfs` blocks. `pvestatd` collects all
+status in one loop, so on **all five nodes** the node status turns grey in the web interface (every guest and
+storage with a question mark) although the guests run. A node **shutdown or reboot can hang** unmounting the hard
+mount. Collectors that read filesystem statistics can stall on `/mnt/pve/media`: the Alloy agent of the Proxmox hosts
+(`ansible/roles/alloy_agent`, `ansible/inventories/proxmox-hosts.yml`) skips NFS file systems and every mount under
+`/mnt/pve` (`fs_types_exclude`, `mount_points_exclude` in `templates/config.alloy.j2`, checked by
+`tests/pve-media.py`), so it is not affected; no other collector runs on the nodes from this repository.
+
+### Recovery (stalled NAS)
+
+1. Repair the NAS first: on TrueNAS, `zpool status backup-pool`; once the USB disk is back, `zpool clear backup-pool`.
+   When the NAS answers again, everything resumes by itself; nothing to do on the nodes.
+2. If it cannot be repaired soon (grey nodes, a reboot ahead): check that no VM has a `media` ISO attached
+   (`grep -l 'media:iso/' /etc/pve/qemu-server/*.conf` on one node: `/etc/pve` is cluster-wide; eject what it
+   lists if the VM can do without it). Then, as root on one node: `pvesm set media --disable 1`. Cluster-wide,
+   `pvestatd` and every Proxmox tool stop looking at the storage from then on.
+3. On each node (all five, since `pvestatd` is stuck on each; and before rebooting one): `umount -f -l /mnt/pve/media`.
+   `-f` aborts the pending NFS requests, which releases a `pvestatd` stuck in them; `-l` detaches the mount at once.
+   A process that stays stuck (state `D` in `ps`) is released only when the NAS answers or the node reboots. If the
+   node status is still grey a few minutes later: `systemctl restart pvestatd`.
+4. While disabled: no installation from `media` (the module reports it as not active), and the definition differs
+   from `media-storage.json`: `make media-audit` reports `disable: the storage is disabled`, and
+   `make pve-media-storage-plan` would show an update, refused by the policy. That is expected during the incident:
+   **never put `disable` into Git** to make the plan quiet.
+5. After repair, as root: `pvesm set media --delete disable` (Proxmox mounts it again on each node); `make media-audit`
+   prints `Definition (media-storage.json): matches` again. Record the incident in the task or an investigation.
 
 ## Failure domain
 
@@ -317,11 +351,21 @@ Merging part 1 changes no consumer: nothing installs from `media` yet.
 4. As root on `pve-management`: the `pvesm add` line. It prints nothing and exits 0. Then the five check lines:
    each prints `media nfs active …`, the NFS source with `vers=4.2,hard,timeo=600,retrans=2` among the options, and
    the three directories.
-5. Steady grant (Privileges): `pveum role add MediaDownload …`, `pveum acl modify /storage/media …`; the two
+5. Before any grant, as root:
+   - `pveum user token list tofu@pve` lists the user's tokens with their `privsep`. The temporary grant goes to the
+     user `tofu@pve` and the token `mgmt` (with privilege separation a token gets the intersection of both), so every
+     other `tofu@pve` token with `privsep` 0 also holds `Datastore.Allocate` on `/storage/media` during the window. If
+     such a token exists: **stop**; the operator decides (remove or expire it for the window, or grant differently).
+   - `pvesh get /access/permissions --path /storage/media --userid 'tofu@pve!mgmt'`: if `Datastore.Allocate` already
+     appears (inherited from an ACL on `/` or `/storage` with propagate; `pveum acl list` shows which), **stop**: the
+     "a delete gets 403" safeguard rests on its absence. The operator removes or narrows that ACL first.
+
+   Steady grant (Privileges): `pveum role add MediaDownload …`, `pveum acl modify /storage/media …`; the two
    `pvesh get /access/permissions` lines show `Datastore.Audit` 1, `Datastore.AllocateTemplate` 1, no
    `Datastore.Allocate`, and `Sys.AccessNetwork` 1 on `/nodes/pve-management`.
 6. `cp terraform/stacks/pve-media-storage/terraform.tfvars.example terraform/stacks/pve-media-storage/terraform.tfvars`;
-   temporary grant (`pveum acl modify /storage/media --roles PVEDatastoreAdmin …`).
+   temporary grant (`pveum acl modify /storage/media --roles PVEDatastoreAdmin …`). **From here to step 9 nothing else
+   runs with that token**: no `pve-media` plan or apply, no other root, no audit; only steps 7 and 8.
 7. `‹cred› make pve-media-storage-import ‹env› PVE_MEDIA_STORAGE_GRANT=temporary` prints
    `proxmox_storage_nfs.media: Importing from ID "media"...` and `Import successful!`.
 8. `‹cred› make pve-media-storage-plan ‹env› PVE_MEDIA_STORAGE_GRANT=temporary` prints `No changes. Your
@@ -340,6 +384,10 @@ Merging part 1 changes no consumer: nothing installs from `media` yet.
     last is `Nothing was copied, moved or deleted.` Record the summary line in TASK-067.
 
 ### Part 2: consumers (branch `task-067-part2`, after part 1's step 13)
+
+Part 2 follows part 1 promptly: in between, `make home-assistant-image` writes only to `media` while the
+home-assistant root still names `local:import/haos_ova-…` (harmless for the existing VM, whose image is ignored; a
+recreation in that window would not find its image on `local`).
 
 14. Merge part 2 (the home-assistant root, the disposable-VM root and workflow; `scripts/haos-image.sh` is already in
     part 1: it refuses until `media` is active); `make home-assistant-check` prints

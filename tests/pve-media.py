@@ -13,8 +13,9 @@ import copy
 import importlib.util
 import io
 import json
-import re
 import os
+import re
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -120,6 +121,60 @@ def test_retired_record():
     example = (ROOT / "terraform/stacks/pve-media/terraform.tfvars.example").read_text()
     for entry in record["retired"]:
         assert f"{entry['key']} =" not in example, f"retired key {entry['key']} is still in the example"
+
+
+EXAMPLE_TEST = """mock_provider "proxmox" {}
+variables {
+  media_observed = [{ id = "media", active = true, shared = true, content_types = ["iso", "vztmpl", "import"] }]
+}
+run "the_example_plans" {
+  command = plan
+  assert {
+    condition     = length(proxmox_download_file.image) >= 1 && alltrue([for k, f in proxmox_download_file.image : f.datastore_id == "media"])
+    error_message = "The example holds at least one image, downloaded into media."
+  }
+}
+"""
+
+
+def test_tfvars_example_is_complete():
+    """The checklist copies the example as the first terraform.tfvars: it must carry the endpoint and real images,
+    and satisfy every validation of the root (planned against a mocked provider, the example as terraform.tfvars)."""
+    example = (ROOT / "terraform/stacks/pve-media/terraform.tfvars.example").read_text()
+    assert re.search(r'^proxmox_endpoint\s*=\s*"https://192\.168\.0\.10:8006/"', example, flags=re.M), "endpoint"
+    checksums = re.findall(r'checksum\s*=\s*"([0-9a-f]+)"', example)
+    assert len(checksums) >= 1 and all(len(c) == 128 for c in checksums), "at least one image, each with its sha512"
+    assert len(re.findall(r'checksum_algorithm\s*=\s*"sha512"', example)) == len(checksums)
+    tofu = shutil.which("tofu")
+    assert tofu, "tofu is needed to check the example against the root's validations"
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp)
+        for part in ("terraform/stacks/pve-media", "terraform/modules/media-datastore"):
+            shutil.copytree(ROOT / part, tree / part, ignore=shutil.ignore_patterns(".terraform", "terraform.tfvars", "*.tfstate*", "*.tfplan"))
+        root = tree / "terraform/stacks/pve-media"
+        shutil.rmtree(root / "tests")
+        (root / "tests").mkdir()
+        (root / "tests/example.tftest.hcl").write_text(EXAMPLE_TEST)
+        (root / "terraform.tfvars").write_text(example)
+        env = {**os.environ, "TF_DATA_DIR": str(tree / "data"), "TF_IN_AUTOMATION": "1"}
+        init = subprocess.run([tofu, f"-chdir={root}", "init", "-backend=false", "-input=false", "-lockfile=readonly", "-no-color"],
+                              env=env, capture_output=True, text=True)
+        assert init.returncode == 0, init.stderr
+        result = subprocess.run([tofu, f"-chdir={root}", "test", "-no-color"], env=env, capture_output=True, text=True)
+        assert result.returncode == 0 and "1 passed, 0 failed" in result.stdout, result.stdout + result.stderr
+
+
+def test_host_metrics_skip_the_media_mount():
+    """A stalled NAS must not stall the hosts' collector: the filesystem collector never stats an NFS mount or a
+    Proxmox storage mount (node_exporter filters by type and mount point before statfs)."""
+    template = (ROOT / "ansible/roles/alloy_agent/templates/config.alloy.j2").read_text()
+    block = template.split("filesystem {", 1)[1].split("}", 1)[0]
+    types = re.search(r'fs_types_exclude\s*=\s*"([^"]+)"', block).group(1)
+    points = re.search(r'mount_points_exclude\s*=\s*"([^"]+)"', block).group(1)
+    assert re.search(types, "nfs") and re.search(types, "nfs4") and not re.search(types, "ext4")
+    assert re.search(points, "/mnt/pve/media") and re.search(points, "/mnt/pve") and not re.search(points, "/")
+    assert not re.search(points, "/var/lib/vz") and not re.search(points, "/mnt/data")
+    assert "filesystem" in yaml.safe_load((ROOT / "ansible/roles/alloy_agent/defaults/main.yml").read_text())["alloy_agent_collectors"]
 
 
 def target(makefile, name):

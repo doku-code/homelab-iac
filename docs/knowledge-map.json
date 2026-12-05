@@ -2526,6 +2526,10 @@
         {
           "from": "TASK-063",
           "field": "related"
+        },
+        {
+          "from": "TASK-087",
+          "field": "related_decisions"
         }
       ]
     },
@@ -3961,7 +3965,8 @@
         "session-recovery",
         "intake",
         "worker-broker",
-        "messages"
+        "messages",
+        "merge-gate"
       ],
       "applies_to": [],
       "source_paths": [
@@ -3973,7 +3978,12 @@
         "scripts/program-board.py",
         "scripts/plane-board.py",
         "scripts/plane-task.py",
-        "scripts/plane_broker.py"
+        "scripts/plane_broker.py",
+        "scripts/lead-integrate.sh",
+        "scripts/merge-gate.sh",
+        "scripts/merge-gate-steps.py",
+        "scripts/install-hooks.sh",
+        ".githooks/pre-push"
       ],
       "last_verified": "2026-12-04",
       "review_after": null,
@@ -4000,6 +4010,7 @@
         "Program backlog",
         "Assigning work",
         "Message loop",
+        "Integrating a change",
         "Session recovery",
         "Security boundaries",
         "Harness compatibility"
@@ -4010,6 +4021,7 @@
           "TASK-047",
           "TASK-048",
           "TASK-056",
+          "TASK-064",
           "GUIDE-handoff",
           "GUIDE-plane",
           "GUIDE-agent-worker-rules",
@@ -4026,7 +4038,12 @@
           "scripts/program-board.py",
           "scripts/plane-board.py",
           "scripts/plane-task.py",
-          "scripts/plane_broker.py"
+          "scripts/plane_broker.py",
+          "scripts/lead-integrate.sh",
+          "scripts/merge-gate.sh",
+          "scripts/merge-gate-steps.py",
+          "scripts/install-hooks.sh",
+          ".githooks/pre-push"
         ]
       },
       "backrefs": [
@@ -5249,6 +5266,7 @@
         "Live roots: migration notes for the lead",
         "Consolidating node-local copies",
         "When the NAS is down",
+        "Recovery (stalled NAS)",
         "Failure domain",
         "Deployment checklist for the lead (two parts)",
         "Part 1: storage, roots, module, audit, policy, targets, docs (branch `task-067-part1`)",
@@ -7346,6 +7364,14 @@
         {
           "from": "TASK-062",
           "field": "milestone"
+        },
+        {
+          "from": "TASK-087",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-088",
+          "field": "milestone"
         }
       ]
     },
@@ -7885,6 +7911,7 @@
         "Usage example",
         "Known limitations",
         "Proxmox privileges",
+        "Unverified until the live run (record the outcome here)",
         "Verification",
         "Sources"
       ],
@@ -7902,6 +7929,50 @@
           "field": "related"
         }
       ]
+    },
+    {
+      "id": "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
+      "title": "Forgejo 17.0.1: which workflow files Actions reads",
+      "summary": "Forgejo runs every *.yml/*.yaml found recursively in the first existing of .forgejo/workflows, .gitea/workflows, .github/workflows; IsWorkflow matches by plain path prefix",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "api-reference",
+      "status": "current",
+      "path": "docs/reference/external/forgejo-17-0-1-which-workflow-files-actions-reads.md",
+      "tags": [
+        "reference",
+        "external",
+        "forgejo",
+        "ci"
+      ],
+      "component": null,
+      "technology": "Forgejo Actions (workflow discovery)",
+      "priority": null,
+      "milestone": null,
+      "source": "https://codeberg.org/forgejo/forgejo/src/tag/v17.0.1/modules/actions/workflows.go",
+      "version": "Forgejo 17.0.1+gitea-1.22.0",
+      "headings": [
+        "Forgejo 17.0.1: which workflow files Actions reads",
+        "Purpose",
+        "Endpoint or function",
+        "Parameters",
+        "Request",
+        "Response",
+        "Usage example",
+        "Known limitations",
+        "Verification"
+      ],
+      "relations": {
+        "related_tasks": [
+          "TASK-064"
+        ]
+      },
+      "backrefs": []
     },
     {
       "id": "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
@@ -10416,6 +10487,10 @@
         {
           "from": "TASK-035",
           "field": "related"
+        },
+        {
+          "from": "TASK-088",
+          "field": "depends_on"
         }
       ]
     },
@@ -10804,6 +10879,10 @@
         {
           "from": "M010",
           "field": "related_tasks"
+        },
+        {
+          "from": "TASK-088",
+          "field": "related"
         }
       ]
     },
@@ -12340,6 +12419,10 @@
         {
           "from": "TASK-063",
           "field": "related"
+        },
+        {
+          "from": "TASK-087",
+          "field": "depends_on"
         }
       ]
     },
@@ -12807,7 +12890,15 @@
       },
       "backrefs": [
         {
+          "from": "GUIDE-engineering-orchestration",
+          "field": "related"
+        },
+        {
           "from": "M016",
+          "field": "related_tasks"
+        },
+        {
+          "from": "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
           "field": "related_tasks"
         }
       ]
@@ -13242,6 +13333,10 @@
         {
           "from": "TASK-074",
           "field": "depends_on"
+        },
+        {
+          "from": "TASK-088",
+          "field": "related"
         }
       ]
     },
@@ -14124,11 +14219,112 @@
         ]
       },
       "backrefs": []
+    },
+    {
+      "id": "TASK-087",
+      "title": "Self-contained Plane work items and the documentation ownership model (Plane, Git and Forgejo, Wiki.js)",
+      "summary": "Plane work items carry the full task content (goal, scope, acceptance, verification, evidence, decisions) with immutable source links; ADR-022 records who owns what; durable exports and Plane backup",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-087-self-contained-plane-work-items-and-the-documentation-owners.md",
+      "tags": [],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M017",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Self-contained Plane work items and the documentation ownership model (Plane, Git and Forgejo, Wiki.js)",
+        "Goal",
+        "Scope",
+        "Acceptance criteria",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related_decisions": [
+          "ADR-022"
+        ],
+        "depends_on": [
+          "TASK-056"
+        ],
+        "milestone": [
+          "M017"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "TASK-088",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "TASK-088",
+      "title": "Wiki.js as the DokuLab documentation portal: domain navigation, provenance, several repositories, publication checks",
+      "summary": "The existing one-way publication (CI export, branch wiki, pull-only Git storage) gains domain navigation, source revision on every page, pages from the SDK repositories, failure detection and a backup requirement",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-088-wiki-js-as-the-dokulab-documentation-portal-domain-navigatio.md",
+      "tags": [],
+      "component": null,
+      "technology": null,
+      "priority": "medium",
+      "milestone": "M017",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Wiki.js as the DokuLab documentation portal: domain navigation, provenance, several repositories, publication checks",
+        "Goal",
+        "What exists (inspected read-only on 2026-12-05)",
+        "Scope",
+        "Acceptance criteria",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "TASK-035",
+          "TASK-070",
+          "TASK-087"
+        ],
+        "depends_on": [
+          "TASK-029"
+        ],
+        "milestone": [
+          "M017"
+        ]
+      },
+      "backrefs": []
     }
   ],
   "by_type": {
     "api-reference": [
       "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
+      "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
       "REF-garage-v2-admin-api",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
@@ -14324,7 +14520,9 @@
       "TASK-083",
       "TASK-084",
       "TASK-085",
-      "TASK-086"
+      "TASK-086",
+      "TASK-087",
+      "TASK-088"
     ]
   },
   "by_tag": {
@@ -14427,6 +14625,7 @@
       "ADR-014",
       "GUIDE-map-ci-cd",
       "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
+      "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
       "TASK-014",
       "TASK-033"
@@ -14540,6 +14739,7 @@
     ],
     "external": [
       "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
+      "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
       "REF-garage-v2-admin-api",
       "REF-helm-charts-bundled-data-services",
@@ -14555,6 +14755,7 @@
       "ADR-021",
       "ARCH-dokulab-program",
       "GUIDE-map-ci-cd",
+      "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
       "TASK-014"
     ],
@@ -14982,6 +15183,7 @@
     "reference": [
       "DOC-infrastructure-inventory",
       "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
+      "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
       "REF-garage-v2-admin-api",
       "REF-helm-charts-bundled-data-services",
