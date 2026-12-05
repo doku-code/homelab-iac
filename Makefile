@@ -2754,8 +2754,9 @@ plane-objects-mirror-files:
 # OpenProject Community Edition (TASK-092): project and work management on k3s (services/openproject), official chart
 # `openproject`, shared PostgreSQL, attachments on Garage, the chart's memcached. Installed and kept in sync by Argo CD
 # (services/argocd/apps/openproject.yaml pins the chart). Local accounts only: single sign-on is an Enterprise feature
-# of OpenProject (exception to ADR-017, docs/guides/openproject.md). Order of a first installation (the guide's live
-# checklist): openproject-secrets-init, postgresql-configure, garage-buckets-apply, openproject-deploy.
+# of OpenProject (exception to ADR-017, docs/guides/openproject.md). Order of a first installation (the guide's
+# "Deployment"): openproject-check, openproject-secrets-init, postgresql-configure, garage-buckets-apply, dns-apply,
+# argocd-access, openproject-deploy; then homepage-deploy, observability-agents (probe), observability-configure (alerts).
 # ─────────────────────────────────────────────
 
 OPENPROJECT_CHART_VERSION := 15.0.0

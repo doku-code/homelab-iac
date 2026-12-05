@@ -281,6 +281,13 @@ def make_targets():
     assert "secret" not in status.lower() and " delete " not in status and " apply " not in status, "read-only"
     assert "/health_checks/default" in status and "/mcp" in status
     assert "tests/openproject.py" in recipe("openproject-check")
+    order = re.search(r"Order of a first installation.*?: (.*?)\.\n# ─", (ROOT / "Makefile").read_text(), re.S).group(1)
+    named = re.findall(r"[a-z]+(?:-[a-z]+)+", order)
+    assert named[:7] == ["openproject-check", "openproject-secrets-init", "postgresql-configure", "garage-buckets-apply", "dns-apply",
+                         "argocd-access", "openproject-deploy"], named
+    guide = (ROOT / "docs/guides/openproject.md").read_text()
+    steps = guide[guide.index("## Deployment"):guide.index("## Live checklist")]
+    assert [steps.index(f"make {t}") for t in named[:7]] == sorted(steps.index(f"make {t}") for t in named[:7]), "the guide's order"
     assert recipe("openproject-render").strip() == "$(VENV)/bin/python tests/openproject.py --write-fixture", "only helm template: no cluster"
     inputs = re.search(r"^OPENPROJECT_SECRET_INPUTS := ((?:.*\\\n)*.*)$", (ROOT / "Makefile").read_text(), re.M).group(1)
     assert set(inputs.replace("\\", " ").split()) == set(SYNTHETIC), inputs
