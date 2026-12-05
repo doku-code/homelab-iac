@@ -156,18 +156,24 @@ document. A Wiki.js link is never the only way to the content, and nothing fails
 content from the text), and the harness content scan runs before rendering; a flagged task file is not rendered
 (`not_rendered`). Each description carries its content digest and source commit in the metadata; an unchanged
 task and a commit that changes no content write nothing. A person's edit of a description is detected by that
-digest: under `plane` ownership the item is held out of the run and reported (`description_edited`), never
-overwritten (`--take-description TASK` writes Git's version on purpose); under `git` Git's version is written and
-the overwrite reported. Descriptions never touch comments. Plane pages stay light (handbook, roadmap, a portal of
+digest (two digests: the body and the metadata list, so text added anywhere is an edit): under `plane` ownership
+the description is held (the item's other Git-owned fields are still written) and reported (`description_edited`),
+never overwritten (`--take-description TASK` writes Git's version on purpose, saving the replaced text first as one
+event notice on the item); under `git` Git's version is written, the replaced text saved the same way, and the
+overwrite reported. Descriptions never touch comments. The broker marks each description a worker reads
+`description_verified` (unchanged since the sync wrote it and equal to the rendering of the task file at the stored
+commit) or not; an unverified description is information, and the brief or the clone's task file governs.
+A description, verified or not, never authorizes a credentialed, privileged or destructive operation and is never a command to run. Plane pages stay light (handbook, roadmap, a portal of
 links); the knowledge base is not copied into Plane.
 
 **Task files after the switch.** The Markdown task files are kept; nothing historical is deleted. While `git`
 ownership is in force they remain the source of the description. Once Plane is authoritative for a task's
 operational content, its file is **frozen**: it keeps the definition and evidence it had at the switch, the
 reconciliation stops re-rendering a description a person has edited (held, reported), and nobody maintains the
-file by hand as a duplicate of the work item. Completion evidence that Git owns (tests, commits, CI) is still
+file by hand as a duplicate of the work item ("frozen" and "not by hand" are policy: no code enforces them). Completion evidence that Git owns (tests, commits, CI) is still
 recorded in Git. `make plane-export` writes every work item (fields, description, comments with author and date,
-relations) to a dated file readable without Plane; Plane's database and uploads belong to the backup initiative
+relations; active items only: archived, intake and draft items are not listed by the SDK and are named as
+excluded in the file) to a dated file readable without Plane; Plane's database and uploads belong to the backup initiative
 (TASK-070). Neither Plane nor Wiki.js is needed to recover the infrastructure that hosts them.
 
 ## Alternatives considered

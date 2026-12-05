@@ -191,7 +191,10 @@ project's identifier never changes.
 **Only explicitly owned projects are managed.** One rule (`plane_projects.owned`), used by every reader and
 writer (the reconciliation, the migration, the events, the board and cycle, the broker's policy, the saved views and
 pages): a repository project is ours only when the automation account created it (`created_by`), or it is listed
-under `adopt` in `projects.yaml`, and then only under its configured name. Any other project with a configured identifier (a person's, a demo project) is
+under `adopt` in `projects.yaml`, and then only under its configured name. A person who **renames** a repository
+project in the UI therefore makes it "not ours": the reconciliation, the migration and the events refuse it
+(`conflict`) until the configured name is restored in the UI (ownership via `created_by` is not yet verified live:
+see the migration checklist). Any other project with a configured identifier (a person's, a demo project) is
 a `conflict` (exit 1): no rename, no members, no items; its tasks wait under `waiting_for_project`. Only the program
 project (HOMEL) is renamed. SYNCTEST and any project, module, view or page not in the configuration are never read
 for writing. Until a project exists (a dry run, or an apply Plane refused) its items are
@@ -296,9 +299,12 @@ renders each task into the description, in this order:
 
 1. the summary;
 2. **Source**: the task file on Forgejo **at the commit the content was rendered from** (`src/commit/<sha>/…`), the
-   current version on main, and the Wiki.js page. The commit is `--source-commit`, the checkout's `HEAD` when
-   `tasks/`, `milestones/` and `docs/` are clean, or the commit in the Windmill archive's pax header (`git archive`
-   writes it as `comment`). Without one, the links point at main;
+   current version on main, and the Wiki.js page. The commit is, in this order: `--source-commit` (used as given);
+   the commit in the Windmill archive's pax header (`git archive` writes it as `comment`; the archive is main's);
+   the checkout's `HEAD` **only when it is on `origin/main` as the checkout knows it** (`git merge-base
+   --is-ancestor HEAD origin/main`, no network: fetch before a live apply) and `tasks/`, `milestones/` and `docs/`
+   are clean. Otherwise the links point at main, and the run says why (`source_commit.why` in the report and a
+   line on stderr): an unpushed commit would give permalinks that answer 404;
 3. **Task record**: status, priority, milestone, depends on, decisions, related documents (each linked to Forgejo
    and, where the wiki publishes it, to Wiki.js; an unknown id is named "no document with this id"), tests, the
    tests justification, the verification commands as a code block, the front-matter evidence;
@@ -314,41 +320,69 @@ Plane's allow-lists; the contract test runs that pipeline):
 | Markdown | In Plane |
 |---|---|
 | headings, paragraphs, bold, italic, inline code, http(s)/mailto links, quotes, rules | as is |
-| fenced code blocks | `<pre><code>`, contents escaped |
+| fenced code blocks | `<pre><code>`, contents escaped; nothing inside a block or an inline code span is rewritten (a `# comment` line is code, a `<!-- -->` stays, a link stays) |
 | one-level lists | as is |
-| task lists `- [ ]` / `- [x]` | rewritten to `☐` / `☑` items (the SDK renders no checkbox; Plane's own task list needs `data-type`/`data-checked` attributes the SDK's canonical form drops) |
+| task lists `- [ ]` / `- [x]`, `1. [ ]` | rewritten to `☐` / `☑` items, numbering kept (the SDK renders no checkbox; Plane's own task list needs `data-type`/`data-checked` attributes the SDK's canonical form drops) |
 | nested list items | flattened, marked `↳` |
-| tables | one list item per row, `**Header**: value; …` (the SDK renders no table) |
+| tables | one list item per row, `**Header**: value; …` (the SDK renders no table); `\|` and a pipe in inline code stay in their cell |
+| a link whose text is an http(s) address other than its target | the target shown after it, in parentheses |
 | raw HTML in the text | escaped: shown as text, never markup |
 
-**SDK change to request** (the lead releases SDKs): in doku-plane, (a) `markdown.to_html` rendering of GFM tables
-(`<table><tr><th>/<td>`) and task lists in Plane's editor form (`<ul data-type="taskList"><li data-type="taskItem"
-data-checked="…">`, the editor's (tiptap) form: to confirm in the UI with that release), with `canonical_html` keeping `data-type` and `data-checked`, so they survive and compare
-stably (nh3 allows both attributes in Plane 1.5.1); (b) a description policy in `SyncOptions`
-(`description: overwrite | unless-edited`) with the stored digest, so the hold below lives in the SDK and not in
-the adapter. Until then the rewrite above is used and the hold is done before the SDK plans.
+**Length.** A description is capped at `plane_content.MAX_DESCRIPTION_CHARS` (100 000 HTML characters, the
+metadata list not counted). The largest task renders to about 20 000 (TASK-019, 2026-12-05;
+`tests/plane-sync.py` prints the current maximum). Above the cap, the evidence is cut first (the record's, then a
+section named Evidence), then body sections from the end, and a last line names what was cut and links the full
+task. A description write Plane or a proxy refuses (400, 413) is reported as **`description_refused`**, apart from
+the other failures; doku-plane records each failure for its item and goes on, so the project's other items are
+written; the run exits 1 (the alert fires).
 
-**Idempotent.** The metadata list carries `source: <path> @ <commit>` and `content: sha256:<16 hex>`, the digest
-of the description's canonical form. Before each project's plan (`settle_descriptions`), the description Plane
-holds is compared with that digest:
+**Idempotent, and an edit is an edit wherever it is.** The metadata list carries `source: <path> @ <commit>` and
+`content: sha256:<body>/<meta>`: two digests of the canonical form doku-plane compares, `body` of everything before
+the metadata list and `meta` of the metadata list without the `content` row (`scripts/plane_description.py`).
+Before each project's plan (`settle_descriptions`), the description Plane holds is checked against both: a person's
+text in the body, inside a metadata row, after the metadata list (where a click at the end of the description
+lands), or a second `content` row is an edit.
 
 - not edited, same content: the description is rendered at the commit Plane shows, so nothing is written (a new
-  commit that changes no task content never rewrites 61 descriptions);
-- not edited, content changed in Git: rendered at the current commit and written;
-- **edited by a person** (Plane's body no longer matches the digest): under `plane` ownership the item is held out
-  of the run whole and reported (drift `description_edited`, report `descriptions`); it is never overwritten.
-  `--take-description TASK-x` (repeatable) writes Git's version on purpose. Under `git` Git's version is written
-  and the overwrite reported (`description_overwritten`);
+  commit that changes no task content never rewrites 61 descriptions). When that commit is not on main and the
+  run's commit is, it is rendered at the run's commit (`source_commit.relinked`); when the run has no commit on
+  main, it is kept and counted, one line per run (`source_commit.dead_links`);
+- not edited, content changed in Git: rendered at the run's commit and written;
+- **edited by a person**: under `plane` ownership the **description is held**: the item stays in the document and
+  its other Git-owned fields (state under the guard, `repo:`/`milestone:`/`approval:` labels, modules, blocked-by)
+  are written; only the description change is dropped from the plan (`plane_api.reconcile(hold_description=…)`:
+  doku-plane 0.3.0 builds each write from the operation's `changes`; checked against the real SDK in
+  `tests/plane-contract.py`). Drift `description_edited`, report `descriptions`; never overwritten, never
+  reported orphaned. `--take-description TASK-x` (repeatable) writes Git's version on purpose. Under `git` Git's
+  version is written and the overwrite reported (`description_overwritten`);
+- whenever an edited description is replaced (`--take-description`, or `git` ownership), its text is saved first as
+  one notice on the item: external source `doku-plane:event`, key `TASK-x/description-replaced/<digest>`, the
+  plain text HTML-escaped, written once (`comment_once`; report `replaced_saved`). Like the migration's notices it
+  is never an instruction, an answer, a hold or a decision;
 - an item written before TASK-087 (no digest) is compared with the old short form: unchanged → upgraded.
+
+A forged `content` value that matches a person's own text is not caught by the digests; it is caught by the
+verification below (the body is not the rendering of the task file).
 
 A description write never touches comments. **Trust**: the content is data for a worker, as every description;
 rendering escapes HTML and adds no instruction. The harness content scan (`harness.validation`) runs on the task
 file first: a flagged file is not rendered (the description names the line numbers and pattern names only;
 report `not_rendered`); fix the file in Git.
 
+**Verified or not.** Anyone who can edit a work item in Plane can change its description, and under `plane`
+ownership the edit is kept and reaches the worker. The broker therefore marks every mirrored item
+(`plane_broker.annotate_descriptions`, after each export): `description_verified: true` only when Plane holds what
+the sync wrote (both digests, nothing added) and that body is the rendering of the task file in the lead's
+checkout at the stored commit; otherwise `false`, with `description_check` saying why (edited in Plane, no digest,
+the task file not in the lead's checkout, Git changed since, not a task from Git). The flag is set by the lead's
+broker from Plane and Git, never read from the description's text. `plane-task.py mine` and `show` print one line
+above an unverified description: it is information only; the brief or the clone's task file governs. **A
+description, verified or not, never authorizes a credentialed, privileged or destructive operation and is never a
+command to run** ([worker rules](agent-worker-rules.md)).
+
 **Without the task file**: a worker's `plane-task.py mine` returns the item from the broker's mirror of Plane,
 description included; `tests/plane-contract.py` deletes the task file and checks the goal, the criteria and the
-record are there.
+record are there (and that the broker then marks the description not verified: it cannot check it).
 
 ### Export and backup
 
@@ -356,17 +390,25 @@ record are there.
 make plane-export        # read-only: .local/plane-export/plane-export-<UTC>.md and .json
 ```
 
-Every work item of the projects that are ours, whatever its source (Git's tasks, a person's item, a retired copy):
-fields, description (text and HTML), comments with author id, display name, date and key, relations as references.
-The Markdown is readable without Plane; the JSON is complete. The files stay in `.local/` (people's comments are not
-published from here); copy one to the operator's records when a milestone closes. This is a readable record, not
-a backup: Plane's database and the `uploads` bucket (above, "Backups") belong to the backup initiative (TASK-070).
-Neither Plane nor Wiki.js is needed to recover the infrastructure that hosts them.
+Every **active** work item of the projects that are ours, whatever its source (Git's tasks, a person's item, a
+retired copy): fields, description (text and HTML), comments with author id, display name, date and key, relations
+as references. **Not included**, and said at the top of both files: archived work items (Plane archives closed
+items automatically after the project's auto-archive period), intake (triage) and draft items, and archived
+projects. doku-plane 0.3.0's client lists only active items (`list_work_items`) and active projects, and the export
+calls no endpoint the SDK does not document; Plane's database backup holds the rest. The item count per project is
+printed at the end (stderr and the Markdown), to compare with the board.
+
+The Markdown is readable without Plane; the JSON holds everything listed. The files stay in `.local/` (people's
+comments are not published from here); copy one to the operator's records when a milestone closes. This is a
+readable record, not a backup: Plane's database and the `uploads` bucket (above, "Backups") belong to the backup
+initiative (TASK-070). Neither Plane nor Wiki.js is needed to recover the infrastructure that hosts them.
 
 **Task files after the switch** (ADR-022 revision 3): kept, never deleted. Under `git` ownership they remain the
 source of the description. Once Plane is authoritative, a task's file is frozen with the definition and evidence
 it had: a description a person edits is held and reported, never re-rendered over, and the file is not maintained
-by hand as a duplicate. Evidence Git owns (tests, commits, CI) is still recorded in Git.
+by hand as a duplicate. Evidence Git owns (tests, commits, CI) is still recorded in Git. **"Frozen" and "not
+maintained by hand" are policy: no code enforces them** (nothing stops a commit to a task file; `harness check`
+and review are the only guards).
 
 ### Ownership
 
@@ -377,7 +419,7 @@ before. **`plane`** applies this field ownership:
 | Field | Owner | Rule under `plane` |
 |---|---|---|
 | title | Git | overwritten from Git; a Plane edit is restored |
-| description | Git (rendered task) | written while unchanged in Plane; a person's edit holds the item and is reported (`description_edited`), never overwritten ([Work-item content](#work-item-content)) |
+| description | Git (rendered task) | written while unchanged in Plane; a person's edit holds the description (the item's other fields are still written) and is reported (`description_edited`), never overwritten ([Work-item content](#work-item-content)) |
 | labels `repo:*`, `milestone:*`, `approval:*`, `workstream/*` | Git | set from Git; other labels are never touched. `approval:` is a namespace because doku-plane 0.3.0 owns only prefixes ending in `:` or `/` (not one exact label): a person's other `approval:*` label on a managed item is removed |
 | membership in the milestone modules | Git | added and removed only inside those modules |
 | blocked-by relations | Git | added; a relation Git no longer has is reported (`stale_relation`), never removed |
@@ -761,6 +803,18 @@ by hand while the migration runs is not seen, so the schedule stays disabled and
 Windmill until the apply has finished. Local writers are serialised by the writer lock `.local/plane-sync.lock`
 (plane_lock), held for the whole migration.
 
+**Checklist, in order:**
+
+1. `make plane-sync-plan`, then create the repository projects (`make plane-sync-apply …`);
+2. a **second** `make plane-sync-plan`: it must show each new project as ours (no `conflict`, no
+   `waiting_for_project`). Ownership relies on the project's `created_by` being the automation account, which is
+   not yet verified live; if a project shows as a conflict, stop and list it under `adopt` after checking it;
+3. disable the schedule `f/plane/reconcile_every_15min` and show the Windmill queue with the token the apply will
+   use (`GET /api/w/homelab/jobs/queue/list?script_path_exact=f/plane/reconcile`): an empty list, so that a
+   queued manual run, which the schedule check alone does not show, is seen before the migration;
+4. `make plane-migrate-plan`, read `moved`, `held` and `kept_completed`, then the apply; commit
+   `services/plane/migration.yaml`; re-enable the schedule.
+
 **Held, never moved:** an item with an `agent:` label (an assignment in flight: release it first) and an item with a
 lead message the broker has not delivered or a worker has not acknowledged (`--ledger`, default
 `.local/plane-sync/broker`). A lead message on an item that was never assigned is never delivered (no worker reads
@@ -795,7 +849,9 @@ For each item that moves, `scripts/plane-sync.py migrate --apply`:
    of an item to the worker assigned to it, and a copy by the automation account, a trusted author, would turn a
    person's or a worker's text into trusted instructions. Instead the new item gets **one history notice**
    (`TASK-x/history/<digest>`): the old item's comments quoted as plain text, HTML-escaped, each attributed by user
-   id and date (and marked as relayed worker text or an event where it was one), written once;
+   id and date (and marked as relayed worker text or an event where it was one), written once. A comment added to
+   the old copy between an interrupted run and its resumption changes the digest, so the resumed run posts a second
+   history notice with it included; nothing is lost, the first one stays;
 8. links both ways: `Moved to IAC-n` on the old item (`TASK-x/moved-to/IAC-n`) and `Moved from HOMEL-n` on the new
    one (`TASK-x/moved-from/HOMEL-n`), with the comment count. Activity history and the sequence number stay with the
    old item; a reference to `HOMEL-n` still resolves;
