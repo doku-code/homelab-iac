@@ -71,7 +71,7 @@ Git is the history; milestones and tasks record why and with what evidence. Prog
 | TASK-080 | [Workflow architecture: parallel jobs, superseded runs, merge-gate evidence reuse, reusable conventions for repositories](../../tasks/TASK-080-workflow-architecture-parallel-jobs-superseded-runs-merge-ga.md) | planned | M024 | 2026-12-04 |
 | TASK-081 | [Runner observability: host metrics, Forgejo Actions queue and duration metrics, dashboard and alerts](../../tasks/TASK-081-runner-observability-host-metrics-forgejo-actions-queue-and.md) | planned | M024 | 2026-12-04 |
 | TASK-082 | [CI throughput verification: representative concurrent workloads against the baseline](../../tasks/TASK-082-ci-throughput-verification-representative-concurrent-workloa.md) | planned | M024 | 2026-12-04 |
-| TASK-083 | [Disposable VM: provisioning waits 15 minutes for a guest agent that Ansible installs later](../../tasks/TASK-083-disposable-vm-provisioning-waits-15-minutes-for-a-guest-agen.md) | planned | M019 | 2026-12-05 |
+| TASK-083 | [Disposable VM: provisioning waits 15 minutes for a guest agent that Ansible installs later](../../tasks/TASK-083-disposable-vm-provisioning-waits-15-minutes-for-a-guest-agen.md) | in-progress | M019 | 2026-12-05 |
 | TASK-084 | [Windmill form for the disposable VM workflow (same versioned entry point)](../../tasks/TASK-084-windmill-form-for-the-disposable-vm-workflow-same-versioned.md) | planned | M019 | 2026-12-05 |
 <!-- map:tasks:end -->
 

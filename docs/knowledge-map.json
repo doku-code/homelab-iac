@@ -1346,6 +1346,10 @@
           "field": "related"
         },
         {
+          "from": "TASK-068",
+          "field": "related"
+        },
+        {
           "from": "TASK-069",
           "field": "related"
         },
@@ -2382,6 +2386,10 @@
           "field": "related"
         },
         {
+          "from": "TASK-068",
+          "field": "related"
+        },
+        {
           "from": "TASK-069",
           "field": "related"
         },
@@ -2944,6 +2952,10 @@
         },
         {
           "from": "TASK-067",
+          "field": "related"
+        },
+        {
+          "from": "TASK-068",
           "field": "related"
         },
         {
@@ -7637,6 +7649,10 @@
         },
         {
           "from": "TASK-067",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-068",
           "field": "milestone"
         },
         {
@@ -12708,6 +12724,10 @@
         {
           "from": "TASK-067",
           "field": "depends_on"
+        },
+        {
+          "from": "TASK-068",
+          "field": "depends_on"
         }
       ]
     },
@@ -12818,6 +12838,84 @@
         {
           "from": "M023",
           "field": "related_tasks"
+        }
+      ]
+    },
+    {
+      "id": "TASK-068",
+      "title": "Garage on TrueNAS: s3.doku-lab.net, scoped buckets and keys, compatibility and negative-access tests",
+      "summary": "Garage from the TrueNAS catalog as code, data and metadata on backup-pool datasets, TLS endpoint s3.doku-lab.net, one bucket and key per consumer, proven by S3 and negative-access tests.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "completed",
+      "path": "tasks/TASK-068-garage-on-truenas-s3-doku-lab-net-scoped-buckets-and-keys-co.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M023",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Garage on TrueNAS: s3.doku-lab.net, scoped buckets and keys, compatibility and negative-access tests",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ADR-021",
+          "ADR-012"
+        ],
+        "depends_on": [
+          "TASK-065"
+        ],
+        "related_tests": [
+          "tests/garage.py",
+          "tests/truenas.py",
+          "tests/truenas-storage.py"
+        ],
+        "milestone": [
+          "M023"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ADR-023",
+          "field": "related_tasks"
+        },
+        {
+          "from": "GUIDE-garage",
+          "field": "related"
+        },
+        {
+          "from": "M023",
+          "field": "related_tasks"
+        },
+        {
+          "from": "REF-garage-v2-admin-api",
+          "field": "related_tasks"
+        },
+        {
+          "from": "TASK-070",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-071",
+          "field": "depends_on"
         }
       ]
     },
@@ -13996,6 +14094,7 @@
       "TASK-065",
       "TASK-066",
       "TASK-067",
+      "TASK-068",
       "TASK-069",
       "TASK-070",
       "TASK-071",
@@ -14591,6 +14690,7 @@
       "TASK-065",
       "TASK-066",
       "TASK-067",
+      "TASK-068",
       "TASK-069",
       "TASK-070",
       "TASK-071",
@@ -14821,36 +14921,5 @@
       "TASK-048"
     ]
   },
-  "broken_references": [
-    {
-      "from": "ADR-023",
-      "field": "related_tasks",
-      "target": "TASK-068"
-    },
-    {
-      "from": "GUIDE-garage",
-      "field": "related",
-      "target": "TASK-068"
-    },
-    {
-      "from": "REF-garage-v2-admin-api",
-      "field": "related_tasks",
-      "target": "TASK-068"
-    },
-    {
-      "from": "M023",
-      "field": "related_tasks",
-      "target": "TASK-068"
-    },
-    {
-      "from": "TASK-070",
-      "field": "depends_on",
-      "target": "TASK-068"
-    },
-    {
-      "from": "TASK-071",
-      "field": "depends_on",
-      "target": "TASK-068"
-    }
-  ]
+  "broken_references": []
 }
