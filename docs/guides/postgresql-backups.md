@@ -149,8 +149,11 @@ A failed run is a log alert (`services/observability/log-alerts.yml`, Loki's rul
 ([disposable VM](disposable-vm.md), lab-disp-01..04 on pve-lab; size `medium` for 16 GB of disk), never into the
 cluster:
 
-1. On the primary, read only: `pgbackrest info` (the newest good backup) and, in a read-only transaction, the marker row
-   written just before that backup began.
+1. On the primary, read only (`pgbackrest-run drill-expect`): `pgbackrest info` (the newest backup without errors) and,
+   in a read-only session, the marker row written just before that backup began. The scheduled run passes the row's id
+   to pgBackRest as the backup's annotation (`--annotation=marker=<id>`, shown by `info --output=json`), so the drill
+   finds the row by id; for a backup without one (taken by hand), the newest row written before the second after the
+   backup's start (pgBackRest's start time has whole seconds, the row is written milliseconds before it).
 2. On the VM: PostgreSQL 18 and pgBackRest of the members' versions, the repository with the **read-only key**
    (`doku-pg-backup-read`: the drill cannot write to or remove anything from the bucket), `restore --type=immediate
    --archive-mode=off` at the members' data path, started on a local socket only (no TCP listener, archiving off).
@@ -160,8 +163,10 @@ cluster:
 4. Always, pass or fail: PostgreSQL stopped, the data directory, the passphrase and the key removed from the VM;
    `make disposable-vm-down` removes the VM.
 
-**Point in time**: `POSTGRESQL_RESTORE_TARGET="2026-12-06 10:00:00+00"` restores to that time (`--type=time`) and
-expects the newest marker written before it: it proves WAL replay as well. Cost: nothing beyond the WAL archive the
+**Point in time**: `POSTGRESQL_RESTORE_TARGET="2026-12-06 10:00:00+00"` restores to that time (`--type=time`) from
+the newest backup without errors that ended before it, named with `--set` (pgBackRest alone would take the newest that
+ended before the target even with checksum errors), and expects the newest marker written up to it: it proves WAL replay
+as well. Cost: nothing beyond the WAL archive the
 backups already need, so it is in.
 
 Not built here (follow-ups in the [matrix's document](../architecture/backup-and-recovery.md#follow-up-tasks)): restoring

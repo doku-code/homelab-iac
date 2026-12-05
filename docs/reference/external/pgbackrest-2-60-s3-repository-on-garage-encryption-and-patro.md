@@ -48,14 +48,17 @@ gives the repository priority 100, so the role installs the exact version (`pgba
 |---|---|---|
 | `pgbackrest --stanza=doku-pg stanza-create` | creates the repository's stanza; on a later run checks it against the cluster | needs the local socket; idempotent; refuses a stanza of another system id [verified: command.html] |
 | `pgbackrest --stanza=doku-pg check` | forces a WAL switch and waits for the segment in the repository | proves archive_command end to end [verified: command.html] |
-| `pgbackrest --stanza=doku-pg --type=full\|diff backup` | a backup; a diff with no full in the repository becomes a full | `expire-auto` (default on) expires after a successful backup [verified: configuration.html] |
+| `pgbackrest --stanza=doku-pg --type=full\|diff --annotation=marker=<id> backup` | a backup; a diff with no full in the repository becomes a full | `expire-auto` (default on) expires after a successful backup [verified: configuration.html]; `annotation` is a hash option of `backup` (and `annotate`), repeatable `key=value`, "always appear[s] in the JSON output" of `info` as `annotation: {key: value}` [verified: source 2.60.1 `build/config.yaml`, `doc/xml/reference.xml`, `src/command/info/info.c`] |
 | `pgbackrest --stanza=doku-pg archive-push %p` | PostgreSQL's `archive_command` | with `archive-async=y` segments go through `spool-path` [verified: configuration.html] |
 | `pgbackrest --stanza=doku-pg --output=json info` | the repository: stanzas, backups, WAL range | `text` or `json` [verified: command.html] |
 | `pgbackrest --stanza=doku-pg restore` | restore into `pg1-path` | options below [verified: command.html] |
 
 Restore options the drill uses [verified: command.html]:
 
-- `--set=<label>`: the backup to restore (default the newest).
+- `--set=<label>`: the backup to restore (default the newest). Without it and with `--type=time`, pgBackRest takes the
+  newest backup whose stop time is before the target, searching newest to oldest, and does not skip a backup flagged
+  `error` [verified: source 2.60.1 `src/command/restore/select.c.inc`]: the drill always passes `--set`.
+- `timestamp.start`/`.stop` are whole seconds (`time_t`) [verified: source 2.60.1 `src/command/info/info.c`].
 - `--type=immediate`: recover only until the database is consistent (the end of that backup); `--type=time
   --target="<timestamp>"`: point in time.
 - `--target-action=promote`: open the database when the target is reached (with `hot_standby=on` it controls the action).
@@ -63,10 +66,18 @@ Restore options the drill uses [verified: command.html]:
   do some work but is not intended to become the new primary … not a good idea to push WAL from the cluster into the
   repository".
 
-`info --output=json` is a list of stanzas; each has `name`, `status.code` (0 ok), and `backup[]` with `label`, `type`
-(`full`/`diff`/`incr`), `timestamp.start`/`timestamp.stop` (epoch seconds), `info.size` (database bytes),
-`info.repository.size`/`.delta`, and `error` (true when the backup found page checksum errors). [inferred: user guide and
-command reference describe the fields; the script reads them defensively; confirm against the first real output]
+`info --output=json` is a list of stanzas; each has `name`, `status.code` (0 ok, 1 missing stanza path, 2 no valid
+backups, 3 missing stanza data, 4 mixed, 5 database mismatch, 6 backup missing, 99 other), `archive[]` (per database
+history: `id` such as `18-1`, `database.id`, `min`/`max`, the oldest and newest WAL segment in the repository, null when
+none), and `backup[]` with `label`, `type` (`full`/`diff`/`incr`), `timestamp.start`/`timestamp.stop` (epoch seconds),
+`info.size` (database bytes), `info.repository.delta` (`info.repository.size` is absent when block incremental keeps a
+size map), `annotation` (when given) and `error`, present when known: true when a file of the backup has a page checksum
+error. [verified: source 2.60.1 `src/command/info/info.c`, `src/info/infoBackup.c`; the first real output is still the
+lead's to read]
+
+A backup that finds page checksum errors **completes and exits 0**: pgBackRest logs a warning ("backup command
+encountered N checksum warning(s)") and flags the backup `error: true`; `expire` warns or fails when such a backup becomes
+the oldest one kept. [verified: source 2.60.1 `src/command/backup/backup.c`, `src/command/expire/expire.c`]
 
 ## Usage example
 

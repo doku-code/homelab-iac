@@ -3,7 +3,8 @@
 # inventories: the cluster's (terraform/stacks/postgresql, read only here) and one disposable VM's
 # (.local/disposable/<name>/inventory.json, TASK-058). Guide: docs/guides/postgresql-backups.md.
 #
-# 1. On the primary, read only: the newest backup (pgbackrest info) and the marker row written just before it began.
+# 1. On the primary, read only: the newest backup (pgbackrest info) and the marker row written just before it began,
+#    found by the id the backup carries as its annotation (pgbackrest-run drill-expect).
 # 2. On the disposable VM: PostgreSQL and pgBackRest of the cluster's versions, the repository with the read-only key
 #    (doku-pg-backup-read: the drill cannot write to or remove anything from the bucket), the backup restored into a
 #    PostgreSQL that listens on a local socket only, with archiving off; the marker row and every database checked.
@@ -33,64 +34,23 @@
         drill_leader: "{{ drill_cluster.json.members | selectattr('role', 'equalto', 'leader') | map(attribute='name') | first }}"
       run_once: true
 
-    - name: Read the repository
+    # pgbackrest-run (installed by the role pgbackrest) reads the repository and, in a read-only session, the marker
+    # row: the one whose id the backup carries as its annotation (by time only for a backup without one). With a
+    # target: the newest backup that ended before it, and the newest marker written up to it.
+    - name: Read the backup to restore and the marker row the restored copy must hold
       ansible.builtin.command:
-        argv: [pgbackrest, "--stanza={{ pgbackrest_stanza }}", --output=json, info]
+        argv: "{{ ['/usr/bin/python3', '/usr/local/sbin/pgbackrest-run', 'drill-expect']
+                  + ([drill_target_time] if drill_target_time | length > 0 else []) }}"
       become_user: postgres
-      register: drill_info
-      changed_when: false
-      when: inventory_hostname == drill_leader
-
-    - name: Pick the newest good backup
-      ansible.builtin.set_fact:
-        drill_backup: "{{ (drill_info.stdout | from_json | first).backup | rejectattr('error', 'equalto', true) | list }}"
-      when: inventory_hostname == drill_leader
-
-    - name: Require a backup
-      ansible.builtin.assert:
-        that: drill_backup | length > 0
-        fail_msg: The repository holds no backup of {{ pgbackrest_stanza }}; take one first (make postgresql-backup-now).
-      when: inventory_hostname == drill_leader
-
-    - name: Describe the backup and the reference time of the marker
-      ansible.builtin.set_fact:
-        drill_newest: "{{ drill_backup | sort(attribute='timestamp.stop') | last }}"
-        drill_reference: "{{ drill_target_time if drill_target_time | length > 0 else '@' ~ (drill_backup | sort(attribute='timestamp.stop') | last).timestamp.start }}"
-      when: inventory_hostname == drill_leader
-
-    # The marker row: the newest one written before the backup began (or before the target time). Read-only transaction.
-    - name: Read the marker row that the restored copy must hold
-      ansible.builtin.command:
-        argv:
-          - psql
-          - -X
-          - -At
-          - -v
-          - ON_ERROR_STOP=1
-          - -d
-          - backup_marker
-          # Two commands of one session: the second runs read-only.
-          - -c
-          - SET default_transaction_read_only = on
-          - -c
-          - >-
-            SELECT id || ':' || nonce FROM marker WHERE taken_at <=
-            {{ ("to_timestamp(" ~ drill_reference[1:] ~ ")") if drill_reference.startswith('@') else ("'" ~ drill_reference ~ "'::timestamptz") }}
-            ORDER BY id DESC LIMIT 1
-      become_user: postgres
-      register: drill_marker
+      environment:
+        STANZA: "{{ pgbackrest_stanza }}"
+      register: drill_read
       changed_when: false
       when: inventory_hostname == drill_leader
 
     - name: Keep what the drill compares
       ansible.builtin.set_fact:
-        drill_expected:
-          label: "{{ drill_newest.label }}"
-          type: "{{ drill_newest.type }}"
-          stop: "{{ drill_newest.timestamp.stop }}"
-          database_bytes: "{{ drill_newest.info.size }}"
-          marker: "{{ drill_marker.stdout_lines | select('match', '^[0-9]+:[0-9a-f]+$') | first }}"
-          target: "{{ drill_target_time }}"
+        drill_expected: "{{ drill_read.stdout | from_json }}"
       when: inventory_hostname == drill_leader
 
 - name: Restore into the disposable VM, prove it, remove it
@@ -205,10 +165,13 @@
         # off in the restored copy: it must never push WAL, and its key could not anyway.
         - name: Restore the backup
           ansible.builtin.command:
-            argv: "{{ ['pgbackrest', '--stanza=' ~ pgbackrest_stanza, '--archive-mode=off', '--log-level-console=info']
+            # Always --set: with only a time target pgBackRest takes the newest backup that ended before it even when
+            # that backup has page checksum errors; the drill chose one without.
+            argv: "{{ ['pgbackrest', '--stanza=' ~ pgbackrest_stanza, '--archive-mode=off', '--log-level-console=info',
+                       '--set=' ~ drill_expected.label]
                       + (['--type=time', '--target=' ~ drill_expected.target, '--target-action=promote']
                          if drill_expected.target | length > 0 else
-                         ['--set=' ~ drill_expected.label, '--type=immediate', '--target-action=promote'])
+                         ['--type=immediate', '--target-action=promote'])
                       + ['restore'] }}"
           become_user: postgres
           register: drill_restore

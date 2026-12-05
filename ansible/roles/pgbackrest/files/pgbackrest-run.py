@@ -3,6 +3,7 @@
 
     pgbackrest-run backup auto|full|diff   on the primary only: a marker row, then the backup; a no-op elsewhere
     pgbackrest-run metrics                 the repository's state as node_exporter text, for Alloy's textfile collector
+    pgbackrest-run drill-expect [TARGET]   read only: the backup the restore drill restores and the marker it must find
 
 Runs as postgres (local socket, peer authentication). Every outcome is one line on stdout, which systemd puts in the
 journal that Alloy ships to Loki: "pgbackrest-run: backup FAILED …" is what the alert PostgreSQLBackupFailed matches.
@@ -11,6 +12,7 @@ Settings come from /etc/default/pgbackrest-run (PATRONI_API, STANZA, FULL_WEEKDA
 import datetime
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -43,6 +45,12 @@ def run(argv, check=True):
 
 def psql(sql, database="postgres", runner=run):
     return runner(["psql", "-X", "-At", "-v", "ON_ERROR_STOP=1", "-d", database, "-c", sql]).stdout.strip()
+
+
+def psql_read(sql, database="postgres", runner=run):
+    """A query in a read-only session: two commands of one psql, the first makes every transaction read only."""
+    return runner(["psql", "-X", "-q", "-At", "-v", "ON_ERROR_STOP=1", "-d", database,
+                   "-c", "SET default_transaction_read_only = on", "-c", sql]).stdout.strip()
 
 
 def is_primary(api, opener=urllib.request.urlopen):
@@ -86,11 +94,66 @@ def backup(requested, config, runner=run, opener=urllib.request.urlopen, today=N
                       "(postgresql_wal_archive and a restart, docs/guides/postgresql-backups.md)")
     marker, _ = write_marker(runner)
     started = time.monotonic()
-    result = runner(["pgbackrest", f"--stanza={config['stanza']}", f"--type={kind}", "backup"], check=False)
+    # The marker's id travels with the backup (pgbackrest info shows it): the drill finds the row by id, not by time.
+    result = runner(["pgbackrest", f"--stanza={config['stanza']}", f"--type={kind}", f"--annotation=marker={marker}", "backup"],
+                    check=False)
     if result.returncode != 0:
         raise Failure(f"pgbackrest backup --type={kind} exited {result.returncode}: {result.stderr.strip()[-400:]}")
     print(f"pgbackrest-run: backup succeeded (type {kind}, marker {marker}, {time.monotonic() - started:.0f} s)")
     return 0
+
+
+def read_info(config, runner=run):
+    result = runner(["pgbackrest", f"--stanza={config['stanza']}", "--output=json", "info"], check=False)
+    try:
+        return (json.loads(result.stdout) if result.returncode == 0 else None), result
+    except ValueError:
+        return None, result
+
+
+TARGET = re.compile(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}[+-]\d{2}")
+
+
+def parse_target(text):
+    """The drill's point in time as make postgresql-restore-drill accepts it: 2026-12-06 10:00:00+00."""
+    if not TARGET.fullmatch(text):
+        raise Failure(f"target {text!r} is not a time like 2026-12-06 10:00:00+00")
+    return datetime.datetime.strptime(text + "00", "%Y-%m-%d %H:%M:%S%z")
+
+
+def drill_expect(config, target_text="", runner=run):
+    """What the restore drill must find, read on the primary without writing anything.
+
+    The backup: the newest one without errors; with a target, the newest that ended before it (the set pgBackRest
+    itself would choose, except that it does not skip a backup with errors; the drill passes it with --set). The marker:
+    the row whose id the backup carries as its annotation; for a backup without one, the newest row written before the
+    second after the backup's start (pgBackRest's start time has whole seconds, the row is written milliseconds before);
+    with a target, the newest row written up to the target."""
+    info, result = read_info(config, runner)
+    if not info:
+        raise Failure(f"pgbackrest info failed (exit {result.returncode}): {result.stderr.strip()[-300:]}")
+    good = [b for b in info[0].get("backup") or [] if not b.get("error")]
+    target = parse_target(target_text) if target_text else None
+    if target is not None:
+        good = [b for b in good if int(b["timestamp"]["stop"]) < target.timestamp()]
+    if not good:
+        raise Failure("the repository holds no backup without errors" + (f" that ended before {target_text}" if target else "")
+                      + ": take one first (make postgresql-backup-now)")
+    chosen = max(good, key=lambda b: int(b["timestamp"]["stop"]))
+    annotated = str((chosen.get("annotation") or {}).get("marker", ""))
+    if target is not None:
+        where, source = f"taken_at <= to_timestamp({int(target.timestamp())})", "target"
+    elif annotated.isdigit():
+        where, source = f"id = {int(annotated)}", "annotation"
+    else:
+        where, source = f"taken_at < to_timestamp({int(chosen['timestamp']['start']) + 1})", "start time"
+    marker = psql_read(f"SELECT id || ':' || nonce FROM marker WHERE {where} ORDER BY id DESC LIMIT 1", MARKER_DATABASE,
+                       runner=runner)
+    if not re.fullmatch(r"\d+:[0-9a-f]+", marker):
+        raise Failure(f"no marker row for backup {chosen['label']} (by {source}): it was not taken by pgbackrest-run")
+    return {"label": chosen["label"], "type": chosen["type"], "stop": int(chosen["timestamp"]["stop"]),
+            "database_bytes": int((chosen.get("info") or {}).get("size", 0)), "marker": marker, "marker_source": source,
+            "target": target_text}
 
 
 def render_metrics(info, archiver, now):
@@ -147,11 +210,7 @@ def read_archiver(runner=run):
 
 
 def metrics(config, runner=run, now=None):
-    result = runner(["pgbackrest", f"--stanza={config['stanza']}", "--output=json", "info"], check=False)
-    try:
-        info = json.loads(result.stdout) if result.returncode == 0 else None
-    except ValueError:
-        info = None
+    info, result = read_info(config, runner)
     try:
         archiver = read_archiver(runner)
     except Failure:
@@ -183,6 +242,13 @@ def main(argv):
         return code
     if argv == ["metrics"]:
         return metrics(config, runner=run)
+    if argv[:1] == ["drill-expect"] and len(argv) <= 2:
+        try:
+            print(json.dumps(drill_expect(config, argv[1] if len(argv) == 2 else "", runner=run)))
+        except Failure as error:
+            print(f"pgbackrest-run: drill-expect FAILED: {error}", file=sys.stderr)
+            return 1
+        return 0
     print(__doc__.strip().splitlines()[2], file=sys.stderr)
     return 2
 

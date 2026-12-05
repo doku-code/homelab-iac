@@ -160,9 +160,22 @@ def script():
 class FakeCommands:
     """psql and pgbackrest as the script calls them, recording every command."""
 
-    def __init__(self, archive_mode="on", backup_rc=0, recovery="f", info=None, marker_exists=True):
+    def __init__(self, archive_mode="on", backup_rc=0, recovery="f", info=None, marker_exists=True, markers=()):
         self.calls, self.archive_mode, self.backup_rc, self.recovery = [], archive_mode, backup_rc, recovery
-        self.info, self.marker_exists = info, marker_exists
+        self.info, self.marker_exists, self.markers = info, marker_exists, list(markers)  # (id, taken_at epoch, nonce)
+
+    def select_marker(self, sql):
+        """The drill's marker query against the rows in self.markers."""
+        rows = self.markers
+        if match := re.search(r"WHERE id = (\d+) ", sql):
+            rows = [r for r in rows if r[0] == int(match.group(1))]
+        elif match := re.search(r"WHERE taken_at (<=?) to_timestamp\((\d+)\) ", sql):
+            bound = int(match.group(2))
+            rows = [r for r in rows if (r[1] <= bound if match.group(1) == "<=" else r[1] < bound)]
+        else:
+            raise AssertionError(sql)
+        assert sql.endswith("ORDER BY id DESC LIMIT 1"), sql
+        return "\n".join(f"{r[0]}:{r[2]}" for r in sorted(rows, reverse=True)[:1])
 
     def __call__(self, argv, check=True):
         self.calls.append(argv)
@@ -177,6 +190,8 @@ class FakeCommands:
                 out = "42\nINSERT 0 1"
             elif sql == "SELECT pg_is_in_recovery()":
                 out = self.recovery
+            elif sql.startswith("SELECT id || ':' || nonce FROM marker"):
+                out = self.select_marker(sql)
             elif "pg_stat_archiver" in sql:
                 out = "1765000000|1764990000|3"
         elif argv[0] == "pgbackrest" and argv[-1] == "backup":
@@ -231,7 +246,7 @@ def test_script():
             assert run_module.backup("auto", config, runner=fake, opener=primary, today=today) == 0
         sql = [c[-1] for c in fake.calls if c[0] == "psql"]
         assert sql[0] == "SHOW archive_mode" and "CREATE DATABASE backup_marker" in sql and "REVOKE ALL ON DATABASE backup_marker FROM PUBLIC" in sql
-        assert fake.calls[-1] == ["pgbackrest", "--stanza=doku-pg", f"--type={kind}", "backup"]
+        assert fake.calls[-1] == ["pgbackrest", "--stanza=doku-pg", f"--type={kind}", "--annotation=marker=42", "backup"]
         assert re.search(r"pgbackrest-run: backup succeeded \(type %s, marker 42, \d+ s\)" % kind, out.getvalue())
     assert run_module.backup_type("full", monday, 7) == "full"
 
@@ -293,6 +308,69 @@ def test_script():
     return text
 
 
+def test_drill_expect():
+    """The drill's backup and marker: by the annotation, in the same second as the start, on the first backup, and by
+    the start time only for a backup without an annotation; with a target, the set and the marker before it."""
+    config = run_module.settings({})
+    start = 1765000000
+
+    def repository(*backups):
+        return [{"name": "doku-pg", "status": {"code": 0}, "backup": list(backups)}]
+
+    def backup(label, start_time, stop, annotation=None, error=None, kind="full"):
+        item = {"label": label, "type": kind, "timestamp": {"start": start_time, "stop": stop}, "info": {"size": 7}}
+        if annotation is not None:
+            item["annotation"] = annotation
+        if error is not None:
+            item["error"] = error
+        return item
+
+    # The previous day's marker, then today's written 0.2 s before pgBackRest's start (the same whole second).
+    markers = [(41, start - 86400 + 0.5, "a" * 32), (42, start + 0.2, "b" * 32)]
+    first = backup("F1", start, start + 600, {"marker": "42"})
+    fake = FakeCommands(info=repository(first), markers=markers)
+    expected = run_module.drill_expect(config, runner=fake)
+    assert expected["marker"] == "42:" + "b" * 32 and expected["marker_source"] == "annotation", expected
+    assert expected["label"] == "F1" and expected["database_bytes"] == 7
+    # Read only on the cluster: pgbackrest info and queries in a read-only session.
+    assert [c[0] for c in fake.calls] == ["pgbackrest", "psql"] and fake.calls[0][-1] == "info"
+    assert fake.calls[1][-4:-1] == ["-c", "SET default_transaction_read_only = on", "-c"], fake.calls[1]
+
+    # The first backup ever: its marker is the only row, found by its id.
+    fake = FakeCommands(info=repository(first), markers=markers[1:])
+    assert run_module.drill_expect(config, runner=fake)["marker"] == "42:" + "b" * 32
+
+    # Without an annotation (a backup taken by hand): the newest row before the second after the start, which still
+    # includes a row of the same second; a row taken a second later is not this backup's.
+    plain = backup("F2", start, start + 600)
+    fake = FakeCommands(info=repository(plain), markers=markers + [(43, start + 1.1, "c" * 32)])
+    expected = run_module.drill_expect(config, runner=fake)
+    assert expected["marker"] == "42:" + "b" * 32 and expected["marker_source"] == "start time", expected
+    # No row at all: a clear refusal, never an index error.
+    try:
+        run_module.drill_expect(config, runner=FakeCommands(info=repository(plain), markers=[]))
+        raise AssertionError("no marker must fail")
+    except run_module.Failure as error:
+        assert "no marker row for backup F2" in str(error)
+
+    # A backup with errors is never the drill's; with a target, the newest good backup that ended before it.
+    later = backup("F1_D2", start + 86400, start + 86500, {"marker": "44"}, kind="diff")
+    broken = backup("F1_D3", start + 2 * 86400, start + 2 * 86400 + 100, {"marker": "45"}, error=True, kind="diff")
+    rows = markers + [(44, start + 86400.3, "d" * 32), (45, start + 2 * 86400.3, "e" * 32), (46, start + 2 * 86400 + 3600, "f" * 32)]
+    fake = FakeCommands(info=repository(first, later, broken), markers=rows)
+    assert run_module.drill_expect(config, runner=fake)["label"] == "F1_D2"
+    target = datetime.datetime.fromtimestamp(start + 2 * 86400 + 7200, datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S+00")
+    expected = run_module.drill_expect(config, target, runner=fake)
+    assert expected["label"] == "F1_D2" and expected["marker"] == "46:" + "f" * 32 and expected["target"] == target, expected
+    early = datetime.datetime.fromtimestamp(start + 60, datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S+00")
+    for bad in (early, "yesterday"):
+        try:
+            run_module.drill_expect(config, bad, runner=fake)
+            raise AssertionError(bad)
+        except run_module.Failure as error:
+            assert "ended before" in str(error) or "is not a time like" in str(error), error
+
+
 def log_alert_pattern():
     rules = {r["alert"]: r for g in load_yaml("services/observability/log-alerts.yml")["groups"] for r in g["rules"]}
     expr = rules["PostgreSQLBackupFailed"]["expr"]
@@ -336,10 +414,13 @@ def test_drill():
     plays = load_yaml("ansible/playbooks/restore-drill-postgresql.yml")
     read, restore = plays
     assert read["hosts"] == "postgresql" and restore["hosts"] == "disposable"
-    # On the cluster: reads only. pgbackrest info and a read-only transaction, nothing else is run there.
+    # On the cluster: reads only. One command, pgbackrest-run drill-expect (pgbackrest info and a read-only session,
+    # test_drill_expect); nothing else is run there.
     commands = [t["ansible.builtin.command"]["argv"] for t in read["tasks"] if "ansible.builtin.command" in t]
-    assert [c[0] for c in commands] == ["pgbackrest", "psql"] and commands[0][-1] == "info"
-    assert commands[1][-4:-1] == ["-c", "SET default_transaction_read_only = on", "-c"] and commands[1][-1].startswith("SELECT ")
+    assert len(commands) == 1 and "'/usr/local/sbin/pgbackrest-run', 'drill-expect'" in commands[0], commands
+    restore_argv = next(t for t in next(t for t in restore["tasks"] if "block" in t)["block"]
+                        if t["name"] == "Restore the backup")["ansible.builtin.command"]["argv"]
+    assert "'--set=' ~ drill_expected.label]" in restore_argv, "the drill's set, also with a time target"
     assert not any(k in t for t in read["tasks"] for k in ("ansible.builtin.copy", "ansible.builtin.template", "ansible.builtin.file", "ansible.builtin.apt"))
     # On the disposable VM only: one of the four slots, the read-only key, archiving off, cleaned up in any case.
     guard = restore["pre_tasks"][0]["ansible.builtin.assert"]["that"]
@@ -359,7 +440,7 @@ def test_drill():
     assert "/etc/pgbackrest/conf.d/secrets.conf" in removed and "{{ pgbackrest_pg_path }}" in removed
     # The marker the drill compares is the one the scheduled backup writes, in the database the drill reads.
     source = (ROLE / "files/pgbackrest-run.py").read_text()
-    assert 'MARKER_DATABASE = "backup_marker"' in source and "-d\n          - backup_marker" in (ROOT / "ansible/playbooks/restore-drill-postgresql.yml").read_text()
+    assert 'MARKER_DATABASE = "backup_marker"' in source and "-d, backup_marker" in (ROOT / "ansible/playbooks/restore-drill-postgresql.yml").read_text()
 
 
 def test_keys_and_gates():
@@ -402,6 +483,7 @@ def main():
     test_role()
     metrics_text = test_script()
     test_alerts(metrics_text)
+    test_drill_expect()
     test_drill()
     test_keys_and_gates()
     print("PASS: WAL-archiving switch (off, pgbackrest, retiring) in the Patroni settings with its guard; pgBackRest role "
