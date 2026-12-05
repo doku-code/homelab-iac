@@ -1387,11 +1387,13 @@ echo rw,nosuid,nodev,inode64
 STAT_STUB = """\
 #!/usr/bin/env bash
 # Stub stat: with SUDO_LOCKED (see the sudo stub), a closed run directory shows the mode it has on the host (0700:
-# the gate account's alone), not the 000 that models it here; anything else as the real stat says.
+# the gate account's alone), not the 000 that models it here; anything else as the real stat says. Below the setgid
+# runs directory GNU's install keeps the setgid bit and GNU's chmod 000 leaves it (the model reads 2000, the host
+# 2700: CI's image); uutils clears it (0 and 700: the workstation). Both are mapped.
 [ -n "${SUDO_LOCKED:-}" ] && [ -f "$SUDO_LOCKED" ] || exec /usr/bin/stat "$@"
 out=$(/usr/bin/stat "$@") || exit $?
 last=${!#}
-if grep -qxF -- "$last" "$SUDO_LOCKED"; then out=${out/:0:/:700:}; fi
+if grep -qxF -- "$last" "$SUDO_LOCKED"; then out=${out/:0:/:700:}; out=${out/:2000:/:2700:}; fi
 printf '%s\n' "$out"
 """
 ID_STUB = """\
