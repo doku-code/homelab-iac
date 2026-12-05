@@ -3,7 +3,8 @@
 
   plan               what would change; exit 2 when something would, 0 when Garage matches the file
   apply              make it so (GARAGE_APPLY_APPROVED=yes): the node's layout on first run, then keys, buckets,
-                     grants; a new key's secret goes to its store path through scripts/secrets.py set (stdin)
+                     grants and bucket quotas; a new key's secret goes to its store path through scripts/secrets.py
+                     set (stdin)
   store-key <key>    write an existing key's secret to its store path again (after a failed write, or a new store)
 
 Never deletes a bucket or a key, never revokes a permission, never changes a layout that exists: those are listed
@@ -84,6 +85,12 @@ def load(path=CONFIG):
     for name, bucket in buckets.items():
         if not BUCKET_NAME.fullmatch(name) or ".." in name:
             problems.append(f"bucket {name}: not a valid bucket name")
+        if set(bucket or {}) - {"grants", "quota"}:
+            problems.append(f"bucket {name}: unknown settings {sorted(set(bucket) - {'grants', 'quota'})}")
+        quota = (bucket or {}).get("quota")
+        if quota is not None and (set(quota) != {"max_size"} or not isinstance(quota["max_size"], int)
+                                  or isinstance(quota["max_size"], bool) or quota["max_size"] <= 0):
+            problems.append(f"bucket {name}: quota is {{max_size: <bytes>}}, a positive whole number")
         for key, permissions in ((bucket or {}).get("grants") or {}).items():
             if key not in keys:
                 problems.append(f"bucket {name}: grant to {key}, which is not in keys")
@@ -118,7 +125,7 @@ def state(admin):
     if not layout.get("roles"):
         # Without a layout Garage answers every table read with HTTP 500 "Layout not ready" (observed on v2.6.0,
         # 2026-12-05): nothing can exist yet, so there is nothing to list.
-        return {"layout": layout, "nodes": status.get("nodes", []), "buckets": {}, "keys": {}, "grants": {}}
+        return {"layout": layout, "nodes": status.get("nodes", []), "buckets": {}, "keys": {}, "grants": {}, "quotas": {}}
     buckets = {}
     for item in admin.call("ListBuckets"):
         for alias in item.get("globalAliases", []):
@@ -126,11 +133,13 @@ def state(admin):
     keys = {}
     for item in admin.call("ListKeys"):
         keys.setdefault(item["name"], []).append(item["id"])
-    grants = {}
+    grants, quotas = {}, {}
     for alias, bucket_id in buckets.items():
         info = admin.call("GetBucketInfo", {"id": bucket_id})
         grants[alias] = {k["accessKeyId"]: {p for p in PERMISSIONS if k["permissions"].get(p)} for k in info.get("keys", [])}
-    return {"layout": layout, "nodes": status.get("nodes", []), "buckets": buckets, "keys": keys, "grants": grants}
+        quotas[alias] = info.get("quotas") or {}
+    return {"layout": layout, "nodes": status.get("nodes", []), "buckets": buckets, "keys": keys, "grants": grants,
+            "quotas": quotas}
 
 
 def plan(config, current):
@@ -178,6 +187,17 @@ def plan(config, current):
             extra = permissions - set(bucket.get("grants", {}).get(key, []))
             if extra:
                 notes.append(f"grant {key} on {name}: has {', '.join(p for p in PERMISSIONS if p in extra)} beyond the file (left alone)")
+    # Quotas: set where the file gives one and Garage holds another (or none); a quota the file does not give is left
+    # alone. Garage refuses writes beyond it, so a consumer that runs away cannot fill the others' space.
+    for name, bucket in config["buckets"].items():
+        wanted = (bucket.get("quota") or {}).get("max_size")
+        have = current["quotas"].get(name, {})
+        if wanted is not None and have.get("maxSize") != wanted:
+            actions.append(("quota", name, wanted))
+            was = f"{have['maxSize'] / 2 ** 30:.1f} GiB" if have.get("maxSize") else "none"
+            print(f"bucket {name}: would set its size quota to {wanted / 2 ** 30:.1f} GiB ({wanted} bytes; now {was})")
+        elif wanted is None and have.get("maxSize"):
+            notes.append(f"bucket {name}: has a size quota of {have['maxSize']} bytes the file does not give (left alone)")
     for name in sorted(set(current["buckets"]) - set(config["buckets"])):
         notes.append(f"bucket {name}: in Garage, not in the file (left alone)")
     for name in sorted(set(current["keys"]) - set(config["keys"])):
@@ -215,6 +235,12 @@ def execute(admin, config, actions):
             admin.call("AllowBucketKey", body={"bucketId": buckets[bucket], "accessKeyId": keys[key],
                                                 "permissions": {p: True for p in permissions}})
             print(f"grant {key} on {bucket}: allowed {', '.join(permissions)}")
+        elif action[0] == "quota":
+            _, bucket, max_size = action
+            # Both values must be sent (an absent one means none): an object-count quota set by hand is kept.
+            objects = (current["quotas"].get(bucket) or {}).get("maxObjects")
+            admin.call("UpdateBucket", {"id": buckets[bucket]}, {"quotas": {"maxSize": max_size, "maxObjects": objects}})
+            print(f"bucket {bucket}: size quota set to {max_size} bytes")
 
 
 def connect(config):

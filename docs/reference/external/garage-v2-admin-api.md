@@ -11,7 +11,7 @@ source: https://garagehq.deuxfleurs.fr/api/garage-admin-v2.json
 source_authority: official
 verified: 2026-12-04
 created: 2026-12-04
-updated: 2026-12-04
+updated: 2026-12-05
 tags: [reference, external, garage, s3, truenas]
 related_tasks: [TASK-068]
 related_milestones: [M023]
@@ -62,7 +62,8 @@ All are `GET /v2/<Name>?query` or `POST /v2/<Name>` with a JSON body. [verified:
 | `POST /v2/UpdateClusterLayout` | `{"roles": [{"id", "zone", "capacity", "tags": []}]}`; capacity in bytes (SI), `null` = gateway; all fields required | staged layout |
 | `POST /v2/ApplyClusterLayout` | `{"version": <current + 1>}` (safety check) | `layout`, `message` (do not parse) |
 | `GET /v2/ListBuckets` | (`offset`, `limit` optional) | `[{id, globalAliases[], localAliases[]}]` |
-| `GET /v2/GetBucketInfo` | `id` or `globalAlias` or `search` | `keys[]`: `accessKeyId`, `name`, `permissions {read, write, owner}` |
+| `GET /v2/GetBucketInfo` | `id` or `globalAlias` or `search` | `keys[]`: `accessKeyId`, `name`, `permissions {read, write, owner}`; `quotas {maxSize, maxObjects}` (null when unset) |
+| `POST /v2/UpdateBucket?id=<id>` | `{"quotas": {"maxSize": <bytes>, "maxObjects": <n>}}`: both values given, or null to remove (an absent one counts as null); other fields (`websiteAccess`, `corsRules`, `lifecycleRules`) optional, unchanged when absent | bucket info (TASK-070: the size quota only) [verified: OpenAPI v2.6.0, 2026-12-05] |
 | `POST /v2/CreateBucket` | `{"globalAlias": "<name>"}` | `id` |
 | `GET /v2/ListKeys` | — | `[{id, name, expired}]`; names are **not unique** |
 | `POST /v2/CreateKey` | `{"name": "<name>"}` (body type `UpdateKeyRequestBody`: `allow`/`deny` `{createBucket}`, `expiration`, `neverExpires`) | `accessKeyId`, `secretAccessKey` |

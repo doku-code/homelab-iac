@@ -9,7 +9,8 @@
 #              (the data dataset's quota, 120 GiB; Garage counts in SI units and only uses it to place partitions)
 #   keys       name -> store: the store path its secret goes to, as <PREFIX>_ACCESS_KEY_ID and
 #              <PREFIX>_SECRET_ACCESS_KEY (prefix: the key's name in upper case, '-' as '_')
-#   buckets    name (its global alias) -> grants: key name -> the permissions it gets (read, write, owner)
+#   buckets    name (its global alias) -> grants: key name -> the permissions it gets (read, write, owner);
+#              quota (optional): {max_size: <bytes>}, Garage refuses writes beyond it
 #
 # A consumer gets its own key and its own bucket(s); a key never gets a grant on another consumer's bucket.
 admin_url: http://192.168.0.13:30190
@@ -31,6 +32,14 @@ keys:
   plane-uploads: {store: /plane}
   plane-uploads-read: {store: /plane}
   plane-uploads-admin: {store: /garage}
+  # PostgreSQL native backups (TASK-070, docs/guides/postgresql-backups.md), two keys on the one bucket doku-pg-backup.
+  # Store path /postgresql: a bootstrap path of the recovery bundle, so restoring the cluster never needs Phase, whose
+  # own database is in these backups.
+  #   doku-pg-backup        pgBackRest on the members: read, write (write includes delete: pgBackRest expires its
+  #                         own old backups; Garage has no object lock, see the guide's limits)
+  #   doku-pg-backup-read   the restore drill and a restore onto new members' copy: read
+  doku-pg-backup: {store: /postgresql}
+  doku-pg-backup-read: {store: /postgresql}
 
 buckets:
   garage-selftest-a:
@@ -46,3 +55,11 @@ buckets:
       plane-uploads: [read, write]
       plane-uploads-read: [read]
       plane-uploads-admin: [owner]
+  # PostgreSQL (TASK-070). 40 GiB of the 120 GiB data quota, sized in the guide ("Sizing"): two full backups, a week
+  # of differentials and two weeks of WAL, compressed and encrypted, with room for the third full taken before
+  # pgBackRest expires the oldest.
+  doku-pg-backup:
+    quota: {max_size: 42949672960}
+    grants:
+      doku-pg-backup: [read, write]
+      doku-pg-backup-read: [read]
