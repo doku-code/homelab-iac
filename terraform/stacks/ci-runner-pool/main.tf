@@ -1,7 +1,9 @@
-# General-purpose CI runner pool (TASK-078, ADR-024): validation runners that run code from any branch and from
+# General-purpose CI runner pool (TASK-078, ADR-025): validation runners that run code from any branch and from
 # fork pull requests of public repositories. They hold no infrastructure, deployment or publication credential
-# (ADR-008, ADR-014) and never get the Podman socket; ci-runner-01 (terraform/stacks/ci-runner) keeps the only
-# trusted publication label. Each VM is rebuildable: configuration in Git, registrations in the secret store,
+# (ADR-008, ADR-014) and never get the Podman socket; ci-runner-01 (terraform/stacks/ci-runner) is the trusted
+# runner and keeps the only publication label. The module is pinned by its tag, like every root on doku-tofu-modules:
+# the tag must be protected on Forgejo (the lead checks, docs/guides/ci-runners.md), or the pin becomes a commit.
+# Each VM is rebuildable: configuration in Git, registrations in the secret store,
 # caches are caches.
 provider "proxmox" {
   endpoint = var.proxmox_endpoint
@@ -9,7 +11,7 @@ provider "proxmox" {
 }
 
 locals {
-  description    = "Forgejo Actions validation runner of the general-purpose pool (homelab-iac terraform/stacks/ci-runner-pool, TASK-078, ADR-024). Holds no infrastructure or publication credential. Rebuildable from Git."
+  description    = "Forgejo Actions validation runner of the general-purpose pool (homelab-iac terraform/stacks/ci-runner-pool, TASK-078, ADR-025). Holds no infrastructure or publication credential. Rebuildable from Git."
   ssh_public_key = trimspace(coalesce(var.ssh_public_key, file("${path.module}/../../../keys/mgmt-control-01.pub")))
 }
 

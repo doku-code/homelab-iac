@@ -1,5 +1,5 @@
 ---
-id: ADR-024
+id: ADR-025
 title: "CI execution architecture: one validation label on a general-purpose runner pool, trusted publication and deployment apart"
 summary: "One label, validation, on every pool runner; the Podman socket only on ci-runner-01's publication process; slots from vCPU and memory; ci-runner-02 on pve-lab."
 type: decision
@@ -16,7 +16,7 @@ supersedes: []
 superseded_by: []
 ---
 
-# ADR-024: CI execution architecture
+# ADR-025: CI execution architecture
 
 ## Context
 

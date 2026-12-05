@@ -220,7 +220,8 @@
     owner: "{{ instance.config_owner }}"
     group: "{{ instance.config_group }}"
     mode: "0600"
-  loop: "{{ forgejo_runner_selected_instances }}"
+  loop: "{{ forgejo_runner_selected_instances | rejectattr('enabled', 'defined') | list
+            + forgejo_runner_selected_instances | selectattr('enabled', 'defined') | selectattr('enabled') | list }}"
   loop_control:
     loop_var: instance
   vars:
@@ -242,10 +243,22 @@
     runner_instance: "{{ instance }}"
   notify: Restart Forgejo Runner instances
 
+# An instance with `enabled: false` is stopped and disabled and its configuration (its registration) removed, so
+# nothing of it stays at rest on the host; `state` sets the requested state of one enabled instance.
 - name: Enable and set runner services to the requested state
   ansible.builtin.systemd_service:
     name: "{{ item.service_name }}.service"
-    enabled: "{{ forgejo_runner_service_enabled }}"
-    state: "{{ forgejo_runner_service_state }}"
+    enabled: "{{ forgejo_runner_service_enabled if item.enabled | default(true) | bool else false }}"
+    state: "{{ item.state | default(forgejo_runner_service_state) if item.enabled | default(true) | bool else 'stopped' }}"
     daemon_reload: true
   loop: "{{ forgejo_runner_selected_instances }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Remove the configuration of disabled runner instances
+  ansible.builtin.file:
+    path: "{{ item.config_file }}"
+    state: absent
+  loop: "{{ forgejo_runner_selected_instances | selectattr('enabled', 'defined') | rejectattr('enabled') | list }}"
+  loop_control:
+    label: "{{ item.name }}"

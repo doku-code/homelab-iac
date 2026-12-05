@@ -72,6 +72,30 @@ prometheus.relabel "pfsense" {
 	}
 }
 
+// The CI runners (ADR-025, TASK-078): they run code from pull requests, so they push nothing to the write paths
+// (ansible/vars/edge.yml admits them nowhere); this VM reads their node exporter instead, which listens on the
+// runner's LAN address and answers 192.168.0.55 only (configure-ci-runner.yml). Same series as pfSense, and
+// pressure; the Homepage card counts the runners whose node_load1 is present.
+prometheus.scrape "ci_runners" {
+	targets = [
+		{"__address__" = "192.168.0.33:9100", "instance" = "ci-runner-01"},
+		{"__address__" = "192.168.0.34:9100", "instance" = "ci-runner-02"},
+	]
+	job_name        = "ci-runners"
+	scrape_interval = "60s"
+	forward_to      = [prometheus.relabel.ci_runners.receiver]
+}
+
+prometheus.relabel "ci_runners" {
+	forward_to = [prometheus.remote_write.default.receiver]
+
+	rule {
+		source_labels = ["__name__"]
+		regex         = "up|node_(network|cpu|memory|load|boot_time|uname|filesystem|pressure)_.+|node_load\\d+"
+		action        = "keep"
+	}
+}
+
 // Probes (2026-11-27). "net": how long a connection to the Internet, to pfSense and a lookup on each DNS server
 // take, every 15 s: the figure that shows a saturated line or a dead DNS at once. "web": does each service answer,
 // every minute, asked where the service itself answers (inside the cluster, or its own address), not through a

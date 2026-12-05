@@ -17,16 +17,15 @@
 # The public tunnel's connector runs on the edge containers too: what the Cloudflare dashboard publishes
 # (git and cloud) arrives here like a request from the LAN.
 # The hosts that push their metrics and logs: the Proxmox hosts (.10, .11, .12, .14, .16) and the VMs with an
-# agent (runner block .32-.35: deploy-runner-01, ci-runner-01, ci-runner-02, ci-runner-03; secret store .38,
-# k3s .40-.47, storage and infrastructure services .48-.63, PostgreSQL .64-.69, disposable VMs .240-.247).
-# The CI runners' job containers leave through their VM's address, so they can reach these write paths too
-# (ADR-024, "Network": restricting job egress is the open decision recorded there).
+# agent (runner .32, secret store .38, k3s .40-.47, storage and infrastructure services .48-.63, PostgreSQL .64-.69,
+# disposable VMs .240-.247). Not the CI runners .33-.35: they run code from pull requests, which could push forged
+# series or flood the logs; the observability VM scrapes them instead (ADR-025, "Network").
 edge_managed_hosts: &managed_hosts
   - 192.168.0.10/31
   - 192.168.0.12/32
   - 192.168.0.14/32
   - 192.168.0.16/32
-  - 192.168.0.32/30
+  - 192.168.0.32/32
   - 192.168.0.38/32
   - 192.168.0.40/29
   - 192.168.0.48/28

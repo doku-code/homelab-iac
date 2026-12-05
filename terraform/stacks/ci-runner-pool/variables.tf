@@ -11,7 +11,7 @@ variable "proxmox_endpoint" {
 # one address per name. 302/.32 is the deployment runner, 303/.33 is ci-runner-01 (its own root), so the pool has
 # ci-runner-02 (304, .34) and ci-runner-03 (305, .35). A fourth pool runner needs a new block, reserved in NetBox first.
 variable "runners" {
-  description = "Pool runners by name: placement and size (ADR-024: slots follow from vCPU and memory)."
+  description = "Pool runners by name: placement and size (ADR-025: slots follow from vCPU and memory)."
   type = map(object({
     node    = string
     vm_id   = number

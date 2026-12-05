@@ -165,6 +165,17 @@
         "requirements-doku.txt"
       ],
       "enabled": false
+    },
+    {
+      "description": "Base images of trusted builds (publish-ci-base.yml and the Dockerfiles it builds, ADR-025): fully qualified, tag and digest; Renovate refreshes the digest, never drops it",
+      "matchFileNames": [
+        ".forgejo/workflows/**",
+        "services/ci-images/**"
+      ],
+      "matchDatasources": [
+        "docker"
+      ],
+      "pinDigests": true
     }
   ]
 }

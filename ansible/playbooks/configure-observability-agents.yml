@@ -4,7 +4,7 @@
 # deploy-runner, phase, authentik and observability roots. One secret, on the observability VM only: the switch's
 # SNMPv3 sign-in, from the controller's environment (store path /switch).
 - name: Install and configure the Alloy agent on the managed VMs
-  hosts: k3s_cluster:postgresql:storage:deploy_runner:ci_runner:phase:authentik:observability
+  hosts: k3s_cluster:postgresql:storage:deploy_runner:phase:authentik:observability
   become: true
   gather_facts: true
   roles:

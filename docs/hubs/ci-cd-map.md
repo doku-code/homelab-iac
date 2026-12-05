@@ -16,7 +16,7 @@ source_paths: [scripts/docs-maps.py]
 
 # CI/CD map
 
-Runners, separated by trust ([ADR-024](../decisions/ADR-024-ci-execution-architecture-one-validation-label-on-a-general.md),
+Runners, separated by trust ([ADR-025](../decisions/ADR-025-ci-execution-architecture-one-validation-label-on-a-general.md),
 [guide](../guides/ci-runners.md)): the validation pool `ci-runner-01` and `ci-runner-02` (label `validation`, and the
 older per-repository labels such as `homelab-iac`) holds no infrastructure credential and offers jobs no Podman socket;
 `ci-runner-01`'s second process (label `homelab-publish`, this repository only) is the one place a job may mount the

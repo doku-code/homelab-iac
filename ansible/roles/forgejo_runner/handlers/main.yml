@@ -11,4 +11,6 @@
     state: restarted
     daemon_reload: true
   loop: "{{ forgejo_runner_selected_instances }}"
-  when: forgejo_runner_service_state == 'started'
+  when:
+    - item.enabled | default(true) | bool
+    - item.state | default(forgejo_runner_service_state) == 'started'

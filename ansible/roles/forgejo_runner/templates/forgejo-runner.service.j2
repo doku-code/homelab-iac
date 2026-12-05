@@ -23,6 +23,10 @@ RestartSec=5s
 # The runner's shutdown_timeout (whole minutes, "10m"), and one minute more to report and exit.
 TimeoutStopSec={{ (runner_instance.shutdown_timeout | regex_replace('m$', '') | int) + 1 }}min
 {% endif %}
+{% if runner_instance.oom_score_adjust is defined %}
+# Out of memory, the kernel picks a job container before the runner (the jobs' slice should prevent it).
+OOMScoreAdjust={{ runner_instance.oom_score_adjust }}
+{% endif %}
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectHome=read-only

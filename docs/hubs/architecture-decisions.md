@@ -45,7 +45,7 @@ replaces it, it is not rewritten. New one: `.venv/bin/harness new decision "<tit
 | ADR-021 | [Autonomous engineering program: standing authorization, approval boundaries and repository organizations](../decisions/ADR-021-autonomous-engineering-program-standing-authorization-approv.md) | accepted | 2026-12-04 |  |
 | ADR-022 | [Plane owns the work state of program tasks; Git keeps their definition (proposal)](../decisions/ADR-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d.md) | proposed | 2026-12-04 |  |
 | ADR-023 | [Data services: PostgreSQL first on the shared cluster, Garage for S3, centralized caches and brokers, explicit exceptions](../decisions/ADR-023-data-services-postgresql-first-on-the-shared-cluster-garage.md) | accepted | 2026-12-04 |  |
-| ADR-024 | [CI execution architecture: one validation label on a general-purpose runner pool, trusted publication and deployment apart](../decisions/ADR-024-ci-execution-architecture-one-validation-label-on-a-general.md) | proposed | 2026-12-05 |  |
+| ADR-025 | [CI execution architecture: one validation label on a general-purpose runner pool, trusted publication and deployment apart](../decisions/ADR-025-ci-execution-architecture-one-validation-label-on-a-general.md) | proposed | 2026-12-05 |  |
 <!-- map:decisions:end -->
 
 Which decision governs which concern: [architecture map](architecture-map.md), "Responsibilities".

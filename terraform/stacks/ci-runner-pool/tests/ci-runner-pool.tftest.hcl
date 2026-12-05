@@ -5,7 +5,7 @@ mock_provider "proxmox" {}
 variables {
   proxmox_endpoint = "https://pve-management.invalid:8006/"
   runners = {
-    "ci-runner-02" = { node = "pve-lab", vm_id = 304, ipv4 = "192.168.0.34/24", cores = 4, memory = 6144, disk_gb = 48 }
+    "ci-runner-02" = { node = "pve-lab", vm_id = 304, ipv4 = "192.168.0.34/24", cores = 4, memory = 5120, disk_gb = 48 }
   }
   image_id       = "local:import/20261201-debian-13-genericcloud-amd64.qcow2"
   ssh_public_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMockKeyForTestsOnlyMockKeyForTestsOnly test@example.invalid"
@@ -26,13 +26,13 @@ run "ci_runner_02_on_pve_lab" {
   assert {
     condition = (
       module.runner["ci-runner-02"].vm.cpu[0].cores == 4 &&
-      module.runner["ci-runner-02"].vm.memory[0].dedicated == 6144 &&
+      module.runner["ci-runner-02"].vm.memory[0].dedicated == 5120 &&
       module.runner["ci-runner-02"].vm.disk[0].size == 48 &&
       module.runner["ci-runner-02"].vm.disk[0].datastore_id == "local-lvm" &&
       module.runner["ci-runner-02"].vm.disk[0].discard == "on" &&
       module.runner["ci-runner-02"].vm.disk[0].import_from == "local:import/20261201-debian-13-genericcloud-amd64.qcow2"
     )
-    error_message = "ADR-024 size: 4 cores, 6 GiB, 48 GB on pve-lab's NVMe thin pool, TRIM passed through, from the existing image."
+    error_message = "ADR-025 size: 4 cores, 5 GiB (2 slots), 48 GB on pve-lab's NVMe thin pool, TRIM passed through, from the existing image."
   }
 
   assert {
@@ -84,7 +84,7 @@ run "second_runner_in_the_block" {
   command = plan
   variables {
     runners = {
-      "ci-runner-02" = { node = "pve-lab", vm_id = 304, ipv4 = "192.168.0.34/24", cores = 4, memory = 6144, disk_gb = 48 }
+      "ci-runner-02" = { node = "pve-lab", vm_id = 304, ipv4 = "192.168.0.34/24", cores = 4, memory = 5120, disk_gb = 48 }
       "ci-runner-03" = { node = "pve-core", vm_id = 305, ipv4 = "192.168.0.35/24", cores = 2, memory = 4096, disk_gb = 32 }
     }
   }
@@ -101,7 +101,7 @@ run "second_runner_in_the_block" {
 run "rejects_ci_runner_01" {
   command = plan
   variables {
-    runners = { "ci-runner-01" = { node = "pve-lab", vm_id = 303, ipv4 = "192.168.0.33/24", cores = 4, memory = 6144, disk_gb = 48 } }
+    runners = { "ci-runner-01" = { node = "pve-lab", vm_id = 303, ipv4 = "192.168.0.33/24", cores = 4, memory = 5120, disk_gb = 48 } }
   }
   expect_failures = [var.runners]
 }
@@ -109,7 +109,7 @@ run "rejects_ci_runner_01" {
 run "rejects_the_vmid_of_another_name" {
   command = plan
   variables {
-    runners = { "ci-runner-02" = { node = "pve-lab", vm_id = 305, ipv4 = "192.168.0.34/24", cores = 4, memory = 6144, disk_gb = 48 } }
+    runners = { "ci-runner-02" = { node = "pve-lab", vm_id = 305, ipv4 = "192.168.0.34/24", cores = 4, memory = 5120, disk_gb = 48 } }
   }
   expect_failures = [var.runners]
 }
@@ -117,7 +117,7 @@ run "rejects_the_vmid_of_another_name" {
 run "rejects_the_address_of_another_name" {
   command = plan
   variables {
-    runners = { "ci-runner-02" = { node = "pve-lab", vm_id = 304, ipv4 = "192.168.0.32/24", cores = 4, memory = 6144, disk_gb = 48 } }
+    runners = { "ci-runner-02" = { node = "pve-lab", vm_id = 304, ipv4 = "192.168.0.32/24", cores = 4, memory = 5120, disk_gb = 48 } }
   }
   expect_failures = [var.runners]
 }
@@ -133,7 +133,7 @@ run "rejects_the_old_environment" {
 run "rejects_another_node" {
   command = plan
   variables {
-    runners = { "ci-runner-02" = { node = "pve", vm_id = 304, ipv4 = "192.168.0.34/24", cores = 4, memory = 6144, disk_gb = 48 } }
+    runners = { "ci-runner-02" = { node = "pve", vm_id = 304, ipv4 = "192.168.0.34/24", cores = 4, memory = 5120, disk_gb = 48 } }
   }
   expect_failures = [var.runners]
 }
