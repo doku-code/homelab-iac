@@ -7,7 +7,7 @@ status: in-progress
 priority: medium
 milestone: M017
 created: 2026-12-05
-updated: 2026-12-05
+updated: '2026-12-05'
 tags:
 - wiki
 - documentation
@@ -34,6 +34,7 @@ related_tests:
 - tests/observability.py
 - tests/windmill-k3s.py
 - tests/plane-orchestration.py
+- tests/windmill-k3s.py
 tests_justification: ''
 verification_commands:
 - .venv/bin/python tests/wiki.py
@@ -43,6 +44,10 @@ verification_commands:
 evidence:
 - 2026-12-05 tests/wiki.py PASS (export of this repository and of made-up repositories; see Evidence)
 - '2026-12-05 merged to main through the merge gate after two review rounds (review-088: merge now, five follow-ups done): domains, provenance, pinned SDK releases, freshness check, alerts; never run make wiki-publish from a commit that is not on main'
+- '2026-12-05 live (lead): wiki-status before: 236 pages, the same as the export of 5da454524fc5, metrics endpoint off; wiki-configure: ''metrics: updated includeRuntime, includeWiki, isEnabled'', ''sign-in: Authentik updated'', ''storage: Synced; 236 pages''; afterwards ''metrics endpoint: on at /metrics'''
+- '2026-12-05 the four probes through the public route (/metrics, /metrics/, //metrics, /Metrics): HTTP 404 each, no wiki_ line; up{job="wiki"} is 1 in VictoriaMetrics; Argo CD applications wiki and monitoring Synced and Healthy'
+- 2026-12-05 14:14 UTC observability-configure applied (alert rules, log alerts, Loki ruler); PBSDown alone silenced in Alertmanager for 14 days because PBS is not installed yet (to delete at step 9 of the PBS guide)
+- '2026-12-05 windmill-push created f/wiki/freshness and its schedule (disabled); the first manual run FAILED with ''ModuleNotFoundError: No module named wmill'': a requirements header replaces what Windmill infers from the imports, its own client included. Fixed by listing wmill at the server''s version in both scheduled scripts, with a test that every third-party import is listed and pinned (tests/windmill-k3s.py); f/plane/reconcile had the same defect, found before its first run'
 program:
   repo: homelab-iac
   stage: operational-verification
@@ -53,7 +58,7 @@ program:
   ci: none
   artifacts: []
   blockers:
-  - 'live: wiki-configure, route synced, four /metrics probes, observability-configure after it, windmill-push and a manual freshness run showing current before the schedule is enabled, HTML sanitization and Forgejo tag protection checks, deletion exercise'
+  - 'live: after the fix is on main, windmill-push and a manual freshness run showing current before the schedule is enabled; HTML sanitization and Forgejo tag protection checks; deletion exercise'
   - 'operator: read access stays administrators only unless opened'
   authorization: 'granted 2026-12-04: ADR-021 standing authorization; operator directive of 2026-12-05'
   workstream: Engineering Platform

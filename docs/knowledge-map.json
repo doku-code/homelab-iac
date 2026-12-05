@@ -2271,6 +2271,10 @@
         {
           "from": "TASK-055",
           "field": "related_decisions"
+        },
+        {
+          "from": "TASK-091",
+          "field": "related"
         }
       ]
     },
@@ -7883,6 +7887,10 @@
         {
           "from": "TASK-046",
           "field": "milestone"
+        },
+        {
+          "from": "TASK-091",
+          "field": "milestone"
         }
       ]
     },
@@ -8587,6 +8595,10 @@
         },
         {
           "from": "TASK-082",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-090",
           "field": "milestone"
         }
       ]
@@ -13968,6 +13980,10 @@
         {
           "from": "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
           "field": "related_tasks"
+        },
+        {
+          "from": "TASK-090",
+          "field": "related"
         }
       ]
     },
@@ -14952,6 +14968,10 @@
         {
           "from": "TASK-082",
           "field": "depends_on"
+        },
+        {
+          "from": "TASK-090",
+          "field": "related"
         }
       ]
     },
@@ -15016,6 +15036,10 @@
         {
           "from": "TASK-082",
           "field": "depends_on"
+        },
+        {
+          "from": "TASK-090",
+          "field": "related"
         }
       ]
     },
@@ -15485,7 +15509,8 @@
           "tests/wiki.py",
           "tests/observability.py",
           "tests/windmill-k3s.py",
-          "tests/plane-orchestration.py"
+          "tests/plane-orchestration.py",
+          "tests/windmill-k3s.py"
         ],
         "milestone": [
           "M017"
@@ -15499,6 +15524,10 @@
         {
           "from": "REF-wiki-js-3-5-git-storage-navigation-and-metrics",
           "field": "related_tasks"
+        },
+        {
+          "from": "TASK-091",
+          "field": "related"
         }
       ]
     },
@@ -15544,6 +15573,99 @@
         ],
         "milestone": [
           "M018"
+        ]
+      },
+      "backrefs": []
+    },
+    {
+      "id": "TASK-090",
+      "title": "helm in the CI base image and the merge gate's tools, so the chart-render checks run everywhere",
+      "summary": "The chart-render checks of the Plane, Wiki.js and observability tests print SKIPPED or fail outside the workstation because neither the CI base image nor the gate's verified tools carry helm; add it pinned by version and checksum and make those cases required.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-090-helm-in-the-ci-base-image-and-the-merge-gate-s-tools-so-the.md",
+      "tags": [
+        "ci",
+        "merge-gate",
+        "helm"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "medium",
+      "milestone": "M024",
+      "source": null,
+      "version": null,
+      "headings": [
+        "helm in the CI base image and the merge gate's tools, so the chart-render checks run everywhere",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "TASK-064",
+          "TASK-078",
+          "TASK-079"
+        ],
+        "milestone": [
+          "M024"
+        ]
+      },
+      "backrefs": []
+    },
+    {
+      "id": "TASK-091",
+      "title": "Guests keep resolving internal names: no public resolver beside the internal pair, and an alert when a guest cannot resolve one",
+      "summary": "systemd-resolved on a guest moved to the public fallback resolver in its list and stayed there, so internal names failed and eight services were reported down for two hours; remove the trap from the roots and make the condition visible.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-091-guests-keep-resolving-internal-names-no-public-resolver-besi.md",
+      "tags": [
+        "dns",
+        "observability",
+        "reliability"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M015",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Guests keep resolving internal names: no public resolver beside the internal pair, and an alert when a guest cannot resolve one",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ADR-020",
+          "TASK-088"
+        ],
+        "milestone": [
+          "M015"
         ]
       },
       "backrefs": []
@@ -15763,7 +15885,9 @@
       "TASK-086",
       "TASK-087",
       "TASK-088",
-      "TASK-089"
+      "TASK-089",
+      "TASK-090",
+      "TASK-091"
     ]
   },
   "by_tag": {
@@ -15880,7 +16004,8 @@
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
       "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
       "TASK-014",
-      "TASK-033"
+      "TASK-033",
+      "TASK-090"
     ],
     "cilium": [
       "ADR-019",
@@ -15970,7 +16095,8 @@
     "dns": [
       "GUIDE-map-network",
       "TASK-022",
-      "TASK-042"
+      "TASK-042",
+      "TASK-091"
     ],
     "docker-compose": [
       "TASK-036",
@@ -16085,7 +16211,8 @@
       "TASK-016"
     ],
     "helm": [
-      "REF-helm-charts-bundled-data-services"
+      "REF-helm-charts-bundled-data-services",
+      "TASK-090"
     ],
     "history": [
       "GUIDE-map-history"
@@ -16220,6 +16347,9 @@
       "GUIDE-media-stack",
       "TASK-036"
     ],
+    "merge-gate": [
+      "TASK-090"
+    ],
     "migration": [
       "ADR-001",
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
@@ -16269,7 +16399,8 @@
       "TASK-020",
       "TASK-031",
       "TASK-034",
-      "TASK-046"
+      "TASK-046",
+      "TASK-091"
     ],
     "opentofu": [
       "ADR-003",
@@ -16479,6 +16610,9 @@
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
       "REF-wiki-js-3-5-git-storage-navigation-and-metrics",
       "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet"
+    ],
+    "reliability": [
+      "TASK-091"
     ],
     "renovate": [
       "ARCH-dokulab-program"

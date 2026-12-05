@@ -24,9 +24,15 @@ verification_commands: []
 evidence:
 - 2026-12-05 worker branch imported (5 commits), merged as cand/067 with main, verification passed after adding the new root to the Renovate rules (tests/renovate.py); not yet reviewed, not live
 - 2026-12-05 part 1 merged to main through the merge gate (storage definition, grants, consumers prepared); the storage is not registered yet
+- '2026-12-05 live, part 1 (lead): read-only pre-checks passed (make pve-media-check on main: 2, 10 and 8 passed, both ''all checks passed''; truenas-storage-plan: backup-pool/media and its NFS share ''no change''; the export visible from all five nodes; no storage named media and no /mnt/pve/media anywhere; cluster quorate 5 of 5; the printed command identical to the reviewed one)'
+- '2026-12-05 13:59 UTC: the one-time ''pvesm add nfs media ...'' as root on pve-management, exit 0; storage.cfg read back as declared; on all five nodes ''media nfs active'' with the 100 GiB quota as total, the NFS source with vers=4.2,hard,timeo=600,retrans=2 and the three directories'
+- '2026-12-05 before any grant: tofu@pve has one token (mgmt, privilege separation on), no right on /storage/media, no ACL of that user on / or /storage; 14:00:21 UTC steady grant (role MediaDownload: Datastore.Audit, Datastore.AllocateTemplate on /storage/media, user and token)'
+- '2026-12-05 14:00:46 to 14:01:02 UTC temporary grant PVEDatastoreAdmin on /storage/media: pve-media-storage-import ''Import successful!'', pve-media-storage-plan ''No changes. Your infrastructure matches the configuration.'' and ''plan policy: ok''; grant removed, permissions afterwards Datastore.AllocateTemplate and Datastore.Audit only (no Datastore.Allocate); nothing else ran with the token in the window'
+- '2026-12-05 pve-media: plan ''2 to add, 0 to change, 0 to destroy'', ''plan policy: ok''; apply of that saved plan ''Apply complete! Resources: 2 added, 0 changed, 0 destroyed.'' (the cloud image in 2 min 56 s, the container template in 12 min 39 s from a slow mirror); pvesm list media on pve-management and pve-lab shows both volumes with the same sizes'
+- '2026-12-05 media-audit with checksums (saved privately): five nodes active, ''Definition (media-storage.json): matches'', ''Summary: 23 to copy, 4 duplicated, 0 in conflict, 26 local unreferenced, 2 on media unreferenced.'', ''Nothing was copied, moved or deleted.'''
 program:
   repo: homelab-iac
-  stage: operational-verification
+  stage: consumer-integration
   agent: task-067-media (claude-worker, claude-opus-5-5, medium), stopped; lead for the live steps
   workspace: /srv/agent-work/task-067-media
   branch: task/task-067-media
@@ -34,7 +40,8 @@ program:
   ci: none
   artifacts: []
   blockers:
-  - 'live: pre-checks, then the one-time root pvesm add approved by the operator (printed command must equal the reviewed one), import into the root; then part 2 (worker/task-067-part2 e1447d716) through review and the gate'
+  - part 2 (consumers) through the gate, then live steps 14 to 17 (home-assistant image and no-change plan, one disposable VM up and down from media)
+  - 'operator: a go per file before any node-local copy is removed (step 18)'
   authorization: 'granted 2026-12-04: the operator''s P0 storage directive; removing a node-local copy needs it verified unused'
   workstream: Infrastructure
 ---
