@@ -1788,7 +1788,7 @@ edge-status:
 # ─────────────────────────────────────────────
 # Home Assistant OS (TASK-040): home-assistant-01 on pve-management, the home automation hub. An appliance:
 # no cloud-init, no SSH user, no Ansible. Order of a first deployment:
-#   make home-assistant-image HOME_ASSISTANT_IMAGE_APPROVED=yes      the pinned image on the node, checksum verified
+#   make home-assistant-image HOME_ASSISTANT_IMAGE_APPROVED=yes      the pinned image on the media storage, checksum verified
 #   scripts/secrets.py run /pve-management -- make home-assistant-plan MGMT_INPUT_SOURCE=env HOME_ASSISTANT_ALLOCATION_REVIEWED=yes HOME_ASSISTANT_NEW_STATE=yes
 #   scripts/secrets.py run /pve-management -- make home-assistant-apply MGMT_INPUT_SOURCE=env HOME_ASSISTANT_APPLY_APPROVED=yes HOME_ASSISTANT_PLAN_SHA256=...
 #   make home-assistant-network HOME_ASSISTANT_NETWORK_APPROVED=yes  the fixed address, set inside the guest
@@ -1824,7 +1824,7 @@ home-assistant-check:
 
 # Writes one file on pve-management (its import directory); nothing else changes.
 home-assistant-image:
-	@test "$(HOME_ASSISTANT_IMAGE_APPROVED)" = yes || (echo "Approve the download of Home Assistant OS $(HAOS_VERSION) to pve-management with HOME_ASSISTANT_IMAGE_APPROVED=yes" >&2; exit 1)
+	@test "$(HOME_ASSISTANT_IMAGE_APPROVED)" = yes || (echo "Approve the download of Home Assistant OS $(HAOS_VERSION) to the shared media storage (through pve-management) with HOME_ASSISTANT_IMAGE_APPROVED=yes" >&2; exit 1)
 	@scripts/haos-image.sh $(HOME_ASSISTANT_NODE) $(HAOS_VERSION) $(HAOS_SHA256)
 
 home-assistant-plan:
@@ -1866,6 +1866,97 @@ home-assistant-config:
 
 home-assistant-config-status:
 	@$(VENV)/bin/python scripts/home-assistant-config.py status
+
+# ─────────────────────────────────────────────
+# Shared installation media (TASK-067): the cluster-wide NFS storage `media` (TrueNAS backup-pool/media) and the one
+# copy of every image the roots install from. Guide: docs/guides/proxmox-installation-media.md.
+#   make pve-media-check                       offline: both roots and the module (fmt, validate, mocked tests), the
+#                                              plan policy, the definition's decisions, the media audit
+# Definition (controlled operation: written by root with pvesm, imported, then only compared):
+#   make pve-media-storage-command             prints the one-time `pvesm add` (run as root on one node) and the checks
+#   scripts/secrets.py run /pve-management -- make pve-media-storage-import MGMT_INPUT_SOURCE=env PVE_MEDIA_STORAGE_GRANT=temporary
+#   scripts/secrets.py run /pve-management -- make pve-media-storage-plan MGMT_INPUT_SOURCE=env PVE_MEDIA_STORAGE_GRANT=temporary
+#   (both need the temporary Datastore.Allocate on /storage/media of the guide, removed right after; never applied)
+# Downloads (steady token: Datastore.Audit and Datastore.AllocateTemplate on /storage/media, Sys.AccessNetwork on the node):
+#   scripts/secrets.py run /pve-management -- make pve-media-plan MGMT_INPUT_SOURCE=env [PVE_MEDIA_NEW_STATE=yes]
+#   scripts/secrets.py run /pve-management -- make pve-media-apply MGMT_INPUT_SOURCE=env PVE_MEDIA_APPLY_APPROVED=yes PVE_MEDIA_PLAN_SHA256=...
+# Read-only, steady token (Datastore.Audit), compares the definition too:
+#   scripts/secrets.py run /pve-management -- make media-audit MGMT_INPUT_SOURCE=env [MEDIA_AUDIT_CHECKSUM=yes] [MEDIA_AUDIT_JSON=yes]
+# ─────────────────────────────────────────────
+PVE_MEDIA_DIR := terraform/stacks/pve-media
+PVE_MEDIA_PLAN := pve-media.tfplan
+PVE_MEDIA_STORAGE_DIR := terraform/stacks/pve-media-storage
+PVE_MEDIA_STORAGE_PLAN := pve-media-storage.tfplan
+MEDIA_DATASTORE_MODULE_DIR := terraform/modules/media-datastore
+define PVE_MEDIA_STORAGE_REQUIRE_GRANT
+	@test "$(PVE_MEDIA_STORAGE_GRANT)" = temporary || (echo "Controlled operation: grant the token Datastore.Allocate on /storage/media first (guide, Registration), remove it right after, and set PVE_MEDIA_STORAGE_GRANT=temporary" >&2; exit 1)
+endef
+
+.PHONY: pve-media-check pve-media-plan pve-media-apply pve-media-storage-command pve-media-storage-import pve-media-storage-plan media-audit
+
+# Offline only: no credentials, no backend, mocked provider.
+pve-media-check:
+	@set -euo pipefail; for dir in $(PVE_MEDIA_STORAGE_DIR) $(PVE_MEDIA_DIR) $(MEDIA_DATASTORE_MODULE_DIR); do \
+	d="$(DEPLOY_RUNNER_CHECK_DATA)/$$(basename "$$dir")"; mkdir -p "$$d"; \
+	$(TOFU) -chdir=$$dir fmt -check -recursive; \
+	TF_DATA_DIR="$$d" $(TOFU) -chdir=$$dir init -backend=false -input=false -lockfile=readonly -no-color >/dev/null; \
+	TF_DATA_DIR="$$d" $(TOFU) -chdir=$$dir validate -no-color >/dev/null; \
+	TF_DATA_DIR="$$d" $(TOFU) -chdir=$$dir test -no-color | tail -n 1; done
+	bash -n scripts/haos-image.sh
+	$(VENV)/bin/python tests/pve-media.py
+	$(VENV)/bin/python tests/media-audit.py
+
+pve-media-plan:
+	$(MGMT_REQUIRE_SOURCE)
+	@test -f "$(PVE_MEDIA_DIR)/terraform.tfvars" || (echo "Create the private $(PVE_MEDIA_DIR)/terraform.tfvars from terraform.tfvars.example" >&2; exit 1)
+	@test -f "$(PVE_MEDIA_DIR)/terraform.tfstate" || test "$(PVE_MEDIA_NEW_STATE)" = yes || (echo "No $(PVE_MEDIA_DIR)/terraform.tfstate here. Only the first download starts from an empty state (PVE_MEDIA_NEW_STATE=yes); otherwise copy the state from the workstation that holds it." >&2; exit 1)
+	@test ! -e "$(PVE_MEDIA_DIR)/$(PVE_MEDIA_PLAN)" || mv -f "$(PVE_MEDIA_DIR)/$(PVE_MEDIA_PLAN)" "$(PVE_MEDIA_DIR)/pve-media.previous.tfplan"
+	$(TOFU) -chdir=$(PVE_MEDIA_DIR) init -input=false -lockfile=readonly
+	$(call MGMT_RUN,$(TOFU) -chdir=$(PVE_MEDIA_DIR) plan -input=false -out=$(PVE_MEDIA_PLAN))
+	@$(TOFU) -chdir=$(PVE_MEDIA_DIR) show -json $(PVE_MEDIA_PLAN) | $(VENV)/bin/python scripts/tofu-plan-policy.py - --forbid-delete proxmox_download_file || { rm -f "$(PVE_MEDIA_DIR)/$(PVE_MEDIA_PLAN)"; exit 1; }
+	@shasum -a 256 "$(PVE_MEDIA_DIR)/$(PVE_MEDIA_PLAN)"
+
+# Mutates the doku-lab cluster (files on media): only with explicit approval of the exact saved plan, after the policy.
+pve-media-apply:
+	@test "$(PVE_MEDIA_APPLY_APPROVED)" = yes || (echo "Explicit approval of the exact saved plan required: PVE_MEDIA_APPLY_APPROVED=yes" >&2; exit 1)
+	@test -n "$(PVE_MEDIA_PLAN_SHA256)" || (echo "Supply PVE_MEDIA_PLAN_SHA256 as printed by make pve-media-plan" >&2; exit 1)
+	$(MGMT_REQUIRE_SOURCE)
+	@printf '%s  %s\n' '$(PVE_MEDIA_PLAN_SHA256)' '$(PVE_MEDIA_DIR)/$(PVE_MEDIA_PLAN)' | shasum -a 256 -c
+	@$(TOFU) -chdir=$(PVE_MEDIA_DIR) show -json $(PVE_MEDIA_PLAN) | $(VENV)/bin/python scripts/tofu-plan-policy.py - --forbid-delete proxmox_download_file
+	$(call MGMT_RUN,$(TOFU) -chdir=$(PVE_MEDIA_DIR) apply -input=false $(PVE_MEDIA_PLAN))
+	@mv -f "$(PVE_MEDIA_DIR)/$(PVE_MEDIA_PLAN)" "$(PVE_MEDIA_DIR)/pve-media.applied.tfplan"
+	@chmod 0600 "$(PVE_MEDIA_DIR)/terraform.tfstate"
+	@echo "State updated locally: $(PVE_MEDIA_DIR)/terraform.tfstate (this workstation only, never in Git)"
+
+# Prints only: the one-time registration (as root, one node) and the read-only checks on the five nodes.
+pve-media-storage-command:
+	@$(VENV)/bin/python scripts/pve-media-storage.py command
+	@$(VENV)/bin/python scripts/pve-media-storage.py verify
+
+# Controlled operation, once: adopts the definition root wrote into a new local state. Writes nothing to the cluster.
+pve-media-storage-import:
+	$(PVE_MEDIA_STORAGE_REQUIRE_GRANT)
+	$(MGMT_REQUIRE_SOURCE)
+	@test -f "$(PVE_MEDIA_STORAGE_DIR)/terraform.tfvars" || (echo "Create the private $(PVE_MEDIA_STORAGE_DIR)/terraform.tfvars from terraform.tfvars.example" >&2; exit 1)
+	@test ! -f "$(PVE_MEDIA_STORAGE_DIR)/terraform.tfstate" || (echo "$(PVE_MEDIA_STORAGE_DIR)/terraform.tfstate exists: the definition is already imported; use make pve-media-storage-plan" >&2; exit 1)
+	$(TOFU) -chdir=$(PVE_MEDIA_STORAGE_DIR) init -input=false -lockfile=readonly
+	$(call MGMT_RUN,$(TOFU) -chdir=$(PVE_MEDIA_STORAGE_DIR) import -input=false proxmox_storage_nfs.media media)
+	@chmod 0600 "$(PVE_MEDIA_STORAGE_DIR)/terraform.tfstate"
+
+# Controlled operation: compares the imported definition with Git; refuses any change (the root is never applied).
+pve-media-storage-plan:
+	$(PVE_MEDIA_STORAGE_REQUIRE_GRANT)
+	$(MGMT_REQUIRE_SOURCE)
+	@test -f "$(PVE_MEDIA_STORAGE_DIR)/terraform.tfstate" || (echo "No $(PVE_MEDIA_STORAGE_DIR)/terraform.tfstate: run make pve-media-storage-import first (the definition is never created by OpenTofu)" >&2; exit 1)
+	$(TOFU) -chdir=$(PVE_MEDIA_STORAGE_DIR) init -input=false -lockfile=readonly
+	$(call MGMT_RUN,$(TOFU) -chdir=$(PVE_MEDIA_STORAGE_DIR) plan -input=false -out=$(PVE_MEDIA_STORAGE_PLAN))
+	@$(TOFU) -chdir=$(PVE_MEDIA_STORAGE_DIR) show -json $(PVE_MEDIA_STORAGE_PLAN) | $(VENV)/bin/python scripts/tofu-plan-policy.py - --no-change
+	@rm -f "$(PVE_MEDIA_STORAGE_DIR)/$(PVE_MEDIA_STORAGE_PLAN)"
+
+# Read-only.
+media-audit:
+	$(MGMT_REQUIRE_SOURCE)
+	$(call MGMT_RUN,$(VENV)/bin/python scripts/media-audit.py $(if $(filter yes,$(MEDIA_AUDIT_CHECKSUM)),--checksum) $(if $(filter yes,$(MEDIA_AUDIT_JSON)),--json))
 
 # ─────────────────────────────────────────────
 # TrueNAS (TASK-037): the NAS's apps as files in services/truenas/apps, compared with and applied to TrueNAS

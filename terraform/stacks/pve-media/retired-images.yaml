@@ -1,0 +1,11 @@
+# Images retired from terraform/stacks/pve-media (TASK-067). Retiring is explicit, never a side effect of a plan:
+#   1. the audit shows the file unreferenced (make media-audit), and the operator agrees;
+#   2. tofu -chdir=terraform/stacks/pve-media state rm 'proxmox_download_file.image["<key>"]' (through the credentialed
+#      wrapper, on the workstation that holds the state);
+#   3. the key is removed from the private terraform.tfvars; `make pve-media-plan` shows no changes;
+#   4. an entry is added here, in the same change;
+#   5. the file itself stays on media until root removes it (`pvesm free <volume>` on one node) with the operator's go;
+#      then `file_removed` gets the date.
+# Fields: key, volume (media:<content>/<file>), retired (date), reason, state_rm (the exact command run),
+# file_removed (date or null).
+retired: []

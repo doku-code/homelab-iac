@@ -62,6 +62,7 @@ The verification commands of [`harness.yaml`](../../harness.yaml): all offline, 
 | `vaultwarden-check` | OpenTofu root vaultwarden (fmt, validate, mocked tofu test), playbook syntax, the service's unit, firewall, edge route and Make guard tests; offline |
 | `media-check` | OpenTofu root media (fmt, validate, mocked tofu test), playbook syntax, Compose project, NAS protection, firewall, routes and Make guard tests; offline |
 | `home-assistant-check` | Home Assistant OS root, pinned image, guest network script and Make guards; offline |
+| `pve-media-check` | Shared installation media roots pve-media-storage and pve-media and module media-datastore (fmt, validate, mocked tofu test), plan policy, the definition's decisions, haos-image.sh refusals, media audit against fake API answers; offline |
 | `phase-check` | OpenTofu root phase (fmt, validate, mocked tofu test), its playbook, the Compose project, the edge route and Make guards, and scripts/secrets.py with fake stores (workstation only; needs age) |
 | `observability-check` | Renders the four pinned observability charts, checks allow-lists against dashboard and alert queries, routes and agent templates (workstation only; needs helm and the chart downloads) |
 | `ingress-check` | Renders the pinned cert-manager chart and checks issuer, wildcard certificate, Traefik store and the routes carried over from the legacy Caddy (workstation only; needs helm and the chart download) |
