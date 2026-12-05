@@ -115,6 +115,10 @@ def state(admin):
     """What Garage holds: layout, nodes, buckets by alias, keys by name, grants per bucket."""
     layout = admin.call("GetClusterLayout")
     status = admin.call("GetClusterStatus")
+    if not layout.get("roles"):
+        # Without a layout Garage answers every table read with HTTP 500 "Layout not ready" (observed on v2.6.0,
+        # 2026-12-05): nothing can exist yet, so there is nothing to list.
+        return {"layout": layout, "nodes": status.get("nodes", []), "buckets": {}, "keys": {}, "grants": {}}
     buckets = {}
     for item in admin.call("ListBuckets"):
         for alias in item.get("globalAliases", []):

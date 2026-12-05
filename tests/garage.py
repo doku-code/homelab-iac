@@ -45,6 +45,10 @@ def serve(handler):
 
 # ---------------------------------------------------------------------------------------------- fake admin API v2
 
+class LayoutNotReady(Exception):
+    pass
+
+
 class FakeGarage:
     """The part of Garage's admin API v2 the script uses, with the shapes of the v2.6.0 OpenAPI document."""
 
@@ -68,6 +72,8 @@ class FakeGarage:
             self.layout = {**self.layout, "version": body["version"], "roles": [dict(r, storedPartitions=256) for r in self.layout["stagedRoleChanges"]],
                            "stagedRoleChanges": []}
             return {"message": ["ok"], "layout": self.layout}
+        if not self.layout["roles"]:
+            raise LayoutNotReady(endpoint)  # every table read or write before the first layout (observed on v2.6.0)
         if endpoint == "ListBuckets":
             return [{"id": i, "created": "2026-12-04T00:00:00Z", "globalAliases": b["aliases"], "localAliases": []} for i, b in self.buckets.items()]
         if endpoint == "ListKeys":
@@ -106,6 +112,8 @@ def admin_handler(garage):
             body = json.loads(self.rfile.read(length)) if length else None
             try:
                 result = garage.handle(method, parts.path.removeprefix("/v2/"), dict(urllib.parse.parse_qsl(parts.query)), body)
+            except LayoutNotReady:
+                return self.reply(500, {"code": "InternalError", "message": "Internal error: Layout not ready"})
             except KeyError as error:
                 return self.reply(404, {"code": "NoSuchThing", "message": str(error)})
             self.reply(200, result)
