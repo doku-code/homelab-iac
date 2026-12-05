@@ -145,6 +145,10 @@ class FakeSocket:
         self.timeout = value
 
 
+def flat_text(text):
+    return " ".join(text.split())
+
+
 def quiet(function, *args, **kwargs):
     """Runs function, returns (result or exit code, printed text)."""
     out, err = io.StringIO(), io.StringIO()
@@ -463,6 +467,29 @@ def display_password(documents):
         assert code == 1 and "device DISPLAY password: not compared" in text and live_value not in text
     finally:
         os.environ["TRUENAS_VM_DISPLAY_PASSWORD_PBS"] = DISPLAY_SECRET
+    # vm.query without the password itself (null, empty, a mask): "not comparable", a plan line; no manual line, the
+    # plan is clean, start is not refused. A value that only looks like a mask in part is compared.
+    for hidden in (None, "", "********", "••••••••", "*"):
+        display_device["attributes"]["password"] = hidden
+        plan = vms.compare(fake, documents)
+        assert not plan.manual and not plan.changes(), (hidden, plan.manual)
+        assert any(line.endswith("password: not comparable (TrueNAS does not return it)") for line in plan.lines)
+    for partial in ("*•*•*•*•", "****a***"):
+        display_device["attributes"]["password"] = partial
+        plan = vms.compare(fake, documents)
+        assert any("differs from the store" in line for line in plan.manual), partial
+    display_device["attributes"]["password"] = None
+    original_connect = vms.connect
+    vms.connect = lambda: fake
+    os.environ["TRUENAS_VMS_APPROVED"] = "yes"
+    try:
+        fake.calls.clear()
+        code, text = quiet(vms.main, ["start", "pbs"])
+        assert code == 0 and "vm.start" in fake.methods(), text
+        fake.vms[0]["status"] = {"state": "STOPPED"}
+    finally:
+        vms.connect = original_connect
+        del os.environ["TRUENAS_VMS_APPROVED"]
     display_device["attributes"]["password"] = DISPLAY_SECRET
     # Every place that prints a live device prints only its type and path: an extra display left alone too.
     fake.vms[0]["devices"].append({"id": 990, "order": 1010, "attributes": {"dtype": "DISPLAY", "type": "SPICE", "password": live_value}})
@@ -801,6 +828,9 @@ def guide_iso_steps():
     assert "Error 3" in text and "Error 1" in text and "(id, {attributes, vm, order})" in text
     assert "exits 0 (nothing to do), 2 (changes to apply: the plan's other success), 3 (a VM not ready" in text.replace("\n", " ")
     assert "`make truenas-vms-plan` succeeds on 0 and 2" in text
+    # Step 3's live check of the display password's comparison, and its place in the evidence list.
+    assert "neither `differs from the store` nor `not comparable`" in flat_text(text)
+    assert "what the plan said of the display password in step 3" in flat_text(text)
     # Apply's exit 1 for changes left, start's 3 only for "not ready" alone; no "Error 2 for an apply".
     flat = " ".join(text.split())
     assert "apply uses 3 for \"not ready\" too, and 1 when changes are left after it" in flat

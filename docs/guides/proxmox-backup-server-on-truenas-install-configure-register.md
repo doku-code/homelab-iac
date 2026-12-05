@@ -89,7 +89,10 @@ characters: SPICE refuses a ticket over 60; the tool refuses fewer than 16 or mo
 tool reads it from the environment only (`scripts/secrets.py run /truenas -- …`), never from a file, and neither prints
 it nor puts it in the plan (`password: set from the environment`) or an error message (a display device's refusal shows
 only the method, the error code and the field names). An existing display's password is compared with the store's for
-equality only: `password: differs from the store` is a manual line, with neither value. When the display asks for it,
+equality only: `password: differs from the store` is a manual line, with neither value. Whether `vm.query` returns
+the password itself to an API key is not seen live yet (the schema says `string|null`): a null, empty or masked value
+(`*` or `•` repeated) gives `password: not comparable (TrueNAS does not return it)`, a plan line that neither stops
+apply nor start. When the display asks for it,
 the **operator** reads it in Phase's interface (path `/truenas`), or on the operator's own terminal with
 `scripts/secrets.py run /truenas -- sh -c 'printf "%s\n" "$TRUENAS_VM_DISPLAY_PASSWORD_PBS"'`. The lead and any agent
 never run that line: the value would enter a transcript. Never from Git, a note or a file. The file binds the display to
@@ -704,7 +707,10 @@ scripts/secrets.py run /truenas -- make truenas-vms-apply TRUENAS_VMS=pbs TRUENA
 #    "… NIC …", "… DISPLAY", and "pbs: set the serial of DISK /dev/zvol/apps-pool/vms/pbs-os to 'PBS-OS'" when TrueNAS
 #    stored another serial (as it did live); exit 0. For the VM of the first run: "pbs: set the serial of DISK
 #    /dev/zvol/apps-pool/vms/pbs-os to 'PBS-OS'", "pbs: attached DISPLAY"; exit 0. "TrueNAS did not keep serial …"
-#    (exit 1): set it in the TrueNAS interface as the line says. The start below refuses, printing the plan, while
+#    (exit 1): set it in the TrueNAS interface as the line says. Live check: the plan right after the display is
+#    attached shows neither `differs from the store` nor `not comparable` for the display's password; record in
+#    TASK-066 what it showed (no line: compared and equal; "not comparable": vm.query does not return it).
+#    The start below refuses, printing the plan, while
 #    the plan shows "serial to set" (the answer file installs only on the disk with serial PBS-OS), anything else to
 #    create or update, a manual line or a VM not ready.
 scripts/secrets.py run /truenas -- make truenas-vms-plan TRUENAS_VMS=pbs
@@ -882,5 +888,5 @@ ssh root@192.168.0.10 pvesm list pbs | grep -E '/31[012]/' || echo 'none in doku
 After step 13, record in TASK-066: the capacity output (step 0), the PBS version, the plans' outputs, the restore
 test's JSON, the key-check outputs, the forget check, the alert check, the first job's duration and `pbs_used` after a
 week; the VM tool's live checks (step 2's "600 0" on the node's NFS mount, whether `vm.device.update` accepted
-the echoed zvol keys and kept the serial in step 3, the display opening with the stored password in step 6, and why
+the echoed zvol keys and kept the serial in step 3, what the plan said of the display password in step 3, the display opening with the stored password in step 6, and why
 TrueNAS replaced the serial sent on creation, if found); and, when done, the paper check (11b) and step 15 (the k3s namespace's snapshots and the exporter's label).
