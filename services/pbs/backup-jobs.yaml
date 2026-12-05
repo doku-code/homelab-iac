@@ -1,5 +1,7 @@
-# What the doku-lab cluster backs up to Proxmox Backup Server (TASK-066), applied by scripts/pbs-proxmox.py
-# (make pbs-proxmox-plan / pbs-proxmox-apply) as root over SSH on pve-management, the way `make proxmox-sso` works.
+# What the doku-lab cluster backs up to Proxmox Backup Server (TASK-066), reconciled by scripts/pbs-proxmox.py: a
+# read-only plan with the automation token (make pbs-proxmox-plan-api) or over SSH (make pbs-proxmox-plan), and an
+# apply that the lead runs as a controlled operation over the existing SSH access to pve-management, as root, with
+# pvesm and pvesh only (ADR-024).
 # Every guest of the cluster appears exactly once: in a job or under `excluded` with its reason (tests/pbs.py).
 # Sizes: provisioned disk, and for containers the space used (Proxmox inventory of 2026-12-04; VMs report no use
 # without their agent's file system information).
@@ -7,24 +9,28 @@
 # The storage the cluster writes to. The fingerprint is not written here: pbs-proxmox.py reads it from the server
 # over SSH (pinned host key) and checks it against the certificate the server presents on 8007 before using it.
 # Retention is the server's prune jobs (role pbs): the cluster keeps everything it is given (keep-all=1).
+# The client (services/pbs/pbs.yaml) gives the identity (username <name>@pbs!<token>), the namespace, the secret names
+# and the hosts the storage may be registered from.
+client: doku-lab
 storage:
   id: pbs
   server: 192.168.0.15
   datastore: main
-  username: doku-lab@pbs!pve
   content: backup
   prune-backups: keep-all=1
-# The restore test's storage (scripts/pbs-restore-test.py): same datastore, its own namespace, pve-lab only.
+  # Client-side encryption with the client's key and the master public key (ADR-024). The jobs are created only once
+  # the key's recovery has been verified (.local/pbs/key-copies-verified.json: make pbs-restore-test, pbs-key-check).
+  encrypted: true
+# The restore test's storage (scripts/pbs-restore-test.py): same datastore, key and identity, the namespace below the
+# client's, pve-lab only.
 restore_test_storage:
   id: pbs-restore-test
-  namespace: restore-test
+  namespace: doku-lab/restore-test
   nodes: pve-lab
 
-# Failed backup jobs of the cluster reach Alertmanager like the server's own failures (role pbs).
-notifications:
-  webhook: alertmanager
-  url: http://192.168.0.55:9093/api/v2/alerts
-  matcher: backup-failures
+# Failed backup jobs are not sent from the cluster: vzdump writes "ERROR: Backup of VM <id> failed" to each node's
+# journal, which Alloy already ships to Loki; Loki's ruler alerts (services/observability/log-alerts.yml). No port is
+# opened on the observability VM for it.
 
 jobs:
   # Recovery-critical and management guests (ADR-020, ADR-015), every night. 17 guests, 421 GiB provisioned.

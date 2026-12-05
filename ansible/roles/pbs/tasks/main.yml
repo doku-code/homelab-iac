@@ -1,6 +1,6 @@
 ---
-# Proxmox Backup Server (TASK-066): repository, datastore disk, datastore and jobs, identities, sign-in,
-# notifications and the exporter. Run as root over SSH by `make pbs-configure`; never touches root@pam.
+# Proxmox Backup Server (TASK-066): repository, datastore disk, datastore and jobs, identities and namespaces, sign-in
+# and the exporter (its metrics are how failures and fill level reach Alertmanager). Run as root over SSH by `make pbs-configure`; never touches root@pam.
 
 - name: Read the installed Proxmox Backup Server version
   ansible.builtin.command: dpkg-query -W -f=${Version} proxmox-backup-server
@@ -126,7 +126,7 @@
     state: mounted
   when: pbs_uuid.stdout is defined and pbs_uuid.stdout | length > 0
 
-# ── Datastore, jobs, identities, sign-in and notifications through proxmox-backup-manager (files/pbs-apply.py).
+# ── Datastore, jobs, identities and sign-in through proxmox-backup-manager (files/pbs-apply.py).
 - name: Copy the configuration helper
   ansible.builtin.copy:
     src: pbs-apply.py
@@ -208,29 +208,10 @@
           gc-schedule: "{{ pbs_gc_schedule }}"
           notification-mode: notification-system
           comment: "backup-pool/pbs-datastore on TrueNAS (single USB disk)"
-          namespaces: ["{{ pbs_restore_test_namespace }}"]
-      prune_jobs:
-        - "{{ {'id': pbs_datastore ~ '-retention', 'store': pbs_datastore, 'max-depth': 0} | combine(pbs_prune) }}"
-        - id: "{{ pbs_datastore }}-restore-test"
-          store: "{{ pbs_datastore }}"
-          ns: "{{ pbs_restore_test_namespace }}"
-          schedule: "{{ pbs_prune.schedule }}"
-          keep-last: 1
+          namespaces: "{{ pbs_namespaces }}"
       verify_jobs:
         - "{{ {'id': pbs_datastore ~ '-verify', 'store': pbs_datastore} | combine(pbs_verify) }}"
       openid: "{{ [pbs_oidc | combine({'rotate-client-key': pbs_oidc_rotate_client_key})] if pbs_oidc_client_key | length > 0 else [] }}"
-      webhooks:
-        - name: alertmanager
-          url: "{{ pbs_alertmanager_url }}"
-          method: post
-          comment: Alertmanager on infra-observability-01, then Discord
-          header: [{name: Content-Type, value: application/json}]
-          body: "{{ lookup('ansible.builtin.file', 'alertmanager-body.json') | trim }}"
-      matchers:
-        - name: failures
-          target: [alertmanager]
-          match-severity: [error]
-          comment: Failed jobs to Alertmanager
 
 # The helper always answers JSON with the secrets it generated, failed or not: they are written below before the
 # run fails, so a token PBS shows once is never lost to a later error.

@@ -30,9 +30,16 @@ pattern_ingester:
   enabled: false
 query_range:
   align_queries_with_step: true
+# Log alerts (services/observability/log-alerts.yml, in rules/fake: the single tenant while auth is off) go to
+# Alertmanager on the compose network, like vmalert's.
 ruler:
+  alertmanager_url: http://alertmanager:9093
+  enable_api: true
+  rule_path: /var/loki/ruler-scratch
   storage:
     type: local
+    local:
+      directory: /var/loki/rules
   wal:
     dir: /var/loki/ruler-wal
 schema_config:

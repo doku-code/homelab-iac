@@ -1,15 +1,15 @@
 ---
 id: ADR-024
-title: Backups go to Proxmox Backup Server on TrueNAS without client-side encryption; the cluster side is applied as root over SSH
-summary: PBS 4.2 VM on TrueNAS with its datastore on backup-pool; no client-side encryption key (trusted LAN target, no circular recovery dependency); registration and jobs as root over SSH like proxmox-sso, or a dedicated token with the listed privileges
+title: Backups go to Proxmox Backup Server on TrueNAS, encrypted by the clients from the first backup; the cluster side is a declared file applied as a controlled operation
+summary: PBS 4.2 VM on TrueNAS, datastore on backup-pool; client-side encryption with independently recoverable keys (master key on paper and in the bundle's companion) and jobs created only after a verified key-recovery drill; one identity and namespace per client with DatastoreBackup only, retention on the server; storage and jobs reconciled from services/pbs/backup-jobs.yaml by the lead over the existing SSH access (pvesm, pvesh), a read-only token plan; /pbs and the PBS recovery material in the recovery bundle; alerts from metrics and the hosts' journals, no inbound port
 type: decision
-status: proposed
+status: accepted
 importance: 4
 created: 2026-12-04
 updated: 2026-12-05
-tags: [decision, backup, pbs, truenas, proxmox, recovery]
+tags: [decision, backup, pbs, truenas, proxmox, recovery, encryption]
 component: backup
-topics: [pbs, backup, encryption, proxmox-privileges, recovery-bundle]
+topics: [pbs, backup, encryption, key-recovery, proxmox-privileges, recovery-bundle, alerting, capacity]
 related: [ADR-004, ADR-012, ADR-020, ADR-021, ADR-017]
 related_tasks: [TASK-066, TASK-065]
 related_milestones: [M023]
@@ -17,66 +17,104 @@ supersedes: []
 superseded_by: []
 ---
 
-# ADR-024: Proxmox Backup Server on TrueNAS, no client-side encryption, cluster side as root over SSH
+# ADR-024: Proxmox Backup Server on TrueNAS, client-side encryption, the cluster side as a controlled operation
 
 ## Context
 
 The cluster has had no guest backups since the previous PBS's disk failed in November 2026. TASK-066 rebuilds PBS from
 the repository as a VM on TrueNAS ([ADR-012](ADR-012-external-nvme-storage-truenas-backups.md): TrueNAS is the backup
-destination), its datastore a 500 GiB zvol on `backup-pool`, a single USB disk (TASK-065). Three choices shape it: whether
-backups are encrypted by the client, which identity changes the cluster (storage and jobs), and where retention lives.
+destination), its datastore a 500 GiB zvol on `backup-pool`, a single USB disk (TASK-065). The worker proposed the
+choices on 2026-12-04; the operator decided them on 2026-12-05 (quotes are the operator's). How each is built, and the
+deployment checklist: [the guide](../guides/proxmox-backup-server-on-truenas-install-configure-register.md).
 
 ## Decision
 
-Proposed by the TASK-066 worker; the operator decides.
-
-1. **No client-side encryption.** The datastore is on the homelab's own NAS, on the LAN, behind the same physical
-   access as the hosts it backs up. A client key would be one more secret whose loss destroys every backup, and it would
-   be needed to restore the secret store itself (Phase is one of the guests backed up): it could only live in the
-   recovery bundle, never in Phase. Revisit when backups leave the house (a sync to Garage or another remote): PBS 4.2
-   encrypts on the server for sync jobs, which keeps the key off the clients.
-2. **The cluster side (storage `pbs`, `pbs-restore-test`, the three jobs, the failure notification) is applied as
-   root over SSH on pve-management** by `scripts/pbs-proxmox.py`, the way `make proxmox-sso` writes the sign-in realm.
-   The automation token stays as it is. If the operator prefers a token, it needs a role with exactly:
-   `Sys.Audit` and `Sys.Modify` on `/` (read, create and update `/cluster/backup`, and the notification objects),
-   `Datastore.Allocate` and `Datastore.Audit` on `/storage` (add the storage, name it in jobs), `VM.Audit` on `/vms`
-   (resolve the guests), and `VM.Backup` on `/vms` only if jobs select by pool. `Sys.Modify` on `/` is close to
-   administrator rights on the cluster; that is why SSH as root, used once per change from the workstation, is
-   proposed instead of a standing token holding it.
-3. **Retention is the server's** (prune job keep-last 3, daily 7, weekly 4, monthly 3; garbage collection weekly;
-   verification daily of new snapshots and of every snapshot older than 30 days): the cluster's storage keeps everything
-   (`keep-all=1`), so one place owns deletion, and each client's token has `DatastoreBackup` on the datastore only (it
-   cannot prune or delete).
-4. **One backup identity per client** (`doku-lab@pbs!pve` for the cluster), its secret in Phase `/pbs`; `root@pam` is
-   never used by a client; the exporter's read-only token never leaves the server.
-5. **Failures go to Alertmanager** (PBS's own webhook target and the cluster's), like every other alert; fill level,
-   silence and stale backups are vmalert rules on the exporter's metrics.
-6. **Rebuilding PBS never needs Phase.** Phase (`mgmt-secrets-01`) is backed up only to this server, so everything a
-   rebuild needs comes from Git and the recovery bundle: the four `/pbs` values (root password, root SSH key pair, the
-   cluster's token secret) become a bootstrap path of the bundle; the sign-in realm is optional (the role leaves it
-   alone without `SSO_PBS_CLIENT_SECRET`, root@pam stays the way in); a token generated while the store is unavailable
-   stays in `.local/pbs/new-secrets.env`, from which `make pbs-proxmox-apply` registers it, until Phase is restored and
-   it is stored. Steps: the guide's *Recovery* section.
+1. **Client-side encryption from the first backup.** "I prefer enabling client-side backup encryption from the
+   beginning. Establish independently recoverable encryption keys … Do not store the only usable copy of the backup
+   encryption key inside Phase, PBS, Garage or another service whose recovery depends on that same key." Built with
+   Proxmox VE's supported mechanism: the storage's `encryption-key` (a proxmox-backup-client key, `--kdf none`, kept by
+   Proxmox VE in `/etc/pve/priv/storage/<storage>.enc`) and `master-pubkey` (an RSA public key: every backup carries the
+   client key encrypted to it, `rsa-encrypted.key`). Key custody:
+   - the client key: on the cluster, in Phase `/pbs` and in the recovery bundle;
+   - the master private key (passphrase-protected), generated on the workstation: in the bundle's PBS companion and on
+     a paper copy (`proxmox-backup-client key paperkey`) the operator keeps with its passphrase; never on PBS, on a
+     Proxmox host or in Phase. The paper copy is what makes recovery independent of Phase, PBS and the cluster.
+   Order: PBS's installation and configuration and the storages do not wait for encryption; the **backup jobs** do:
+   `scripts/pbs-proxmox.py` holds them until `.local/pbs/key-copies-verified.json` records, for the storage's key, a
+   restore made with the key recovered from a backup by the master key (`make pbs-restore-test`) and the store's and the
+   bundle's copies compared with it (`make pbs-key-check`). If that cannot be done, no encrypted backup job exists.
+2. **The cluster side is a declared file applied as a controlled operation.** "Prefer narrowly scoped, controlled
+   one-time privileged configuration operations over permanently granting broad Sys.Modify privileges … Use supported
+   administration interfaces and existing authorized access paths. Do not establish unrestricted persistent root SSH
+   access solely to simplify backup configuration. Define the resulting storage registration and backup jobs
+   declaratively." So: `services/pbs/backup-jobs.yaml` declares the storages and jobs; `scripts/pbs-proxmox.py`
+   reconciles them. The apply is the lead's operation over the SSH access to pve-management that exists today (the one
+   `make proxmox-sso` uses), and runs only `pvesh get`, `pvesm add pbs`, `pvesm set`, `pvesh create /cluster/backup` and
+   `pvesh set /cluster/backup/<id>` as root (tested). No new key, user, token or role is created on the cluster, and the
+   automation token gets no new right. Privileges, read in the PVE 9 source (pve-manager `PVE/API2/Backup.pm`,
+   pve-storage `PVE/API2/Storage/Config.pm`): creating and updating jobs needs `Sys.Modify` on `/`, which is why no token
+   writes; a read-only comparison needs only `Sys.Audit` on `/` and `Datastore.Audit` on `/storage/pbs` and
+   `/storage/pbs-restore-test`. `make pbs-proxmox-plan-api` does that comparison with the automation token and names the
+   grants it lacks; today the token (`tofu@pve!mgmt`) lacks all three, so the plan runs over SSH until the operator
+   grants them read-only, if ever.
+3. **Retention is the server's**: prune jobs per client namespace (keep-last 3, daily 7, weekly 4, monthly 3; the
+   restore test's namespace keeps its last backup), garbage collection weekly, verification daily of new snapshots and
+   of every snapshot older than 30 days. The cluster's storage keeps everything (`keep-all=1`); no client can prune or
+   remove ("Where practical, keep pruning and retention management on PBS rather than granting backup clients
+   unnecessary deletion authority").
+4. **One backup identity and namespace per client.** "Use dedicated PBS backup identities for the Proxmox cluster and
+   standalone management host, with appropriately scoped datastore or namespace permissions." Each entry of `clients` in
+   `services/pbs/pbs.yaml` gets a user `<name>@pbs`, a token, a namespace and `DatastoreBackup` on
+   `/datastore/main/<namespace>` only. pve-management (192.168.0.10) is a member of doku-lab, so the cluster's identity
+   `doku-lab@pbs!pve` (namespace `doku-lab`) covers it; a standalone host is one more entry and declaration file, no code
+   change. `root@pam` is never used by a client; the exporter's read-only token never leaves the server.
+5. **Alerts through the existing paths; no inbound port.** "Approved narrowly … provided the integration genuinely needs
+   direct access. Prefer our existing supported monitoring and alert delivery mechanisms where possible." Neither
+   needs it: PBS's failed jobs and its fill level are already vmalert rules on the exporter's metrics (`PBSJobFailed`,
+   `PBSDatastoreAbove80/90`), and the cluster's failed backups are lines vzdump writes to each node's journal
+   (`ERROR: Backup of VM <id> failed`, verified in pve-manager `PVE/VZDump.pm` and pve-guest-common), which Alloy already
+   ships to Loki; Loki's ruler raises `ProxmoxBackupFailed`. So no notification endpoint is created on PBS or the
+   cluster, and the port 9093 rule proposed earlier is removed: no host posts to Alertmanager. `PBSBackupMissing`
+   remains the backstop. The checklist induces a failed backup and a datastore alert and checks both reach Discord.
+6. **Rebuilding PBS, and reading its backups, never needs Phase.** Everything a rebuild needs comes from Git, the
+   recovery bundle and the paper master key: `/pbs` is a bootstrap path of the bundle ("/pbs secret namespace and PBS
+   recovery configuration in our encrypted recovery bundle … Never publish these materials in Git, Plane, CI artifacts,
+   logs or public documentation"), and the bundle's PBS companion (`make pbs-recovery-export`, age-encrypted to the same
+   recipients) holds the master key pair and the server's configuration archive. The sign-in realm is optional; a token
+   generated while the store is unavailable stays in `.local/pbs/new-secrets.env`, from which `make pbs-proxmox-apply`
+   registers it until Phase is restored.
+7. **Capacity is measured before the first job.** "Validate whether the planned 500 GiB datastore allocation is
+   sufficient … Document any necessary adjustments before exhausting the single-disk storage pool." `make pbs-capacity`
+   (read-only) prints the guests' allocated and used disk per node, the first-backup estimate and the retention
+   arithmetic; the lead records the numbers in TASK-066. The adjustments, in order, are in the guide (*Datastore
+   estimate*): fewer monthly points, the k3s servers out of the retention, and only then the zvol's growth into the
+   pool's last ~169 GiB.
 
 ## Alternatives considered
 
-- **Client-side encryption with a key in the recovery bundle** — protects against a stolen NAS disk; rejected for now:
-  a lost key loses all backups, and the threat (physical theft inside the house) is the same for the hosts' own disks.
-- **A dedicated token with the privileges above** — works without SSH; rejected as the default because it is a
-  standing credential with `Sys.Modify` on `/`.
-- **Retention on the cluster (`prune-backups` on the storage)** — would give the cluster's token prune rights on the
-  datastore; rejected for the single-owner rule.
-- **`/pbs` in Phase only** — simpler, but a lost PBS system disk together with a lost Phase would leave no way to
-  rebuild the server that holds Phase's backups.
+- **No client-side encryption** (the worker's first proposal) — rejected by the operator: encryption from the start,
+  with a key recovery path that does not depend on the services backed up.
+- **The key only in Phase or only on the cluster** — rejected: Phase is backed up to this server with this key, and
+  Proxmox VE's own documentation warns that a key kept only on the system it protects is lost with it.
+- **Root over SSH with a standing key, or a standing token with `Sys.Modify` on `/`** — rejected: no new persistent
+  access or broad privilege for backup configuration.
+- **Retention on the cluster (`prune-backups` on the storage)** — would give the clients prune rights; rejected.
+- **PBS and Proxmox VE webhooks to Alertmanager (port 9093 from five hosts)** — rejected: the same signals already
+  arrive by metrics and logs, with no inbound port.
+- **`/pbs` in Phase only** — a lost PBS system disk together with a lost Phase would leave no way to rebuild the server
+  that holds Phase's backups.
 
 ## Consequences
 
-- `/pbs` must be in the recovery bundle. **Proposed change, the lead's to apply** (secret architecture): add `"/pbs"`
-  to `bootstrap_paths` in `doku-secrets.toml` line 12, to the same default in `scripts/secrets.py` (compared with the
-  file by `tests/secrets.py` `cli_settings()`), and to the expected tuple in `tests/secrets.py` line 218; then run
-  `scripts/secrets.py recovery-export`. Until then, a rebuild of PBS with Phase lost is not possible from the bundle.
+- The bundle: `doku-secrets.toml` lists `/pbs` in `bootstrap_paths`. The same default in `scripts/secrets.py` and the
+  expected tuple in `tests/secrets.py` change with it (the lead's: the worker's account may not open them); then
+  `scripts/secrets.py recovery-export` and `make pbs-recovery-export`, copied off the machine together.
 - `/truenas` is not a bootstrap path: without Phase, the TrueNAS steps (zvol, VM, ISO) are done in its interface from
   the values of `services/truenas/vms/pbs.yaml`.
-- The datastore is on one USB disk: a disk failure loses every backup. The second copy (another disk, or a sync to
-  Garage with server-side encryption) is follow-up work, recorded in the guide.
-- Until the operator decides, item 2 is what the Make targets do.
+- A lost key and a lost master key together mean every backup is lost: the paper copy and its passphrase are part of
+  the system, and the key drill (`make pbs-restore-test`) is repeated monthly with the recovery copy, never the cluster's.
+- The datastore is on one USB disk: a disk failure loses every backup. A second copy (another disk, or a sync to Garage,
+  the data already encrypted by the clients) is follow-up work.
+- Unverified until the first deployment (the guide and the reference list them): the exact output forms of
+  `proxmox-backup-client` key commands, `pvesh get /storage` showing `encryption-key` as the fingerprint, the journal
+  line of a locked guest's failed backup.

@@ -261,7 +261,7 @@ groups:
         annotations: {summary: "Datastore {{ $labels.datastore }} of Proxmox Backup Server is over 90% full"}
       # Daily jobs: late after 36 hours. The k3s servers (weekly job) and the restore test's namespace are apart.
       - alert: PBSBackupMissing
-        expr: 'time() - pbs_snapshot_vm_last_timestamp{job="pbs",namespace!="restore-test",vm_id!~"31[0-2]"} > 129600'
+        expr: 'time() - pbs_snapshot_vm_last_timestamp{job="pbs",namespace!~"(.*/)?restore-test",vm_id!~"31[0-2]"} > 129600'
         for: 1h
         labels: {severity: warning}
         annotations: {summary: "No backup of {{ $labels.vm_name }} ({{ $labels.vm_id }}) for over 36 hours"}

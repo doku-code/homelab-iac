@@ -88,6 +88,24 @@
     mode: "0644"
   notify: Restart vmalert
 
+# Loki's ruler reads the rules of its single tenant ("fake" while auth_enabled is false) from rules/fake.
+- name: Create the log alerts' directory
+  ansible.builtin.file:
+    path: "{{ observability_data }}/loki/rules/fake"
+    state: directory
+    owner: "10001"
+    group: "10001"
+    mode: "0750"
+
+- name: Copy the log alerts
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../services/observability/log-alerts.yml"
+    dest: "{{ observability_data }}/loki/rules/fake/log-alerts.yml"
+    owner: "10001"
+    group: "10001"
+    mode: "0640"
+  notify: Restart Loki
+
 - name: Write Alertmanager's configuration
   ansible.builtin.template:
     src: alertmanager.yml.j2

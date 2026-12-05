@@ -29,3 +29,31 @@ assistant:
 
 # The datastore: one, on the backup-pool zvol (serial PBS-DATASTORE). Names used by every client.
 datastore: main
+
+# The backup clients (ADR-024): one identity each, user <name>@pbs with the API token <token>, and the role
+# DatastoreBackup on its own namespace of the datastore only: it backs up and reads back its own backups; pruning,
+# garbage collection and removal stay the server's (role pbs). The role pbs creates the user, the token, the namespace
+# and the rights of every entry; scripts/pbs-proxmox.py registers the entry named by a declaration file
+# (services/pbs/backup-jobs.yaml for the cluster) on one of its `hosts`. pve-management is a member of doku-lab: the
+# cluster's identity covers it. A standalone Proxmox host is one more entry (its own name, token, namespace, secret
+# names and address) and its own declaration file: no code changes (guide, "Clients").
+# Secret names are those of the store's path /pbs: the token secret (written by `make pbs-configure`) and the
+# client's encryption key (written by `make pbs-keys`; a copy is on the client, /etc/pve/priv/storage/<storage>.enc).
+clients:
+  - name: doku-lab
+    token: pve
+    namespace: doku-lab
+    comment: Proxmox VE cluster doku-lab (storage pbs)
+    # The nodes pbs-proxmox.py may register the storage from: pve-management, pve-core, pve-infra, pve-compute, pve-lab.
+    hosts: [192.168.0.10, 192.168.0.11, 192.168.0.12, 192.168.0.14, 192.168.0.16]
+    store_as: PBS_DOKU_LAB_TOKEN_SECRET
+    encryption_key_as: PBS_DOKU_LAB_ENCRYPTION_KEY
+
+# Client-side encryption from the first backup (ADR-024): AES-256-GCM with each client's key; every backup also
+# carries that key encrypted to the master RSA key (rsa-encrypted.key), whose private half is passphrase-protected and
+# exists only in the recovery bundle's companion file and on the operator's paper copy: never on PBS, on a Proxmox
+# host or in the secret store. The public half is in /pbs. proxmox-backup-client handles the keys, in the
+# assistant's pinned container (scripts/pbs-keys.py).
+encryption:
+  master_pubkey_as: PBS_MASTER_PUBKEY
+  client_package_version: 4.2.15-1

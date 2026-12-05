@@ -1784,9 +1784,12 @@ truenas-vms-start:
 	@TRUENAS_VMS_APPROVED=yes $(VENV)/bin/python scripts/truenas-vms.py start $(TRUENAS_VMS)
 
 # ─────────────────────────────────────────────
-# Proxmox Backup Server on TrueNAS (TASK-066): the VM is services/truenas/vms/pbs.yaml, installed unattended from a
-# prepared ISO, configured by Ansible as root with the key from the secret store (path /pbs), registered on the
-# cluster as root over SSH on pve-management. Guide and deployment checklist: docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md.
+# Proxmox Backup Server on TrueNAS (TASK-066, ADR-024): the VM is services/truenas/vms/pbs.yaml, installed unattended
+# from a prepared ISO, configured by Ansible as root with the key from the secret store (path /pbs). The cluster's
+# storages and jobs (services/pbs/backup-jobs.yaml) are a controlled operation of the lead over the existing SSH access
+# to pve-management (pvesm and pvesh only), planned read-only with the automation token. Backups are encrypted on the
+# client; the jobs wait until the key's recovery is verified. Guide and deployment checklist:
+# docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md.
 # ─────────────────────────────────────────────
 PBS_HOST := 192.168.0.15
 PBS_NEW_SECRETS := .local/pbs/new-secrets.env
@@ -1797,7 +1800,8 @@ define PBS_WITH_KEY
 	export PBS_SSH_IDENTITY="$$key"; $(1)
 endef
 
-.PHONY: pbs-check pbs-secrets pbs-iso pbs-hostkey pbs-configure pbs-proxmox-plan pbs-proxmox-apply pbs-restore-test pbs-config-backup
+.PHONY: pbs-check pbs-secrets pbs-iso pbs-hostkey pbs-configure pbs-keys pbs-key-check pbs-recovery-export pbs-capacity \
+	pbs-proxmox-plan pbs-proxmox-plan-api pbs-proxmox-apply pbs-restore-test pbs-alert-check pbs-config-backup
 
 # Offline: the files, the helper, the scripts on fakes, the playbook's syntax.
 pbs-check:
@@ -1845,26 +1849,92 @@ pbs-configure:
 	    scripts/secrets.py set /pbs < "$(PBS_NEW_SECRETS)" >/dev/null || { echo "the new token secrets could not be stored: they stay in $(PBS_NEW_SECRETS); store them with scripts/secrets.py set /pbs" >&2; exit 1; }; \
 	    rm -f "$(PBS_NEW_SECRETS)"; echo "new token secrets stored under /pbs"; fi; exit $$rc)
 
+# The client's encryption key and, once, the master key pair (scripts/pbs-keys.py, proxmox-backup-client in the pinned
+# container; asks for the master passphrase). The key and the master public key go to /pbs; the master private key and
+# its paper copy stay in .local/pbs/keys/ for pbs-recovery-export and the printer. Never replaces a key.
+#   scripts/secrets.py run /pbs -- make pbs-keys PBS_KEYS_APPROVED=yes
+pbs-keys:
+	@test "$(PBS_KEYS_APPROVED)" = yes || (echo "Approve the creation of the missing PBS encryption keys with PBS_KEYS_APPROVED=yes" >&2; exit 1)
+	@set -euo pipefail; umask 077; $(VENV)/bin/python scripts/pbs-keys.py create; \
+	if [ -s .local/pbs/new-keys.env ]; then \
+	  scripts/secrets.py set /pbs < .local/pbs/new-keys.env >/dev/null || { echo "the new keys could not be stored: they stay in .local/pbs/new-keys.env; store them with scripts/secrets.py set /pbs" >&2; exit 1; }; \
+	  rm -f .local/pbs/new-keys.env; echo "new keys stored under /pbs"; fi
+
+# Decrypts the restore test's newest backup's key with the master key (from the recovery copy, not the cluster), and
+# compares it with the storage's and with the copy in the environment: PBS_KEY_COPY=phase under the store, bundle
+# under the recovery bundle. Records the result for pbs-proxmox-apply. Reads only (pvesh get on pve-management).
+#   scripts/secrets.py run /pbs -- make pbs-key-check PBS_KEY_COPY=phase PBS_MASTER_KEY_FILE=/path/master-private.pem
+pbs-key-check:
+	@[[ "$(PBS_KEY_COPY)" =~ ^(phase|bundle)$$ ]] || { echo "PBS_KEY_COPY is phase or bundle: which copy of the key the environment holds" >&2; exit 1; }
+	@test -n "$(PBS_MASTER_KEY_FILE)" || { echo "PBS_MASTER_KEY_FILE is the master private key's recovery copy" >&2; exit 1; }
+	$(VENV)/bin/python scripts/pbs-keys.py check --copy "$(PBS_KEY_COPY)" --master-key "$(PBS_MASTER_KEY_FILE)"
+
+# The recovery bundle's PBS companion (ADR-024): the master key pair (private half passphrase-protected) and the newest
+# configuration archive of pbs-config-backup, encrypted to the bundle's age recipients, next to the bundle. The
+# encryption key and the other /pbs values are in the bundle itself (/pbs is a bootstrap path). Never in Git.
+PBS_RECOVERY_DIR ?= .local/recovery
+pbs-recovery-export:
+	@command -v age >/dev/null || (echo "Install age first" >&2; exit 1)
+	@test -f "$(AGE_RECIPIENTS_FILE)" || (echo "Set AGE_RECIPIENTS_FILE to the public age recipients file" >&2; exit 1)
+	@set -euo pipefail; umask 077; test -f .local/pbs/keys/master-private.pem || { echo "no .local/pbs/keys/master-private.pem (make pbs-keys)" >&2; exit 1; }; \
+	config="$$(ls -1t .local/pbs/config-*.tar.gz 2>/dev/null | head -n 1)"; test -n "$$config" || { echo "no configuration archive (make pbs-config-backup)" >&2; exit 1; }; \
+	mkdir -p "$(PBS_RECOVERY_DIR)"; out="$(PBS_RECOVERY_DIR)/pbs-recovery-$$(date -u +%Y%m%dT%H%M%SZ).tar.age"; \
+	tar -cf - -C .local/pbs keys/master-private.pem keys/master-public.pem "$$(basename "$$config")" | age -R "$(AGE_RECIPIENTS_FILE)" -o "$$out"; \
+	sha256sum "$$out"; echo "copy it off this machine with the bundle; print .local/pbs/keys/master-paperkey.txt, then delete it"
+
+# Read-only: the guests' allocated and used disk per node, a first-backup estimate and the retention arithmetic
+# against the datastore (automation token, VM.Audit; PBS_CAPACITY_SSH=<node> reads with pvesh as root instead).
+#   scripts/secrets.py run /pve-management -- make pbs-capacity
+pbs-capacity:
+	$(VENV)/bin/python scripts/pbs-capacity.py $(if $(PBS_CAPACITY_SSH),--ssh "$(PBS_CAPACITY_SSH)")
+
 #   scripts/secrets.py run /pbs -- make pbs-proxmox-plan
 pbs-proxmox-plan:
 	$(call PBS_WITH_KEY,rc=0; $(VENV)/bin/python scripts/pbs-proxmox.py plan || rc=$$?; test $$rc -eq 0 -o $$rc -eq 2)
 
+# The same comparison with the automation token, nothing as root: needs Sys.Audit on / and Datastore.Audit on
+# /storage/pbs and /storage/pbs-restore-test (it says which are missing).
+#   scripts/secrets.py run /pve-management /pbs -- make pbs-proxmox-plan-api
+pbs-proxmox-plan-api:
+	@rc=0; $(VENV)/bin/python scripts/pbs-proxmox.py plan --api || rc=$$?; test $$rc -eq 0 -o $$rc -eq 2
+
+# The lead's controlled operation (ADR-024): as root on pve-management over the existing SSH access, pvesm add/set
+# (storages) and pvesh create/set /cluster/backup (jobs), nothing else. Jobs wait for the key's recovery record.
 #   scripts/secrets.py run /pbs -- make pbs-proxmox-apply PBS_PROXMOX_APPROVED=yes [PBS_PROXMOX_SET_PASSWORD=yes]
 # PBS_PROXMOX_SET_PASSWORD=yes rewrites the token secret on both storages (after pbs-configure replaced the token).
-# A token secret pbs-configure could not store yet ($(PBS_NEW_SECRETS), e.g. while recovering from the bundle) is newer
-# than the store's: it is used instead, read as data (never sourced), and the file is kept for the store.
+# Values pbs-configure or pbs-keys could not store yet ($(PBS_NEW_SECRETS)) are newer than the store's: the script
+# uses them, read as data.
 pbs-proxmox-apply:
 	@test "$(PBS_PROXMOX_APPROVED)" = yes || (echo "Read 'make pbs-proxmox-plan' first, then approve with PBS_PROXMOX_APPROVED=yes" >&2; exit 1)
-	$(call PBS_WITH_KEY,if [ -s "$(PBS_NEW_SECRETS)" ]; then while IFS='=' read -r name value; do [ "$$name" != PBS_DOKU_LAB_TOKEN_SECRET ] || export PBS_DOKU_LAB_TOKEN_SECRET="$$value"; done < "$(PBS_NEW_SECRETS)"; echo "token secret from $(PBS_NEW_SECRETS) (not in the store yet)"; fi; \
-	  PBS_PROXMOX_APPROVED=yes PBS_PROXMOX_SET_PASSWORD="$(PBS_PROXMOX_SET_PASSWORD)" $(VENV)/bin/python scripts/pbs-proxmox.py apply)
+	$(call PBS_WITH_KEY,PBS_PROXMOX_APPROVED=yes PBS_PROXMOX_SET_PASSWORD="$(PBS_PROXMOX_SET_PASSWORD)" $(VENV)/bin/python scripts/pbs-proxmox.py apply)
 
-# Backs up a running disposable VM (make disposable-vm-up), verifies, restores it as VMID 999 on pve-lab, boots it,
-# checks a marker, removes the copy. Prints the JSON result to record as evidence.
-#   scripts/secrets.py run /pbs -- make pbs-restore-test PBS_RESTORE_TEST_APPROVED=yes PBS_RESTORE_SOURCE=901
+# Backs up a running disposable VM (make disposable-vm-up), verifies, recovers the key from that backup with the master
+# key's recovery copy and restores through a temporary storage holding only that key (encrypted storage), as VMID 999
+# on pve-lab, boots it, checks a marker, removes the copy and the temporary storage. Prints the JSON result.
+#   scripts/secrets.py run /pbs -- make pbs-restore-test PBS_RESTORE_TEST_APPROVED=yes PBS_RESTORE_SOURCE=901 \
+#     PBS_MASTER_KEY_FILE=/path/master-private.pem
 pbs-restore-test:
 	@test "$(PBS_RESTORE_TEST_APPROVED)" = yes || (echo "Approve the restore test (a copy of a disposable VM on pve-lab, removed afterwards) with PBS_RESTORE_TEST_APPROVED=yes" >&2; exit 1)
 	@[[ "$(PBS_RESTORE_SOURCE)" =~ ^90[1-4]$$ ]] || { echo "PBS_RESTORE_SOURCE is the VMID of a running disposable VM, 901-904 (make disposable-vm-list)" >&2; exit 1; }
-	$(call PBS_WITH_KEY,$(VENV)/bin/python scripts/pbs-restore-test.py --source $(PBS_RESTORE_SOURCE))
+	$(call PBS_WITH_KEY,PBS_MASTER_KEY_FILE="$(PBS_MASTER_KEY_FILE)" $(VENV)/bin/python scripts/pbs-restore-test.py --source $(PBS_RESTORE_SOURCE))
+
+# Induced failures for the alert path (checklist): a backup of a disposable VM locked on purpose fails (vzdump writes
+# "ERROR: Backup of VM <id> failed" to pve-lab's journal: ProxmoxBackupFailed from Loki's ruler), then the lock is
+# removed; and a test alert named like the datastore one, posted from this workstation to Alertmanager (192.168.0.39
+# may reach its published port), proves the route to Discord. Root on pve-lab: qm set --lock, vzdump, qm unlock.
+#   make pbs-alert-check PBS_ALERT_CHECK_APPROVED=yes PBS_RESTORE_SOURCE=901
+PBS_LAB_NODE := 192.168.0.16
+PBS_ALERTMANAGER := http://192.168.0.55:9093
+pbs-alert-check:
+	@test "$(PBS_ALERT_CHECK_APPROVED)" = yes || (echo "Approve the induced failures (a locked disposable VM's backup, a test alert) with PBS_ALERT_CHECK_APPROVED=yes" >&2; exit 1)
+	@[[ "$(PBS_RESTORE_SOURCE)" =~ ^90[1-4]$$ ]] || { echo "PBS_RESTORE_SOURCE is the VMID of a disposable VM on pve-lab, 901-904" >&2; exit 1; }
+	@set -euo pipefail; node="root@$(PBS_LAB_NODE)"; \
+	ssh -o BatchMode=yes "$$node" qm set $(PBS_RESTORE_SOURCE) --lock backup; trap 'ssh -o BatchMode=yes "$$node" qm unlock $(PBS_RESTORE_SOURCE)' EXIT; \
+	if ssh -o BatchMode=yes "$$node" vzdump $(PBS_RESTORE_SOURCE) --storage pbs-restore-test --mode snapshot; then echo "the backup did not fail: nothing induced" >&2; exit 1; fi; \
+	echo "induced: a failed backup of VM $(PBS_RESTORE_SOURCE); expect ProxmoxBackupFailed (instance pve-lab) in Discord within about 2 minutes"
+	@curl -fsS -X POST -H 'Content-Type: application/json' "$(PBS_ALERTMANAGER)/api/v2/alerts" \
+	  -d '[{"labels":{"alertname":"PBSDatastoreAbove80","severity":"warning","datastore":"main","induced":"pbs-alert-check"},"annotations":{"summary":"Induced by make pbs-alert-check: the datastore alert route works (not a real fill level)"}}]' \
+	  && echo "posted: a test PBSDatastoreAbove80 (label induced=pbs-alert-check); expect it in Discord, then it resolves after 5 minutes"
 
 # Read-only: a copy of the server's configuration (/etc/proxmox-backup, secrets included) in .local/pbs/, for the
 # recovery bundle's companion copy. Nothing on the server changes.

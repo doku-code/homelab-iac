@@ -2,8 +2,8 @@
 """Make Proxmox Backup Server's configuration match a description (role pbs, TASK-066). Copied to the server and run
 by Ansible as root; the description arrives as JSON on standard input, the answer leaves as JSON on standard output.
 
-Objects: datastores, prune and verify jobs, users, API tokens, ACL entries, the OpenID Connect realm, webhook
-notification targets and matchers. Each is created when missing and updated when a managed key differs; nothing is
+Objects: datastores and their namespaces, prune and verify jobs, users, API tokens, ACL entries, the OpenID Connect
+realm. Each is created when missing and updated when a managed key differs; nothing is
 ever removed, except a token whose secret the caller's store does not hold (`stored: false`, said explicitly for every
 token), which is replaced. A token's secret is returned once, under `secrets`, and never printed otherwise.
 Tokens come last, then the rights of the tokens: whatever fails before them generates no secret, and a failure after a
@@ -11,7 +11,6 @@ token was generated still returns its secret (the answer carries `secrets` wheth
 With "check": true nothing is changed and the actions are listed. Everything goes through proxmox-backup-manager
 (no file is edited behind its back). Secret inputs come from the environment only: PBS_OIDC_CLIENT_KEY.
 """
-import base64
 import json
 import os
 import shutil
@@ -32,9 +31,6 @@ def run(argv):
     return result.stdout
 
 
-def b64(text):
-    return base64.b64encode(text.encode()).decode()
-
 
 def flags(options):
     """--key value pairs; a list repeats the flag; booleans as true/false; None is left out."""
@@ -47,10 +43,17 @@ def flags(options):
     return argv
 
 
-def make_namespace(path):
+def namespace_path(store_path, namespace):
+    """A namespace a/b is the directory <store>/ns/a/ns/b (PBS's own layout)."""
+    return os.path.join(store_path, *[part for name in namespace.split("/") for part in ("ns", name)])
+
+
+def make_namespace(store_path, namespace):
+    path = namespace_path(store_path, namespace)
     os.makedirs(path, mode=0o755, exist_ok=True)
-    for part in (os.path.dirname(path), path):
-        shutil.chown(part, "backup", "backup")
+    relative = os.path.relpath(path, store_path).split(os.sep)
+    for depth in range(1, len(relative) + 1):
+        shutil.chown(os.path.join(store_path, *relative[:depth]), "backup", "backup")
 
 
 def normal(value):
@@ -112,14 +115,14 @@ class Server:
                 self.change(f"update datastore {store['name']}: {', '.join(sorted(changed))}",
                             [PBM, "datastore", "update", store["name"], *flags(changed)])
         for store in wanted:
-            for namespace in store.get("namespaces", []):
+            for namespace in sorted(store.get("namespaces", []), key=lambda n: n.count("/")):
                 # A namespace is a directory ns/<name> of the datastore, owned by the backup user (PBS's own layout);
                 # proxmox-backup-manager has no command for it and the jobs that name it need it to exist.
-                path = os.path.join(store["path"], "ns", namespace)
-                if not self.isdir(path):
+                # Parents first (sorted): a/b needs a.
+                if not self.isdir(namespace_path(store["path"], namespace)):
                     self.actions.append(f"create namespace {namespace} in {store['name']}")
                     if not self.check:
-                        self.mkdir(path)
+                        self.mkdir(store["path"], namespace)
 
     def jobs(self, kind, wanted):
         live = {j["id"]: j for j in self.read(kind, "list")}
@@ -208,37 +211,6 @@ class Server:
                 self.change(f"update OpenID realm {realm['realm']}: {', '.join(sorted(changed))}",
                             [PBM, "openid", "update", realm["realm"], *flags(changed)])
 
-    # ── notifications ───────────────────────────────────────────────────
-    def webhooks(self, wanted):
-        live = {e["name"]: e for e in self.read("notification", "endpoint", "webhook", "list")}
-        for hook in wanted:
-            options = {"url": hook["url"], "method": hook.get("method", "post"), "comment": hook.get("comment", ""),
-                       "header": [f"name={h['name']},value={b64(h['value'])}" for h in hook.get("header", [])],
-                       "body": b64(hook["body"])}
-            if hook["name"] not in live:
-                self.change(f"create webhook target {hook['name']}",
-                            [PBM, "notification", "endpoint", "webhook", "create", hook["name"], *flags(options)])
-                continue
-            present = dict(live[hook["name"]])
-            present["header"] = [f"name={h['name']},value={h['value']}" if isinstance(h, dict) else h for h in present.get("header", [])]
-            changed = differences(options, present)
-            if changed:
-                self.change(f"update webhook target {hook['name']}: {', '.join(sorted(changed))}",
-                            [PBM, "notification", "endpoint", "webhook", "update", hook["name"], *flags(changed)])
-
-    def matchers(self, wanted):
-        live = {m["name"]: m for m in self.read("notification", "matcher", "list")}
-        for matcher in wanted:
-            options = {k: v for k, v in matcher.items() if k != "name"}
-            if matcher["name"] not in live:
-                self.change(f"create matcher {matcher['name']}",
-                            [PBM, "notification", "matcher", "create", matcher["name"], *flags(options)])
-                continue
-            changed = differences(options, live[matcher["name"]])
-            if changed:
-                self.change(f"update matcher {matcher['name']}: {', '.join(sorted(changed))}",
-                            [PBM, "notification", "matcher", "update", matcher["name"], *flags(changed)])
-
     def apply(self, description):
         self.check = bool(description.get("check"))
         acls = description.get("acls", [])
@@ -248,8 +220,6 @@ class Server:
         self.users(description.get("users", []))
         self.acls([a for a in acls if "!" not in a["auth_id"]])
         self.openid(description.get("openid", []))
-        self.webhooks(description.get("webhooks", []))
-        self.matchers(description.get("matchers", []))
         # Last: what generates a secret, then what needs the token to exist (its rights).
         self.tokens(description.get("tokens", []))
         self.acls([a for a in acls if "!" in a["auth_id"]])
