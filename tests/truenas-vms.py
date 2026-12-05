@@ -884,9 +884,23 @@ def guide_iso_steps():
     step4 = text[text.index("# 4. Installed and powered off"):text.index("# 5. Attach the datastore disk")]
     assert "scp .local/pbs/proxmox-backup-server_4.2-1.iso" in step4 and "chmod 0644" in step4
     assert "never widened to 0644" in text
-    # The guide reads make's lines right (1 and 3 are make's "Error 1"/"Error 3"; 2 is a plan's success), states the
-    # call shape read live, and step 5 names the datastore disk's serial line.
-    assert "Error 3" in text and "Error 1" in text and "(id, {attributes, vm, order})" in text
+    # The guide reads make's lines right (1 and 3 are make's "Error 1"/"Error 3"; 2 is a plan's success) and states
+    # the serial as the product has it: read-only after creation, never set in the TrueNAS interface.
+    assert "Error 3" in text and "Error 1" in text
+    assert "vm.device.update: [EINVAL] attributes.serial: This field is read-only." in flat_text(text)
+    assert "set it in the TrueNAS interface" not in text and "Serial)" not in text and "serial to set" not in text
+    assert "PBS-OS" not in text.replace("(it selected\n#    PBS-OS", "").replace("(it selected PBS-OS", "")
+    # Step 2: the ISO prepared again (its filter follows the file), copied, mode and both checksums checked.
+    step2 = text[text.index("# 2. The prepared ISO"):text.index("# 3. The VM without its datastore disk")]
+    assert "grep '^filter.ID_SERIAL' .local/pbs/answer.toml" in step2 and 'filter.ID_SERIAL = "LvZQ5aZp"' in step2
+    assert "rm -f /mnt/pve/media/template/iso/pbs-installer.iso" in step2 and '"600 0"' in step2 and "same hex twice" in step2
+    # Step 3: the live VM's exact plan (only the datastore disk waiting and the display to attach), and the fresh NAS.
+    step3 = text[text.index("# 3. The VM without its datastore disk"):text.index("# 4. Installed and powered off")]
+    assert ("#      pbs: exists (id 2, STOPPED)\n"
+            "#        device DISK /dev/zvol/backup-pool/pbs-datastore: attached after the installation (run again with --installed)\n"
+            "#        device DISPLAY: to attach (order 1004); password: set from the environment\n") in step3
+    assert "TrueNAS stored serial 'X' for DISK /dev/zvol/apps-pool/vms/pbs-os, not the 'LvZQ5aZp' sent" in step3
+    assert 'For the VM of the first run: "pbs: attached DISPLAY"; exit 0' in step3
     assert "exits 0 (nothing to do), 2 (changes to apply: the plan's other success), 3 (a VM not ready" in text.replace("\n", " ")
     assert "`make truenas-vms-plan` succeeds on 0 and 2" in text
     # Step 3's live check of the display password's comparison, and its place in the evidence list.
@@ -899,7 +913,10 @@ def guide_iso_steps():
     assert "for an apply that left changes" not in flat and "apply and start use 3" not in flat
     assert "the shape `vm.device.update` accepts (its `accepts` was" not in text
     step5 = text[text.index("# 5. Attach the datastore disk"):text.index("# 6. Pin the host key")]
-    assert "set the serial of DISK /dev/zvol/backup-pool/pbs-datastore to" in step5
+    # Step 5 reads the datastore disk's stored serial (the plan after --installed) before make pbs-configure.
+    assert "not the\n#    'PBS-DATASTORE' sent" in step5 and 'prints exactly "pbs: exists (id N, STOPPED)" (exit 0)' in step5
+    assert step5.count("make truenas-vms-plan TRUENAS_VMS=pbs TRUENAS_VMS_INSTALLED=yes") == 2
+    assert step5.rindex("make truenas-vms-plan") < step5.index("make truenas-vms-start")
 
 
 def foreign(documents):

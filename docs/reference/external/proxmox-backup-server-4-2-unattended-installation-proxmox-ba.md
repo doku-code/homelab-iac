@@ -60,7 +60,9 @@ wins), `[disk-setup]` (`filesystem = ext4 | xfs | zfs`; `disk-list` or `filter.*
 
 - **There is no size filter for disks**: only udev properties (`ID_SERIAL`, `ID_SERIAL_SHORT`, `ID_MODEL`, `ID_WWN`,
   `DEVNAME`). A virtio disk's serial becomes `ID_SERIAL` (TrueNAS `vm.device.create` `attributes.serial`). [verified:
-  wiki; inferred for the virtio udev rule]. TASK-066 therefore selects the system disk by serial `PBS-OS` **and** attaches
+  wiki; the virtio udev rule: systemd's 60-persistent-storage.rules, see the
+  [TrueNAS VM API reference](truenas-25-10-7-virtual-machine-api.md)]. TASK-066 therefore selects the system disk by the
+  serial `services/truenas/vms/pbs.yaml` records (`LvZQ5aZp`, fixed by TrueNAS at creation) **and** attaches
   the datastore disk only after the installation (`attach: after-install`, `scripts/truenas-vms.py --installed`).
 - Logs on the installer: `/tmp/fetch_answer.log`, `/tmp/auto_installer.log`, `/tmp/install-low-level-start-session.log`.
 - The assistant is a Debian package; the workstation is Ubuntu, so `scripts/pbs-iso.py` runs it in

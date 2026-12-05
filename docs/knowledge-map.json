@@ -5835,8 +5835,11 @@
         "prints: \"/truenas: generated TRUENAS_VM_DISPLAY_PASSWORD_PBS; 0 already present\" (or \"… present, nothing",
         "generated\"): the VM display's password (step 3), names only",
         "2. The prepared ISO, in .local/pbs/ (official ISO checked against its SHA-256, answer file 0600, assistant in a",
-        "pinned container), then onto the media dataset as the VM's CD-ROM.",
+        "pinned container), then onto the media dataset as the VM's CD-ROM. The answer file selects the system disk by the",
+        "serial services/truenas/vms/pbs.yaml records: an ISO prepared before the file recorded LvZQ5aZp (it selected",
+        "PBS-OS, which no disk has) is prepared and copied again here, and so is one prepared before the file changes again.",
         "prints: \".local/pbs/pbs-installer.iso: sha256 <hex>\" and \"next: copy it to the NAS as /mnt/backup-pool/media/…\"",
+        "prints: filter.ID_SERIAL = \"LvZQ5aZp\" (the system disk's serial in the VM file; never PBS-DATASTORE)",
         "The copy goes through a Proxmox node's mount of the media dataset (no SSH to TrueNAS); same checksum on both sides.",
         "First remove our own installer file of an earlier installation, if there is one: scp over an existing file keeps",
         "that file's mode, and step 4 leaves this name at 0644 (\"File mode\"). Only this installer file is removed.",
@@ -5847,11 +5850,13 @@
         "prints (the script's exit 2, changes to apply: the target succeeds), for a NAS without the VM: \"pbs: to create (2 vCPU, 4096 MiB)\", \"device DISK /dev/zvol/apps-pool/vms/pbs-os:",
         "to attach (order 1000)\", the CD-ROM (1001), the NIC (1002), \"device DISPLAY: to attach (order 1004); password: set",
         "from the environment\", and the datastore disk \"attached after the installation (run again with --installed)\".",
-        "For the VM the first live run left (id 2, STOPPED, its disk with serial 'LvZQ5aZp', no display):",
+        "For the VM the first live run left (id 2, STOPPED, its disk with serial 'LvZQ5aZp' as the file records, no",
+        "display), exactly (exit 2, the target succeeds):",
         "pbs: exists (id 2, STOPPED)",
-        "device DISK /dev/zvol/apps-pool/vms/pbs-os (id 6): serial to set ('LvZQ5aZp' -> 'PBS-OS')",
         "device DISK /dev/zvol/backup-pool/pbs-datastore: attached after the installation (run again with --installed)",
         "device DISPLAY: to attach (order 1004); password: set from the environment",
+        "\"manual: pbs: device DISK … serial is 'X', the file says 'Y'; TrueNAS 25.10.7 does not change a disk's serial",
+        "after creation …\" (exit 1): record 'X' in services/truenas/vms/pbs.yaml, prepare and copy the ISO again (step 2).",
         "\"manual: … TRUENAS_VM_DISPLAY_PASSWORD_PBS is not set\" means make truenas-vms-secrets has not run.",
         "\"exists … and is not managed here\" means another VM has the name: check it, then rename it in TrueNAS or add",
         "TRUENAS_VMS_ADOPT=yes to plan and apply.",
@@ -5864,15 +5869,21 @@
         "the TrueNAS interface: Virtualization → pbs) (its devices are attached then)",
         "(exit 3, make: \"Error 3\": the run stops there; either try may also just succeed). A few minutes later the plan shows",
         "\"pbs: exists (id N, STOPPED)\" and the devices to attach; apply again: \"pbs: attached DISK …\", \"… CDROM …\",",
-        "\"… NIC …\", \"… DISPLAY\", and \"pbs: set the serial of DISK /dev/zvol/apps-pool/vms/pbs-os to 'PBS-OS'\" when TrueNAS",
-        "stored another serial (as it did live); exit 0. For the VM of the first run: \"pbs: set the serial of DISK",
-        "/dev/zvol/apps-pool/vms/pbs-os to 'PBS-OS'\", \"pbs: attached DISPLAY\"; exit 0. \"TrueNAS did not keep serial …\"",
-        "(exit 1): set it in the TrueNAS interface as the line says. Live check: the plan right after the display is",
+        "\"… NIC …\", \"… DISPLAY\"; exit 0.",
+        "On a fresh NAS TrueNAS may store another serial than the LvZQ5aZp sent (whether it keeps a serial sent at creation",
+        "is not observed yet). The apply then says, after \"pbs: attached DISK /dev/zvol/apps-pool/vms/pbs-os\":",
+        "truenas-vms: pbs: TrueNAS stored serial 'X' for DISK /dev/zvol/apps-pool/vms/pbs-os, not the 'LvZQ5aZp' sent;",
+        "TrueNAS 25.10.7 does not change a disk's serial after creation (…): record the live serial in",
+        "services/truenas/vms/pbs.yaml (serial: 'X'), then rebuild what was derived from it (…)",
+        "truenas-vms: pbs: every device of this run is attached, the VM left as it was (not started); running the plan",
+        "again is safe: it shows the serial as a manual line until the file records it",
+        "(exit 1): record 'X' in the file (a commit through the lead), repeat step 2 (the ISO's filter changes), plan again.",
+        "For the VM of the first run: \"pbs: attached DISPLAY\"; exit 0. Live check: the plan right after the display is",
         "attached shows neither `differs from the store` nor `not comparable` for the display's password; record in",
         "TASK-066 what it showed (no line: compared and equal; \"not comparable\": vm.query does not return it).",
         "The start below refuses, printing the plan, while",
-        "the plan shows \"serial to set\" (the answer file installs only on the disk with serial PBS-OS), anything else to",
-        "create or update, a manual line or a VM not ready, and while a DISK or RAW device not in the file is attached",
+        "the plan shows anything to create or update, a manual line (a serial that differs above all: the answer file",
+        "installs only on the disk with the file's serial) or a VM not ready, and while a DISK or RAW device not in the file is attached",
         "(\"a disk not in the file is attached (… (order N))\": the installer could take it; detach it in TrueNAS).",
         "prints: \"pbs: exists (id N, STOPPED)\" and only the datastore disk \"attached after the installation …\"; exit 0",
         "prints: \"pbs: started (console: the VM's display in the TrueNAS interface)\". Wait until TrueNAS shows it stopped.",
@@ -5888,9 +5899,14 @@
         "5. Attach the datastore disk to the stopped VM, start it again.",
         "prints: \"pbs: exists (id N, STOPPED)\" and \"device DISK /dev/zvol/backup-pool/pbs-datastore: to attach (order 1003)\"",
         "(exit 2, changes to apply: the target succeeds)",
-        "prints: \"pbs: attached DISK /dev/zvol/backup-pool/pbs-datastore\", and, when TrueNAS stored a serial of its own",
-        "for it (as it did for pbs-os), \"pbs: set the serial of DISK /dev/zvol/backup-pool/pbs-datastore to",
-        "'PBS-DATASTORE'\" (configure-pbs.yml formats the datastore disk only by that serial); exit 0",
+        "prints: \"pbs: attached DISK /dev/zvol/backup-pool/pbs-datastore\"; exit 0. When TrueNAS stored a serial of its own",
+        "for it: \"truenas-vms: pbs: TrueNAS stored serial 'X' for DISK /dev/zvol/backup-pool/pbs-datastore, not the",
+        "'PBS-DATASTORE' sent; …\" (exit 1): record 'X' as the datastore disk's serial in services/truenas/vms/pbs.yaml (a",
+        "commit through the lead); configure-pbs.yml derives /dev/disk/by-id/virtio-X from it, nothing else to rebuild.",
+        "Then read the serial TrueNAS stored, before make pbs-configure (step 7) relies on it:",
+        "prints exactly \"pbs: exists (id N, STOPPED)\" (exit 0): every serial TrueNAS holds equals the file's. A line",
+        "\"manual: pbs: device DISK /dev/zvol/backup-pool/pbs-datastore serial is 'X', the file says 'PBS-DATASTORE'; …\"",
+        "(exit 1) is the stored serial: record it as above, then plan again until it prints only the first line.",
         "6. Pin the host key: compare with the fingerprints the first boot wrote on the VM's login screen (its display).",
         "First, a live check (not verifiable offline): the display opens with the stored password (32 hexadecimal",
         "characters; SPICE refuses a ticket over 60, which the API does not check). If it rejects the stored value, the",
@@ -8709,6 +8725,10 @@
           "field": "related_milestones"
         },
         {
+          "from": "REF-truenas-25-10-7-virtual-machine-api",
+          "field": "related_milestones"
+        },
+        {
           "from": "TASK-065",
           "field": "milestone"
         },
@@ -9471,6 +9491,62 @@
           "field": "related"
         }
       ]
+    },
+    {
+      "id": "REF-truenas-25-10-7-virtual-machine-api",
+      "title": "TrueNAS 25.10.7 virtual machine API",
+      "summary": "The vm.* methods scripts/truenas-vms.py calls on TrueNAS 25.10.7, and what the live system showed: a disk's serial is read-only after creation, a display needs a password, libvirt starts on first use",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "api-reference",
+      "status": "current",
+      "path": "docs/reference/external/truenas-25-10-7-virtual-machine-api.md",
+      "tags": [
+        "reference",
+        "external",
+        "truenas",
+        "api",
+        "vm"
+      ],
+      "component": null,
+      "technology": "TrueNAS middleware JSON-RPC API (WebSocket)",
+      "priority": null,
+      "milestone": null,
+      "source": "core.get_methods of the installed system (read by the lead on 2026-12-05; reduced copy: tests/fixtures/truenas-api/truenas-api-25.10.7-vm.json) ; the lead's live runs of scripts/truenas-vms.py, 2026-12-05 ; Linux include/uapi/linux/virtio_blk.h ; systemd rules.d/60-persistent-storage.rules.in",
+      "version": "TrueNAS-25.10.7",
+      "headings": [
+        "TrueNAS 25.10.7 virtual machine API",
+        "Purpose",
+        "Endpoint or function",
+        "Parameters",
+        "Request",
+        "Response",
+        "Usage example",
+        "Known limitations",
+        "A disk's serial is fixed at creation",
+        "Display devices",
+        "libvirt on first use",
+        "Verification"
+      ],
+      "relations": {
+        "related_tasks": [
+          "TASK-066"
+        ],
+        "related_milestones": [
+          "M023"
+        ],
+        "related_implementations": [
+          "scripts/truenas-vms.py",
+          "scripts/pbs-iso.py",
+          "ansible/roles/pbs"
+        ]
+      },
+      "backrefs": []
     },
     {
       "id": "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
@@ -14432,6 +14508,10 @@
           "field": "related_tasks"
         },
         {
+          "from": "REF-truenas-25-10-7-virtual-machine-api",
+          "field": "related_tasks"
+        },
+        {
           "from": "TASK-070",
           "field": "depends_on"
         }
@@ -15995,6 +16075,7 @@
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
       "REF-garage-v2-admin-api",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
+      "REF-truenas-25-10-7-virtual-machine-api",
       "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet"
     ],
     "architecture": [
@@ -16240,6 +16321,9 @@
       "TASK-017",
       "TASK-018"
     ],
+    "api": [
+      "REF-truenas-25-10-7-virtual-machine-api"
+    ],
     "architecture": [
       "ARCH-data-services",
       "ARCH-dokulab-program",
@@ -16461,6 +16545,7 @@
       "REF-plane-external-s3-garage",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
       "REF-systemd-resolved-257-server-switching-and-routing-domains",
+      "REF-truenas-25-10-7-virtual-machine-api",
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
       "REF-wiki-js-3-5-git-storage-navigation-and-metrics",
       "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet"
@@ -16936,6 +17021,7 @@
       "REF-plane-external-s3-garage",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
       "REF-systemd-resolved-257-server-switching-and-routing-domains",
+      "REF-truenas-25-10-7-virtual-machine-api",
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
       "REF-wiki-js-3-5-git-storage-navigation-and-metrics",
       "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet"
@@ -17069,6 +17155,7 @@
       "M023",
       "REF-garage-v2-admin-api",
       "REF-helm-charts-bundled-data-services",
+      "REF-truenas-25-10-7-virtual-machine-api",
       "TASK-037"
     ],
     "upgrade": [
@@ -17089,6 +17176,9 @@
     ],
     "vision": [
       "DOC-project-overview"
+    ],
+    "vm": [
+      "REF-truenas-25-10-7-virtual-machine-api"
     ],
     "wiki": [
       "ARCH-dokulab-program",
