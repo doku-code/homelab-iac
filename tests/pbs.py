@@ -392,6 +392,12 @@ def role():
     for volsize in accepted:
         result = results[f"volsize {volsize!r}"]
         assert result["bytes"] == storage.size(volsize) and result["identify"] is True, (volsize, result)
+    # The guide says how to grow the datastore without tripping the exact-size refusal: storage file, apply, VM restart,
+    # then the role.
+    guide = " ".join((ROOT / "docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md").read_text().split())
+    growth = guide[guide.index("Growing the datastore therefore goes in this order"):]
+    assert growth.index("services/truenas/storage.yaml") < growth.index("make truenas-storage-apply") < \
+        growth.index("restart the VM at a quiet moment") < growth.index("make pbs-configure")
     for volsize in refused:
         try:
             storage.size(volsize)

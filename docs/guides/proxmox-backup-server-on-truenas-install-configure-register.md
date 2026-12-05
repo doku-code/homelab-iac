@@ -151,7 +151,10 @@ first), before the VM starts again, and the local prepared ISO and answer file a
   not name exactly one such disk with a serial of 1 to 20 characters of `A-Z a-z 0-9 . _ -` and its zvol; then a path
   that does not exist or is not a block device. `files/datastore-disk.sh` (changes nothing) examines it: refused if it
   is any disk the root filesystem lives on (`lsblk -rnso NAME,TYPE` of the root device, through LVM and partitions) or
-  not exactly the zvol's size, or if it cannot be read. It is *empty* only when `blkid -p` exits 2 with nothing
+  not exactly the zvol's size, or if it cannot be read. Growing the datastore therefore goes in this order: raise
+  `volsize` in `services/truenas/storage.yaml`, `make truenas-storage-apply`, restart the VM at a quiet moment (the guest
+  is expected to see the new size only after a restart: not observed here), then `make pbs-configure`; before the
+  restart the role refuses, the guest's disk not yet the zvol's size. The disk is *empty* only when `blkid -p` exits 2 with nothing
   on standard error **and** `wipefs` lists no signature; only then `mkfs.xfs -L pbs-datastore` (never `-f`: mkfs.xfs
   itself refuses a device with a signature the probes missed). A disk carrying our own XFS label is mounted; anything
   else, or any probe error, stops the run. Mounted by UUID at `/mnt/datastore/main` (fstab,
