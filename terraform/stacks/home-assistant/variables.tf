@@ -41,9 +41,14 @@ variable "haos_version" {
   }
 }
 
-variable "image_datastore" {
-  type    = string
-  default = "local"
+variable "media_datastore" {
+  description = "The shared installation media storage that holds the image (scripts/haos-image.sh puts it there, TASK-067)."
+  type        = string
+  default     = "media"
+  validation {
+    condition     = !contains(["local", "local-lvm", "lab-vms"], var.media_datastore)
+    error_message = "The image comes from the shared media storage, never from node-local storage."
+  }
 }
 
 variable "disk_datastore" {
@@ -66,4 +71,16 @@ variable "dns_servers" {
   description = "Resolvers of the VM: the LAN's DNS first (local names), a public one when it is away."
   type        = list(string)
   default     = ["192.168.0.20", "9.9.9.9"]
+}
+
+# Test seam only (passed to modules/media-datastore): what the node reports. Null, the default, asks Proxmox.
+variable "media_observed" {
+  description = "Tests only: the storages the node reports. Leave unset."
+  type = list(object({
+    id            = string
+    active        = optional(bool)
+    shared        = optional(bool)
+    content_types = optional(set(string))
+  }))
+  default = null
 }

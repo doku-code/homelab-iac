@@ -53,7 +53,9 @@ VMID_RANGE = range(901, 905)
 SIZES = {"small": {"cores": 1, "memory_mib": 1024, "disk_gb": 8}, "medium": {"cores": 2, "memory_mib": 2048, "disk_gb": 16}}
 OWNER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}\Z")
 TTL_RE = re.compile(r"^[1-9][0-9]{0,2}[hd]\Z")
-IMAGE_RE = re.compile(r"^local:import/[A-Za-z0-9._-]*debian-13-genericcloud-amd64[A-Za-z0-9._-]*\.qcow2\Z")
+# Installation media come from the shared storage only (TASK-067): no fallback to node-local storage.
+MEDIA_DATASTORE = "media"
+IMAGE_RE = re.compile(rf"^{MEDIA_DATASTORE}:import/[A-Za-z0-9._-]*debian-13-genericcloud-amd64[A-Za-z0-9._-]*\.qcow2\Z")
 LEASE_ID_RE = re.compile(r"^[A-Za-z0-9-]{8,64}\Z")
 SECRET_NAME_RE = re.compile(r"(_TOKEN|_SECRET|_PASSWORD|_KEY|_PEPPER)\Z")  # never set through `extra`
 # All a child inherits from this process: the session. The secret store injects values under names no pattern can
@@ -381,11 +383,16 @@ class Workflow:
         if free < need:
             raise Failure(EXIT_GUARD, f"{NODE} has {free // 1024 ** 2} MiB free, needs {need // 1024 ** 2} MiB")
         checks["free_memory"] = True
-        images = sorted(v["volid"] for v in self.d.proxmox.storage_content(NODE, "local", "import") if IMAGE_RE.match(v.get("volid", "")))
+        media = next((s for s in self.d.proxmox.storages(NODE) if s.get("storage") == MEDIA_DATASTORE), None)
+        if not media or not media.get("active") or not media.get("shared") or "import" not in (media.get("content") or "").split(","):
+            raise Failure(EXIT_GUARD, f"storage {MEDIA_DATASTORE} is not active and shared with content import on {NODE} "
+                                      "(NAS down, not registered, or the token lacks Datastore.Audit on it); no fallback to node-local storage")
+        checks["media_storage"] = True
+        images = sorted(v["volid"] for v in self.d.proxmox.storage_content(NODE, MEDIA_DATASTORE, "import") if IMAGE_RE.match(v.get("volid", "")))
         if image_id and image_id not in images:
-            raise Failure(EXIT_GUARD, f"image {image_id} not present on {NODE}")
+            raise Failure(EXIT_GUARD, f"image {image_id} not present on {MEDIA_DATASTORE} (seen from {NODE})")
         if not images:
-            raise Failure(EXIT_GUARD, f"no Debian 13 cloud image in {NODE} local:import (the workflow downloads nothing)")
+            raise Failure(EXIT_GUARD, f"no Debian 13 cloud image in {MEDIA_DATASTORE}:import (the workflow downloads nothing: make pve-media-apply)")
         image_id = image_id or images[-1]
         checks["image"] = image_id
         used = {r.get("vmid") for r in self.d.proxmox.vms()}
@@ -769,7 +776,8 @@ def execute(args, deps):
     if ttl_seconds(args.ttl) > ttl_seconds(MAX_TTL):
         raise Failure(EXIT_GUARD, f"--ttl: at most {MAX_TTL} (leases.max_ttl of {NETBOX_CONFIG.relative_to(ROOT)})")
     if args.image_id and not IMAGE_RE.match(args.image_id):
-        raise Failure(EXIT_GUARD, f"--image-id must be a Debian 13 cloud image in local:import, not {args.image_id}")
+        # Only `up` chooses an image; `down` reuses the lease's stored tfvars, whatever storage they name.
+        raise Failure(EXIT_GUARD, f"--image-id must be a Debian 13 cloud image in {MEDIA_DATASTORE}:import, not {args.image_id}")
     key_file = Path(args.ssh_public_key_file)
     key = key_file.read_text().strip() if key_file.is_file() else ""
     # Ed25519 only, as the root and its module accept: refused here, before any lease is taken.

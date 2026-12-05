@@ -392,7 +392,7 @@ recreation in that window would not find its image on `local`).
 
 14. Merge part 2 (the home-assistant root, the disposable-VM root and workflow; `scripts/haos-image.sh` is already in
     part 1: it refuses until `media` is active); `make home-assistant-check` prints
-    `Success! 6 passed` and `home-assistant: ok`; `make disposable-vm-check` prints `disposable-vm: all checks passed`.
+    `Success! 8 passed` and `home-assistant: ok`; `make disposable-vm-check` prints `disposable-vm: all checks passed`.
 15. `make home-assistant-image HOME_ASSISTANT_IMAGE_APPROVED=yes` prints
     `imported: media:import/haos_ova-18.4.qcow2 (… bytes virtual)` (or `already there: …`).
 16. Home Assistant's private `terraform.tfvars`: rename a set `image_datastore` to `media_datastore` (or drop it).
