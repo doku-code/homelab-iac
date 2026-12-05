@@ -21,6 +21,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import types
@@ -1210,8 +1211,22 @@ def test_windmill():
     with tempfile.TemporaryDirectory() as directory:
         store = Path(directory) / "store.json"
 
+        # The archive's commit (git archive's pax header `comment`) reaches plane-sync as --source-commit.
+        sha = "c0ffee" + "0" * 34
+        for comment, expected in ((sha, sha), ("not-a-commit", None), (None, None)):
+            with tempfile.TemporaryDirectory() as other:
+                member = Path(other) / "file"
+                member.write_text("x")
+                with tarfile.open(Path(other) / "main.tar.gz", "w:gz", format=tarfile.PAX_FORMAT,
+                                  pax_headers={"comment": comment} if comment else {}) as tar:
+                    tar.add(member, arcname="homelab-iac/file")
+                assert reconcile.archive_commit(Path(other)) == expected, comment
+        assert reconcile.archive_commit(Path(directory)) is None
+
         def fetch(target):  # main of the repository: here, the fixture backlog with the real scripts
             root = target / "src" / "homelab-iac"
+            with tarfile.open(target / "main.tar.gz", "w:gz", format=tarfile.PAX_FORMAT, pax_headers={"comment": sha}) as tar:
+                tar.add(FIXTURE / "milestones", arcname="homelab-iac/milestones")
             shutil.copytree(FIXTURE, root)
             shutil.copytree(ROOT / "scripts", root / "scripts")
             (root / "services/plane").mkdir(parents=True)
@@ -1230,6 +1245,7 @@ def test_windmill():
             assert outcome["mode"] == "dry-run" and not json.loads(store.read_text())["items"]
             outcome = reconcile.main(dry_run=False)
             assert outcome["mode"] == "apply" and outcome["ownership"] == "git" and len(json.loads(store.read_text())["items"]) == 11
+            assert dict(json.loads(store.read_text())["items"]["TASK-904"]["metadata"])["source"].endswith(f"@ {sha}")
             try:
                 reconcile.main(ownership="both")
             except ValueError:

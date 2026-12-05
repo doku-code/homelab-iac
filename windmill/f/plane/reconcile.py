@@ -19,6 +19,7 @@ never changes the job's outcome. Manual runs push nothing.
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import tarfile
@@ -48,6 +49,20 @@ def fetch(target: Path) -> Path:
         tar.extractall(target / "src", filter="data")  # no absolute paths, links out or devices
     (root,) = [p for p in (target / "src").iterdir() if p.is_dir()]
     return root
+
+
+def archive_commit(target: Path) -> str | None:
+    """The commit the archive was made from: `git archive` (Forgejo's archive endpoint) writes it as the pax global
+    header `comment`. None when absent or not a commit id: the descriptions then link to main (TASK-087)."""
+    archive = target / "main.tar.gz"
+    if not archive.exists():
+        return None
+    try:
+        with tarfile.open(archive) as tar:
+            value = str(tar.pax_headers.get("comment") or "").strip()
+    except (OSError, tarfile.TarError):
+        return None
+    return value if re.fullmatch(r"[0-9a-f]{40}", value) else None
 
 
 def install(root: Path, lib: Path) -> None:
@@ -115,6 +130,9 @@ def reconcile(dry_run: bool, ownership: str):
         command = [sys.executable, str(root / "scripts/plane-sync.py"), "reconcile", "--root", str(root),
                    "--ownership", ownership, "--url", PLANE_URL, "--workspace", PLANE_WORKSPACE,
                    "--project", PLANE_PROJECT, "--source", SOURCE, "--report", str(report)]
+        commit = archive_commit(work)
+        if commit:
+            command += ["--source-commit", commit]
         if not dry_run:
             command.append("--apply")
         result = subprocess.run(command, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
