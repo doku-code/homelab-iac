@@ -2252,6 +2252,16 @@ def check_integration_gate_account(tmp: Path):
     rc, out = integrate(lead, env, "task/nouser")
     assert rc != 0 and "refusing to run as root" in out, out
     (tmp / "id.root").unlink()
+    # A filter driver configured for the lead (git-lfs installs one): a candidate's .gitattributes could run it.
+    git(lead, env, "config", "filter.x.smudge", "touch " + str(tmp / "smudged"))
+    worker_branch(lead, env, "task/filter", {"filter.txt": "x\n", ".gitattributes": "filter.txt filter=x\n"})
+    start = origin_main()
+    rc, out = integrate(lead, env, "task/filter")
+    assert rc != 0 and "git filter drivers are configured for the lead (filter.x.smudge)" in out and origin_main() == start, out
+    git(lead, env, "config", "--unset", "filter.x.smudge")
+    (tmp / "smudged").unlink(missing_ok=True)
+    rc, out = integrate(lead, env, "task/filter")
+    assert rc == 0 and not (tmp / "smudged").exists(), out
     # No passwd entry: a message, not a silent end under set -e.
     (tmp / "getent.nouser").write_text("")
     worker_branch(lead, env, "task/nouser", {"nouser.txt": "x\n"})

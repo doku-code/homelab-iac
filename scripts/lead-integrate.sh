@@ -124,6 +124,13 @@ cd "$repo"
   || die "run it from the main checkout, not from a worktree"
 [[ $(git symbolic-ref -q --short HEAD || true) == main ]] || die "the checkout is not on main"
 git diff --quiet HEAD -- || die "the main checkout has uncommitted changes to tracked files"
+# The worktree merge and the fast-forward check out the candidate's files as the lead: its .gitattributes can name any
+# filter driver, and git runs a configured one (smudge, clean, process: git-lfs among them) as the lead. Refused while
+# any scope configures one. (Hooks: the merge runs with core.hooksPath=/dev/null; the worktree's checkout of main, the
+# fast-forward and the push use the lead's own hooks directory, which no file of the candidate can reach: nothing
+# sets core.hooksPath, see scripts/install-hooks.sh.)
+filters=$(git config --get-regexp '^filter\..*\.(smudge|clean|process)$' 2>/dev/null | cut -d' ' -f1 | clean | tr '\n' ' ' || true)
+[[ -z $filters ]] || die "git filter drivers are configured for the lead (${filters% }): a candidate's .gitattributes could run them during the merge; remove them (git config --unset, every scope) before integrating"
 
 stamps=$repo/.local/merge-gate
 mkdir -p "$stamps" "$repo/.local/integrate"

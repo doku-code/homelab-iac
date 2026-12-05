@@ -185,7 +185,9 @@ approves a credentialed, privileged or infrastructure operation (ADR-021).
 [--accept-removed-steps] [--accept-scan-exception <fingerprint>]...`, run in `~/homelab-iac` on `main`, is the lead's only path to `main` in homelab-iac
 ([TASK-064](../../tasks/TASK-064-enforced-pre-merge-validation-of-homelab-iac-merge-candidate.md)). It stops at the
 first failure, before `main` moves, and runs one integration at a time (a lock in `.local/merge-gate/`). It refuses
-to run as root (it is the lead's, and uses `sudo -n` itself), and it is one function called on its last line, so
+to run as root (it is the lead's, and uses `sudo -n` itself) and while any git scope of the lead configures a filter
+driver (`filter.*.smudge`, `.clean`, `.process`; git-lfs installs one): the merge and the fast-forward check out the
+candidate's files, whose `.gitattributes` could name it, and it is one function called on its last line, so
 rewriting the checkout it is read from (its own fast-forward, an editor) cannot change a running integration. **Nothing of
 the candidate runs as the lead**: no hook, no generator, no script; its workflows and `harness.yaml` are read as data
 by main's parser.
