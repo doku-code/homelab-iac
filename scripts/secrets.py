@@ -55,7 +55,7 @@ os.environ.pop("HOMELAB_SECRETS_REEXEC", None)  # a nested call from the child c
 STORES = ("infisical", "phase", "recovery")
 STORE_FILE = ROOT / ".local/secret-store"
 # Everything needed to rebuild the platform below Phase, and Phase itself.
-BOOTSTRAP_PATHS = ("/pve-management", "/postgresql", "/k3s", "/ingress", "/phase")
+BOOTSTRAP_PATHS = ("/pve-management", "/postgresql", "/k3s", "/ingress", "/phase", "/pbs")
 INFISICAL_ENV = os.environ.get("INFISICAL_ENV", "dev")
 PHASE_APP = os.environ.get("PHASE_APP", "homelab-iac")
 PHASE_ENV = os.environ.get("PHASE_ENV", "development")

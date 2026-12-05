@@ -1,0 +1,18 @@
+# Alerts on log lines (Loki's ruler on infra-observability-01; copied by the role observability to the rules
+# directory of Loki's single tenant, "fake" while auth_enabled is false). They reach Alertmanager inside the VM, then
+# Discord with every other alert: no host sends anything to Alertmanager itself.
+#
+# Failed backups (TASK-066, ADR-024): vzdump writes "ERROR: Backup of VM <vmid> failed - <reason>" for each guest and
+# "ERROR: Backup job failed - <reason>" for a job that could not run to syslog (pve-manager PVE/VZDump.pm, debugmsg
+# with its syslog flag; pve-guest-common VZDump/Plugin.pm: syslog($level, "$pre $msg")), so the line is in the node's
+# journal, which Alloy ships from every Proxmox host (make observability-hosts). A scheduled job and a one-off backup
+# of the restore test both count. The metric rule PBSBackupMissing (alerts.yml) stays the backstop: it also sees a job
+# that never ran.
+groups:
+  - name: backups-journal
+    rules:
+      - alert: ProxmoxBackupFailed
+        expr: 'sum by (instance) (count_over_time({job="journal"} |~ "ERROR: Backup (of VM [0-9]+|job) failed" [10m])) > 0'
+        labels: {severity: warning}
+        annotations:
+          summary: "A backup on {{ $labels.instance }} failed in the last 10 minutes (journalctl -t vzdump there, or the task log in the Proxmox interface)"

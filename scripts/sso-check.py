@@ -259,6 +259,26 @@ def proxmox(browser, password):
     return ok, f"signed in as {session['username']}, groups {groups}, {len(rights)} privileges on /"
 
 
+def pbs(browser, password):
+    """Proxmox Backup Server has Proxmox VE's sign-in API. It has no group claim: rights are root's to grant, so the
+    check is the session itself (its user in realm authentik) and the privileges it holds are reported."""
+    base, realm = "https://pbs.doku-lab.net", "authentik"
+    status, _, text = browser.request("POST", f"{base}/api2/json/access/openid/auth-url", form={"realm": realm, "redirect-url": base})
+    if status != 200:
+        raise Stop(f"PBS did not start the sign-in: HTTP {status}")
+    callback = browser.sign_in(None, password, f"{base}?", first_hop=json.loads(text)["data"])
+    query = urllib.parse.parse_qs(urllib.parse.urlparse(callback).query)
+    status, _, text = browser.request("POST", f"{base}/api2/json/access/openid/login",
+                                      form={"code": query["code"][0], "state": query["state"][0], "redirect-url": base})
+    if status != 200:
+        raise Stop(f"PBS refused the sign-in: HTTP {status}")
+    session = json.loads(text)["data"]
+    cookie = {"Cookie": "PBSAuthCookie=" + urllib.parse.quote(session["ticket"], safe="")}
+    status, _, text = browser.request("GET", f"{base}/api2/json/access/permissions?path=/", headers=cookie)
+    rights = json.loads(text)["data"].get("/", {}) if status == 200 else {}
+    return session["username"] == f"{USER}@{realm}", f"signed in as {session['username']}, {len(rights)} privileges on /"
+
+
 def wiki(browser, password):
     base = "https://wiki.doku-lab.net"
     _, _, text = browser.request("GET", f"{base}/_api/sites/wiki.doku-lab.net")
@@ -279,7 +299,7 @@ def wiki(browser, password):
     return ok, f"signed in as {who.get('email') or who.get('name')}, groups {groups}, administration API HTTP {pages}"
 
 
-CHECKS = {"argocd": argocd, "grafana": grafana, "netbox": netbox, "windmill": windmill, "homepage": homepage, "proxmox": proxmox, "wiki": wiki,
+CHECKS = {"argocd": argocd, "grafana": grafana, "netbox": netbox, "windmill": windmill, "homepage": homepage, "proxmox": proxmox, "pbs": pbs, "wiki": wiki,
           "headlamp": headlamp, "media": media, "hubble": hubble}
 
 

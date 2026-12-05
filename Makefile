@@ -1947,6 +1947,218 @@ truenas-storage-apply:
 	@test "$(TRUENAS_STORAGE_APPROVED)" = yes || (echo "Read 'make truenas-storage-plan' first, then approve with TRUENAS_STORAGE_APPROVED=yes" >&2; exit 1)
 	@TRUENAS_STORAGE_APPROVED=yes $(VENV)/bin/python scripts/truenas-storage.py apply
 
+# The NAS's virtual machines as files (TASK-066): services/truenas/vms/<name>.yaml. Creates and updates, never
+# deletes; a device marked attach: after-install (the PBS datastore disk) waits for TRUENAS_VMS_INSTALLED=yes.
+#   scripts/secrets.py run /truenas -- make truenas-vms-plan [TRUENAS_VMS=pbs] [TRUENAS_VMS_INSTALLED=yes]
+.PHONY: truenas-vms-check truenas-vms-plan truenas-vms-apply truenas-vms-start
+# TRUENAS_VMS_ADOPT=yes takes over a VM of the same name that lacks the "Managed by scripts/truenas-vms.py" marker.
+TRUENAS_VMS_FLAGS = $(if $(filter yes,$(TRUENAS_VMS_INSTALLED)),--installed) $(if $(filter yes,$(TRUENAS_VMS_ADOPT)),--adopt)
+
+truenas-vms-check:
+	$(VENV)/bin/python tests/truenas-vms.py
+
+truenas-vms-plan:
+	@$(VENV)/bin/python scripts/truenas-vms.py plan $(TRUENAS_VMS) $(TRUENAS_VMS_FLAGS); rc=$$?; test $$rc -eq 0 -o $$rc -eq 2
+
+truenas-vms-apply:
+	@test "$(TRUENAS_VMS_APPROVED)" = yes || (echo "Read 'make truenas-vms-plan' first, then approve with TRUENAS_VMS_APPROVED=yes" >&2; exit 1)
+	@TRUENAS_VMS_APPROVED=yes $(VENV)/bin/python scripts/truenas-vms.py apply $(TRUENAS_VMS) $(TRUENAS_VMS_FLAGS)
+
+truenas-vms-start:
+	@test "$(TRUENAS_VMS_APPROVED)" = yes || (echo "Starting a VM of the NAS needs TRUENAS_VMS_APPROVED=yes and TRUENAS_VMS=<name>" >&2; exit 1)
+	@TRUENAS_VMS_APPROVED=yes $(VENV)/bin/python scripts/truenas-vms.py start $(TRUENAS_VMS)
+
+# ─────────────────────────────────────────────
+# Proxmox Backup Server on TrueNAS (TASK-066, ADR-024): the VM is services/truenas/vms/pbs.yaml, installed unattended
+# from a prepared ISO, configured by Ansible as root with the key from the secret store (path /pbs). The cluster's
+# storages and jobs (services/pbs/backup-jobs.yaml) are a controlled operation of the lead over the existing SSH access
+# to pve-management (pvesm and pvesh only), planned read-only with the automation token. Backups are encrypted on the
+# client; the jobs wait until the key's recovery is verified. Guide and deployment checklist:
+# docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md.
+# ─────────────────────────────────────────────
+PBS_HOST := 192.168.0.15
+PBS_NEW_SECRETS := .local/pbs/new-secrets.env
+# The server's root key, from PBS_ROOT_SSH_PRIVATE_KEY (store path /pbs, base64), in a file only this run reads.
+define PBS_WITH_KEY
+	@set -euo pipefail; umask 077; : "$${PBS_ROOT_SSH_PRIVATE_KEY:?run under scripts/secrets.py run /pbs -- make …}"; \
+	key="$$(mktemp)"; trap 'rm -f "$$key"' EXIT; printf '%s' "$$PBS_ROOT_SSH_PRIVATE_KEY" | base64 -d > "$$key"; \
+	export PBS_SSH_IDENTITY="$$key"; $(1)
+endef
+# The master private key for a key check or drill, never the original in .local/pbs/keys (the scripts refuse it):
+# PBS_RECOVERY_FILE, the recovery bundle's PBS companion, decrypted with the bundle's age identity
+# (DOKU_SECRETS_AGE_IDENTITY, else AGE_IDENTITY_FILE as scripts/secrets.py uses) into a directory in memory
+# ($$XDG_RUNTIME_DIR) removed when the recipe ends, fails or is interrupted: recorded as source companion. Or
+# PBS_MASTER_KEY_FILE, a copy rebuilt from the paper: recorded as paper, whatever else is set.
+PBS_MASTER_SHELL = umask 077; \
+	if [ -n "$(PBS_RECOVERY_FILE)" ]; then \
+	  command -v age >/dev/null || { echo "Install age first" >&2; exit 1; }; \
+	  identity="$${DOKU_SECRETS_AGE_IDENTITY:-$${AGE_IDENTITY_FILE:-}}"; \
+	  test -n "$$identity" || { echo "Set DOKU_SECRETS_AGE_IDENTITY or AGE_IDENTITY_FILE to the age identity file of the recovery bundle" >&2; exit 1; }; \
+	  dir="$$(mktemp -d "$${XDG_RUNTIME_DIR:-$${TMPDIR:-/tmp}}/pbs-master-XXXXXX")"; \
+	  trap 'rm -rf "$$dir"; rm -f "$${key:-}"' EXIT; trap 'exit 130' INT TERM HUP; \
+	  age -d -i "$$identity" "$(PBS_RECOVERY_FILE)" | tar -xf - -C "$$dir" keys/master-private.pem; \
+	  export PBS_MASTER_KEY_FILE="$$dir/keys/master-private.pem" PBS_MASTER_SOURCE=companion; \
+	else \
+	  test -n "$(PBS_MASTER_KEY_FILE)" || { echo "Set PBS_RECOVERY_FILE (the bundle's PBS companion) or PBS_MASTER_KEY_FILE (rebuilt from the paper copy)" >&2; exit 1; }; \
+	  export PBS_MASTER_KEY_FILE="$(PBS_MASTER_KEY_FILE)" PBS_MASTER_SOURCE=paper; \
+	fi;
+
+.PHONY: pbs-check pbs-secrets pbs-iso pbs-hostkey pbs-configure pbs-keys pbs-key-check pbs-forget-check pbs-key-sweep pbs-recovery-export pbs-capacity \
+	pbs-proxmox-plan pbs-proxmox-plan-api pbs-proxmox-apply pbs-restore-test pbs-alert-check pbs-config-backup
+
+# Offline: the files, the helper, the scripts on fakes, the playbook's syntax.
+pbs-check:
+	$(VENV)/bin/python tests/pbs.py
+	$(VENV)/bin/python tests/truenas-vms.py
+	$(ANSIBLE) --syntax-check -i ansible/inventories/pbs.yml ansible/playbooks/configure-pbs.yml
+
+# Creates what /pbs does not hold yet (the root password; the root SSH key pair, private half base64); never
+# replaces a value, never prints one.
+pbs-secrets:
+	@test "$(PBS_SECRETS_APPROVED)" = yes || (echo "Approve the creation of the missing PBS secrets with PBS_SECRETS_APPROVED=yes" >&2; exit 1)
+	scripts/ensure-secrets.py /pbs PBS_ROOT_PASSWORD
+	@# /pbs is not empty now (the password): exit 10 from the inner shell means "no key", any other failure is the store's.
+	@set -euo pipefail; umask 077; rc=0; \
+	scripts/secrets.py run /pbs -- sh -c 'test -n "$${PBS_ROOT_SSH_PUBLIC_KEY:-}" || exit 10' || rc=$$?; \
+	if [ "$$rc" -eq 0 ]; then echo "/pbs: the SSH key exists, kept"; \
+	elif [ "$$rc" -ne 10 ]; then echo "/pbs could not be read (exit $$rc): nothing created" >&2; exit 1; else \
+	  d="$$(mktemp -d)"; trap 'rm -rf "$$d"' EXIT; ssh-keygen -q -t ed25519 -N "" -C "root@pbs.doku-lab.net (homelab-iac)" -f "$$d/key"; \
+	  { printf 'PBS_ROOT_SSH_PUBLIC_KEY=%s\n' "$$(cat "$$d/key.pub")"; printf 'PBS_ROOT_SSH_PRIVATE_KEY=%s\n' "$$(base64 -w0 "$$d/key")"; } \
+	    | scripts/secrets.py set /pbs >/dev/null; echo "/pbs: SSH key pair created"; fi
+
+# The unattended installation ISO in .local/pbs/ (official ISO checked, answer file rendered, assistant in a container).
+#   scripts/secrets.py run /pbs -- make pbs-iso
+pbs-iso:
+	$(VENV)/bin/python scripts/pbs-iso.py $(if $(PBS_ISO_SOURCE),--source "$(PBS_ISO_SOURCE)")
+
+# Pins the server's SSH host key after the operator compared it with the fingerprint on the VM's console.
+pbs-hostkey:
+	@set -euo pipefail; key="$$(ssh-keyscan -T 5 -t ed25519 $(PBS_HOST) 2>/dev/null | awk '$$2 == "ssh-ed25519"')"; \
+	test -n "$$key" || { echo "no SSH host key from $(PBS_HOST)" >&2; exit 1; }; \
+	printf '%s\n' "$$key" | ssh-keygen -lf -; \
+	read -r -p "Same fingerprint as on the VM's console in TrueNAS? Type yes to pin it: " answer; test "$$answer" = yes; \
+	ssh-keygen -R $(PBS_HOST) >/dev/null 2>&1 || true; printf '%s\n' "$$key" >> "$$HOME/.ssh/known_hosts"; echo "pinned"
+
+#   scripts/secrets.py run /pbs /authentik -- make pbs-configure PBS_CONFIGURE_APPROVED=yes [PBS_ANSIBLE_ARGS=--check]
+# New client token secrets come back in $(PBS_NEW_SECRETS) and go to the store (path /pbs), even when the playbook
+# failed after generating them; the file is removed only once they are stored. Without SSO_PBS_CLIENT_SECRET
+# (/authentik not loaded, e.g. while recovering the store) the sign-in realm is left alone and root@pam is the way in.
+pbs-configure:
+	@test "$(PBS_CONFIGURE_APPROVED)" = yes || (echo "Approve the configuration of Proxmox Backup Server with PBS_CONFIGURE_APPROVED=yes" >&2; exit 1)
+	@test -n "$${SSO_PBS_CLIENT_SECRET:-}" || echo "warning: SSO_PBS_CLIENT_SECRET is not set (store path /authentik): the sign-in realm is left alone" >&2
+	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
+	$(call PBS_WITH_KEY,rc=0; ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i ansible/inventories/pbs.yml --private-key "$$key" ansible/playbooks/configure-pbs.yml --diff $(PBS_ANSIBLE_ARGS) || rc=$$?; \
+	  if [ -s "$(PBS_NEW_SECRETS)" ]; then \
+	    scripts/secrets.py set /pbs < "$(PBS_NEW_SECRETS)" >/dev/null || { echo "the new token secrets could not be stored: they stay in $(PBS_NEW_SECRETS); store them with scripts/secrets.py set /pbs" >&2; exit 1; }; \
+	    rm -f "$(PBS_NEW_SECRETS)"; echo "new token secrets stored under /pbs"; fi; exit $$rc)
+
+# The client's encryption key and, once, the master key pair (scripts/pbs-keys.py, proxmox-backup-client in the pinned
+# container; asks for the master passphrase). The key and the master public key go to /pbs; the master private key and
+# its paper copy stay in .local/pbs/keys/ for pbs-recovery-export and the printer. Never replaces a key.
+#   scripts/secrets.py run /pbs -- make pbs-keys PBS_KEYS_APPROVED=yes
+pbs-keys:
+	@test "$(PBS_KEYS_APPROVED)" = yes || (echo "Approve the creation of the missing PBS encryption keys with PBS_KEYS_APPROVED=yes" >&2; exit 1)
+	@set -euo pipefail; umask 077; $(VENV)/bin/python scripts/pbs-keys.py create; \
+	if [ -s .local/pbs/new-keys.env ]; then \
+	  scripts/secrets.py set /pbs < .local/pbs/new-keys.env >/dev/null || { echo "the new keys could not be stored: they stay in .local/pbs/new-keys.env; store them with scripts/secrets.py set /pbs" >&2; exit 1; }; \
+	  rm -f .local/pbs/new-keys.env; echo "new keys stored under /pbs"; fi
+
+# Decrypts the restore test's newest backup's key with a recovery copy of the master key (PBS_MASTER_SHELL above),
+# compares it with both storages' (fingerprint) and with the copy in the environment (key bytes): PBS_KEY_COPY=phase
+# with the store phase selected, bundle with the store recovery selected (.local/secret-store; refused otherwise).
+# Records the result for pbs-proxmox-apply. Reads only (pvesh get on pve-management, a restore from PBS).
+#   scripts/secrets.py run /pbs -- make pbs-key-check PBS_KEY_COPY=phase PBS_RECOVERY_FILE=.local/recovery/pbs-recovery-….tar.age
+#   scripts/secrets.py run /pbs -- make pbs-key-check PBS_KEY_COPY=phase PBS_MASTER_KEY_FILE=/media/usb/master-private.pem  (paper)
+pbs-key-check:
+	@[[ "$(PBS_KEY_COPY)" =~ ^(phase|bundle)$$ ]] || { echo "PBS_KEY_COPY is phase or bundle: which copy of the key the environment holds" >&2; exit 1; }
+	@set -euo pipefail; $(PBS_MASTER_SHELL) \
+	$(VENV)/bin/python scripts/pbs-keys.py check --copy "$(PBS_KEY_COPY)" --master-key "$$PBS_MASTER_KEY_FILE" --master-source "$$PBS_MASTER_SOURCE" \
+	  $(if $(PBS_KEY_FROM),--from-storage "$(PBS_KEY_FROM)")
+
+# The cluster's token cannot remove a backup: PBS must answer 403 to `snapshot forget` of the restore test's newest
+# snapshot (scripts/pbs-keys.py forget-check, in the pinned container; pvesh get on pve-management, nothing as root).
+#   scripts/secrets.py run /pbs -- make pbs-forget-check
+pbs-forget-check:
+	$(VENV)/bin/python scripts/pbs-keys.py forget-check
+
+# Removes working directories with key material that a killed pbs-keys run left (its process gone).
+pbs-key-sweep:
+	$(VENV)/bin/python scripts/pbs-keys.py sweep
+
+# The recovery bundle's PBS companion (ADR-024): the master key pair (private half passphrase-protected) and the newest
+# configuration archive of pbs-config-backup, encrypted to the bundle's age recipients, next to the bundle. The
+# encryption key and the other /pbs values are in the bundle itself (/pbs is a bootstrap path). Never in Git.
+PBS_RECOVERY_DIR ?= .local/recovery
+pbs-recovery-export:
+	@command -v age >/dev/null || (echo "Install age first" >&2; exit 1)
+	@test -f "$(AGE_RECIPIENTS_FILE)" || (echo "Set AGE_RECIPIENTS_FILE to the public age recipients file" >&2; exit 1)
+	@set -euo pipefail; umask 077; test -f .local/pbs/keys/master-private.pem || { echo "no .local/pbs/keys/master-private.pem (make pbs-keys)" >&2; exit 1; }; \
+	config="$$(ls -1t .local/pbs/config-*.tar.gz 2>/dev/null | head -n 1)"; test -n "$$config" || { echo "no configuration archive (make pbs-config-backup)" >&2; exit 1; }; \
+	mkdir -p "$(PBS_RECOVERY_DIR)"; out="$(PBS_RECOVERY_DIR)/pbs-recovery-$$(date -u +%Y%m%dT%H%M%SZ).tar.age"; \
+	tar -cf - -C .local/pbs keys/master-private.pem keys/master-public.pem "$$(basename "$$config")" | age -R "$(AGE_RECIPIENTS_FILE)" -o "$$out"; \
+	sha256sum "$$out"; rm -f .local/pbs/config-*.tar.gz; \
+	echo "configuration archives removed from .local/pbs (they are in the companion now)"; \
+	echo "copy it off this machine with the bundle; print .local/pbs/keys/master-paperkey.txt (guide step 8), then delete it"
+
+# Read-only: the guests' allocated and used disk per node, a first-backup estimate and the retention arithmetic
+# against the datastore (automation token, VM.Audit; PBS_CAPACITY_SSH=<node> reads with pvesh as root instead).
+#   scripts/secrets.py run /pve-management -- make pbs-capacity
+pbs-capacity:
+	$(VENV)/bin/python scripts/pbs-capacity.py $(if $(PBS_CAPACITY_SSH),--ssh "$(PBS_CAPACITY_SSH)")
+
+#   scripts/secrets.py run /pbs -- make pbs-proxmox-plan
+pbs-proxmox-plan:
+	$(call PBS_WITH_KEY,rc=0; $(VENV)/bin/python scripts/pbs-proxmox.py plan || rc=$$?; test $$rc -eq 0 -o $$rc -eq 2)
+
+# The same comparison with the automation token, nothing as root: needs Sys.Audit on / and Datastore.Audit on
+# /storage/pbs and /storage/pbs-restore-test (it says which are missing).
+#   scripts/secrets.py run /pve-management /pbs -- make pbs-proxmox-plan-api
+pbs-proxmox-plan-api:
+	@rc=0; $(VENV)/bin/python scripts/pbs-proxmox.py plan --api || rc=$$?; test $$rc -eq 0 -o $$rc -eq 2
+
+# The lead's controlled operation (ADR-024): as root on pve-management over the existing SSH access, pvesm add/set
+# (storages) and pvesh create/set /cluster/backup (jobs), nothing else. Jobs wait for the key's recovery record.
+#   scripts/secrets.py run /pbs -- make pbs-proxmox-apply PBS_PROXMOX_APPROVED=yes [PBS_PROXMOX_SET_PASSWORD=yes]
+# PBS_PROXMOX_SET_PASSWORD=yes rewrites the token secret on both storages (after pbs-configure replaced the token).
+# Values pbs-configure or pbs-keys could not store yet ($(PBS_NEW_SECRETS)) are newer than the store's: the script
+# uses them, read as data.
+pbs-proxmox-apply:
+	@test "$(PBS_PROXMOX_APPROVED)" = yes || (echo "Read 'make pbs-proxmox-plan' first, then approve with PBS_PROXMOX_APPROVED=yes" >&2; exit 1)
+	$(call PBS_WITH_KEY,PBS_PROXMOX_APPROVED=yes PBS_PROXMOX_SET_PASSWORD="$(PBS_PROXMOX_SET_PASSWORD)" $(VENV)/bin/python scripts/pbs-proxmox.py apply)
+
+# Backs up a running disposable VM (make disposable-vm-up), verifies, recovers the key from that backup with the master
+# key's recovery copy and restores through a temporary storage holding only that key (encrypted storage), as VMID 999
+# on pve-lab, boots it, checks a marker, removes the copy and the temporary storage. Prints the JSON result.
+#   scripts/secrets.py run /pbs -- make pbs-restore-test PBS_RESTORE_TEST_APPROVED=yes PBS_RESTORE_SOURCE=901 \
+#     PBS_RECOVERY_FILE=.local/recovery/pbs-recovery-….tar.age   (or PBS_MASTER_KEY_FILE=<rebuilt from the paper copy>)
+pbs-restore-test:
+	@test "$(PBS_RESTORE_TEST_APPROVED)" = yes || (echo "Approve the restore test (a copy of a disposable VM on pve-lab, removed afterwards) with PBS_RESTORE_TEST_APPROVED=yes" >&2; exit 1)
+	@[[ "$(PBS_RESTORE_SOURCE)" =~ ^90[1-4]$$ ]] || { echo "PBS_RESTORE_SOURCE is the VMID of a running disposable VM, 901-904 (make disposable-vm-list)" >&2; exit 1; }
+	$(call PBS_WITH_KEY,$(PBS_MASTER_SHELL) $(VENV)/bin/python scripts/pbs-restore-test.py --source $(PBS_RESTORE_SOURCE))
+
+# Induced failures for the alert path (guide step 12, scripts/pbs-alert-check.py): a backup of a disposable VM locked
+# on purpose fails (ProxmoxBackupFailed from pve-lab's journal through Loki's ruler), then the lock is removed and
+# checked (a VM that already has a lock, or is not the disposable slot, is refused; a failed unlock prints the manual
+# command and exits 3; a slot leased by another run is refused: the lease list comes from disposable-vm.py list with
+# /netbox); and a test alert named like the datastore one, posted from this workstation to Alertmanager,
+# proves the route to Discord. Root on pve-lab: pvesh get, qm set --lock backup, vzdump, qm unlock.
+#   make pbs-alert-check PBS_ALERT_CHECK_APPROVED=yes PBS_RESTORE_SOURCE=901
+PBS_ALERTMANAGER := http://192.168.0.55:9093
+pbs-alert-check:
+	@test "$(PBS_ALERT_CHECK_APPROVED)" = yes || (echo "Approve the induced failures (a locked disposable VM's backup, a test alert) with PBS_ALERT_CHECK_APPROVED=yes" >&2; exit 1)
+	@[[ "$(PBS_RESTORE_SOURCE)" =~ ^90[1-4]$$ ]] || { echo "PBS_RESTORE_SOURCE is the VMID of a disposable VM on pve-lab, 901-904" >&2; exit 1; }
+	@set -euo pipefail; listing="$$(mktemp)"; trap 'rm -f "$$listing"' EXIT; \
+	$(DOKU_SECRETS) run /netbox -- $(DISPOSABLE_VM) list > "$$listing"; \
+	$(VENV)/bin/python scripts/pbs-alert-check.py --source $(PBS_RESTORE_SOURCE) --alertmanager "$(PBS_ALERTMANAGER)" --leases "$$listing"
+
+# Read-only: a copy of the server's configuration (/etc/proxmox-backup, secrets included) in .local/pbs/, for the
+# recovery bundle's companion copy; older copies are removed (only the newest is kept; pbs-recovery-export removes it
+# once it is in the companion). Nothing on the server changes.
+#   scripts/secrets.py run /pbs -- make pbs-config-backup
+pbs-config-backup:
+	$(call PBS_WITH_KEY,mkdir -p .local/pbs; out=".local/pbs/config-$$(date -u +%Y%m%dT%H%M%SZ).tar.gz"; ssh -o BatchMode=yes -i "$$key" -o IdentitiesOnly=yes root@$(PBS_HOST) tar czf - -C / etc/proxmox-backup > "$$out"; sha256sum "$$out"; \
+	  for old in .local/pbs/config-*.tar.gz; do [ "$$old" = "$$out" ] || rm -f "$$old"; done)
+
 # ─────────────────────────────────────────────
 # Media services (TASK-036): one container per service on pve-infra, outside k3s (operator's choice): Jellyfin,
 # Seerr, Radarr, Sonarr and Prowlarr; qBittorrent is the NAS's own. Databases on the shared PostgreSQL where the
@@ -2537,7 +2749,7 @@ windmill-push:
 AUTHENTIK_DIR := terraform/stacks/authentik
 AUTHENTIK_PLAN := authentik.tfplan
 # One OIDC client secret per application that signs in through Authentik: SSO_<NAME>_CLIENT_SECRET.
-AUTHENTIK_CLIENTS := ARGOCD GRAFANA HEADLAMP NETBOX PROXMOX WIKI WINDMILL
+AUTHENTIK_CLIENTS := ARGOCD GRAFANA HEADLAMP NETBOX PBS PROXMOX WIKI WINDMILL
 # Applications without a login of their own, protected by forward authentication at Traefik (no secret to share).
 AUTHENTIK_FORWARD_AUTH := HOMEPAGE HUBBLE MEDIA
 AUTHENTIK_SECRET_INPUTS := AUTHENTIK_SECRET_KEY AUTHENTIK_BOOTSTRAP_PASSWORD AUTHENTIK_BOOTSTRAP_TOKEN $(foreach c,$(AUTHENTIK_CLIENTS),SSO_$(c)_CLIENT_SECRET)

@@ -133,6 +133,35 @@ def truenas(cluster, rules):
     assert (OBS / "dashboards/truenas.json").is_file()
 
 
+def backups(infra, rules):
+    """Proxmox Backup Server (TASK-066): its exporter scraped from this VM, and every backup alert asks only for what is kept."""
+    assert '{"__address__" = "192.168.0.15:10019", "instance" = "pbs"}' in infra and 'job_name        = "pbs"' in infra
+    keep = re.search(r'prometheus.relabel "pbs".*?regex\s*=\s*"([^"]+)"', infra, re.S).group(1)
+    backup_rules = {r["alert"]: r for r in rules if r["alert"].startswith("PBS")}
+    assert set(backup_rules) == {"PBSDown", "PBSDatastoreAbove80", "PBSDatastoreAbove90", "PBSBackupMissing",
+                                 "PBSWeeklyBackupMissing", "PBSJobFailed"}, sorted(backup_rules)
+    for rule in backup_rules.values():
+        for metric in re.findall(r"\bpbs_[a-z_]+", rule["expr"]):
+            assert re.fullmatch(keep, metric), f"{rule['alert']}: {metric} is dropped by the PBS allow-list"
+        assert 'job="pbs"' in rule["expr"], rule["alert"]
+    assert "> 0.8" in backup_rules["PBSDatastoreAbove80"]["expr"] and "> 0.9" in backup_rules["PBSDatastoreAbove90"]["expr"]
+    assert backup_rules["PBSDatastoreAbove90"]["labels"]["severity"] == "critical"
+    # The weekly k3s job is not late after a day; the restore test's namespace is never late.
+    weekly = {g["vmid"] for job in yaml.safe_load((ROOT / "services/pbs/backup-jobs.yaml").read_text())["jobs"]
+              if not job["schedule"][0].isdigit() for g in job["guests"]}
+    assert weekly == {310, 311, 312} and 'vm_id!~"31[0-2]"' in backup_rules["PBSBackupMissing"]["expr"]
+    assert 'namespace!~"(.*/)?restore-test"' in backup_rules["PBSBackupMissing"]["expr"]
+    restore_ns = yaml.safe_load((ROOT / "services/pbs/backup-jobs.yaml").read_text())["restore_test_storage"]["namespace"]
+    assert re.fullmatch("(.*/)?restore-test", restore_ns), restore_ns
+    # Failed vzdump runs: Loki's ruler on the journal the Proxmox hosts already ship; no host posts to Alertmanager.
+    log_rules = {r["alert"]: r for g in yaml.safe_load((ROOT / "services/observability/log-alerts.yml").read_text())["groups"] for r in g["rules"]}
+    failed = log_rules["ProxmoxBackupFailed"]["expr"]
+    assert '{job="journal"}' in failed and "count_over_time" in failed
+    pattern = re.search(r'\|~ "([^"]+)"', failed).group(1)
+    for line in ("ERROR: Backup of VM 100 failed - VM is locked (backup)", "ERROR: Backup job failed - storage 'pbs' is not online"):
+        assert re.search(pattern, line), line
+    for line in ("INFO: Backup of VM 100 finished", "INFO: Backup job finished successfully", "INFO: Backup job finished with errors"):
+        assert not re.search(pattern, line), line
 def garage(infra, rules):
     """Garage (TASK-068), outside k3s: scraped on its admin port from the observability VM, probed on /health, and the
     alerts ask only for what the keep-list lets through."""
@@ -202,6 +231,8 @@ def main():
     assert "flush ruleset" not in firewall and "policy drop;" in firewall
     assert 'iifname "eth0" ct state new ip saddr != { 192.168.0.72, 192.168.0.73, 192.168.0.40/29, 192.168.0.39 } drop' in firewall, \
         "the published ports are for the edge pair, the k3s servers and the workstation"
+    # No host posts to Alertmanager (TASK-066, ADR-024 item 5): backup failures come from metrics and the journal.
+    assert "9093" not in firewall
     # kube-state-metrics: only the allow-list.
     docs, text = render("kube-state-metrics", "kube-state-metrics", "OBS_PROMETHEUS_REPO", "OBS_KSM_CHART", "kube-state-metrics.yaml")
     values = yaml.safe_load((OBS / "kube-state-metrics.yaml").read_text())
@@ -215,6 +246,11 @@ def main():
     assert loki["schema_config"]["configs"] == [{"from": "2026-01-01", "index": {"period": "24h", "prefix": "index_"},
                                                  "object_store": "filesystem", "schema": "v13", "store": "tsdb"}]
     assert loki["common"]["storage"]["filesystem"]["chunks_directory"] == "/var/loki/chunks" and loki["analytics"]["reporting_enabled"] is False
+    # Its ruler: the log alerts, from rules/fake (the tenant without auth), to Alertmanager on the compose network.
+    assert loki["auth_enabled"] is False and loki["ruler"]["alertmanager_url"] == "http://alertmanager:9093"
+    assert loki["ruler"]["storage"] == {"type": "local", "local": {"directory": "/var/loki/rules"}}
+    copy_rules = vm_tasks["Copy the log alerts"]["ansible.builtin.copy"]
+    assert copy_rules["src"].endswith("services/observability/log-alerts.yml") and copy_rules["dest"].endswith("/loki/rules/fake/log-alerts.yml")
 
     # Alloy in the cluster: one Deployment, no host access, least-privilege rules.
     docs, text = render("alloy", "alloy", "OBS_GRAFANA_LABS_REPO", "OBS_ALLOY_CHART", "alloy.yaml")
@@ -256,6 +292,7 @@ def main():
     truenas(cluster, rules)
     pfsense(infra)
     ci_runners(infra)
+    backups(infra, rules)
     garage(infra, rules)
     assert set(re.findall(r'scrape_interval\s*=\s*"(\w+)"', cluster)) == {"60s"}
     assert set(re.findall(r'scrape_interval\s*=\s*"(\w+)"', infra)) == {"60s", "15s"}, "the switch is read more often: its byte counters are 32-bit"

@@ -19,6 +19,7 @@ SOURCE = {
     "/ingress": {"INGRESS_TLS_CERT_B64": "c3ludGhldGlj"},
     "/k3s": {"K3S_TOKEN": "synthetic-" + "a" * 20},
     "/phase": {"PHASE_SERVER_SECRET": "synthetic-server", "PHASE_SECRET_KEY": "synthetic-key"},
+    "/pbs": {"PBS_FIXTURE_ONE": "synthetic-pbs"},
     "/postgresql": {"PG_SUPERUSER_PASSWORD": "synthetic pass with 'quote' and $dollar", "MULTI": "line1\nline2 \"q\""},
     "/pve-management": {"PROXMOX_VE_API_TOKEN": "tofu@pve!mgmt=00000000-0000-0000-0000-000000000000"},
 }
@@ -215,7 +216,7 @@ def delegation():
         config = kwargs["config"]
         assert (config.phase_app, config.phase_env) == ("homelab-iac", "development")
         assert config.phase_host == "https://phase.doku-lab.net" and config.store_file is None
-        assert config.bootstrap_paths == ("/pve-management", "/postgresql", "/k3s", "/ingress", "/phase")
+        assert config.bootstrap_paths == ("/pve-management", "/postgresql", "/k3s", "/ingress", "/phase", "/pbs")
 
         # DOKU_SECRETS_* and a DOKU_SECRETS_CONFIG file never choose the store or the app: the homelab configuration
         # is data in the script.

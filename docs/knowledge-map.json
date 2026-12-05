@@ -319,6 +319,10 @@
           "field": "related"
         },
         {
+          "from": "ADR-024",
+          "field": "related"
+        },
+        {
           "from": "ARCH-dokulab-program",
           "field": "related_decisions"
         },
@@ -337,6 +341,10 @@
         {
           "from": "GUIDE-map-identity",
           "field": "related_decisions"
+        },
+        {
+          "from": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
+          "field": "related"
         },
         {
           "from": "INV-pve-management-bootstrap",
@@ -1242,6 +1250,10 @@
           "field": "related"
         },
         {
+          "from": "ADR-024",
+          "field": "related"
+        },
+        {
           "from": "ARCH-data-services",
           "field": "related"
         },
@@ -1263,6 +1275,10 @@
         },
         {
           "from": "GUIDE-plane",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
           "field": "related"
         },
         {
@@ -1910,6 +1926,10 @@
           "field": "related"
         },
         {
+          "from": "ADR-024",
+          "field": "related"
+        },
+        {
           "from": "ARCH-dokulab-program",
           "field": "related_decisions"
         },
@@ -1943,6 +1963,10 @@
         },
         {
           "from": "GUIDE-plane",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
           "field": "related"
         },
         {
@@ -2173,6 +2197,10 @@
           "field": "related"
         },
         {
+          "from": "ADR-024",
+          "field": "related"
+        },
+        {
           "from": "ADR-025",
           "field": "related"
         },
@@ -2194,6 +2222,10 @@
         },
         {
           "from": "GUIDE-garage",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
           "field": "related"
         },
         {
@@ -2283,6 +2315,10 @@
       "backrefs": [
         {
           "from": "ADR-022",
+          "field": "related"
+        },
+        {
+          "from": "ADR-024",
           "field": "related"
         },
         {
@@ -2676,6 +2712,74 @@
         {
           "from": "TASK-076",
           "field": "related_decisions"
+        }
+      ]
+    },
+    {
+      "id": "ADR-024",
+      "title": "Backups go to Proxmox Backup Server on TrueNAS, encrypted by the clients from the first backup; the cluster side is a declared file applied as a controlled operation",
+      "summary": "PBS 4.2 VM on TrueNAS, datastore on backup-pool; client-side encryption with independently recoverable keys (master key on paper and in the bundle's companion) and jobs created only after a verified key-recovery drill; one identity and namespace per client with DatastoreBackup only, retention on the server; storage and jobs reconciled from services/pbs/backup-jobs.yaml by the lead over the existing SSH access (pvesm, pvesh), a read-only token plan; /pbs and the PBS recovery material in the recovery bundle; alerts from metrics and the hosts' journals, no inbound port",
+      "importance": 4,
+      "lifecycle": "active",
+      "topics": [
+        "pbs",
+        "backup",
+        "encryption",
+        "key-recovery",
+        "proxmox-privileges",
+        "recovery-bundle",
+        "alerting",
+        "capacity"
+      ],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "decision",
+      "status": "accepted",
+      "path": "docs/decisions/ADR-024-backups-go-to-proxmox-backup-server-on-truenas-without-clien.md",
+      "tags": [
+        "decision",
+        "backup",
+        "pbs",
+        "truenas",
+        "proxmox",
+        "recovery",
+        "encryption"
+      ],
+      "component": "backup",
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "ADR-024: Proxmox Backup Server on TrueNAS, client-side encryption, the cluster side as a controlled operation",
+        "Context",
+        "Decision",
+        "Alternatives considered",
+        "Consequences"
+      ],
+      "relations": {
+        "related": [
+          "ADR-004",
+          "ADR-012",
+          "ADR-020",
+          "ADR-021",
+          "ADR-017"
+        ],
+        "related_tasks": [
+          "TASK-066",
+          "TASK-065"
+        ],
+        "related_milestones": [
+          "M023"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
+          "field": "related"
         }
       ]
     },
@@ -3825,6 +3929,10 @@
         {
           "from": "GUIDE-garage",
           "field": "related"
+        },
+        {
+          "from": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
+          "field": "related"
         }
       ]
     },
@@ -4113,7 +4221,12 @@
           "Makefile"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
+          "field": "related"
+        }
+      ]
     },
     {
       "id": "GUIDE-engineering-orchestration",
@@ -5393,6 +5506,219 @@
           "field": "related"
         }
       ]
+    },
+    {
+      "id": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
+      "title": "Proxmox Backup Server on TrueNAS: install, configure, register, restore test and recover",
+      "summary": "How the PBS VM on TrueNAS is built from the repository (VM file, unattended ISO, role pbs), its clients and their encryption keys, registered on doku-lab as a controlled operation, monitored, capacity-checked, restore-tested with a key-recovery drill and recovered; the lead's deployment checklist",
+      "importance": 4,
+      "lifecycle": "active",
+      "topics": [
+        "pbs",
+        "backup",
+        "restore-test",
+        "truenas-vm",
+        "recovery-bundle",
+        "monitoring",
+        "encryption",
+        "key-recovery",
+        "capacity"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "services/truenas/vms/pbs.yaml",
+        "scripts/truenas-vms.py",
+        "services/pbs/pbs.yaml",
+        "services/pbs/answer.toml.j2",
+        "services/pbs/first-boot.sh",
+        "services/pbs/backup-jobs.yaml",
+        "scripts/pbs-iso.py",
+        "ansible/roles/pbs",
+        "ansible/playbooks/configure-pbs.yml",
+        "ansible/inventories/pbs.yml",
+        "scripts/pbs-proxmox.py",
+        "scripts/pbs-keys.py",
+        "scripts/pbs-capacity.py",
+        "scripts/pbs-restore-test.py",
+        "services/observability/log-alerts.yml",
+        "tests/pbs.py",
+        "tests/truenas-vms.py",
+        "Makefile"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md",
+      "tags": [
+        "guide",
+        "pbs",
+        "backup",
+        "truenas",
+        "proxmox",
+        "recovery"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Proxmox Backup Server on TrueNAS",
+        "The VM as a file",
+        "Unattended installation",
+        "Configuration (role pbs)",
+        "The cluster side",
+        "Clients",
+        "Encryption and key custody",
+        "on a (rebuilt) cluster: pvesm reads the key from a file; a root-only temporary one, removed afterwards",
+        "Coverage",
+        "Datastore estimate",
+        "Monitoring and alerts",
+        "Restore test and key-recovery drill",
+        "Recovery",
+        "Service integration",
+        "Runbook",
+        "Deployment checklist (the lead, in order)",
+        "0. Capacity, read-only (record the numbers in TASK-066; see \"Datastore estimate\").",
+        "prints: a table per node (guests, allocated GiB from each guest's disks, used GiB known, use unknown counted at its",
+        "allocation), \"first backup: L to H GiB … of a 500 GiB datastore (N% at most)\", one \"with retention, R%/day changed\"",
+        "line per rate, then \"assumptions:\" (retention, factors per job, garbage collection, disks left out) and any guest",
+        "not declared. The verdict (\"fits under the 80% alert\" / \"fits, above the 80% alert\" / \"does NOT fit\") appears only",
+        "when every guest's use and disks are known; otherwise \"no verdict: the use or the disks of some guests are",
+        "unknown\", one \"VM N: use unknown, <reason>\" line each (not running, no agent answer, no file system on scsi1,",
+        "the file systems on scsi1 cover 40 of 100 GiB, virtio1 has no serial, no discard=on on scsi0). Without discard=on on the data disks there is no verdict: decide on the bounds. Above 400 GiB at 2%/day: the adjustments of \"Datastore estimate\" first.",
+        "1. Secrets: root password and SSH key (/pbs), the Authentik client (/authentik), then the blueprint.",
+        "prints: what ensure-secrets created or kept for PBS_ROOT_PASSWORD, then \"/pbs: SSH key pair created\" (or",
+        "\"…exists, kept\"); \"/pbs could not be read (exit N): nothing created\" means the store failed: fix that first.",
+        "2. The prepared ISO, in .local/pbs/ (official ISO checked against its SHA-256, answer file 0600, assistant in a",
+        "pinned container), then onto the media dataset as the VM's CD-ROM.",
+        "prints: \".local/pbs/pbs-installer.iso: sha256 <hex>\" and \"next: copy it to the NAS as /mnt/backup-pool/media/…\"",
+        "3. The VM without its datastore disk: plan, apply, start. The installer runs unattended (~10 min; watch it on the",
+        "VM's display: TrueNAS → Virtualization → pbs → Display) and powers the VM off when done.",
+        "prints: \"pbs: to create (2 vCPU, 4096 MiB)\", four devices \"to attach (order 1000…1004)\", the datastore disk",
+        "\"attached after the installation (run again with --installed)\". \"exists … and is not managed here\" means another",
+        "VM has the name: check it, then rename it in TrueNAS or add TRUENAS_VMS_ADOPT=yes to plan and apply.",
+        "prints: the plan, \"pbs: created (id N)\", \"pbs: attached …\" for each device; exit 0",
+        "prints: \"pbs: started (console: the VM's display in the TrueNAS interface)\". Wait until TrueNAS shows it stopped.",
+        "4. Installed and powered off: the official ISO replaces the prepared one under the same name before anything starts",
+        "the VM again (the CD-ROM must point at an existing file; the hash and key leave the shared dataset), and the",
+        "local prepared ISO and answer file go.",
+        "prints: 2fb299deac3929253712c9c3dfc9237edbe70af83c8848467616b771a1d5453e (the official ISO, services/pbs/pbs.yaml)",
+        "5. Attach the datastore disk to the stopped VM, start it again.",
+        "prints: \"pbs: exists (id N, STOPPED)\" and \"device DISK /dev/zvol/backup-pool/pbs-datastore: to attach (order 1003)\"",
+        "6. Pin the host key: compare with the fingerprints the first boot wrote on the VM's login screen (its display).",
+        "prints: the ED25519 fingerprint, asks \"Type yes to pin it\", then \"pinned\"",
+        "7. Record the installed version (evidence), then configure: check mode first, then for real; then the configuration",
+        "archive for the bundle's companion.",
+        "prints: proxmox-backup-server 4.2.x running version …",
+        "prints: the disk examination (\"state\": \"empty\"), \"No secret in the store for doku-lab@pbs!pve … generated or",
+        "replaced\", and under \"Show what changed\" the list of actions (create datastore main, create namespace doku-lab",
+        "and doku-lab/restore-test, create prune-job main-doku-lab, …, generate token …); nothing is changed. A refusal of",
+        "the disk (\"…; nothing formatted\") stops here.",
+        "prints: the same actions done, then \"new token secrets stored under /pbs\". Run it again: \"Show what changed\" is [].",
+        "prints: \"<sha256>  .local/pbs/config-<date>.tar.gz\"",
+        "8. Encryption keys (the operator types the master passphrase twice), the paper copy, the bundle and its companion.",
+        "prints: \"PBS_DOKU_LAB_ENCRYPTION_KEY: encryption key <fingerprint> created\", \"PBS_MASTER_PUBKEY: master key pair",
+        "created; private half and paper copy in .local/pbs/keys/ …\", then \"new keys stored under /pbs\"",
+        "(lp works too but leaves a copy in the CUPS spool and sends it over the LAN: \"Encryption and key custody\")",
+        "prints: \"<sha256>  .local/recovery/pbs-recovery-<date>.tar.age\" and the reminder to copy it off the machine",
+        "Copy the companion and the bundle off the workstation AND off TrueNAS (the workstation is backed up to PBS on",
+        "TrueNAS: a copy only there is lost with the NAS), e.g. to two USB sticks kept apart. Decide and write down in",
+        "TASK-066 where the age identity that decrypts them lives: not beside them, not only on the workstation (which may",
+        "be what was lost), and not on TrueNAS. Without that identity the companion and the bundle are unreadable.",
+        "9. Observability: the Loki ruler and its log alert, the PBS scrape and rules (review the diff first). No new port.",
+        "prints: loki.yml with the ruler block, \"Copy the log alerts\" changed, nothing in firewall.nft",
+        "10. The cluster, first pass: the storages (encrypted from the start); the jobs are held.",
+        "prints today: \"the API token lacks Datastore.Audit on /storage/pbs; Datastore.Audit on /storage/pbs-restore-test;",
+        "Sys.Audit on / …\" (exit 1) until the operator grants those read-only rights; then the same lines as below.",
+        "prints: \"storage pbs: to create on 192.168.0.15 (main, namespace doku-lab), to encrypt with <fingerprint>, master",
+        "public key to write\", the same for pbs-restore-test (namespace doku-lab/restore-test), and three",
+        "\"job …: to create (…): held until the key's recovery is verified (no record of the key's recovery)\"",
+        "prints: the plan, \"storage-create pbs: done\", \"storage-create pbs-restore-test: done\", then \"3 job change(s) held",
+        "until the key's recovery is verified: …\"; exit 0",
+        "Not verified live: pvesm reads a bare `--password` from standard input when that is not a terminal (PVE::PTY",
+        "read_password); the command pipes it there. If pvesm prompted instead, the add fails and writes nothing: check",
+        "`ssh root@192.168.0.10 pvesm status` lists pbs and pbs-restore-test as active, and record what it printed.",
+        "11. The key-recovery drill and the copies, from the companion file (never .local/pbs/keys), then the jobs.",
+        "PBS_RECOVERY_FILE: the companion of step 8; the target decrypts its master key into memory (XDG_RUNTIME_DIR) with",
+        "DOKU_SECRETS_AGE_IDENTITY (else AGE_IDENTITY_FILE) and removes it when it ends, also on failure. Every check asks",
+        "for the master passphrase. SECRET_STORE must be unset in the shell (`unset SECRET_STORE`): it overrides",
+        ".local/secret-store for scripts/secrets.py, and the key check takes the store from it the same way.",
+        "prints one JSON result: checks backup, verify, key_recovered, restore, boot, marker \"ok\", cleanup and",
+        "drill_storage \"removed\", \"restore test passed with the key recovered by the master key\", exit 0",
+        "prints: the snapshot, the fingerprints (recovered, pbs-restore-test, pbs, phase: all equal), \"key_data_equal\": true,",
+        "\"master_key\": \"companion\", then \"phase copy of the encryption key verified with the companion master key; recorded in …\"",
+        "a refusal \"the active store is …\" means .local/secret-store (or SECRET_STORE) is not phase",
+        "then select the recovery bundle as the store (.local/secret-store = recovery, the handoff's procedure):",
+        "prints: the same with \"bundle\"; select phase again as the store afterwards",
+        "prints: \"forget vm/901/<time> as doku-lab@pbs!pve: refused by PBS (… 403 …); the client cannot remove backups\"",
+        "\"PBS REMOVED …\" (exit 1) means the token's rights are too broad: stop, fix the role, nothing else proceeds",
+        "the token doku-lab@pbs!pve: one entry, path /datastore/main/doku-lab, DatastoreBackup, propagate 1; nothing on a",
+        "child namespace (the forget check proves the restore-test namespace only)",
+        "prints: \"storage …: no change\", \"paper copy of the master key: NOT verified yet; job changes are held 7 days after",
+        "the first job (…)\" and three \"job …: to create (…)\"",
+        "(no longer held). Still held? The line says why: no record for the storages' key, the storages hold different",
+        "keys, copies not verified, or master-private.pem still in .local/pbs/keys.",
+        "prints: \"job-create pbs-recovery-daily: done\" … ; then pbs-proxmox-plan prints \"no change\" for every line and",
+        "\"job changes are held from <date>\": record that date (jobs_created_at) in TASK-066",
+        "11b. Within the first week, the paper path (guide, \"Key custody\"): the PEM rebuilt from the printout on another",
+        "machine, on a USB stick; the record gets master_key_checks.paper and the plan stops printing \"NOT verified\".",
+        "Not done 7 days after the first job: \"HOLD: …\", job changes held, plan and apply exit 3 (PBS_PAPER_GATE=yes: from",
+        "the start).",
+        "prints: as above with \"master_key\": \"paper\"; then delete the file from the stick",
+        "12. Alerts reach Discord: a failed backup (the disposable VM locked on purpose, unlocked and checked after) and the",
+        "datastore alert's route (a test alert posted from this workstation).",
+        "prints: \"VM 901 unlocked\", \"induced: a failed backup of VM 901; expect ProxmoxBackupFailed (instance pve-lab) in",
+        "Discord within about 2 minutes\", then \"posted: a test PBSDatastoreAbove80 …\". Refused (exit 2) when VM 901 is not",
+        "lab-disp-01 tagged disposable, already has a lock, or its NetBox lease is another run's (the target reads",
+        "disposable-vm.py list with /netbox). Exit 3 \"VM 901 IS STILL LOCKED …: unlock it by hand: ssh",
+        "root@192.168.0.16 qm unlock 901\": do that before anything else. Check Discord for both, then:",
+        "13. Edge route (LAN only) and Homepage card; the sign-in check; a first real backup by hand (or wait for 01:30).",
+        "Optional, once that backup exists: the same key check against the newest backup in storage pbs (namespace doku-lab)",
+        "prints: \"storage\": \"pbs\", the snapshot of VM 309, the same fingerprints, \"key_data_equal\": true",
+        "14. NetBox: in services/netbox/inventory.yaml set the VM pbs to status active, address_status active and a new",
+        "description; run `.venv/bin/python scripts/netbox-sync.py doku-config`, update the two lines of tests/netbox.py",
+        "that expect \"offline\"/\"reserved\"; then plan and apply."
+      ],
+      "relations": {
+        "related": [
+          "TASK-066",
+          "TASK-065",
+          "TASK-067",
+          "TASK-058",
+          "ADR-024",
+          "ADR-004",
+          "ADR-012",
+          "ADR-017",
+          "ADR-020",
+          "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
+          "GUIDE-adding-a-service",
+          "GUIDE-disposable-vm"
+        ],
+        "source_paths": [
+          "services/truenas/vms/pbs.yaml",
+          "scripts/truenas-vms.py",
+          "services/pbs/pbs.yaml",
+          "services/pbs/answer.toml.j2",
+          "services/pbs/first-boot.sh",
+          "services/pbs/backup-jobs.yaml",
+          "scripts/pbs-iso.py",
+          "ansible/roles/pbs",
+          "ansible/playbooks/configure-pbs.yml",
+          "ansible/inventories/pbs.yml",
+          "scripts/pbs-proxmox.py",
+          "scripts/pbs-keys.py",
+          "scripts/pbs-capacity.py",
+          "scripts/pbs-restore-test.py",
+          "services/observability/log-alerts.yml",
+          "tests/pbs.py",
+          "tests/truenas-vms.py",
+          "Makefile"
+        ]
+      },
+      "backrefs": []
     },
     {
       "id": "GUIDE-truenas-metrics-alerts-and-apps-as-files",
@@ -7845,6 +8171,10 @@
           "field": "related_milestones"
         },
         {
+          "from": "ADR-024",
+          "field": "related_milestones"
+        },
+        {
           "from": "ARCH-data-services",
           "field": "related"
         },
@@ -7854,6 +8184,10 @@
         },
         {
           "from": "REF-helm-charts-bundled-data-services",
+          "field": "related_milestones"
+        },
+        {
+          "from": "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
           "field": "related_milestones"
         },
         {
@@ -8360,6 +8694,70 @@
         },
         {
           "from": "TASK-030",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
+      "title": "Proxmox Backup Server 4.2: unattended installation, proxmox-backup-manager and the cluster side",
+      "summary": "PBS 4.2-1 ISO, proxmox-auto-install-assistant 9.2.14 answer file and prepare-iso, proxmox-backup-manager datastore/job/token/ACL/OpenID commands, proxmox-backup-client 4.2.15 key commands and client-side encryption, pbs-exporter 0.11.0, Proxmox VE storage encryption options, API privileges and vzdump's journal lines, as researched for TASK-066",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "cli-reference",
+      "status": "current",
+      "path": "docs/reference/external/proxmox-backup-server-4-2-unattended-installation-proxmox-ba.md",
+      "tags": [
+        "reference",
+        "external",
+        "cli",
+        "pbs",
+        "backup"
+      ],
+      "component": null,
+      "technology": "Proxmox Backup Server",
+      "priority": null,
+      "milestone": null,
+      "source": "https://pbs.proxmox.com/docs/ ; https://pve.proxmox.com/wiki/Automated_Installation ; https://pve.proxmox.com/wiki/Storage:_Proxmox_Backup_Server ; https://pve.proxmox.com/pve-docs/pvesm.1.html ; git.proxmox.com pve-manager PVE/API2/Backup.pm, PVE/API2/Cluster/Notifications.pm, PVE/VZDump.pm ; pve-storage src/PVE/Storage/PBSPlugin.pm, src/PVE/API2/Storage/Config.pm ; pve-guest-common src/PVE/VZDump/Plugin.pm",
+      "version": "PBS 4.2-1 ISO (package 4.2.15-1 current), proxmox-backup-client 4.2.15-1, proxmox-auto-install-assistant 9.2.14, pbs-exporter 0.11.0, Proxmox VE 9 (pve-manager, pve-storage, pve-guest-common at HEAD of git.proxmox.com, 2026-12-05)",
+      "headings": [
+        "Proxmox Backup Server 4.2: unattended installation, proxmox-backup-manager and the cluster side",
+        "Purpose",
+        "Releases",
+        "Unattended installation (proxmox-auto-install-assistant)",
+        "proxmox-backup-manager (as the role's helper uses it)",
+        "proxmox-backup-client (keys and client-side encryption)",
+        "pbs-exporter (natrontech/pbs-exporter)",
+        "Proxmox VE side",
+        "Known limitations",
+        "Verification"
+      ],
+      "relations": {
+        "related_tasks": [
+          "TASK-066"
+        ],
+        "related_milestones": [
+          "M023"
+        ],
+        "related_implementations": [
+          "scripts/pbs-iso.py",
+          "ansible/roles/pbs",
+          "scripts/pbs-proxmox.py",
+          "scripts/pbs-keys.py",
+          "scripts/pbs-capacity.py",
+          "scripts/pbs-restore-test.py",
+          "scripts/truenas-vms.py",
+          "services/observability/log-alerts.yml"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
           "field": "related"
         }
       ]
@@ -12717,6 +13115,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
+          "field": "related"
+        },
+        {
           "from": "M019",
           "field": "related_tasks"
         },
@@ -13125,7 +13527,15 @@
       },
       "backrefs": [
         {
+          "from": "ADR-024",
+          "field": "related_tasks"
+        },
+        {
           "from": "GUIDE-garage",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
           "field": "related"
         },
         {
@@ -13198,7 +13608,19 @@
       },
       "backrefs": [
         {
+          "from": "ADR-024",
+          "field": "related_tasks"
+        },
+        {
+          "from": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
+          "field": "related"
+        },
+        {
           "from": "M023",
+          "field": "related_tasks"
+        },
+        {
+          "from": "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
           "field": "related_tasks"
         },
         {
@@ -13254,6 +13676,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
+          "field": "related"
+        },
         {
           "from": "M023",
           "field": "related_tasks"
@@ -14520,7 +14946,8 @@
       "ARCH-platform"
     ],
     "cli-reference": [
-      "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai"
+      "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
+      "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba"
     ],
     "decision": [
       "ADR-001",
@@ -14546,6 +14973,7 @@
       "ADR-021",
       "ADR-022",
       "ADR-023",
+      "ADR-024",
       "ADR-025"
     ],
     "guide": [
@@ -14573,6 +15001,7 @@
       "GUIDE-media-stack",
       "GUIDE-plane",
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
+      "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
       "GUIDE-truenas-metrics-alerts-and-apps-as-files"
     ],
     "investigation": [
@@ -14784,7 +15213,10 @@
     ],
     "backup": [
       "ADR-012",
+      "ADR-024",
+      "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
       "M023",
+      "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
       "TASK-003",
       "TASK-004",
       "TASK-010"
@@ -14835,7 +15267,8 @@
       "TASK-047"
     ],
     "cli": [
-      "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai"
+      "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
+      "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba"
     ],
     "cluster": [
       "ADR-010",
@@ -14885,6 +15318,7 @@
       "ADR-020",
       "ADR-021",
       "ADR-023",
+      "ADR-024",
       "ADR-025"
     ],
     "decisions": [
@@ -14932,6 +15366,9 @@
       "TASK-045",
       "TASK-046"
     ],
+    "encryption": [
+      "ADR-024"
+    ],
     "etcd": [
       "TASK-018",
       "TASK-021"
@@ -14944,6 +15381,7 @@
       "REF-garage-v2-admin-api",
       "REF-helm-charts-bundled-data-services",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
+      "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
       "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet"
     ],
@@ -14995,6 +15433,7 @@
       "GUIDE-media-stack",
       "GUIDE-plane",
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
+      "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
       "GUIDE-truenas-metrics-alerts-and-apps-as-files"
     ],
     "handoff": [
@@ -15238,6 +15677,9 @@
       "TASK-038"
     ],
     "pbs": [
+      "ADR-024",
+      "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
+      "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
       "TASK-004"
     ],
     "performance": [
@@ -15331,7 +15773,9 @@
       "ADR-002",
       "ADR-010",
       "ADR-020",
+      "ADR-024",
       "GUIDE-map-infrastructure",
+      "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
       "INV-new-proxmox-cluster-inventory",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte",
@@ -15365,6 +15809,8 @@
     ],
     "recovery": [
       "ADR-020",
+      "ADR-024",
+      "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
       "M015",
       "M023",
       "TASK-004",
@@ -15388,6 +15834,7 @@
       "REF-garage-v2-admin-api",
       "REF-helm-charts-bundled-data-services",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
+      "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
       "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet"
     ],
@@ -15504,7 +15951,9 @@
     ],
     "truenas": [
       "ADR-012",
+      "ADR-024",
       "GUIDE-garage",
+      "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
       "M023",
       "REF-garage-v2-admin-api",
       "REF-helm-charts-bundled-data-services",

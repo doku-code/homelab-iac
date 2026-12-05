@@ -22,7 +22,7 @@ spec:
       annotations:
         # Digest of config/ and metrics/: a new value restarts the pod with the new files. tests/homepage-k3s.py
         # fails with the value to put here when the files changed.
-        homelab.doku-lab.net/config-digest: "ef82019cea11ab0a"
+        homelab.doku-lab.net/config-digest: "ab5006a52bac968f"
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false

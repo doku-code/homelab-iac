@@ -1,0 +1,71 @@
+---
+# Proxmox Backup Server on TrueNAS (TASK-066). The values the installation and the registration share are in
+# services/pbs/pbs.yaml; what is only this role's is here. Guide: docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md.
+pbs_settings: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../../services/pbs/pbs.yaml') | from_yaml }}"
+pbs_datastore: "{{ pbs_settings.datastore }}"
+pbs_major_version: "4"
+
+# The datastore disk: the zvol backup-pool/pbs-datastore, attached after the installation with serial PBS-DATASTORE.
+# It is formatted only when it carries nothing at all (no filesystem, no partition table, no signature), and only
+# when it is not the system disk and at least this large.
+pbs_datastore_disk: /dev/disk/by-id/virtio-PBS-DATASTORE
+pbs_datastore_min_bytes: 429496729600  # 400 GiB: the zvol is 500 GiB; a smaller disk is the wrong one
+pbs_datastore_filesystem: xfs
+pbs_datastore_label: pbs-datastore
+pbs_datastore_mount: "/mnt/datastore/{{ pbs_datastore }}"
+
+# Schedules (systemd calendar events, server time UTC). The cluster's jobs start at 01:30 (services/pbs/backup-jobs.yaml):
+# prune after them, garbage collection once a week after the prune, verification of what is new every morning and
+# of everything older than 30 days again (the USB disk reads about 100 MiB/s: 30 days spreads the full pass).
+pbs_gc_schedule: "sun 05:30"
+pbs_prune:
+  schedule: "daily 04:30"
+  keep-last: 3
+  keep-daily: 7
+  keep-weekly: 4
+  keep-monthly: 3
+pbs_verify:
+  schedule: "daily 06:00"
+  ignore-verified: true
+  outdated-after: 30
+# The restore test's backups (scripts/pbs-restore-test.py): a namespace below the cluster's (its identity's rights
+# cover it), only the last one kept. services/pbs/backup-jobs.yaml restore_test_storage names the same (tests/pbs.py).
+pbs_restore_test_namespace: doku-lab/restore-test
+
+# The backup clients (services/pbs/pbs.yaml `clients`, ADR-024): per client a user <name>@pbs with the token <token>,
+# a namespace of the datastore and DatastoreBackup on that namespace only (back up, read back its own backups; no
+# prune, no removal: the server's prune job per namespace keeps the retention). The token's secret is returned once
+# and written to the secret store by `make pbs-configure` (path /pbs, under the name `store_as`). A run without that
+# name in its environment (the store lost it) replaces the token: say so in the plan.
+pbs_clients: "{{ pbs_settings.clients }}"
+pbs_namespaces: "{{ pbs_clients | map(attribute='namespace') | list + [pbs_restore_test_namespace] }}"
+
+# Read-only identity of the exporter (Audit on /). Its token never leaves the server: it is written to the exporter's
+# environment file, and replaced if that file is lost.
+pbs_metrics_user: metrics@pbs
+pbs_metrics_token: exporter
+
+# Prometheus exporter on the server itself, scraped by infra-observability-01 (services/observability/infrastructure.alloy).
+# Pinned release and the checksum its publisher lists.
+# renovate: datasource=github-releases depName=natrontech/pbs-exporter extractVersion=^v(?<version>.+)$
+pbs_exporter_version: 0.11.0
+pbs_exporter_sha256: be554cd6ea2fa46946cfbe5e9dab174b3af4ae8916634eb82885cc6fdbd60b55
+pbs_exporter_port: 10019
+pbs_exporter_clients: [192.168.0.55]
+
+# Sign-in through Authentik (ADR-017): realm "authentik"; root@pam stays the local administrator. PBS has no group
+# claim: a person signing in gets no rights until root grants them (pbs_admins, `<username>@authentik`).
+pbs_oidc:
+  realm: authentik
+  issuer-url: https://auth.doku-lab.net/application/o/pbs/
+  client-id: pbs
+  username-claim: preferred_username
+  autocreate: true
+  scopes: email profile
+  comment: Authentik
+pbs_oidc_client_key: "{{ lookup('ansible.builtin.env', 'SSO_PBS_CLIENT_SECRET') }}"
+pbs_oidc_rotate_client_key: false
+pbs_admins: []
+
+# The token secrets created by this run, for `make pbs-configure` to put in the secret store, then delete.
+pbs_new_secrets_file: "{{ playbook_dir }}/../../.local/pbs/new-secrets.env"
