@@ -175,7 +175,10 @@ the repository:
    while `info` could not read the repository **and** a push failed meanwhile (`failed_count` grew or
    `last_failed_time` is newer; `archiver.json` keeps the last run's values): a drop always follows failing pushes.
    An advance without a new failure is pushes that worked while `info` alone did not (Garage restarting, the edge pair
-   reloading, a slow answer while PBS loads the same disk): nothing is recorded.
+   reloading, a slow answer while PBS loads the same disk): nothing is recorded. It cannot see a drop when the last
+   failure came before one metrics run and the drop just after it (no new failure in the next run): the log sign
+   covers that case. It can fire falsely when a push fails, `info` is unreadable and the archived segment advances
+   in the same run without any drop: one push retried and then accepted while Garage answers slowly.
 3. **The repository behind.** `pg_stat_archiver.last_archived_wal` (read first) ahead of `info`'s `archive[].max`
    (read second), for the case where `info` works.
 

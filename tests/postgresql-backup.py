@@ -1422,6 +1422,9 @@ def test_keys_and_gates():
         section = checklist.split(step, 1)[1].split(f"\n# {int(step[2:-1]) + 1}.", 1)[0]
         assert mark in section, (step, mark)
     assert "Read `make postgresql-backup-info` first" in (ROOT / "docs/guides/postgresql-backups.md").read_text()
+    # The second sign of a drop states its blind spot (covered by the log) and its false positive.
+    second = (ROOT / "docs/guides/postgresql-backups.md").read_text().split("2. **An advance after failing pushes", 1)[1].split("\n3. **", 1)[0]
+    assert "the log sign covers that case" in " ".join(second.split()) and "can fire falsely" in second, second
     # Rollback: "never straight to off" belongs to "After step 9"; the lag expected after the switchover.
     guide = (ROOT / "docs/guides/postgresql-backups.md").read_text()
     after = guide.split("- **After step 9**", 1)[1].split("\n- **", 1)[0]
