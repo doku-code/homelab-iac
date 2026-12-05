@@ -411,7 +411,12 @@ def bounded_timeout():
                 os.kill(helper, 0)
             except ProcessLookupError:
                 break
-            if Path(f"/proc/{helper}/stat").exists() and Path(f"/proc/{helper}/stat").read_text().split()[2] == "Z":
+            try:  # the helper may end between the signal above and this read: gone is what the check waits for
+                if Path(f"/proc/{helper}/stat").read_text().split()[2] == "Z":
+                    break
+            except FileNotFoundError:
+                pass  # no /proc entry to read here: the signal check alone decides
+            except ProcessLookupError:
                 break
             time.sleep(0.1)
         else:
