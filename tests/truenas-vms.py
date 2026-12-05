@@ -692,6 +692,45 @@ def reconnects(documents):
         code, text = quiet(vms.apply, fake, documents)
         assert code == 1 and "appeared without 'Managed by scripts/truenas-vms.py'" in text and "not ready" not in text
         assert fake.vms[0]["devices"] == [] and fake.vms[0]["description"] == "not ours"
+        # The reconnect itself fails (the factory's second call): one line, exit 3, the old session still the one held
+        # and closed only by main; no call on a closed session, nothing created.
+        class Closable(FakeTrueNAS):
+            closed = False
+
+            def call(self, method, *params):
+                assert not self.closed, f"{method} on a closed session"
+                return super().call(method, *params)
+
+            def close(self):
+                self.closed = True
+        first = Closable(creates=("timeout",))
+        opened = []
+
+        def factory():
+            opened.append(1)
+            if len(opened) > 1:
+                raise TimeoutError("timed out")
+            return first
+        original_connect = vms.connect
+        vms.connect = factory
+        os.environ["TRUENAS_VMS_APPROVED"] = "yes"
+        try:
+            code, text = quiet(vms.main, ["apply", "pbs"])
+        finally:
+            vms.connect = original_connect
+            del os.environ["TRUENAS_VMS_APPROVED"]
+        assert code == 3 and "the session could not be opened again after a timeout (timed out)" in text, text
+        assert "Traceback" not in text and first.closed and len(opened) == 2
+        # A socket error in a call: main says it in one line (exit 1), no traceback.
+        class Broken(FakeTrueNAS):
+            def call(self, method, *params):
+                raise OSError(9, "Bad file descriptor")  # a closed socket, not a ConnectionError
+        vms.connect = lambda: Broken()
+        try:
+            code, text = quiet(vms.main, ["plan", "pbs"])
+        finally:
+            vms.connect = original_connect
+        assert code == 1 and "TrueNAS: the connection failed ([Errno 9] Bad file descriptor)" in text and "Traceback" not in text
     finally:
         vms.pause = original
 

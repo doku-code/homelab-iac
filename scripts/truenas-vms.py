@@ -101,12 +101,24 @@ class Reconnecting:
         return self.session.call(method, *params)
 
     def reset(self):
-        self.session.close()
-        self.session = self.factory()
+        """The new session first, then the old one closed: a reconnect that fails ends the run as not ready, in one
+        line, and never leaves a closed session in use."""
+        try:
+            fresh = self.factory()
+        except (OSError, RuntimeError) as error:  # TimeoutError and ConnectionError are OSErrors
+            die(f"TrueNAS: the session could not be opened again after a timeout ({error}): {NOT_READY}", EXIT_NOT_READY)
+        old, self.session = self.session, fresh
         self.reconnects += 1
+        try:
+            old.close()
+        except OSError:
+            pass  # the old socket, already cut
 
     def close(self):
-        self.session.close()
+        try:
+            self.session.close()
+        except OSError:
+            pass
 
 
 def long_call(session, method, *params):
@@ -506,6 +518,9 @@ def main(argv=None):
         die(f"TrueNAS: {error}")
     except TimeoutError as error:
         die(f"TrueNAS gave no answer ({error}): {NOT_READY}", EXIT_NOT_READY)
+    except OSError as error:
+        # A socket closed under the session (which exception a closed TLS socket raises is checked live): one line.
+        die(f"TrueNAS: the connection failed ({error}); run the plan again")
     finally:
         if session is not None:
             session.close()
