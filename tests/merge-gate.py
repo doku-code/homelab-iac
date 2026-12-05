@@ -2448,6 +2448,14 @@ def check_integration_env_overrides(tmp: Path):
             assert value not in log.read_text(), (value, log)
 
 
+def check_clean_nested_c1(tmp: Path):
+    """clean() removes C1 controls until nothing changes: C2 C2 9B 9B does not rebuild C2 9B."""
+    function = next(line for line in INTEGRATE.read_text().splitlines() if line.startswith("clean() "))
+    out = subprocess.run(["bash", "-c", function + "; clean"], input=b"a\xc2\xc2\x9b\x9bb\xc2\xc2\xc2\x85\x85\x85c\n",
+                         capture_output=True, check=True).stdout
+    assert out == b"abc\n", out
+
+
 def check_integration_attribute_reads(tmp: Path):
     """lead-integrate.sh reads candidate content as its blobs say, never through git archive: an export-ignored
     workflow the candidate adds is still an added workflow (a gate change), and a workflow under export-subst and ident
@@ -2730,7 +2738,7 @@ def main():
     drop_root()
     check_real_workflows()
     check_role()
-    for check in (check_parser, check_tools, check_gate, check_integration, check_integration_bootstrap, check_integration_self_rewrite, check_integration_gate_account, check_integration_drivers, check_integration_attribute_reads, check_gate_attribute_reads, check_integration_binary_tripwires, check_integration_worktree_config, check_integration_env_overrides,
+    for check in (check_parser, check_tools, check_gate, check_integration, check_integration_bootstrap, check_integration_self_rewrite, check_integration_gate_account, check_integration_drivers, check_integration_attribute_reads, check_gate_attribute_reads, check_integration_binary_tripwires, check_integration_worktree_config, check_integration_env_overrides, check_clean_nested_c1,
                   check_weakened_gate, check_tool_verification, check_hook):
         with tempfile.TemporaryDirectory(prefix="merge-gate-test.") as tmp:
             check(Path(tmp))

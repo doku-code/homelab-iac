@@ -42,7 +42,8 @@ die() { echo "lead-integrate: $*" >&2; exit 1; }
 # Everything derived from the candidate (names, paths, unit output) passes through this before a terminal or a stamp.
 # C0 controls and DEL (tr), and C1 controls in UTF-8 (U+0080 to U+009F: the bytes C2 80 to C2 9F; GNU sed under LC_ALL=C
 # matches bytes, so no locale decides it; -u: unit output passes through line by line).
-clean() { LC_ALL=C tr -d '\000-\010\013-\037\177' | LC_ALL=C sed -u 's/\xc2[\x80-\x9f]//g'; }
+# Repeated until nothing changes: C2 C2 9B 9B would otherwise leave C2 9B.
+clean() { LC_ALL=C tr -d '\000-\010\013-\037\177' | LC_ALL=C sed -u ':a; s/\xc2[\x80-\x9f]//g; ta'; }
 # The lead runs it, never root: as root every check of an owner below would hold trivially and sudo would add nothing.
 (( EUID != 0 )) && [[ $(id -u) != 0 ]] || die "refusing to run as root: run it as the lead (it uses sudo -n itself for the units and the run directories)"
 # Every MERGE_GATE_* and LEAD_INTEGRATE_* variable set for this run changes what it checks or where (the gate's PATH

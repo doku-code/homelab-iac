@@ -57,7 +57,7 @@ lead_git() { git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c protocol
 # without C1 controls in UTF-8 (U+0080 to U+009F, the bytes C2 80 to C2 9F; GNU sed with LC_ALL=C matches bytes, so no
 # locale decides it): the bundle is the worker's data.
 git_said() {
-  [[ -z $1 ]] || LC_ALL=C tr -d '\000-\011\013-\037\177' <<<"$1" | LC_ALL=C sed 's/\xc2[\x80-\x9f]//g' | tail -n 5 \
+  [[ -z $1 ]] || LC_ALL=C tr -d '\000-\011\013-\037\177' <<<"$1" | LC_ALL=C sed ':a; s/\xc2[\x80-\x9f]//g; ta' | tail -n 5 \
     | LC_ALL=C cut -b1-300 | sed 's/^/agent-worker:   git: /' >&2
 }
 worker_git() { sudo -n -u "$WORKER" -H -- git -c core.fsmonitor=false "$@"; }

@@ -137,6 +137,10 @@ def check_fetch():
                               capture_output=True, text=True, check=True).stderr.splitlines()
         assert said[:4] == ["agent-worker:   git: two", "agent-worker:   git: three", "agent-worker:   git: four [2J five",
                             "agent-worker:   git: c1 [2J é"] and said[4] == "agent-worker:   git: " + "y" * 300, said
+        # Nested C1 bytes (C2 C2 9B 9B) do not rebuild one: removed until nothing changes.
+        nested = subprocess.run(["bash", "-c", function + 'git_said "$1"', "x", b"a\xc2\xc2\x9b\x9bb"],
+                                capture_output=True, check=True, env=dict(os.environ, LC_ALL="C")).stderr
+        assert nested == b"agent-worker:   git: ab\n", nested
         # git's own reason is kept for diagnosis (the malformed author line), prefixed and without control characters.
         assert re.search(r"^agent-worker:   git: .*(badDate|bad date|missingEmail|author)", result.stderr, re.M | re.I), result.stderr
         assert git("rev-parse", "refs/remotes/worker/one", cwd=lead) == worker_head

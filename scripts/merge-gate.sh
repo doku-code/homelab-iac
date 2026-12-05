@@ -127,6 +127,7 @@ if isinstance(findings, list) and len(findings) > 100:
     print(f"merge-gate: finding ... and {len(findings) - 100} more")' "$report" 2>&1 \
       | LC_ALL=C tr -d '\000-\011\013-\037\177' | cut -c1-500 || true
     echo "merge-gate: review them locally with redaction (gitleaks git --redact); do not upload findings"
+    echo "merge-gate: each field is a JSON string (non-ASCII as \\u escapes): to accept a false positive, pass the fingerprint's decoded value to --accept-scan-exception, exactly"
     cleanup
     exit 1
   fi
