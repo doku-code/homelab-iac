@@ -8,6 +8,7 @@ import importlib.util
 import configparser
 import re
 import subprocess
+import tempfile
 from pathlib import Path
 
 import jinja2
@@ -342,8 +343,14 @@ def exceptions():
     for name, (guide, directory, reason) in NO_SSO.items():
         assert reason and name.upper() not in wired and not (DIR / f"blueprints/homelab-{name}.yaml").exists(), name
         assert "## Sign-in: local accounts only (exception to ADR-017)" in (ROOT / guide).read_text(), f"{guide}: the exception is recorded"
-        manifests = "".join(p.read_text() for p in (ROOT / directory).rglob("*.y*ml"))
-        assert "authentik" not in manifests.lower(), f"{name}: no forward authentication, no client"
+        assert not wired_to_authentik(ROOT / directory), f"{name}: no forward authentication, no client"
+
+
+def wired_to_authentik(directory):
+    """Whether any parsed manifest under directory names Authentik (a key or a value: a forwardAuth address, an
+    issuer, a middleware); comments are not configuration."""
+    configuration = [d for p in sorted(directory.rglob("*.y*ml")) for d in yaml.safe_load_all(p.read_text()) if d]
+    return "authentik" in yaml.safe_dump(configuration).lower()
 
 
 def tools():
@@ -408,6 +415,11 @@ def main():
     clients()
     forward_auth()
     exceptions()
+    with tempfile.TemporaryDirectory() as tmp:  # the check reads configuration, not comments
+        Path(tmp, "a.yaml").write_text("# no forward authentication through Authentik here\nkind: Middleware\nspec: {ipAllowList: {}}\n")
+        assert not wired_to_authentik(Path(tmp))
+        Path(tmp, "b.yaml").write_text("spec:\n  forwardAuth: {address: 'http://authentik-server.authentik/outpost.goauthentik.io'}\n")
+        assert wired_to_authentik(Path(tmp))
     tools()
     print("PASS: Authentik pinned on its own VM without a Docker socket, shared PostgreSQL over TLS, firewall, LAN-only edge "
           "route, blueprints with client secrets from the environment and group-restricted applications, six "
