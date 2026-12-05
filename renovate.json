@@ -44,6 +44,7 @@
         "terraform/stacks/authentik/**",
         "terraform/stacks/ci-disposable/**",
         "terraform/stacks/ci-runner/**",
+        "terraform/stacks/ci-runner-pool/**",
         "terraform/stacks/deploy-runner/**",
         "terraform/stacks/disposable-vm/**",
         "terraform/stacks/dns/**",
@@ -72,6 +73,7 @@
         "terraform/stacks/authentik/**",
         "terraform/stacks/ci-disposable/**",
         "terraform/stacks/ci-runner/**",
+        "terraform/stacks/ci-runner-pool/**",
         "terraform/stacks/deploy-runner/**",
         "terraform/stacks/disposable-vm/**",
         "terraform/stacks/dns/**",
@@ -94,6 +96,7 @@
     {
       "description": "OpenTofu roots that use terraform/modules/headless-vm, which pins bpg/proxmox exactly: their provider moves with the module (doku-tofu-modules, TASK-057), never alone",
       "matchFileNames": [
+        "terraform/stacks/ci-runner-pool/**",
         "terraform/stacks/deploy-runner/**",
         "terraform/stacks/disposable-vm/**"
       ],
@@ -162,6 +165,17 @@
         "requirements-doku.txt"
       ],
       "enabled": false
+    },
+    {
+      "description": "Base images of trusted builds (publish-ci-base.yml and the Dockerfiles it builds, ADR-025): fully qualified, tag and digest; Renovate refreshes the digest, never drops it",
+      "matchFileNames": [
+        ".forgejo/workflows/**",
+        "services/ci-images/**"
+      ],
+      "matchDatasources": [
+        "docker"
+      ],
+      "pinDigests": true
     }
   ]
 }

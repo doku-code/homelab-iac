@@ -65,6 +65,15 @@ def keep_regexes(text):
     return [m.group(1) for m in re.finditer(r'regex\s*=\s*"([^"]+)"\s*\n\s*action\s*=\s*"keep"', text)]
 
 
+def ci_runners(infra):
+    """The CI runners push nothing (ADR-025): this VM scrapes their node exporters, node series only, no histogram."""
+    for address, instance in (("192.168.0.33:9100", "ci-runner-01"), ("192.168.0.34:9100", "ci-runner-02")):
+        assert f'{{"__address__" = "{address}", "instance" = "{instance}"}}' in infra
+    block = infra.split('prometheus.relabel "ci_runners"')[1].split("}\n}")[0]
+    assert 'job_name        = "ci-runners"' in infra and 'action        = "keep"' in block and "_bucket" not in block
+    assert "node_load" in block, "the Homepage card counts node_load1"
+
+
 def pfsense(infra):
     """The firewall is only read: one scrape of its own exporter, a short list of metric families."""
     assert '{"__address__" = "192.168.0.1:9100", "instance" = "pfsense"}' in infra and 'job_name        = "pfsense"' in infra
@@ -128,7 +137,7 @@ def garage(infra, rules):
     """Garage (TASK-068), outside k3s: scraped on its admin port from the observability VM, probed on /health, and the
     alerts ask only for what the keep-list lets through."""
     assert '{"__address__" = "192.168.0.13:30190", "instance" = "garage"}' in infra and 'job_name        = "garage"' in infra
-    keep = keep_regexes(infra)[4]
+    keep = keep_regexes(infra.split('prometheus.relabel "garage"')[1])[0]
     assert "_bucket" not in keep and "duration" not in keep, "no histogram"
     assert re.search(r'name\s*=\s*"garage"\s*address\s*=\s*"http://192.168.0.13:30190/health"\s*module\s*=\s*"http"', infra)
     garage_rules = [r for r in rules if r["alert"].startswith("Garage")]
@@ -221,7 +230,7 @@ def main():
     # What needs no Kubernetes runs on the observability VM (outage proof of 2026-12-02): the switch, pfSense, the
     # edge pair and every probe of an address outside the cluster.
     infra = (OBS / "infrastructure.alloy").read_text()
-    assert "/proxy/" not in cluster and len(keep_regexes(cluster)) == 13 and len(keep_regexes(infra)) == 5
+    assert "/proxy/" not in cluster and len(keep_regexes(cluster)) == 13 and len(keep_regexes(infra)) == 6
     for moved in ('prometheus.exporter.snmp "switch"', 'prometheus.scrape "pfsense"', 'prometheus.scrape "edge"', 'prometheus.exporter.blackbox "net"'):
         assert moved in infra and moved not in cluster, moved
     in_cluster = set(re.findall(r'name\s*=\s*"([^"]+)"\s*\n\s*address\s*=\s*"([^"]+)"', cluster))
@@ -236,7 +245,8 @@ def main():
     assert 'job_name        = "cilium"' in cluster and 'regex         = "9962|9963|9965"' in cluster and "_bucket" not in keep_regexes(cluster)[-1]
     assert {"CiliumAgentDown", "CiliumNodeUnreachable", "CiliumMapAlmostFull", "CiliumPolicyDrops"} <= {r["alert"] for r in rules}
     # The edge proxy pair (ADR-020), outside k3s: both containers scraped by name, the shared address and each container probed, three alerts.
-    assert 'job_name        = "edge"' in infra and "_bucket" not in keep_regexes(infra)[3] and "traefik_tls_certs_not_after" in keep_regexes(infra)[3]
+    edge_keep = infra.split('prometheus.relabel "edge"')[1].split("}\n}")[0]
+    assert 'job_name        = "edge"' in infra and "_bucket" not in edge_keep and "traefik_tls_certs_not_after" in edge_keep
     for address, instance in (("192.168.0.72:8082", "infra-edge-01"), ("192.168.0.73:8082", "infra-edge-02")):
         assert f'{{"__address__" = "{address}", "instance" = "{instance}"}}' in infra
     for name, address in (("edge-shared-address", "192.168.0.21:443"), ("edge-01", "192.168.0.72:443"), ("edge-02", "192.168.0.73:443")):
@@ -245,6 +255,7 @@ def main():
     assert set(edge_alerts) == {"EdgeDown", "EdgeNotRedundant", "EdgeCertificateExpiring"} and edge_alerts["EdgeDown"]["labels"]["severity"] == "critical"
     truenas(cluster, rules)
     pfsense(infra)
+    ci_runners(infra)
     garage(infra, rules)
     assert set(re.findall(r'scrape_interval\s*=\s*"(\w+)"', cluster)) == {"60s"}
     assert set(re.findall(r'scrape_interval\s*=\s*"(\w+)"', infra)) == {"60s", "15s"}, "the switch is read more often: its byte counters are 32-bit"

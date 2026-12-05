@@ -188,7 +188,7 @@ jobs:
           tofu -chdir=terraform/stacks/disposable-vm test
 
       # Offline only: mocked provider, rendered runner configuration; no registration, no token.
-      - name: Validate OpenTofu root terraform/stacks/ci-runner, runner playbook and Make guards offline
+      - name: Validate OpenTofu roots terraform/stacks/ci-runner and terraform/stacks/ci-runner-pool, runner playbook and Make guards offline
         run: make ci-runner-check
 
       # Offline only: mocked provider, rendered templates, fake tofu/ansible; no cluster, no token.

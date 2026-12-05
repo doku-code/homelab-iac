@@ -751,22 +751,28 @@ deploy-runner-configure:
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-deploy-runner.yml --diff
 
 # ─────────────────────────────────────────────
-# CI runner ci-runner-01 (TASK-033, OpenTofu): the validation runner of every repository. No infrastructure
-# credentials ever reach it (ADR-008); deployments stay on deploy-runner-01.
+# CI runner ci-runner-01 (TASK-033, OpenTofu, ADR-025): the trusted runner, for the private Homelab repositories
+# and the publication process; no registration a fork pull request can reach. No infrastructure credentials ever
+# reach it (ADR-008); deployments stay on deploy-runner-01.
 # ─────────────────────────────────────────────
 CI_RUNNER_DIR := terraform/stacks/ci-runner
 CI_RUNNER_PLAN := ci-runner.tfplan
-CI_RUNNER_SECRETS := REGISTRY_USERNAME REGISTRY_READ_TOKEN HOMELAB_IAC_CONNECTION_UUID HOMELAB_IAC_CONNECTION_TOKEN CEM_CONNECTION_UUID CEM_CONNECTION_TOKEN CUSTOM_THEME_CONNECTION_UUID CUSTOM_THEME_CONNECTION_TOKEN OSS_ARCHIVE_CONNECTION_UUID OSS_ARCHIVE_CONNECTION_TOKEN DOKU_AUTOMATION_CONNECTION_UUID DOKU_AUTOMATION_CONNECTION_TOKEN DOKU_PLATFORM_CONNECTION_UUID DOKU_PLATFORM_CONNECTION_TOKEN
+CI_RUNNER_SECRETS := REGISTRY_USERNAME REGISTRY_READ_TOKEN CEM_CONNECTION_UUID CEM_CONNECTION_TOKEN CUSTOM_THEME_CONNECTION_UUID CUSTOM_THEME_CONNECTION_TOKEN OSS_ARCHIVE_CONNECTION_UUID OSS_ARCHIVE_CONNECTION_TOKEN
+# The publication process: off unless CI_RUNNER_PUBLISH=enabled (then its registration, store path /forgejo-runner/publish,
+# is required too); a configure without it stops the process and removes its registration from the VM.
+CI_RUNNER_PUBLISH ?= disabled
+CI_RUNNER_PUBLISH_SECRETS := PUBLISH_HOMELAB_IAC_CONNECTION_UUID PUBLISH_HOMELAB_IAC_CONNECTION_TOKEN
 
 .PHONY: ci-runner-check ci-runner-plan ci-runner-apply ci-runner-hostkeys ci-runner-configure
 
-# Offline only: no credentials, no backend, mocked provider.
+# Offline only: no credentials, no backend, mocked provider. Both runner roots (ci-runner and ci-runner-pool; the
+# pool root fetches doku-tofu-modules v1.1.0 anonymously at init), the playbook and the runner tests.
 ci-runner-check:
-	@set -euo pipefail; d="$(DEPLOY_RUNNER_CHECK_DATA)/ci-runner"; mkdir -p "$$d"; \
-	$(TOFU) -chdir=$(CI_RUNNER_DIR) fmt -check -recursive; \
-	TF_DATA_DIR="$$d" $(TOFU) -chdir=$(CI_RUNNER_DIR) init -backend=false -input=false -lockfile=readonly -no-color >/dev/null; \
-	TF_DATA_DIR="$$d" $(TOFU) -chdir=$(CI_RUNNER_DIR) validate -no-color >/dev/null; \
-	TF_DATA_DIR="$$d" $(TOFU) -chdir=$(CI_RUNNER_DIR) test -no-color | tail -n 1
+	@set -euo pipefail; for r in $(CI_RUNNER_DIR) $(CI_RUNNER_POOL_DIR); do d="$(DEPLOY_RUNNER_CHECK_DATA)/$$(basename "$$r")"; mkdir -p "$$d"; \
+	$(TOFU) -chdir=$$r fmt -check -recursive; \
+	TF_DATA_DIR="$$d" $(TOFU) -chdir=$$r init -backend=false -input=false -lockfile=readonly -no-color >/dev/null; \
+	TF_DATA_DIR="$$d" $(TOFU) -chdir=$$r validate -no-color >/dev/null; \
+	TF_DATA_DIR="$$d" $(TOFU) -chdir=$$r test -no-color | tail -n 1; done
 	$(ANSIBLE) ansible/playbooks/configure-ci-runner.yml --syntax-check -i ansible/inventories/homelab.yml
 	$(VENV)/bin/python tests/ci-runner.py
 
@@ -798,16 +804,95 @@ ci-runner-hostkeys:
 	jq -r '{"pve-management":"192.168.0.10","pve-core":"192.168.0.11","pve-compute":"192.168.0.14","pve-infra":"192.168.0.12","pve-lab":"192.168.0.16"} as $$pve | .all.children.ci_runner.hosts | to_entries[] | "\($$pve[.value.proxmox_node]) \(.value.vm_id) \(.value.ansible_host)"' | \
 	while read -r node vmid ip; do scripts/pin-guest-hostkey.sh "$$node" "$$vmid" "$$ip"; done
 
-# Registrations and registry login come from the environment only:
+# Registrations and registry login come from the environment only. Run it only while Forgejo shows the runner idle:
+# a restart gives running jobs 10 minutes (the first configure after TASK-078: none, the old unit cancels them).
 #   scripts/secrets.py run /forgejo-runner/connections /forgejo-runner/registry -- make ci-runner-configure CI_RUNNER_CONFIGURE_APPROVED=yes
+#   scripts/secrets.py run /forgejo-runner/connections /forgejo-runner/publish /forgejo-runner/registry -- make ci-runner-configure CI_RUNNER_CONFIGURE_APPROVED=yes CI_RUNNER_PUBLISH=enabled
+# CI_RUNNER_ANSIBLE_ARGS adds arguments to ansible-playbook, e.g. --check (a dry run) or --limit.
 ci-runner-configure:
 	@test "$(CI_RUNNER_CONFIGURE_APPROVED)" = yes || (echo "Approve configuration of ci-runner-01 with CI_RUNNER_CONFIGURE_APPROVED=yes" >&2; exit 1)
-	@for v in $(CI_RUNNER_SECRETS); do test -n "$${!v:-}" || { echo "Set $$v in the environment (store paths /forgejo-runner/connections and /forgejo-runner/registry)" >&2; exit 1; }; done
+	@case "$(CI_RUNNER_PUBLISH)" in enabled|disabled) ;; *) echo "CI_RUNNER_PUBLISH is enabled or disabled (default)" >&2; exit 1;; esac
+	@for v in $(CI_RUNNER_SECRETS) $(if $(filter enabled,$(CI_RUNNER_PUBLISH)),$(CI_RUNNER_PUBLISH_SECRETS)); do test -n "$${!v:-}" || { echo "Set $$v in the environment (store paths /forgejo-runner/connections, /forgejo-runner/registry$(if $(filter enabled,$(CI_RUNNER_PUBLISH)), and /forgejo-runner/publish))" >&2; exit 1; }; done
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
 	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
 	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/ci-runner-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
 	$(TOFU) -chdir=$(CI_RUNNER_DIR) output -json ansible_inventory > "$$inventory"; \
-	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-ci-runner.yml --diff
+	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-ci-runner.yml --diff \
+	  -e ci_runner_publish_enabled=$(if $(filter enabled,$(CI_RUNNER_PUBLISH)),true,false) $(CI_RUNNER_ANSIBLE_ARGS)
+
+# ─────────────────────────────────────────────
+# General-purpose CI runner pool (TASK-078, ADR-025, OpenTofu on doku-tofu-modules v1.1.0): ci-runner-02, more
+# runners as entries of `runners` in the private terraform.tfvars. Same playbook as ci-runner-01: the public
+# registrations, no publication label, no infrastructure credential. Order of a first deployment (docs/guides/ci-runners.md):
+#   make ci-runner-pool-preflight CI_RUNNER_POOL_RUNNER=<node>:304:5120 MGMT_INPUT_SOURCE=…   (read-only; the operator picks the node)
+#   make ci-runner-pool-plan CI_RUNNER_POOL_ALLOCATION_REVIEWED=yes CI_RUNNER_POOL_NEW_STATE=yes MGMT_INPUT_SOURCE=…
+#   make ci-runner-pool-apply CI_RUNNER_POOL_APPLY_APPROVED=yes CI_RUNNER_POOL_PLAN_SHA256=<printed by the plan> MGMT_INPUT_SOURCE=…
+#   make ci-runner-pool-hostkeys
+#   scripts/secrets.py run /forgejo-runner/registry /forgejo-runner/ci-runner-02 -- make ci-runner-pool-configure CI_RUNNER_POOL_CONFIGURE_APPROVED=yes
+# ─────────────────────────────────────────────
+CI_RUNNER_POOL_DIR := terraform/stacks/ci-runner-pool
+CI_RUNNER_POOL_PLAN := ci-runner-pool.tfplan
+# ci-runner-02's registrations: store path /forgejo-runner/ci-runner-02 (a runner's own names start with its name).
+CI_RUNNER_POOL_SECRETS := REGISTRY_USERNAME REGISTRY_READ_TOKEN CI_RUNNER_02_HOMELAB_IAC_CONNECTION_UUID CI_RUNNER_02_HOMELAB_IAC_CONNECTION_TOKEN CI_RUNNER_02_DOKU_AUTOMATION_CONNECTION_UUID CI_RUNNER_02_DOKU_AUTOMATION_CONNECTION_TOKEN CI_RUNNER_02_DOKU_PLATFORM_CONNECTION_UUID CI_RUNNER_02_DOKU_PLATFORM_CONNECTION_TOKEN
+
+.PHONY: ci-runner-pool-check ci-runner-pool-preflight ci-runner-pool-plan ci-runner-pool-apply ci-runner-pool-hostkeys ci-runner-pool-configure
+
+# Offline: the one check of both runner roots, their playbook and tests.
+ci-runner-pool-check: ci-runner-check
+
+# Read-only (GET): does a proposed runner fit its node? CI_RUNNER_POOL_RUNNER=<node>:<vmid>:<memory MiB>; the plan
+# target runs the same check on its saved plan. CI_RUNNER_POOL_EXCLUDE_STOPPED=<vmid>,… leaves out stopped guests the
+# operator keeps stopped (printed as excluded; a running one is refused); give the plan the same list.
+# Reserve: scripts/ci-runner-pool-preflight.py.
+ci-runner-pool-preflight:
+	@test -n "$(CI_RUNNER_POOL_RUNNER)" || (echo "Set CI_RUNNER_POOL_RUNNER=<node>:<vmid>:<memory MiB>, e.g. pve-core:304:5120" >&2; exit 1)
+	$(MGMT_REQUIRE_SOURCE)
+	$(call MGMT_RUN,$(VENV)/bin/python scripts/ci-runner-pool-preflight.py $(foreach r,$(CI_RUNNER_POOL_RUNNER),--runner $(r)) --exclude-stopped "$(CI_RUNNER_POOL_EXCLUDE_STOPPED)")
+
+ci-runner-pool-plan:
+	@test "$(CI_RUNNER_POOL_ALLOCATION_REVIEWED)" = yes || (echo "Confirm the allocation in $(CI_RUNNER_POOL_DIR)/terraform.tfvars (reserved in NetBox), then set CI_RUNNER_POOL_ALLOCATION_REVIEWED=yes" >&2; exit 1)
+	$(MGMT_REQUIRE_SOURCE)
+	@test -f "$(CI_RUNNER_POOL_DIR)/terraform.tfvars" || (echo "Create the private $(CI_RUNNER_POOL_DIR)/terraform.tfvars from terraform.tfvars.example" >&2; exit 1)
+	@test -f "$(CI_RUNNER_POOL_DIR)/terraform.tfstate" || test "$(CI_RUNNER_POOL_NEW_STATE)" = yes || (echo "No $(CI_RUNNER_POOL_DIR)/terraform.tfstate here. Only the first creation starts from an empty state (CI_RUNNER_POOL_NEW_STATE=yes); otherwise copy the state from the workstation that holds it." >&2; exit 1)
+	@test ! -e "$(CI_RUNNER_POOL_DIR)/$(CI_RUNNER_POOL_PLAN)" || mv -f "$(CI_RUNNER_POOL_DIR)/$(CI_RUNNER_POOL_PLAN)" "$(CI_RUNNER_POOL_DIR)/ci-runner-pool.previous.tfplan"
+	$(TOFU) -chdir=$(CI_RUNNER_POOL_DIR) init -input=false -lockfile=readonly
+	$(call MGMT_RUN,$(TOFU) -chdir=$(CI_RUNNER_POOL_DIR) plan -input=false -out=$(CI_RUNNER_POOL_PLAN))
+	$(call NETBOX_ALLOCATION,ci-runner-pool,$(CI_RUNNER_POOL_PLAN))
+	@set -euo pipefail; umask 077; json="$(CURDIR)/.local/ci-runner-pool-plan.json"; mkdir -p "$(CURDIR)/.local"; \
+	$(TOFU) -chdir=$(CI_RUNNER_POOL_DIR) show -json $(CI_RUNNER_POOL_PLAN) > "$$json"
+	$(call MGMT_RUN,$(VENV)/bin/python scripts/ci-runner-pool-preflight.py --plan-json $(CURDIR)/.local/ci-runner-pool-plan.json --exclude-stopped "$(CI_RUNNER_POOL_EXCLUDE_STOPPED)") || \
+	  { rm -f "$(CURDIR)/.local/ci-runner-pool-plan.json"; mv -f "$(CI_RUNNER_POOL_DIR)/$(CI_RUNNER_POOL_PLAN)" "$(CI_RUNNER_POOL_DIR)/ci-runner-pool.refused.tfplan"; exit 1; }
+	@rm -f "$(CURDIR)/.local/ci-runner-pool-plan.json"
+	@shasum -a 256 "$(CI_RUNNER_POOL_DIR)/$(CI_RUNNER_POOL_PLAN)"
+
+# Mutates the doku-lab cluster (the pool runners): only with explicit approval of the exact saved plan.
+ci-runner-pool-apply:
+	@test "$(CI_RUNNER_POOL_APPLY_APPROVED)" = yes || (echo "Explicit approval of the exact saved plan required: CI_RUNNER_POOL_APPLY_APPROVED=yes" >&2; exit 1)
+	@test -n "$(CI_RUNNER_POOL_PLAN_SHA256)" || (echo "Supply CI_RUNNER_POOL_PLAN_SHA256 as printed by make ci-runner-pool-plan" >&2; exit 1)
+	$(MGMT_REQUIRE_SOURCE)
+	@printf '%s  %s\n' '$(CI_RUNNER_POOL_PLAN_SHA256)' '$(CI_RUNNER_POOL_DIR)/$(CI_RUNNER_POOL_PLAN)' | shasum -a 256 -c
+	$(call MGMT_RUN,$(TOFU) -chdir=$(CI_RUNNER_POOL_DIR) apply -input=false $(CI_RUNNER_POOL_PLAN))
+	@mv -f "$(CI_RUNNER_POOL_DIR)/$(CI_RUNNER_POOL_PLAN)" "$(CI_RUNNER_POOL_DIR)/ci-runner-pool.applied.tfplan"
+	@chmod 0600 "$(CI_RUNNER_POOL_DIR)/terraform.tfstate"
+	@echo "State updated locally: $(CI_RUNNER_POOL_DIR)/terraform.tfstate (this workstation only, never in Git)"
+
+ci-runner-pool-hostkeys:
+	@set -euo pipefail; \
+	$(TOFU) -chdir=$(CI_RUNNER_POOL_DIR) output -json ansible_inventory | \
+	jq -r '{"pve-management":"192.168.0.10","pve-core":"192.168.0.11","pve-compute":"192.168.0.14","pve-infra":"192.168.0.12","pve-lab":"192.168.0.16"} as $$pve | .all.children.ci_runner.hosts | to_entries[] | "\($$pve[.value.proxmox_node]) \(.value.vm_id) \(.value.ansible_host)"' | \
+	while read -r node vmid ip; do scripts/pin-guest-hostkey.sh "$$node" "$$vmid" "$$ip"; done
+
+# Registrations and registry login come from the environment only; run it while Forgejo shows the pool runners idle.
+#   scripts/secrets.py run /forgejo-runner/registry /forgejo-runner/ci-runner-02 -- make ci-runner-pool-configure CI_RUNNER_POOL_CONFIGURE_APPROVED=yes
+# CI_RUNNER_POOL_ANSIBLE_ARGS adds arguments to ansible-playbook, e.g. --check (a dry run) or --limit ci-runner-02.
+ci-runner-pool-configure:
+	@test "$(CI_RUNNER_POOL_CONFIGURE_APPROVED)" = yes || (echo "Approve configuration of the pool runners with CI_RUNNER_POOL_CONFIGURE_APPROVED=yes" >&2; exit 1)
+	@for v in $(CI_RUNNER_POOL_SECRETS); do test -n "$${!v:-}" || { echo "Set $$v in the environment (store paths /forgejo-runner/registry and /forgejo-runner/ci-runner-02)" >&2; exit 1; }; done
+	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
+	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
+	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/ci-runner-pool-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
+	$(TOFU) -chdir=$(CI_RUNNER_POOL_DIR) output -json ansible_inventory > "$$inventory"; \
+	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-ci-runner.yml --diff $(CI_RUNNER_POOL_ANSIBLE_ARGS)
 
 # Approval of a runner plan happens here, over SSH, never in a Forgejo job (whose logs are public and whose
 # code any branch can change). Review shows the saved plan from the runner itself; approve writes the
