@@ -7387,6 +7387,10 @@
         {
           "from": "TASK-058",
           "field": "milestone"
+        },
+        {
+          "from": "TASK-083",
+          "field": "milestone"
         }
       ]
     },
@@ -12297,6 +12301,10 @@
         {
           "from": "TASK-061",
           "field": "related"
+        },
+        {
+          "from": "TASK-083",
+          "field": "depends_on"
         }
       ]
     },
@@ -13493,7 +13501,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-078-general-purpose-runner-pool-ci-runner-02-on-pve-lab-through.md",
       "tags": [
         "program"
@@ -13768,6 +13776,47 @@
           "field": "related_tasks"
         }
       ]
+    },
+    {
+      "id": "TASK-083",
+      "title": "Disposable VM: provisioning waits 15 minutes for a guest agent that Ansible installs later",
+      "summary": "OpenTofu waits the provider's full agent timeout because the image has no qemu-guest-agent; make the wait configurable in the published module (or ship the agent in the image) so a small VM is ready in minutes.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-083-disposable-vm-provisioning-waits-15-minutes-for-a-guest-agen.md",
+      "tags": [],
+      "component": null,
+      "technology": null,
+      "priority": "medium",
+      "milestone": "M019",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Disposable VM: provisioning waits 15 minutes for a guest agent that Ansible installs later",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "depends_on": [
+          "TASK-058"
+        ],
+        "milestone": [
+          "M019"
+        ]
+      },
+      "backrefs": []
     }
   ],
   "by_type": {
@@ -13962,7 +14011,8 @@
       "TASK-079",
       "TASK-080",
       "TASK-081",
-      "TASK-082"
+      "TASK-082",
+      "TASK-083"
     ]
   },
   "by_tag": {
