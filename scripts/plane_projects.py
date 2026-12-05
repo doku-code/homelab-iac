@@ -225,3 +225,33 @@ def task_projects(task: dict, config: dict) -> list[str]:
 
 def adoptable(ident: str, config: dict) -> bool:
     return ident == config["program"] or ident in config.get("adopt", [])
+
+
+def ownership_problem(ident: str, record: dict, config: dict, me: str | None) -> str | None:
+    """Why the existing Plane project `record` with the configured identifier `ident` is not ours (None: it is). The
+    one rule every writer and reader uses (owned): the program project is ours; a repository project only when the
+    automation account (`me`, the key's user) created it or it is listed under `adopt`, and only under its
+    configured name. Anything else (a person's or a demo project with that identifier) is left untouched."""
+    if ident not in config["projects"]:
+        return f"{ident} is not a configured project"
+    if ident == config["program"]:
+        return None
+    creator = str(record.get("created_by") or "")
+    if ident not in config.get("adopt", []) and (not me or creator != str(me)):
+        return (f"{ident} exists and was not created by the automation account (created by {creator or 'unknown'}): "
+                "left untouched; list it under adopt in services/plane/projects.yaml to manage it")
+    name = config["projects"][ident]["name"]
+    if record.get("name") != name:
+        return f"{ident} is named {record.get('name')!r}, not {name!r}: left untouched"
+    return None
+
+
+def owned(config: dict, records, me: str | None) -> dict[str, dict]:
+    """{identifier: record} of the configured projects that exist in Plane (`records`: Plane's project list) and
+    are ours (ownership_problem)."""
+    out = {}
+    for record in records or []:
+        ident = str(record.get("identifier") or "")
+        if ident in config["projects"] and ident not in out and ownership_problem(ident, record, config, me) is None:
+            out[ident] = record
+    return out

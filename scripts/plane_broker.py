@@ -638,28 +638,30 @@ def run(root: Path, tasks: list[dict], rows: list[dict], *, state: Path, connect
     return report
 
 
-def locate_assignments(base, policy: dict, current: dict[str, dict], program: str | None = None) -> None:
+def locate_assignments(base, policy: dict, current: dict[str, dict], config: dict) -> None:
     """Each assignment names the project its item is in now: the routed project, or the program project while the
     item is not migrated yet (plane_projects.task_projects). A project that does not exist yet is skipped; when the
     item is found nowhere and its routed project does not exist, the assignment names the program project (the SDK
     refuses a policy naming a missing project)."""
-    there = plane_api.project_identifiers(base)
+    there = set(plane_api.owned_projects(base, config))
+    program = config["program"]
     for slug, assigned in current.items():
         target = (policy["workers"].get(slug) or {}).get("assignment")
         if not target:
             continue
         candidates = [p for p in (assigned.get("projects") or [target["project"]]) if p in there]
-        found = plane_api.locate(base, target["external_source"], target["external_id"], candidates) if candidates else None
+        found = plane_api.locate(base, target["external_source"], target["external_id"], candidates, config) if candidates else None
         if found is not None:
             target["project"] = found.project
         elif target["project"] not in there and program in there:
             target["project"] = program
 
 
-def restrict_projects(base, policy: dict) -> list[str]:
-    """The policy names only the projects that exist (the SDK refuses a run naming one that does not: a repository
-    project not created yet by the reconciliation). Returns the configured projects left out."""
-    existing = plane_api.project_identifiers(base)
+def restrict_projects(base, policy: dict, config: dict) -> list[str]:
+    """The policy names only the projects that exist and are ours (plane_projects.owned; the SDK refuses a run
+    naming one that does not exist: a repository project not created yet by the reconciliation; a project with a
+    configured identifier that is not ours is never read or written). Returns the configured projects left out."""
+    existing = set(plane_api.owned_projects(base, config))
     missing = sorted({p for w in policy["workers"].values() for p in w["projects"]} | set(policy["mirror_projects"]))
     missing = [p for p in missing if p not in existing]
     for worker in policy["workers"].values():
@@ -680,10 +682,11 @@ def _apply(report: dict, policy: dict, config: dict, relay: Path, ledger: Path, 
         check_relay(relay)  # before anything is written: a refused root fails the run
         mirror_ok = check_root(mirror, "mirror")
         base = connect()
-        missing = restrict_projects(base, policy)
+        missing = restrict_projects(base, policy, config)
         if missing:
-            report["warnings"].append(f"projects not in Plane yet (run the reconciliation): {', '.join(missing)}")
-        locate_assignments(base, policy, current or {}, config["program"])
+            report["warnings"].append(f"projects not in Plane yet or not ours (run the reconciliation; a conflict is "
+                                      f"in its report): {', '.join(missing)}")
+        locate_assignments(base, policy, current or {}, config)
         write_private(state / "broker-policy.json", json.dumps(policy, indent=1, sort_keys=True) + "\n")
         trusted = sorted(plane_projects.trusted_ids(config))
         if policy["workers"]:

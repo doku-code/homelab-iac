@@ -181,17 +181,25 @@ def run_spec(session, spec: dict, *, dry_run: bool, board: list | None = None) -
     """Run one transition spec; returns the adapter's result with `exit`. The item is looked up in the spec's
     projects in order; a spec queued before the routing names one `project` (a promoted item's) or none: then every
     configured project, the program project first (the item may have been migrated since it was queued)."""
+    config = plane_projects.load()
     if spec.get("projects"):
         candidates = list(spec["projects"])
     elif spec.get("project"):
         candidates = [spec["project"]]
     else:
-        config = plane_projects.load()
         candidates = [config["program"]] + sorted(p for p in config["projects"] if p != config["program"])
-    # A configured project that does not exist yet (before the first apply) is skipped: the item is still in the
-    # program project. With no candidate in the workspace, the first one is named (and refused: rejected.jsonl).
-    found = plane_api.locate(session, ps.SOURCE, spec["task"], candidates)
-    session = found or plane_api.project(session, (plane_api.existing(session, candidates) or candidates)[0])
+    # A configured project that does not exist yet (before the first apply), or is not ours (plane_projects.owned),
+    # is skipped: the item is still in the program project. With no candidate of ours, the program project is
+    # named (the item is not there: refused, rejected.jsonl); a project that is not ours is never written.
+    found = plane_api.locate(session, ps.SOURCE, spec["task"], candidates, config)
+    if found is None:
+        ours = plane_api.existing(session, candidates, config)
+        if not ours:  # deterministic: rejected (rejected.jsonl), never written into a project that is not ours
+            return {"status": "refused", "exit": EXIT_REFUSED,
+                    "detail": f"{spec['task']}: none of the projects {', '.join(candidates)} exists and is ours "
+                              "(plane_projects.owned): nothing written"}
+        found = plane_api.project(session, ours[0])
+    session = found
     remove = list(spec["remove_labels"])
     if spec.get("remove_label_prefix"):
         board = board if board is not None else plane_api.read_board(session, ps.SOURCE, ready_state=ps.READY)

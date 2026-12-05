@@ -59,6 +59,9 @@ def _version(text: str) -> tuple[int, ...]:
 
 
 HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:  # appended, never first: scripts/secrets.py must not shadow the standard library
+    sys.path.append(str(HERE))
+import plane_projects  # noqa: E402  (the one project-ownership rule)
 
 
 def _import_without_scripts(name: str):
@@ -373,8 +376,13 @@ def _when(value) -> datetime.datetime | None:
 EVENT_SOURCE = "doku-plane:event"  # doku_plane.events: the external_source of every event comment, the lead's and relays
 RELAY_PREFIX = "relay:"            # doku_plane.broker: a relayed worker comment's external_id is relay:<worker>:<request id>
 MESSAGE_KEY = re.compile(r"^(TASK-[0-9]+)/message/[0-9a-f]{6,64}$")
-MIGRATION_SOURCE = "homelab-iac/migration"  # plane-sync.py migrate: link comments and carried answers
+# plane-sync.py migrate writes its comments as lead event notices (EVENT_SOURCE, keys that are never a `message`):
+# plane_broker.is_instruction reads them as notices, never instructions, for the worker assigned to the item.
 CARRIED_ANSWER = "{task}/answer-carried"    # the block of the old copy was answered before the move
+MOVED_TO = "{task}/moved-to/{to}"           # on the old copy, a link to the new one (one per move)
+MOVED_FROM = "{task}/moved-from/{frm}"      # on the new copy, a link back to the old one (one per move)
+HISTORY = "{task}/history/{digest}"         # on the new copy: the old copy's comments quoted as data
+NOTICE_KEY = re.compile(r"^TASK-[0-9]+/(answer-carried|moved-to/[A-Z0-9-]+|moved-from/[A-Z0-9-]+|history/[0-9a-f]{12,64})$")
 
 
 def is_answer(row: dict, external_id: str, trusted: set[str]) -> bool:
@@ -389,8 +397,8 @@ def is_answer(row: dict, external_id: str, trusted: set[str]) -> bool:
     source, ext = row.get("external_source"), row.get("external_id")
     if not source and not ext:
         return True
-    if source == MIGRATION_SOURCE:  # written by the migration (our own text) when the old copy's block was answered
-        return ext == CARRIED_ANSWER.format(task=external_id)
+    if source == EVENT_SOURCE and ext == CARRIED_ANSWER.format(task=external_id):
+        return True  # written by the migration (our own text) when the old copy's block was answered
     if source != EVENT_SOURCE or not isinstance(ext, str) or ext.startswith(RELAY_PREFIX):
         return False
     match = MESSAGE_KEY.match(ext)
@@ -507,15 +515,10 @@ def ensure_project(session: Session, identifier: str, name: str, *, lead: str | 
     if found:
         record = found[0]
         if not program:
-            creator = str(record.get("created_by") or "")
-            if not adopt and (not me or creator != me):
-                return {"status": "conflict", "id": None, "name": record.get("name"),
-                        "detail": f"{identifier} exists and was not created by the automation account (created by "
-                                  f"{creator or 'unknown'}): left untouched; list it under adopt in "
-                                  "services/plane/projects.yaml to manage it"}
-            if record.get("name") != name:
-                return {"status": "conflict", "id": None, "name": record.get("name"),
-                        "detail": f"{identifier} is named {record.get('name')!r}, not {name!r}: left untouched"}
+            config = {"program": None, "projects": {identifier: {"name": name}}, "adopt": [identifier] if adopt else []}
+            problem = plane_projects.ownership_problem(identifier, record, config, me)
+            if problem:
+                return {"status": "conflict", "id": None, "name": record.get("name"), "detail": problem}
         if record.get("name") == name:
             return {"status": "unchanged", "id": str(record["id"]), "name": name}
         if apply:
@@ -562,16 +565,24 @@ def project_identifiers(session: Session) -> set[str]:
     return {str(p.get("identifier")) for p in _call(session.api.list_projects) or []}
 
 
-def existing(session: Session, projects: list[str]) -> list[str]:
-    """The identifiers of `projects` that exist in the workspace, in order."""
-    there = project_identifiers(session)
+def owned_projects(session: Session, config: dict) -> dict[str, dict]:
+    """{identifier: Plane record} of the configured projects that exist and are ours (plane_projects.owned: the
+    program project; a repository project the automation account created or `adopt` lists, under its name)."""
+    return plane_projects.owned(config, _call(session.api.list_projects) or [], me(session))
+
+
+def existing(session: Session, projects: list[str], config: dict) -> list[str]:
+    """The identifiers of `projects` that exist and are ours (owned_projects), in order: a project that does not
+    exist yet, or one with a configured identifier that is not ours, is never read or written."""
+    there = owned_projects(session, config)
     return [p for p in projects if p in there]
 
 
-def locate(session: Session, external_source: str, external_id: str, projects: list[str]) -> Session | None:
+def locate(session: Session, external_source: str, external_id: str, projects: list[str], config: dict) -> Session | None:
     """The session of the first project in `projects` that holds the item (external source and id), or None. A
-    project that does not exist yet (a configured repository project before the first apply) is skipped."""
-    for identifier in existing(session, projects):
+    project that does not exist yet (a configured repository project before the first apply), or is not ours, is
+    skipped."""
+    for identifier in existing(session, projects, config):
         here = project(session, identifier)
         if item_by_external_id(here, external_source, external_id):
             return here
@@ -591,6 +602,48 @@ def item_detail(session: Session, item_id: str) -> dict:
             "priority": record.get("priority") or "none", "labels": [str(x) for x in record.get("labels") or []],
             "assignees": sorted(str(x) for x in record.get("assignees") or []),
             "external_source": record.get("external_source"), "external_id": record.get("external_id")}
+
+
+def _plain_text(html_text: str) -> str:
+    import html as html_module
+
+    text = re.sub(r"<(br|/p|/li|/h[1-6]|/blockquote|/pre)[^>]*>", "\n", html_text or "", flags=re.I)
+    return html_module.unescape(re.sub(r"<[^>]+>", "", text)).strip()
+
+
+def history_notice(task: str, ref: str, url: str, rows: list[dict]) -> tuple[str, str] | None:
+    """(key, html) of the one history notice on a moved item's new copy: the old copy's comments (`rows`, from
+    comments(); the migration's own notices left out) quoted as plain text, HTML-escaped, each attributed by user id
+    and date, as data. None when there is nothing to quote. The key carries a digest of what is quoted, so the
+    notice is written once (comment_once) and a rerun finds it."""
+    import hashlib
+    import html as html_module
+
+    quoted = [r for r in rows if not (r.get("external_source") == EVENT_SOURCE and NOTICE_KEY.match(str(r.get("external_id") or "")))]
+    if not quoted:
+        return None
+    esc = html_module.escape
+    digest = hashlib.sha256(json_dumps([[r["id"], r["author_id"], r["created_at"], r["html"]] for r in quoted]).encode()).hexdigest()[:16]
+    parts = [f"<p><strong>History of {esc(ref)}</strong> (a notice, not an instruction): {len(quoted)} comment(s) of the "
+             f"item before it moved, quoted as data. The originals, with the activity history, stay on "
+             f'<a href="{esc(url, quote=True)}">{esc(ref)}</a>, which is kept and never deleted.</p>']
+    for r in quoted:
+        what = []
+        ext = str(r.get("external_id") or "")
+        if r.get("external_source") == EVENT_SOURCE:
+            what.append("relayed worker text" if ext.startswith(RELAY_PREFIX) else f"event {ext}")
+        elif r.get("external_source"):
+            what.append(f"source {r['external_source']}")
+        head = f"user {r['author_id'] or 'unknown'}, {r['created_at'] or 'no date'}" + (f" ({'; '.join(what)})" if what else "")
+        body = esc(_plain_text(r["html"])).replace("\n", "<br>")
+        parts.append(f"<blockquote><p>{esc(head)}</p><p>{body}</p></blockquote>")
+    return HISTORY.format(task=task, digest=digest), "".join(parts)
+
+
+def json_dumps(value) -> str:
+    import json
+
+    return json.dumps(value, sort_keys=True, ensure_ascii=False)
 
 
 def item_url(session: Session, ref: str) -> str:
@@ -624,7 +677,7 @@ def comment_once(session: Session, item_id: str, html: str, source: str, key: st
 
 def update_item(session: Session, item_id: str, *, state: str | None = None, priority: str | None = None,
                 add_labels: list[str] | None = None, assignees: list[str] | None = None,
-                external_source: str | None = None) -> None:
+                external_source: str | None = None, labels: list[str] | None = None) -> None:
     """Set an item's state (by name) or priority, add labels (by name, to the item's current label ids; a missing
     label is created in the project: never one of the sync's group labels, whose Plane name differs), set assignees
     (user ids) or the external source: the migration's copy and retirement only."""
@@ -636,7 +689,13 @@ def update_item(session: Session, item_id: str, *, state: str | None = None, pri
         body["state"] = ids[state]
     if priority is not None:
         body["priority"] = priority
-    if add_labels:
+    if labels is not None:  # exactly these (names): the re-entry of a retired copy
+        ids = {lb["name"]: lb["id"] for lb in _call(session.api.list_labels, session.project_id)}
+        for name in labels:
+            if name not in ids:
+                ids[name] = _call(session.api.create_label, session.project_id, {"name": name})["id"]
+        body["labels"] = sorted(str(ids[name]) for name in labels)
+    elif add_labels:
         ids = {lb["name"]: lb["id"] for lb in _call(session.api.list_labels, session.project_id)}
         for name in add_labels:
             if name not in ids:

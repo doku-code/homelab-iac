@@ -167,9 +167,17 @@ def view_body(view: dict, ids: dict) -> dict:
             "display_filters": {"order_by": ORDER_BY[view["order"]], "layout": "list"}, "access": 1}
 
 
+def owned_here(web: Web, config: dict) -> dict[str, dict]:
+    """The configured projects that exist and are ours (plane_projects.owned, the rule every writer uses): a
+    project with a configured identifier that the automation account did not create (and `adopt` does not list),
+    or with another name, gets no view and no page. A project list without created_by makes every repository
+    project not ours: nothing is written there (fails safe)."""
+    return plane_projects.owned(config, list(web.projects().values()), web.me)
+
+
 def plan_views(web: Web, views: list[dict], config: dict, *, remove: bool) -> list[dict]:
-    projects = web.projects()
-    wanted = [p for p in sorted(config["projects"]) if p in projects]
+    projects = owned_here(web, config)
+    wanted = sorted(projects)
     actions = []
     targets = []  # (scope path, project label, project ids the filter covers)
     for view in views:
@@ -221,13 +229,14 @@ def apply_views(web: Web, actions: list[dict]) -> None:
 
 # ---------------------------------------------------------------- pages
 
-def plan_pages(web: Web, pages: list[dict]) -> list[dict]:
-    projects = web.projects()
+def plan_pages(web: Web, pages: list[dict], config: dict) -> list[dict]:
+    projects = owned_here(web, config)
     actions, listed = [], {}
     for page in pages:
         base = {"kind": "page", "key": page["key"], "project": page["project"], "name": page["title"]}
         if page["project"] not in projects:
-            actions.append({**base, "status": "skipped", "detail": "the project does not exist yet (run the reconciliation)"})
+            actions.append({**base, "status": "skipped",
+                            "detail": "the project does not exist yet or is not ours (run the reconciliation: a conflict is reported there)"})
             continue
         path = f"projects/{projects[page['project']]['id']}/pages/"
         if path not in listed:
@@ -326,7 +335,7 @@ def main(argv: list[str] | None = None, opener=None) -> int:
                 if unknown:
                     raise ValueError(f"--only: no generated page {', '.join(unknown)}")
                 source = [p for p in source if f"{p['project']}/{p['key']}" in args.only]
-            actions = plan_pages(web, source)
+            actions = plan_pages(web, source, config)
             if args.apply:
                 apply_pages(web, actions, update=args.update)
     except Refused as error:

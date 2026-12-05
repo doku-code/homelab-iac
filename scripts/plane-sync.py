@@ -85,7 +85,6 @@ SOURCE = "homelab-iac/tasks"
 # A migrated item's old copy: out of the sync and the board, kept for its history (never deleted).
 RETIRED_SOURCE = "homelab-iac/tasks:moved"
 # The comments that link the two copies of a migrated item (external id <task>/moved-to, <task>/moved-from).
-MIGRATION_SOURCE = "homelab-iac/migration"
 MAPPING = ROOT / "services/plane/migration.yaml"
 MAPPING_FORMAT = "homelab-iac-plane-migration/1"
 
@@ -773,15 +772,18 @@ def mapping_entry(mapping: dict, tid: str, from_id: str, to_id: str) -> dict | N
 
 
 def id_map(mapping: dict) -> dict[str, str]:
-    """Old item id → the id it moved to last (followed through every recorded move)."""
-    step = {m["from_id"]: m["to_id"] for moves in mapping["moves"].values() for m in moves}
+    """Every earlier id of a moved task → its live id, the `to_id` of its last retired move. A round trip (HOMEL →
+    IAC → HOMEL, the old copy reactivated) maps the IAC copy back to the HOMEL item, never into a cycle."""
     out = {}
-    for start in step:
-        seen, here = {start}, step[start]
-        while here in step and step[here] not in seen:
-            seen.add(here)
-            here = step[here]
-        out[start] = here
+    for moves in mapping["moves"].values():
+        done = [m for m in moves if m.get("retired")]
+        if not done:
+            continue
+        live = done[-1]["to_id"]
+        for move in moves:
+            for item in (move["from_id"], move["to_id"]):
+                if item != live:
+                    out[item] = live
     return out
 
 
@@ -802,17 +804,13 @@ QUEUE_PATH = "/api/w/{workspace}/jobs/queue/list?script_path_exact={script}"
 def migrate_refusal() -> str | None:
     """None when `migrate --apply` may write; else why not. A migration must not overlap a reconciliation that read
     the boards before a retirement. Local runs are serialised by the writer lock (plane_lock, held for the whole
-    migration); a Windmill job is not, so Windmill must show the schedule disabled or absent and no queued or
-    running job of the reconciliation script. PLANE_SYNC_LOCAL=1 does not apply here. PLANE_MIGRATE_NO_SCHEDULE=1 is
-    the documented alternative while the schedule is not deployed (today): the lead's local runs are then the only
-    writers and the lock serialises them."""
+    migration); a Windmill job is not, so Windmill must show the schedule disabled or absent (404: not deployed)
+    and no queued or running job of the reconciliation script. Asked once, at the start of the apply: a job started
+    by hand during the migration is not seen (the schedule stays disabled until the migration is done). There is no
+    override: PLANE_SYNC_LOCAL=1 does not apply, and a Windmill that cannot be asked refuses."""
     if os.environ.get("PLANE_SYNC_RUNNER") == "windmill":
         return "the migration never runs as the scheduled job"
-    if os.environ.get("PLANE_MIGRATE_NO_SCHEDULE") == "1":
-        print("plane-sync: WARNING PLANE_MIGRATE_NO_SCHEDULE=1: no Windmill check; only valid while the scheduled "
-              "reconciliation is not deployed (the writer lock serialises the local runs)", file=sys.stderr)
-        return None
-    escape = "; while the schedule is not deployed, PLANE_MIGRATE_NO_SCHEDULE=1 (docs/guides/plane.md \"Migration\")"
+    escape = " (docs/guides/plane.md \"Migration\")"
     token = os.environ.get("WINDMILL_TOKEN")
     if not token:
         return f"cannot ask Windmill whether a reconciliation runs (no WINDMILL_TOKEN, store path /windmill){escape}"
@@ -902,6 +900,8 @@ def main_migrate(argv: list[str]) -> int:
                     help="the broker's ledger (delivery state), to find undelivered lead messages")
     ap.add_argument("--allow-undelivered", action="append", default=[], metavar="TASK",
                     help="move this task although a lead message on it is not delivered (send it again afterwards)")
+    ap.add_argument("--allow-relation-loss", action="append", default=[], metavar="TASK",
+                    help="retire this task's old copy although some of its relations could not be copied (listed)")
     args = ap.parse_args(argv)
     if args.apply:
         refusal = migrate_refusal()
@@ -983,7 +983,11 @@ def pending_retirements(sessions: dict, mapping: dict, awaiting: list[dict], arg
             if here is None:
                 out.append({**entry, "status": f"project {project} not readable"})
                 continue
-            source = plane_api.item_detail(here, move["from_id"]).get("external_source")
+            try:
+                source = plane_api.item_detail(here, move["from_id"]).get("external_source")
+            except plane_api.PlaneFailure as error:
+                out.append({**entry, "status": f"old copy not readable ({error}): deleted in Plane? check by hand"})
+                continue
             if source == RETIRED_SOURCE:
                 if args.apply:
                     move["retired"] = True
@@ -1007,13 +1011,25 @@ def verify_copy(check: dict | None, detail: dict | None, want: dict) -> list[str
             problems.append(f"{field} {check[field]!r}, not {want[field]!r}")
     if not set(want["labels"]) <= set(check["labels"]):
         problems.append(f"labels miss {sorted(set(want['labels']) - set(check['labels']))}")
-    if want["assignees"] and sorted(check["assignees"]) != sorted(want["assignees"]):
+    if want.get("exact") and sorted(check["labels"]) != sorted(want["labels"]):
+        problems.append(f"labels {sorted(check['labels'])}, not exactly {sorted(want['labels'])} (re-entry)")
+    if (want["assignees"] or want.get("exact")) and sorted(check["assignees"]) != sorted(want["assignees"]):
         problems.append(f"assignees {check['assignees']}, not {want['assignees']}")
     if not set(want["modules"]) <= set(check["modules"]):
         problems.append(f"modules miss {sorted(set(want['modules']) - set(check['modules']))}")
     if want["path"] and want["path"] not in detail["description"]:
         problems.append(f"description does not link {want['path']}")
     return problems
+
+
+def pointing_to_old(there, old_id: str, new_id: str, dead: set[str], refs: dict[str, str]) -> list[dict]:
+    """The live items whose relations still name the old copy (Plane v1.5.1's public API cannot remove a relation):
+    every item the old copy relates to, seen from the old copy (`kind`), except retired copies and the new copy.
+    The lead removes these relations in the UI (the new copy has its own)."""
+    import plane_api
+
+    return [{"kind": kind, "item": refs.get(t, t)} for kind, targets in sorted(plane_api.relations(there, old_id).items())
+            for t in targets if t not in dead and t not in (old_id, new_id)]
 
 
 def copy_relations(there, here, old_id: str, new_id: str, ids: dict[str, str]) -> tuple[list[dict], list[dict]]:
@@ -1040,12 +1056,15 @@ def migrate_apply(args, rules, document, config, sessions, stay, moving, old, re
 
     moves = {m["task"]: m for m in report["moves"]}
     ids = {a["external_id"] for a in moving}
-    # 1. re-entry: a retired copy in the target project (the task was there before) is reactivated, never a third item
+    # 1. re-entry: a retired copy in the target project (the task was there before) is reactivated, never a third
+    # item; its labels and assignees are set to exactly the leaving copy's (copy_fields), never its old ones
+    reentered = set()
     for a in moving:
         back = retired.get(a["to"], {}).get(a["external_id"])
         if back is not None:
             plane_api.update_item(sessions[a["to"]], back["id"], external_source=args.source)
             retired[a["to"]].pop(a["external_id"])
+            reentered.add(a["external_id"])
     # 2. create (or find) each item in its routed project: Git's fields, guard provenance. Items not moving now
     # (held) stay where they are; no project gets an item it holds a retired copy of.
     documents, crossing = split(document, config, {k: v for k, v in stay.items() if k not in ids})
@@ -1063,6 +1082,10 @@ def migrate_apply(args, rules, document, config, sessions, stay, moving, old, re
     ids_map = id_map(mapping)
     ids_map.update({old[a["external_id"]]["id"]: fresh[a["to"]][a["external_id"]]["id"] for a in moving
                     if a["external_id"] in fresh[a["to"]]})
+    # retired copies and the old copies retired by this run: a relation to one of them is not a live one
+    dead = set(ids_map) | {r["id"] for here in retired.values() for r in here.values()}
+    refs = {e["id"]: e["ref"] for board in fresh_boards.values() for e in board}
+    refs.update({e["id"]: e["ref"] for board in fresh.values() for e in board.values()})
     trusted = plane_projects.trusted_ids(config)
     verified = []
     # 3. copy what is Plane's and verify, item by item; a failure leaves that item's old copy untouched
@@ -1073,7 +1096,7 @@ def migrate_apply(args, rules, document, config, sessions, stay, moving, old, re
         try:
             if new is None:
                 raise plane_api.PlaneFailure("not created in the target project")
-            want = copy_fields(args, here, before, new, move, desired[tid])
+            want = copy_fields(args, here, before, new, move, desired[tid], exact=tid in reentered)
             check = next((e for e in plane_api.read_board(here, args.source, ready_state=READY) if e["external_id"] == tid), None)
             detail = plane_api.item_detail(here, check["id"]) if check else None
             problems = verify_copy(check, detail, want)
@@ -1090,27 +1113,44 @@ def migrate_apply(args, rules, document, config, sessions, stay, moving, old, re
             mapping["moves"].setdefault(tid, []).append(entry)
             write_mapping(args.mapping, mapping)
         verified.append((a, before, check, entry))
-    # 4. relations (every moved item has its new id now), the block's answer, links both ways, then retirement
+    # 4. relations (every moved item has its new id now), the block's answer, the history notice, links both ways,
+    # then retirement. Every comment the migration writes is a lead event notice (EVENT_SOURCE, a key that is never
+    # a `message`): plane_broker.is_instruction never reads one as an instruction.
+    allowed_loss = set(getattr(args, "allow_relation_loss", []) or [])
     for a, before, check, entry in verified:
         tid, move, here, there = a["external_id"], moves[a["external_id"]], sessions[a["to"]], sessions[a["from"]]
         try:
             copied, missed = copy_relations(there, here, before["id"], check["id"], ids_map)
-            entry.update(relations_copied=copied, relations_left_on_old=missed)
+            pointing = pointing_to_old(there, before["id"], check["id"], dead, refs)
+            entry.update(relations_copied=copied, relations_left_on_old=missed, relations_pointing_to_old=pointing)
+            move["relations_pointing_to_old"] = pointing
+            if missed and tid not in allowed_loss:
+                write_mapping(args.mapping, mapping)  # recorded, retired: false; the old copy stays live
+                raise plane_api.PlaneFailure(f"{len(missed)} relation(s) not copied ({'; '.join(m['reason'] for m in missed)}): "
+                                             f"the old copy is kept; rerun, or --allow-relation-loss {tid}")
             if before["state"] == BLOCKED and check["state"] == BLOCKED:
                 evidence = plane_api.block_evidence(there, before["id"], tid, BLOCKED, trusted)
                 if evidence["answered_at"]:
                     plane_api.comment_once(here, check["id"], f"<p>The block of {tid} was answered on {before['ref']} at "
                                            f"{evidence['answered_at']} (before the move); the answer stays there.</p>",
-                                           MIGRATION_SOURCE, plane_api.CARRIED_ANSWER.format(task=tid))
-            kept = len(plane_api.comments(there, before["id"]))
+                                           plane_api.EVENT_SOURCE, plane_api.CARRIED_ANSWER.format(task=tid))
+            rows = plane_api.comments(there, before["id"])
+            kept = sum(1 for r in rows if not (r.get("external_source") == plane_api.EVENT_SOURCE
+                                               and plane_api.NOTICE_KEY.match(str(r.get("external_id") or ""))))
             entry["comments_kept_on_old"] = kept
             old_url, new_url = plane_api.item_url(there, before["ref"]), plane_api.item_url(here, check["ref"])
+            notice = plane_api.history_notice(tid, before["ref"], old_url, rows)
+            if notice:
+                plane_api.comment_once(here, check["id"], notice[1], plane_api.EVENT_SOURCE, notice[0])
+                entry["history_notice"] = notice[0]
             plane_api.comment_once(there, before["id"], f"<p>Moved to {check['ref']}: <a href=\"{new_url}\">{new_url}</a>. "
                                    f"{tid} lives in project {a['to']} now; this item is kept, retired, with its comments "
-                                   "and history.</p>", MIGRATION_SOURCE, f"{tid}/moved-to")
+                                   "and history; it is never deleted or archived.</p>", plane_api.EVENT_SOURCE,
+                                   plane_api.MOVED_TO.format(task=tid, to=check["ref"]))
             plane_api.comment_once(here, check["id"], f"<p>Moved from {before['ref']}: <a href=\"{old_url}\">{old_url}</a>. "
                                    f"Its {kept} comment(s), with their authors and dates, and its activity history stay "
-                                   "there.</p>", MIGRATION_SOURCE, f"{tid}/moved-from")
+                                   "there (quoted in the history notice).</p>", plane_api.EVENT_SOURCE,
+                                   plane_api.MOVED_FROM.format(task=tid, frm=before["ref"]))
             write_mapping(args.mapping, mapping)
             # retired: out of the sync (its source), open work Cancelled (finished items are never moved)
             plane_api.update_item(there, before["id"], state=CANCELLED if before["state"] != CANCELLED else None,
@@ -1124,22 +1164,32 @@ def migrate_apply(args, rules, document, config, sessions, stay, moving, old, re
         move.update(status="moved", to=check["ref"], relations=len(copied), relations_left_on_old=missed)
 
 
-def copy_fields(args, here, before: dict, new: dict, move: dict, desired: dict) -> dict:
+def copy_fields(args, here, before: dict, new: dict, move: dict, desired: dict, *, exact: bool = False) -> dict:
     """Copy what is Plane's onto the new copy: labels outside the sync's namespaces (worker:ready, people's), the
     assignees, and under plane ownership a person's planning state and priority (Git's are already written).
-    Returns what the verification expects."""
+    `exact` (a reactivated retired copy): labels are the sync's own plus exactly the leaving copy's others, and the
+    assignees exactly the leaving copy's (the retired copy's old ones never come back). Returns what the
+    verification expects."""
     import plane_api
 
     state = before["state"] if args.ownership == "plane" and before["state"] != DONE else new["state"]
     priority = before["priority"] if args.ownership == "plane" else new["priority"]
-    plane_api.update_item(here, new["id"], state=state if state != new["state"] else None,
-                          priority=priority if priority != new["priority"] else None,
-                          add_labels=sorted(set(move["copy"]) - set(new["labels"])),
-                          assignees=before["assignees"] or None)
+    if exact:
+        labels = sorted({lb for lb in new["labels"] if owned_label(lb)} | set(move["copy"]))
+        plane_api.update_item(here, new["id"], state=state if state != new["state"] else None,
+                              priority=priority if priority != new["priority"] else None,
+                              labels=labels if sorted(new["labels"]) != labels else None,
+                              assignees=list(before["assignees"]))
+    else:
+        labels = sorted(set(new["labels"]) | set(move["copy"]))
+        plane_api.update_item(here, new["id"], state=state if state != new["state"] else None,
+                              priority=priority if priority != new["priority"] else None,
+                              add_labels=sorted(set(move["copy"]) - set(new["labels"])),
+                              assignees=before["assignees"] or None)
     found = re.search(r"Task file: \[([^\]]+)\]", desired.get("description") or "")
-    return {"title": desired["title"], "state": state, "priority": priority,
-            "labels": sorted(set(new["labels"]) | set(move["copy"])), "assignees": sorted(before["assignees"]),
-            "modules": desired["modules"], "path": found.group(1) if found else ""}
+    return {"title": desired["title"], "state": state, "priority": priority, "labels": labels,
+            "assignees": sorted(before["assignees"]), "modules": desired["modules"],
+            "path": found.group(1) if found else "", "exact": exact}
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -1034,15 +1034,15 @@ plane-pages-apply: plane-pages
 
 # The migration of the items created in the program project before the routing (plane.md "Migration"): plan, then
 # apply; appends to services/plane/migration.yaml (commit it). Never deletes: the old item is cancelled and linked.
-# The apply asks Windmill (schedule disabled or absent, no queued or running reconcile job); PLANE_SYNC_LOCAL=1 does
-# not apply here. PLANE_MIGRATE_NO_SCHEDULE=1: only while the schedule is not deployed (no Windmill check).
+# The apply asks Windmill once, at its start: the schedule disabled or absent (404) and no queued or running
+# reconcile job; no override (PLANE_SYNC_LOCAL=1 does not apply), so the Windmill token is always provided.
 PLANE_MIGRATE_REPORT := .local/plane-sync/migrate.json
 plane-migrate-plan:
 	$(call PLANE_SYNC_RUN,,/plane,migrate,--report $(PLANE_MIGRATE_REPORT))
 
 plane-migrate-apply:
 	@test "$(PLANE_MIGRATE_APPROVED)" = yes || (echo "Moving items between Plane projects needs PLANE_MIGRATE_APPROVED=yes (look at plane-migrate-plan first)" >&2; exit 1)
-	$(call PLANE_SYNC_RUN,--apply,/plane $(if $(filter 1,$(PLANE_MIGRATE_NO_SCHEDULE)),,/windmill),migrate,--report $(PLANE_MIGRATE_REPORT))
+	$(call PLANE_SYNC_RUN,--apply,/plane /windmill,migrate,--report $(PLANE_MIGRATE_REPORT))
 
 # One broker run now (the systemd user timer runs it every two minutes). Exit 5: another run holds the lock.
 plane-broker:

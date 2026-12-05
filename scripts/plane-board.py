@@ -134,7 +134,12 @@ def read_boards(session, config: dict, source: str, git: dict[str, dict]) -> tup
     item with copies in two projects keeps the routed one (the other is a migration not finished, a note)."""
     entries, where, notes = {}, {}, []
     order = [config["program"]] + sorted(p for p in config["projects"] if p != config["program"])
+    ours = plane_api.owned_projects(session, config)
     for ident in order:
+        if ident not in ours:  # missing, or a configured identifier that is not ours (plane_projects.owned)
+            notes.append({"kind": "missing_project", "project": ident,
+                          "fix": "make plane-sync-apply creates it (or reports the conflict)"})
+            continue
         try:
             here = plane_api.project(session, ident)
         except plane_api.PlaneFailure:
@@ -285,7 +290,7 @@ def cycle(board: list[dict], where: dict, sessions: dict[str, str], git: dict[st
                 decisions.append({"task": tid, "ref": entry["ref"], "by": names.get(row["author_id"], row["author_id"]),
                                   "at": row["created_at"], "text": _text(row["html"])})
     filed = []
-    for ident in sorted({e["project"] for e in board} | set(config["projects"])):
+    for ident in sorted(set(plane_api.owned_projects(session, config))):
         try:
             here = plane_api.project(session, ident)
         except plane_api.PlaneFailure:
