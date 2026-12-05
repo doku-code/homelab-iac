@@ -195,7 +195,7 @@ class FakeWeb:
     def __init__(self, version="1.5.1"):
         self.version, self.accepted = version, SIGN_IN
         # identifier → (id, name, created_by): TOFU has a configured identifier but a person created it (not ours)
-        self.projects = {"HOMEL": ("p-homel", "Program", PERSON), "IAC": ("p-iac", "homelab-iac", ME),
+        self.projects = {"HOMEL": ("p-homel", "Program", PERSON), "IAC": ("p-iac", "homelab iac", ME),
                          "TOFU": ("p-tofu", "Tofu demo", PERSON)}
         self.views = {"views/": [], "projects/p-homel/views/": [], "projects/p-iac/views/": [], "projects/p-tofu/views/": []}
         self.pages = {"projects/p-homel/pages/": [], "projects/p-iac/pages/": [], "projects/p-tofu/pages/": []}
