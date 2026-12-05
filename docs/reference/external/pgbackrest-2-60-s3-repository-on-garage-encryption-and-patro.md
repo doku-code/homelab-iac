@@ -155,6 +155,16 @@ same as a null"; `GetBucketInfo` returns `quotas`. [verified: garage-admin-v2.js
 - `/cluster` (`cluster_as_json`) carries `pending_restart`, `tags` and `timeline` only when the member's data has them,
   and `lag` only for members other than the leader ("unknown" without an LSN). [verified: source 4.0.7
   `patroni/utils.py`]
+- `/cluster` is built from the members' keys, which each member rewrites with `touch_member` at the end of every HA
+  cycle (`_run_cycle`'s `finally`), one cycle per `loop_wait` (10 s here; `patroni/__main__.py`
+  `schedule_next_run`). A replica's `state` is its `replication_state` when it has one, else its PostgreSQL state:
+  `replication_state` is "streaming" only once `pg_stat_wal_receiver` says so, "in archive recovery" when a
+  `restore_command` is set (none here), otherwise absent. So a restarted standby reads "running" (or "starting") until
+  the first cycle after its WAL receiver streams, and its `lag` (the leader's last published LSN minus the member's
+  `xlog_location`) compares two keys up to a cycle old. The health endpoints (`/replica`, `/primary`) answer from the
+  local PostgreSQL at once. A standby's `timeline` comes from the WAL receiver or a cached value and may be absent.
+  [verified: source 4.0.7 `patroni/ha.py` `touch_member`, `patroni/postgresql/__init__.py`
+  `replication_state_from_parameters`, `patroni/api.py`]
 
 ## Alloy's textfile collector (the metrics' path)
 

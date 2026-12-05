@@ -1054,17 +1054,32 @@ def test_restart_pending():
     # An unhealthy cluster: nothing at all.
     rc, out, state = restart_play(cluster(**{"pg-03": {"state": "running"}}))
     assert rc != 0 and state["calls"] == [] and "pg-03 is not streaming from the leader" in out
-    # The health check at the start of every member's turn: pg-03 stops streaming while pg-02 restarts (the 4th read of
-    # /cluster or /replica is pg-02's wait): pg-03's turn is refused, nothing after it.
-    rc, out, state = restart_play(cluster(), on_read={"4": {"pg-03": {"state": "starting"}}})
+    # The health check at the start of every member's turn: pg-03 stops streaming while pg-02 restarts (seen by
+    # pg-02's wait): pg-03's turn is refused, nothing after it.
+    rc, out, state = restart_play(cluster(), on_task={"Wait until /cluster shows this member streaming again": {"now": {"pg-03": {"state": "starting"}}}})
     assert rc != 0 and state["calls"] == ["restart doku-pg pg-02 --pending --force"], state["calls"]
     assert "Stopped before pg-03's turn: pg-03 is not streaming from the leader" in out
-    # Before the primary's turn (7th read): a standby past maximum_lag_on_failover refuses; one with a small lag is
-    # only not the candidate.
-    rc, out, state = restart_play(cluster(), on_read={"7": {"pg-03": {"lag": 2 * 1048576}}})
+    # Before the primary's turn: a standby past maximum_lag_on_failover refuses (after a minute of reads); one with a
+    # small lag is only not the candidate.
+    primary_turn = "Read the cluster again"
+    rc, out, state = restart_play(cluster(), on_task={primary_turn: {"now": {"pg-03": {"lag": 2 * 1048576}}}},
+                                  after_restart=AFTER_RESTART[:2])  # no later "lag 0" to undo it
     assert rc != 0 and "pg-03 lags more than 1048576 bytes" in out and not any("switchover" in c for c in state["calls"])
-    rc, out, state = restart_play(cluster(), on_read={"7": {"pg-02": {"lag": 4096}}})
+    rc, out, state = restart_play(cluster(), on_task={primary_turn: {"now": {"pg-02": {"lag": 4096}}}})
     assert rc == 0 and state["calls"][-1] == "switchover doku-pg --leader pg-01 --candidate pg-03 --force", state["calls"]
+    # Lag values in /cluster are up to a loop old: no standby at lag 0 at first, one after a few reads; the candidate
+    # selection reads again for up to a minute. Never at 0: refused.
+    rc, out, state = restart_play(cluster(), on_task={primary_turn: {"now": {"pg-02": {"lag": 4096}, "pg-03": {"lag": 8192}},
+                                                                     "later": [[3, "pg-03", {"lag": 0}]]}})
+    assert rc == 0 and state["calls"][-1] == "switchover doku-pg --leader pg-01 --candidate pg-03 --force", (state["calls"], out[-2000:])
+    rc, out, state = restart_play(cluster(), on_task={primary_turn: {"now": {"pg-02": {"lag": 4096}, "pg-03": {"lag": 8192}}}},
+                                  after_restart=AFTER_RESTART[:2])
+    assert rc != 0 and "no standby is restarted, streaming, without lag" in out and not any("switchover" in c for c in state["calls"])
+    # A restarted member that never streams: its wait ends with the state it last saw; nothing after it.
+    rc, out, state = restart_play(cluster(), after_restart=[[0, {"state": "running", "lag": 3 * 1048576}]])
+    assert rc != 0 and state["calls"] == ["restart doku-pg pg-02 --pending --force"], state["calls"]
+    assert ("pg-02 was restarted but did not settle within five minutes: pg-02 is not yet a streaming replica (replica, "
+            "running); pg-02 lag 3145728, bound 1048576 bytes") in out, out[-2000:]
     # Nothing pending: nothing called, the final check passes.
     rc, out, state = restart_play({"members": [{**m, "pending_restart": False} for m in cluster()["members"]]})
     assert rc == 0 and state["calls"] == [], (state["calls"], out[-2000:])
@@ -1075,23 +1090,34 @@ import json, os, urllib.parse
 from ansible.module_utils.basic import AnsibleModule
 
 module = AnsibleModule(argument_spec=dict(url=dict(type="str", required=True), return_content=dict(type="bool", default=False),
-                                          status_code=dict(type="raw", default=200)), supports_check_mode=True)
+                                          status_code=dict(type="raw", default=200), task=dict(type="str", default="")),
+                       supports_check_mode=True)
 path = os.environ["STANDIN_STATE"]
 with open(path) as handle:
     state = json.load(handle)
-state["reads"] = state.get("reads", 0) + 1
-for name, fields in state.get("on_read", {}).pop(str(state["reads"]), {}).items():
-    next(m for m in state["cluster"]["members"] if m["name"] == name).update(fields)
+members = {m["name"]: m for m in state["cluster"]["members"]}
+# Changes keyed on events, not on a read count: the first read of a named task, then reads after it; a restart or a
+# switchover schedules its own (patronictl stand-in).
+trigger = state.get("on_task", {}).pop(module.params["task"], None)
+if trigger:
+    for name, fields in trigger.get("now", {}).items():
+        members[name].update(fields)
+    state.setdefault("scheduled", []).extend({"in": n, "member": name, "fields": fields} for n, name, fields in trigger.get("later", []))
+remaining = []
+for item in state.get("scheduled", []):
+    if item["in"] <= 1:
+        members[item["member"]].update(item["fields"])
+    else:
+        remaining.append({**item, "in": item["in"] - 1})
+state["scheduled"] = remaining
 with open(path, "w") as handle:
     json.dump(state, handle)
 url = urllib.parse.urlsplit(module.params["url"])
-me = next((m for m in state["cluster"]["members"] if m["name"] == url.hostname), {})
+me = members.get(url.hostname, {})
 if url.path == "/cluster":
     status = 200
 elif url.path == "/primary":
     status = 200 if me.get("role") == "leader" and me.get("state") == "running" else 503
-elif url.path == "/replica":
-    status = 200 if me.get("role") != "leader" and me.get("state") == "streaming" else 503
 else:
     module.fail_json(msg="unexpected " + url.path)
 wanted = module.params["status_code"]
@@ -1100,6 +1126,12 @@ if status not in wanted:
     module.fail_json(msg="Status code was %d" % status, status=status)
 module.exit_json(changed=False, status=status, json=state["cluster"])
 """
+
+# Patroni publishes a member's state once per HA loop: a restarted standby reads "running" with its old lag until the
+# loop after its WAL receiver streams; lag then shrinks (patroni/ha.py touch_member, patroni/utils.py cluster_as_json).
+AFTER_RESTART = [[0, {"state": "running", "lag": 3 * 1048576}], [2, {"state": "streaming", "lag": 4096}], [3, {"lag": 0}]]
+AFTER_SWITCHOVER = [[0, {"role": "replica", "state": "running", "lag": "unknown"}], [2, {"state": "streaming", "lag": 8192}],
+                    [3, {"lag": 0}]]
 
 STANDIN_PATRONICTL = """#!/usr/bin/python
 import json, os
@@ -1113,12 +1145,22 @@ with open(path) as handle:
     state = json.load(handle)
 state["calls"].append(" ".join(argv[3:]))
 members = {m["name"]: m for m in state["cluster"]["members"]}
+
+
+def settle(name, sequence):
+    for reads, fields in sequence:
+        if reads == 0:
+            members[name].update(fields)
+        else:
+            state.setdefault("scheduled", []).append({"in": reads, "member": name, "fields": fields})
+
+
 stdout = ""
 if argv[3] == "restart":
     item = members[argv[5]]
     item.pop("pending_restart", None)
     if item["role"] != "leader":
-        item.update(state.get("after_restart", {"state": "streaming", "lag": 0}))
+        settle(argv[5], state["after_restart"])
 elif argv[3] == "switchover":
     old, new = argv[argv.index("--leader") + 1], argv[argv.index("--candidate") + 1]
     mode = state.get("switchover", "ok")
@@ -1128,11 +1170,11 @@ elif argv[3] == "switchover":
         stdout = "Could not switchover using Patroni api, falling back to DCS"
     else:
         timeline = members[old]["timeline"] + 1
-        members[new].update(role="leader", state="running", timeline=timeline)
+        members[new].update(role="leader", state="running")
         members[new].pop("lag", None)
-        members[old].update(role="replica", state="streaming", lag=0)
         for item in members.values():
             item["timeline"] = timeline
+        settle(old, state["after_switchover"])
         if mode != "keeps-pending":
             members[old].pop("pending_restart", None)
         stdout = 'Successfully switched over to "%s"' % new
@@ -1152,7 +1194,7 @@ def restart_play(cluster, switchover="ok", in_place=False, **extra):
             for key in ("block", "rescue", "always"):
                 stand_in(task.get(key, []))
             if "ansible.builtin.uri" in task:
-                task["pg_uri_standin"] = task.pop("ansible.builtin.uri")
+                task["pg_uri_standin"] = {**task.pop("ansible.builtin.uri"), "task": task["name"]}
             if "ansible.builtin.command" in task:
                 task["pg_patronictl_standin"] = task.pop("ansible.builtin.command")
             task.pop("become_user", None)
@@ -1171,7 +1213,8 @@ def restart_play(cluster, switchover="ok", in_place=False, **extra):
                  for name in MEMBERS}
         (base / "inventory.json").write_text(json.dumps({"all": {"children": {"postgresql": {"hosts": hosts}}}}))
         state_path = base / "state.json"
-        state_path.write_text(json.dumps({"cluster": cluster, "calls": [], "switchover": switchover, **extra}))
+        state_path.write_text(json.dumps({"cluster": cluster, "calls": [], "switchover": switchover, "after_restart": AFTER_RESTART,
+                                          "after_switchover": AFTER_SWITCHOVER, **extra}))
         env = {**os.environ, "ANSIBLE_LIBRARY": str(base / "library"), "STANDIN_STATE": str(state_path),
                "POSTGRESQL_RESTART_APPROVED": "yes", "ANSIBLE_FORKS": "1", "ANSIBLE_NOCOLOR": "1",
                "POSTGRESQL_PRIMARY_IN_PLACE": "yes" if in_place else ""}

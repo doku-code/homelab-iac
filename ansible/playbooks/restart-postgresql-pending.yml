@@ -68,6 +68,26 @@
     pg_patronictl: [patronictl, -c, /etc/patroni/config.yml]
     pg_scope: doku-pg # patroni_scope (ansible/roles/patroni_postgresql/defaults/main.yml)
     pg_cluster_problems: *cluster_problems
+    # /cluster is published from member keys that Patroni rewrites once per HA loop (loop_wait, 10 s; patroni/ha.py
+    # _run_cycle ends with touch_member): a restarted standby reads "running" until the first loop after its WAL
+    # receiver streams (replication_state, patroni/postgresql/__init__.py), and lag compares two keys of up to one loop
+    # ago. So every wait polls /cluster for the member itself, not the member's own /replica (answered from PostgreSQL
+    # at once). pg_settle_problems: why the member named pg_settle_name in pg_view is not yet a replica streaming from
+    # the running leader within the lag bound, on its timeline (when both carry one), with nothing pending.
+    pg_max_lag: 1048576 # maximum_lag_on_failover (ansible/roles/patroni_postgresql/defaults/main.yml)
+    pg_settle_member: "{{ ((pg_view.json | default({})).members | default([]) | selectattr('name', 'equalto', pg_settle_name) | list + [{}]) | first }}"
+    pg_settle_leader: "{{ ((pg_view.json | default({})).members | default([]) | selectattr('role', 'equalto', 'leader') | list + [{}]) | first }}"
+    pg_settle_problems: &settle_problems >-
+      {{ ([] if pg_settle_member.role | default('leader') != 'leader' and pg_settle_member.state | default('') == 'streaming'
+          else [pg_settle_name ~ ' is not yet a streaming replica (' ~ pg_settle_member.role | default('absent from /cluster')
+                ~ ', ' ~ pg_settle_member.state | default('no state') ~ ')'])
+         + ([] if pg_settle_member.lag | default('unknown') is number and pg_settle_member.lag <= pg_max_lag
+            else [pg_settle_name ~ ' lag ' ~ pg_settle_member.lag | default('unknown') ~ ', bound ' ~ pg_max_lag ~ ' bytes'])
+         + ([pg_settle_name ~ ' is still pending a restart'] if pg_settle_member.pending_restart | default(false) else [])
+         + ([] if pg_settle_leader.state | default('') == 'running' else ['no running leader'])
+         + ([pg_settle_name ~ ' is on timeline ' ~ pg_settle_member.timeline ~ ', the leader on ' ~ pg_settle_leader.timeline]
+            if pg_settle_member.timeline is defined and pg_settle_leader.timeline is defined
+               and pg_settle_member.timeline != pg_settle_leader.timeline else []) }}
   tasks:
     - name: Read the cluster
       ansible.builtin.uri:
@@ -96,14 +116,25 @@
       become_user: postgres
       when: pg_restart_now | bool
 
-    - name: Wait until this member runs again
+    - name: Wait until /cluster shows this member streaming again
       ansible.builtin.uri:
-        url: "http://{{ ansible_host }}:8008/replica?lag=16MB"
-        status_code: 200
-      register: pg_back
+        url: "http://{{ ansible_host }}:8008/cluster"
+        return_content: true
+      register: pg_view
+      vars:
+        pg_settle_name: "{{ inventory_hostname }}"
       retries: 60
       delay: 5
-      until: pg_back.status == 200
+      until: pg_view.status | default(0) == 200 and pg_settle_problems | length == 0
+      ignore_errors: true
+      when: pg_restart_now | bool
+
+    - name: Stop unless this member streams again
+      ansible.builtin.assert:
+        that: pg_settle_problems | length == 0
+        fail_msg: "{{ inventory_hostname }} was restarted but did not settle within five minutes: {{ pg_settle_problems | join('; ') }}"
+      vars:
+        pg_settle_name: "{{ inventory_hostname }}"
       when: pg_restart_now | bool
 
 # patronictl switchover (Patroni 4.0.7, patroni/ctl.py _do_failover_or_switchover): --leader and --candidate named,
@@ -121,6 +152,9 @@
     pg_scope: doku-pg
     pg_patronictl: [patronictl, -c, /etc/patroni/config.yml]
     pg_max_lag: 1048576 # maximum_lag_on_failover (ansible/roles/patroni_postgresql/defaults/main.yml)
+    pg_settle_member: "{{ ((pg_view.json | default({})).members | default([]) | selectattr('name', 'equalto', pg_settle_name) | list + [{}]) | first }}"
+    pg_settle_leader: "{{ ((pg_view.json | default({})).members | default([]) | selectattr('role', 'equalto', 'leader') | list + [{}]) | first }}"
+    pg_settle_problems: *settle_problems
     pg_in_place: "{{ lookup('ansible.builtin.env', 'POSTGRESQL_PRIMARY_IN_PLACE') == 'yes' }}"
     pg_cluster_problems: *cluster_problems
     # Before the switchover: every standby within maximum_lag_on_failover (the candidate is chosen at lag 0).
@@ -151,6 +185,8 @@
          + ([] if (pg_switch.json.members | selectattr('name', 'equalto', pg_candidate) | map(attribute='timeline', default=0)
                    | first | default(0) | int) == pg_timeline_before + 1 else ['the timeline did not advance by one']) }}
   tasks:
+    # Lag in /cluster is up to a loop old and seldom exactly 0 on a busy cluster: read for up to a minute until the
+    # cluster is healthy and, if the primary is pending, a restarted standby shows lag 0.
     - name: Read the cluster again
       ansible.builtin.uri:
         url: "http://{{ ansible_host }}:8008/cluster"
@@ -158,6 +194,13 @@
       register: pg_cluster
       check_mode: false
       run_once: true
+      retries: 12
+      delay: 5
+      until: >-
+        pg_cluster.status | default(0) == 200 and (pg_cluster_problems + pg_lag_problems) | length == 0
+        and (pg_cluster.json.members | selectattr('role', 'equalto', 'leader') | selectattr('pending_restart', 'defined')
+             | selectattr('pending_restart') | list | length == 0 or pg_candidates | length > 0 or pg_in_place | bool)
+      ignore_errors: true
 
     - name: Refuse the primary's turn unless every standby streams again
       ansible.builtin.assert:
@@ -239,15 +282,36 @@
         - pg_in_place | bool or (pg_cluster.json.members | selectattr('name', 'equalto', inventory_hostname)
           | selectattr('pending_restart', 'defined') | selectattr('pending_restart') | list | length > 0)
 
-    - name: Wait until the old primary runs again
+    - name: Wait until the old primary runs again (in place)
       ansible.builtin.uri:
-        url: "http://{{ ansible_host }}:8008/{{ 'primary' if pg_in_place | bool else 'replica?lag=1MB' }}"
+        url: "http://{{ ansible_host }}:8008/primary"
         status_code: 200
       register: pg_back
       retries: 60
       delay: 5
       until: pg_back.status == 200
-      when: pg_pending_leader | length > 0 and inventory_hostname == pg_pending_leader
+      when: pg_pending_leader | length > 0 and inventory_hostname == pg_pending_leader and pg_in_place | bool
+
+    - name: Wait until /cluster shows the old primary streaming as a replica
+      ansible.builtin.uri:
+        url: "http://{{ ansible_host }}:8008/cluster"
+        return_content: true
+      register: pg_view
+      vars:
+        pg_settle_name: "{{ inventory_hostname }}"
+      retries: 60
+      delay: 5
+      until: pg_view.status | default(0) == 200 and pg_settle_problems | length == 0
+      ignore_errors: true
+      when: pg_pending_leader | length > 0 and inventory_hostname == pg_pending_leader and not pg_in_place | bool
+
+    - name: Stop unless the old primary streams as a replica
+      ansible.builtin.assert:
+        that: pg_settle_problems | length == 0
+        fail_msg: "{{ inventory_hostname }} did not settle as a replica within five minutes: {{ pg_settle_problems | join('; ') }}"
+      vars:
+        pg_settle_name: "{{ inventory_hostname }}"
+      when: pg_pending_leader | length > 0 and inventory_hostname == pg_pending_leader and not pg_in_place | bool
 
     - name: Read the cluster at the end
       ansible.builtin.uri:
@@ -256,6 +320,12 @@
       register: pg_cluster
       check_mode: false
       run_once: true
+      retries: 12
+      delay: 5
+      until: >-
+        pg_cluster.status | default(0) == 200 and pg_cluster_problems | length == 0
+        and pg_cluster.json.members | selectattr('pending_restart', 'defined') | selectattr('pending_restart') | list | length == 0
+      ignore_errors: true
 
     - name: Require one leader, every other member streaming, nothing pending, and the expected timeline
       ansible.builtin.assert:
