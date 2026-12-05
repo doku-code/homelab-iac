@@ -272,7 +272,7 @@ groups:
         expr: 'kube_job_status_failed{namespace="openproject", job_name=~"openproject-seeder-.+"} > 0'
         for: 5m
         labels: {severity: warning}
-        annotations: {summary: "OpenProject's seeder {{ $labels.job_name }} failed: the migrations of the last sync did not complete (docs/guides/openproject.md)"}
+        annotations: {summary: "OpenProject's seeder {{ $labels.job_name }} failed: the migrations of the last sync did not complete (docs/guides/openproject.md, recovering from a failed seeder). Clears by itself when the Job is deleted a day later, whether or not anything was fixed"}
       - alert: VolumeAlmostFull
         expr: 'kubelet_volume_stats_used_bytes / kubelet_volume_stats_capacity_bytes > 0.85'
         for: 15m

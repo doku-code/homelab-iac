@@ -90,6 +90,8 @@ def pins():
     assert manifests["path"] == "services/openproject" and manifests["directory"] == {"include": "access.yaml"}
     assert app["spec"]["destination"]["namespace"] == NAMESPACE and app["spec"]["project"] == "platform"
     assert app["spec"]["syncPolicy"]["automated"] == {"prune": False, "selfHeal": True}, "nothing is deleted automatically"
+    assert app["spec"]["syncPolicy"]["retry"] == {"limit": 3, "backoff": {"duration": "30s", "factor": 2, "maxDuration": "5m"}}, \
+        "a failed seeder is retried: automated sync never retries the same revision by itself"
     data = values()
     image = data["image"]
     assert (image["registry"], image["repository"]) == ("docker.io", "openproject/openproject")
@@ -219,6 +221,7 @@ def route_and_integrations():
     rules = {r["alert"]: r for g in yaml.safe_load((ROOT / "services/observability/alerts.yml").read_text())["groups"] for r in g["rules"]}
     assert 'deployment="openproject-worker-default"' in rules["OpenProjectWorkerUnavailable"]["expr"]
     assert 'job_name=~"openproject-seeder-.+"' in rules["OpenProjectSeederFailed"]["expr"]
+    assert "whether or not anything was fixed" in rules["OpenProjectSeederFailed"]["annotations"]["summary"], "the Job's time-to-live ends it"
     # ADR-017's exception is recorded where the Authentik test reads it.
     assert re.search(r'^    "openproject": \("docs/guides/openproject\.md", "services/openproject",', (ROOT / "tests/authentik.py").read_text(), re.M)
 
@@ -397,7 +400,8 @@ def check_rendered(docs):
 
 def documentation():
     guide = (ROOT / "docs/guides/openproject.md").read_text()
-    for section in ("## Sign-in: local accounts only (exception to ADR-017)", "## Live checklist", "## Rollback", "## Backup", "## Resources"):
+    for section in ("## Sign-in: local accounts only (exception to ADR-017)", "## Live checklist", "## Rollback", "## Backup", "## Resources",
+                    "## Recovering from a failed seeder"):
         assert section in guide, section
     for step in ("openproject-secrets-init", "postgresql-configure", "garage-buckets-apply", "openproject-deploy", "/mcp", "401"):
         assert step in guide, step

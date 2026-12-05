@@ -179,6 +179,35 @@ Scope only; the mechanism is TASK-070's, nothing is scheduled yet:
 
 Memcached and the temporary volumes hold nothing to back up.
 
+## Recovering from a failed seeder
+
+The seeder Job (`openproject-seeder-1`) runs the migrations and the seed at **every** sync, as an Argo CD Sync hook
+recreated each time (`BeforeHookCreation`). Its pod is retried by Kubernetes (default `backoffLimit` 6); when the Job
+fails, the sync fails. Automated sync never retries the same revision by itself, so the application has
+`syncPolicy.retry` (3 attempts, backoff 30 s doubling up to 5 min).
+
+While migrations run, the web and worker pods of the new revision wait in their `wait-for-db` init container, which
+waits for the database **and** for pending migrations (`docker/prod/wait_for_db.rb` at v18.0.1:
+`OpenProject::Database.check_all_pending_migrations!` every 4 s, up to `WAIT_FOR_DB_TIMEOUT_SECONDS`, default 120 s);
+after the timeout the init container fails and Kubernetes restarts it with backoff until the migrations are done. With
+`replicaCount: 1` and the Recreate strategy the old web pod is already gone: OpenProject is unavailable during the
+migration.
+
+After the retries are spent (alert `OpenProjectSeederFailed`, or `make openproject-status` showing the application
+`OutOfSync`/`Degraded`):
+
+1. Read why: `kubectl --context doku-lab -n openproject logs job/openproject-seeder-1 --all-containers` and
+   `kubectl --context doku-lab -n argocd get application openproject -o jsonpath='{.status.operationState.message}'`.
+   Typical causes: the database unreachable or the role's password not matching (`openproject-database`), a missing
+   extension (step 4 of the checklist), a migration error of the new release.
+2. Fix the cause (a Secret, the database, or revert the commit that moved the pin: see [Rollback](#rollback)).
+3. Sync again: `kubectl --context doku-lab -n argocd patch application openproject --type merge -p
+   '{"operation":{"sync":{"revision":"HEAD"}}}'` (or *Sync* in Argo CD's interface). The hook Job is recreated.
+
+The alert clears by itself when Kubernetes deletes the failed Job, a day after it finished
+(`ttlSecondsAfterFinished: 86400`), **whether or not anything was fixed**: check the application's state, not the
+alert.
+
 ## Rollback
 
 - **Before data matters**: delete the Argo CD application (`kubectl --context doku-lab -n argocd delete application

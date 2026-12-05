@@ -115,6 +115,11 @@ attachments on Garage and every secret from Phase. Implementation and live check
   chart's own Secrets (`-core`, `-s3`, `-memcached`, `-environment`) through `envFrom`, and those are applied only in
   the Sync phase, so a PreSync hook would wait for them on the first install. — [inferred] from the templates and
   Argo CD's phase order; first install [unverified] (open chart issue #201 about web's wait on a fresh database).
+- The web, worker and cron pods' init container `wait-for-db` runs `docker/prod/wait_for_db.rb`: every 4 s
+  `OpenProject::Database.check_all_pending_migrations!`, i.e. it waits for the database **and** for no pending
+  migration, within `Timeout::timeout(WAIT_FOR_DB_TIMEOUT_SECONDS || 120)`; on timeout the container fails (Kubernetes
+  restarts it). https://github.com/opf/openproject/blob/v18.0.1/docker/prod/wait_for_db.rb — [verified: source], read
+  2026-12-05. Argo CD's ordering of the hook and the Deployments at an upgrade, and the retry: [unverified].
 
 ## PostgreSQL
 
