@@ -322,7 +322,8 @@ def _item(record: dict, project: str) -> dict:
             "priority": record.get("priority") or "none", "external_source": record.get("external_source"),
             "external_id": record.get("external_id"), "archived": bool(record.get("archived_at")),
             "labels": list(record.get("labels") or ()), "created_at": str(record.get("created_at") or ""),
-            "created_by": str(record.get("created_by") or "")}
+            "created_by": str(record.get("created_by") or ""),
+            "description_html": record.get("description_html") or ""}
 
 
 def work_items(session: Session) -> list[dict]:

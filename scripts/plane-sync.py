@@ -74,6 +74,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 _spec = importlib.util.spec_from_file_location("program_board", Path(__file__).resolve().parent / "program-board.py")
 program_board = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(program_board)
+import plane_content  # noqa: E402
 import plane_lock  # noqa: E402
 import plane_projects  # noqa: E402
 
@@ -244,8 +245,82 @@ def milestone_ids(task: dict) -> list[str]:
     return sorted(set(map(str, ids)))
 
 
+# The rendering inputs of each task of the last build (external id → keyword arguments of plane_content.render):
+# the reconciliation renders a description again at the commit Plane already shows (settle_descriptions).
+RENDER_INPUTS: dict[str, dict] = {}
+RENDER_META: dict[str, dict] = {}
+_SHA = re.compile(r"^[0-9a-f]{40}$")
+
+
+def content_digest(markdown: str) -> str:
+    """sha256 (16 hex) of the description body as Plane compares it: doku-plane's rendering of the Markdown, in its
+    canonical form (doku_plane.markdown.to_html, canonical_html). Stored in the item's metadata (`content`)."""
+    import hashlib
+
+    import plane_api
+
+    md = plane_api.sdk().markdown
+    return "sha256:" + hashlib.sha256(md.canonical_html(md.to_html(markdown)).encode()).hexdigest()[:16]
+
+
+def secret_findings(text: str) -> list[tuple[str, int]]:
+    """The harness content scan of a task file (tools/agent-harness: harness.validation.scan_text_for_secrets):
+    [(pattern name, line)]. The installed harness (the venv, the Windmill job's lib), else the vendored copy beside
+    this script; without either nothing is rendered rather than something unscanned (MappingError)."""
+    try:
+        from harness.validation import scan_text_for_secrets
+    except ImportError:
+        vendored = str(ROOT / "tools/agent-harness")
+        if vendored not in sys.path:
+            sys.path.append(vendored)
+        try:
+            from harness.validation import scan_text_for_secrets
+        except ImportError as error:
+            raise MappingError("the harness content scan is not available (install tools/agent-harness)") from error
+    return [(str(name), int(line)) for name, line in scan_text_for_secrets(text)]
+
+
+def doc_index(root: Path) -> dict[str, str]:
+    """Document id → repository path, for the ids a task names (decisions, related documents, dependencies)."""
+    out: dict[str, str] = {}
+    for folder in ("docs", "milestones", "tasks"):
+        for path in sorted((root / folder).rglob("*.md")) if (root / folder).is_dir() else []:
+            try:
+                meta = program_board.frontmatter(path)
+            except Exception:  # noqa: BLE001 - an unreadable document is simply not linkable
+                continue
+            if isinstance(meta, dict) and isinstance(meta.get("id"), str):
+                out.setdefault(meta["id"], path.relative_to(root).as_posix())
+    return out
+
+
+def links_of(config: dict) -> dict:
+    content = config.get("content") or {}
+    return {"forgejo": content.get("forgejo") or plane_content.FORGEJO, "wiki": content.get("wiki") or None}
+
+
+def source_commit(root: Path, given: str | None = None) -> str | None:
+    """The commit the content is rendered from: `given` (--source-commit; the Windmill job reads it from the
+    archive), else the checkout's HEAD when tasks/, milestones/ and docs/ have no uncommitted change; else None
+    (the links point at main)."""
+    if given:
+        if not _SHA.match(given):
+            raise MappingError(f"--source-commit {given!r} is not a 40-hex commit id")
+        return given
+    if not (root / ".git").exists():
+        return None
+    try:
+        head = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True, timeout=30)
+        dirty = subprocess.run(["git", "-C", str(root), "status", "--porcelain", "--", "tasks", "milestones", "docs"],
+                               capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    value = head.stdout.strip()
+    return value if head.returncode == 0 and _SHA.match(value) and dirty.returncode == 0 and not dirty.stdout.strip() else None
+
+
 def item_of(task: dict, path: str, published: set[str], statuses: dict[str, str], modules: dict[str, str],
-            harness_clean: bool) -> dict:
+            harness_clean: bool, render: dict | None = None) -> dict:
     prog = task["program"]
     priority = task.get("priority")
     if priority not in PRIORITIES:
@@ -264,8 +339,14 @@ def item_of(task: dict, path: str, published: set[str], statuses: dict[str, str]
     if unknown:
         raise MappingError(f"milestone {unknown[0]} has no file milestones/{unknown[0]}-*.md")
     summary = str(task.get("summary") or "").strip()
-    description = (f"{summary}\n\n" if summary else "") + f"Task file: [{path}]({TASK_URL}{path})"
     metadata = {key: _value(prog.get(key, METADATA_DEFAULTS.get(key, ""))) for key in METADATA_KEYS}
+    if render is None:  # the short form (a summary and the link): only when no body is given
+        description = (f"{summary}\n\n" if summary else "") + f"Task file: [{path}]({TASK_URL}{path})"
+    else:
+        description = plane_content.render(task, **render)
+        RENDER_INPUTS[task["id"]], RENDER_META[task["id"]] = render, task
+        metadata["source"] = f"{path} @ {render['commit'] or 'main'}"
+        metadata["content"] = content_digest(description)
     state = state_of(task, statuses)
     return {
         "external_id": task["id"],
@@ -307,9 +388,13 @@ def module_specs(root: Path) -> tuple[list[dict], dict[str, str], list[str]]:
     return specs, names, errors
 
 
-def build(root: Path, harness_clean: bool = False, config: dict | None = None) -> tuple[dict, list[str]]:
+def build(root: Path, harness_clean: bool = False, config: dict | None = None, commit: str | None = None,
+          full: bool = True) -> tuple[dict, list[str]]:
     """The desired document for root and the errors found (meaningful only without errors). An item promoted
-    from Plane carries `plane` (PROJECT-n): its project is checked against the projects configuration."""
+    from Plane carries `plane` (PROJECT-n): its project is checked against the projects configuration. `full`: the
+    description is the whole task (plane_content.render) at `commit`; otherwise the short form."""
+    RENDER_INPUTS.clear()
+    RENDER_META.clear()
     modules, module_names, errors = module_specs(root)
     if config is None:
         try:
@@ -350,9 +435,18 @@ def build(root: Path, harness_clean: bool = False, config: dict | None = None) -
             checked.append((meta, path))
     published = {meta["id"] for meta, _ in tasks}
     items = []
+    docs = doc_index(root) if full and checked else {}
+    links = links_of(config)
     for meta, path in sorted(checked, key=lambda t: task_number(t[0]["id"])):
         try:
-            item = item_of(meta, path, published, statuses, module_names, harness_clean)
+            render = None
+            if full:
+                text = (root / path).read_text(encoding="utf-8")
+                end = text.find("\n---", 4) if text.startswith("---\n") else -1
+                body = text[end + 4:] if end != -1 else text
+                render = {"body": body, "path": path, "links": links, "commit": commit, "docs": docs,
+                          "flagged": secret_findings(text) or None}
+            item = item_of(meta, path, published, statuses, module_names, harness_clean, render)
             item["project"] = plane_projects.task_projects(meta, config)[0]
             if meta.get("plane"):
                 item["plane"] = meta["plane"]
@@ -557,6 +651,81 @@ def setup_projects(session, config: dict, *, apply: bool) -> tuple[dict, dict, l
 
 FINISHED = (DONE, CANCELLED)
 
+_META_SPLIT = "<h3>Metadata</h3>"
+_STORED = re.compile(r"<strong>content</strong>: (sha256:[0-9a-f]{16})")
+_STORED_COMMIT = re.compile(r"<strong>source</strong>: \S+ @ ([0-9a-f]{40})")
+
+
+def live_description(html_text: str) -> dict:
+    """What a work item's description says about itself: {body: digest of the body as Plane holds it now, stored:
+    the content digest the sync wrote (None: written before TASK-087, or removed by a person), commit: the commit
+    it was rendered from (None: main or unknown)}. Compared in doku-plane's canonical form (tags, href, text)."""
+    import hashlib
+
+    import plane_api
+
+    canon = plane_api.sdk().markdown.canonical_html(html_text or "")
+    cut = canon.rfind(_META_SPLIT)
+    body, meta = (canon[:cut], canon[cut:]) if cut != -1 else (canon, "")
+    stored, commit = _STORED.search(meta), _STORED_COMMIT.search(meta)
+    return {"body": "sha256:" + hashlib.sha256(body.encode()).hexdigest()[:16], "stored": stored.group(1) if stored else None,
+            "commit": commit.group(1) if commit else None}
+
+
+def legacy_digest(item: dict) -> str:
+    """The content digest of the description as written before TASK-087 (the summary and the task-file link)."""
+    inputs = RENDER_INPUTS.get(item["external_id"]) or {}
+    path = inputs.get("path") or ""
+    summary = str((RENDER_META.get(item["external_id"]) or {}).get("summary") or "").strip()
+    return content_digest((f"{summary}\n\n" if summary else "") + f"Task file: [{path}]({TASK_URL}{path})")
+
+
+def rerender(item: dict, commit: str | None) -> None:
+    """The item's description and metadata rendered at `commit` (the same content, other links)."""
+    inputs = {**RENDER_INPUTS[item["external_id"]], "commit": commit}
+    item["description"] = plane_content.render(RENDER_META[item["external_id"]], **inputs)
+    item["metadata"] = {**item["metadata"], "source": f"{inputs['path']} @ {commit or 'main'}",
+                        "content": content_digest(item["description"])}
+
+
+def settle_descriptions(part: dict, live: dict[str, dict], ownership: str, take: set[str], commit: str | None) -> dict:
+    """Before the reconciliation of one project: each existing item's description against what Plane holds.
+
+    - unchanged content (the digest Plane holds matches the content rendered at the commit Plane shows): the
+      description is rendered at that commit, so nothing is written (no rewrite for a commit that changed nothing);
+    - changed content in Git, Plane's body untouched: rendered at the current commit and written;
+    - a person edited the description in Plane (its body no longer matches the digest the sync wrote): under
+      `plane` ownership the item is held out of this run (drift description_edited; `--take-description TASK`
+      writes Git's version); under `git` Git's version is written and the overwrite reported.
+
+    Returns {report: [{external_id, status}], drift: [...]}; `part` is changed in place."""
+    report, drift, kept = [], [], []
+    for item in part["items"]:
+        tid = item["external_id"]
+        here = live.get(tid)
+        if here is None or tid not in RENDER_INPUTS:
+            kept.append(item)
+            report.append({"external_id": tid, "status": "new" if here is None else "short form"})
+            continue
+        state = live_description(here.get("description_html") or "")
+        edited = state["body"] != (state["stored"] or legacy_digest(item))
+        if edited and tid not in take:
+            if ownership == "plane":
+                drift.append({"kind": "description_edited", "external_id": tid, "held": True,
+                              "fix": f"keep Plane's text (nothing to do), or write Git's: --take-description {tid}"})
+                report.append({"external_id": tid, "status": "held: edited in Plane"})
+                continue  # held whole: nothing of this item is written in this run
+            drift.append({"kind": "description_overwritten", "external_id": tid, "note": "edited in Plane; Git owns it"})
+        if not edited and state["commit"] != commit:
+            rerender(item, state["commit"])
+            if item["metadata"]["content"] != state["stored"]:
+                rerender(item, commit)  # the content changed: rendered from the current commit
+        status = "unchanged" if (not edited and item["metadata"]["content"] == state["stored"]) else "rendered"
+        report.append({"external_id": tid, "status": status if not edited else "taken from Git" if tid in take else status})
+        kept.append(item)
+    part["items"] = kept
+    return {"report": report, "drift": drift}
+
 
 def locations(boards: dict[str, list[dict]], document: dict) -> tuple[dict[str, str], list[dict], list[dict]]:
     """Where each item is against where it belongs. (stay, awaiting, kept): `stay` maps an item that exists only
@@ -652,7 +821,11 @@ def prepare(args, what: str):
             return errors_out([refusal], "nothing sent to Plane")
     clean, line = harness_check(args.root)
     print(f"plane-sync: harness check {'clean' if clean else 'NOT clean'} ({line})", file=sys.stderr)
-    document, errors = build(args.root, clean)
+    try:
+        args.commit = source_commit(args.root, getattr(args, "source_commit", None))
+    except MappingError as error:
+        return errors_out([str(error)], "nothing sent to Plane")
+    document, errors = build(args.root, clean, commit=args.commit)
     if errors:
         return errors_out(errors, "nothing sent to Plane")
     if args.ownership == "plane" and not clean:
@@ -673,6 +846,9 @@ def arguments(prog: str, description: str) -> argparse.ArgumentParser:
     ap.add_argument("--source", default=SOURCE)
     ap.add_argument("--root", type=Path, default=ROOT)
     ap.add_argument("--report", type=Path, help="also write the result JSON here")
+    ap.add_argument("--source-commit", help="the commit tasks/ was read at (default: the checkout's clean HEAD)")
+    ap.add_argument("--take-description", action="append", default=[], metavar="TASK",
+                    help="under plane ownership: write Git's description over a person's edit of this task's item")
     return ap
 
 
@@ -686,7 +862,8 @@ def main_reconcile(argv: list[str]) -> int:
     rules, clean, document, config = ready
     result = {"projects": {}, "members": [], "states": {}, "labels": {}, "adopted": [], "summary": {}, "operations": [],
               "drift": [], "conflicts": [], "failed": [], "awaiting_migration": [], "kept_completed": [],
-              "retired_here": [], "waiting_for_project": [], "cross_project": []}
+              "retired_here": [], "waiting_for_project": [], "cross_project": [], "descriptions": [], "not_rendered": [
+                  i["external_id"] for i in document["items"] if plane_content.NOT_RENDERED in i["description"]]}
     boards: dict[str, list[dict]] = {}
     held = contextlib.ExitStack()
     try:
@@ -709,6 +886,11 @@ def main_reconcile(argv: list[str]) -> int:
                 if part["items"]:
                     result["waiting_for_project"].append({"project": project, "items": len(part["items"])})
                 continue
+            live = {i["external_id"]: i for i in plane_api.work_items(here)
+                    if i.get("external_source") == args.source and i.get("external_id")}
+            settled = settle_descriptions(part, live, args.ownership, set(args.take_description), args.commit)
+            result["descriptions"] += [{**s, "project": project} for s in settled["report"]]
+            result["drift"] += [{**d, "project": project} for d in settled["drift"]]
             done = plane_api.reconcile(here, part, rules, apply=args.apply)
             result["states"][project] = done["states"]
             result["labels"][project] = done["labels"]
@@ -1186,7 +1368,8 @@ def copy_fields(args, here, before: dict, new: dict, move: dict, desired: dict, 
                               priority=priority if priority != new["priority"] else None,
                               add_labels=sorted(set(move["copy"]) - set(new["labels"])),
                               assignees=before["assignees"] or None)
-    found = re.search(r"Task file: \[([^\]]+)\]", desired.get("description") or "")
+    found = re.search(r"^(tasks/\S+\.md) @ ", str((desired.get("metadata") or {}).get("source") or "")) or \
+        re.search(r"Task file: \[([^\]]+)\]", desired.get("description") or "")
     return {"title": desired["title"], "state": state, "priority": priority, "labels": labels,
             "assignees": sorted(before["assignees"]), "modules": desired["modules"],
             "path": found.group(1) if found else "", "exact": exact}

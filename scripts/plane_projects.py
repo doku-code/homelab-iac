@@ -23,7 +23,8 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent
 PATH = ROOT / "services/plane/projects.yaml"
 KEYS = ("program", "projects", "repositories", "worker_projects", "members", "trusted_authors")
-OPTIONAL = ("routing", "adopt")
+OPTIONAL = ("routing", "adopt", "content")
+HTTPS = re.compile(r"^https://[a-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?$")
 ROUTINGS = ("repository", "program")
 KINDS = ("program", "repository", "sandbox")
 IDENTIFIER = re.compile(r"^[A-Z][A-Z0-9]{1,11}$")
@@ -51,6 +52,11 @@ def problems(data) -> list[str]:
     elif isinstance(data.get("projects"), dict):
         out += [f"adopt: {a!r} is not a configured repository project" for a in adopt
                 if (data["projects"].get(a) or {}).get("kind") != "repository"]
+    content = data.get("content", {})
+    if not isinstance(content, dict) or set(content) - {"forgejo", "wiki"}:
+        out.append("content: a mapping with forgejo and wiki (base URLs) only")
+    else:
+        out += [f"content.{k}: {v!r} is not an https URL" for k, v in content.items() if v and not HTTPS.match(str(v))]
     out += [f"{k} is required" for k in KEYS if k not in data]
     if out:
         return out

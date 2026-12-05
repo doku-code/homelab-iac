@@ -62,3 +62,9 @@ members: [operator, automation]
 trusted_authors:
   operator: 6f4dc0f3-97fc-4c7e-9187-c14a013e566a   # the operator's Plane account
   automation: 1d13ce47-f4b7-44e0-96dd-1e76893d8707   # dokulab-automation, enrolled 2026-12-04
+# Work-item content (TASK-087, docs/guides/plane.md "Work-item content"): the base URLs of the links a description
+# carries. forgejo: the repository (the source link at the commit the content was rendered from); wiki: the Wiki.js
+# portal (scripts/wiki-export.py's page_path rule); a description never depends on the wiki being up.
+content:
+  forgejo: https://git.doku-lab.net/Homelab/homelab-iac
+  wiki: https://wiki.doku-lab.net
