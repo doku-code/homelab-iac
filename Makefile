@@ -2160,9 +2160,13 @@ plane-secrets-init:
 	scripts/ensure-secrets.py /postgresql PG_APP_PLANE_PASSWORD
 	scripts/ensure-secrets.py /plane PLANE_SECRET_KEY PLANE_LIVE_SERVER_SECRET_KEY PLANE_MINIO_ROOT_PASSWORD PLANE_RABBITMQ_PASSWORD
 
-# Writes the five Secrets the chart is told to use (services/plane/values.yaml, external_secrets) from the
-# environment only; nothing is printed. The database URL is assembled here: role and database `plane` on the
-# shared PostgreSQL, encrypted (sslmode=require).
+# Writes the five Secrets the chart is told to use (services/plane/values.yaml, external_secrets) and plane-minio
+# (what the bundled MinIO and its bucket Job read: patches/minio.yaml, patches/bucket-job.yaml) from the environment
+# only; nothing is printed. The database URL is assembled here: role and database `plane` on the shared
+# PostgreSQL, encrypted (sslmode=require). plane-doc-store points Plane at the store that
+# services/plane/object-store.yaml selects (TASK-071); with garage it also needs PLANE_UPLOADS_ACCESS_KEY_ID and
+# PLANE_UPLOADS_SECRET_ACCESS_KEY (/plane, written by garage-buckets-apply). api, worker and beat-worker read it
+# when they start: restart them after a change of store (docs/guides/plane.md "Object storage").
 #   scripts/secrets.py run /plane /postgresql -- make plane-secrets PLANE_SECRETS_APPROVED=yes
 plane-secrets:
 	@test "$(PLANE_SECRETS_APPROVED)" = yes || (echo "Approve writing the Plane Secrets with PLANE_SECRETS_APPROVED=yes" >&2; exit 1)
@@ -2171,6 +2175,7 @@ plane-secrets:
 	  [[ "$${!v}" =~ $$safe ]] || { echo "$$v goes into a URL: letters, digits and . _ ~ - only (plane-secrets-init generates such values)" >&2; exit 1; }; done
 	@kubectl --context doku-lab create namespace plane --dry-run=client -o yaml | kubectl --context doku-lab apply -f - >/dev/null
 	@set -euo pipefail; k="kubectl --context doku-lab -n plane"; \
+	  minio="$$($(PLANE_OBJECTS) secret-env plane-minio)"; doc_store="$$($(PLANE_OBJECTS) secret-env plane-doc-store)"; \
 	  $$k create secret generic plane-app-keys --dry-run=client -o yaml \
 	    --from-env-file=<(printf 'SECRET_KEY=%s\nLIVE_SERVER_SECRET_KEY=%s\n' "$$PLANE_SECRET_KEY" "$$PLANE_LIVE_SERVER_SECRET_KEY") \
 	    | $$k apply -f - >/dev/null; \
@@ -2181,14 +2186,14 @@ plane-secrets:
 	  $$k create secret generic plane-live-env --dry-run=client -o yaml \
 	    --from-env-file=<(printf 'REDIS_URL=$(PLANE_REDIS_URL)\n') \
 	    | $$k apply -f - >/dev/null; \
-	  $$k create secret generic plane-doc-store --dry-run=client -o yaml \
-	    --from-env-file=<(printf 'FILE_SIZE_LIMIT=20971520\nAWS_S3_BUCKET_NAME=uploads\nUSE_MINIO=1\nMINIO_ROOT_USER=plane\nMINIO_ROOT_PASSWORD=%s\nAWS_ACCESS_KEY_ID=plane\nAWS_SECRET_ACCESS_KEY=%s\nAWS_S3_ENDPOINT_URL=http://plane-minio:9000\n' \
-	      "$$PLANE_MINIO_ROOT_PASSWORD" "$$PLANE_MINIO_ROOT_PASSWORD") \
+	  $$k create secret generic plane-minio --dry-run=client -o yaml --from-env-file=<(printf '%s\n' "$$minio") \
+	    | $$k apply -f - >/dev/null; \
+	  $$k create secret generic plane-doc-store --dry-run=client -o yaml --from-env-file=<(printf '%s\n' "$$doc_store") \
 	    | $$k apply -f - >/dev/null; \
 	  $$k create secret generic plane-rabbitmq --dry-run=client -o yaml \
 	    --from-env-file=<(printf 'RABBITMQ_DEFAULT_USER=plane\nRABBITMQ_DEFAULT_PASS=%s\n' "$$PLANE_RABBITMQ_PASSWORD") \
 	    | $$k apply -f - >/dev/null; \
-	  echo "secrets plane-app-keys plane-app-env plane-live-env plane-doc-store plane-rabbitmq applied"
+	  echo "secrets plane-app-keys plane-app-env plane-live-env plane-minio plane-doc-store plane-rabbitmq applied; Plane's object store: $$($(PLANE_OBJECTS) store)"
 
 # Writes the Secrets, then hands Plane to Argo CD and waits until it is in sync and healthy. The database and its
 # role must exist first (`make postgresql-configure` with PG_APP_PLANE_PASSWORD in the environment).
@@ -2198,6 +2203,42 @@ plane-deploy:
 	@$(MAKE) --no-print-directory plane-secrets PLANE_SECRETS_APPROVED=yes
 	kubectl --context doku-lab apply -f services/argocd/apps/plane.yaml
 	$(call ARGOCD_WAIT,plane)
+
+# Plane's attachments between the bundled MinIO and Garage (TASK-071, docs/guides/plane.md "Object storage"):
+# scripts/plane-objects.py with the two stores of services/plane/object-store.yaml. The source is only read (GET and
+# HEAD); nothing is deleted on either side; copy skips what is already identical (size and SHA-256), so it resumes;
+# verify reads both sides and compares size, SHA-256 and Content-Type, exit 1 on any difference. copy and verify
+# write a report under .local/plane-objects/ (mode 0600). MinIO is reached through a port-forward:
+#   kubectl --context doku-lab -n plane port-forward svc/plane-minio 9000         (in another shell)
+#   scripts/secrets.py run /plane -- make plane-objects-plan
+#   scripts/secrets.py run /plane -- make plane-objects-copy PLANE_OBJECTS_APPROVED=yes
+#   scripts/secrets.py run /plane -- make plane-objects-verify
+#   scripts/secrets.py run /plane -- make plane-objects-cors-plan
+#   scripts/secrets.py run /plane -- make plane-objects-cors PLANE_OBJECTS_CORS_APPROVED=yes
+# The rollback's direction: PLANE_OBJECTS_DIRECTION=to-minio (Garage is then the source, only read).
+PLANE_OBJECTS := $(VENV)/bin/python scripts/plane-objects.py
+PLANE_OBJECTS_DIRECTION := to-garage
+.PHONY: plane-objects-check plane-objects-plan plane-objects-copy plane-objects-verify plane-objects-cors-plan plane-objects-cors
+
+plane-objects-check:
+	$(VENV)/bin/python tests/plane-objects.py
+
+plane-objects-plan:
+	@$(PLANE_OBJECTS) plan --direction "$(PLANE_OBJECTS_DIRECTION)"; rc=$$?; test $$rc -eq 0 -o $$rc -eq 2
+
+plane-objects-copy:
+	@test "$(PLANE_OBJECTS_APPROVED)" = yes || (echo "Read 'make plane-objects-plan' first, then approve the copy with PLANE_OBJECTS_APPROVED=yes" >&2; exit 1)
+	@PLANE_OBJECTS_APPROVED=yes $(PLANE_OBJECTS) copy --direction "$(PLANE_OBJECTS_DIRECTION)"
+
+plane-objects-verify:
+	@$(PLANE_OBJECTS) verify --direction "$(PLANE_OBJECTS_DIRECTION)"
+
+plane-objects-cors-plan:
+	@$(PLANE_OBJECTS) cors-plan; rc=$$?; test $$rc -eq 0 -o $$rc -eq 2
+
+plane-objects-cors:
+	@test "$(PLANE_OBJECTS_CORS_APPROVED)" = yes || (echo "Read 'make plane-objects-cors-plan' first, then approve with PLANE_OBJECTS_CORS_APPROVED=yes" >&2; exit 1)
+	@PLANE_OBJECTS_CORS_APPROVED=yes $(PLANE_OBJECTS) cors
 
 # ─────────────────────────────────────────────
 # NetBox (M013, ADR-016): inventory and IPAM on k3s (services/netbox), official chart, shared PostgreSQL.

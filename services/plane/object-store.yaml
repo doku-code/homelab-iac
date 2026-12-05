@@ -1,0 +1,43 @@
+# Where Plane keeps its attachments and uploads (TASK-071, docs/guides/plane.md "Object storage"). Read by
+# scripts/plane-objects.py: `make plane-secrets` writes the Secret plane-doc-store (what api, worker, beat-worker and
+# the migrator read) for the store named by `store`, and always the Secret plane-minio (what the bundled MinIO and its
+# bucket Job read, patches/minio.yaml and patches/bucket-job.yaml), so the bundled store keeps running whichever
+# store Plane uses. The migration targets (`make plane-objects-plan|copy|verify`) read the same two stores.
+# Nothing here is secret: each credential appears only as the name of its variable in the store path /plane.
+#
+# The switch is `store`: minio -> garage, then `make plane-secrets` and a restart of api, worker and beat-worker.
+# Rollback: back to minio, the same two commands, and a reverse copy of what was written to Garage since
+# (PLANE_OBJECTS_DIRECTION=to-minio). Nothing here deletes a store, a bucket, a volume or a key.
+store: minio
+
+stores:
+  # The chart's bundled MinIO (Silo): StatefulSet plane-minio-wl, 10 GiB on nvme-shared (storage-01, ADR-012).
+  # Plane reaches it inside the namespace and serves its files under https://plane.doku-lab.net/uploads (USE_MINIO=1:
+  # presigned URLs use the request's own host). The migration reaches it through
+  # `kubectl --context doku-lab -n plane port-forward svc/plane-minio 9000`.
+  minio:
+    endpoint: http://plane-minio:9000
+    migration_url: http://127.0.0.1:9000
+    region: us-east-1
+    bucket: uploads
+    access_key_id: plane
+    secret_env: PLANE_MINIO_ROOT_PASSWORD
+  # Garage (TASK-068), bucket and key plane-uploads (services/garage/buckets.yaml). USE_MINIO=0: Plane signs
+  # presigned URLs for this endpoint, so the browser uploads to and downloads from https://s3.doku-lab.net (the edge
+  # pair, LAN only) with the bucket's CORS rule below. Path style is what Plane's boto3 sends to a custom endpoint.
+  garage:
+    endpoint: https://s3.doku-lab.net
+    migration_url: https://s3.doku-lab.net
+    region: garage
+    bucket: plane-uploads
+    access_key_env: PLANE_UPLOADS_ACCESS_KEY_ID
+    secret_env: PLANE_UPLOADS_SECRET_ACCESS_KEY
+
+# The CORS rule on the Garage bucket (`make plane-objects-cors`): the browser on Plane's name posts uploads to and
+# reads files from s3.doku-lab.net. Garage answers the preflight itself; only an owner key may put the rule.
+cors:
+  origins: [https://plane.doku-lab.net]
+  methods: [GET, HEAD, POST, PUT]
+  headers: ["*"]
+  expose: [ETag]
+  max_age: 3600

@@ -1,4 +1,8 @@
-# MinIO: attachments and uploads of Plane (backed up: docs/guides/plane.md).
+# MinIO: attachments and uploads of Plane (backed up: docs/guides/plane.md). Its credentials come from its own Secret,
+# plane-minio (`make plane-secrets`), not from plane-doc-store, which tells Plane which store to use
+# (services/plane/object-store.yaml, TASK-071): the bundled store keeps its root account and keeps running whichever
+# store Plane uses, until it is retired by the operator's decision. envFrom has no merge key: this list replaces the
+# chart's.
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -9,6 +13,10 @@ spec:
     spec:
       containers:
         - name: plane-minio
+          envFrom:
+            - secretRef:
+                name: plane-minio
+                optional: false
           resources:
             requests: {cpu: 25m, memory: 128Mi}
             limits: {cpu: 500m, memory: 512Mi}

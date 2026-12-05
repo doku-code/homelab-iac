@@ -24,12 +24,16 @@ VERSION = "v1.5.1"
 DATABASE = "192.168.0.60"
 NAMESPACE = "plane"
 SECRETS = {"plane-app-keys", "plane-app-env", "plane-live-env", "plane-doc-store", "plane-rabbitmq"}
+# Also written by `make plane-secrets`, for the bundled MinIO and its bucket Job only (TASK-071): no value names it.
+MINIO_SECRET = "plane-minio"
 # The chart's public example values: they must never reach the cluster.
 PUBLIC_DEFAULTS = ("60gp0byfz2dvffa45cxl20p1scy9xbpf6d8c5y0geejgkyp1b5", "htbqvBJAgpm9bzvf3r4urJer0ENReatceh")
 SYNTHETIC = {  # shapes of the real values (hexadecimal, from scripts/ensure-secrets.py), not values
     "PLANE_SECRET_KEY": "a1" * 32, "PLANE_LIVE_SERVER_SECRET_KEY": "b2" * 32, "PLANE_MINIO_ROOT_PASSWORD": "c3" * 32,
     "PLANE_RABBITMQ_PASSWORD": "d4" * 32, "PG_APP_PLANE_PASSWORD": "e5" * 32,
 }
+# Plane's Garage key in the shapes garage-buckets.py writes to /plane (TASK-071), not values.
+GARAGE_KEY = {"PLANE_UPLOADS_ACCESS_KEY_ID": "GK" + "f6" * 12, "PLANE_UPLOADS_SECRET_ACCESS_KEY": "a7" * 32}
 sys.dont_write_bytecode = True
 
 
@@ -160,7 +164,16 @@ def rendered():
     for name in statefulsets:
         (container,) = statefulsets[name]["spec"]["template"]["spec"]["containers"]
         referenced |= {e["secretRef"]["name"] for e in container.get("envFrom", []) if "secretRef" in e}
-    assert referenced == SECRETS, referenced ^ SECRETS
+    assert referenced == SECRETS | {MINIO_SECRET}, referenced ^ (SECRETS | {MINIO_SECRET})
+    # TASK-071: the bundled MinIO and its bucket Job read their own Secret only, never plane-doc-store (which points
+    # Plane at the store services/plane/object-store.yaml selects); Plane's workloads never read MinIO's.
+    for workload in (statefulsets["plane-minio-wl"], jobs["plane-minio-bucket-1"]):
+        (container,) = workload["spec"]["template"]["spec"]["containers"]
+        assert container["envFrom"] == [{"secretRef": {"name": MINIO_SECRET, "optional": False}}], workload["metadata"]["name"]
+    for name in ("plane-api-wl", "plane-worker-wl", "plane-beat-worker-wl", "plane-api-migrate-1"):
+        (container,) = (deployments.get(name) or jobs[name])["spec"]["template"]["spec"]["containers"]
+        refs = [e["secretRef"]["name"] for e in container["envFrom"] if "secretRef" in e]
+        assert "plane-doc-store" in refs and MINIO_SECRET not in refs, name
 
     # Volumes: MinIO on the shared NVMe, the transient services on the node.
     classes = {n: s["spec"]["volumeClaimTemplates"][0]["spec"]["storageClassName"] for n, s in statefulsets.items()}
@@ -325,31 +338,69 @@ def make_targets():
     assert "apply -f services/argocd/apps/plane.yaml" in recipe("plane-deploy") and "helm " not in recipe("plane-deploy")
     assert "tests/plane.py" in recipe("plane-check")
 
-    with tempfile.TemporaryDirectory(prefix="plane-kubectl-") as tmp:
-        fake = Path(tmp) / "kubectl"
-        fake.write_text(FAKE_KUBECTL)
-        fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+    def plane_secrets(tmp, extra, config=None):
+        """`make plane-secrets` against the stand-in kubectl: (result, {Secret: data} or None when nothing was applied)."""
         log = Path(tmp) / "applied.jsonl"
-        env = {**os.environ, **SYNTHETIC, "PATH": f"{tmp}:{os.environ['PATH']}", "FAKE_KUBECTL_LOG": str(log)}
-        missing = subprocess.run(["make", "-C", str(ROOT), "--no-print-directory", "plane-secrets", "PLANE_SECRETS_APPROVED=yes"],
-                                 capture_output=True, text=True, env={**env, "PG_APP_PLANE_PASSWORD": ""})
-        assert missing.returncode != 0 and "PG_APP_PLANE_PASSWORD" in missing.stderr and not log.exists()
-        unsafe = subprocess.run(["make", "-C", str(ROOT), "--no-print-directory", "plane-secrets", "PLANE_SECRETS_APPROVED=yes"],
-                                capture_output=True, text=True, env={**env, "PLANE_RABBITMQ_PASSWORD": "a@b/c"})
-        assert unsafe.returncode != 0 and "goes into a URL" in unsafe.stderr and not log.exists()
-        done = subprocess.run(["make", "-C", str(ROOT), "--no-print-directory", "plane-secrets", "PLANE_SECRETS_APPROVED=yes"],
-                              capture_output=True, text=True, env=env)
-        assert done.returncode == 0, done.stderr
-        printed = done.stdout + done.stderr
-        assert not any(v in printed for v in SYNTHETIC.values()), "no value is printed"
+        if log.exists():
+            log.unlink()
+        env = {**os.environ, **SYNTHETIC, "PATH": f"{tmp}:{os.environ['PATH']}", "FAKE_KUBECTL_LOG": str(log), **extra}
+        env.pop("PLANE_OBJECTS_CONFIG", None)
+        if config:
+            env["PLANE_OBJECTS_CONFIG"] = str(config)
+        result = subprocess.run(["make", "-C", str(ROOT), "--no-print-directory", "plane-secrets", "PLANE_SECRETS_APPROVED=yes"],
+                                capture_output=True, text=True, env=env)
+        if not log.exists():
+            return result, None
         applied = [json.loads(line) for line in log.read_text().splitlines()]
         objects = [yaml.safe_load(a["stdin"]) for a in applied]
         assert all(a["args"][:2] == ["--context", "doku-lab"] for a in applied)
         assert all(a["args"][2:4] == ["-n", NAMESPACE] for a in applied[1:]), "the Secrets go to the namespace plane"
         assert objects[0]["kind"] == "Namespace"
-        secrets = {o["metadata"]["name"]: o["stringData"] for o in objects[1:]}
-    assert set(secrets) == SECRETS
+        return result, {o["metadata"]["name"]: o["stringData"] for o in objects[1:]}
+
+    with tempfile.TemporaryDirectory(prefix="plane-kubectl-") as tmp:
+        fake = Path(tmp) / "kubectl"
+        fake.write_text(FAKE_KUBECTL)
+        fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+        missing, applied = plane_secrets(tmp, {"PG_APP_PLANE_PASSWORD": ""})
+        assert missing.returncode != 0 and "PG_APP_PLANE_PASSWORD" in missing.stderr and applied is None
+        unsafe, applied = plane_secrets(tmp, {"PLANE_RABBITMQ_PASSWORD": "a@b/c"})
+        assert unsafe.returncode != 0 and "goes into a URL" in unsafe.stderr and applied is None
+        done, secrets = plane_secrets(tmp, {})
+        assert done.returncode == 0, done.stderr
+        printed = done.stdout + done.stderr
+        assert not any(v in printed for v in SYNTHETIC.values()), "no value is printed"
+        assert "Plane's object store: minio (http://plane-minio:9000, bucket uploads)" in done.stdout, done.stdout
+
+        # The other position of the switch (TASK-071): the committed file with `store: garage`, nothing else changed.
+        committed = (DIR / "object-store.yaml").read_text()
+        assert re.search(r"^store: minio$", committed, re.M), "Git keeps Plane on the bundled MinIO until the lead's switch"
+        switched = Path(tmp) / "object-store.yaml"
+        switched.write_text(re.sub(r"^store: minio$", "store: garage", committed, flags=re.M))
+        without_key, applied = plane_secrets(tmp, {}, switched)
+        assert without_key.returncode != 0 and "PLANE_UPLOADS_ACCESS_KEY_ID" in without_key.stderr and not applied, \
+            "without Plane's Garage key no Secret is applied, not even the others (the namespace may be)"
+        on_garage, garage_secrets = plane_secrets(tmp, GARAGE_KEY, switched)
+        assert on_garage.returncode == 0, on_garage.stderr
+        assert not any(v in on_garage.stdout + on_garage.stderr for v in [*SYNTHETIC.values(), *GARAGE_KEY.values()])
+        assert "Plane's object store: garage (https://s3.doku-lab.net, bucket plane-uploads)" in on_garage.stdout, on_garage.stdout
+    assert set(secrets) == set(garage_secrets) == SECRETS | {MINIO_SECRET}
     s = SYNTHETIC
+    values = yaml.safe_load((DIR / "values.yaml").read_text())
+    # In both positions MinIO keeps its own root account, so the bundled store runs on whichever store Plane uses.
+    minio = {"MINIO_ROOT_USER": "plane", "MINIO_ROOT_PASSWORD": s["PLANE_MINIO_ROOT_PASSWORD"], "AWS_ACCESS_KEY_ID": "plane",
+             "AWS_SECRET_ACCESS_KEY": s["PLANE_MINIO_ROOT_PASSWORD"], "AWS_S3_BUCKET_NAME": "uploads",
+             "AWS_S3_ENDPOINT_URL": "http://plane-minio:9000"}
+    assert secrets[MINIO_SECRET] == garage_secrets[MINIO_SECRET] == minio
+    assert {k: v for k, v in secrets.items() if k != "plane-doc-store"} == {k: v for k, v in garage_secrets.items() if k != "plane-doc-store"}, \
+        "the switch changes plane-doc-store and nothing else"
+    # On Garage: Plane's own key, Garage's endpoint, region and bucket, USE_MINIO=0 (presigned URLs for the endpoint);
+    # no MinIO credential reaches Plane.
+    assert garage_secrets["plane-doc-store"] == {
+        "FILE_SIZE_LIMIT": values["env"]["doc_upload_size_limit"], "AWS_S3_BUCKET_NAME": "plane-uploads", "USE_MINIO": "0",
+        "AWS_ACCESS_KEY_ID": GARAGE_KEY["PLANE_UPLOADS_ACCESS_KEY_ID"], "AWS_SECRET_ACCESS_KEY": GARAGE_KEY["PLANE_UPLOADS_SECRET_ACCESS_KEY"],
+        "AWS_S3_ENDPOINT_URL": "https://s3.doku-lab.net", "AWS_REGION": "garage"}
+    assert secrets["plane-app-keys"] == {"SECRET_KEY": s["PLANE_SECRET_KEY"], "LIVE_SERVER_SECRET_KEY": s["PLANE_LIVE_SERVER_SECRET_KEY"]}
     assert secrets["plane-app-keys"] == {"SECRET_KEY": s["PLANE_SECRET_KEY"], "LIVE_SERVER_SECRET_KEY": s["PLANE_LIVE_SERVER_SECRET_KEY"]}
     app = secrets["plane-app-env"]
     assert app["DATABASE_URL"] == f"postgresql://plane:{s['PG_APP_PLANE_PASSWORD']}@{DATABASE}:5432/plane?sslmode=require", \
@@ -360,7 +411,8 @@ def make_targets():
     store = secrets["plane-doc-store"]
     assert store["USE_MINIO"] == "1" and store["AWS_S3_BUCKET_NAME"] == "uploads" and store["AWS_S3_ENDPOINT_URL"] == "http://plane-minio:9000"
     assert store["MINIO_ROOT_USER"] == store["AWS_ACCESS_KEY_ID"] and store["MINIO_ROOT_PASSWORD"] == store["AWS_SECRET_ACCESS_KEY"] == s["PLANE_MINIO_ROOT_PASSWORD"]
-    values = yaml.safe_load((DIR / "values.yaml").read_text())
+    assert set(store) == {"FILE_SIZE_LIMIT", "AWS_S3_BUCKET_NAME", "USE_MINIO", "MINIO_ROOT_USER", "MINIO_ROOT_PASSWORD",
+                          "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_S3_ENDPOINT_URL"}, "on MinIO: as before TASK-071"
     assert store["FILE_SIZE_LIMIT"] == values["env"]["doc_upload_size_limit"]
 
 
@@ -380,8 +432,8 @@ def main():
           "resources on every container within 2 GiB requested, no Secret and no public default key, every credential by "
           "reference, shared PostgreSQL with sslmode=require, MinIO on nvme-shared, migrator and bucket Jobs as bounded Sync "
           "hooks (BeforeHookCreation), bucket without anonymous access, ingress denied except within the namespace and "
-          "from Traefik on the service ports, LAN-only route on websecure with the wildcard certificate, bare /god-mode and /spaces redirected to the trailing slash, open sign-up off; plane-secrets writes five Secrets "
-          "without printing a value")
+          "from Traefik on the service ports, LAN-only route on websecure with the wildcard certificate, bare /god-mode and /spaces redirected to the trailing slash, open sign-up off; plane-secrets writes six Secrets "
+          "without printing a value, MinIO on its own Secret, plane-doc-store for MinIO or Garage as object-store.yaml selects")
 
 
 if __name__ == "__main__":

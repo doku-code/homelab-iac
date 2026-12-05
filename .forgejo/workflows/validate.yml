@@ -314,6 +314,10 @@ jobs:
       - name: Test the data-service policy (bundled data services are central or listed exceptions) offline
         run: .venv/bin/python tests/data-services.py
 
+      # Offline only: two fake S3 servers on 127.0.0.1 (MinIO and Garage), no call to Plane, MinIO or Garage.
+      - name: Test Plane's object-storage migration tool and its settings offline
+        run: .venv/bin/python tests/plane-objects.py
+
       # make setup-controller installed them from the Forgejo index with --require-hashes; anonymous read, no token.
       - name: Check the hash-pinned DokuLab packages
         run: |
