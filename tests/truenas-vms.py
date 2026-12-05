@@ -24,7 +24,7 @@ vms = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(vms)
 
 ISO = "/mnt/backup-pool/media/template/iso/pbs-installer.iso"
-DISPLAY_SECRET = "synthetic-display-secret"
+DISPLAY_SECRET = "synthetic-display-secret-0123456789"
 
 
 class FakeTrueNAS:
@@ -309,6 +309,38 @@ def serials(documents):
     assert "vm.device.update" not in fake.methods()
 
 
+def ensure_lengths():
+    """ensure-secrets --hex-chars N: N hexadecimal characters (the display password: 32); the default stays 64."""
+    spec = importlib.util.spec_from_file_location("ensure_secrets", ROOT / "scripts/ensure-secrets.py")
+    ensure = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ensure)
+    stored = []
+
+    class Result:
+        returncode, stdout, stderr = 0, "", ""
+
+    def fake_run(argv, **kwargs):
+        if "set" in argv:
+            stored.append(kwargs["input"])
+        return Result()
+
+    real_run = subprocess.run  # the module's subprocess is this process's: put it back afterwards
+    ensure.subprocess.run = fake_run
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            ensure.main(["--hex-chars", "32", "/truenas", "TRUENAS_VM_DISPLAY_PASSWORD_PBS"])
+            ensure.main(["/demo", "OTHER"])
+        refusals = [quiet(ensure.main, bad) for bad in (["--hex-chars", "70", "/x", "K"], ["--hex-chars", "31", "/x", "K"],
+                                                         ["--hex-chars", "8", "/x", "K"], ["--hex-chars"])]
+    finally:
+        subprocess.run = real_run
+    assert re.fullmatch(r"TRUENAS_VM_DISPLAY_PASSWORD_PBS=[0-9a-f]{32}\n", stored[0]), "32 characters, under SPICE's 60"
+    assert re.fullmatch(r"OTHER=[0-9a-f]{64}\n", stored[1]), "the default is unchanged"
+    for code, text in refusals:
+        assert code == 2 and "--hex-chars takes an even number from 16 to 64" in text, text
+    assert len(stored) == 2
+
+
 def display_password(documents):
     """TrueNAS 25.10.7 requires a display password: from the environment only, never printed, never in Git."""
     assert vms.display_variable("pbs") == "TRUENAS_VM_DISPLAY_PASSWORD_PBS" and vms.display_variable("a-b.c") == "TRUENAS_VM_DISPLAY_PASSWORD_A_B_C"
@@ -345,9 +377,21 @@ def display_password(documents):
     next(d for d in document["devices"] if d["dtype"] == "DISPLAY")["password"] = "x"
     code, text = quiet(vms.validate, "pbs", document)
     assert code == 1 and "unknown keys for DISPLAY: password" in text
-    # make pbs-secrets creates it in /pbs when it is missing and keeps an existing one (ensure-secrets).
+    # SPICE caps a ticket at 60 characters: a value outside 16 to 60 is refused, naming the variable, never the value.
+    for bad in ("x" * 61, "y" * 64, "z" * 15):
+        os.environ["TRUENAS_VM_DISPLAY_PASSWORD_PBS"] = bad
+        fake = FakeTrueNAS()
+        code, text = quiet(vms.apply, fake, documents)
+        assert code == 1 and "TRUENAS_VM_DISPLAY_PASSWORD_PBS must have 16 to 60 characters" in text and bad not in text
+        assert not fake.methods() & {"vm.create", "vm.device.create"}
+    for good in ("a" * 16, "b" * 32, "c" * 60):
+        os.environ["TRUENAS_VM_DISPLAY_PASSWORD_PBS"] = good
+        assert vms.display_password("pbs") == (good, None)
+    os.environ["TRUENAS_VM_DISPLAY_PASSWORD_PBS"] = DISPLAY_SECRET
+    # make pbs-secrets creates it in /pbs when it is missing and keeps an existing one (ensure-secrets), 32 characters.
     recipe = re.search(r"^pbs-secrets:.*?(?=^\S)", (ROOT / "Makefile").read_text(), re.M | re.S).group(0)
-    assert "scripts/ensure-secrets.py /pbs PBS_ROOT_PASSWORD TRUENAS_VM_DISPLAY_PASSWORD_PBS" in recipe
+    assert "scripts/ensure-secrets.py --hex-chars 32 /pbs TRUENAS_VM_DISPLAY_PASSWORD_PBS" in recipe
+    ensure_lengths()
 
 
 def libvirt_first_use(documents):

@@ -2108,7 +2108,8 @@ pbs-check:
 # replaces a value, never prints one.
 pbs-secrets:
 	@test "$(PBS_SECRETS_APPROVED)" = yes || (echo "Approve the creation of the missing PBS secrets with PBS_SECRETS_APPROVED=yes" >&2; exit 1)
-	scripts/ensure-secrets.py /pbs PBS_ROOT_PASSWORD TRUENAS_VM_DISPLAY_PASSWORD_PBS
+	scripts/ensure-secrets.py /pbs PBS_ROOT_PASSWORD
+	scripts/ensure-secrets.py --hex-chars 32 /pbs TRUENAS_VM_DISPLAY_PASSWORD_PBS
 	@# /pbs is not empty now (the password): exit 10 from the inner shell means "no key", any other failure is the store's.
 	@set -euo pipefail; umask 077; rc=0; \
 	scripts/secrets.py run /pbs -- sh -c 'test -n "$${PBS_ROOT_SSH_PUBLIC_KEY:-}" || exit 10' || rc=$$?; \
