@@ -460,47 +460,71 @@ def read_from(path, offset):
     return data[:end].decode("utf-8", "replace").splitlines(), offset + end
 
 
-def first_line(path):
-    """A fingerprint of a file's first complete line ("" when it has none yet): what tells the same log from one that
-    was truncated and written again past the old offset."""
+def last_line_at(path, offset):
+    """The last complete line that ends at offset (at most 4 KiB of it), as (length, digest); (0, "") at offset 0.
+    It is what tells the same log from one truncated and written again past the old offset: pgBackRest starts every
+    process's section of a log with the same banner (src/common/log.c LOG_BANNER, "-------------------PROCESS
+    START-------------------"), so a first line tells nothing, while a line that ends at the offset carries a
+    millisecond timestamp."""
+    if offset <= 0:
+        return 0, ""
     with open(path, "rb") as handle:
-        head = handle.readline(4096)
-    return hashlib.sha256(head).hexdigest() if head.endswith(b"\n") else ""
+        handle.seek(max(0, offset - 4097))
+        data = handle.read(offset - max(0, offset - 4097))
+    line = data[data.rfind(b"\n", 0, len(data) - 1) + 1:]
+    return len(line), hashlib.sha256(line).hexdigest()
+
+
+def holds_at(path, size, seen):
+    """Whether the file still holds, just before the stored offset, the line the last run read last."""
+    if size < seen["offset"]:
+        return False
+    if "tail" not in seen:  # a position written before the fingerprint: the size alone decides
+        return True
+    length = seen["tail_length"]
+    if not length:
+        return True
+    with open(path, "rb") as handle:
+        handle.seek(seen["offset"] - length)
+        return hashlib.sha256(handle.read(length)).hexdigest() == seen["tail"]
 
 
 def new_log_lines(path, positions):
     """The lines a log gained since the last run, each once. pgbackrest's own logrotate file (Debian package
     2.60.1-1.pgdg13+1, /etc/logrotate.d/pgbackrest) rotates weekly with copytruncate and delaycompress: the content
     is copied to <log>.1 and the log truncated in place (same inode). So a log is the same one only with the same inode
-    and the same first line (fingerprint) and at least the old offset; otherwise its unread tail is read from <log>.1
-    (when that has the same first line and reaches the old offset) and the log itself from its start. A missing log
-    keeps its position; a log seen for the first time is read from the end of its last complete line (what happened
-    before the metrics existed is not counted). Never from the middle of a line. copytruncate itself can lose what is
-    written between its copy and its truncation (logrotate(8))."""
+    and, just before the old offset, the same last line read (its length and digest); otherwise its unread tail is read
+    from <log>.1 (when that holds the same line there) and the log itself from its start. A missing log keeps its
+    position; a log seen for the first time is read from the end of its last complete line (what happened before the
+    metrics existed is not counted). Never from the middle of a line. copytruncate itself can lose what is written
+    between its copy and its truncation (logrotate(8))."""
     key = os.path.basename(path)
     try:
         current = os.stat(path)
     except FileNotFoundError:
         return []
+
+    def remember(end):
+        length, digest = last_line_at(path, end)
+        positions[key] = {"inode": current.st_ino, "offset": end, "tail_length": length, "tail": digest}
+
     seen = positions.get(key)
     if seen is None:
-        _, end = read_from(path, 0)
-        positions[key] = {"inode": current.st_ino, "offset": end, "head": first_line(path)}
+        remember(read_from(path, 0)[1])
         return []
-    head = seen.get("head", "")
     lines = []
-    if current.st_ino == seen["inode"] and current.st_size >= seen["offset"] and (not head or first_line(path) == head):
+    if current.st_ino == seen["inode"] and holds_at(path, current.st_size, seen):
         start = seen["offset"]
     else:
         start = 0
         rotated = path + ".1"
         try:
-            if os.stat(rotated).st_size >= seen["offset"] and (not head or first_line(rotated) == head):
+            if holds_at(rotated, os.stat(rotated).st_size, seen):
                 lines += read_from(rotated, seen["offset"])[0]
         except FileNotFoundError:
             pass
     found, end = read_from(path, start)
-    positions[key] = {"inode": current.st_ino, "offset": end, "head": first_line(path)}
+    remember(end)
     return lines + found
 
 

@@ -163,8 +163,9 @@ the repository:
 1. **pgBackRest's own warning.** It reads what `/var/log/pgbackrest/doku-pg-archive-push-async.log` and
    `doku-pg-archive-push.log` gained since its last run for `dropped WAL file '<segment>' because archive queue exceeded
    <size>` (the text of pgBackRest 2.60.1's source; both logs carry it, a segment counts once). Its read position is in
-   `archive-push-log.json` beside the metrics, with the log's inode and a fingerprint of its first line, so a line is
-   counted once. The package's own `/etc/logrotate.d/pgbackrest` (2.60.1-1.pgdg13+1) rotates `/var/log/pgbackrest/*.log`
+   `archive-push-log.json` beside the metrics, with the log's inode and the length and digest of the last line read
+   (not the first line: pgBackRest starts each process's section of a log with the same `PROCESS START` banner), so a
+   line is counted once. The package's own `/etc/logrotate.d/pgbackrest` (2.60.1-1.pgdg13+1) rotates `/var/log/pgbackrest/*.log`
    weekly with `copytruncate` and `delaycompress`: the content is copied to `<log>.1` (uncompressed until the next
    rotation) and the log truncated in place. The script then reads the unread tail from `<log>.1` and the log from its
    start, even when it grew past the old offset before the run. A log missing for a while keeps its position; a log seen

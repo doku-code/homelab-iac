@@ -570,7 +570,9 @@ def test_garage_outage():
         async_log, sync_log = logs / "doku-pg-archive-push-async.log", logs / "doku-pg-archive-push.log"
         old_drop = "2026-12-01 03:00:00.001 P00   WARN: dropped WAL file '000000010000000A00000001' because archive queue exceeded 4GB\n"
         async_log.write_text(old_drop)  # before the metrics existed: not counted
-        sync_log.write_text("2026-12-05 04:00:00.000 P00   INFO: pushed WAL file '000000010000000A000000F0' to the archive asynchronously\n")
+        # pgBackRest starts each process's section of a log file with this banner (src/common/log.c LOG_BANNER).
+        banner = "-------------------PROCESS START-------------------\n"
+        sync_log.write_text(banner + "2026-12-05 04:00:00.000 P00   INFO: pushed WAL file '000000010000000A000000F0' to the archive asynchronously\n")
         fake = FakeCommands(info=INFO)
         fake.data_directory = str(data)
 
@@ -631,13 +633,22 @@ def test_garage_outage():
         code, prom, _ = run(1765112000)
         assert "pgbackrest_archive_dropped_segments 257" in prom, "a log rotated twice loses its tail: documented"
         # copytruncate, as pgbackrest's logrotate file does: what was written since the last run is in .1, the log
-        # truncated in place (same inode) and written again, here past the old offset before the next run.
+        # truncated in place (same inode) and written again, here past the old offset before the next run, starting
+        # with the same banner line as the old one: same inode, same first line, larger than the offset.
+        assert sync_log.read_text().startswith(banner)
+        offset = sync_log.stat().st_size  # where the last run stopped
         drops(sync_log, 400, 2)  # unread yet
         (logs / "doku-pg-archive-push.log.1").write_bytes(sync_log.read_bytes())
+        inode = sync_log.stat().st_ino
         with open(sync_log, "r+") as handle:
             handle.truncate(0)
         with open(sync_log, "a") as handle:
-            handle.write("2026-12-05 12:00:00.000 P00   INFO: archive-push command begin 2.60.1\n" * 400)
+            handle.write(banner)
+            i = 0
+            while handle.tell() <= offset + 200:
+                handle.write(f"2026-12-05 12:{i // 60 % 60:02d}:{i % 60:02d}.{i // 3600:03d} P00   INFO: archive-push command begin 2.60.1\n")
+                i += 1
+        assert sync_log.stat().st_ino == inode and sync_log.stat().st_size > offset
         drops(sync_log, 402, 1)
         code, prom, _ = run(1765113000)
         assert "pgbackrest_archive_dropped_segments 260" in prom, "400, 401 from .1 and 402 from the log, once each"
