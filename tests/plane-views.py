@@ -15,10 +15,15 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import threading
+import types
+import http.client
+import http.cookiejar
+import io
 import urllib.parse
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import urllib.request
+import urllib.response
 from pathlib import Path
+from unittest import mock
 
 import yaml
 
@@ -197,150 +202,162 @@ class FakeWeb:
         self.log: list[tuple[str, str]] = []
         self.seq = 0
 
-    def handler(self):
+    def answer(self, method: str, path: str, headers: dict[str, str], raw: bytes):
+        """One request of Plane's web API: (status, JSON body or None, [(header, value)]); `headers` lower-cased."""
         fake = self
 
-        class Handler(BaseHTTPRequestHandler):
-            def log_message(self, *args):
-                pass
+        def reply(status, body=None, extra=()):
+            return status, body, list(extra)
 
-            def reply(self, status, body=None, headers=()):
-                raw = json.dumps(body).encode() if body is not None else b""
-                self.send_response(status)
-                for k, v in headers:
-                    self.send_header(k, v)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(raw)))
-                self.end_headers()
-                self.wfile.write(raw)
+        def signed_in():
+            return "session-id=s1" in (headers.get("cookie") or "")
 
-            def signed_in(self):
-                return "session-id=s1" in (self.headers.get("Cookie") or "")
-
-            def handle_any(self, method):
-                path = urllib.parse.urlparse(self.path).path
-                length = int(self.headers.get("Content-Length") or 0)
-                raw = self.rfile.read(length) if length else b""
-                fake.log.append((method, path))
-                if path == "/api/instances/":
-                    return self.reply(200, {"config": {}, "instance": {"current_version": f"v{fake.version}"}})
-                if path == "/auth/get-csrf-token/":
-                    return self.reply(200, {"csrf_token": "t0"}, [("Set-Cookie", "csrftoken=t0; Path=/")])
-                if path == "/auth/sign-in/":
-                    form = urllib.parse.parse_qs(raw.decode())
-                    if form.get("csrfmiddlewaretoken") != ["t0"] or self.headers.get("X-CSRFToken") != "t0":
-                        return self.reply(403, {"detail": "CSRF"})
-                    if form.get("password") != [fake.accepted]:
-                        return self.reply(302, None, [("Location", "/?error_code=5005&error_message=AUTHENTICATION_FAILED")])
-                    return self.reply(302, None, [("Location", "/"), ("Set-Cookie", "session-id=s1; Path=/; HttpOnly"),
-                                                  ("Set-Cookie", "csrftoken=t1; Path=/")])
-                if not self.signed_in():
-                    return self.reply(401, {"detail": "not signed in"})
-                if method != "GET" and self.headers.get("X-CSRFToken") != "t1":
-                    return self.reply(403, {"detail": "CSRF rotated token expected"})
-                if path == "/api/users/me/":
-                    return self.reply(200, {"id": ME})
-                rest = path.removeprefix("/api/workspaces/homelab-iac/")
-                if rest == "projects/":
-                    return self.reply(200, [{"id": pid, "identifier": ident, "name": name, "created_by": by}
-                                            for ident, (pid, name, by) in fake.projects.items()])
-                found = re.fullmatch(r"projects/(p-[a-z]+)/(states|issue-labels)/", rest)
-                if found:
-                    if found.group(2) == "states":
-                        names = ["Backlog", "Ready", "Blocked / Waiting for Approval", "Implementation", "Review",
-                                 "Waiting for CI", "Integration / Operational Verification", "Done", "Cancelled"]
-                        return self.reply(200, [{"id": f"{found.group(1)}-s{n}", "name": s} for n, s in enumerate(names)])
-                    return self.reply(200, [{"id": f"{found.group(1)}-agent", "name": "agent:w1", "parent": None},
-                                            {"id": f"{found.group(1)}-ws", "name": "workstream", "parent": None},
-                                            {"id": f"{found.group(1)}-infra", "name": "workstream/Infrastructure", "parent": f"{found.group(1)}-ws"}])
-                body = json.loads(raw) if raw else {}
-                for store, kind in ((fake.views, "views/"), (fake.pages, "pages/")):
-                    for base, rows in store.items():
-                        if rest == base:
-                            if method == "GET":
-                                return self.reply(200, [{k: v for k, v in r.items() if k != "description_html"} for r in rows])
-                            if method == "POST":
-                                fake.seq += 1
-                                row = {**body, "id": f"{kind[0]}{fake.seq}", "owned_by": ME}
-                                rows.append(row)
-                                return self.reply(201, row)
-                        if rest.startswith(base):
-                            tail = rest[len(base):].strip("/").split("/")
-                            row = next((r for r in rows if r["id"] == tail[0]), None)
-                            if row is None:
-                                return self.reply(404, {})
-                            if row["owned_by"] != ME and method != "GET":
-                                return self.reply(403, {"detail": "only the owner"})
-                            if method == "GET":
-                                return self.reply(200, row)
-                            if method == "DELETE" and kind == "views/":
-                                rows.remove(row)
-                                return self.reply(204)
-                            if method == "PATCH" and (kind == "views/" or tail[1:] == ["description"]):
-                                row.update(body)
-                                return self.reply(200, row)
-                return self.reply(404, {"detail": rest})
-
-            def do_GET(self):
-                self.handle_any("GET")
-
-            def do_POST(self):
-                self.handle_any("POST")
-
-            def do_PATCH(self):
-                self.handle_any("PATCH")
-
-            def do_DELETE(self):
-                self.handle_any("DELETE")
-
-        return Handler
+        fake.log.append((method, path))
+        if path == "/api/instances/":
+            return reply(200, {"config": {}, "instance": {"current_version": f"v{fake.version}"}})
+        if path == "/auth/get-csrf-token/":
+            return reply(200, {"csrf_token": "t0"}, [("Set-Cookie", "csrftoken=t0; Path=/")])
+        if path == "/auth/sign-in/":
+            form = urllib.parse.parse_qs(raw.decode())
+            if form.get("csrfmiddlewaretoken") != ["t0"] or headers.get("x-csrftoken") != "t0":
+                return reply(403, {"detail": "CSRF"})
+            if form.get("password") != [fake.accepted]:
+                return reply(302, None, [("Location", "/?error_code=5005&error_message=AUTHENTICATION_FAILED")])
+            return reply(302, None, [("Location", "/"), ("Set-Cookie", "session-id=s1; Path=/; HttpOnly"),
+                                          ("Set-Cookie", "csrftoken=t1; Path=/")])
+        if not signed_in():
+            return reply(401, {"detail": "not signed in"})
+        if method != "GET" and headers.get("x-csrftoken") != "t1":
+            return reply(403, {"detail": "CSRF rotated token expected"})
+        if path == "/api/users/me/":
+            return reply(200, {"id": ME})
+        rest = path.removeprefix("/api/workspaces/homelab-iac/")
+        if rest == "projects/":
+            return reply(200, [{"id": pid, "identifier": ident, "name": name, "created_by": by}
+                                    for ident, (pid, name, by) in fake.projects.items()])
+        found = re.fullmatch(r"projects/(p-[a-z]+)/(states|issue-labels)/", rest)
+        if found:
+            if found.group(2) == "states":
+                names = ["Backlog", "Ready", "Blocked / Waiting for Approval", "Implementation", "Review",
+                         "Waiting for CI", "Integration / Operational Verification", "Done", "Cancelled"]
+                return reply(200, [{"id": f"{found.group(1)}-s{n}", "name": s} for n, s in enumerate(names)])
+            return reply(200, [{"id": f"{found.group(1)}-agent", "name": "agent:w1", "parent": None},
+                                    {"id": f"{found.group(1)}-ws", "name": "workstream", "parent": None},
+                                    {"id": f"{found.group(1)}-infra", "name": "workstream/Infrastructure", "parent": f"{found.group(1)}-ws"}])
+        body = json.loads(raw) if raw else {}
+        for store, kind in ((fake.views, "views/"), (fake.pages, "pages/")):
+            for base, rows in store.items():
+                if rest == base:
+                    if method == "GET":
+                        return reply(200, [{k: v for k, v in r.items() if k != "description_html"} for r in rows])
+                    if method == "POST":
+                        fake.seq += 1
+                        row = {**body, "id": f"{kind[0]}{fake.seq}", "owned_by": ME}
+                        rows.append(row)
+                        return reply(201, row)
+                if rest.startswith(base):
+                    tail = rest[len(base):].strip("/").split("/")
+                    row = next((r for r in rows if r["id"] == tail[0]), None)
+                    if row is None:
+                        return reply(404, {})
+                    if row["owned_by"] != ME and method != "GET":
+                        return reply(403, {"detail": "only the owner"})
+                    if method == "GET":
+                        return reply(200, row)
+                    if method == "DELETE" and kind == "views/":
+                        rows.remove(row)
+                        return reply(204)
+                    if method == "PATCH" and (kind == "views/" or tail[1:] == ["description"]):
+                        row.update(body)
+                        return reply(200, row)
+        return reply(404, {"detail": rest})
 
 
-@contextlib.contextmanager
-def serve(fake):
-    server = ThreadingHTTPServer(("127.0.0.1", 0), fake.handler())
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
-        yield f"http://127.0.0.1:{server.server_address[1]}"
-    finally:
-        server.shutdown()
+class FakeHTTPS(urllib.request.BaseHandler):
+    """The fake web API as a urllib handler: plane_web's real https URL, answered in process (no socket)."""
+    handler_order = 50  # before the proxy and the real HTTPS handler
+
+    def __init__(self, fake: FakeWeb):
+        self.fake = fake
+
+    def https_open(self, request):
+        parts = urllib.parse.urlsplit(request.full_url)
+        assert parts.hostname == "plane.doku-lab.net" and parts.port is None, request.full_url
+        headers = {k.lower(): v for k, v in request.header_items()}
+        status, body, extra = self.fake.answer(request.get_method(), parts.path, headers, request.data or b"")
+        raw = json.dumps(body).encode() if body is not None else b""
+        message = http.client.HTTPMessage()
+        for name, value in extra:
+            message[name] = value  # appended: two Set-Cookie headers stay two
+        message["Content-Type"] = "application/json"
+        message["Content-Length"] = str(len(raw))
+        response = urllib.response.addinfourl(io.BytesIO(raw), message, request.full_url, status)
+        response.msg = http.client.responses.get(status, "")
+        return response
 
 
-def web(url, *args, env=None):
-    environment = {k: v for k, v in os.environ.items() if not k.startswith("PLANE_AUTOMATION")}
-    environment["PLANE_WEB_LOOPBACK_TEST"] = "1"  # the fake listens on http://127.0.0.1
+def web(fake: FakeWeb, *args, env=None):
+    """plane_web.main in process against `fake`, at the production URL (https://plane.doku-lab.net), through the
+    opener plane_web builds (cookies, no redirects) plus FakeHTTPS; PLANE_WEB_LOOPBACK_TEST is not set."""
+    environment = {k: v for k, v in os.environ.items() if not k.startswith(("PLANE_AUTOMATION", "PLANE_WEB_LOOPBACK"))}
     environment.update(env if env is not None else {"PLANE_AUTOMATION_EMAIL": "automation@example.invalid",
                                                      "PLANE_AUTOMATION_PASSWORD": SIGN_IN})
-    result = subprocess.run([sys.executable, str(ROOT / "scripts/plane_web.py"), *args, "--url", url], capture_output=True,
-                            text=True, env=environment, timeout=120)
-    return result, (json.loads(result.stdout) if result.returncode == 0 else None)
+    # Web reads its session from its own jar (Web.jar); the opener's cookie processor gets that same jar.
+    jar = http.cookiejar.CookieJar()
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar), plane_web._NoRedirect, FakeHTTPS(fake))
+    out, err = io.StringIO(), io.StringIO()
+    with mock.patch.dict(os.environ, environment, clear=True), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
+            mock.patch.object(plane_web.http.cookiejar, "CookieJar", lambda: jar):
+        try:
+            code = plane_web.main([*args, "--url", "https://plane.doku-lab.net"], opener=opener)
+        except SystemExit as error:  # argparse
+            code = error.code if isinstance(error.code, int) else 2
+    result = types.SimpleNamespace(returncode=code, stdout=out.getvalue(), stderr=err.getvalue())
+    return result, (json.loads(result.stdout) if code == 0 else None)
 
+
+def refused_web(*args, url="http://127.0.0.1:9", env=None):
+    """plane_web.py as a process, refused before any request: `url` is never contacted (nothing listens there)."""
+    environment = {k: v for k, v in os.environ.items() if not k.startswith("PLANE_AUTOMATION")}
+    environment["PLANE_WEB_LOOPBACK_TEST"] = "1"
+    environment.update(env if env is not None else {"PLANE_AUTOMATION_EMAIL": "automation@example.invalid",
+                                                     "PLANE_AUTOMATION_PASSWORD": SIGN_IN})
+    return subprocess.run([sys.executable, str(ROOT / "scripts/plane_web.py"), *args, "--url", url], capture_output=True,
+                          text=True, env=environment, timeout=120)
+
+
+def test_web_refusals():
+    """Refusals that come before any request (never skipped): no password; a password as an argument; the sign-in
+    only to https://plane.doku-lab.net (plain http, another host, port, user@, a path, localhost); the loopback
+    address only with PLANE_WEB_LOOPBACK_TEST=1 (the tests'); `pages --remove`. Stderr and exit code only."""
+    result = refused_web("views", env={})
+    assert result.returncode == 2 and "PLANE_AUTOMATION_PASSWORD" in result.stderr, result.stderr
+    result = refused_web("views", "--password", "x")
+    assert result.returncode == 2 and "unrecognized arguments" in result.stderr
+    for other in ("http://plane.doku-lab.net", "https://plane.example.invalid", "https://plane.doku-lab.net:8443",
+                  "https://user@plane.doku-lab.net", "https://plane.doku-lab.net/x", "http://localhost:9"):
+        result = refused_web("views", url=other)
+        assert result.returncode == 2 and "only https://plane.doku-lab.net" in result.stderr, (other, result.stderr)
+    result = refused_web("views", env={"PLANE_AUTOMATION_EMAIL": "a@example.invalid", "PLANE_AUTOMATION_PASSWORD": SIGN_IN,
+                                       "PLANE_WEB_LOOPBACK_TEST": ""})
+    assert result.returncode == 2 and "refused" in result.stderr and "only https://plane.doku-lab.net" in result.stderr, \
+        "loopback only for the tests"
+    result = refused_web("pages", "--remove")
+    assert result.returncode == 2 and "pages are never deleted" in result.stderr
 
 def test_web_views():
     fake = FakeWeb()
     fake.views["projects/p-iac/views/"].append({"id": "person-1", "name": "Blocked", "owned_by": PERSON,
                                                 "description": "mine", "rich_filters": {}})
-    with serve(fake) as url:
-        # No password in the environment, a password given as an argument is not an option at all.
+    with contextlib.nullcontext(fake) as url:
+        # No password in the environment: refused before any request (test_web_refusals for the process).
         result, _ = web(url, "views", env={})
         assert result.returncode == 2 and "PLANE_AUTOMATION_PASSWORD" in result.stderr and fake.log == []
-        result, _ = web(url, "views", "--password", "x")
-        assert result.returncode == 2 and "unrecognized arguments" in result.stderr
         # A sign-in the fake does not accept: refused, the value never printed.
         fake.accepted = "other"
         result, _ = web(url, "views")
         assert result.returncode == 2 and "5005" in result.stderr and SIGN_IN not in result.stderr + result.stdout
         fake.accepted = SIGN_IN
-        # The sign-in goes only to https on the configured host: any other URL is refused before any request.
-        before = len(fake.log)
-        for other in ("http://plane.doku-lab.net", "https://plane.example.invalid", "https://plane.doku-lab.net:8443",
-                      "https://user@plane.doku-lab.net", "https://plane.doku-lab.net/x", url.replace("127.0.0.1", "localhost")):
-            result, _ = web(other, "views")
-            assert result.returncode == 2 and "only https://plane.doku-lab.net" in result.stderr, (other, result.stderr)
-        result, _ = web(url, "views", env={"PLANE_AUTOMATION_EMAIL": "a@example.invalid", "PLANE_AUTOMATION_PASSWORD": SIGN_IN,
-                                           "PLANE_WEB_LOOPBACK_TEST": ""})
-        assert result.returncode == 2 and "refused" in result.stderr and len(fake.log) == before, "loopback only for the tests"
         # Plan: 10 workspace views + 10 per project; the person's view of the same name is foreign.
         result, plan = web(url, "views")
         assert result.returncode == 0, result.stderr
@@ -392,7 +409,7 @@ def test_web_pages():
         # A page generated before TASK-087 slimmed the pages (pages.yaml no longer has it): reported, never deleted.
         fake.pages["projects/p-homel/pages/"].append({"id": "old-recovery", "name": "Recovery guidance", "owned_by": ME,
                                                       "description_html": "<p>homelab-iac page HOMEL/recovery, version 0123456789ab</p>"})
-        with serve(fake) as url:
+        with contextlib.nullcontext(fake) as url:
             result, plan = web(url, "pages", "--pages", str(out))
             assert result.returncode == 0, result.stderr
             status = {(a["project"], a["key"]): a["status"] for a in plan["actions"]}
@@ -427,9 +444,6 @@ def test_web_pages():
             assert [(a["key"], a["status"]) for a in again["actions"]] == [("handbook", "updated"), ("recovery", "retired")], again
             assert ("PATCH", f"/api/workspaces/homelab-iac/projects/p-homel/pages/{next(p['id'] for p in homel if p['name'] == 'Handbook')}/description/") in fake.log
             assert not [m for m, _ in fake.log if m == "DELETE"], "pages are never deleted"
-            result = subprocess.run([sys.executable, str(ROOT / "scripts/plane_web.py"), "pages", "--remove", "--url", url],
-                                    capture_output=True, text=True)
-            assert result.returncode == 2 and "pages are never deleted" in result.stderr
 
 
 def test_wiring():
@@ -451,13 +465,13 @@ def test_wiring():
                                 (ROOT / "scripts/plane_web.py").read_text()), "the password is never an argument"
 
 
-# The cases that need a local listener (the fake web API on 127.0.0.1): skipped in the merge gate's steps unit,
-# which denies loopback (TASK-064); CI runs them.
-LOOPBACK = {"test_web_views", "test_web_pages"}
+# The cases that need a local listener: none (the fake web API is a urllib handler, FakeHTTPS). The merge gate's
+# steps unit denies loopback (TASK-064); a case added here prints SKIPPED there and runs in CI.
+LOOPBACK: set[str] = set()
 
 
 def main():
-    tests = (test_views_file, test_evaluate, test_checklist_and_rich_filters, test_pages, test_web_views, test_web_pages, test_wiring)
+    tests = (test_views_file, test_evaluate, test_checklist_and_rich_filters, test_pages, test_web_refusals, test_web_views, test_web_pages, test_wiring)
     for test in tests:
         if test.__name__ in LOOPBACK and os.environ.get("MERGE_GATE_NO_LOOPBACK") == "1":
             print(f"SKIPPED {test.__name__}: no loopback in the merge gate's steps unit (CI runs it)")
