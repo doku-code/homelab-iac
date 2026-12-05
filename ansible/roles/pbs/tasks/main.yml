@@ -1,0 +1,376 @@
+---
+# Proxmox Backup Server (TASK-066): repository, datastore disk, datastore and jobs, identities, sign-in,
+# notifications and the exporter. Run as root over SSH by `make pbs-configure`; never touches root@pam.
+
+- name: Read the installed Proxmox Backup Server version
+  ansible.builtin.command: dpkg-query -W -f=${Version} proxmox-backup-server
+  register: pbs_version
+  changed_when: false
+  check_mode: false
+
+- name: Refuse another major version than the one this role was written for
+  ansible.builtin.assert:
+    that: pbs_version.stdout is match(pbs_major_version ~ '\.')
+    fail_msg: "proxmox-backup-server {{ pbs_version.stdout }} is installed; this role knows {{ pbs_major_version }}.x"
+    quiet: true
+
+# ── Repository: the subscription-less one; the enterprise one (installed by default) is disabled, not removed.
+- name: Use the subscription-less repository
+  ansible.builtin.copy:
+    dest: /etc/apt/sources.list.d/proxmox.sources
+    content: |
+      # Managed by Ansible (role pbs). Without a subscription (TASK-066).
+      Types: deb
+      URIs: http://download.proxmox.com/debian/pbs
+      Suites: {{ ansible_facts.distribution_release }}
+      Components: pbs-no-subscription
+      Signed-By: /usr/share/keyrings/proxmox-archive-keyring.gpg
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Look for the enterprise repository
+  ansible.builtin.stat:
+    path: /etc/apt/sources.list.d/pbs-enterprise.sources
+  register: pbs_enterprise
+
+- name: Disable the enterprise repository
+  ansible.builtin.lineinfile:
+    path: /etc/apt/sources.list.d/pbs-enterprise.sources
+    regexp: '^Enabled:'
+    line: "Enabled: false"
+  when: pbs_enterprise.stat.exists
+
+- name: Install the tools this role uses
+  ansible.builtin.apt:
+    name: [xfsprogs, nftables]
+    update_cache: true
+    cache_valid_time: 3600
+
+# ── The datastore disk: formatted only when it carries nothing, mounted by UUID.
+- name: Find the datastore disk
+  ansible.builtin.stat:
+    path: "{{ pbs_datastore_disk }}"
+  register: pbs_disk
+
+- name: Refuse to go on without the datastore disk
+  ansible.builtin.assert:
+    that: pbs_disk.stat.exists
+    fail_msg: >-
+      {{ pbs_datastore_disk }} is missing: attach it (scripts/secrets.py run /truenas -- make truenas-vms-apply
+      TRUENAS_VMS=pbs TRUENAS_VMS_INSTALLED=yes TRUENAS_VMS_APPROVED=yes) with the VM stopped, then start it
+    quiet: true
+
+# files/datastore-disk.sh decides, and changes nothing: "empty" only when blkid -p and wipefs both find nothing and
+# blkid reported no error; "ours" when it carries this role's labelled filesystem; anything else (the system disk,
+# a disk too small, a probe error, any other signature) stops the run before mkfs.
+- name: Examine the datastore disk (system disk, size, signatures)
+  ansible.builtin.script: >-
+    datastore-disk.sh {{ pbs_datastore_disk | quote }} {{ pbs_datastore_label | quote }}
+    {{ pbs_datastore_filesystem | quote }} {{ pbs_datastore_min_bytes | quote }}
+  args:
+    executable: /bin/bash
+  register: pbs_disk_examined
+  changed_when: false
+  check_mode: false
+
+- name: Read the examination
+  ansible.builtin.set_fact:
+    pbs_disk_facts: "{{ pbs_disk_examined.stdout | from_json }}"
+
+# XFS: inodes are allocated as needed (65,536 chunk directories and one file per chunk never run out of inodes),
+# no lost+found in the datastore directory, mkfs does not keep writing in the background (ext4's lazy
+# initialisation would load the single USB disk for hours), and PBS supports it (docs: ext4, xfs or zfs).
+# Never with -f: mkfs.xfs refuses on its own a device where it finds a signature the probes missed.
+- name: Create the datastore filesystem on the empty disk
+  ansible.builtin.command: mkfs.xfs -L {{ pbs_datastore_label }} {{ pbs_disk_facts.disk }}
+  when: pbs_disk_facts.state == 'empty'
+  changed_when: true
+
+- name: Read the datastore filesystem's UUID
+  ansible.builtin.command: blkid -p -s UUID -o value {{ pbs_disk_facts.disk }}
+  register: pbs_uuid
+  changed_when: false
+  check_mode: false
+  when: not ansible_check_mode or pbs_disk_facts.state == 'ours'
+
+- name: Read whether the datastore is mounted
+  ansible.builtin.command: findmnt -no SOURCE {{ pbs_datastore_mount }}
+  register: pbs_mounted
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Create the mount point
+  ansible.builtin.file:
+    path: "{{ pbs_datastore_mount }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: pbs_mounted.rc != 0
+
+# While nothing is mounted, the directory is immutable: a datastore whose disk is missing fails instead of filling
+# the system disk.
+- name: Make the empty mount point immutable
+  ansible.builtin.command: chattr +i {{ pbs_datastore_mount }}
+  when: pbs_mounted.rc != 0
+  changed_when: true
+
+- name: Mount the datastore filesystem by UUID
+  ansible.posix.mount:
+    path: "{{ pbs_datastore_mount }}"
+    src: "UUID={{ pbs_uuid.stdout }}"
+    fstype: "{{ pbs_datastore_filesystem }}"
+    opts: defaults
+    state: mounted
+  when: pbs_uuid.stdout is defined and pbs_uuid.stdout | length > 0
+
+# ── Datastore, jobs, identities, sign-in and notifications through proxmox-backup-manager (files/pbs-apply.py).
+- name: Copy the configuration helper
+  ansible.builtin.copy:
+    src: pbs-apply.py
+    dest: /usr/local/sbin/pbs-apply
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Look for the exporter's environment file
+  ansible.builtin.stat:
+    path: /etc/pbs-exporter/env
+  register: pbs_exporter_env
+
+# A client token whose secret is not in the environment is replaced (identities.yml.j2, `stored`): that is only right
+# when the run really has the store's /pbs path loaded. Its other values prove it.
+- name: Require the secret store's /pbs path in the environment
+  ansible.builtin.assert:
+    that: lookup('ansible.builtin.env', 'PBS_ROOT_PASSWORD') | length > 0
+    fail_msg: >-
+      Run under the secret store's /pbs path (scripts/secrets.py run /pbs [/authentik] -- make pbs-configure …): without
+      it every client token would look lost and be replaced
+    quiet: true
+
+# Where new token secrets land before `make pbs-configure` stores them. Checked before anything is generated: a
+# secret PBS shows once must have somewhere to go, and a file left by an earlier run is stored first, never overwritten.
+- name: Check where new token secrets will be written (workstation, .local only)
+  ansible.builtin.stat:
+    path: "{{ pbs_new_secrets_file }}"
+  register: pbs_new_secrets
+  delegate_to: localhost
+  become: false
+
+- name: Refuse to overwrite token secrets an earlier run left unstored
+  ansible.builtin.assert:
+    that: not pbs_new_secrets.stat.exists or pbs_new_secrets.stat.size == 0
+    fail_msg: >-
+      {{ pbs_new_secrets_file }} holds secrets of an earlier run: store them first
+      (scripts/secrets.py set /pbs < {{ pbs_new_secrets_file }}), then remove the file
+    quiet: true
+
+- name: Create the directory of new token secrets
+  ansible.builtin.file:
+    path: "{{ pbs_new_secrets_file | dirname }}"
+    state: directory
+    mode: "0700"
+  delegate_to: localhost
+  become: false
+  check_mode: false
+
+- name: Describe the identities
+  ansible.builtin.set_fact:
+    pbs_identities: "{{ lookup('ansible.builtin.template', 'identities.yml.j2') | from_yaml }}"
+  vars:
+    pbs_exporter_token_lost: "{{ not pbs_exporter_env.stat.exists }}"
+
+- name: Say which token secrets the store lacks (their tokens are generated or replaced)
+  ansible.builtin.debug:
+    msg: "No secret in the store for {{ item.userid }}!{{ item.name }} ({{ item.store_as }}): the token is generated or replaced"
+  loop: "{{ pbs_identities.tokens | rejectattr('stored') | list }}"
+  loop_control:
+    label: "{{ item.userid }}!{{ item.name }}"
+
+# Sign-in through Authentik is optional for the server: without its client secret (store path /authentik, which may
+# be what is being recovered) the realm is left as it is, and root@pam with its password and SSH stay the way in.
+- name: Warn that the sign-in realm is left alone without its client secret
+  ansible.builtin.debug:
+    msg: >-
+      SSO_PBS_CLIENT_SECRET is not set: the OpenID realm {{ pbs_oidc.realm }} is neither created nor changed. Sign in
+      as root@pam; run again under /authentik once the store is back.
+  when: pbs_oidc_client_key | length == 0
+
+- name: Describe the configuration
+  ansible.builtin.set_fact:
+    pbs_description:
+      check: "{{ ansible_check_mode }}"
+      datastores:
+        - name: "{{ pbs_datastore }}"
+          path: "{{ pbs_datastore_mount }}"
+          gc-schedule: "{{ pbs_gc_schedule }}"
+          notification-mode: notification-system
+          comment: "backup-pool/pbs-datastore on TrueNAS (single USB disk)"
+          namespaces: ["{{ pbs_restore_test_namespace }}"]
+      prune_jobs:
+        - "{{ {'id': pbs_datastore ~ '-retention', 'store': pbs_datastore, 'max-depth': 0} | combine(pbs_prune) }}"
+        - id: "{{ pbs_datastore }}-restore-test"
+          store: "{{ pbs_datastore }}"
+          ns: "{{ pbs_restore_test_namespace }}"
+          schedule: "{{ pbs_prune.schedule }}"
+          keep-last: 1
+      verify_jobs:
+        - "{{ {'id': pbs_datastore ~ '-verify', 'store': pbs_datastore} | combine(pbs_verify) }}"
+      openid: "{{ [pbs_oidc | combine({'rotate-client-key': pbs_oidc_rotate_client_key})] if pbs_oidc_client_key | length > 0 else [] }}"
+      webhooks:
+        - name: alertmanager
+          url: "{{ pbs_alertmanager_url }}"
+          method: post
+          comment: Alertmanager on infra-observability-01, then Discord
+          header: [{name: Content-Type, value: application/json}]
+          body: "{{ lookup('ansible.builtin.file', 'alertmanager-body.json') | trim }}"
+      matchers:
+        - name: failures
+          target: [alertmanager]
+          match-severity: [error]
+          comment: Failed jobs to Alertmanager
+
+# The helper always answers JSON with the secrets it generated, failed or not: they are written below before the
+# run fails, so a token PBS shows once is never lost to a later error.
+- name: Make the configuration match
+  ansible.builtin.command: /usr/local/sbin/pbs-apply
+  args:
+    stdin: "{{ pbs_description | combine(pbs_identities) | to_json }}"
+  environment:
+    PBS_OIDC_CLIENT_KEY: "{{ pbs_oidc_client_key }}"
+  register: pbs_applied
+  changed_when: false
+  failed_when: false
+  check_mode: false  # the helper itself honours check mode ("check" in its description)
+  no_log: true
+
+- name: Read the helper's answer
+  ansible.builtin.set_fact:
+    pbs_answer: >-
+      {{ pbs_applied.stdout | from_json if (pbs_applied.stdout | default('') | trim).startswith('{')
+         else {'failed': true, 'msg': 'no answer from the helper (rc ' ~ pbs_applied.rc ~ ')', 'actions': [], 'secrets': {}} }}
+  no_log: true
+
+- name: Write the new client token secrets for the secret store (workstation, .local only)
+  ansible.builtin.copy:
+    dest: "{{ pbs_new_secrets_file }}"
+    content: |
+      {% for name, value in pbs_answer.secrets.items() if name != 'PBS_EXPORTER_TOKEN' %}
+      {{ name }}={{ value }}
+      {% endfor %}
+    mode: "0600"
+  delegate_to: localhost
+  become: false
+  when: pbs_answer.secrets | dict2items | rejectattr('key', 'equalto', 'PBS_EXPORTER_TOKEN') | list | length > 0
+  no_log: true
+
+- name: Show what changed (never a secret)
+  ansible.builtin.debug:
+    msg: "{{ pbs_answer.actions }}"
+  changed_when: pbs_answer.changed | default(false)
+
+- name: Stop when the configuration could not be made to match
+  ansible.builtin.fail:
+    msg: "{{ pbs_answer.msg }} (new client token secrets, if any, are in {{ pbs_new_secrets_file }})"
+  when: pbs_answer.failed | default(false)
+
+# ── Exporter: a plain binary under its own user, its token in a file only it reads.
+- name: Create the exporter's user
+  ansible.builtin.user:
+    name: pbs-exporter
+    system: true
+    shell: /usr/sbin/nologin
+    create_home: false
+
+- name: Download the exporter (checksum of its publisher)
+  ansible.builtin.get_url:
+    url: "https://github.com/natrontech/pbs-exporter/releases/download/v{{ pbs_exporter_version }}/pbs-exporter_v{{ pbs_exporter_version }}_linux_amd64.tar.gz"
+    dest: "/var/cache/pbs-exporter-{{ pbs_exporter_version }}.tar.gz"
+    checksum: "sha256:{{ pbs_exporter_sha256 }}"
+    mode: "0644"
+
+- name: Unpack the exporter
+  ansible.builtin.unarchive:
+    src: "/var/cache/pbs-exporter-{{ pbs_exporter_version }}.tar.gz"
+    dest: /usr/local/bin
+    remote_src: true
+    include: [pbs-exporter-linux-amd64]
+    owner: root
+    group: root
+    mode: "0755"
+  notify: Restart the exporter
+
+- name: Create the exporter's directory
+  ansible.builtin.file:
+    path: /etc/pbs-exporter
+    state: directory
+    owner: root
+    group: pbs-exporter
+    mode: "0750"
+
+- name: Write the exporter's environment (its token)
+  ansible.builtin.copy:
+    dest: /etc/pbs-exporter/env
+    content: |
+      PBS_ENDPOINT=https://localhost:8007
+      PBS_INSECURE=true
+      PBS_USERNAME={{ pbs_metrics_user }}
+      PBS_API_TOKEN_NAME={{ pbs_metrics_token }}
+      PBS_API_TOKEN={{ pbs_answer.secrets.PBS_EXPORTER_TOKEN }}
+      PBS_LISTEN_ADDRESS=:{{ pbs_exporter_port }}
+    owner: root
+    group: pbs-exporter
+    mode: "0640"
+  when: "'PBS_EXPORTER_TOKEN' in pbs_answer.secrets"
+  no_log: true
+  notify: Restart the exporter
+
+- name: Install the exporter's service
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/pbs-exporter.service
+    content: |
+      # Managed by Ansible (role pbs).
+      [Unit]
+      Description=Prometheus exporter of Proxmox Backup Server
+      After=proxmox-backup-proxy.service
+      [Service]
+      User=pbs-exporter
+      EnvironmentFile=/etc/pbs-exporter/env
+      ExecStart=/usr/local/bin/pbs-exporter-linux-amd64
+      Restart=on-failure
+      NoNewPrivileges=true
+      ProtectSystem=strict
+      ProtectHome=true
+      PrivateTmp=true
+      [Install]
+      WantedBy=multi-user.target
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart the exporter
+
+- name: Run the exporter
+  ansible.builtin.systemd_service:
+    name: pbs-exporter
+    enabled: true
+    state: started
+    daemon_reload: true
+
+# ── Firewall: only the observability VM reads the exporter. Own table; nothing else is filtered.
+- name: Write the firewall
+  ansible.builtin.template:
+    src: firewall.nft.j2
+    dest: /etc/nftables.conf
+    owner: root
+    group: root
+    mode: "0644"
+    validate: nft -c -f %s
+  notify: Load the firewall
+
+- name: Load the firewall at boot
+  ansible.builtin.systemd_service:
+    name: nftables
+    enabled: true
+    state: started

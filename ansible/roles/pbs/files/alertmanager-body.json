@@ -1,0 +1,1 @@
+[{"labels": {"alertname": "PBSJobFailed", "severity": "warning", "instance": "pbs", "job_type": "{{ fields.type }}", "datastore": "{{ fields.datastore }}"}, "annotations": {"summary": "{{ escape title }}", "description": "{{ escape message }}"}}]

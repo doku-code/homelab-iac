@@ -35,7 +35,6 @@ EXEMPT = {
     "metrics.doku-lab.net": "write endpoint of the agents (/api/v1/write), nothing to open",
     "logs.doku-lab.net": "write endpoint of the agents (/loki/api/v1/push), nothing to open",
     "plex.doku-lab.net": "card removed by the operator (c72c8fb); Jellyfin is the media card, Plex stays a widget source",
-    "pbs.doku-lab.net": "backup server not running (ansible/vars/edge.yml); gets a card when it is back",
     "dropper.doku-lab.net": "the operator's own service on a Windows VM, not running (ansible/vars/edge.yml)",
 }
 

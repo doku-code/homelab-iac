@@ -260,6 +260,8 @@ prometheus.relabel "probes" {
 	}
 }
 
+}
+
 // The edge proxy pair (ADR-020, terraform/stacks/edge): Traefik on two containers outside k3s, on their health
 // and metrics port. Requests and time per service and code, and the end date of the certificate each one holds.
 prometheus.scrape "edge" {
@@ -306,3 +308,23 @@ prometheus.relabel "garage" {
 		action        = "keep"
 	}
 }
+
+// Proxmox Backup Server (TASK-066), a VM on TrueNAS: its exporter (pbs-exporter, ansible/roles/pbs) answers this VM
+// only. Datastore size and use, the last backup and verification of each guest, the last result of each job.
+prometheus.scrape "pbs" {
+	targets = [
+		{"__address__" = "192.168.0.15:10019", "instance" = "pbs"},
+	]
+	job_name        = "pbs"
+	scrape_interval = "60s"
+	forward_to      = [prometheus.relabel.pbs.receiver]
+}
+
+prometheus.relabel "pbs" {
+	forward_to = [prometheus.remote_write.default.receiver]
+
+	rule {
+		source_labels = ["__name__"]
+		regex         = "up|pbs_(up|version|size|used|available|snapshot_count|snapshot_vm_count|snapshot_vm_last_timestamp|snapshot_vm_last_verify|job_last_run_success|job_last_run_end_timestamp_seconds|host_disk_used|host_disk_total)"
+		action        = "keep"
+	}

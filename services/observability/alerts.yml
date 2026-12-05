@@ -239,6 +239,42 @@ groups:
         for: 30m
         labels: {severity: warning}
         annotations: {summary: "Cilium on {{ $labels.node }} drops {{ $value | humanize }} packets per second by policy"}
+  # Proxmox Backup Server (TASK-066): its exporter on the server, scraped from this VM (infrastructure.alloy). The
+  # server's own failed jobs also arrive directly from it (notification target alertmanager); these rules cover what
+  # no notification says: the server silent, the datastore filling, a guest whose backup stopped arriving.
+  - name: backups
+    rules:
+      - alert: PBSDown
+        expr: 'absent(pbs_up{job="pbs"}) or pbs_up{job="pbs"} == 0'
+        for: 10m
+        labels: {severity: critical}
+        annotations: {summary: "Proxmox Backup Server has not answered its exporter for 10 minutes"}
+      - alert: PBSDatastoreAbove80
+        expr: 'pbs_used{job="pbs"} / pbs_size{job="pbs"} > 0.8'
+        for: 30m
+        labels: {severity: warning}
+        annotations: {summary: "Datastore {{ $labels.datastore }} of Proxmox Backup Server is over 80% full"}
+      - alert: PBSDatastoreAbove90
+        expr: 'pbs_used{job="pbs"} / pbs_size{job="pbs"} > 0.9'
+        for: 15m
+        labels: {severity: critical}
+        annotations: {summary: "Datastore {{ $labels.datastore }} of Proxmox Backup Server is over 90% full"}
+      # Daily jobs: late after 36 hours. The k3s servers (weekly job) and the restore test's namespace are apart.
+      - alert: PBSBackupMissing
+        expr: 'time() - pbs_snapshot_vm_last_timestamp{job="pbs",namespace!="restore-test",vm_id!~"31[0-2]"} > 129600'
+        for: 1h
+        labels: {severity: warning}
+        annotations: {summary: "No backup of {{ $labels.vm_name }} ({{ $labels.vm_id }}) for over 36 hours"}
+      - alert: PBSWeeklyBackupMissing
+        expr: 'time() - pbs_snapshot_vm_last_timestamp{job="pbs",vm_id=~"31[0-2]"} > 691200'
+        for: 1h
+        labels: {severity: warning}
+        annotations: {summary: "No backup of {{ $labels.vm_name }} ({{ $labels.vm_id }}) for over 8 days"}
+      - alert: PBSJobFailed
+        expr: 'pbs_job_last_run_success{job="pbs"} == 0'
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "The {{ $labels.type }} job {{ $labels.id }} of Proxmox Backup Server failed its last run"}
   # Scheduled automation outside Prometheus' reach: the Plane worker broker (systemd user timer on mgmt-control-01,
   # every 2 minutes) and the Windmill reconciliation f/plane/reconcile (every 15 minutes) push their status to
   # VictoriaMetrics after each run (homelab_job_*, docs/guides/plane.md "Failure visibility"). last_over_time keeps a

@@ -15,6 +15,7 @@ table inet homelab {
   }
   chain forward {
     type filter hook forward priority -10; policy accept;
+    iifname "{{ ansible_facts.default_ipv4.interface }}" ct state new ip saddr { {{ observability_alert_senders | join(', ') }} } tcp dport 9093 accept
     iifname "{{ ansible_facts.default_ipv4.interface }}" ct state new ip saddr != { {{ observability_clients | join(', ') }} } drop
   }
 }

@@ -25,3 +25,6 @@ observability_discord_webhook: "{{ lookup('ansible.builtin.env', 'DISCORD_ALERT_
 # agents), the k3s servers (the cluster's collector writes, the Homepage reads) and the workstation.
 observability_lan: 192.168.0.0/24
 observability_clients: [192.168.0.72, 192.168.0.73, 192.168.0.40/29, 192.168.0.39]
+# Who may post an alert to Alertmanager (9093) and nothing else: Proxmox Backup Server and the Proxmox hosts report
+# their failed backup jobs there (TASK-066: ansible/roles/pbs, scripts/pbs-proxmox.py).
+observability_alert_senders: [192.168.0.15, 192.168.0.10/31, 192.168.0.12, 192.168.0.14, 192.168.0.16]

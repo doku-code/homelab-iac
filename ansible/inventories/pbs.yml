@@ -1,0 +1,11 @@
+# Proxmox Backup Server on TrueNAS (TASK-066): the VM of services/truenas/vms/pbs.yaml at the address of
+# services/pbs/pbs.yaml. No OpenTofu root creates it, so the inventory is this file. Root with the key from the secret
+# store (path /pbs), handed over by `make pbs-configure`; the host key is pinned in known_hosts beforehand (guide).
+all:
+  children:
+    pbs_servers:
+      hosts:
+        pbs:
+          ansible_host: 192.168.0.15
+          ansible_user: root
+          ansible_python_interpreter: /usr/bin/python3

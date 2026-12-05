@@ -1,0 +1,11 @@
+#!/usr/sbin/nft -f
+# Managed by Ansible (role pbs). Own table only, everything accepted but the exporter's port, which only the
+# observability VM reads. The web interface and API (8007) and SSH stay open to the LAN, as on the Proxmox hosts.
+table inet homelab
+delete table inet homelab
+table inet homelab {
+  chain input {
+    type filter hook input priority filter; policy accept;
+    tcp dport {{ pbs_exporter_port }} ip saddr != { {{ pbs_exporter_clients | join(', ') }} } drop
+  }
+}
