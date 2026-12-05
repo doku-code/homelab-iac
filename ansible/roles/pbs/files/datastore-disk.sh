@@ -1,9 +1,9 @@
 #!/bin/bash
 # Decides whether the datastore disk may be formatted (role pbs, TASK-066). Run by Ansible on the server; changes
-# nothing. Usage: datastore-disk.sh <disk> <label> <filesystem> <minimum bytes>
+# nothing. Usage: datastore-disk.sh <disk> <label> <filesystem> <bytes>
 # Prints {"disk": …, "bytes": …, "state": "empty" | "ours"} and exits 0, or says why on standard error and exits 1:
 #   - the disk is the system disk, or any disk the root filesystem lives on (through LVM, partitions, …);
-#   - it is smaller than expected (the wrong disk);
+#   - its size is not exactly <bytes>, the zvol's (the wrong disk);
 #   - it could not be read or probed (an error is never taken for "nothing found");
 #   - it carries anything (filesystem, partition table, RAID or LVM signature) but this role's own filesystem.
 # "empty" needs both probes to agree: blkid -p (exit 2, nothing on standard error) and wipefs (no signature listed).
@@ -11,9 +11,10 @@ set -euo pipefail
 
 refuse() { echo "datastore disk: $*; nothing formatted" >&2; exit 1; }
 
-[ "$#" -eq 4 ] || refuse "usage: $0 <disk> <label> <filesystem> <minimum bytes>"
+[ "$#" -eq 4 ] || refuse "usage: $0 <disk> <label> <filesystem> <bytes>"
 disk="$(readlink -f "$1")" || refuse "$1 does not resolve to a device"
-label="$2" fstype="$3" minimum="$4"
+label="$2" fstype="$3" expected="$4"
+case "$expected" in ''|*[!0-9]*) refuse "the expected size '$expected' is not a number of bytes";; esac
 name="$(basename "$disk")"
 
 bytes="$(blockdev --getsize64 "$disk" 2>/dev/null)" || refuse "the size of $disk cannot be read"
@@ -25,7 +26,7 @@ system_disks="$(lsblk -rnso NAME,TYPE "$root" | awk '$2 == "disk" {print $1}')"
 for system in $system_disks; do
   [ "$system" != "$name" ] || refuse "$disk is the system disk"
 done
-[ "$bytes" -ge "$minimum" ] || refuse "$disk has $bytes bytes, less than $minimum: not the datastore disk"
+[ "$bytes" -eq "$expected" ] || refuse "$disk has $bytes bytes, not the $expected of the datastore zvol: not the datastore disk"
 
 errors="$(mktemp)"
 trap 'rm -f "$errors"' EXIT

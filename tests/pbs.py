@@ -172,7 +172,7 @@ def datastore_disk():
                    "FAKE_SIZE": str(500 * 2**30), "FAKE_LSBLK": LSBLK_PBS_LVM, "FAKE_BLKID_OUT": "", "FAKE_BLKID_ERR": "",
                    "FAKE_BLKID_RC": "2", "FAKE_WIPEFS": "", **fake}
             result = subprocess.run(["bash", str(script), "/dev/disk/by-id/virtio-PBS-DATASTORE", "pbs-datastore", "xfs",
-                                     str(400 * 2**30)], capture_output=True, text=True, env=env)
+                                     str(500 * 2**30)], capture_output=True, text=True, env=env)
             return result.returncode, (json.loads(result.stdout) if result.returncode == 0 else result.stderr)
 
         assert examine() == (0, {"disk": "/dev/vdb", "bytes": 500 * 2**30, "state": "empty"})
@@ -182,6 +182,8 @@ def datastore_disk():
                 ({"FAKE_DISK": "/dev/sda", "FAKE_ROOT": "/dev/sda2", "FAKE_LSBLK": LSBLK_PARTITION}, "is the system disk"),
                 ({"FAKE_LSBLK": ""}, "no disk found under the root filesystem"),
                 ({"FAKE_SIZE": str(32 * 2**30)}, "not the datastore disk"),
+                ({"FAKE_SIZE": str(600 * 2**30)}, "not the 536870912000 of the datastore zvol"),   # larger: wrong too
+                ({"FAKE_SIZE": str(500 * 2**30 - 512)}, "not the datastore disk"),
                 ({"FAKE_SIZE": ""}, "cannot be read"),
                 ({"FAKE_BLKID_ERR": "blkid: /dev/vdb: Permission denied\n"}, "could not be probed"),  # exit 2 with an error
                 ({"FAKE_BLKID_RC": "4"}, "could not be probed"),
@@ -194,6 +196,28 @@ def datastore_disk():
     # The tree form the first version parsed prints glyphs: never used again.
     code = "\n".join(line for line in script.read_text().splitlines() if not line.lstrip().startswith("#"))
     assert "lsblk -nso NAME" not in code and "lsblk -rnso NAME,TYPE" in code
+
+
+def role_values(defaults, vm=None, volsize=None):
+    """The role's derived datastore values, rendered as Ansible renders them (native types), the two files answered
+    from the repository or from the arguments."""
+    from jinja2.nativetypes import NativeEnvironment
+    env = NativeEnvironment(undefined=jinja2.StrictUndefined)
+    files = {"services/truenas/vms/pbs.yaml": vm if vm is not None else yaml.safe_load((ROOT / "services/truenas/vms/pbs.yaml").read_text()),
+             "services/truenas/storage.yaml": yaml.safe_load((ROOT / "services/truenas/storage.yaml").read_text())}
+    if volsize is not None:
+        for dataset in files["services/truenas/storage.yaml"]["datasets"]:
+            if dataset["name"] == "backup-pool/pbs-datastore":
+                dataset["volsize"] = volsize
+    env.globals["lookup"] = lambda kind, path: next(yaml.safe_dump(v) for k, v in files.items() if path.endswith("/../../" + k))
+    env.filters["from_yaml"] = yaml.safe_load
+    env.filters["regex_replace"] = lambda value, pattern, replacement="": re.sub(pattern, replacement, str(value))  # to_text
+    values = {"playbook_dir": "ansible/playbooks"}
+    names = ("pbs_vm", "pbs_storage", "pbs_datastore_devices", "pbs_datastore_serial", "pbs_datastore_disk",
+             "pbs_datastore_zvols", "pbs_datastore_volsize", "pbs_datastore_bytes")
+    for name in names:
+        values[name] = env.from_string(defaults[name]).render(values)
+    return values
 
 
 def role():
@@ -214,7 +238,34 @@ def role():
     for text in ((ROLE / "tasks/main.yml").read_text(), (ROLE / "files/datastore-disk.sh").read_text()):
         for line in [l for l in text.splitlines() if "mkfs" in l and not l.lstrip().startswith("#")]:
             assert not re.search(r"\s-[a-zA-Z]*f\b|--force", line), f"mkfs is never forced: {line}"
-    assert defaults["pbs_datastore_filesystem"] == "xfs" and defaults["pbs_datastore_disk"] == "/dev/disk/by-id/virtio-PBS-DATASTORE"
+    assert defaults["pbs_datastore_filesystem"] == "xfs"
+    # The device path and size derive from the VM and storage files: the datastore disk's serial, never the system's.
+    derived = role_values(defaults)
+    vm = yaml.safe_load((ROOT / "services/truenas/vms/pbs.yaml").read_text())
+    (datastore,) = [d for d in vm["devices"] if d["dtype"] == "DISK" and d.get("attach") == "after-install"]
+    (system,) = [d for d in vm["devices"] if d["dtype"] == "DISK" and d.get("attach", "always") != "after-install"]
+    assert derived["pbs_datastore_disk"] == f"/dev/disk/by-id/virtio-{datastore['serial']}" != f"/dev/disk/by-id/virtio-{system['serial']}"
+    assert derived["pbs_datastore_bytes"] == 500 * 2**30 and derived["pbs_datastore_zvols"][0]["name"] == "backup-pool/pbs-datastore"
+    other = {**vm, "devices": [d if d is not datastore else dict(d, serial="Xy12ab34") for d in vm["devices"]]}
+    assert role_values(defaults, vm=other)["pbs_datastore_disk"] == "/dev/disk/by-id/virtio-Xy12ab34"
+    assert "PBS-DATASTORE" not in (ROLE / "defaults/main.yml").read_text().replace("# ", "")
+    # The role refuses, before it looks at any disk, files that do not identify the datastore disk; then a path that
+    # does not exist or is not a block device; then (the script) the system disk or another size.
+    identify = by_name["Refuse a datastore disk the files do not identify"]["ansible.builtin.assert"]["that"]
+    assert by_name["Find the datastore disk"]["ansible.builtin.stat"]["follow"] is True
+    assert by_name["Refuse to go on without the datastore disk"]["ansible.builtin.assert"]["that"] == "pbs_disk.stat.exists and pbs_disk.stat.isblk"
+    names = [t["name"] for t in tasks]
+    assert names.index("Refuse a datastore disk the files do not identify") < names.index("Find the datastore disk") < \
+        names.index("Refuse to go on without the datastore disk") < names.index("Examine the datastore disk (system disk, size, signatures)")
+    serial_rule = next(c for c in identify if "pbs_datastore_serial is match" in c)
+    pattern = re.search(r"match\('(.*)'\)", serial_rule).group(1)
+    for serial, ok in (("PBS-DATASTORE", True), ("LvZQ5aZp", True), ("A" * 20, True), ("A" * 21, False), ("PBS DS", False),
+                       ("", False), ("a/b", False)):
+        assert bool(re.match(pattern, serial)) == ok, serial
+    broken = {**vm, "devices": [d for d in vm["devices"] if d is not datastore]}
+    assert role_values(defaults, vm=broken)["pbs_datastore_devices"] == []
+    for volsize, size in (("500GiB", 500 * 2**30), ("1TiB", 2**40), ("536870912000", 500 * 2**30), ("64MiB", 64 * 2**20)):
+        assert role_values(defaults, volsize=volsize)["pbs_datastore_bytes"] == size, volsize
     order = [t["name"] for t in tasks]
     examine = by_name["Examine the datastore disk (system disk, size, signatures)"]
     assert order.index(examine["name"]) < order.index(mkfs["name"]) and examine["ansible.builtin.script"].startswith("datastore-disk.sh ")
