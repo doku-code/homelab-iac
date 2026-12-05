@@ -45,7 +45,7 @@ on <https://argocd.doku-lab.net>.
 | PostgreSQL 18 with Patroni | `pg-01`, `pg-02`, `pg-03`; clients use 192.168.0.60 | The applications' data must not depend on the cluster that runs them ([ADR-015](../decisions/ADR-015-postgresql-runs-on-three-patroni-vms-outside-k3s.md)) |
 | NFS volumes | `storage-01` | Same reason ([ADR-012](../decisions/ADR-012-external-nvme-storage-truenas-backups.md)) |
 | DNS for the LAN, AdGuard Home | `dns-01`, 192.168.0.20 | The cluster needs names to start |
-| Forgejo runners | `ci-runner-01` (validation, no credentials), `deploy-runner-01` (gated deployments) | Separated by trust ([ADR-014](../decisions/ADR-014-dedicated-forgejo-deployment-runner.md)) |
+| Forgejo runners | validation pool `ci-runner-01` and `ci-runner-02` (no credentials; ci-runner-01 also runs the trusted publication label), `deploy-runner-01` (gated deployments); [guide](../guides/ci-runners.md) | Separated by trust ([ADR-014](../decisions/ADR-014-dedicated-forgejo-deployment-runner.md), [ADR-024](../decisions/ADR-024-ci-execution-architecture-one-validation-label-on-a-general.md)) |
 | Tailscale subnet routers | `ts-router-01`, `ts-router-02` | Remote access must outlive the cluster |
 | Forgejo, Nextcloud, Plex, qBittorrent | TrueNAS applications | Not part of the migration; reached through the edge proxy pair ([`edge.yml`](../../ansible/vars/edge.yml)) |
 

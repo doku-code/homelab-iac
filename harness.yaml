@@ -76,7 +76,7 @@ verification:
     run: make ci-runner-check
     detected: false
     verified: true
-    description: OpenTofu root ci-runner (fmt, validate, mocked tofu test), playbook syntax, runner configuration and Make guard tests; offline
+    description: OpenTofu roots ci-runner and ci-runner-pool (fmt, validate, mocked tofu test; the pool root fetches doku-tofu-modules v1.1.0), playbook syntax, rendered runner pool configuration, clean-up script, Homepage card and Make guard tests; offline
   - name: dns-check
     run: make dns-check
     detected: false

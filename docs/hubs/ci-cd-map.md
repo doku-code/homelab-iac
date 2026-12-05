@@ -16,8 +16,11 @@ source_paths: [scripts/docs-maps.py]
 
 # CI/CD map
 
-Two runners, separated by trust: `ci-runner-01` (label `homelab-iac`) validates and holds no infrastructure
-credential; `deploy-runner-01` (label `homelab-deploy`) runs the gated deployments. No workflow on these runners is
+Runners, separated by trust ([ADR-024](../decisions/ADR-024-ci-execution-architecture-one-validation-label-on-a-general.md),
+[guide](../guides/ci-runners.md)): the validation pool `ci-runner-01` and `ci-runner-02` (label `validation`, and the
+older per-repository labels such as `homelab-iac`) holds no infrastructure credential and offers jobs no Podman socket;
+`ci-runner-01`'s second process (label `homelab-publish`, this repository only) is the one place a job may mount the
+socket; `deploy-runner-01` (label `homelab-deploy`) runs the gated deployments. No workflow of this repository is
 started by a pull request.
 
 ## Workflows
@@ -28,7 +31,7 @@ started by a pull request.
 | [Deploy](../../.forgejo/workflows/deploy.yml) | workflow_dispatch | `homelab-deploy` | `DEPLOY_RUNNER_APPROVED` | deploy |
 | [Documentation validation](../../.forgejo/workflows/harness-docs-validate.yml) | push to main, workflow_dispatch | `homelab-iac` | `CI_QUALITY_APPROVED` | check |
 | [Wiki publication](../../.forgejo/workflows/harness-wiki-publish.yml) | push to main, workflow_dispatch | `homelab-iac` | `CI_QUALITY_APPROVED` | publish |
-| [Publish CI base image](../../.forgejo/workflows/publish-ci-base.yml) | workflow_dispatch | `homelab-iac` |  | publish |
+| [Publish CI base image](../../.forgejo/workflows/publish-ci-base.yml) | workflow_dispatch | `homelab-publish` |  | publish |
 | [Validate](../../.forgejo/workflows/validate.yml) | push to main, workflow_dispatch | `homelab-iac` | `CI_QUALITY_APPROVED` | validate |
 <!-- map:workflows:end -->
 
@@ -49,7 +52,7 @@ The verification commands of [`harness.yaml`](../../harness.yaml): all offline, 
 | `k3s-cluster-check` | OpenTofu root k3s (fmt, validate, mocked tofu test), configure-k3s syntax, host-key script, role/template/kubeconfig/Make guard tests; offline |
 | `storage-check` | OpenTofu root storage (fmt, validate, mocked tofu test), playbook syntax, NFS role/StorageClass/Make guard tests; offline |
 | `postgresql-check` | OpenTofu root postgresql (fmt, validate, mocked tofu test), playbook syntax, Patroni role/access/Make guard tests; offline |
-| `ci-runner-check` | OpenTofu root ci-runner (fmt, validate, mocked tofu test), playbook syntax, runner configuration and Make guard tests; offline |
+| `ci-runner-check` | OpenTofu roots ci-runner and ci-runner-pool (fmt, validate, mocked tofu test; the pool root fetches doku-tofu-modules v1.1.0), playbook syntax, rendered runner pool configuration, clean-up script, Homepage card and Make guard tests; offline |
 | `dns-check` | OpenTofu root dns (fmt, validate, mocked tofu test), playbook syntax, AdGuard Home role/configuration/Make guard tests; offline |
 | `truenas-check` |  |
 | `theme-check` | The NAS's apps as files, placeholders for secrets, gated apply; offline |

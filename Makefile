@@ -798,7 +798,10 @@ CI_RUNNER_POOL_PLAN := ci-runner-pool.tfplan
 # ci-runner-02's registrations: store path /forgejo-runner/ci-runner-02 (a runner's own names start with its name).
 CI_RUNNER_POOL_SECRETS := REGISTRY_USERNAME REGISTRY_READ_TOKEN CI_RUNNER_02_HOMELAB_IAC_CONNECTION_UUID CI_RUNNER_02_HOMELAB_IAC_CONNECTION_TOKEN CI_RUNNER_02_DOKU_AUTOMATION_CONNECTION_UUID CI_RUNNER_02_DOKU_AUTOMATION_CONNECTION_TOKEN CI_RUNNER_02_DOKU_PLATFORM_CONNECTION_UUID CI_RUNNER_02_DOKU_PLATFORM_CONNECTION_TOKEN
 
-.PHONY: ci-runner-pool-plan ci-runner-pool-apply ci-runner-pool-hostkeys ci-runner-pool-configure
+.PHONY: ci-runner-pool-check ci-runner-pool-plan ci-runner-pool-apply ci-runner-pool-hostkeys ci-runner-pool-configure
+
+# Offline: the one check of both runner roots, their playbook and tests.
+ci-runner-pool-check: ci-runner-check
 
 ci-runner-pool-plan:
 	@test "$(CI_RUNNER_POOL_ALLOCATION_REVIEWED)" = yes || (echo "Confirm the allocation in $(CI_RUNNER_POOL_DIR)/terraform.tfvars (reserved in NetBox), then set CI_RUNNER_POOL_ALLOCATION_REVIEWED=yes" >&2; exit 1)
