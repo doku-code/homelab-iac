@@ -148,6 +148,7 @@ def data_services(data):
     assert data["cron"]["enabled"] is False and data["backup"]["enabled"] is False
     assert data["hocuspocus"]["enabled"] is False and data["openproject"]["realtime_collaboration"]["enabled"] is False, "both switches"
     assert data["ingress"]["enabled"] is False and data["metrics"]["enabled"] is False
+    assert data["serviceAccount"] == {"create": False}, "the account is access.yaml's, without a token"
     assert "service" not in data, "the chart's Service (openproject:8080) is what the route names"
 
 
@@ -192,7 +193,9 @@ def resources(data):
 
 def route_and_integrations():
     docs = {(d["kind"], d["metadata"]["name"]): d for d in yaml.safe_load_all((DIR / "access.yaml").read_text()) if d}
-    assert set(docs) == {("Namespace", NAMESPACE), ("Middleware", "admin-lan"), ("IngressRoute", "openproject")}
+    assert set(docs) == {("Namespace", NAMESPACE), ("ServiceAccount", "openproject"), ("Middleware", "admin-lan"), ("IngressRoute", "openproject")}
+    account = docs[("ServiceAccount", "openproject")]
+    assert account["metadata"]["namespace"] == NAMESPACE and account["automountServiceAccountToken"] is False, "no pod gets a token"
     assert docs[("Middleware", "admin-lan")]["spec"]["ipAllowList"]["sourceRange"] == ["192.168.0.0/24", "10.42.0.0/16"]
     route = docs[("IngressRoute", "openproject")]["spec"]
     (rule,) = route["routes"]
@@ -381,6 +384,11 @@ def check_rendered(docs):
                 spec = volume["ephemeral"]["volumeClaimTemplate"]["spec"]
                 assert spec["storageClassName"] == "local-path" and spec["resources"]["requests"]["storage"] == "1Gi", f"{name}: {volume['name']}"
             assert "persistentVolumeClaim" not in volume, f"{name}: no persistent volume"
+    # The account: not the chart's (access.yaml's, without automount); no pod asks for a token back.
+    assert not [d for d in docs if d["kind"] in ("ServiceAccount", "Role", "RoleBinding", "ClusterRoleBinding")]
+    for name, workload in workloads.items():
+        pod = workload["spec"]["template"]["spec"]
+        assert pod.get("serviceAccountName", "default") == "openproject" and pod.get("automountServiceAccountToken") in (None, False), name
     web = workloads["openproject-web"]["spec"]["template"]["spec"]["containers"][0]
     assert {e["name"] for e in web.get("env", [])} >= {"SECRET_KEY_BASE", "OPENPROJECT_DB_PASSWORD"}, "the two secrets of the web"
     (service,) = [d for d in docs if d["kind"] == "Service" and d["metadata"]["name"] == "openproject"]

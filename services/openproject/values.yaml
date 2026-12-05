@@ -192,3 +192,9 @@ ingress:
   enabled: false
 metrics:
   enabled: false
+
+# The chart always runs its pods as the account `openproject` and has no value for the token's automount (only its
+# cache disables it). Nothing of OpenProject calls the Kubernetes API and nothing is bound to the account: the
+# account is services/openproject/access.yaml's, with automountServiceAccountToken: false, so no pod gets a token.
+serviceAccount:
+  create: false

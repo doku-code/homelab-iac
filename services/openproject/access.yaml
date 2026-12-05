@@ -4,6 +4,15 @@ kind: Namespace
 metadata:
   name: openproject
 ---
+# The account every OpenProject pod runs as (the chart's own is off: serviceAccount.create false in values.yaml). No
+# token is mounted: OpenProject never calls the Kubernetes API, and no Role or binding names the account.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: openproject
+  namespace: openproject
+automountServiceAccountToken: false
+---
 # Only the administration LAN may reach OpenProject, and the pods of the cluster (the dashboard checks it). The
 # agents call the API v3 and /mcp from the LAN with their own tokens: no forward authentication in front of it
 # (it would refuse those calls), and no single sign-on (an Enterprise feature; docs/guides/openproject.md).

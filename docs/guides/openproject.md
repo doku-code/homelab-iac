@@ -39,6 +39,11 @@ Turned off: the chart's database, RustFS and attachment volume, its Ingress, hoc
 the IMAP cron, the chart's backup job, the metrics endpoint, the OIDC provider. `/tmp` and `/app/tmp` are generic
 ephemeral volumes on `local-path` (1 Gi each), released with the pod.
 
+No pod mounts a service-account token: the chart has no value for that, so its account is off
+(`serviceAccount.create: false`) and `services/openproject/access.yaml` defines the account `openproject` the pods run
+as, with `automountServiceAccountToken: false`. OpenProject never calls the Kubernetes API and nothing is bound to the
+account.
+
 ## Sign-in: local accounts only (exception to ADR-017)
 
 OpenID Connect and SAML are Enterprise features of OpenProject (plan Professional, `sso_auth_providers`). The code
