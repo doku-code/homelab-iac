@@ -1112,10 +1112,18 @@ def keys(tmp):
     container.recovered = DAMAGED_KEY_JSON
     expect_failure(module, lambda: keys_for(environ).check(cluster, "bundle", master, "companion"), "not the same key data")
     container.recovered = KEY_JSON
-    # The cluster's two storages with different keys: refused.
-    fake.storages[1]["encryption-key"] = "cd:" * 31 + "cd"
-    expect_failure(module, lambda: keys_for(environ).check(cluster, "bundle", master, "companion"), "fingerprints differ")
-    fake.storages[1]["encryption-key"] = KEY_FP
+    # A storage of the cluster with another key, or none: refused, for every storage of the declaration (pbs-k3s too).
+    for index in range(3):
+        for other in ("cd:" * 31 + "cd", None):
+            fake.storages[index]["encryption-key"] = other
+            printed = io.StringIO()
+            with contextlib.redirect_stdout(printed):
+                expect_failure(module, lambda: keys_for(environ).check(cluster, "bundle", master, "companion"),
+                               "fingerprints differ" if other or index else "not encrypted")
+            if other or index:
+                shown = json.loads(printed.getvalue())
+                assert set(shown) >= {"pbs", "pbs-restore-test", "pbs-k3s"} and shown[fake.storages[index]["storage"]] == other
+            fake.storages[index]["encryption-key"] = KEY_FP
     assert (tmp / "record.json").read_text() == before, "a failed check records nothing"
     # The record is keyed by the key's fingerprint: another key's entry never resets this one.
     keys_for(environ).write_record("cd:" * 31 + "cd", restore_drill={"source": 901})

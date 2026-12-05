@@ -374,21 +374,21 @@ class Keys:
         storage = storages.get(test["id"])
         if not storage or not storage.get("encryption-key"):
             raise Failure(f"storage {test['id']} is not on the cluster or not encrypted: make pbs-proxmox-apply first")
-        storage_fp = str(storage["encryption-key"]).lower()
-        main_fp = str((storages.get(document["storage"]["id"]) or {}).get("encryption-key", "")).lower()
-        source = from_storage or test["id"]
+        # Every storage of the declaration (the client's, the restore test's, those of `storages` such as pbs-k3s)
+        # must hold the recovered key; a missing or unencrypted one shows as null and fails the comparison.
         choices = [entry["id"] for entry in PROXMOX.all_storages(document)]
+        storage_fps = {sid: str((storages.get(sid) or {}).get("encryption-key") or "").lower() or None for sid in choices}
+        source = from_storage or test["id"]
         if source not in choices:
             raise Failure(f"--from-storage is one of {', '.join(choices)}, not {source}")
         snapshot = self.newest_test_snapshot(cluster, source)
         recovered, recovered_data = PROXMOX.key_material(self.recover(storages.get(source) or storage, snapshot, master_key, client),
                                                          "the recovered key")
         data_match = recovered_data == copy_data
-        result = {"storage": source, "snapshot": snapshot, "recovered": recovered, test["id"]: storage_fp,
-                  document["storage"]["id"]: main_fp or None, copy: copy_fp, "key_data_equal": data_match,
-                  "master_key": master_source}
+        result = {"storage": source, "snapshot": snapshot, "recovered": recovered, **storage_fps, copy: copy_fp,
+                  "key_data_equal": data_match, "master_key": master_source}
         print(json.dumps(result, indent=2))
-        if not recovered == storage_fp == main_fp == copy_fp:
+        if not (recovered == copy_fp and all(fp == recovered for fp in storage_fps.values())):
             raise Failure("the fingerprints differ: the key copies are not verified; no job may be created")
         if not data_match:
             raise Failure(f"the {copy} copy carries the right fingerprint but not the same key data: it is damaged; "
