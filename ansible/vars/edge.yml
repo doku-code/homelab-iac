@@ -58,6 +58,10 @@ edge_sites:
   - {name: truenas, backend: "https://192.168.0.13:444", tls: insecure, hsts: true}
   - {name: plex, backend: "http://192.168.0.13:32400"}
   - {name: qbit, backend: "http://192.168.0.13:8080"}
+  # Garage's S3 API (services/truenas/apps/garage.yaml, TASK-068), path style (https://s3.doku-lab.net/<bucket>/<key>),
+  # from the LAN only (k3s workloads arrive with their node's address). Its admin API (port 30190) is not routed.
+  # Virtual-host style would need a wildcard name under s3 here, in DNS and in the certificate (docs/guides/garage.md).
+  - {name: s3, backend: "http://192.168.0.13:30188", lan_only: true}
   # Not running at the moment: the backup server and the operator's own service on a Windows VM.
   - {name: pbs, backend: "https://192.168.0.15:8007", tls: insecure}
   - {name: dropper, backend: "http://192.168.0.90:666"}

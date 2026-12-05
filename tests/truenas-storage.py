@@ -23,7 +23,8 @@ spec = importlib.util.spec_from_file_location("truenas_storage", ROOT / "scripts
 storage = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(storage)
 GiB = 1024 ** 3
-WRITES = {"pool.dataset.create", "pool.dataset.update", "sharing.nfs.create", "sharing.nfs.update"}
+WRITES = {"pool.dataset.create", "pool.dataset.update", "sharing.nfs.create", "sharing.nfs.update", "filesystem.setperm"}
+SETPERM_OPTIONS = {"recursive": False, "traverse": False, "stripacl": False}
 
 
 def prop(value, raw=None, shown=None):
@@ -67,6 +68,11 @@ class FakeTrueNAS:
         self.datasets = {d["id"]: d for d in datasets}
         self.shares = [dict(share) for share in shares]
         self.calls = []
+        self.files = {}  # path -> directory state, as a new dataset's mountpoint comes: root:root 0755, empty
+
+    def directory(self, path):
+        assert path.startswith("/mnt/") and path[5:] in self.datasets, f"{path}: no dataset there"
+        return self.files.setdefault(path, {"uid": 0, "gid": 0, "mode": 0o40755, "acl": False, "entries": []})
 
     def writes(self):
         return [call for call in self.calls if call[0] in WRITES]
@@ -106,6 +112,23 @@ class FakeTrueNAS:
                                 "security": [], "maproot_user": None, "maproot_group": None, "mapall_user": None,
                                 "mapall_group": None, "comment": "", **data})
             return self.shares[-1]
+        if method == "filesystem.stat":
+            (path,) = params
+            state = self.directory(path)
+            return {"realpath": path, "type": "DIRECTORY", "uid": state["uid"], "gid": state["gid"], "mode": state["mode"],
+                    "acl": state["acl"], "is_mountpoint": True, "size": 2, "nlink": 2}
+        if method == "filesystem.listdir":
+            path, filters, options = params
+            assert filters == [] and options["limit"] == 1, "one entry is enough to know"
+            return [{"name": n} for n in self.directory(path)["entries"][:1]]
+        if method == "filesystem.setperm":
+            (data,) = params
+            assert set(data) == {"path", "uid", "gid", "mode", "options"} and data["options"] == SETPERM_OPTIONS, data
+            state = self.directory(data["path"])
+            state.update(uid=data["uid"], gid=data["gid"], mode=0o40000 | int(data["mode"], 8))
+            return 41
+        if method == "core.get_jobs":
+            return [{"id": params[0][0][2], "state": "SUCCESS"}]
         if method == "sharing.nfs.update":
             number, data = params
             (share,) = [s for s in self.shares if s["id"] == number]
@@ -161,6 +184,53 @@ def entry(document, name):
     return found
 
 
+def entry_of(raw, name):
+    (found,) = [d for d in raw["datasets"] if d["name"] == name]
+    return found
+
+
+def owners(document):
+    """owner (TASK-068): the datasets as they exist live since 2026-12-04, root:root 0755 and empty, get Garage's
+    owner; one that holds files under another owner, or carries an ACL, is refused; others are never looked at."""
+    assert entry(document, "backup-pool/garage/data")["owner"] == entry(document, "backup-pool/garage/meta")["owner"] == {
+        "user": 568, "group": 568, "mode": 0o750}
+    assert not any("owner" in d for d in document["datasets"] if not d["name"].startswith("backup-pool/garage/")), "only where an app needs it"
+    without = variant(lambda d: [x.pop("owner", None) for x in d["datasets"]])
+    nas = today()
+    assert run(storage.cmd_apply, nas, without)[0] == 0
+    assert not [c for c in nas.calls if c[0].startswith("filesystem.")], "a dataset without owner is never touched"
+
+    # Live state: created without an owner (root:root 0755), empty.
+    code, out = run(storage.cmd_plan, nas, document)
+    assert code == 2 and out.count("  owner: 0:0 0755 -> 568:568 0750") == 2 and "backup-pool/garage/data: 1 to change" in out, out
+    assert not [c for c in nas.calls if c[0] == "filesystem.stat" and "media" in c[1]], "datasets without owner are not read"
+    mark = len(nas.writes())
+    code, out = run(storage.cmd_apply, nas, document)
+    assert code == 0 and "/mnt/backup-pool/garage/meta: owner set to 568:568 0750" in out, out
+    assert [c[1]["path"] for c in nas.writes()[mark:]] == ["/mnt/backup-pool/garage/data", "/mnt/backup-pool/garage/meta"]
+    assert run(storage.cmd_plan, nas, document)[0] == 0, "idempotent"
+
+    # Files present and the owner already right: nothing to do, nothing refused.
+    nas.files["/mnt/backup-pool/garage/data"]["entries"] = ["0a1b"]
+    assert run(storage.cmd_plan, nas, document)[0] == 0
+    # Files present under another owner: refused, nothing written at all.
+    nas.files["/mnt/backup-pool/garage/data"].update(uid=0, gid=0)
+    mark = len(nas.writes())
+    code, out = run(storage.cmd_apply, nas, document)
+    assert code == 1 and "REFUSED backup-pool/garage/data: holds files already and its owner is 0:0 0750" in out and len(nas.writes()) == mark, out
+    nas.files["/mnt/backup-pool/garage/data"].update(uid=568, gid=568, entries=[])
+    # An extended ACL: refused (setting a mode would need it stripped).
+    nas.files["/mnt/backup-pool/garage/meta"].update(acl=True, mode=0o40770)
+    code, out = run(storage.cmd_plan, nas, document)
+    assert code == 1 and "REFUSED backup-pool/garage/meta: /mnt/backup-pool/garage/meta carries an extended ACL" in out, out
+    nas.files["/mnt/backup-pool/garage/meta"].update(acl=False)
+    # Only the mode differs: set, still not recursive.
+    mark = len(nas.writes())
+    assert run(storage.cmd_apply, nas, document)[0] == 0
+    assert nas.writes()[mark:] == [("filesystem.setperm", {"path": "/mnt/backup-pool/garage/meta", "uid": 568, "gid": 568, "mode": "750",
+                                                           "options": SETPERM_OPTIONS})], nas.writes()[mark:]
+
+
 def main():
     document = storage.load()
 
@@ -197,12 +267,16 @@ def main():
     assert code == 0, out
     created = [call[1]["name"] if call[0] == "pool.dataset.create" else call[1]["path"] for call in nas.writes()]
     assert created == ["backup-pool/pbs-datastore", "backup-pool/media", "backup-pool/garage", "apps-pool/vms",
-                       "backup-pool/garage/data", "backup-pool/garage/meta", "apps-pool/vms/pbs-os", "/mnt/backup-pool/media"], created
+                       "backup-pool/garage/data", "backup-pool/garage/meta", "apps-pool/vms/pbs-os",
+                       "/mnt/backup-pool/garage/data", "/mnt/backup-pool/garage/meta", "/mnt/backup-pool/media"], created
     volume = nas.writes()[0][1]
     assert volume == {"name": "backup-pool/pbs-datastore", "type": "VOLUME", "volsize": 500 * GiB, "volblocksize": "64K",
                       "sparse": False, "compression": "LZ4", "comments": entry(document, "backup-pool/pbs-datastore")["comments"]}, volume
     assert {"recordsize": "16K", "quota": 10 * GiB}.items() <= nas.writes()[5][1].items()
-    assert all(call[0].endswith(".create") for call in nas.writes()), "a new layout only creates"
+    assert all(call[0].endswith(".create") or call[0] == "filesystem.setperm" for call in nas.writes()), "a new layout only creates"
+    assert [c[1] for c in nas.writes() if c[0] == "filesystem.setperm"] == [
+        {"path": f"/mnt/backup-pool/garage/{d}", "uid": 568, "gid": 568, "mode": "750", "options": SETPERM_OPTIONS} for d in ("data", "meta")]
+    assert "  owner: set to 568:568 0750 after creation" in out
     assert out.count("-- read again from TrueNAS --") == 1 and out.split("-- read again from TrueNAS --")[1].count("to change") == 0
 
     # Idempotent: a second plan is empty, a second apply writes nothing.
@@ -274,10 +348,15 @@ def main():
     assert "backup-pool/garage/meta" in nas.datasets and not [c for c in nas.calls[mark:] if c[0] in WRITES]
     source = (ROOT / "scripts/truenas-storage.py").read_text()
     named = set(re.findall(r'"((?:pool|sharing|zfs|filesystem)\.[a-z_.]+)"', source))
-    assert named == {"pool.query", "pool.dataset.query", "sharing.nfs.query"} | WRITES, named
+    assert named == {"pool.query", "pool.dataset.query", "sharing.nfs.query", "filesystem.stat", "filesystem.listdir"} | WRITES, named
     assert not re.search(r"\.delete|destroy", source), "no delete anywhere in the script"
 
+    owners(document)
+
     # The file is checked before any connection: pools, types, sizes, shares.
+    invalid(lambda d: entry_of(d, "backup-pool/garage/data").update(owner={"user": 568, "group": 568, "mode": "999"}), "owner is {user")
+    invalid(lambda d: entry_of(d, "backup-pool/garage/data").update(owner={"user": "apps", "group": 568, "mode": "0750"}), "owner is {user")
+    invalid(lambda d: entry_of(d, "apps-pool/vms/pbs-os").update(owner={"user": 568, "group": 568, "mode": "0750"}), "not a field of a volume: owner")
     invalid(lambda d: d["datasets"].append({"name": "tank/other", "type": "filesystem"}), "tank/other: not under one of the pools")
     invalid(lambda d: d["datasets"].append({"name": "backup-pool/x", "type": "volume", "volsize": "1GiB", "volblocksize": "16K"}), "states volsize, sparse")
     invalid(lambda d: d["datasets"].append({"name": "backup-pool/x", "type": "volume", "volsize": "1GiB", "sparse": True, "volblocksize": "3K"}), "volblocksize is one of")
@@ -332,7 +411,7 @@ def main():
     assert not any('"apps-pool/apps/forgejo"' in line for line in lines), "deeper datasets without a quota stay out"
     print("PASS: allocation as decided, plan, create, update, idempotent re-read; shrink, quota below usage, block size,"
           " type, unknown pool, orphan and duplicate share refused before any write; nothing deleted; apply gated;"
-          " used and quota exported for every dataset with a quota")
+          " used and quota exported for every dataset with a quota; owner set on empty datasets only, never recursively")
 
 
 if __name__ == "__main__":

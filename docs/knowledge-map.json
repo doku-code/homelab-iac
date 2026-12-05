@@ -331,6 +331,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-garage",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-map-identity",
           "field": "related_decisions"
         },
@@ -650,16 +654,8 @@
           "field": "related"
         },
         {
-          "from": "ADR-024",
-          "field": "related"
-        },
-        {
           "from": "ARCH-platform",
           "field": "related_decisions"
-        },
-        {
-          "from": "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
-          "field": "related"
         },
         {
           "from": "GUIDE-disposable-vm",
@@ -668,6 +664,10 @@
         {
           "from": "GUIDE-map-ci-cd",
           "field": "related_decisions"
+        },
+        {
+          "from": "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
+          "field": "related"
         },
         {
           "from": "INV-legacy-inventory",
@@ -1505,19 +1505,11 @@
           "field": "related"
         },
         {
-          "from": "ADR-024",
-          "field": "related"
-        },
-        {
           "from": "ARCH-platform",
           "field": "related_decisions"
         },
         {
           "from": "DOC-project-overview",
-          "field": "related"
-        },
-        {
-          "from": "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
           "field": "related"
         },
         {
@@ -2181,6 +2173,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-garage",
+          "field": "related"
+        },
+        {
           "from": "M015",
           "field": "related_decisions"
         },
@@ -2267,10 +2263,6 @@
       "backrefs": [
         {
           "from": "ADR-022",
-          "field": "related"
-        },
-        {
-          "from": "ADR-024",
           "field": "related"
         },
         {
@@ -2612,6 +2604,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-garage",
+          "field": "related"
+        },
+        {
           "from": "TASK-072",
           "field": "related"
         },
@@ -2650,71 +2646,6 @@
         {
           "from": "TASK-076",
           "field": "related_decisions"
-        }
-      ]
-    },
-    {
-      "id": "ADR-024",
-      "title": "CI execution architecture: one validation label on a general-purpose runner pool, trusted publication and deployment apart",
-      "summary": "One label, validation, on every pool runner; the Podman socket only on ci-runner-01's publication process; slots from vCPU and memory; ci-runner-02 on pve-lab.",
-      "importance": 4,
-      "lifecycle": "active",
-      "topics": [],
-      "applies_to": [],
-      "source_paths": [],
-      "last_verified": null,
-      "review_after": null,
-      "type": "decision",
-      "status": "proposed",
-      "path": "docs/decisions/ADR-024-ci-execution-architecture-one-validation-label-on-a-general.md",
-      "tags": [
-        "decision",
-        "ci",
-        "runner",
-        "security",
-        "capacity"
-      ],
-      "component": "execution",
-      "technology": null,
-      "priority": null,
-      "milestone": null,
-      "source": null,
-      "version": null,
-      "headings": [
-        "ADR-024: CI execution architecture",
-        "Context",
-        "Decision",
-        "Labels and processes",
-        "Capacity policy",
-        "Numbers (recommended)",
-        "Pull requests, public repositories and the network",
-        "Cache and image policy (outline; details are TASK-079)",
-        "Alternatives considered",
-        "Consequences"
-      ],
-      "relations": {
-        "related": [
-          "ADR-008",
-          "ADR-014",
-          "ADR-021",
-          "ARCH-dokulab-program",
-          "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
-          "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai"
-        ],
-        "related_tasks": [
-          "TASK-077",
-          "TASK-078",
-          "TASK-079",
-          "TASK-081"
-        ],
-        "related_milestones": [
-          "M024"
-        ]
-      },
-      "backrefs": [
-        {
-          "from": "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
-          "field": "related"
         }
       ]
     },
@@ -2735,6 +2666,8 @@
       "applies_to": [],
       "source_paths": [
         "services/data-services.yaml",
+        "services/truenas/apps/garage.yaml",
+        "services/garage/buckets.yaml",
         "services/data-services-exceptions.yaml",
         "tests/data-services.py"
       ],
@@ -2796,6 +2729,8 @@
         ],
         "source_paths": [
           "services/data-services.yaml",
+          "services/truenas/apps/garage.yaml",
+          "services/garage/buckets.yaml",
           "services/data-services-exceptions.yaml",
           "tests/data-services.py"
         ]
@@ -2807,6 +2742,10 @@
         },
         {
           "from": "GUIDE-adding-a-service",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-garage",
           "field": "related"
         },
         {
@@ -2909,10 +2848,6 @@
       "backrefs": [
         {
           "from": "ADR-022",
-          "field": "related"
-        },
-        {
-          "from": "ADR-024",
           "field": "related"
         },
         {
@@ -3777,6 +3712,10 @@
         {
           "from": "ADR-023",
           "field": "related"
+        },
+        {
+          "from": "GUIDE-garage",
+          "field": "related"
         }
       ]
     },
@@ -3922,68 +3861,6 @@
       "backrefs": [
         {
           "from": "TASK-039",
-          "field": "related"
-        }
-      ]
-    },
-    {
-      "id": "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
-      "title": "CI runners: the pool, the publication process, rebuild and capacity expansion",
-      "summary": "How the validation pool and the trusted publication process work, how to deploy, rebuild or add a runner, and how to verify parallel jobs and the socket boundary.",
-      "importance": 4,
-      "lifecycle": "active",
-      "topics": [],
-      "applies_to": [],
-      "source_paths": [
-        "ansible/playbooks/configure-ci-runner.yml",
-        "ansible/roles/forgejo_runner",
-        "terraform/stacks/ci-runner",
-        "terraform/stacks/ci-runner-pool",
-        "tests/ci-runner.py"
-      ],
-      "last_verified": null,
-      "review_after": null,
-      "type": "guide",
-      "status": "current",
-      "path": "docs/guides/ci-runners.md",
-      "tags": [
-        "guide",
-        "ci",
-        "runner",
-        "forgejo"
-      ],
-      "component": null,
-      "technology": null,
-      "priority": null,
-      "milestone": null,
-      "source": null,
-      "version": null,
-      "headings": [
-        "CI runners: the pool, the publication process, rebuild and capacity expansion",
-        "What runs where",
-        "First deployment (TASK-078), in order",
-        "Rebuild a runner",
-        "Add capacity",
-        "Clean-up and limits"
-      ],
-      "relations": {
-        "related": [
-          "ADR-024",
-          "ADR-008",
-          "ADR-014",
-          "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai"
-        ],
-        "source_paths": [
-          "ansible/playbooks/configure-ci-runner.yml",
-          "ansible/roles/forgejo_runner",
-          "terraform/stacks/ci-runner",
-          "terraform/stacks/ci-runner-pool",
-          "tests/ci-runner.py"
-        ]
-      },
-      "backrefs": [
-        {
-          "from": "ADR-024",
           "field": "related"
         }
       ]
@@ -4178,6 +4055,93 @@
           "field": "related"
         }
       ]
+    },
+    {
+      "id": "GUIDE-garage",
+      "title": "Garage",
+      "summary": "The central S3 service on TrueNAS: deployment checklist, adding a consumer, metadata backup, recovery, path vs virtual-host style",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [
+        "garage",
+        "s3",
+        "object-storage",
+        "truenas",
+        "buckets",
+        "backup"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "services/truenas/apps/garage.yaml",
+        "services/truenas/schemas/garage-1.3.0.json",
+        "scripts/truenas-apps.py",
+        "services/garage/buckets.yaml",
+        "scripts/garage-buckets.py",
+        "scripts/garage-selftest.py",
+        "tests/garage.py",
+        "tests/truenas.py",
+        "ansible/vars/edge.yml",
+        "services/observability/alerts.yml",
+        "services/observability/infrastructure.alloy"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/garage.md",
+      "tags": [
+        "guide",
+        "garage",
+        "s3",
+        "truenas",
+        "data-services"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Garage",
+        "What runs where",
+        "Accepted exposure on the LAN",
+        "Client settings",
+        "Deployment checklist (the lead, at the workstation)",
+        "Adding a consumer",
+        "Backup and recovery",
+        "Monitoring",
+        "Verification"
+      ],
+      "relations": {
+        "related": [
+          "TASK-068",
+          "TASK-065",
+          "TASK-070",
+          "TASK-071",
+          "ADR-023",
+          "ADR-020",
+          "ADR-004",
+          "REF-garage-v2-admin-api",
+          "ARCH-data-services",
+          "GUIDE-truenas-metrics-alerts-and-apps-as-files",
+          "GUIDE-adding-a-service"
+        ],
+        "source_paths": [
+          "services/truenas/apps/garage.yaml",
+          "services/truenas/schemas/garage-1.3.0.json",
+          "scripts/truenas-apps.py",
+          "services/garage/buckets.yaml",
+          "scripts/garage-buckets.py",
+          "scripts/garage-selftest.py",
+          "tests/garage.py",
+          "tests/truenas.py",
+          "ansible/vars/edge.yml",
+          "services/observability/alerts.yml",
+          "services/observability/infrastructure.alloy"
+        ]
+      },
+      "backrefs": []
     },
     {
       "id": "GUIDE-handoff",
@@ -5262,6 +5226,63 @@
       "relations": {
         "related": [
           "TASK-065"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-garage",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
+      "title": "CI/CD baseline and runner topology (2026-12-04)",
+      "summary": "Measured runner topology, run durations and where a Validate run spends its time, before the M024 optimisations; the numbers TASK-082 compares against.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "investigation",
+      "status": "current",
+      "path": "docs/investigations/ci-cd-baseline-and-runner-topology-2026-12-04.md",
+      "tags": [
+        "investigation",
+        "ci",
+        "runners",
+        "performance"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "CI/CD baseline and runner topology (2026-12-04)",
+        "Question",
+        "Method",
+        "Findings",
+        "Runners (Forgejo 17.0.1, forgejo-runner 13.0.0, podman with the rootful socket)",
+        "Durations (seconds, waiting included)",
+        "Hosts",
+        "Inferences",
+        "Open questions"
+      ],
+      "relations": {
+        "related": [
+          "ADR-008"
+        ],
+        "related_tasks": [
+          "TASK-077",
+          "TASK-078",
+          "TASK-079",
+          "TASK-080",
+          "TASK-081",
+          "TASK-082"
         ]
       },
       "backrefs": []
@@ -7156,6 +7177,10 @@
         {
           "from": "TASK-064",
           "field": "milestone"
+        },
+        {
+          "from": "TASK-085",
+          "field": "milestone"
         }
       ]
     },
@@ -7365,6 +7390,14 @@
         },
         {
           "from": "TASK-058",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-083",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-084",
           "field": "milestone"
         }
       ]
@@ -7599,6 +7632,10 @@
           "field": "related"
         },
         {
+          "from": "REF-garage-v2-admin-api",
+          "field": "related_milestones"
+        },
+        {
           "from": "REF-helm-charts-bundled-data-services",
           "field": "related_milestones"
         },
@@ -7686,14 +7723,6 @@
       "relations": {},
       "backrefs": [
         {
-          "from": "ADR-024",
-          "field": "related_milestones"
-        },
-        {
-          "from": "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
-          "field": "related_milestones"
-        },
-        {
           "from": "TASK-077",
           "field": "milestone"
         },
@@ -7760,9 +7789,9 @@
       "backrefs": []
     },
     {
-      "id": "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
-      "title": "forgejo-runner 13.0.0 configuration: capacity, timeouts, container options and limits, valid volumes, cache",
-      "summary": "What config.yml of forgejo-runner 13.0.0 offers for capacity, job and shutdown timeouts, container resource limits, valid_volumes, docker_host and the cache server, verified in the v13.0.0 source.",
+      "id": "REF-garage-v2-admin-api",
+      "title": "Garage v2 admin API",
+      "summary": "Garage v2.6.0 admin API v2 endpoints, auth, layout, buckets, keys, metrics and health as TASK-068 uses them; the TrueNAS catalog app's configuration",
       "importance": 3,
       "lifecycle": "active",
       "topics": [],
@@ -7770,49 +7799,52 @@
       "source_paths": [],
       "last_verified": null,
       "review_after": null,
-      "type": "cli-reference",
+      "type": "api-reference",
       "status": "current",
-      "path": "docs/reference/external/forgejo-runner-13-0-0-configuration-capacity-timeouts-contai.md",
+      "path": "docs/reference/external/garage-v2-admin-api.md",
       "tags": [
         "reference",
         "external",
-        "cli",
-        "ci",
-        "runner"
+        "garage",
+        "s3",
+        "truenas"
       ],
       "component": null,
-      "technology": "forgejo-runner",
+      "technology": "Garage (S3-compatible object store), TrueNAS community catalog app garage",
       "priority": null,
       "milestone": null,
-      "source": "https://code.forgejo.org/forgejo/runner/src/tag/v13.0.0",
-      "version": "13.0.0",
+      "source": "https://garagehq.deuxfleurs.fr/api/garage-admin-v2.json",
+      "version": "Garage v2.6.0 (admin API v2); TrueNAS catalog app 1.3.0",
       "headings": [
-        "forgejo-runner 13.0.0 configuration: capacity, timeouts, container options and limits, valid volumes, cache",
+        "Garage v2 admin API",
         "Purpose",
-        "Commands",
+        "Parameters",
+        "Endpoint or function",
+        "Request",
+        "Response",
         "Usage example",
+        "Metrics (`/metrics`, Prometheus text)",
+        "Configuration of the TrueNAS app (catalog 1.3.0)",
+        "Options relied on",
         "Known limitations",
         "Verification"
       ],
       "relations": {
         "related_tasks": [
-          "TASK-078"
+          "TASK-068"
         ],
         "related_milestones": [
-          "M024"
+          "M023"
         ],
         "related_implementations": [
-          "ansible/roles/forgejo_runner/templates/config.yml.j2",
-          "ansible/playbooks/configure-ci-runner.yml"
+          "scripts/garage-buckets.py",
+          "scripts/garage-selftest.py",
+          "services/truenas/apps/garage.yaml"
         ]
       },
       "backrefs": [
         {
-          "from": "ADR-024",
-          "field": "related"
-        },
-        {
-          "from": "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
+          "from": "GUIDE-garage",
           "field": "related"
         }
       ]
@@ -12228,7 +12260,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "completed",
       "path": "tasks/TASK-058-first-operational-workflow-provision-a-disposable-linux-vm-f.md",
       "tags": [
         "program"
@@ -12261,6 +12293,9 @@
           "TASK-057",
           "TASK-061"
         ],
+        "related_tests": [
+          "tests/disposable-vm.py"
+        ],
         "milestone": [
           "M019"
         ]
@@ -12277,6 +12312,14 @@
         {
           "from": "TASK-061",
           "field": "related"
+        },
+        {
+          "from": "TASK-083",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-084",
+          "field": "depends_on"
         }
       ]
     },
@@ -12663,6 +12706,10 @@
       },
       "backrefs": [
         {
+          "from": "GUIDE-garage",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-truenas-metrics-alerts-and-apps-as-files",
           "field": "related"
         },
@@ -12806,7 +12853,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "completed",
       "path": "tasks/TASK-068-garage-on-truenas-s3-doku-lab-net-scoped-buckets-and-keys-co.md",
       "tags": [
         "program"
@@ -12836,6 +12883,11 @@
         "depends_on": [
           "TASK-065"
         ],
+        "related_tests": [
+          "tests/garage.py",
+          "tests/truenas.py",
+          "tests/truenas-storage.py"
+        ],
         "milestone": [
           "M023"
         ]
@@ -12846,7 +12898,15 @@
           "field": "related_tasks"
         },
         {
+          "from": "GUIDE-garage",
+          "field": "related"
+        },
+        {
           "from": "M023",
+          "field": "related_tasks"
+        },
+        {
+          "from": "REF-garage-v2-admin-api",
           "field": "related_tasks"
         },
         {
@@ -13001,6 +13061,10 @@
           "field": "related_tasks"
         },
         {
+          "from": "GUIDE-garage",
+          "field": "related"
+        },
+        {
           "from": "M023",
           "field": "related_tasks"
         },
@@ -13065,6 +13129,10 @@
         {
           "from": "ADR-023",
           "field": "related_tasks"
+        },
+        {
+          "from": "GUIDE-garage",
+          "field": "related"
         },
         {
           "from": "M023",
@@ -13419,7 +13487,7 @@
       },
       "backrefs": [
         {
-          "from": "ADR-024",
+          "from": "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
           "field": "related_tasks"
         },
         {
@@ -13448,7 +13516,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-078-general-purpose-runner-pool-ci-runner-02-on-pve-lab-through.md",
       "tags": [
         "program"
@@ -13483,11 +13551,7 @@
       },
       "backrefs": [
         {
-          "from": "ADR-024",
-          "field": "related_tasks"
-        },
-        {
-          "from": "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
+          "from": "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
           "field": "related_tasks"
         },
         {
@@ -13547,7 +13611,7 @@
       },
       "backrefs": [
         {
-          "from": "ADR-024",
+          "from": "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
           "field": "related_tasks"
         },
         {
@@ -13608,6 +13672,10 @@
       },
       "backrefs": [
         {
+          "from": "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
+          "field": "related_tasks"
+        },
+        {
           "from": "TASK-082",
           "field": "depends_on"
         }
@@ -13660,7 +13728,7 @@
       },
       "backrefs": [
         {
-          "from": "ADR-024",
+          "from": "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
           "field": "related_tasks"
         },
         {
@@ -13717,12 +13785,141 @@
           "M024"
         ]
       },
+      "backrefs": [
+        {
+          "from": "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
+          "field": "related_tasks"
+        }
+      ]
+    },
+    {
+      "id": "TASK-083",
+      "title": "Disposable VM: provisioning waits 15 minutes for a guest agent that Ansible installs later",
+      "summary": "OpenTofu waits the provider's full agent timeout because the image has no qemu-guest-agent; make the wait configurable in the published module (or ship the agent in the image) so a small VM is ready in minutes.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "in-progress",
+      "path": "tasks/TASK-083-disposable-vm-provisioning-waits-15-minutes-for-a-guest-agen.md",
+      "tags": [],
+      "component": null,
+      "technology": null,
+      "priority": "medium",
+      "milestone": "M019",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Disposable VM: provisioning waits 15 minutes for a guest agent that Ansible installs later",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "depends_on": [
+          "TASK-058"
+        ],
+        "milestone": [
+          "M019"
+        ]
+      },
+      "backrefs": []
+    },
+    {
+      "id": "TASK-084",
+      "title": "Windmill form for the disposable VM workflow (same versioned entry point)",
+      "summary": "A Windmill form and flow that call scripts/disposable-vm.py up/down/list with the published SDK versions; Windmill stays an interface, never the engine or a recovery dependency (ADR-005).",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-084-windmill-form-for-the-disposable-vm-workflow-same-versioned.md",
+      "tags": [],
+      "component": null,
+      "technology": null,
+      "priority": "medium",
+      "milestone": "M019",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Windmill form for the disposable VM workflow (same versioned entry point)",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "depends_on": [
+          "TASK-058"
+        ],
+        "milestone": [
+          "M019"
+        ]
+      },
+      "backrefs": []
+    },
+    {
+      "id": "TASK-085",
+      "title": "DNS: a dry run that applied; read-only plan target, unknown *_ARGS refused, one resolver at a time",
+      "summary": "make dns-configure DNS_ANSIBLE_ARGS=--check applied for real on 2026-12-04 because the target read no such variable; reconstruct and verify the change, add a genuine read-only plan and a guard against ignored pass-through variables.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "completed",
+      "path": "tasks/TASK-085-dns-a-dry-run-that-applied-read-only-plan-target-unknown-arg.md",
+      "tags": [],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M016",
+      "source": null,
+      "version": null,
+      "headings": [
+        "DNS: a dry run that applied; read-only plan target, unknown *_ARGS refused, one resolver at a time",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related_tests": [
+          "tests/dns.py"
+        ],
+        "milestone": [
+          "M016"
+        ]
+      },
       "backrefs": []
     }
   ],
   "by_type": {
     "api-reference": [
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
+      "REF-garage-v2-admin-api",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
       "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet"
     ],
@@ -13730,9 +13927,6 @@
       "ARCH-data-services",
       "ARCH-dokulab-program",
       "ARCH-platform"
-    ],
-    "cli-reference": [
-      "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai"
     ],
     "decision": [
       "ADR-001",
@@ -13757,16 +13951,15 @@
       "ADR-020",
       "ADR-021",
       "ADR-022",
-      "ADR-023",
-      "ADR-024"
+      "ADR-023"
     ],
     "guide": [
       "GUIDE-adding-a-service",
       "GUIDE-agent-worker-rules",
       "GUIDE-charcoal-titanium-the-shared-design-system-and-each-service",
-      "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
       "GUIDE-disposable-vm",
       "GUIDE-engineering-orchestration",
+      "GUIDE-garage",
       "GUIDE-handoff",
       "GUIDE-home",
       "GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest",
@@ -13787,6 +13980,7 @@
       "GUIDE-truenas-metrics-alerts-and-apps-as-files"
     ],
     "investigation": [
+      "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
       "INV-legacy-inventory",
       "INV-new-proxmox-cluster-inventory",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
@@ -13914,7 +14108,10 @@
       "TASK-079",
       "TASK-080",
       "TASK-081",
-      "TASK-082"
+      "TASK-082",
+      "TASK-083",
+      "TASK-084",
+      "TASK-085"
     ]
   },
   "by_tag": {
@@ -14006,9 +14203,6 @@
     "caddy": [
       "TASK-022"
     ],
-    "capacity": [
-      "ADR-024"
-    ],
     "ceph": [
       "ADR-012"
     ],
@@ -14018,11 +14212,9 @@
     "ci": [
       "ADR-008",
       "ADR-014",
-      "ADR-024",
-      "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
       "GUIDE-map-ci-cd",
+      "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
-      "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
       "TASK-014",
       "TASK-033"
     ],
@@ -14034,9 +14226,6 @@
     "claude-code": [
       "GUIDE-engineering-orchestration",
       "TASK-047"
-    ],
-    "cli": [
-      "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai"
     ],
     "cluster": [
       "ADR-010",
@@ -14058,6 +14247,7 @@
     "data-services": [
       "ADR-023",
       "ARCH-data-services",
+      "GUIDE-garage",
       "REF-helm-charts-bundled-data-services"
     ],
     "database": [
@@ -14084,8 +14274,7 @@
       "ADR-017",
       "ADR-020",
       "ADR-021",
-      "ADR-023",
-      "ADR-024"
+      "ADR-023"
     ],
     "decisions": [
       "GUIDE-map-decisions"
@@ -14138,7 +14327,7 @@
     ],
     "external": [
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
-      "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
+      "REF-garage-v2-admin-api",
       "REF-helm-charts-bundled-data-services",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
@@ -14151,7 +14340,6 @@
       "ADR-014",
       "ADR-021",
       "ARCH-dokulab-program",
-      "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
       "GUIDE-map-ci-cd",
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
       "TASK-014"
@@ -14161,7 +14349,9 @@
     ],
     "garage": [
       "ADR-023",
-      "ARCH-data-services"
+      "ARCH-data-services",
+      "GUIDE-garage",
+      "REF-garage-v2-admin-api"
     ],
     "gitops": [
       "ADR-005",
@@ -14179,9 +14369,9 @@
       "GUIDE-adding-a-service",
       "GUIDE-agent-worker-rules",
       "GUIDE-charcoal-titanium-the-shared-design-system-and-each-service",
-      "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
       "GUIDE-disposable-vm",
       "GUIDE-engineering-orchestration",
+      "GUIDE-garage",
       "GUIDE-handoff",
       "GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest",
       "GUIDE-media-stack",
@@ -14257,6 +14447,7 @@
       "TASK-030"
     ],
     "investigation": [
+      "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
       "INV-legacy-inventory",
       "INV-new-proxmox-cluster-inventory",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
@@ -14432,6 +14623,7 @@
       "TASK-004"
     ],
     "performance": [
+      "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "TASK-028"
     ],
@@ -14572,7 +14764,7 @@
     "reference": [
       "DOC-infrastructure-inventory",
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
-      "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
+      "REF-garage-v2-admin-api",
       "REF-helm-charts-bundled-data-services",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
@@ -14606,15 +14798,17 @@
     "runner": [
       "ADR-008",
       "ADR-014",
-      "ADR-024",
-      "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
-      "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
       "TASK-009",
       "TASK-014",
       "TASK-033"
     ],
+    "runners": [
+      "INV-ci-cd-baseline-and-runner-topology-2026-12-04"
+    ],
     "s3": [
-      "ADR-023"
+      "ADR-023",
+      "GUIDE-garage",
+      "REF-garage-v2-admin-api"
     ],
     "sdk": [
       "ARCH-dokulab-program",
@@ -14629,7 +14823,6 @@
     ],
     "security": [
       "ADR-008",
-      "ADR-024",
       "TASK-048"
     ],
     "service": [
@@ -14685,7 +14878,9 @@
     ],
     "truenas": [
       "ADR-012",
+      "GUIDE-garage",
       "M023",
+      "REF-garage-v2-admin-api",
       "REF-helm-charts-bundled-data-services",
       "TASK-037"
     ],

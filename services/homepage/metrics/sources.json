@@ -47,6 +47,7 @@
     "plex": {"label": "Plex", "url": "http://192.168.0.13:32400/identity"},
     "qbit": {"label": "qBittorrent", "url": "https://qbit.doku-lab.net/"},
     "truenas": {"label": "TrueNAS", "url": "https://192.168.0.13:444/ui/", "verify": false},
+    "garage": {"label": "Garage", "url": "http://192.168.0.13:30190/health"},
     "homeassistant": {"label": "Home Assistant", "url": "http://192.168.0.91/manifest.json"},
     "router": {"label": "Router", "url": "https://192.168.0.1/", "verify": false},
     "switch": {"label": "Switch", "url": "https://192.168.0.3/", "verify": false}

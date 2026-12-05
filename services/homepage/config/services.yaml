@@ -147,6 +147,11 @@
         icon: postgres.png
         href: https://grafana.doku-lab.net
         description: Shared database · Patroni · three members
+    - Garage:
+        id: garage-service
+        icon: garage.png
+        href: https://s3.doku-lab.net
+        description: Shared S3 · TrueNAS · a bucket and key per consumer
     - PVE Management:
         id: pve-management-service
         icon: proxmox.png

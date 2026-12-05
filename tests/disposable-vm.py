@@ -147,6 +147,20 @@ def test_lease_validation():
                         "lab-disp-03": (903, "192.168.0.243"), "lab-disp-04": (904, "192.168.0.244")}
 
 
+def test_cloud_init_status():
+    # What the guest answers to `cloud-init status --wait --long`, and whether it counts as finished.
+    degraded = ("status: done\nextended_status: degraded done\nerrors: []\nrecoverable_errors:\nDEPRECATED:\n"
+                "\t- 'user' of type string is deprecated in 22.2\n")
+    assert dv.cloud_init_done(0, "status: done\nextended_status: done\nerrors: []\n")
+    assert dv.cloud_init_done(2, degraded)                        # a deprecation warning only (Proxmox's user data)
+    assert not dv.cloud_init_done(2, degraded.replace("errors: []", "errors:\n\t- module failed", 1))
+    assert not dv.cloud_init_done(2, "status: done\n")           # exit 2 without an empty error list
+    assert not dv.cloud_init_done(1, "status: error\nerrors: []\n")
+    assert not dv.cloud_init_done(0, "status: running\nerrors: []\n")
+    assert not dv.cloud_init_done(124, "")                        # timeout
+    assert not dv.cloud_init_done(0, "extended_status: done\ndetail: status: done\n")
+
+
 def test_child_environment():
     saved = dict(os.environ)
     try:
@@ -279,6 +293,7 @@ class World:
         self.down_plan = fixture("accept-delete.json")
         self.hooks = {}  # "allocation-check" | "init" | "apply" -> callable
         self.metrics_appear = True
+        self.cloud_init = (0, "status: done\nextended_status: done\nerrors: []\n")
         self.state = []
         self.ansible_code = 0
         self.keygen_code = 0
@@ -318,7 +333,8 @@ class World:
             if command == "hostname":
                 return 0, self.lease["name"] + "\n"
             if "cloud-init" in command:
-                return 0, "status: done\n"
+                assert command == "timeout 300 cloud-init status --wait --long", command
+                return self.cloud_init
             if command.startswith("systemctl is-active"):
                 return 0, "active\n" * len(dv.SERVICES)
         if program == "ssh-keygen":
@@ -1063,7 +1079,7 @@ def test_slot_tables():
 
 
 def main():
-    for test in (test_plan_guard, test_root_plan, test_lease_validation, test_child_environment, test_up_and_down, test_up_refusals_and_failures,
+    for test in (test_plan_guard, test_root_plan, test_lease_validation, test_cloud_init_status, test_child_environment, test_up_and_down, test_up_refusals_and_failures,
                  test_down_refusals, test_lock, test_entry_point, test_make_guards, test_playbook_and_ci, test_slot_tables):
         test()
         print(f"ok {test.__name__}")

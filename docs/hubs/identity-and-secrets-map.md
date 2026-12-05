@@ -56,9 +56,10 @@ The table lists paths, never values.
 | `/authentik` | `make argocd-deploy`, `make authentik-deploy`, `make authentik-status`, `make headlamp-deploy`, `make netbox-deploy`, `make observability-configure`, `make proxmox-sso`, `make sso-check`, `make wiki-configure`, `make windmill-sso` |
 | `/deploy-runner` | `make deploy-runner-configure` |
 | `/dns` | `make dns-configure` |
-| `/forgejo-runner/ci-runner-02` | `make ci-runner-pool-configure` |
 | `/forgejo-runner/connections` | `make ci-runner-configure` |
-| `/forgejo-runner/registry` | `make ci-runner-configure`, `make ci-runner-pool-configure` |
+| `/forgejo-runner/registry` | `make ci-runner-configure` |
+| `/garage` | `make garage-buckets-apply`, `make garage-buckets-plan`, `make observability-agents`, `make truenas-apply`, `make truenas-plan` |
+| `/garage-selftest` | `make garage-selftest` |
 | `/home-assistant` | `make home-assistant-config`, `make home-assistant-config-status` |
 | `/homepage` | `make homepage-deploy`, `make media-connect` |
 | `/ingress` | `make edge-configure`, `make ingress-certs-deploy`, `make ingress-tls-deploy` |

@@ -7,7 +7,7 @@ status: in-progress
 priority: medium
 milestone: M017
 created: 2026-12-04
-updated: 2026-12-04
+updated: '2026-12-05'
 tags:
 - program
 depends_on:
@@ -22,20 +22,21 @@ related_implementations: []
 related_tests: []
 tests_justification: ''
 verification_commands: []
-evidence: []
+evidence:
+- '2026-12-04 dokulab-automation enrolled (workspace Admin, project member); Phase /plane PLANE_API_KEY is now the automation key, the operator key is kept apart; reconciliation applied with the new state model: 9 states, 25 milestone modules, 55 items'
 program:
   repo: doku-automation/doku-plane-sdk + Homelab/homelab-iac
-  stage: operational-verification
-  agent: lead
+  stage: implementation
+  agent: task-056c-orch (claude-worker, claude-opus-5-5, medium) for round d; lead for deployment
   workspace: /srv/agent-work/task-056c-orch
   branch: task/task-056c-orch
   pr: ''
   ci: none
   artifacts: []
   blockers:
-  - 'ADR-022 (ownership switch) awaits the operator''s decision'
-  - 'the Plane relay (/srv/plane-relay, worker write path) is created by the agent_worker role: same approval as TASK-064'
-  - 'not deployed yet: the broker timer (make plane-broker-install), the Windmill reconcile script and schedule (make windmill-push), the alert rules; then the acceptance scenarios with a worker'
+  - 'round d reviewed (review-056d): ship after fixing majors: retired copies invisible to the reconciliation, lookups failing while a routed project is missing, relations and comments not mapped by the migration, narrow copy verification; with the worker (.local/reviews/056d-round1-findings.md)'
+  - 'operator action: set dokulab-automation to Admin on Program Management in the Plane UI (the public API cannot change a project role)'
+  - 'after the merge: plane-sync-apply (projects), migration, broker timer, views and pages (operator approved the optional module on 2026-12-05), the eight-step demonstration; ADR-022 acceptance after validation'
   authorization: 'granted 2026-12-04: ADR-021 (new SDK repository in doku-automation)'
   workstream: Engineering Platform
 ---

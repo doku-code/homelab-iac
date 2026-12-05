@@ -324,6 +324,8 @@ device_services:
     - {name: TrueNAS web interface, protocol: tcp, ports: [81, 444]}
     - {name: Forgejo, protocol: tcp, ports: [30142, 30143], description: "git.doku-lab.net, through the edge proxy pair (ansible/vars/edge.yml)"}
     - {name: Nextcloud, protocol: tcp, ports: [30027], description: "cloud.doku-lab.net, through the edge proxy pair (ansible/vars/edge.yml)"}
+    - {name: Garage S3 API, protocol: tcp, ports: [30188], description: "s3.doku-lab.net, through the edge proxy pair, LAN only; the central S3 service (TASK-068)"}
+    - {name: Garage admin API, protocol: tcp, ports: [30190], description: "Health, metrics and administration of Garage, LAN only, not routed; token in the store path /garage"}
   switch:
     - {name: Web interface, protocol: tcp, ports: [80, 443], description: "switch.doku-lab.net, through the edge proxy pair, from the LAN only"}
   pfsense:

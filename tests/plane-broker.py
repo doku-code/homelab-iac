@@ -778,6 +778,7 @@ def test_timer_and_lock():
     assert "Type=exec" in service and "RuntimeMaxSec=10min" in service and "SuccessExitStatus=5" in service
     assert 'ExecStart=@REPO@/.venv/bin/python @REPO@/scripts/plane-task.py --secrets "@DOKU_SECRETS@" broker' in service
     assert "User=" not in service and "PLANE_API_KEY" not in service, "a user unit of the lead's account; no key in the unit"
+    assert "Environment=PATH=@TOOLS_PATH@" in service, "a user unit's PATH lacks the secret store's CLI"
     assert "OnUnitActiveSec=2min" in timer and "WantedBy=timers.target" in timer
     with tempfile.TemporaryDirectory() as directory:
         tmp = Path(directory)
@@ -793,9 +794,11 @@ def test_timer_and_lock():
         assert refused.returncode != 0 and "never the worker's" in refused.stderr and not units.exists(), "never on the worker's account"
         result = subprocess.run(["make", "--no-print-directory", "-C", str(ROOT), "plane-broker-install",
                                  f"SYSTEMD_USER_DIR={units}", f"SYSTEMCTL_USER={recorder} --user", "DOKU_SECRETS=fake-secrets --x",
-                                 "AGENT_WORKER_USER=no-such-worker"], capture_output=True, text=True)
+                                 "AGENT_WORKER_USER=no-such-worker", "PLANE_BROKER_PATH=/opt/tools/bin:/usr/bin:/bin"],
+                                capture_output=True, text=True)
         assert result.returncode == 0, result.stderr
         installed = (units / "plane-broker.service").read_text()
+        assert "Environment=PATH=/opt/tools/bin:/usr/bin:/bin\n" in installed
         assert "@" not in installed and f"ExecStart={ROOT}/.venv/bin/python {ROOT}/scripts/plane-task.py" in installed
         assert '--secrets "fake-secrets --x" broker' in installed and (units / "plane-broker.timer").exists()
         assert log.read_text().splitlines() == ["--user daemon-reload", "--user enable --now plane-broker.timer"]

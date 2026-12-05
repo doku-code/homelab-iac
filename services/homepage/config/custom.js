@@ -44,6 +44,7 @@
     "router-service": "router",
     "switch-service": "switch",
     "truenas-service": "truenas",
+    "garage-service": "garage",
     "jellyfin-service": "jellyfin",
     "seerr-service": "seerr",
     "radarr-service": "radarr",

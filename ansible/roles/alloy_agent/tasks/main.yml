@@ -91,7 +91,7 @@
   become_user: postgres
   when:
     - alloy_agent_postgresql | bool
-    - alloy_agent_patroni_primary.status == 200
+    - (alloy_agent_patroni_primary.status | default(0)) == 200  # no status in check mode: the read is skipped
 
 - name: Grant the monitoring role read access to statistics
   community.postgresql.postgresql_membership:
@@ -103,7 +103,7 @@
   become_user: postgres
   when:
     - alloy_agent_postgresql | bool
-    - alloy_agent_patroni_primary.status == 200
+    - (alloy_agent_patroni_primary.status | default(0)) == 200  # no status in check mode: the read is skipped
 
 # The observability VM only: what infrastructure.alloy asks the switch, and the switch's SNMPv3 sign-in from the
 # controller's environment (store path /switch), readable by Alloy alone.
@@ -137,6 +137,35 @@
   ansible.builtin.copy:
     dest: /etc/alloy-snmp/auth.yml
     content: "{{ lookup('ansible.builtin.pipe', ansible_playbook_python ~ ' ' ~ (alloy_agent_infrastructure_dir ~ '/../../scripts/switch-snmp-auth.py') | quote) }}\n"
+    owner: root
+    group: alloy
+    mode: "0640"
+  when: alloy_agent_infrastructure | bool
+  no_log: true
+  notify: Restart Alloy
+
+# The observability VM only: the token Garage asks for its metrics (TASK-068), from the controller's environment
+# (store path /garage), readable by Alloy alone; infrastructure.alloy sends it as a bearer token.
+- name: Require Garage's metrics token for the infrastructure scrape
+  ansible.builtin.assert:
+    that: lookup('ansible.builtin.env', 'GARAGE_METRICS_TOKEN') | length > 0
+    fail_msg: "Run with Garage's metrics token too: scripts/secrets.py run /switch /garage -- make observability-agents ..."
+    quiet: true
+  when: alloy_agent_infrastructure | bool
+
+- name: Create the directory of Garage's metrics token
+  ansible.builtin.file:
+    path: /etc/alloy-garage
+    state: directory
+    owner: root
+    group: alloy
+    mode: "0750"
+  when: alloy_agent_infrastructure | bool
+
+- name: Write Garage's metrics token
+  ansible.builtin.copy:
+    dest: /etc/alloy-garage/metrics-token
+    content: "{{ lookup('ansible.builtin.env', 'GARAGE_METRICS_TOKEN') }}"
     owner: root
     group: alloy
     mode: "0640"
