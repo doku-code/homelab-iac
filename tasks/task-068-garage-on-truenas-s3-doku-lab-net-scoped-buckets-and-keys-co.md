@@ -4,16 +4,16 @@ description: Garage from the TrueNAS catalog as code, data and metadata on backu
 published: true
 tags:
 - task
-- in-progress
+- completed
 - program
 editor: markdown
-date: '2026-12-04T00:00:00.000Z'
+date: '2026-12-05T00:00:00.000Z'
 dateCreated: '2026-12-04T00:00:00.000Z'
 ---
 
 # TASK-068 — Garage on TrueNAS: s3.doku-lab.net, scoped buckets and keys, compatibility and negative-access tests
 
-> **ID:** TASK-068 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-068-garage-on-truenas-s3-doku-lab-net-scoped-buckets-and-keys-co.md)
+> **ID:** TASK-068 · **Type:** task · **Status:** completed · **Updated:** 2026-12-05 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-068-garage-on-truenas-s3-doku-lab-net-scoped-buckets-and-keys-co.md)
 
 ## Goal
 
@@ -62,4 +62,10 @@ Commands that prove the criteria (also listed in `verification_commands`):
 
 ## Completion summary
 
-_Not completed._
+Garage v2.6.0 runs as the TrueNAS catalog app described in `services/truenas/apps/garage.yaml`, data and metadata on
+`backup-pool/garage/{data,meta}` (owner 568:568), S3 at `https://s3.doku-lab.net` through the edge pair (LAN only),
+admin API on 192.168.0.13:30190 only. Layout, buckets, keys and grants come from `services/garage/buckets.yaml`
+(`make garage-buckets-plan|apply`); each consumer gets its own bucket and key, the admin token stays in `/garage`.
+The self-test passed 14 of 14 live, including the refusals between the two test keys. Scrape and the alert group
+`garage` are live. One node, one copy on the USB disk: not resilient; consumers are onboarded by TASK-070 and
+TASK-071. Procedure and recovery: [Garage guide](/docs/guides/garage).
