@@ -242,16 +242,13 @@ class Keys:
         volid = max(backups, key=lambda s: s.get("ctime", 0))["volid"]
         return volid.split(":", 1)[1].removeprefix("backup/")
 
-    def forget_check(self, cluster):
-        """The cluster's token asks PBS to forget the restore test's newest snapshot: passes only on PBS's 403."""
-        client, test = cluster.document["_client"], cluster.document["restore_test_storage"]
-        secret = self.environ.get(client["store_as"])
-        if not secret:
-            raise Failure(f"{client['store_as']} is not set (store path /pbs)")
-        storage = {s["storage"]: s for s in cluster.get("/storage")}.get(test["id"])
-        if not storage:
-            raise Failure(f"storage {test['id']} is not on the cluster: make pbs-proxmox-apply first")
-        snapshot = self.newest_test_snapshot(cluster)
+    # A snapshot that cannot exist (backup id 0, a date before the datastore): what the probes of the other namespaces
+    # ask PBS to forget. PBS checks the namespace's privileges (Datastore.Modify or Datastore.Prune) before it looks the
+    # snapshot up (proxmox-backup src/api2/admin/datastore.rs, delete_snapshot: check_privs_and_load_store first), so a
+    # client with DatastoreBackup only gets 403, and one with more gets "not found": nothing real is at risk there.
+    PROBE_SNAPSHOT = "ct/0/2000-01-01T00:00:00Z"
+
+    def forget(self, storage, secret, snapshot):
         work = self.workdir()
         try:
             lines = ['if proxmox-backup-client snapshot forget "$PBS_SNAPSHOT" --ns "$PBS_NS" 2> /work/forget.err; '
@@ -263,13 +260,42 @@ class Keys:
             shutil.rmtree(work, ignore_errors=True)
         if code != 0 or not result:
             raise Failure(f"the forget check did not run (container exit {code})")
+        return result, error, "403" in error or "permission" in error.lower()
+
+    def forget_check(self, cluster):
+        """The cluster's token asks PBS to forget the restore test's newest snapshot, then a snapshot that cannot exist
+        in each other namespace the declaration writes to (the client's, and those of `storages` such as doku-lab/k3s):
+        passes only on PBS's 403 for every one."""
+        document = cluster.document
+        client, test = document["_client"], document["restore_test_storage"]
+        secret = self.environ.get(client["store_as"])
+        if not secret:
+            raise Failure(f"{client['store_as']} is not set (store path /pbs)")
+        live = {s["storage"]: s for s in cluster.get("/storage")}
+        wanted = PROXMOX.all_storages(document)
+        missing = [entry["id"] for entry in wanted if entry["id"] not in live]
+        if missing:
+            raise Failure(f"storage {', '.join(missing)} is not on the cluster: make pbs-proxmox-apply first")
+        storage = live[test["id"]]
+        snapshot = self.newest_test_snapshot(cluster)
+        result, error, permission = self.forget(storage, secret, snapshot)
         if result == "removed":
             raise Failure(f"PBS REMOVED {snapshot} for {storage['username']}: the client has prune or removal rights; "
                           "fix its ACL (role pbs) before any job")
-        if "403" not in error and "permission" not in error.lower():
+        if not permission:
             raise Failure(f"forget was refused, but not for permissions ({error[:200]!r}): not verified")
         print(f"forget {snapshot} as {storage['username']}: refused by PBS ({error.splitlines()[-1][:160] if error else '403'}); "
               "the client cannot remove backups")
+        for entry in wanted:
+            if entry["id"] == test["id"]:
+                continue
+            probe = live[entry["id"]]
+            result, error, permission = self.forget(probe, secret, self.PROBE_SNAPSHOT)
+            if result == "removed" or not permission:
+                raise Failure(f"namespace {probe.get('namespace')!r} (storage {entry['id']}): PBS did not refuse the forget for "
+                              f"permissions ({error[:200]!r}): the client may hold Modify or Prune there; fix its ACL (role pbs)")
+            print(f"forget in namespace {probe.get('namespace')} ({entry['id']}) as {probe['username']}: refused by PBS "
+                  "(403) before the snapshot was looked up")
         return 0
 
     def recover(self, storage, snapshot, master_key, client):
@@ -336,8 +362,9 @@ class Keys:
         storage_fp = str(storage["encryption-key"]).lower()
         main_fp = str((storages.get(document["storage"]["id"]) or {}).get("encryption-key", "")).lower()
         source = from_storage or test["id"]
-        if source not in (test["id"], document["storage"]["id"]):
-            raise Failure(f"--from-storage is {test['id']} or {document['storage']['id']}, not {source}")
+        choices = [entry["id"] for entry in PROXMOX.all_storages(document)]
+        if source not in choices:
+            raise Failure(f"--from-storage is one of {', '.join(choices)}, not {source}")
         snapshot = self.newest_test_snapshot(cluster, source)
         recovered, recovered_data = PROXMOX.key_material(self.recover(storages.get(source) or storage, snapshot, master_key, client),
                                                          "the recovered key")

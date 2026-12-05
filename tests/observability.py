@@ -146,13 +146,21 @@ def backups(infra, rules):
         assert 'job="pbs"' in rule["expr"], rule["alert"]
     assert "> 0.8" in backup_rules["PBSDatastoreAbove80"]["expr"] and "> 0.9" in backup_rules["PBSDatastoreAbove90"]["expr"]
     assert backup_rules["PBSDatastoreAbove90"]["labels"]["severity"] == "critical"
-    # The weekly k3s job is not late after a day; the restore test's namespace is never late.
-    weekly = {g["vmid"] for job in yaml.safe_load((ROOT / "services/pbs/backup-jobs.yaml").read_text())["jobs"]
-              if not job["schedule"][0].isdigit() for g in job["guests"]}
-    assert weekly == {310, 311, 312} and 'vm_id!~"31[0-2]"' in backup_rules["PBSBackupMissing"]["expr"]
-    assert 'namespace!~"(.*/)?restore-test"' in backup_rules["PBSBackupMissing"]["expr"]
-    restore_ns = yaml.safe_load((ROOT / "services/pbs/backup-jobs.yaml").read_text())["restore_test_storage"]["namespace"]
-    assert re.fullmatch("(.*/)?restore-test", restore_ns), restore_ns
+    # The weekly k3s job (its own namespace) is not late after a day; the restore test's namespace is never late. The
+    # rules select by namespace, so every weekly job writes to the k3s namespace and every daily job to another.
+    declaration = yaml.safe_load((ROOT / "services/pbs/backup-jobs.yaml").read_text())
+    namespaces = {s["id"]: s["namespace"] for s in declaration.get("storages", [])}
+    namespaces[declaration["storage"]["id"]] = declaration["client"]
+    daily_ns = re.search(r'namespace!~"([^"]+)"', backup_rules["PBSBackupMissing"]["expr"]).group(1)
+    weekly_ns = re.search(r'namespace=~"([^"]+)"', backup_rules["PBSWeeklyBackupMissing"]["expr"]).group(1)
+    for job in declaration["jobs"]:
+        namespace = namespaces[job.get("storage", declaration["storage"]["id"])]
+        weekly = not job["schedule"][0].isdigit()
+        assert bool(re.fullmatch(weekly_ns, namespace)) == weekly and bool(re.fullmatch(daily_ns, namespace)) == weekly, (job["id"], namespace)
+    weekly_guests = {g["vmid"] for job in declaration["jobs"] if not job["schedule"][0].isdigit() for g in job["guests"]}
+    assert weekly_guests == {310, 311, 312} and "vm_id" not in backup_rules["PBSBackupMissing"]["expr"]
+    restore_ns = declaration["restore_test_storage"]["namespace"]
+    assert re.fullmatch(daily_ns, restore_ns) and not re.fullmatch(weekly_ns, restore_ns), restore_ns
     # Failed vzdump runs: Loki's ruler on the journal the Proxmox hosts already ship; no host posts to Alertmanager.
     log_rules = {r["alert"]: r for g in yaml.safe_load((ROOT / "services/observability/log-alerts.yml").read_text())["groups"] for r in g["rules"]}
     failed = log_rules["ProxmoxBackupFailed"]["expr"]

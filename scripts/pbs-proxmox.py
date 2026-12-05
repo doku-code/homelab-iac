@@ -28,7 +28,7 @@ read_password); the directory is removed when the shell exits. A token secret or
 
 Refusals: a storage of that name of another type, or naming another server, datastore, user or namespace (never
 repointed); a storage encrypted with another key (its backups would lose their key here). Encryption: the jobs of an
-encrypted storage are held, never created, until (1) both storages show the same key, (2)
+encrypted storage are held, never created, until (1) every storage of the file shows the same key, (2)
 .local/pbs/key-copies-verified.json holds, under that key's fingerprint, a restore made with the key recovered from a
 backup by the master key's recovery copy (make pbs-restore-test), a check with the companion file's master key, and
 the store's (phase) and the bundle's copies whose key data equal the recovered key's (make pbs-key-check), and (3) the
@@ -204,7 +204,30 @@ def load(path=JOBS, settings_path=SETTINGS):
     vmids = [g["vmid"] for job in document["jobs"] for g in job["guests"]] + [g["vmid"] for g in document.get("excluded", [])]
     if len(vmids) != len(set(vmids)):
         raise Failure(f"a guest is listed twice in {Path(path).name}")
+    namespace = document["_client"]["namespace"]
+    ids = [s["id"] for s in all_storages(document)]
+    if len(ids) != len(set(ids)):
+        raise Failure(f"a storage id is used twice in {Path(path).name}")
+    for extra in document.get("storages", []):
+        if not str(extra.get("namespace", "")).startswith(namespace + "/"):
+            raise Failure(f"storage {extra.get('id')}: namespace {extra.get('namespace')!r} is not below the client's ({namespace})")
+    job_targets = {document["storage"]["id"], *(s["id"] for s in document.get("storages", []))}
+    for job in document["jobs"]:
+        if job_storage(document, job) not in job_targets:
+            raise Failure(f"job {job['id']}: storage {job_storage(document, job)!r} is not a storage of {Path(path).name}")
     return document
+
+
+def all_storages(document):
+    """Every storage the declaration registers: the client's, the restore test's and those of `storages`, each with
+    the namespace it writes to (and the nodes it is limited to, if any)."""
+    main, test = document["storage"], document["restore_test_storage"]
+    return ([{"id": main["id"], "namespace": document["_client"]["namespace"]}, dict(test)] +
+            [dict(extra) for extra in document.get("storages", [])])
+
+
+def job_storage(document, job):
+    return job.get("storage", document["storage"]["id"])
 
 
 def username(client):
@@ -251,8 +274,8 @@ def required_privileges(document):
     """What a read-only comparison needs (pve-manager PVE/API2/Backup.pm index: Sys.Audit on /; pve-storage
     PVE/API2/Storage/Config.pm index: Datastore.Audit or Datastore.AllocateSpace on /storage/<id>)."""
     paths = {"/": ["Sys.Audit"]}
-    for sid in (document["storage"]["id"], document["restore_test_storage"]["id"]):
-        paths[f"/storage/{sid}"] = ["Datastore.Audit"]
+    for entry in all_storages(document):
+        paths[f"/storage/{entry['id']}"] = ["Datastore.Audit"]
     return paths
 
 
@@ -345,12 +368,12 @@ class Cluster:
         return needs, words
 
     def key_recovery_verified(self):
-        """Whether the jobs may be released: both storages hold one key, whose recovery the record shows verified
+        """Whether the jobs may be released: every storage holds one key, whose recovery the record shows verified
         (pbs-restore-test and pbs-key-check), and the original master private key is off this workstation."""
         if not self.document["storage"].get("encrypted"):
             return True, ""
         fingerprints = set(self.key_fps.values())
-        if None in fingerprints or len(self.key_fps) < 2:
+        if None in fingerprints or len(self.key_fps) < len(all_storages(self.document)):
             return False, "the storages' key is not known yet (make pbs-keys, then apply)"
         if len(fingerprints) != 1:
             return False, "the storages hold different keys (" + ", ".join(f"{s} {f}" for s, f in sorted(self.key_fps.items())) + ")"
@@ -425,8 +448,9 @@ class Cluster:
         base = {"server": storage["server"], "datastore": storage["datastore"], "username": username(client),
                 "namespace": client["namespace"], "content": storage["content"], "prune-backups": storage["prune-backups"],
                 "fingerprint": fingerprint}
-        for sid, wanted in ((storage["id"], base),
-                            (test["id"], dict(base, namespace=test["namespace"], nodes=test["nodes"]))):
+        for entry in all_storages(document):
+            sid = entry["id"]
+            wanted = dict(base, namespace=entry["namespace"], **({"nodes": entry["nodes"]} if entry.get("nodes") else {}))
             live = storages.get(sid)
             if live is None:
                 needs, words = self.encryption(sid, None, wanted_fp)
@@ -453,7 +477,7 @@ class Cluster:
         live_jobs = {j["id"]: j for j in self.get("/cluster/backup")}
         self.live_jobs = set(live_jobs) & {j["id"] for j in document["jobs"]}
         for job in document["jobs"]:
-            wanted = job_options(job, storage["id"])
+            wanted = job_options(job, job_storage(document, job))
             if job["id"] not in live_jobs:
                 change, line = ("job-create", job["id"], wanted, ()), f"job {job['id']}: to create ({job['schedule']}, {len(job['guests'])} guests)"
             else:
