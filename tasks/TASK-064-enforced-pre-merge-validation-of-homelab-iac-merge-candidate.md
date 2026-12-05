@@ -25,7 +25,7 @@ evidence:
 - '2026-12-05 role applied from the candidate after a check run with no change: ok=61 changed=0 failed=0 (the network proof ran); stdin hand-off through sudo-rs byte-exact with and without a terminal; mkdir -m 0700 in the work area keeps the setgid bit and the group'
 program:
   repo: homelab-iac
-  stage: integration
+  stage: operational-verification
   agent: task-064-merge-gate (claude-worker, claude-opus-5-5, medium); lead integrates
   workspace: /srv/agent-work/task-064-merge-gate
   branch: task/task-064-merge-gate
