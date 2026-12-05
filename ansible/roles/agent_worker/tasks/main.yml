@@ -206,7 +206,8 @@
   when: not ansible_check_mode and agent_worker_mise_missing.rc == 1
 
 # The Plane worker interface (TASK-056, docs/guides/plane.md "Worker operations"). The relay lives outside the work
-# area: /srv/agent-work is the workers' (2770, no sticky bit), so a worker could rename and replace anything in it.
+# area: /srv/agent-work is the workers' (3770: sticky, so a worker cannot rename what the lead owns there, but it can
+# create any name there, a link included, and replace its own entries).
 # The relay root is root's, 0755: nothing in it can be renamed or replaced by a worker, and the SDK's writes by path
 # below it cannot be raced. lead-uid records the lead's uid for readers (the workers' inbox and ack checks verify
 # every link against it, never against their own uid). The spool root and the mirror are the lead's, 2750 in the

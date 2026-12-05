@@ -82,7 +82,10 @@ def check_fetch():
         assert list((area / "raced").iterdir()) == [] and list((tmp / "elsewhere").iterdir()) == []
         helper_text = (ROOT / "scripts/agent-worker.sh").read_text()
         prepare = helper_text[helper_text.index("  prepare)"):helper_text.index("  start)")]
-        assert prepare.index('mkdir -m 0700 -- "$dir"') < prepare.index("lead_git clone") < prepare.index("chmod -R g+rwX")
+        # The clone is shared last: contents while the top is 0700 (links never followed), then the top itself.
+        assert "chmod -R" not in helper_text
+        assert (prepare.index('mkdir -m 0700 -- "$dir"') < prepare.index("lead_git clone")
+                < prepare.index('find "$dir" -mindepth 1 ! -type l -exec chmod g+rwX {} +') < prepare.index('chmod g+rwX -- "$dir"'))
         result = helper("prepare", "one", str(lead))
         assert result.returncode == 0, result
         clone = area / "one"
@@ -134,6 +137,63 @@ def check_fetch():
         result = helper("fetch", "one", str(lead))
         assert result.returncode != 0 and "does not verify" in result.stderr, result
         assert git("rev-parse", "refs/remotes/worker/one", cwd=lead) == worker_head
+        (tmp / "junk").unlink()
+        check_lead_writes(script, env, area, lead, tmp)
+
+
+def check_lead_writes(script, env, area, lead, tmp):
+    """start and send write nothing into the work area (a name there may be a worker's link); remove has the worker
+    delete the contents and the lead only rmdir the top; neither follows a link."""
+    stubs = Path(env["PATH"].split(":")[0])
+    calls = tmp / "claude.calls"
+    (stubs / "claude").write_text(f"""#!/usr/bin/env bash
+if [ "$1" = agents ]; then echo '[{{"name": "one", "sessionId": "s-1", "status": "idle"}}]'; exit 0; fi
+printf '%s\\0' "$@" >> {calls}
+""")
+    (stubs / "claude").chmod(0o755)
+    run = lambda *a: subprocess.run([str(script), *a], cwd=lead, env=env, capture_output=True, text=True)  # noqa: E731
+    victim = tmp / "terraform.tfstate"
+    victim.write_text("the only state file\n")
+    brief = tmp / "brief.md"
+    brief.write_text("the brief: do the work\n")
+    for planted in ("link", "file"):
+        for name in (".one.brief.md", ".one.msg.md"):
+            path = area / name
+            path.unlink(missing_ok=True)
+            if planted == "link":
+                path.symlink_to(victim)
+            else:
+                path.write_text("the worker's own file\n")
+        result = run("start", "one", str(brief))
+        assert result.returncode == 0, result
+        result = run("send", "one", "a follow-up message")
+        assert result.returncode == 0, result
+        assert victim.read_text() == "the only state file\n", "a planted link was written through"
+        if planted == "file":
+            assert (area / ".one.brief.md").read_text() == "the worker's own file\n"
+            assert (area / ".one.msg.md").read_text() == "the worker's own file\n"
+        args = calls.read_text().split("\0")
+        assert "the brief: do the work" in args and "a follow-up message" in args, args
+        calls.unlink()
+    helper = script.read_text()
+    assert "install -m 0660" not in helper and '> "$ROOT/' not in helper and '>> "$ROOT/' not in helper
+    # remove: a link inside the clone to the lead's files is deleted as a link; its target stays.
+    outside = tmp / "lead-files"
+    outside.mkdir()
+    (outside / "keep.txt").write_text("keep\n")
+    clone = area / "one"
+    (clone / "evil").symlink_to(outside)
+    (clone / "deep/er").mkdir(parents=True)
+    (clone / "deep/er/f").write_text("x")
+    result = run("remove", "one")
+    assert result.returncode == 0, result
+    assert not clone.exists() and (outside / "keep.txt").read_text() == "keep\n" and victim.exists()
+    assert not (area / ".one.brief.md").exists() and not (area / ".one.msg.md").exists(), "the former files are unlinked"
+    sudo = (tmp / "sudo.log").read_text()
+    assert f"bash -lc find '{clone}' -mindepth 1 -delete" in sudo, "the worker deletes the contents"
+    remove = helper[helper.index("  stop|remove)"):helper.index("  probe)")]
+    assert "rm -rf" not in remove and 'rmdir -- "$dir"' in remove
+    assert 'sticky=$(mktemp "$ROOT/.sticky-probe.XXXXXX")' in helper
 
 
 def check_role_check_mode():
