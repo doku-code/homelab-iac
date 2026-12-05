@@ -3,6 +3,7 @@
 
   create  [--client doku-lab]                         make pbs-keys
   check   --copy phase|bundle --master-key <file> --master-source companion|paper     make pbs-key-check
+  forget-check                                        make pbs-forget-check
 
 `create` makes what the store's path /pbs does not hold yet, with proxmox-backup-client in the pinned Debian container
 of services/pbs/pbs.yaml (the workstation is Ubuntu):
@@ -26,6 +27,12 @@ for --copy phase, `recovery` (the bundle) for --copy bundle. The master key give
 from the paper copy (--master-source paper). On success it records the copy and the master key's source under the key's
 fingerprint in .local/pbs/key-copies-verified.json (other keys' entries are kept), which scripts/pbs-proxmox.py
 requires before it creates backup jobs. Nothing is printed but fingerprints.
+
+`forget-check` proves the client cannot remove backups: as the cluster's token it asks PBS to forget the restore
+test's newest snapshot (`proxmox-backup-client snapshot forget`, the token's DatastoreBackup gives no Datastore.Prune)
+and passes only when PBS refuses with 403. If PBS removed it, the right is too broad: the run fails loudly (only a
+restore-test snapshot is lost). The client can still fill the datastore or crowd out the retention with many
+backups; the second copy (follow-up) is the defence against that.
 
 Working directories (the recovered key, a copy of the master key) are made under $XDG_RUNTIME_DIR (memory, the
 operator's only) when it exists, else .local/pbs; removed on exit, on SIGTERM and SIGHUP, and a directory left by a
@@ -203,6 +210,61 @@ class Keys:
         finally:
             shutil.rmtree(work, ignore_errors=True)
 
+    def in_container(self, lines, work, env):
+        """Runs the lines with the values in the container's environment (by name, never on a command line)."""
+        saved = {name: os.environ.get(name) for name in env}
+        os.environ.update(env)
+        try:
+            return self.run(self.settings, lines, work, env_names=tuple(env))
+        finally:
+            for name, value in saved.items():
+                os.environ.pop(name, None) if value is None else os.environ.__setitem__(name, value)
+
+    @staticmethod
+    def client_env(storage, secret, snapshot):
+        return {"PBS_PASSWORD": secret, "PBS_FINGERPRINT": storage["fingerprint"],
+                "PBS_REPOSITORY": f"{storage['username']}@{storage['server']}:{storage['datastore']}",
+                "PBS_NS": storage.get("namespace", ""), "PBS_SNAPSHOT": snapshot}
+
+    @staticmethod
+    def newest_test_snapshot(cluster):
+        test = cluster.document["restore_test_storage"]
+        backups = [s for s in cluster.get(f"/nodes/{test['nodes']}/storage/{test['id']}/content") if s.get("content") == "backup"]
+        if not backups:
+            raise Failure(f"no backup on {test['id']}: make pbs-restore-test first (it makes one)")
+        volid = max(backups, key=lambda s: s.get("ctime", 0))["volid"]
+        return volid.split(":", 1)[1].removeprefix("backup/")
+
+    def forget_check(self, cluster):
+        """The cluster's token asks PBS to forget the restore test's newest snapshot: passes only on PBS's 403."""
+        client, test = cluster.document["_client"], cluster.document["restore_test_storage"]
+        secret = self.environ.get(client["store_as"])
+        if not secret:
+            raise Failure(f"{client['store_as']} is not set (store path /pbs)")
+        storage = {s["storage"]: s for s in cluster.get("/storage")}.get(test["id"])
+        if not storage:
+            raise Failure(f"storage {test['id']} is not on the cluster: make pbs-proxmox-apply first")
+        snapshot = self.newest_test_snapshot(cluster)
+        work = self.workdir()
+        try:
+            lines = ['if proxmox-backup-client snapshot forget "$PBS_SNAPSHOT" --ns "$PBS_NS" 2> /work/forget.err; '
+                     'then echo removed > /work/result; else echo refused > /work/result; fi']
+            code = self.in_container(lines, work, self.client_env(storage, secret, snapshot))
+            result = (work / "result").read_text().strip() if (work / "result").is_file() else ""
+            error = (work / "forget.err").read_text().strip() if (work / "forget.err").is_file() else ""
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+        if code != 0 or not result:
+            raise Failure(f"the forget check did not run (container exit {code})")
+        if result == "removed":
+            raise Failure(f"PBS REMOVED {snapshot} for {storage['username']}: the client has prune or removal rights; "
+                          "fix its ACL (role pbs) before any job")
+        if "403" not in error and "permission" not in error.lower():
+            raise Failure(f"forget was refused, but not for permissions ({error[:200]!r}): not verified")
+        print(f"forget {snapshot} as {storage['username']}: refused by PBS ({error.splitlines()[-1][:160] if error else '403'}); "
+              "the client cannot remove backups")
+        return 0
+
     def recover(self, storage, snapshot, master_key, client):
         """The client's key recovered from a backup's rsa-encrypted.key with the master private key: its JSON text."""
         self.refuse_original(master_key)
@@ -214,19 +276,11 @@ class Keys:
         work = self.workdir()
         try:
             shutil.copyfile(master_key, work / "master-private.pem")
-            env = {"PBS_PASSWORD": secret, "PBS_FINGERPRINT": storage["fingerprint"],
-                   "PBS_REPOSITORY": f"{storage['username']}@{storage['server']}:{storage['datastore']}",
-                   "PBS_NS": storage.get("namespace", ""), "PBS_SNAPSHOT": snapshot}
+            env = self.client_env(storage, secret, snapshot)
             lines = ['proxmox-backup-client restore "$PBS_SNAPSHOT" rsa-encrypted.key /work/rsa-encrypted.key --ns "$PBS_NS"',
                      "proxmox-backup-client key import-with-master-key /work/recovered.json --master-keyfile /work/master-private.pem "
                      "--encrypted-keyfile /work/rsa-encrypted.key --kdf none"]
-            saved = {name: os.environ.get(name) for name in env}
-            os.environ.update(env)
-            try:
-                code = self.run(self.settings, lines, work, env_names=tuple(env))
-            finally:
-                for name, value in saved.items():
-                    os.environ.pop(name, None) if value is None else os.environ.__setitem__(name, value)
+            code = self.in_container(lines, work, env)
             if code != 0 or not (work / "recovered.json").is_file():
                 raise Failure(f"the key could not be recovered from {snapshot} with the master key (exit {code})")
             return (work / "recovered.json").read_text()
@@ -273,11 +327,7 @@ class Keys:
             raise Failure(f"storage {test['id']} is not on the cluster or not encrypted: make pbs-proxmox-apply first")
         storage_fp = str(storage["encryption-key"]).lower()
         main_fp = str((storages.get(document["storage"]["id"]) or {}).get("encryption-key", "")).lower()
-        backups = [s for s in cluster.get(f"/nodes/{test['nodes']}/storage/{test['id']}/content") if s.get("content") == "backup"]
-        if not backups:
-            raise Failure(f"no backup on {test['id']}: make pbs-restore-test first (it makes one)")
-        volid = max(backups, key=lambda s: s.get("ctime", 0))["volid"]
-        snapshot = volid.split(":", 1)[1].removeprefix("backup/")
+        snapshot = self.newest_test_snapshot(cluster)
         recovered, recovered_data = PROXMOX.key_material(self.recover(storage, snapshot, master_key, client), "the recovered key")
         data_match = recovered_data == copy_data
         result = {"snapshot": snapshot, "recovered": recovered, test["id"]: storage_fp,
@@ -306,7 +356,9 @@ def main(argv=None):
     check.add_argument("--master-source", choices=MASTER_SOURCES, required=True,
                        help="where the master key given comes from: the bundle's companion file, or rebuilt from the paper copy")
     sub.add_parser("sweep", help="remove working directories left by killed runs")
-    check.add_argument("--file", type=Path, default=PROXMOX.JOBS)
+    forget = sub.add_parser("forget-check", help="the cluster's token may not remove a backup (expects PBS's 403)")
+    for command in (check, forget):
+        command.add_argument("--file", type=Path, default=PROXMOX.JOBS)
     args = parser.parse_args(argv)
     os.umask(0o077)
     for number in (signal.SIGTERM, signal.SIGHUP):  # unwind, so the working directory is removed
@@ -323,7 +375,10 @@ def main(argv=None):
         host = os.environ.get("PBS_PROXMOX_HOST", document["_client"]["hosts"][0])
         if host not in document["_client"]["hosts"]:
             raise Failure(f"{host} is not one of the hosts of client {document['_client']['name']}; refused")
-        return keys.check(PROXMOX.Cluster(host, document), args.copy, args.master_key, args.master_source)
+        cluster = PROXMOX.Cluster(host, document)
+        if args.command == "forget-check":
+            return keys.forget_check(cluster)
+        return keys.check(cluster, args.copy, args.master_key, args.master_source)
     except Failure as error:
         print(f"pbs-keys: {error}", file=sys.stderr)
         return 1

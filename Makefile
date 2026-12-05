@@ -1829,7 +1829,7 @@ PBS_MASTER_SHELL = umask 077; \
 	  export PBS_MASTER_KEY_FILE="$(PBS_MASTER_KEY_FILE)" PBS_MASTER_SOURCE="$(or $(PBS_MASTER_SOURCE),paper)"; \
 	fi;
 
-.PHONY: pbs-check pbs-secrets pbs-iso pbs-hostkey pbs-configure pbs-keys pbs-key-check pbs-key-sweep pbs-recovery-export pbs-capacity \
+.PHONY: pbs-check pbs-secrets pbs-iso pbs-hostkey pbs-configure pbs-keys pbs-key-check pbs-forget-check pbs-key-sweep pbs-recovery-export pbs-capacity \
 	pbs-proxmox-plan pbs-proxmox-plan-api pbs-proxmox-apply pbs-restore-test pbs-alert-check pbs-config-backup
 
 # Offline: the files, the helper, the scripts on fakes, the playbook's syntax.
@@ -1899,6 +1899,12 @@ pbs-key-check:
 	@[[ "$(PBS_KEY_COPY)" =~ ^(phase|bundle)$$ ]] || { echo "PBS_KEY_COPY is phase or bundle: which copy of the key the environment holds" >&2; exit 1; }
 	@set -euo pipefail; $(PBS_MASTER_SHELL) \
 	$(VENV)/bin/python scripts/pbs-keys.py check --copy "$(PBS_KEY_COPY)" --master-key "$$PBS_MASTER_KEY_FILE" --master-source "$$PBS_MASTER_SOURCE"
+
+# The cluster's token cannot remove a backup: PBS must answer 403 to `snapshot forget` of the restore test's newest
+# snapshot (scripts/pbs-keys.py forget-check, in the pinned container; pvesh get on pve-management, nothing as root).
+#   scripts/secrets.py run /pbs -- make pbs-forget-check
+pbs-forget-check:
+	$(VENV)/bin/python scripts/pbs-keys.py forget-check
 
 # Removes working directories with key material that a killed pbs-keys run left (its process gone).
 pbs-key-sweep:

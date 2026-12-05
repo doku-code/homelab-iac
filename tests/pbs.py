@@ -974,6 +974,19 @@ def keys(tmp):
     alive.mkdir()
     (dead / "recovered.json").write_text("synthetic")
     assert module.sweep([tmp / "sweep"]) == [dead] and alive.is_dir() and not dead.exists()
+    # forget-check: the cluster's token asks PBS to forget the newest restore-test snapshot; only a 403 passes.
+    def forgetting(answer):
+        def run(settings, lines, workdir, env_names=(), interactive=None):
+            script = " && ".join(lines)
+            assert 'snapshot forget "$PBS_SNAPSHOT" --ns "$PBS_NS"' in script and "synthetic" not in script
+            assert os.environ["PBS_SNAPSHOT"] == "vm/901/2026-12-05T10:00:00Z" and os.environ["PBS_NS"] == "doku-lab/restore-test"
+            (workdir / "result").write_text(answer[0] + "\n")
+            (workdir / "forget.err").write_text(answer[1])
+            return 0
+        return module.Keys(settings=SETTINGS, runner=run, environ=environ, keys=tmp / "keys", record=tmp / "record.json", work=work)
+    assert forgetting(("refused", "Error: permission check failed. (403)")).forget_check(cluster) == 0
+    expect_failure(module, lambda: forgetting(("removed", "")).forget_check(cluster), "PBS REMOVED", "before any job")
+    expect_failure(module, lambda: forgetting(("refused", "Error: connection refused")).forget_check(cluster), "not for permissions")
     expect_failure(PROXMOX, lambda: PROXMOX.key_fingerprint('{"data": "x"}'), "no key data or no fingerprint")
     expect_failure(PROXMOX, lambda: PROXMOX.key_fingerprint("not json"), "not a proxmox-backup-client key file")
     lines = " && ".join(module.install_lines(SETTINGS))
