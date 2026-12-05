@@ -320,8 +320,10 @@ groups:
         annotations: {summary: "No backup of {{ $labels.vm_name }} ({{ $labels.vm_id }}) for over 8 days"}
       # The rule above needs a series: none when the exporter labels the namespace otherwise, or when the k3s job is
       # deleted, disabled or never succeeds. Three k3s servers are declared (services/pbs/backup-jobs.yaml, tests/pbs.py).
+      # One expression with one label set ({}) whether no series or too few exist: vmalert keeps one `for` timer per
+      # label set, so going from none to one of three does not restart the 8 days.
       - alert: PBSWeeklyBackupSeriesMissing
-        expr: 'absent(pbs_snapshot_vm_last_timestamp{job="pbs",namespace="doku-lab/k3s"}) or count(pbs_snapshot_vm_last_timestamp{job="pbs",namespace="doku-lab/k3s"}) < 3'
+        expr: '(count(pbs_snapshot_vm_last_timestamp{job="pbs",namespace="doku-lab/k3s"}) or vector(0)) < 3'
         for: 8d
         labels: {severity: warning}
         annotations: {summary: "Fewer than the 3 k3s servers have a backup in namespace doku-lab/k3s of Proxmox Backup Server"}

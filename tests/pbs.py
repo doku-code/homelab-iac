@@ -1175,6 +1175,12 @@ def keys(tmp):
         expect_failure(module, lambda: forgetting(("refused", "Error: permission check failed. (403)")).forget_check(cluster),
                        "storage pbs-k3s exists and points elsewhere", shown, "nothing was asked")
         assert asked == [], field
+    # A live storage without a fingerprint: a Failure naming it, before anything is asked (no KeyError).
+    fake.storages = [{k: v for k, v in s.items() if k != "fingerprint"} if s["storage"] == "pbs-k3s" else s for s in saved_storages]
+    asked.clear()
+    expect_failure(module, lambda: forgetting(("refused", "Error: permission check failed. (403)")).forget_check(cluster),
+                   "storage pbs-k3s has no fingerprint", "make pbs-proxmox-apply")
+    assert asked == []
     fake.storages = saved_storages
     expect_failure(module, lambda: forgetting(("removed", "")).forget_check(cluster), "PBS REMOVED", "before any job")
     # A probe that PBS accepts (it holds Modify or Prune there): fails loudly, before the next namespace is asked.
@@ -1931,8 +1937,11 @@ def alerts():
     weekly_namespaces = {namespaces[job.get("storage", declaration["storage"]["id"])] for job in declaration["jobs"] if not job["schedule"][0].isdigit()}
     assert weekly_namespaces == {"doku-lab/k3s"}, weekly_namespaces
     series = 'pbs_snapshot_vm_last_timestamp{job="pbs",namespace="doku-lab/k3s"}'
-    assert guard["expr"] == f"absent({series}) or count({series}) < {len(weekly_guests)}", guard["expr"]
+    # One label set for "none" and "too few" (vector(0) when count() is empty): one `for` timer, never restarted.
+    assert guard["expr"] == f"(count({series}) or vector(0)) < {len(weekly_guests)}", guard["expr"]
+    assert "absent(" not in guard["expr"]
     assert guard["for"] == "8d" and series in backup_rules["PBSWeeklyBackupMissing"]["expr"]
+    assert guard["labels"] == {"severity": "warning"}, guard["labels"]
     restore_ns = declaration["restore_test_storage"]["namespace"]
     assert re.fullmatch(daily_ns, restore_ns) and not re.fullmatch(weekly_ns, restore_ns), restore_ns
     # Failed vzdump runs: Loki's ruler on the journal the Proxmox hosts already ship; no host posts to Alertmanager.

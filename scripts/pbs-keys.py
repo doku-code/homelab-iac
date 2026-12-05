@@ -290,7 +290,11 @@ class Keys:
             if elsewhere:
                 raise Failure(f"{PROXMOX.elsewhere_message(entry['id'], elsewhere)}: not the declared storage; nothing "
                               "was asked (make pbs-proxmox-plan says what differs)")
-            declared[entry["id"]] = dict(identity, fingerprint=live[entry["id"]]["fingerprint"])
+            fingerprint = live[entry["id"]].get("fingerprint")
+            if not fingerprint:
+                raise Failure(f"storage {entry['id']} has no fingerprint on the cluster: nothing was asked "
+                              "(make pbs-proxmox-plan, then make pbs-proxmox-apply writes it)")
+            declared[entry["id"]] = dict(identity, fingerprint=fingerprint)
         storage = declared[test["id"]]
         snapshot = self.newest_test_snapshot(cluster)
         result, error, permission = self.forget(storage, secret, snapshot)

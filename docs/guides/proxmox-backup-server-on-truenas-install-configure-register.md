@@ -794,7 +794,9 @@ scripts/secrets.py run /pbs -- make pbs-proxmox-plan
 #    keys, copies not verified, or master-private.pem still in .local/pbs/keys.
 scripts/secrets.py run /pbs -- make pbs-proxmox-apply PBS_PROXMOX_APPROVED=yes
 #    prints: "job-create pbs-recovery-daily: done" … ; then pbs-proxmox-plan prints "no change" for every line and
-#    "job changes are held from <date>": record that date (jobs_created_at) in TASK-066
+#    "job changes are held from <date>": record that date (jobs_created_at) in TASK-066. The k3s servers' first
+#    backup is the next Sunday 02:30: PBSWeeklyBackupSeriesMissing fires if that is more than 8 days after step 9
+#    (the rules are loaded there), which is correct (no k3s backup for 8 days), not a label problem (step 15).
 # 11b. Within the first week, the paper path (guide, "Key custody"): the PEM rebuilt from the printout on another
 #     machine, on a USB stick; the record gets master_key_checks.paper and the plan stops printing "NOT verified".
 #     Not done 7 days after the first job: "HOLD: …", job changes held, plan and apply exit 3 (PBS_PAPER_GATE=yes: from
@@ -836,6 +838,8 @@ ssh root@192.168.0.10 pvesm list pbs | grep -E '/31[012]/' || echo 'none in doku
 #    three series with namespace="doku-lab/k3s" exactly. Another label (only "k3s", or none) means the daily
 #    rule PBSBackupMissing takes them (it fires 36 h after each Sunday) and PBSWeeklyBackupSeriesMissing fires after
 #    8 days: correct services/observability/alerts.yml and tests/pbs.py to the label seen, and record it in TASK-066.
+#    PBSWeeklyBackupSeriesMissing firing while these three series exist with namespace="doku-lab/k3s" is not a label
+#    problem: more than 8 days passed between step 9 and the first Sunday backup (step 11), and it clears by itself.
 ```
 
 After step 13, record in TASK-066: the capacity output (step 0), the PBS version, the plans' outputs, the restore
