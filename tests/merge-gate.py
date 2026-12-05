@@ -1986,7 +1986,25 @@ def check_default_goal_and_docs():
     assert "set -euo pipefail" in INTEGRATE.read_text()
 
 
+def drop_root():
+    """CI runs this file as root in its container. The gate's protections are file modes (a plan the gate cannot
+    write, a read-only code copy) and file modes do not bind root, so the gate rightly refuses there. The cases run
+    as an unprivileged account instead, as they do everywhere else; nothing is skipped."""
+    if os.geteuid() != 0:
+        return
+    home = tempfile.mkdtemp(prefix="merge-gate-home.")
+    os.chown(home, 65534, 65534)
+    os.setgroups([])
+    os.setgid(65534)
+    os.setuid(65534)
+    # The checkout belongs to another account now: git must still read it; everything written goes to temporary
+    # directories created after this point.
+    os.environ.update(HOME=home, USER="nobody", LOGNAME="nobody", GIT_CONFIG_COUNT="1",
+                      GIT_CONFIG_KEY_0="safe.directory", GIT_CONFIG_VALUE_0="*", PYTHONDONTWRITEBYTECODE="1")
+
+
 def main():
+    drop_root()
     check_real_workflows()
     check_role()
     for check in (check_parser, check_tools, check_gate, check_integration, check_integration_bootstrap,

@@ -322,7 +322,9 @@ run_unit() {  # run_unit <mode> <label> <code-dir>: unit_rc, unit_out (this run'
   run=$gate_runs/run.${sha:0:12}.$label.$mode.$(date +%Y%m%d%H%M%S).$$
   sudo -n install -d -o "$gate_user" -g "$gate_group" -m 0700 -- "$run"
   current_run=$run
-  expect_stat "$run" "$gate_user" "$gate_group" 700 directory
+  # The runs directory is setgid: whether install keeps that bit on the new directory depends on the tool (GNU keeps
+  # it, uutils clears it). Either way the directory is the gate account's alone, with the gate's own group.
+  expect_stat "$run" "$gate_user" "$gate_group" '2700|700' directory
   unit=merge-gate-${sha:0:12}-$label-$mode-$$-$attempt
   local inaccessible net_props path
   read -r -a inaccessible <<<"${net[inaccessible]}"
