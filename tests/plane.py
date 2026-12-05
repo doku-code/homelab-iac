@@ -5,6 +5,7 @@ patches) and check pins, replicas, resources, Secrets, route, hooks and the data
 
 Needs `kubectl` (its built-in kustomize), `helm` and the chart download; no cluster access.
 """
+import hashlib
 import json
 from collections import Counter
 import os
@@ -312,6 +313,29 @@ def rendered_position(position, result, docs):
     assert config["ENABLE_SIGNUP"] == "0", "no open sign-up: invited addresses and the first administrator only"
     assert ("Namespace", NAMESPACE) in {(d["kind"], d["metadata"]["name"]) for d in docs}
     network_policies(docs)
+    web_request_limit(docs)
+
+
+def web_request_limit(docs):
+    """The web container's Caddyfile: the image's own (v1.5.1, read from the running container on 2026-12-05) with the
+    request limit raised and nothing else changed, mounted from a generated ConfigMap over the image's file."""
+    ours = (DIR / "web" / "Caddyfile").read_text()
+    assert ours.count("\t\t\tevents 1500\n") == 1
+    upstream = ours.replace("\t\t\tevents 1500\n", "\t\t\tevents 300\n")
+    assert hashlib.sha256(upstream.encode()).hexdigest() == "0062f77ffde1ac2755424a8dda3bb2a7053f44c11f120e69893f5119bcbe9bdf", \
+        "only the events line differs from the image's Caddyfile (a new Plane version: read its file again)"
+    assert "trusted_proxies static private_ranges" in ours and "key {client_ip}" in ours, "the limit stays per real client"
+    web = next(d for d in docs if d["kind"] == "Deployment" and d["metadata"]["name"] == "plane-web-wl")
+    assert web["spec"]["template"]["spec"]["containers"][0]["image"].endswith("plane-frontend:v1.5.1"), "the file belongs to this image"
+    pod = web["spec"]["template"]["spec"]
+    (volume,) = [v for v in pod["volumes"] if v["name"] == "caddyfile"]
+    generated = volume["configMap"]["name"]
+    assert re.fullmatch(r"plane-web-caddyfile-[a-z0-9]{10}", generated), generated
+    (config,) = [d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == generated]
+    assert config["data"] == {"Caddyfile": ours}
+    (container,) = pod["containers"]
+    (mount,) = [m for m in container["volumeMounts"] if m["name"] == "caddyfile"]
+    assert mount == {"name": "caddyfile", "mountPath": "/etc/caddy/Caddyfile", "subPath": "Caddyfile", "readOnly": True}
 
 
 def trailing_slash(redirect):

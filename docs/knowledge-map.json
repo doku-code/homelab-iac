@@ -5790,6 +5790,7 @@
         "Plane Community Edition on k3s",
         "What runs where",
         "How Argo CD renders it",
+        "The web container's request limit",
         "Sign-in: local accounts only (exception to ADR-017)",
         "Sign-up: invitations only",
         "Deployment",
