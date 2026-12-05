@@ -519,6 +519,18 @@ def write_json(path, value):
 
 
 def metrics(config, runner=run, now=None):
+    """One metrics run at a time on this member (the timer's, and the one after each backup): two at once would read
+    the same log lines and archiver state and write the gap and position files over each other. The lock is taken
+    without waiting; a second run exits quietly, the next timer run writes fresh metrics."""
+    with open(os.path.join(config["metrics_directory"], ".metrics.lock"), "a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return 0
+        return locked_metrics(config, runner, now)
+
+
+def locked_metrics(config, runner=run, now=None):
     # PostgreSQL's view first, the repository second: a segment PostgreSQL counts as archived is then in the
     # repository unless pgBackRest dropped it (segments_behind).
     try:

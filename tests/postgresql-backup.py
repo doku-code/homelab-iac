@@ -7,6 +7,7 @@ No infrastructure, no network, no loopback listener, no helm: templates render w
 the script runs in this process with its commands replaced, Make runs with an empty environment.
 """
 import datetime
+import fcntl
 import importlib.util
 import io
 import json
@@ -531,6 +532,18 @@ def test_dropped_wal(archiver):
         prom = (Path(directory) / "pgbackrest.prom").read_text()
         assert "pgbackrest_archive_repository_behind_segments 32" in prom
         assert "pgbackrest_archive_gap_timestamp_seconds 1765130000" in prom
+        # A second metrics run while one holds the lock: nothing read, nothing written, no output, exit 0.
+        config = {**run_module.settings({"LOG_DIRECTORY": directory}), "metrics_directory": directory}
+        before = (Path(directory) / "pgbackrest.prom").stat().st_mtime_ns
+        with open(Path(directory) / ".metrics.lock", "a") as held:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            quiet, busy = io.StringIO(), FakeCommands(info=INFO)
+            with redirect_stdout(quiet):
+                assert run_module.metrics(config, runner=busy, now=1765130100) == 0
+            assert busy.calls == [] and quiet.getvalue() == ""
+            assert (Path(directory) / "pgbackrest.prom").stat().st_mtime_ns == before
+        with redirect_stdout(io.StringIO()):
+            assert run_module.metrics(config, runner=FakeCommands(info=INFO), now=1765130200) == 0, "free again"
 
 
 def test_garage_outage():
