@@ -381,3 +381,15 @@ G2. Role permissions and workflow transitions: run the permission and transition
 - The board scope string the plan matches (`/projects/<identifier or id>/boards`) and the name of the status
   board template in the UI.
 - Every expected status code in the permission table.
+- The rules the fake (`tests/fixtures/openproject/fake_openproject.py`) applies as OpenProject would, each
+  modelled from the documentation, not observed:
+  - a non-administrator creates a work package only in a status its role's workflow reaches from the default,
+    closed statuses included (DokuLab Migration has every transition for that reason);
+  - whether an administrator bypasses workflows at creation (the migration never runs as one);
+  - filtering the work package collection on the "Task identifier" custom field (`customFieldN` with `=` and `*`);
+  - the collection's default filter (open statuses only unless a status filter is given; the tools send `status *`);
+  - the refusal (422) to assign a work package to a closed or locked version;
+  - the custom field's pattern and length enforced on write (the schema exposes the length only);
+  - `createdAt` refused without an administrator and the setting "Write access to read-only attributes";
+  - the relation type read back after a posted `blocked`: the fake stores `blocks` with the ends swapped; the
+    tools accept both forms, and the tests run both.

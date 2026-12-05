@@ -252,7 +252,9 @@ def test_client():
     assert len(fake.log) - before == 1
     # lockVersion conflict: retried, then refused when it keeps happening
     pid = fake.add_project("p", "P")
-    wp = fake.route_work("POST", ["work_packages"], {}, {"subject": "x", "_project": pid}, None, {}, {})
+    wp = fake.route_work("POST", ["work_packages"], {}, {"subject": "x", "_project": pid,
+                                                          "_links": {"type": {"href": f"/api/v3/types/{fake.add_type('T')}"}}},
+                         None, {}, {})
     wid = json.loads(wp[2])["id"]
     fake.conflict_next(wid, 2)
     c.update(f"work_packages/{wid}", {"subject": "y"})

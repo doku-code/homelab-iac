@@ -666,6 +666,72 @@ def test_rerun_after_closing():
         assert code == 1 and "prefix 'real-' is refused" in out, out
 
 
+def test_fake_is_strict():
+    """The fake refuses what OpenProject refuses, and each refusal is exercised: required fields, a status the
+    role's workflow does not reach from the default, the custom field's pattern and length, createdAt without an
+    administrator and the setting, a closed version (test_rerun_after_closing); relations read back canonically;
+    the work package collection's default filter (open statuses only) hides a closed work package from a query
+    without `status *`, so a tool that dropped that filter would create done work again."""
+    w = World()
+    w.plan()
+    assert w.run("apply")[0] == 0
+    assert {r["type"] for r in w.fake.relations.values()} == {"blocks"}, "a posted blocked reads back as blocks"
+    done = next(r for r in RECORDS if r["status"] == "Done")
+    template = w.wp(done["id"])
+    task_field = w.field("Task identifier")
+    base = {"subject": "probe", "_links": {k: template["_links"][k] for k in ("project", "type")}}
+    api = client(w.fake)
+
+    def refused(payload, how=api):
+        try:
+            how.post("work_packages", payload)
+        except op.OpenProjectError as error:
+            return error.status == 422
+        return False
+    assert refused({"_links": base["_links"]}), "subject is required"
+    assert refused({"subject": "x", "_links": {"project": base["_links"]["project"]}}), "type is required"
+    assert refused({**base, task_field: "TASK-1"}), "the identifier's pattern"
+    assert refused({**base, task_field: "TASK-" + "9" * 20}), "the identifier's length"
+    assert refused({**base, "createdAt": "2026-01-01T00:00:00Z"}), "createdAt: not by a non-administrator"
+    assert refused({**base, "createdAt": "2026-01-01T00:00:00Z"}, admin_client(w.fake)), "nor without the setting"
+    w.fake.write_readonly_attributes = True
+    assert not refused({**base, "createdAt": "2026-01-01T00:00:00Z"}, admin_client(w.fake))
+    # the status at creation: reachable from the default (Backlog) for the migration role only through its workflow
+    done_status = {"href": f"/api/v3/statuses/{next(i for i, s in w.fake.statuses.items() if s['name'] == 'Done')}"}
+    assert not refused({**base, "_links": {**base["_links"], "status": done_status}})
+    entered = {k: set(v) for k, v in w.fake.workflows.items()}
+    for key in list(w.fake.workflows):
+        w.fake.workflows[key] = set()
+    assert refused({**base, "_links": {**base["_links"], "status": done_status}}), "no transition, no Done at creation"
+    # a fresh run without the migration role's transitions: the first record not in Backlog is refused, named
+    v = World()
+    v.fake.workflows = {k: set() for k in v.fake.workflows}
+    v.plan()
+    code, out = v.run("apply")
+    first = next(r for r in RECORDS if r["status"] != "Backlog")
+    assert code == 1 and f"error: {first['id']} work package" in out.strip().splitlines()[-1], out[-400:]
+    # the default filter: without `status *` the done work is invisible, and a rerun would create it again
+    assert all(t != done["id"] for t in (wp.get(task_field) for wp in api.collection("work_packages")))
+
+    class Unfiltered(op.Client):
+        def collection(self, path, filters=None, *args, **kwargs):
+            filters = [f for f in filters or [] if "status" not in f] or None
+            return super().collection(path, filters, *args, **kwargs)
+    w.fake.workflows = entered
+    before = len(w.fake.work_packages)
+    out = io.StringIO()
+    unfiltered = Unfiltered(URL, token_env=op.MIGRATION_TOKEN_ENV, transport=w.fake, token=MIGRATION_TOKEN, sleep=lambda s: None)
+    mig.main(["apply", "--export", str(w.export)], client=unfiltered, root=ROOT, local=w.local, git_copy=None, commit=COMMIT,
+             decisions=w.decisions, out=out)
+    assert len(w.fake.work_packages) > before, out.getvalue()[-300:] or "a tool without the status filter duplicates closed work: the test catches it"
+    # relations stored as posted: the tools read both forms
+    u = World()
+    u.fake.canonical_relations = False
+    u.plan()
+    assert u.run("apply")[0] == 0 and {r["type"] for r in u.fake.relations.values()} == {"blocked"}
+    assert u.run("verify")[0] == 0 and u.run("apply")[0] == 0
+
+
 def test_bound_manifest():
     """The export is mandatory; the manifest binds commit, export, decisions and attachments; apply and verify refuse
     when anything changed since the plan; the committed copy holds no description or withheld title."""
@@ -814,7 +880,8 @@ def test_wiring():
 def main():
     tests = (test_renderer_on_real_records, test_publication_filter, test_plan_is_a_dry_run, test_apply_idempotent_and_verify,
              test_resume_from_checkpoint, test_duplicates_conflicts_and_refusals, test_decisions, test_verify_depth, test_escaping,
-             test_quiet_writes_and_forged_keys, test_rerun_after_closing, test_bound_manifest, test_uncertain_posts,
+             test_quiet_writes_and_forged_keys, test_rerun_after_closing, test_fake_is_strict,
+             test_bound_manifest, test_uncertain_posts,
              test_scratch_and_history, test_wiring)
     for test in tests:
         if len(sys.argv) < 2 or test.__name__ in sys.argv[1:]:

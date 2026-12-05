@@ -63,6 +63,12 @@ class Fake:
         self.attachments: dict[int, dict] = {}
         self.conflicts: dict[int, int] = {}
         self.corrupt_uploads = False
+        # what a person enters under Administration → Work packages → Workflows: (role id, type id) → {(from, to)}
+        self.workflows: dict[tuple[int, int], set] = {}
+        self.write_readonly_attributes = False   # the administration setting `apiv3_write_readonly_attributes`
+        # The specification's relation model has one stored direction per pair; whether a posted `blocked` reads back
+        # as `blocks` with the ends swapped is not documented (unverified live): the fake swaps, the tools accept both.
+        self.canonical_relations = True
         self.filter_names = {"status", "assignee", "label", "priority", "updatedAt", "project", "type", "blocked",
                              "version", "id", "subject"}
 
@@ -115,6 +121,15 @@ class Fake:
             self.custom_fields[cid] = {"id": cid, "name": spec["name"], "types": list(type_ids),
                                        "maxLength": spec.get("max_length"), "regexp": spec.get("regexp")}
         self.default_types = type_ids
+        names = [st["name"] for st in config["statuses"]]
+        ids = {n: self.find(self.statuses, n)["id"] for n in names}
+        for key, role in config["roles"].items():
+            rid = self.find(self.roles, role["name"])["id"]
+            steps = config["workflows"].get(key)
+            pairs = {(ids[a], ids[b]) for a in names for b in names if a != b} if steps == "all" else \
+                {(ids[st["from"]], ids[st["to"]]) for st in steps or []}
+            for tid in type_ids:   # entered for Task, then "Copy workflow" to the other types
+                self.workflows[(rid, tid)] = set(pairs)
 
     def add_status(self, name, category, default=False, excluded=False) -> int:
         sid = self.new_id()
@@ -370,6 +385,41 @@ class Fake:
     def wp_repr(self, wp):
         return wp
 
+    def refusal(self, payload: dict, current: dict | None = None) -> str | None:
+        """What OpenProject 18.0.1 refuses on a work package write (422 with this identifier), or None."""
+        user = self.users[self.me]
+        links = payload.get("_links") or {}
+        if current is None:
+            if not str(payload.get("subject") or "").strip() or not links.get("type") or \
+                    not (links.get("project") or payload.get("_project")):
+                return "PropertyConstraintViolation"   # subject, type and project are required
+        if "createdAt" in payload and not (user["admin"] and self.write_readonly_attributes):
+            return "PropertyIsReadOnly"
+        for key, value in payload.items():
+            field = self.custom_fields.get(int(key[len("customField"):])) if re.fullmatch(r"customField\d+", key) else None
+            if field and value is not None:
+                if field.get("maxLength") and len(str(value)) > field["maxLength"]:
+                    return "PropertyConstraintViolation"
+                if field.get("regexp") and not re.search(field["regexp"], str(value)):
+                    return "PropertyConstraintViolation"
+        if self.closed_version(links, current):
+            return "PropertyConstraintViolation"
+        if "status" in links and not user["admin"]:
+            target = int(_id(links["status"]))
+            if current is None:
+                start = next((sid for sid, st in self.statuses.items() if st["isDefault"]), None)
+            else:
+                start = int(_id(current["_links"]["status"]))
+            if target != start:
+                project = str(_id(links.get("project")) or payload.get("_project") or _id((current or {})["_links"]["project"]))
+                type_id = int(_id(links.get("type") or (current or {}).get("_links", {}).get("type")))
+                roles = [int(_id(r)) for m in self.memberships.values()
+                         if _id(m["_links"]["principal"]) == str(self.me) and _id(m["_links"]["project"]) == project
+                         for r in m["_links"]["roles"]]
+                if not any((start, target) in self.workflows.get((rid, type_id), set()) for rid in roles):
+                    return "PropertyConstraintViolation"   # the status is not reachable from the default for this role
+        return None
+
     def closed_version(self, links: dict, current: dict | None = None) -> bool:
         """OpenProject refuses to assign a work package to a closed version (a locked one too): only a change of
         the version link is checked, a work package already in a version that was closed later keeps it."""
@@ -386,6 +436,8 @@ class Fake:
         if head == "work_packages" and len(parts) == 1:
             if method == "GET":
                 items = list(self.work_packages.values())
+                if "status" not in flt:   # the collection's default filter: open statuses only
+                    items = [w for w in items if not self.statuses[int(_id(w["_links"]["status"]))]["isClosed"]]
                 for key, spec in flt.items():
                     if key.startswith("customField") and spec["operator"] == "*":
                         items = [w for w in items if w.get(key)]
@@ -397,10 +449,15 @@ class Fake:
             if method == "POST":
                 payload = dict(payload)
                 pid = payload.pop("_project", None) or _id(payload["_links"]["project"])
-                if self.closed_version(payload.get("_links")):
-                    return self.error(422, "PropertyConstraintViolation")
+                refused = self.refusal({**payload, "_project": pid})
+                if refused:
+                    return self.error(422, refused)
                 wid = self.new_id()
                 links = dict(payload.get("_links") or {})
+                if "status" not in links:   # a work package starts in the default status
+                    default = next((sid for sid, st in self.statuses.items() if st["isDefault"]), None)
+                    if default is not None:
+                        links["status"] = _href("statuses", default)
                 wp = {"_type": "WorkPackage", "id": wid, "lockVersion": 0, **{k: v for k, v in payload.items() if k != "_links"},
                       "_links": {**links, "self": _href("work_packages", wid), "project": _href("projects", pid),
                                  "author": _href("users", self.me)}}
@@ -417,8 +474,9 @@ class Fake:
                     wp["lockVersion"] += 1
                 if payload.get("lockVersion") != wp["lockVersion"]:
                     return self.error(409, "UpdateConflict")
-                if self.closed_version(payload.get("_links"), wp):
-                    return self.error(422, "PropertyConstraintViolation")
+                refused = self.refusal(payload, wp)
+                if refused:
+                    return self.error(422, refused)
                 for key, value in payload.items():
                     if key == "_links":
                         wp["_links"].update(value)
@@ -442,9 +500,13 @@ class Fake:
             wid = int(parts[1])
             if method == "POST":
                 rid = self.new_id()
-                self.relations[rid] = {"_type": "Relation", "id": rid, "type": payload["type"],
-                                       "_links": {"self": _href("relations", rid), "from": _href("work_packages", wid),
-                                                  "to": payload["_links"]["to"]}}
+                kind, frm, to = payload["type"], _href("work_packages", wid), payload["_links"]["to"]
+                if self.canonical_relations and kind in ("blocked", "follows", "duplicated", "partof", "requires"):
+                    kind = {"blocked": "blocks", "follows": "precedes", "duplicated": "duplicates",
+                            "partof": "includes", "requires": "required"}[kind]
+                    frm, to = to, frm
+                self.relations[rid] = {"_type": "Relation", "id": rid, "type": kind,
+                                       "_links": {"self": _href("relations", rid), "from": frm, "to": to}}
                 return self.ok(self.relations[rid], 201)
         if head == "work_packages" and len(parts) == 3 and parts[2] == "activities":
             wid = int(parts[1])
