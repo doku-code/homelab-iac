@@ -42,12 +42,15 @@ class FakeTrueNAS:
         self.generated_serial, self.keep_update = generated_serial, keep_update
         # vm.create's answers in turn, as seen live: "libvirt" (refused, nothing made), "timeout" (made, no answer in
         # time); then "ok". A VM made reads ERROR for error_reads vm.query calls, then STOPPED.
-        self.creates, self.error_reads = list(creates), error_reads
+        self.creates, self.error_reads, self.hidden, self.query_timeouts = list(creates), error_reads, [], 0
         self.sock = FakeSocket(self)
 
     def call(self, method, *params):
         self.calls.append((method, copy.deepcopy(params)))
         if method == "vm.query":
+            if self.query_timeouts:
+                self.query_timeouts -= 1
+                raise TimeoutError("The read operation timed out")
             for vm in self.vms:
                 if vm.get("_error_reads"):
                     vm["_error_reads"] -= 1
@@ -67,12 +70,27 @@ class FakeTrueNAS:
             outcome = self.creates.pop(0) if self.creates else "ok"
             if outcome == "libvirt":
                 raise RuntimeError("vm.create: [EFAULT] Failed to connect to libvirt")
+            if outcome == "domain":
+                raise RuntimeError("vm.create: [EFAULT] Libvirt Domain for pbs does not exist")
+            if outcome == "exists":  # an earlier, unanswered create became visible just now
+                self.vms.extend(self.hidden)
+                self.hidden.clear()
+                raise RuntimeError("vm.create: [EINVAL] vm_create.name: Virtual machine with this name already exists")
+            if outcome == "foreign":  # someone else's VM of that name appears while this run creates
+                self.next_id += 1
+                self.vms.append({"id": self.next_id, "name": params[0]["name"], "description": "not ours",
+                                 "devices": [], "status": {"state": "STOPPED"}})
+                raise TimeoutError("The read operation timed out")
             self.next_id += 1
             vm = dict(params[0], id=self.next_id, devices=[], status={"state": "ERROR" if self.error_reads else "STOPPED"})
             if self.error_reads:
                 vm["_error_reads"] = self.error_reads + 1
             self.vms.append(vm)
             if outcome == "timeout":
+                raise TimeoutError("The read operation timed out")
+            if outcome == "late":  # made, no answer, and not visible to the next vm.query yet
+                self.vms.remove(vm)
+                self.hidden.append(vm)
                 raise TimeoutError("The read operation timed out")
             return {"id": vm["id"]}
         if method == "vm.update":
@@ -527,6 +545,50 @@ def libvirt_first_use(documents):
     assert "def __init__(self, url, verify=True, timeout=30):" in exporter and "session = Session(URL, VERIFY)" in exporter
 
 
+def reconnects(documents):
+    """After a timeout the session is opened again; vm.query waits as long and its timeout is "not ready"; a create
+    refused as already existing or for a missing libvirt domain is followed by a re-read; a VM that appears without
+    the marker is named as such."""
+    paused = []
+    original = vms.pause
+    vms.pause = paused.append
+    try:
+        fake = FakeTrueNAS(creates=("timeout",))
+        session = vms.Reconnecting(lambda: fake)
+        code, text = quiet(vms.apply, session, documents)
+        assert code == 0 and session.reconnects == 1 and len(fake.vms) == 1, text
+        assert ("vm.query", ()) in fake.calls and fake.sock.timeout == 30
+        # vm.query under load: 300 s too, and its timeout ends the run as "not ready" (exit 2), not a traceback.
+
+        class SlowQuery(FakeTrueNAS):
+            def call(self, method, *params):
+                if method == "vm.query" and any(m == "vm.create" for m, _ in self.calls):
+                    self.calls.append((method, params))
+                    raise TimeoutError("The read operation timed out")
+                return super().call(method, *params)
+        slow = SlowQuery(creates=("libvirt",))
+        session = vms.Reconnecting(lambda: slow)
+        code, text = quiet(vms.apply, session, documents)
+        assert code == 2 and "vm.query gave no answer within 300 s: libvirt not ready yet: run the plan again" in text
+        assert session.reconnects == 1 and "Traceback" not in text
+        # A create that became visible late: refused as existing, re-read, taken; one VM.
+        paused.clear()
+        fake = FakeTrueNAS(creates=("late", "exists"))
+        code, text = quiet(vms.apply, fake, documents)
+        assert code == 0 and len(fake.vms) == 1 and "already exists" in text and "pbs: found (id" in text, text
+        # "Libvirt Domain … does not exist" on create: another look, then created.
+        fake = FakeTrueNAS(creates=("domain",))
+        code, text = quiet(vms.apply, fake, documents)
+        assert code == 0 and len(fake.vms) == 1 and "Libvirt Domain for pbs does not exist" in text
+        # A VM of that name without the marker appears during the create: said so, never "libvirt not ready".
+        fake = FakeTrueNAS(creates=("foreign",))
+        code, text = quiet(vms.apply, fake, documents)
+        assert code == 1 and "appeared without 'Managed by scripts/truenas-vms.py'" in text and "not ready" not in text
+        assert fake.vms[0]["devices"] == [] and fake.vms[0]["description"] == "not ours"
+    finally:
+        vms.pause = original
+
+
 def start_refusals(documents):
     """start runs the VM's plan first: refused, with the plan's lines, while anything is to create or update, a manual
     line exists or the VM is not ready; a clean plan (the datastore disk still waiting) starts."""
@@ -685,6 +747,7 @@ def main():
     display_password(documents)
     libvirt_first_use(documents)
     start_refusals(documents)
+    reconnects(documents)
     guide_iso_steps()
     foreign(documents)
     refusals(documents)

@@ -26,7 +26,10 @@ TrueNAS starts libvirt on first use: on a NAS that never ran a VM, vm.create ans
 and the next call took longer than the client's 30 s while creating the VM all the same (25.10.7, 2026-12-05).
 vm.create and vm.start therefore wait LONG_CALL_SECONDS (the exporter keeps its own 30 s); vm.create is tried at
 most CREATE_ATTEMPTS times, CREATE_PAUSE_SECONDS apart, and vm.query is read before each try, so a VM made by a call
-that gave no answer is found and never created twice. A VM in state ERROR (libvirt has no domain for it yet) gets no
+that gave no answer is found and never created twice. After any timeout the WebSocket session is closed and a new
+one opened (a reply cut between a frame's header and its payload would leave the old one out of step). A try refused
+because the name exists already (a create that became visible late) or "Libvirt Domain … does not exist" is followed by
+the same re-read. A VM in state ERROR (libvirt has no domain for it yet) gets no
 device: "libvirt not ready yet: run the plan again" (exit 2).
 
 A display device needs a password on TrueNAS 25.10.7 ("Password is required for display devices"): it is read from
@@ -69,6 +72,8 @@ LONG_CALL_SECONDS = 300
 CREATE_ATTEMPTS = 4
 CREATE_PAUSE_SECONDS = 30
 LIBVIRT_DOWN = "Failed to connect to libvirt"
+# vm.create refusals worth another look at vm.query: libvirt starting, or a VM made by an earlier, unanswered call.
+RETRY_AFTER = (LIBVIRT_DOWN, "already exists", "Libvirt Domain")
 DISPLAY_PASSWORD_LENGTH = (16, 60)
 NOT_READY = "libvirt not ready yet: run the plan again"
 
@@ -77,22 +82,56 @@ def pause(seconds):
     time.sleep(seconds)
 
 
+class Reconnecting:
+    """The session, opened again after a timeout: a reply cut mid-frame would leave the old one out of step."""
+
+    def __init__(self, factory):
+        self.factory, self.session, self.reconnects = factory, factory(), 0
+
+    @property
+    def sock(self):
+        return getattr(self.session, "sock", None)
+
+    def call(self, method, *params):
+        return self.session.call(method, *params)
+
+    def reset(self):
+        self.session.close()
+        self.session = self.factory()
+        self.reconnects += 1
+
+    def close(self):
+        self.session.close()
+
+
 def long_call(session, method, *params):
     """A call that may take minutes (libvirt starting, a VM defined): the socket waits LONG_CALL_SECONDS for this
-    call only, then its own timeout again. The exporter's Session is not changed."""
+    call only, then its own timeout again. The exporter's Session is not changed. After a timeout the session is
+    opened again before anything else is asked."""
     sock = getattr(session, "sock", None)
     before = sock.gettimeout() if sock is not None else None
     if sock is not None:
         sock.settimeout(LONG_CALL_SECONDS)
     try:
         return session.call(method, *params)
+    except TimeoutError:
+        if hasattr(session, "reset"):
+            session.reset()
+        raise
     finally:
         if sock is not None:
-            sock.settimeout(before)
+            try:
+                sock.settimeout(before)
+            except OSError:
+                pass  # the socket of a session closed by reset()
 
 
 def find_vm(session, name):
-    return next((vm for vm in session.call("vm.query") if vm["name"] == name), None)
+    """vm.query under load: the long wait too, and a timeout is "not ready", not a traceback."""
+    try:
+        return next((vm for vm in long_call(session, "vm.query") if vm["name"] == name), None)
+    except TimeoutError:
+        die(f"{name}: vm.query gave no answer within {LONG_CALL_SECONDS} s: {NOT_READY}", 2)
 
 
 def create_vm(session, name, settings):
@@ -108,9 +147,10 @@ def create_vm(session, name, settings):
         try:
             return long_call(session, "vm.create", settings)["id"]
         except RuntimeError as error:
-            if LIBVIRT_DOWN not in str(error):
+            if not any(text in str(error) for text in RETRY_AFTER):
                 die(f"{name}: not created: {error}")
-            reason = "libvirt is not running yet (TrueNAS starts it on first use)"
+            reason = ("libvirt is not running yet (TrueNAS starts it on first use)" if LIBVIRT_DOWN in str(error)
+                      else f"refused ({error}); an earlier, unanswered vm.create may have made it")
         except TimeoutError:
             reason = f"no answer within {LONG_CALL_SECONDS} s (the VM may exist all the same)"
         if attempt < CREATE_ATTEMPTS:
@@ -118,7 +158,9 @@ def create_vm(session, name, settings):
                   f"{CREATE_PAUSE_SECONDS} s")
             pause(CREATE_PAUSE_SECONDS)
     found = find_vm(session, name)
-    if found is not None and managed(found):
+    if found is not None and not managed(found):
+        die(f"{name}: a VM of this name appeared without {MARKER!r} while this run was creating it; left alone")
+    if found is not None:
         print(f"{name}: found (id {found['id']}): created by an earlier vm.create that gave no answer")
         return found["id"]
     die(f"{name}: not created after {CREATE_ATTEMPTS} tries ({reason}): {NOT_READY}", 2)
@@ -445,7 +487,7 @@ def main(argv=None):
     if args.command == "start" and len(args.vms) != 1:
         die("usage: truenas-vms.py start <vm>")
     documents = load(args.vms)
-    session = connect()
+    session = Reconnecting(connect)
     try:
         if args.command == "plan":
             plan = compare(session, documents, args.installed, args.adopt)
