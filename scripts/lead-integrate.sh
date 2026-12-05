@@ -463,6 +463,20 @@ check_pass() {  # check_pass <label>: gate_summary= the PASS line of the last st
     || die "the $1 gate did not verify its tools ($log); main unchanged, nothing pushed"
   gate_summary=$line
 }
+collect_skipped() {  # collect_skipped <stamp key>: the test cases that skipped themselves in the last steps unit, named
+  # in the stamp under <stamp key> and counted: the names plus the skipped-more counts must add up to cases_skipped.
+  local key=$1 names more=0 n counted
+  names=$(grep -a '^merge-gate: skipped-case [0-9]* | ' "$unit_out" | sed "s/^merge-gate: skipped-case /$key=/" | clean || true)
+  while read -r n; do more=$((more + n)); done < <(grep -a '^merge-gate: skipped-more [0-9]* [0-9]*$' "$unit_out" | cut -d' ' -f4)
+  counted=$(sed -n 's/.* cases_skipped=\([0-9]*\) .*/\1/p' <<<"$gate_summary")
+  [[ -n $counted ]] || die "the PASS line of the $key run has no cases_skipped= ($log); main unchanged, nothing pushed"
+  n=$(( $(grep -c . <<<"$names" || true) + more ))
+  [[ $n == "$counted" ]] \
+    || die "the gate counted $counted skipped test cases but named $n ($log): the record would not say what did not run; main unchanged, nothing pushed"
+  [[ -z $names ]] || skipped_cases+=$names$'\n'
+  (( more == 0 )) || skipped_cases+="$key=and $more more (in the gate's output, $log)"$'\n'
+  skipped_total=$((skipped_total + counted))
+}
 apply_maps_patch() {  # the gate's generated-docs patch, only onto generated files, as plain 100644 text
   local patch=$stamps/$sha.maps.patch p mode touched=() applied=() line
   grep -a '^merge-gate: maps-patch | ' "$unit_out" | sed 's/^merge-gate: maps-patch | //' > "$patch" || true
@@ -497,7 +511,7 @@ apply_maps_patch() {  # the gate's generated-docs patch, only onto generated fil
 }
 
 log=$stamps/integrate.$(date +%Y%m%d%H%M%S).log
-summary="" summary_candidate="" checks_summary="" maps_stat="" skipped_cases=""
+summary="" summary_candidate="" checks_summary="" maps_stat="" skipped_cases="" skipped_total=0
 for attempt in 1 2; do
   sha=$(git -C "$wt" rev-parse HEAD)
   tree=$(git -C "$wt" rev-parse 'HEAD^{tree}')
@@ -512,16 +526,14 @@ for attempt in 1 2; do
   run_unit steps main "$trusted_dir"
   if [[ $unit_rc == 3 ]]; then stale=1
   elif [[ $unit_rc != 0 ]]; then die "the main merge gate failed (exit $unit_rc, log $log); main unchanged, nothing pushed; worktree kept: $wt"
-  else check_pass main; summary=$gate_summary
-    skipped_cases=$(grep -a '^merge-gate: skipped-case ' "$unit_out" | sed 's/^merge-gate: skipped-case /skipped_case=/' | clean || true)
-    [[ -z $skipped_cases ]] || skipped_cases+=$'\n'
+  else check_pass main; summary=$gate_summary; skipped_cases="" skipped_total=0; collect_skipped skipped_case
   fi
   if [[ $stale == 0 && -n $changed && $bootstrap == 0 ]]; then
     has_gate "$sha" || die "the candidate removes the merge gate; main unchanged, nothing pushed"
     copy_gate "$sha"; run_unit steps candidate "$gate_dir"
     [[ $unit_rc == 3 ]] && stale=1
     [[ $unit_rc == 0 || $unit_rc == 3 ]] || die "the candidate merge gate failed (exit $unit_rc, log $log); main unchanged, nothing pushed; worktree kept: $wt"
-    if [[ $unit_rc == 0 ]]; then check_pass candidate; summary_candidate=$gate_summary; fi
+    if [[ $unit_rc == 0 ]]; then check_pass candidate; summary_candidate=$gate_summary; collect_skipped skipped_case_candidate; fi
   fi
   [[ $stale == 1 ]] || break
   [[ $attempt == 1 ]] || die "the generated docs are still stale after applying the gate's patch; worktree kept: $wt"
@@ -531,6 +543,11 @@ cp -- "$log" "$stamps/$sha.log"
 if [[ -n $plan_notes ]]; then
   echo "lead-integrate: !!! this candidate changes main's CI steps (the gate ran the candidate's version):"
   sed 's/^/  !!! /' <<<"$plan_notes"
+fi
+
+if [[ -n $skipped_cases ]]; then
+  echo "lead-integrate: $skipped_total test case(s) skipped themselves in the gate and did not run there (CI runs them; recorded in the stamp):"
+  sed 's/^/  /' <<<"${skipped_cases%$'\n'}"
 fi
 
 stamp=$stamps/$sha.ok

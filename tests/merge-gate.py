@@ -968,16 +968,21 @@ def check_gate(tmp: Path):
     assert run(["bash", str(gate), ".", "main"], repo, dict(env, MERGE_GATE_TMPDIR_MAX=str(limit + 1)), check=False).returncode == 0
     (repo / "untracked.txt").unlink()
 
-    # A test case that skips itself prints a SKIPPED line: counted into the PASS line and named.
+    # A test case that skips itself prints a line starting with SKIPPED ("SKIPPED name: why", "SKIPPED: why", indented):
+    # counted into the PASS line and named, 50 per step, the rest as one skipped-more count.
     (marks / "order").unlink()
     write_files(repo, {".forgejo/workflows/validate.yml": TOY_VALIDATE.format(
-        marks=marks, breaks="third", body='echo third >> "$MARKS/order"; printf "SKIPPED case_x: no loopback\\033[2J\\n"')})
-    skipping = commit_all(repo, env, "toy: a case skips itself")
+        marks=marks, breaks="third", body='echo third >> "$MARKS/order"; printf "SKIPPED case_x: no loopback\\033[2J\\n"; '
+        'printf "  SKIPPED: indented, no name\\nSKIPPEDNOT\\nnot SKIPPED\\n"; for i in $(seq 1 52); do echo "SKIPPED many_$i"; done')})
+    skipping = commit_all(repo, env, "toy: cases skip themselves")
     (marks / "expected").write_text(skipping + "\n")
     result = run(["bash", str(gate), str(repo), skipping], tmp, env, check=False)
     out = result.stdout + result.stderr
-    assert result.returncode == 0 and " cases_skipped=1 " in out, out
-    assert "merge-gate: skipped-case 5 | SKIPPED case_x: no loopback[2J" in out, out
+    assert result.returncode == 0 and " cases_skipped=54 " in out, out
+    named = [line for line in out.splitlines() if line.startswith("merge-gate: skipped-case ")]
+    assert len(named) == 50 and named[0] == "merge-gate: skipped-case 5 | SKIPPED case_x: no loopback[2J", named
+    assert named[1] == "merge-gate: skipped-case 5 | SKIPPED: indented, no name" and named[-1].endswith(" many_48"), named
+    assert "merge-gate: skipped-more 5 4" in out.splitlines() and "SKIPPEDNOT" not in "".join(named), out
 
     # A failing step stops the gate: its name, exit code and output tail are reported, later steps never run.
     (marks / "order").unlink()
@@ -1188,7 +1193,7 @@ test -f "$(dirname "$0")/merge-gate-steps.py"
 test "$(cat "$MERGE_GATE_PLAN/sha")" = "$sha" && test -f "$MERGE_GATE_PLAN/plan.tsv" && test ! -w "$MERGE_GATE_PLAN/plan.tsv"
 rm -f "$T/gate.plan"; cat "$MERGE_GATE_PLAN/plan.tsv" > "$T/gate.plan"
 echo "$GATE_ID $(id -un) $1 $2 $(dirname "$0") $(cat "$MERGE_GATE_HARNESS/harness/MARK")" >> "$T/gate.calls"
-pass() {{ echo "merge-gate: PASS sha=$1 tree=$2 ran=1 skipped=0 total=1 tools=unverified base=$MERGE_GATE_BASE plan=lead"; }}
+pass() {{ echo "merge-gate: PASS sha=$1 tree=$2 ran=1 skipped=0 cases_skipped=${{3:-0}} total=1 tools=unverified base=$MERGE_GATE_BASE plan=lead"; }}
 w=$HOME/w
 git init -q "$w"; git -C "$w" fetch -q "$1" "$2"; git -C "$w" checkout -q FETCH_HEAD
 patch() {{ git -C "$w" add -A; {{ git -C "$w" diff --cached --binary; cat "$T/extra.patch" 2>/dev/null || true; }} \\
@@ -1205,7 +1210,11 @@ case $mode in
           printf 'merge-gate: PASS sha=%s tree=%s ran=1 skipped=0 total=1 tools=unverified base=%s plan=lead\\033[8m\\n' "$sha" "$tree" "$MERGE_GATE_BASE"
           pass "$sha" "$tree" ;;
   skipcase) echo "merge-gate: skipped-case 7 | SKIPPED test_metrics: no loopback in the merge gate's steps unit (CI runs it)"
-            pass "$sha" "$tree" ;;
+            echo "merge-gate: skipped-case 9 | SKIPPED: the chart rendering ($GATE_ID)"
+            echo "merge-gate: skipped-more 9 3"
+            pass "$sha" "$tree" 5 ;;
+  skipmiscount) echo "merge-gate: skipped-case 7 | SKIPPED test_metrics: named once"; pass "$sha" "$tree" 2 ;;
+  skipnocount) echo "merge-gate: PASS sha=$sha tree=$tree ran=1 skipped=0 total=1 tools=unverified base=$MERGE_GATE_BASE plan=lead" ;;
   flood) head -c 3000000 /dev/zero | tr '\\0' x | fold -w 1000; pass "$sha" "$tree" ;;
   maps) index; [ -z "$(git -C "$w" status --porcelain)" ] && pass "$sha" "$tree" || patch ;;
   maps-mode) chmod +x "$w/docs/knowledge-map.md"; patch ;;
@@ -1831,7 +1840,28 @@ def check_integration(tmp: Path):
     assert rc == 0, out
     stamp = (stamps / f"{origin_main()}.ok").read_text().splitlines()
     assert "skipped_case=7 | SKIPPED test_metrics: no loopback in the merge gate's steps unit (CI runs it)" in stamp, stamp
+    assert "skipped_case=9 | SKIPPED: the chart rendering (main)" in stamp, stamp
+    assert any(line.startswith("skipped_case=and 3 more (in the gate's output, ") for line in stamp), stamp
+    assert "lead-integrate: 5 test case(s) skipped themselves in the gate and did not run there" in out, out
+    assert "  skipped_case=9 | SKIPPED: the chart rendering (main)" in out, out
     assert f"network_limit={M.EDGE_LIMIT}" in stamp and f"lead-integrate: NOTE {M.EDGE_LIMIT}" in out, out
+    # With a gate change, the candidate's gate's skipped cases are recorded too, under their own key.
+    worker_branch(lead, env, "task/skipcase-gate", {".githooks/skip-note": "x\n"})
+    rc, out = integrate(lead, env, "task/skipcase-gate", "--accept-gate-change")
+    assert rc == 0, out
+    stamp = (stamps / f"{origin_main()}.ok").read_text().splitlines()
+    assert "skipped_case=9 | SKIPPED: the chart rendering (main)" in stamp, stamp
+    assert "skipped_case_candidate=9 | SKIPPED: the chart rendering (main)" in stamp, stamp
+    assert len([line for line in stamp if line.startswith("skipped_case_candidate=")]) == 3, stamp
+    assert "lead-integrate: 10 test case(s) skipped themselves" in out, out
+    # The names and the count must agree, and the count must be there: otherwise the record could hide what did not run.
+    before = origin_main()
+    for broken, needle in (("skipmiscount", "the gate counted 2 skipped test cases but named 1"),
+                           ("skipnocount", "has no cases_skipped=")):
+        mode.write_text(broken)
+        worker_branch(lead, env, f"task/{broken}", {f"{broken}.txt": "x\n"})
+        rc, out = integrate(lead, env, f"task/{broken}")
+        nothing_moved(rc, out, needle)
     mode.write_text("pass")
     before = origin_main()
     # Candidate-derived names reach the terminal and the stamp without their control characters.

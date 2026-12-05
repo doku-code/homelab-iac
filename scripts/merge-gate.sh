@@ -202,6 +202,7 @@ for row in "${rows[@]}"; do
   [[ $action == require ]] || steps=$((steps + 1))
 done
 ran=0 skipped=0 cases_skipped=0
+skip_re='^[[:space:]]*SKIPPED([[:space:]:]|$)' skip_names=50
 for row in "${rows[@]}"; do
   IFS=$'\t' read -r index action label detail <<<"$row"
   case $action in
@@ -227,13 +228,16 @@ sys.exit(main(["docs", "index"]))' "$harness_dir" && make -s --no-print-director
       fi
       [[ $action == maps ]] || ran=$((ran + 1))
       printf 'merge-gate: ok   %2d/%d %s (%ds)\n' "$index" "$steps" "$label" "$((SECONDS - start))"
-      # A test case that skipped itself here (no loopback in the steps unit) says so with a SKIPPED line: counted into
-      # the PASS line and named (first 20 per step, control characters out), so the stamp records what did not run.
-      n=$(grep -ac '^SKIPPED ' "$log" || true)
+      # A test case that skipped itself here (no loopback in the steps unit, a missing tool) says so with a line that
+      # starts with SKIPPED ("SKIPPED name: why", "SKIPPED: why", indented or not): counted into the PASS line and named,
+      # control characters out, the first $skip_names of a step each, then one skipped-more line with the rest's count.
+      # lead-integrate.sh checks that the names and the counts add up to cases_skipped and records them in the stamp.
+      n=$(grep -acE "$skip_re" "$log" || true)
       if (( n > 0 )); then
         cases_skipped=$((cases_skipped + n))
-        grep -a '^SKIPPED ' "$log" | head -n 20 | LC_ALL=C tr -d '\000-\011\013-\037\177' | cut -c1-200 \
-          | sed "s/^/merge-gate: skipped-case $index | /"
+        grep -aE "$skip_re" "$log" | head -n "$skip_names" | LC_ALL=C tr -d '\000-\011\013-\037\177' \
+          | sed 's/^[[:space:]]*//' | cut -c1-200 | sed "s/^/merge-gate: skipped-case $index | /"
+        (( n <= skip_names )) || echo "merge-gate: skipped-more $index $((n - skip_names))"
       fi
       if [[ $action == maps ]] && stale_patch > "$work/maps.patch"; then
         echo "merge-gate: the generated docs are stale; patch for lead-integrate.sh ($detail):"

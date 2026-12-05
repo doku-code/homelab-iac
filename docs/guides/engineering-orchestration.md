@@ -315,8 +315,11 @@ that the trusted checks passed; it does not prove a hostile candidate harmless. 
    the lead's listeners, and unprivileged user namespaces are blocked on the workstation). The steps unit sets
    `MERGE_GATE_NO_LOOPBACK=1`: the one case of `tests/plane-sync.py` (the fake Windmill) and of
    `tests/plane-broker.py` (the metrics import API) that listens on loopback prints `SKIPPED` and returns there
-   (`tests/merge-gate.py` requires that of every gated test listening on loopback); the gate counts those lines into
-   its PASS line (`cases_skipped=`) and names them, and the stamp records each (`skipped_case=`). The Plane contract
+   (`tests/merge-gate.py` requires that of every gated test listening on loopback); the gate counts every line a step
+   prints that starts with `SKIPPED` (indented or not, `SKIPPED name: why` or `SKIPPED: why`, from any test) into
+   its PASS line (`cases_skipped=`) and names the first 50 of each step (the rest as one count). The lead's run
+   refuses a PASS whose names and counts do not add up, lists the skipped cases at its end, and the stamp records
+   each (`skipped_case=` for main's gate, `skipped_case_candidate=` for the candidate's). The Plane contract
    step (`make plane-contract-check`, the SDK's fake Plane on a loopback port) is a reviewed skip (`LOOPBACK_SKIPS`).
    CI runs all three on the push to main; the lead can run `make plane-contract-check` in the main checkout before
    integrating a change to the Plane adapter.
