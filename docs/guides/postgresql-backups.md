@@ -356,9 +356,12 @@ scripts/secrets.py recovery-export
 
 # 5. First the package, simulated on one member (read only; apt-get -s takes no lock):
 .venv/bin/ansible pg-01 -i .local/postgresql-inventory.json -b -m ansible.builtin.command -a "apt-get -s install --no-install-recommends pgbackrest=2.60.1-1.pgdg13+1"
-#    "Inst pgbackrest (2.60.1-1.pgdg13+1 …)" and perhaps new libraries; STOP if any line is "Inst postgresql…[", "Inst
-#    libpq…[", "Inst patroni…[" (an upgrade: the bracket holds the installed version) or "Remv" of one of them. The role
-#    refuses that case by itself too ("Refuse an installation that would upgrade or remove …").
+#    "Inst pgbackrest (2.60.1-1.pgdg13+1 …)" and perhaps new libraries; STOP if any line is "Inst <name> [" (an
+#    upgrade: the bracket holds the installed version) or "Remv <name>" for postgresql-*, libpq*, patroni, etcd-server,
+#    etcd-client, vip-manager2, python3-psycopg2 or python3-etcd. The role refuses that case by itself too ("Refuse an
+#    installation that would upgrade or remove the PostgreSQL and Patroni stack"), and output with neither "Inst
+#    pgbackrest" nor "pgbackrest is already the newest version" ("Refuse a simulation it does not understand").
+#    STOP POINT: read the simulation's output and then the check-mode run's output below before anything else.
 #    Then pgBackRest on the members, check mode first: package, files, units "changed"; stanza-create skipped; no failure.
 scripts/secrets.py run /postgresql -- make postgresql-backup-configure POSTGRESQL_BACKUP_CONFIGURE_APPROVED=yes POSTGRESQL_BACKUP_CONFIGURE_ARGS=--check
 scripts/secrets.py run /postgresql -- make postgresql-backup-configure POSTGRESQL_BACKUP_CONFIGURE_APPROVED=yes

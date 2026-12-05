@@ -859,8 +859,9 @@ def test_package_simulation():
     tasks = yaml.safe_load((ROLE / "tasks/main.yml").read_text())
     names = [t["name"] for t in tasks]
     simulate = names.index("Simulate the installation")
-    refuse = names.index("Refuse an installation that would upgrade or remove PostgreSQL, Patroni or libpq")
-    assert names.index("Refresh the package lists") < simulate < refuse < names.index("Install pgBackRest {{ pgbackrest_version }}")
+    refuse = names.index("Refuse an installation that would upgrade or remove the PostgreSQL and Patroni stack")
+    understood = names.index("Refuse a simulation it does not understand")
+    assert names.index("Refresh the package lists") < simulate < understood < refuse < names.index("Install pgBackRest {{ pgbackrest_version }}")
     by_name = {t["name"]: t for t in tasks}
     argv = by_name["Simulate the installation"]["ansible.builtin.command"]["argv"]
     assert argv[:3] == ["apt-get", "-s", "install"] and argv[-1] == "pgbackrest={{ pgbackrest_version }}"
@@ -878,6 +879,22 @@ def test_package_simulation():
         (clean + ["Inst postgresql-client-common (283.pgdg13+1 apt.postgresql.org [all])"], []))
     found = ansible_values([(side_effects, {"pgbackrest_simulation": {"stdout_lines": lines}}) for lines, _ in simulations])
     assert found == [expected for _, expected in simulations], found
+    # The rest of the Patroni stack as the role patroni_postgresql installs it is guarded too.
+    patroni_packages = next(t for t in yaml.safe_load((ROOT / "ansible/roles/patroni_postgresql/tasks/main.yml").read_text())
+                            if t["name"] == "Install Patroni, etcd and vip-manager from Debian")["ansible.builtin.apt"]["name"]
+    upgrades = [f"Inst {name} [1.0-1] (1.0-2 Debian:13.9/stable [amd64])" for name in patroni_packages]
+    found = ansible_values([(side_effects, {"pgbackrest_simulation": {"stdout_lines": clean + upgrades}})])[0]
+    assert found == patroni_packages, found
+    # Output it does not understand refuses: neither an install line for pgBackRest nor "already the newest version".
+    understood_that = by_name["Refuse a simulation it does not understand"]["ansible.builtin.assert"]["that"]
+    outputs = ((clean, True),
+               (["Reading package lists...", "pgbackrest is already the newest version (2.60.1-1.pgdg13+1).",
+                 "0 upgraded, 0 newly installed, 0 to remove and 3 not upgraded."], True),
+               (["E: Version '2.60.1-1.pgdg13+1' for 'pgbackrest' was not found"], False),
+               (["Reading package lists...", "Inst pgbackrest-doc (2.60.1-1.pgdg13+1 apt.postgresql.org [all])"], False), ([], False))
+    values = ansible_values([(understood_that, {"pgbackrest_simulation": {"stdout_lines": lines, "stdout": "\n".join(lines)}})
+                             for lines, _ in outputs])
+    assert values == [ok for _, ok in outputs], values
     guide = (ROOT / "docs/guides/postgresql-backups.md").read_text()
     assert "apt-get -s install --no-install-recommends pgbackrest=" + load_yaml("ansible/roles/pgbackrest/defaults/main.yml")["pgbackrest_version"] in guide
 

@@ -38,8 +38,10 @@
     update_cache: true
     cache_valid_time: 3600
 
-# pgBackRest only: never an upgrade or a removal of PostgreSQL, Patroni or libpq as a side effect (a new libpq5 would
-# reach the running server's processes at their next start). apt-get -s simulates without taking the lock.
+# pgBackRest only: never an upgrade or a removal of the PostgreSQL and Patroni stack as a side effect (a new libpq5
+# would reach the running server's processes at their next start). The stack as the role patroni_postgresql installs
+# it: postgresql-*, libpq*, patroni, etcd-server and etcd-client, vip-manager2, python3-psycopg2, python3-etcd.
+# apt-get -s simulates without taking the lock; output it does not understand refuses too.
 - name: Simulate the installation
   ansible.builtin.command:
     argv: [apt-get, -s, install, --no-install-recommends, "pgbackrest={{ pgbackrest_version }}"]
@@ -47,7 +49,16 @@
   changed_when: false
   check_mode: false
 
-- name: Refuse an installation that would upgrade or remove PostgreSQL, Patroni or libpq
+- name: Refuse a simulation it does not understand
+  ansible.builtin.assert:
+    that: >-
+      pgbackrest_simulation.stdout_lines | select('match', '^Inst pgbackrest ') | list | length > 0
+      or pgbackrest_simulation.stdout is search('pgbackrest is already the newest version')
+    fail_msg: >-
+      apt-get -s install pgbackrest={{ pgbackrest_version }} on {{ inventory_hostname }} printed neither an "Inst pgbackrest"
+      line nor "pgbackrest is already the newest version": nothing installed. Its output: {{ pgbackrest_simulation.stdout_lines[-5:] | join(' / ') }}
+
+- name: Refuse an installation that would upgrade or remove the PostgreSQL and Patroni stack
   ansible.builtin.assert:
     that: pgbackrest_side_effects | length == 0
     fail_msg: >-
@@ -56,7 +67,8 @@
   vars:
     pgbackrest_side_effects: >-
       {{ pgbackrest_simulation.stdout_lines | select('match', '^(Inst \S+ \[|Remv )')
-         | map('regex_replace', '^(?:Inst|Remv) (\S+).*$', '\1') | select('match', '^(postgresql|libpq|patroni)') | list }}
+         | map('regex_replace', '^(?:Inst|Remv) (\S+).*$', '\1')
+         | select('match', '^(postgresql|libpq|patroni|etcd-server|etcd-client|vip-manager|python3-psycopg|python3-etcd)') | list }}
 
 - name: Install pgBackRest {{ pgbackrest_version }}
   ansible.builtin.apt:
