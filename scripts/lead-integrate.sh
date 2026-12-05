@@ -333,7 +333,11 @@ run_unit() {  # run_unit <mode> <label> <code-dir>: unit_rc, unit_out (this run'
   for old in "$gate_runs"/run.*; do
     [[ -e $old ]] && { sudo -n rm -rf --one-file-system -- "$old"; echo "lead-integrate: removed the leftover $old"; }
   done
-  run=$gate_runs/run.${sha:0:12}.$label.$mode.$(date +%Y%m%d%H%M%S).$$
+  # A short name: the steps' TMPDIR is below it, and a Unix socket's path (a provider plugin of terraform or tofu
+  # opens one in TMPDIR) is limited to 107 bytes; with the label and the mode in the name the first real run failed
+  # there. The mode and the gate are one letter each (c or s: checks, steps; t, m or c: the trusted checks, main's gate, the candidate's); the unit's
+  # name and the log have them in full.
+  run=$gate_runs/run.${sha:0:12}.${mode:0:1}${label:0:1}.$(date +%H%M%S).$$
   sudo -n install -d -o "$gate_user" -g "$gate_group" -m 0700 -- "$run"
   current_run=$run
   # The runs directory is setgid: whether install keeps that bit on the new directory depends on the tool (GNU keeps

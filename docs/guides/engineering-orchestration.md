@@ -230,7 +230,7 @@ that the trusted checks passed; it does not prove a hostile candidate harmless. 
              -p "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK"
              -p BindReadOnlyPaths=<code>/net/resolv.conf:/etc/resolv.conf -p BindReadOnlyPaths=<code>/net/hosts:/etc/hosts
              -p Environment=MERGE_GATE_NO_LOOPBACK=1
-     -p ReadWritePaths=/srv/merge-gate/runs/run.<sha>.<label>.<mode>.<time>.<pid>
+     -p ReadWritePaths=/srv/merge-gate/runs/run.<sha>.<mode and gate letters>.<time>.<pid>   (short: a socket path in the steps' TMPDIR is limited to 107 bytes)
      -p KillMode=control-group -p RuntimeMaxSec=2h -p MemoryMax=8G -p TasksMax=4096 -p UMask=0077
      -p WorkingDirectory=<run> -p Environment=PATH=/usr/bin:/bin -p Environment=HOME=<run>/home ...
      -p Environment=MERGE_GATE_...=... /bin/bash --noprofile --norc <code>/merge-gate.sh <candidates.git> <sha>

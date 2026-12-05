@@ -64,6 +64,13 @@ ggit() { GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git "${safe[@]}" "$@"
 parent=${MERGE_GATE_TMPDIR:-${TMPDIR:-/tmp}}
 work=$(mktemp -d "$parent/merge-gate.XXXXXX")
 mkdir -p "$work/tmp" "$work/logs"
+# The steps' TMPDIR is $work/tmp. A Unix socket's path is limited to 107 bytes and tools create sockets in TMPDIR
+# (terraform and tofu: one per provider plugin, about 17 more bytes; observed limit for TMPDIR: 88): a longer parent
+# would fail a step with an error that names no cause.
+if (( ${#work} + 4 > ${MERGE_GATE_TMPDIR_MAX:-80} )); then
+  rm -rf "$work"
+  die "the work directory $work/tmp is longer than ${MERGE_GATE_TMPDIR_MAX:-80} bytes: steps that open a Unix socket in TMPDIR would fail; use a shorter MERGE_GATE_TMPDIR"
+fi
 cleanup() { chmod -R u+w "$work" 2>/dev/null || true; rm -rf "$work"; }
 fail() { echo "merge-gate: FAIL: $*"; echo "merge-gate: work directory kept: $work"; exit 1; }
 

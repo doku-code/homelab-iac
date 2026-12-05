@@ -279,7 +279,7 @@ def toy_env(tmp: Path) -> dict:
         """))
     env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "MERGE_GATE", "LEAD_INTEGRATE"))}
     env.update(HOME=str(home), GIT_CONFIG_NOSYSTEM="1", MERGE_GATE_PYTHON=sys.executable,
-               MERGE_GATE_TMPDIR=str(tmp), LC_ALL="C")
+               MERGE_GATE_TMPDIR=str(tmp), MERGE_GATE_TMPDIR_MAX="4096", LC_ALL="C")  # the toy gate opens no socket
     return env
 
 
@@ -953,6 +953,12 @@ def check_gate(tmp: Path):
     assert "ok    3/8 merge-gate: generated docs are current (harness docs index, make docs-maps)" in out, out
     assert f"merge-gate: harness: the candidate's own copy" in out, out
     assert not list(tmp.glob("merge-gate.*")), "a passing gate removes its work directory"
+    # A work directory too long for a Unix socket in the steps' TMPDIR is refused before any step, and removed.
+    limit = len(str(tmp)) + len("/merge-gate.XXXXXX/tmp") - 1
+    result = run(["bash", str(gate), ".", "main"], repo, dict(env, MERGE_GATE_TMPDIR_MAX=str(limit)), check=False)
+    assert result.returncode == 2 and f"longer than {limit} bytes" in result.stderr, result.stderr
+    assert not list(tmp.glob("merge-gate.*")) and (marks / "order").read_text().split()[-1] == "docs"
+    assert run(["bash", str(gate), ".", "main"], repo, dict(env, MERGE_GATE_TMPDIR_MAX=str(limit + 1)), check=False).returncode == 0
     (repo / "untracked.txt").unlink()
 
     # A test case that skips itself prints a SKIPPED line: counted into the PASS line and named.
@@ -1237,7 +1243,8 @@ while [ $# -gt 0 ]; do
     *) break ;;
   esac
 done
-cd "$wd" && exec env -i "${envs[@]}" "$@"
+# The test's run directories are below a long temporary path; no step here opens a socket in TMPDIR.
+cd "$wd" && exec env -i "${envs[@]}" MERGE_GATE_TMPDIR_MAX=4096 "$@"
 """
 GITLEAKS_STUB = """\
 #!/usr/bin/env bash
@@ -1394,7 +1401,7 @@ def check_unit_argv(tmp, env, base):
         run_dir = next(a.split("=", 1)[1] for a in argv if a.startswith("ReadWritePaths="))
         code_dir = str(Path(argv[-3]).parent)
         assert Path(run_dir).parent == tmp / "merge-gate/runs" and Path(code_dir).parent == tmp / "merge-gate", argv
-        assert f".{mode}." in Path(run_dir).name, run_dir
+        assert re.fullmatch(rf"run\.[0-9a-f]{{12}}\.{mode[0]}[tmc]\.[0-9]{{6}}\.[0-9]+", Path(run_dir).name), run_dir
         expected = expected_unit_argv(env, run_dir, code_dir, base, argv[-1], mode)
         assert argv[5].startswith("--unit=merge-gate-") and f"-{mode}-" in argv[5], argv[5]
         assert argv[:5] + argv[6:] == expected[:5] + expected[6:], \
@@ -1465,7 +1472,7 @@ def check_integration(tmp: Path):
     integrate(lead, hostile, "task/one")
     for unit_mode in ("checks", "steps"):
         gate_env = dict(line.split("=", 1) for line in (tmp / f"gate.env.{unit_mode}").read_text().splitlines() if "=" in line)
-        assert set(gate_env) - {"PWD", "SHLVL", "_", "OLDPWD"} == {
+        assert set(gate_env) - {"PWD", "SHLVL", "_", "OLDPWD", "MERGE_GATE_TMPDIR_MAX"} == {  # the last: the stub unit's own
             "PATH", "HOME", "LANG", "TMPDIR", "MERGE_GATE_TMPDIR", "MERGE_GATE_MODE", "MERGE_GATE_PYTHON",
             "MERGE_GATE_TOOLS", "MERGE_GATE_HARNESS", "MERGE_GATE_PLAN", "MERGE_GATE_GITLEAKSIGNORE",
             "MERGE_GATE_BASE", "MERGE_GATE_TAIL"} | ({M.NO_LOOPBACK_ENV} if unit_mode == "steps" else set()), gate_env
