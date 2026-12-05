@@ -29,7 +29,7 @@ program:
   artifacts: []
   blockers: []
   authorization: 'granted 2026-12-04: ADR-021 standing authorization (module release, reversible)'
-  workstream: Automation SDKs
+  workstream: Automation SDK
 ---
 
 <!--

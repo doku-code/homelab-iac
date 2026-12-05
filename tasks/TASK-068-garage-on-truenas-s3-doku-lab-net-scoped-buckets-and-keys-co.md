@@ -42,7 +42,7 @@ program:
   workspace: /srv/agent-work/task-068-garage
   branch: task/task-068-garage
   pr: ''
-  ci: success
+  ci: passed
   artifacts: []
   blockers: []
   authorization: 'granted 2026-12-04: the operator''s P0 storage directive (Garage deployment)'
