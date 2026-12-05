@@ -1118,7 +1118,9 @@ def check_gate(tmp: Path):
     # A lone surrogate, as JSON can carry it: json.load gives a str that print could not encode.
     (tmp / "gitleaks.finds").write_text(json.dumps([finding, dict(finding, File="evil\x1b]0;t\x07.txt"),
                                                     dict(finding, File=forged), dict(finding, File="\udcff.txt"),
-                                                    dict(finding, File="last.txt")]))
+                                                    dict(finding, File="last.txt"),
+                                                    dict(finding, File="caf\u00e9.txt",
+                                                         Fingerprint=f"{lead_planned}:caf\u00e9.txt:generic-api-key:3")]))
     result = run(["bash", str(gate), str(repo), lead_planned], tmp, checks_env, check=False)
     out = result.stdout + result.stderr
     assert result.returncode == 1 and "CHECKS-FAIL" in result.stdout and "CHECKS-PASS" not in result.stdout, result.stdout
@@ -1127,8 +1129,15 @@ def check_gate(tmp: Path):
             'rule="generic-api-key" line=3') in result.stdout.splitlines(), out
     assert 'file="evil\\u001b]0;t\\u0007.txt" ' in result.stdout and "VALUE-NEVER-PRINTED" not in out and "\x1b" not in out, out
     findings = [line for line in result.stdout.splitlines() if line.startswith("merge-gate: finding ")]
-    assert len(findings) == 5 and 'file="a\\nmerge-gate: finding fingerprint=forged' in findings[2], findings
+    assert len(findings) == 6 and 'file="a\\nmerge-gate: finding fingerprint=forged' in findings[2], findings
     assert 'file="\\udcff.txt"' in findings[3] and 'file="last.txt"' in findings[4], findings
+    # A non-ASCII file name is printed escaped (ensure_ascii); the hint says to pass the JSON string's decoded value,
+    # which is the fingerprint itself (check_integration_unicode_fingerprint: the lead accepts exactly that).
+    printed = re.match(r'merge-gate: finding fingerprint=("(?:[^"\\]|\\.)*") ', findings[5]).group(1)
+    assert printed == f'"{lead_planned}:caf\\u00e9.txt:generic-api-key:3"', findings[5]
+    assert json.loads(printed) == f"{lead_planned}:caf\u00e9.txt:generic-api-key:3", printed
+    assert ("merge-gate: each field is a JSON string (non-ASCII as \\u escapes): to accept a false positive, pass the "
+            "fingerprint's decoded value to --accept-scan-exception, exactly") in result.stdout.splitlines(), result.stdout
     (tmp / "gitleaks.finds").write_text("not json")
     result = run(["bash", str(gate), str(repo), lead_planned], tmp, checks_env, check=False)
     assert result.returncode == 1 and "merge-gate: no readable findings report (JSONDecodeError)" in result.stdout, result.stdout
@@ -2456,6 +2465,34 @@ def check_clean_nested_c1(tmp: Path):
     assert out == b"abc\n", out
 
 
+def check_integration_unicode_fingerprint(tmp: Path):
+    """A finding in a file with a non-ASCII name: the fingerprint to pass to --accept-scan-exception is the decoded value
+    of the JSON string the gate prints (the name as it is), and exactly that is accepted; the escaped text as printed
+    (é) is not the line the candidate's .gitleaksignore adds and is refused."""
+    env, origin, lead = setup_integration(tmp, fake_gate_files("main"))
+    (tmp / "fake-gate.mode").write_text("checks-finding")
+    git(lead, env, "checkout", "-q", "-b", "task/fp-unicode", "origin/main")
+    write_files(lead, {"café.txt": "a line the fake scanner reports\n"})
+    finding_commit = commit_all(lead, env, "feat: a false positive in a non-ASCII name")
+    fp = f"{finding_commit}:café.txt:generic-api-key:1"
+    (tmp / "finding.fp").write_text(fp)
+    write_files(lead, {".gitleaksignore": f"main-ignore-entry\n{fp}\n"})
+    commit_all(lead, env, "chore: accept the false positive")
+    git(lead, env, "checkout", "-q", "main")
+    start = git(lead, env, "--git-dir", str(origin), "rev-parse", "main")
+    escaped = json.dumps(fp)[1:-1]
+    assert escaped != fp and "\\u00e9" in escaped
+    rc, out = integrate(lead, env, "task/fp-unicode", "--accept-scan-exception", escaped)
+    assert rc != 0 and f"the candidate's .gitleaksignore does not add: {escaped}" in out, out
+    assert git(lead, env, "--git-dir", str(origin), "rev-parse", "main") == start
+    drop_worktrees(lead, env)
+    rc, out = integrate(lead, env, "task/fp-unicode", "--accept-scan-exception", fp)
+    assert rc == 0 and f"secret-scan exception accepted for this run and recorded in the stamp: {fp}" in out, out
+    stamp = (lead / f".local/merge-gate/{git(lead, env, 'rev-parse', 'main')}.ok").read_text()
+    assert f"scan_exception={fp}" in stamp.splitlines(), stamp
+    assert (tmp / "checks.ignore").read_text() == f"main-ignore-entry\n{fp}\n"
+
+
 def check_integration_attribute_reads(tmp: Path):
     """lead-integrate.sh reads candidate content as its blobs say, never through git archive: an export-ignored
     workflow the candidate adds is still an added workflow (a gate change), and a workflow under export-subst and ident
@@ -2738,7 +2775,7 @@ def main():
     drop_root()
     check_real_workflows()
     check_role()
-    for check in (check_parser, check_tools, check_gate, check_integration, check_integration_bootstrap, check_integration_self_rewrite, check_integration_gate_account, check_integration_drivers, check_integration_attribute_reads, check_gate_attribute_reads, check_integration_binary_tripwires, check_integration_worktree_config, check_integration_env_overrides, check_clean_nested_c1,
+    for check in (check_parser, check_tools, check_gate, check_integration, check_integration_bootstrap, check_integration_self_rewrite, check_integration_gate_account, check_integration_drivers, check_integration_attribute_reads, check_gate_attribute_reads, check_integration_binary_tripwires, check_integration_worktree_config, check_integration_env_overrides, check_clean_nested_c1, check_integration_unicode_fingerprint,
                   check_weakened_gate, check_tool_verification, check_hook):
         with tempfile.TemporaryDirectory(prefix="merge-gate-test.") as tmp:
             check(Path(tmp))
