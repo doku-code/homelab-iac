@@ -2309,11 +2309,22 @@ def check_integration_drivers(tmp: Path):
             ("task/attr-cr", {"sub/.gitattributes": "a.txt\rfilter=lfs\n"}, "sub/.gitattributes: a.txtfilter=lfs"),
             ("task/attr-ident", {"sub/.gitattributes": "*.c ident export-subst\n"}, "sub/.gitattributes: *.c ident export-subst"),
             ("task/attr-macro", {"sub/.gitattributes": "[attr]mine merge=mark\n"}, "sub/.gitattributes: [attr]mine merge=mark"),
-            ("task/attr-lfsconfig", {"deep/.lfsconfig": "[lfs]\nurl = https://lfs.invalid/\n"}, "deep/.lfsconfig: a .lfsconfig")):
+            ("task/attr-lfsconfig", {"deep/.lfsconfig": "[lfs]\nurl = https://lfs.invalid/\n"}, "deep/.lfsconfig: a .lfsconfig"),
+            # git reads the attributes right after a quoted pattern's closing quote.
+            ("task/attr-quoted", {"q/.gitattributes": '"*"filter=lfs\n'}, 'q/.gitattributes: "*"filter=lfs'),
+            ("task/attr-quoted-subst", {"q/.gitattributes": '".forgejo/workflows/*.yml"export-subst\n'},
+             'q/.gitattributes: ".forgejo/workflows/*.yml"export-subst'),
+            # Not comments for git (its blanks are space, tab, CR, LF): a pattern starting with a vertical tab or a
+            # Unicode space, then #.
+            ("task/attr-vtab", {"v/.gitattributes": "\v#x filter=lfs\n"}, "v/.gitattributes: #x filter=lfs"),
+            ("task/attr-nbsp", {"v/.gitattributes": "\u00a0#x filter=lfs\n"}, "v/.gitattributes: \u00a0#x filter=lfs"),
+            # An unset with a value is not one of the plain forms: refused (fail closed).
+            ("task/attr-unset-value", {"u/.gitattributes": "* -diff=v\n"}, "u/.gitattributes: * -diff=v")):
         worker_branch(lead, env, name, files)
         refused.append((name, shown))
     worker_branch(lead, env, "task/attr-harmless", {"sub/.gitattributes": "*.sh -whitespace\n* text=auto eol=lf\n"
                                                     "vendor/** linguist-vendored\n*.png -diff binary\n*.y !merge\n"})
+    worker_branch(lead, env, "task/attr-removed", {}, remove=(".gitattributes",))
     git(lead, env, "checkout", "-q", "-b", "task/attr-link", "origin/main")
     (lead / "lnk").mkdir(exist_ok=True)
     (lead / "lnk/.gitattributes").symlink_to("../.gitattributes")
@@ -2346,8 +2357,21 @@ def check_integration_drivers(tmp: Path):
             assert rc != 0 and f"  {shown}" in out and "--accept-gate-change does not waive this" in out, out
             assert origin_main() == start
             drop_worktrees(lead, env)
+    # Attributes that select nothing pass the refusal, but every change of a .gitattributes is a gate change: shown
+    # line by line and refused without --accept-gate-change; with it, both gates run.
+    start = origin_main()
     rc, out = integrate(lead, env, "task/attr-harmless")
-    assert rc == 0 and not list(tmp.glob("marker.*")), out
+    assert rc != 0 and "!!! the candidate changes .gitattributes:\n  +*.sh -whitespace\n" in out, out
+    assert "  +*.png -diff binary\n  +*.y !merge\n" in out and ".gitattributes(sub/.gitattributes)" in out, out
+    assert "refused: the candidate touches the gate" in out and origin_main() == start, out
+    drop_worktrees(lead, env)
+    rc, out = integrate(lead, env, "task/attr-harmless", "--accept-gate-change")
+    assert rc == 0 and "main's gate runs first, then the candidate's" in out and not list(tmp.glob("marker.*")), out
+    # Removing one is a gate change too.
+    rc, out = integrate(lead, env, "task/attr-removed")
+    assert rc != 0 and "  -* filter=mark diff=mark merge=mark\n" in out and ".gitattributes(.gitattributes)" in out, out
+    assert "refused: the candidate touches the gate" in out, out
+    drop_worktrees(lead, env)
     # A .gitattributes that is not a regular file (a link) is refused too.
     rc, out = integrate(lead, env, "task/attr-link")
     assert rc != 0 and "  lnk/.gitattributes: not a regular file (120000)" in out, out

@@ -265,23 +265,24 @@ if ! git -C "$wt" "${nohooks[@]}" merge -q --no-ff --no-edit -m "${message:-merg
 fi
 merge=$(git -C "$wt" rev-parse HEAD)
 
-# Attributes that select a program (filter, diff, merge) or rewrite content on export or checkout (ident, export-subst),
-# or hide a file from an export (export-ignore), and .lfsconfig, which points git-lfs at a server of its own: the repository uses none of them, so a merge result
-# that adds one is refused outright, --accept-gate-change or not (a line already at the same path on main stays). Read
-# from the tree, every depth; a .gitattributes that is not a regular file is refused too. Tokens split as git splits
-# them (space, tab, CR); an unset (-name, !name, no value) selects nothing and passes; a pattern that happens to look
-# like an attribute is refused as well (fail closed).
-attr_refusals=()
-driver_tokens() {  # driver_tokens <line>: prints the line's tokens that set a driver attribute
-  local IFS=$' \t\r\n' token name -
-  set -f  # a pattern such as * is a token, never a file name
-  [[ $1 =~ ^[[:space:]]*# ]] && return 0
-  for token in $1; do
-    [[ $token =~ ^[-!][^=]*$ ]] && continue
-    name=${token#[-!]}; name=${name%%=*}; name=${name#\[attr\]}
-    case $name in filter|diff|merge|ident|export-subst|export-ignore) printf '%s\n' "$token" ;; esac
-  done
+# Attributes that select a program (filter, diff, merge), rewrite content on export or checkout (ident, export-subst)
+# or hide a file from an export (export-ignore), and .lfsconfig, which points git-lfs at a server of its own: the
+# repository uses none of them, so a merge result that adds one is refused outright, --accept-gate-change or not (a
+# line already at the same path on main, exactly, stays). Read from the tree, every depth; a .gitattributes that is not
+# a regular file is refused too. Matched on the raw line, never split into tokens (git reads attributes right after a
+# quoted pattern's closing quote, "*"filter=lfs, which a shell split keeps as one word), under LC_ALL=C: a comment is
+# git's (# after spaces, tabs, CRs only; a vertical tab or a Unicode space before it makes it a pattern); the plain
+# unsets (-name or !name, no value) select nothing and are dropped first; anything else that names one of these
+# attributes after the start, a blank, a quote or [attr] is refused, a pattern that only looks like one included (fail
+# closed). Every other change of a .gitattributes is a gate change (below).
+attr_drivers() {  # attr_drivers: the lines of stdin that set, or might set, one of those attributes
+  LC_ALL=C awk '/^[ \t\r]*#/ { next }
+    { rest = $0
+      while (match(rest, /(^|[ \t\r"]|\[attr\])[-!](filter|diff|merge|ident|export-subst|export-ignore)([ \t\r]|$)/))
+        rest = substr(rest, 1, RSTART - 1) " " substr(rest, RSTART + RLENGTH)
+      if (rest ~ /(^|[ \t\r"]|\[attr\])[-!]?(filter|diff|merge|ident|export-subst|export-ignore)(=|[ \t\r]|$)/) print }'
 }
+attr_refusals=()
 while IFS= read -r -d '' entry; do
   path=${entry#*$'\t'} meta=${entry%%$'\t'*}
   case /$path in
@@ -289,10 +290,9 @@ while IFS= read -r -d '' entry; do
     */.gitattributes)
       if [[ $meta != "100644 blob "* ]]; then attr_refusals+=("$path: not a regular file (${meta%% *})"); continue; fi
       while IFS= read -r line || [[ -n $line ]]; do
-        [[ -n $(driver_tokens "$line") ]] || continue
         git cat-file blob "$base:$path" 2>/dev/null | grep -qxF -- "$line" && continue
         attr_refusals+=("$path: $line")
-      done < <(git cat-file blob "$merge:$path") ;;
+      done < <(git cat-file blob "$merge:$path" | attr_drivers) ;;
   esac
 done < <(git ls-tree -r -z --full-tree "$merge")
 if [[ ${#attr_refusals[@]} -gt 0 ]]; then
@@ -432,6 +432,18 @@ no_loopback=${no_loopback% }
 if [[ -n $no_loopback ]]; then
   echo "lead-integrate: !!! the candidate adds MERGE_GATE_NO_LOOPBACK in: $no_loopback"
   changed+=${changed:+ }"MERGE_GATE_NO_LOOPBACK($no_loopback)"
+fi
+# Every change of a .gitattributes (added, changed, removed, any depth) is a gate change: attributes change what git
+# does with the files on every later checkout and diff. Its changed lines are shown, cleaned.
+attributes=()
+mapfile -d '' -t attributes < <(git -C "$wt" diff --no-renames --name-only -z "$base" HEAD -- ':(glob)**/.gitattributes')
+if [[ ${#attributes[@]} -gt 0 ]]; then
+  echo "lead-integrate: !!! the candidate changes .gitattributes:"
+  git -C "$wt" "${nohooks[@]}" -c diff.external= diff --no-ext-diff --no-textconv --text --no-renames --no-color -U0 \
+      "$base" HEAD -- ':(glob)**/.gitattributes' \
+    | LC_ALL=C awk '/^diff --git / { header = 1; next } /^@@/ { header = 0; next } !header && /^[-+]/' \
+    | clean | cut -c1-300 | sed 's/^/  /'
+  changed+=${changed:+ }".gitattributes($(printf '%s ' "${attributes[@]}" | clean | sed 's/ $//'))"
 fi
 if [[ -n $changed ]]; then
   echo "lead-integrate: THE GATE ITSELF CHANGED in this candidate: $changed"
