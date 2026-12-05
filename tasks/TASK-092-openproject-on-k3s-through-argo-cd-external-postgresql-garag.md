@@ -18,7 +18,9 @@ depends_on: []
 related:
 - M025
 - ADR-022
-related_decisions: []
+related_decisions:
+- ADR-027
+- ADR-022
 related_implementations: []
 related_tests: []
 tests_justification: ''

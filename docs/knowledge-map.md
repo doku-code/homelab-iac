@@ -179,6 +179,7 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 | ADR-024 | accepted | [Backups go to Proxmox Backup Server on TrueNAS, encrypted by the clients from the first backup; the cluster side is a declared file applied as a controlled operation](decisions/ADR-024-backups-go-to-proxmox-backup-server-on-truenas-without-clien.md) | backup | PBS 4.2 VM on TrueNAS, datastore on backup-pool; client-side encryption with independently recoverable keys (master key on paper and in the bundle's companion) and jobs created only after a verified key-recovery drill; one identity and namespace per client with DatastoreBackup only, retention on the server; storage and jobs reconciled from services/pbs/backup-jobs.yaml by the lead over the existing SSH access (pvesm, pvesh), a read-only token plan; /pbs and the PBS recovery material in the recovery bundle; alerts from metrics and the hosts' journals, no inbound port |
 | ADR-025 | proposed | [CI execution architecture: one validation label on a general-purpose runner pool, trusted publication and deployment apart](decisions/ADR-025-ci-execution-architecture-one-validation-label-on-a-general.md) | execution | Fork-reachable registrations on pool runners; ci-runner-01 trusted, publication off by default; label validation; node by memory preflight; egress rule an open decision. |
 | ADR-026 | proposed | [Guests route internal names to the internal DNS servers only; the VMs outside k3s list the internal pair alone](decisions/ADR-026-guests-route-internal-names-to-the-internal-dns-servers-only.md) | platform | Proposed: the VMs outside k3s list the internal DNS pair alone on their link (networkd drop-in); Alertmanager keeps a public entry last. Both DNS guests down: they resolve nothing. |
+| ADR-027 | accepted | [OpenProject Community Edition replaces Plane as the operational project-management system](decisions/ADR-027-openproject-community-edition-replaces-plane-as-the-operatio.md) | engineering-platform | Operator's decision of 2026-12-05: OpenProject 18 CE with its native MCP server becomes the one operational backlog after a verified migration and cutover; Plane is retired but kept recoverable |
 
 ## External references
 
@@ -414,7 +415,7 @@ _No commit records. Generate with `harness history sync`._
 - **management**: ADR-002, ADR-009
 - **map**: GUIDE-home, GUIDE-map-architecture, GUIDE-map-ci-cd, GUIDE-map-decisions, GUIDE-map-dependencies, GUIDE-map-deployment, GUIDE-map-history, GUIDE-map-identity, GUIDE-map-infrastructure, GUIDE-map-network, GUIDE-map-operations, GUIDE-map-services
 - **maps**: TASK-035
-- **mcp**: TASK-096
+- **mcp**: ADR-027, TASK-096
 - **media**: GUIDE-media-stack, TASK-036
 - **merge-gate**: TASK-090
 - **migration**: ADR-001, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, TASK-005, TASK-019, TASK-027, TASK-029, TASK-032, TASK-033, TASK-093, TASK-095
@@ -425,10 +426,10 @@ _No commit records. Generate with `harness history sync`._
 - **nfs**: TASK-017
 - **nvme**: ADR-012
 - **observability**: ADR-026, GUIDE-name-resolution-on-guests, TASK-020, TASK-031, TASK-034, TASK-046, TASK-091
-- **openproject**: M025, TASK-092, TASK-093, TASK-094, TASK-095, TASK-096, TASK-097
+- **openproject**: ADR-027, M025, TASK-092, TASK-093, TASK-094, TASK-095, TASK-096, TASK-097
 - **opentofu**: ADR-003, GUIDE-disposable-vm, GUIDE-map-deployment, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, TASK-006, TASK-008, TASK-014, TASK-015, TASK-017, TASK-018
 - **operations**: GUIDE-map-operations
-- **orchestration**: ADR-021, GUIDE-agent-worker-rules, GUIDE-engineering-orchestration, M016, M025, TASK-047, TASK-096, TASK-097
+- **orchestration**: ADR-021, ADR-027, GUIDE-agent-worker-rules, GUIDE-engineering-orchestration, M016, M025, TASK-047, TASK-096, TASK-097
 - **overview**: DOC-project-overview
 - **ownership**: ADR-022
 - **packages**: ADR-021, ARCH-dokulab-program, M016
@@ -437,7 +438,7 @@ _No commit records. Generate with `harness history sync`._
 - **performance**: INV-ci-cd-baseline-and-runner-topology-2026-12-04, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, TASK-028
 - **phase**: ADR-004, GUIDE-map-identity, REF-helm-charts-bundled-data-services, TASK-019, TASK-043
 - **plan**: INV-pve-management-bootstrap
-- **plane**: ADR-022, ARCH-dokulab-program, GUIDE-agent-worker-rules, GUIDE-plane, M025, REF-plane-external-s3-garage, TASK-089, TASK-093, TASK-095, TASK-097, TASK-098
+- **plane**: ADR-022, ADR-027, ARCH-dokulab-program, GUIDE-agent-worker-rules, GUIDE-plane, M025, REF-plane-external-s3-garage, TASK-089, TASK-093, TASK-095, TASK-097, TASK-098
 - **planning**: M000, TASK-005
 - **platform**: ARCH-platform
 - **podman**: TASK-044
@@ -494,6 +495,7 @@ _No commit records. Generate with `harness history sync`._
 - **backup**: ADR-024
 - **data-services**: ADR-023, ARCH-data-services
 - **database**: ADR-013, ADR-015
+- **engineering-platform**: ADR-027
 - **execution**: ADR-008, ADR-014, ADR-025
 - **identity**: ADR-017
 - **infrastructure**: ADR-003

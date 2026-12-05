@@ -1934,6 +1934,10 @@
           "field": "related"
         },
         {
+          "from": "ADR-027",
+          "field": "related"
+        },
+        {
           "from": "ARCH-dokulab-program",
           "field": "related_decisions"
         },
@@ -2350,6 +2354,10 @@
           "field": "related"
         },
         {
+          "from": "ADR-027",
+          "field": "related"
+        },
+        {
           "from": "ARCH-dokulab-program",
           "field": "related"
         },
@@ -2590,6 +2598,10 @@
       },
       "backrefs": [
         {
+          "from": "ADR-027",
+          "field": "related"
+        },
+        {
           "from": "ARCH-dokulab-program",
           "field": "related"
         },
@@ -2638,28 +2650,56 @@
           "field": "related"
         },
         {
+          "from": "TASK-092",
+          "field": "related_decisions"
+        },
+        {
           "from": "TASK-093",
           "field": "related"
+        },
+        {
+          "from": "TASK-093",
+          "field": "related_decisions"
         },
         {
           "from": "TASK-094",
           "field": "related"
         },
         {
+          "from": "TASK-094",
+          "field": "related_decisions"
+        },
+        {
           "from": "TASK-095",
           "field": "related"
+        },
+        {
+          "from": "TASK-095",
+          "field": "related_decisions"
         },
         {
           "from": "TASK-096",
           "field": "related"
         },
         {
+          "from": "TASK-096",
+          "field": "related_decisions"
+        },
+        {
           "from": "TASK-097",
           "field": "related"
         },
         {
+          "from": "TASK-097",
+          "field": "related_decisions"
+        },
+        {
           "from": "TASK-098",
           "field": "related"
+        },
+        {
+          "from": "TASK-098",
+          "field": "related_decisions"
         }
       ]
     },
@@ -2733,6 +2773,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "ADR-027",
+          "field": "related"
+        },
         {
           "from": "ARCH-data-services",
           "field": "related"
@@ -3004,6 +3048,90 @@
         },
         {
           "from": "TASK-091",
+          "field": "related_decisions"
+        }
+      ]
+    },
+    {
+      "id": "ADR-027",
+      "title": "OpenProject Community Edition replaces Plane as the operational project-management system",
+      "summary": "Operator's decision of 2026-12-05: OpenProject 18 CE with its native MCP server becomes the one operational backlog after a verified migration and cutover; Plane is retired but kept recoverable",
+      "importance": 4,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "decision",
+      "status": "accepted",
+      "path": "docs/decisions/ADR-027-openproject-community-edition-replaces-plane-as-the-operatio.md",
+      "tags": [
+        "openproject",
+        "plane",
+        "orchestration",
+        "mcp"
+      ],
+      "component": "engineering-platform",
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "OpenProject Community Edition replaces Plane as the operational project-management system",
+        "Context",
+        "Decision",
+        "Alternatives considered",
+        "Consequences"
+      ],
+      "relations": {
+        "related": [
+          "ADR-022",
+          "ADR-021",
+          "ADR-023",
+          "ADR-017"
+        ],
+        "related_tasks": [
+          "TASK-092",
+          "TASK-093",
+          "TASK-094",
+          "TASK-095",
+          "TASK-096",
+          "TASK-097",
+          "TASK-098"
+        ],
+        "related_milestones": [
+          "M025"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "TASK-092",
+          "field": "related_decisions"
+        },
+        {
+          "from": "TASK-093",
+          "field": "related_decisions"
+        },
+        {
+          "from": "TASK-094",
+          "field": "related_decisions"
+        },
+        {
+          "from": "TASK-095",
+          "field": "related_decisions"
+        },
+        {
+          "from": "TASK-096",
+          "field": "related_decisions"
+        },
+        {
+          "from": "TASK-097",
+          "field": "related_decisions"
+        },
+        {
+          "from": "TASK-098",
           "field": "related_decisions"
         }
       ]
@@ -8925,6 +9053,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "ADR-027",
+          "field": "related_milestones"
+        },
         {
           "from": "TASK-092",
           "field": "milestone"
@@ -16178,11 +16310,19 @@
           "M025",
           "ADR-022"
         ],
+        "related_decisions": [
+          "ADR-027",
+          "ADR-022"
+        ],
         "milestone": [
           "M025"
         ]
       },
       "backrefs": [
+        {
+          "from": "ADR-027",
+          "field": "related_tasks"
+        },
         {
           "from": "M025",
           "field": "related_tasks"
@@ -16242,11 +16382,19 @@
           "M025",
           "ADR-022"
         ],
+        "related_decisions": [
+          "ADR-027",
+          "ADR-022"
+        ],
         "milestone": [
           "M025"
         ]
       },
       "backrefs": [
+        {
+          "from": "ADR-027",
+          "field": "related_tasks"
+        },
         {
           "from": "M025",
           "field": "related_tasks"
@@ -16297,6 +16445,10 @@
           "M025",
           "ADR-022"
         ],
+        "related_decisions": [
+          "ADR-027",
+          "ADR-022"
+        ],
         "depends_on": [
           "TASK-092"
         ],
@@ -16305,6 +16457,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "ADR-027",
+          "field": "related_tasks"
+        },
         {
           "from": "M025",
           "field": "related_tasks"
@@ -16359,6 +16515,10 @@
           "M025",
           "ADR-022"
         ],
+        "related_decisions": [
+          "ADR-027",
+          "ADR-022"
+        ],
         "depends_on": [
           "TASK-092",
           "TASK-093",
@@ -16369,6 +16529,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "ADR-027",
+          "field": "related_tasks"
+        },
         {
           "from": "M025",
           "field": "related_tasks"
@@ -16420,6 +16584,10 @@
           "M025",
           "ADR-022"
         ],
+        "related_decisions": [
+          "ADR-027",
+          "ADR-022"
+        ],
         "depends_on": [
           "TASK-092",
           "TASK-094"
@@ -16429,6 +16597,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "ADR-027",
+          "field": "related_tasks"
+        },
         {
           "from": "M025",
           "field": "related_tasks"
@@ -16480,6 +16652,10 @@
           "M025",
           "ADR-022"
         ],
+        "related_decisions": [
+          "ADR-027",
+          "ADR-022"
+        ],
         "depends_on": [
           "TASK-095",
           "TASK-096"
@@ -16489,6 +16665,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "ADR-027",
+          "field": "related_tasks"
+        },
         {
           "from": "M025",
           "field": "related_tasks"
@@ -16538,6 +16718,10 @@
           "M025",
           "ADR-022"
         ],
+        "related_decisions": [
+          "ADR-027",
+          "ADR-022"
+        ],
         "depends_on": [
           "TASK-097"
         ],
@@ -16546,6 +16730,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "ADR-027",
+          "field": "related_tasks"
+        },
         {
           "from": "M025",
           "field": "related_tasks"
@@ -16599,7 +16787,8 @@
       "ADR-023",
       "ADR-024",
       "ADR-025",
-      "ADR-026"
+      "ADR-026",
+      "ADR-027"
     ],
     "guide": [
       "GUIDE-adding-a-service",
@@ -17254,6 +17443,7 @@
       "TASK-035"
     ],
     "mcp": [
+      "ADR-027",
       "TASK-096"
     ],
     "media": [
@@ -17320,6 +17510,7 @@
       "TASK-091"
     ],
     "openproject": [
+      "ADR-027",
       "M025",
       "TASK-092",
       "TASK-093",
@@ -17345,6 +17536,7 @@
     ],
     "orchestration": [
       "ADR-021",
+      "ADR-027",
       "GUIDE-agent-worker-rules",
       "GUIDE-engineering-orchestration",
       "M016",
@@ -17394,6 +17586,7 @@
     ],
     "plane": [
       "ADR-022",
+      "ADR-027",
       "ARCH-dokulab-program",
       "GUIDE-agent-worker-rules",
       "GUIDE-plane",
