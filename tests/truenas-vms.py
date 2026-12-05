@@ -3,7 +3,8 @@
 
 A fake session stands for TrueNAS: it answers the query and choice methods from memory and records every call, so
 plan, creation, update, the late attachment of the datastore disk and every refusal are exercised without a
-network. The committed files are checked against the installed API's methods (.reference is not needed).
+network. The committed files and the methods called are checked against the installed API's schema: a committed,
+reduced copy of core.get_methods (tests/fixtures/truenas-api/, public schema only, read live on TrueNAS 25.10.7).
 """
 import contextlib
 import copy
@@ -25,6 +26,7 @@ spec.loader.exec_module(vms)
 
 ISO = "/mnt/backup-pool/media/template/iso/pbs-installer.iso"
 DISPLAY_SECRET = "synthetic-display-secret-0123456789"
+API = json.loads((ROOT / "tests/fixtures/truenas-api/truenas-api-25.10.7-vm.json").read_text())
 
 
 class FakeTrueNAS:
@@ -35,11 +37,11 @@ class FakeTrueNAS:
     'LvZQ5aZp' for PBS-OS), and only vm.device.update sets the file's."""
 
     def __init__(self, vms=None, zvols=("apps-pool/vms/pbs-os", "backup-pool/pbs-datastore"), files=(ISO,),
-                 generated_serial=False, keep_update=True, creates=(), error_reads=0):
+                 generated_serial=False, keep_update=True, creates=(), error_reads=0, reject_update=None):
         self.vms = copy.deepcopy(vms or [])
         self.zvols, self.files, self.calls = set(zvols), set(files), []
         self.next_id = 100
-        self.generated_serial, self.keep_update = generated_serial, keep_update
+        self.generated_serial, self.keep_update, self.reject_update = generated_serial, keep_update, reject_update
         # vm.create's answers in turn, as seen live: "libvirt" (refused, nothing made), "timeout" (made, no answer in
         # time); then "ok". A VM made reads ERROR for error_reads vm.query calls, then STOPPED.
         self.creates, self.error_reads, self.hidden, self.query_timeouts = list(creates), error_reads, [], 0
@@ -109,11 +111,16 @@ class FakeTrueNAS:
                                   "attributes": attrs})
             return vm["devices"][-1]
         if method == "vm.device.update":
-            # As the schema: attributes of the device's type only (DISK: vm.device.create's VMDiskDevice).
-            extra = set(params[1]["attributes"]) - {"dtype", "path", "type", "serial", "iotype", "logical_sectorsize",
-                                                    "physical_sectorsize", "create_zvol", "zvol_name", "zvol_volsize"}
-            if extra:
-                raise RuntimeError(f"vm.device.update: [EINVAL] vm_device_update.attributes.{sorted(extra)[0]}: Extra inputs are not permitted")
+            # As the installed API's accepts: (id: integer, vm_device_update: {attributes: object, vm, order}, no
+            # other key). The schema leaves attributes an open object: what the server does with them is checked live.
+            id_schema, body = API["methods"]["vm.device.update"]["accepts"]
+            assert id_schema["type"] == "integer" and isinstance(params[0], int) and len(params) == 2, params
+            extra = set(params[1]) - set(body["properties"])
+            if extra and body["additionalProperties"] is False:
+                raise RuntimeError(f"vm.device.update: [EINVAL] vm_device_update.{sorted(extra)[0]}: Extra inputs are not permitted")
+            assert body["properties"]["attributes"]["type"] == "object" and isinstance(params[1].get("attributes", {}), dict)
+            if self.reject_update:
+                raise RuntimeError(self.reject_update)
             (device,) = [d for v in self.vms for d in v["devices"] if d["id"] == params[0]]
             if self.keep_update:
                 device["attributes"] = dict(params[1]["attributes"])
@@ -184,26 +191,23 @@ def committed():
     answer = (ROOT / "services/pbs/answer.toml.j2").read_text()
     assert 'filter.ID_SERIAL = "PBS-OS"' in answer and "PBS-DATASTORE" not in answer
     assert "filter.ID_NET_NAME_MAC = \"enx{{ pbs_mac | replace(':', '') }}\"" in answer  # the address: tests/pbs.py
-    # Only settings the installed API knows (vm.create's properties), and only its device types.
-    api = ROOT / ".reference/truenas-api-25.10.7.json"
-    if not api.exists():
-        print("SKIPPED: the file's settings and device keys against the API extract (.reference/truenas-api-25.10.7.json "
-              "is git-ignored and absent here)")
-    if api.exists():
-        methods = json.loads(api.read_text())["methods"]
-        accepted = set(methods["vm.create"]["accepts"][0]["properties"])
-        assert set(pbs) - {"devices"} <= accepted and vms.UPDATABLE == set(methods["vm.update"]["accepts"][1]["properties"])
-        assert vms.CREATE_ONLY <= accepted
-        # Each device's keys are attributes of its type in vm.device.create (VMDiskDevice, VMDisplayDevice, …).
-        schemas = {}
-        for variant in methods["vm.device.create"]["accepts"][0]["properties"]["attributes"]["oneOf"]:
-            schemas[variant["properties"]["dtype"]["const"]] = variant
-        for device in pbs["devices"]:
-            schema = schemas[device["dtype"]]
-            assert set(device) - vms.OWN_KEYS <= set(schema["properties"]) | {"dtype"}, device
-            for key, value in device.items():
-                allowed = schema["properties"].get(key, {}).get("enum")
-                assert key in vms.OWN_KEYS or allowed is None or value in allowed, (key, value)
+    # Only settings the installed API knows (vm.create's properties), and only its device types: always checked,
+    # against the committed fixture.
+    assert API["version"] == "TrueNAS-25.10.7" and "Reduced for tests/truenas-vms.py" in API["source"]
+    methods = API["methods"]
+    accepted = set(methods["vm.create"]["accepts"][0]["properties"])
+    assert set(pbs) - {"devices"} <= accepted and vms.UPDATABLE == set(methods["vm.update"]["accepts"][1]["properties"])
+    assert vms.CREATE_ONLY <= accepted
+    # Each device's keys are attributes of its type in vm.device.create (VMDiskDevice, VMDisplayDevice, …).
+    schemas = {}
+    for variant in methods["vm.device.create"]["accepts"][0]["properties"]["attributes"]["oneOf"]:
+        schemas[variant["properties"]["dtype"]["const"]] = variant
+    for device in pbs["devices"]:
+        schema = schemas[device["dtype"]]
+        assert set(device) - vms.OWN_KEYS <= set(schema["properties"]) | {"dtype"}, device
+        for key, value in device.items():
+            allowed = schema["properties"].get(key, {}).get("enum")
+            assert key in vms.OWN_KEYS or allowed is None or value in allowed, (key, value)
     return documents
 
 
@@ -623,11 +627,18 @@ def more_paths(documents):
             assert code == 1 and f"sets it only while the VM is stopped (it is {state})" in text, text
             assert "vm.device.update" not in fake.methods()
         fake.vms[0]["status"] = {"state": "STOPPED"}
-        # The server rejects the update's payload (a key its schema does not know): reported, the run stops.
-        fake.vms[0]["devices"][0]["attributes"]["size"] = 34359738368
+        # The server refuses the update (its own validation of the attributes): reported, the run stops.
+        fake.reject_update = "vm.device.update: [EINVAL] vm_device_update.attributes.serial: Not a valid serial"
         code, text = quiet(vms.apply, fake, documents, True)
         assert code == 1 and "TrueNAS refused the serial update of DISK /dev/zvol/apps-pool/vms/pbs-os" in text
-        assert "Extra inputs are not permitted" in text and fake.vms[0]["devices"][0]["attributes"]["serial"] == "LvZQ5aZp"
+        assert "Not a valid serial" in text and fake.vms[0]["devices"][0]["attributes"]["serial"] == "LvZQ5aZp"
+        fake.reject_update = None
+        # A payload outside the accepts (a key besides attributes, vm and order) is refused as the schema says.
+        try:
+            fake.call("vm.device.update", fake.vms[0]["devices"][0]["id"], {"attributes": {}, "size": 1})
+            raise AssertionError("an extra key was accepted")
+        except RuntimeError as error:
+            assert "vm_device_update.size: Extra inputs are not permitted" in str(error)
         # A failing vm.query: one line from main, no traceback; a vm.query without answer: not ready, exit 3.
         class Failing(FakeTrueNAS):
             def call(self, method, *params):
@@ -932,12 +943,9 @@ def gates():
     assert called == {"vm.query", "vm.create", "vm.update", "vm.device.create", "vm.device.update", "vm.device.disk_choices",
                       "vm.device.nic_attach_choices", "filesystem.stat", "vm.start"}, called
     assert not re.search(r"\.delete|\.stop|poweroff", source), "never deletes or stops"
-    api = ROOT / ".reference/truenas-api-25.10.7.json"
-    if not api.exists():
-        print("SKIPPED: the methods called against the API extract (.reference/truenas-api-25.10.7.json absent here)")
-    if api.exists():
-        # The extract in .reference predates vm.device.update; core.get_methods listed it live on 25.10.7 (2026-12-05).
-        assert called - {"vm.device.update"} <= set(json.loads(api.read_text())["methods"]), "only methods of the installed API"
+    # Every method called is one of the installed API's, and each vm.* one has its schema in the fixture.
+    assert called <= set(API["method_names"]), called - set(API["method_names"])
+    assert {m for m in called if m.startswith("vm.")} == set(API["methods"]), "the fixture holds what the tool calls"
     makefile = (ROOT / "Makefile").read_text()
     for target in ("truenas-vms-apply", "truenas-vms-start"):
         recipe = re.search(rf"^{target}:.*?(?=^\S)", makefile, re.M | re.S).group(0)

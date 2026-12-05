@@ -20,8 +20,8 @@ has it). A VM of the same name without it (an older one, someone else's) is left
 --adopt says to take it over (make … TRUENAS_VMS_ADOPT=yes): the next update writes the marker.
 
 Never deletes a VM or a device, never touches a VM without a file, never attaches a disk another VM uses, and only
-calls the methods of the installed API (TrueNAS 25.10.7: .reference/truenas-api-25.10.7.json, and vm.device.update,
-listed live by core.get_methods on 2026-12-05). A disk is created with the file's serial; a disk whose serial differs
+calls the methods of the installed API (TrueNAS 25.10.7, core.get_methods read live on 2026-12-05; the tests hold
+a reduced copy: tests/fixtures/truenas-api/). A disk is created with the file's serial; a disk whose serial differs
 (TrueNAS 25.10.7 stored a generated one on the first live run) is corrected through vm.device.update, only while the VM
 is stopped ("serial to set"; otherwise manual). Every other device difference is reported as manual, with what to
 change in the TrueNAS interface: this tool changes no other device setting, and the run ends with 1 until it matches.
