@@ -107,6 +107,23 @@ pvesh get /access/permissions --path /storage/media --userid 'tofu@pve!mgmt'
 pvesh get /access/permissions --path /nodes/pve-management --userid 'tofu@pve!mgmt'
 ```
 
+## Unverified until the live run (record the outcome here)
+
+- **Import ID.** `tofu import proxmox_storage_nfs.media media` assumes the storage ID is the import ID (the provider's
+  documentation for 0.112.0 was not checked against a live import).
+- **Attributes after import.** The provider may read attributes the `pvesm add` command does not set
+  (`create_base_path`, `create_subdirs`, `disable`, `preallocation`, `snapshot_as_volume_chain`, `backups`) and the
+  first plan may show them as changes. Put the value the cluster reports into Git (the resource or
+  `media-storage.json`), never change the cluster to match, and plan again until "No changes".
+- **`GET /storage` fields.** Whether the index returns the configuration fields (server, export, options, nodes) to a
+  token with `Datastore.Audit` only; without them the drift check compares only the per-node fields.
+- **No overwrite.** That `download-url` refuses to replace an existing file of the same name with
+  `overwrite = false` and `overwrite_unmanaged = false` (the provider checks before the call; observed behaviour not
+  recorded).
+- **NFSv4 mount.** That every node mounts with `vers=4.2` against TrueNAS (NFSv3 and NFSv4 enabled, no Kerberos):
+  `findmnt -no OPTIONS /mnt/pve/media` on each node.
+- The privileges table above (documentation, not observed).
+
 ## Verification
 
 `make pve-media-check` (offline, mocked). Live behaviour (registration, download, privileges) is verified by the
