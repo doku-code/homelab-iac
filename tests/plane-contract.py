@@ -484,7 +484,10 @@ def test_placeholders():
 
     committed = yaml.safe_load((ROOT / "services/plane/projects.yaml").read_text())
     unset = {**committed, "trusted_authors": {role: "UNSET-contract" for role in committed["trusted_authors"]}}
-    for config in (committed, unset):
+    # The committed file with one role left unset (as it was before the automation account's enrolment): the
+    # operator's id is not a member of this server and the placeholder trusts nobody.
+    partly = {**committed, "trusted_authors": {**committed["trusted_authors"], "automation": "UNSET-contract"}}
+    for config in (partly, unset):
         server = new_server()
         try:
             reconcile(server)

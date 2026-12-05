@@ -3,11 +3,11 @@ id: TASK-068
 title: 'Garage on TrueNAS: s3.doku-lab.net, scoped buckets and keys, compatibility and negative-access tests'
 summary: Garage from the TrueNAS catalog as code, data and metadata on backup-pool datasets, TLS endpoint s3.doku-lab.net, one bucket and key per consumer, proven by S3 and negative-access tests.
 type: task
-status: in-progress
+status: completed
 priority: high
 milestone: M023
 created: 2026-12-04
-updated: 2026-12-04
+updated: '2026-12-05'
 tags:
 - program
 depends_on:
@@ -18,18 +18,31 @@ related:
 - ADR-012
 related_decisions: []
 related_implementations: []
-related_tests: []
+related_tests:
+- tests/garage.py
+- tests/truenas.py
+- tests/truenas-storage.py
 tests_justification: ''
-verification_commands: []
-evidence: []
+verification_commands:
+- .venv/bin/python tests/garage.py
+- .venv/bin/python tests/truenas.py
+- scripts/secrets.py run /garage-selftest -- make garage-selftest
+evidence:
+- '2026-12-05 merged to main (8635b6fd8) after two independent reviews; findings fixed: dataset ownership before the install, AccessDenied-only refusals, install scope, LAN exposure documented, plan hides a value at a secret parent path'
+- '2026-12-05 live: dataset owners set (backup-pool/garage/data and meta: 0:0 0755 -> 568:568 0750, plan then no change); secrets generated into Phase /garage without printing; make truenas-apply TRUENAS_APPS=garage TRUENAS_APPS_INSTALL=garage: garage installed, plan after: no change; app RUNNING v2.6.0_1.3.0, ports 30188 and 30190 bound to 192.168.0.13'
+- '2026-12-05 live: edge route s3.doku-lab.net applied on both edge proxies (failed=0), DNS answers 192.168.0.21 on dns-01 and dns-02, anonymous request through the edge answers 403'
+- '2026-12-05 live: first plan failed with HTTP 500 Layout not ready on ListBuckets; fixed (no table read before the first layout, f-commit on main, fake made faithful); then make garage-buckets-apply: layout version 1 applied, keys garage-selftest-a and -b created with secrets written to /garage-selftest, two buckets, grants; after apply: Garage matches services/garage/buckets.yaml; /health 200'
+- '2026-12-05 live: make garage-selftest: 14 of 14 checks passed against https://s3.doku-lab.net (upload with Content-MD5, download SHA-256, list, multipart 2 parts 6291456 bytes, delete, each key refused on the other bucket with 403 AccessDenied, ListBuckets shows only its own)'
+- '2026-12-05 live: observability-agents on infra-observability-01 (metrics token file, scrape) and observability-configure (alert group garage) applied; VictoriaMetrics: up{job=garage}=1, cluster_healthy=1, no Garage alert firing; make netbox-plan: 0 to create, 0 to update'
+- '2026-12-05 health probe confirmed: probe_success{job=integrations/blackbox/garage} = 1 on http://192.168.0.13:30190/health (200 only with a write quorum), covered by the alert ServiceNotAnswering; the earlier not-found was a wrong label in the lead's query. Not verified: metadata snapshot restore is not exercised; no scheduled end-to-end S3 check yet (the self-test runs on demand); one node, one copy on the USB disk: not resilient (guide)'
 program:
   repo: homelab-iac
-  stage: implementation
+  stage: done
   agent: task-068-garage (claude-worker, claude-opus-5-5, medium)
   workspace: /srv/agent-work/task-068-garage
   branch: task/task-068-garage
   pr: ''
-  ci: none
+  ci: passed
   artifacts: []
   blockers: []
   authorization: 'granted 2026-12-04: the operator''s P0 storage directive (Garage deployment)'
@@ -85,4 +98,10 @@ Commands that prove the criteria (also listed in `verification_commands`):
 
 ## Completion summary
 
-_Not completed._
+Garage v2.6.0 runs as the TrueNAS catalog app described in `services/truenas/apps/garage.yaml`, data and metadata on
+`backup-pool/garage/{data,meta}` (owner 568:568), S3 at `https://s3.doku-lab.net` through the edge pair (LAN only),
+admin API on 192.168.0.13:30190 only. Layout, buckets, keys and grants come from `services/garage/buckets.yaml`
+(`make garage-buckets-plan|apply`); each consumer gets its own bucket and key, the admin token stays in `/garage`.
+The self-test passed 14 of 14 live, including the refusals between the two test keys. Scrape and the alert group
+`garage` are live. One node, one copy on the USB disk: not resilient; consumers are onboarded by TASK-070 and
+TASK-071. Procedure and recovery: [Garage guide](../docs/guides/garage.md).

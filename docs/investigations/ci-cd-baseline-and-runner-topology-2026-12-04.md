@@ -1,0 +1,86 @@
+---
+id: INV-ci-cd-baseline-and-runner-topology-2026-12-04
+title: CI/CD baseline and runner topology (2026-12-04)
+summary: Measured runner topology, run durations and where a Validate run spends its time, before the M024 optimisations; the numbers TASK-082 compares against.
+type: investigation
+status: current
+created: 2026-12-05
+updated: 2026-12-05
+tags: [investigation, ci, runners, performance]
+related_tasks: [TASK-077, TASK-078, TASK-079, TASK-080, TASK-081, TASK-082]
+related: [ADR-008]
+---
+
+# CI/CD baseline and runner topology (2026-12-04)
+
+## Question
+
+Where does CI time go today, on which runners, and what limits throughput, before any M024 change? These are the
+numbers [TASK-082](../../tasks/TASK-082-ci-throughput-verification-representative-concurrent-workloa.md) compares
+against.
+
+## Method
+
+Read-only, on 2026-12-04: the Forgejo API (last 50 runs per repository and the runs of the last 7 days), the job
+logs of one green Validate run, `podman` and `systemd` on the runner VM over SSH, the Proxmox API for guests and
+node load. Forgejo's API reports no queue time (a run's created and started times are equal), so every duration
+below **includes waiting for a slot**.
+
+## Findings
+
+### Runners (Forgejo 17.0.1, forgejo-runner 13.0.0, podman with the rootful socket)
+
+| Runner | Guest | Resources | Slots | Serves |
+|---|---|---|---|---|
+| `ci-runner-01` | VM 303 on `pve-compute`, 192.168.0.33 | 4 vCPU, 6 GiB, 48 GiB on NVMe (26 GiB used) | 2, shared by six registrations | repositories homelab-iac (`homelab-iac`), cem (`cem`), forgejo-custom-theme (`forgejo-theme`), oss-archive; organizations doku-automation (`doku-ci`) and doku-platform (`doku-platform-ci`) |
+| `deploy-runner-01` | VM 302 on `pve-compute` | 6 vCPU, 4 GiB | 1, host execution | `homelab-deploy`: gated deployments only (ADR-008) |
+
+- Every label on `ci-runner-01` but cem's runs the image `git.doku-lab.net/doku-code/ci-base:1.0.0` (1.37 GB).
+- One runner process serves validation and publication: its `valid_volumes` admit the podman socket (publication
+  workflows) and the `oss-archive-cache` volume, so a validation job on the same labels could mount the socket.
+- podman holds 7 local volumes, 21 GB, 20 GB of it reclaimable; nothing prunes them.
+- `ci-runner-01` is not monitored (no Alloy, no node metrics). Organization Homelab has no organization runner.
+- homelab-iac's workflows: `validate.yml`, `harness-docs-validate.yml`, `harness-wiki-publish.yml`,
+  `publish-ci-base.yml` on `homelab-iac`; `deploy.yml` on `homelab-deploy`.
+
+### Durations (seconds, waiting included)
+
+| Repository, workflow | p50 | p90 | max |
+|---|---|---|---|
+| homelab-iac, Validate | 168 | 191 | 297 |
+| homelab-iac, docs check | 16 | | |
+| homelab-iac, wiki publish | 19 | | |
+| doku-ansible-collection, check | 75 | 94 | |
+| doku-netbox-sdk, test | 65 | | |
+| doku-secrets-sdk, test | 28 | 67 | |
+| doku-plane-sdk, test | 28 | 46 | |
+| doku-tofu-modules | 11 | | |
+
+- 183 runs in 7 days (26 a day); **148 of them were created while two others were in flight**, that is, with both
+  slots taken. Every push to homelab-iac starts three workflows at once on those two slots.
+- Inside one green Validate run of 177 s: about 39 s of setup (apt, Terraform download, standalone Python download,
+  virtual environment rebuilt with pip, Ansible collections), then about 130 s of tests, one after another in a single
+  job; the Plane contract test takes 8 s.
+- A newer push already cancels a superseded Validate run.
+
+### Hosts
+
+| Node | Threads | Memory | 7-day CPU average | Notes |
+|---|---|---|---|---|
+| `pve-compute` | 32 | 30 GiB, 5 GiB free | 1.6 % | both runner VMs |
+| `pve-lab` | 16 | 28 GiB, 10.7 GiB free | 3.6 % | 366 GiB free on NVMe thin; k3s-server-03, infra-identity-01, pg-02, dns-02; holding node for maintenance, disposable slots |
+
+## Inferences
+
+- Throughput is limited by the two slots, not by the hosts: both nodes are almost idle on CPU. Memory is the scarce
+  resource on both.
+- About a fifth of a Validate run is setup that a prepared image or a cache would remove; the rest is sequential
+  tests that could run as parallel groups.
+- Publication and validation sharing one runner process is a trust-boundary defect, independent of performance.
+
+## Open questions
+
+- Real queue time per run: not available from the API; TASK-081 has to measure it (runner logs or the database's
+  task table through a read-only exporter).
+- How much memory a validation job needs at peak (decides slots per runner): to measure on the runner before
+  TASK-078 fixes the numbers.

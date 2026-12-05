@@ -3,6 +3,10 @@
 # the inventory comes from the OpenTofu outputs of terraform/stacks/dns. The web login hash comes from the controller environment (store path /dns).
 - name: Configure the LAN DNS VM
   hosts: dns
+  # One server at a time: a changed configuration restarts AdGuard Home, and with both at once the LAN has no
+  # resolver for a second (observed 2026-12-04). A failure on the first stops the play before the second.
+  serial: 1
+  any_errors_fatal: true
   become: true
   gather_facts: true
   force_handlers: true
