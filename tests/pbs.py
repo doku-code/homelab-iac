@@ -1807,7 +1807,7 @@ def alerts():
     keep = re.search(r'prometheus.relabel "pbs".*?regex\s*=\s*"([^"]+)"', infra, re.S).group(1)
     backup_rules = {r["alert"]: r for r in rules if r["alert"].startswith("PBS")}
     assert set(backup_rules) == {"PBSDown", "PBSDatastoreAbove80", "PBSDatastoreAbove90", "PBSBackupMissing",
-                                 "PBSWeeklyBackupMissing", "PBSJobFailed"}, sorted(backup_rules)
+                                 "PBSWeeklyBackupMissing", "PBSWeeklyBackupSeriesMissing", "PBSJobFailed"}, sorted(backup_rules)
     for rule in backup_rules.values():
         for metric in re.findall(r"\bpbs_[a-z_]+", rule["expr"]):
             assert re.fullmatch(keep, metric), f"{rule['alert']}: {metric} is dropped by the PBS allow-list"
@@ -1821,13 +1821,24 @@ def alerts():
     (client,) = [c for c in yaml.safe_load((ROOT / "services/pbs/pbs.yaml").read_text())["clients"] if c["name"] == declaration["client"]]
     namespaces[declaration["storage"]["id"]] = client["namespace"]
     daily_ns = re.search(r'namespace!~"([^"]+)"', backup_rules["PBSBackupMissing"]["expr"]).group(1)
-    weekly_ns = re.search(r'namespace=~"([^"]+)"', backup_rules["PBSWeeklyBackupMissing"]["expr"]).group(1)
+    weekly_ns = re.escape(re.search(r'namespace="([^"]+)"', backup_rules["PBSWeeklyBackupMissing"]["expr"]).group(1))
+    # Anchored to the declared names: another client's namespace ending in k3s stays in the daily rule.
+    assert daily_ns == "doku-lab/(restore-test|k3s)" and weekly_ns == re.escape("doku-lab/k3s"), (daily_ns, weekly_ns)
+    for other in ("other/k3s", "k3s", "doku-lab/k3s-old", "other/restore-test"):
+        assert not re.fullmatch(daily_ns, other) and not re.fullmatch(weekly_ns, other), other
     for job in declaration["jobs"]:
         namespace = namespaces[job.get("storage", declaration["storage"]["id"])]
         weekly = not job["schedule"][0].isdigit()
         assert bool(re.fullmatch(weekly_ns, namespace)) == weekly and bool(re.fullmatch(daily_ns, namespace)) == weekly, (job["id"], namespace)
     weekly_guests = {g["vmid"] for job in declaration["jobs"] if not job["schedule"][0].isdigit() for g in job["guests"]}
     assert weekly_guests == {310, 311, 312} and "vm_id" not in backup_rules["PBSBackupMissing"]["expr"]
+    # The guard: fewer weekly series than declared k3s guests (or none at all), held past one weekly interval.
+    guard = backup_rules["PBSWeeklyBackupSeriesMissing"]
+    weekly_namespaces = {namespaces[job.get("storage", declaration["storage"]["id"])] for job in declaration["jobs"] if not job["schedule"][0].isdigit()}
+    assert weekly_namespaces == {"doku-lab/k3s"}, weekly_namespaces
+    series = 'pbs_snapshot_vm_last_timestamp{job="pbs",namespace="doku-lab/k3s"}'
+    assert guard["expr"] == f"absent({series}) or count({series}) < {len(weekly_guests)}", guard["expr"]
+    assert guard["for"] == "8d" and series in backup_rules["PBSWeeklyBackupMissing"]["expr"]
     restore_ns = declaration["restore_test_storage"]["namespace"]
     assert re.fullmatch(daily_ns, restore_ns) and not re.fullmatch(weekly_ns, restore_ns), restore_ns
     # Failed vzdump runs: Loki's ruler on the journal the Proxmox hosts already ship; no host posts to Alertmanager.

@@ -445,8 +445,12 @@ that already exists.
 - **PBS itself**: `services/observability/infrastructure.alloy` scrapes the exporter (job `pbs`, allow-listed metrics)
   and `services/observability/alerts.yml` group `backups` raises `PBSDown` (critical, 10 min), `PBSDatastoreAbove80`
   (warning), `PBSDatastoreAbove90` (critical), `PBSJobFailed` (the last run of a garbage collection, prune, verify or
-  sync job failed), `PBSBackupMissing` (a daily-job guest without a backup for 36 h) and `PBSWeeklyBackupMissing`
-  (k3s servers, 8 days).
+  sync job failed), `PBSBackupMissing` (a daily-job guest without a backup for 36 h; every namespace but
+  `doku-lab/restore-test` and `doku-lab/k3s`), `PBSWeeklyBackupMissing` (k3s servers, 8 days, namespace `doku-lab/k3s`)
+  and `PBSWeeklyBackupSeriesMissing` (fewer than the 3 declared k3s servers have a series in `doku-lab/k3s` for 8 days:
+  the weekly job deleted, disabled or never successful, or the exporter labels the namespace otherwise). The rules
+  select by the exporter's `namespace` label, assumed to be the full path (`doku-lab/k3s`): after the first Sunday run,
+  confirm it for VMIDs 310 to 312 (checklist step 15).
 - **The cluster's backups**: vzdump writes `ERROR: Backup of VM <id> failed - <reason>` (and `ERROR: Backup job failed`)
   to the node's journal (verified in pve-manager and pve-guest-common), which Alloy ships to Loki from every Proxmox host;
   Loki's ruler (`services/observability/log-alerts.yml`) raises `ProxmoxBackupFailed` within about two minutes.
@@ -542,7 +546,7 @@ data already encrypted by the clients) is follow-up work.
 | Credentials | Phase `/pbs`, `/authentik` |
 | Data services | none (PBS keeps its own configuration files; no database, cache or object store) |
 | NetBox | VM `pbs` on cluster `truenas`, `192.168.0.15/24`: status `offline` → `active` after deployment (checklist step 12) |
-| Monitoring and alerting | exporter and six metric alerts; `ProxmoxBackupFailed` from the hosts' journals (Loki ruler); no inbound port |
+| Monitoring and alerting | exporter and seven metric alerts; `ProxmoxBackupFailed` from the hosts' journals (Loki ruler); no inbound port |
 | Backup and recovery | the section above |
 | Renovate | `pbs_exporter_version` annotated; the ISO and the assistant's version are bumped by hand with their checksums |
 
