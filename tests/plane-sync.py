@@ -23,6 +23,8 @@ from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
+# The merge gate's steps unit denies localhost (TASK-064): the cases that need a local server say so and skip.
+NO_LOOPBACK = os.environ.get("MERGE_GATE_NO_LOOPBACK") == "1"
 FIXTURE = ROOT / "tests/fixtures/plane-sync"
 FAKE_SDK = ROOT / "tests/fixtures/fake-doku-plane"
 spec = importlib.util.spec_from_file_location("plane_sync", ROOT / "scripts/plane-sync.py")
@@ -310,18 +312,22 @@ class FakeWindmill:
                 self.end_headers()
                 self.wfile.write(data)
 
+        if NO_LOOPBACK:  # nothing listens: the address answers like the steps unit's denied loopback (an URLError)
+            self.server, self.url = None, "http://127.0.0.1:9"
+            return
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
     def close(self):
-        self.server.shutdown()
-        self.server.server_close()
+        if self.server is not None:
+            self.server.shutdown()
+            self.server.server_close()
 
 
 def test_schedule_check():
     """A local apply asks Windmill live; it fails closed when it cannot tell."""
-    if os.environ.get("MERGE_GATE_NO_LOOPBACK") == "1":  # the merge gate's steps unit denies localhost (TASK-064)
+    if NO_LOOPBACK:
         print("SKIPPED test_schedule_check: no loopback in the merge gate's steps unit (CI runs it)")
         return
     windmill = FakeWindmill()
@@ -406,7 +412,9 @@ def test_make_targets():
         assert "apply_plan" not in fake_plane()["calls"]
         document = ps.build(ROOT, harness_clean=True)[0]
         assert planned["summary"] == {"create_module": len(document["modules"]), "create": len(document["items"])}
-        result, _ = make("plane-sync-apply", "PLANE_SYNC_APPROVED=yes")
+        # Without loopback the apply cannot ask the fake Windmill: it runs with the operator's override there.
+        local = ("PLANE_SYNC_LOCAL=1",) if NO_LOOPBACK else ()
+        result, _ = make("plane-sync-apply", "PLANE_SYNC_APPROVED=yes", *local)
         assert result.returncode == 0, result.stderr
         assert set(fake_plane()["items"]) == {i["external_id"] for i in document["items"]}
         assert json.loads(report.read_text())["mode"] == "apply"
@@ -443,7 +451,11 @@ def test_make_targets():
         windmill.answer = (200, ENABLED)
         sent = len(fake_plane()["calls"])
         result, calls = make("plane-sync-apply", "PLANE_SYNC_APPROVED=yes")
-        assert result.returncode != 0 and "is enabled in Windmill" in result.stderr and len(fake_plane()["calls"]) == sent
+        if NO_LOOPBACK:  # it still fails closed, for the other reason: Windmill cannot be asked
+            print("SKIPPED the enabled schedule's refusal through make: no loopback in the merge gate's steps unit (CI runs it)")
+            assert result.returncode != 0 and "cannot be asked" in result.stderr and len(fake_plane()["calls"]) == sent
+        else:
+            assert result.returncode != 0 and "is enabled in Windmill" in result.stderr and len(fake_plane()["calls"]) == sent
         result, _ = make("plane-sync-plan")
         assert result.returncode == 0, "a plan is read-only and stays allowed"
         result, calls = make("plane-sync-apply", "PLANE_SYNC_APPROVED=yes", "PLANE_SYNC_LOCAL=1")
