@@ -583,6 +583,15 @@ def test_alerts(metrics_text):
     other = render(ALLOY, "config.alloy.j2", host="storage-01", groups=groups)
     directory = load_yaml("ansible/roles/pgbackrest/defaults/main.yml")["pgbackrest_metrics_directory"]
     assert f'textfile {{\n    directory = "{directory}"\n  }}' in member and '"textfile"' in member
+    # The block was read in the source of the Alloy version the agents run; a new version is read again first.
+    version = load_yaml("ansible/roles/alloy_agent/defaults/main.yml")["alloy_agent_version"].split("-")[0]
+    reference = (ROOT / "docs/reference/external/pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro.md").read_text()
+    assert f"Alloy **{version}**" in reference and f"Alloy v{version} source" in reference, version
+    # The first rollout: one member, Alloy active and the series seen, then the other two.
+    guide = (ROOT / "docs/guides/postgresql-backups.md").read_text()
+    step = guide[guide.index("# 6. Metrics and alerts"):guide.index("# 7. The switch")]
+    assert step.index('--limit pg-01"') < step.index("systemctl is-active alloy") < step.index(
+        'pgbackrest_metrics_timestamp_seconds{instance="pg-01"}') < step.index('--limit pg-02,pg-03"')
     assert "textfile" not in other
 
 

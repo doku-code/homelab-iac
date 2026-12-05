@@ -309,9 +309,15 @@ scripts/secrets.py run /postgresql -- make postgresql-backup-configure POSTGRESQ
 make postgresql-backup-info
 #    each member: "stanza: doku-pg", "status: error (no valid backups)" — expected before the first backup
 
-# 6. Metrics and alerts: the textfile collector on the members, then the rules.
+# 6. Metrics and alerts: the textfile collector on one member first, then the other two, then the rules. A wrong block
+#    makes Alloy refuse its whole configuration (alloy fmt checks syntax only): one member at a time.
 scripts/secrets.py run /switch /garage -- make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes OBS_ANSIBLE_ARGS="--limit postgresql --check"
-scripts/secrets.py run /switch /garage -- make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes OBS_ANSIBLE_ARGS="--limit postgresql"
+scripts/secrets.py run /switch /garage -- make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes OBS_ANSIBLE_ARGS="--limit pg-01"
+.venv/bin/ansible pg-01 -i .local/postgresql-inventory.json -b -m ansible.builtin.command -a "systemctl is-active alloy"
+#    "active"; then, within two scrape intervals, in Grafana (Explore, VictoriaMetrics):
+#    pgbackrest_metrics_timestamp_seconds{instance="pg-01"} exists. Only then the other two:
+scripts/secrets.py run /switch /garage -- make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes OBS_ANSIBLE_ARGS="--limit pg-02,pg-03"
+#    if Alloy is not active on pg-01: journalctl -u alloy -n 50 there, fix alloy_agent's template, nothing else changes
 scripts/secrets.py run / /monitoring /postgresql /authentik -- make observability-configure OBSERVABILITY_CONFIGURE_APPROVED=yes
 #    in Grafana (Explore, VictoriaMetrics): pgbackrest_info_success{instance=~"pg-0."} is 1 on three members
 

@@ -137,6 +137,15 @@ same as a null"; `GetBucketInfo` returns `quotas`. [verified: garage-admin-v2.js
 - With `archive_mode=on` only the primary archives (a standby with `on`, not `always`, does not); after a failover the new
   primary archives with the same stanza. [verified: PostgreSQL documentation, continuous archiving]
 
+## Alloy's textfile collector (the metrics' path)
+
+`prometheus.exporter.unix` in Alloy **1.22.0** (`alloy_agent_version` 1.22.0-1): the collector named `textfile` in
+`set_collectors` and a block `textfile { directory = "<dir>" }`, its only attribute `directory` (string), reading the
+`*.prom` files of that directory in the text exposition format. [verified: Alloy v1.22.0 source
+`internal/component/prometheus/exporter/unix/config.go` (`TextfileConfig`, `alloy:"textfile,block,optional"`,
+`Directory alloy:"directory,attr,optional"`) and `docs/sources/reference/components/prometheus/prometheus.exporter.unix.md`]
+The first live rollout still goes to one member first (the guide's step 6).
+
 ## Known limitations
 
 - Garage has no object lock: the members' key can delete (pgBackRest expires its own backups). A compromised member can
