@@ -2760,12 +2760,17 @@ OPENPROJECT_URL := https://openproject.doku-lab.net
 OPENPROJECT_SECRET_INPUTS := OPENPROJECT_SECRET_KEY_BASE OPENPROJECT_ADMIN_PASSWORD PG_APP_OPENPROJECT_PASSWORD \
   OPENPROJECT_ATTACHMENTS_ACCESS_KEY_ID OPENPROJECT_ATTACHMENTS_SECRET_ACCESS_KEY
 
-.PHONY: openproject-check openproject-secrets-init openproject-secrets openproject-deploy openproject-status
+.PHONY: openproject-check openproject-render openproject-secrets-init openproject-secrets openproject-deploy openproject-status
 
 # Offline: checks pins, values, route, secrets wiring and the Make targets; renders the pinned chart where helm and
 # the chart download are available (a SKIPPED line otherwise); runs openproject-secrets against a stand-in kubectl.
 openproject-check:
 	$(VENV)/bin/python tests/openproject.py
+
+# Rewrites tests/fixtures/openproject/rendered.yaml: the pinned chart rendered by helm with services/openproject/values.yaml
+# (downloads the chart, reaches no cluster). Run after changing the values or the chart pin, then commit the result.
+openproject-render:
+	$(VENV)/bin/python tests/openproject.py --write-fixture
 
 # Generates the values the store does not hold yet (never replaces one, never prints one). The administrator's
 # password follows OpenProject's default rules (upper, lower, digit, special: --mixed). The Garage key is not

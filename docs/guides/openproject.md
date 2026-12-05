@@ -85,7 +85,12 @@ target creates every role of `ansible/vars/postgresql-apps.yml`.
 
 The lead runs these on the workstation, in this order (each target refuses without its approval variable):
 
-1. `make openproject-check` — offline checks (`tests/openproject.py`; renders the chart where helm is installed).
+1. `make openproject-check` — offline checks (`tests/openproject.py`). They include the committed rendering
+   `tests/fixtures/openproject/rendered.yaml`, whose header names the chart version, the image pins and the SHA-256 of
+   `values.yaml`: after a change of either, `make openproject-render` (helm and the chart download, no cluster) writes it
+   again, to be committed with the change. Where helm is installed the check also renders live and requires the same
+   result. The fixture leaves out the values of the chart's own Secrets (key names kept), so those values are checked
+   only on a live rendering.
 2. `make openproject-secrets-init OPENPROJECT_SECRETS_INIT_APPROVED=yes` — the three generated values.
 3. `scripts/secrets.py run /postgresql -- make postgresql-configure POSTGRESQL_CONFIGURE_APPROVED=yes` — role and
    database `openproject` (never a superuser, database closed to other roles), and the extensions `pg_trgm`,

@@ -2,10 +2,14 @@
 """OpenProject Community Edition (TASK-092): pins, values, route, data services, secrets wiring, the Homepage card,
 monitoring and the Make targets, offline; `make openproject-secrets` against a stand-in kubectl (values never on a
 command line or in the output); then the pinned chart rendered with our values where helm and the chart download are
-available (a SKIPPED line otherwise: the values-level checks above still ran).
+available. The rendering is also committed (tests/fixtures/openproject/rendered.yaml, written by
+`make openproject-render`): its header names the chart version, the image pins and the SHA-256 of values.yaml it was
+rendered from, the rendered checks run on it everywhere, the test fails when the header no longer matches, and where
+helm is present the live rendering must equal it (a SKIPPED line otherwise).
 
 No cluster, no secret store, no loopback listener, no harness; standard library and PyYAML.
 """
+import hashlib
 import json
 import os
 import re
@@ -35,7 +39,13 @@ SECRETS = {
 }
 # The chart's own Secrets: settings only, no credential (the inline admin password "admin" is overridden, see below).
 CHART_SECRETS = {"openproject-core", "openproject-s3", "openproject-memcached", "openproject-environment"}
-assert not set(SECRETS) & CHART_SECRETS, "a Secret the chart renders is never also written by make (two writers)"
+# Every Secret chart 15.0.0 can render, whatever the values (templates/secret_*.yaml; release name openproject).
+CHART_SECRETS_ANY = {f"openproject-{n}" for n in ("core", "s3", "memcached", "environment", "oidc", "cron-environment", "backup")} | {
+    "secret-key-base-auto-generated", "hocuspocus-secret-auto-generated", "rustfs-credentials-auto-generated",
+    "backup-kopia-password-auto-generated", "openproject-postgresql-auto-generated"}
+assert CHART_SECRETS <= CHART_SECRETS_ANY and not set(SECRETS) & CHART_SECRETS_ANY, \
+    "a Secret the chart can render is never also written by make (two writers: Argo CD would overwrite it)"
+FIXTURE = ROOT / "tests/fixtures/openproject/rendered.yaml"
 PINNED = re.compile(r"\d+\.\d+(\.\d+)?(-[a-z0-9.]+)?@sha256:[0-9a-f]{64}")
 SYNTHETIC = {  # shapes of the real values (scripts/ensure-secrets.py, Garage's keys), not values
     "OPENPROJECT_SECRET_KEY_BASE": "a1" * 32, "OPENPROJECT_ADMIN_PASSWORD": "Aa1-" + "b2" * 32, "PG_APP_OPENPROJECT_PASSWORD": "c3" * 32,
@@ -265,6 +275,7 @@ def make_targets():
     assert "secret" not in status.lower() and " delete " not in status and " apply " not in status, "read-only"
     assert "/health_checks/default" in status and "/mcp" in status
     assert "tests/openproject.py" in recipe("openproject-check")
+    assert recipe("openproject-render").strip() == "$(VENV)/bin/python tests/openproject.py --write-fixture", "only helm template: no cluster"
     inputs = re.search(r"^OPENPROJECT_SECRET_INPUTS := ((?:.*\\\n)*.*)$", (ROOT / "Makefile").read_text(), re.M).group(1)
     assert set(inputs.replace("\\", " ").split()) == set(SYNTHETIC), inputs
 
@@ -310,42 +321,121 @@ def make_targets():
         assert "has space" not in result.stderr
 
 
-def rendered():
-    """The chart as Argo CD renders it; None, with one SKIPPED line, where helm or the chart download is missing."""
+def render_live():
+    """The pinned chart rendered by helm with our values (raw text); None, with one SKIPPED line, without helm or download."""
     if not shutil.which("helm"):
-        print("SKIPPED: the chart rendering (helm is not installed): images, secrets wiring, hook and volumes of the "
-              "rendered manifests; the values-level checks ran. Run tests/openproject.py where helm is (make openproject-check)")
+        print("SKIPPED: the live chart rendering (helm is not installed): the committed rendering "
+              "(tests/fixtures/openproject/rendered.yaml) was checked instead; where helm is, it must equal the live one")
         return None
     chart = application()["spec"]["sources"][0]
     result = subprocess.run(["helm", "template", "openproject", chart["chart"], "--repo", chart["repoURL"], "--version", chart["targetRevision"],
                              "--namespace", NAMESPACE, "-f", str(DIR / "values.yaml")], capture_output=True, text=True)
     if result.returncode != 0 and UNREACHABLE.search(result.stderr):
-        print(f"SKIPPED: the chart rendering (the chart could not be downloaded: {result.stderr.strip()[-160:]})")
+        print(f"SKIPPED: the live chart rendering (the chart could not be downloaded: {result.stderr.strip()[-160:]})")
         return None
     assert result.returncode == 0, result.stderr[-800:]
-    return [d for d in yaml.safe_load_all(result.stdout) if d]
+    return result.stdout
 
 
-def check_rendered(docs):
+def provenance(values_text):
+    """What a rendering depends on in Git: the chart pin, the SHA-256 of values.yaml and the images it pins."""
+    data = yaml.safe_load(values_text)
+    chart = application()["spec"]["sources"][0]
+    images = [f"{data[k]['image'].get('registry', 'docker.io')}/{data[k]['image']['repository']}:{data[k]['image']['tag']}" for k in ("dbInit", "memcached")]
+    images.insert(0, f"{data['image']['registry']}/{data['image']['repository']}:{data['image']['tag']}")
+    return {"chart": f"{chart['chart']} {chart['targetRevision']} {chart['repoURL']}",
+            "values.yaml sha256": hashlib.sha256(values_text.encode()).hexdigest(), "images": images}
+
+
+def redact(docs):
+    """The values of the chart's Secrets are left out (key names kept): one of them (the S3 host under a CREDENTIALS
+    key) has the shape of gitleaks' generic-api-key rule, and the admin password is the chart's public default."""
+    out = []
+    for doc in docs:
+        if doc["kind"] == "Secret":
+            doc = {**doc, **{f: {k: "" for k in doc[f]} for f in ("stringData", "data") if doc.get(f)}}
+        out.append(doc)
+    return out
+
+
+def fixture_text(raw, values_text):
+    origin = provenance(values_text)
+    header = ["# Chart openproject as `make openproject-render` renders it with services/openproject/values.yaml (TASK-092).",
+              "# Generated, never edited by hand. Values of the chart's Secrets left out (key names kept).",
+              f"# chart: {origin['chart']}", f"# values.yaml sha256: {origin['values.yaml sha256']}"]
+    header += [f"# image: {image}" for image in origin["images"]]
+    docs = redact([d for d in yaml.safe_load_all(raw) if d])
+    return "\n".join(header) + "\n" + yaml.safe_dump_all(docs, sort_keys=True, explicit_start=True)
+
+
+def read_fixture():
+    text = FIXTURE.read_text()
+    lines = [line for line in text.splitlines() if line.startswith("# ")]
+    origin = {"chart": None, "values.yaml sha256": None, "images": []}
+    for line in lines:
+        key, _, value = line[2:].partition(": ")
+        if key == "image":
+            origin["images"].append(value)
+        elif key in origin:
+            origin[key] = value
+    return origin, [d for d in yaml.safe_load_all(text) if d]
+
+
+def write_fixture():
+    raw = render_live()
+    assert raw is not None, "helm and the chart download are needed to render"
+    FIXTURE.parent.mkdir(parents=True, exist_ok=True)
+    FIXTURE.write_text(fixture_text(raw, (DIR / "values.yaml").read_text()))
+    print(f"wrote {FIXTURE.relative_to(ROOT)}")
+
+
+def fixture():
+    """The committed rendering: from the current values and chart pin, and equal to a live rendering where helm is."""
+    origin, docs = read_fixture()
+    expected = provenance((DIR / "values.yaml").read_text())
+    stale = [k for k in expected if origin[k] != expected[k]]
+    assert not stale, (f"tests/fixtures/openproject/rendered.yaml was rendered from another {', '.join(stale)} "
+                       f"({origin}): render again with `make openproject-render`")
+    raw = render_live()
+    if raw is not None:
+        live = [d for d in yaml.safe_load_all(raw) if d]
+        check_rendered(live, values=True)
+        assert redact(live) == docs, "the live rendering differs from the committed one: render again with `make openproject-render`"
+    return docs
+
+
+def check_rendered(docs, values=False):
     kinds = {(d["kind"], d["metadata"]["name"]) for d in docs}
     assert not {k for k, _ in kinds} & {"StatefulSet", "PersistentVolumeClaim", "Ingress", "CronJob", "HorizontalPodAutoscaler"}, \
         "no bundled database, no volume, no Ingress (the route is access.yaml), no backup or cron jobs"
     secrets = {d["metadata"]["name"]: d for d in docs if d["kind"] == "Secret"}
     assert set(secrets) == CHART_SECRETS, sorted(secrets)
+    assert not set(SECRETS) & set(secrets), "make openproject-secrets and the chart never write the same Secret"
     assert "secret-key-base-auto-generated" not in secrets, "the secret key base is the Secret from the store"
     core, s3 = secrets["openproject-core"]["stringData"], secrets["openproject-s3"]["stringData"]
+    environment = secrets["openproject-environment"]["stringData"]
+    assert {"DATABASE_HOST", "DATABASE_URL", "OPENPROJECT_DB_SSLMODE", "OPENPROJECT_HOST__NAME", "OPENPROJECT_SEED_ADMIN_USER_PASSWORD_RESET"} <= set(core)
+    assert {"OPENPROJECT_FOG_DIRECTORY", "OPENPROJECT_FOG_CREDENTIALS_ENDPOINT", "OPENPROJECT_DIRECT__UPLOADS"} <= set(s3)
+    assert not [k for k in s3 if "ACCESS__KEY" in k], "the key is the Secret openproject-s3-credentials from the store"
+    assert {"OPENPROJECT_SELF__REGISTRATION", "OPENPROJECT_SKIP_OPTIONAL_MIGRATIONS"} <= set(environment)
+    if values:  # a live rendering only: the committed one leaves the values of the chart's Secrets out
+        secret_values(core, s3, environment)
+    workloads_and_volumes(docs)
+
+
+def secret_values(core, s3, environment):
     assert (core["DATABASE_HOST"], core["DATABASE_PORT"], core["OPENPROJECT_DB_SSLMODE"]) == (DATABASE, "5432", "require")
     assert core["DATABASE_URL"] == f"postgresql://openproject@{DATABASE}:5432/openproject", "no password in the URL"
     assert core["OPENPROJECT_HOST__NAME"] == HOST and core["OPENPROJECT_HTTPS"] == "true"
     assert core["OPENPROJECT_SEED_ADMIN_USER_PASSWORD_RESET"] == "false"
     assert not [k for k in core if k.startswith("OPENPROJECT_COLLABORATIVE__EDITING")], "no real-time collaboration"
-    assert not [k for k in s3 if "ACCESS__KEY" in k], "the key is the Secret openproject-s3-credentials from the store"
     assert (s3["OPENPROJECT_FOG_DIRECTORY"], s3["OPENPROJECT_FOG_CREDENTIALS_ENDPOINT"], s3["OPENPROJECT_FOG_CREDENTIALS_HOST"]) == (BUCKET, f"https://{S3_HOST}", S3_HOST)
     assert (s3["OPENPROJECT_FOG_CREDENTIALS_PATH__STYLE"], s3["OPENPROJECT_FOG_CREDENTIALS_ENABLE__SIGNATURE__V4__STREAMING"],
             s3["OPENPROJECT_DIRECT__UPLOADS"]) == ("true", "false", "false")
-    environment = secrets["openproject-environment"]["stringData"]
     assert environment["OPENPROJECT_SELF__REGISTRATION"] == "0" and environment["OPENPROJECT_SKIP_OPTIONAL_MIGRATIONS"] == "true"
 
+
+def workloads_and_volumes(docs):
     workloads = {d["metadata"]["name"]: d for d in docs if d["kind"] in ("Deployment", "Job")}
     # As chart 15.0.0 renders (read with helm on 2026-12-05): the cache Deployment is named <release>-cache, and a
     # disabled cron is still a Deployment, with no replica.
@@ -416,14 +506,12 @@ def main():
     route_and_integrations()
     documentation()
     make_targets()
-    docs = rendered()
-    if docs is not None:
-        check_rendered(docs)
+    check_rendered(fixture())
     print("PASS: OpenProject chart and images pinned by digest, shared PostgreSQL with its extensions, attachments on Garage, "
           "memcached the one listed exception, every secret by reference and none of the chart's lookups, Sync-hook seeder, "
           "registration off, resources set, LAN-only route, card, probe and alerts; openproject-secrets writes four Secrets "
-          "without printing a value or putting one on a command line" + ("" if docs is not None else " (rendering SKIPPED)"))
+          "without printing a value or putting one on a command line; the committed rendering matches the values and was checked")
 
 
 if __name__ == "__main__":
-    main()
+    write_fixture() if sys.argv[1:] == ["--write-fixture"] else main()
