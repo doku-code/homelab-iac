@@ -343,7 +343,9 @@ class Fake:
             if method == "GET":
                 items = list(self.work_packages.values())
                 for key, spec in flt.items():
-                    if key.startswith("customField"):
+                    if key.startswith("customField") and spec["operator"] == "*":
+                        items = [w for w in items if w.get(key)]
+                    elif key.startswith("customField"):
                         items = [w for w in items if w.get(key) in spec["values"]]
                     elif key == "project":
                         items = [w for w in items if _id(w["_links"]["project"]) in [str(v) for v in spec["values"]]]
@@ -375,11 +377,20 @@ class Fake:
                         wp[key] = value
                 wp["lockVersion"] += 1
                 return self.ok(wp)
+        if head == "relations" and len(parts) == 1 and method == "GET":
+            # GET /api/v3/relations (documented filters: from, to, involved, type); 18.0.1 documents no GET on
+            # /work_packages/{id}/relations, so the fake has none.
+            items = list(self.relations.values())
+            for name, spec in self.filters(query).items():
+                values = {str(v) for v in spec["values"]}
+                ends = {"from": ("from",), "to": ("to",), "involved": ("from", "to")}.get(name)
+                if ends:
+                    items = [r for r in items if any(str(_id(r["_links"][e])) in values for e in ends)]
+                elif name == "type":
+                    items = [r for r in items if r["type"] in values]
+            return self.collection(items, query)
         if head == "work_packages" and len(parts) == 3 and parts[2] == "relations":
             wid = int(parts[1])
-            if method == "GET":
-                items = [r for r in self.relations.values() if wid in (int(_id(r["_links"]["from"])), int(_id(r["_links"]["to"])))]
-                return self.collection(items, query)
             if method == "POST":
                 rid = self.new_id()
                 self.relations[rid] = {"_type": "Relation", "id": rid, "type": payload["type"],
@@ -397,7 +408,8 @@ class Fake:
         if head == "work_packages" and len(parts) == 3 and parts[2] == "attachments":
             wid = int(parts[1])
             if method == "GET":
-                return self.collection([a for a in self.attachments.values() if a["_wp"] == wid], query)
+                return self.collection([{k: v for k, v in a.items() if k != "_content"}
+                                        for a in self.attachments.values() if a["_wp"] == wid], query)
             if method == "POST":
                 meta, content = self.multipart(raw, headers)
                 stored = content + (b"x" if self.corrupt_uploads else b"")

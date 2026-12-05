@@ -2611,11 +2611,41 @@ openproject-structure-check:
 # migration reuses: custom field keys, projects, versions).
 openproject-structure-plan:
 	@mkdir -p $(dir $(OPENPROJECT_STRUCTURE_REPORT))
-	$(DOKU_SECRETS) run /openproject -- $(OPENPROJECT_STRUCTURE) plan --json $(OPENPROJECT_STRUCTURE_REPORT)
+	$(DOKU_SECRETS) run /openproject -- $(OPENPROJECT_STRUCTURE) plan --json $(OPENPROJECT_STRUCTURE_REPORT) \
+	  $(if $(OPENPROJECT_PREFIX),--prefix $(OPENPROJECT_PREFIX))
 
 openproject-structure-apply:
 	@test "$(OPENPROJECT_STRUCTURE_APPROVED)" = yes || (echo "Writing the structure to OpenProject needs OPENPROJECT_STRUCTURE_APPROVED=yes (look at openproject-structure-plan first)" >&2; exit 1)
-	$(DOKU_SECRETS) run /openproject -- $(OPENPROJECT_STRUCTURE) apply
+	$(DOKU_SECRETS) run /openproject -- $(OPENPROJECT_STRUCTURE) apply $(if $(OPENPROJECT_PREFIX),--prefix $(OPENPROJECT_PREFIX))
+
+# The migration of the task records (TASK-095, docs/guides/openproject-migration.md). OPENPROJECT_EXPORT: the newest
+# .local/plane-export/plane-export-*.json (make plane-export); OPENPROJECT_ATTACHMENTS: an attachments manifest, if any;
+# OPENPROJECT_PREFIX=scratch-: the scratch hierarchy (make openproject-structure-apply with the same prefix first).
+# Plan writes .local/openproject/<real|scratch>/manifest.json; verify compares OpenProject with it (exit 2: differences).
+OPENPROJECT_EXPORT ?= $(lastword $(sort $(wildcard .local/plane-export/plane-export-*.json)))
+OPENPROJECT_ATTACHMENTS ?=
+OPENPROJECT_PREFIX ?=
+OPENPROJECT_MIGRATE_FLAGS ?=
+OPENPROJECT_MIGRATE = OPENPROJECT_URL=$(OPENPROJECT_URL) $(VENV)/bin/python scripts/openproject-migrate.py
+OPENPROJECT_MIGRATE_SOURCES = $(if $(OPENPROJECT_EXPORT),--export $(OPENPROJECT_EXPORT)) \
+  $(if $(OPENPROJECT_ATTACHMENTS),--attachments $(OPENPROJECT_ATTACHMENTS)) $(if $(OPENPROJECT_PREFIX),--prefix $(OPENPROJECT_PREFIX))
+
+.PHONY: openproject-migrate-check openproject-migrate-plan openproject-migrate-apply openproject-migrate-verify
+
+openproject-migrate-check:
+	$(VENV)/bin/python tests/openproject-migrate.py
+
+openproject-migrate-plan:
+	@[[ -z "$(OPENPROJECT_PREFIX)" || "$(OPENPROJECT_PREFIX)" =~ ^[a-z][a-z0-9]{0,15}-$$ ]] || { echo "OPENPROJECT_PREFIX is like scratch-" >&2; exit 1; }
+	$(DOKU_SECRETS) run /openproject -- $(OPENPROJECT_MIGRATE) plan $(OPENPROJECT_MIGRATE_SOURCES)
+
+# OPENPROJECT_MIGRATE_FLAGS: --limit N (a checkpoint), --historical (only with the setting on), --accept-conflicts.
+openproject-migrate-apply:
+	@test "$(OPENPROJECT_MIGRATE_APPROVED)" = yes || (echo "Writing the task records to OpenProject needs OPENPROJECT_MIGRATE_APPROVED=yes (look at openproject-migrate-plan first)" >&2; exit 1)
+	$(DOKU_SECRETS) run /openproject -- $(OPENPROJECT_MIGRATE) apply $(OPENPROJECT_MIGRATE_SOURCES) $(OPENPROJECT_MIGRATE_FLAGS)
+
+openproject-migrate-verify:
+	$(DOKU_SECRETS) run /openproject -- $(OPENPROJECT_MIGRATE) verify $(if $(OPENPROJECT_PREFIX),--prefix $(OPENPROJECT_PREFIX))
 
 # ─────────────────────────────────────────────
 # Plane Community Edition (TASK-055): project and work tracking on k3s (services/plane), official chart plane-ce

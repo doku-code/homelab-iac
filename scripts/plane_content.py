@@ -106,6 +106,8 @@ def _links(text: str, base: str, links: dict, commit: str | None) -> str:
             path, fragment = _resolve(target, base)
             if path.startswith("..") or not path:
                 return label  # outside the repository: the text only
+            if links.get("exclude") and links["exclude"](path):
+                return label  # a path the caller does not publish (OpenProject: hidden folders such as .local/)
             url = source_url(links["forgejo"], path, commit) + (f"#{fragment}" if fragment else "")
             wiki = wiki_url(links.get("wiki"), path)
         shown = f"[{label}]({url})"
@@ -201,9 +203,19 @@ def _table(rows: list[str]) -> list[str]:
     return out
 
 
-def body_markdown(body: str, base: str, links: dict, commit: str | None) -> str:
+def _table_gfm(rows: list[str]) -> list[str]:
+    """A Markdown table kept as a table (GitHub-flavoured Markdown, OpenProject); placeholder rows left out."""
+    if len(rows) < 2 or not _TABLE_RULE.match(rows[1]):
+        return rows
+    kept = [r for r in rows[2:] if not all(c.lower() in PLACEHOLDER_CELLS for c in _cells(r))
+            and not (_cells(r) and _cells(r)[0] == "" and all(c.lower() in PLACEHOLDER_CELLS for c in _cells(r)[1:]))]
+    return rows[:2] + kept if kept else []
+
+
+def body_markdown(body: str, base: str, links: dict, commit: str | None, gfm: bool = False) -> str:
     """The task body as Markdown the SDK renders: comments, the H1 and empty template sections removed; tables,
-    task lists, nested lists and relative links rewritten (module text)."""
+    task lists, nested lists and relative links rewritten (module text). gfm=True (OpenProject, which renders
+    GitHub-flavoured Markdown): tables, task lists and nested lists are kept as written, only links rewritten."""
     text = _strip_comments(body.replace("\r\n", "\n").replace("\r", "\n"))
     lines = text.split("\n")
     out: list[str] = []
@@ -232,7 +244,13 @@ def body_markdown(body: str, base: str, links: dict, commit: str | None) -> str:
             while i < len(lines) and _TABLE_ROW.match(lines[i]):
                 rows.append(lines[i])
                 i += 1
-            out += [_links(r, base, links, commit) for r in _table(rows)]
+            out += [_links(r, base, links, commit) for r in (_table_gfm(rows) if gfm else _table(rows))]
+            continue
+        if gfm and (_TASK_ITEM.match(line) or _LIST_ITEM.match(line)):
+            empty_box = _TASK_ITEM.match(line) and not _TASK_ITEM.match(line).group(4).strip()
+            if not empty_box:  # an empty `- [ ]` is template residue
+                out.append(_links(line, base, links, commit))
+            i += 1
             continue
         task = _TASK_ITEM.match(line)
         if task:
@@ -347,7 +365,8 @@ def fit(parts: list[str], measure, limit: int, link: str) -> str:
 
 
 def render(meta: dict, body: str, path: str, *, links: dict, commit: str | None, docs: dict[str, str],
-           flagged: list[tuple[str, int]] | None = None, measure=None, limit: int = MAX_DESCRIPTION_CHARS) -> str:
+           flagged: list[tuple[str, int]] | None = None, measure=None, limit: int = MAX_DESCRIPTION_CHARS,
+           gfm: bool = False) -> str:
     """The description Markdown of a task: summary, the source links, the task record (front matter that matters)
     and the body. `flagged` (the harness content scan's findings): nothing of the file is rendered."""
     summary = str(meta.get("summary") or "").strip()
@@ -382,7 +401,7 @@ def render(meta: dict, body: str, path: str, *, links: dict, commit: str | None,
     evidence = _ids(meta.get("evidence"))
     if evidence:
         parts.append("### Evidence (task record)\n\n" + "\n".join(f"- {e}" for e in evidence))
-    rendered = body_markdown(body, path, links, commit)
+    rendered = body_markdown(body, path, links, commit, gfm=gfm)
     if rendered:
         parts += _sections(rendered)
     if measure is None:

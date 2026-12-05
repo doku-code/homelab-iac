@@ -10,14 +10,14 @@ updated: 2026-12-05
 tags: [guide, openproject, program]
 topics: [openproject, project-management, structure, roles, workflows, queries, boards, seed]
 source_paths: [services/openproject/structure.yaml, services/openproject/seed/structure.rb, scripts/openproject_api.py, scripts/openproject_config.py, scripts/openproject-structure.py, tests/openproject-structure.py, tests/fixtures/openproject]
-related: [REF-openproject-api-v3, ADR-021, ADR-022, ARCH-dokulab-program, GUIDE-plane, GUIDE-engineering-orchestration]
+related: [GUIDE-openproject-migration, REF-openproject-api-v3, ADR-021, ADR-022, ARCH-dokulab-program, GUIDE-plane, GUIDE-engineering-orchestration]
 ---
 
 # OpenProject structure as code
 
 OpenProject Community Edition 18.0.1 replaces Plane as the program's project-management tool (operator's decision,
 2026-12-05). The structure it needs is code: projects, statuses, types, roles, workflows, custom fields, labels,
-versions and saved queries. The migration of the work itself is a separate tool (TASK-095). API facts and sources:
+versions and saved queries. The migration of the work itself is a separate tool (TASK-095, [migration guide](openproject-migration.md)); its scratch run uses `--prefix` (`OPENPROJECT_PREFIX=scratch-`) here too. API facts and sources:
 [OpenProject API v3 reference](../reference/external/openproject-18-0-1-api-v3-and-administration.md).
 
 ## Overview

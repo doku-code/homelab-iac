@@ -2362,6 +2362,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-openproject-migration",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-openproject-structure",
           "field": "related"
         },
@@ -2591,6 +2595,10 @@
         },
         {
           "from": "GUIDE-engineering-orchestration",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-openproject-migration",
           "field": "related"
         },
         {
@@ -3115,6 +3123,10 @@
         },
         {
           "from": "GUIDE-engineering-orchestration",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-openproject-migration",
           "field": "related"
         },
         {
@@ -5358,6 +5370,87 @@
       ]
     },
     {
+      "id": "GUIDE-openproject-migration",
+      "title": "Migrating the task records into OpenProject",
+      "summary": "scripts/openproject-migrate.py plan|apply|verify: the 91 task records and the last Plane export into OpenProject, scratch run first, then the real run, rerun, verify, and the cutover freeze.",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [
+        "openproject",
+        "plane",
+        "migration",
+        "work-packages",
+        "mapping",
+        "verification"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "scripts/openproject-migrate.py",
+        "scripts/plane_content.py",
+        "scripts/openproject_api.py",
+        "scripts/openproject_config.py",
+        "services/openproject/structure.yaml",
+        "tests/openproject-migrate.py",
+        "tests/fixtures/openproject"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/openproject-migration.md",
+      "tags": [
+        "guide",
+        "openproject",
+        "program",
+        "migration"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Migrating the task records into OpenProject",
+        "What is written, in order",
+        "What is not rendered",
+        "History (off by default)",
+        "Attachments",
+        "Files",
+        "Conflicts",
+        "Commands",
+        "The scratch run first",
+        "The real run",
+        "The cutover freeze",
+        "Not verified against a live instance"
+      ],
+      "relations": {
+        "related": [
+          "GUIDE-openproject-structure",
+          "REF-openproject-api-v3",
+          "GUIDE-plane",
+          "ADR-021",
+          "ADR-022",
+          "ARCH-dokulab-program"
+        ],
+        "source_paths": [
+          "scripts/openproject-migrate.py",
+          "scripts/plane_content.py",
+          "scripts/openproject_api.py",
+          "scripts/openproject_config.py",
+          "services/openproject/structure.yaml",
+          "tests/openproject-migrate.py",
+          "tests/fixtures/openproject"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-openproject-structure",
+          "field": "related"
+        }
+      ]
+    },
+    {
       "id": "GUIDE-openproject-structure",
       "title": "OpenProject structure as code",
       "summary": "The DokuLab structure in OpenProject 18.0.1 CE: structure.yaml, the seed, plan/apply through API v3, queries, boards, roles, and the live checklist with expected outputs.",
@@ -5414,6 +5507,7 @@
       ],
       "relations": {
         "related": [
+          "GUIDE-openproject-migration",
           "REF-openproject-api-v3",
           "ADR-021",
           "ADR-022",
@@ -5432,6 +5526,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "GUIDE-openproject-migration",
+          "field": "related"
+        },
         {
           "from": "REF-openproject-api-v3",
           "field": "related"
@@ -5620,6 +5718,10 @@
         },
         {
           "from": "GUIDE-garage",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-openproject-migration",
           "field": "related"
         },
         {
@@ -9208,6 +9310,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "GUIDE-openproject-migration",
+          "field": "related"
+        },
         {
           "from": "GUIDE-openproject-structure",
           "field": "related"
@@ -15909,6 +16015,7 @@
       "GUIDE-map-operations",
       "GUIDE-map-services",
       "GUIDE-media-stack",
+      "GUIDE-openproject-migration",
       "GUIDE-openproject-structure",
       "GUIDE-plane",
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
@@ -16361,6 +16468,7 @@
       "GUIDE-handoff",
       "GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest",
       "GUIDE-media-stack",
+      "GUIDE-openproject-migration",
       "GUIDE-openproject-structure",
       "GUIDE-plane",
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
@@ -16527,6 +16635,7 @@
     ],
     "migration": [
       "ADR-001",
+      "GUIDE-openproject-migration",
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
       "TASK-005",
       "TASK-019",
@@ -16578,6 +16687,7 @@
       "TASK-091"
     ],
     "openproject": [
+      "GUIDE-openproject-migration",
       "GUIDE-openproject-structure",
       "REF-openproject-api-v3"
     ],
@@ -16673,6 +16783,7 @@
     "program": [
       "ADR-022",
       "ARCH-dokulab-program",
+      "GUIDE-openproject-migration",
       "GUIDE-openproject-structure",
       "M017",
       "M018",

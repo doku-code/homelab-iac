@@ -1,0 +1,160 @@
+---
+id: GUIDE-openproject-migration
+title: Migrating the task records into OpenProject
+summary: "scripts/openproject-migrate.py plan|apply|verify: the 91 task records and the last Plane export into OpenProject, scratch run first, then the real run, rerun, verify, and the cutover freeze."
+type: guide
+status: current
+importance: 3
+created: 2026-12-05
+updated: 2026-12-05
+tags: [guide, openproject, program, migration]
+topics: [openproject, plane, migration, work-packages, mapping, verification]
+source_paths: [scripts/openproject-migrate.py, scripts/plane_content.py, scripts/openproject_api.py, scripts/openproject_config.py, services/openproject/structure.yaml, tests/openproject-migrate.py, tests/fixtures/openproject]
+related: [GUIDE-openproject-structure, REF-openproject-api-v3, GUIDE-plane, ADR-021, ADR-022, ARCH-dokulab-program]
+---
+
+# Migrating the task records into OpenProject
+
+`scripts/openproject-migrate.py` writes the program's work into the OpenProject structure that
+[openproject-structure](openproject-structure.md) creates. **Git is the source**: every record in `tasks/` (64 with a
+`program` block, 27 older ones) becomes one work package in the project its repository or domain maps to, with the
+status its evidence supports (`status_mapping` in `services/openproject/structure.yaml`, never a blanket Backlog).
+The newest Plane export (`make plane-export`, format `homelab-iac-plane-export/2`) adds the comments and is the
+cross-check. The cutover itself (freezing Plane, switching the agents) belongs to TASK-097.
+
+## What is written, in order
+
+| Step | From | To | Idempotent by |
+|---|---|---|---|
+| 1. Work packages | each `tasks/TASK-*.md` | subject, description (Markdown), type, status, priority, project; custom fields "Task identifier" (`TASK-NNN`) and "Source reference" (`homelab-iac:<path>@<commit>`) | the identifier, looked up before creating; two work packages with one identifier stop the run |
+| 2. Relations | `depends_on` (all 88 pairs; the export's `blocked_by` is the cross-check of the 53 program pairs) | `blocked` relation from the dependent work package | `GET /relations?filters=[involved]`, either direction |
+| 3. Versions | `milestone` | the parent project's version `M0xx <title>` | a version a person set is kept and reported |
+| 4. Labels | workstream, operator approval | `Workstream: …`, `Approval: operator` | added to the labels present, none removed |
+| 5. Comments | the export's `comments` | a **quoted note** posted by the migration's account: "Imported comment from Plane item HOMEL-68, written by <name> (Plane user <id>) on <time>", the text as a quote, a key line `plane-comment:<ref>:<hash>` | the key line |
+| 6. Attachments | an attachments manifest (below) | uploaded to the work package, then SHA-256 compared | file name; a mismatch stops the run |
+| 7. Closed milestones | `milestones/` with `completed` or `cancelled` | the version's status `closed` | the status |
+
+The description is the task rendered by `scripts/plane_content.py` in its GitHub-flavoured mode: summary, source
+links (Forgejo at the commit, Wiki.js page), the record's fields, then the body with tables, task lists and code
+blocks kept; links into the repository are pinned to the commit. Nothing is impersonated: the author and time of a
+comment are named in its text; the work package's own author is the migration's account.
+
+### What is not rendered
+
+The wiki export's publication rules apply (`scripts/wiki-export.py`, reused, not copied): a record that is not
+tracked, has `visibility: private`, or contains text that looks like a credential gets a work package with its
+title, fields and a link to the source, and the description "Content withheld"; the plan lists it as UNSUPPORTED.
+A link into a hidden folder (`.local/…`) becomes its plain text. A Plane comment that looks like a credential stops
+the run before it is posted. The harness content scan's findings withhold the body as for Plane.
+
+### History (off by default)
+
+`--historical` sends each work package's `createdAt` (the Plane item's, else the record's `created`). OpenProject
+accepts it only when the administrator has turned on the setting **"Write read-only attributes"**
+(`apiv3_write_readonly_attributes`, Administration → API); without it the create fails with a validation error.
+Comments keep the migration's time; their original time is in their text. Leave the option off unless the operator
+wants original creation dates on the board.
+
+### Attachments
+
+The export format `/2` carries no attachments. If Plane items hold files the lead wants to keep, download them into
+one folder and write `attachments.json` beside them:
+
+```json
+{"format": "homelab-iac-plane-attachments/1",
+ "attachments": [{"task": "TASK-068", "file_name": "plan.txt", "path": "plan.txt", "sha256": "<64 hex>"}]}
+```
+
+Paths stay inside that folder. Each file is checked against its `sha256` before the upload and again afterwards:
+the API's `digest` when OpenProject reports SHA-256, else by downloading `downloadLocation` (the 18.0.1
+specification does not name the algorithm; the source suggests MD5, so expect a download). The client never carries its token to another host on a redirect.
+
+## Files
+
+| File | Content | In Git |
+|---|---|---|
+| `.local/openproject/<real\|scratch>/manifest.json` | written by `plan`: source counts (records, by project, by status, relations, the export's checksum and counts), the identifiers, the expected destination of each record, UNSUPPORTED entries with their fallback, conflicts | no |
+| `.local/openproject/<real\|scratch>/mapping.json` | TASK id → Plane item, project, work package, source, status, last run; the runs with `stopped`/`finished`. Written atomically (0600) after every change: the checkpoint | no |
+| `services/openproject/mapping.yaml` | the mapping without the run evidence (TASK → Plane ref, project, work package id, source, status); written by a real `apply` only | the lead commits it after the real run |
+
+## Conflicts
+
+Each record in the export is compared with Git: title, state (Plane's state must be one of the OpenProject
+statuses it covers), priority (`urgent` = `critical`) and blocked-by. A record with a `program` block that the
+export lacks is a conflict too. Every difference is a `CONFLICT` line in the plan and the manifest; nothing is
+resolved silently. `apply` refuses while there is one. After the lead decided (normally: correct the record in Git,
+or accept that Git wins), `--accept-conflicts` writes Git's values; the Plane value stays in the manifest. An item
+that exists only in Plane is an `UNSUPPORTED` line and is not migrated: promote it into a task record first or
+create it by hand.
+
+## Commands
+
+Everything runs on the workstation with the `/openproject` secrets (the structure guide's checklist creates them).
+`OPENPROJECT_EXPORT` defaults to the newest `.local/plane-export/plane-export-*.json`.
+
+```sh
+make openproject-migrate-check                       # offline tests, as in Validate
+make openproject-migrate-plan                        # dry run: counts, UNSUPPORTED, CONFLICT, manifest
+make openproject-migrate-apply OPENPROJECT_MIGRATE_APPROVED=yes [OPENPROJECT_MIGRATE_FLAGS="--limit 5"]
+make openproject-migrate-verify                      # exit 0 equal, 2 differences, 1 error
+```
+
+## The scratch run first
+
+A scratch hierarchy is the real structure with every project identifier prefixed (`scratch-dokulab-program`,
+`scratch-homelab-iac`, …) and every project and query name tagged `[scratch]`. Statuses, types, roles, custom
+fields, labels and users are the instance's, shared with the real run; versions belong to the scratch parent.
+
+1. `make openproject-structure-plan OPENPROJECT_PREFIX=scratch-`, then
+   `make openproject-structure-apply OPENPROJECT_STRUCTURE_APPROVED=yes OPENPROJECT_PREFIX=scratch-`.
+2. `make openproject-migrate-plan OPENPROJECT_PREFIX=scratch-`. Expected: `plan: 91 record(s) (64 with a program
+   block, 27 older), 88 blocked-by relation(s), <n> comment(s), 0 attachment(s)`, the project lines
+   (homelab-iac 78, dokulab-program 4, doku-tofu-modules 3, doku-netbox-sdk 2, one each for the other four), the
+   status lines, `plan: 91 to create, 0 already in OpenProject`, `0 conflict(s)` or the conflicts to decide.
+3. `make openproject-migrate-apply OPENPROJECT_MIGRATE_APPROVED=yes OPENPROJECT_PREFIX=scratch- OPENPROJECT_MIGRATE_FLAGS="--limit 5"`.
+   Expected: five `created` lines, `checkpoint: stopped after 5 creation(s); run again to resume`, exit 3.
+4. The same without the limit. Expected: `created` for the other 86, `relation`, `comment`, `closed version` lines,
+   `applied: 86 work package(s) created; 91 in OpenProject`.
+5. The same again. Expected: `applied: 0 work package(s) created; 91 in OpenProject` and no other line.
+6. `make openproject-migrate-verify OPENPROJECT_PREFIX=scratch-`. Expected: `verify: equal`, exit 0.
+7. Read three work packages in the browser: one with a table and a task list (TASK-001), one with a Plane comment,
+   one with a closed milestone. Check the source link opens the file at the commit and the wiki link the page.
+8. Remove the scratch hierarchy (nothing automates a deletion): Administration → Projects → `[scratch] DokuLab
+   Engineering — Program Management` → Delete; deleting the parent deletes its subprojects, their work packages,
+   relations, versions and project queries. Then delete the global queries named `[scratch] …` (Work packages →
+   saved views). Labels and users are shared with the real hierarchy and stay. `rm -r .local/openproject/scratch`.
+
+## The real run
+
+1. Announce the freeze (below). Run `make plane-export` for the final export, commit any pending task records.
+2. `make openproject-migrate-plan`; resolve every CONFLICT (in Git, or decide to accept Git's values).
+3. `make openproject-migrate-apply OPENPROJECT_MIGRATE_APPROVED=yes` (add `OPENPROJECT_MIGRATE_FLAGS=--accept-conflicts`
+   only after that decision). An interruption (network, a 5xx after the bounded retries, a checksum mismatch) ends
+   with one `error:` line; fix the cause and run the same command again: nothing is created twice.
+4. Run it once more: `applied: 0 work package(s) created; 91 in OpenProject`.
+5. `make openproject-migrate-verify`: `verify: equal`. Exit 2 lists `DIFF` lines (missing, status, priority,
+   version, labels, acceptance criteria, source link, relations, comment and attachment counts, counts by project
+   and status); exit 1 is an error (no manifest, no token, unreachable).
+6. Commit `services/openproject/mapping.yaml` (identifiers and numbers only).
+
+A work package changed by a person after the run is reported by `verify` as a difference, never overwritten by a
+rerun: `apply` only creates what is missing and adds missing relations, versions, labels and comments.
+
+## The cutover freeze
+
+From the final export until TASK-097 switches the agents: nobody edits Plane (people leave it alone; stopping the
+scheduled `plane-sync` reconciliation is TASK-097's step), task records change only through Git, and nothing is written into OpenProject
+by hand. A change made in that window goes into the task record, then a new `plan` and `apply` carries it. TASK-097
+owns ending the freeze.
+
+## Not verified against a live instance
+
+- The run against OpenProject 18.0.1 itself: every request was checked only against the fake and the reduced
+  specification (`tests/fixtures/openproject/api-v3-reduced.yml`).
+- That `GET /relations` with the `involved` filter returns both directions, as the specification documents.
+- The attachment `digest` algorithm (assumed MD5, so the tool downloads) and `downloadLocation` on this deployment
+  (it may redirect to the object store: the token is not forwarded).
+- The rendering of the descriptions in OpenProject's Markdown (CommonMark with GitHub tables and task lists, as the
+  documentation says) and the description size limit.
+- Rate limiting under ~400 requests for a full run.
+- `--historical` with the setting on.

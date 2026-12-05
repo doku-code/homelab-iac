@@ -1,0 +1,404 @@
+#!/usr/bin/env python3
+"""Offline: the migration of the task records into OpenProject (TASK-095, docs/guides/openproject-migration.md).
+
+- the renderer on this repository's real task records (GitHub-flavoured Markdown: tables, task lists and code kept,
+  links pinned to the commit, the wiki link) and the publication filter of the wiki export on a small Git
+  repository (untracked, private, credential-like, a link into .local/);
+- plan (dry run: nothing written, the manifest), apply against the fake API after openproject-structure.py apply
+  (every record once, relations, versions, labels, comments as quoted notes, attachments with SHA-256, closed
+  milestones' versions closed), idempotence, resume from a checkpoint, a duplicate identifier, conflicts with the
+  Plane export, an item only in Plane, a checksum mismatch, a 5xx refused, and the verify report (0, 2, 1);
+- no token, description or comment text in the output; Make, CI and offline lists.
+No network, no listener, no installed harness: runs with PATH=/usr/bin:/bin.
+"""
+import copy
+import hashlib
+import importlib.util
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(1, str(ROOT / "tests/fixtures/openproject"))
+import fake_openproject  # noqa: E402
+import openproject_api as op  # noqa: E402
+import openproject_config as oc  # noqa: E402
+import plane_content  # noqa: E402
+
+TOKEN = "PLACEHOLDER-OPENPROJECT-TOKEN-0123456789"
+URL = "https://openproject.example.invalid"
+COMMIT = "0123456789abcdef0123456789abcdef01234567"
+
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+mig = load("openproject_migrate", ROOT / "scripts/openproject-migrate.py")
+ops = load("openproject_structure", ROOT / "scripts/openproject-structure.py")
+RECORDS = mig.render_records(ROOT, oc.load(), COMMIT)
+
+
+def client(fake):
+    return op.Client(URL, transport=fake, token=TOKEN, sleep=lambda s: None)
+
+
+def structured(prefix=None):
+    """A fake instance after the seed and openproject-structure.py apply."""
+    fake = fake_openproject.Fake(token=TOKEN)
+    fake.seed_standard()
+    fake.seed_structure(oc.load())
+    argv = ["apply"] + (["--prefix", prefix] if prefix else [])
+    assert ops.main(argv, client=client(fake), out=io.StringIO()) == 0
+    return fake
+
+
+class World:
+    def __init__(self, prefix=None):
+        self.fake = structured(prefix)
+        self.tmp = Path(tempfile.mkdtemp())
+        self.local = self.tmp / "local"
+        self.git_copy = self.tmp / "mapping.yaml"
+        self.prefix = prefix
+
+    def run(self, *argv):
+        out = io.StringIO()
+        argv = list(argv) + (["--prefix", self.prefix] if self.prefix else [])
+        code = mig.main(argv, client=client(self.fake), root=ROOT, local=self.local, git_copy=self.git_copy,
+                        commit=COMMIT, out=out)
+        return code, out.getvalue()
+
+    def writes(self):
+        return [(m, url) for m, url, _ in self.fake.log if m != "GET"]
+
+    def wp(self, task_id):
+        return next(w for w in self.fake.work_packages.values() if w.get(self.field("Task identifier")) == task_id)
+
+    def field(self, name):
+        return next(f"customField{cid}" for cid, f in self.fake.custom_fields.items() if f["name"] == name)
+
+
+def plane_export(records=RECORDS, tmp=None) -> Path:
+    """A homelab-iac-plane-export/2 file consistent with Git: one item per program record, the blocked-by
+    relations between program records, one comment (as on HOMEL-68)."""
+    reverse = {}
+    for state, statuses in mig.PLANE_STATES.items():
+        for status in statuses:
+            reverse.setdefault(status, state)
+    priorities = {v: k for k, v in mig.PLANE_PRIORITIES.items()}
+    program = [r for r in records if r["program"]]
+    refs = {r["id"]: f"HOMEL-{n}" for n, r in enumerate(program, 1)}
+    items = []
+    for r in program:
+        items.append({"ref": refs[r["id"]], "id": f"uuid-{r['id']}", "project": "HOMEL", "title": r["title"],
+                      "state": reverse[r["status"]], "priority": priorities[r["harness_priority"]], "labels": [],
+                      "assignees": [], "external_source": mig.TASK_SOURCE, "external_id": r["id"],
+                      "created_at": "2026-12-04T10:00:00Z", "updated_at": "2026-12-05T10:00:00Z",
+                      "description_text": "x", "description_html": "<p>x</p>", "comments": [],
+                      "relations": {"blocked_by": [refs[d] for d in r["depends_on"] if d in refs]}})
+    items[0]["comments"] = [{"author_id": "u-op", "author": "Operator", "at": "2026-12-05T10:00:00Z", "key": None,
+                             "source": None, "text": "Please keep this & that\nsecond line"}]
+    data = {"excluded": "Not included: archived work items …", "format": mig.EXPORT_FORMAT,
+            "projects": {"HOMEL": "Program Management"}, "counts": {"HOMEL": len(items)}, "items": items,
+            "exported_at": "2026-12-05T12:00:00+00:00"}
+    path = Path(tmp or tempfile.mkdtemp()) / "plane-export-20261205T120000Z.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return path
+
+
+def attachments_manifest(task_id, tmp) -> Path:
+    folder = Path(tmp) / "attachments"
+    folder.mkdir(parents=True, exist_ok=True)
+    content = b"synthetic attachment\n" * 10
+    (folder / "evidence.txt").write_bytes(content)
+    path = folder / "attachments.json"
+    path.write_text(json.dumps({"format": mig.ATTACHMENTS_FORMAT, "attachments": [
+        {"task": task_id, "file_name": "evidence.txt", "path": "evidence.txt", "sha256": hashlib.sha256(content).hexdigest()}]}))
+    return path
+
+
+# -- rendering -----------------------------------------------------------------------------------------------------
+def test_renderer_on_real_records():
+    assert len(RECORDS) == len(list((ROOT / "tasks").glob("TASK-*.md")))
+    by_id = {r["id"]: r for r in RECORDS}
+    tables = [r for r in RECORDS if re.search(r"^\|[ -:|]*-{3,}", r["description"], re.M)]
+    assert len(tables) > 20, "tables are kept as tables"
+    assert any(re.search(r"^\s*- \[[ xX]\] \S", r["description"], re.M) for r in RECORDS), "task lists are kept"
+    assert not any("☐" in r["description"] or "↳" in r["description"] for r in RECORDS), "no Plane rewriting"
+    non_empty = re.compile(r"^```[a-z]*\n(?!```)[^\n]*\S", re.M)  # an empty template block is dropped on purpose
+    fenced = [r for r in RECORDS if non_empty.search((ROOT / r["path"]).read_text().split("\n---\n", 1)[-1])]
+    assert fenced and all(non_empty.search(r["description"]) for r in fenced), "code blocks are kept"
+    for record in RECORDS:
+        d = record["description"]
+        assert f"/src/commit/{COMMIT}/{record['path']}" in d, "the source pinned to the commit"
+        assert "/.local/" not in d and ".local/" not in re.sub(r"`[^`]*`", "", "".join(re.findall(r"\]\(([^)]*)\)", d)))
+        assert record["source"] == f"homelab-iac:{record['path']}@{COMMIT}"
+    first = by_id["TASK-001"]["description"]
+    assert "[wiki](https://wiki.doku-lab.net/tasks/" in first
+    assert sum(r["acceptance"] for r in RECORDS) >= 80
+    assert {r["status"] for r in RECORDS} >= {"Done", "Ready", "Backlog", "Integration / Operational Verification"}
+    # the renderer's Plane mode is unchanged
+    body = "## A\n\n| h | v |\n|---|---|\n| a | b |\n\n- [ ] open\n  - nested\n"
+    plane = plane_content.body_markdown(body, "tasks/x.md", {"forgejo": "https://f.invalid/r", "wiki": None}, None)
+    assert "**h**: a" in plane and "☐ open" in plane and "↳ nested" in plane
+    gfm = plane_content.body_markdown(body, "tasks/x.md", {"forgejo": "https://f.invalid/r", "wiki": None}, None, gfm=True)
+    assert "| a | b |" in gfm and "- [ ] open" in gfm and "  - nested" in gfm
+    links = {"forgejo": "https://f.invalid/r", "wiki": None, "exclude": mig.hidden}
+    text = plane_content.body_markdown("See [the plan](../.local/plan.json) and [doc](../docs/a.md).", "tasks/x.md", links, COMMIT, gfm=True)
+    assert "See the plan and [doc](https://f.invalid/r/src/commit/" in text
+
+
+def test_publication_filter():
+    """The wiki export's rules on a small Git repository: untracked, private and credential-like records are withheld."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        for folder in ("tasks", "milestones", "docs/architecture"):
+            (root / folder).mkdir(parents=True)
+        (root / "docs/architecture/dokulab-program.md").write_text((ROOT / "docs/architecture/dokulab-program.md").read_text())
+        (root / "milestones/M001-x.md").write_text("---\nid: M001\ntitle: X\nstatus: completed\n---\n# X\n")
+        head = "---\nid: {id}\ntitle: T {id}\nsummary: s\ntype: task\nstatus: completed\npriority: low\nmilestone: M001\n{extra}---\n"
+        bodies = {
+            "TASK-001": ("", "# T\n\n## Acceptance criteria\n\n- [x] done\n\n```\ncode | kept\n```\n\nSee [x](../.local/x.json).\n"),
+            "TASK-002": ("visibility: private\n", "# T\n\nprivate text\n"),
+            "TASK-003": ("", "# T\n\nAuthorization: Bearer " + "a" * 30 + "\n"),
+        }
+        for tid, (extra, body) in bodies.items():
+            (root / f"tasks/{tid}-t.md").write_text(head.format(id=tid, extra=extra) + body)
+        git = ["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+        subprocess.run(git + ["init", "-q"], check=True)
+        subprocess.run(git + ["add", "tasks/TASK-001-t.md", "tasks/TASK-002-t.md", "tasks/TASK-003-t.md", "milestones", "docs"], check=True)
+        subprocess.run(git + ["commit", "-qm", "x"], check=True)
+        (root / "tasks/TASK-004-t.md").write_text(head.format(id="TASK-004", extra="") + "# T\n\nuntracked\n")
+        records = {r["id"]: r for r in mig.render_records(root, oc.load(), COMMIT)}
+        assert records["TASK-001"]["withheld"] is None and "code | kept" in records["TASK-001"]["description"]
+        assert "See x." in records["TASK-001"]["description"] and records["TASK-001"]["acceptance"]
+        assert "private" in records["TASK-002"]["withheld"] and "private text" not in records["TASK-002"]["description"]
+        assert "credential" in records["TASK-003"]["withheld"] and "Bearer" not in records["TASK-003"]["description"]
+        assert "untracked" in records["TASK-004"]["withheld"] and "Content withheld" in records["TASK-004"]["description"]
+
+
+# -- plan, apply, resume -------------------------------------------------------------------------------------------
+def test_plan_is_a_dry_run():
+    w = World()
+    export = plane_export(tmp=w.tmp)
+    before = len(w.writes())
+    code, out = w.run("plan", "--export", str(export))
+    assert code == 0, out
+    assert len(w.writes()) == before, "plan writes nothing to OpenProject"
+    assert f"plan: {len(RECORDS)} record(s) (64 with a program block, 27 older)" in out or "with a program block" in out
+    assert f"plan: {len(RECORDS)} to create, 0 already in OpenProject" in out
+    assert "CONFLICT" not in out and "UNSUPPORTED" not in out, out
+    manifest = json.loads((w.local / "real/manifest.json").read_text())
+    assert manifest["format"] == mig.MANIFEST_FORMAT and manifest["identifiers"] == [r["id"] for r in RECORDS]
+    assert manifest["source"]["export"]["comments"] == 1 and manifest["expected"][RECORDS[0]["id"]]["project"] == "homelab-iac"
+    assert sum(manifest["source"]["by_status"].values()) == len(RECORDS)
+    assert oct((w.local / "real/manifest.json").stat().st_mode & 0o777) == "0o600"
+
+
+def test_apply_idempotent_and_verify():
+    w = World()
+    export = plane_export(tmp=w.tmp)
+    first = next(r for r in RECORDS if r["program"])
+    files = attachments_manifest(first["id"], w.tmp)
+    assert w.run("plan", "--export", str(export), "--attachments", str(files))[0] == 0
+    code, out = w.run("apply", "--export", str(export), "--attachments", str(files))
+    assert code == 0, out
+    assert len(w.fake.work_packages) == len(RECORDS)
+    # fields
+    for record in RECORDS[:10] + RECORDS[-10:]:
+        wp = w.wp(record["id"])
+        assert wp["subject"] == record["title"] and wp["description"]["raw"] == record["description"]
+        assert wp[w.field("Source reference")] == record["source"]
+        status = next(s["name"] for s in w.fake.statuses.values() if str(s["id"]) == op.href_id(wp["_links"]["status"]))
+        assert status == record["status"]
+        assert "createdAt" not in wp, "history is off by default"
+    # relations: one per depends_on pair
+    assert len(w.fake.relations) == sum(len(r["depends_on"]) for r in RECORDS)
+    # versions: every record with a milestone; the closed milestones' versions closed afterwards
+    with_milestone = [r for r in RECORDS if r["milestone"]]
+    assert all(op.href_id(w.wp(r["id"])["_links"].get("version")) for r in with_milestone)
+    closed = {m["id"] for m in oc.milestone_records(ROOT) if m["status"] in ("completed", "cancelled")}
+    assert {v["name"].split()[0] for v in w.fake.versions.values() if v["status"] == "closed"} == closed
+    # labels
+    labelled = [r for r in RECORDS if r["labels"]]
+    assert labelled and all(len(w.wp(r["id"])["_links"].get("labels") or []) == len(r["labels"]) for r in labelled)
+    # the comment: a quoted note naming author, time and source; posted by the migration, nobody impersonated
+    notes = [a for a in w.fake.activities.values()]
+    assert len(notes) == 1
+    raw = notes[0]["comment"]["raw"]
+    assert "Imported comment** from Plane item HOMEL-1, written by Operator (Plane user u-op) on 2026-12-05T10:00:00Z" in raw
+    assert "> Please keep this & that\n> second line" in raw and "plane-comment:HOMEL-1:" in raw
+    assert set(notes[0]) == {"_type", "id", "_wp", "comment"}, "no author or time sent with the comment"
+    # the attachment, checked
+    assert [a["fileName"] for a in w.fake.attachments.values()] == ["evidence.txt"]
+    # the mapping and its Git copy
+    mapping = json.loads((w.local / "real/mapping.json").read_text())
+    assert set(mapping["tasks"]) == {r["id"] for r in RECORDS} and mapping["runs"][-1]["finished"]
+    entry = mapping["tasks"][first["id"]]
+    assert entry["plane"] == "HOMEL-1" and entry["work_package"] == w.wp(first["id"])["id"] and entry["comments"] == 1
+    copy_text = w.git_copy.read_text()
+    assert f"  {first['id']}: {{plane: \"HOMEL-1\"" in copy_text and "last_run" not in copy_text
+    # only documented API v3 paths, except the download link the API itself returns (downloadLocation)
+    reduced = __import__("yaml").safe_load((ROOT / "tests/fixtures/openproject/api-v3-reduced.yml").read_text())["paths"]
+    patterns = [("^" + re.sub(r"\\\{[a-z_]+\\\}", "[^/]+", re.escape(t)) + "$", set(m)) for t, m in reduced.items()]
+    downloads = {a["_links"]["downloadLocation"]["href"] for a in w.fake.attachments.values()}
+    for method, url, _ in w.fake.log:
+        path = url.split(URL, 1)[1].split("?", 1)[0]
+        assert path in downloads or any(re.match(rx, path) and method.lower() in ms for rx, ms in patterns), f"{method} {path}"
+    # a second run: nothing written
+    writes = len(w.writes())
+    code, out2 = w.run("apply", "--export", str(export), "--attachments", str(files))
+    assert code == 0 and "applied: 0 work package(s) created" in out2, out2
+    assert len(w.writes()) == writes, w.writes()[writes:]
+    # verify: equal, then differences, then an error
+    code, out3 = w.run("verify")
+    assert code == 0 and "verify: equal" in out3, out3
+    wp = w.wp(RECORDS[5]["id"])
+    wp["_links"]["status"] = {"href": f"/api/v3/statuses/{next(s['id'] for s in w.fake.statuses.values() if s['name'] == 'Cancelled')}"}
+    wp["description"]["raw"] = "edited"
+    removed = w.wp(RECORDS[6]["id"])
+    del w.fake.work_packages[removed["id"]]
+    code, out4 = w.run("verify")
+    assert code == 2, out4
+    assert f"DIFF       {RECORDS[6]['id']}: missing in OpenProject" in out4
+    assert f"DIFF       {RECORDS[5]['id']}: status Cancelled (expected {RECORDS[5]['status']})" in out4
+    assert "counts by status" in out4 and "source link" in out4
+    if RECORDS[5]["acceptance"]:
+        assert f"{RECORDS[5]['id']}: acceptance criteria missing" in out4
+    empty = World()
+    code, out5 = empty.run("verify")
+    assert code == 1 and "run plan first" in out5
+    for text in (out, out2, out3, out4):
+        assert TOKEN not in text and "Please keep this" not in text
+        assert RECORDS[0]["description"][:60] not in text
+
+
+def test_resume_from_checkpoint():
+    w = World()
+    assert w.run("plan")[0] == 0
+    code, out = w.run("apply", "--limit", "10")
+    assert code == mig.EXIT_CHECKPOINT and "checkpoint: stopped after 10 creation(s)" in out
+    assert len(w.fake.work_packages) == 10
+    mapping = json.loads((w.local / "real/mapping.json").read_text())
+    assert len(mapping["tasks"]) == 10 and mapping["runs"][-1]["stopped"]
+    code, out = w.run("apply")
+    assert code == 0, out
+    ids = [wp[w.field("Task identifier")] for wp in w.fake.work_packages.values()]
+    assert sorted(ids) == sorted(r["id"] for r in RECORDS) and len(ids) == len(set(ids)), "nothing created twice"
+    assert f"applied: {len(RECORDS) - 10} work package(s) created" in out
+
+
+def test_duplicates_conflicts_and_refusals():
+    # a duplicate identifier is an error, nothing more written
+    w = World()
+    assert w.run("plan")[0] == 0
+    assert w.run("apply", "--limit", "2")[0] == mig.EXIT_CHECKPOINT
+    original = next(iter(w.fake.work_packages.values()))
+    clone = copy.deepcopy(original)
+    clone["id"] = 99999
+    w.fake.work_packages[99999] = clone
+    writes = len(w.writes())
+    code, out = w.run("apply")
+    assert code == 1 and "duplicate task identifiers" in out and len(w.writes()) == writes
+    # conflicts with the export: listed, apply refused until the lead accepts
+    w = World()
+    records = copy.deepcopy(RECORDS)
+    export = plane_export(records, tmp=w.tmp)
+    data = json.loads(export.read_text())
+    data["items"][1]["title"] = "Renamed in Plane"
+    data["items"][2]["priority"] = "urgent" if data["items"][2]["priority"] != "urgent" else "low"
+    data["items"][3]["relations"]["blocked_by"].append(data["items"][4]["ref"])
+    data["items"].append({**data["items"][0], "ref": "IAC-7", "id": "u7", "external_source": None, "external_id": None,
+                          "title": "Filed in Plane"})
+    export.write_text(json.dumps(data))
+    code, out = w.run("plan", "--export", str(export))
+    assert code == 0
+    assert f"CONFLICT   {data['items'][1]['external_id']}: title differs (Plane 'Renamed in Plane'" in out
+    assert f"CONFLICT   {data['items'][2]['external_id']}: priority differs" in out
+    assert f"CONFLICT   {data['items'][3]['external_id']}: blocked-by differs (only in Git: -; only in Plane: {data['items'][4]['external_id']})" in out
+    assert "UNSUPPORTED IAC-7 exists only in Plane ('Filed in Plane') → not migrated" in out
+    before = len(w.writes())
+    code, out = w.run("apply", "--export", str(export))
+    assert code == 1 and "refused: 3 conflict(s)" in out and len(w.writes()) == before
+    code, out = w.run("apply", "--export", str(export), "--accept-conflicts")
+    assert code == 0 and w.wp(data["items"][1]["external_id"])["subject"] != "Renamed in Plane", "Git's value written"
+    # a checksum mismatch after upload stops the run
+    w = World()
+    first = next(r for r in RECORDS if r["program"])
+    files = attachments_manifest(first["id"], w.tmp)
+    assert w.run("plan", "--attachments", str(files))[0] == 0
+    w.fake.corrupt_uploads = True
+    code, out = w.run("apply", "--attachments", str(files))
+    assert code == 1 and "checksum mismatch after upload" in out
+    # a changed source file is refused before upload
+    (w.tmp / "attachments/evidence.txt").write_bytes(b"changed")
+    w.fake.corrupt_uploads = False
+    code, out = w.run("apply", "--attachments", str(files))
+    assert code == 1 and "does not match its manifest's sha256" in out
+    # a persistent 5xx: bounded retries, then one line
+    w = World()
+    assert w.run("plan")[0] == 0
+    w.fake.fail("POST", "/work_packages$", 503, 99)
+    code, out = w.run("apply")
+    assert code == 1 and out.strip().splitlines()[-1].startswith("error: POST /api/v3/work_packages: 503")
+    # before the structure exists: refused with the step to run
+    bare = fake_openproject.Fake(token=TOKEN)
+    bare.seed_standard()
+    out = io.StringIO()
+    code = mig.main(["apply"], client=client(bare), root=ROOT, local=w.local, git_copy=None, commit=COMMIT, out=out)
+    assert code == 1 and "make openproject-structure-apply" in out.getvalue()
+
+
+def test_scratch_and_history():
+    w = World(prefix="scratch-")
+    assert {p["identifier"] for p in w.fake.projects.values()} >= {"scratch-dokulab-program", "scratch-homelab-iac"}
+    assert w.run("plan")[0] == 0
+    code, out = w.run("apply", "--historical", "--limit", "1")
+    assert code == mig.EXIT_CHECKPOINT
+    wp = next(iter(w.fake.work_packages.values()))
+    assert wp["createdAt"].endswith("T00:00:00Z"), "--historical sends createdAt"
+    project = op.href_id(wp["_links"]["project"])
+    assert w.fake.projects[int(project)]["identifier"].startswith("scratch-")
+    assert (w.local / "scratch/mapping.json").exists() and not w.git_copy.exists(), "a scratch run has no Git copy"
+    assert all(q["name"].startswith("[scratch] ") for q in w.fake.queries.values())
+
+
+def test_wiring():
+    makefile = (ROOT / "Makefile").read_text()
+    for target in ("openproject-migrate-check", "openproject-migrate-plan", "openproject-migrate-apply", "openproject-migrate-verify"):
+        assert re.search(rf"^{target}:", makefile, re.M), target
+    assert 'test "$(OPENPROJECT_MIGRATE_APPROVED)" = yes' in makefile
+    assert "tests/openproject-migrate.py" in (ROOT / ".forgejo/workflows/validate.yml").read_text()
+    assert "openproject-migrate" in (ROOT / "harness.yaml").read_text()
+    assert "openproject-migrate" in (ROOT / "AGENTS.md").read_text()
+    answer = subprocess.run(["make", "--no-print-directory", "openproject-migrate-apply", "DOKU_SECRETS=/bin/false"], cwd=ROOT,
+                            capture_output=True, text=True, timeout=60, env={"PATH": "/usr/bin:/bin"})
+    assert answer.returncode != 0 and "OPENPROJECT_MIGRATE_APPROVED=yes" in answer.stderr
+    source = (ROOT / "scripts/openproject-migrate.py").read_text()
+    assert "eval(" not in source and "exec(" not in source
+    assert source.count("subprocess.run(") == 1, "git rev-parse only"
+
+
+def main():
+    tests = (test_renderer_on_real_records, test_publication_filter, test_plan_is_a_dry_run, test_apply_idempotent_and_verify,
+             test_resume_from_checkpoint, test_duplicates_conflicts_and_refusals, test_scratch_and_history, test_wiring)
+    for test in tests:
+        if len(sys.argv) < 2 or test.__name__ in sys.argv[1:]:
+            test()
+    print("PASS: openproject-migrate (renderer on the real task records, the wiki export's publication filter; dry run "
+          "and manifest; apply: work packages, relations, versions, labels, quoted comments, attachments with SHA-256, "
+          "closed milestones; idempotence; resume from a checkpoint; duplicate, conflicts, Plane-only item, checksum "
+          "mismatch, 5xx refused; verify 0/2/1; scratch hierarchy and history option; Make and CI wiring)")
+
+
+if __name__ == "__main__":
+    main()

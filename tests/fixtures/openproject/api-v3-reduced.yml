@@ -141,6 +141,10 @@ paths:
     get:
       operationId: get_work_package_schema
       summary: View Work Package Schema
+  /api/v3/relations:
+    get:
+      operationId: list_relations
+      summary: List Relations
   /api/v3/work_packages/{id}/relations:
     post:
       operationId: create_relation
