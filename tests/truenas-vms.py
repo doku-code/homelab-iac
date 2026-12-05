@@ -40,11 +40,13 @@ class FakeTrueNAS:
     read-only.", seen live)."""
 
     def __init__(self, vms=None, zvols=("apps-pool/vms/pbs-os", "backup-pool/pbs-datastore"), files=(ISO,),
-                 generated_serial=False, creates=(), error_reads=0):
+                 generated_serial=False, creates=(), error_reads=0, hide_password=False):
         self.vms = copy.deepcopy(vms or [])
         self.zvols, self.files, self.calls = set(zvols), set(files), []
         self.next_id = 100
         self.generated_serial = generated_serial
+        # hide_password: vm.query gives a display's password as null (whether TrueNAS returns it is unobserved).
+        self.hide_password = hide_password
         # vm.create's answers in turn, as seen live: "libvirt" (refused, nothing made), "timeout" (made, no answer in
         # time); then "ok". A VM made reads ERROR for error_reads vm.query calls, then STOPPED.
         self.creates, self.error_reads, self.hidden, self.query_timeouts = list(creates), error_reads, [], 0
@@ -60,7 +62,11 @@ class FakeTrueNAS:
                 if vm.get("_error_reads"):
                     vm["_error_reads"] -= 1
                     vm["status"] = {"state": "ERROR"} if vm["_error_reads"] else {"state": "STOPPED"}
-            return [{k: v for k, v in vm.items() if k != "_error_reads"} for vm in copy.deepcopy(self.vms)]
+            answer = [{k: v for k, v in vm.items() if k != "_error_reads"} for vm in copy.deepcopy(self.vms)]
+            for device in (d for vm in answer for d in vm.get("devices", [])) if self.hide_password else ():
+                if device["attributes"].get("dtype") == "DISPLAY":
+                    device["attributes"]["password"] = None
+            return answer
         if method == "vm.device.disk_choices":
             used = {d["attributes"]["path"] for vm in self.vms for d in vm["devices"] if d["attributes"]["dtype"] == "DISK"}
             return {f"/dev/zvol/{z}": z for z in self.zvols if f"/dev/zvol/{z}" not in used}
@@ -376,6 +382,32 @@ def serials(documents):
         code, text = quiet(vms.apply, fake, documents)
         assert code == 1 and "type is 'AHCI', the file says 'VIRTIO'; this tool changes no device setting" in text
         assert "vm.device.update" not in fake.methods()
+    finally:
+        vms.connect = original
+        del os.environ["TRUENAS_VMS_APPROVED"]
+    # vm.query without the display's password (unobserved live): the plans of steps 3 and 5 add the "not comparable"
+    # line, exit 0 both, and the start goes on.
+    fake = FakeTrueNAS(vms=today, hide_password=True)
+    vm = fake.vms[0]
+    vms.connect = lambda: fake
+    os.environ["TRUENAS_VMS_APPROVED"] = "yes"
+    try:
+        code, text = quiet(vms.main, ["apply", "pbs"])
+        assert code == 0 and "pbs: attached DISPLAY" in text, text
+        display_id = vm["devices"][-1]["id"]
+        code, text = quiet(vms.main, ["plan", "pbs"])
+        assert code == 0 and text.splitlines() == [
+            "pbs: exists (id 2, STOPPED)",
+            "  device DISK /dev/zvol/backup-pool/pbs-datastore: attached after the installation (run again with --installed)",
+            f"  device DISPLAY (id {display_id}): password: not comparable (TrueNAS does not return it)"], text
+        code, text = quiet(vms.main, ["apply", "pbs", "--installed"])
+        assert code == 0, text
+        code, text = quiet(vms.main, ["plan", "pbs", "--installed"])
+        assert code == 0 and text.splitlines() == [
+            "pbs: exists (id 2, STOPPED)",
+            f"  device DISPLAY (id {display_id}): password: not comparable (TrueNAS does not return it)"], text
+        code, text = quiet(vms.main, ["start", "pbs"])
+        assert code == 0 and vm["status"]["state"] == "RUNNING", text
     finally:
         vms.connect = original
         del os.environ["TRUENAS_VMS_APPROVED"]
@@ -940,7 +972,9 @@ def guide_iso_steps():
     assert "the shape `vm.device.update` accepts (its `accepts` was" not in text
     step5 = text[text.index("# 5. Attach the datastore disk"):text.index("# 6. Pin the host key")]
     # Step 5 reads the datastore disk's stored serial (the plan after --installed) before make pbs-configure.
-    assert "not the\n#    'PBS-DATASTORE' sent" in step5 and 'prints exactly "pbs: exists (id N, STOPPED)" (exit 0)' in step5
+    assert "not the\n#    'PBS-DATASTORE' sent" in step5 and 'prints exactly "pbs: exists (id N, STOPPED)", and' in step5
+    assert 'possibly the "password: not comparable" line recorded in\n#    step 3 (exit 0)' in step5
+    assert 'possibly "device DISPLAY (id N): password: not comparable (TrueNAS does not return it)"' in step3
     assert step5.count("make truenas-vms-plan TRUENAS_VMS=pbs TRUENAS_VMS_INSTALLED=yes") == 2
     assert step5.rindex("make truenas-vms-plan") < step5.index("make truenas-vms-start")
 

@@ -738,7 +738,9 @@ scripts/secrets.py run /truenas -- make truenas-vms-apply TRUENAS_VMS=pbs TRUENA
 #    installs only on the disk with the file's serial) or a VM not ready, and while a DISK or RAW device not in the file is attached
 #    ("a disk not in the file is attached (… (order N))": the installer could take it; detach it in TrueNAS).
 scripts/secrets.py run /truenas -- make truenas-vms-plan TRUENAS_VMS=pbs
-#    prints: "pbs: exists (id N, STOPPED)" and only the datastore disk "attached after the installation …"; exit 0
+#    prints: "pbs: exists (id N, STOPPED)" and only the datastore disk "attached after the installation …", and
+#    possibly "device DISPLAY (id N): password: not comparable (TrueNAS does not return it)", the line recorded
+#    above (whether vm.query returns the password is not observed yet); exit 0
 scripts/secrets.py run /truenas -- make truenas-vms-start TRUENAS_VMS=pbs TRUENAS_VMS_APPROVED=yes
 #    prints: "pbs: started (console: the VM's display in the TrueNAS interface)". Wait until TrueNAS shows it stopped.
 #    "pbs: not started: … pbs-installer.iso … Permission denied" (or similar): the root-only ISO ("File mode"). Never
@@ -766,7 +768,8 @@ scripts/secrets.py run /truenas -- make truenas-vms-apply TRUENAS_VMS=pbs TRUENA
 #    commit through the lead); configure-pbs.yml derives /dev/disk/by-id/virtio-X from it, nothing else to rebuild.
 #    Then read the serial TrueNAS stored, before make pbs-configure (step 7) relies on it:
 scripts/secrets.py run /truenas -- make truenas-vms-plan TRUENAS_VMS=pbs TRUENAS_VMS_INSTALLED=yes
-#    prints exactly "pbs: exists (id N, STOPPED)" (exit 0): every serial TrueNAS holds equals the file's. A line
+#    prints exactly "pbs: exists (id N, STOPPED)", and possibly the "password: not comparable" line recorded in
+#    step 3 (exit 0): every serial TrueNAS holds equals the file's. A line
 #    "manual: pbs: device DISK /dev/zvol/backup-pool/pbs-datastore serial is 'X', the file says 'PBS-DATASTORE'; …"
 #    (exit 1) is the stored serial: record it as above, then plan again until it prints only the first line.
 scripts/secrets.py run /truenas -- make truenas-vms-start TRUENAS_VMS=pbs TRUENAS_VMS_APPROVED=yes

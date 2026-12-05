@@ -80,7 +80,9 @@ device as `vm.query` returns it, which the tool reads back after every disk it c
 - TrueNAS refuses a DISPLAY device created without a password (`[EINVAL]`, "… is required for display devices").
   [observed: live, 2026-12-05]
 - The schema gives `attributes.password` as `string|null` and sets no length; SPICE refuses a ticket over 60
-  characters (spice-server). Whether `vm.query` returns the password itself to an API key: [unverified].
+  characters (spice-server). Whether `vm.query` returns the password itself to an API key: [unverified]; if it
+  does not, every plan prints `password: not comparable (TrueNAS does not return it)` for the display (TASK-066's
+  checklist records which, step 3).
 
 ### libvirt on first use
 

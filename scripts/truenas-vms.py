@@ -241,7 +241,8 @@ def display_error(error):
 
 
 def comparable(value):
-    """Whether vm.query gave the display's password itself: not null, not empty, not a mask of one repeated * or •."""
+    """Whether vm.query gave the display's password itself: not null, not empty, not a mask of one repeated * or •.
+    Which of these TrueNAS 25.10.7 returns to an API key is unobserved (the guide's step 3 records it)."""
     return isinstance(value, str) and value != "" and not re.fullmatch(r"([*•])\1*", value)
 
 
