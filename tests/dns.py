@@ -101,7 +101,8 @@ def main():
     plan = make("dns-configure-plan", env={"ADGUARD_ADMIN_HASH": HASH})
     assert plan.returncode == 0 and "DNS_ANSIBLE_ARGS=--check" in plan.stdout.replace('"', ""), plan.stdout + plan.stderr
     dry = make("dns-configure", "DNS_CONFIGURE_APPROVED=yes", "DNS_ANSIBLE_ARGS=--check", env={"ADGUARD_ADMIN_HASH": HASH})
-    assert dry.returncode == 0 and dry.stdout.rstrip().endswith("--check"), dry.stdout
+    assert dry.returncode == 0 and any("configure-dns.yml" in line and line.rstrip().endswith("--check")
+                                       for line in dry.stdout.splitlines()), dry.stdout
     # A pass-through variable nobody reads is refused instead of ignored, from the command line or the environment.
     for extra_args, extra_env in ((["NOSUCH_ANSIBLE_ARGS=--check"], {}), ([], {"NOSUCH_ANSIBLE_ARGS": "--check"})):
         ignored = make("dns-configure", "DNS_CONFIGURE_APPROVED=yes", *extra_args, env={"ADGUARD_ADMIN_HASH": HASH, **extra_env})

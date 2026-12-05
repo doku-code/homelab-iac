@@ -9,9 +9,9 @@ created: 2026-12-04
 updated: 2026-12-05
 last_verified: 2026-12-04
 tags: [guide, agents, orchestration, claude-code]
-topics: [orchestration, delegation, subagents, background-sessions, worktrees, backlog, session-recovery, intake, worker-broker, messages]
-source_paths: [CLAUDE.md, .claude/settings.json, .claude/worker-settings.json, scripts/agent-worker.sh, ansible/roles/agent_worker, scripts/program-board.py, scripts/plane-board.py, scripts/plane-task.py, scripts/plane_broker.py]
-related: [M016, TASK-047, TASK-048, TASK-056, GUIDE-handoff, GUIDE-plane, GUIDE-agent-worker-rules, ADR-021, ADR-022, ARCH-dokulab-program]
+topics: [orchestration, delegation, subagents, background-sessions, worktrees, backlog, session-recovery, intake, worker-broker, messages, merge-gate]
+source_paths: [CLAUDE.md, .claude/settings.json, .claude/worker-settings.json, scripts/agent-worker.sh, ansible/roles/agent_worker, scripts/program-board.py, scripts/plane-board.py, scripts/plane-task.py, scripts/plane_broker.py, scripts/lead-integrate.sh, scripts/merge-gate.sh, scripts/merge-gate-steps.py, scripts/install-hooks.sh, .githooks/pre-push]
+related: [M016, TASK-047, TASK-048, TASK-056, TASK-064, GUIDE-handoff, GUIDE-plane, GUIDE-agent-worker-rules, ADR-021, ADR-022, ARCH-dokulab-program]
 ---
 
 # Engineering orchestration
@@ -166,7 +166,290 @@ approves a credentialed, privileged or infrastructure operation (ADR-021).
 - A background session may commit in its own Claude worktree (branch `worktree-<slug>`); `fetch` takes the newer
   of that branch and `task/<slug>`.
 - Verify a worker's result as the worker (`sudo -n -u claude-worker`, fresh clone and environment), never by
-  running its code in the lead's session; homelab-iac changes are merged in a lead integration worktree first.
+  running its code in the lead's session. homelab-iac changes reach `main` only through
+  [Integrating a change](#integrating-a-change).
+
+## Integrating a change
+
+`scripts/lead-integrate.sh <worker-ref|branch> [--message M] [--no-push] [--accept-gate-change]
+[--accept-removed-steps]`, run in `~/homelab-iac` on `main`, is the lead's only path to `main` in homelab-iac
+([TASK-064](../../tasks/TASK-064-enforced-pre-merge-validation-of-homelab-iac-merge-candidate.md)). It stops at the
+first failure, before `main` moves, and runs one integration at a time (a lock in `.local/merge-gate/`). **Nothing of
+the candidate runs as the lead**: no hook, no generator, no script; its workflows and `harness.yaml` are read as data
+by main's parser.
+
+**What the gate guarantees, and what it does not.** The trusted checks (the secret scan of the candidate's history,
+the workflow and trigger rules, the gate-path checks) run from main's code on data no candidate code has touched. The
+candidate's own steps then run candidate code, in the order and with the bodies main's parser read from its
+workflows; changed, reordered or removed steps are shown and stamped. Their results bind only as far as the
+candidate's tests do: a hostile candidate can write tests that pass. The gate proves that the published steps ran and
+that the trusted checks passed; it does not prove a hostile candidate harmless. Review remains required.
+
+1. A fresh worktree under `.local/integrate/` from the current `origin/main`; `git merge --no-ff` of the ref. A
+   conflict stops it and leaves the worktree for the lead. Every git command on the candidate runs with
+   `core.hooksPath=/dev/null` and `core.fsmonitor=false`.
+2. A candidate that touches the gate is refused unless `--accept-gate-change`; then main's gate runs first and the
+   candidate's second, and both must pass. The gate is `scripts/merge-gate*`, `scripts/lead-integrate.sh`,
+   `scripts/install-hooks.sh`, `.githooks/`, the Makefile's `install-hooks` target, `harness.yaml` (a change of its
+   `paths` or `documents`, which decide where the harness reads and writes, is named separately), the workflows the
+   gate does not run (`deploy.yml`, `harness-wiki-publish.yml`, `publish-ci-base.yml`), **an added workflow, and a
+   changed `on:` or `runs-on:` in any workflow** (each named, e.g. `validate.yml(runs-on)`), **a changed
+   workflow-level `env:`, job-level `env:` or job `if:`** (no step digest covers them: `validate.yml(env)`,
+   `validate.yml(job validate env)`, `validate.yml(job validate if)`; a job-level `MERGE_GATE_NO_LOOPBACK` or
+   `if: false` would make CI skip cases after the merge), a change of `.gitleaksignore` or `.gitleaks.toml`, an inline
+   `gitleaks:allow` the candidate adds (named per file and stamped as `gitleaks_allow=`), and
+   `MERGE_GATE_NO_LOOPBACK` added in any file (stamped as `no_loopback_env=`; only the gate sets it, and
+   `tests/merge-gate.py` limits which files may name it). Everything derived from the candidate (paths, keys, step names) passes through the
+   control-character filter before it reaches the terminal or the stamp. Workflow files Forgejo would read but the
+   gate cannot check are refused outright, flag or not: Forgejo 17.0.1 runs every `*.yml` found **recursively** in the
+   first existing of `.forgejo/workflows`, `.gitea/workflows`, `.github/workflows`
+   ([reference](../reference/external/forgejo-17-0-1-which-workflow-files-actions-reads.md)), so under those prefixes
+   only top-level regular (100644) files of `.forgejo/workflows` may exist (checked on the commit's `git ls-tree -r`,
+   not on extracted files). While `origin/main` has
+   no gate yet (the integration that introduces it), the flag is required before any file of the candidate is parsed;
+   with it, the candidate's parser and gate run with a warning and the stamp records `gate=bootstrap`.
+3. Main's parser derives the plan from the candidate's workflows and compares it with main's: a removed run step is
+   refused without `--accept-removed-steps`; a step with another body (`CHANGED RUN STEP`) or in another order
+   (`MOVED RUN STEP`), and a step only the candidate runs (`ADDED RUN STEP`), is printed with `!!!` and recorded in
+   the stamp (`changed_step=`, `moved_step=`, `removed_step=`, `added_step=`). The parser reads every YAML file of
+   the candidate strictly: aliases (and so alias bombs), duplicate keys, and keys YAML 1.1 reads as booleans (`true:`,
+   `yes:`; only a bare `on:` is taken as `on`, never together with a quoted `"on"`) are refused, because Forgejo's
+   YAML 1.2 reader would see them differently. The plan (`plan.tsv` and one script per step) is written into the code copy: main's
+   `merge-gate.sh`, `merge-gate-steps.py`, `tools/agent-harness` and `.gitleaksignore`, from `origin/main`, in
+   `/srv/merge-gate/code.*`, lead-owned, group `claude-gate`, **read-only** (directories 2550, files 0440; `stat` and
+   `find` check every entry right before each run and refuse a link). The gate reads the plan once, before any step,
+   and refuses a plan for another sha or one it can write.
+4. The merge commit is pushed to `/srv/merge-gate/candidates.git` and checked in **two transient system units** as
+   **`claude-gate`**: first the **trusted checks** (`MERGE_GATE_MODE=checks`: a fetch of exactly that commit into a
+   fresh bare repository, no checkout, and the verified gitleaks over its whole history with main's
+   `.gitleaksignore`; no file of the candidate configures the scanner and nothing of it runs; the result line is
+   `CHECKS-PASS`), then the **steps** (`MERGE_GATE_MODE=steps`). Each unit:
+
+   ```text
+   sudo -n systemd-run --wait --pipe --collect --quiet --expand-environment=no --unit=merge-gate-<sha>-<label>-<mode>-...
+     -p User=claude-gate -p Group=claude-gate
+     -p PrivateTmp=yes -p PrivateDevices=yes -p NoNewPrivileges=yes -p RestrictSUIDSGID=yes -p RemoveIPC=yes
+     -p ProtectSystem=strict -p ProtectHome=yes -p ProtectProc=invisible -p ProcSubset=pid
+     -p InaccessiblePaths=-/run/dbus -p InaccessiblePaths=-/run/cups ...      (GATE_NETWORK["inaccessible"])
+     checks: -p PrivateNetwork=yes -p RestrictAddressFamilies=AF_UNIX
+     steps:  (main's merge-gate-steps.py --unit-network <code>/net writes these into <code>/net/props)
+             -p "IPAddressDeny=127.0.0.0/8 ::1/128 169.254.0.0/16 fe80::/10 224.0.0.0/4 ff00::/8 255.255.255.255/32
+                   10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 fc00::/7 64:ff9b::/96 64:ff9b:1::/48
+                   <this host's global IPv6 addresses>/128 <the site's public IPv4>/32"   (one line; explicit
+                   prefixes: systemd 259 refuses the names localhost, link-local, multicast in a transient unit)
+             -p "IPAddressAllow=<addresses of git.doku-lab.net>"          (nothing on loopback)
+             -p "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK"
+             -p BindReadOnlyPaths=<code>/net/resolv.conf:/etc/resolv.conf -p BindReadOnlyPaths=<code>/net/hosts:/etc/hosts
+             -p Environment=MERGE_GATE_NO_LOOPBACK=1
+     -p ReadWritePaths=/srv/merge-gate/runs/run.<sha>.<label>.<mode>.<time>.<pid>
+     -p KillMode=control-group -p RuntimeMaxSec=2h -p MemoryMax=8G -p TasksMax=4096 -p UMask=0077
+     -p WorkingDirectory=<run> -p Environment=PATH=/usr/bin:/bin -p Environment=HOME=<run>/home ...
+     -p Environment=MERGE_GATE_...=... /bin/bash --noprofile --norc <code>/merge-gate.sh <candidates.git> <sha>
+     </dev/null
+   ```
+
+   The unit's environment is exactly that list; nothing of the lead's session reaches it, not even stdin. Only its
+   run directory (0700, the gate's) is writable; it cannot create setuid or setgid files, `/tmp` and `/dev` are
+   private, other processes are invisible, the D-Bus socket directory is inaccessible (`-`: no error where it does not
+   exist), IPC objects go with it, and the whole cgroup is killed when it ends. The Docker socket is not needed:
+   `docker compose config` works without the daemon. Before and after each unit, the gate is refused while a process
+   of `claude-gate` runs or a file of `claude-gate` exists outside `/srv/merge-gate/runs` (`find / /tmp /var/tmp
+   /dev/shm /run -xdev -user claude-gate`). **No run can read an earlier one**: each run directory is removed right
+   after its unit, whatever the result (a leftover of an interrupted run is removed before the next); the output is
+   kept in the lead's log `.local/merge-gate/integrate.<time>.log` (the last 200 lines of a failing step's output).
+   An interrupted integration stops its unit (`sudo -n systemctl stop`) and removes its run directory. `gate/<sha>`
+   refs of failed candidates are removed 14 days after the time the lead recorded them (`gate-refs.tsv`).
+   **Everything the units print** is stripped of control characters (`LC_ALL=C tr -d '\000-\010\013-\037\177'`)
+   before it reaches the terminal, the log or the stamp; the lead parses only the gate's own result lines
+   (`CHECKS-PASS`, `PASS`, `MAPS-STALE`, `maps-patch |`) and treats the rest as data. Lines are folded at 8 KiB and
+   nothing past 64 MiB (`MERGE_GATE_OUTPUT_MAX_MIB`) is kept or shown: a marker says where it was cut, and a result
+   line past it does not count, so a flood fails the gate.
+
+   **Network.** The checks unit has none (`PrivateNetwork=yes`: its own namespace, so neither the workstation's
+   loopback listeners nor its abstract Unix sockets exist for it). The steps need the network (PyPI, the Terraform and
+   OpenTofu registries, GitHub releases, and `git.doku-lab.net` for the DokuLab package index and the `doku.infra`
+   release asset). The kernel refuses them **all of loopback** (the resolver stub `127.0.0.53` too: a listener bound
+   to `0.0.0.0` or `::` answers there as well), the private and carrier-grade ranges, link-local, multicast, broadcast
+   and NAT64, this host's own global IPv6 addresses and the site's public IPv4 (a hairpin through the firewall's port
+   forwards), except the addresses `git.doku-lab.net` resolves to when the lead writes the unit's network. All of it
+   comes from main's `merge-gate-steps.py --unit-network` (`GATE_NETWORK`, never named by the candidate): it resolves
+   the host with the lead's resolver (a name that does not resolve stops the integration), reads the global IPv6
+   addresses from `/proc/net/if_inet6`, learns the public IPv4 from `1.1.1.1` (TXT `whoami.cloudflare`, class CH;
+   `MERGE_GATE_PUBLIC_IPV4` overrides), and writes the unit's own `resolv.conf` (the public resolvers `1.1.1.1` and
+   `9.9.9.9`) and `hosts` (the resolved addresses of `git.doku-lab.net`) into the read-only code copy, bound over
+   `/etc/resolv.conf` and `/etc/hosts`; systemd-resolved's varlink sockets are inaccessible, so glibc's nss-resolve
+   cannot ask the stub and falls back to that `resolv.conf`. This assumes the site lets the workstation query public
+   resolvers directly (UDP and TCP 53); the role's probe proves it.
+   **The limit that stays:** the DokuLab packages come from Forgejo's index through `make setup-controller`, which
+   runs `pip --isolated` (it ignores pip's environment and configuration, so the unchanged step cannot be pointed at a
+   copy fetched beforehand, and the unit has no loopback to serve one), so `git.doku-lab.net` stays allowed. It is
+   the edge pair's shared address, and `IPAddressAllow=` is per address, every port: **every name and port on that
+   address is reachable from the steps unit**, as a LAN client (the Proxmox nodes, pfSense, TrueNAS, Vaultwarden,
+   Phase, Authentik, Grafana and the rest: each behind its own login unless the service trusts LAN addresses, which
+   qBittorrent, Plex and Home Assistant may; the metrics and logs write paths admit other sources only). `lead-integrate.sh` prints this with every steps unit and
+   stamps it (`network_limit=`). Follow-up, for the operator to decide: a filtering forward proxy that passes only the
+   index and release paths, or a per-uid nftables rule for `claude-gate` (a firewall change, which needs the
+   operator's approval). **What else stays reachable from the steps:** the public internet and Unix sockets: AF_UNIX
+   cannot be dropped because `terraform validate` and `tofu validate` talk to their provider plugins over Unix sockets
+   in `$TMPDIR` (go-plugin; traced on the workstation with `strace`, Ansible needed only AF_NETLINK). So path sockets
+   the account may open stay reachable unless listed in `GATE_NETWORK["inaccessible"]` (D-Bus, CUPS, Docker,
+   containerd, snapd, Avahi, xrdp, `/run/user`, systemd-resolved's varlink sockets, and the trees `/srv/agent-work`,
+   `/srv/plane-relay`, `/srv/agent-review`; `/tmp/.X11-unix` is hidden by `PrivateTmp`), and so do **abstract** Unix
+   sockets in the host's network namespace, such as the X server's (`@/tmp/.X11-unix/X10` for xrdp), which only a
+   private network namespace hides; the X server still asks for its authorization cookie, which the gate cannot
+   read. Closing that too means `PrivateNetwork=yes` for the steps and a trusted pre-fetch phase for everything they
+   download: a larger change, left to the operator's decision. **Loopback stays denied**, also for tests that start
+   their own server on `127.0.0.1` (without a private network namespace the kernel cannot tell a test's own port from
+   the lead's listeners, and unprivileged user namespaces are blocked on the workstation). The steps unit sets
+   `MERGE_GATE_NO_LOOPBACK=1`: the one case of `tests/plane-sync.py` (the fake Windmill) and of
+   `tests/plane-broker.py` (the metrics import API) that listens on loopback prints `SKIPPED` and returns there
+   (`tests/merge-gate.py` requires that of every gated test listening on loopback); the gate counts those lines into
+   its PASS line (`cases_skipped=`) and names them, and the stamp records each (`skipped_case=`). The Plane contract
+   step (`make plane-contract-check`, the SDK's fake Plane on a loopback port) is a reviewed skip (`LOOPBACK_SKIPS`).
+   CI runs all three on the push to main; the lead can run `make plane-contract-check` in the main checkout before
+   integrating a change to the Plane adapter.
+5. The gate's own step after "Rebuild controller environment" runs main's `harness docs index` and the candidate's
+   `make docs-maps`. Stale generated docs end it with exit 3 and a patch (`.local/merge-gate/<sha>.maps.patch`),
+   generated from a repository of the gate's own (not the checkout's `.git`, whose config the steps can write) with
+   `diff.external=`, `--no-ext-diff`, `--no-textconv` and no global or system config. The lead checks it with main's
+   parser before `git apply`: only modifications of existing 100644 files that main's harness writes or main's
+   `docs-maps.py` pages name, and new 100644 files under exactly the harness's generated names; any deletion, rename,
+   copy, mode change, link (`120000`), binary or unparsable header is refused. `git apply`'s own reading must agree:
+   the paths of `git apply --numstat -z` equal the checked set, and `git apply --summary` shows nothing but `create
+   mode 100644` for those names (a traditional `---`/`+++` patch smuggled in after a hunk is refused here). After the
+   apply, `git status --porcelain --ignored` may show nothing else. The diffstat is printed and recorded in the
+   stamp; the patch is committed into the merge and the candidate gated again.
+6. Only on CHECKS-PASS and PASS (lines naming that sha and tree; PASS also the base and `plan=lead`; both with
+   `tools=verified`): the stamp `.local/merge-gate/<sha>.ok` (sha, tree, both summary lines, gate changes, changed,
+   moved and removed CI steps, the generated-docs diffstat), a fast-forward of `main`, and `git push origin main`
+   (with `--no-push` the push is left to the lead; the stamp still covers it).
+
+**The gate** (`scripts/merge-gate.sh <git-dir> <ref>`) checks out the exact commit with its full history in a fresh
+directory, prints its sha and tree, verifies its tools, and runs **every** `run:` step of `validate.yml` and then of
+`harness-docs-validate.yml`, in order, plus the generated-docs step. Run by hand (`scripts/merge-gate.sh . HEAD`,
+`MERGE_GATE_MODE=local`) it derives the plan with the parser beside it (`plan=own`) and, with `MERGE_GATE_BASE`,
+compares it with the base's. The parser refuses step conditions, expressions, unknown actions, workflow `defaults:`,
+a plan in which nothing ran, and `ran + skipped != total` (the counts are workflow steps; the gate's own step is not
+among them). Every other workflow is listed in `NOT_GATED` with the triggers it may have (`workflow_dispatch` only;
+the wiki publication's exact `on:` by sha256); **an unlisted workflow may only have `workflow_dispatch`**: `push`,
+`schedule`, `workflow_run`, `create`, `release`, `issue_comment`, `pull_request_target` or any other trigger is
+refused. The only steps it does not run set up the CI machine; each is listed in `SKIPS` keyed on its name and the
+sha256 of its text (`run`/`uses`, `env`, `with`), so an edited install step is refused until the trusted table is
+reviewed. `python3` is the distribution's, as in CI; the controller step gets the pinned 3.14 by name. A failing step
+ends the gate:
+
+```text
+merge-gate: FAIL step 5/8 validate.yml: breaks on purpose (exit 3, 0s)
+merge-gate: --- last 40 lines of its output ---
+  | context-line
+  | boom-on-stderr
+merge-gate: --- end of output; full log: <work>/logs/005.log ---
+merge-gate: candidate <sha> tree <tree> NOT validated; work directory kept: <work>
+```
+
+**The gate's environment** (`ansible/roles/agent_worker`, `tasks/merge_gate.yml`): the system account `claude-gate`
+(own group only, not in `agent-work`, no sudo, password locked, no login shell, no cron or at job; where
+`/etc/at.allow` exists, at ignores `at.deny` and allows only the users listed there, and `claude-gate` is never
+listed); its home `/var/lib/claude-gate` is root-owned and read-only to it. The lead starts the units with its own
+operator sudo right; the role grants no sudo right and proves, with the same unit properties (including its own
+0700 run directory as `ReadWritePaths` and `WorkingDirectory`, removed afterwards), that the lead can start one as
+`claude-gate`. Tools come from `/opt/merge-gate-tools` (root-owned), downloaded with the CI pins (gitleaks 8.30.1,
+Compose 2.39.4 standalone, terraform 1.16.1, tofu 1.13.9, kubectl 1.35.8, Python 3.14.0) and reinstalled when a pin
+changes (a version marker per tool); before anything else each unit checks every archive against its sha256 and
+every installed file against the archive's content (`TOOLS` in the parser; `tests/merge-gate.py` keeps it, the role
+and `validate.yml` in step). Main's harness must import under the gate's `/usr/bin/python3` (with PyYAML): the lead
+imports every `harness.*` module before gating (verified on the workstation's python3 for the current harness: 29
+modules). The role proves the network rules where they apply, with exactly the steps unit's properties: main's
+`merge-gate-steps.py --unit-network` writes them on the host (one definition; the parser refuses anything but an
+explicit prefix and any resolver in a denied range), and `files/gate-network-probe.py` runs in a unit with them. It
+needs EPERM for a UDP datagram to every denied range, `::ffff:127.0.0.1`, `127.0.0.53` and the addresses resolved
+then (this host's global IPv6 addresses, the site's public IPv4) (the cgroup egress filter returns the drop to the
+sender; a datagram that is sent means not filtered, and EACCES is not the filter), a timeout or EPERM for TCP to
+loopback port 9 and to `127.0.0.53` port 53 and 5355 (an immediate refusal or a connection means not filtered), an
+answer from a public resolver of the unit's `resolv.conf` and a public name resolved through it, every name of the
+unit's `hosts` resolving to exactly its addresses there, systemd-resolved's varlink socket unreachable, and
+EAFNOSUPPORT for AF_PACKET. IPv6 targets outside loopback may be unroutable on a host without such a route; every
+IPv4 target must be filtered. By hand, as the lead, from a checkout with the gate (the same unit as the role's):
+
+```bash
+net=$(mktemp -d /srv/merge-gate/probe-net.XXXXXX) && chmod 0755 "$net"
+mapfile -t out < <(.venv/bin/python -I scripts/merge-gate-steps.py --unit-network "$net")
+props=() targets=(); for l in "${out[@]}"; do case $l in target=*) targets+=("${l#target=}") ;; *) props+=(-p "$l") ;; esac; done
+sudo -n systemd-run --wait --pipe --collect --quiet --expand-environment=no -p User=claude-gate -p Group=claude-gate \
+  -p PrivateTmp=yes -p NoNewPrivileges=yes -p ProtectSystem=strict -p ProtectHome=yes -p RuntimeMaxSec=120 \
+  -p Environment=PATH=/usr/bin:/bin "${props[@]}" \
+  /usr/bin/python3 -I -c "$(cat ansible/roles/agent_worker/files/gate-network-probe.py)" "${targets[@]}" </dev/null
+rm -rf -- "$net"
+```
+
+The gate's
+own git uses no system or global config and names `safe.directory` for exactly
+`candidates.git` (git 2.53 lets another account fetch from a repository it does not own, but refuses commands run
+inside one: "dubious ownership"; the exact path on the command line allows both, nothing else). `/srv/agent-work` is 3770
+(sticky): a worker cannot rename or replace what the lead owns there. The bare repository for verifying a worker's
+result moves from `/srv/agent-work/.lead.git` to `/srv/agent-review/` (lead-owned, group `agent-work`, 2750): workers
+read it, only the lead writes it.
+
+Apply the role on the workstation, check mode first, then for real, then probe:
+
+```bash
+make agent-worker-configure AGENT_WORKER_CONFIGURE_APPROVED=yes AGENT_WORKER_ARGS=--check   # diff only
+make agent-worker-configure AGENT_WORKER_CONFIGURE_APPROVED=yes
+make agent-worker-probe
+id claude-gate                                                 # one group, claude-gate
+git init -q --bare --shared=0640 /srv/agent-review/lead.git   # then re-point worker verification there
+```
+
+Check mode runs through on a machine without any of it: it reports the account, directories and downloads, prints
+"would install" per tool, and skips what needs the group, the downloads or the account (the gate's home and tree,
+adding the lead to the group, unpacking, the group and sudo assertions, the unit proof), also where
+`/srv/merge-gate` already exists without the group. Log in again afterwards: `lead-integrate.sh` refuses to run
+until the lead's session is in group `claude-gate`. The role removes the previous design's
+`/var/lib/claude-gate/runs`.
+
+**The hook.** `make install-hooks` installs a 0755 copy of `origin/main:.githooks/pre-push` into the checkout's
+hooks directory (re-run it after a reviewed change of the hook reaches `origin/main`); it coexists with
+`harness hooks install`. It refuses a push that updates or deletes `refs/heads/main` unless the pushed sha has a
+stamp whose `tree=` equals the commit's tree, also from a worktree. `MERGE_GATE_BYPASS='<reason>' git push ...`
+overrides it for an emergency only: the push is printed as bypassed and logged with the reason in
+`.local/merge-gate/bypass.log`; record the reason in the task and gate that commit afterwards. The hook is
+**advisory**: `git push --no-verify` or a force push from any other clone skips it. The backstop is Forgejo branch
+protection on `main`.
+
+**Worker clones.** A clone's `.git/config` is the worker's to write, so **the lead's git never reads a clone** once
+the worker can write it, and the lead's git does not trust them: no `safe.directory` for the work area in
+`/etc/gitconfig` (the role removes the earlier one); `claude-worker` trusts the clones in its own `~/.gitconfig`, and
+the gate names only `candidates.git` on its command lines. **Running git interactively as the lead inside a worker
+clone is unsafe** (its config, hooks and attributes can run programs as the lead); `agent-worker.sh` never does, and
+neither should the lead: review through `agent-worker.sh fetch` and the lead's own repository.
+`agent-worker.sh prepare` creates the clone directory with `mkdir -m 0700` (atomic: an entry or a symbolic link a
+worker put there first is refused, never cloned into), clones under `umask 077` and finishes every lead-side git
+call and the Plane interface (`.plane/slug`, the `.plane/` exclude) before it shares the clone with the group; it
+checks the Plane relay's layout before it creates anything. It shares the clone last: the modes of the contents
+change while the top directory is still 0700 (`find … ! -type l -exec chmod g+rwX`: no other account can enter it,
+so nothing changes under the walk, and links are never followed), then the top directory's. `start --task` reads the
+branch it reports to Plane through the worker's git and reports `task/<slug>` for anything that is not a plain branch
+name. **The lead writes nothing into the work area after `prepare`**: `/srv/agent-work` is 3770 without a world bit,
+so `fs.protected_symlinks` does not stop the lead from following a link a worker planted there (a `.<slug>.brief.md`
+pointing at a state file, say). The brief (`start`) and a follow-up (`send`) reach the worker's shell on stdin through
+sudo, never as a file. `remove` has the worker delete the contents of its clone (`find <clone> -mindepth 1 -delete`
+as `claude-worker`: whatever it changed there, it acts with its own rights) and then removes the empty top directory
+itself (`rmdir`; the sticky work area keeps it the lead's), and unlinks the files an earlier `start`/`send` left
+(`rm -f`, never followed). What else the lead's process does in the work area or a clone, and why it is safe:
+`prepare`'s clone, git calls and `.plane/` writes run while the directory is 0700 and the lead's; `start` and `fetch`
+only test the clone path (`-d`, `-L`) and run git as the worker; `probe` writes its sticky test file with `mktemp`
+(O_EXCL, an unpredictable name); `configs` reads each clone's config once as data (`O_NOFOLLOW`, `O_NONBLOCK`, a
+regular file of at most 1 MiB) and has git parse that copy from stdin. `agent-worker.sh fetch` has the worker bundle its branch (`sudo -u
+claude-worker git -c core.fsmonitor=false bundle create - <branch> --not <lead HEAD>`, stdout only; the whole branch
+when the clone does not know that base) into a file of the lead's; the lead refuses anything that is not a valid
+bundle (`# v2`/`# v3 git bundle` header, `git bundle verify`), refuses a bundle larger than 512 MiB
+(`AGENT_WORKER_BUNDLE_MAX_MIB`; the worker's stream is cut there) and fetches from that file with
+`transfer.fsckObjects=true` (a malformed object is refused). `agent-worker.sh configs`
+(also part of the probe) reports a clone whose config sets an option that runs a program (`core.fsmonitor`,
+`core.hooksPath`, `core.sshCommand`, `core.pager`, `core.editor`, `core.askPass`, `uploadpack.*`, `include.*`,
+`includeIf.*`, `filter.*`, `diff.*.command`, `credential.*` and the like), a config that does not parse, and a `.git`
+that is a file or a link.
+
 ## Session recovery
 
 At the start of a resumed lead session (after compaction, a usage limit, a terminal or VM restart):

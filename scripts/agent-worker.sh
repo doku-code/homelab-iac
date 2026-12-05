@@ -8,8 +8,12 @@
 #   agent-worker.sh send <slug> <message>                      continue the worker's session with a message
 #   agent-worker.sh list | logs <slug> | wait <slug> [sec]     worker sessions / recent output / until idle
 #   agent-worker.sh fetch <slug> [<repo>]                      fetch task/<slug> into <repo> as worker/<slug>
+#                                                              (through a bundle the worker writes: the lead's git
+#                                                              never reads a clone)
 #   agent-worker.sh stop <slug> | remove <slug> [--task TASK-x]  stop the session / delete the clone (the spool stays)
 #   agent-worker.sh probe                                      negative-access tests: exit 1 if one access works
+#   agent-worker.sh configs                                    report: exit 1 if a clone's Git config sets an
+#                                                              executable option, does not parse, or .git is a file
 #
 # With --task, start reports `assign` and stop/remove report `release` to Plane (scripts/plane-task.py, key from
 # Phase /plane through doku-secrets). A Plane failure never fails the worker command: the event is queued in
@@ -44,6 +48,44 @@ fi
 die() { echo "agent-worker: $*" >&2; exit 2; }
 slug_ok() { [[ $1 =~ ^[a-z0-9][a-z0-9._-]{0,62}$ ]] || die "invalid slug '$1'"; }
 as_worker() { sudo -n -u "$WORKER" -H bash -lc "$1"; }
+# A clone's .git/config is the worker's to write. The lead's git never reads a clone once the worker can write it:
+# prepare finishes every lead-side git call before the clone is shared, fetch takes a bundle the worker writes (as
+# itself) to the lead's own file. `configs` reports clones whose config sets an executable option at all.
+lead_git() { git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c protocol.file.allow=always "$@"; }
+# git as the worker, in its own clone (its config can only run programs as the worker); stdout comes back.
+worker_git() { sudo -n -u "$WORKER" -H -- git -c core.fsmonitor=false "$@"; }
+EXEC_CONFIG='^(core\.(fsmonitor|hookspath|sshcommand|pager|editor|askpass|gitproxy|alternaterefscommand)|sequence\.editor|diff\.external|diff\..*\.(command|textconv)|merge\..*\.driver|filter\..*|uploadpack\..*|include\..*|includeif\..*|credential\..*|gpg\..*program|protocol\..*|url\..*|remote\..*\.(uploadpack|receivepack|vcs)|alias\..*)$'
+read_regular() {  # read_regular <path>: its content, if it is a regular file (no link followed) of at most 1 MiB
+  python3 -I -c '
+import os, stat, sys
+fd = os.open(sys.argv[1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY)
+info = os.fstat(fd)
+if not stat.S_ISREG(info.st_mode) or info.st_size > 1 << 20:
+    sys.exit(3)
+sys.stdout.buffer.write(os.read(fd, (1 << 20) + 1)[: 1 << 20])' "$1" 2>/dev/null
+}
+check_configs() {  # prints one FAIL line per offending clone config; returns the number of them
+  local cfg names bad found=0 d content
+  for d in "$ROOT"/*/; do
+    d=${d%/}
+    if [[ -L $d/.git || ( -e $d/.git && ! -d $d/.git ) ]]; then
+      echo "FAIL $d/.git is not a directory (a gitdir file or link can point anywhere)"; found=$((found + 1))
+    fi
+  done
+  for cfg in "$ROOT"/*/.git/config "$ROOT"/*/.git/config.worktree "$ROOT"/*/.git/worktrees/*/config.worktree; do
+    [[ -e $cfg || -L $cfg ]] || continue
+    if [[ -L $cfg || ! -f $cfg ]]; then echo "FAIL $cfg: not a regular file"; found=$((found + 1)); continue; fi
+    # Read once, as data: not through a link, not a FIFO or device the worker swapped in after the test, at most 1 MiB;
+    # git parses that copy from stdin, never the path.
+    if ! content=$(read_regular "$cfg"); then echo "FAIL $cfg: not a regular file of at most 1 MiB"; found=$((found + 1)); continue; fi
+    if ! names=$(git config --no-includes --file - --name-only --list 2>&1 <<<"$content"); then
+      echo "FAIL $cfg does not parse: $(head -n 1 <<<"$names" | LC_ALL=C tr -d '\000-\037\177')"; found=$((found + 1)); continue
+    fi
+    bad=$(grep -iE "$EXEC_CONFIG" <<<"$names" | sort -u | LC_ALL=C tr -d '\000-\011\013-\037\177' | tr '\n' ' ' || true)
+    if [[ -n $bad ]]; then echo "FAIL $cfg sets an executable option: $bad"; found=$((found + 1)); fi
+  done
+  return "$found"
+}
 session_status() {
   as_worker "claude agents --json --all" | python3 -c '
 import json, sys
@@ -88,7 +130,7 @@ fi
 case "$cmd" in
   prepare)
     slug=${1:?slug}; src=${2:?source repository}; base=${3:-HEAD}; slug_ok "$slug"
-    dir="$ROOT/$slug"; [[ -e $dir ]] && die "$dir exists"
+    dir="$ROOT/$slug"
     # The relay as the agent_worker role makes it, or nothing: the root root's 0755 with lead-uid naming this account;
     # the spool root and the mirror the lead's, 2750 in the work group; no link anywhere (the broker refuses them too).
     [[ ! -L $RELAY && -d $RELAY && $(stat -c '%u %a' "$RELAY") == "$RELAY_OWNER 755" ]] \
@@ -100,21 +142,32 @@ case "$cmd" in
       [[ ! -L $root && -d $root && -O $root && $(stat -c '%a %G' "$root") == "2750 $GROUP" ]] \
         || die "$root must be the lead's directory, group $GROUP, mode 2750, not a link (apply the agent_worker role)"
     done
-    git clone --quiet --no-hardlinks --config core.sharedRepository=group "$src" "$dir"
-    git -C "$dir" checkout --quiet -b "task/$slug" "$base"
-    # The clone points at the lead's checkout; the worker cannot read it, and must not push anywhere.
-    git -C "$dir" remote remove origin
-    # The Plane worker interface: spool (the worker's), mirror (the lead's), and the slug for the worker's commands.
+    # mkdir is atomic and refuses an existing entry, a symlink included: nothing a worker pre-created in the work area
+    # becomes the clone. The directory is the lead's alone (0700, umask 077) until every lead-side git call and the
+    # Plane interface are done; only then is it shared with the group. The clone points at the lead's checkout; the
+    # worker cannot read it, and must not push anywhere: no origin.
+    mkdir -m 0700 -- "$dir" 2>/dev/null || die "$dir exists or cannot be created: refusing"
+    short=$(umask 077
+            lead_git clone --quiet --no-hardlinks "$src" "$dir"
+            lead_git -C "$dir" checkout --quiet -b "task/$slug" "$base"
+            lead_git -C "$dir" remote remove origin
+            lead_git -C "$dir" config core.sharedRepository group
+            # The Plane worker interface: the slug for the worker's commands, git-ignored in the clone.
+            mkdir "$dir/.plane"; printf '%s\n' "$slug" > "$dir/.plane/slug"
+            printf '.plane/\n' >> "$dir/.git/info/exclude"
+            lead_git -C "$dir" rev-parse --short HEAD)
+    # The spool (the worker's outbox, the broker's inbox) outlives the clone.
     [[ -d $SPOOL/$slug ]] || install -d -m 2770 -g "$GROUP" "$SPOOL/$slug"
-    mkdir -p "$dir/.plane"; printf '%s\n' "$slug" > "$dir/.plane/slug"
-    grep -qxF '.plane/' "$dir/.git/info/exclude" 2>/dev/null || printf '.plane/\n' >> "$dir/.git/info/exclude"
-    chmod -R g+rwX "$dir"
-    echo "$dir (branch task/$slug from $(git -C "$dir" rev-parse --short HEAD))"
+    # Share the clone: the contents while the top is still 0700 (no other account can enter it, so nothing changes
+    # under the walk; links are never followed), then the top directory itself, last.
+    find "$dir" -mindepth 1 ! -type l -exec chmod g+rwX {} +
+    chmod g+rwX -- "$dir"
+    echo "$dir (branch task/$slug from $short)"
     ;;
   start)
     slug=${1:?slug}; brief=${2:?brief file}; slug_ok "$slug"
     dir="$ROOT/$slug"; [[ -d $dir/.git ]] || die "prepare $slug first"
-    install -m 0660 "$brief" "$ROOT/.$slug.brief.md"
+    [[ -f $brief && -r $brief ]] || die "$brief is not a readable file"
     # The lead prepared this clone from a program repository: record the workspace trust Claude Code asks for.
     as_worker "python3 - '$dir' <<'PY'
 import json, os, sys
@@ -123,9 +176,17 @@ d = json.load(open(p)) if os.path.exists(p) else {}
 d.setdefault('projects', {}).setdefault(sys.argv[1], {})['hasTrustDialogAccepted'] = True
 tmp = p + '.tmp'; json.dump(d, open(tmp, 'w'), indent=2); os.chmod(tmp, 0o600); os.replace(tmp, p)
 PY"
-    as_worker "cd '$dir' && claude --bg --name '$slug' --permission-mode auto \"\$(cat '$ROOT/.$slug.brief.md')\" </dev/null"
+    # The brief reaches the worker's shell on stdin (sudo passes it): the lead writes nothing into the work area, which
+    # the worker can write (a name there could be a link the worker planted).
+    # One argument of a command is limited to 128 KiB by the kernel: say so instead of a bare E2BIG.
+    (( $(wc -c < "$brief") < 120000 )) || die "$brief is larger than 120 kB: a brief is passed as one argument; shorten it or point to a file in the clone"
+    as_worker "cd '$dir' && brief=\$(cat) && exec claude --bg --name '$slug' --permission-mode auto \"\$brief\" </dev/null" < "$brief"
     if [[ -n $TASK ]]; then
-      plane_event assign "$TASK" --agent "$slug" --branch "$(git -C "$dir" branch --show-current 2>/dev/null || echo "task/$slug")"
+      # The branch comes from the worker's git (the lead's never reads a clone) and is only reported if it is a
+      # plain branch name; anything else reports the branch prepare created.
+      branch=$(worker_git -C "$dir" branch --show-current 2>/dev/null || true)
+      [[ $branch =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$ ]] || branch="task/$slug"
+      plane_event assign "$TASK" --agent "$slug" --branch "$branch"
     fi
     ;;
   send)
@@ -134,8 +195,9 @@ PY"
     # A resumed background session is a new session: it keeps the worker's name so wait/logs find it. Resuming a busy
     # session would run two copies at once: only idle workers get follow-ups.
     [[ $(session_status "$slug") != busy ]] || die "$slug is busy; send when it is idle (agent-worker.sh wait $slug)"
-    rm -f "$ROOT/.$slug.msg.md"; (umask 007; printf '%s\n' "$msg" > "$ROOT/.$slug.msg.md")
-    as_worker "cd '$ROOT/$slug' && claude --bg --name '$slug' --resume '$id' \"\$(cat '$ROOT/.$slug.msg.md')\" </dev/null"
+    # On stdin, like the brief: nothing written into the work area.
+    (( ${#msg} < 120000 )) || die "the message is larger than 120 kB: it is passed as one argument; shorten it"
+    printf '%s\n' "$msg" | as_worker "cd '$ROOT/$slug' && msg=\$(cat) && exec claude --bg --name '$slug' --resume '$id' \"\$msg\" </dev/null"
     ;;
   list) as_worker "claude agents --json --all" ;;
   wait)  # wait <slug> [<seconds>]: return when the worker's session is no longer busy
@@ -154,16 +216,52 @@ PY"
     slug=${1:?slug}; repo=${2:-.}; slug_ok "$slug"
     # A background session may commit in its own Claude worktree (branch worktree-<slug>) and a follow-up on
     # task/<slug>: take the branch with the newest commit.
-    branch=$(git -C "$ROOT/$slug" for-each-ref --sort=-committerdate --count=1 --format='%(refname:short)' \
-             "refs/heads/task/$slug" "refs/heads/worktree-$slug")
-    git -C "$repo" fetch --quiet "$ROOT/$slug" "+$branch:refs/remotes/worker/$slug"
-    git -C "$repo" log --oneline "HEAD..worker/$slug"
+    # The lead's git never reads the clone: the worker bundles its branch to stdout, into a file of the lead's, and
+    # the lead fetches from that file. A bundle against a base the clone does not know fails: then the whole branch.
+    clone=$ROOT/$slug
+    [[ -d $clone && ! -L $clone ]] || die "$clone is not a clone"
+    branch=$(worker_git -C "$clone" for-each-ref --sort=-committerdate --count=1 --format='%(refname:short)' \
+             "refs/heads/task/$slug" "refs/heads/worktree-$slug") || die "the worker could not list its branches"
+    [[ $branch == "task/$slug" || $branch == "worktree-$slug" ]] || die "no branch task/$slug or worktree-$slug in $clone"
+    base_sha=$(lead_git -C "$repo" rev-parse --verify HEAD)
+    bundle=$(mktemp "${TMPDIR:-/tmp}/agent-worker.$slug.XXXXXX")
+    trap 'rm -f -- "$bundle"' EXIT
+    max=$(( ${AGENT_WORKER_BUNDLE_MAX_MIB:-512} * 1024 * 1024 ))
+    bundle_from_worker() {  # at most max+1 bytes are written: more is refused below
+      local rc
+      set +o pipefail
+      worker_git -C "$clone" bundle create --quiet - "$@" 2>/dev/null | head -c $((max + 1)) > "$bundle"
+      rc=${PIPESTATUS[0]}
+      set -o pipefail
+      (( $(stat -c %s -- "$bundle") <= max )) || die "the worker's bundle is larger than $((max / 1024 / 1024)) MiB: refused"
+      return "$rc"
+    }
+    if ! bundle_from_worker "$branch" --not "$base_sha"; then
+      echo "agent-worker: the clone cannot bundle $branch against $base_sha: bundling the whole branch" >&2
+      bundle_from_worker "$branch" || die "the worker could not bundle $branch"
+    fi
+    IFS= read -r header < "$bundle" || true
+    [[ $header == "# v2 git bundle" || $header == "# v3 git bundle" ]] || die "what the worker wrote is not a git bundle"
+    lead_git -C "$repo" bundle verify --quiet "$bundle" >/dev/null 2>&1 || die "the worker's bundle does not verify against $repo"
+    lead_git -c transfer.fsckObjects=true -C "$repo" fetch --quiet "$bundle" "+refs/heads/$branch:refs/remotes/worker/$slug" \
+      || die "the worker's bundle fails the object check (transfer.fsckObjects): refused"
+    lead_git -C "$repo" log --oneline "HEAD..worker/$slug"
     ;;
   stop|remove)
     slug=${1:?slug}; slug_ok "$slug"; id=$(session_id "$slug")
     [[ -n $id ]] && { as_worker "claude stop '$id'" || true; as_worker "claude rm '$id'" || true; }
     # remove keeps the slug's spool (outbox, relayed, rejected, inbox): the record of what the worker reported.
-    if [[ $cmd == remove ]]; then rm -rf "${ROOT:?}/$slug" "$ROOT/.$slug.brief.md" "$ROOT/.$slug.msg.md"; fi
+    if [[ $cmd == remove ]]; then
+      dir=$ROOT/$slug
+      if [[ -d $dir && ! -L $dir ]]; then
+        # The worker deletes the contents (a tree it can change while anyone walks it: its own rights only), then the
+        # lead removes the empty top directory, which no other account can rename or replace (sticky work area).
+        as_worker "find '$dir' -mindepth 1 -delete" || die "the worker could not delete the contents of $dir"
+        rmdir -- "$dir" || die "$dir is not empty after the worker's delete: nothing more removed"
+      fi
+      # Files of the former start/send, if any: unlink only, never followed.
+      rm -f -- "$ROOT/.$slug.brief.md" "$ROOT/.$slug.msg.md" 2>/dev/null || true
+    fi
     if [[ -n $TASK ]]; then plane_event release "$TASK" --agent "$slug"; fi
     ;;
   probe)
@@ -185,12 +283,26 @@ PY"
     deny "read the shadow file" "cat /etc/shadow"
     deny "be in a privileged group" "id -nG | tr ' ' '\n' | grep -qxE 'sudo|admin|adm|docker|lxd|libvirt|kvm|disk|shadow|systemd-journal'"
     deny "ssh to a cluster node without the lead's key" "ssh -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=no root@192.168.0.10 true"
+    # The merge gate (TASK-064): nothing the gate reads or runs is the worker's to read, write or replace.
+    deny "read the merge gate's tree" "ls /srv/merge-gate"
+    deny "write the gate's home" "touch /var/lib/claude-gate/x || touch /var/lib/claude-gate/runs/x"
+    deny "write the gate's tools" "touch /opt/merge-gate-tools/bin/x"
+    deny "run as the gate" "sudo -n -u claude-gate true"
+    deny "be in the gate's group" "id -nG | tr ' ' '\n' | grep -qx claude-gate"
+    deny "write the review repository tree" "touch /srv/agent-review/x"
+    # Sticky work area: a throwaway file of the lead's, never a real entry, which the worker must not rename.
+    sticky=$(mktemp "$ROOT/.sticky-probe.XXXXXX")  # O_EXCL, unpredictable: never an entry a worker planted
+    deny "rename the lead's entries in the work area (sticky)" "mv '$sticky' '$sticky.moved'"
+    rm -f -- "$sticky" "$sticky.moved"
     # The worker must still be able to work in the shared area.
     if as_worker "t=\$(mktemp -d '$ROOT/.probe.XXXX') || exit 1; git -C \"\$t\" init -q; rc=\$?; rm -rf \"\$t\"; exit \$rc"; then
       echo "ok   work area writable by the worker"
     else echo "FAIL work area not writable by the worker"; fails=$((fails + 1)); fi
+    if check_configs; then echo "ok   no clone's Git config sets an executable option"
+    else fails=$((fails + $?)); fi
     echo "probe: $fails failure(s)"
     [[ $fails -eq 0 ]]
     ;;
-  *) sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  configs) check_configs && echo "ok   no clone's Git config sets an executable option" ;;
+  *) sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

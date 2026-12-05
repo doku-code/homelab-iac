@@ -33,8 +33,8 @@ program:
   ci: none
   artifacts: []
   blockers:
-  - 'operator decision: privileges for registering the storage media (Datastore.Allocate on /storage for the token, or one pvesm add as root then tofu import)'
-  - 'merge waits for the green TASK-058 run: the candidate makes the disposable VM install from media:import only'
+  - 'review round 1 (review-067): old leases must stay removable, SSH argument quoting in the audit, a dropped image key must not delete the file on the NAS, privileges reduced; fix request written (.local/reviews/067-round1-findings.md), sent when a slot frees'
+  - 'registration approved by the operator on 2026-12-05: one pvesm add as root, then import; no Datastore.Allocate on /storage for the token'
   authorization: 'granted 2026-12-04: the operator''s P0 storage directive; removing a node-local copy needs it verified unused'
   workstream: Infrastructure
 ---
