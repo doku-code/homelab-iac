@@ -452,46 +452,32 @@ DISABLED = {"path": "f/plane/reconcile_every_15min", "script_path": "f/plane/rec
 ENABLED = {**DISABLED, "enabled": True}
 
 
-class FakeWindmill:
-    """Windmill's schedules/get for f/plane/reconcile_every_15min: `answer` is (HTTP status, JSON body)."""
+_fw_spec = importlib.util.spec_from_file_location("fake_windmill", ROOT / "tests/fixtures/relay-override/fake_windmill.py")
+fake_windmill = importlib.util.module_from_spec(_fw_spec)
+_fw_spec.loader.exec_module(fake_windmill)
+
+
+class FakeWindmill(fake_windmill.State):
+    """Windmill's schedules/get for f/plane/reconcile_every_15min (`answer`, (HTTP status, JSON body)) and
+    jobs/queue/list (`queue`), without a socket (tests/fixtures/relay-override/fake_windmill.py): in this process
+    through urllib's installed opener, in a subprocess through the tests' sitecustomize (`env`)."""
 
     def __init__(self):
-        import http.server
-        import threading
-        owner = self
-        self.answer, self.requests = (200, DISABLED), []
-        self.queue = (200, [])  # jobs/queue/list: the queued and running jobs of a script
-
-        class Handler(http.server.BaseHTTPRequestHandler):
-            def log_message(self, *args):
-                pass
-
-            def do_GET(self):
-                owner.requests.append((self.path, self.headers.get("Authorization")))
-                status, body = owner.queue if "/jobs/queue/list" in self.path else owner.answer
-                data = json.dumps(body).encode()
-                self.send_response(status)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(data)))
-                self.end_headers()
-                self.wfile.write(data)
-
-        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        import urllib.request
+        self._dir = tempfile.TemporaryDirectory()
+        super().__init__(Path(self._dir.name) / "windmill.json", schedule=(200, DISABLED))
+        self._saved = urllib.request._opener
+        urllib.request.install_opener(fake_windmill.opener(self.path))
 
     def close(self):
-        self.server.shutdown()
-        self.server.server_close()
-
+        import urllib.request
+        urllib.request.install_opener(self._saved)
+        self._dir.cleanup()
 
 def test_schedule_check():
     """A local apply asks Windmill live; it fails closed when it cannot tell."""
-    if os.environ.get("MERGE_GATE_NO_LOOPBACK") == "1":  # the merge gate's steps unit denies localhost (TASK-064)
-        print("SKIPPED test_schedule_check: no loopback in the merge gate's steps unit (CI runs it)")
-        return
     windmill = FakeWindmill()
-    base = {"WINDMILL_URL": windmill.url, "WINDMILL_TOKEN": "placeholder-windmill-token"}
+    base = {"WINDMILL_URL": "", "WINDMILL_TOKEN": "placeholder-windmill-token"}  # the production URL, answered by the fake
     try:
         def refusal(**env):
             values = {"PLANE_SYNC_RUNNER": "", "PLANE_SYNC_LOCAL": "", **base, **env}
@@ -566,8 +552,9 @@ def test_make_targets():
 
         def make(*args, environment=None):
             log.write_text("")
-            env = {"PATH": "/usr/bin:/bin", "HOME": directory, "PYTHONPATH": str(FAKE_SDK), "FAKE_PLANE_STORE": str(store),
-                   "PLANE_SYNC_HARNESS": "true", "WINDMILL_URL": windmill.url, "WINDMILL_TOKEN": "placeholder-windmill-token",
+            env = {"PATH": "/usr/bin:/bin", "HOME": directory, "PYTHONPATH": f"{ROOT / 'tests/fixtures/relay-override'}:{FAKE_SDK}",
+                   "FAKE_PLANE_STORE": str(store), "PLANE_SYNC_HARNESS": "true", **windmill.env,
+                   "WINDMILL_TOKEN": "placeholder-windmill-token",
                    **(environment or {})}
             result = subprocess.run(["make", "--no-print-directory", "-s", f"DOKU_SECRETS={secrets}", f"PLANE_SYNC_REPORT={report}",
                                      f"PLANE_SYNC_LOCK={lock}", "PLANE_SYNC_LOCK_WAIT=0", *args],

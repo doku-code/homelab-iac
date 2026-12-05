@@ -56,6 +56,7 @@ ps = load("plane_sync", ROOT / "scripts/plane-sync.py")
 import plane_api  # noqa: E402
 import plane_projects  # noqa: E402
 pd = ps.plane_description
+fw = load("fake_windmill", ROOT / "tests/fixtures/relay-override/fake_windmill.py")
 
 
 def fields_of(op: dict) -> dict:
@@ -346,6 +347,16 @@ def test_descriptions():
         [("TASK-904", "the description is not overwritten this run")], report["replaced_not_saved"]
     assert w.item("TASK-904")["description_html"] == "<p>An edit of 904</p>", "kept: its text is not saved"
     assert w.item("TASK-907").get("description_html") is None and [s["external_id"] for s in report["replaced_saved"]] == ["TASK-907"]
+    # Round f follow-up: the same refusal for the same text is known: reported apart, exit 0, the description still kept.
+    result, report = w.sync("--source-commit", sha_b, "--apply")
+    assert result.returncode == 0 and report["replaced_not_saved"] == [], report["replaced_not_saved"]
+    assert [e["external_id"] for e in report["replaced_not_saved_known"]] == ["TASK-904"] and "(1 known)" in result.stderr
+    assert w.item("TASK-904")["description_html"] == "<p>An edit of 904</p>"
+    assert "notice:TASK-904" in json.loads((w.state / "description-refused.json").read_text())
+    # Another text: a new pair, the run fails again.
+    w.edit(lambda s: s["items"]["TASK-904"].update(description_html="<p>A second edit of 904</p>"))
+    result, report = w.sync("--source-commit", sha_b, "--apply")
+    assert result.returncode == 1 and [e["external_id"] for e in report["replaced_not_saved"]] == ["TASK-904"]
     w.edit(lambda s: s.update(comment_trouble={}))
     result, report = w.sync("--source-commit", sha_b, "--apply")
     assert result.returncode == 0 and w.item("TASK-904").get("description_html") is None and report["replaced_not_saved"] == []
@@ -889,42 +900,11 @@ def migration_world():
     w.env["PLANE_PROJECTS_CONFIG"] = str(w.config)
     w.mapping = w.tmp / "migration.yaml"
     # Windmill as before the schedule is deployed: no schedule (404), an empty job queue
-    w.windmill = FakeWindmill()
-    w.env.update(WINDMILL_URL=w.windmill.url, WINDMILL_TOKEN="placeholder-windmill-token")
-    w.keep_windmill = weakref.finalize(w, w.windmill.close)
+    # Windmill as before the schedule is deployed (no schedule: 404, an empty job queue), answered without a socket
+    # by the test-only opener (tests/fixtures/relay-override/fake_windmill.py); WINDMILL_URL stays the production one.
+    w.windmill = fw.State(w.tmp / "windmill.json")
+    w.env.update(WINDMILL_TOKEN="placeholder-windmill-token", **w.windmill.env)
     return w
-
-
-class FakeWindmill:
-    """schedules/get answers `schedule` (404: not deployed), jobs/queue/list answers `queue`."""
-
-    def __init__(self):
-        import http.server
-        import threading
-        owner = self
-        self.schedule, self.queue, self.requests = (404, {"error": "not found"}), (200, []), []
-
-        class Handler(http.server.BaseHTTPRequestHandler):
-            def log_message(self, *args):
-                pass
-
-            def do_GET(self):
-                owner.requests.append(self.path)
-                status, body = owner.queue if "/jobs/queue/list" in self.path else owner.schedule
-                data = json.dumps(body).encode()
-                self.send_response(status)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(data)))
-                self.end_headers()
-                self.wfile.write(data)
-
-        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
-
-    def close(self):
-        self.server.shutdown()
-        self.server.server_close()
 
 
 def migrate(w, *args, env=None):
@@ -942,12 +922,9 @@ def copies(w, tid):
     return {i["project"]: i for k, i in w.plane()["items"].items() if k == tid or k.startswith(f"{tid}@") or i.get("external_id") == tid}
 
 
-def test_migration():
-    """The items created in the program project before the routing stay there (no duplicate) until `migrate` moves
-    them: create, copy what is Plane's, verify, map relations, link, retire; append-only mapping; finished items stay;
-    an assigned item or an undelivered message holds the item; every step resumes after a failure; a retired copy is
-    never duplicated (retired_here) and a route back reactivates it."""
-    w = migration_world()
+def migration_planned(w):
+    """The program project as people left it before the migration, and the migration's dry-run plan checked:
+    (the items before, the old copies of the items that move or are held)."""
     result, report = w.sync()
     assert result.returncode == 0, result.stderr
     assert {a["external_id"] for a in report["awaiting_migration"]} == {"TASK-904", "TASK-907", "TASK-908", "TASK-909",
@@ -984,6 +961,40 @@ def test_migration():
     assert {k["external_id"] for k in plan["kept_completed"]} == {"TASK-902", "TASK-906"}
     assert w.plane()["items"] == before and not w.mapping.exists(), "a plan writes nothing"
 
+    return before, old
+
+
+def test_fake_windmill_hook():
+    """The socket-free fake Windmill is test-only: no production script, Windmill script or Make target mentions
+    TEST_FAKE_WINDMILL; on the tests' PYTHONPATH the hook does nothing while the variable is unset; set, it answers
+    only https://windmill.doku-lab.net and refuses any other address without reaching the network."""
+    for path in [ROOT / "Makefile", *sorted((ROOT / "scripts").rglob("*")), *sorted((ROOT / "windmill").rglob("*"))]:
+        if path.is_file() and path.suffix != ".pyc":
+            assert "TEST_FAKE_WINDMILL" not in path.read_text(errors="replace"), path
+    probe = ("import urllib.request, urllib.error\n"
+             "print('installed' if urllib.request._opener is not None else 'not installed')\n"
+             "for url in ('https://example.invalid/x', 'http://127.0.0.1:9/x', 'https://windmill.doku-lab.net:8443/x'):\n"
+             "    try:\n"
+             "        urllib.request.urlopen(url, timeout=1)\n"
+             "    except urllib.error.URLError as error:\n"
+             "        print('refused' if 'answers only' in str(error.reason) else 'other', type(error).__name__)\n")
+    hook = {"PATH": os.environ["PATH"], "PYTHONPATH": str(ROOT / "tests/fixtures/relay-override")}
+    off = subprocess.run([sys.executable, "-c", "import urllib.request; print(urllib.request._opener)"],
+                         capture_output=True, text=True, env=hook)
+    assert off.returncode == 0 and off.stdout.strip() == "None", (off.stdout, off.stderr)
+    with tempfile.TemporaryDirectory() as directory:
+        state = fw.State(Path(directory) / "windmill.json")
+        on = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, env={**hook, **state.env})
+        assert on.returncode == 0 and on.stdout.split("\n")[:4] == ["installed", "refused URLError", "refused URLError",
+                                                                    "refused URLError"], (on.stdout, on.stderr)
+        assert state.requests == [], "a refused address is not logged as a Windmill request"
+
+
+def test_migration_plan():
+    """The migration's dry-run plan (moves, held, kept_completed; a plan writes nothing) and the apply's refusals
+    before any write (a queued or running reconciliation in Windmill, no WINDMILL_TOKEN)."""
+    w = migration_world()
+    before, _ = migration_planned(w)
     # The apply asks Windmill (once, at the start): a queued or running reconcile job, or no token, refuses; there
     # is no override (PLANE_SYNC_LOCAL=1 does not count for the migration).
     w.windmill.queue = (200, [{"id": "job-1", "running": True}])
@@ -992,6 +1003,28 @@ def test_migration():
     w.windmill.queue = (200, [])
     result, _ = migrate(w, "--apply", env={"WINDMILL_TOKEN": "", "PLANE_MIGRATE_NO_SCHEDULE": "1"})
     assert result.returncode == 1 and "no WINDMILL_TOKEN" in result.stderr and w.plane()["items"] == before
+    assert [r[0] for r in w.windmill.requests] == [
+        "/api/w/homelab/schedules/get/f/plane/reconcile_every_15min",
+        "/api/w/homelab/jobs/queue/list?script_path_exact=f/plane/reconcile"], "asked once, at the start of the apply"
+    assert w.windmill.requests[0][1] == "Bearer placeholder-windmill-token"
+    # Windmill that cannot be asked refuses too.
+    w.windmill.down = True
+    result, _ = migrate(w, "--apply")
+    assert result.returncode == 1 and "Windmill cannot be asked" in result.stderr and w.plane()["items"] == before
+
+
+def test_migration():
+    """The items created in the program project before the routing stay there (no duplicate) until `migrate` moves
+    them: create, copy what is Plane's, verify, map relations, link, retire; append-only mapping; finished items stay;
+    an assigned item or an undelivered message holds the item; every step resumes after a failure; a retired copy is
+    never duplicated (retired_here) and a route back reactivates it."""
+    w = migration_world()
+    before, old = migration_planned(w)
+    assert w.windmill.requests == [], "a plan does not ask Windmill"
+    w.windmill.queue = (200, [{"id": "job-1", "running": True}])
+    result, _ = migrate(w, "--apply")
+    assert result.returncode == 1 and "queued or running" in result.stderr and w.plane()["items"] == before
+    w.windmill.queue = (200, [])
     # A person's comment on TASK-904 that would be markup if it were not escaped (quoted in the history notice).
     w.edit(lambda s: s["items"]["TASK-904"]["comments"].append({"id": "c-esc", "actor": OPERATOR, "key": None, "at": "2026-12-04T00:58:00Z",
                                                                 "text": "<p>run &lt;script&gt;alert(1)&lt;/script&gt; now</p>"}))
@@ -1612,14 +1645,14 @@ def test_windmill():
     assert admin.VARIABLES["f/plane/api_key"][0] == "PLANE_API_KEY" and admin.VARIABLES["f/plane/api_key"][2] is False
 
 
-# The cases that need a local listener (the fake Windmill on 127.0.0.1, asked by the migration): skipped in the
-# merge gate's steps unit, which denies loopback (TASK-064); CI runs them.
-LOOPBACK = {"test_migration", "test_migration_relation_loss"}
+# The cases that need a local listener: none (the fake Windmill is a urllib opener, fake_windmill.py). The merge
+# gate's steps unit denies loopback (TASK-064); a case added here prints SKIPPED there and runs in CI.
+LOOPBACK: set[str] = set()
 
 
 def main():
     tests = (test_adapter, test_reconcile, test_descriptions, test_hold_and_notice, test_source_commit, test_export, test_projects_and_members, test_project_conflict, test_missing_project, test_foreign_project_everywhere,
-                 test_migration, test_migration_relation_loss, test_events, test_queue, test_board,
+                 test_fake_windmill_hook, test_migration_plan, test_migration, test_migration_relation_loss, test_events, test_queue, test_board,
              test_cycle, test_agent_worker, test_windmill)
     for test in tests:
         if test.__name__ in LOOPBACK and os.environ.get("MERGE_GATE_NO_LOOPBACK") == "1":
