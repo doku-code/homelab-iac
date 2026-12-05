@@ -52,6 +52,10 @@ gate_user=${MERGE_GATE_USER:-claude-gate}
 gate_group=${MERGE_GATE_GROUP:-claude-gate}
 gate_root=${MERGE_GATE_ROOT:-/srv/merge-gate}
 gate_runs=$gate_root/runs
+# The gate account's home in the password database. Tools that ask the database rather than $HOME (Ansible's
+# `echo ~user` for its temporary directory over the local connection) would write there, and it is read-only in the
+# unit: each run's own home directory is mounted over it for that unit.
+gate_home=$(getent passwd "$gate_user" | cut -d: -f6)
 gate_tools=${MERGE_GATE_TOOLS:-/opt/merge-gate-tools}
 gate_path=${MERGE_GATE_PATH:-/usr/bin:/bin}
 gate_python=${MERGE_GATE_PYTHON:-/usr/bin/python3}
@@ -338,11 +342,18 @@ run_unit() {  # run_unit <mode> <label> <code-dir>: unit_rc, unit_out (this run'
   # there. The mode and the gate are one letter each (c or s: checks, steps; t, m or c: the trusted checks, main's gate, the candidate's); the unit's
   # name and the log have them in full.
   run=$gate_runs/run.${sha:0:12}.${mode:0:1}${label:0:1}.$(date +%H%M%S).$$
-  sudo -n install -d -o "$gate_user" -g "$gate_group" -m 0700 -- "$run"
+  sudo -n install -d -o "$gate_user" -g "$gate_group" -m 0700 -- "$run" "$run/home"
   current_run=$run
   # The runs directory is setgid: whether install keeps that bit on the new directory depends on the tool (GNU keeps
   # it, uutils clears it). Either way the directory is the gate account's alone, with the gate's own group.
   expect_stat "$run" "$gate_user" "$gate_group" '2700|700' directory
+  expect_stat "$run/home" "$gate_user" "$gate_group" '2700|700' directory
+  local home_props=()
+  if [[ $gate_home =~ ^/[A-Za-z0-9/._-]+$ && -d $gate_home && ! -L $gate_home ]]; then
+    home_props=(-p BindPaths="$run/home:$gate_home")
+  else
+    echo "lead-integrate: NOTE the home of $gate_user ('$gate_home') is not an existing plain directory: nothing is mounted over it" | tee -a "$log"
+  fi
   unit=merge-gate-${sha:0:12}-$label-$mode-$$-$attempt
   local inaccessible net_props path
   read -r -a inaccessible <<<"${net[inaccessible]}"
@@ -368,7 +379,7 @@ run_unit() {  # run_unit <mode> <label> <code-dir>: unit_rc, unit_out (this run'
     -p User="$gate_user" -p Group="$gate_group"
     -p PrivateTmp=yes -p PrivateDevices=yes -p NoNewPrivileges=yes -p RestrictSUIDSGID=yes -p RemoveIPC=yes
     -p ProtectSystem=strict -p ProtectHome=yes -p ProtectProc=invisible -p ProcSubset=pid
-    "${net_props[@]}" -p ReadWritePaths="$run"
+    "${net_props[@]}" -p ReadWritePaths="$run" "${home_props[@]}"
     -p KillMode=control-group -p RuntimeMaxSec="$runtime_max" -p MemoryMax="$memory_max" -p TasksMax="$tasks_max"
     -p UMask=0077 -p WorkingDirectory="$run"
     -p Environment=PATH="$gate_path" -p Environment=HOME="$run/home" -p Environment=LANG=C.UTF-8

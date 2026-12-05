@@ -17,6 +17,7 @@ import ipaddress
 import json
 import os
 from pathlib import Path
+import pwd
 import re
 import shutil
 import struct
@@ -1364,6 +1365,9 @@ def drop_runs(tmp):
 def expected_unit_argv(env, run_dir, code_dir, base, sha, mode):
     """The exact systemd-run command line lead-integrate.sh must use (what sudo -n is given)."""
     user, group = env["MERGE_GATE_USER"], env["MERGE_GATE_GROUP"]
+    # The run's home is mounted over the account's home of the password database (where `echo ~user` points).
+    home = pwd.getpwnam(user).pw_dir
+    home_bind = ["-p", f"BindPaths={run_dir}/home:{home}"] if os.path.isdir(home) and not os.path.islink(home) else []
     return ["--wait", "--pipe", "--collect", "--quiet", "--expand-environment=no", None,  # --unit=<varies>
             "-p", f"User={user}", "-p", f"Group={group}",
             "-p", "PrivateTmp=yes", "-p", "PrivateDevices=yes", "-p", "NoNewPrivileges=yes", "-p", "RestrictSUIDSGID=yes",
@@ -1377,7 +1381,7 @@ def expected_unit_argv(env, run_dir, code_dir, base, sha, mode):
                "-p", f"BindReadOnlyPaths={code_dir}/net/resolv.conf:/etc/resolv.conf",
                "-p", f"BindReadOnlyPaths={code_dir}/net/hosts:/etc/hosts",
                "-p", f"Environment={M.NO_LOOPBACK_ENV}=1"]),
-            "-p", f"ReadWritePaths={run_dir}",
+            "-p", f"ReadWritePaths={run_dir}", *home_bind,
             "-p", "KillMode=control-group", "-p", "RuntimeMaxSec=2h", "-p", "MemoryMax=8G", "-p", "TasksMax=4096",
             "-p", "UMask=0077", "-p", f"WorkingDirectory={run_dir}",
             "-p", f"Environment=PATH={env['MERGE_GATE_PATH']}", "-p", f"Environment=HOME={run_dir}/home",
@@ -1412,7 +1416,7 @@ def check_unit_argv(tmp, env, base):
     assert not any("pkill" in line for line in sudo), "the unit's cgroup is killed, never pkill"
     assert not (tmp / "systemd-run.argv.stdin").exists(), (tmp / "systemd-run.argv.stdin").read_text()
     for run_dir in run_dirs:
-        assert f"-n install -d -o {env['MERGE_GATE_USER']} -g {env['MERGE_GATE_GROUP']} -m 0700 -- {run_dir}" in sudo, sudo
+        assert f"-n install -d -o {env['MERGE_GATE_USER']} -g {env['MERGE_GATE_GROUP']} -m 0700 -- {run_dir} {run_dir}/home" in sudo, sudo
         assert f"-n rm -rf --one-file-system -- {run_dir}" in sudo, "every run directory is removed after its run"
     return run_dirs
 
