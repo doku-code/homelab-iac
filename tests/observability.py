@@ -9,6 +9,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -35,6 +36,16 @@ UNREACHABLE = re.compile(r"no such host|dial tcp|connection refused|i/o timeout|
                          r"temporary failure in name resolution|TLS handshake timeout|could not find protocol handler", re.I)
 
 
+def internet_reachable():
+    """Whether this machine reaches the Internet at all. A download error where it does (a wrong repository name, say)
+    is a real failure, not a SKIPPED: only an environment without a way out (the merge gate's steps unit) skips."""
+    try:
+        socket.create_connection(("github.com", 443), timeout=5).close()
+        return True
+    except OSError:
+        return False
+
+
 class ChartsUnavailable(Exception):
     """helm is not installed, or the pinned chart cannot be downloaded: the checks from the first rendering on are skipped."""
 
@@ -46,7 +57,7 @@ def render(release, chart, repo_var, version_var, values):
         raise ChartsUnavailable("helm is not installed")
     result = subprocess.run(["helm", "template", release, chart, "--repo", make_var(repo_var), "--version", version,
                              "--namespace", "monitoring", "-f", str(OBS / values)], capture_output=True, text=True)
-    if result.returncode != 0 and UNREACHABLE.search(result.stderr):
+    if result.returncode != 0 and UNREACHABLE.search(result.stderr) and not internet_reachable():
         raise ChartsUnavailable(f"the chart could not be downloaded: {result.stderr.strip()[-160:]}")
     assert result.returncode == 0, result.stderr
     return [d for d in yaml.safe_load_all(result.stdout) if d], result.stdout
@@ -237,6 +248,12 @@ def resolver_probe():
     # Distinct series: the web probes carry instance="prometheus.exporter.blackbox.web", the resolver probe the host's name.
     assert 'instance="prometheus.exporter.blackbox.web"' in services["expr"] and "internal-name" not in services["expr"]
     assert (ROOT / "docs/guides/name-resolution-on-guests.md").is_file()
+    # Alertmanager keeps reaching Discord with both DNS guests down (ADR-026): its own list, public entry last, and a
+    # resolver timeout above Docker's 4 s per upstream times the two internal ones.
+    alertmanager = yaml.safe_load(render_vm("compose.yml.j2"))["services"]["alertmanager"]
+    assert alertmanager["dns"] == ["192.168.0.70", "192.168.0.71", "9.9.9.9"] and alertmanager["dns_opt"] == ["timeout:10"]
+    others = yaml.safe_load(render_vm("compose.yml.j2"))["services"]
+    assert [name for name, service in others.items() if "dns" in service] == ["alertmanager"], "nothing else gets a public resolver"
 
 
 def main():
