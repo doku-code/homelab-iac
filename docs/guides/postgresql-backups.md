@@ -136,12 +136,33 @@ newest value of the three members (a failover changes nothing):
 | `PostgreSQLBackupRepositoryUnreadable` | no member can read the repository for an hour (Garage, key, passphrase) |
 | `PostgreSQLWALArchiveFailing` (critical) | the primary's last archive attempt failed, for 15 minutes |
 | `PostgreSQLWALArchiveStale` | nothing archived for two hours |
+| `PostgreSQLWALDropped` (critical) | the repository's newest segment lags behind what PostgreSQL counts as archived, or such a gap was seen and no backup has started since (see below) |
+| `PostgreSQLWALArchiveRetrying` | any failed archive attempt in six hours, even one that later succeeded |
 | `PostgreSQLBackupUnobserved` | no member reports for an hour (timer, Alloy, the textfile collector) |
 
 A failed run is a log alert (`services/observability/log-alerts.yml`, Loki's ruler): `PostgreSQLBackupFailed` on
 `pgbackrest-run: backup FAILED: <reason>` (printed for every failure, an unexpected error too) or systemd's
 `pgbackrest-backup@….service: Failed with result` (a run killed by its timeout). Detail: `journalctl -u
 'pgbackrest-backup@*'` and `/var/log/pgbackrest/` on the primary.
+
+### Dropped WAL
+
+The archive queue is bounded on purpose (`archive-push-queue-max` 4 GiB): the shared cluster's disk and its commits come
+before the point-in-time chain. Past the bound pgBackRest **tells PostgreSQL the WAL was archived and drops it**, the
+whole queue at once in asynchronous mode, with only a warning in the PostgreSQL log, which Alloy does not ship
+([reference](../reference/external/pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro.md)). PostgreSQL's
+archiver then looks healthy and `PostgreSQLWALArchiveFailing` resolves exactly when the chain breaks. So the metrics
+script compares, on the primary, `pg_stat_archiver.last_archived_wal` (read first) with the repository's newest segment
+(`info`'s `archive[].max`, read second; `archive-push` reports success only once the segment is stored): a positive
+difference is dropped WAL. It records the moment in `wal-gap.json` beside the metrics and keeps
+`pgbackrest_archive_gap_timestamp_seconds` until a backup that started after it completes, because the repository
+catches up again once the queue drains while the gap stays.
+
+When `PostgreSQLWALDropped` fires: repair the cause (Garage, the edge pair, the key, the quota: `PostgreSQLWALArchiveRetrying`
+and `/var/log/pgbackrest/doku-pg-archive-push-async.log` on the primary say which), then **take a full backup at once**
+(`make postgresql-backup-now POSTGRESQL_BACKUP_NOW_APPROVED=yes POSTGRESQL_BACKUP_TYPE=full`). Until it completes,
+recovery is possible to the end of an existing backup, not to a point between them past the gap. The record is on the
+member that was primary when it was seen; after a failover the new primary starts without it.
 
 ## Restore drill
 
@@ -190,8 +211,8 @@ version must support the new major version before the upgrade.
   has delete rights: a compromised member can remove the repository. PBS's images of the members and a second
   repository are the defences.
 - **Garage down** stops backups and WAL archiving; PostgreSQL keeps running. WAL waits in the spool up to 4 GiB, then
-  is dropped (the point-in-time chain has a gap until the next full backup); `PostgreSQLWALArchiveFailing` fires within
-  15 minutes.
+  is dropped (the point-in-time chain has a gap until the next backup); `PostgreSQLWALArchiveFailing` fires within
+  15 minutes, `PostgreSQLWALDropped` when the drop happens ("Dropped WAL" above).
 
 ## Live checklist (the lead)
 

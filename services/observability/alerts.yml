@@ -349,6 +349,21 @@ groups:
         for: 15m
         labels: {severity: critical}
         annotations: {summary: "The primary of doku-pg fails to archive WAL to Garage: point-in-time recovery stops at the last archived segment, and pg_wal grows"}
+      # Past archive-push-queue-max pgBackRest tells PostgreSQL the WAL was archived and drops it (pg_stat_archiver
+      # advances, WALArchiveFailing resolves): the repository then lags behind what PostgreSQL counts as archived, and
+      # the gap stays recorded until a backup that started after it completes. Point-in-time recovery is possible only
+      # to backups, not between them, until then (guide: "Dropped WAL").
+      - alert: PostgreSQLWALDropped
+        expr: 'max(pgbackrest_archive_repository_behind_segments{job="node"}) > 0 or max(pgbackrest_archive_gap_timestamp_seconds{job="node"}) > 0'
+        for: 10m
+        labels: {severity: critical}
+        annotations: {summary: "pgBackRest dropped WAL of doku-pg (archive queue full): no point-in-time recovery across the gap; repair the cause and take a full backup at once (make postgresql-backup-now POSTGRESQL_BACKUP_TYPE=full)"}
+      # Failures that later succeed: the archive queue grows meanwhile, on its way to the drop above.
+      - alert: PostgreSQLWALArchiveRetrying
+        expr: 'max(increase(pgbackrest_archive_failed_count{job="node"}[6h])) > 0'
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "The primary of doku-pg failed {{ $value }} WAL archive attempts in 6 hours (/var/log/pgbackrest on the primary)"}
       # archive_timeout ends a segment every 15 minutes while anything is written; two hours of nothing archived is
       # an archiver that stopped, not a quiet database.
       - alert: PostgreSQLWALArchiveStale

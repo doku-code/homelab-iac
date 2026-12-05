@@ -156,7 +156,7 @@ def drill_expect(config, target_text="", runner=run):
             "target": target_text}
 
 
-def render_metrics(info, archiver, now):
+def render_metrics(info, archiver, now, gap=None):
     """node_exporter text from `pgbackrest info --output=json` (a list of stanzas) and pg_stat_archiver."""
     lines = []
 
@@ -189,14 +189,79 @@ def render_metrics(info, archiver, now):
                [({**labels, "type": kind}, int((value["info"].get("repository") or {}).get("delta", 0)))
                 for kind, value in sorted(last.items())])
     if archiver is not None:
-        archived, failed, failed_count = archiver
         metric("pgbackrest_archive_last_archived_timestamp_seconds", "gauge", "Last WAL segment archived (primary only).",
-               [({}, archived or 0)])
+               [({}, archiver["archived"] or 0)])
         metric("pgbackrest_archive_last_failed_timestamp_seconds", "gauge", "Last failed WAL archive attempt (primary only).",
-               [({}, failed or 0)])
+               [({}, archiver["failed"] or 0)])
         metric("pgbackrest_archive_failed_count", "counter", "Failed WAL archive attempts since the statistics reset.",
-               [({}, failed_count)])
+               [({}, archiver["failed_count"])])
+        behind = segments_behind(info, archiver)
+        if behind is not None:
+            metric("pgbackrest_archive_repository_behind_segments", "gauge",
+                   "Segments PostgreSQL counts as archived that the repository does not hold (dropped WAL; primary only).",
+                   [({}, behind)])
+    if gap is not None:
+        metric("pgbackrest_archive_gap_timestamp_seconds", "gauge",
+               "When dropped WAL was detected; written until a backup started after it completes (primary only).",
+               [({}, int(gap["detected"]))])
     return "\n".join(lines) + "\n"
+
+
+SEGMENT = re.compile(r"[0-9A-F]{24}")
+
+
+def segment_number(name, segment_size):
+    """A WAL segment's position, without its timeline: log id times segments per log id, plus the segment."""
+    if not name or not SEGMENT.fullmatch(name) or not segment_size:
+        return None
+    return int(name[8:16], 16) * (0x100000000 // segment_size) + int(name[16:24], 16)
+
+
+def repository_newest_segment(info):
+    """The newest WAL segment in the repository for the current database (the archive entry of the highest id)."""
+    archives = [a for stanza in info or [] for a in stanza.get("archive") or [] if a.get("max")]
+    if not archives:
+        return None
+    return max(archives, key=lambda a: ((a.get("database") or {}).get("id", 0), a["max"]))["max"]
+
+
+def segments_behind(info, archiver):
+    """How far the repository's newest segment lags behind the one PostgreSQL last counted as archived. pg_stat_archiver
+    is read before pgbackrest info, and archive-push reports success only once the segment is in the repository, so
+    a positive value means pgBackRest reported segments as archived without pushing them: archive-push-queue-max was
+    exceeded and the queue dropped. None when either side is unknown."""
+    if info is None or archiver is None:
+        return None
+    pushed = segment_number(archiver.get("last_wal"), archiver.get("segment_size"))
+    held = segment_number(repository_newest_segment(info), archiver.get("segment_size"))
+    if pushed is None or held is None:
+        return None
+    return max(pushed - held, 0)
+
+
+def update_gap(path, info, archiver, now):
+    """The gap stays known after the queue drains and the repository catches up again: point-in-time recovery across
+    it is impossible until a backup that started after it completes. Kept in a small file next to the metrics."""
+    gap = None
+    try:
+        with open(path) as handle:
+            gap = json.load(handle)
+    except (OSError, ValueError):
+        gap = None
+    behind = segments_behind(info, archiver)
+    if behind and gap is None:
+        gap = {"detected": int(now), "segment": archiver.get("last_wal")}
+    if gap is not None and info is not None:
+        backups = [b for stanza in info for b in stanza.get("backup") or [] if not b.get("error")]
+        if not behind and any(int(b["timestamp"]["start"]) > gap["detected"] for b in backups):
+            gap = None
+    if gap is None:
+        if os.path.exists(path):
+            os.remove(path)
+    else:
+        with open(path, "w") as handle:
+            json.dump(gap, handle)
+    return gap
 
 
 def read_archiver(runner=run):
@@ -210,19 +275,25 @@ def read_archiver(runner=run):
             "", "/bin/true", "(disabled)"):
         return None
     row = psql("SELECT coalesce(extract(epoch FROM last_archived_time)::bigint, 0), "
-               "coalesce(extract(epoch FROM last_failed_time)::bigint, 0), failed_count FROM pg_stat_archiver", runner=runner)
-    archived, failed, count = (int(v) for v in row.split("|"))
-    return archived, failed, count
+               "coalesce(extract(epoch FROM last_failed_time)::bigint, 0), failed_count, coalesce(last_archived_wal, ''), "
+               "(SELECT setting FROM pg_settings WHERE name = 'wal_segment_size') FROM pg_stat_archiver", runner=runner)
+    archived, failed, count, last_wal, segment_size = row.split("|")
+    return {"archived": int(archived), "failed": int(failed), "failed_count": int(count), "last_wal": last_wal,
+            "segment_size": int(segment_size)}
 
 
 def metrics(config, runner=run, now=None):
-    info, result = read_info(config, runner)
+    # PostgreSQL's view first, the repository second: a segment PostgreSQL counts as archived is then in the
+    # repository unless pgBackRest dropped it (segments_behind).
     try:
         archiver = read_archiver(runner)
     except Failure:
         archiver = None
-    text = render_metrics(info, archiver, now if now is not None else time.time())
+    info, result = read_info(config, runner)
+    now = now if now is not None else time.time()
     directory = config["metrics_directory"]
+    gap = update_gap(os.path.join(directory, "wal-gap.json"), info, archiver, now) if archiver is not None else None
+    text = render_metrics(info, archiver, now, gap)
     with tempfile.NamedTemporaryFile("w", dir=directory, prefix=".pgbackrest-", suffix=".tmp", delete=False) as handle:
         handle.write(text)
     os.chmod(handle.name, 0o644)

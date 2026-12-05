@@ -98,7 +98,7 @@ sudo -u postgres pgbackrest --stanza=doku-pg --set=<label> --type=immediate --ta
 | `repo1-bundle`, `repo1-block` | `y` | block incremental needs bundling first [verified: configuration.html] |
 | `backup-standby` | `n` | `y`/`prefer` need "both the primary and standby hosts be configured", i.e. pgBackRest's SSH or TLS protocol between members: a new network path, not built [verified: configuration.html] |
 | `process-max`, `start-fast`, `compress-type`/`-level` | `1`, `n`, `zst`/`3` | load spread on the primary [verified: configuration.html] |
-| `archive-async`, `spool-path`, `archive-push-queue-max` | `y`, `/var/spool/pgbackrest`, `4GiB` | beyond the queue size pgBackRest drops WAL instead of filling pg_wal [verified: configuration.html] |
+| `archive-async`, `spool-path`, `archive-push-queue-max` | `y`, `/var/spool/pgbackrest`, `4GiB` | past the limit pgBackRest "will notify PostgreSQL that the WAL was successfully archived, then DROP IT", with "a warning … to the PostgreSQL log"; "in asynchronous mode the entire queue will be dropped", the limit checked only at the start of each async run; "PITR will not be possible past that point. A new backup will be required". The async process writes an `.ok` status file carrying the warning `dropped WAL file '<segment>' because archive queue exceeded <size>`, which `archive-push` reads as success. [verified: source 2.60.1 `doc/xml/reference.xml`, `src/command/archive/push/push.c`, `src/command/archive/common.c`] |
 
 ## Garage v2.6.0 against what pgBackRest calls
 

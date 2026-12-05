@@ -164,6 +164,7 @@ class FakeCommands:
         self.calls, self.archive_mode, self.backup_rc, self.recovery = [], archive_mode, backup_rc, recovery
         self.info, self.marker_exists, self.markers = info, marker_exists, list(markers)  # (id, taken_at epoch, nonce)
         self.archive_command = "pgbackrest --stanza=doku-pg archive-push %p"
+        self.last_wal = "000000010000000A000000F0"
 
     def select_marker(self, sql):
         """The drill's marker query against the rows in self.markers."""
@@ -196,7 +197,7 @@ class FakeCommands:
             elif sql.startswith("SELECT id || ':' || nonce FROM marker"):
                 out = self.select_marker(sql)
             elif "pg_stat_archiver" in sql:
-                out = "1765000000|1764990000|3"
+                out = f"1765000000|1764990000|3|{self.last_wal}|16777216"
         elif argv[0] == "pgbackrest" and argv[-1] == "backup":
             rc = self.backup_rc
         elif argv[0] == "pgbackrest" and argv[-1] == "info":
@@ -219,7 +220,9 @@ class Answer:
 
 
 run_module = script()
-INFO = [{"name": "doku-pg", "status": {"code": 0, "message": "ok"}, "backup": [
+INFO = [{"name": "doku-pg", "status": {"code": 0, "message": "ok"}, "archive": [
+    {"id": "18-1", "database": {"id": 1, "repo-key": 1}, "min": "000000010000000A00000001", "max": "000000010000000A000000F0"}],
+    "backup": [
     {"label": "20261206-041500F", "type": "full", "timestamp": {"start": 1765000000, "stop": 1765000600},
      "info": {"size": 2_000_000_000, "repository": {"size": 400_000_000, "delta": 400_000_000}}},
     {"label": "20261207-041500F_20261207-041500D", "type": "diff", "timestamp": {"start": 1765086900, "stop": 1765087000},
@@ -296,7 +299,11 @@ def test_script():
             run_module.settings, run_module.backup, run_module.run = saved
 
     # Metrics: the newest good backup of each type; a backup with errors does not count.
-    text = run_module.render_metrics(INFO, (1765000000, 1764990000, 3), 1765090000)
+    archiver = run_module.read_archiver(FakeCommands())
+    assert archiver == {"archived": 1765000000, "failed": 1764990000, "failed_count": 3, "last_wal": "000000010000000A000000F0",
+                        "segment_size": 16777216}, archiver
+    text = run_module.render_metrics(INFO, archiver, 1765090000, {"detected": 1765080000})
+    assert "pgbackrest_archive_repository_behind_segments 0" in text and "pgbackrest_archive_gap_timestamp_seconds 1765080000" in text
     assert 'pgbackrest_backup_last_completed_timestamp_seconds{stanza="doku-pg",type="diff"} 1765087000' in text
     assert 'pgbackrest_backup_last_completed_timestamp_seconds{stanza="doku-pg",type="full"} 1765000600' in text
     assert 'pgbackrest_backup_count{stanza="doku-pg"} 2' in text and 'pgbackrest_stanza_status_code{stanza="doku-pg"} 0' in text
@@ -305,7 +312,7 @@ def test_script():
     standby_text = run_module.render_metrics(None, None, 1765090000)
     assert "pgbackrest_info_success 0" in standby_text and "pgbackrest_archive_" not in standby_text
     assert run_module.read_archiver(FakeCommands(recovery="t")) is None
-    assert run_module.read_archiver(FakeCommands()) == (1765000000, 1764990000, 3)
+    test_dropped_wal(archiver)
     # No archiver series unless archiving is in effect: switch set but not yet restarted (mode off), "retiring"
     # (/bin/true, mode still on until the restart), a rollback to "off" (mode off, or on with an empty command).
     for mode, command in (("off", "pgbackrest --stanza=doku-pg archive-push %p"), ("on", "/bin/true"), ("off", "(disabled)"),
@@ -317,6 +324,48 @@ def test_script():
     for line in text.splitlines():
         assert line.startswith("#") or re.fullmatch(r'[a-z_]+(\{[a-z_]+="[^"]*"(,[a-z_]+="[^"]*")*\})? -?\d+', line), line
     return text
+
+
+def test_dropped_wal(archiver):
+    """pgBackRest past archive-push-queue-max reports WAL as archived and drops it: the repository's newest segment lags
+    behind PostgreSQL's last archived one. The record of the gap outlives the catch-up until a later backup completes."""
+    number = run_module.segment_number
+    assert number("000000010000000A000000F0", 16777216) == 0xA * 256 + 0xF0
+    assert number("000000020000000A000000F0", 16777216) == number("000000010000000A000000F0", 16777216), "timeline ignored"
+    assert number("00000002.history", 16777216) is None and number("000000010000000A000000F0.00000028.backup", 16777216) is None
+    assert run_module.segments_behind(INFO, archiver) == 0
+    dropped = {**archiver, "last_wal": "000000010000000B00000010"}
+    assert run_module.segments_behind(INFO, dropped) == 0x20, "0x0A F0 to 0x0B 10: 32 segments"
+    # The repository ahead (look-ahead of the asynchronous push) is no gap; unknown sides give no series.
+    assert run_module.segments_behind(INFO, {**archiver, "last_wal": "000000010000000A000000E0"}) == 0
+    assert run_module.segments_behind(None, archiver) is None
+    assert run_module.segments_behind(INFO, {**archiver, "last_wal": ""}) is None
+    # After a major upgrade the current database's archive (the highest id) counts, not the old one.
+    upgraded = [{**INFO[0], "archive": INFO[0]["archive"] + [
+        {"id": "19-2", "database": {"id": 2}, "min": "000000010000000100000001", "max": "000000010000000100000002"}]}]
+    assert run_module.repository_newest_segment(upgraded) == "000000010000000100000002"
+
+    with tempfile.TemporaryDirectory() as directory:
+        path = os.path.join(directory, "wal-gap.json")
+        assert run_module.update_gap(path, INFO, archiver, 1765100000) is None and not os.path.exists(path)
+        gap = run_module.update_gap(path, INFO, dropped, 1765100000)
+        assert gap["detected"] == 1765100000 and gap["segment"] == "000000010000000B00000010"
+        # The queue drained, the repository caught up: the gap is still there; no backup started after it.
+        assert run_module.update_gap(path, INFO, archiver, 1765110000)["detected"] == 1765100000
+        assert run_module.update_gap(path, None, None, 1765110000)["detected"] == 1765100000, "unreadable: kept"
+        later = [{**INFO[0], "backup": INFO[0]["backup"] + [
+            {"label": "F", "type": "full", "timestamp": {"start": 1765100500, "stop": 1765101000}, "info": {}}]}]
+        assert run_module.update_gap(path, later, archiver, 1765120000) is None and not os.path.exists(path)
+        # The metrics run: the archiver read before info, the gap rendered.
+        fake = FakeCommands(info=INFO)
+        fake.last_wal = "000000010000000B00000010"
+        with redirect_stdout(io.StringIO()):
+            assert run_module.metrics({"stanza": "doku-pg", "metrics_directory": directory}, runner=fake, now=1765130000) == 0
+        order = [c[-1] for c in fake.calls]
+        assert order.index("info") > max(i for i, c in enumerate(order) if "pg_stat_archiver" in c)
+        prom = (Path(directory) / "pgbackrest.prom").read_text()
+        assert "pgbackrest_archive_repository_behind_segments 32" in prom
+        assert "pgbackrest_archive_gap_timestamp_seconds 1765130000" in prom
 
 
 def test_drill_expect():
@@ -392,7 +441,12 @@ def log_alert_pattern():
 def test_alerts(metrics_text):
     rules = {r["alert"]: r for g in load_yaml("services/observability/alerts.yml")["groups"] if g["name"] == "postgresql-backups" for r in g["rules"]}
     assert set(rules) == {"PostgreSQLBackupTooOld", "PostgreSQLBackupNeverCompleted", "PostgreSQLBackupRepositoryUnreadable",
-                          "PostgreSQLWALArchiveFailing", "PostgreSQLWALArchiveStale", "PostgreSQLBackupUnobserved"}, sorted(rules)
+                          "PostgreSQLWALArchiveFailing", "PostgreSQLWALArchiveStale", "PostgreSQLBackupUnobserved",
+                          "PostgreSQLWALDropped", "PostgreSQLWALArchiveRetrying"}, sorted(rules)
+    assert rules["PostgreSQLWALDropped"]["labels"]["severity"] == "critical"
+    dropped = rules["PostgreSQLWALDropped"]["expr"]
+    assert "pgbackrest_archive_repository_behind_segments" in dropped and "pgbackrest_archive_gap_timestamp_seconds" in dropped
+    assert "increase(pgbackrest_archive_failed_count" in rules["PostgreSQLWALArchiveRetrying"]["expr"]
     produced = set(re.findall(r"^(pgbackrest_[a-z_]+)", metrics_text, re.M))
     for name, rule in rules.items():
         assert rule["for"] and rule["labels"]["severity"] in ("warning", "critical") and rule["annotations"]["summary"]

@@ -27,8 +27,9 @@ pgbackrest_full_weekday: 7 # ISO weekday of the full backup (7 = Sunday); the ot
 pgbackrest_schedule: "*-*-* 04:15:00" # after PBS's 01:30 and 03:00 jobs, which also read these VMs' disks
 
 # WAL is pushed asynchronously through a local spool. If Garage is unreachable the queue grows to this size; beyond
-# it pgBackRest drops WAL (and says so in its log) rather than fill the data disk and stop the database: the point-in-
-# time chain then has a gap until the next full backup, and PostgreSQLWALArchiveFailing has fired long before.
+# it pgBackRest reports the WAL as archived and drops it (a warning in the PostgreSQL log only) rather than fill the data
+# disk and stop the database: the point-in-time chain then has a gap until the next backup. PostgreSQLWALDropped
+# (critical) fires on it, PostgreSQLWALArchiveFailing and -Retrying long before (guide: "Dropped WAL").
 pgbackrest_archive_push_queue_max: 4GiB
 
 # The metrics the members' Alloy agents read with node_exporter's textfile collector (alloy_agent_textfile_directory).
