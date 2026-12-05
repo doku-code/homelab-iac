@@ -22,7 +22,10 @@ STAGES = ("planned", "implementation", "review", "ci", "publication", "consumer-
 CI_STATES = ("none", "pending", "passed", "failed")
 OPEN = ("planned", "in-progress", "blocked")
 KEYS = ("repo", "stage", "agent", "workspace", "branch", "pr", "ci", "artifacts", "blockers",
-        "authorization", "workstream")
+        "authorization", "workstream", "level")
+# Optional program.level: `program` keeps a task in the program project (Program Management) whatever its
+# repositories (milestone coordination, decisions); `repository` is the default (docs/guides/plane.md "Routing").
+LEVELS = ("program", "repository")
 # Optional program.workstream: one of these names, exactly (the child labels of Plane's `workstream` label group,
 # docs/guides/plane.md). A task without one is not yet triaged.
 WORKSTREAMS = ("Infrastructure", "Automation SDK", "Engineering Platform", "Operational Workflows", "Observability",
@@ -66,6 +69,8 @@ def problems(task: dict) -> list[str]:
         out.append(f"{tid}: program.ci must start with one of {list(CI_STATES)}")
     if "workstream" in prog and prog["workstream"] not in WORKSTREAMS:
         out.append(f"{tid}: program.workstream {prog['workstream']!r} not in {list(WORKSTREAMS)}")
+    if "level" in prog and prog["level"] not in LEVELS:
+        out.append(f"{tid}: program.level {prog['level']!r} not in {list(LEVELS)}")
     for key in ("artifacts", "blockers"):
         if not isinstance(prog.get(key, []), list):
             out.append(f"{tid}: program.{key} must be a list")

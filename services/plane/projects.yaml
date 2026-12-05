@@ -1,13 +1,14 @@
-# Plane projects of the DokuLab program (TASK-056, ADR-022, docs/guides/plane.md "Projects"). Not applied by
-# Argo CD (the kustomization lists its resources): read by scripts/plane_projects.py for the reconciliation
-# (plane-sync.py), promotion and the worker broker (plane-task.py). Validated by tests/plane-broker.py.
+# Plane projects of the DokuLab program (TASK-056, ADR-022, docs/guides/plane.md "Projects" and "Routing"). Not
+# applied by Argo CD (the kustomization lists its resources): read by scripts/plane_projects.py for the
+# reconciliation (plane-sync.py), the migration, promotion, the board and the worker broker (plane-task.py).
+# Validated by tests/plane-broker.py; tests/plane-sync.py checks that every repository of the registry
+# (docs/architecture/dokulab-program.md "Registry") that exists has its project here.
 #
-# One workspace; a project only where the work justifies a board. The program project is the existing HOMEL,
-# renamed "Program Management" and kept (no item is recreated or moved; the identifier stays HOMEL because
-# Plane CE cannot change it without the sequence ids). Repository projects are created by the lead in the UI
-# with the identifiers below; the smaller SDK repositories share one project with a module each until their
-# volume justifies their own. Domain projects (Engineering Platform, Observability, Security and Recovery)
-# stay workstream labels until real items need a board.
+# One workspace. The program project is the existing HOMEL, renamed "Program Management" (the identifier stays HOMEL:
+# Plane CE cannot change it without the sequence ids); it keeps the program-level items. Every participating
+# repository has a project of its own: the reconciliation creates a configured project that does not exist (public
+# API, with the nine states and the owned label groups) and adds the `members` below. Domain projects
+# (Engineering Platform, Observability, Security and Recovery) stay workstream labels.
 program: HOMEL
 projects:
   HOMEL:
@@ -16,25 +17,42 @@ projects:
   IAC:
     name: homelab-iac
     kind: repository
-  PSDK:
-    name: doku-plane-sdk
+  SSDK:
+    name: doku-secrets-sdk
     kind: repository
   NSDK:
     name: doku-netbox-sdk
     kind: repository
-  ASDK:
-    name: Automation SDKs
+  PSDK:
+    name: doku-plane-sdk
     kind: repository
-# Repository → project (and module, where several repositories share a project).
+  TOFU:
+    name: doku-tofu-modules
+    kind: repository
+  ANSB:
+    name: doku-ansible-collection
+    kind: repository
+  RENO:
+    name: renovate-config
+    kind: repository
+# Repository → its project and its Forgejo path (owner/name: the links of the generated pages). A new repository
+# gets a line here and a project above in the change that registers it (docs/architecture/dokulab-program.md
+# "Repository conventions").
 repositories:
-  homelab-iac: {project: IAC}
-  doku-plane-sdk: {project: PSDK}
-  doku-netbox-sdk: {project: NSDK}
-  doku-secrets-sdk: {project: ASDK, module: doku-secrets-sdk}
-  doku-tofu-modules: {project: ASDK, module: doku-tofu-modules}
-  doku-ansible-collection: {project: ASDK, module: doku-ansible-collection}
+  homelab-iac: {project: IAC, forgejo: Homelab/homelab-iac}
+  doku-secrets-sdk: {project: SSDK, forgejo: doku-automation/doku-secrets-sdk}
+  doku-netbox-sdk: {project: NSDK, forgejo: doku-automation/doku-netbox-sdk}
+  doku-plane-sdk: {project: PSDK, forgejo: doku-automation/doku-plane-sdk}
+  doku-tofu-modules: {project: TOFU, forgejo: doku-automation/doku-tofu-modules}
+  doku-ansible-collection: {project: ANSB, forgejo: doku-automation/doku-ansible-collection}
+  renovate-config: {project: RENO, forgejo: doku-platform/renovate-config}
 # Where a worker may file a discovery (`report create --project P`); never the program project.
-worker_projects: [IAC, PSDK, NSDK, ASDK]
+worker_projects: [IAC, SSDK, NSDK, PSDK, TOFU, ANSB, RENO]
+# The trusted authors (roles of trusted_authors) the reconciliation makes members of every project, as project
+# admins. On a project it creates, the automation account is admin as its creator and the operator as its project
+# lead; on an existing project it adds a missing one through the members endpoint, which needs the automation
+# account to be a project admin there (otherwise the report lists the member for the lead to add in the UI).
+members: [operator, automation]
 # Trusted authors, pinned by Plane user id (a display name can be changed by its owner; an id cannot): their
 # comments on a worker's assigned item are instructions to that worker, and their `message` comments answer a
 # Blocked item on the board. A relayed worker comment never is, whoever posted it (docs/guides/plane.md
@@ -44,3 +62,9 @@ worker_projects: [IAC, PSDK, NSDK, ASDK]
 trusted_authors:
   operator: 6f4dc0f3-97fc-4c7e-9187-c14a013e566a   # the operator's Plane account
   automation: 1d13ce47-f4b7-44e0-96dd-1e76893d8707   # dokulab-automation, enrolled 2026-12-04
+# Work-item content (TASK-087, docs/guides/plane.md "Work-item content"): the base URLs of the links a description
+# carries. forgejo: the repository (the source link at the commit the content was rendered from); wiki: the Wiki.js
+# portal (scripts/wiki-export.py's page_path rule); a description never depends on the wiki being up.
+content:
+  forgejo: https://git.doku-lab.net/Homelab/homelab-iac
+  wiki: https://wiki.doku-lab.net

@@ -347,6 +347,10 @@ jobs:
       - name: Test the Plane worker broker, promotion and worker interface offline
         run: .venv/bin/python tests/plane-broker.py
 
+      # The ten scheduling views, the generated pages, and the optional web-session module against a fake web API.
+      - name: Test the Plane views, pages and web-session module offline
+        run: .venv/bin/python tests/plane-views.py
+
       # plane_api.py and plane_broker.py against the pinned doku-plane release (--require-hashes, anonymous read of the
       # DokuLab index) and the SDK's fake Plane from the pinned sdist (hash checked); loopback only, no credential.
       - name: Contract test of the Plane adapter against the pinned doku-plane release

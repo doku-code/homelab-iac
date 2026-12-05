@@ -6,10 +6,10 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-04
-updated: 2026-12-04
+updated: 2026-12-05
 tags: [guide, plane, k3s, argocd]
 topics: [plane, project-management, program-sync, orchestration, reconciliation, worker-broker, promotion, windmill, postgresql, minio, rabbitmq, valkey, backup, authentik]
-source_paths: [services/plane, services/plane/projects.yaml, services/plane/broker, scripts/plane-sync.py, scripts/plane_api.py, scripts/plane_projects.py, scripts/plane_broker.py, scripts/plane-board.py, scripts/plane-task.py, scripts/agent-worker.sh, windmill/f/plane, tests/plane-sync.py, tests/plane-orchestration.py, tests/plane-broker.py, services/plane/access.yaml, services/plane/redirects.yaml, services/plane/patches/signup.yaml, services/argocd/apps/plane.yaml, ansible/vars/postgresql-apps.yml, ansible/vars/dns.yml, tests/plane.py]
+source_paths: [services/plane, services/plane/projects.yaml, services/plane/migration.yaml, scripts/plane_web.py, services/plane/broker, scripts/plane-sync.py, scripts/plane_api.py, scripts/plane_projects.py, scripts/plane_broker.py, scripts/plane-board.py, scripts/plane-task.py, scripts/agent-worker.sh, windmill/f/plane, tests/plane-sync.py, tests/plane-orchestration.py, tests/plane-broker.py, services/plane/access.yaml, services/plane/redirects.yaml, services/plane/patches/signup.yaml, services/argocd/apps/plane.yaml, ansible/vars/postgresql-apps.yml, ansible/vars/dns.yml, tests/plane.py]
 related: [TASK-055, TASK-056, ADR-005, ADR-011, ADR-012, ADR-015, ADR-017, ADR-021, ADR-022, GUIDE-engineering-orchestration, GUIDE-agent-worker-rules, ARCH-dokulab-program]
 ---
 
@@ -122,7 +122,9 @@ so it can never fall back to its public example keys. `make plane-check` runs th
 
 ## Backups
 
-Nothing is backed up automatically yet (database backups are M012). What to keep:
+Nothing is backed up automatically yet (database backups are M012, the backup initiative TASK-070). `make
+plane-export` (below, [Export and backup](#export-and-backup)) writes a readable record of the work items; it is
+not a backup. What to keep:
 
 - **Database `plane`.** It is covered by the full dump of the cluster that `make postgresql-upgrade` takes (on the
   database hosts, as `postgres`). The workstation is **not** one of the database's allowed clients
@@ -167,28 +169,53 @@ Workers take part without any Plane credential, through the lead's broker (see "
 
 ### Projects
 
-One workspace, `homelab-iac`; a project only where the work justifies a board. The configuration is
-`services/plane/projects.yaml` (validated by `scripts/plane_projects.py` and `tests/plane-broker.py`):
+One workspace, `homelab-iac`; one project for the program and **one per participating repository** of the
+[registry](../architecture/dokulab-program.md#registry). The configuration is `services/plane/projects.yaml`
+(validated by `scripts/plane_projects.py` and `tests/plane-broker.py`; `tests/plane-sync.py` fails when a registry
+repository has no project):
 
 | Project | Kind | Holds |
 |---|---|---|
-| **HOMEL**, "Program Management" | program | the TASK-xxx program items: objectives, milestones as modules, cross-repository dependencies, global priorities, integration and release coordination. The existing project, renamed by the reconciliation; the identifier HOMEL and every item id stay (Plane CE cannot change an identifier without the sequence ids) |
-| **IAC** homelab-iac, **PSDK** doku-plane-sdk, **NSDK** doku-netbox-sdk | repository | concrete implementation work: bugs, improvements, tests, technical debt found while working |
-| **ASDK** "Automation SDKs" | repository | doku-secrets-sdk, doku-tofu-modules, doku-ansible-collection, one module each, until one's volume justifies its own project |
+| **HOMEL**, "Program Management" | program | program-level items (see "Routing"): objectives, milestones as modules, cross-repository dependencies, global priorities, integration and release coordination. The existing project, renamed by the reconciliation; the identifier HOMEL and every item id stay |
+| **IAC** homelab-iac, **SSDK** doku-secrets-sdk, **NSDK** doku-netbox-sdk, **PSDK** doku-plane-sdk, **TOFU** doku-tofu-modules, **ANSB** doku-ansible-collection, **RENO** renovate-config | repository | the work of one repository: its program tasks, bugs, improvements, tests, technical debt found while working |
 
-The lead creates the repository projects in the UI with these identifiers; the reconciliation, the broker and the
-mirror skip a configured project that does not exist yet. Engineering Platform, Observability and Security and
-Recovery stay workstream labels (no empty domain projects). A sandbox project is created only for the synthetic
-coordination test and archived afterwards. The file also lists the **worker projects** (where a worker may file a
-discovery; never the program project) and the **trusted authors**, pinned by Plane user id, a lower-case UUID
-(`operator`: the operator's account, set; `automation`: the key's own user, `UNSET` until the lead enrols that
-account). `make plane-trusted-ids` (read-only) prints the key's id and the workspace members; the lead records them.
+Each repository entry names its project and its Forgejo path (`owner/name`). **The reconciliation creates a
+configured project that does not exist** (as the automation account, with the operator as project lead, the
+description naming the repository; the same nine states and the owned label groups are set up by the same run) and
+then makes the configured `members` (operator, automation) project members as admin. What it cannot do is reported,
+never a failure: Plane's API adds a project member only for a project admin (`ProjectAdminPermission`), and the
+member must already be in the workspace. In a project the automation account created it is admin; in HOMEL it is a
+Member, so there the report says `manual` and the lead adds the member in the UI (project settings → Members). A
+project's identifier never changes.
+
+**Only explicitly owned projects are managed.** One rule (`plane_projects.owned`), used by every reader and
+writer (the reconciliation, the migration, the events, the board and cycle, the broker's policy, the saved views and
+pages): a repository project is ours only when the automation account created it (`created_by`), or it is listed
+under `adopt` in `projects.yaml`, and then only under its configured name. A person who **renames** a repository
+project in the UI therefore makes it "not ours": the reconciliation, the migration and the events refuse it
+(`conflict`) until the configured name is restored in the UI (ownership via `created_by` is not yet verified live:
+see the migration checklist). Any other project with a configured identifier (a person's, a demo project) is
+a `conflict` (exit 1): no rename, no members, no items; its tasks wait under `waiting_for_project`. Only the program
+project (HOMEL) is renamed. SYNCTEST and any project, module, view or page not in the configuration are never read
+for writing. Until a project exists (a dry run, or an apply Plane refused) its items are
+listed under `waiting_for_project`; the broker leaves a missing project out of its policy with a warning.
+Engineering Platform, Observability and Security and Recovery stay workstream labels. The file also lists the
+**worker projects** (where a worker may file a discovery; never the program project) and the **trusted authors**, pinned by Plane user id, a lower-case UUID
+(`operator`: the operator's account; `automation`: the key's own user). `make plane-trusted-ids` (read-only) prints
+the key's id and the workspace members; the lead records them.
 A value starting with `UNSET` is ignored, so an unconfigured role trusts nobody, and with none set no comment is an
 instruction and nothing counts as an answer on the board (fails closed; every broker run warns). The SDK trusts
 only the list it is given, never its key's own user implicitly (only its CLI's opt-in `--trust-me` does); the
 contract test runs the release's delivery and mirror with the committed file and with every role `UNSET`.
-Nothing is duplicated across boards: one authoritative item, linked from elsewhere (`relates_to`); cross-project
-relations are reported by the reconciliation (`cross_project`), not written, until they are verified live.
+
+A new repository joins in the same change that registers it: a line in `repositories` (project identifier,
+Forgejo path), its identifier in `worker_projects`, and a row in the registry; the next reconciliation creates
+the project ([repository conventions](../architecture/dokulab-program.md#repository-conventions)).
+
+Nothing is duplicated across boards: one authoritative item per task, in its routed project. A dependency between
+items of different projects is written as a `blocked_by` relation (Plane's relations are workspace-scoped; the
+release's fake accepts any item of the workspace) and reported under `cross_project`; relations are only added,
+never removed.
 
 | Piece | What it does |
 |---|---|
@@ -200,6 +227,11 @@ relations are reported by the reconciliation (`cross_project`), not written, unt
 | `scripts/plane-task.py broker`, `make plane-broker`, the systemd user timer | The worker broker: relays requests, delivers messages, exports the mirror |
 | `scripts/plane-task.py promote PROJECT-n` | Turns a Plane item into `tasks/TASK-xxx` and adopts it |
 | `scripts/plane-task.py mine`, `report`, … | The worker commands (no key; delegated to `doku-plane worker`) |
+| `scripts/plane-sync.py migrate`, `make plane-migrate-plan`/`-apply` | Moves the items created before the routing into their projects (see "Migration") |
+| `services/plane/views.yaml`, `scripts/plane_views.py`, `plane-task.py queue`, `make plane-queue` | The ten scheduling views (see "Views") |
+| `services/plane/pages.yaml`, `scripts/plane-pages.py`, `make plane-pages` | The generated pages (see "Pages") |
+| `scripts/plane_web.py`, `make plane-views-*`, `make plane-pages-plan`/`-apply` | Optional: saved views and pages through the web application's API (Plane 1.5.1 only) |
+| `make plane-cycle` (`plane-board.py --cycle`) | The Plane-first scheduling cycle (see "Cycle") |
 | `scripts/plane_api.py` | The only module that calls the `doku-plane` SDK (0.2.0 as built) |
 
 The live targets need `doku-plane` 0.2.0 (TASK-063); until it is pinned in `requirements-doku.txt` they stop with
@@ -215,11 +247,11 @@ task that loses its program block is reported as orphaned.
 | Work item field | From Git |
 |---|---|
 | Title | `title` |
-| Description | `summary`, a link to the task file on Forgejo (`main`), a *Metadata* list of the program block (repo, stage, agent, branch, pr, ci, artifacts, blockers, authorization; `workspace` is a local path and is left out) |
+| Description | the whole task ([Work-item content](#work-item-content)), then a *Metadata* list of the program block (repo, stage, agent, branch, pr, ci, artifacts, blockers, authorization; `workspace` is a local path and is left out) and `source` (path @ commit), `content` (digest) |
 | State | the state table below |
 | Priority | `critical` → urgent, `high` → high, `medium` → medium, `low` → low |
-| Labels | `repo:<name>` per repository of `program.repo` (last path segment, lower case), `milestone:<id>` per milestone, `workstream/<name>` from `program.workstream` |
-| Modules | one per `milestones/M*.md`, named `<id> <title>`; the item joins the module of `milestone` and of every `related_milestones` entry |
+| Labels | `repo:<name>` per repository of `program.repo` (last path segment, lower case), `milestone:<id>` per milestone, `workstream/<name>` from `program.workstream`, `approval:operator` while an open task's `program.authorization` starts with "needs the operator", "needs operator" or "required" |
+| Modules | one per `milestones/M*.md`, named `<id> <title>`; the item joins the module of `milestone` and of every `related_milestones` entry. HOMEL has every milestone's module; a repository project the modules of its own items' milestones, same names |
 | Blocked by | `depends_on`, only ids that are themselves published |
 
 **Modules** are created and updated from the milestone files: `planned` → planned, `active` → in-progress,
@@ -260,6 +292,148 @@ naming the task: nothing is sent, exit 1, never a silent default.
 The reconciliation ensures the states: Todo is renamed Ready and In Progress is renamed Implementation in place
 (their ids, and so every item's state, are kept); the others are created.
 
+### Work-item content
+
+Since TASK-087 a work item is complete without the task file (ADR-022 revision 3). `scripts/plane_content.py`
+renders each task into the description, in this order:
+
+1. the summary;
+2. **Source**: the task file on Forgejo **at the commit the content was rendered from** (`src/commit/<sha>/…`), the
+   current version on main, and the Wiki.js page. The commit is, in this order: `--source-commit` (used as given);
+   the commit in the Windmill archive's pax header (`git archive` writes it as `comment`; the archive is main's);
+   the checkout's `HEAD` **only when it is on `origin/main` as the checkout knows it** (`git merge-base
+   --is-ancestor HEAD origin/main`, no network: fetch before a live apply) and `tasks/`, `milestones/` and `docs/`
+   are clean. Otherwise the links point at main, and the run says why (`source_commit.why` in the report and a
+   line on stderr): an unpushed commit would give permalinks that answer 404;
+3. **Task record**: status, priority, milestone, depends on, decisions, related documents (each linked to Forgejo
+   and, where the wiki publishes it, to Wiki.js; an unknown id is named "no document with this id"), tests, the
+   tests justification, the verification commands as a code block, the front-matter evidence;
+4. the body: every section (goal, context, scope, acceptance criteria, design, verification, tests, evidence,
+   completion summary), the H1 and the template's comments, empty sections and placeholder rows left out.
+
+The base URLs are configuration: `content.forgejo` and `content.wiki` in `services/plane/projects.yaml` (https
+only). A wiki link is an extra: the content is in Plane, and nothing fails when the wiki is down.
+
+**What survives** (doku-plane 0.3.0 `markdown.to_html`, then Plane 1.5.1's `IssueSerializer`: lxml, then nh3 with
+Plane's allow-lists; the contract test runs that pipeline):
+
+| Markdown | In Plane |
+|---|---|
+| headings, paragraphs, bold, italic, inline code, http(s)/mailto links, quotes, rules | as is |
+| fenced code blocks | `<pre><code>`, contents escaped; nothing inside a block or an inline code span is rewritten (a `# comment` line is code, a `<!-- -->` stays, a link stays) |
+| one-level lists | as is |
+| task lists `- [ ]` / `- [x]`, `1. [ ]` | rewritten to `☐` / `☑` items, numbering kept (the SDK renders no checkbox; Plane's own task list needs `data-type`/`data-checked` attributes the SDK's canonical form drops) |
+| nested list items | flattened, marked `↳` |
+| tables | one list item per row, `**Header**: value; …` (the SDK renders no table); `\|` and a pipe in inline code stay in their cell |
+| a link whose text is an http(s) address other than its target | the target shown after it, in parentheses |
+| raw HTML in the text | escaped: shown as text, never markup |
+
+**Length.** A description is capped at `plane_content.MAX_DESCRIPTION_CHARS` (100 000 HTML characters, the
+metadata list not counted). The largest task renders to about 20 000 (TASK-019, 2026-12-05;
+`tests/plane-sync.py` prints the current maximum). Above the cap, the evidence is cut first (the record's, then a
+section named Evidence), then body sections from the end, and a last line names what was cut and links the full
+task. A write refused because of its description (the write carried it, and the answer is 413 or names the
+description) is reported as **`description_refused`**, apart from the other failures; any other failure, a 400
+for another reason included, stays `failed`. doku-plane records each failure for its item and goes on, so the
+project's other items are written. The refused (item, content digest) pairs are remembered (`--refused-state`:
+`.local/plane-sync/description-refused.json` locally, the script state in Windmill): a new pair exits 1 (the
+alert fires); a pair already reported is `description_refused_known`, exit 0, until the content changes, so a
+permanent refusal does not hide new failures behind an alert that never clears. A known refusal still blocks the
+rest of that item's write: doku-plane sends one PATCH per item, so its state, labels and other fields are not
+written either while the description is refused; the summary line counts it ("N description(s) refused (K
+known)"), and the item stays listed in the report until the description is shortened or the limit raised.
+
+**Idempotent, and an edit is an edit wherever it is.** The metadata list carries `source: <path> @ <commit>` and
+`content: sha256:<body>/<meta>`: two digests of the canonical form doku-plane compares, `body` of everything before
+the metadata list and `meta` of the metadata list without the `content` row (`scripts/plane_description.py`).
+Before each project's plan (`settle_descriptions`), the description Plane holds is checked against both: a person's
+text in the body, inside a metadata row, after the metadata list (where a click at the end of the description
+lands), or a second `content` row is an edit. Empty paragraphs (`<p></p>`, `<p><br></p>`: no text, no element that
+carries content) are ignored everywhere before comparing and digesting, because Plane's editor may add one on a save
+that changes nothing; no other difference of the editor's is assumed away (see the checklist below).
+
+- not edited, same content: the description is rendered at the commit Plane shows, so nothing is written (a new
+  commit that changes no task content never rewrites 61 descriptions). That stored commit is checked against
+  `origin/main` (`git merge-base --is-ancestor`): on main (exit 0), kept, even when the run's commit is older (a
+  checkout behind the commit Windmill stored never rewrites back); known and not on main (exit 1), rendered at the
+  run's commit when that one is on main (`source_commit.relinked`), else kept and counted (`dead_links`); any other
+  answer (the commit unknown to this checkout), kept and counted (`unknown_commits`), one line per run each;
+- not edited, content changed in Git: rendered at the run's commit and written;
+- **edited by a person**: under `plane` ownership the **description is held**: the item stays in the document and
+  its other Git-owned fields (state under the guard, `repo:`/`milestone:`/`approval:` labels, modules, blocked-by)
+  are written; only the description change is dropped from the plan (`plane_api.reconcile(hold_description=…)`:
+  doku-plane 0.3.0 builds each write from the operation's `changes`; checked against the real SDK in
+  `tests/plane-contract.py`). Drift `description_edited`, report `descriptions`; never overwritten, never
+  reported orphaned. `--take-description TASK-x` (repeatable) writes Git's version on purpose. Under `git` Git's
+  version is written and the overwrite reported (`description_overwritten`);
+- whenever an edited description is replaced (`--take-description`, or `git` ownership), its text is saved first as
+  one notice on the item, worded "about to be replaced by the sync" (it is posted before the write, which may still
+  fail): external source `doku-plane:event`, key `TASK-x/description-replaced/<digest>`, the plain text
+  HTML-escaped, written once (`comment_once`; report `replaced_saved`). The text is cut at
+  `plane_api.NOTICE_MAX_CHARS` (20 000 characters, a closing line names the cut) so that Plane does not refuse the
+  comment, and it goes through the same harness content scan as a task file: when the scan flags it, only the
+  digest and the pattern names are saved (`text_not_saved`). A notice Plane refuses for one item does not stop the
+  others: that item's description is **not** overwritten in this run (report `replaced_not_saved`, exit 1). The
+  refusal is remembered like a refused description (`notice:<task>` and the text's digest in the same state): the
+  same refusal of the same text is `replaced_not_saved_known`, exit 0; another text fails the run again.
+  Like the migration's notices it is never an instruction, an answer, a hold or a decision;
+- an item written before TASK-087 (no digest) is compared with the old short form: unchanged → upgraded.
+
+A forged `content` value that matches a person's own text is not caught by the digests; it is caught by the
+verification below (the body is not the rendering of the task file).
+
+A description write never touches comments. **Trust**: the content is data for a worker, as every description;
+rendering escapes HTML and adds no instruction. The harness content scan (`harness.validation`) runs on the task
+file first: a flagged file is not rendered (the description names the line numbers and pattern names only;
+report `not_rendered`); fix the file in Git.
+
+**Verified or not.** Anyone who can edit a work item in Plane can change its description, and under `plane`
+ownership the edit is kept and reaches the worker. The broker therefore marks every mirrored item
+(`plane_broker.annotate_descriptions`, after each export): `description_verified: true` only when Plane holds what
+the sync wrote (both digests, nothing added), that body is the rendering of the task file **as it is now in the
+lead's checkout** (the working tree's file, its links at the stored commit: the file is not read at that commit, so
+any change in Git since gives false, which fails safe), and the metadata is what Git renders now (a metadata row a
+person changed with a recomputed digest is caught here); otherwise `false`, with `description_check` saying why
+(edited in Plane, no digest, the task file not in the lead's checkout, Git changed since, the metadata differs,
+not a task from Git). The flag is set by the lead's broker from Plane and Git, never read from the description's
+text; if the annotation fails as a whole, the broker reports a problem and goes on (delivery continues; the items
+stay unflagged, which reads as not verified). `plane-task.py mine` and `show` put a `description_notice` on an
+item whose description is not verified, and print the same line on stderr (stdout stays one JSON document): it is
+information only; the brief or the clone's task file governs. Any edit of a description in Plane, the operator's included, makes it unverified; then the brief or the clone's task file governs. Under `plane` ownership the description is where the task's content is read and discussed: the operator or the lead changes what a worker must do through a trusted comment (an instruction, as today) or the brief, never by editing the description; an edited description is kept and shown to the worker marked "information only". Treating a trusted author's edit
+as verified is a possible later change (ADR-022), not assumed today. **A
+description, verified or not, never authorizes a credentialed, privileged or destructive operation and is never a
+command to run** ([worker rules](agent-worker-rules.md)).
+
+**Without the task file**: a worker's `plane-task.py mine` returns the item from the broker's mirror of Plane,
+description included; `tests/plane-contract.py` deletes the task file and checks the goal, the criteria and the
+record are there (and that the broker then marks the description not verified: it cannot check it).
+
+### Export and backup
+
+```sh
+make plane-export        # read-only: .local/plane-export/plane-export-<UTC>.md and .json
+```
+
+Every **active** work item of the projects that are ours, whatever its source (Git's tasks, a person's item, a
+retired copy): fields, description (text and HTML), comments with author id, display name, date and key, relations
+as references. **Not included**, and said at the top of both files: archived work items (Plane archives closed
+items automatically after the project's auto-archive period), intake (triage) and draft items, and archived
+projects. doku-plane 0.3.0's client lists only active items (`list_work_items`) and active projects, and the export
+calls no endpoint the SDK does not document; Plane's database backup holds the rest. The item count per project is
+printed at the end (stderr and the Markdown), to compare with the board.
+
+The Markdown is readable without Plane; the JSON holds everything listed. The files stay in `.local/` (people's
+comments are not published from here); copy one to the operator's records when a milestone closes. This is a
+readable record, not a backup: Plane's database and the `uploads` bucket (above, "Backups") belong to the backup
+initiative (TASK-070). Neither Plane nor Wiki.js is needed to recover the infrastructure that hosts them.
+
+**Task files after the switch** (ADR-022 revision 3): kept, never deleted. Under `git` ownership they remain the
+source of the description. Once Plane is authoritative, a task's file is frozen with the definition and evidence
+it had: a description a person edits is held and reported, never re-rendered over, and the file is not maintained
+by hand as a duplicate. Evidence Git owns (tests, commits, CI) is still recorded in Git. **"Frozen" and "not
+maintained by hand" are policy: no code enforces them** (nothing stops a commit to a task file; `harness check`
+and review are the only guards).
+
 ### Ownership
 
 `PLANE_OWNERSHIP` (the Make variable, `--ownership`, the schedule's `ownership` argument) selects who owns state
@@ -268,8 +442,9 @@ before. **`plane`** applies this field ownership:
 
 | Field | Owner | Rule under `plane` |
 |---|---|---|
-| title, description | Git | overwritten from Git; a Plane edit is restored |
-| labels `repo:*`, `milestone:*`, `workstream/*` | Git | set from Git; other labels are never touched |
+| title | Git | overwritten from Git; a Plane edit is restored |
+| description | Git (rendered task) | written while unchanged in Plane; a person's edit holds the description (the item's other fields are still written) and is reported (`description_edited`), never overwritten ([Work-item content](#work-item-content)) |
+| labels `repo:*`, `milestone:*`, `approval:*`, `workstream/*` | Git | set from Git; other labels are never touched. `approval:` is a namespace because doku-plane 0.3.0 owns only prefixes ending in `:` or `/` (not one exact label): a person's other `approval:*` label on a managed item is removed |
 | membership in the milestone modules | Git | added and removed only inside those modules |
 | blocked-by relations | Git | added; a relation Git no longer has is reported (`stale_relation`), never removed |
 | external source and id | Git | identity, never changed |
@@ -387,8 +562,8 @@ Windmill job, not a service: no route, card or backup of its own; its health is 
 ### Board
 
 `make plane-board` (through `doku-secrets run /plane`) first runs the broker (`--no-broker` skips it; a broker run
-already holding the lock is a note), then reads the program items (in HOMEL and, for promoted tasks, in their own
-projects) and prints:
+already holding the lock is a note), then reads the program items in every configured project (an item awaiting migration where it still is;
+two copies of one task are a note) and prints:
 
 - **Ready**: the assignable items in assignment order (priority urgent > high > medium > low > none, then the
   active cycle, then the task id), without an `agent:` label and without an open dependency in Git (such an item
@@ -600,6 +775,239 @@ TASK-xxx are set on it; it is not recreated and stays in its project. From then 
 description. A second `promote` finds the task and only confirms the adoption; if Plane was down, the next
 reconciliation adopts it; `program-board` refuses two tasks naming one item. Small bugs and clarifications are never
 promoted. Orphaned dependencies (relations to archived or deleted items) are reported by the reconciliation.
+
+### Routing
+
+Each task's item lives in exactly one project (`plane_projects.route`, `task_projects`):
+
+- **Program Management (HOMEL)**: `program.level: program` (objectives, milestone coordination, cross-repository
+  decisions, releases spanning repositories), or more than one repository in `program.repo`, or a repository
+  without a configured project;
+- **the repository's project**: every other task with one repository (the default; `program.level: repository`
+  says so explicitly);
+- a promoted item (`plane: PROJECT-n`) stays where it was filed.
+
+The external source (`homelab-iac/tasks`) and the external id (the task id) never change with the project. An item
+that already exists outside its routed project **stays where it is** (no second copy is ever created) and is
+reported under `awaiting_migration` until `migrate` moves it. The events, the board, the queue and the broker look
+an item up in its routed project first, then in the program project; a project that does not exist yet (between
+the merge and the first apply) is skipped, and the broker's policy names only existing projects (a worker whose
+projects all are missing may file nothing, with the reason).
+
+A **retired copy** (external source `homelab-iac/tasks:moved`) in the project where an item would be created stops
+the creation: the task is reported under `retired_here` (exit 1) and only `migrate` may bring it back (it reactivates
+that copy). **Finished items** (Done, Cancelled) are never moved: they stay where they were finished
+(`kept_completed`), so completed work is never shown as Cancelled.
+
+`routing: program` in `projects.yaml` routes every task to the program project (the rollback, see "Migration");
+`routing: repository` is the default.
+
+**A milestone that spans projects** is one module per project with the same name (`M019 First operational
+workflow`): the program project's module holds the program-level items, each repository project's module holds that
+repository's. Every item also carries the label `milestone:Mxxx`, so a workspace view filtered by that label (or
+the roadmap page) shows the whole milestone across projects; the milestone's own state lives in Git
+(`milestones/`).
+
+### Migration
+
+Plane has no supported way to move a work item between projects (the v1 serializer has `project` read-only). The
+items created in HOMEL before the routing are moved by copy, then retirement:
+
+```bash
+make plane-migrate-plan                                  # read-only: moves, held, kept_completed (JSON, .local/plane-sync/migrate.json)
+make plane-migrate-apply PLANE_MIGRATE_APPROVED=yes      # writes; then commit services/plane/migration.yaml
+```
+
+**Before the apply.** The apply asks Windmill **once, at its start**: the schedule `f/plane/reconcile_every_15min`
+disabled or absent (404: not deployed yet) and no queued or running job of `f/plane/reconcile`
+(`GET /api/w/homelab/jobs/queue/list?script_path_exact=f/plane/reconcile`). It refuses otherwise, when Windmill
+cannot be asked (no token, unreachable, an answer that is not a list), and as the scheduled job itself. There is no
+override: `PLANE_SYNC_LOCAL=1` does not apply, and the Make target always provides the Windmill token. A job started
+by hand while the migration runs is not seen, so the schedule stays disabled and nobody runs the reconciliation in
+Windmill until the apply has finished. Local writers are serialised by the writer lock `.local/plane-sync.lock`
+(plane_lock), held for the whole migration.
+
+**Checklist, in order:**
+
+1. `make plane-sync-plan`, then create the repository projects (`make plane-sync-apply …`);
+2. a **second** `make plane-sync-plan`: it must show each new project as ours (no `conflict`, no
+   `waiting_for_project`). Ownership relies on the project's `created_by` being the automation account, which is
+   not yet verified live; if a project shows as a conflict, stop and list it under `adopt` after checking it;
+3. disable the schedule `f/plane/reconcile_every_15min` and show the Windmill queue with the token the apply will
+   use (`GET /api/w/homelab/jobs/queue/list?script_path_exact=f/plane/reconcile`): an empty list, so that a
+   queued manual run, which the schedule check alone does not show, is seen before the migration;
+4. `make plane-migrate-plan`, read `moved`, `held` and `kept_completed`, then the apply; commit
+   `services/plane/migration.yaml`; re-enable the schedule.
+
+**Live checks before `PLANE_OWNERSHIP=plane`** (and before `description_overwritten` reports are trusted):
+
+- **the editor round trip**: open a test item's description in Plane's editor, save without changing anything,
+  then `make plane-sync-plan`: the item must not read as edited (no `description_edited` or
+  `description_overwritten`). Empty paragraphs are already ignored; any other difference the editor introduces
+  (list items re-wrapped, attributes) would make every opened item read as edited and must be handled first.
+  Expected, not an edit: after a save that adds an empty paragraph, the next sync rewrites that description once
+  without it (doku-plane compares the whole description), one write with a `restored: description` drift entry
+  under the guard, then nothing;
+- **a refused description**: whether a proxy's 413 reaches doku-plane as an error with a status (so that it is
+  reported as `description_refused`, not `failed`).
+
+**Held, never moved:** an item with an `agent:` label (an assignment in flight: release it first) and an item with a
+lead message the broker has not delivered or a worker has not acknowledged (`--ledger`, default
+`.local/plane-sync/broker`). A lead message on an item that was never assigned is never delivered (no worker reads
+it), so it holds the item until `--allow-undelivered TASK-x` (after checking; send the message again on the new item
+if it still matters). The migration's own comments never hold an item. Finished items stay where they are.
+
+For each item that moves, `scripts/plane-sync.py migrate --apply`:
+
+1. **re-enters** a retired copy when the target project holds one (the task was there before): it is reactivated,
+   never a third item, and its labels and assignees are set to exactly the leaving copy's (the sync's own labels,
+   plus the leaving copy's others): its old ones never come back;
+2. creates the item in the target project through the normal reconciliation (Git's fields, module, labels);
+3. copies what is Plane's: labels outside the sync's prefixes, assignees, and under `plane` ownership the planning
+   state and priority people set; **verifies** the new item read back from Plane (title, state, priority, labels,
+   assignees, modules, the description's link to the task file; exact labels and assignees on a re-entry) before
+   touching the old one: a mismatch stops that item (`failed: verification: …`), the old copy untouched;
+4. **appends** a move `{from, from_id, to, to_id, at, retired, relations_copied, relations_left_on_old,
+   relations_pointing_to_old, comments_kept_on_old, history_notice}` to the task's list in
+   **`services/plane/migration.yaml`** (format `homelab-iac-plane-migration/1`, committed): append-only, every move a
+   task ever made. A task's live item is the target of its last retired move (`id_map`), also after a round trip;
+5. **relations**: every relation of the old copy, in both directions (blocked by, blocking, relates to, duplicate,
+   start/finish), is recreated on the new copy, the related item mapped to its live copy when it moved too. A
+   relation Plane refuses stops that item: the move is recorded with `retired: false` and the relation under
+   `relations_left_on_old`, the old copy stays live, and a rerun copies it; `--allow-relation-loss TASK-x` retires it
+   all the same, the lost relations listed. Plane v1.5.1's public API cannot remove a relation, so the live items
+   whose relations still name the old copy are listed under **`relations_pointing_to_old`** (report and mapping):
+   the lead removes those relations in the UI (the new copy has its own);
+6. **block evidence**: a Blocked item a trusted author had answered gets a carried answer on the new copy (external
+   id `TASK-x/answer-carried`), so the board still shows it unblocked;
+7. **comments stay on the old item**, which is kept, linked, and **never deleted or archived** (archiving would
+   take its comments and history out of view). They are not copied as comments: the broker delivers every comment
+   of an item to the worker assigned to it, and a copy by the automation account, a trusted author, would turn a
+   person's or a worker's text into trusted instructions. Instead the new item gets **one history notice**
+   (`TASK-x/history/<digest>`): the old item's comments quoted as plain text, HTML-escaped, each attributed by user
+   id and date (and marked as relayed worker text or an event where it was one), written once. A comment added to
+   the old copy between an interrupted run and its resumption changes the digest, so the resumed run posts a second
+   history notice with it included; nothing is lost, the first one stays;
+8. links both ways: `Moved to IAC-n` on the old item (`TASK-x/moved-to/IAC-n`) and `Moved from HOMEL-n` on the new
+   one (`TASK-x/moved-from/HOMEL-n`), with the comment count. Activity history and the sequence number stay with the
+   old item; a reference to `HOMEL-n` still resolves;
+9. **retires** the old item: external source `homelab-iac/tasks:moved` (the sync no longer sees it), state
+   Cancelled. Then `retired: true` in the mapping.
+
+Every comment the migration writes (moved-to, moved-from, answer-carried, history) is a lead event notice: external
+source `doku-plane:event` with a key that is never a `message` (`plane_api.NOTICE_KEY`). `plane_broker.is_instruction`
+reads it as a notice for the assigned worker, `plane_api.is_answer` counts only the carried answer, `hold_reason`
+ignores them, and the cycle's decisions skip them (`tests/plane-orchestration.py`).
+
+Idempotent and resumable after a failure at any step: a failed create, verification or relation copy leaves the old
+copy as it was; a move recorded `retired: false` is read back from `from_id` on the next run (`retirements`: recorded
+now, resumes, or an old copy that is no longer readable, deleted in Plane: reported, the run goes on); a rerun with
+nothing to do writes nothing. Exit 1 when anything failed or was held back by a conflict.
+
+### Rollback
+
+Never revert the repository below the migration: an older `plane-sync.py` does not know retired copies and would
+create a second item next to each. To undo the routing, set `routing: program` in `services/plane/projects.yaml`
+(every task routes to HOMEL), run `make plane-sync-plan` (the moved items appear under `awaiting_migration`), then
+`make plane-migrate-plan` and `-apply`: each task's retired HOMEL copy is reactivated with the leaving copy's labels
+and assignees, the repository copy retired, and the mapping gains a second move per task. The scheduled
+reconciliation stays disabled until that is done.
+
+### Views
+
+`services/plane/views.yaml` declares ten scheduling views (active assignments, dependency-ready, unassigned
+backlog, review queue, waiting for CI and publication, blocked, operator decisions and approvals, P0
+infrastructure, operational verification, recently completed). One file, three uses:
+
+- **the supported path, read-only over the public API**: `make plane-queue VIEW=<key> [PROJECT=IAC]`
+  (`plane-task.py queue <view>`) evaluates the view over every project's live board, exactly, including what a
+  saved view cannot express (every dependency completed, updated in the last n days); the cycle uses the same views;
+- **by hand**: `make plane-views-checklist` prints each view's name, description, filters and order, to create it
+  in the UI (Views → New view; workspace views for the cross-project ones);
+- **optional saved views** (`make plane-views-plan`, `make plane-views-apply PLANE_VIEWS_APPROVED=yes`): see
+  "Optional web session".
+
+A label prefix (`agent:`) expands to the labels that exist when the saved view is written; a saved view does not
+follow new `agent:` labels until the next apply. The queue is always exact.
+
+### Pages
+
+`make plane-pages` generates the pages offline and deterministically (`scripts/plane-pages.py`) into
+`.local/plane-pages/<PROJECT>/<key>.md` (to paste) and `.html` (to publish), with `index.json`:
+
+- Program Management: handbook (the operating model and how Plane is used), roadmap (with the milestone table) and
+  a portal page (links to the architecture, catalog, operations, recovery and decision documents on Wiki.js and
+  Forgejo). Plane pages stay light (TASK-087): planning context and links, never a copy of the knowledge base;
+  sections quoted are listed in `services/plane/pages.yaml`, links made absolute to Forgejo. A page dropped from
+  that file (architecture overview, repository catalog, operational capabilities and recovery guidance were, on
+  2026-12-05) is reported `retired` by `make plane-pages-plan`: archive it in Plane by hand (pages are never
+  deleted from here);
+- each repository project: an overview with responsibilities, public interface, dependencies, conventions,
+  integration status (the registry row and the open tasks routed there) and Forgejo links.
+
+Every page says Git is authoritative, links its sources, and ends with a marker
+`homelab-iac page <PROJECT>/<key>, version <hash>`. A heading that disappears from a source is an error, not an
+empty page. Without the optional module, `make plane-pages` lists each page for manual paste (Pages → New page).
+
+### Optional web session
+
+Plane's public API (v1.5.1) has no views or pages (both answer 404). `scripts/plane_web.py` uses the web
+application's API instead, signed in as the automation account:
+
+- pinned to Plane **1.5.1** (`SUPPORTED`; read from `GET /api/instances/` before signing in): another version is
+  refused, because that API is not a published contract;
+- the email and password only from the environment (`PLANE_AUTOMATION_EMAIL`, `PLANE_AUTOMATION_PASSWORD`, through
+  `doku-secrets run /plane`); never an argument, never written or printed; the session lives in memory for one run
+  (CSRF token, sign-in form, `session-id` cookie);
+- `--url` only `https://plane.doku-lab.net` (no other host, port, path or credentials in the URL: the password is
+  sent there); a loopback http address only for the offline tests (`PLANE_WEB_LOOPBACK_TEST=1`);
+- plan by default, `--apply` behind `PLANE_VIEWS_APPROVED=yes` / `PLANE_PAGES_APPROVED=yes`;
+- a changed page is replaced only with `PLANE_PAGES_UPDATE=yes` (`--update`; otherwise `update held`), and
+  `PLANE_PAGES_ONLY="HOMEL/handbook"` (`--only`) limits a run to the named pages;
+- it touches only what it owns: a view owned by the automation account whose description carries
+  `[homelab-iac view <key>]`, a page owned by it carrying the page marker. A person's view or page, even with the
+  same name, is reported `foreign` and left alone. Pages are updated only when their version changed and are never
+  deleted; `PLANE_VIEWS_REMOVE=yes` deletes only its own views;
+- removable: nothing imports it; deleting it, its Make targets and its cases in `tests/plane-views.py` leaves
+  the queue, the cycle, the checklist and the generated pages working.
+
+Tested against a fake of the web API (`tests/plane-views.py`); the endpoints (views, pages, the page description
+update `PATCH …/pages/<id>/description/`) are read from Plane's v1.5.1 source and **not yet verified live**. The
+description update sends an empty `description_binary`, which may blank the page's collaborative document; the
+first live run is therefore a plan, then a **single-page canary**: create one page
+(`make plane-pages-apply PLANE_PAGES_APPROVED=yes PLANE_PAGES_ONLY=HOMEL/handbook`), check it in the UI, then one
+update with `PLANE_PAGES_UPDATE=yes` on that page only, reload it in the UI (content shown, editable, not blank)
+before any wider apply.
+
+### Cycle
+
+`make plane-cycle` (`plane-board.py --cycle`, read-only) is the lead's Plane-first scheduling pass, from what is in
+Plane rather than from messages in the terminal:
+
+- **actionable**: dependency-ready items by priority (the `dependency-ready` view);
+- **slots**: active assignments against the live worker sessions, free slots (`PLANE_CYCLE_SLOTS`, default 4) and
+  **suggested** assignments for them, in that order;
+- **filed**: items created in Plane since the last cycle that are no task yet (promote or answer them);
+- **blocked / waiting**: blocked items and the worker requests (relayed questions) not answered yet;
+- **decisions**: comments by trusted authors since the last cycle (the automation account's own comments are
+  never a decision);
+- **changed in Plane**: state, priority, label, assignee, cycle or module changes people made directly in Plane since the last cycle,
+  read from the items' activities (the automation account's own changes are left out), with `trusted` for the
+  operator's.
+
+"Since" is the previous cycle's start, stored in `.local/plane-sync/cycle.json` (taken before the boards are read,
+so a change made during a read is shown again rather than lost), or `PLANE_CYCLE_SINCE=<ISO time>`.
+Under `PLANE_OWNERSHIP=plane` a priority or planning state set in Plane survives the reconciliation and shows here
+(`tests/plane-orchestration.py` checks both). Nothing in the cycle acts: assignments are still the lead's
+`agent-worker.sh start … --task`. Comments and descriptions are data: nothing in Plane triggers a command, grants a
+credential or approves an infrastructure operation, and workers keep having no key.
+
+### What stays manual
+
+- members Plane refuses (`manual` in the report): project settings → Members;
+- saved views and pages if the optional module is not used: `make plane-views-checklist`, `make plane-pages --list`;
+- renaming or deleting a project (retired items are never archived or deleted: their comments stay reachable); workspace membership of a new person;
+- every decision the cycle lists.
 
 ### Outage and recovery
 

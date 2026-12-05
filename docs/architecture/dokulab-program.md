@@ -6,7 +6,7 @@ type: architecture
 status: current
 importance: 5
 created: 2026-12-04
-updated: 2026-12-04
+updated: 2026-12-05
 tags: [architecture, program, sdk, packages, forgejo, renovate, plane]
 component: program
 related: [ADR-021, ADR-022, GUIDE-engineering-orchestration, GUIDE-plane, GUIDE-agent-worker-rules, ARCH-platform, M016, M017, M018, M019, M020, M021, M022]
@@ -84,9 +84,13 @@ mechanics in the [Plane guide](../guides/plane.md#program-tasks-in-plane)). Proj
 
 | Project | Holds |
 |---|---|
-| HOMEL "Program Management" | the TASK-xxx program items: objectives, milestones (modules), cross-repository dependencies, global priorities, integration and release coordination |
-| IAC (homelab-iac), PSDK (doku-plane-sdk), NSDK (doku-netbox-sdk) | implementation work of one repository: bugs, improvements, tests, technical debt |
-| ASDK "Automation SDKs" | doku-secrets-sdk, doku-tofu-modules, doku-ansible-collection, a module each |
+| HOMEL "Program Management" | program-level items: objectives, milestones (modules), cross-repository work, global priorities, integration and release coordination |
+| one per repository: IAC homelab-iac, SSDK doku-secrets-sdk, NSDK doku-netbox-sdk, PSDK doku-plane-sdk, TOFU doku-tofu-modules, ANSB doku-ansible-collection, RENO renovate-config | the work of one repository: its one-repository program tasks, bugs, improvements, tests, technical debt |
+
+A task with one repository goes to that repository's project; `program.level: program` or several repositories
+keep it in Program Management ([routing](../guides/plane.md#routing)). Missing projects are created by the
+reconciliation. Each project has generated pages (handbook, roadmap, catalog, repository overview) and the program
+has ten scheduling views ([views](../guides/plane.md#views), [pages](../guides/plane.md#pages)).
 
 Workstreams (Infrastructure, Automation SDK, Engineering Platform, Operational Workflows, Observability, Security
 and Recovery, Experiments, Home Services) are labels, not projects. One authoritative item per piece of work,
@@ -128,8 +132,10 @@ Every program repository has, before its first release: a README (purpose, insta
 configuration, examples), `AGENTS.md` (scope, commands, rules; a harness integration only where the operator
 adds it), `CHANGELOG.md`, native packaging (Python: `pyproject.toml`), offline tests, `.forgejo/workflows/`
 with pull-request validation and a `v*` tag release, a protected `main` (pull request and required checks), a
-Renovate configuration extending `local>doku-platform/renovate-config`, and a security note (what it touches,
-which credentials it expects from its caller, never stores). Versions follow SemVer; `0.x` until a consumer has
+Renovate configuration extending `local>doku-platform/renovate-config`, a security note (what it touches,
+which credentials it expects from its caller, never stores), and a Plane project: a line in
+`services/plane/projects.yaml` `repositories` (identifier, Forgejo path) and `worker_projects`, created by the next
+reconciliation (`tests/plane-sync.py` fails for a registered repository without one). Versions follow SemVer; `0.x` until a consumer has
 adopted the interface. A release is complete when the lead has installed the published artifact and a consumer
 uses it.
 

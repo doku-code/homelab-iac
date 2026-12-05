@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import dataclasses
 
-from . import PRIORITY_RANK, call, in_project, load, project_ident, save
+from . import PRIORITY_RANK, call, external_id_of, in_project, load, project_ident, save
 
 
 @dataclasses.dataclass
@@ -29,13 +29,13 @@ def read_board(api, project_id: str, external_source: str) -> list[BoardItem]:
     save(store)
     groups = {s["name"]: s["group"] for s in store["states"]}
     ident = project_ident(store, project_id)
-    return [BoardItem(external_id=key, id=item["id"], title=item.get("title", ""), sequence_id=item.get("sequence_id", n + 1),
+    return [BoardItem(external_id=external_id_of(key, item), id=item["id"], title=item.get("title", ""), sequence_id=item.get("sequence_id", n + 1),
                       state={"name": item["state"], "group": groups.get(item["state"])},
                       priority=item["priority"], cycle=item.get("cycle"), modules=item["modules"],
                       assignees=item.get("assignees", []), labels=item["labels"], updated_at=str(item["updated_at"]),
                       updated_by=item.get("updated_by", ""), cycle_active=bool(item.get("cycle_active")))
             for n, (key, item) in enumerate(sorted(store["items"].items()))
-            if not key.startswith("#") and in_project(item, ident) and item.get("external_source", external_source) == external_source]
+            if external_id_of(key, item) and in_project(item, ident) and item.get("external_source", external_source) == external_source]
 
 
 def ready(items: list[BoardItem], *, ready_state: str, agent_prefix: str = "agent:") -> list[BoardItem]:
