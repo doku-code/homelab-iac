@@ -1166,6 +1166,7 @@ def test_restart_pending():
     # No qualified standby: refused before any switchover.
     rc, out, state = restart_play(cluster(**{n: {"tags": {"nofailover": True}} for n in ("pg-02", "pg-03")}))
     assert rc != 0 and "no standby is restarted, streaming, without lag" in out and not any("switchover" in c for c in state["calls"])
+    assert "pg-02 streaming, lag 0, nofailover; pg-03 streaming, lag 0, nofailover)" in " ".join(out.split()), out[-2000:]
     # The lesser path, only by name: in place, the same timeline.
     rc, out, state = restart_play(cluster(), in_place=True)
     assert rc == 0, out[-3000:]
@@ -1195,6 +1196,7 @@ def test_restart_pending():
     rc, out, state = restart_play(cluster(), on_task={primary_turn: {"now": {"pg-02": {"lag": 4096}, "pg-03": {"lag": 8192}}}},
                                   after_restart=AFTER_RESTART[:2])
     assert rc != 0 and "no standby is restarted, streaming, without lag" in out and not any("switchover" in c for c in state["calls"])
+    assert "as /cluster shows them: pg-02 streaming, lag 4096; pg-03 streaming, lag 8192)" in " ".join(out.split()), out[-2000:]
     # A restarted member that never streams: its wait ends with the state it last saw; nothing after it.
     rc, out, state = restart_play(cluster(), after_restart=[[0, {"state": "running", "lag": 3 * 1048576}]])
     assert rc != 0 and state["calls"] == ["restart doku-pg pg-02 --pending --force"], state["calls"]

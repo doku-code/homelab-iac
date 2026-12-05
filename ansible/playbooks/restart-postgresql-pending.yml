@@ -225,8 +225,10 @@
         that: pg_candidate | length > 0
         fail_msg: >-
           The primary {{ pg_old_leader }} was not touched: no standby is restarted, streaming, without lag and allowed to
-          fail over ({{ pg_cluster.json.members | rejectattr('role', 'equalto', 'leader') | map(attribute='name') | join(', ') }}
-          as /cluster shows them). Run the play again once one is; the in-place restart (POSTGRESQL_PRIMARY_IN_PLACE=yes)
+          fail over (as /cluster shows them: {% for m in pg_cluster.json.members | rejectattr('role', 'equalto', 'leader') %}{{
+          m.name }} {{ m.state | default('no state') }}, lag {{ m.lag | default('unknown') }}{{ ', pending'
+          if m.pending_restart | default(false) else '' }}{{ ', nofailover' if (m.tags | default({})).nofailover | default(false)
+          else '' }}{{ '; ' if not loop.last else '' }}{% endfor %}). Run the play again once one is; the in-place restart (POSTGRESQL_PRIMARY_IN_PLACE=yes)
           is the lesser path.
       run_once: true
       when: pg_pending_leader | length > 0 and not pg_in_place | bool
