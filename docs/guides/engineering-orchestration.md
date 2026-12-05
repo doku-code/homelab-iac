@@ -211,7 +211,11 @@ that the trusted checks passed; it does not prove a hostile candidate harmless. 
    `if: false` would make CI skip cases after the merge), a change of `.gitleaksignore` or `.gitleaks.toml`, an inline
    `gitleaks:allow` the candidate adds (named per file and stamped as `gitleaks_allow=`), and
    `MERGE_GATE_NO_LOOPBACK` added in any file (stamped as `no_loopback_env=`; only the gate sets it, and
-   `tests/merge-gate.py` limits which files may name it). Everything derived from the candidate (paths, keys, step names) passes through the
+   `tests/merge-gate.py` limits which files may name it). **Both tripwires find only the literal name**: a name built
+   at run time (`"MERGE_GATE_" + "NO_LOOPBACK"`, a variable expanded in a workflow, an environment copied wholesale)
+   passes both, and so does any other way a test can decide to skip itself. They catch a mistake, not a hostile
+   candidate: the control is the lead's review of the diff, and the record is the skipped cases the gate names
+   (`skipped_case=`), which the lead reads against the change. Everything derived from the candidate (paths, keys, step names) passes through the
    control-character filter before it reaches the terminal or the stamp. Workflow files Forgejo would read but the
    gate cannot check are refused outright, flag or not: Forgejo 17.0.1 runs every `*.yml` found **recursively** in the
    first existing of `.forgejo/workflows`, `.gitea/workflows`, `.github/workflows`
