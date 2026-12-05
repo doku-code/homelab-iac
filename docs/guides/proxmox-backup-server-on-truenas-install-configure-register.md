@@ -94,7 +94,21 @@ the second channel for pinning the host key (`make pbs-hostkey`).
 Where the ISO lives: `scripts/pbs-iso.py` writes the prepared ISO to `.local/pbs/pbs-installer.iso` on the workstation
 (with `.local/pbs/answer.toml`, mode 0600, and the checked official ISO `.local/pbs/proxmox-backup-server_4.2-1.iso`).
 The lead copies it to the installation media dataset `backup-pool/media` (TASK-065, a Proxmox NFS storage, hence
-`template/iso/`): `/mnt/backup-pool/media/template/iso/pbs-installer.iso`, the VM's CD-ROM. It holds the root password's
+`template/iso/`): `/mnt/backup-pool/media/template/iso/pbs-installer.iso` on the NAS, the VM's CD-ROM. The workstation
+has no SSH access to TrueNAS at all (no user there accepts its key), so both copies (steps 2 and 4) go through a Proxmox
+node's mount of that dataset, as root: `root@192.168.0.10:/mnt/pve/media/template/iso/pbs-installer.iso` (storage
+`media`, mounted on all five nodes; the export maps root to root, `services/truenas/storage.yaml`), the checksum read
+back there. The lead did exactly this for step 2 on 2026-12-05 and the checksums matched.
+
+**File mode.** `scp` creates the file with the source's mode (`.local/pbs/` files are 0600) and the export keeps root
+as root: on the NAS it is 0600, owned by uid 0. Whether TrueNAS's VM process (QEMU under libvirt) can open a root-only
+file depends on the user libvirt runs QEMU as on TrueNAS 25.10.7, which neither the API schema nor the documentation
+read here says: **unverified**. The prepared ISO carries the root password's hash, so it stays 0600 for its ten
+minutes on the NAS; if `make truenas-vms-start` stops with `pbs: not started: …` naming the ISO's path (permission
+denied), make it 0644 on the node for the installation (`ssh root@192.168.0.10 chmod 0644
+/mnt/pve/media/template/iso/pbs-installer.iso`), start again, and record in TASK-066 which it was. The official ISO
+that replaces it (step 4) holds nothing private and stays attached as the CD-ROM, which QEMU opens at every start: it
+is made 0644 in any case, so no later boot depends on the answer. It holds the root password's
 hash and root's public key, and every Proxmox host mounts that dataset: as soon as the installer has powered the VM off,
 the official ISO overwrites it under the same name (the CD-ROM keeps pointing at an existing file; the system disk boots
 first), before the VM starts again, and the local prepared ISO and answer file are deleted.
@@ -598,7 +612,7 @@ Prerequisites: this change merged, with the `scripts/secrets.py` default and `te
 (*Recovery*). **Right after the merge, step 1's `make pbs-secrets`**: `/pbs` is now a bootstrap path, and
 `scripts/secrets.py recovery-export` refuses while it is empty (the bundle already exported stays readable). TASK-065 applied (`make truenas-storage-apply`: zvols `apps-pool/vms/pbs-os` and
 `backup-pool/pbs-datastore`, dataset `backup-pool/media` with `template/iso/` in it); no VM named `pbs` on TrueNAS, or
-one deliberately adopted (step 3); Docker on the workstation; SSH to TrueNAS as its administrator for the two copies;
+one deliberately adopted (step 3); Docker on the workstation; SSH as root to a Proxmox node (192.168.0.10) for the two copies (the workstation has no SSH access to TrueNAS);
 the operator present for step 8 (the master passphrase, kept apart from the paper) with a printer, ideally one that
 prints from a USB stick (*Encryption and key custody*); `age` and the bundle's age identity for step 11. The prepared ISO exists from step 2 until
 step 4, on the workstation and on the NAS, and nowhere afterwards. Steps 1 to 7 and 10 do not wait for encryption; the
@@ -631,24 +645,53 @@ scripts/secrets.py run /authentik /postgresql -- make authentik-deploy AUTHENTIK
 #    pinned container), then onto the media dataset as the VM's CD-ROM.
 scripts/secrets.py run /pbs -- make pbs-iso
 #    prints: ".local/pbs/pbs-installer.iso: sha256 <hex>" and "next: copy it to the NAS as /mnt/backup-pool/media/…"
-scp .local/pbs/pbs-installer.iso <truenas-admin>@192.168.0.13:/mnt/backup-pool/media/template/iso/pbs-installer.iso
+#    The copy goes through a Proxmox node's mount of the media dataset (no SSH to TrueNAS); same checksum on both sides.
+scp .local/pbs/pbs-installer.iso root@192.168.0.10:/mnt/pve/media/template/iso/pbs-installer.iso
+ssh root@192.168.0.10 'sha256sum /mnt/pve/media/template/iso/pbs-installer.iso; stat -c "%a %u" /mnt/pve/media/template/iso/pbs-installer.iso'
+sha256sum .local/pbs/pbs-installer.iso
+#    prints: the same hex twice (the node's line and the workstation's) and "600 0" (root-only: see "File mode")
 
 # 3. The VM without its datastore disk: plan, apply, start. The installer runs unattended (~10 min; watch it on the
 #    VM's display: TrueNAS → Virtualization → pbs → Display) and powers the VM off when done.
 scripts/secrets.py run /truenas /pbs -- make truenas-vms-plan TRUENAS_VMS=pbs
-#    prints: "pbs: to create (2 vCPU, 4096 MiB)", four devices "to attach (order 1000…1004)", the datastore disk
-#    "attached after the installation (run again with --installed)". "exists … and is not managed here" means another
-#    VM has the name: check it, then rename it in TrueNAS or add TRUENAS_VMS_ADOPT=yes to plan and apply.
+#    prints, for a NAS without the VM: "pbs: to create (2 vCPU, 4096 MiB)", "device DISK /dev/zvol/apps-pool/vms/pbs-os:
+#    to attach (order 1000)", the CD-ROM (1001), the NIC (1002), "device DISPLAY: to attach (order 1004); password: set
+#    from the environment", and the datastore disk "attached after the installation (run again with --installed)".
+#    For the VM the first live run left (id 2, STOPPED, its disk with serial 'LvZQ5aZp', no display):
+#      pbs: exists (id 2, STOPPED)
+#        device DISK /dev/zvol/apps-pool/vms/pbs-os (id 6): serial to set ('LvZQ5aZp' -> 'PBS-OS')
+#        device DISK /dev/zvol/backup-pool/pbs-datastore: attached after the installation (run again with --installed)
+#        device DISPLAY: to attach (order 1004); password: set from the environment
+#    "manual: … TRUENAS_VM_DISPLAY_PASSWORD_PBS is not set" means /pbs is not loaded or make pbs-secrets has not run.
+#    "exists … and is not managed here" means another VM has the name: check it, then rename it in TrueNAS or add
+#    TRUENAS_VMS_ADOPT=yes to plan and apply.
 scripts/secrets.py run /truenas /pbs -- make truenas-vms-apply TRUENAS_VMS=pbs TRUENAS_VMS_APPROVED=yes
-#    prints: the plan, "pbs: created (id N)", "pbs: attached …" for each device; exit 0
+#    prints the plan, then, on a NAS where libvirt has never run (it starts on first use):
+#      pbs: vm.create, try 1 of 4: libvirt is not running yet (TrueNAS starts it on first use); reading vm.query again in 30 s
+#      pbs: vm.create, try 2 of 4: no answer within 300 s (the VM may exist all the same); reading vm.query again in 30 s
+#      pbs: found (id N): created by an earlier vm.create that gave no answer
+#      pbs: created (id N, ERROR)
+#      pbs: libvirt not ready yet: run the plan again (its devices are attached then)
+#    (exit 2: the run stops there; either try may also just succeed). A few minutes later the plan shows
+#    "pbs: exists (id N, STOPPED)" and the devices to attach; apply again: "pbs: attached DISK …", "… CDROM …",
+#    "… NIC …", "… DISPLAY", and "pbs: set the serial of DISK /dev/zvol/apps-pool/vms/pbs-os to 'PBS-OS'" when TrueNAS
+#    stored another serial (as it did live); exit 0. For the VM of the first run: "pbs: set the serial of DISK
+#    /dev/zvol/apps-pool/vms/pbs-os to 'PBS-OS'", "pbs: attached DISPLAY"; exit 0. "TrueNAS did not keep serial …"
+#    (exit 1): set it in the TrueNAS interface as the line says. Never start the VM before the plan shows no
+#    "serial to set": the answer file installs only on the disk with serial PBS-OS.
+scripts/secrets.py run /truenas /pbs -- make truenas-vms-plan TRUENAS_VMS=pbs
+#    prints: "pbs: exists (id N, STOPPED)" and only the datastore disk "attached after the installation …"; exit 0
 scripts/secrets.py run /truenas /pbs -- make truenas-vms-start TRUENAS_VMS=pbs TRUENAS_VMS_APPROVED=yes
 #    prints: "pbs: started (console: the VM's display in the TrueNAS interface)". Wait until TrueNAS shows it stopped.
+#    "pbs: not started: … pbs-installer.iso … Permission denied" (or similar): the root-only ISO ("File mode"):
+#    ssh root@192.168.0.10 chmod 0644 /mnt/pve/media/template/iso/pbs-installer.iso, start again, record it.
 
 # 4. Installed and powered off: the official ISO replaces the prepared one under the same name before anything starts
 #    the VM again (the CD-ROM must point at an existing file; the hash and key leave the shared dataset), and the
 #    local prepared ISO and answer file go.
-scp .local/pbs/proxmox-backup-server_4.2-1.iso <truenas-admin>@192.168.0.13:/mnt/backup-pool/media/template/iso/pbs-installer.iso
-ssh <truenas-admin>@192.168.0.13 sha256sum /mnt/backup-pool/media/template/iso/pbs-installer.iso
+#    Through the node again; the official ISO holds nothing private and is opened at every start: 0644.
+scp .local/pbs/proxmox-backup-server_4.2-1.iso root@192.168.0.10:/mnt/pve/media/template/iso/pbs-installer.iso
+ssh root@192.168.0.10 'chmod 0644 /mnt/pve/media/template/iso/pbs-installer.iso; sha256sum /mnt/pve/media/template/iso/pbs-installer.iso'
 #    prints: 2fb299deac3929253712c9c3dfc9237edbe70af83c8848467616b771a1d5453e (the official ISO, services/pbs/pbs.yaml)
 rm -f .local/pbs/pbs-installer.iso .local/pbs/answer.toml
 

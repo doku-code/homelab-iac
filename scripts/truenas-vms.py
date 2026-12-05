@@ -416,7 +416,10 @@ def main(argv=None):
         (vm,) = [vm for vm in session.call("vm.query") if vm["name"] == name] or die(f"{name}: not on TrueNAS; apply first")
         if not managed(vm):
             die(f"{name}: the VM of this name is not managed here (no {MARKER!r}); not started")
-        long_call(session, "vm.start", vm["id"])
+        try:
+            long_call(session, "vm.start", vm["id"])
+        except (RuntimeError, TimeoutError) as error:
+            die(f"{name}: not started: {error}")
         print(f"{name}: started (console: the VM's display in the TrueNAS interface)")
         return 0
     finally:

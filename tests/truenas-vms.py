@@ -405,6 +405,22 @@ def libvirt_first_use(documents):
             vms.connect = saved_connect
             del os.environ["TRUENAS_VMS_APPROVED"]
         assert code == 0 and start_fake.sock.waited[-1] == ("vm.start", 300) and start_fake.sock.timeout == 30
+        # A start TrueNAS refuses (a root-only ISO, say) is said in one line, not a traceback.
+        class NoStart(FakeTrueNAS):
+            def call(self, method, *params):
+                if method == "vm.start":
+                    raise RuntimeError(f"vm.start: [EFAULT] Could not open '{ISO}': Permission denied")
+                return super().call(method, *params)
+        refusing = NoStart()
+        quiet(vms.apply, refusing, documents)
+        os.environ["TRUENAS_VMS_APPROVED"] = "yes"
+        vms.connect = lambda: refusing
+        try:
+            code, text = quiet(vms.main, ["start", "pbs"])
+        finally:
+            vms.connect = saved_connect
+            del os.environ["TRUENAS_VMS_APPROVED"]
+        assert code == 1 and f"pbs: not started: vm.start: [EFAULT] Could not open '{ISO}': Permission denied" in text
     finally:
         vms.pause = original
     # The exporter keeps its 30 s for its own use.
