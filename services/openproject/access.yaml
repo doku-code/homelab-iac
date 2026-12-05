@@ -1,4 +1,4 @@
-# Namespace, access restriction and route of OpenProject (TASK-092).
+# Namespace, service account, access restriction, route and network policies of OpenProject (TASK-092).
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -45,3 +45,56 @@ spec:
         - name: openproject
           port: 8080
   tls: {}
+---
+# Who may connect to OpenProject's pods (enforced by Cilium), as for Plane: nothing reaches a pod of the namespace
+# unless a policy below admits it. The cache (memcached) has no authentication and web and worker deserialize what it
+# returns, so only those and the seeder reach it. The kubelet's probes come from the node itself, which Cilium admits
+# without a policy (as for Plane's pods); the blackbox probe and the dashboard go through Traefik. Outgoing traffic is
+# not restricted (PostgreSQL, Garage, image pulls). The chart's own networkPolicy is off: it admits every pod of the
+# release to the cache and restricts egress per component.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: openproject
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+# The cache, from the pods that use it: web, the background worker and the seeder (labels as chart 15.0.0 renders them).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: clients-to-cache
+  namespace: openproject
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/instance: openproject, openproject/process: cache}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - {key: app.kubernetes.io/instance, operator: In, values: [openproject]}
+              - {key: openproject/process, operator: In, values: [web, worker-default, seeder]}
+      ports:
+        - {protocol: TCP, port: 11211}
+---
+# Traefik (kube-system) reaches the web pods behind the route, on their service port only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: traefik-to-web
+  namespace: openproject
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/instance: openproject, openproject/process: web}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: traefik}
+      ports:
+        - {protocol: TCP, port: 8080}

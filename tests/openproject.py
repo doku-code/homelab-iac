@@ -205,7 +205,8 @@ def resources(data):
 
 def route_and_integrations():
     docs = {(d["kind"], d["metadata"]["name"]): d for d in yaml.safe_load_all((DIR / "access.yaml").read_text()) if d}
-    assert set(docs) == {("Namespace", NAMESPACE), ("ServiceAccount", "openproject"), ("Middleware", "admin-lan"), ("IngressRoute", "openproject")}
+    assert set(docs) == {("Namespace", NAMESPACE), ("ServiceAccount", "openproject"), ("Middleware", "admin-lan"), ("IngressRoute", "openproject"),
+                         ("NetworkPolicy", "default-deny-ingress"), ("NetworkPolicy", "clients-to-cache"), ("NetworkPolicy", "traefik-to-web")}
     account = docs[("ServiceAccount", "openproject")]
     assert account["metadata"]["namespace"] == NAMESPACE and account["automountServiceAccountToken"] is False, "no pod gets a token"
     assert docs[("Middleware", "admin-lan")]["spec"]["ipAllowList"]["sourceRange"] == ["192.168.0.0/24", "10.42.0.0/16"]
@@ -488,6 +489,50 @@ def workloads_and_volumes(docs):
     assert [p["port"] for p in service["spec"]["ports"]] == [8080], "the port the route names"
 
 
+def selects(selector, labels):
+    """Kubernetes label selector semantics (matchLabels, matchExpressions In/NotIn/Exists/DoesNotExist)."""
+    if any(labels.get(k) != v for k, v in (selector.get("matchLabels") or {}).items()):
+        return False
+    for e in selector.get("matchExpressions") or []:
+        present, value = e["key"] in labels, labels.get(e["key"])
+        ok = {"In": present and value in e.get("values", []), "NotIn": not present or value not in e.get("values", []),
+              "Exists": present, "DoesNotExist": not present}[e["operator"]]
+        if not ok:
+            return False
+    return True
+
+
+def network_policies(docs):
+    """The policies of access.yaml against the pod labels and ports of the rendering: deny by default; the cache on
+    11211 only from web, worker and seeder; web on its port only from Traefik; no egress rule."""
+    policies = {d["metadata"]["name"]: d["spec"] for d in yaml.safe_load_all((DIR / "access.yaml").read_text()) if d and d["kind"] == "NetworkPolicy"}
+    pods = {d["metadata"]["name"]: d["spec"]["template"] for d in docs if d["kind"] in ("Deployment", "Job")}
+    labels = {name: pod["metadata"]["labels"] for name, pod in pods.items()}
+    ports = {name: {p["containerPort"] for c in pod["spec"]["containers"] for p in c.get("ports", [])} for name, pod in pods.items()}
+    assert all(spec["policyTypes"] == ["Ingress"] for spec in policies.values()), "outgoing traffic is not restricted"
+    assert policies["default-deny-ingress"] == {"podSelector": {}, "policyTypes": ["Ingress"]}, "nothing admitted by default"
+
+    def targets(name):
+        return {pod for pod, l in labels.items() if selects(policies[name]["podSelector"], l)}
+
+    cache = policies["clients-to-cache"]
+    (rule,) = cache["ingress"]
+    (source,) = rule["from"]
+    assert targets("clients-to-cache") == {"openproject-cache"} and set(source) == {"podSelector"}, "pods of this namespace only"
+    assert {pod for pod, l in labels.items() if selects(source["podSelector"], l)} == {"openproject-web", "openproject-worker-default", "openproject-seeder-1"}
+    assert rule["ports"] == [{"protocol": "TCP", "port": 11211}] and ports["openproject-cache"] == {11211}
+    web = policies["traefik-to-web"]
+    (rule,) = web["ingress"]
+    assert targets("traefik-to-web") == {"openproject-web"}
+    assert rule["from"] == [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
+                             "podSelector": {"matchLabels": {"app.kubernetes.io/name": "traefik"}}}], "the ingress controller only"
+    assert rule["ports"] == [{"protocol": "TCP", "port": 8080}] and 8080 in ports["openproject-web"]
+    (service,) = [d for d in docs if d["kind"] == "Service" and d["metadata"]["name"] == "openproject"]
+    assert {pod for pod, l in labels.items() if selects({"matchLabels": service["spec"]["selector"]}, l)} == {"openproject-web"}, \
+        "the route's Service reaches the pods the policy opens"
+    assert not [d for d in docs if d["kind"] == "NetworkPolicy"], "the chart's networkPolicy stays off"
+
+
 def documentation():
     guide = (ROOT / "docs/guides/openproject.md").read_text()
     for section in ("## Sign-in: local accounts only (exception to ADR-017)", "## Live checklist", "## Rollback", "## Backup", "## Resources",
@@ -506,7 +551,9 @@ def main():
     route_and_integrations()
     documentation()
     make_targets()
-    check_rendered(fixture())
+    docs = fixture()
+    check_rendered(docs)
+    network_policies(docs)
     print("PASS: OpenProject chart and images pinned by digest, shared PostgreSQL with its extensions, attachments on Garage, "
           "memcached the one listed exception, every secret by reference and none of the chart's lookups, Sync-hook seeder, "
           "registration off, resources set, LAN-only route, card, probe and alerts; openproject-secrets writes four Secrets "

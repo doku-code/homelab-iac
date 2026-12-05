@@ -39,6 +39,12 @@ Turned off: the chart's database, RustFS and attachment volume, its Ingress, hoc
 the IMAP cron, the chart's backup job, the metrics endpoint, the OIDC provider. `/tmp` and `/app/tmp` are generic
 ephemeral volumes on `local-path` (1 Gi each), released with the pod.
 
+Network policies (`services/openproject/access.yaml`, enforced by Cilium) deny all incoming connections to the
+namespace's pods except Traefik (`kube-system`, `app.kubernetes.io/name: traefik`) to web on 8080, and web, the
+worker and the seeder to the cache on 11211: memcached has no authentication and web and worker deserialize what it
+returns. The kubelet's probes come from the node, which Cilium admits without a policy. Outgoing traffic is not
+restricted. The chart's own `networkPolicy` is off (it admits every pod of the release to the cache).
+
 No pod mounts a service-account token: the chart has no value for that, so its account is off
 (`serviceAccount.create: false`) and `services/openproject/access.yaml` defines the account `openproject` the pods run
 as, with `automountServiceAccountToken: false`. OpenProject never calls the Kubernetes API and nothing is bound to the
