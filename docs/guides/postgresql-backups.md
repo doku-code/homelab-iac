@@ -424,12 +424,12 @@ make postgresql-restart-pending POSTGRESQL_RESTART_APPROVED=yes
 #    If the switchover is refused or does not complete, the play stops with "did not complete (…)" and the cluster as
 #    it is: read `patronictl -c /etc/patroni/config.yml list` and `journalctl -u patroni` on both members; nothing was
 #    restarted in place. Run the step again once the cluster is healthy (members already restarted are skipped).
-#    If the old primary leads again before its own restart (a failback), the play stops with "leads again": not
-#    restarted in place; the same rerun switches over once more.
+#    If the old primary leads again before its own restart (a failback), the play stops with "leads again" and
+#    restarts nothing in place.
 #    POSTGRESQL_PRIMARY_IN_PLACE=yes restarts the primary in place instead: the lesser path (a longer interruption, the
 #    same leader), only on the operator's word.
 make postgresql-status                       # STOP POINT: after; another leader, the timeline one higher, no pending
-#                                              restart, every replica streaming with lag 0
+#                                              restart, every replica streaming within 1 MiB of lag, 0 after a minute
 #    STOP POINT right after the switchover, on the new primary: the first real push.
 .venv/bin/ansible <new primary> -i .local/postgresql-inventory.json -b --become-user postgres -m ansible.builtin.command \
   -a "psql -X -At -c 'SELECT last_archived_wal, last_failed_wal, failed_count FROM pg_stat_archiver'"
@@ -489,14 +489,15 @@ Record each step's output in TASK-070 (evidence), with the sizes of step 11 and 
   `/bin/true` at once: no WAL piles up), `make postgresql-backup-configure` (the timer stops), then, with the operator's
   approval, `make postgresql-restart-pending` (archive_mode off: the same rolling restart and switchover, leadership
   moves once more and applications reconnect once); then commit `"off"` and `make postgresql-configure` once more.
-  Which member leads does not matter to the applications (they follow the leader); `patronictl switchover` back to the
-  former leader is an ordinary switchover if wanted.
-- **A switchover that stopped half way** (the play's "did not complete"): Patroni either completed it after the play
-  gave up or kept the old leader; `make postgresql-status` says which. Neither needs a rollback; run step 9 again. Never straight from "pgbackrest" to "off": the Patroni role accepts "off" only on members whose live
+  Never straight from "pgbackrest" to "off": the Patroni role accepts "off" only on members whose live
   `archive_mode` reads off (a member whose PostgreSQL does not answer refuses too; one being built, without a database,
   does not), since archive_command would be empty and the primary would keep every segment, unbounded. The cluster-wide
   settings are written only by a run that reaches the leader, and "off" only by one that reaches every member, each
   reading off: otherwise (`--limit`, a member that failed) the role says what it lacked and leaves them as they were.
+  Which member leads does not matter to the applications (they follow the leader); `patronictl switchover` back to the
+  former leader is an ordinary switchover if wanted.
+- **A switchover that stopped half way** (the play's "did not complete"): Patroni either completed it after the play
+  gave up or kept the old leader; `make postgresql-status` says which. Neither needs a rollback; run step 9 again.
 - **Garage**: the bucket and keys stay (`garage-buckets.py` never deletes); removing them is a manual step in the
   [Garage guide](garage.md).
 - **The marker database** stays (a few kB); `DROP DATABASE backup_marker` by hand if the backups are retired for good.

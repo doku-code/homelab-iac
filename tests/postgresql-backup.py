@@ -1378,6 +1378,12 @@ def test_keys_and_gates():
         section = checklist.split(step, 1)[1].split(f"\n# {int(step[2:-1]) + 1}.", 1)[0]
         assert mark in section, (step, mark)
     assert "Read `make postgresql-backup-info` first" in (ROOT / "docs/guides/postgresql-backups.md").read_text()
+    # Rollback: "never straight to off" belongs to "After step 9"; the lag expected after the switchover.
+    guide = (ROOT / "docs/guides/postgresql-backups.md").read_text()
+    after = guide.split("- **After step 9**", 1)[1].split("\n- **", 1)[0]
+    halfway = guide.split("- **A switchover that stopped half way**", 1)[1].split("\n- **", 1)[0]
+    assert 'Never straight from "pgbackrest" to "off"' in after and "Never straight" not in halfway, halfway
+    assert "within 1 MiB of lag, 0 after a minute" in guide
     # The lead's live list stays in the guide until the first run reads each item.
     unverified = (ROOT / "docs/guides/postgresql-backups.md").read_text().split("**Unverified until read live.**", 1)[1].split("```sh", 1)[0]
     for item in ("`/cluster` fields", "`stanza-create`", "queue-max drop", "point-in-time restore selects", "redacted",
