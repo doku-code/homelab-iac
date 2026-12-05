@@ -2518,6 +2518,10 @@
         {
           "from": "TASK-063",
           "field": "related"
+        },
+        {
+          "from": "TASK-087",
+          "field": "related_decisions"
         }
       ]
     },
@@ -7267,6 +7271,14 @@
         {
           "from": "TASK-062",
           "field": "milestone"
+        },
+        {
+          "from": "TASK-087",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-088",
+          "field": "milestone"
         }
       ]
     },
@@ -10322,6 +10334,10 @@
         {
           "from": "TASK-035",
           "field": "related"
+        },
+        {
+          "from": "TASK-088",
+          "field": "depends_on"
         }
       ]
     },
@@ -10710,6 +10726,10 @@
         {
           "from": "M010",
           "field": "related_tasks"
+        },
+        {
+          "from": "TASK-088",
+          "field": "related"
         }
       ]
     },
@@ -12246,6 +12266,10 @@
         {
           "from": "TASK-063",
           "field": "related"
+        },
+        {
+          "from": "TASK-087",
+          "field": "depends_on"
         }
       ]
     },
@@ -13144,6 +13168,10 @@
         {
           "from": "TASK-074",
           "field": "depends_on"
+        },
+        {
+          "from": "TASK-088",
+          "field": "related"
         }
       ]
     },
@@ -14021,6 +14049,106 @@
         ]
       },
       "backrefs": []
+    },
+    {
+      "id": "TASK-087",
+      "title": "Self-contained Plane work items and the documentation ownership model (Plane, Git and Forgejo, Wiki.js)",
+      "summary": "Plane work items carry the full task content (goal, scope, acceptance, verification, evidence, decisions) with immutable source links; ADR-022 records who owns what; durable exports and Plane backup",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-087-self-contained-plane-work-items-and-the-documentation-owners.md",
+      "tags": [],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M017",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Self-contained Plane work items and the documentation ownership model (Plane, Git and Forgejo, Wiki.js)",
+        "Goal",
+        "Scope",
+        "Acceptance criteria",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related_decisions": [
+          "ADR-022"
+        ],
+        "depends_on": [
+          "TASK-056"
+        ],
+        "milestone": [
+          "M017"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "TASK-088",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "TASK-088",
+      "title": "Wiki.js as the DokuLab documentation portal: domain navigation, provenance, several repositories, publication checks",
+      "summary": "The existing one-way publication (CI export, branch wiki, pull-only Git storage) gains domain navigation, source revision on every page, pages from the SDK repositories, failure detection and a backup requirement",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-088-wiki-js-as-the-dokulab-documentation-portal-domain-navigatio.md",
+      "tags": [],
+      "component": null,
+      "technology": null,
+      "priority": "medium",
+      "milestone": "M017",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Wiki.js as the DokuLab documentation portal: domain navigation, provenance, several repositories, publication checks",
+        "Goal",
+        "What exists (inspected read-only on 2026-12-05)",
+        "Scope",
+        "Acceptance criteria",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "TASK-035",
+          "TASK-070",
+          "TASK-087"
+        ],
+        "depends_on": [
+          "TASK-029"
+        ],
+        "milestone": [
+          "M017"
+        ]
+      },
+      "backrefs": []
     }
   ],
   "by_type": {
@@ -14220,7 +14348,9 @@
       "TASK-083",
       "TASK-084",
       "TASK-085",
-      "TASK-086"
+      "TASK-086",
+      "TASK-087",
+      "TASK-088"
     ]
   },
   "by_tag": {
