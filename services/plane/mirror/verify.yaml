@@ -18,7 +18,7 @@ metadata:
 spec:
   schedule: "47 3 * * 0"
   timeZone: Etc/UTC
-  suspend: false
+  suspend: true
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 3600
   successfulJobsHistoryLimit: 1

@@ -33,7 +33,7 @@ external_secrets:
   live_env_existingSecret: plane-live-env # REDIS_URL
   # Plane's object store (TASK-071, services/plane/object-store.yaml): plane-doc-store = the bundled MinIO (root user
   # and password, bucket, endpoint); plane-garage-store = Garage with Plane's own key. MinIO keeps plane-doc-store.
-  doc_store_existingSecret: plane-garage-store
+  doc_store_existingSecret: plane-doc-store
   rabbitmq_existingSecret: plane-rabbitmq # RABBITMQ_DEFAULT_USER, RABBITMQ_DEFAULT_PASS
 
 # The shared PostgreSQL (ADR-015): database and role `plane`, declared in ansible/vars/postgresql-apps.yml.
