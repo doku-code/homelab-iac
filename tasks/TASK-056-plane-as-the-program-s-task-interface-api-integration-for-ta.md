@@ -27,6 +27,7 @@ evidence:
 - '2026-12-05 the operator set dokulab-automation to Admin on Program Management; read back through the public API with the automation key: member_role 20 on HOMEL'
 - 2026-12-05 round d review fixes imported (head cdc98f79), cand/056d verified in the sandbox (gitleaks-ok); re-review by review-056d running
 - 2026-12-05 round e (TASK-087) merged to main through the merge gate; the migration and web cases run in the gate without a socket
+- '2026-12-05 live from main 2918df187e03: plane-sync-apply created the seven repository projects (ANSB, IAC, NSDK, PSDK, RENO, SSDK, TOFU; names as Plane 1.5.1 accepts) and applied 69 of 73 operations; 4 failed because Plane creates a project with modules off (400 Modules are not enabled for this project: two modules in IAC, two add_to_module); fixed in the adapter (projects created with modules and saved views on, an owned project with one off gets it switched on; fake and test)'
 program:
   repo: doku-automation/doku-plane-sdk + Homelab/homelab-iac
   stage: operational-verification
@@ -37,7 +38,7 @@ program:
   ci: none
   artifacts: []
   blockers:
-  - 'live after the merge of round e: Windmill queue visibility check, repository project migration plan and apply, broker timer, the eight-step live demonstration; Plane is not declared adopted before the demonstration'
+  - 'live after this fix is on main: apply (the two IAC modules), repository project migration plan and apply (47 items), Windmill queue visibility check, broker timer, the eight-step live demonstration; Plane is not declared adopted before the demonstration'
   authorization: 'granted 2026-12-04: ADR-021 (new SDK repository in doku-automation)'
   workstream: Engineering Platform
 ---

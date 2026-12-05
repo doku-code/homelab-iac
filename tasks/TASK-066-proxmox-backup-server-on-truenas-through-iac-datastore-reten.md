@@ -25,17 +25,21 @@ evidence:
 - 2026-12-05 round-1 fixes imported (head 829d1117), merged as cand/066, verification passed after a .gitleaksignore entry for a Make macro call
 - '2026-12-05 round 2 imported (head effd3891): identities per namespace, client-side encryption with jobs held until three key copies are verified, read-only plan, capacity estimate (not validated: 44 GiB to 1633 GiB with retention until live per-VM usage is read), alerts through the Loki ruler, no Alertmanager port; lead added /pbs to the bootstrap paths; sandbox verification passed'
 - 2026-12-05 reviewed implementation merged to main through the merge gate (root, role, client-side encryption keys with recovery checks, capacity check, declarative jobs, alerts); nothing deployed yet
+- '2026-12-05 capacity follow-up reviewed in two rounds (review-066cap, opus, high effort; final verdict merge): default retention 3/7/3/1 (lead decision: at equal modelled size and history, the fewest daily-spaced snapshots; 14 snapshots, 61 days, 398.9 GiB modelled of 500), the k3s servers in namespace doku-lab/k3s with their own storage and weekly job, pbs-capacity.py with pruning and per-job measurement, tests/pbs.py as a Validate step, the weekly-series guard alert, forget probes built from the declaration, duplicate namespace and prune-id refusals'
+- '2026-12-05 deployment steps 1 and 2: SSO client secret generated and the Authentik application pbs deployed; official ISO checksum as pinned, prepared ISO built and placed on the media dataset through a Proxmox node mount (the workstation has no SSH access to TrueNAS), read back with the same checksum'
+- '2026-12-05 step 3 against TrueNAS 25.10.7 found four defects in scripts/truenas-vms.py: vm.create failed once on libvirt not started, then timed out client-side after 30 s while the VM was created; the display device needs a password on this version; the OS disk serial was never sent, so TrueNAS generated one and the answer file disk filter would find no disk. The VM exists STOPPED with disk, CD and NIC and was never started; fixes with the worker'
 program:
   repo: homelab-iac
   stage: operational-verification
-  agent: task-066-pbs (claude-worker, claude-opus-5-5, medium), stopped; lead for deployment
+  agent: task-066-pbs (claude-worker, claude-opus-5-5, medium), working on the truenas-vms fixes; reviewer review-066cap (opus, high), retired; lead for deployment
   workspace: /srv/agent-work/task-066-pbs
   branch: task/task-066-pbs
   pr: ''
   ci: none
   artifacts: []
   blockers:
-  - 'deployment checklist (docs/guides/pbs.md): capacity step 0, keys with the operator typing the passphrase, restore and key drills, forget check, ACL check, alert delivery check'
+  - truenas-vms.py fixes (serial, display password from the store, libvirt first use and timeout, guide ISO route) and the round 2 review items (one label set for PBSWeeklyBackupSeriesMissing before step 9, nits), then steps 3 to 5
+  - step 6 needs the VM display (operator, or another supported way); step 8 needs the operator (passphrase, paper); delete the PBSDown silence at step 9 (set 2026-12-05 for 14 days, alertname PBSDown only)
   - 'operator: confirm a copy of the age identity, the recovery bundle and its companion file exists outside the homelab and TrueNAS, else backup jobs stay gated on the paper check'
   authorization: 'granted 2026-12-04: the operator''s P0 storage directive (PBS deployment); a restore only into a disposable guest'
   workstream: Security and Recovery

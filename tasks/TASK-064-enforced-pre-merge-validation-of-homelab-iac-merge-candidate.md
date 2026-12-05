@@ -28,17 +28,21 @@ evidence:
 - '2026-12-05 bootstrap without bypass: the candidate driver run from the main checkout with --accept-gate-change; seven real runs found and fixed: a stray-file scan into root-only container storage, TMPDIR path length, the run home bound over the account home, a plain stat of a directory the lead cannot enter, tests that need loopback (they skip only the listener part and say so), RestrictSUIDSGID on the steps units (dropped there with refusals unless /dev/shm is nosuid and the gate group has no other member). Reviews 064c, 064d, 064e, 064f: merge now'
 - '2026-12-05 run 7 on head 90b53434a2: trusted checks, main steps and candidate steps passed (51 steps run, 11 skipped by design, 5 loopback cases skipped); main fast-forwarded to 47dcd34009 and pushed through the pre-push hook (passed the merge gate 2026-12-05T10:54:27Z); CI on 47dcd34009: Validate, Documentation validation and Wiki publication green'
 - '2026-12-05 first integrations with main''s own driver: a first attempt at the batch of reviewed candidates was refused for a renamed validate.yml step until --accept-removed-steps was given after reading the rename, then by the trusted secret scan (four false positives whose exceptions were only in the candidate; the scan reads main''s list by design): the exceptions went through the gate first as their own change, then the batch that carries this record'
+- '2026-12-05 security review of the follow-ups (review-064g, opus, high effort), four rounds, final verdict merge: candidate content read from blobs only (an export-ignore attribute could hide an added workflow from the archive-based check; a -diff or binary attribute could blind the inline-allow and no-loopback tripwires: both were in main since the first gate and are closed here), every .gitattributes change a gate change, driver attributes and .lfsconfig refused, configured filter, diff and merge drivers and hooks neutralized for the lead git calls (the workstation configures git-lfs system-wide), GIT_* environment refused outside a short allow-list, deciding diffs pinned against colour, rename detection and prefixes, single-file reads through a regular-blob check, env_override stamp lines, the public IPv4 masked on error paths, PrivatePIDs for the units from the manager version'
+- '2026-12-05 interim control used until this merge: the lead refused by hand any candidate touching a .gitattributes or adding a .lfsconfig (none did)'
+- '2026-12-05 live checks by the lead: systemd manager and client 259.9; git 2.53.0 reads a quoted pattern directly followed by an attribute as that attribute; the four GIT_CONFIG_COUNT overrides stop git-lfs from running on a filter=lfs path in a scratch repository; no colour or copy-detection setting in any git config scope; nothing GIT_* under sudo; gitleaks 8.30.1 with --redact=100 writes Match and Secret as REDACTED'
 program:
   repo: homelab-iac
   stage: operational-verification
-  agent: task-064-merge-gate (claude-worker, claude-opus-5-5, medium); lead integrates
+  agent: task-064-merge-gate (claude-worker, claude-opus-5-5, medium), stopped; reviewer review-064g (opus, high), retired; lead integrates
   workspace: /srv/agent-work/task-064-merge-gate
   branch: task/task-064-merge-gate
   pr: none
   ci: none
   artifacts: []
   blockers:
-  - 'follow-ups for the gate worker, none blocking use: .local/reviews/064-followups.md (public-path resolution of the forge, uid outside the container range, SKIPPED lines in the stamp, lead-integrate.sh immune to its own fast-forward, a socket-free seam for tests/ci-runner.py)'
+  - 'live, lead: apply the role for the proof unit with PrivatePIDs (check mode first), confirm a real steps run under PrivatePIDs and the gitleaks report written as claude-gate'
+  - 'follow-ups, none blocking use: a failed step says its work directory is kept but lead-integrate cleans it (keep it or stop saying so; copy the failed step log beside the integrate log); optional stamp of git --version and the git path; the earlier list (public-path resolution of the forge, uid outside the container range, SKIPPED lines in the stamp)'
   authorization: none
   workstream: Engineering Platform
 ---

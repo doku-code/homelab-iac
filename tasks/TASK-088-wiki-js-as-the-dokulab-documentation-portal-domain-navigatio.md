@@ -48,6 +48,8 @@ evidence:
 - '2026-12-05 the four probes through the public route (/metrics, /metrics/, //metrics, /Metrics): HTTP 404 each, no wiki_ line; up{job="wiki"} is 1 in VictoriaMetrics; Argo CD applications wiki and monitoring Synced and Healthy'
 - 2026-12-05 14:14 UTC observability-configure applied (alert rules, log alerts, Loki ruler); PBSDown alone silenced in Alertmanager for 14 days because PBS is not installed yet (to delete at step 9 of the PBS guide)
 - '2026-12-05 windmill-push created f/wiki/freshness and its schedule (disabled); the first manual run FAILED with ''ModuleNotFoundError: No module named wmill'': a requirements header replaces what Windmill infers from the imports, its own client included. Fixed by listing wmill at the server''s version in both scheduled scripts, with a test that every third-party import is listed and pinned (tests/windmill-k3s.py); f/plane/reconcile had the same defect, found before its first run'
+- '2026-12-05 after the requirements fix on main (wmill at the server version in both scheduled scripts, asserted by tests/wiki.py and tests/plane-orchestration.py): windmill-push updated both scripts; a run started at once still executed the previous version (Windmill resolves a new version dependencies in a job of its own); a minute later f/wiki/freshness returned current true for main 2918df187e03, 238 pages, 0 pending commits; the schedule is enabled in this change'
+- '2026-12-05 read-only: the four published repositories each have a tag protection v* limited to doku-code; Wiki.js 3.5.0 has no sanitization switch in its security settings and the Markdown editor has allowHTML true: whether rendered raw HTML is sanitized is not verified'
 program:
   repo: homelab-iac
   stage: operational-verification
@@ -58,7 +60,7 @@ program:
   ci: none
   artifacts: []
   blockers:
-  - 'live: after the fix is on main, windmill-push and a manual freshness run showing current before the schedule is enabled; HTML sanitization and Forgejo tag protection checks; deletion exercise'
+  - 'live: windmill-push after this merge so the schedule runs; rendering test of raw HTML on a sandbox page (or allowHTML off if the pages render the same); deletion exercise'
   - 'operator: read access stays administrators only unless opened'
   authorization: 'granted 2026-12-04: ADR-021 standing authorization; operator directive of 2026-12-05'
   workstream: Engineering Platform
