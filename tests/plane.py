@@ -84,7 +84,9 @@ def build(edit_values=None, edit_dir=None):
         (work / "chart-rendered.yaml").write_text(helm.stdout)
         kustomization["resources"] = ["chart-rendered.yaml", *kustomization["resources"]]
         (work / "kustomization.yaml").write_text(yaml.safe_dump(kustomization))
-        return subprocess.run(["kubectl", "kustomize", str(work)], capture_output=True, text=True)
+        result = subprocess.run(["kubectl", "kustomize", str(work)], capture_output=True, text=True)
+        result.chart = helm.stdout  # the chart's own output, before the kustomization's patches
+        return result
 
 
 def pins():
@@ -128,7 +130,8 @@ def switched(work):
     values = (work / "values.yaml").read_text()
     on_garage = "doc_store_existingSecret: plane-garage-store" in values
     flips = {"values.yaml": ("doc_store_existingSecret: plane-doc-store", "doc_store_existingSecret: plane-garage-store"),
-             "mirror/cronjob.yaml": ("  suspend: true\n", "  suspend: false\n")}
+             "mirror/cronjob.yaml": ("  suspend: true\n", "  suspend: false\n"),
+             "mirror/verify.yaml": ("  suspend: true\n", "  suspend: false\n")}
     for name, (minio, garage) in flips.items():
         text = (work / name).read_text()
         old, new = (garage, minio) if on_garage else (minio, garage)
@@ -150,11 +153,52 @@ def rendered():
     assert set(positions) == {"minio", "garage"}, "the switch changes the Secret Plane reads"
     for name, (result, docs) in positions.items():
         rendered_position(name, result, docs)
+    chart_minio(positions["minio"][0].chart)
     # Between the two positions only Plane's Secret reference and the mirror's suspend differ.
     minio, garage = (positions[n][0].stdout for n in ("minio", "garage"))
     a, b = Counter(minio.splitlines()), Counter(garage.splitlines())
     changed = {line.strip() for line in (a - b) + (b - a)}
     assert changed == {"name: plane-doc-store", "name: plane-garage-store", "suspend: true", "suspend: false"}, changed
+
+
+def chart_minio(chart):
+    """What the chart itself renders for MinIO and its bucket Job while Plane uses MinIO (the live position until the
+    switch) is exactly the envFrom the patches pin: so the patches change neither template, and integrating them
+    restarts nothing. Should a chart update render another entry, or drop `optional`, this fails before MinIO restarts."""
+    pinned = [{"secretRef": {"name": "plane-doc-store", "optional": False}}]
+    docs = {(d["kind"], d["metadata"]["name"]): d for d in yaml.safe_load_all(chart) if d}
+    for kind, name, patch in (("StatefulSet", "plane-minio-wl", "minio.yaml"), ("Job", "plane-minio-bucket-1", "bucket-job.yaml")):
+        (container,) = docs[(kind, name)]["spec"]["template"]["spec"]["containers"]
+        (patched,) = [c for c in yaml.safe_load((DIR / "patches" / patch).read_text())["spec"]["template"]["spec"]["containers"]
+                      if c["name"] == container["name"]]
+        assert container["envFrom"] == patched["envFrom"] == pinned, (name, container["envFrom"], patched["envFrom"])
+
+
+STORE_VARIABLE = re.compile(r"USE_MINIO|AWS_.*|MINIO_.*")
+
+
+def store_variables_only_from_the_secret(docs, workloads, store_secret):
+    """Plane's object-store settings come from the store Secret alone: no env entry of api, worker, beat-worker or the
+    migrator, and no ConfigMap they read, sets USE_MINIO, AWS_* or MINIO_* (env, and a later envFrom source, would win
+    over plane-garage-store). One exception, rendered by the chart: MINIO_ENDPOINT_SSL=0 in plane-app-vars, which Plane
+    1.5.1 reads only with USE_MINIO=1 (docs/reference/external/plane-1-5-1-external-s3-and-garage-s3-api.md), and
+    which comes before the store Secret, so the Secret wins anyway."""
+    allowed = {("plane-app-vars", "MINIO_ENDPOINT_SSL")}
+    configmaps = {d["metadata"]["name"]: d.get("data") or {} for d in docs if d["kind"] == "ConfigMap"}
+    assert {(c, k) for c, data in configmaps.items() for k in data if STORE_VARIABLE.fullmatch(k)} == allowed
+    for name, workload in workloads.items():
+        (container,) = workload["spec"]["template"]["spec"]["containers"]
+        assert not [e["name"] for e in container.get("env", []) if STORE_VARIABLE.fullmatch(e["name"])], name
+        sources = container.get("envFrom", [])
+        store_at = [i for i, e in enumerate(sources) if e.get("secretRef", {}).get("name") == store_secret]
+        assert len(store_at) == 1, (name, sources)
+        for index, source in enumerate(sources):
+            if "configMapRef" in source:
+                found = {(source["configMapRef"]["name"], k) for k in configmaps[source["configMapRef"]["name"]] if STORE_VARIABLE.fullmatch(k)}
+                assert found <= allowed and (not found or index < store_at[0]), (name, found, index)
+        for volume in workload["spec"]["template"]["spec"].get("volumes", []):
+            if "configMap" in volume:
+                assert not [k for k in configmaps.get(volume["configMap"]["name"], {}) if STORE_VARIABLE.fullmatch(k)], name
 
 
 def rendered_position(position, result, docs):
@@ -216,6 +260,9 @@ def rendered_position(position, result, docs):
         assert refs.count(GARAGE_SECRET if position == "garage" else "plane-doc-store") == 1, (position, name, refs)
         assert position == "minio" or "plane-doc-store" not in refs, f"{name}: no MinIO credential reaches Plane on Garage"
         assert MIRROR_SECRET not in refs, name
+    store_variables_only_from_the_secret(docs, {n: deployments.get(n) or jobs[n] for n in (
+        "plane-api-wl", "plane-worker-wl", "plane-beat-worker-wl", "plane-api-migrate-1")},
+        GARAGE_SECRET if position == "garage" else "plane-doc-store")
     mirror(position, docs)
 
     # Volumes: MinIO on the shared NVMe, the transient services on the node.
@@ -474,7 +521,9 @@ def mirror(position, docs):
     """The hourly Garage -> MinIO mirror (services/plane/mirror/cronjob.yaml): suspended while Plane uses MinIO, enabled
     by the switch; pinned image, the scripts from the generated ConfigMap, the read-only key and MinIO's root account
     only, nothing that reaches the Kubernetes API."""
-    (cron,) = [d for d in docs if d["kind"] == "CronJob"]
+    cronjobs = {d["metadata"]["name"]: d for d in docs if d["kind"] == "CronJob"}
+    assert set(cronjobs) == {"plane-objects-mirror", "plane-objects-verify"}
+    cron = cronjobs["plane-objects-mirror"]
     spec = cron["spec"]
     assert cron["metadata"]["name"] == "plane-objects-mirror" and spec["schedule"] == "17 * * * *", "hourly"
     assert spec["suspend"] is (position == "minio"), f"{position}: the mirror runs only while Plane uses Garage"
@@ -498,6 +547,17 @@ def mirror(position, docs):
     assert config["metadata"]["name"].startswith("plane-objects-mirror-scripts-"), "generated, with its content hash"
     for name in ("plane-objects.py", "garage-selftest.py"):
         assert config["data"][name] == (ROOT / "scripts" / name).read_text(), f"{name}: the ConfigMap holds the repository's script"
+    # The weekly full verify: enabled with the mirror, the same pod and Secrets, a full read that writes nothing.
+    verify = cronjobs["plane-objects-verify"]["spec"]
+    assert verify["suspend"] is spec["suspend"] and verify["concurrencyPolicy"] == "Forbid"
+    verify_pod = verify["jobTemplate"]["spec"]["template"]["spec"]
+    (verify_container,) = verify_pod["containers"]
+    assert verify_container["command"] == ["python3", "-I", "-B", "/opt/plane-objects/plane-objects.py", "mirror-verify"]
+    assert verify_container["image"] == container["image"] and verify_pod["volumes"] == pod["volumes"]
+    assert {(e["name"], e["valueFrom"]["secretKeyRef"]["name"], e["valueFrom"]["secretKeyRef"]["key"])
+            for e in verify_container["env"] if "valueFrom" in e} == refs
+    for name, job in cronjobs.items():
+        assert job["spec"]["jobTemplate"]["metadata"]["labels"]["app.kubernetes.io/name"] == name, "kubectl get jobs -l finds its runs"
 
 
 def documentation():
@@ -508,8 +568,14 @@ def documentation():
 
 def main():
     pins()
-    rendered()
-    explicit_secrets()
+    missing = [tool for tool in ("helm", "kubectl") if not shutil.which(tool)]
+    if missing:
+        # Everything rendered needs both: the chart's own envFrom for plane-minio-wl and plane-minio-bucket-1, both
+        # positions of the switch, the CronJobs, the store variables and the explicit-secrets render.
+        print(f"SKIPPED rendered, explicit_secrets: {' and '.join(missing)} not installed (chart render and kustomize)")
+    else:
+        rendered()
+        explicit_secrets()
     make_targets()
     documentation()
     print(f"PASS: Plane {VERSION} (chart plane-ce {make_var('PLANE_CHART_VERSION')}) rendered through kustomize: one replica each, "
@@ -518,7 +584,8 @@ def main():
           "hooks (BeforeHookCreation), bucket without anonymous access, ingress denied except within the namespace and "
           "from Traefik on the service ports, LAN-only route on websecure with the wildcard certificate, bare /god-mode and /spaces redirected to the trailing slash, open sign-up off; plane-secrets writes its Secrets "
           "without printing a value; both positions of the object-store switch (MinIO keeps plane-doc-store, Plane on "
-          "plane-garage-store, the mirror CronJob suspended on MinIO and enabled on Garage, pinned, read-only key)")
+          "plane-garage-store, the mirror and weekly verify CronJobs suspended on MinIO and enabled on Garage, pinned, read-only key; "
+          "the chart's own envFrom of MinIO and its bucket Job equals the pin; store variables only from the store Secret)")
 
 
 if __name__ == "__main__":
