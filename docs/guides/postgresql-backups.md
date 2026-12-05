@@ -396,8 +396,10 @@ make postgresql-status
 make postgresql-status                       # STOP POINT: before; note the leader and the timeline
 make postgresql-restart-pending POSTGRESQL_RESTART_APPROVED=yes
 #    "Refuse unless the cluster is healthy" ok first (not paused, one running leader, every member streaming with a
-#    known lag; otherwise nothing restarts and the message names the member); each standby restarted and streaming
-#    again; "Refuse the primary's turn unless every standby streams again" ok; "Switch over to the restarted standby"
+#    known lag; otherwise nothing restarts and the message names the member); the same check at the start of every
+#    member's turn ("Refuse this member's turn unless the cluster is healthy"); each standby restarted and streaming
+#    again; "Refuse the primary's turn unless every standby streams again" ok (also every standby within 1 MiB of lag,
+#    maximum_lag_on_failover, and a candidate at lag 0); "Switch over to the restarted standby"
 #    changed on the old primary (patronictl: 'Successfully switched over to "pg-0N"'); "Wait until the candidate leads
 #    and the old primary streams from it" ok; "Require one leader, every other member streaming, nothing pending, and
 #    the expected timeline" ok.

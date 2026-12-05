@@ -890,6 +890,8 @@ def test_restart_pending():
     cluster_as_json)."""
     plays = load_yaml("ansible/playbooks/restart-postgresql-pending.yml")
     check, rolling, last = plays
+    assert rolling["tasks"][1]["name"] == "Refuse this member's turn unless the cluster is healthy"
+    assert rolling["vars"]["pg_cluster_problems"] == check["vars"]["pg_cluster_problems"]
     assert check["tasks"][0]["name"] == "Require the approval" and "POSTGRESQL_RESTART_APPROVED" in check["tasks"][0]["ansible.builtin.assert"]["that"]
     assert [t["name"] for t in check["tasks"]] == ["Require the approval", "Read the cluster", "Refuse unless the cluster is healthy"]
     assert not any("ansible.builtin.command" in t for t in check["tasks"]), "the check play restarts nothing"
@@ -976,6 +978,17 @@ def test_restart_pending():
     # An unhealthy cluster: nothing at all.
     rc, out, state = restart_play(cluster(**{"pg-03": {"state": "running"}}))
     assert rc != 0 and state["calls"] == [] and "pg-03 is not streaming from the leader" in out
+    # The health check at the start of every member's turn: pg-03 stops streaming while pg-02 restarts (the 4th read of
+    # /cluster or /replica is pg-02's wait): pg-03's turn is refused, nothing after it.
+    rc, out, state = restart_play(cluster(), on_read={"4": {"pg-03": {"state": "starting"}}})
+    assert rc != 0 and state["calls"] == ["restart doku-pg pg-02 --pending --force"], state["calls"]
+    assert "Stopped before pg-03's turn: pg-03 is not streaming from the leader" in out
+    # Before the primary's turn (7th read): a standby past maximum_lag_on_failover refuses; one with a small lag is
+    # only not the candidate.
+    rc, out, state = restart_play(cluster(), on_read={"7": {"pg-03": {"lag": 2 * 1048576}}})
+    assert rc != 0 and "pg-03 lags more than 1048576 bytes" in out and not any("switchover" in c for c in state["calls"])
+    rc, out, state = restart_play(cluster(), on_read={"7": {"pg-02": {"lag": 4096}}})
+    assert rc == 0 and state["calls"][-1] == "switchover doku-pg --leader pg-01 --candidate pg-03 --force", state["calls"]
     # Nothing pending: nothing called, the final check passes.
     rc, out, state = restart_play({"members": [{**m, "pending_restart": False} for m in cluster()["members"]]})
     assert rc == 0 and state["calls"] == [], (state["calls"], out[-2000:])

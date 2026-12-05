@@ -13,7 +13,8 @@
 #
 # Nothing restarts unless, first, the cluster is healthy: Patroni not paused, exactly one leader and it running, every
 # member of the inventory in the cluster, every other member streaming from the leader with a known lag. The same check
-# runs again before the primary's turn. Patroni 4.0.7's GET /cluster: members[].name, role (leader, replica,
+# runs again at the start of every member's turn, and before the primary's turn every standby must lag at most
+# maximum_lag_on_failover (1 MiB) and the candidate not at all. Patroni 4.0.7's GET /cluster: members[].name, role (leader, replica,
 # sync_standby, ...), state (a replica's replication_state, "streaming", else its state, "running", ...), lag,
 # pending_restart; "pause": true in maintenance mode; no scope field (the scope is the role's patroni_scope).
 - name: Check the cluster before restarting anything
@@ -66,6 +67,7 @@
   vars:
     pg_patronictl: [patronictl, -c, /etc/patroni/config.yml]
     pg_scope: doku-pg # patroni_scope (ansible/roles/patroni_postgresql/defaults/main.yml)
+    pg_cluster_problems: *cluster_problems
   tasks:
     - name: Read the cluster
       ansible.builtin.uri:
@@ -73,6 +75,11 @@
         return_content: true
       register: pg_cluster
       check_mode: false
+
+    - name: Refuse this member's turn unless the cluster is healthy
+      ansible.builtin.assert:
+        that: pg_cluster_problems | length == 0
+        fail_msg: "Stopped before {{ inventory_hostname }}'s turn: {{ pg_cluster_problems | join('; ') }}"
 
     - name: Describe this member
       ansible.builtin.set_fact:
@@ -116,6 +123,11 @@
     pg_max_lag: 1048576 # maximum_lag_on_failover (ansible/roles/patroni_postgresql/defaults/main.yml)
     pg_in_place: "{{ lookup('ansible.builtin.env', 'POSTGRESQL_PRIMARY_IN_PLACE') == 'yes' }}"
     pg_cluster_problems: *cluster_problems
+    # Before the switchover: every standby within maximum_lag_on_failover (the candidate is chosen at lag 0).
+    pg_lag_problems: >-
+      {{ pg_cluster.json.members | rejectattr('role', 'equalto', 'leader') | selectattr('lag', 'defined')
+         | selectattr('lag', 'number') | selectattr('lag', 'gt', pg_max_lag)
+         | map(attribute='name') | map('regex_replace', '^(.*)$', '\1 lags more than ' ~ pg_max_lag ~ ' bytes') | list }}
     pg_leader: "{{ (pg_cluster.json.members | selectattr('role', 'equalto', 'leader') | map(attribute='name') | list + ['']) | first }}"
     # A standby that was restarted (nothing pending), streams, has no lag and may be promoted; the first by name.
     # /cluster carries pending_restart, tags and timeline only when set (patroni/utils.py cluster_as_json).
@@ -149,8 +161,8 @@
 
     - name: Refuse the primary's turn unless every standby streams again
       ansible.builtin.assert:
-        that: pg_cluster_problems | length == 0
-        fail_msg: "The primary was not touched: {{ pg_cluster_problems | join('; ') }}"
+        that: (pg_cluster_problems + pg_lag_problems) | length == 0
+        fail_msg: "The primary was not touched: {{ (pg_cluster_problems + pg_lag_problems) | join('; ') }}"
       run_once: true
 
     - name: Name the pending primary and its successor
