@@ -68,7 +68,7 @@ The table lists paths, never values.
 | `/media` | `make homepage-jellyfin-key`, `make media-configure`, `make media-connect` |
 | `/monitoring` | `make observability-configure` |
 | `/netbox` | `make netbox-apply`, `make netbox-autosync`, `make netbox-deploy`, `make netbox-docs`, `make netbox-export`, `make netbox-identities`, `make netbox-inventory`, `make netbox-plan`, `make netbox-prune`, `make windmill-bootstrap` |
-| `/pbs` | `make pbs-config-backup`, `make pbs-configure`, `make pbs-iso`, `make pbs-key-check`, `make pbs-keys`, `make pbs-proxmox-apply`, `make pbs-proxmox-plan`, `make pbs-proxmox-plan-api`, `make pbs-restore-test` |
+| `/pbs` | `make pbs-config-backup`, `make pbs-configure`, `make pbs-forget-check`, `make pbs-iso`, `make pbs-key-check`, `make pbs-keys`, `make pbs-proxmox-apply`, `make pbs-proxmox-plan`, `make pbs-proxmox-plan-api`, `make pbs-restore-test` |
 | `/phase` | `make phase-configure` |
 | `/plane` | `make plane-deploy`, `make plane-secrets`, `make windmill-bootstrap` |
 | `/postgresql` | `make authentik-deploy`, `make media-configure`, `make netbox-deploy`, `make observability-configure`, `make phase-configure`, `make plane-deploy`, `make plane-secrets`, `make postgresql-configure`, `make postgresql-upgrade`, `make vaultwarden-configure`, `make wiki-deploy`, `make windmill-deploy` |

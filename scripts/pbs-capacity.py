@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Read-only capacity estimate for the Proxmox Backup Server datastore (TASK-066, ADR-024 "Capacity").
 
-  make pbs-capacity            (automation token: PROXMOX_VE_ENDPOINT, PROXMOX_VE_API_TOKEN, store path /pve-management)
+  make pbs-capacity            (with the automation token of store path /pve-management, read from PROXMOX_VE_ENDPOINT and PROXMOX_VE_API_TOKEN)
   make pbs-capacity PBS_CAPACITY_SSH=192.168.0.10   (the same read as root: pvesh get, nothing else)
 
 Reads the guests from /cluster/resources (type vm) and each listed guest's configuration
