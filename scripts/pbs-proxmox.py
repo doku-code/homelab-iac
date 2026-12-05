@@ -19,15 +19,20 @@ leaves out what the token may not see.
 The server's fingerprint: over SSH it is read on the server (its root key from /pbs; `proxmox-backup-manager cert
 info`, or openssl on /etc/proxmox-backup/proxy.pem) and must equal the certificate presented on port 8007; `plan --api`
 only compares the storage's fingerprint with the presented certificate. Secrets (token secret, encryption key, master
-public key) travel from this workstation on standard input, never on its command lines; on the host they are arguments
-of pvesm (root-only). A token secret or key that `make pbs-configure` / `make pbs-keys` could not store yet
+public key) travel from this workstation on standard input, never on a command line on either side: the remote shell
+writes the key and the master public key to files in a root-only temporary directory (pvesm reads both options as
+file names, pve-storage PVE/CLI/pvesm.pm) and pipes the token secret to `pvesm … --password` given without a value
+(read from standard input when it is not a terminal: pve-common PVE/JSONSchema.pm get_options, PVE/PTY.pm
+read_password); the directory is removed when the shell exits. A token secret or key that `make pbs-configure` / `make pbs-keys` could not store yet
 (.local/pbs/new-secrets.env, read as data) is newer than the environment's and is used instead.
 
 Refusals: a storage of that name of another type, or naming another server, datastore, user or namespace (never
 repointed); a storage encrypted with another key (its backups would lose their key here). Encryption: the jobs of an
-encrypted storage are held, never created, until .local/pbs/key-copies-verified.json records that the key was recovered
-from a backup with the master key and restored with (make pbs-restore-test) and that the store's and the bundle's copies
-are the same key (make pbs-key-check). PBS_PROXMOX_SET_PASSWORD=yes writes the token secret even when nothing else
+encrypted storage are held, never created, until (1) both storages show the same key, (2)
+.local/pbs/key-copies-verified.json holds, under that key's fingerprint, a restore made with the key recovered from a
+backup by the master key's recovery copy (make pbs-restore-test) and the store's (phase) and the bundle's copies whose
+key data equal the recovered key's (make pbs-key-check), and (3) the original master private key is no longer in
+.local/pbs/keys (the workstation is itself backed up). PBS_PROXMOX_SET_PASSWORD=yes writes the token secret even when nothing else
 differs (after `make pbs-configure` replaced a lost token). Never removes a storage or a job; a job of the cluster that
 is not in the file is reported and left alone.
 """
@@ -53,6 +58,7 @@ SETTINGS = ROOT / "services/pbs/pbs.yaml"
 PBS_HOST = yaml.safe_load(SETTINGS.read_text())["address"]
 JOBS = ROOT / "services/pbs/backup-jobs.yaml"
 VERIFIED = ROOT / ".local/pbs/key-copies-verified.json"
+MASTER_ORIGINAL = ROOT / ".local/pbs/keys/master-private.pem"
 NEW_SECRETS = ROOT / ".local/pbs/new-secrets.env"
 FINGERPRINT = re.compile(r"\b(?:[0-9A-Fa-f]{2}:){31}[0-9A-Fa-f]{2}\b")
 # The storage's identity: what it points at. A difference there is another storage, not a drift to correct.
@@ -83,9 +89,11 @@ def tls_fingerprint(host, port=8007):
     return ":".join(digest[i:i + 2] for i in range(0, 64, 2))
 
 
-def key_fingerprint(text, name="the encryption key"):
-    """The fingerprint a proxmox-backup-client key file (JSON) carries; Proxmox VE writes the same value to the storage's
-    `encryption-key` option (PBSPlugin: $scfg->{'encryption-key'} = $decoded_key->{fingerprint})."""
+def key_material(text, name="the encryption key"):
+    """(fingerprint, key bytes) of a proxmox-backup-client key file (JSON) made with --kdf none. The fingerprint is a
+    label PBS stores beside the key, not computed here from it: comparing copies compares the key bytes (`data`, base64,
+    unprotected without a KDF). Proxmox VE writes the label to the storage's `encryption-key` option (PBSPlugin:
+    $scfg->{'encryption-key'} = $decoded_key->{fingerprint})."""
     try:
         key = json.loads(text)
     except ValueError:
@@ -93,7 +101,44 @@ def key_fingerprint(text, name="the encryption key"):
     found = FINGERPRINT.fullmatch(str(key.get("fingerprint", ""))) if isinstance(key, dict) and "data" in key else None
     if not found:
         raise Failure(f"{name} has no key data or no fingerprint")
-    return found.group(0).lower()
+    if key.get("kdf") not in (None, "none", "None"):
+        raise Failure(f"{name} is protected by a KDF ({key.get('kdf')!r}): Proxmox VE needs an unprotected key (--kdf none)")
+    try:
+        data = base64.b64decode(str(key["data"]), validate=True)
+    except ValueError:
+        raise Failure(f"{name}: its key data is not base64") from None
+    if len(data) != 32:
+        raise Failure(f"{name}: its key data is {len(data)} bytes, not the 32 of an unprotected key")
+    return found.group(0).lower(), data
+
+
+def key_fingerprint(text, name="the encryption key"):
+    return key_material(text, name)[0]
+
+
+def pvesm_command(verb, options, secrets, sensitive):
+    """The remote shell command and its standard input for `pvesm add|set` with sensitive options. Nothing sensitive is
+    an argument on either side: values arrive on standard input, one line each; the key and the master public key are
+    written to files in a root-only directory removed on exit (pvesm reads both options as file names), the token secret
+    is piped to `--password` given last and without a value (pvesm then reads it from standard input)."""
+    lines = {"password": secrets.get("password", ""),
+             "encryption-key": json.dumps(json.loads(secrets["encryption-key"]), separators=(",", ":")) if "encryption-key" in sensitive else "",
+             "master-pubkey": secrets.get("master-pubkey", "")}
+    order = [option for option in ("password", "encryption-key", "master-pubkey") if option in sensitive]
+    parts = ["set -eu", "umask 077", "d=$(mktemp -d)", """trap 'rm -rf "$d"' EXIT"""]
+    parts += [f"IFS= read -r {option.replace('-', '_')}" for option in order]
+    files = []
+    if "encryption-key" in order:
+        parts.append("""printf '%s\\n' "$encryption_key" > "$d/key.json\"""")
+        files.append('--encryption-key "$d/key.json"')
+    if "master-pubkey" in order:
+        parts.append("""printf '%s' "$master_pubkey" | base64 -d > "$d/master-public.pem\"""")
+        files.append('--master-pubkey "$d/master-public.pem"')
+    call = " ".join([shlex.join([*verb, *[part for key, value in options.items() for part in (f"--{key}", str(value))]]), *files])
+    if "password" in order:
+        call = f"""printf '%s\\n' "$password" | {call} --password"""
+    parts.append(call)
+    return "; ".join(parts), "".join(lines[option] + "\n" for option in order)
 
 
 def read_env_file(path):
@@ -171,13 +216,14 @@ def required_privileges(document):
 
 class Cluster:
     def __init__(self, host, document, runner=ssh, fingerprint=tls_fingerprint, set_password=False, api=None,
-                 secrets=None, verified=VERIFIED):
+                 secrets=None, verified=VERIFIED, master_original=MASTER_ORIGINAL):
         self.host, self.document, self.run, self.fingerprint, self.api = host, document, runner, fingerprint, api
         self.pbs_host = document["storage"]["server"]
         self.changes, self.held, self.lines, self.set_password = [], [], [], set_password
         self.secrets = secrets if secrets is not None else {}
         self.verified = Path(verified)
-        self.key_fp = None
+        self.key_fps = {}
+        self.master_original = Path(master_original)
 
     def get(self, path):
         if self.api:
@@ -239,12 +285,12 @@ class Cluster:
             if wanted_fp and current != wanted_fp:
                 raise Failure(f"storage {sid} is encrypted with another key ({current}, {name} is {wanted_fp}); refused: "
                               "replacing it would leave the backups made with it without their key on the cluster")
-            self.key_fp = current
+            self.key_fps[sid] = current
             if not wanted_fp:
                 words.append(f"encryption key {current} (not compared: {name} is not in the environment)")
         else:
             needs.append("encryption-key")
-            self.key_fp = wanted_fp
+            self.key_fps[sid] = wanted_fp
             words.append(f"to encrypt with {wanted_fp}" if wanted_fp else f"to encrypt ({name} is not in the environment: make pbs-keys)")
         if not live or not live.get("master-pubkey"):
             needs.append("master-pubkey")
@@ -252,20 +298,35 @@ class Cluster:
         return needs, words
 
     def key_recovery_verified(self):
-        """Whether the key's recovery was verified for this storage's key (the record of pbs-restore-test and pbs-key-check)."""
+        """Whether the jobs may be released: both storages hold one key, whose recovery the record shows verified
+        (pbs-restore-test and pbs-key-check), and the original master private key is off this workstation."""
         if not self.document["storage"].get("encrypted"):
             return True, ""
+        fingerprints = set(self.key_fps.values())
+        if None in fingerprints or len(self.key_fps) < 2:
+            return False, "the storages' key is not known yet (make pbs-keys, then apply)"
+        if len(fingerprints) != 1:
+            return False, "the storages hold different keys (" + ", ".join(f"{s} {f}" for s, f in sorted(self.key_fps.items())) + ")"
+        key_fp = fingerprints.pop()
         try:
             record = json.loads(self.verified.read_text())
         except (OSError, ValueError):
             return False, "no record of the key's recovery"
-        if not self.key_fp or record.get("fingerprint") != self.key_fp:
-            return False, f"the record is for key {record.get('fingerprint')}, the storage's is {self.key_fp}"
-        if not record.get("restore_drill"):
+        entry = (record.get("keys") or {}).get(key_fp) if isinstance(record, dict) else None
+        if not entry:
+            return False, f"no record for key {key_fp}"
+        if not entry.get("restore_drill"):
             return False, "no restore with the key recovered by the master key (make pbs-restore-test)"
-        missing = [c for c in REQUIRED_COPIES if c not in record.get("copies", {})]
+        copies = entry.get("copies", {})
+        missing = [c for c in REQUIRED_COPIES if not (copies.get(c) or {}).get("data_match")]
         if missing:
             return False, f"copies not verified: {', '.join(missing)} (make pbs-key-check)"
+        if self.master_original.exists():
+            return False, (f"{self.master_original.name} is still in .local/pbs/keys: the workstation is backed up, so the "
+                           "master private key would reach PBS (remove .local/pbs/keys after the checks, guide step 11)")
+        if not (entry.get("master_key_checks") or {}).get("paper"):
+            self.lines.append("paper copy of the master key: NOT verified yet (guide step 11, make pbs-key-check "
+                              "PBS_MASTER_SOURCE=paper; the jobs do not wait for it)")
         return True, ""
 
     def plan(self):
@@ -338,16 +399,9 @@ class Cluster:
                                   f"only together with its {option}; nothing applied")
         for kind, name, options, sensitive in self.changes:
             if kind in ("storage-create", "storage-update"):
-                # The sensitive values are read from standard input by the remote shell, one line each; never arguments
-                # on this side. A key file is sent as one line of JSON.
-                values = {"password": self.secrets["password"], "master-pubkey": self.secrets.get("master-pubkey", ""),
-                          "encryption-key": json.dumps(json.loads(self.secrets["encryption-key"]), separators=(",", ":"))
-                          if "encryption-key" in sensitive else ""}
-                variables = [option.replace("-", "_") for option in sensitive]
                 verb = ["pvesm", "add", "pbs", name] if kind == "storage-create" else ["pvesm", "set", name]
-                command = (f"set -eu; " + "".join(f"IFS= read -r {v}; " for v in variables) + shlex.join([*verb, *flags(options)])
-                           + "".join(f' --{option} "${variable}"' for option, variable in zip(sensitive, variables)))
-                self.run(self.host, command, stdin="".join(values[option] + "\n" for option in sensitive))
+                command, stdin = pvesm_command(verb, options, self.secrets, sensitive)
+                self.run(self.host, command, stdin=stdin)
             elif kind == "job-create":
                 self.run(self.host, ["pvesh", "create", "/cluster/backup", "--id", name, *flags(options)])
             elif kind == "job-update":
@@ -392,7 +446,7 @@ def main(argv=None):
             return 1
         if again.held:
             print(f"{len(again.held)} job change(s) held until the key's recovery is verified: make pbs-restore-test, "
-                  "make pbs-key-check (phase and bundle), then apply again")
+                  "make pbs-key-check (phase and bundle), remove .local/pbs/keys, then apply again")
         return 0
     except Failure as error:
         print(f"pbs-proxmox: {error}", file=sys.stderr)

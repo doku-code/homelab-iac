@@ -37,12 +37,22 @@ deployment checklist: [the guide](../guides/proxmox-backup-server-on-truenas-ins
    client key encrypted to it, `rsa-encrypted.key`). Key custody:
    - the client key: on the cluster, in Phase `/pbs` and in the recovery bundle;
    - the master private key (passphrase-protected), generated on the workstation: in the bundle's PBS companion and on
-     a paper copy (`proxmox-backup-client key paperkey`) the operator keeps with its passphrase; never on PBS, on a
-     Proxmox host or in Phase. The paper copy is what makes recovery independent of Phase, PBS and the cluster.
-   Order: PBS's installation and configuration and the storages do not wait for encryption; the **backup jobs** do:
-   `scripts/pbs-proxmox.py` holds them until `.local/pbs/key-copies-verified.json` records, for the storage's key, a
-   restore made with the key recovered from a backup by the master key (`make pbs-restore-test`) and the store's and the
-   bundle's copies compared with it (`make pbs-key-check`). If that cannot be done, no encrypted backup job exists.
+     a paper copy (`proxmox-backup-client key paperkey`); never on PBS, on a Proxmox host or in Phase. The paper copy is
+     what makes recovery independent of Phase, PBS, the bundle and the cluster. The passphrase is long and kept apart
+     from the paper (paper and passphrase together are the master key); where is the operator's choice.
+   Order: PBS's installation and configuration and the storages do not wait for encryption; the **backup jobs** do.
+   `scripts/pbs-proxmox.py` holds them until:
+   - both storages hold the same key;
+   - `.local/pbs/key-copies-verified.json` records, under that key's fingerprint, a restore made with the key recovered
+     from a backup by a recovery copy of the master key (`make pbs-restore-test`);
+   - the same record shows the store's and the bundle's copies with the same key bytes as the recovered key (`make
+     pbs-key-check`), each checked while its own store was the active one;
+   - the original master private key is gone from the workstation, which is itself backed up by these jobs.
+
+   The check refuses the original master key, so the companion's copy is what is exercised. If that cannot be done, no
+   encrypted backup job exists. The paper copy's own check (the key rebuilt from the printout on another machine) is
+   recorded and reported by every plan until it is done, but does not hold the jobs: the companion check already
+   proves recovery without the cluster and Phase, and the guests have had no backup since November.
 2. **The cluster side is a declared file applied as a controlled operation.** "Prefer narrowly scoped, controlled
    one-time privileged configuration operations over permanently granting broad Sys.Modify privileges … Use supported
    administration interfaces and existing authorized access paths. Do not establish unrestricted persistent root SSH
@@ -50,7 +60,9 @@ deployment checklist: [the guide](../guides/proxmox-backup-server-on-truenas-ins
    declaratively." So: `services/pbs/backup-jobs.yaml` declares the storages and jobs; `scripts/pbs-proxmox.py`
    reconciles them. The apply is the lead's operation over the SSH access to pve-management that exists today (the one
    `make proxmox-sso` uses), and runs only `pvesh get`, `pvesm add pbs`, `pvesm set`, `pvesh create /cluster/backup` and
-   `pvesh set /cluster/backup/<id>` as root (tested). No new key, user, token or role is created on the cluster, and the
+   `pvesh set /cluster/backup/<id>` as root (tested, each command matched whole). Secrets never appear on a command line
+   there: `pvesm` reads the key and the master public key from root-only temporary files and the token secret from
+   standard input. No new key, user, token or role is created on the cluster, and the
    automation token gets no new right. Privileges, read in the PVE 9 source (pve-manager `PVE/API2/Backup.pm`,
    pve-storage `PVE/API2/Storage/Config.pm`): creating and updating jobs needs `Sys.Modify` on `/`, which is why no token
    writes; a read-only comparison needs only `Sys.Audit` on `/` and `Datastore.Audit` on `/storage/pbs` and
@@ -65,9 +77,14 @@ deployment checklist: [the guide](../guides/proxmox-backup-server-on-truenas-ins
 4. **One backup identity and namespace per client.** "Use dedicated PBS backup identities for the Proxmox cluster and
    standalone management host, with appropriately scoped datastore or namespace permissions." Each entry of `clients` in
    `services/pbs/pbs.yaml` gets a user `<name>@pbs`, a token, a namespace and `DatastoreBackup` on
-   `/datastore/main/<namespace>` only. pve-management (192.168.0.10) is a member of doku-lab, so the cluster's identity
-   `doku-lab@pbs!pve` (namespace `doku-lab`) covers it; a standalone host is one more entry and declaration file, no code
-   change. `root@pam` is never used by a client; the exporter's read-only token never leaves the server.
+   `/datastore/main/<namespace>` only. **Reading of "standalone management host"**: pve-management (192.168.0.10),
+   which is a member of doku-lab, so the cluster's identity `doku-lab@pbs!pve` (namespace `doku-lab`) covers it. If
+   mgmt-control-01 (VM 100, the workstation) was meant, it is a guest of the cluster and is backed up by
+   `pbs-recovery-daily` under the cluster's identity; an identity of its own would need a file-level client on the VM,
+   not built here. The operator corrects this reading if it is wrong. A standalone Proxmox VE host is one more entry and
+   declaration file, no code change; its restore test and key drill are not built yet, so its encrypted jobs stay held
+   until they are. The client cannot remove a backup (checked live: PBS answers 403 to `snapshot forget`), but it can
+   fill the datastore; a second copy is the defence. `root@pam` is never used by a client; the exporter's read-only token never leaves the server.
 5. **Alerts through the existing paths; no inbound port.** "Approved narrowly … provided the integration genuinely needs
    direct access. Prefer our existing supported monitoring and alert delivery mechanisms where possible." Neither
    needs it: PBS's failed jobs and its fill level are already vmalert rules on the exporter's metrics (`PBSJobFailed`,
@@ -85,10 +102,12 @@ deployment checklist: [the guide](../guides/proxmox-backup-server-on-truenas-ins
    registers it until Phase is restored.
 7. **Capacity is measured before the first job.** "Validate whether the planned 500 GiB datastore allocation is
    sufficient … Document any necessary adjustments before exhausting the single-disk storage pool." `make pbs-capacity`
-   (read-only) prints the guests' allocated and used disk per node, the first-backup estimate and the retention
-   arithmetic; the lead records the numbers in TASK-066. The adjustments, in order, are in the guide (*Datastore
-   estimate*): fewer monthly points, the k3s servers out of the retention, and only then the zvol's growth into the
-   pool's last ~169 GiB.
+   (read-only) prints the guests' allocated disk (every disk a backup includes, from their configurations) and used
+   disk per node, the first-backup estimate, and the retention arithmetic with PBS's stacked keep-* selection (about 17
+   snapshots per guest, stored size about 3.7 times the first backup at 2 %/day for a daily job); it gives no verdict
+   while any guest's use is unknown. The lead records the numbers in TASK-066. The adjustments, in order, are in the
+   guide (*Datastore estimate*): keep-monthly 3 → 1 (about a third less), the k3s servers in a namespace of their own
+   with their own prune job, and only then the zvol's growth into the pool's last ~169 GiB.
 
 ## Alternatives considered
 

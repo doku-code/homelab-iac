@@ -1,30 +1,44 @@
 #!/usr/bin/env python3
 """Read-only capacity estimate for the Proxmox Backup Server datastore (TASK-066, ADR-024 "Capacity").
 
-  make pbs-capacity            (as the automation identity: PROXMOX_VE_ENDPOINT and PROXMOX_VE_API_TOKEN from the store path /pve-management)
+  make pbs-capacity            (with the automation token of store path /pve-management, read from PROXMOX_VE_ENDPOINT and PROXMOX_VE_API_TOKEN)
   make pbs-capacity PBS_CAPACITY_SSH=192.168.0.10   (the same read as root: pvesh get, nothing else)
 
-Reads the guests from /cluster/resources (type vm: VM.Audit on each guest, which the automation token holds on /vms),
-joins them with services/pbs/backup-jobs.yaml and prints, per node and in total: allocated disk (maxdisk) and used disk.
-A container reports its use (`disk`); a VM reports 0, so its use is read from its guest agent
-(GET /nodes/<node>/qemu/<vmid>/agent/get-fsinfo: the sum of `used-bytes` of its file systems, each device once; needs
-VM.GuestAgent.Audit, which the token also holds on /vms); a VM that is stopped or whose agent does not answer has an
-unknown use, bounded by its allocation. Then a first-backup estimate and the retention arithmetic against the
-datastore's size.
+Reads the guests from /cluster/resources (type vm) and each listed guest's configuration
+(/nodes/<node>/<qemu|lxc>/<vmid>/config: VM.Audit, which the automation token holds on /vms), joins them with
+services/pbs/backup-jobs.yaml and prints, per node and in total, the allocated disk and the used disk.
+  - Allocated: the sum of the disks a backup includes. /cluster/resources maxdisk is a VM's boot disk only, so the
+    configuration is read: every scsi/virtio/sata/ide disk, efidisk0 and tpmstate0, without CD-ROMs (media=cdrom) and
+    disks marked backup=0; a container's rootfs and its mount points marked backup=1. A guest whose configuration cannot
+    be read counts with maxdisk and is named.
+  - Used: a container reports its root file system's use (`disk`; a mount point's use is unknown, bounded by its size);
+    a VM reports none, so a running VM's use is read from its guest agent (GET .../agent/get-fsinfo, the sum of
+    `used-bytes` of its file systems, each device once; VM.GuestAgent.Audit, also held on /vms). It includes disks
+    marked backup=0, so it may overstate. A stopped VM or one whose agent does not answer has an unknown use, counted
+    at its allocation in the upper bound.
+Then a first-backup estimate and the retention arithmetic against the datastore's size. Writes nothing anywhere.
 
-Model, stated so the numbers can be checked: PBS stores a chunk once (deduplication across snapshots and guests) and
-skips zero blocks, so a guest's first backup is at most its used space (allocated space for a VM whose use is unknown),
-before compression (--compression, default 1.0: no credit taken). Every later snapshot adds the chunks that changed
-since the previous kept snapshot. With the server's retention (keep-daily 7, keep-weekly 4, keep-monthly 3) the kept
-snapshots of a daily job are 6 one-day gaps, 3 one-week gaps and 2 one-month gaps (30 days) apart, of a weekly job 3
-one-week and 2 one-month gaps; each gap adds min(1, daily change rate x gap days) of the guest's data. The total is
-printed for daily change rates of 1, 2 and 5 percent; garbage collection frees chunks a day after the prune at the
-earliest, so one extra day of change is added. Guests on the cluster that the file does not list are counted apart.
-Writes nothing anywhere.
+Model, printed with the result so the numbers can be checked:
+  - PBS stores a chunk once and skips zero blocks: a guest's first backup is at most its used space (its allocation
+    where the use is unknown), before compression (--compression, default 1.0: no credit).
+  - Retention is the server's prune job (role pbs, pbs_prune). PBS applies the keep-* options in order, and each only
+    considers backups older than those the previous options kept, in periods none of them kept (PBS documentation,
+    "Prune" and its prune simulator; pbs-datastore prune.rs). So keep-last 3, daily 7, weekly 4, monthly 3 keeps about
+    17 snapshots of a daily job, and as many of a weekly one (keep-daily keeps seven more weekly snapshots, one per
+    day it ran). prune_keep() below is that selection; the kept set is simulated for each day of a year of the job's
+    schedule, and the worst day counts.
+  - Every kept snapshot adds the chunks that changed since the next older kept one: min(1, rate x gap in days) of the
+    guest. Garbage collection runs weekly and frees only chunks unused for more than a day, so up to 8 more days of
+    changes are still stored. Printed for daily change rates of 1, 2 and 5 percent; pessimistic where a guest rewrites
+    the same blocks (metrics, logs, databases), optimistic where the rate is higher.
+  - No verdict ("fits") is printed while any guest's use is unknown: only the bounds.
+Guests on the cluster that the file does not list are counted apart.
 """
 import argparse
+import datetime
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -35,19 +49,100 @@ import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 JOBS = ROOT / "services/pbs/backup-jobs.yaml"
+ROLE_DEFAULTS = ROOT / "ansible/roles/pbs/defaults/main.yml"
 GIB = 1024 ** 3
 RATES = (0.01, 0.02, 0.05)
-# Kept-snapshot gaps in days under the server's retention (role pbs: pbs_prune), per job schedule.
-GAPS = {"daily": [1] * 6 + [7] * 3 + [30] * 2, "weekly": [7] * 3 + [30] * 2}
+GC_LAG_DAYS = 8  # weekly garbage collection, plus its 24-hour grace for chunks
+QEMU_DISK = re.compile(r"(scsi|virtio|sata|ide)\d+|efidisk0|tpmstate0")
+LXC_DISK = re.compile(r"rootfs|mp\d+")
+UNITS = {"": 1 / GIB, "K": 1 / 1024 ** 2, "M": 1 / 1024, "G": 1.0, "T": 1024.0}
+# The selection of each keep-* option, in the order PBS applies them.
+SELECTORS = (("keep-last", lambda t: t.isoformat()), ("keep-hourly", lambda t: t.strftime("%Y-%m-%d %H")),
+             ("keep-daily", lambda t: t.strftime("%Y-%m-%d")), ("keep-weekly", lambda t: "%d-W%02d" % t.isocalendar()[:2]),
+             ("keep-monthly", lambda t: t.strftime("%Y-%m")), ("keep-yearly", lambda t: t.strftime("%Y")))
+
+
+def retention(path=ROLE_DEFAULTS):
+    keep = yaml.safe_load(Path(path).read_text())["pbs_prune"]
+    return {option: int(keep[option]) for option, _ in SELECTORS if keep.get(option)}
+
+
+def prune_keep(times, keep):
+    """The snapshots PBS keeps of `times` (pbs-datastore prune.rs, mark_selections): per option in order, periods that
+    already hold a kept snapshot are skipped, the newest snapshot of each new period is kept, up to the option's count."""
+    times = sorted(times, reverse=True)
+    marks = {}
+    for option, select in SELECTORS:
+        count = keep.get(option, 0)
+        if not count:
+            continue
+        already = {select(t) for t in times if marks.get(t) == "keep"}
+        included = set()
+        for t in times:
+            if t in marks or select(t) in already:
+                continue
+            if select(t) not in included:
+                if len(included) >= count:
+                    break
+                included.add(select(t))
+                marks[t] = "keep"
+            else:
+                marks[t] = "remove"
+    return sorted((t for t, mark in marks.items() if mark == "keep"), reverse=True)
 
 
 def schedule_kind(schedule):
     return "weekly" if schedule.split()[0].lower() in ("mon", "tue", "wed", "thu", "fri", "sat", "sun") else "daily"
 
 
-def retention_factor(kind, rate):
-    """Stored size over first-backup size for one guest: 1 + the changes kept, + one day before garbage collection."""
-    return 1 + sum(min(1.0, rate * gap) for gap in GAPS[kind]) + min(1.0, rate)
+def kept_gaps(kind, keep, start=datetime.date(2027, 1, 1), days=365):
+    """For each day of a year of the schedule (after a year of history): the gaps in days between the kept snapshots."""
+    history = [start - datetime.timedelta(days=d) for d in range(400)]
+    runs = sorted((datetime.datetime.combine(d, datetime.time(2, 30)) for d in history + [start + datetime.timedelta(days=d) for d in range(days)]
+                   if kind == "daily" or d.weekday() == 6))
+    result = []
+    for day in range(days):
+        now = datetime.datetime.combine(start + datetime.timedelta(days=day), datetime.time(23, 0))
+        kept = prune_keep([t for t in runs if t <= now], keep)
+        result.append([(newer - older).total_seconds() / 86400 for newer, older in zip(kept, kept[1:])])
+    return result
+
+
+def retention_factors(keep, rates=RATES):
+    """Per schedule kind: stored size over first-backup size on the worst day, per rate; snapshots kept; oldest age."""
+    factors = {}
+    for kind in ("daily", "weekly"):
+        gaps = kept_gaps(kind, keep)
+        factors[kind] = {"snapshots": max(len(g) + 1 for g in gaps), "oldest_days": round(max(sum(g) for g in gaps)),
+                         **{rate: max(1 + sum(min(1.0, rate * gap) for gap in g) + min(1.0, rate * GC_LAG_DAYS) for g in gaps)
+                            for rate in rates}}
+    return factors
+
+
+def size_gib(value):
+    found = re.search(r"(?:^|,)size=(\d+(?:\.\d+)?)([KMGT]?)(?:,|$)", value)
+    return float(found.group(1)) * UNITS[found.group(2)] if found else 0.0
+
+
+def disks(kind, config):
+    """(included disks [(key, GiB)], excluded disks [(key, GiB, why)]) of a guest's configuration."""
+    included, excluded = [], []
+    for key, value in sorted(config.items()):
+        value = str(value)
+        options = value.split(",")
+        if kind == "qemu" and QEMU_DISK.fullmatch(key):
+            if "media=cdrom" in options or options[0] in ("none", "cdrom"):
+                continue
+            if any(o in ("backup=0", "backup=no", "backup=false", "backup=off") for o in options):
+                excluded.append((key, size_gib(value), "backup=0"))
+            else:
+                included.append((key, size_gib(value)))
+        elif kind == "lxc" and LXC_DISK.fullmatch(key):
+            if key == "rootfs" or any(o in ("backup=1", "backup=yes", "backup=true", "backup=on") for o in options):
+                included.append((key, size_gib(value)))
+            else:
+                excluded.append((key, size_gib(value), "mount point without backup=1"))
+    return included, excluded
 
 
 def agent_used(answer):
@@ -67,66 +162,108 @@ def agent_used(answer):
     return used / GIB if seen else None
 
 
-def estimate(resources, document, datastore_gib, compression=1.0, fsinfo=None):
+def estimate(resources, document, datastore_gib, compression=1.0, fsinfo=None, config=None, keep=None):
+    keep = keep or retention()
+    factors = retention_factors(keep)
     declared = {g["vmid"]: (job, g) for job in document["jobs"] for g in job["guests"]}
     excluded = {g["vmid"] for g in document.get("excluded", [])}
-    nodes, unlisted = {}, []
-    totals = {"guests": 0, "allocated": 0.0, "used_known": 0.0, "used_unknown_allocated": 0.0}
+    nodes, unlisted, boot_only, unknown, left_out = {}, [], [], [], []
+    empty = lambda: {"guests": 0, "allocated": 0.0, "used_known": 0.0, "used_unknown_allocated": 0.0}
+    totals = empty()
     retained = {rate: {"low": 0.0, "high": 0.0} for rate in RATES}
     for guest in resources:
         if guest.get("template") or guest.get("type") not in ("qemu", "lxc"):
             continue
-        vmid = guest["vmid"]
+        vmid, kind = guest["vmid"], guest["type"]
         if vmid not in declared:
             if vmid not in excluded:
                 unlisted.append({"vmid": vmid, "name": guest.get("name"), "node": guest.get("node"),
                                  "allocated_gib": round(guest.get("maxdisk", 0) / GIB, 1)})
             continue
         job, _ = declared[vmid]
-        allocated = guest.get("maxdisk", 0) / GIB
-        used = guest.get("disk", 0) / GIB
-        if used <= 0 and guest["type"] == "qemu" and guest.get("status") == "running" and fsinfo:
-            used = fsinfo(guest["node"], vmid) or 0.0
-        known = used > 0
-        row = nodes.setdefault(guest["node"], {"guests": 0, "allocated": 0.0, "used_known": 0.0, "used_unknown_allocated": 0.0})
+        found = config(guest["node"], kind, vmid) if config else None
+        if isinstance(found, dict):
+            included, dropped = disks(kind, found)
+            allocated = sum(size for _, size in included)
+            left_out += [{"vmid": vmid, "name": guest.get("name"), "disk": key, "gib": round(size, 1), "why": why} for key, size, why in dropped]
+            mount_points = sum(size for key, size in included if key.startswith("mp"))
+        else:
+            allocated, mount_points = guest.get("maxdisk", 0) / GIB, 0.0
+            boot_only.append(vmid)
+        if kind == "lxc":
+            known = guest.get("disk", 0) / GIB
+            unknown_part = mount_points + (0.0 if known > 0 else allocated - mount_points)
+        else:
+            known = (fsinfo(guest["node"], vmid) or 0.0) if fsinfo and guest.get("status") == "running" else 0.0
+            known = min(known, allocated) if allocated else known
+            unknown_part = 0.0 if known > 0 else allocated
+        if unknown_part > 0:
+            unknown.append(vmid)
+        row = nodes.setdefault(guest["node"], empty())
         for target in (row, totals):
             target["guests"] += 1
             target["allocated"] += allocated
-            target["used_known" if known else "used_unknown_allocated"] += used if known else allocated
-        low, high = (used, used) if known else (0.0, allocated)
-        kind = schedule_kind(job["schedule"])
+            target["used_known"] += known
+            target["used_unknown_allocated"] += unknown_part
         for rate in RATES:
-            factor = retention_factor(kind, rate) / compression
-            retained[rate]["low"] += low * factor
-            retained[rate]["high"] += high * factor
-    first_low = totals["used_known"] / compression
-    first_high = (totals["used_known"] + totals["used_unknown_allocated"]) / compression
+            factor = factors[schedule_kind(job["schedule"])][rate] / compression
+            retained[rate]["low"] += known * factor
+            retained[rate]["high"] += (known + unknown_part) * factor
     rounded = lambda d: {k: round(v, 1) if isinstance(v, float) else v for k, v in d.items()}
     return {
         "datastore_gib": datastore_gib,
+        "retention": keep,
+        "factors": {kind: {(f"{int(k * 100)}%/day" if isinstance(k, float) else k): round(v, 2) if isinstance(v, float) else v
+                           for k, v in f.items()} for kind, f in factors.items()},
         "nodes": {name: rounded(row) for name, row in sorted(nodes.items())},
         "total": rounded(totals),
-        "first_backup_gib": {"low": round(first_low, 1), "high": round(first_high, 1)},
+        "first_backup_gib": {"low": round(totals["used_known"] / compression, 1),
+                             "high": round((totals["used_known"] + totals["used_unknown_allocated"]) / compression, 1)},
         "with_retention_gib": {f"{int(rate * 100)}%/day": {k: round(v, 1) for k, v in r.items()} for rate, r in retained.items()},
+        "use_unknown": sorted(unknown),
+        "allocation_from_maxdisk_only": sorted(boot_only),
+        "disks_left_out": left_out,
         "unlisted_guests": unlisted,
+        "compression": compression,
     }
 
 
 def render(result):
-    out = [f"{'node':<14}{'guests':>7}{'allocated GiB':>15}{'used GiB (known)':>18}{'VMs, use unknown (alloc.) GiB':>32}"]
+    size, keep = result["datastore_gib"], result["retention"]
+    out = [f"{'node':<14}{'guests':>7}{'allocated GiB':>15}{'used GiB (known)':>18}{'use unknown (alloc.) GiB':>27}"]
     for name, row in list(result["nodes"].items()) + [("total", result["total"])]:
-        out.append(f"{name:<14}{row['guests']:>7}{row['allocated']:>15.1f}{row['used_known']:>18.1f}{row['used_unknown_allocated']:>32.1f}")
-    size = result["datastore_gib"]
+        out.append(f"{name:<14}{row['guests']:>7}{row['allocated']:>15.1f}{row['used_known']:>18.1f}{row['used_unknown_allocated']:>27.1f}")
     first = result["first_backup_gib"]
-    out.append("")
-    out.append(f"first backup: {first['low']:.1f} GiB (known use only) to {first['high']:.1f} GiB (VMs counted at their "
-               f"allocation) of a {size} GiB datastore ({100 * first['high'] / size:.0f}% at most)")
+    out += ["", f"first backup: {first['low']:.1f} GiB (known use only) to {first['high']:.1f} GiB (unknown use counted at "
+                f"its allocation) of a {size:g} GiB datastore ({100 * first['high'] / size:.0f}% at most)"]
+    decided = not result["use_unknown"]
     for rate, r in result["with_retention_gib"].items():
-        verdict = "fits under the 80% alert" if r["high"] <= 0.8 * size else ("fits, above the 80% alert" if r["high"] <= size else "does NOT fit")
+        if decided:
+            verdict = ("fits under the 80% alert" if r["high"] <= 0.8 * size else
+                       "fits, above the 80% alert" if r["high"] <= size else "does NOT fit")
+        else:
+            verdict = "no verdict: the use of some guests is unknown"
         out.append(f"with retention, {rate} changed: {r['low']:.1f} to {r['high']:.1f} GiB ({100 * r['high'] / size:.0f}% at most): {verdict}")
+    if not decided:
+        out.append(f"use unknown (stopped, no agent answer, or a mount point): {', '.join(map(str, result['use_unknown']))}; "
+                   "start them or install their agent, then run again")
+    out += ["", "assumptions:",
+            f"  retention (role pbs, pbs_prune): {', '.join(f'{k} {v}' for k, v in keep.items())}; applied in order, each "
+            "option only on backups older than the previous ones kept (PBS prune)",
+            *[f"  {kind} job: up to {f['snapshots']} snapshots kept, the oldest {f['oldest_days']} days old; stored over first "
+              f"backup on the worst day: " + ", ".join(f"{f[r]} at {r}" for r in ("1%/day", "2%/day", "5%/day"))
+              for kind, f in result["factors"].items()],
+            f"  every kept snapshot adds min(1, rate x days since the next older one) of the guest; {GC_LAG_DAYS} more days "
+            "of changes until the weekly garbage collection frees them",
+            f"  first backup at most the used space (zero blocks skipped), compression credit x{result['compression']:g}",
+            "  allocation: the disks a backup includes, read from each guest's configuration (no CD-ROM, no backup=0; "
+            "a container's mount points only with backup=1)"]
+    if result["allocation_from_maxdisk_only"]:
+        out.append(f"  configuration not readable, boot disk only (maxdisk): {', '.join(map(str, result['allocation_from_maxdisk_only']))}")
+    if result["disks_left_out"]:
+        out.append("  disks a backup leaves out: " + ", ".join(f"{d['vmid']} {d['disk']} {d['gib']} GiB ({d['why']})" for d in result["disks_left_out"]))
     if result["unlisted_guests"]:
-        out.append("")
-        out.append("guests on the cluster not in services/pbs/backup-jobs.yaml (neither in a job nor excluded):")
+        out += ["", "guests on the cluster not in services/pbs/backup-jobs.yaml (neither in a job nor excluded):"]
         out += [f"  {g['vmid']} {g['name']} on {g['node']}, {g['allocated_gib']} GiB allocated" for g in result["unlisted_guests"]]
     return "\n".join(out)
 
@@ -153,6 +290,12 @@ class ApiSource:
         except self.module.Failure as error:
             raise RuntimeError(str(error)) from None
 
+    def config(self, node, kind, vmid):
+        try:
+            return self.api.get(f"/nodes/{node}/{kind}/{vmid}/config")
+        except (self.module.Failure, OSError, ValueError):
+            return None
+
     def fsinfo(self, node, vmid):
         try:
             return agent_used(self.api.get(f"/nodes/{node}/qemu/{vmid}/agent/get-fsinfo"))
@@ -173,6 +316,12 @@ class SshSource:
 
     def resources(self):
         return self.get("/cluster/resources", "--type", "vm")
+
+    def config(self, node, kind, vmid):
+        try:
+            return self.get(f"/nodes/{node}/{kind}/{vmid}/config")
+        except (RuntimeError, ValueError):
+            return None
 
     def fsinfo(self, node, vmid):
         try:
@@ -195,7 +344,8 @@ def main(argv=None, source=None):
     except (urllib.error.URLError, OSError, ValueError, RuntimeError) as error:
         print(f"pbs-capacity: the guests could not be read: {getattr(error, 'reason', error)}", file=sys.stderr)
         return 1
-    result = estimate(resources, yaml.safe_load(args.file.read_text()), args.datastore_gib, args.compression, source.fsinfo)
+    result = estimate(resources, yaml.safe_load(args.file.read_text()), args.datastore_gib, args.compression,
+                      source.fsinfo, getattr(source, "config", None))
     print(json.dumps(result, indent=2) if args.json else render(result))
     return 0
 

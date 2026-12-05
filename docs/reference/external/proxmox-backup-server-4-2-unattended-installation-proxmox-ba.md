@@ -120,6 +120,24 @@ Environment: `PBS_REPOSITORY` (`user@realm!token@host:datastore`), `PBS_PASSWORD
 `PBS_FINGERPRINT`, `PBS_ENCRYPTION_PASSWORD` (+ `_FD`, `_FILE`, `_CMD`). Each encrypted backup made with a master
 public key carries `rsa-encrypted.key`. [verified: client chapter and command syntax]
 
+Paper key of a master private key (`key paperkey <master-private.pem> --output-format text`, pbs-datastore
+`paperkey.rs`): the PEM lines numbered (`{:-2}: {line}`) in blocks of five, each block followed by a UTF-8 QR code of
+its lines and a form feed. Rebuilding the PEM: the lines without their `NN: ` prefix. [verified: source]
+
+Prune (retention; PBS documentation *Maintenance → Prune* and its prune simulator's documentation): "The retention
+options are processed in the order given above. Each option only covers backups within its time period. The next
+option does not take care of already covered backups. It will only consider older backups." Per day, week (ISO,
+Monday to Sunday), month or year only the newest backup counts; periods without backups do not count. So the options
+stack: keep-last 3, daily 7, weekly 4, monthly 3 keeps up to 17 snapshots (3 + 7 + 4 + 3). A weekly job gets seven
+"daily" snapshots too, a week apart. `scripts/pbs-capacity.py` `prune_keep` reproduces this selection
+(pbs-datastore `prune.rs`, `mark_selections`: periods that already hold a kept snapshot are skipped). [verified:
+documentation; the code's form inferred from it]
+
+Rights of a backup client: role `DatastoreBackup` = `Datastore.Backup` (create backups, read its own); forgetting a
+snapshot needs `Datastore.Modify`, or `Datastore.Prune` on one's own group. So a DatastoreBackup token gets 403 on
+`snapshot forget` [inferred from the role list]. `make pbs-forget-check` checks it live; the error text's form
+("permission check failed", 403) is [inferred].
+
 ## pbs-exporter (natrontech/pbs-exporter)
 
 v0.11.0 (2026-12-01), asset `pbs-exporter_v0.11.0_linux_amd64.tar.gz` (binary `pbs-exporter-linux-amd64`), SHA-256
@@ -131,9 +149,15 @@ with `Audit` on `/` sees every job. Its README says it was tested with PBS 3.x. 
 
 ## Proxmox VE side
 
-- Storage: `pvesm add pbs <id> --server --datastore --username user@realm!token --password <secret> --fingerprint
-  <sha256> [--namespace] [--nodes] --content backup --prune-backups keep-all=1 [--encryption-key <key JSON>|autogen]
-  [--master-pubkey <base64 of the PEM>]`; `pvesm set <id> … [--delete <options>]`. [verified: pvesm(1)]
+- Storage: `pvesm add pbs <id> --server --datastore --username user@realm!token --password [<secret>] --fingerprint
+  <sha256> [--namespace] [--nodes] --content backup --prune-backups keep-all=1 [--encryption-key <file>|autogen]
+  [--master-pubkey <PEM file>]`; `pvesm set <id> … [--delete <options>]`. [verified: pvesm(1)]. The CLI maps
+  (pve-storage `PVE/CLI/pvesm.pm`, `param_mapping` of create and update): `encryption-key` is a file name whose
+  content is sent (or `autogen`), `master-pubkey` a file name whose content is base64-encoded (the API takes the key
+  JSON and the base64 PEM); `password` is the interactive mapping: with no value, `PVE::PTY::read_password` reads it,
+  one line from standard input when that is not a terminal (pve-common `PVE/JSONSchema.pm` `get_options`: interactive
+  options get an optional value, `:s`; `PVE/PTY.pm`). [verified: source]. That a piped bare `--password` works on a
+  live 9.2 host is [inferred from that source]; TASK-066 relies on it to keep the secret out of the process list.
 - Encryption (pve-storage `PBSPlugin.pm`): sensitive properties `password`, `encryption-key`, `master-pubkey` (not
   written to `storage.cfg`); a given key must be JSON with `data`, is written to `/etc/pve/priv/storage/<id>.enc`, and
   `storage.cfg` keeps `encryption-key <the key's fingerprint>` (or `1` without one); the master key is base64-decoded to
@@ -153,6 +177,10 @@ with `Audit` on `/` sees every job. Its README says it was tested with PBS 3.x. 
   hand needs `VM.Backup` on the guest and `Datastore.AllocateSpace` on the storage. [verified: Backup.pm]
 - Read-only comparison of TASK-066's declaration: `Sys.Audit` on `/` and `Datastore.Audit` on each storage path;
   `GET /access/permissions?path=<p>` tells the caller its own privileges. [verified: the two sources above]
+- Guest disks: `/cluster/resources` `maxdisk` is a VM's boot disk only; every disk is in
+  `GET /nodes/{node}/{qemu|lxc}/{vmid}/config` (`scsiN`/`virtioN`/`sataN`/`ideN`, `efidisk0`, `tpmstate0` with `size=`,
+  `media=cdrom`, `backup=0`; a container's `rootfs` and `mpN`, mount points backed up only with `backup=1`), which needs
+  `VM.Audit` on the guest [inferred: the API viewer's permission for config reads].
 - Guest disk use: `/cluster/resources?type=vm` (`maxdisk`, `disk`; a VM's `disk` is 0) needs `VM.Audit` per guest;
   `GET /nodes/{node}/qemu/{vmid}/agent/get-fsinfo` (`{"result": [{name, mountpoint, type, used-bytes, total-bytes}]}`)
   needs `VM.GuestAgent.Audit` (PVE 9). [verified for VM.Audit; inferred for the answer's fields from the agent's
@@ -191,3 +219,4 @@ with `Audit` on `/` sees every job. Its README says it was tested with PBS 3.x. 
 | 2026-12-04 | `tests/pbs.py` exercises the commands above on a fake proxmox-backup-manager | pass; not verified against a live PBS |
 | 2026-12-05 | pvesm(1), the PBS storage wiki page, PBS client chapter and command syntax read; pve-manager Backup.pm, Notifications.pm, VZDump.pm, pve-storage PBSPlugin.pm and Config.pm, pve-guest-common VZDump/Plugin.pm read at HEAD; Packages index (proxmox-backup-client 4.2.15-1) | as labelled above |
 | 2026-12-05 | `tests/pbs.py` exercises encryption, key recovery, the drill, the read-only plan and the capacity arithmetic on fakes | pass; not verified against a live PBS 4.2 / PVE 9.2 |
+| 2026-12-05 | pvesm.pm, pve-common JSONSchema.pm, PTY.pm, CLIHandler.pm, RESTHandler.pm read at HEAD; PBS Prune documentation and prune simulator documentation; pbs-datastore paperkey.rs | as labelled above; the remote pvesm command run for real against a fake pvesm in tests/pbs.py |
