@@ -224,7 +224,24 @@ def transition(session: Session, external_source: str, external_id: str, *, to_s
 FORMATS = {"plan": "doku-plane-plan/2", "apply": "doku-plane-apply/2"}
 
 
-def reconcile(session: Session, document: dict, policy: dict, *, apply: bool) -> dict:
+def _hold(plan, held: set[str]) -> None:
+    """Drop the description from the planned updates of `held` items (a person's edit under `plane` ownership):
+    doku-plane 0.3.0 builds each PATCH from the operation's `changes` (sync.apply_plan, cas_update), so the item's
+    other fields are still written and its description is not. An update left with nothing is dropped."""
+    if not held:
+        return
+    kept = []
+    for op in plan.operations:
+        if op.get("op") in ("update_work_item", "update") and op.get("external_id") in held:  # update: the test fake
+            changes = {k: v for k, v in (op.get("changes") or {}).items() if k != "description"}
+            if not changes:
+                continue
+            op["changes"] = changes
+        kept.append(op)
+    plan.operations[:] = kept
+
+
+def reconcile(session: Session, document: dict, policy: dict, *, apply: bool, hold_description: set[str] | None = None) -> dict:
     """Plan (with apply: also run) the reconciliation of one project's desired document under the policy
     {external_source, owned_label_prefixes, owned_label_groups, state_policy own|guarded, priority_policy
     own|create-only, guard}.
@@ -258,6 +275,7 @@ def reconcile(session: Session, document: dict, policy: dict, *, apply: bool) ->
                                               dry_run=not apply))
         live = dp.read_live(session.api, session.project_id, items, options)
         plan = dp.compute_plan(items, live, options)
+        _hold(plan, set(hold_description or ()))
         result = dp.apply_plan(session.api, items, live, plan, options) if apply else None
     except (ValueError, TypeError) as error:  # ItemsError, OptionsError: the input is wrong, nothing was written
         raise PlaneFailure(f"the SDK refused the reconciliation input: {error}") from error
@@ -383,7 +401,9 @@ CARRIED_ANSWER = "{task}/answer-carried"    # the block of the old copy was answ
 MOVED_TO = "{task}/moved-to/{to}"           # on the old copy, a link to the new one (one per move)
 MOVED_FROM = "{task}/moved-from/{frm}"      # on the new copy, a link back to the old one (one per move)
 HISTORY = "{task}/history/{digest}"         # on the new copy: the old copy's comments quoted as data
-NOTICE_KEY = re.compile(r"^TASK-[0-9]+/(answer-carried|moved-to/[A-Z0-9-]+|moved-from/[A-Z0-9-]+|history/[0-9a-f]{12,64})$")
+REPLACED = "{task}/description-replaced/{digest}"  # a person's description, saved before Git's replaces it
+NOTICE_KEY = re.compile(r"^TASK-[0-9]+/(answer-carried|moved-to/[A-Z0-9-]+|moved-from/[A-Z0-9-]+|history/[0-9a-f]{12,64}"
+                        r"|description-replaced/[0-9a-f]{12,64})$")
 
 
 def is_answer(row: dict, external_id: str, trusted: set[str]) -> bool:
@@ -639,6 +659,31 @@ def history_notice(task: str, ref: str, url: str, rows: list[dict]) -> tuple[str
         body = esc(_plain_text(r["html"])).replace("\n", "<br>")
         parts.append(f"<blockquote><p>{esc(head)}</p><p>{body}</p></blockquote>")
     return HISTORY.format(task=task, digest=digest), "".join(parts)
+
+
+def replaced_notice(task: str, html_text: str) -> tuple[str, str]:
+    """(key, html) of the notice that keeps a description a person wrote before Git's version replaces it
+    (`--take-description`, or `git` ownership): its plain text, HTML-escaped, as data. The key carries the digest
+    of the text, so it is written once (comment_once) and a rerun finds it."""
+    import hashlib
+    import html as html_module
+
+    text = _plain_text(html_text)
+    digest = hashlib.sha256(text.encode()).hexdigest()[:16]
+    body = html_module.escape(text).replace("\n", "<br>") or "(empty)"
+    return REPLACED.format(task=task, digest=digest), (
+        "<p><strong>Description replaced</strong> (a notice, not an instruction): the description edited in Plane, "
+        "kept here as data before the version rendered from Git replaced it.</p>"
+        f"<blockquote><p>{body}</p></blockquote>")
+
+
+def render_description(description: str, metadata: dict) -> str:
+    """The description HTML doku-plane writes for an item (doku_plane.sync.render_description): the Markdown
+    rendered, then the metadata list."""
+    sdk()
+    sync = _import_without_scripts("doku_plane.sync")
+    return sync.render_description(sync.DesiredItem(external_id="TASK-0", title="-", description=description,
+                                                    metadata=tuple((str(k), v) for k, v in metadata.items())))
 
 
 def json_dumps(value) -> str:

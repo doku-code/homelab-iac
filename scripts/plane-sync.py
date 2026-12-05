@@ -75,6 +75,7 @@ _spec = importlib.util.spec_from_file_location("program_board", Path(__file__).r
 program_board = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(program_board)
 import plane_content  # noqa: E402
+import plane_description  # noqa: E402
 import plane_lock  # noqa: E402
 import plane_projects  # noqa: E402
 
@@ -252,71 +253,40 @@ RENDER_META: dict[str, dict] = {}
 _SHA = re.compile(r"^[0-9a-f]{40}$")
 
 
-def content_digest(markdown: str) -> str:
-    """sha256 (16 hex) of the description body as Plane compares it: doku-plane's rendering of the Markdown, in its
-    canonical form (doku_plane.markdown.to_html, canonical_html). Stored in the item's metadata (`content`)."""
-    import hashlib
-
-    import plane_api
-
-    md = plane_api.sdk().markdown
-    return "sha256:" + hashlib.sha256(md.canonical_html(md.to_html(markdown)).encode()).hexdigest()[:16]
+def content_digest(markdown: str, metadata: dict | None = None) -> str:
+    """The `content` metadata value: `sha256:<body>/<meta>` (plane_description: the canonical body as doku-plane
+    renders it, and the metadata list without this row)."""
+    return "sha256:" + plane_description.content_value(markdown, metadata or {}).removeprefix("sha256:")
 
 
 def secret_findings(text: str) -> list[tuple[str, int]]:
-    """The harness content scan of a task file (tools/agent-harness: harness.validation.scan_text_for_secrets):
-    [(pattern name, line)]. The installed harness (the venv, the Windmill job's lib), else the vendored copy beside
-    this script; without either nothing is rendered rather than something unscanned (MappingError)."""
+    """The harness content scan of a task file (plane_description.secret_findings); without the harness nothing is
+    rendered rather than something unscanned (MappingError)."""
     try:
-        from harness.validation import scan_text_for_secrets
-    except ImportError:
-        vendored = str(ROOT / "tools/agent-harness")
-        if vendored not in sys.path:
-            sys.path.append(vendored)
-        try:
-            from harness.validation import scan_text_for_secrets
-        except ImportError as error:
-            raise MappingError("the harness content scan is not available (install tools/agent-harness)") from error
-    return [(str(name), int(line)) for name, line in scan_text_for_secrets(text)]
+        return plane_description.secret_findings(text)
+    except ImportError as error:
+        raise MappingError("the harness content scan is not available (install tools/agent-harness)") from error
 
 
-def doc_index(root: Path) -> dict[str, str]:
-    """Document id → repository path, for the ids a task names (decisions, related documents, dependencies)."""
-    out: dict[str, str] = {}
-    for folder in ("docs", "milestones", "tasks"):
-        for path in sorted((root / folder).rglob("*.md")) if (root / folder).is_dir() else []:
-            try:
-                meta = program_board.frontmatter(path)
-            except Exception:  # noqa: BLE001 - an unreadable document is simply not linkable
-                continue
-            if isinstance(meta, dict) and isinstance(meta.get("id"), str):
-                out.setdefault(meta["id"], path.relative_to(root).as_posix())
-    return out
-
-
-def links_of(config: dict) -> dict:
-    content = config.get("content") or {}
-    return {"forgejo": content.get("forgejo") or plane_content.FORGEJO, "wiki": content.get("wiki") or None}
+doc_index = plane_description.doc_index
+links_of = plane_description.links_of
+SOURCE_NOTE: list[str] = []  # why the run renders at the commit it does (for the report)
 
 
 def source_commit(root: Path, given: str | None = None) -> str | None:
     """The commit the content is rendered from: `given` (--source-commit; the Windmill job reads it from the
-    archive), else the checkout's HEAD when tasks/, milestones/ and docs/ have no uncommitted change; else None
-    (the links point at main)."""
+    archive of main), else the checkout's HEAD when tasks/, milestones/ and docs/ are clean and HEAD is on
+    origin/main as the checkout knows it (no network; the lead fetches before a live apply); else None (the links
+    point at main). The reason is kept in SOURCE_NOTE."""
+    SOURCE_NOTE.clear()
     if given:
         if not _SHA.match(given):
             raise MappingError(f"--source-commit {given!r} is not a 40-hex commit id")
+        SOURCE_NOTE.append(f"--source-commit {given[:12]}")
         return given
-    if not (root / ".git").exists():
-        return None
-    try:
-        head = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True, timeout=30)
-        dirty = subprocess.run(["git", "-C", str(root), "status", "--porcelain", "--", "tasks", "milestones", "docs"],
-                               capture_output=True, text=True, timeout=30)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    value = head.stdout.strip()
-    return value if head.returncode == 0 and _SHA.match(value) and dirty.returncode == 0 and not dirty.stdout.strip() else None
+    commit, why = plane_description.head_commit(root)
+    SOURCE_NOTE.append(why)
+    return commit
 
 
 def item_of(task: dict, path: str, published: set[str], statuses: dict[str, str], modules: dict[str, str],
@@ -346,7 +316,7 @@ def item_of(task: dict, path: str, published: set[str], statuses: dict[str, str]
         description = plane_content.render(task, **render)
         RENDER_INPUTS[task["id"]], RENDER_META[task["id"]] = render, task
         metadata["source"] = f"{path} @ {render['commit'] or 'main'}"
-        metadata["content"] = content_digest(description)
+        metadata["content"] = content_digest(description, metadata)
     state = state_of(task, statuses)
     return {
         "external_id": task["id"],
@@ -651,80 +621,85 @@ def setup_projects(session, config: dict, *, apply: bool) -> tuple[dict, dict, l
 
 FINISHED = (DONE, CANCELLED)
 
-_META_SPLIT = "<h3>Metadata</h3>"
-_STORED = re.compile(r"<strong>content</strong>: (sha256:[0-9a-f]{16})")
-_STORED_COMMIT = re.compile(r"<strong>source</strong>: \S+ @ ([0-9a-f]{40})")
-
-
 def live_description(html_text: str) -> dict:
-    """What a work item's description says about itself: {body: digest of the body as Plane holds it now, stored:
-    the content digest the sync wrote (None: written before TASK-087, or removed by a person), commit: the commit
-    it was rendered from (None: main or unknown)}. Compared in doku-plane's canonical form (tags, href, text)."""
-    import hashlib
-
-    import plane_api
-
-    canon = plane_api.sdk().markdown.canonical_html(html_text or "")
-    cut = canon.rfind(_META_SPLIT)
-    body, meta = (canon[:cut], canon[cut:]) if cut != -1 else (canon, "")
-    stored, commit = _STORED.search(meta), _STORED_COMMIT.search(meta)
-    return {"body": "sha256:" + hashlib.sha256(body.encode()).hexdigest()[:16], "stored": stored.group(1) if stored else None,
-            "commit": commit.group(1) if commit else None}
+    """What a work item's description says about itself (plane_description.inspect), plus `stored`: the content
+    value the sync wrote (`sha256:<body>/<meta>`, None before TASK-087)."""
+    state = plane_description.inspect(html_text)
+    stored = f"sha256:{state['stored_body']}/{state['stored_meta']}" if state["stored_meta"] else None
+    return {**state, "stored": stored}
 
 
 def legacy_digest(item: dict) -> str:
-    """The content digest of the description as written before TASK-087 (the summary and the task-file link)."""
+    """The body digest of the description as written before TASK-087 (the summary and the task-file link)."""
     inputs = RENDER_INPUTS.get(item["external_id"]) or {}
     path = inputs.get("path") or ""
     summary = str((RENDER_META.get(item["external_id"]) or {}).get("summary") or "").strip()
-    return content_digest((f"{summary}\n\n" if summary else "") + f"Task file: [{path}]({TASK_URL}{path})")
+    return plane_description.body_digest((f"{summary}\n\n" if summary else "") + f"Task file: [{path}]({TASK_URL}{path})")
 
 
 def rerender(item: dict, commit: str | None) -> None:
     """The item's description and metadata rendered at `commit` (the same content, other links)."""
     inputs = {**RENDER_INPUTS[item["external_id"]], "commit": commit}
     item["description"] = plane_content.render(RENDER_META[item["external_id"]], **inputs)
-    item["metadata"] = {**item["metadata"], "source": f"{inputs['path']} @ {commit or 'main'}",
-                        "content": content_digest(item["description"])}
+    metadata = {k: v for k, v in item["metadata"].items() if k != "content"}
+    metadata["source"] = f"{inputs['path']} @ {commit or 'main'}"
+    item["metadata"] = {**metadata, "content": content_digest(item["description"], metadata)}
 
 
-def settle_descriptions(part: dict, live: dict[str, dict], ownership: str, take: set[str], commit: str | None) -> dict:
-    """Before the reconciliation of one project: each existing item's description against what Plane holds.
+def settle_descriptions(part: dict, live: dict[str, dict], ownership: str, take: set[str], commit: str | None,
+                        root: Path | None = None) -> dict:
+    """Before the reconciliation of one project: each existing item's description against what Plane holds
+    (plane_description.edited: the body and the metadata area, both against the digests the sync wrote).
 
-    - unchanged content (the digest Plane holds matches the content rendered at the commit Plane shows): the
-      description is rendered at that commit, so nothing is written (no rewrite for a commit that changed nothing);
-    - changed content in Git, Plane's body untouched: rendered at the current commit and written;
-    - a person edited the description in Plane (its body no longer matches the digest the sync wrote): under
-      `plane` ownership the item is held out of this run (drift description_edited; `--take-description TASK`
-      writes Git's version); under `git` Git's version is written and the overwrite reported.
+    - not edited, same content: rendered at the commit Plane shows, so nothing is written; when that commit is not on
+      main (an apply from an unpushed checkout: its permalinks answer 404) and the run's commit is, it is rendered at
+      the run's commit (`relinked`); with no commit known on main, it is kept and counted (`dead_links`);
+    - not edited, content changed in Git: rendered at the run's commit and written;
+    - edited by a person: under `plane` ownership the description is **held** (the item stays in the document, its
+      other Git-owned fields are written; the description change is dropped from the plan: plane_api.reconcile
+      `hold_description`), drift `description_edited`; `--take-description TASK` writes Git's version. Under `git`
+      Git's version is written (drift `description_overwritten`). Whenever an edited description is replaced, the
+      text is saved first as a notice on the item (`replaced`: plane_api.replaced_notice).
 
-    Returns {report: [{external_id, status}], drift: [...]}; `part` is changed in place."""
-    report, drift, kept = [], [], []
+    Returns {report, drift, held: {external id}, replaced: [{external_id, id, html}], relinked, dead_links};
+    `part` is changed in place (descriptions re-rendered)."""
+    report, drift, held, replaced = [], [], set(), []
+    relinked = dead = 0
     for item in part["items"]:
         tid = item["external_id"]
         here = live.get(tid)
         if here is None or tid not in RENDER_INPUTS:
-            kept.append(item)
             report.append({"external_id": tid, "status": "new" if here is None else "short form"})
             continue
-        state = live_description(here.get("description_html") or "")
-        edited = state["body"] != (state["stored"] or legacy_digest(item))
-        if edited and tid not in take:
-            if ownership == "plane":
-                drift.append({"kind": "description_edited", "external_id": tid, "held": True,
+        html_text = here.get("description_html") or ""
+        changed, state = plane_description.edited(html_text, legacy_body=legacy_digest(item))
+        stored = f"sha256:{state['stored_body']}/{state['stored_meta']}" if state["stored_meta"] else None
+        if changed:
+            if ownership == "plane" and tid not in take:
+                held.add(tid)
+                drift.append({"kind": "description_edited", "external_id": tid, "held": "description only",
                               "fix": f"keep Plane's text (nothing to do), or write Git's: --take-description {tid}"})
                 report.append({"external_id": tid, "status": "held: edited in Plane"})
-                continue  # held whole: nothing of this item is written in this run
-            drift.append({"kind": "description_overwritten", "external_id": tid, "note": "edited in Plane; Git owns it"})
-        if not edited and state["commit"] != commit:
+                continue
+            if ownership != "plane":
+                drift.append({"kind": "description_overwritten", "external_id": tid, "note": "edited in Plane; Git owns it"})
+            replaced.append({"external_id": tid, "id": here.get("id"), "html": html_text})
+            report.append({"external_id": tid, "status": "taken from Git" if tid in take else "overwritten"})
+            continue
+        if state["commit"] != commit:
             rerender(item, state["commit"])
-            if item["metadata"]["content"] != state["stored"]:
-                rerender(item, commit)  # the content changed: rendered from the current commit
-        status = "unchanged" if (not edited and item["metadata"]["content"] == state["stored"]) else "rendered"
-        report.append({"external_id": tid, "status": status if not edited else "taken from Git" if tid in take else status})
-        kept.append(item)
-    part["items"] = kept
-    return {"report": report, "drift": drift}
+            if item["metadata"]["content"] != stored:
+                rerender(item, commit)  # the content changed: rendered from the run's commit
+            elif state["commit"] and root is not None and \
+                    plane_description.on_main(root, state["commit"], commit or "origin/main") is False:
+                if commit:
+                    rerender(item, commit)
+                    relinked += 1
+                else:
+                    dead += 1
+        status = "unchanged" if item["metadata"]["content"] == stored else "rendered"
+        report.append({"external_id": tid, "status": status})
+    return {"report": report, "drift": drift, "held": held, "replaced": replaced, "relinked": relinked, "dead_links": dead}
 
 
 def locations(boards: dict[str, list[dict]], document: dict) -> tuple[dict[str, str], list[dict], list[dict]]:
@@ -864,6 +839,8 @@ def main_reconcile(argv: list[str]) -> int:
               "drift": [], "conflicts": [], "failed": [], "awaiting_migration": [], "kept_completed": [],
               "retired_here": [], "waiting_for_project": [], "cross_project": [], "descriptions": [], "not_rendered": [
                   i["external_id"] for i in document["items"] if plane_content.NOT_RENDERED in i["description"]]}
+    result["replaced_saved"], result["source_commit"] = [], {"commit": args.commit, "why": "; ".join(SOURCE_NOTE)}
+    relinked = dead_links = 0
     boards: dict[str, list[dict]] = {}
     held = contextlib.ExitStack()
     try:
@@ -888,10 +865,17 @@ def main_reconcile(argv: list[str]) -> int:
                 continue
             live = {i["external_id"]: i for i in plane_api.work_items(here)
                     if i.get("external_source") == args.source and i.get("external_id")}
-            settled = settle_descriptions(part, live, args.ownership, set(args.take_description), args.commit)
+            settled = settle_descriptions(part, live, args.ownership, set(args.take_description), args.commit, args.root)
             result["descriptions"] += [{**s, "project": project} for s in settled["report"]]
             result["drift"] += [{**d, "project": project} for d in settled["drift"]]
-            done = plane_api.reconcile(here, part, rules, apply=args.apply)
+            relinked += settled["relinked"]
+            dead_links += settled["dead_links"]
+            for gone in settled["replaced"]:  # the text a person wrote, kept as a notice before Git's replaces it
+                notice = plane_api.replaced_notice(gone["external_id"], gone["html"])
+                result["replaced_saved"].append({"external_id": gone["external_id"], "project": project, "key": notice[0]})
+                if args.apply and gone["id"]:
+                    plane_api.comment_once(here, gone["id"], notice[1], plane_api.EVENT_SOURCE, notice[0])
+            done = plane_api.reconcile(here, part, rules, apply=args.apply, hold_description=settled["held"])
             result["states"][project] = done["states"]
             result["labels"][project] = done["labels"]
             for key in ("adopted", "operations", "drift", "conflicts", "failed"):
@@ -904,6 +888,15 @@ def main_reconcile(argv: list[str]) -> int:
         return errors_out([str(error)], "reconciliation not completed")
     finally:
         held.close()
+    result["source_commit"]["relinked"], result["source_commit"]["dead_links"] = relinked, dead_links
+    print(f"plane-sync: rendering at {args.commit[:12] if args.commit else 'main'}: {result['source_commit']['why']}",
+          file=sys.stderr)
+    if relinked:
+        print(f"plane-sync: {relinked} description(s) linked a commit that is not on main: rendered at the run's commit",
+              file=sys.stderr)
+    if dead_links:
+        print(f"plane-sync: {dead_links} description(s) keep links to a commit that is not on main (their content is "
+              "unchanged); run from a checkout whose HEAD is on origin/main to rewrite them", file=sys.stderr)
     board = [entry for ident in sorted(boards) for entry in boards[ident]]
     report = {"mode": "apply" if args.apply else "dry-run", "ownership": args.ownership, "harness_clean": clean,
               "items": len(document["items"]), "modules": len(document["modules"]), **result,
