@@ -52,7 +52,7 @@ resource "proxmox_virtual_environment_vm" "node" {
     dedicated = each.value.memory
   }
   disk {
-    datastore_id = var.disk_datastore
+    datastore_id = coalesce(each.value.disk_datastore, var.disk_datastore)
     interface    = "scsi0"
     import_from  = proxmox_download_file.debian[each.value.node].id
     size         = each.value.disk_gb
@@ -67,7 +67,7 @@ resource "proxmox_virtual_environment_vm" "node" {
     queues   = each.value.nic_queues
   }
   initialization {
-    datastore_id = var.disk_datastore
+    datastore_id = coalesce(each.value.disk_datastore, var.disk_datastore)
     ip_config {
       ipv4 {
         address = each.value.ipv4
