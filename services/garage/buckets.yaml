@@ -22,6 +22,9 @@ keys:
   # that key A is refused on bucket B.
   garage-selftest-a: {store: /garage-selftest}
   garage-selftest-b: {store: /garage-selftest}
+  # Plane's attachments and uploads (TASK-071): Plane's own key, in Plane's store path (/plane, as
+  # PLANE_UPLOADS_ACCESS_KEY_ID and PLANE_UPLOADS_SECRET_ACCESS_KEY), on its own bucket only.
+  plane-uploads: {store: /plane}
 
 buckets:
   garage-selftest-a:
@@ -30,3 +33,10 @@ buckets:
   garage-selftest-b:
     grants:
       garage-selftest-b: [read, write]
+  # Plane (TASK-071, docs/guides/plane.md "Object storage"). owner on its own bucket only, because Garage lets only an
+  # owner key put the bucket's CORS rule (PutBucketCors), which browsers need for Plane's presigned uploads and
+  # downloads at https://s3.doku-lab.net; `make plane-objects-cors` puts it with this key. owner adds no reach beyond
+  # this bucket: no other bucket, no key, no admin API.
+  plane-uploads:
+    grants:
+      plane-uploads: [read, write, owner]
