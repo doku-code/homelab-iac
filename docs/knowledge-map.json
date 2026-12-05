@@ -4943,6 +4943,13 @@
         "Worker operations (the broker)",
         "Messages",
         "Work originating in Plane",
+        "Routing",
+        "Migration",
+        "Views",
+        "Pages",
+        "Optional web session",
+        "Cycle",
+        "What stays manual",
         "Outage and recovery",
         "Troubleshooting: blank admin page",
         "Operating notes"
