@@ -10,6 +10,7 @@ live under a prefix unique to the run and are deleted at the end, also after a f
 
 The S3 client is a small Signature V4 implementation on the standard library (path-style addressing, payload
 signed with its SHA-256): boto3 is not among the repository's requirements, and the test needs nine requests.
+A redirect is never followed (it would hand the signed headers to another host): a 3xx answer is an error.
 Environment: GARAGE_SELFTEST_A_ACCESS_KEY_ID, GARAGE_SELFTEST_A_SECRET_ACCESS_KEY, the same for B (store path
 /garage-selftest); optional GARAGE_S3_URL (default https://s3.doku-lab.net), GARAGE_S3_REGION (default garage).
 """
@@ -61,6 +62,22 @@ def authorization(method, host, path, query, headers, payload_hash, access_key, 
     return f"AWS4-HMAC-SHA256 Credential={access_key}/{scope}, SignedHeaders={signed}, Signature={signature}"
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A 3xx is an answer, never followed: urllib would resend the signed headers (Authorization, x-amz-date,
+    x-amz-content-sha256) to whatever host the Location names, a signature replayable there for about 15 minutes."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+# Extra urllib handlers for every client (the tests answer from an in-process fake through one; empty otherwise).
+HANDLERS = []
+
+
+def opener():
+    return urllib.request.build_opener(NoRedirect, *HANDLERS)
+
+
 class S3Error(Exception):
     def __init__(self, status, code, message):
         super().__init__(f"HTTP {status} {code}: {message}")
@@ -88,7 +105,7 @@ class S3:
         sent = {k: v for k, v in signed.items() if k != "host"}
         request = urllib.request.Request(url, data=body if method in ("PUT", "POST") else None, method=method, headers=sent)
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+            with opener().open(request, timeout=self.timeout) as response:
                 return response.status, dict(response.headers), response.read()
         except urllib.error.HTTPError as error:
             text = error.read()
