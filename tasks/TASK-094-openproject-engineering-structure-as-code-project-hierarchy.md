@@ -159,9 +159,10 @@ evidence:
 - y
 - e
 - t
+- '2026-12-05 delivered with TASK-095 (worker/task-094-structure ebf910a30): structure.yaml, the seed, plan and apply through API v3, the migration tool; tests pass on the workstation; nothing has run against an OpenProject. Operator''s requirements of 2026-12-05 for the review: the seeding mechanism for statuses, types, roles and workflows reviewed independently; supported, reproducible, upgrade-safe mechanisms only, no direct database manipulation to get around a missing API operation.'
 program:
   repo: homelab-iac
-  stage: implementation
+  stage: review
   agent: worker session task-094-openproject-structure (claude-opus-5-5, medium)
   workspace: /srv/agent-work/task-094-openproject-structure
   branch: task/task-094-openproject-structure

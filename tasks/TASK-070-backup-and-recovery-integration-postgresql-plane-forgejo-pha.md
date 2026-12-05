@@ -516,6 +516,7 @@ evidence:
 - t
 - e
 - d
+- '2026-12-05 review round 3 (opus, high) on 773ae9ae8: the seven round-2 items fixed; two new majors (a false dropped-WAL alert when the repository is unreadable although no push failed; the restart play reading the cluster view before Patroni publishes a restarted member as streaming), two minors, nits: with the worker (.local/reviews/070-backups-r3-findings.md).'
 program:
   repo: homelab-iac
   stage: review

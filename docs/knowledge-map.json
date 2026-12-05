@@ -16704,7 +16704,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-095-migration-tooling-task-records-relations-comments-and-attach.md",
       "tags": [
         "openproject",
@@ -17049,7 +17049,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-100-homepage-audit-and-corrections-every-card-a-usable-destinati.md",
       "tags": [
         "homepage",
@@ -17086,6 +17086,16 @@
         "depends_on": [
           "TASK-099"
         ],
+        "related_implementations": [
+          "services/plane/patches/web-caddyfile.yaml",
+          "services/plane/web/Caddyfile",
+          "services/homepage/config/services.yaml"
+        ],
+        "related_tests": [
+          "tests/plane.py",
+          "tests/homepage.py",
+          "tests/service-integration.py"
+        ],
         "milestone": [
           "M026"
         ]
@@ -17109,7 +17119,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-101-garage-for-people-the-native-administration-interface-at-gar.md",
       "tags": [
         "garage",
@@ -17169,7 +17179,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-102-authentik-integration-audit-and-remediation-applications-pro.md",
       "tags": [
         "authentik",
@@ -17204,6 +17214,12 @@
         "depends_on": [
           "TASK-099"
         ],
+        "related_implementations": [
+          "services/authentik/blueprints/homelab-proxmox.yaml"
+        ],
+        "related_tests": [
+          "tests/authentik.py"
+        ],
         "milestone": [
           "M026"
         ]
@@ -17227,7 +17243,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-103-request-and-authentication-logs-access-logs-of-traefik-and-t.md",
       "tags": [
         "logging",

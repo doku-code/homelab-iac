@@ -3,7 +3,7 @@ id: TASK-100
 title: 'Homepage audit and corrections: every card a usable destination (Hubble, Garage, Plane as legacy, OpenProject) and a test that keeps it so'
 summary: Each card verified from the operator network and corrected; cards for machine-only services open a dashboard or a guide; a check fails for a card whose destination has no page
 type: task
-status: planned
+status: in-progress
 priority: high
 milestone: M026
 created: 2026-12-05
@@ -22,14 +22,22 @@ related:
 related_decisions:
 - ADR-017
 - ADR-020
-related_implementations: []
-related_tests: []
+related_implementations:
+- services/plane/patches/web-caddyfile.yaml
+- services/plane/web/Caddyfile
+- services/homepage/config/services.yaml
+related_tests:
+- tests/plane.py
+- tests/homepage.py
+- tests/service-integration.py
 tests_justification: ''
 verification_commands: []
-evidence: []
+evidence:
+- '2026-12-05 cards corrected (cand/b6): Garage opens its guide until TASK-101 is live, PostgreSQL its dashboard, Plane marked legacy, PBS being installed; s3.doku-lab.net exempted as a machine endpoint with the reason.'
+- '2026-12-05 Plane HTTP 429: verified before changing anything that the web container''s limit keys on the real client (Caddyfile: trusted_proxies private_ranges, key {client_ip}; its access log: client_ip = the browser''s address, remote_ip = the Traefik pod, X-Forwarded-For present in every line; 50 refusals in two days, all for one client). The cause is the number: 300 requests a minute against about 350 files for one cold load. Correction: the image''s Caddyfile mounted with events 1500 and nothing else changed (services/plane/patches/web-caddyfile.yaml, tests/plane.py pins the file to the image''s by checksum). Not yet deployed.'
 program:
   repo: homelab-iac
-  stage: planned
+  stage: implementation
   agent: none
   workspace: ''
   branch: ''

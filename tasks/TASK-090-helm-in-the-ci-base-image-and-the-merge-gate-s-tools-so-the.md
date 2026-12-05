@@ -22,7 +22,8 @@ related_implementations: []
 related_tests: []
 tests_justification: ''
 verification_commands: []
-evidence: []
+evidence:
+- '2026-12-05 scope widened by the operator: equivalent pinned validation toolchains for the merge gate and Forgejo''s Validate wherever practical (first divergence seen: uutils versus GNU coreutils, TASK-064), and an evaluation of running the gate''s resource-heavy steps on dedicated isolated capacity (the workstation has 9.4 GiB and a gate run with four workers leaves about 1.3 GiB, delaying live operations), keeping the trusted gate, the reviews and credential isolation.'
 program:
   repo: homelab-iac
   stage: planned

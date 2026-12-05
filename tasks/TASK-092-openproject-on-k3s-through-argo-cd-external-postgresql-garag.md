@@ -953,6 +953,7 @@ evidence:
 - y
 - e
 - d
+- '2026-12-05 review round 1 fixed by the worker (blocker: the external S3 Secret renamed; rendered fixture, argocd-access step, network policies, retry, account without token); the lead rendered chart 15.0.0 with helm as the committed fixture (integrate/task-092 5854d9f5a); tests pass with and without helm; round 2 requested.'
 program:
   repo: homelab-iac
   stage: review
