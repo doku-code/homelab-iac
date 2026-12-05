@@ -159,7 +159,9 @@ the token secret too (it cannot be read back); `PBS_PROXMOX_SET_PASSWORD=yes` wr
 3. `.local/pbs/keys/master-private.pem` is gone: the workstation (VM 100) is backed up nightly by these jobs, so the
    master private key would go into PBS.
 
-The plan also says whether the paper copy has been checked; the jobs do not wait for that (*Encryption and key
+The plan also says whether the paper copy has been checked. The jobs are first created without it; from 7 days after
+the first job existed (recorded once as `jobs_created_at` in the key's entry), every job change is held and plan and
+apply exit 3 until the paper check is recorded. `PBS_PAPER_GATE=yes` holds them from the start (*Encryption and key
 custody*). The storages, PBS itself and everything before them do not wait.
 
 Where secrets travel: from the workstation, the token secret, the encryption key and the master public key go to
@@ -243,8 +245,10 @@ is used anyway: `cancel -a -x` afterwards, and check that `/var/spool/cups` hold
 lines numbered (`NN: …`) in blocks of five, each block followed by a QR code of its lines.
 
 **The key check.** `make pbs-key-check PBS_KEY_COPY=phase|bundle PBS_RECOVERY_FILE=<companion .tar.age>` decrypts the
-companion's master key with the bundle's age identity (`DOKU_SECRETS_AGE_IDENTITY`) into a directory in memory that is
-removed when the target ends, also on failure or interrupt. It then fetches `rsa-encrypted.key` from the restore
+companion's master key with the bundle's age identity (`DOKU_SECRETS_AGE_IDENTITY`, else `AGE_IDENTITY_FILE`) into a
+directory in memory that is removed when the target ends, also on failure or interrupt. The record names the master
+key's source from how it was given, not from a variable: `companion` only from `PBS_RECOVERY_FILE`, `paper` for
+`PBS_MASTER_KEY_FILE`; the jobs require a `companion` check. It then fetches `rsa-encrypted.key` from the restore
 test's newest backup, decrypts it with that master key (it asks for the passphrase), and requires:
 - the recovered key's fingerprint equal to **both** storages' `encryption-key` (Proxmox VE sets it to the key's
   fingerprint);
@@ -258,26 +262,32 @@ test's newest backup, decrypts it with that master key (it asks for the passphra
 Only then it records the copy, under the key's fingerprint (other keys' entries are kept), in
 `.local/pbs/key-copies-verified.json`.
 
-**The paper path: recorded, not a gate.** On another machine than the workstation:
+**The paper path: a hold after a week.** On another machine than the workstation:
 1. scan the QR codes or retype the lines;
 2. drop the numbering (`sed -E 's/^ *[0-9]+: //'`) and save the result as `master-private.pem`;
 3. check it opens with the passphrase: `openssl pkey -in master-private.pem -noout`;
 4. copy it to a USB stick and run `make pbs-key-check PBS_KEY_COPY=phase PBS_MASTER_KEY_FILE=/media/<stick>/master-private.pem`
-   (`PBS_MASTER_SOURCE` defaults to `paper`);
+   (recorded as `paper`: a file given as `PBS_MASTER_KEY_FILE` always is);
 5. delete the file.
 
 The record then holds `master_key_checks.paper`; until it does, every plan prints "paper copy of the master key: NOT
-verified yet". The jobs do not wait for it, for three reasons:
+verified yet" with the date from which job changes are held (7 days after `jobs_created_at`, the first time an apply
+saw the jobs on the cluster). From then on the line reads "HOLD: …", job changes are held and plan and apply exit 3:
+the jobs already on the cluster keep running, nothing about them can change until the check is recorded.
+`PBS_PAPER_GATE=yes` (default off) makes it a gate from the start. The jobs do not wait for it by default, for three
+reasons:
 - no guest has had a backup since November;
 - the companion check already proves the key can be recovered without the cluster and without Phase;
 - retyping some 50 lines can take days, which is no reason to leave the workstation and Phase without backups.
 
 **Until it is done, the paper path is unverified**: a misprint would be found only when the paper is the last copy left.
-Do it within the first week and record it in TASK-066.
+Do it within the first week and record it in TASK-066 (with the date of the first job, `jobs_created_at`).
 
 **What the client cannot do, and can.** The cluster's token has `DatastoreBackup` on its namespace: back up, and read
 its own backups; no prune and no removal. `make pbs-forget-check` asks PBS, as that token, to forget the restore test's
-newest snapshot, and passes only on PBS's 403. It can still fill the datastore, or back up often enough to push older
+newest snapshot, and passes only on PBS's 403. That proves the token's rights on the restore test's namespace
+only: check once, as root on PBS, that `proxmox-backup-manager acl list` shows the token's ACL at
+`/datastore/main/doku-lab` with propagate, and nothing more for it on a child namespace or elsewhere. It can still fill the datastore, or back up often enough to push older
 snapshots out of the keep-last and daily windows; server-side retention does not stop a compromised client from that.
 The real defence is the second copy (follow-up, *Recovery*).
 
@@ -290,7 +300,7 @@ proxmox-backup-client key import-with-master-key recovered.json --master-keyfile
   --encrypted-keyfile rsa-encrypted.key --kdf none                   # asks for the master passphrase
 proxmox-backup-client key show recovered.json                         # its fingerprint is the storage's encryption-key
 # on a (rebuilt) cluster: pvesm reads the key from a file; a root-only temporary one, removed afterwards
-ssh root@192.168.0.10 'set -eu; umask 077; d=$(mktemp -d); trap "rm -rf $d" EXIT; cat > "$d/key.json"; pvesm set pbs --encryption-key "$d/key.json"' < recovered.json
+ssh root@192.168.0.10 'set -eu; umask 077; d=$(mktemp -d -p /run); trap "rm -rf $d" EXIT; trap "exit 129" HUP INT TERM; cat > "$d/key.json"; pvesm set pbs --encryption-key "$d/key.json"' < recovered.json
 ```
 Without the token secret (Phase and the bundle both lost), root@pam on PBS can read the snapshot instead
 (`PBS_REPOSITORY=root@pam@192.168.0.15:main`, the root password from the paper or a rebuilt server's own).
@@ -319,9 +329,12 @@ The model, so the numbers can be checked (the script prints it too):
   disk only, and pg-01..03 (40 GiB data disks) and storage-01 (300 GiB) have a second one. CD-ROMs and disks marked
   `backup=0` are left out (and listed); a container's mount points count only with `backup=1`. A guest whose
   configuration cannot be read counts with `maxdisk` and is named.
-- **First backup** is at most the used space (PBS stores a chunk once and skips zero blocks); where the use is unknown
-  (a stopped VM, no agent answer, a container's mount point) it counts at its allocation in the upper bound. No credit
-  for compression. The agent's figure includes disks marked `backup=0`, so it can overstate.
+- **First backup** is at most what vzdump reads (PBS stores a chunk once and skips zero blocks). A VM's agent figure
+  counts only when the agent reports at least as many disks as the VM's backed-up data disks and every one has
+  `discard=on`: otherwise a disk without a mounted file system is invisible to the agent, and blocks freed in the guest
+  are still read. Where the use is unknown (a stopped VM, no agent answer, a disk the agent does not report, no
+  `discard=on`, a container's mount point) it counts at its allocation in the upper bound, with the reason per VM. No
+  credit for compression. No verdict either while a guest's configuration could not be read.
 - **Retention stacks.** PBS applies keep-last, -hourly, -daily, -weekly, -monthly, -yearly in that order, and "the next
   option does not take care of already covered backups. It will only consider older backups" (PBS documentation,
   *Prune*; the prune simulator shows the same). With keep-last 3, daily 7, weekly 4, monthly 3 a daily job keeps about
@@ -496,8 +509,9 @@ scripts/secrets.py run /pve-management -- make pbs-capacity
 #    allocation), "first backup: L to H GiB … of a 500 GiB datastore (N% at most)", one "with retention, R%/day changed"
 #    line per rate, then "assumptions:" (retention, factors per job, garbage collection, disks left out) and any guest
 #    not declared. The verdict ("fits under the 80% alert" / "fits, above the 80% alert" / "does NOT fit") appears only
-#    when every guest's use is known; otherwise "no verdict: the use of some guests is unknown" and the VMIDs: start
-#    them or fix their agent and run again. Above 400 GiB at 2%/day: the adjustments of "Datastore estimate" first.
+#    when every guest's use and disks are known; otherwise "no verdict: the use or the disks of some guests are
+#    unknown", one "VM N: use unknown, <reason>" line each (not running, no agent answer, the agent reports 1 of 2
+#    disks, no discard=on on scsi0). Without discard=on on the data disks there is no verdict: decide on the bounds. Above 400 GiB at 2%/day: the adjustments of "Datastore estimate" first.
 
 # 1. Secrets: root password and SSH key (/pbs), the Authentik client (/authentik), then the blueprint.
 make pbs-secrets PBS_SECRETS_APPROVED=yes
@@ -564,6 +578,10 @@ cp .local/pbs/keys/master-paperkey.txt /media/<stick>/   # print from the stick 
 scripts/secrets.py recovery-export             # the bundle, now with /pbs (AGE_RECIPIENTS_FILE set as usual)
 make pbs-recovery-export AGE_RECIPIENTS_FILE=<recipients>
 #    prints: "<sha256>  .local/recovery/pbs-recovery-<date>.tar.age" and the reminder to copy it off the machine
+#    Copy the companion and the bundle off the workstation AND off TrueNAS (the workstation is backed up to PBS on
+#    TrueNAS: a copy only there is lost with the NAS), e.g. to two USB sticks kept apart. Decide and write down in
+#    TASK-066 where the age identity that decrypts them lives: not beside them, not only on the workstation (which may
+#    be what was lost), and not on TrueNAS. Without that identity the companion and the bundle are unreadable.
 
 # 9. Observability: the Loki ruler and its log alert, the PBS scrape and rules (review the diff first). No new port.
 scripts/secrets.py run / /monitoring /postgresql /authentik -- make observability-configure OBSERVABILITY_CONFIGURE_APPROVED=yes OBSERVABILITY_ANSIBLE_ARGS=--check
@@ -581,10 +599,15 @@ scripts/secrets.py run /pbs -- make pbs-proxmox-plan
 scripts/secrets.py run /pbs -- make pbs-proxmox-apply PBS_PROXMOX_APPROVED=yes
 #    prints: the plan, "storage-create pbs: done", "storage-create pbs-restore-test: done", then "3 job change(s) held
 #    until the key's recovery is verified: …"; exit 0
+#    Not verified live: pvesm reads a bare `--password` from standard input when that is not a terminal (PVE::PTY
+#    read_password); the command pipes it there. If pvesm prompted instead, the add fails and writes nothing: check
+#    `ssh root@192.168.0.10 pvesm status` lists pbs and pbs-restore-test as active, and record what it printed.
 
 # 11. The key-recovery drill and the copies, from the companion file (never .local/pbs/keys), then the jobs.
 #     PBS_RECOVERY_FILE: the companion of step 8; the target decrypts its master key into memory (XDG_RUNTIME_DIR) with
-#     DOKU_SECRETS_AGE_IDENTITY and removes it when it ends, also on failure. Every check asks for the master passphrase.
+#     DOKU_SECRETS_AGE_IDENTITY (else AGE_IDENTITY_FILE) and removes it when it ends, also on failure. Every check asks
+#     for the master passphrase. SECRET_STORE must be unset in the shell (`unset SECRET_STORE`): it overrides
+#     .local/secret-store for scripts/secrets.py, and the key check takes the store from it the same way.
 make disposable-vm-up DISPOSABLE_VM_APPROVED=yes DISPOSABLE_OWNER=lead DISPOSABLE_TTL=24h
 C=.local/recovery/pbs-recovery-<date>.tar.age
 scripts/secrets.py run /pbs -- make pbs-restore-test PBS_RESTORE_TEST_APPROVED=yes PBS_RESTORE_SOURCE=901 PBS_RECOVERY_FILE="$C"
@@ -593,22 +616,29 @@ scripts/secrets.py run /pbs -- make pbs-restore-test PBS_RESTORE_TEST_APPROVED=y
 scripts/secrets.py run /pbs -- make pbs-key-check PBS_KEY_COPY=phase PBS_RECOVERY_FILE="$C"     # store: phase
 #    prints: the snapshot, the fingerprints (recovered, pbs-restore-test, pbs, phase: all equal), "key_data_equal": true,
 #    "master_key": "companion", then "phase copy of the encryption key verified with the companion master key; recorded in …"
-#    a refusal "the active store is …" means .local/secret-store is not phase
+#    a refusal "the active store is …" means .local/secret-store (or SECRET_STORE) is not phase
 #    then select the recovery bundle as the store (.local/secret-store = recovery, the handoff's procedure):
 scripts/secrets.py run /pbs -- make pbs-key-check PBS_KEY_COPY=bundle PBS_RECOVERY_FILE="$C"    # store: recovery
 #    prints: the same with "bundle"; select phase again as the store afterwards
 scripts/secrets.py run /pbs -- make pbs-forget-check
 #    prints: "forget vm/901/<time> as doku-lab@pbs!pve: refused by PBS (… 403 …); the client cannot remove backups"
 #    "PBS REMOVED …" (exit 1) means the token's rights are too broad: stop, fix the role, nothing else proceeds
+ssh root@192.168.0.15 proxmox-backup-manager acl list --output-format json-pretty
+#    the token doku-lab@pbs!pve: one entry, path /datastore/main/doku-lab, DatastoreBackup, propagate 1; nothing on a
+#    child namespace (the forget check proves the restore-test namespace only)
 rm -r .local/pbs/keys                           # the master key's copies are the companion file and the paper
 scripts/secrets.py run /pbs -- make pbs-proxmox-plan
-#    prints: "storage …: no change", "paper copy of the master key: NOT verified yet (…)" and three "job …: to create (…)"
+#    prints: "storage …: no change", "paper copy of the master key: NOT verified yet; job changes are held 7 days after
+#    the first job (…)" and three "job …: to create (…)"
 #    (no longer held). Still held? The line says why: no record for the storages' key, the storages hold different
 #    keys, copies not verified, or master-private.pem still in .local/pbs/keys.
 scripts/secrets.py run /pbs -- make pbs-proxmox-apply PBS_PROXMOX_APPROVED=yes
-#    prints: "job-create pbs-recovery-daily: done" … ; then pbs-proxmox-plan prints "no change" for every line
+#    prints: "job-create pbs-recovery-daily: done" … ; then pbs-proxmox-plan prints "no change" for every line and
+#    "job changes are held from <date>": record that date (jobs_created_at) in TASK-066
 # 11b. Within the first week, the paper path (guide, "Key custody"): the PEM rebuilt from the printout on another
 #     machine, on a USB stick; the record gets master_key_checks.paper and the plan stops printing "NOT verified".
+#     Not done 7 days after the first job: "HOLD: …", job changes held, plan and apply exit 3 (PBS_PAPER_GATE=yes: from
+#     the start).
 scripts/secrets.py run /pbs -- make pbs-key-check PBS_KEY_COPY=phase PBS_MASTER_KEY_FILE=/media/<stick>/master-private.pem
 #    prints: as above with "master_key": "paper"; then delete the file from the stick
 
@@ -617,7 +647,8 @@ scripts/secrets.py run /pbs -- make pbs-key-check PBS_KEY_COPY=phase PBS_MASTER_
 make pbs-alert-check PBS_ALERT_CHECK_APPROVED=yes PBS_RESTORE_SOURCE=901
 #    prints: "VM 901 unlocked", "induced: a failed backup of VM 901; expect ProxmoxBackupFailed (instance pve-lab) in
 #    Discord within about 2 minutes", then "posted: a test PBSDatastoreAbove80 …". Refused (exit 2) when VM 901 is not
-#    lab-disp-01 tagged disposable or already has a lock. Exit 3 "VM 901 IS STILL LOCKED …: unlock it by hand: ssh
+#    lab-disp-01 tagged disposable, already has a lock, or its NetBox lease is another run's (the target reads
+#    disposable-vm.py list with /netbox). Exit 3 "VM 901 IS STILL LOCKED …: unlock it by hand: ssh
 #    root@192.168.0.16 qm unlock 901": do that before anything else. Check Discord for both, then:
 make disposable-vm-down DISPOSABLE_VM_APPROVED=yes DISPOSABLE_NAME=lab-disp-01
 
@@ -626,6 +657,9 @@ scripts/secrets.py run /ingress -- make edge-configure EDGE_CONFIGURE_APPROVED=y
 scripts/secrets.py run / /homepage -- make homepage-deploy HOMEPAGE_DEPLOY_APPROVED=yes
 scripts/secrets.py run /authentik -- .venv/bin/python scripts/sso-check.py pbs
 ssh root@192.168.0.10 pvesh create /nodes/pve-compute/vzdump --vmid 309 --storage pbs --mode snapshot
+#    Optional, once that backup exists: the same key check against the newest backup in storage pbs (namespace doku-lab)
+scripts/secrets.py run /pbs -- make pbs-key-check PBS_KEY_COPY=phase PBS_KEY_FROM=pbs PBS_RECOVERY_FILE="$C"
+#    prints: "storage": "pbs", the snapshot of VM 309, the same fingerprints, "key_data_equal": true
 
 # 14. NetBox: in services/netbox/inventory.yaml set the VM pbs to status active, address_status active and a new
 #     description; run `.venv/bin/python scripts/netbox-sync.py doku-config`, update the two lines of tests/netbox.py

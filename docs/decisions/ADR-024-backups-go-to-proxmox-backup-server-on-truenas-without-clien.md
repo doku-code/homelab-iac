@@ -51,8 +51,12 @@ deployment checklist: [the guide](../guides/proxmox-backup-server-on-truenas-ins
 
    The check refuses the original master key, so the companion's copy is what is exercised. If that cannot be done, no
    encrypted backup job exists. The paper copy's own check (the key rebuilt from the printout on another machine) is
-   recorded and reported by every plan until it is done, but does not hold the jobs: the companion check already
-   proves recovery without the cluster and Phase, and the guests have had no backup since November.
+   recorded and reported by every plan until it is done. It does not hold the first jobs: the companion check
+   already proves recovery without the cluster and Phase, and the guests have had no backup since November. From 7
+   days after the first job (recorded once in the key's entry) every job change is held, and plan and apply exit 3,
+   until it is recorded; `PBS_PAPER_GATE=yes` makes it a gate from the start. The record names the master key's
+   source from how it was given (`companion` only from the bundle's companion file), and the jobs require the
+   companion check.
 2. **The cluster side is a declared file applied as a controlled operation.** "Prefer narrowly scoped, controlled
    one-time privileged configuration operations over permanently granting broad Sys.Modify privileges … Use supported
    administration interfaces and existing authorized access paths. Do not establish unrestricted persistent root SSH
