@@ -353,7 +353,8 @@ def display_password(documents):
         fake = FakeTrueNAS()
         plan = vms.compare(fake, documents)
         assert [d["dtype"] for d in plan.create_devices["pbs"]] == ["DISK", "CDROM", "NIC"]
-        assert any("TRUENAS_VM_DISPLAY_PASSWORD_PBS is not set" in line and "make pbs-secrets" in line for line in plan.manual)
+        assert any("TRUENAS_VM_DISPLAY_PASSWORD_PBS is not set" in line and "make truenas-vms-secrets" in line
+                   and "run /truenas --" in line for line in plan.manual)
         code, text = quiet(vms.apply, fake, documents)
         assert code == 1 and "nothing applied" in text and not fake.methods() & {"vm.create", "vm.device.create"}
     finally:
@@ -409,9 +410,42 @@ def display_password(documents):
         os.environ["TRUENAS_VM_DISPLAY_PASSWORD_PBS"] = good
         assert vms.display_password("pbs") == (good, None)
     os.environ["TRUENAS_VM_DISPLAY_PASSWORD_PBS"] = DISPLAY_SECRET
-    # make pbs-secrets creates it in /pbs when it is missing and keeps an existing one (ensure-secrets), 32 characters.
-    recipe = re.search(r"^pbs-secrets:.*?(?=^\S)", (ROOT / "Makefile").read_text(), re.M | re.S).group(0)
-    assert "scripts/ensure-secrets.py --hex-chars 32 /pbs TRUENAS_VM_DISPLAY_PASSWORD_PBS" in recipe
+    # In the tool's own path /truenas (the VM targets never get /pbs: root password, SSH key): make truenas-vms-secrets
+    # creates it when missing and keeps an existing one (ensure-secrets), 32 characters, one per VM with a display.
+    makefile = (ROOT / "Makefile").read_text()
+    recipe = re.search(r"^truenas-vms-secrets:.*?(?=^\S)", makefile, re.M | re.S).group(0)
+    assert 'test "$(TRUENAS_VMS_SECRETS_APPROVED)" = yes' in recipe
+    assert "scripts/ensure-secrets.py --hex-chars 32 /truenas $(TRUENAS_VM_DISPLAY_PASSWORDS)" in recipe
+    with_display = {vms.display_variable(n) for n, d in documents.items() if any(x["dtype"] == "DISPLAY" for x in d["devices"])}
+    assert set(re.search(r"^TRUENAS_VM_DISPLAY_PASSWORDS = (.+)$", makefile, re.M).group(1).split()) == with_display
+    assert "TRUENAS_VM_DISPLAY_PASSWORD" not in re.search(r"^pbs-secrets:.*?(?=^\S)", makefile, re.M | re.S).group(0)
+    guide = (ROOT / "docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md").read_text()
+    assert "run /truenas /pbs --" not in guide and "run /truenas /pbs --" not in makefile
+    # An existing display: its password compared for equality only, neither value printed.
+    fake = FakeTrueNAS()
+    quiet(vms.apply, fake, documents)
+    (display_device,) = [d for d in fake.vms[0]["devices"] if d["attributes"]["dtype"] == "DISPLAY"]
+    assert display_device["attributes"]["password"] == DISPLAY_SECRET
+    plan = vms.compare(fake, documents)
+    assert not plan.manual and DISPLAY_SECRET not in "\n".join(plan.lines)
+    live_value = "live-display-value-0123456789abcdef"
+    display_device["attributes"]["password"] = live_value
+    plan = vms.compare(fake, documents)
+    assert any("device DISPLAY password: differs from the store" in line for line in plan.manual)
+    code, text = quiet(vms.apply, fake, documents)
+    assert code == 1 and live_value not in text and DISPLAY_SECRET not in text and "differs from the store" in text
+    os.environ.pop("TRUENAS_VM_DISPLAY_PASSWORD_PBS")
+    try:
+        code, text = quiet(vms.apply, fake, documents)
+        assert code == 1 and "device DISPLAY password: not compared" in text and live_value not in text
+    finally:
+        os.environ["TRUENAS_VM_DISPLAY_PASSWORD_PBS"] = DISPLAY_SECRET
+    display_device["attributes"]["password"] = DISPLAY_SECRET
+    # Every place that prints a live device prints only its type and path: an extra display left alone too.
+    fake.vms[0]["devices"].append({"id": 990, "order": 1010, "attributes": {"dtype": "DISPLAY", "type": "SPICE", "password": live_value}})
+    plan = vms.compare(fake, documents)
+    assert any("DISPLAY (id 990): not in the file (left alone)" in line for line in plan.lines)
+    assert live_value not in "\n".join(plan.lines + plan.manual)
     ensure_lengths()
 
 
