@@ -6,10 +6,10 @@ type: architecture
 status: current
 importance: 5
 created: 2026-12-04
-updated: 2026-12-04
-tags: [architecture, program, sdk, packages, forgejo, renovate, plane]
+updated: 2026-12-05
+tags: [architecture, program, sdk, packages, forgejo, renovate, plane, wiki]
 component: program
-related: [ADR-021, ADR-022, GUIDE-engineering-orchestration, GUIDE-plane, GUIDE-agent-worker-rules, ARCH-platform, M016, M017, M018, M019, M020, M021, M022]
+related: [ADR-021, ADR-022, GUIDE-engineering-orchestration, GUIDE-plane, GUIDE-agent-worker-rules, GUIDE-wiki, ARCH-platform, M016, M017, M018, M019, M020, M021, M022]
 related_decisions: [ADR-021, ADR-004, ADR-005, ADR-011, ADR-016, ADR-017, ADR-020]
 related_implementations: []
 ---
@@ -222,7 +222,25 @@ Release: tag, CI publishes, lead installs, consumer pins. Update: Renovate pull 
 5. One command produces a monitored disposable VM and removes it again (M019).
 6. The sandbox repository runs scenario 5 with published artifacts only (M020).
 
-## Infrastructure dependencies
+## Documentation portal
+
+Each repository owns its documentation; Wiki.js (`wiki.doku-lab.net`) is the one place where it is read
+([guide](../guides/wiki.md), TASK-088). Evaluation of the repositories other than homelab-iac (2026-12-05):
+
+- The wiki has one Git storage target, so all repositories have to arrive in one branch. Options: (a) extend
+  homelab-iac's export to read each SDK repository at its release; (b) a dedicated publication repository assembled
+  by its own CI; (c) one wiki storage target per repository (the site's storage
+  settings hold one Git target, as `wiki-admin.py` reads them: not available without a second site).
+- Chosen: (a), implemented. The registry above is the list: a repository whose status says public and whose version
+  names a tag `vX.Y.Z` is cloned at that tag, anonymously, by the export on homelab-iac's `main`. Its tracked Markdown
+  goes to `repositories/<name>/`, each page with repository, commit and tag. The job token of homelab-iac is not
+  needed for this, since every program repository is public (audit above). A private repository could not be read
+  and is left out until it is public. Today: doku-netbox-sdk v0.2.1, renovate-config v1.0.0, doku-tofu-modules
+  v1.0.0, doku-ansible-collection v0.1.0. doku-secrets-sdk and doku-plane-sdk name no release tag yet.
+- A release reaches the portal when its registry row is updated. That change of `docs/` runs the export: no new
+  trigger, credential or repository. Not chosen: (b) adds a repository, a workflow and a token for what one script
+  already does.
+
 
 Forgejo 17.0.1 (TrueNAS app; its migration is a separate, later plan), ci-runner-01 (Podman jobs, capacity 2),
 k3s (3 servers, about 9 GiB memory headroom on 2026-12-04), shared PostgreSQL, Garage S3, Phase, Traefik,

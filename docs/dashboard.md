@@ -108,6 +108,7 @@ gantt
 | TASK-063 | medium | M018 | [doku-plane 0.2.0: orchestration capabilities of the Plane SDK](../tasks/TASK-063-doku-plane-0-2-0-orchestration-capabilities-of-the-plane-sdk.md) |
 | TASK-064 | medium | M016 | [Enforced pre-merge validation of homelab-iac merge candidates](../tasks/TASK-064-enforced-pre-merge-validation-of-homelab-iac-merge-candidate.md) |
 | TASK-083 | medium | M019 | [Disposable VM: provisioning waits 15 minutes for a guest agent that Ansible installs later](../tasks/TASK-083-disposable-vm-provisioning-waits-15-minutes-for-a-guest-agen.md) |
+| TASK-088 | medium | M017 | [Wiki.js as the DokuLab documentation portal: domain navigation, provenance, several repositories, publication checks](../tasks/TASK-088-wiki-js-as-the-dokulab-documentation-portal-domain-navigatio.md) |
 
 ### blocked
 
@@ -138,7 +139,6 @@ gantt
 | TASK-081 | medium | M024 | [Runner observability: host metrics, Forgejo Actions queue and duration metrics, dashboard and alerts](../tasks/TASK-081-runner-observability-host-metrics-forgejo-actions-queue-and.md) |
 | TASK-082 | medium | M024 | [CI throughput verification: representative concurrent workloads against the baseline](../tasks/TASK-082-ci-throughput-verification-representative-concurrent-workloa.md) |
 | TASK-084 | medium | M019 | [Windmill form for the disposable VM workflow (same versioned entry point)](../tasks/TASK-084-windmill-form-for-the-disposable-vm-workflow-same-versioned.md) |
-| TASK-088 | medium | M017 | [Wiki.js as the DokuLab documentation portal: domain navigation, provenance, several repositories, publication checks](../tasks/TASK-088-wiki-js-as-the-dokulab-documentation-portal-domain-navigatio.md) |
 | TASK-072 | low | M023 | [Central Valkey for k3s applications: NetBox and Plane leave their own instances](../tasks/TASK-072-central-valkey-for-k3s-applications-netbox-and-plane-leave-t.md) |
 | TASK-075 | low | M023 | [Retire legacy definitions of deleted data servers: Windmill Compose, tfstate and Garage roles](../tasks/TASK-075-retire-legacy-definitions-of-deleted-data-servers-windmill-c.md) |
 | TASK-076 | low | M023 | [Per-application connection limits on the shared PostgreSQL](../tasks/TASK-076-per-application-connection-limits-on-the-shared-postgresql.md) |

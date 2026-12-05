@@ -58,7 +58,7 @@ Git is the history; milestones and tasks record why and with what evidence. Prog
 | TASK-064 | [Enforced pre-merge validation of homelab-iac merge candidates](../../tasks/TASK-064-enforced-pre-merge-validation-of-homelab-iac-merge-candidate.md) | in-progress | M016 | 2026-12-05 |
 | TASK-066 | [Proxmox Backup Server on TrueNAS through IaC: datastore, retention, verification, Proxmox registration, restore test](../../tasks/TASK-066-proxmox-backup-server-on-truenas-through-iac-datastore-reten.md) | in-progress | M023 | 2026-12-05 |
 | TASK-067 | [Shared Proxmox installation media on TrueNAS NFS: storage on every node, audit and consolidation, consumers](../../tasks/TASK-067-shared-proxmox-installation-media-on-truenas-nfs-storage-on.md) | in-progress | M023 | 2026-12-05 |
-| TASK-070 | [Backup and recovery integration: PostgreSQL, Plane, Forgejo, Phase, Authentik, Vaultwarden, NetBox, state](../../tasks/TASK-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha.md) | planned | M023 | 2026-12-04 |
+| TASK-070 | [Backup and recovery integration: PostgreSQL, Plane, Forgejo, Phase, Authentik, Vaultwarden, NetBox, state](../../tasks/TASK-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha.md) | planned | M023 | 2026-12-05 |
 | TASK-071 | [Object-storage consolidation: Plane's bundled MinIO and other S3 consumers move to Garage](../../tasks/TASK-071-object-storage-consolidation-plane-s-bundled-minio-and-other.md) | planned | M023 | 2026-12-04 |
 | TASK-072 | [Central Valkey for k3s applications: NetBox and Plane leave their own instances](../../tasks/TASK-072-central-valkey-for-k3s-applications-netbox-and-plane-leave-t.md) | planned | M023 | 2026-12-04 |
 | TASK-073 | [Forgejo's database moves from the TrueNAS app's bundled PostgreSQL to the shared cluster](../../tasks/TASK-073-forgejo-s-database-moves-from-the-truenas-app-s-bundled-post.md) | planned | M023 | 2026-12-04 |
@@ -75,7 +75,7 @@ Git is the history; milestones and tasks record why and with what evidence. Prog
 | TASK-084 | [Windmill form for the disposable VM workflow (same versioned entry point)](../../tasks/TASK-084-windmill-form-for-the-disposable-vm-workflow-same-versioned.md) | planned | M019 | 2026-12-05 |
 | TASK-086 | [Serial console getty restart loop on the Debian cloud-image VMs](../../tasks/TASK-086-serial-console-getty-restart-loop-on-the-debian-cloud-image.md) | planned | M019 | 2026-12-05 |
 | TASK-087 | [Self-contained Plane work items and the documentation ownership model (Plane, Git and Forgejo, Wiki.js)](../../tasks/TASK-087-self-contained-plane-work-items-and-the-documentation-owners.md) | planned | M017 | 2026-12-05 |
-| TASK-088 | [Wiki.js as the DokuLab documentation portal: domain navigation, provenance, several repositories, publication checks](../../tasks/TASK-088-wiki-js-as-the-dokulab-documentation-portal-domain-navigatio.md) | planned | M017 | 2026-12-05 |
+| TASK-088 | [Wiki.js as the DokuLab documentation portal: domain navigation, provenance, several repositories, publication checks](../../tasks/TASK-088-wiki-js-as-the-dokulab-documentation-portal-domain-navigatio.md) | in-progress | M017 | 2026-12-05 |
 <!-- map:tasks:end -->
 
 ## Milestones

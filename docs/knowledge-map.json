@@ -1930,6 +1930,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-wiki",
+          "field": "related"
+        },
+        {
           "from": "M014",
           "field": "related_decisions"
         },
@@ -1975,6 +1979,10 @@
         },
         {
           "from": "TASK-055",
+          "field": "related_decisions"
+        },
+        {
+          "from": "TASK-088",
           "field": "related_decisions"
         }
       ]
@@ -2512,6 +2520,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-wiki",
+          "field": "related"
+        },
+        {
           "from": "TASK-056",
           "field": "related_decisions"
         },
@@ -2521,6 +2533,10 @@
         },
         {
           "from": "TASK-087",
+          "field": "related_decisions"
+        },
+        {
+          "from": "TASK-088",
           "field": "related_decisions"
         }
       ]
@@ -2795,7 +2811,8 @@
         "packages",
         "forgejo",
         "renovate",
-        "plane"
+        "plane",
+        "wiki"
       ],
       "component": "program",
       "technology": null,
@@ -2817,7 +2834,7 @@
         "Milestones and waves",
         "Key flows",
         "Acceptance scenarios",
-        "Infrastructure dependencies",
+        "Documentation portal",
         "Constraints",
         "Security and recovery",
         "Adoption procedure",
@@ -2830,6 +2847,7 @@
           "GUIDE-engineering-orchestration",
           "GUIDE-plane",
           "GUIDE-agent-worker-rules",
+          "GUIDE-wiki",
           "ARCH-platform",
           "M016",
           "M017",
@@ -2860,6 +2878,10 @@
         },
         {
           "from": "GUIDE-plane",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-wiki",
           "field": "related"
         },
         {
@@ -3016,6 +3038,10 @@
         },
         {
           "from": "TASK-082",
+          "field": "related"
+        },
+        {
+          "from": "TASK-088",
           "field": "related"
         }
       ]
@@ -5248,6 +5274,108 @@
       "backrefs": [
         {
           "from": "GUIDE-garage",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "GUIDE-wiki",
+      "title": "Wiki.js documentation portal: publication, navigation, provenance, failure detection and access",
+      "summary": "How the DokuLab documentation reaches Wiki.js from Git: the export, the portal and domain pages, provenance, removed pages, the SDK repositories, the alerts, who can read it and what to back up.",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [
+        "wiki",
+        "forgejo",
+        "ci",
+        "observability",
+        "backup",
+        "sdk",
+        "security"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "scripts/wiki-export.py",
+        "scripts/wiki-admin.py",
+        ".forgejo/workflows/harness-wiki-publish.yml",
+        "services/wiki/values.yaml",
+        "services/wiki/access.yaml",
+        "windmill/f/wiki/freshness.py",
+        "services/observability/alerts.yml",
+        "services/observability/cluster.alloy",
+        "tests/wiki.py"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/wiki.md",
+      "tags": [
+        "guide",
+        "wiki",
+        "ci",
+        "monitoring"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Wiki.js documentation portal",
+        "Publication",
+        "What is published",
+        "Navigation",
+        "Provenance",
+        "Removed and renamed pages",
+        "Failure detection",
+        "Read access and sensitive content",
+        "Backup and recovery",
+        "Live steps after a change of this chain",
+        "1. the wiki's metrics endpoint (configure changes only what differs)",
+        "2. the scrape (services/observability/cluster.alloy) reaches the cluster through Argo CD's `monitoring` application;",
+        "the rules (alerts.yml) through the observability VM:",
+        "3. the freshness check: make windmill-push, one manual run of f/wiki/freshness (\"current\": true), then",
+        "enabled: true in windmill/f/wiki/freshness_every_15min.schedule.yaml and make windmill-push again",
+        "4. the wiki holds what the export published"
+      ],
+      "relations": {
+        "related": [
+          "TASK-088",
+          "TASK-029",
+          "TASK-035",
+          "TASK-070",
+          "TASK-087",
+          "ADR-017",
+          "ADR-022",
+          "ARCH-dokulab-program",
+          "REF-wiki-js-3-5-git-storage-navigation-and-metrics",
+          "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr"
+        ],
+        "source_paths": [
+          "scripts/wiki-export.py",
+          "scripts/wiki-admin.py",
+          ".forgejo/workflows/harness-wiki-publish.yml",
+          "services/wiki/values.yaml",
+          "services/wiki/access.yaml",
+          "windmill/f/wiki/freshness.py",
+          "services/observability/alerts.yml",
+          "services/observability/cluster.alloy",
+          "tests/wiki.py"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ARCH-dokulab-program",
+          "field": "related"
+        },
+        {
+          "from": "REF-wiki-js-3-5-git-storage-navigation-and-metrics",
+          "field": "related"
+        },
+        {
+          "from": "TASK-088",
           "field": "related"
         }
       ]
@@ -8085,7 +8213,77 @@
       },
       "backrefs": [
         {
+          "from": "GUIDE-wiki",
+          "field": "related"
+        },
+        {
+          "from": "REF-wiki-js-3-5-git-storage-navigation-and-metrics",
+          "field": "related"
+        },
+        {
           "from": "TASK-029",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "REF-wiki-js-3-5-git-storage-navigation-and-metrics",
+      "title": "Wiki.js 3.5: Git storage pull, navigation menus, guest access and the metrics endpoint",
+      "summary": "Wiki.js 3.5.0 from its source: a pull applies the diff since the last agreed commit (deletes, moves), dotfiles ignored, menus in the database, guests denied, metrics endpoint.",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [
+        "wiki",
+        "gitops",
+        "monitoring"
+      ],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "library-reference",
+      "status": "current",
+      "path": "docs/reference/external/wiki-js-3-5-git-storage-navigation-and-metrics.md",
+      "tags": [
+        "reference",
+        "external",
+        "wiki"
+      ],
+      "component": null,
+      "technology": "Wiki.js",
+      "priority": null,
+      "milestone": null,
+      "source": "https://github.com/requarks/wiki/tree/3.5.0/backend (modules/storage/git/storage.ts, helpers/storageFiles.ts, api/navigation.ts, models/navigationAutomation.ts, models/sites.ts, models/groups.ts, models/metrics.ts, controllers/metrics.ts, api/system.ts)",
+      "version": "3.5.0",
+      "headings": [
+        "Wiki.js 3.5: Git storage pull, navigation menus, guest access and the metrics endpoint",
+        "Purpose",
+        "Usage in this project",
+        "Key APIs",
+        "Gotchas",
+        "Verification"
+      ],
+      "relations": {
+        "related": [
+          "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
+          "GUIDE-wiki"
+        ],
+        "related_tasks": [
+          "TASK-088",
+          "TASK-029"
+        ],
+        "related_implementations": [
+          "scripts/wiki-export.py",
+          "scripts/wiki-admin.py"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-wiki",
+          "field": "related"
+        },
+        {
+          "from": "TASK-088",
           "field": "related"
         }
       ]
@@ -10328,7 +10526,15 @@
       },
       "backrefs": [
         {
+          "from": "GUIDE-wiki",
+          "field": "related"
+        },
+        {
           "from": "M010",
+          "field": "related_tasks"
+        },
+        {
+          "from": "REF-wiki-js-3-5-git-storage-navigation-and-metrics",
           "field": "related_tasks"
         },
         {
@@ -10723,6 +10929,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "GUIDE-wiki",
+          "field": "related"
+        },
         {
           "from": "M010",
           "field": "related_tasks"
@@ -13158,6 +13368,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-wiki",
+          "field": "related"
+        },
+        {
           "from": "M023",
           "field": "related_tasks"
         },
@@ -14096,6 +14310,10 @@
       },
       "backrefs": [
         {
+          "from": "GUIDE-wiki",
+          "field": "related"
+        },
+        {
           "from": "TASK-088",
           "field": "related"
         }
@@ -14104,7 +14322,7 @@
     {
       "id": "TASK-088",
       "title": "Wiki.js as the DokuLab documentation portal: domain navigation, provenance, several repositories, publication checks",
-      "summary": "The existing one-way publication (CI export, branch wiki, pull-only Git storage) gains domain navigation, source revision on every page, pages from the SDK repositories, failure detection and a backup requirement",
+      "summary": "The one-way publication to Wiki.js gains a portal home, domain pages, provenance, SDK repositories, freshness alerts and a backup requirement",
       "importance": null,
       "lifecycle": "active",
       "topics": [],
@@ -14113,9 +14331,12 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-088-wiki-js-as-the-dokulab-documentation-portal-domain-navigatio.md",
-      "tags": [],
+      "tags": [
+        "wiki",
+        "documentation"
+      ],
       "component": null,
       "technology": null,
       "priority": "medium",
@@ -14129,7 +14350,8 @@
         "Scope",
         "Acceptance criteria",
         "Context",
-        "Acceptance criteria",
+        "What was done (2026-12-05, worker, offline)",
+        "Acceptance status (2026-12-05)",
         "Verification",
         "Tests",
         "Evidence",
@@ -14139,16 +14361,45 @@
         "related": [
           "TASK-035",
           "TASK-070",
-          "TASK-087"
+          "TASK-087",
+          "GUIDE-wiki",
+          "REF-wiki-js-3-5-git-storage-navigation-and-metrics",
+          "ARCH-dokulab-program"
+        ],
+        "related_decisions": [
+          "ADR-017",
+          "ADR-022"
         ],
         "depends_on": [
           "TASK-029"
+        ],
+        "related_implementations": [
+          "scripts/wiki-export.py",
+          "scripts/wiki-admin.py",
+          "windmill/f/wiki/freshness.py",
+          "services/observability/alerts.yml",
+          "services/observability/cluster.alloy"
+        ],
+        "related_tests": [
+          "tests/wiki.py",
+          "tests/observability.py",
+          "tests/windmill-k3s.py",
+          "tests/plane-orchestration.py"
         ],
         "milestone": [
           "M017"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "GUIDE-wiki",
+          "field": "related"
+        },
+        {
+          "from": "REF-wiki-js-3-5-git-storage-navigation-and-metrics",
+          "field": "related_tasks"
+        }
+      ]
     }
   ],
   "by_type": {
@@ -14213,7 +14464,8 @@
       "GUIDE-media-stack",
       "GUIDE-plane",
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
-      "GUIDE-truenas-metrics-alerts-and-apps-as-files"
+      "GUIDE-truenas-metrics-alerts-and-apps-as-files",
+      "GUIDE-wiki"
     ],
     "investigation": [
       "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
@@ -14227,7 +14479,8 @@
     ],
     "library-reference": [
       "REF-helm-charts-bundled-data-services",
-      "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr"
+      "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
+      "REF-wiki-js-3-5-git-storage-navigation-and-metrics"
     ],
     "milestone": [
       "M000",
@@ -14452,6 +14705,7 @@
       "ADR-008",
       "ADR-014",
       "GUIDE-map-ci-cd",
+      "GUIDE-wiki",
       "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
       "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
@@ -14550,7 +14804,8 @@
     ],
     "documentation": [
       "TASK-029",
-      "TASK-035"
+      "TASK-035",
+      "TASK-088"
     ],
     "edge": [
       "ADR-020",
@@ -14572,6 +14827,7 @@
       "REF-helm-charts-bundled-data-services",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
+      "REF-wiki-js-3-5-git-storage-navigation-and-metrics",
       "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet"
     ],
     "flux": [
@@ -14619,7 +14875,8 @@
       "GUIDE-media-stack",
       "GUIDE-plane",
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
-      "GUIDE-truenas-metrics-alerts-and-apps-as-files"
+      "GUIDE-truenas-metrics-alerts-and-apps-as-files",
+      "GUIDE-wiki"
     ],
     "handoff": [
       "GUIDE-handoff"
@@ -14787,6 +15044,7 @@
       "ARCH-data-services"
     ],
     "monitoring": [
+      "GUIDE-wiki",
       "TASK-037"
     ],
     "netbox": [
@@ -15011,6 +15269,7 @@
       "REF-helm-charts-bundled-data-services",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
+      "REF-wiki-js-3-5-git-storage-navigation-and-metrics",
       "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet"
     ],
     "renovate": [
@@ -15147,9 +15406,13 @@
       "DOC-project-overview"
     ],
     "wiki": [
+      "ARCH-dokulab-program",
+      "GUIDE-wiki",
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
+      "REF-wiki-js-3-5-git-storage-navigation-and-metrics",
       "TASK-029",
-      "TASK-035"
+      "TASK-035",
+      "TASK-088"
     ],
     "windmill": [
       "ADR-005",
