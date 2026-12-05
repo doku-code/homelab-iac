@@ -3,7 +3,8 @@
 
   plan [vm…]     compare the files with TrueNAS; exit 0 when nothing would change, 2 when something would, 3 when
                  a VM is not ready yet (libvirt), 1 for an error or a difference this tool cannot change (it says
-                 what to do instead). apply and start use 3 for "not ready" as well
+                 what to do instead). apply uses 3 for "not ready" too, and 1 when changes are left after it;
+                 start uses 3 when "not ready" is its only reason to refuse, 1 for every other refusal
   apply [vm…]    create the VMs and devices that are missing and update VM settings (TRUENAS_VMS_APPROVED=yes);
                  refused while the plan lists a manual difference
   start <vm>     start a VM that has a file (TRUENAS_VMS_APPROVED=yes); its autostart covers every later boot.
@@ -525,13 +526,19 @@ def run(args, documents, session):
     # file installs only on the disk with the file's serial), no manual line, not in ERROR. A device that waits
     # for --installed is not a reason to refuse.
     plan = compare(session, documents, args.installed)
-    if plan.changes() or plan.manual or plan.not_ready or plan.foreign:
+    if plan.changes() or plan.manual or plan.foreign:
         print("\n".join(plan.lines))
         die(f"{name}: not started: the plan above is not clean (apply, or resolve its manual lines, first)")
+    if plan.not_ready:
+        print("\n".join(plan.lines))
+        die(f"{name}: not started: {NOT_READY}", EXIT_NOT_READY)
     try:
         long_call(session, "vm.start", vm["id"])
-    except (RuntimeError, TimeoutError) as error:
+    except RuntimeError as error:
         die(f"{name}: not started: {error}")
+    except TimeoutError as error:
+        die(f"{name}: vm.start gave no answer within {LONG_CALL_SECONDS} s ({error}): the VM may have started all the "
+            "same; run the plan (it shows the VM's state) before starting it again")
     print(f"{name}: started (console: the VM's display in the TrueNAS interface)")
     return 0
 

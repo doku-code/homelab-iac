@@ -577,7 +577,8 @@ def more_paths(documents):
         quiet(vms.apply, slow, documents)
         vms.connect = lambda: slow
         code, text = quiet(vms.main, ["start", "pbs"])
-        assert code == 1 and "pbs: not started: The read operation timed out" in text and "Traceback" not in text
+        assert code == 1 and "pbs: vm.start gave no answer within 300 s (The read operation timed out)" in text
+        assert "may have started all the same; run the plan" in text and "Traceback" not in text
         # The datastore disk, attached after the installation, gets a generated serial: set in the same run.
         fake = FakeTrueNAS(generated_serial=True)
         quiet(vms.apply, fake, documents)
@@ -730,7 +731,8 @@ def start_refusals(documents):
         vm["devices"][1]["attributes"]["path"] = ISO
         vm["status"] = {"state": "ERROR"}
         code, text, started = start()
-        assert code == 1 and not started and "libvirt not ready yet" in text
+        # Not ready (a VM in ERROR: its plan reads nothing else) refuses with 3; every other refusal above is 1.
+        assert code == 3 and not started and "pbs: not started: libvirt not ready yet" in text
         vm["status"] = {"state": "STOPPED"}
         code, text, started = start()
         assert code == 0 and started and vm["status"]["state"] == "RUNNING", text
@@ -760,6 +762,11 @@ def guide_iso_steps():
     assert "Error 3" in text and "Error 1" in text and "(id, {attributes, vm, order})" in text
     assert "exits 0 (nothing to do), 2 (changes to apply: the plan's other success), 3 (a VM not ready" in text.replace("\n", " ")
     assert "`make truenas-vms-plan` succeeds on 0 and 2" in text
+    # Apply's exit 1 for changes left, start's 3 only for "not ready" alone; no "Error 2 for an apply".
+    flat = " ".join(text.split())
+    assert "apply uses 3 for \"not ready\" too, and 1 when changes are left after it" in flat
+    assert "start uses 3 when \"not ready\" is its only reason to refuse" in flat
+    assert "for an apply that left changes" not in flat and "apply and start use 3" not in flat
     assert "the shape `vm.device.update` accepts (its `accepts` was" not in text
     step5 = text[text.index("# 5. Attach the datastore disk"):text.index("# 6. Pin the host key")]
     assert "set the serial of DISK /dev/zvol/backup-pool/pbs-datastore to" in step5

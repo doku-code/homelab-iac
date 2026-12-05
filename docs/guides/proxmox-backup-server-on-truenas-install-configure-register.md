@@ -67,10 +67,12 @@ installer: it is attached only with `TRUENAS_VMS_INSTALLED=yes`, to an existing,
 
 **Exit codes.** The script exits 0 (nothing to do), 2 (changes to apply: the plan's other success), 3 (a VM not ready
 yet: `libvirt not ready yet: run the plan again`, and if it still says so after ten minutes, look at the VM in the
-TrueNAS interface) or 1 (an error, a manual difference, a refusal); apply and start use 3 for "not ready" as well.
+TrueNAS interface) or 1 (an error, a manual difference, a refusal). apply uses 3 for "not ready" too, and 1 when changes
+are left after it; start uses 3 when "not ready" is its only reason to refuse, 1 for every other refusal and when
+`vm.start` gives no answer (the VM may have started: run the plan, which shows its state, before starting it again).
 `make truenas-vms-plan` succeeds on 0 and 2. Every other code, and any non-zero code of apply and start, fails the
-target: make exits 2 itself and ends with `make: *** [Makefile:<line>: <target>] Error 1` (or `Error 3`, or `Error 2`
-for an apply that left changes). "exit 1", "exit 3" below are the script's codes, as make's `Error` line shows them.
+target: make exits 2 itself and ends with `make: *** [Makefile:<line>: <target>] Error 1` (or `Error 3`). "exit 1",
+"exit 3" below are the script's codes, as make's `Error` line shows them.
 
 A VM this tool manages ends its description with `Managed by scripts/truenas-vms.py` (each file's description carries
 it, so a VM it creates has it). A VM of the same name without it is reported and left alone, and the run stops: NetBox
