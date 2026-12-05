@@ -11,6 +11,7 @@ journal that Alloy ships to Loki: "pgbackrest-run: backup FAILED …" is what th
 Settings come from /etc/default/pgbackrest-run (PATRONI_API, STANZA, FULL_WEEKDAY, METRICS_DIRECTORY).
 """
 import datetime
+import fcntl
 import json
 import os
 import re
@@ -34,7 +35,10 @@ class Failure(Exception):
 def settings(env=os.environ):
     return {"patroni_api": env.get("PATRONI_API", "http://127.0.0.1:8008"), "stanza": env.get("STANZA", "doku-pg"),
             "full_weekday": int(env.get("FULL_WEEKDAY", "7")),
-            "metrics_directory": env.get("METRICS_DIRECTORY", "/var/lib/pgbackrest-metrics")}
+            "metrics_directory": env.get("METRICS_DIRECTORY", "/var/lib/pgbackrest-metrics"),
+            "lock_file": env.get("LOCK_FILE", "/var/spool/pgbackrest/pgbackrest-run.lock")}
+
+RECENT = 12 * 3600  # an automatic run skips a backup of a kind that finished less than this ago
 
 
 def run(argv, check=True):
@@ -85,14 +89,37 @@ def write_marker(runner=run):
     return int(marker.splitlines()[0]), nonce
 
 
-def backup(requested, config, runner=run, opener=urllib.request.urlopen, today=None):
+def backup(requested, config, runner=run, opener=urllib.request.urlopen, today=None, now=None):
     if not is_primary(config["patroni_api"], opener):
         print("pgbackrest-run: not the primary; the primary takes the backup")
         return 0
+    # One run at a time on this member: the timer's and a manual one would collide on pgBackRest's own lock, fail the
+    # second (a FAILED line, an alert) and leave a marker row for a backup that never ran.
+    with open(config["lock_file"], "a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("pgbackrest-run: another backup run of this member holds the lock; this one does nothing")
+            return 0
+        return locked_backup(requested, config, runner, today, now)
+
+
+def locked_backup(requested, config, runner, today, now):
     kind = backup_type(requested, today or datetime.date.today(), config["full_weekday"])
     if psql("SHOW archive_mode", runner=runner) != "on":
         raise Failure("archive_mode is not on: a backup without archived WAL cannot be restored "
                       "(postgresql_wal_archive and a restart, docs/guides/postgresql-backups.md)")
+    if requested == "auto":
+        # Persistent=true: a member that becomes primary later in the day catches up the morning's run the old primary
+        # already took. The timer's run skips a backup of the same kind that finished less than twelve hours ago.
+        info, _ = read_info(config, runner)
+        current = now if now is not None else time.time()
+        recent = [b for stanza in info or [] for b in stanza.get("backup") or []
+                  if b.get("type") == kind and not b.get("error") and current - int(b["timestamp"]["stop"]) < RECENT]
+        if recent:
+            print(f"pgbackrest-run: a {kind} backup finished {(current - int(recent[-1]['timestamp']['stop'])) / 3600:.1f} h ago "
+                  f"({recent[-1]['label']}); this automatic run does nothing")
+            return 0
     marker, _ = write_marker(runner)
     started = time.monotonic()
     # The marker's id travels with the backup (pgbackrest info shows it): the drill finds the row by id, not by time.

@@ -278,7 +278,8 @@ INFO = [{"name": "doku-pg", "status": {"code": 0, "message": "ok"}, "archive": [
 
 
 def test_script():
-    config = run_module.settings({"PATRONI_API": "http://192.168.0.61:8008", "METRICS_DIRECTORY": "/nonexistent"})
+    config = run_module.settings({"PATRONI_API": "http://192.168.0.61:8008", "METRICS_DIRECTORY": "/nonexistent",
+                                  "LOCK_FILE": os.path.join(tempfile.mkdtemp(prefix="pgbackrest-run-"), "run.lock")})
     sunday, monday = datetime.date(2026, 12, 6), datetime.date(2026, 12, 7)
     primary = lambda url, timeout: Answer(200)  # noqa: E731
 
@@ -317,6 +318,35 @@ def test_script():
     with redirect_stdout(io.StringIO()) as out:
         assert run_module.backup("auto", config, runner=FakeCommands(info=clean), opener=primary, today=monday) == 0
     assert "backup succeeded" in out.getvalue()
+
+    # One run at a time: a second run while the lock is held does nothing (no marker, no backup, no FAILED line).
+    with tempfile.TemporaryDirectory() as directory:
+        locked = {**config, "lock_file": os.path.join(directory, "run.lock")}
+        with open(locked["lock_file"], "a") as holder:
+            run_module.fcntl.flock(holder, run_module.fcntl.LOCK_EX | run_module.fcntl.LOCK_NB)
+            fake = FakeCommands()
+            with redirect_stdout(io.StringIO()) as out:
+                assert run_module.backup("full", locked, runner=fake, opener=primary, today=monday) == 0
+            assert not fake.calls and "holds the lock" in out.getvalue()
+        fake = FakeCommands()
+        with redirect_stdout(io.StringIO()):
+            assert run_module.backup("full", locked, runner=fake, opener=primary, today=monday) == 0
+        assert any(c[-1] == "backup" for c in fake.calls), "the lock is free again"
+        # The timer's catch-up on a new primary: a backup of that kind less than twelve hours old, so nothing; an
+        # explicit full or diff (make postgresql-backup-now) still runs, and so does an older one's kind.
+        recent = [{**INFO[0], "backup": INFO[0]["backup"][:2]}]  # the diff stopped at 1765087000
+        fake = FakeCommands(info=recent)
+        with redirect_stdout(io.StringIO()) as out:
+            assert run_module.backup("auto", locked, runner=fake, opener=primary, today=monday, now=1765087000 + 3600) == 0
+        assert "a diff backup finished 1.0 h ago" in out.getvalue() and not any("INSERT" in c[-1] or c[-1] == "backup" for c in fake.calls)
+        fake = FakeCommands(info=recent)
+        with redirect_stdout(io.StringIO()):
+            run_module.backup("auto", locked, runner=fake, opener=primary, today=monday, now=1765087000 + 13 * 3600)
+        assert any(c[-1] == "backup" for c in fake.calls), "older than twelve hours: the backup runs"
+        fake = FakeCommands(info=recent)
+        with redirect_stdout(io.StringIO()):
+            run_module.backup("diff", locked, runner=fake, opener=primary, today=monday, now=1765087000 + 3600)
+        assert any(c[-1] == "backup" for c in fake.calls), "an explicit run is never skipped"
 
     # Without archiving there is no backup: a failure before anything is written.
     fake = FakeCommands(archive_mode="off")

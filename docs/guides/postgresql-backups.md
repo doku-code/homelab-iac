@@ -29,7 +29,7 @@ Tool reference: [pgBackRest 2.60 on Garage](../reference/external/pgbackrest-2-6
 | Where it runs | on every member (role `pgbackrest`, `make postgresql-backup-configure`); the daily timer acts only on the member that is primary when it fires, so it works the same after a failover |
 | Repository | Garage bucket `doku-pg-backup`, path `/doku-pg`, through `https://s3.doku-lab.net` (the edge pair; the name pinned in `/etc/hosts`, no DNS needed) |
 | What is copied | the whole cluster as files (every database, roles, settings) and every WAL segment: physical, application-consistent (the backup is made consistent by its WAL) |
-| Schedule | full on Sunday, differential the other days, 04:15 (after PBS's 01:30 and 03:00 jobs); WAL continuously, at least every 15 minutes while anything is written (`archive_timeout`) |
+| Schedule | full on Sunday, differential the other days, 04:15 (after PBS's 01:30 and 03:00 jobs); WAL continuously, at least every 15 minutes while anything is written (`archive_timeout`). One run at a time per member (a lock in `pgbackrest-run`: a second run says so and does nothing); the timer's catch-up (`Persistent=true`) on a member that became primary later skips a backup of the same kind finished less than 12 hours ago |
 | Retention | two full backups and everything between them: restore to any point of the last 7 to 14 days |
 | Encryption | AES-256-CBC by pgBackRest on the member, before anything leaves it; Garage holds ciphertext only |
 | Load | one process, zstd level 3, no forced checkpoint, `Nice=10`, idle I/O class; on the primary (see *Why on the primary*) |
