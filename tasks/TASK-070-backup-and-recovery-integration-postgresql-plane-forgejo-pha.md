@@ -517,6 +517,7 @@ evidence:
 - e
 - d
 - '2026-12-05 review round 3 (opus, high) on 773ae9ae8: the seven round-2 items fixed; two new majors (a false dropped-WAL alert when the repository is unreadable although no push failed; the restart play reading the cluster view before Patroni publishes a restarted member as streaming), two minors, nits: with the worker (.local/reviews/070-backups-r3-findings.md).'
+- '2026-12-05 review round 4 (opus, high) on c19f072b8: merge; the ten round-3 items fixed (a drop by the unreadable-repository sign needs a push failure since the last run; every wait of the rolling restart polls the cluster view until the member streams within the lag bound; the worker''s departure accepted: a refused switchover stops at once). Five follow-ups with the worker to land with the merge (.local/reviews/070-backups-r4-findings.md).'
 program:
   repo: homelab-iac
   stage: review
