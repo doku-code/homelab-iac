@@ -203,6 +203,13 @@ merge, the amend after a generated-docs patch, the fast-forward of the main chec
   `binary` attribute cannot turn the `gitleaks:allow` and `MERGE_GATE_NO_LOOPBACK` tripwires into "Binary files
   differ".
 
+- **Environment.** A run is refused while any `GIT_*` variable is set (named, never its value): git's environment
+  (`GIT_DIR`, `GIT_INDEX_FILE`, the object directories, `GIT_*_PATHSPECS`, `GIT_CONFIG_*`, `GIT_EXTERNAL_DIFF`,
+  `GIT_ATTR_SOURCE`, ...) changes what every call sees. Allowed: `GIT_EDITOR` and `GIT_PAGER` (replaced by the
+  script's `GIT_EDITOR=true`, `GIT_MERGE_AUTOEDIT=no`, `GIT_PAGER=cat`), `GIT_TERMINAL_PROMPT` and `GIT_ASKPASS` (only
+  how git asks the lead for a credential on the fetch and the push) and `GIT_CONFIG_NOSYSTEM` (drops the system scope
+  for every call alike; the checks below read the scopes git then uses). Every diff the script parses pins
+  `--no-color`, `--no-renames` and the `a/` and `b/` prefixes, and the same neutral settings are exported once.
 - **Drivers.** Git runs a filter, textconv, external diff or merge driver that some config scope defines whenever a
   `.gitattributes` names it; on the workstation `/etc/gitconfig` defines git-lfs's filter for every repository.
   So (1) a merge result that adds a `.lfsconfig` anywhere, a `.gitattributes` that is not a regular file, or a

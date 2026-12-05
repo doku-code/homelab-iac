@@ -2575,6 +2575,27 @@ def check_integration_tripwires_diff_config(tmp: Path):
     assert "copy from allowed.txt" in git(lead, env, "diff", "--no-color", "origin/main", "task/allow-copied")
 
 
+def check_integration_git_env(tmp: Path):
+    """A GIT_* variable outside the allow-list refuses the run, named, never with its value; GIT_LITERAL_PATHSPECS
+    (which would keep the pathspec magic from being parsed) is one of them. An allowed one runs, and the caller's
+    editor and pager are never used (both false here: either would fail the run)."""
+    env, origin, lead = setup_integration(tmp, fake_gate_files("main"))
+    worker_branch(lead, env, "task/attrs", {"sub/.gitattributes": "*.sh -whitespace\n"})
+    worker_branch(lead, env, "task/plain", {"feature-1.txt": "one\n"})
+    start = git(lead, env, "--git-dir", str(origin), "rev-parse", "main")
+    for name, value in (("GIT_LITERAL_PATHSPECS", "1"), ("GIT_INDEX_FILE", str(tmp / "secret-index-path"))):
+        rc, out = integrate(lead, dict(env, **{name: value}), "task/attrs")
+        assert rc != 0 and f"refusing to run with git's environment set: {name} (unset it;" in out, out
+        assert str(tmp / "secret-index-path") not in out, out
+        assert "worktree" not in out, "refused before any git call"
+    assert git(lead, env, "--git-dir", str(origin), "rev-parse", "main") == start
+    rc, out = integrate(lead, dict(env, GIT_EDITOR="false", GIT_PAGER="false", GIT_TERMINAL_PROMPT="0"), "task/plain")
+    assert rc == 0 and "pushed main" in out, out
+    # Without the variable, the .gitattributes change is a gate change, found without any pathspec.
+    rc, out = integrate(lead, env, "task/attrs")
+    assert rc != 0 and ".gitattributes(sub/.gitattributes)" in out and "touches the gate" in out, out
+
+
 def check_gate_attribute_reads(tmp: Path):
     """merge-gate.sh's own plan reads the workflows as their blobs say, not from the checkout (ident) or through git
     archive (export-subst): the step runs the blob's text, and main's copy compares equal to the candidate's."""
@@ -2802,7 +2823,7 @@ def main():
     drop_root()
     check_real_workflows()
     check_role()
-    for check in (check_parser, check_tools, check_gate, check_integration, check_integration_bootstrap, check_integration_self_rewrite, check_integration_gate_account, check_integration_drivers, check_integration_attribute_reads, check_gate_attribute_reads, check_integration_binary_tripwires, check_integration_tripwires_diff_config, check_integration_worktree_config, check_integration_env_overrides, check_clean_nested_c1, check_integration_unicode_fingerprint,
+    for check in (check_parser, check_tools, check_gate, check_integration, check_integration_bootstrap, check_integration_self_rewrite, check_integration_gate_account, check_integration_drivers, check_integration_attribute_reads, check_gate_attribute_reads, check_integration_binary_tripwires, check_integration_tripwires_diff_config, check_integration_git_env, check_integration_worktree_config, check_integration_env_overrides, check_clean_nested_c1, check_integration_unicode_fingerprint,
                   check_weakened_gate, check_tool_verification, check_hook):
         with tempfile.TemporaryDirectory(prefix="merge-gate-test.") as tmp:
             check(Path(tmp))

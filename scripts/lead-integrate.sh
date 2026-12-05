@@ -53,6 +53,26 @@ env_overrides=()
 mapfile -t env_overrides < <(compgen -e | LC_ALL=C grep -E '^(MERGE_GATE|LEAD_INTEGRATE)_[A-Za-z0-9_]*$' | LC_ALL=C sort || true)
 [[ ${#env_overrides[@]} == 0 ]] \
   || echo "lead-integrate: NOTE environment overrides for this run (names only, recorded in the stamp): ${env_overrides[*]}"
+# Git's own environment changes what every git call below sees (GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE, GIT_NAMESPACE,
+# the object directories, GIT_*_PATHSPECS, GIT_CONFIG_GLOBAL/SYSTEM/COUNT, GIT_EXEC_PATH, GIT_EXTERNAL_DIFF,
+# GIT_DIFF_OPTS, GIT_ATTR_SOURCE, ...): a run is refused while any GIT_* variable is set, named, never its value, except
+# these, none of which can change a read that decides something:
+#   GIT_EDITOR, GIT_PAGER: replaced below (GIT_EDITOR=true, GIT_MERGE_AUTOEDIT=no, GIT_PAGER=cat) before any git call;
+#     every merge and amend is --no-edit, and the output the script reads is never a terminal anyway.
+#   GIT_TERMINAL_PROMPT, GIT_ASKPASS: only whether and how git asks the lead for a credential (the fetch and the final
+#     push to origin); the program is the lead's own, and what is fetched is checked by sha.
+#   GIT_CONFIG_NOSYSTEM: drops the system scope for every git call alike; the core.hooksPath and driver checks below read
+#     the same scopes git then uses, and it adds no setting (the offline tests set it).
+# The script's own exports (GIT_CONFIG_COUNT/KEY/VALUE, GIT_LFS_SKIP_SMUDGE, GIT_ATTR_NOSYSTEM, and those three) come
+# after this check.
+git_env_allowed=" GIT_EDITOR GIT_PAGER GIT_TERMINAL_PROMPT GIT_ASKPASS GIT_CONFIG_NOSYSTEM "
+git_env_refused=()
+while IFS= read -r name; do
+  [[ $git_env_allowed == *" $name "* ]] || git_env_refused+=("$name")
+done < <(compgen -e | LC_ALL=C grep -E '^GIT_' | LC_ALL=C sort || true)
+[[ ${#git_env_refused[@]} == 0 ]] \
+  || die "refusing to run with git's environment set: ${git_env_refused[*]} (unset it; allowed:${git_env_allowed% })"
+export GIT_EDITOR=true GIT_MERGE_AUTOEDIT=no GIT_PAGER=cat
 ref="" message="" push=1 accept_gate=0 accept_removed=0 scan_exceptions=()
 while [[ $# -gt 0 ]]; do
   case $1 in
@@ -472,12 +492,17 @@ if [[ -n $no_loopback ]]; then
 fi
 # Every change of a .gitattributes (added, changed, removed, any depth) is a gate change: attributes change what git
 # does with the files on every later checkout and diff. Its changed lines are shown, cleaned.
-attributes=()
-mapfile -d '' -t attributes < <(git -C "$wt" diff --no-renames --name-only -z "$base" HEAD -- ':(glob)**/.gitattributes')
+# The names from an unfiltered list, kept here (a pathspec's magic is not parsed under GIT_LITERAL_PATHSPECS, refused
+# above anyway); each then shown through a literal pathspec.
+attributes=() attribute_specs=()
+while IFS= read -r -d '' path; do
+  [[ $path == .gitattributes || $path == */.gitattributes ]] || continue
+  attributes+=("$path") attribute_specs+=(":(literal)$path")
+done < <(git -C "$wt" diff --no-renames --no-color --name-only -z "$base" HEAD)
 if [[ ${#attributes[@]} -gt 0 ]]; then
   echo "lead-integrate: !!! the candidate changes .gitattributes:"
   git -C "$wt" "${nohooks[@]}" -c diff.external= diff --no-ext-diff --no-textconv --text --no-renames --no-color \
-      --src-prefix=a/ --dst-prefix=b/ -U0 "$base" HEAD -- ':(glob)**/.gitattributes' \
+      --src-prefix=a/ --dst-prefix=b/ -U0 "$base" HEAD -- "${attribute_specs[@]}" \
     | LC_ALL=C awk '/^diff --git / { header = 1; next } /^@@/ { header = 0; next } !header && /^[-+]/' \
     | clean | cut -c1-300 | sed 's/^/  /'
   changed+=${changed:+ }".gitattributes($(printf '%s ' "${attributes[@]}" | clean | sed 's/ $//'))"
