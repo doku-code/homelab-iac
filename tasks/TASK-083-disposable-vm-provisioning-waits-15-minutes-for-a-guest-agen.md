@@ -3,11 +3,11 @@ id: TASK-083
 title: 'Disposable VM: provisioning waits 15 minutes for a guest agent that Ansible installs later'
 summary: OpenTofu waits the provider's full agent timeout because the image has no qemu-guest-agent; make the wait configurable in the published module (or ship the agent in the image) so a small VM is ready in minutes.
 type: task
-status: planned
+status: in-progress
 priority: medium
 milestone: M019
 created: 2026-12-05
-updated: 2026-12-05
+updated: '2026-12-05'
 tags: []
 depends_on:
 - TASK-058
@@ -17,17 +17,20 @@ related_implementations: []
 related_tests: []
 tests_justification: ''
 verification_commands: []
-evidence: []
+evidence:
+- '2026-12-05 worker delivered agent_timeout (default null: the mocked default plan is byte-identical to v1.1.0), provider behaviour recorded from the bpg/proxmox 0.112.0 source; PR doku-tofu-modules#3, CI success at a3c4dcc; consumer change prepared on cand/083 (module v1.2.0, agent_timeout 30s, cloud-init awaited before Ansible, tests for the gate); awaiting an independent review, the tag and a measured run'
+- 'baseline: up 16 min 44 s and 17 min 32 s, of which tofu apply 15 min 7 s and 15 min 47 s'
 program:
   repo: doku-tofu-modules
-  stage: planned
-  agent: none
-  workspace: ''
-  branch: ''
-  pr: ''
-  ci: none
+  stage: review
+  agent: task-083-agent-wait (claude-worker, claude-opus-5-5, medium)
+  workspace: /srv/agent-work/task-083-agent-wait
+  branch: task/task-083-agent-wait
+  pr: doku-tofu-modules#3
+  ci: passed
   artifacts: []
-  blockers: []
+  blockers:
+  - independent review of the module change, then tag v1.2.0, merge cand/083, measure
   authorization: 'granted 2026-12-04: ADR-021 standing authorization (module release, reversible)'
   workstream: Automation SDK
 ---

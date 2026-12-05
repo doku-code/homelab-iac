@@ -2554,6 +2554,10 @@
         {
           "from": "TASK-063",
           "field": "related"
+        },
+        {
+          "from": "TASK-087",
+          "field": "related_decisions"
         }
       ]
     },
@@ -7469,6 +7473,10 @@
         {
           "from": "TASK-064",
           "field": "milestone"
+        },
+        {
+          "from": "TASK-085",
+          "field": "milestone"
         }
       ]
     },
@@ -7541,6 +7549,14 @@
         },
         {
           "from": "TASK-062",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-087",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-088",
           "field": "milestone"
         }
       ]
@@ -7682,6 +7698,14 @@
         },
         {
           "from": "TASK-083",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-084",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-086",
           "field": "milestone"
         }
       ]
@@ -10617,6 +10641,10 @@
         {
           "from": "TASK-035",
           "field": "related"
+        },
+        {
+          "from": "TASK-088",
+          "field": "depends_on"
         }
       ]
     },
@@ -11005,6 +11033,10 @@
         {
           "from": "M010",
           "field": "related_tasks"
+        },
+        {
+          "from": "TASK-088",
+          "field": "related"
         }
       ]
     },
@@ -12541,6 +12573,10 @@
         {
           "from": "TASK-063",
           "field": "related"
+        },
+        {
+          "from": "TASK-087",
+          "field": "depends_on"
         }
       ]
     },
@@ -12616,7 +12652,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "completed",
       "path": "tasks/TASK-058-first-operational-workflow-provision-a-disposable-linux-vm-f.md",
       "tags": [
         "program"
@@ -12649,6 +12685,9 @@
           "TASK-057",
           "TASK-061"
         ],
+        "related_tests": [
+          "tests/disposable-vm.py"
+        ],
         "milestone": [
           "M019"
         ]
@@ -12672,6 +12711,10 @@
         },
         {
           "from": "TASK-083",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-084",
           "field": "depends_on"
         }
       ]
@@ -13452,6 +13495,10 @@
         {
           "from": "TASK-074",
           "field": "depends_on"
+        },
+        {
+          "from": "TASK-088",
+          "field": "related"
         }
       ]
     },
@@ -14181,7 +14228,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-083-disposable-vm-provisioning-waits-15-minutes-for-a-guest-agen.md",
       "tags": [],
       "component": null,
@@ -14206,6 +14253,226 @@
         ],
         "milestone": [
           "M019"
+        ]
+      },
+      "backrefs": []
+    },
+    {
+      "id": "TASK-084",
+      "title": "Windmill form for the disposable VM workflow (same versioned entry point)",
+      "summary": "A Windmill form and flow that call scripts/disposable-vm.py up/down/list with the published SDK versions; Windmill stays an interface, never the engine or a recovery dependency (ADR-005).",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-084-windmill-form-for-the-disposable-vm-workflow-same-versioned.md",
+      "tags": [],
+      "component": null,
+      "technology": null,
+      "priority": "medium",
+      "milestone": "M019",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Windmill form for the disposable VM workflow (same versioned entry point)",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "depends_on": [
+          "TASK-058"
+        ],
+        "milestone": [
+          "M019"
+        ]
+      },
+      "backrefs": []
+    },
+    {
+      "id": "TASK-085",
+      "title": "DNS: a dry run that applied; read-only plan target, unknown *_ARGS refused, one resolver at a time",
+      "summary": "make dns-configure DNS_ANSIBLE_ARGS=--check applied for real on 2026-12-04 because the target read no such variable; reconstruct and verify the change, add a genuine read-only plan and a guard against ignored pass-through variables.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "completed",
+      "path": "tasks/TASK-085-dns-a-dry-run-that-applied-read-only-plan-target-unknown-arg.md",
+      "tags": [],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M016",
+      "source": null,
+      "version": null,
+      "headings": [
+        "DNS: a dry run that applied; read-only plan target, unknown *_ARGS refused, one resolver at a time",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related_tests": [
+          "tests/dns.py"
+        ],
+        "milestone": [
+          "M016"
+        ]
+      },
+      "backrefs": []
+    },
+    {
+      "id": "TASK-086",
+      "title": "Serial console getty restart loop on the Debian cloud-image VMs",
+      "summary": "serial-getty@ttyS0 restarts every 10 s on VMs without a serial device (kernel console=ttyS0): give the VMs a serial device through the module or mask the unit in the baseline role, fleet-wide",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-086-serial-console-getty-restart-loop-on-the-debian-cloud-image.md",
+      "tags": [],
+      "component": null,
+      "technology": null,
+      "priority": "low",
+      "milestone": "M019",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Serial console getty restart loop on the Debian cloud-image VMs",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "milestone": [
+          "M019"
+        ]
+      },
+      "backrefs": []
+    },
+    {
+      "id": "TASK-087",
+      "title": "Self-contained Plane work items and the documentation ownership model (Plane, Git and Forgejo, Wiki.js)",
+      "summary": "Plane work items carry the full task content (goal, scope, acceptance, verification, evidence, decisions) with immutable source links; ADR-022 records who owns what; durable exports and Plane backup",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-087-self-contained-plane-work-items-and-the-documentation-owners.md",
+      "tags": [],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M017",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Self-contained Plane work items and the documentation ownership model (Plane, Git and Forgejo, Wiki.js)",
+        "Goal",
+        "Scope",
+        "Acceptance criteria",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related_decisions": [
+          "ADR-022"
+        ],
+        "depends_on": [
+          "TASK-056"
+        ],
+        "milestone": [
+          "M017"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "TASK-088",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "TASK-088",
+      "title": "Wiki.js as the DokuLab documentation portal: domain navigation, provenance, several repositories, publication checks",
+      "summary": "The existing one-way publication (CI export, branch wiki, pull-only Git storage) gains domain navigation, source revision on every page, pages from the SDK repositories, failure detection and a backup requirement",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-088-wiki-js-as-the-dokulab-documentation-portal-domain-navigatio.md",
+      "tags": [],
+      "component": null,
+      "technology": null,
+      "priority": "medium",
+      "milestone": "M017",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Wiki.js as the DokuLab documentation portal: domain navigation, provenance, several repositories, publication checks",
+        "Goal",
+        "What exists (inspected read-only on 2026-12-05)",
+        "Scope",
+        "Acceptance criteria",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "TASK-035",
+          "TASK-070",
+          "TASK-087"
+        ],
+        "depends_on": [
+          "TASK-029"
+        ],
+        "milestone": [
+          "M017"
         ]
       },
       "backrefs": []
@@ -14409,7 +14676,12 @@
       "TASK-080",
       "TASK-081",
       "TASK-082",
-      "TASK-083"
+      "TASK-083",
+      "TASK-084",
+      "TASK-085",
+      "TASK-086",
+      "TASK-087",
+      "TASK-088"
     ]
   },
   "by_tag": {

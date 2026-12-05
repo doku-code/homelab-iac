@@ -95,6 +95,18 @@ def main():
     assert make("dns-plan").returncode != 0 or "DNS_ALLOCATION_REVIEWED" in make("dns-plan").stdout + make("dns-plan").stderr
     assert "adguard_service_address=192.168.0.20" in make("dns-configure", "DNS_CONFIGURE_APPROVED=yes", "DNS_SERVICE_ADDRESS=192.168.0.20",
                                                            env={"ADGUARD_ADMIN_HASH": HASH}).stdout
+    # The pair is changed one server at a time, and the dry run is a target of its own.
+    play = yaml.safe_load((ROOT / "ansible/playbooks/configure-dns.yml").read_text())[0]
+    assert play["serial"] == 1 and play["any_errors_fatal"] is True, "never restart both resolvers together"
+    plan = make("dns-configure-plan", env={"ADGUARD_ADMIN_HASH": HASH})
+    assert plan.returncode == 0 and "DNS_ANSIBLE_ARGS=--check" in plan.stdout.replace('"', ""), plan.stdout + plan.stderr
+    dry = make("dns-configure", "DNS_CONFIGURE_APPROVED=yes", "DNS_ANSIBLE_ARGS=--check", env={"ADGUARD_ADMIN_HASH": HASH})
+    assert dry.returncode == 0 and any("configure-dns.yml" in line and line.rstrip().endswith("--check")
+                                       for line in dry.stdout.splitlines()), dry.stdout
+    # A pass-through variable nobody reads is refused instead of ignored, from the command line or the environment.
+    for extra_args, extra_env in ((["NOSUCH_ANSIBLE_ARGS=--check"], {}), ([], {"NOSUCH_ANSIBLE_ARGS": "--check"})):
+        ignored = make("dns-configure", "DNS_CONFIGURE_APPROVED=yes", *extra_args, env={"ADGUARD_ADMIN_HASH": HASH, **extra_env})
+        assert ignored.returncode != 0 and "NOSUCH_ANSIBLE_ARGS is read by no target" in ignored.stderr, ignored.stderr
     print("PASS: AdGuard release pinned, configuration from Git with the login hash from the environment, "
           "LAN-only firewall, unprivileged service, cutover address optional, Make guards")
 
