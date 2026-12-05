@@ -120,18 +120,37 @@ fi
 
 repo=$(git rev-parse --show-toplevel)
 cd "$repo"
+# Drivers off for every git call of this script (exported once: helper functions and the worktree's git inherit it).
+# The worktree merge, the fast-forward and any diff of this script handle the candidate's content as the lead, and a
+# .gitattributes can name any driver that some scope configures (on the workstation /etc/gitconfig configures git-lfs
+# for every repository): each configured filter, textconv, external diff and merge driver, from every scope this
+# repository sees (system, global, local, worktree, includes, the environment), is overridden for these calls:
+# clean, smudge and process empty (git then runs no filter), required false, textconv and command empty (a diff that
+# would need one fails, nothing runs), a merge driver replaced by git's own text merge (git merge-file). The refusal of
+# such attributes in the candidate (below) is the main line; this is the second. GIT_LFS_SKIP_SMUDGE, GIT_ATTR_NOSYSTEM
+# and core.attributesFile=/dev/null are belt and braces: no filter of git-lfs runs once its filter config is empty,
+# and the attributes of /etc/gitattributes or the lead's own attributes file name no driver the candidate chose.
+neutral=()
+while IFS= read -r -d '' record; do
+  key=${record%%$'\n'*}
+  case $key in
+    filter.*.clean|filter.*.smudge|filter.*.process|diff.*.textconv|diff.*.command) neutral+=("$key" "") ;;
+    filter.*.required) neutral+=("$key" false) ;;
+    merge.*.driver) neutral+=("$key" "git merge-file %A %O %B") ;;
+  esac
+done < <(git config -z --get-regexp '^(filter\..*\.(clean|smudge|process|required)|diff\..*\.(textconv|command)|merge\..*\.driver)$' || true)
+neutral+=(core.attributesFile /dev/null)
+config_count=${GIT_CONFIG_COUNT:-0}
+[[ $config_count =~ ^[0-9]{1,4}$ ]] || die "GIT_CONFIG_COUNT='$(clean <<<"$config_count")' is not a count"
+for ((i = 0; i < ${#neutral[@]}; i += 2)); do
+  export "GIT_CONFIG_KEY_$config_count=${neutral[i]}" "GIT_CONFIG_VALUE_$config_count=${neutral[i + 1]}"
+  config_count=$((config_count + 1))
+done
+export GIT_CONFIG_COUNT=$config_count GIT_LFS_SKIP_SMUDGE=1 GIT_ATTR_NOSYSTEM=1
 [[ $(git rev-parse --path-format=absolute --git-dir) == "$(git rev-parse --path-format=absolute --git-common-dir)" ]] \
   || die "run it from the main checkout, not from a worktree"
 [[ $(git symbolic-ref -q --short HEAD || true) == main ]] || die "the checkout is not on main"
 git diff --quiet HEAD -- || die "the main checkout has uncommitted changes to tracked files"
-# The worktree merge and the fast-forward check out the candidate's files as the lead: its .gitattributes can name any
-# filter driver, and git runs a configured one (smudge, clean, process: git-lfs among them) as the lead. Refused while
-# any scope configures one. (Hooks: the merge runs with core.hooksPath=/dev/null; the worktree's checkout of main, the
-# fast-forward and the push use the lead's own hooks directory, which no file of the candidate can reach: nothing
-# sets core.hooksPath, see scripts/install-hooks.sh.)
-filters=$(git config --get-regexp '^filter\..*\.(smudge|clean|process)$' 2>/dev/null | cut -d' ' -f1 | clean | tr '\n' ' ' || true)
-[[ -z $filters ]] || die "git filter drivers are configured for the lead (${filters% }): a candidate's .gitattributes could run them during the merge; remove them (git config --unset, every scope) before integrating"
-
 stamps=$repo/.local/merge-gate
 mkdir -p "$stamps" "$repo/.local/integrate"
 # One integration at a time: runs are cleaned up between them.

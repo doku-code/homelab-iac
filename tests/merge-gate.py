@@ -2252,16 +2252,6 @@ def check_integration_gate_account(tmp: Path):
     rc, out = integrate(lead, env, "task/nouser")
     assert rc != 0 and "refusing to run as root" in out, out
     (tmp / "id.root").unlink()
-    # A filter driver configured for the lead (git-lfs installs one): a candidate's .gitattributes could run it.
-    git(lead, env, "config", "filter.x.smudge", "touch " + str(tmp / "smudged"))
-    worker_branch(lead, env, "task/filter", {"filter.txt": "x\n", ".gitattributes": "filter.txt filter=x\n"})
-    start = origin_main()
-    rc, out = integrate(lead, env, "task/filter")
-    assert rc != 0 and "git filter drivers are configured for the lead (filter.x.smudge)" in out and origin_main() == start, out
-    git(lead, env, "config", "--unset", "filter.x.smudge")
-    (tmp / "smudged").unlink(missing_ok=True)
-    rc, out = integrate(lead, env, "task/filter")
-    assert rc == 0 and not (tmp / "smudged").exists(), out
     # No passwd entry: a message, not a silent end under set -e.
     (tmp / "getent.nouser").write_text("")
     worker_branch(lead, env, "task/nouser", {"nouser.txt": "x\n"})
@@ -2269,6 +2259,44 @@ def check_integration_gate_account(tmp: Path):
     rc, out = integrate(lead, env, "task/nouser")
     assert rc != 0 and f"the gate account {env['MERGE_GATE_USER']} has no passwd entry" in out, out
     assert origin_main() == start
+
+
+def configure_marker_drivers(tmp, env, lead):
+    """Drivers that leave a marker file when run: `mark` in the global config (as git-lfs is in /etc/gitconfig on the
+    workstation), `mark2` only in the lead checkout's own .git/config."""
+    def marker(kind):
+        return f"touch {tmp}/marker.{kind}; cat"
+    for scope, name in ((["--global"], "mark"), ([], "mark2")):
+        for key, kind in (("filter.{}.clean", "clean"), ("filter.{}.smudge", "smudge"), ("diff.{}.textconv", "textconv"),
+                          ("diff.{}.command", "extdiff"), ("merge.{}.driver", "merge")):
+            git(lead, env, "config", *scope, key.format(name), marker(f"{name}.{kind}"))
+        git(lead, env, "config", *scope, f"filter.{name}.process", f"touch {tmp}/marker.{name}.process; false")
+        git(lead, env, "config", *scope, f"filter.{name}.required", "true")
+
+
+def check_integration_drivers(tmp: Path):
+    """No configured filter, textconv, external diff or merge driver runs as the lead on the candidate's content: with
+    the attributes naming them already on main (so the refusal of new ones does not apply), the worktree merge (a real
+    three-way content merge) and the fast-forward run, and no driver's marker is ever written."""
+    attributes = "* filter=mark diff=mark merge=mark\n*.md filter=mark2 diff=mark2 merge=mark2\n"
+    env, origin, lead = setup_integration(tmp, fake_gate_files("main") | {".gitattributes": attributes,
+                                                                         "merge.txt": "a\nb\nc\nd\ne\n",
+                                                                         "merge.md": "a\nb\nc\nd\ne\n"})
+    worker_branch(lead, env, "task/drivers", {"merge.txt": "a\nb\nc\nd\nE\n", "merge.md": "a\nb\nc\nd\nE\n"})
+    # main moves on in another clone: the worktree merge is a content merge of both files.
+    other = tmp / "other"
+    git(tmp, env, "clone", "-q", str(origin), str(other))
+    write_files(other, {"merge.txt": "A\nb\nc\nd\ne\n", "merge.md": "A\nb\nc\nd\ne\n"})
+    commit_all(other, env, "toy: main moves on")
+    git(other, env, "push", "-q", "origin", "main")
+    git(lead, env, "fetch", "-q", "origin")
+    git(lead, env, "merge", "-q", "--ff-only", "origin/main")
+    configure_marker_drivers(tmp, env, lead)
+    rc, out = integrate(lead, env, "task/drivers")
+    assert rc == 0, out
+    assert not list(tmp.glob("marker.*")), [p.name for p in tmp.glob("marker.*")]
+    for name in ("merge.txt", "merge.md"):  # git's own text merge, not the driver: both sides' lines
+        assert git(lead, env, "show", f"origin/main:{name}") == "A\nb\nc\nd\nE", name
 
 
 def check_weakened_gate(tmp: Path):
@@ -2479,7 +2507,7 @@ def main():
     drop_root()
     check_real_workflows()
     check_role()
-    for check in (check_parser, check_tools, check_gate, check_integration, check_integration_bootstrap, check_integration_self_rewrite, check_integration_gate_account,
+    for check in (check_parser, check_tools, check_gate, check_integration, check_integration_bootstrap, check_integration_self_rewrite, check_integration_gate_account, check_integration_drivers,
                   check_weakened_gate, check_tool_verification, check_hook):
         with tempfile.TemporaryDirectory(prefix="merge-gate-test.") as tmp:
             check(Path(tmp))
