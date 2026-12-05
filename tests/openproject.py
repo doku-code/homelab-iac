@@ -561,6 +561,9 @@ def documentation():
         assert section in guide, section
     for step in ("openproject-secrets-init", "postgresql-configure", "garage-buckets-apply", "openproject-deploy", "/mcp", "401"):
         assert step in guide, step
+    demo = re.search(r"^\| 7 \| Demo data replaced \|(.*)$", guide, re.M).group(1)
+    assert demo.index("create the first real project") < demo.index("delete the seeded demonstration projects") and "other order" in demo, \
+        "the seeder recreates the demonstration projects whenever no project exists"
     assert list((ROOT / "docs/reference/external").glob("openproject-18-0-1-*.md")), "the reference with its sources"
 
 
