@@ -82,11 +82,13 @@ def cards():
 
 
 def service_dirs():
-    """Directory under services/ -> (holds a CronJob, holds a Host rule)."""
+    """Directory under services/ -> (holds a CronJob, holds a Host rule or a chart's route of CHART_ROUTES)."""
     found = {}
+    chart_routed = {Path(values).parts[1] for values, _ in CHART_ROUTES.values()}
     for directory in sorted(p for p in (ROOT / "services").iterdir() if p.is_dir()):
         text = "".join(p.read_text(errors="replace") for p in directory.rglob("*.y*ml"))
-        found[directory.name] = (re.search(r"^kind: CronJob\b", text, re.M) is not None, "Host(" in text)
+        found[directory.name] = (re.search(r"^kind: CronJob\b", text, re.M) is not None,
+                                 "Host(" in text or directory.name in chart_routed)
     return found
 
 

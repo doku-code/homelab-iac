@@ -339,13 +339,12 @@ def check_real_workflows():
                 script = script.replace(old, new)
             assert entry["script"] == script, key
     assert used_skips == set(M.SKIPS), f"stale skips: {set(M.SKIPS) - used_skips}"
-    # Only the gate sets MERGE_GATE_NO_LOOPBACK, and only the tests with a loopback case read it: a workflow or a
+    # Only the gate sets MERGE_GATE_NO_LOOPBACK, and only the two tests with a loopback case read it: a workflow or a
     # Makefile naming it would make CI skip those cases after the merge (lead-integrate.sh also flags an added one).
     named = set(subprocess.run(["git", "grep", "-l", "-I", "-e", M.NO_LOOPBACK_ENV, "--", ".", ":!docs/knowledge-map.*"],
                                cwd=ROOT, capture_output=True, text=True).stdout.split())
     assert named <= {"scripts/merge-gate-steps.py", "scripts/lead-integrate.sh", "tests/merge-gate.py",
-                     "tests/plane-sync.py", "tests/plane-broker.py", "tests/plane-objects.py",
-                     "docs/guides/engineering-orchestration.md"}, named
+                     "tests/plane-sync.py", "tests/plane-broker.py", "docs/guides/engineering-orchestration.md"}, named
     assert "tests/plane-sync.py" in named and "tests/plane-broker.py" in named, named
     # The steps unit denies loopback: a test the gate runs that listens on loopback must skip that case there.
     for entry in workflow_steps:

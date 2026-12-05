@@ -213,6 +213,24 @@ groups:
         for: 15m
         labels: {severity: warning}
         annotations: {summary: "{{ $labels.namespace }}/{{ $labels.pod }} is not running"}
+      # Plane's second copy (TASK-071): the hourly Garage -> MinIO mirror (services/plane/mirror/cronjob.yaml). A run
+      # that fails (copy or final verify), and, while it is enabled, a last success older than two runs (two hours,
+      # held 30 minutes) or none at all for two hours. kube-state-metrics' CronJob and Job series.
+      - alert: PlaneObjectsMirrorFailed
+        expr: 'kube_job_status_failed{namespace="plane", job_name=~"plane-objects-mirror-.+"} > 0'
+        for: 1m
+        labels: {severity: warning}
+        annotations: {summary: "Plane's attachment mirror (Garage to MinIO) failed in {{ $labels.job_name }}: an upload may have one copy only"}
+      - alert: PlaneObjectsMirrorStale
+        expr: '(time() - kube_cronjob_status_last_successful_time{namespace="plane", cronjob="plane-objects-mirror"} > 7200) and on(namespace, cronjob) (kube_cronjob_spec_suspend{namespace="plane", cronjob="plane-objects-mirror"} == 0)'
+        for: 30m
+        labels: {severity: warning}
+        annotations: {summary: "Plane's attachment mirror (Garage to MinIO) last succeeded {{ $value | humanizeDuration }} ago: uploads since have one copy only"}
+      - alert: PlaneObjectsMirrorNeverSucceeded
+        expr: 'absent(kube_cronjob_status_last_successful_time{namespace="plane", cronjob="plane-objects-mirror"}) and on() (kube_cronjob_spec_suspend{namespace="plane", cronjob="plane-objects-mirror"} == 0)'
+        for: 2h
+        labels: {severity: warning}
+        annotations: {summary: "Plane's attachment mirror (Garage to MinIO) is enabled and has never succeeded: Plane's attachments have one copy only"}
       - alert: VolumeAlmostFull
         expr: 'kubelet_volume_stats_used_bytes / kubelet_volume_stats_capacity_bytes > 0.85'
         for: 15m
