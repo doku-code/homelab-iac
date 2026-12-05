@@ -7,12 +7,16 @@ and `content: sha256:<body>/<meta>`: two digests (16 hex each) of the canonical 
 (doku_plane.markdown.canonical_html): `body` of the description before the metadata, `meta` of the metadata list
 without the `content` row. Plane holds what the sync wrote when both match and the metadata area holds nothing
 else (`inspect`): text a person adds anywhere (in the body, inside or after the metadata list, a second `content`
-row) is an edit.
+row) is an edit. Empty paragraphs (no text, no element that carries content: `<p></p>`, `<p><br></p>`) are ignored
+everywhere before comparing and digesting: Plane's editor may add one on a save that changes nothing. No other
+difference of the editor's is assumed away (a live check, docs/guides/plane.md).
 
-`verify` is what a worker's assignment says about its description: verified when Plane's body is the one the sync
-wrote and that body is the rendering of the task file in the lead's checkout at the stored commit; otherwise the
-description is information only (docs/guides/agent-worker-rules.md). The flag is computed by the lead's broker
-from Plane and Git, never read from the description's text.
+`verify` is what a worker's assignment says about its description: verified when Plane's description is the one
+the sync wrote, its body equals the rendering of the task file **as it is now in the lead's checkout** (the working
+tree's file; only its links point at the stored commit: the file is not read at that commit), and the metadata
+equals what Git renders now. It fails safe: any change in Git since the write gives false. Otherwise the
+description is information only (docs/guides/agent-worker-rules.md). The flag is computed by the lead's broker from
+Plane and Git, never read from the description's text.
 """
 from __future__ import annotations
 
@@ -37,6 +41,11 @@ _COMMIT = re.compile(r"<strong>source</strong>: \S+ @ ([0-9a-f]{40})</p>")
 # (canonical_html writes an href unquoted and collapses the space before a link)
 _META_SHAPE = re.compile(r"^<h3>Metadata</h3><ul>(<li><p><strong>[a-z_]+</strong>:(?:[^<]|<a href=[^<>]*>[^<]*</a>)*</p></li>)+</ul>$")
 SHA = re.compile(r"^[0-9a-f]{40}$")
+# A paragraph without text and without an element that carries content (doku-plane's canonical form keeps both).
+_EMPTY_PARAGRAPH = re.compile(r"<p>(?:\s|<br\s*/?>)*</p>")
+# The metadata the sync writes for a task (plane-sync.py item_of): its program block's keys, then `source`.
+METADATA_KEYS = ("repo", "stage", "agent", "branch", "pr", "ci", "artifacts", "blockers", "authorization")
+METADATA_DEFAULTS = {"stage": "planned", "ci": "none", "artifacts": [], "blockers": []}
 
 
 def _sdk_markdown():
@@ -50,13 +59,30 @@ def _sha16(text: str) -> str:
 
 
 def canonical(html_text: str) -> str:
-    return _sdk_markdown().canonical_html(html_text or "")
+    """doku-plane's canonical form, without empty paragraphs."""
+    return _EMPTY_PARAGRAPH.sub("", _sdk_markdown().canonical_html(html_text or ""))
 
 
 def body_digest(markdown: str) -> str:
     """The digest of a description body: doku-plane's rendering of the Markdown, canonical."""
-    md = _sdk_markdown()
-    return _sha16(md.canonical_html(md.to_html(markdown)))
+    return _sha16(canonical(_sdk_markdown().to_html(markdown)))
+
+
+def _value(value):
+    """A program-block value as JSON text: lists stay lists of strings, None is empty."""
+    if isinstance(value, (list, tuple)):
+        return [_value(v) for v in value]
+    return "" if value is None else str(value)
+
+
+def git_metadata(task: dict, path: str | None = None, commit: str | None = None) -> dict:
+    """The metadata the sync writes for a task, without `content`: the program block's keys (defaults filled in),
+    and `source: <path> @ <commit|main>` when `path` is given."""
+    program = task.get("program") if isinstance(task.get("program"), dict) else {}
+    metadata = {key: _value(program.get(key, METADATA_DEFAULTS.get(key, ""))) for key in METADATA_KEYS}
+    if path is not None:
+        metadata["source"] = f"{path} @ {commit or 'main'}"
+    return metadata
 
 
 def meta_digest(metadata: dict) -> str:
@@ -192,6 +218,8 @@ def verify(html_text: str, task_id: str | None, root: Path, config: dict, docs: 
         return {"description_verified": False, "description_check": f"cannot be checked: {type(error).__name__}"}
     if body_digest(rendered) != state["stored_body"]:
         return {"description_verified": False, "description_check": "differs from the task file at the stored commit (Git changed since, or the digest is not the sync's)"}
+    if meta_digest(git_metadata(meta, path.relative_to(root).as_posix(), state["commit"])) != state["stored_meta"]:
+        return {"description_verified": False, "description_check": "the metadata differs from what Git renders now (edited in Plane with a recomputed digest, or the program block changed since)"}
     return {"description_verified": True, "description_check": "as rendered from Git at " + (state["commit"] or "main")}
 
 
@@ -205,15 +233,13 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess | None:
 
 
 def on_main(root: Path, commit: str, ref: str = "origin/main") -> bool | None:
-    """Whether `commit` is an ancestor of `ref` as the checkout knows it (no network): True, False (not, or the
-    commit is unknown here), None (no Git checkout or no such ref: cannot tell)."""
-    if not (root / ".git").exists():
-        return None
-    known = _git(root, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
-    if known is None or known.returncode != 0:
+    """Whether `commit` is an ancestor of `ref` as the checkout knows it (no network), from `git merge-base
+    --is-ancestor`: True (exit 0), False (exit 1: known and not on it), None (any other answer: the commit or the ref
+    is unknown here, e.g. a checkout behind the commit Windmill stored, or no Git checkout: cannot tell)."""
+    if not (root / ".git").exists() or not SHA.match(commit or ""):
         return None
     result = _git(root, "merge-base", "--is-ancestor", commit, ref)
-    if result is None:
+    if result is None or result.returncode not in (0, 1):
         return None
     return result.returncode == 0
 

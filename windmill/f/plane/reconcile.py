@@ -104,6 +104,30 @@ def report(ok: bool) -> None:
         print(f"status: not published to {METRICS_URL} ({type(error).__name__})")
 
 
+def _state() -> dict:
+    try:
+        state = wmill.get_state() or {}
+    except Exception:  # noqa: BLE001 - a missing state is a first run
+        state = {}
+    return dict(state) if isinstance(state, dict) else {}
+
+
+def remember_refused(path: Path) -> None:
+    """The refused descriptions plane-sync.py wrote (`--refused-state`), kept in the script state for the next run:
+    a refusal already reported for the same content does not fail every run."""
+    try:
+        refused = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return
+    if isinstance(refused, dict):
+        state = _state()
+        state["description_refused"] = refused
+        try:
+            wmill.set_state(state)
+        except Exception as error:  # noqa: BLE001
+            print(f"status: the refused descriptions were not saved ({type(error).__name__})")
+
+
 def main(dry_run: bool = True, ownership: str = "git"):
     try:
         outcome = reconcile(dry_run, ownership)
@@ -127,9 +151,12 @@ def reconcile(dry_run: bool, ownership: str):
                "PLANE_API_KEY": key, "PLANE_SYNC_HARNESS": f"{sys.executable} -m harness.cli",
                "PLANE_SYNC_RUNNER": "windmill"}  # the schedule itself: exempt from the local schedule check
         report = work / "report.json"
+        refused = work / "description-refused.json"
+        refused.write_text(json.dumps(_state().get("description_refused") or {}))
         command = [sys.executable, str(root / "scripts/plane-sync.py"), "reconcile", "--root", str(root),
                    "--ownership", ownership, "--url", PLANE_URL, "--workspace", PLANE_WORKSPACE,
-                   "--project", PLANE_PROJECT, "--source", SOURCE, "--report", str(report)]
+                   "--project", PLANE_PROJECT, "--source", SOURCE, "--report", str(report),
+                   "--refused-state", str(refused)]
         commit = archive_commit(work)
         if commit:
             command += ["--source-commit", commit]
@@ -138,6 +165,8 @@ def reconcile(dry_run: bool, ownership: str):
         result = subprocess.run(command, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
                                 timeout=900)
         print(result.stderr.replace(key, "***")[-8000:])
+        if not dry_run:
+            remember_refused(refused)
         if result.returncode != 0:
             raise RuntimeError(f"plane-sync reconcile failed (exit {result.returncode}); see the log above")
         outcome = json.loads(report.read_text())

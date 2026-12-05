@@ -762,7 +762,11 @@ def _apply(report: dict, policy: dict, config: dict, relay: Path, ledger: Path, 
             check_root(mirror, "mirror")
             exported = plane_api.broker_mirror(base, policy, mirror, trusted)
             report["problems"] += exported.get("problems", [])
-            report["problems"] += annotate_descriptions(mirror, root, config, source)
+            try:  # a failure here never stops delivery: the items stay unflagged, which reads as unverified
+                report["problems"] += annotate_descriptions(mirror, root, config, source)
+            except Exception as error:  # noqa: BLE001
+                report["problems"].append(f"descriptions not checked ({type(error).__name__}: {str(error)[:200]}): "
+                                          "every description reads as not verified")
             write_pending(mirror, plane_api.delivery_state(ledger), policy["workers"], report["at"])
         else:
             report["warnings"].append(f"{mirror} does not exist (the agent_worker role creates it): no mirror written")

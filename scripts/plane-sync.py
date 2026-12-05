@@ -128,8 +128,7 @@ PRIORITIES = {"critical": "urgent", "high": "high", "medium": "medium", "low": "
 MODULE_STATUS = {"planned": "planned", "active": "in-progress", "blocked": "paused", "completed": "completed",
                  "cancelled": "cancelled"}
 # The program block, in this order, as the item's metadata (workspace is a local path of the lead's machine: left out).
-METADATA_KEYS = ("repo", "stage", "agent", "branch", "pr", "ci", "artifacts", "blockers", "authorization")
-METADATA_DEFAULTS = {"stage": "planned", "ci": "none", "artifacts": [], "blockers": []}
+METADATA_KEYS, METADATA_DEFAULTS = plane_description.METADATA_KEYS, plane_description.METADATA_DEFAULTS
 # The label namespaces this sync owns: two prefixes and the `workstream` label group (its children, written
 # `workstream/<name>`); `stage:` is retired (reported as stale, removed by the lead).
 # `approval:` as a whole: doku-plane 0.3.0 accepts only a namespace (a prefix ending in ':' or '/'), not one exact
@@ -172,11 +171,7 @@ def needs_approval(task: dict) -> bool:
     return task.get("status") not in ("completed", "cancelled") and text.startswith(APPROVAL_PREFIXES)
 
 
-def _value(value):
-    """A program-block value as JSON text: lists stay lists of strings, None is empty."""
-    if isinstance(value, (list, tuple)):
-        return [_value(v) for v in value]
-    return "" if value is None else str(value)
+_value = plane_description._value
 
 
 def state_of(task: dict, statuses: dict[str, str]) -> str:
@@ -309,7 +304,7 @@ def item_of(task: dict, path: str, published: set[str], statuses: dict[str, str]
     if unknown:
         raise MappingError(f"milestone {unknown[0]} has no file milestones/{unknown[0]}-*.md")
     summary = str(task.get("summary") or "").strip()
-    metadata = {key: _value(prog.get(key, METADATA_DEFAULTS.get(key, ""))) for key in METADATA_KEYS}
+    metadata = plane_description.git_metadata(task)
     if render is None:  # the short form (a summary and the link): only when no body is given
         description = (f"{summary}\n\n" if summary else "") + f"Task file: [{path}]({TASK_URL}{path})"
     else:
@@ -646,18 +641,27 @@ def rerender(item: dict, commit: str | None) -> None:
     item["metadata"] = {**metadata, "content": content_digest(item["description"], metadata)}
 
 
-DESCRIPTION_REFUSED = (400, 413)  # Plane's validation, or a request body above a proxy's limit
-
-
 def description_refused(done: dict) -> list[dict]:
-    """The failed writes of items whose planned write carried a description that Plane (or a proxy) refused (400,
-    413): reported as `description_refused`, apart from the other failures. doku-plane records each failure for its
-    item and goes on, so the project's other items are written; the run still exits 1 (the alert fires)."""
+    """The failed writes refused *because of the description*: the planned write carried it, and the answer is 413
+    (a request body above a proxy's limit) or names the description. Reported apart from the other failures; any
+    other failure (a 400 for another reason included) stays `failed`. doku-plane records each failure for its item and
+    goes on, so the project's other items are written. Whether a proxy's 413 reaches the SDK as an error with a status
+    is a live check (docs/guides/plane.md)."""
     with_description = {op.get("external_id") for op in done.get("operations", [])
                         if "description" in (op.get("changes") or op.get("fields") or {})}
     return [entry for entry in done.get("failed", []) if isinstance(entry, dict)
             and entry.get("op") in ("create_work_item", "update_work_item", "create", "update")
-            and entry.get("status") in DESCRIPTION_REFUSED and entry.get("external_id") in with_description]
+            and entry.get("external_id") in with_description
+            and (entry.get("status") == 413 or "description" in str(entry.get("reason") or "").lower())]
+
+
+def refused_state(path: Path) -> dict[str, str]:
+    """The refused descriptions already reported: {external id: content digest}. Missing or unreadable: none."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {str(k): str(v) for k, v in data.items()} if isinstance(data, dict) else {}
 
 
 def settle_descriptions(part: dict, live: dict[str, dict], ownership: str, take: set[str], commit: str | None,
@@ -665,9 +669,11 @@ def settle_descriptions(part: dict, live: dict[str, dict], ownership: str, take:
     """Before the reconciliation of one project: each existing item's description against what Plane holds
     (plane_description.edited: the body and the metadata area, both against the digests the sync wrote).
 
-    - not edited, same content: rendered at the commit Plane shows, so nothing is written; when that commit is not on
-      main (an apply from an unpushed checkout: its permalinks answer 404) and the run's commit is, it is rendered at
-      the run's commit (`relinked`); with no commit known on main, it is kept and counted (`dead_links`);
+    - not edited, same content: rendered at the commit Plane shows, so nothing is written. That commit is checked
+      against origin/main (plane_description.on_main): on main, kept; known and not on main (an apply from an
+      unpushed checkout: its permalinks answer 404), rendered at the run's commit when that one is on main
+      (`relinked`), else kept and counted (`dead_links`); unknown to this checkout, kept and counted
+      (`unknown_commits`), never rewritten to an older commit;
     - not edited, content changed in Git: rendered at the run's commit and written;
     - edited by a person: under `plane` ownership the description is **held** (the item stays in the document, its
       other Git-owned fields are written; the description change is dropped from the plan: plane_api.reconcile
@@ -678,7 +684,7 @@ def settle_descriptions(part: dict, live: dict[str, dict], ownership: str, take:
     Returns {report, drift, held: {external id}, replaced: [{external_id, id, html}], relinked, dead_links};
     `part` is changed in place (descriptions re-rendered)."""
     report, drift, held, replaced = [], [], set(), []
-    relinked = dead = 0
+    relinked = dead = unknown = 0
     for item in part["items"]:
         tid = item["external_id"]
         here = live.get(tid)
@@ -704,16 +710,20 @@ def settle_descriptions(part: dict, live: dict[str, dict], ownership: str, take:
             rerender(item, state["commit"])
             if item["metadata"]["content"] != stored:
                 rerender(item, commit)  # the content changed: rendered from the run's commit
-            elif state["commit"] and root is not None and \
-                    plane_description.on_main(root, state["commit"], commit or "origin/main") is False:
-                if commit:
-                    rerender(item, commit)
-                    relinked += 1
-                else:
-                    dead += 1
+            elif state["commit"] and root is not None:
+                where = plane_description.on_main(root, state["commit"])
+                if where is None:
+                    unknown += 1  # this checkout cannot tell (e.g. behind the commit Windmill stored): kept
+                elif where is False:
+                    if commit and plane_description.on_main(root, commit) is True:
+                        rerender(item, commit)
+                        relinked += 1
+                    else:
+                        dead += 1
         status = "unchanged" if item["metadata"]["content"] == stored else "rendered"
         report.append({"external_id": tid, "status": status})
-    return {"report": report, "drift": drift, "held": held, "replaced": replaced, "relinked": relinked, "dead_links": dead}
+    return {"report": report, "drift": drift, "held": held, "replaced": replaced, "relinked": relinked, "dead_links": dead,
+            "unknown_commits": unknown}
 
 
 def locations(boards: dict[str, list[dict]], document: dict) -> tuple[dict[str, str], list[dict], list[dict]]:
@@ -835,6 +845,8 @@ def arguments(prog: str, description: str) -> argparse.ArgumentParser:
     ap.add_argument("--source", default=SOURCE)
     ap.add_argument("--root", type=Path, default=ROOT)
     ap.add_argument("--report", type=Path, help="also write the result JSON here")
+    ap.add_argument("--refused-state", type=Path, default=plane_lock.state_dir() / "description-refused.json",
+                    help="refused descriptions already reported (item and digest; Windmill keeps it in its script state)")
     ap.add_argument("--source-commit", help="the commit tasks/ was read at (default: the checkout's clean HEAD)")
     ap.add_argument("--take-description", action="append", default=[], metavar="TASK",
                     help="under plane ownership: write Git's description over a person's edit of this task's item")
@@ -851,10 +863,12 @@ def main_reconcile(argv: list[str]) -> int:
     rules, clean, document, config = ready
     result = {"projects": {}, "members": [], "states": {}, "labels": {}, "adopted": [], "summary": {}, "operations": [],
               "drift": [], "conflicts": [], "failed": [], "awaiting_migration": [], "kept_completed": [],
-              "retired_here": [], "waiting_for_project": [], "cross_project": [], "descriptions": [], "description_refused": [], "not_rendered": [
+              "retired_here": [], "waiting_for_project": [], "cross_project": [], "descriptions": [], "description_refused": [], "description_refused_known": [], "not_rendered": [
                   i["external_id"] for i in document["items"] if plane_content.NOT_RENDERED in i["description"]]}
-    result["replaced_saved"], result["source_commit"] = [], {"commit": args.commit, "why": "; ".join(SOURCE_NOTE)}
-    relinked = dead_links = 0
+    result["replaced_saved"], result["replaced_not_saved"] = [], []
+    result["source_commit"] = {"commit": args.commit, "why": "; ".join(SOURCE_NOTE)}
+    relinked = dead_links = unknown_commits = 0
+    refused_before, refused_now = refused_state(args.refused_state), {}
     boards: dict[str, list[dict]] = {}
     held = contextlib.ExitStack()
     try:
@@ -884,16 +898,31 @@ def main_reconcile(argv: list[str]) -> int:
             result["drift"] += [{**d, "project": project} for d in settled["drift"]]
             relinked += settled["relinked"]
             dead_links += settled["dead_links"]
+            unknown_commits += settled["unknown_commits"]
             for gone in settled["replaced"]:  # the text a person wrote, kept as a notice before Git's replaces it
-                notice = plane_api.replaced_notice(gone["external_id"], gone["html"])
-                result["replaced_saved"].append({"external_id": gone["external_id"], "project": project, "key": notice[0]})
+                key, notice, flagged = plane_api.replaced_notice(gone["external_id"], gone["html"])
+                saved = {"external_id": gone["external_id"], "project": project, "key": key}
+                if flagged:
+                    saved["text_not_saved"] = flagged
                 if args.apply and gone["id"]:
-                    plane_api.comment_once(here, gone["id"], notice[1], plane_api.EVENT_SOURCE, notice[0])
+                    try:
+                        plane_api.comment_once(here, gone["id"], notice, plane_api.EVENT_SOURCE, key)
+                    except plane_api.PlaneFailure as error:  # this item's text is not saved: its description is kept
+                        settled["held"].add(gone["external_id"])
+                        result["replaced_not_saved"].append({**saved, "reason": str(error),
+                                                             "kept": "the description is not overwritten this run"})
+                        continue
+                result["replaced_saved"].append(saved)
             done = plane_api.reconcile(here, part, rules, apply=args.apply, hold_description=settled["held"])
             result["states"][project] = done["states"]
             result["labels"][project] = done["labels"]
             refused = description_refused(done)
-            result["description_refused"] += [{**entry, "project": project} for entry in refused]
+            digests = {i["external_id"]: str((i.get("metadata") or {}).get("content") or "") for i in part["items"]}
+            for entry in refused:  # a refusal already reported for the same content does not fail the run again
+                pair = {**entry, "project": project, "digest": digests.get(entry.get("external_id"), "")}
+                refused_now[pair["external_id"]] = pair["digest"]
+                known = refused_before.get(pair["external_id"]) == pair["digest"]
+                result["description_refused_known" if known else "description_refused"].append(pair)
             for key in ("adopted", "operations", "drift", "conflicts", "failed"):
                 result[key] += [{**entry, "project": project} if isinstance(entry, dict) else entry for entry in done[key]
                                 if not (key == "failed" and entry in refused)]
@@ -905,7 +934,9 @@ def main_reconcile(argv: list[str]) -> int:
         return errors_out([str(error)], "reconciliation not completed")
     finally:
         held.close()
-    result["source_commit"]["relinked"], result["source_commit"]["dead_links"] = relinked, dead_links
+    if args.apply:  # the refusals of this run (a description no longer refused, or changed, is forgotten)
+        write_atomic(args.refused_state, json.dumps(refused_now, indent=1, sort_keys=True) + "\n")
+    result["source_commit"].update(relinked=relinked, dead_links=dead_links, unknown_commits=unknown_commits)
     print(f"plane-sync: rendering at {args.commit[:12] if args.commit else 'main'}: {result['source_commit']['why']}",
           file=sys.stderr)
     if relinked:
@@ -914,6 +945,9 @@ def main_reconcile(argv: list[str]) -> int:
     if dead_links:
         print(f"plane-sync: {dead_links} description(s) keep links to a commit that is not on main (their content is "
               "unchanged); run from a checkout whose HEAD is on origin/main to rewrite them", file=sys.stderr)
+    if unknown_commits:
+        print(f"plane-sync: {unknown_commits} description(s) link a commit this checkout does not know (fetch?): kept",
+              file=sys.stderr)
     board = [entry for ident in sorted(boards) for entry in boards[ident]]
     report = {"mode": "apply" if args.apply else "dry-run", "ownership": args.ownership, "harness_clean": clean,
               "items": len(document["items"]), "modules": len(document["modules"]), **result,
@@ -924,13 +958,14 @@ def main_reconcile(argv: list[str]) -> int:
         write_atomic(args.report, text)
     manual = [m for m in report["members"] if m["status"] == "manual"]
     print(f"plane-sync: {report['mode']} ({args.ownership}): {len(report['operations'])} operation(s), "
-          f"{len(report['drift'])} drift, {len(report['conflicts'])} conflict(s), {len(report['failed'])} failed, {len(report['description_refused'])} description(s) refused, "
+          f"{len(report['drift'])} drift, {len(report['conflicts'])} conflict(s), {len(report['failed'])} failed, {len(report['description_refused'])} description(s) refused ({len(report['description_refused_known'])} known), "
           f"{len(report['stale_labels'])} stale label(s), {len(report['awaiting_migration'])} awaiting migration, "
           f"{len(manual)} member(s) to add by hand", file=sys.stderr)
     # A refused operation (a retired copy where an item would be created, a project in conflict included), or
     # (apply) a write not made because the item changed meanwhile: the job fails, so the
     # Windmill alert fires; the next run retries from a fresh read.
-    return 1 if report["failed"] or report["description_refused"] or (args.apply and report["conflicts"]) else 0
+    return 1 if report["failed"] or report["description_refused"] or report["replaced_not_saved"] or \
+        (args.apply and report["conflicts"]) else 0
 
 
 # The migration (docs/guides/plane.md "Migration"): Plane CE v1.5.1 cannot move a work item to another project

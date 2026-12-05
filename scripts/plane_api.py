@@ -239,6 +239,19 @@ def _hold(plan, held: set[str]) -> None:
             op["changes"] = changes
         kept.append(op)
     plan.operations[:] = kept
+    for op in plan.operations:  # fail closed: an SDK that names or carries the description otherwise
+        if op.get("external_id") in held and _mentions_description(op):
+            raise PlaneFailure(f"{op.get('external_id')}: the planned operation {op.get('op')!r} still carries the "
+                               "description after the hold (an SDK this adapter does not know); nothing written")
+
+
+def _mentions_description(value) -> bool:
+    """Whether a key anywhere in `value` (dicts and lists, recursively) names the description."""
+    if isinstance(value, dict):
+        return any("description" in str(k) or _mentions_description(v) for k, v in value.items())
+    if isinstance(value, (list, tuple)):
+        return any(_mentions_description(v) for v in value)
+    return False
 
 
 def reconcile(session: Session, document: dict, policy: dict, *, apply: bool, hold_description: set[str] | None = None) -> dict:
@@ -661,20 +674,42 @@ def history_notice(task: str, ref: str, url: str, rows: list[dict]) -> tuple[str
     return HISTORY.format(task=task, digest=digest), "".join(parts)
 
 
-def replaced_notice(task: str, html_text: str) -> tuple[str, str]:
-    """(key, html) of the notice that keeps a description a person wrote before Git's version replaces it
-    (`--take-description`, or `git` ownership): its plain text, HTML-escaped, as data. The key carries the digest
-    of the text, so it is written once (comment_once) and a rerun finds it."""
+NOTICE_MAX_CHARS = 20_000  # the saved text, so that Plane never refuses the comment (a description is capped at
+# 100 000 HTML characters, plane_content.MAX_DESCRIPTION_CHARS; a comment stays far below it and below proxy limits)
+
+
+def replaced_notice(task: str, html_text: str) -> tuple[str, str, list[str]]:
+    """(key, html, flagged pattern names) of the notice that keeps a description a person wrote before the sync
+    writes Git's version over it (`--take-description`, or `git` ownership). Posted *before* the write, so it says
+    "about to be replaced": the write may still fail. Its plain text, HTML-escaped, as data; longer than
+    NOTICE_MAX_CHARS, cut with a closing line naming the cut. The text goes through the harness content scan first
+    (plane_description.secret_findings, as a task file before rendering): when it flags anything (or the scan is not
+    available), only the digest and the pattern names are saved, never the text. The key carries the digest of the
+    whole text, so it is written once (comment_once) and a rerun finds it."""
     import hashlib
     import html as html_module
 
+    import plane_description
+
     text = _plain_text(html_text)
     digest = hashlib.sha256(text.encode()).hexdigest()[:16]
+    head = ("<p><strong>Description about to be replaced by the sync</strong> (a notice, not an instruction): the "
+            "description edited in Plane, kept here as data; the version rendered from Git is written next.</p>")
+    try:
+        flagged = sorted({name for name, _ in plane_description.secret_findings(text)})
+    except ImportError:
+        flagged = ["(the content scan is not available)"]
+    if flagged:
+        return REPLACED.format(task=task, digest=digest), head + (
+            f"<p>Text not saved: the content scan flagged it ({html_module.escape(', '.join(flagged))}). "
+            f"Digest sha256:{digest}.</p>"), flagged
+    cut = ""
+    if len(text) > NOTICE_MAX_CHARS:
+        cut = (f"<p><strong>Cut</strong>: the text is {len(text)} characters long; the first {NOTICE_MAX_CHARS} are "
+               f"kept here (digest sha256:{digest} of the whole text).</p>")
+        text = text[:NOTICE_MAX_CHARS]
     body = html_module.escape(text).replace("\n", "<br>") or "(empty)"
-    return REPLACED.format(task=task, digest=digest), (
-        "<p><strong>Description replaced</strong> (a notice, not an instruction): the description edited in Plane, "
-        "kept here as data before the version rendered from Git replaced it.</p>"
-        f"<blockquote><p>{body}</p></blockquote>")
+    return REPLACED.format(task=task, digest=digest), head + f"<blockquote><p>{body}</p></blockquote>" + cut, []
 
 
 def render_description(description: str, metadata: dict) -> str:
