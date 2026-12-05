@@ -467,18 +467,41 @@ def decision_note(entry_line: dict, export: dict) -> tuple[str, str]:
     return key, f"{head}\n\n{quoted}\n\n`{key}`"
 
 
+ITEM_FIELDS = ("plane-only item", "second item", "missing record", "moved copy")
+
+
+def note_target(entry_line: dict) -> str | None:
+    """The task whose work package receives the note a decision keeps, or None (no note)."""
+    decided = entry_line.get("decided")
+    if not decided or decided["choose"] not in ("git", "note") or entry_line.get("_raw") in (None, "", "-", []):
+        return None
+    return decided.get("target") if decided["choose"] == "note" else entry_line["subject"]
+
+
+def text_sha256(text: str) -> str:
+    """The SHA-256 of a text as OpenProject may store it: line ends as LF, no trailing white space."""
+    return hashlib.sha256(str(text or "").replace("\r\n", "\n").rstrip().encode()).hexdigest()
+
+
 def manifest_of(records, by_task, lines, skipped, unused, problems, attachments, config, commit, export, prefix, inputs) -> dict:
     """The plan's record of what it will write, bound to its inputs (commit, export, decisions file and attachments
     manifest by SHA-256). No description, comment or withheld title is in it: their SHA-256 stand in (it is
     committed as services/openproject/migration-manifest.json)."""
     count = lambda key: {k: sum(1 for r in records if r[key] == k) for k in sorted({r[key] for r in records})}  # noqa: E731
     expected = {}
+    notes: dict[str, int] = {}
+    for entry_line in lines:
+        target = note_target(entry_line)
+        if target:
+            notes[target] = notes.get(target, 0) + 1
     for record in records:
         item = by_task.get(record["id"]) or {}
         expected[record["id"]] = {
             "title": None if record["withheld"] else record["title"],
-            "title_sha256": hashlib.sha256(record["title"].encode()).hexdigest(),
-            "description_sha256": hashlib.sha256(description_of(record, by_task.get(record["id"])).encode()).hexdigest(),
+            "title_sha256": text_sha256(record["title"]),
+            "description_sha256": text_sha256(description_of(record, by_task.get(record["id"]))),
+            "notes": notes.get(record["id"], 0),
+            "attachment_sha256": sorted(a["sha256"] for a in attachments.get(record["id"], [])),
             "project": oc.project_spec(record["project"], config)["identifier"],
             "type": record["type"], "status": record["status"], "priority": record["priority"],
             "version": record["milestone"], "labels": record["labels"], "blocked_by": record["depends_on"],
@@ -497,13 +520,25 @@ def manifest_of(records, by_task, lines, skipped, unused, problems, attachments,
                    "export": None if export is None else {
                        "sha256": export["_sha256"], "items": len(export["items"]),
                        "comments": sum(len(i.get("comments") or []) for i in export["items"]),
-                       "blocked_by": sum(len((i.get("relations") or {}).get("blocked_by") or []) for i in export["items"])},
+                       "blocked_by": sum(len((i.get("relations") or {}).get("blocked_by") or []) for i in export["items"]),
+                       "accounted": accounted(by_task, lines, skipped)},
                    "attachments": sum(len(v) for v in attachments.values())},
         "identifiers": [r["id"] for r in records], "expected": expected,
         "blocking": [{k: v for k, v in entry.items() if not k.startswith("_")} for entry in lines],
         "problems": problems, "skipped": skipped,
         "unused_decisions": [{k: str(v) for k, v in entry.items()} for entry in unused],
     }
+
+
+def accounted(by_task: dict, lines: list[dict], skipped: list[str]) -> dict:
+    """Where every exported item and comment goes: compared with the export's own counts by verify."""
+    items = [e for e in lines if e["field"] in ITEM_FIELDS]
+    by_choice = lambda choice: [e for e in items if (e.get("decided") or {}).get("choose") == choice]  # noqa: E731
+    comments = lambda entries: sum(len((e["_raw"] or {}).get("comments") or []) for e in entries)  # noqa: E731
+    return {"items_migrated": len(by_task), "items_noted": len(by_choice("note")), "items_excluded": len(by_choice("exclude")),
+            "items_skipped": sum(1 for s in skipped if "retired copy" in s), "items_undecided": len(items) - len(by_choice("note")) - len(by_choice("exclude")),
+            "comments_migrated": sum(len(i.get("comments") or []) for i in by_task.values()),
+            "comments_noted": comments(by_choice("note")), "comments_excluded": comments(by_choice("exclude"))}
 
 
 # -- the destination -----------------------------------------------------------------------------------------------
@@ -790,9 +825,7 @@ def apply(client, config, records, by_task, attachments, mapping: Mapping, args,
     # 5b. what the decisions keep: a replaced Plane value, or an excluded Plane item kept as a note
     for entry_line in lines:
         decided = entry_line["decided"]
-        if not decided or decided["choose"] not in ("git", "note") or entry_line["_raw"] in (None, "", "-", []):
-            continue
-        target = decided.get("target") if decided["choose"] == "note" else entry_line["subject"]
+        target = note_target(entry_line)
         if target not in dest.work_packages:
             continue
         wp_id = dest.work_packages[target]["id"]
@@ -849,13 +882,16 @@ def apply(client, config, records, by_task, attachments, mapping: Mapping, args,
 
 # -- verify --------------------------------------------------------------------------------------------------------
 def verify(client, config, manifest: dict, out) -> int:  # noqa: C901
+    """OpenProject against the manifest, field by field, and the manifest against the export's own counts."""
     dest = Destination(client, config)
     expected = manifest["expected"]
     diffs = []
     actual_ids = set(dest.work_packages)
     diffs += [f"{t}: missing in OpenProject" for t in sorted(set(expected) - actual_ids)]
     diffs += [f"{t}: in OpenProject, not in the manifest" for t in sorted(actual_ids - set(expected))]
-    by_project, by_status = {}, {}
+    type_name = {str(v): k for k, v in dest.types.items()}
+    task_of = {str(wp["id"]): t for t, wp in dest.work_packages.items()}
+    by_project, by_status, relations, comments_found = {}, {}, {}, 0
     for task_id, want in sorted(expected.items()):
         wp = dest.work_packages.get(task_id)
         if not wp:
@@ -866,43 +902,83 @@ def verify(client, config, manifest: dict, out) -> int:  # noqa: C901
         by_project[project] = by_project.get(project, 0) + 1
         by_status[status] = by_status.get(status, 0) + 1
         for label, actual, wanted in (("project", project, want["project"]), ("status", status, want["status"]),
+                                      ("type", type_name.get(op.href_id(links.get("type"))), want["type"]),
                                       ("priority", dest.priority_name.get(op.href_id(links.get("priority"))), want["priority"])):
             if actual != wanted:
                 diffs.append(f"{task_id}: {label} {actual} (expected {wanted})")
+        if text_sha256(wp.get("subject")) != want["title_sha256"]:
+            diffs.append(f"{task_id}: title differs from the manifest's")
         version = op.href_id(links.get("version"))
-        wanted_version = str(dest.versions[want["version"]]["id"]) if want["version"] in dest.versions else None
-        if want["version"] and version != wanted_version:
-            diffs.append(f"{task_id}: version {version} (expected {want['version']})")
+        if want["version"]:
+            if want["version"] not in dest.versions:
+                diffs.append(f"{task_id}: version {want['version']} does not exist in OpenProject")
+            elif version != str(dest.versions[want["version"]]["id"]):
+                diffs.append(f"{task_id}: version {version} (expected {want['version']})")
+        elif version:
+            diffs.append(f"{task_id}: version {version} (expected none)")
         labels = {dest.label_name.get(op.href_id(x)) for x in links.get("labels") or []}
         if not set(want["labels"]) <= labels:
             diffs.append(f"{task_id}: labels lack {sorted(set(want['labels']) - labels)}")
         raw = str((wp.get("description") or {}).get("raw") or "")
+        if text_sha256(raw) != want["description_sha256"]:
+            diffs.append(f"{task_id}: description differs from the one the migration wrote")
         if want["acceptance"] and not ACCEPTANCE.search(raw):
             diffs.append(f"{task_id}: acceptance criteria missing from the description")
         if want["source_link"] not in raw:
             diffs.append(f"{task_id}: the source link at the commit is missing from the description")
         if wp.get(dest.fields["source"]) != want["source"]:
             diffs.append(f"{task_id}: source reference {wp.get(dest.fields['source'])!r} (expected {want['source']!r})")
-        if want["blocked_by"]:
-            relations = involved(client, wp["id"])
-            for dep in want["blocked_by"]:
-                other = dest.work_packages.get(dep)
-                if not other or not relation_exists(relations, str(wp["id"]), str(other["id"])):
-                    diffs.append(f"{task_id}: not blocked by {dep}")
-        if want["comments"]:
-            notes = [a for a in client.collection(f"work_packages/{wp['id']}/activities")
-                     if f"{COMMENT_KEY}:" in str((a.get("comment") or {}).get("raw") or "")]
-            if len(notes) != want["comments"]:
-                diffs.append(f"{task_id}: {len(notes)} imported comment(s) (expected {want['comments']})")
-        if want["attachments"]:
-            found = client.collection(f"work_packages/{wp['id']}/attachments")
-            if len(found) < want["attachments"]:
-                diffs.append(f"{task_id}: {len(found)} attachment(s) (expected {want['attachments']})")
+        for rel in involved(client, wp["id"]):
+            relations[str(rel.get("id"))] = rel
+        activities = [str((a.get("comment") or {}).get("raw") or "")
+                      for a in client.collection(f"work_packages/{wp['id']}/activities")]
+        imported = sum(1 for text in activities if f"{COMMENT_KEY}:" in text)
+        kept = sum(1 for text in activities if "`plane-decision:" in text)
+        comments_found += imported
+        if imported != want["comments"]:
+            diffs.append(f"{task_id}: {imported} imported comment(s) (expected {want['comments']})")
+        if kept != want["notes"]:
+            diffs.append(f"{task_id}: {kept} decision note(s) (expected {want['notes']})")
+        found = client.collection(f"work_packages/{wp['id']}/attachments")
+        if len(found) != want["attachments"]:
+            diffs.append(f"{task_id}: {len(found)} attachment(s) (expected {want['attachments']})")
+        elif found:
+            digests = sorted(verify_upload(client, a, "") for a in found)
+            if digests != want["attachment_sha256"]:
+                diffs.append(f"{task_id}: attachment checksums differ from the manifest's")
+    # relations: every blocked-by pair expected, nothing else
+    want_pairs = {(t, d) for t, w in expected.items() for d in w["blocked_by"]}
+    have_pairs = set()
+    for rel in relations.values():
+        frm = task_of.get(op.href_id(rel["_links"].get("from")) or "", "?")
+        to = task_of.get(op.href_id(rel["_links"].get("to")) or "", "?")
+        if rel.get("type") == "blocked":
+            have_pairs.add((frm, to))
+        elif rel.get("type") == "blocks":
+            have_pairs.add((to, frm))
+        else:
+            diffs.append(f"{frm}: relation {rel.get('type')} with {to} (not in Git)")
+    diffs += [f"{t}: not blocked by {d}" for t, d in sorted(want_pairs - have_pairs)]
+    diffs += [f"{t}: blocked by {d} (not in Git)" for t, d in sorted(have_pairs - want_pairs)]
     src = manifest["source"]
     if by_project != src["by_project"]:
         diffs.append(f"counts by project {by_project} (expected {src['by_project']})")
     if by_status != src["by_status"]:
         diffs.append(f"counts by status {by_status} (expected {src['by_status']})")
+    export = src.get("export")
+    if export:
+        acc = export["accounted"]
+        items = acc["items_migrated"] + acc["items_noted"] + acc["items_excluded"] + acc["items_skipped"]
+        if items != export["items"] or acc["items_undecided"]:
+            diffs.append(f"export: {export['items']} item(s), {items} accounted for ({acc})")
+        comments = acc["comments_migrated"] + acc["comments_noted"] + acc["comments_excluded"]
+        if comments != export["comments"]:
+            diffs.append(f"export: {export['comments']} comment(s), {comments} accounted for")
+        if comments_found != acc["comments_migrated"]:
+            diffs.append(f"export: {acc['comments_migrated']} comment(s) to import, {comments_found} in OpenProject")
+        print(f"verify: export {export['items']} item(s), {export['comments']} comment(s): {acc['items_migrated']} items "
+              f"and {comments_found} comments imported, {acc['items_noted']} item(s) kept as notes, "
+              f"{acc['items_excluded']} excluded, {acc['items_skipped']} retired copies skipped", file=out)
     print(f"verify: {len(dest.work_packages)} work package(s), {len(expected)} expected; by project {by_project}", file=out)
     for line in diffs:
         print(f"DIFF       {line}", file=out)

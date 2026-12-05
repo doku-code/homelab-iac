@@ -457,6 +457,8 @@ def test_decisions():
     assert any("said before the move" in n for n in notes(ids[9]))
     writes = len(w.writes())
     assert w.run("apply")[0] == 0 and len(w.writes()) == writes, "notes are written once"
+    code, out = w.run("verify")
+    assert code == 0 and "2 item(s) kept as notes" in out and "1 excluded" in out, out
     # a value that changed since the decision voids it: the line blocks again, the entry is reported unused
     items[1]["title"] = "Renamed again"
     w.export.write_text(json.dumps(data))
@@ -477,6 +479,51 @@ def test_decisions():
     assert w.run("apply")[0] == 1
     # nothing of a Plane value or comment appears in the output
     assert "only here" not in out and "Edited by a person" not in out
+
+
+def test_verify_depth():
+    """verify checks every field the migration wrote, relations missing and extra, attachments by count and
+    checksum, decision notes, a missing version, and the manifest against the export's own counts."""
+    w = World()
+    first = next(r for r in RECORDS if r["program"])
+    files = attachments_manifest(first["id"], w.tmp)
+    w.plan("--attachments", str(files), attachments=1)
+    assert w.run("apply", "--attachments", str(files))[0] == 0
+    code, out = w.run("verify", "--attachments", str(files))
+    assert code == 0 and "verify: equal" in out and "export 64 item(s), 1 comment(s): 64 items and 1 comments imported" in out, out
+    blocked = next(r for r in RECORDS if r["depends_on"])
+    free = [r for r in RECORDS if not r["depends_on"] and r["id"] != first["id"]]
+    milestone = next(r for r in RECORDS if r["milestone"])
+    w.wp(free[0]["id"])["subject"] = "Renamed by hand"
+    other_type = next(t["id"] for t in w.fake.types.values() if t["name"] != free[1]["type"])
+    w.wp(free[1]["id"])["_links"]["type"] = {"href": f"/api/v3/types/{other_type}"}
+    wp_blocked, wp_dep = w.wp(blocked["id"]), w.wp(blocked["depends_on"][0])
+    for rid, rel in list(w.fake.relations.items()):
+        ends = {op.href_id(rel["_links"]["from"]), op.href_id(rel["_links"]["to"])}
+        if ends == {str(wp_blocked["id"]), str(wp_dep["id"])}:
+            del w.fake.relations[rid]
+    a, b = w.wp(free[2]["id"]), w.wp(free[3]["id"])
+    w.fake.relations[900001] = {"_type": "Relation", "id": 900001, "type": "blocked",
+                                "_links": {"from": {"href": f"/api/v3/work_packages/{a['id']}"},
+                                           "to": {"href": f"/api/v3/work_packages/{b['id']}"}}}
+    w.fake.relations[900002] = {"_type": "Relation", "id": 900002, "type": "relates",
+                                "_links": {"from": {"href": f"/api/v3/work_packages/{a['id']}"},
+                                           "to": {"href": f"/api/v3/work_packages/{b['id']}"}}}
+    next(iter(w.fake.attachments.values()))["_content"] = b"replaced"
+    w.fake.activities.clear()
+    gone = next(k for k, v in w.fake.versions.items() if v["name"].split()[0] == milestone["milestone"])
+    del w.fake.versions[gone]
+    code, out = w.run("verify", "--attachments", str(files))
+    assert code == 2, out
+    for text in (f"{free[0]['id']}: title differs from the manifest's", f"{free[1]['id']}: type ",
+                 f"{blocked['id']}: not blocked by {blocked['depends_on'][0]}",
+                 f"{free[2]['id']}: blocked by {free[3]['id']} (not in Git)",
+                 f"{free[2]['id']}: relation relates with {free[3]['id']} (not in Git)",
+                 f"{first['id']}: attachment checksums differ", f"{first['id']}: 0 imported comment(s) (expected 1)",
+                 f"{milestone['id']}: version {milestone['milestone']} does not exist in OpenProject",
+                 "export: 1 comment(s) to import, 0 in OpenProject"):
+        assert f"DIFF       {text}" in out, (text, out)
+    assert "Renamed by hand" not in out
 
 
 def test_bound_manifest():
@@ -626,7 +673,7 @@ def test_wiring():
 
 def main():
     tests = (test_renderer_on_real_records, test_publication_filter, test_plan_is_a_dry_run, test_apply_idempotent_and_verify,
-             test_resume_from_checkpoint, test_duplicates_conflicts_and_refusals, test_decisions, test_bound_manifest, test_uncertain_posts,
+             test_resume_from_checkpoint, test_duplicates_conflicts_and_refusals, test_decisions, test_verify_depth, test_bound_manifest, test_uncertain_posts,
              test_scratch_and_history, test_wiring)
     for test in tests:
         if len(sys.argv) < 2 or test.__name__ in sys.argv[1:]:

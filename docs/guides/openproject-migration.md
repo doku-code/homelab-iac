@@ -185,9 +185,14 @@ fields, labels and users are the instance's, shared with the real run; versions 
    adopted (`adopted …`); absent, it is created once more; still uncertain, or present twice, the run stops. The
    tests commit a POST and then lose or replace its answer for every object class.
 4. Run it once more: `applied: 0 work package(s) created; 91 in OpenProject`.
-5. `make openproject-migrate-verify`: `verify: equal`. Exit 2 lists `DIFF` lines (missing, status, priority,
-   version, labels, acceptance criteria, source link, relations, comment and attachment counts, counts by project
-   and status); exit 1 is an error (no manifest, no token, unreachable).
+5. `make openproject-migrate-verify`: `verify: export <n> item(s), <m> comment(s): …` then `verify: equal`. Exit 2
+   lists `DIFF` lines: a work package missing or extra; project, type, status or priority; the title and the
+   description against the SHA-256 the plan recorded (line ends and trailing white space aside); the version (one
+   that does not exist is a difference too); labels; acceptance criteria and the source link; the source reference
+   field; blocked-by relations missing and extra, and any other relation; the imported comments and the decision
+   notes per work package; attachments by count and by checksum; counts by project and status; and the export's own
+   counts: every exported item migrated, kept as a note, excluded or a skipped retired copy, every exported comment
+   imported, in a note or excluded. Exit 1 is an error (no manifest, no token, unreachable).
 6. Commit `services/openproject/mapping.yaml` (identifiers and numbers only) with `migration-manifest.json` and its
    `.sha256` from the plan that was approved.
 
