@@ -332,21 +332,29 @@ Plane's allow-lists; the contract test runs that pipeline):
 metadata list not counted). The largest task renders to about 20 000 (TASK-019, 2026-12-05;
 `tests/plane-sync.py` prints the current maximum). Above the cap, the evidence is cut first (the record's, then a
 section named Evidence), then body sections from the end, and a last line names what was cut and links the full
-task. A description write Plane or a proxy refuses (400, 413) is reported as **`description_refused`**, apart from
-the other failures; doku-plane records each failure for its item and goes on, so the project's other items are
-written; the run exits 1 (the alert fires).
+task. A write refused because of its description (the write carried it, and the answer is 413 or names the
+description) is reported as **`description_refused`**, apart from the other failures; any other failure, a 400
+for another reason included, stays `failed`. doku-plane records each failure for its item and goes on, so the
+project's other items are written. The refused (item, content digest) pairs are remembered (`--refused-state`:
+`.local/plane-sync/description-refused.json` locally, the script state in Windmill): a new pair exits 1 (the
+alert fires); a pair already reported is `description_refused_known`, exit 0, until the content changes, so a
+permanent refusal does not hide new failures behind an alert that never clears.
 
 **Idempotent, and an edit is an edit wherever it is.** The metadata list carries `source: <path> @ <commit>` and
 `content: sha256:<body>/<meta>`: two digests of the canonical form doku-plane compares, `body` of everything before
 the metadata list and `meta` of the metadata list without the `content` row (`scripts/plane_description.py`).
 Before each project's plan (`settle_descriptions`), the description Plane holds is checked against both: a person's
 text in the body, inside a metadata row, after the metadata list (where a click at the end of the description
-lands), or a second `content` row is an edit.
+lands), or a second `content` row is an edit. Empty paragraphs (`<p></p>`, `<p><br></p>`: no text, no element that
+carries content) are ignored everywhere before comparing and digesting, because Plane's editor may add one on a save
+that changes nothing; no other difference of the editor's is assumed away (see the checklist below).
 
 - not edited, same content: the description is rendered at the commit Plane shows, so nothing is written (a new
-  commit that changes no task content never rewrites 61 descriptions). When that commit is not on main and the
-  run's commit is, it is rendered at the run's commit (`source_commit.relinked`); when the run has no commit on
-  main, it is kept and counted, one line per run (`source_commit.dead_links`);
+  commit that changes no task content never rewrites 61 descriptions). That stored commit is checked against
+  `origin/main` (`git merge-base --is-ancestor`): on main (exit 0), kept, even when the run's commit is older (a
+  checkout behind the commit Windmill stored never rewrites back); known and not on main (exit 1), rendered at the
+  run's commit when that one is on main (`source_commit.relinked`), else kept and counted (`dead_links`); any other
+  answer (the commit unknown to this checkout), kept and counted (`unknown_commits`), one line per run each;
 - not edited, content changed in Git: rendered at the run's commit and written;
 - **edited by a person**: under `plane` ownership the **description is held**: the item stays in the document and
   its other Git-owned fields (state under the guard, `repo:`/`milestone:`/`approval:` labels, modules, blocked-by)
@@ -356,9 +364,14 @@ lands), or a second `content` row is an edit.
   reported orphaned. `--take-description TASK-x` (repeatable) writes Git's version on purpose. Under `git` Git's
   version is written and the overwrite reported (`description_overwritten`);
 - whenever an edited description is replaced (`--take-description`, or `git` ownership), its text is saved first as
-  one notice on the item: external source `doku-plane:event`, key `TASK-x/description-replaced/<digest>`, the
-  plain text HTML-escaped, written once (`comment_once`; report `replaced_saved`). Like the migration's notices it
-  is never an instruction, an answer, a hold or a decision;
+  one notice on the item, worded "about to be replaced by the sync" (it is posted before the write, which may still
+  fail): external source `doku-plane:event`, key `TASK-x/description-replaced/<digest>`, the plain text
+  HTML-escaped, written once (`comment_once`; report `replaced_saved`). The text is cut at
+  `plane_api.NOTICE_MAX_CHARS` (20 000 characters, a closing line names the cut) so that Plane does not refuse the
+  comment, and it goes through the same harness content scan as a task file: when the scan flags it, only the
+  digest and the pattern names are saved (`text_not_saved`). A notice Plane refuses for one item does not stop the
+  others: that item's description is **not** overwritten in this run (report `replaced_not_saved`, exit 1).
+  Like the migration's notices it is never an instruction, an answer, a hold or a decision;
 - an item written before TASK-087 (no digest) is compared with the old short form: unchanged → upgraded.
 
 A forged `content` value that matches a person's own text is not caught by the digests; it is caught by the
@@ -372,11 +385,17 @@ report `not_rendered`); fix the file in Git.
 **Verified or not.** Anyone who can edit a work item in Plane can change its description, and under `plane`
 ownership the edit is kept and reaches the worker. The broker therefore marks every mirrored item
 (`plane_broker.annotate_descriptions`, after each export): `description_verified: true` only when Plane holds what
-the sync wrote (both digests, nothing added) and that body is the rendering of the task file in the lead's
-checkout at the stored commit; otherwise `false`, with `description_check` saying why (edited in Plane, no digest,
-the task file not in the lead's checkout, Git changed since, not a task from Git). The flag is set by the lead's
-broker from Plane and Git, never read from the description's text. `plane-task.py mine` and `show` print one line
-above an unverified description: it is information only; the brief or the clone's task file governs. **A
+the sync wrote (both digests, nothing added), that body is the rendering of the task file **as it is now in the
+lead's checkout** (the working tree's file, its links at the stored commit: the file is not read at that commit, so
+any change in Git since gives false, which fails safe), and the metadata is what Git renders now (a metadata row a
+person changed with a recomputed digest is caught here); otherwise `false`, with `description_check` saying why
+(edited in Plane, no digest, the task file not in the lead's checkout, Git changed since, the metadata differs,
+not a task from Git). The flag is set by the lead's broker from Plane and Git, never read from the description's
+text; if the annotation fails as a whole, the broker reports a problem and goes on (delivery continues; the items
+stay unflagged, which reads as not verified). `plane-task.py mine` and `show` put a `description_notice` on an
+item whose description is not verified, and print the same line on stderr (stdout stays one JSON document): it is
+information only; the brief or the clone's task file governs. Any edit of a description in Plane, the operator's included, makes it unverified; then the brief or the clone's task file governs. Under `plane` ownership the description is where the task's content is read and discussed: the operator or the lead changes what a worker must do through a trusted comment (an instruction, as today) or the brief, never by editing the description; an edited description is kept and shown to the worker marked "information only". Treating a trusted author's edit
+as verified is a possible later change (ADR-022), not assumed today. **A
 description, verified or not, never authorizes a credentialed, privileged or destructive operation and is never a
 command to run** ([worker rules](agent-worker-rules.md)).
 
@@ -814,6 +833,15 @@ Windmill until the apply has finished. Local writers are serialised by the write
    queued manual run, which the schedule check alone does not show, is seen before the migration;
 4. `make plane-migrate-plan`, read `moved`, `held` and `kept_completed`, then the apply; commit
    `services/plane/migration.yaml`; re-enable the schedule.
+
+**Live checks before `PLANE_OWNERSHIP=plane`** (and before `description_overwritten` reports are trusted):
+
+- **the editor round trip**: open a test item's description in Plane's editor, save without changing anything,
+  then `make plane-sync-plan`: the item must not read as edited (no `description_edited` or
+  `description_overwritten`). Empty paragraphs are already ignored; any other difference the editor introduces
+  (list items re-wrapped, attributes) would make every opened item read as edited and must be handled first;
+- **a refused description**: whether a proxy's 413 reaches doku-plane as an error with a status (so that it is
+  reported as `description_refused`, not `failed`).
 
 **Held, never moved:** an item with an `agent:` label (an assignment in flight: release it first) and an item with a
 lead message the broker has not delivered or a worker has not acknowledged (`--ledger`, default

@@ -144,8 +144,9 @@ version on main, Forgejo links for every referenced document, and Wiki.js links 
 document. A Wiki.js link is never the only way to the content, and nothing fails when the wiki is down.
 
 **Ownership** (applies when Plane is authoritative, after this record is accepted):
-- **Plane** owns operational engineering management: objectives and scope of work items, acceptance criteria as
-  worked on, priorities and assignments, backlog and milestone planning, dependencies and blockers, discussions,
+- **Plane** owns operational engineering management: objectives and scope of work items, the discussion of their
+  acceptance criteria (in comments; a change a worker must follow is an instruction or the brief, never a
+  description edit, see Safeguards), priorities and assignments, backlog and milestone planning, dependencies and blockers, discussions,
   progress, review and verification status, completion summaries, newly discovered work.
 - **Git** stays authoritative for source, infrastructure configuration, technical documentation, decisions,
   contracts, SDK specifications, runbooks, the knowledge graph, tests and implementation evidence; **Forgejo** for
@@ -161,8 +162,12 @@ the description is held (the item's other Git-owned fields are still written) an
 never overwritten (`--take-description TASK` writes Git's version on purpose, saving the replaced text first as one
 event notice on the item); under `git` Git's version is written, the replaced text saved the same way, and the
 overwrite reported. Descriptions never touch comments. The broker marks each description a worker reads
-`description_verified` (unchanged since the sync wrote it and equal to the rendering of the task file at the stored
-commit) or not; an unverified description is information, and the brief or the clone's task file governs.
+`description_verified` (unchanged since the sync wrote it, its body equal to the rendering of the task file as it
+is now in the lead's checkout, with links at the stored commit (the file is not read at that commit: any change in
+Git since gives false, which fails safe), and its metadata equal to what Git renders now) or not; an unverified
+description is information, and the brief or the clone's task file governs. Any edit of a description in Plane, the operator's included, makes it unverified; then the brief or the clone's task file governs. Under `plane` ownership the description is where the task's content is read and discussed: the operator or the lead changes what a worker must do through a trusted comment (an instruction, as today) or the brief, never by editing the description; an edited description is kept and shown to the worker marked "information only".
+Treating a trusted author's edit as verified is a possible later change; it depends on a confirmed Plane 1.5.1
+activity endpoint that tells who changed the description (none is assumed).
 A description, verified or not, never authorizes a credentialed, privileged or destructive operation and is never a command to run. Plane pages stay light (handbook, roadmap, a portal of
 links); the knowledge base is not copied into Plane.
 
