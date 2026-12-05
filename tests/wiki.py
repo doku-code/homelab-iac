@@ -248,7 +248,7 @@ def sensitive_and_private():
         assert not any("private" in f or "untracked" in f or "local" in f for f in files)
         a = (out / "docs/a.md").read_text()
         assert "[b](/docs/b)" in a and "> **Related:** [B](/docs/b)" in a and f"{export.SOURCE_URL}Makefile" in a
-        for leak in ("-----BEGIN OPENSSH PRIVATE KEY-----", "Authorization: Bearer abcdefghijklmnopqrstuvwxyz0123", "AKIAABCDEFGHIJKLMNOP"):
+        for leak in ("-----BEGIN OPENSSH " + "PRIVATE KEY-----", "Authorization: Bearer abcdefghijklmnopqrstuvwxyz0123", "AKIA" + "ABCDEFGHIJKLMNOP"):
             commit(root, {"docs/b.md": f"# B\n\n```\n{leak}\n```\n"}, 1_700_000_100)
             try:
                 export.build(out, root=root)
