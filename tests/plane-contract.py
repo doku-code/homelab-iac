@@ -240,8 +240,10 @@ def test_projects_and_routing():
         assert detail["title"] == "copy of b" and detail["state"] and detail["priority"] == "none"
         assert "tasks/TASK-902-x.md" in detail["description"] and detail["external_id"] == "COPY-1"
         # Comments with an external id: once.
-        assert plane_api.comment_once(iac, b["id"], "<p>moved</p>", "homelab-iac/migration", "X/moved-from") == "created"
-        assert plane_api.comment_once(iac, b["id"], "<p>moved</p>", "homelab-iac/migration", "X/moved-from") == "exists"
+        key = plane_api.MOVED_FROM.format(task="TASK-902", frm="HOMEL-7")
+        assert plane_api.NOTICE_KEY.match(key) and not plane_api.MESSAGE_KEY.match(key)
+        assert plane_api.comment_once(iac, b["id"], "<p>moved</p>", plane_api.EVENT_SOURCE, key) == "created"
+        assert plane_api.comment_once(iac, b["id"], "<p>moved</p>", plane_api.EVENT_SOURCE, key) == "exists"
         # The retirement of an old copy: Cancelled, out of the sync's source; labels only added.
         before = set(plane_api.work_items(iac) and server.store.get_item(iac.project_id, b["id"]).get("labels") or [])
         plane_api.update_item(iac, b["id"], state="Cancelled", external_source="homelab-iac/tasks:moved")

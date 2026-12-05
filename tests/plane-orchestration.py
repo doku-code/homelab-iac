@@ -24,6 +24,7 @@ import sys
 import tempfile
 import time
 import types
+import weakref
 from pathlib import Path
 from unittest import mock
 
@@ -51,6 +52,7 @@ def load(name, path):
 
 ps = load("plane_sync", ROOT / "scripts/plane-sync.py")
 import plane_api  # noqa: E402
+import plane_projects  # noqa: E402
 
 
 class World:
@@ -547,11 +549,46 @@ def migration_world():
     w.config.write_text(yaml.safe_dump(config))
     w.env["PLANE_PROJECTS_CONFIG"] = str(w.config)
     w.mapping = w.tmp / "migration.yaml"
+    # Windmill as before the schedule is deployed: no schedule (404), an empty job queue
+    w.windmill = FakeWindmill()
+    w.env.update(WINDMILL_URL=w.windmill.url, WINDMILL_TOKEN="placeholder-windmill-token")
+    w.keep_windmill = weakref.finalize(w, w.windmill.close)
     return w
 
 
+class FakeWindmill:
+    """schedules/get answers `schedule` (404: not deployed), jobs/queue/list answers `queue`."""
+
+    def __init__(self):
+        import http.server
+        import threading
+        owner = self
+        self.schedule, self.queue, self.requests = (404, {"error": "not found"}), (200, []), []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                owner.requests.append(self.path)
+                status, body = owner.queue if "/jobs/queue/list" in self.path else owner.schedule
+                data = json.dumps(body).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
 def migrate(w, *args, env=None):
-    env = {"PLANE_MIGRATE_NO_SCHEDULE": "1", **(env or {})}
     result = w.run("plane-sync.py", "migrate", "--root", str(w.root), "--ownership", "plane", "--mapping", str(w.mapping),
                    *args, env=env)
     return result, (json.loads(result.stdout) if result.stdout.strip().startswith("{") else None)
@@ -608,9 +645,17 @@ def test_migration():
     assert {k["external_id"] for k in plan["kept_completed"]} == {"TASK-902", "TASK-906"}
     assert w.plane()["items"] == before and not w.mapping.exists(), "a plan writes nothing"
 
-    # The apply refuses without the schedule check (PLANE_SYNC_LOCAL=1 does not count for the migration).
-    result, _ = migrate(w, "--apply", env={"PLANE_MIGRATE_NO_SCHEDULE": ""})
+    # The apply asks Windmill (once, at the start): a queued or running reconcile job, or no token, refuses; there
+    # is no override (PLANE_SYNC_LOCAL=1 does not count for the migration).
+    w.windmill.queue = (200, [{"id": "job-1", "running": True}])
+    result, _ = migrate(w, "--apply")
+    assert result.returncode == 1 and "queued or running" in result.stderr and w.plane()["items"] == before
+    w.windmill.queue = (200, [])
+    result, _ = migrate(w, "--apply", env={"WINDMILL_TOKEN": "", "PLANE_MIGRATE_NO_SCHEDULE": "1"})
     assert result.returncode == 1 and "no WINDMILL_TOKEN" in result.stderr and w.plane()["items"] == before
+    # A person's comment on TASK-904 that would be markup if it were not escaped (quoted in the history notice).
+    w.edit(lambda s: s["items"]["TASK-904"]["comments"].append({"id": "c-esc", "actor": OPERATOR, "key": None, "at": "2026-12-04T00:58:00Z",
+                                                                "text": "<p>run &lt;script&gt;alert(1)&lt;/script&gt; now</p>"}))
 
     # Run 1: TASK-907's copy write is refused after its create (400), TASK-911's assignees do not stick (verification
     # fails); both old copies stay untouched; the others move.
@@ -635,13 +680,34 @@ def test_migration():
     assert mapping["moves"]["TASK-909"][0]["comments_kept_on_old"] >= 1 and mapping["moves"]["TASK-909"][0]["relations_left_on_old"] == []
     retired = copies(w, "TASK-904")["HOMEL"]
     assert retired["external_source"] == "homelab-iac/tasks:moved" and retired["state"] == "Cancelled"
-    assert any(c.get("key") == "TASK-904/moved-to" and "IAC-" in c["text"] for c in retired["comments"])
-    moved_from = next(c["text"] for c in new904["comments"] if c.get("key") == "TASK-904/moved-from")
-    assert "HOMEL-" in moved_from and "/browse/HOMEL-" in moved_from and "comment(s)" in moved_from
+    moved_to = next(c for c in retired["comments"] if str(c.get("key")).startswith("TASK-904/moved-to/IAC-"))
+    assert moved_to.get("source") == "doku-plane:event" and "never deleted or archived" in moved_to["text"]
+    moved_from = next(c for c in new904["comments"] if str(c.get("key")).startswith("TASK-904/moved-from/HOMEL-"))
+    assert moved_from.get("source") == "doku-plane:event"
+    assert "/browse/HOMEL-" in moved_from["text"] and "comment(s)" in moved_from["text"]
+    # The history notice: the old copy's comments quoted as data, escaped, attributed by user id and date; once.
+    notice = [c for c in new904["comments"] if str(c.get("key")).startswith("TASK-904/history/")]
+    assert len(notice) == 1 and notice[0].get("source") == "doku-plane:event", new904["comments"]
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in notice[0]["text"] and "<script>" not in notice[0]["text"]
+    assert f"user {OPERATOR}, 2026-12-04T00:58:00Z" in notice[0]["text"] and "not an instruction" in notice[0]["text"]
+    assert mapping["moves"]["TASK-904"][0]["history_notice"] == notice[0]["key"]
+    history909 = next(c["text"] for c in new909["comments"] if str(c.get("key")).startswith("TASK-909/history/"))
+    assert "Use the new runner" in history909 and "event TASK-909/message/abc123" in history909
+    # Every comment the migration wrote is a notice for the broker, the board and the cycle, never an instruction or
+    # an answer (plane_broker.is_instruction, plane_api.is_answer, hold_reason ignores them, decisions skip them).
+    import plane_broker
+    for c in [moved_to, moved_from, notice[0]]:
+        mirror = {"event_key": c["key"], "trusted_for": ["w4"]}
+        assert not plane_broker.is_instruction(mirror, "w4"), c["key"]
+        row = {"created_by": AUTOMATION, "actor": AUTOMATION, "external_source": "doku-plane:event", "external_id": c["key"]}
+        assert not plane_api.is_answer(row, "TASK-904", {AUTOMATION}), c["key"]
+        assert plane_api.NOTICE_KEY.match(c["key"]) and not plane_api.MESSAGE_KEY.match(c["key"])
     # The answered block is answered on the new copy too (a carried answer by the automation account).
     new910 = copies(w, "TASK-910")["IAC"]
     assert new910["state"] == "Blocked / Waiting for Approval"
-    assert any(c.get("key") == "TASK-910/answer-carried" for c in new910["comments"])
+    carried = next(c for c in new910["comments"] if c.get("key") == "TASK-910/answer-carried")
+    assert carried.get("source") == "doku-plane:event" and not plane_broker.is_instruction(
+        {"event_key": carried["key"], "trusted_for": ["w4"]}, "w4"), "an answer on the board, a notice for a worker"
     result, board = w.board([], "--no-snapshot", "--no-broker")
     assert "TASK-910" in [u["task"] for u in board["unblocked"] if u["why"] == "answered"], board["unblocked"]
 
@@ -664,11 +730,31 @@ def test_migration():
     assert len(copies(w, "TASK-911")) == 2 and copies(w, "TASK-911")["IAC"]["assignees"] == ["aaaaaaaa-0000-4000-8000-000000000002"]
     new907 = copies(w, "TASK-907")["IAC"]
     assert (new907["priority"], new907["state"]) == ("urgent", "Backlog"), "a person's decisions travel with the item"
-    # TASK-905 stays in the program project; its blocked_by the old TASK-907 now also names the new copy.
+    # TASK-905 stays in the program project; its blocked_by the old TASK-907 now also names the new copy, and the
+    # relation to the old copy (which the public API cannot remove) is listed for the lead.
     assert {"kind": "blocking", "item": copies(w, "TASK-905")["HOMEL"]["id"]} in mapping["moves"]["TASK-907"][0]["relations_copied"]
+    ref905 = f"HOMEL-{copies(w, 'TASK-905')['HOMEL']['sequence_id']}"
+    ref902 = f"HOMEL-{copies(w, 'TASK-902')['HOMEL']['sequence_id']}"
+    assert mapping["moves"]["TASK-907"][0]["relations_pointing_to_old"] == [
+        {"kind": "blocked_by", "item": ref902}, {"kind": "blocking", "item": ref905}], mapping["moves"]["TASK-907"][0]
+    assert mapping["moves"]["TASK-909"][0]["relations_pointing_to_old"] == [], "TASK-904 moved too: its old copy is retired"
     homel = {i["id"]: i for i in w.plane()["items"].values()}
     assert new907["id"] in homel[copies(w, "TASK-905")["HOMEL"]["id"]]["relations"]["blocked_by"] or \
         copies(w, "TASK-905")["HOMEL"]["id"] in new907.get("relations", {}).get("blocking", [])
+
+    result, board = w.board([], "--no-snapshot", "--no-broker", "--cycle", "--since", "2026-01-01T00:00:00Z")
+    assert not [d for d in board["cycle"]["decisions"] if d["task"] in ("TASK-904", "TASK-909", "TASK-910")], \
+        "the migration's notices are never a decision"
+
+    # A move recorded but whose old copy was deleted in Plane: reported, the migration goes on.
+    real = w.mapping.read_text()
+    broken = yaml.safe_load(real)
+    broken["moves"]["TASK-999"] = [{"from": "HOMEL-99", "from_id": "i-gone", "to": "IAC-99", "to_id": "i-gone-too",
+                                    "at": "2026-12-05T00:00:00Z", "retired": False}]
+    w.mapping.write_text(yaml.safe_dump(broken))
+    result, plan = migrate(w)
+    assert result.returncode == 0 and "not readable" in {r["task"]: r["status"] for r in plan["retirements"]}["TASK-999"]
+    w.mapping.write_text(real)
 
     # Released, TASK-908 moves; then nothing is left and a rerun changes nothing.
     w.edit(lambda s: s["items"]["TASK-908"].update(labels=[lb for lb in s["items"]["TASK-908"]["labels"] if lb != "agent:w8"]))
@@ -705,8 +791,25 @@ def test_migration():
         "TASK-904", "TASK-907", "TASK-908", "TASK-909", "TASK-910", "TASK-911"}, result.stderr
     assert len(w.plane()["items"]) == count and not [op for op in report["operations"] if op["op"] == "create"]
     firsts = yaml.safe_load(w.mapping.read_text())["moves"]
+    # While in IAC, TASK-911 changed hands; its retired HOMEL copy still carries the old assignee and a stale label.
+    def drift(store):
+        for key, item in store["items"].items():
+            if item.get("external_id", key.split("@")[0]) == "TASK-911" or key.startswith("TASK-911"):
+                if item["project"] == "IAC":
+                    item["assignees"] = ["aaaaaaaa-0000-4000-8000-000000000003"]
+                else:
+                    item["labels"] = item["labels"] + ["stale-label"]
+    w.edit(drift)
+    result, plan = migrate(w)
+    assert plan["held"] == [], "the migration's own notices never hold an item"
     result, back = migrate(w, "--apply")
     assert result.returncode == 0, result.stderr
+    home911 = copies(w, "TASK-911")["HOMEL"]
+    assert home911["assignees"] == ["aaaaaaaa-0000-4000-8000-000000000003"] and "stale-label" not in home911["labels"], \
+        "a reactivated copy takes exactly the leaving copy's labels and assignees"
+    ids = ps.id_map(yaml.safe_load(w.mapping.read_text()))
+    home904, iac904 = copies(w, "TASK-904")["HOMEL"]["id"], copies(w, "TASK-904")["IAC"]["id"]
+    assert ids[iac904] == home904 and home904 not in ids, "after a round trip the live id is the last move's target"
     assert {m["task"]: m["reenter"] for m in back["moves"]}["TASK-904"] == firsts["TASK-904"][0]["from"]
     assert len(w.plane()["items"]) == count, "no item created: the retired copies are reactivated"
     moves = yaml.safe_load(w.mapping.read_text())["moves"]
@@ -801,18 +904,90 @@ def test_missing_project():
     assert "agent:w4" in w.item("TASK-904")["labels"] and w.item("TASK-904")["project"] == "HOMEL"
     os.environ.update(FAKE_PLANE_STORE=str(w.store), PLANE_API_KEY=PLACEHOLDER)
     session = plane_api.connect("u", "w", "HOMEL")
-    assert plane_api.locate(session, ps.SOURCE, "TASK-904", ["IAC", "HOMEL"]).project == "HOMEL"
-    assert plane_api.existing(session, ["IAC", "HOMEL", "TOFU"]) == ["HOMEL"]
+    config = plane_projects.load()
+    assert plane_api.locate(session, ps.SOURCE, "TASK-904", ["IAC", "HOMEL"], config).project == "HOMEL"
+    assert plane_api.existing(session, ["IAC", "HOMEL", "TOFU"], config) == ["HOMEL"]
     policy = {"workers": {"w4": {"assignment": {"project": "IAC", "external_source": ps.SOURCE, "external_id": "TASK-904"},
                                  "projects": ["IAC", "TOFU"]},
                           "w9": {"assignment": {"project": "IAC", "external_source": ps.SOURCE, "external_id": "TASK-999"},
                                  "projects": ["IAC"]}},
               "mirror_projects": ["HOMEL", "IAC", "TOFU"]}
-    missing = plane_broker.restrict_projects(session, policy)
-    plane_broker.locate_assignments(session, policy, {"w4": {"projects": ["IAC", "HOMEL"]}, "w9": {"projects": ["IAC", "HOMEL"]}}, "HOMEL")
+    missing = plane_broker.restrict_projects(session, policy, config)
+    plane_broker.locate_assignments(session, policy, {"w4": {"projects": ["IAC", "HOMEL"]}, "w9": {"projects": ["IAC", "HOMEL"]}}, config)
     assert missing == ["IAC", "TOFU"] and policy["mirror_projects"] == ["HOMEL"]
     assert policy["workers"]["w4"]["projects"] == [] and policy["workers"]["w4"]["assignment"]["project"] == "HOMEL"
     assert policy["workers"]["w9"]["assignment"]["project"] == "HOMEL", "found nowhere, its project missing: the program project"
+
+
+def test_foreign_project_everywhere():
+    """One ownership rule (plane_projects.owned) for every reader and writer: a project with a configured
+    identifier that the automation account did not create is skipped by locate, the events, the broker's policy and
+    the board, even when it holds an item with the sync's external source and id."""
+    import plane_broker
+
+    w = world()
+    config = plane_projects.load()
+
+    def foreign(store):
+        store["foreign_projects"] = ["IAC"]
+        # a person's item in the foreign project with the sync's identity (copied by hand, say)
+        store["items"]["TASK-904@IAC"] = {**copy.deepcopy(store["items"]["TASK-904"]), "id": "i-foreign-904", "project": "IAC"}
+    w.edit(foreign)
+    os.environ.update(FAKE_PLANE_STORE=str(w.store), PLANE_API_KEY=PLACEHOLDER)
+    session = plane_api.connect("u", "w", "HOMEL")
+    assert set(plane_api.owned_projects(session, config)) == set(config["projects"]) - {"IAC"} & set(w.plane()["projects"])
+    assert plane_api.existing(session, ["IAC", "HOMEL"], config) == ["HOMEL"]
+    found = plane_api.locate(session, ps.SOURCE, "TASK-904", ["IAC", "HOMEL"], config)
+    assert found is None or found.project != "IAC", "the foreign project is never searched"
+    policy = {"workers": {"w4": {"assignment": {"project": "IAC", "external_source": ps.SOURCE, "external_id": "TASK-904"},
+                                 "projects": ["IAC", "HOMEL"]}},
+              "mirror_projects": ["HOMEL", "IAC"]}
+    assert "IAC" in plane_broker.restrict_projects(session, policy, config) and policy["mirror_projects"] == ["HOMEL"]
+    plane_broker.locate_assignments(session, policy, {"w4": {"projects": ["IAC", "HOMEL"]}}, config)
+    assert policy["workers"]["w4"]["assignment"]["project"] == "HOMEL" and policy["workers"]["w4"]["projects"] == ["HOMEL"]
+    result, board = w.board([], "--no-snapshot", "--no-broker")
+    assert {"kind": "missing_project", "project": "IAC"}.items() <= next(
+        n for n in board["notes"] if n.get("project") == "IAC").items(), board["notes"]
+    before, original = w.item("TASK-904@IAC"), w.item("TASK-904")
+    assert original["project"] == "IAC"
+    result, out = w.event("assign", "TASK-904", "--agent", "w4")
+    assert w.item("TASK-904@IAC") == before and w.item("TASK-904") == original, \
+        "an event never writes into a project that is not ours"
+    assert out["status"] != "applied", out
+
+
+def test_migration_relation_loss():
+    """A relation of the old copy that cannot be copied stops that item's retirement: the move is recorded
+    (retired: false, the relation listed), the old copy stays live; a rerun copies it and retires. With
+    --allow-relation-loss TASK the old copy is retired all the same, the lost relations listed."""
+    w = migration_world()
+
+    def related(store):
+        items = store["items"]
+        items["TASK-909"].setdefault("relations", {})["relates_to"] = [items["TASK-904"]["id"]]
+        items["TASK-911"].setdefault("relations", {})["relates_to"] = [items["TASK-910"]["id"]]
+        store["fail_calls"] = [{"prefix": "create_relation i-IAC", "status": 400, "times": 100}]
+    w.edit(related)
+    result, run1 = migrate(w, "--apply", "--allow-undelivered", "TASK-909", "--allow-relation-loss", "TASK-911")
+    assert result.returncode == 1, result.stderr
+    status = {m["task"]: m["status"] for m in run1["moves"]}
+    assert "relation(s) not copied" in status["TASK-904"] and "--allow-relation-loss TASK-904" in status["TASK-904"], status
+    assert status["TASK-911"] == "moved", "the override: retired although a relation is lost"
+    mapping = yaml.safe_load(w.mapping.read_text())
+    entry = mapping["moves"]["TASK-904"][0]
+    assert entry["retired"] is False and entry["relations_left_on_old"] and entry["relations_left_on_old"][0]["kind"] == "relates_to"
+    assert copies(w, "TASK-904")["HOMEL"]["external_source"] == "homelab-iac/tasks", "the old copy stays live"
+    assert copies(w, "TASK-904")["HOMEL"]["state"] != "Cancelled"
+    lost = mapping["moves"]["TASK-911"][0]
+    assert lost["retired"] is True and lost["relations_left_on_old"], "listed in the mapping"
+    # Plane accepts relations again: the rerun completes the same move (one entry, no third item).
+    w.edit(lambda s: s.update(fail_calls=[]))
+    result, run2 = migrate(w, "--apply", "--allow-undelivered", "TASK-909")
+    assert result.returncode == 0, result.stderr
+    mapping = yaml.safe_load(w.mapping.read_text())
+    entry = mapping["moves"]["TASK-904"]
+    assert len(entry) == 1 and entry[0]["retired"] is True and entry[0]["relations_left_on_old"] == []
+    assert len(copies(w, "TASK-904")) == 2 and copies(w, "TASK-904")["HOMEL"]["external_source"] == "homelab-iac/tasks:moved"
 
 
 def test_cycle():
@@ -1081,7 +1256,8 @@ def test_windmill():
 
 
 def main():
-    tests = (test_adapter, test_reconcile, test_projects_and_members, test_project_conflict, test_missing_project, test_migration, test_events, test_queue, test_board,
+    tests = (test_adapter, test_reconcile, test_projects_and_members, test_project_conflict, test_missing_project, test_foreign_project_everywhere,
+                 test_migration, test_migration_relation_loss, test_events, test_queue, test_board,
              test_cycle, test_agent_worker, test_windmill)
     for test in tests:
         if len(sys.argv) < 2 or test.__name__ in sys.argv[1:]:

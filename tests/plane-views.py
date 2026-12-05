@@ -186,9 +186,11 @@ SIGN_IN = "correct horse"  # the sign-in the fake accepts (a test value)
 class FakeWeb:
     def __init__(self, version="1.5.1"):
         self.version, self.accepted = version, SIGN_IN
-        self.projects = {"HOMEL": "p-homel", "IAC": "p-iac"}
-        self.views = {"views/": [], "projects/p-homel/views/": [], "projects/p-iac/views/": []}
-        self.pages = {"projects/p-homel/pages/": [], "projects/p-iac/pages/": []}
+        # identifier → (id, name, created_by): TOFU has a configured identifier but a person created it (not ours)
+        self.projects = {"HOMEL": ("p-homel", "Program", PERSON), "IAC": ("p-iac", "homelab-iac", ME),
+                         "TOFU": ("p-tofu", "Tofu demo", PERSON)}
+        self.views = {"views/": [], "projects/p-homel/views/": [], "projects/p-iac/views/": [], "projects/p-tofu/views/": []}
+        self.pages = {"projects/p-homel/pages/": [], "projects/p-iac/pages/": [], "projects/p-tofu/pages/": []}
         self.log: list[tuple[str, str]] = []
         self.seq = 0
 
@@ -237,7 +239,8 @@ class FakeWeb:
                     return self.reply(200, {"id": ME})
                 rest = path.removeprefix("/api/workspaces/homelab-iac/")
                 if rest == "projects/":
-                    return self.reply(200, [{"id": pid, "identifier": ident} for ident, pid in fake.projects.items()])
+                    return self.reply(200, [{"id": pid, "identifier": ident, "name": name, "created_by": by}
+                                            for ident, (pid, name, by) in fake.projects.items()])
                 found = re.fullmatch(r"projects/(p-[a-z]+)/(states|issue-labels)/", rest)
                 if found:
                     if found.group(2) == "states":
@@ -353,6 +356,9 @@ def test_web_views():
         assert dep["display_filters"]["order_by"] == "priority"
         ws_p0 = next(v for v in fake.views["views/"] if v["name"] == "P0 infrastructure")
         assert {"label_id__in": ["p-homel-infra", "p-iac-infra"]} in ws_p0["rich_filters"]["and"], "a workspace view spans projects"
+        assert fake.views["projects/p-tofu/views/"] == [] and not [p for _, p in fake.log if "p-tofu" in p], \
+            "a project with a configured identifier that is not ours is never read or written (plane_projects.owned)"
+        assert "TOFU" not in {a["project"] for a in applied["actions"]}
         result, again = web(url, "views", "--apply")
         assert {a["status"] for a in again["actions"]} == {"unchanged", "foreign"}
         # A changed definition is an update of our view only.
@@ -391,6 +397,7 @@ def test_web_pages():
             assert result.returncode == 0 and len(homel) == 6
             assert all("Git is authoritative" in p["description_html"] for p in homel)
             assert fake.pages["projects/p-iac/pages/"][0]["description_html"] == "<p>my notes</p>", "a person's page is left alone"
+            assert fake.pages["projects/p-tofu/pages/"] == [] and status[("TOFU", "overview")] == "skipped", "not ours"
             result, again = web(url, "pages", "--pages", str(out), "--apply")
             assert {a["status"] for a in again["actions"]} == {"unchanged", "foreign", "skipped"}
             # A newer generation: only the changed page is updated, through the description endpoint.
@@ -424,7 +431,8 @@ def test_wiring():
                    "plane-pages", "plane-pages-plan", "plane-pages-apply", "plane-migrate-plan", "plane-migrate-apply"):
         assert re.search(rf"^{target}:", makefile, re.M), target
     assert "PLANE_VIEWS_APPROVED" in makefile and "PLANE_PAGES_APPROVED" in makefile and "PLANE_MIGRATE_APPROVED" in makefile
-    assert "$(if $(filter 1,$(PLANE_MIGRATE_NO_SCHEDULE)),,/windmill),migrate" in makefile, "the migration asks Windmill"
+    assert "$(call PLANE_SYNC_RUN,--apply,/plane /windmill,migrate," in makefile and "PLANE_MIGRATE_NO_SCHEDULE" not in makefile, \
+        "the migration always asks Windmill: no override"
     assert "$(foreach page,$(PLANE_PAGES_ONLY),--only $(page)) $(if $(filter yes,$(PLANE_PAGES_UPDATE)),--update)" in makefile
     assert makefile.count("$(PLANE_WEB_PAGES_FLAGS)") == 2, "plan and apply see the same pages"
     assert "tests/plane-views.py" in (ROOT / ".forgejo/workflows/validate.yml").read_text()

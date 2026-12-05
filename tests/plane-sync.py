@@ -358,10 +358,10 @@ def test_schedule_check():
         assert "no WINDMILL_TOKEN" in refusal(WINDMILL_TOKEN="")
         assert "cannot be asked" in refusal(WINDMILL_URL="http://127.0.0.1:9")
 
-        # The migration: stricter. PLANE_SYNC_LOCAL=1 does not apply; the schedule disabled or absent AND no queued
-        # or running job of the reconciliation; PLANE_MIGRATE_NO_SCHEDULE=1 only while no schedule is deployed.
+        # The migration: stricter. PLANE_SYNC_LOCAL=1 does not apply and there is no override: the schedule disabled
+        # or absent (404, not deployed) AND no queued or running job of the reconciliation, asked once at the start.
         def migrate(**env):
-            values = {"PLANE_SYNC_RUNNER": "", "PLANE_SYNC_LOCAL": "", "PLANE_MIGRATE_NO_SCHEDULE": "", **base, **env}
+            values = {"PLANE_SYNC_RUNNER": "", "PLANE_SYNC_LOCAL": "", **base, **env}
             with mock.patch.dict(os.environ, values):
                 return ps.migrate_refusal()
 
@@ -369,7 +369,8 @@ def test_schedule_check():
         assert migrate() is None
         assert windmill.requests[-1][0] == "/api/w/homelab/jobs/queue/list?script_path_exact=f/plane/reconcile"
         windmill.answer = (404, {"error": "not found"})
-        assert migrate() is None, "no schedule deployed: nothing schedules the reconciliation"
+        assert migrate() is None, "no schedule deployed: nothing schedules the reconciliation; the queue is still asked"
+        assert windmill.requests[-1][0].startswith("/api/w/homelab/jobs/queue/list")
         windmill.queue = (200, [{"id": "j1", "running": True}])
         assert "queued or running" in migrate(), "a job of the reconciliation may have read the boards already"
         windmill.queue = (200, [])
@@ -377,9 +378,8 @@ def test_schedule_check():
         assert "not disabled" in migrate() and "not disabled" in migrate(PLANE_SYNC_LOCAL="1"), "the local override does not apply"
         windmill.answer = (500, {})
         assert "cannot be asked" in migrate()
-        assert "no WINDMILL_TOKEN" in migrate(WINDMILL_TOKEN="") and "PLANE_MIGRATE_NO_SCHEDULE=1" in migrate(WINDMILL_TOKEN="")
-        calls = len(windmill.requests)
-        assert migrate(PLANE_MIGRATE_NO_SCHEDULE="1") is None and len(windmill.requests) == calls
+        assert "no WINDMILL_TOKEN" in migrate(WINDMILL_TOKEN="")
+        assert "no WINDMILL_TOKEN" in migrate(WINDMILL_TOKEN="", PLANE_MIGRATE_NO_SCHEDULE="1"), "no override any more"
         assert migrate(PLANE_SYNC_RUNNER="windmill") == "the migration never runs as the scheduled job"
         windmill.queue = (200, {"not": "a list"})
         windmill.answer = (200, DISABLED)
