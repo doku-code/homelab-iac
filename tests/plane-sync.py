@@ -148,8 +148,9 @@ def test_fixture():
     assert full["labels"] == ["milestone:M017", "milestone:M018", "repo:doku-example-sdk", "repo:homelab-iac", "workstream/Automation SDK"]
     assert full["modules"] == ["M017 Engineering infrastructure", "M018 Automation SDK foundation"], "milestone + related_milestones"
     assert full["blocked_by"] == ["TASK-902"], "only published ids; TASK-800 (no program) and TASK-999 (absent) dropped"
-    assert list(full["metadata"]) == list(ps.METADATA_KEYS) and "workspace" not in full["metadata"]
-    assert full["description"].endswith("(https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-901-every-field.md)")
+    assert list(full["metadata"]) == list(ps.METADATA_KEYS) + ["source", "content"] and "workspace" not in full["metadata"]
+    assert "[tasks/TASK-901-every-field.md](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-901-every-field.md)" \
+        in full["description"], "the task file is linked (test_content covers the rest of the content)"
     assert not any(lb.startswith("stage:") for i in items.values() for lb in i["labels"]), "the stage: namespace is retired"
     assert [i["external_id"] for i in items.values() if i["done_backed"]] == ["TASK-902"]
     assert items["TASK-906"]["blocked_by"] == [], "a task never blocks itself"
@@ -183,6 +184,68 @@ def test_fixture():
                                 text=True, env={**os.environ, "PLANE_SYNC_HARNESS": "false"})
         assert result.returncode == 0 and "harness check NOT clean" in result.stderr
         assert not any(i["done_backed"] for i in json.loads(result.stdout)["items"])
+
+
+def test_content():
+    """TASK-087: the whole task in the description, as Markdown doku-plane renders (headings, lists, code, links);
+    tables, task lists, nested lists and relative links rewritten; template residue left out; HTML stays text; the
+    source link carries the commit; a file the harness content scan flags is not rendered; deterministic."""
+    import shutil
+    import tempfile
+
+    import plane_content
+    import plane_projects
+    from doku_plane import markdown
+
+    fake = (ROOT / "tests/fixtures/fake-doku-plane/doku_plane/markdown.py").read_text().split("\n", 2)[2]
+    installed = Path(markdown.__file__).read_text()
+    assert fake == installed, "the fake renders with the release's markdown.py, unchanged"
+    document, errors = ps.build(FIXTURE, harness_clean=True)
+    assert errors == []
+    item = next(i for i in document["items"] if i["external_id"] == "TASK-904")
+    html = markdown.to_html(item["description"])
+    for wanted in ("<h2>Goal</h2>", "<h2>Acceptance criteria</h2>", "☐ First criterion, open", "☑ Second criterion, met",
+                   "↳ ☐ a nested criterion", "<strong>Test file</strong>: tests/plane-sync.py",
+                   "<pre><code>make plane-sync-check   # &lt;b&gt;not bold&lt;/b&gt;</code></pre>",
+                   "&lt;script&gt;alert(", "src/branch/main/docs/decisions/ADR-900-fixture.md#context",
+                   "https://wiki.doku-lab.net/docs/decisions/adr-900-fixture", "https://example.invalid/page",
+                   "https://wiki.doku-lab.net/tasks/task-904-not-started", "<em>Not completed.</em>"):
+        assert wanted in html, wanted
+    for unwanted in ("<script", "Task template comment", "Relevant documents, prior decisions", "<h2>Context</h2>",
+                     "<h2>Evidence</h2>", "not run", "<h1>"):
+        assert unwanted not in html, unwanted
+    assert item["metadata"]["source"] == "tasks/TASK-904-not-started.md @ main"
+    assert item["metadata"]["content"] == ps.content_digest(item["description"])
+    first = next(i for i in document["items"] if i["external_id"] == "TASK-901")["description"]
+    assert "TASK-999 (no document with this id)" in first, "a missing reference is named, never a failure"
+    assert ps.render(ps.build(FIXTURE, harness_clean=True)[0]) == ps.render(document), "deterministic"
+    # At a commit: the source link is a permalink, the current version on main beside it.
+    sha = "0123456789abcdef0123456789abcdef01234567"
+    at = next(i for i in ps.build(FIXTURE, harness_clean=True, commit=sha)[0]["items"] if i["external_id"] == "TASK-904")
+    assert f"src/commit/{sha}/tasks/TASK-904-not-started.md" in at["description"] and "current version on main" in at["description"]
+    assert f"src/commit/{sha}/docs/decisions/ADR-900-fixture.md" in at["description"]
+    assert at["metadata"]["source"].endswith(f"@ {sha}") and at["metadata"]["content"] != item["metadata"]["content"]
+    try:
+        ps.source_commit(FIXTURE, "main")
+        raise AssertionError("a commit is 40 hex digits")
+    except ps.MappingError:
+        pass
+    assert ps.source_commit(FIXTURE) is None, "no Git checkout: the links point at main"
+    # The harness content scan runs first: a flagged file is not rendered (line numbers and pattern names only).
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory) / "repo"
+        shutil.copytree(FIXTURE, root)
+        path = root / "tasks/TASK-904-not-started.md"
+        value = "AK" + "IA" + "QWERTYUIOPASDFGH"  # an access-key shape, assembled here so no file carries it
+        path.write_text(path.read_text() + f"\nkey {value}\n")
+        flagged = next(i for i in ps.build(root, harness_clean=True)[0]["items"] if i["external_id"] == "TASK-904")
+        assert plane_content.NOT_RENDERED in flagged["description"] and value not in flagged["description"]
+        assert "AWS access key" in flagged["description"] and "Render the whole task" not in flagged["description"]
+    # The configuration of the links: https base URLs only.
+    config = plane_projects.load()
+    assert config["content"] == {"forgejo": "https://git.doku-lab.net/Homelab/homelab-iac", "wiki": "https://wiki.doku-lab.net"}
+    assert plane_projects.problems({**config, "content": {"wiki": "http://wiki.doku-lab.net"}})
+    assert plane_projects.problems({**config, "content": {"other": "https://x.example"}})
 
 
 def test_real_tasks():
@@ -623,7 +686,7 @@ def test_routing():
 
 
 def main():
-    for test in (test_package_pin, test_targets_and_policy, test_state_table, test_fixture, test_real_tasks, test_errors,
+    for test in (test_package_pin, test_targets_and_policy, test_state_table, test_fixture, test_content, test_real_tasks, test_errors,
                  test_routing, test_schedule_check, test_make_targets, test_ci):
         test()
     document = ps.build(ROOT, harness_clean=True)[0]

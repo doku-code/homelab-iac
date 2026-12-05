@@ -245,6 +245,75 @@ def test_reconcile():
     assert result.returncode == 2
 
 
+def test_descriptions():
+    """TASK-087: the whole task in the description, idempotent (a digest with the item; a commit that changes no
+    content writes nothing), a person's edit held under plane ownership and overwritten (reported) under git, a
+    legacy short description upgraded, comments untouched."""
+    w = world()
+    sha_a, sha_b = "a" * 40, "b" * 40
+
+    def updates(report):
+        return {op["external_id"]: op["fields"] for op in report["operations"] if op["op"] == "update"}
+
+    html = w.item("TASK-904")["description"]
+    assert "## Acceptance criteria" in html and "☑ Second criterion, met" in html
+    meta = dict(w.item("TASK-904")["metadata"])
+    assert meta["source"] == "tasks/TASK-904-not-started.md @ main" and meta["content"].startswith("sha256:")
+    result, report = w.sync()
+    assert result.returncode == 0 and updates(report) == {}, report["operations"]
+    assert {d["status"] for d in report["descriptions"]} == {"unchanged"}, report["descriptions"]
+    # A new commit that changes no task content: nothing written (the item keeps the commit it was rendered at).
+    result, report = w.sync("--source-commit", sha_a, "--apply")
+    assert result.returncode == 0 and updates(report) == {}, report["operations"]
+    assert dict(w.item("TASK-904")["metadata"])["source"].endswith("@ main")
+    # Changed content in Git: rendered at the current commit and written; comments stay.
+    w.edit(lambda s: s["items"]["TASK-904"]["comments"].append({"id": "c-person", "text": "keep me", "author": "u-op"}))
+    path = next((w.root / "tasks").glob("TASK-904-*.md"))
+    path.write_text(path.read_text().replace("- [ ] First criterion, open", "- [x] First criterion, met now"))
+    result, report = w.sync("--source-commit", sha_a, "--apply")
+    assert result.returncode == 0 and set(updates(report)) == {"TASK-904"}, report["operations"]
+    item = w.item("TASK-904")
+    assert "☑ First criterion, met now" in item["description"] and f"src/commit/{sha_a}/tasks/TASK-904" in item["description"]
+    assert dict(item["metadata"])["source"].endswith(f"@ {sha_a}")
+    assert [c["text"] for c in item["comments"]] == ["keep me"], "a description write never touches comments"
+    result, report = w.sync("--source-commit", sha_b, "--apply")
+    assert updates(report) == {} and dict(w.item("TASK-904")["metadata"])["source"].endswith(f"@ {sha_a}"), "no rewrite for links"
+    # A person edits the description in Plane.
+    edited = "<p>The operator's own words</p>"
+    w.edit(lambda s: s["items"]["TASK-907"].update(description_html=edited, priority="low"))
+    path = next((w.root / "tasks").glob("TASK-907-*.md"))
+    path.write_text(path.read_text() + "\n## Goal\n\nA new goal from Git.\n")
+    # plane ownership: held whole (no write at all for this item), reported; never overwritten.
+    result, report = w.sync("--ownership", "plane", "--source-commit", sha_b, "--apply")
+    assert result.returncode == 0, result.stderr
+    assert "TASK-907" not in updates(report) and w.item("TASK-907")["description_html"] == edited
+    assert [(d["kind"], d["external_id"]) for d in report["drift"] if d["kind"].startswith("description")] == \
+        [("description_edited", "TASK-907")]
+    assert {"external_id": "TASK-907", "status": "held: edited in Plane", "project": "IAC"} in report["descriptions"]
+    result, report = w.sync("--ownership", "plane", "--source-commit", sha_b, "--apply")
+    assert "TASK-907" not in updates(report) and w.item("TASK-907")["description_html"] == edited, "still held"
+    # The lead takes Git's version explicitly.
+    result, report = w.sync("--ownership", "plane", "--source-commit", sha_b, "--take-description", "TASK-907", "--apply")
+    assert result.returncode == 0 and "A new goal from Git." in w.item("TASK-907")["description"]
+    assert w.item("TASK-907").get("description_html") is None
+    # git ownership: Git's version is written and the overwrite reported.
+    w.edit(lambda s: s["items"]["TASK-907"].update(description_html=edited))
+    result, report = w.sync("--source-commit", sha_b, "--apply")
+    assert result.returncode == 0 and w.item("TASK-907").get("description_html") is None
+    assert ("description_overwritten", "TASK-907") in {(d["kind"], d["external_id"]) for d in report["drift"]}
+    # A description written before TASK-087 (the summary and the task-file link, no digest) is not an edit.
+    def old(store):
+        item = store["items"]["TASK-905"]
+        rel = "tasks/TASK-905-planned.md"  # the fixture's summary is empty
+        item["description"] = f"Task file: [{rel}]({ps.TASK_URL}{rel})"
+        item["metadata"] = [[k, v] for k, v in item["metadata"] if k not in ("source", "content")]
+    w.edit(old)
+    result, report = w.sync("--ownership", "plane", "--source-commit", sha_b, "--apply")
+    assert result.returncode == 0 and "TASK-905" in updates(report), report["drift"]
+    assert not any(d["external_id"] == "TASK-905" and d["kind"].startswith("description") for d in report["drift"])
+    assert dict(w.item("TASK-905")["metadata"])["content"].startswith("sha256:")
+
+
 def test_events():
     w = world()
     # assign: Ready to Implementation with the agent label; a repeat is unchanged; another agent conflicts.
@@ -1256,7 +1325,7 @@ def test_windmill():
 
 
 def main():
-    tests = (test_adapter, test_reconcile, test_projects_and_members, test_project_conflict, test_missing_project, test_foreign_project_everywhere,
+    tests = (test_adapter, test_reconcile, test_descriptions, test_projects_and_members, test_project_conflict, test_missing_project, test_foreign_project_everywhere,
                  test_migration, test_migration_relation_loss, test_events, test_queue, test_board,
              test_cycle, test_agent_worker, test_windmill)
     for test in tests:

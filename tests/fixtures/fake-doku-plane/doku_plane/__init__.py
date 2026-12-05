@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 from typing import Any
 
+from . import markdown  # the release's renderer, unchanged
+
 __version__ = "0.3.0"
 PRIORITY_RANK = {"urgent": 0, "high": 1, "medium": 2, "low": 3, "none": 4}
 
@@ -113,9 +115,32 @@ def find(store: dict, *, item_id=None, project=None, source=None, external_id=No
     return None, None
 
 
+def pairs(metadata) -> list:
+    """Metadata as stored by the fake: ordered [key, value] pairs (the store's JSON is written with sorted keys)."""
+    return [[k, v] for k, v in (metadata.items() if isinstance(metadata, dict) else metadata or ())]
+
+
+def description_html(item: dict) -> str:
+    """As doku-plane 0.3.0's render_description: the Markdown rendered, then the metadata as a list. A person's
+    edit made in Plane (`description_html` set directly in the store) is returned as is."""
+    if item.get("description_html") is not None:
+        return item["description_html"]
+    body = markdown.to_html(item.get("description") or "")
+    meta = item.get("metadata") or {}
+    rows = [(k, v) for k, v in pairs(meta) if v not in (None, "", [], {})]
+    if rows:
+        def value(v):
+            return ", ".join(str(x) for x in v) if isinstance(v, (list, tuple)) else str(v)
+        body += "<h3>Metadata</h3><ul>" + "".join(
+            f"<li><p><strong>{markdown.inline(k)}</strong>: {markdown.html.escape(value(v), quote=False)}</p></li>"
+            for k, v in rows) + "</ul>"
+    return body or "<p></p>"
+
+
 def record(item: dict, key: str) -> dict:
     return {"id": item["id"], "sequence_id": item.get("sequence_id"), "name": item.get("title"),
-            "description_stripped": item.get("description"), "state": item["state"], "priority": item.get("priority"),
+            "description_stripped": item.get("description"), "description_html": description_html(item),
+            "state": item["state"], "priority": item.get("priority"),
             "external_source": item.get("external_source"), "external_id": external_id_of(key, item),
             "labels": list(item.get("labels", [])), "assignees": list(item.get("assignees", [])), "archived_at": None,
             "created_at": stamp(item.get("created", 0)), "created_by": item.get("created_by", LEAD)}
@@ -508,9 +533,14 @@ def compute_plan(items: ItemsFile, live: dict, options: SyncOptions) -> Plan:
         current = live["items"].get(item["external_id"])
         if current is None:
             ops.append({"op": "create", "external_id": item["external_id"], "fields": {
-                k: item[k] for k in ("title", "description", "state", "priority", "labels", "modules", "blocked_by")}})
+                **{k: item[k] for k in ("title", "description", "state", "priority", "labels", "modules", "blocked_by")},
+                "metadata": pairs(item.get("metadata"))}})
             continue
-        fields = {k: item[k] for k in ("title", "description") if current.get(k) != item[k]}
+        fields = {k: item[k] for k in ("title",) if current.get(k) != item[k]}
+        # as the SDK: the description is compared as rendered (Markdown and metadata), a person's HTML edit included
+        if markdown.canonical_html(description_html(current)) != markdown.canonical_html(
+                description_html({"description": item["description"], "metadata": item.get("metadata") or {}})):
+            fields.update(description=item["description"], metadata=pairs(item.get("metadata")), description_html=None)
         owned = [lb for lb in current["labels"] if lb.startswith(options.owned())]
         if sorted(owned) != sorted(item["labels"]):
             fields["labels"] = sorted(set(current["labels"]) - set(owned) | set(item["labels"]))

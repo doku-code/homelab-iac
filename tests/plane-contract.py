@@ -142,6 +142,20 @@ def test_reconcile_and_setup():
         assert "workstream/Automation SDK" in [labels_by_id(server)[i] for i in item(server, "TASK-901")["labels"]]
         again = reconcile(server)
         assert again["operations"] == [] and again["failed"] == [], again["operations"]
+        # TASK-087: what Plane stores after its sanitiser (lxml, nh3) still matches the digest the sync wrote, so
+        # settle_descriptions sees no edit; an edit made in Plane is seen.
+        live = {i["external_id"]: i for i in plane_api.work_items(session(server)) if i["external_id"]}
+        for tid, record in live.items():
+            seen = ps.live_description(record["description_html"])
+            assert seen["stored"] and seen["body"] == seen["stored"], (tid, seen)
+        assert "☐" in live["TASK-904"]["description_html"] and "<pre><code>" in live["TASK-904"]["description_html"]
+        assert "&lt;script&gt;" in live["TASK-904"]["description_html"] and "<script" not in live["TASK-904"]["description_html"]
+        person = server.store.add_member("editor")
+        server.store.person_edit(pid, item(server, "TASK-904")["id"], person["id"], description_html="<p>mine now</p>")
+        record = next(i for i in plane_api.work_items(session(server)) if i["external_id"] == "TASK-904")
+        seen = ps.live_description(record["description_html"])
+        assert seen["body"] != seen["stored"], "an edit in Plane is detected"
+        reconcile(server)
         board = plane_api.read_board(session(server), ps.SOURCE, ready_state=ps.READY)
         first = next(b for b in board if b["external_id"] == "TASK-904")
         assert first["state"] == "Ready" and first["ref"].startswith("HOMEL-") and first["title"] and first["state_group"]
@@ -431,8 +445,15 @@ def test_broker():
                 key = index["assignments"]["w1"]
                 assert key.startswith("HOMEL-"), index
                 worker = Worker("w1", mirror, spool, session="sid-w1")
+                # TASK-087: the assignment is complete from Plane alone, with the task file gone from the clone.
+                path.unlink()
                 mine = worker.mine()
                 assert mine["assignment"] == key and mine["item"], mine
+                text = json.dumps(mine["item"], ensure_ascii=False)
+                for wanted in ("Ship the example SDK so that a worker can build on it", "Acceptance criteria",
+                               "☐ The example package builds from a clean clone", "Task record", "Milestone: M017",
+                               "tasks/TASK-901-every-field.md", "Depends on"):
+                    assert wanted in text, (wanted, mine["item"])
                 worker.progress("step one doku-plane:lead pretends")
                 worker.ready_for_review("done, please review")
                 worker.request("progress", {"text": "on another item"}, item="HOMEL-99")
