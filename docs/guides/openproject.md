@@ -121,7 +121,9 @@ The lead runs these on the workstation, in this order (each target refuses witho
 6. `make argocd-access ARGOCD_ACCESS_APPROVED=yes` — applies only `services/argocd/access.yaml`, where the project
    `platform` now allows the chart repository `https://charts.openproject.org` and the namespace `openproject`. Nothing
    else applies that file except `make argocd-deploy`, which also upgrades Argo CD. Without it the project refuses the
-   application. Check: `kubectl --context doku-lab -n argocd get appproject platform -o jsonpath='{.spec.sourceRepos}'`
+   application. **Run it from the main checkout after the merge**: the file holds both projects' whole lists, and an
+   older copy would drop a repository or namespace another service added since (`kubectl --context doku-lab diff -f
+   services/argocd/access.yaml` shows what would change). Check: `kubectl --context doku-lab -n argocd get appproject platform -o jsonpath='{.spec.sourceRepos}'`
    lists the repository.
 7. `scripts/secrets.py run /openproject /postgresql -- make openproject-deploy OPENPROJECT_DEPLOY_APPROVED=yes` —
    refuses with one line, before writing anything, while the project does not allow the repository and the namespace;
@@ -231,8 +233,12 @@ After the retries are spent (alert `OpenProjectSeederFailed`, or `make openproje
    Typical causes: the database unreachable or the role's password not matching (`openproject-database`), a missing
    extension (deployment step 3), a migration error of the new release.
 2. Fix the cause (a Secret, the database, or revert the commit that moved the pin: see [Rollback](#rollback)).
-3. Sync again: `kubectl --context doku-lab -n argocd patch application openproject --type merge -p
-   '{"operation":{"sync":{"revision":"HEAD"}}}'` (or *Sync* in Argo CD's interface). The hook Job is recreated.
+3. Sync again: *Sync* in Argo CD's interface (`https://argocd.doku-lab.net`, application `openproject`), or
+   `kubectl --context doku-lab -n argocd patch application openproject --type merge -p
+   '{"operation":{"initiatedBy":{"username":"lead"},"sync":{}}}'` (no revision: the application has several sources
+   and syncs to the revisions of its specification; unverified until first used). The hook Job is recreated. Then
+   `kubectl --context doku-lab -n argocd get application openproject -o jsonpath='{.status.operationState.phase}'`
+   must go from `Running` to `Succeeded`.
 
 The alert clears by itself when Kubernetes deletes the failed Job, a day after it finished
 (`ttlSecondsAfterFinished: 86400`), **whether or not anything was fixed**: check the application's state, not the

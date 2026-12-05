@@ -350,7 +350,8 @@ def wired_to_authentik(directory):
     """Whether any parsed manifest under directory names Authentik (a key or a value: a forwardAuth address, an
     issuer, a middleware); comments are not configuration."""
     configuration = [d for p in sorted(directory.rglob("*.y*ml")) for d in yaml.safe_load_all(p.read_text()) if d]
-    return "authentik" in yaml.safe_dump(configuration).lower()
+    text = yaml.safe_dump(configuration).lower()
+    return "authentik" in text or "auth.doku-lab.net" in text  # by product name or by its host name alone
 
 
 def tools():
@@ -420,6 +421,8 @@ def main():
         assert not wired_to_authentik(Path(tmp))
         Path(tmp, "b.yaml").write_text("spec:\n  forwardAuth: {address: 'http://authentik-server.authentik/outpost.goauthentik.io'}\n")
         assert wired_to_authentik(Path(tmp))
+        Path(tmp, "b.yaml").write_text("env:\n  OIDC_ISSUER: https://auth.doku-lab.net/application/o/x/\n")
+        assert wired_to_authentik(Path(tmp)), "named by its host alone"
     tools()
     print("PASS: Authentik pinned on its own VM without a Docker socket, shared PostgreSQL over TLS, firewall, LAN-only edge "
           "route, blueprints with client secrets from the environment and group-restricted applications, six "

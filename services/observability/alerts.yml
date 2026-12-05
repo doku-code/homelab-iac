@@ -269,7 +269,9 @@ groups:
         labels: {severity: warning}
         annotations: {summary: "OpenProject's background worker has had no available replica for 15 minutes: notifications and jobs wait (make openproject-status)"}
       - alert: OpenProjectSeederFailed
-        expr: 'kube_job_status_failed{namespace="openproject", job_name=~"openproject-seeder-.+"} > 0'
+        # Its pods restart in place (restartPolicy OnFailure): the failed-pod count may stay at 0 until Kubernetes gives
+        # the Job up, so the Job's Failed condition is read as well.
+        expr: 'kube_job_status_failed{namespace="openproject", job_name=~"openproject-seeder-.+"} > 0 or kube_job_failed{namespace="openproject", job_name=~"openproject-seeder-.+", condition="true"} > 0'
         for: 5m
         labels: {severity: warning}
         annotations: {summary: "OpenProject's seeder {{ $labels.job_name }} failed: the migrations of the last sync did not complete (docs/guides/openproject.md, recovering from a failed seeder). Clears by itself when the Job is deleted a day later, whether or not anything was fixed"}
