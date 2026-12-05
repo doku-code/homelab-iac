@@ -338,7 +338,10 @@ for another reason included, stays `failed`. doku-plane records each failure for
 project's other items are written. The refused (item, content digest) pairs are remembered (`--refused-state`:
 `.local/plane-sync/description-refused.json` locally, the script state in Windmill): a new pair exits 1 (the
 alert fires); a pair already reported is `description_refused_known`, exit 0, until the content changes, so a
-permanent refusal does not hide new failures behind an alert that never clears.
+permanent refusal does not hide new failures behind an alert that never clears. A known refusal still blocks the
+rest of that item's write: doku-plane sends one PATCH per item, so its state, labels and other fields are not
+written either while the description is refused; the summary line counts it ("N description(s) refused (K
+known)"), and the item stays listed in the report until the description is shortened or the limit raised.
 
 **Idempotent, and an edit is an edit wherever it is.** The metadata list carries `source: <path> @ <commit>` and
 `content: sha256:<body>/<meta>`: two digests of the canonical form doku-plane compares, `body` of everything before
@@ -370,7 +373,9 @@ that changes nothing; no other difference of the editor's is assumed away (see t
   `plane_api.NOTICE_MAX_CHARS` (20 000 characters, a closing line names the cut) so that Plane does not refuse the
   comment, and it goes through the same harness content scan as a task file: when the scan flags it, only the
   digest and the pattern names are saved (`text_not_saved`). A notice Plane refuses for one item does not stop the
-  others: that item's description is **not** overwritten in this run (report `replaced_not_saved`, exit 1).
+  others: that item's description is **not** overwritten in this run (report `replaced_not_saved`, exit 1). The
+  refusal is remembered like a refused description (`notice:<task>` and the text's digest in the same state): the
+  same refusal of the same text is `replaced_not_saved_known`, exit 0; another text fails the run again.
   Like the migration's notices it is never an instruction, an answer, a hold or a decision;
 - an item written before TASK-087 (no digest) is compared with the old short form: unchanged → upgraded.
 
@@ -839,7 +844,10 @@ Windmill until the apply has finished. Local writers are serialised by the write
 - **the editor round trip**: open a test item's description in Plane's editor, save without changing anything,
   then `make plane-sync-plan`: the item must not read as edited (no `description_edited` or
   `description_overwritten`). Empty paragraphs are already ignored; any other difference the editor introduces
-  (list items re-wrapped, attributes) would make every opened item read as edited and must be handled first;
+  (list items re-wrapped, attributes) would make every opened item read as edited and must be handled first.
+  Expected, not an edit: after a save that adds an empty paragraph, the next sync rewrites that description once
+  without it (doku-plane compares the whole description), one write with a `restored: description` drift entry
+  under the guard, then nothing;
 - **a refused description**: whether a proxy's 413 reaches doku-plane as an error with a status (so that it is
   reported as `description_refused`, not `failed`).
 

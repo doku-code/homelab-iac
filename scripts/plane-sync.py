@@ -656,7 +656,8 @@ def description_refused(done: dict) -> list[dict]:
 
 
 def refused_state(path: Path) -> dict[str, str]:
-    """The refused descriptions already reported: {external id: content digest}. Missing or unreadable: none."""
+    """The refusals already reported: {external id: content digest} for refused descriptions, {"notice:<external
+    id>": text digest} for replaced-description notices Plane refused. Missing or unreadable: none."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -865,7 +866,7 @@ def main_reconcile(argv: list[str]) -> int:
               "drift": [], "conflicts": [], "failed": [], "awaiting_migration": [], "kept_completed": [],
               "retired_here": [], "waiting_for_project": [], "cross_project": [], "descriptions": [], "description_refused": [], "description_refused_known": [], "not_rendered": [
                   i["external_id"] for i in document["items"] if plane_content.NOT_RENDERED in i["description"]]}
-    result["replaced_saved"], result["replaced_not_saved"] = [], []
+    result["replaced_saved"], result["replaced_not_saved"], result["replaced_not_saved_known"] = [], [], []
     result["source_commit"] = {"commit": args.commit, "why": "; ".join(SOURCE_NOTE)}
     relinked = dead_links = unknown_commits = 0
     refused_before, refused_now = refused_state(args.refused_state), {}
@@ -909,8 +910,13 @@ def main_reconcile(argv: list[str]) -> int:
                         plane_api.comment_once(here, gone["id"], notice, plane_api.EVENT_SOURCE, key)
                     except plane_api.PlaneFailure as error:  # this item's text is not saved: its description is kept
                         settled["held"].add(gone["external_id"])
-                        result["replaced_not_saved"].append({**saved, "reason": str(error),
-                                                             "kept": "the description is not overwritten this run"})
+                        # Remembered like a refused description: the same refusal for the same text fails one run.
+                        pair, digest = f"notice:{gone['external_id']}", key.rsplit("/", 1)[1]
+                        refused_now[pair] = digest
+                        known = refused_before.get(pair) == digest
+                        result["replaced_not_saved_known" if known else "replaced_not_saved"].append(
+                            {**saved, "reason": str(error), "digest": digest,
+                             "kept": "the description is not overwritten this run"})
                         continue
                 result["replaced_saved"].append(saved)
             done = plane_api.reconcile(here, part, rules, apply=args.apply, hold_description=settled["held"])
@@ -959,6 +965,7 @@ def main_reconcile(argv: list[str]) -> int:
     manual = [m for m in report["members"] if m["status"] == "manual"]
     print(f"plane-sync: {report['mode']} ({args.ownership}): {len(report['operations'])} operation(s), "
           f"{len(report['drift'])} drift, {len(report['conflicts'])} conflict(s), {len(report['failed'])} failed, {len(report['description_refused'])} description(s) refused ({len(report['description_refused_known'])} known), "
+          f"{len(report['replaced_not_saved'])} replaced text(s) not saved ({len(report['replaced_not_saved_known'])} known), "
           f"{len(report['stale_labels'])} stale label(s), {len(report['awaiting_migration'])} awaiting migration, "
           f"{len(manual)} member(s) to add by hand", file=sys.stderr)
     # A refused operation (a retired copy where an item would be created, a project in conflict included), or
