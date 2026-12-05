@@ -2403,6 +2403,26 @@ def check_integration_attribute_reads(tmp: Path):
     assert "CHANGED RUN STEP" not in out, out
 
 
+def check_integration_binary_tripwires(tmp: Path):
+    """The gitleaks:allow and MERGE_GATE_NO_LOOPBACK tripwires read every file as text: under -diff or binary (on main
+    first, so the attribute rule does not apply) and on an added line that starts with "++" (shown as "+++" inside the
+    hunk), each is still a gate change, refused without --accept-gate-change."""
+    attributes = "hidden.txt -diff\nbinary.txt binary\nloop.txt -diff\n"
+    env, origin, lead = setup_integration(tmp, fake_gate_files("main") | {".gitattributes": attributes})
+    start = git(lead, env, "--git-dir", str(origin), "rev-parse", "main")
+    for name, files, shown in (
+            ("task/allow-nodiff", {"hidden.txt": "token = abc  # gitleaks:allow\n"}, "gitleaks:allow in: hidden.txt"),
+            ("task/allow-binary", {"binary.txt": "token = abc  # gitleaks:allow\n"}, "gitleaks:allow in: binary.txt"),
+            ("task/loop-nodiff", {"loop.txt": "MERGE_GATE_NO_LOOPBACK=1\n"}, "MERGE_GATE_NO_LOOPBACK in: loop.txt"),
+            ("task/allow-plusplus", {"plus.txt": "one\n++ token = abc  # gitleaks:allow\n"}, "gitleaks:allow in: plus.txt")):
+        worker_branch(lead, env, name, files)
+        rc, out = integrate(lead, env, name)
+        assert rc != 0 and f"!!! the candidate adds {shown}" in out, (name, out)
+        assert "refused: the candidate touches the gate" in out, (name, out)
+        drop_worktrees(lead, env)
+    assert git(lead, env, "--git-dir", str(origin), "rev-parse", "main") == start
+
+
 def check_gate_attribute_reads(tmp: Path):
     """merge-gate.sh's own plan reads the workflows as their blobs say, not from the checkout (ident) or through git
     archive (export-subst): the step runs the blob's text, and main's copy compares equal to the candidate's."""
@@ -2630,7 +2650,7 @@ def main():
     drop_root()
     check_real_workflows()
     check_role()
-    for check in (check_parser, check_tools, check_gate, check_integration, check_integration_bootstrap, check_integration_self_rewrite, check_integration_gate_account, check_integration_drivers, check_integration_attribute_reads, check_gate_attribute_reads,
+    for check in (check_parser, check_tools, check_gate, check_integration, check_integration_bootstrap, check_integration_self_rewrite, check_integration_gate_account, check_integration_drivers, check_integration_attribute_reads, check_gate_attribute_reads, check_integration_binary_tripwires,
                   check_weakened_gate, check_tool_verification, check_hook):
         with tempfile.TemporaryDirectory(prefix="merge-gate-test.") as tmp:
             check(Path(tmp))

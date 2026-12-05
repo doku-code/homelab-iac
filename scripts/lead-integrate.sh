@@ -408,10 +408,18 @@ if [[ ${#scan_exceptions[@]} -gt 0 ]]; then
   changed=$(tr ' ' '\n' <<<"$changed" | grep -vx '\.gitleaksignore' | tr '\n' ' ' || true)
   changed=${changed% }
 fi
+# Files whose added lines contain a word: every file read as text (--text: an attribute such as -diff or binary would
+# otherwise print "Binary files differ"), and a "+++ " line counts as a file header only before the file's first hunk
+# (an added line "++ x" shows as "+++ x" inside one).
+added_in() {  # added_in <word>
+  git -C "$wt" "${nohooks[@]}" -c diff.external= diff --no-ext-diff --no-textconv --text -U0 "$base" HEAD \
+    | LC_ALL=C awk -v word="$1" '/^diff --git / { header = 1; next }
+                                 header && /^\+\+\+ / { file = substr($0, 5); sub(/^b\//, "", file); next }
+                                 /^@@/ { header = 0; next }
+                                 !header && /^\+/ && index($0, word) && !seen[file]++ { print file }' | clean | tr '\n' ' '
+}
 # An inline `gitleaks:allow` the candidate adds silences CI's secret scan for that line from then on.
-gitleaks_allow=$(git -C "$wt" "${nohooks[@]}" -c diff.external= diff --no-ext-diff --no-textconv -U0 "$base" HEAD \
-  | LC_ALL=C awk '/^\+\+\+ / { file = substr($0, 5); sub(/^b\//, "", file); next }
-                  /^\+/ && index($0, "gitleaks:allow") && !seen[file]++ { print file }' | clean | tr '\n' ' ')
+gitleaks_allow=$(added_in gitleaks:allow)
 gitleaks_allow=${gitleaks_allow% }
 if [[ -n $gitleaks_allow ]]; then
   echo "lead-integrate: !!! the candidate adds gitleaks:allow in: $gitleaks_allow"
@@ -419,9 +427,7 @@ if [[ -n $gitleaks_allow ]]; then
 fi
 # MERGE_GATE_NO_LOOPBACK makes test cases skip themselves: a candidate that names it anywhere new could make CI skip
 # them after the merge (a job-level env:, say). Only the gate sets it.
-no_loopback=$(git -C "$wt" "${nohooks[@]}" -c diff.external= diff --no-ext-diff --no-textconv -U0 "$base" HEAD \
-  | LC_ALL=C awk '/^\+\+\+ / { file = substr($0, 5); sub(/^b\//, "", file); next }
-                  /^\+/ && index($0, "MERGE_GATE_NO_LOOPBACK") && !seen[file]++ { print file }' | clean | tr '\n' ' ')
+no_loopback=$(added_in MERGE_GATE_NO_LOOPBACK)
 no_loopback=${no_loopback% }
 if [[ -n $no_loopback ]]; then
   echo "lead-integrate: !!! the candidate adds MERGE_GATE_NO_LOOPBACK in: $no_loopback"
