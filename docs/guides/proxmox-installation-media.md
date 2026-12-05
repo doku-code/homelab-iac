@@ -196,7 +196,7 @@ what is really there).
 |---|---|---|---|---|---|---|
 | `terraform/stacks/pve-media-storage` `proxmox_storage_nfs.media` | storage definition | — | cluster-wide | — | — | **new**: registered by root, imported (part 1) |
 | `terraform/stacks/pve-media` `proxmox_download_file.image` | import, vztmpl, iso | `media` | `pve-management` (downloads once for all) | `images` in tfvars (example: Debian 13 genericcloud 20261116-2664, debian-13-standard 13.6-1) | SHA-512/SHA-256 required | **new**, to apply (part 1) |
-| `scripts/haos-image.sh` (`make home-assistant-image`) | import (unpacked .xz) | `media` (was `local`) | through `pve-management` | `github.com/home-assistant/operating-system/releases/download/<v>/haos_ova-<v>.qcow2.xz` | SHA-256 `HAOS_SHA256` in the Makefile | **switched** (part 2); lock on the storage |
+| `scripts/haos-image.sh` (`make home-assistant-image`) | import (unpacked .xz) | `media` (was `local`) | through `pve-management` | `github.com/home-assistant/operating-system/releases/download/<v>/haos_ova-<v>.qcow2.xz` | SHA-256 `HAOS_SHA256` in the Makefile | **switched** (part 1; refuses until media is active); lock on the storage |
 | `terraform/stacks/home-assistant` `import_from` | import (reference) | `media_datastore` = `media` (was `local`), checked by `media-datastore` | `pve-management` | — | — | **switched** (part 2); `import_from` is in `ignore_changes`: no plan change |
 | `terraform/stacks/disposable-vm` `image_id`, `scripts/disposable-vm.py` | import (reference) | `media` for `up` (was `local`); `local` still accepted for `down` of an older lease | `pve-lab` | — (the workflow downloads nothing) | — | **switched** (part 2); `up` refuses when media is unusable |
 | `terraform/stacks/pve-management-control` `desktop_iso` | iso, CD-ROM `ide2` of VM 100 | `profile.image_datastore` = `local` | `pve-management` | `releases.ubuntu.com/26.04.1/ubuntu-26.04.1-desktop-amd64.iso` | SHA-256 | live, kept (see below) |
@@ -341,7 +341,8 @@ Merging part 1 changes no consumer: nothing installs from `media` yet.
 
 ### Part 2: consumers (branch `task-067-part2`, after part 1's step 13)
 
-14. Merge part 2 (home-assistant, `haos-image.sh`, disposable VMs); `make home-assistant-check` prints
+14. Merge part 2 (the home-assistant root, the disposable-VM root and workflow; `scripts/haos-image.sh` is already in
+    part 1: it refuses until `media` is active); `make home-assistant-check` prints
     `Success! 6 passed` and `home-assistant: ok`; `make disposable-vm-check` prints `disposable-vm: all checks passed`.
 15. `make home-assistant-image HOME_ASSISTANT_IMAGE_APPROVED=yes` prints
     `imported: media:import/haos_ova-18.4.qcow2 (… bytes virtual)` (or `already there: …`).
