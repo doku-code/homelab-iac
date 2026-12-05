@@ -7,7 +7,7 @@ status: in-progress
 priority: high
 milestone: M024
 created: 2026-12-04
-updated: 2026-12-04
+updated: '2026-12-05'
 tags:
 - program
 depends_on: []
@@ -20,7 +20,8 @@ related_implementations: []
 related_tests: []
 tests_justification: ''
 verification_commands: []
-evidence: []
+evidence:
+- '2026-12-05 baseline and topology recorded: docs/investigations/ci-cd-baseline-and-runner-topology-2026-12-04.md (Validate p50 168 s, p90 191 s; 148 of 183 runs in 7 days created with both slots taken; setup 39 s, tests 130 s sequential); the architecture ADR is being written with TASK-078'
 program:
   repo: homelab-iac
   stage: implementation

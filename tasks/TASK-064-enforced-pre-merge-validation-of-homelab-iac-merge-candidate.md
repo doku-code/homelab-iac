@@ -7,19 +7,22 @@ status: in-progress
 priority: medium
 milestone: M016
 created: 2026-12-04
-updated: 2026-12-04
+updated: '2026-12-05'
 tags: []
 depends_on: []
-related: [ADR-021]
+related:
+- ADR-021
 related_decisions: []
 related_implementations: []
 related_tests: []
-tests_justification: ""
+tests_justification: ''
 verification_commands: []
-evidence: []
+evidence:
+- '2026-12-04/05 live, approved by the operator: ansible-playbook configure-agent-worker.yml applied on mgmt-control-01. First apply stopped at its own network proof (systemd 259 rejects the symbolic names in IPAddressDeny of a transient unit); fixed with explicit prefixes and a real probe (worker commit 094f2ea). Probe as claude-gate: every IPv4 UDP target filtered, fd00::1 unroutable, TCP loopback filtered, DNS to 127.0.0.53 answered, AF_PACKET EAFNOSUPPORT, network-ok. Role then converged: ok=60 changed=0 failed=0'
+- '2026-12-05 verified: claude-gate (uid 997) has no sudo and only its own group; as claude-gate /home/ubuntu, .local, /srv/agent-work, /srv/plane-relay/spool, /home/claude-worker and /root are unreadable and /srv/merge-gate is not writable; five pinned tools in /opt/merge-gate-tools/bin (root-owned); make agent-worker-probe: 0 failures'
 program:
   repo: homelab-iac
-  stage: implementation
+  stage: review
   agent: task-064-merge-gate (claude-worker, claude-opus-5-5, medium); lead integrates
   workspace: /srv/agent-work/task-064-merge-gate
   branch: task/task-064-merge-gate
@@ -27,7 +30,7 @@ program:
   ci: none
   artifacts: []
   blockers:
-  - 'the branch is being merged with main (TASK-056 changed the same role and agent-worker.sh); the operator approved the role apply on 2026-12-04: check mode again, then apply'
+  - final independent review of the merge with the Plane relay and of the network proof (review-0644), then merge to main, first gate run and hooks
   authorization: none
   workstream: Engineering Platform
 ---

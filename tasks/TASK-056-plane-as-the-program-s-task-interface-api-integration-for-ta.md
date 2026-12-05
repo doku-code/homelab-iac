@@ -7,7 +7,7 @@ status: in-progress
 priority: medium
 milestone: M017
 created: 2026-12-04
-updated: 2026-12-04
+updated: '2026-12-05'
 tags:
 - program
 depends_on:
@@ -22,20 +22,22 @@ related_implementations: []
 related_tests: []
 tests_justification: ''
 verification_commands: []
-evidence: []
+evidence:
+- '2026-12-04 dokulab-automation enrolled (workspace Admin, project member); Phase /plane PLANE_API_KEY is now the automation key, the operator key is kept apart; reconciliation applied with the new state model: 9 states, 25 milestone modules, 55 items'
 program:
   repo: doku-automation/doku-plane-sdk + Homelab/homelab-iac
-  stage: operational-verification
-  agent: lead
+  stage: implementation
+  agent: task-056c-orch (claude-worker, claude-opus-5-5, medium) for round d; lead for deployment
   workspace: /srv/agent-work/task-056c-orch
   branch: task/task-056c-orch
   pr: ''
   ci: none
   artifacts: []
   blockers:
-  - 'ADR-022 (ownership switch) awaits the operator''s decision'
-  - 'the Plane relay (/srv/plane-relay, worker write path) is created by the agent_worker role: same approval as TASK-064'
-  - 'not deployed yet: the broker timer (make plane-broker-install), the Windmill reconcile script and schedule (make windmill-push), the alert rules; then the acceptance scenarios with a worker'
+  - 'round d in progress: one project per repository created by the reconciliation, migration with a mapping, views as declared filters, generated pages, plane-cycle (brief .local/reviews/briefs/full-task-056d.md)'
+  - 'broker timer installed then disabled on 2026-12-05: its first runs failed, first on PATH (fixed, 1ece00682), then on RefError no project ASDK: the repository projects do not exist yet'
+  - 'Plane CE 1.5.1 public API has no views and no pages: operator decision on the unpublished session API'
+  - 'not deployed yet: Windmill reconcile schedule (make windmill-push), alert rules, acceptance scenarios with a worker; ADR-022 acceptance after validation'
   authorization: 'granted 2026-12-04: ADR-021 (new SDK repository in doku-automation)'
   workstream: Engineering Platform
 ---

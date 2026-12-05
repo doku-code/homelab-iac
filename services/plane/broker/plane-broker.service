@@ -11,6 +11,9 @@ Documentation=file://@REPO@/docs/guides/plane.md
 Type=exec
 WorkingDirectory=@REPO@
 UMask=0027
+# A user unit starts with systemd's short PATH: the secret store's CLI (phase) lives in the account's tool
+# directories. Without it the store answers nothing and the run fails (observed at the first install, 2026-12-05).
+Environment=PATH=@TOOLS_PATH@
 # The relay is fixed in scripts/plane_broker.py (/srv/plane-relay, root's); nothing here may move it.
 ExecStart=@REPO@/.venv/bin/python @REPO@/scripts/plane-task.py --secrets "@DOKU_SECRETS@" broker
 # Exit 5: another broker run (an event, make plane-board) holds the lock and does the work; not a failure.
