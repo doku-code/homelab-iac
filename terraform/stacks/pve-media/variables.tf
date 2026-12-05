@@ -111,6 +111,11 @@ variable "images" {
     error_message = "One key per file: two images may not land on the same file name, and a file name is letters, digits, dots, dashes and underscores."
   }
   validation {
+    # haos_ova-*.qcow2 belongs to scripts/haos-image.sh, which treats an existing file as already verified.
+    condition     = alltrue([for k, i in var.images : !startswith(coalesce(i.file_name, basename(i.url)), "haos_ova-")])
+    error_message = "haos_ova-* is the Home Assistant OS image, placed and verified by scripts/haos-image.sh only."
+  }
+  validation {
     condition     = alltrue([for k, i in var.images : i.decompression_algorithm == null || contains(["gz", "lzo", "zst", "bz2"], coalesce(i.decompression_algorithm, "none"))])
     error_message = "decompression_algorithm is gz, lzo, zst or bz2 (xz is not supported by Proxmox: unpack such images with a script, like scripts/haos-image.sh)."
   }

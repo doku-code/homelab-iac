@@ -144,3 +144,13 @@ run "rejects_the_old_environment" {
   }
   expect_failures = [var.proxmox_endpoint]
 }
+
+run "rejects_the_home_assistant_image_name" {
+  command = plan
+  variables {
+    images = {
+      x = { content_type = "import", url = "https://example.org/18.4/haos_ova-18.4.qcow2", checksum = "601e30fbf5d97759367c632e2c33630665039b7e2158fd068403da3ccf1bda1f", checksum_algorithm = "sha256" }
+    }
+  }
+  expect_failures = [var.images]
+}
