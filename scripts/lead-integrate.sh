@@ -543,7 +543,7 @@ check_checks() {  # the trusted checks' result line for this sha and tree
     if grep -aq '^merge-gate: finding ' "$unit_out"; then
       echo "lead-integrate: the secret scan's findings (fingerprint, file, rule, line; never the value):" >&2
       grep -a '^merge-gate: finding ' "$unit_out" | sed 's/^merge-gate: finding /  /' >&2
-      echo "lead-integrate: a false positive: add its fingerprint line to the candidate's .gitleaksignore (in a later commit than the finding) and re-run with --accept-scan-exception <fingerprint>" >&2
+      echo "lead-integrate: a false positive: add its fingerprint line to the candidate's .gitleaksignore (in a later commit than the finding) and re-run with --accept-scan-exception <fingerprint> (the fingerprint is printed as a JSON string: give it without the quotes)" >&2
     fi
     die "the trusted checks failed (exit $unit_rc, log $log); main unchanged, nothing pushed; worktree kept: $wt"
   fi

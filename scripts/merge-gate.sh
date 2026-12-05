@@ -119,7 +119,9 @@ except (OSError, ValueError) as error:
     sys.exit(f"merge-gate: no readable findings report ({type(error).__name__})")
 for f in findings[:100] if isinstance(findings, list) else []:
     if isinstance(f, dict):
-        fingerprint, path, rule, line = (f.get(key, "") for key in ("Fingerprint", "File", "RuleID", "StartLine"))
+        # Each field as JSON (ensure_ascii): a newline, an escape or a lone surrogate in a file name of the candidate
+        # can neither start a line of its own nor stop the printing.
+        fingerprint, path, rule, line = (json.dumps(f.get(key, "")) for key in ("Fingerprint", "File", "RuleID", "StartLine"))
         print(f"merge-gate: finding fingerprint={fingerprint} file={path} rule={rule} line={line}")
 if isinstance(findings, list) and len(findings) > 100:
     print(f"merge-gate: finding ... and {len(findings) - 100} more")' "$report" 2>&1 \

@@ -1114,14 +1114,21 @@ def check_gate(tmp: Path):
     finding = {"Fingerprint": f"{lead_planned}:creds.txt:generic-api-key:3", "File": "creds.txt", "RuleID": "generic-api-key",
                "StartLine": 3, "Secret": "VALUE-NEVER-PRINTED", "Match": "VALUE-NEVER-PRINTED in context",
                "Description": "x\x1b[2J"}
-    (tmp / "gitleaks.finds").write_text(json.dumps([finding, dict(finding, File="evil\x1b]0;t\x07.txt")]))
+    forged = "a\nmerge-gate: finding fingerprint=forged file=x rule=y line=1\nb"
+    # A lone surrogate, as JSON can carry it: json.load gives a str that print could not encode.
+    (tmp / "gitleaks.finds").write_text(json.dumps([finding, dict(finding, File="evil\x1b]0;t\x07.txt"),
+                                                    dict(finding, File=forged), dict(finding, File="\udcff.txt"),
+                                                    dict(finding, File="last.txt")]))
     result = run(["bash", str(gate), str(repo), lead_planned], tmp, checks_env, check=False)
     out = result.stdout + result.stderr
     assert result.returncode == 1 and "CHECKS-FAIL" in result.stdout and "CHECKS-PASS" not in result.stdout, result.stdout
     assert argv[argv.index("--report-format") + 1] == "json" and "--report-path" in argv, argv
-    assert (f"merge-gate: finding fingerprint={lead_planned}:creds.txt:generic-api-key:3 file=creds.txt "
-            "rule=generic-api-key line=3") in result.stdout.splitlines(), out
-    assert "file=evil]0;t.txt " in result.stdout and "VALUE-NEVER-PRINTED" not in out and "\x1b" not in out, out
+    assert (f'merge-gate: finding fingerprint="{lead_planned}:creds.txt:generic-api-key:3" file="creds.txt" '
+            'rule="generic-api-key" line=3') in result.stdout.splitlines(), out
+    assert 'file="evil\\u001b]0;t\\u0007.txt" ' in result.stdout and "VALUE-NEVER-PRINTED" not in out and "\x1b" not in out, out
+    findings = [line for line in result.stdout.splitlines() if line.startswith("merge-gate: finding ")]
+    assert len(findings) == 5 and 'file="a\\nmerge-gate: finding fingerprint=forged' in findings[2], findings
+    assert 'file="\\udcff.txt"' in findings[3] and 'file="last.txt"' in findings[4], findings
     (tmp / "gitleaks.finds").write_text("not json")
     result = run(["bash", str(gate), str(repo), lead_planned], tmp, checks_env, check=False)
     assert result.returncode == 1 and "merge-gate: no readable findings report (JSONDecodeError)" in result.stdout, result.stdout
@@ -1145,7 +1152,7 @@ def check_gate(tmp: Path):
         assert result.returncode == 1 and f"CHECKS-FAIL sha={cleaned}" in result.stdout, result.stdout
         assert key not in result.stdout + result.stderr, "findings are not printed"
         fp = f"{leaky}:creds.txt:aws-access-token:1"
-        assert f"merge-gate: finding fingerprint={fp} file=creds.txt rule=aws-access-token line=1" in result.stdout, result.stdout
+        assert f'merge-gate: finding fingerprint="{fp}" file="creds.txt" rule="aws-access-token" line=1' in result.stdout, result.stdout
         # Its fingerprint in the ignore file the lead gives the unit (main's plus the accepted line) silences it.
         accepted = tmp / "accepted-gitleaksignore"
         accepted.write_text(f"fingerprint-from-main\n{fp}\n")
@@ -1218,7 +1225,7 @@ if [ "$MERGE_GATE_MODE" = checks ]; then
       cat "$MERGE_GATE_GITLEAKSIGNORE" > "$T/checks.ignore"
       if ! grep -qxF "$(cat "$T/finding.fp")" "$MERGE_GATE_GITLEAKSIGNORE"; then
         echo "merge-gate: CHECKS-FAIL sha=$sha tree=$tree: the secret scan of the candidate's history found something"
-        echo "merge-gate: finding fingerprint=$(cat "$T/finding.fp") file=creds.txt rule=generic-api-key line=1"
+        echo "merge-gate: finding fingerprint=\\"$(cat "$T/finding.fp")\\" file=\\"creds.txt\\" rule=\\"generic-api-key\\" line=1"
         exit 1
       fi ;;
   esac
@@ -1916,7 +1923,7 @@ def check_integration(tmp: Path):
     git(lead, env, "checkout", "-q", "main")
     rc, out = integrate(lead, env, "task/fp")
     nothing_moved(rc, out, "the trusted checks failed")
-    assert f"  fingerprint={fp} file=creds.txt rule=generic-api-key line=1" in out, out
+    assert f'  fingerprint="{fp}" file="creds.txt" rule="generic-api-key" line=1' in out, out
     assert "re-run with --accept-scan-exception <fingerprint>" in out, out
     git(lead, env, "branch", "-q", "-f", "task/fp-extra", "task/fp")
     for branch, lines in (("task/fp", f"main-ignore-entry\n# 2026-12-05 false positive: a test fixture, reviewed\n{fp}\n"),

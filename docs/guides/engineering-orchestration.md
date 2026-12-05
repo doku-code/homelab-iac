@@ -240,8 +240,8 @@ that the trusted checks passed; it does not prove a hostile candidate harmless. 
    fresh bare repository, no checkout, and the verified gitleaks over its whole history with main's
    `.gitleaksignore`; no file of the candidate configures the scanner and nothing of it runs; the result line is
    `CHECKS-PASS`), then the **steps** (`MERGE_GATE_MODE=steps`). A failed scan prints each finding as
-   `fingerprint=<commit>:<file>:<rule>:<line> file= rule= line=` (from gitleaks' redacted JSON report; never the match or
-   the secret), and the lead's run repeats them in its refusal. **A false positive in the same run**: the worker adds
+   `fingerprint="<commit>:<file>:<rule>:<line>" file="…" rule="…" line=<n>` (from gitleaks' redacted JSON report, each
+   field a JSON string so a file name cannot start a line of its own; never the match or the secret), and the lead's run repeats them in its refusal. **A false positive in the same run**: the worker adds
    the fingerprint line to the candidate's `.gitleaksignore` in a later commit than the finding (CI's own scan reads that
    file after the merge), and the lead, having reviewed the finding, re-runs with `--accept-scan-exception <fingerprint>`
    (repeatable). It is refused unless the candidate's `.gitleaksignore` is main's with exactly the accepted lines added, besides
