@@ -65,22 +65,12 @@ variable "lease_id" {
   }
 }
 
-variable "media_datastore" {
-  description = "The shared installation media storage (TASK-067). The image comes from there and nowhere else."
-  type        = string
-  default     = "media"
-  validation {
-    condition     = !contains(["local", "local-lvm", "lab-vms"], var.media_datastore)
-    error_message = "Images come from the shared media storage, never from node-local storage (no fallback)."
-  }
-}
-
 variable "image_id" {
-  description = "Existing Debian 13 cloud image: media:import/…debian-13-genericcloud-amd64….qcow2 for a new VM. local:import is accepted only so a lease created before TASK-067 can still be destroyed with its stored tfvars; `up` refuses it (scripts/disposable-vm.py)."
+  description = "Existing Debian 13 cloud image on pve-lab: local:import/…debian-13-genericcloud-amd64….qcow2."
   type        = string
   validation {
-    condition     = can(regex("^(${var.media_datastore}|local):import/[A-Za-z0-9._-]*debian-13-genericcloud-amd64[A-Za-z0-9._-]*\\.qcow2$", var.image_id))
-    error_message = "image_id must be a Debian 13 generic cloud image in media:import (…debian-13-genericcloud-amd64….qcow2)."
+    condition     = can(regex("^local:import/[A-Za-z0-9._-]*debian-13-genericcloud-amd64[A-Za-z0-9._-]*\\.qcow2$", var.image_id))
+    error_message = "image_id must be an existing Debian 13 generic cloud image in local:import (…debian-13-genericcloud-amd64….qcow2)."
   }
 }
 

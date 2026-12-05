@@ -74,7 +74,7 @@
             "datastore_id": "local-lvm",
             "discard": "ignore",
             "file_id": null,
-            "import_from": "media:import/20261201-debian-13-genericcloud-amd64.qcow2",
+            "import_from": "local:import/20261201-debian-13-genericcloud-amd64.qcow2",
             "interface": "scsi0",
             "iothread": false,
             "queues": 0,
@@ -486,7 +486,7 @@
                     "datastore_id": "local-lvm",
                     "discard": "ignore",
                     "file_id": null,
-                    "import_from": "media:import/20261201-debian-13-genericcloud-amd64.qcow2",
+                    "import_from": "local:import/20261201-debian-13-genericcloud-amd64.qcow2",
                     "interface": "scsi0",
                     "iothread": false,
                     "queues": 0,
@@ -659,7 +659,7 @@
               "datastore_id": "local-lvm",
               "discard": "ignore",
               "file_id": null,
-              "import_from": "media:import/20261201-debian-13-genericcloud-amd64.qcow2",
+              "import_from": "local:import/20261201-debian-13-genericcloud-amd64.qcow2",
               "interface": "scsi0",
               "iothread": false,
               "queues": 0,
@@ -967,7 +967,7 @@
       "value": "192.168.0.242/24"
     },
     "image_id": {
-      "value": "media:import/20261201-debian-13-genericcloud-amd64.qcow2"
+      "value": "local:import/20261201-debian-13-genericcloud-amd64.qcow2"
     },
     "lease_id": {
       "value": "5f0c1e2a-8d3b-4e7a-9c61-0000000000aa"
