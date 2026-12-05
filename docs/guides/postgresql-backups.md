@@ -139,7 +139,7 @@ newest value of the three members (a failover changes nothing):
 | `PostgreSQLWALArchiveStale` | nothing archived for two hours |
 | `PostgreSQLWALDropped` (critical) | the repository's newest segment lags behind what PostgreSQL counts as archived, or such a gap was seen and no backup has started since (see below) |
 | `PostgreSQLWALArchiveRetrying` | any failed archive attempt in six hours, even one that later succeeded |
-| `PostgreSQLBackupUnobserved` | no member reports for an hour (timer, Alloy, the textfile collector) |
+| `PostgreSQLBackupUnobserved` | members that reported in the last seven days stopped for an hour, or the file is no longer rewritten (timer, Alloy, the textfile collector); silent before the first report |
 
 A failed run is a log alert (`services/observability/log-alerts.yml`, Loki's ruler): `PostgreSQLBackupFailed` on
 `pgbackrest-run: backup FAILED: <reason>` (printed for every failure, an unexpected error too) or systemd's

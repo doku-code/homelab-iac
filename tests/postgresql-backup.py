@@ -546,6 +546,14 @@ def test_alerts(metrics_text):
                           "PostgreSQLWALArchiveFailing", "PostgreSQLWALArchiveStale", "PostgreSQLBackupUnobserved",
                           "PostgreSQLWALDropped", "PostgreSQLWALArchiveRetrying", "PostgreSQLBackupChecksumErrors"}, sorted(rules)
     assert rules["PostgreSQLBackupChecksumErrors"]["labels"]["severity"] == "critical"
+    # Unobserved only for a reporter that existed: seen in seven days and missing for an hour (no absent(): it would
+    # fire from the moment the rules are deployed until the first metrics exist), or a file no longer rewritten.
+    unobserved = rules["PostgreSQLBackupUnobserved"]["expr"]
+    assert "absent(" not in unobserved, unobserved
+    seen, gone = re.search(r"\(max\(last_over_time\((\w+)\{job=\"node\"\}\[7d\]\)\) unless "
+                           r"max\(last_over_time\((\w+)\{job=\"node\"\}\[1h\]\)\)\)", unobserved).groups()
+    assert seen == gone == "pgbackrest_metrics_timestamp_seconds"
+    assert unobserved.endswith('or time() - max(pgbackrest_metrics_timestamp_seconds{job="node"}) > 3600')
     assert rules["PostgreSQLWALDropped"]["labels"]["severity"] == "critical"
     dropped = rules["PostgreSQLWALDropped"]["expr"]
     assert "pgbackrest_archive_repository_behind_segments" in dropped and "pgbackrest_archive_gap_timestamp_seconds" in dropped
@@ -557,7 +565,7 @@ def test_alerts(metrics_text):
         assert used and used <= produced, f"{name}: {sorted(used - produced)} is never written"
         assert 'job="node"' in rule["expr"], f"{name}: the textfile collector's series carry job node"
         # Every member reports; the rules take the newest over all of them, so a failover changes nothing.
-        assert "max(" in rule["expr"] or "absent(" in rule["expr"], name
+        assert "max(" in rule["expr"], name
     assert "> 129600" in rules["PostgreSQLBackupTooOld"]["expr"], "36 hours for a daily backup"
     assert rules["PostgreSQLWALArchiveFailing"]["labels"]["severity"] == "critical"
     pattern = log_alert_pattern()

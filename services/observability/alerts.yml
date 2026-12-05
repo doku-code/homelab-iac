@@ -378,9 +378,12 @@ groups:
         for: 15m
         labels: {severity: warning}
         annotations: {summary: "The primary of doku-pg archived no WAL for {{ $value | humanizeDuration }}"}
+      # Only a reporter that existed: seen in the last seven days and missing for an hour, or a file no longer rewritten
+      # (Alloy keeps exporting the old one). Before the first metrics exist nothing fires: the guide's checklist and
+      # PostgreSQLBackupNeverCompleted cover the first time, and deploying these rules for another task arms nothing.
       - alert: PostgreSQLBackupUnobserved
-        expr: 'absent(pgbackrest_metrics_timestamp_seconds{job="node"}) or time() - max(pgbackrest_metrics_timestamp_seconds{job="node"}) > 3600'
-        for: 30m
+        expr: '(max(last_over_time(pgbackrest_metrics_timestamp_seconds{job="node"}[7d])) unless max(last_over_time(pgbackrest_metrics_timestamp_seconds{job="node"}[1h]))) or time() - max(pgbackrest_metrics_timestamp_seconds{job="node"}) > 3600'
+        for: 15m
         labels: {severity: warning}
         annotations: {summary: "No member of doku-pg reports the backup repository's state (pgbackrest-metrics.timer, Alloy's textfile collector): the backup alerts cannot fire"}
   # Scheduled automation outside Prometheus' reach: the Plane worker broker (systemd user timer on mgmt-control-01,
