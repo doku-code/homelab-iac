@@ -77,7 +77,7 @@ device as `vm.query` returns it, which the tool reads back after every disk it c
 
 ### Display devices
 
-- A DISPLAY device needs a password: `[EINVAL] attributes.password: Password is required for display devices`.
+- TrueNAS refuses a DISPLAY device created without a password (`[EINVAL]`, "… is required for display devices").
   [observed: live, 2026-12-05]
 - The schema gives `attributes.password` as `string|null` and sets no length; SPICE refuses a ticket over 60
   characters (spice-server). Whether `vm.query` returns the password itself to an API key: [unverified].
