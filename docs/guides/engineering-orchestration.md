@@ -272,9 +272,10 @@ that the trusted checks passed; it does not prove a hostile candidate harmless. 
    **The limit that stays:** the DokuLab packages come from Forgejo's index through `make setup-controller`, which
    runs `pip --isolated` (it ignores pip's environment and configuration, so the unchanged step cannot be pointed at a
    copy fetched beforehand, and the unit has no loopback to serve one), so `git.doku-lab.net` stays allowed. It is
-   the edge pair's shared address, and `IPAddressAllow=` is per address, every port: **every HTTPS name behind the
-   edge is reachable from the steps unit** (the Proxmox nodes, pfSense, TrueNAS, Vaultwarden, Phase, Authentik,
-   Grafana and the rest, each still behind its own login). `lead-integrate.sh` prints this with every steps unit and
+   the edge pair's shared address, and `IPAddressAllow=` is per address, every port: **every name and port on that
+   address is reachable from the steps unit**, as a LAN client (the Proxmox nodes, pfSense, TrueNAS, Vaultwarden,
+   Phase, Authentik, Grafana and the rest: each behind its own login unless the service trusts LAN addresses, which
+   qBittorrent, Plex and Home Assistant may; the metrics and logs write paths admit other sources only). `lead-integrate.sh` prints this with every steps unit and
    stamps it (`network_limit=`). Follow-up, for the operator to decide: a filtering forward proxy that passes only the
    index and release paths, or a per-uid nftables rule for `claude-gate` (a firewall change, which needs the
    operator's approval). **What else stays reachable from the steps:** the public internet and Unix sockets: AF_UNIX

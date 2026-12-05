@@ -1976,7 +1976,7 @@ def check_default_goal_and_docs():
                    "it does not prove a hostile candidate harmless", "MOVED RUN STEP", "at.allow", "bundle create",
                    "git apply --numstat -z", "an unlisted workflow may only have `workflow_dispatch`",
                    "PrivateNetwork=yes", "IPAddressDeny=", "What else stays reachable from the steps:",
-                   "edge is reachable from the steps unit", "ADDED RUN STEP",
+                   "address is reachable from the steps unit", "ADDED RUN STEP",
                    "Running git interactively as the lead inside a worker clone is unsafe", "transfer.fsckObjects=true",
                    "gitleaks:allow", "**recursively**"):
         assert needle in guide, needle

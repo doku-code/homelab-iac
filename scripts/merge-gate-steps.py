@@ -94,8 +94,8 @@ GATE_NETWORK = {
                      "-/run/systemd/resolve/io.systemd.Resolve", "-/run/systemd/resolve/io.systemd.Resolve.Monitor",
                      "-/srv/agent-work", "-/srv/plane-relay", "-/srv/agent-review"),
 }
-EDGE_LIMIT = ("every HTTPS name behind the edge is reachable from the steps unit (IPAddressAllow= names the edge "
-              "pair's shared address, every port)")
+EDGE_LIMIT = ("every name and port on the edge pair's shared address is reachable from the steps unit "
+              "(IPAddressAllow= is per address)")
 # Checks (not machine setup) in SKIPS: each is skipped only because the steps unit has no loopback.
 LOOPBACK_SKIPS = {("validate.yml", "Contract test of the Plane adapter against the pinned doku-plane release")}
 # The steps unit tells the steps it has no loopback (--unit-network sets it in the unit's environment): tests that

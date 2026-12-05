@@ -178,6 +178,8 @@ tmp = p + '.tmp'; json.dump(d, open(tmp, 'w'), indent=2); os.chmod(tmp, 0o600); 
 PY"
     # The brief reaches the worker's shell on stdin (sudo passes it): the lead writes nothing into the work area, which
     # the worker can write (a name there could be a link the worker planted).
+    # One argument of a command is limited to 128 KiB by the kernel: say so instead of a bare E2BIG.
+    (( $(wc -c < "$brief") < 120000 )) || die "$brief is larger than 120 kB: a brief is passed as one argument; shorten it or point to a file in the clone"
     as_worker "cd '$dir' && brief=\$(cat) && exec claude --bg --name '$slug' --permission-mode auto \"\$brief\" </dev/null" < "$brief"
     if [[ -n $TASK ]]; then
       # The branch comes from the worker's git (the lead's never reads a clone) and is only reported if it is a
@@ -194,6 +196,7 @@ PY"
     # session would run two copies at once: only idle workers get follow-ups.
     [[ $(session_status "$slug") != busy ]] || die "$slug is busy; send when it is idle (agent-worker.sh wait $slug)"
     # On stdin, like the brief: nothing written into the work area.
+    (( ${#msg} < 120000 )) || die "the message is larger than 120 kB: it is passed as one argument; shorten it"
     printf '%s\n' "$msg" | as_worker "cd '$ROOT/$slug' && msg=\$(cat) && exec claude --bg --name '$slug' --resume '$id' \"\$msg\" </dev/null"
     ;;
   list) as_worker "claude agents --json --all" ;;
@@ -257,7 +260,7 @@ PY"
         rmdir -- "$dir" || die "$dir is not empty after the worker's delete: nothing more removed"
       fi
       # Files of the former start/send, if any: unlink only, never followed.
-      rm -f -- "$ROOT/.$slug.brief.md" "$ROOT/.$slug.msg.md"
+      rm -f -- "$ROOT/.$slug.brief.md" "$ROOT/.$slug.msg.md" 2>/dev/null || true
     fi
     if [[ -n $TASK ]]; then plane_event release "$TASK" --agent "$slug"; fi
     ;;

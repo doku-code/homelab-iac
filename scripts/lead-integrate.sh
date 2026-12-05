@@ -258,7 +258,7 @@ while read -r key value; do
 done < <(steps --gate-network)
 for key in deny resolvers families inaccessible; do [[ -n ${net[$key]:-} ]] || die "the parser's network configuration lacks $key"; done
 # Stated with every steps unit and in the stamp (GATE_NETWORK hosts in merge-gate-steps.py; the guide's follow-up).
-edge_limit="every HTTPS name behind the edge is reachable from the steps unit (IPAddressAllow= names the edge pair's shared address, every port)"
+edge_limit="every name and port on the edge pair's shared address is reachable from the steps unit (IPAddressAllow= is per address)"
 
 copy_gate() {  # copy_gate <commit>: gate_dir= a lead-owned, read-only (2550/0440) directory with that commit's gate, main's harness,
                # main's .gitleaksignore and the plan for $sha
