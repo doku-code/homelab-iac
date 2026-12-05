@@ -75,6 +75,8 @@ Git is the history; milestones and tasks record why and with what evidence. Prog
 | TASK-083 | [Disposable VM: provisioning waits 15 minutes for a guest agent that Ansible installs later](/tasks/task-083-disposable-vm-provisioning-waits-15-minutes-for-a-guest-agen) | in-progress | M019 | 2026-12-05 |
 | TASK-084 | [Windmill form for the disposable VM workflow (same versioned entry point)](/tasks/task-084-windmill-form-for-the-disposable-vm-workflow-same-versioned) | planned | M019 | 2026-12-05 |
 | TASK-086 | [Serial console getty restart loop on the Debian cloud-image VMs](/tasks/task-086-serial-console-getty-restart-loop-on-the-debian-cloud-image) | planned | M019 | 2026-12-05 |
+| TASK-087 | [Self-contained Plane work items and the documentation ownership model (Plane, Git and Forgejo, Wiki.js)](/tasks/task-087-self-contained-plane-work-items-and-the-documentation-owners) | planned | M017 | 2026-12-05 |
+| TASK-088 | [Wiki.js as the DokuLab documentation portal: domain navigation, provenance, several repositories, publication checks](/tasks/task-088-wiki-js-as-the-dokulab-documentation-portal-domain-navigatio) | planned | M017 | 2026-12-05 |
 <!-- map:tasks:end -->
 
 ## Milestones
