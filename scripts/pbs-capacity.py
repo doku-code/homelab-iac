@@ -11,11 +11,15 @@ services/pbs/backup-jobs.yaml and prints, per node and in total, the allocated d
     configuration is read: every scsi/virtio/sata/ide disk, efidisk0 and tpmstate0, without CD-ROMs (media=cdrom) and
     disks marked backup=0; a container's rootfs and its mount points marked backup=1. A guest whose configuration cannot
     be read counts with maxdisk and is named.
-  - Used: a container reports its root file system's use (`disk`; a mount point's use is unknown, bounded by its size);
-    a VM reports none, so a running VM's use is read from its guest agent (GET .../agent/get-fsinfo, the sum of
-    `used-bytes` of its file systems, each device once; VM.GuestAgent.Audit, also held on /vms). It includes disks
-    marked backup=0, so it may overstate. A stopped VM or one whose agent does not answer has an unknown use, counted
-    at its allocation in the upper bound.
+  - Used: a container reports its root file system's use (`disk`; a mount point's use is unknown, bounded by its size).
+    A VM reports none. vzdump reads every block the guest has not discarded, which is not what its file systems say
+    they use: a disk without a mounted file system (raw, an LVM physical volume, ZFS, a database device) is invisible to
+    the agent, and blocks freed in the guest are still read unless the disk has discard=on and the guest trims. So a
+    running VM's use is taken from its guest agent (GET .../agent/get-fsinfo: the sum of `used-bytes` of its file
+    systems, each device once; VM.GuestAgent.Audit, also held on /vms) only when the agent reports at least as many
+    disks as the VM has backed-up data disks (efidisk0 and tpmstate0 count at their size) and every one of those disks
+    has discard=on. Otherwise, and for a stopped VM or one whose agent does not answer, the use is unknown and counted
+    at its allocation in the upper bound, with the reason printed.
 Then a first-backup estimate and the retention arithmetic against the datastore's size. Writes nothing anywhere.
 
 Model, printed with the result so the numbers can be checked:
@@ -31,7 +35,8 @@ Model, printed with the result so the numbers can be checked:
     guest. Garbage collection runs weekly and frees only chunks unused for more than a day, so up to 8 more days of
     changes are still stored. Printed for daily change rates of 1, 2 and 5 percent; pessimistic where a guest rewrites
     the same blocks (metrics, logs, databases), optimistic where the rate is higher.
-  - No verdict ("fits") is printed while any guest's use is unknown: only the bounds.
+  - No verdict ("fits") is printed while any guest's use is unknown or any guest's configuration could not be read
+    (its disks would be missing): only the bounds.
 Guests on the cluster that the file does not list are counted apart.
 """
 import argparse
@@ -145,6 +150,36 @@ def disks(kind, config):
     return included, excluded
 
 
+def agent_disks(answer):
+    """The distinct disks get-fsinfo reports under the file systems it lists (dev, else serial, else the bus address)."""
+    result = answer.get("result") if isinstance(answer, dict) else None
+    found = set()
+    for fs in result if isinstance(result, list) else []:
+        if not isinstance(fs, dict) or fs.get("type") in ("squashfs", "iso9660", "tmpfs"):
+            continue
+        for disk in fs.get("disk") or []:
+            if isinstance(disk, dict):
+                found.add(disk.get("dev") or disk.get("serial") or
+                          (disk.get("bus-type"), disk.get("bus"), disk.get("target"), disk.get("unit")))
+    return found
+
+
+def vm_use(answer, found, included):
+    """(known GiB, None) when the agent's answer accounts for what vzdump reads, else (0, the reason it does not)."""
+    used = agent_used(answer)
+    if used is None:
+        return 0.0, "no agent answer"
+    data = [key for key, _ in included if QEMU_DISK.fullmatch(key) and key not in ("efidisk0", "tpmstate0")]
+    reported = len(agent_disks(answer))
+    if reported < len(data):
+        return 0.0, f"the agent reports {reported} of {len(data)} disks (a disk without a mounted file system?)"
+    no_discard = [key for key in data if "discard=on" not in str(found.get(key, "")).split(",")]
+    if no_discard:
+        return 0.0, f"no discard=on on {', '.join(no_discard)} (freed blocks are still backed up)"
+    fixed = sum(size for key, size in included if key in ("efidisk0", "tpmstate0"))
+    return used + fixed, None
+
+
 def agent_used(answer):
     """GiB used by a VM's file systems from get-fsinfo's answer ({"result": [...]}); None when it says nothing."""
     result = answer.get("result") if isinstance(answer, dict) else None
@@ -167,7 +202,7 @@ def estimate(resources, document, datastore_gib, compression=1.0, fsinfo=None, c
     factors = retention_factors(keep)
     declared = {g["vmid"]: (job, g) for job in document["jobs"] for g in job["guests"]}
     excluded = {g["vmid"] for g in document.get("excluded", [])}
-    nodes, unlisted, boot_only, unknown, left_out = {}, [], [], [], []
+    nodes, unlisted, boot_only, unknown, left_out, why_unknown = {}, [], [], [], [], {}
     empty = lambda: {"guests": 0, "allocated": 0.0, "used_known": 0.0, "used_unknown_allocated": 0.0}
     totals = empty()
     retained = {rate: {"low": 0.0, "high": 0.0} for rate in RATES}
@@ -188,15 +223,22 @@ def estimate(resources, document, datastore_gib, compression=1.0, fsinfo=None, c
             left_out += [{"vmid": vmid, "name": guest.get("name"), "disk": key, "gib": round(size, 1), "why": why} for key, size, why in dropped]
             mount_points = sum(size for key, size in included if key.startswith("mp"))
         else:
-            allocated, mount_points = guest.get("maxdisk", 0) / GIB, 0.0
+            allocated, mount_points, included = guest.get("maxdisk", 0) / GIB, 0.0, []
             boot_only.append(vmid)
         if kind == "lxc":
             known = guest.get("disk", 0) / GIB
             unknown_part = mount_points + (0.0 if known > 0 else allocated - mount_points)
         else:
-            known = (fsinfo(guest["node"], vmid) or 0.0) if fsinfo and guest.get("status") == "running" else 0.0
+            if guest.get("status") != "running" or not fsinfo:
+                known, reason = 0.0, "not running"
+            elif not isinstance(found, dict):
+                known, reason = 0.0, "configuration not readable"
+            else:
+                known, reason = vm_use(fsinfo(guest["node"], vmid), found, included)
             known = min(known, allocated) if allocated else known
             unknown_part = 0.0 if known > 0 else allocated
+            if reason:
+                why_unknown[vmid] = reason
         if unknown_part > 0:
             unknown.append(vmid)
         row = nodes.setdefault(guest["node"], empty())
@@ -221,6 +263,7 @@ def estimate(resources, document, datastore_gib, compression=1.0, fsinfo=None, c
                              "high": round((totals["used_known"] + totals["used_unknown_allocated"]) / compression, 1)},
         "with_retention_gib": {f"{int(rate * 100)}%/day": {k: round(v, 1) for k, v in r.items()} for rate, r in retained.items()},
         "use_unknown": sorted(unknown),
+        "why_unknown": {vmid: why_unknown[vmid] for vmid in sorted(why_unknown)},
         "allocation_from_maxdisk_only": sorted(boot_only),
         "disks_left_out": left_out,
         "unlisted_guests": unlisted,
@@ -236,17 +279,20 @@ def render(result):
     first = result["first_backup_gib"]
     out += ["", f"first backup: {first['low']:.1f} GiB (known use only) to {first['high']:.1f} GiB (unknown use counted at "
                 f"its allocation) of a {size:g} GiB datastore ({100 * first['high'] / size:.0f}% at most)"]
-    decided = not result["use_unknown"]
+    decided = not result["use_unknown"] and not result["allocation_from_maxdisk_only"]
     for rate, r in result["with_retention_gib"].items():
         if decided:
             verdict = ("fits under the 80% alert" if r["high"] <= 0.8 * size else
                        "fits, above the 80% alert" if r["high"] <= size else "does NOT fit")
         else:
-            verdict = "no verdict: the use of some guests is unknown"
+            verdict = "no verdict: the use or the disks of some guests are unknown"
         out.append(f"with retention, {rate} changed: {r['low']:.1f} to {r['high']:.1f} GiB ({100 * r['high'] / size:.0f}% at most): {verdict}")
+    for vmid, reason in result["why_unknown"].items():
+        out.append(f"  VM {vmid}: use unknown, {reason}")
     if not decided:
-        out.append(f"use unknown (stopped, no agent answer, or a mount point): {', '.join(map(str, result['use_unknown']))}; "
-                   "start them or install their agent, then run again")
+        out.append(f"use unknown: {', '.join(map(str, result['use_unknown'])) or 'none'}; configuration not readable: "
+                   f"{', '.join(map(str, result['allocation_from_maxdisk_only'])) or 'none'}; "
+                   "the upper bound counts them at their allocation (each reason above says what would make it known)")
     out += ["", "assumptions:",
             f"  retention (role pbs, pbs_prune): {', '.join(f'{k} {v}' for k, v in keep.items())}; applied in order, each "
             "option only on backups older than the previous ones kept (PBS prune)",
@@ -298,7 +344,7 @@ class ApiSource:
 
     def fsinfo(self, node, vmid):
         try:
-            return agent_used(self.api.get(f"/nodes/{node}/qemu/{vmid}/agent/get-fsinfo"))
+            return self.api.get(f"/nodes/{node}/qemu/{vmid}/agent/get-fsinfo")
         except (self.module.Failure, OSError, ValueError):
             return None
 
@@ -325,7 +371,7 @@ class SshSource:
 
     def fsinfo(self, node, vmid):
         try:
-            return agent_used(self.get(f"/nodes/{node}/qemu/{vmid}/agent/get-fsinfo"))
+            return self.get(f"/nodes/{node}/qemu/{vmid}/agent/get-fsinfo")
         except (RuntimeError, ValueError):
             return None
 
