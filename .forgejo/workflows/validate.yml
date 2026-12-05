@@ -286,6 +286,14 @@ jobs:
       - name: Test the disposable-VM orchestrator, its plan guard and Make guards offline
         run: .venv/bin/python tests/disposable-vm.py
 
+      # TASK-091: the resolver routing role, its guards and playbooks; the per-host resolver probe and its alert. The
+      # chart part of tests/observability.py prints SKIPPED where helm or the chart download is unavailable.
+      - name: Test the guests' internal-name routing and the resolver probe offline
+        run: |
+          set -euo pipefail
+          .venv/bin/python tests/resolver.py
+          .venv/bin/python tests/observability.py
+
       - name: Test Recovery Kit verifier with synthetic fixtures
         run: make recovery-check
 

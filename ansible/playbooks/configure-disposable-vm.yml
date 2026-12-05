@@ -21,6 +21,7 @@
         fail_msg: "configure-disposable-vm.yml configures lab-disp-01..04 (192.168.0.241-.244) only."
   roles:
     - doku.infra.headless_baseline
+    - internal_resolvers   # the internal DNS pair as the link's only resolvers (TASK-091)
     - alloy_agent
   tasks:
     - name: Keep SSH key-only and without root login

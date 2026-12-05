@@ -2217,6 +2217,10 @@
           "field": "related"
         },
         {
+          "from": "ADR-026",
+          "field": "related"
+        },
+        {
           "from": "ARCH-data-services",
           "field": "related"
         },
@@ -2234,6 +2238,10 @@
         },
         {
           "from": "GUIDE-garage",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-name-resolution-on-guests",
           "field": "related"
         },
         {
@@ -2890,6 +2898,68 @@
         },
         {
           "from": "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "ADR-026",
+      "title": "Guests route internal names to the internal DNS servers only; the VMs outside k3s list the internal pair alone",
+      "summary": "Proposed: the VMs outside k3s list the internal DNS pair alone on their link (networkd drop-in); Alertmanager keeps a public entry last. Both DNS guests down: they resolve nothing.",
+      "importance": 4,
+      "lifecycle": "active",
+      "topics": [
+        "dns",
+        "systemd-resolved",
+        "resolver",
+        "guests"
+      ],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "decision",
+      "status": "proposed",
+      "path": "docs/decisions/ADR-026-guests-route-internal-names-to-the-internal-dns-servers-only.md",
+      "tags": [
+        "decision",
+        "dns",
+        "reliability",
+        "observability"
+      ],
+      "component": "platform",
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "ADR-026: the VMs outside k3s list the internal DNS pair alone",
+        "Context",
+        "Options",
+        "Decision",
+        "Consequences"
+      ],
+      "relations": {
+        "related": [
+          "ADR-020",
+          "REF-systemd-resolved-257-server-switching-and-routing-domains",
+          "GUIDE-name-resolution-on-guests"
+        ],
+        "related_tasks": [
+          "TASK-091"
+        ],
+        "related_milestones": [
+          "M015"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-name-resolution-on-guests",
+          "field": "related"
+        },
+        {
+          "from": "REF-systemd-resolved-257-server-switching-and-routing-domains",
           "field": "related"
         }
       ]
@@ -5329,6 +5399,84 @@
       "backrefs": [
         {
           "from": "TASK-036",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "GUIDE-name-resolution-on-guests",
+      "title": "Name resolution on guests",
+      "summary": "Which resolver list each guest gets, why systemd-resolved stuck on a public resolver, the internal pair as the VMs' only resolvers, the alert, the runbook and the live checklist.",
+      "importance": 4,
+      "lifecycle": "active",
+      "topics": [
+        "dns",
+        "systemd-resolved",
+        "systemd-networkd",
+        "resolver",
+        "probes"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "ansible/roles/internal_resolvers",
+        "ansible/playbooks/configure-resolver.yml",
+        "ansible/roles/alloy_agent",
+        "ansible/roles/observability",
+        "services/observability/alerts.yml"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/name-resolution-on-guests.md",
+      "tags": [
+        "guide",
+        "dns",
+        "observability",
+        "reliability"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Name resolution on guests",
+        "Findings",
+        "Which guest gets which list, and from where",
+        "How systemd-resolved chooses, and when it switches",
+        "Why the first design (a global route-only domain) does not work",
+        "Why resolved left a server that was answering",
+        "What changes (ADR-026, option (a))",
+        "The VMs' link lists the internal pair alone",
+        "What containers get, and alert delivery",
+        "What a guest loses when the internal pair is unreachable",
+        "Telling \"this guest cannot resolve\" from \"the services are down\"",
+        "Live checklist (lead)"
+      ],
+      "relations": {
+        "related": [
+          "ADR-026",
+          "ADR-020",
+          "REF-systemd-resolved-257-server-switching-and-routing-domains",
+          "TASK-091"
+        ],
+        "source_paths": [
+          "ansible/roles/internal_resolvers",
+          "ansible/playbooks/configure-resolver.yml",
+          "ansible/roles/alloy_agent",
+          "ansible/roles/observability",
+          "services/observability/alerts.yml"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ADR-026",
+          "field": "related"
+        },
+        {
+          "from": "REF-systemd-resolved-257-server-switching-and-routing-domains",
           "field": "related"
         }
       ]
@@ -7939,6 +8087,14 @@
           "field": "related_milestones"
         },
         {
+          "from": "ADR-026",
+          "field": "related_milestones"
+        },
+        {
+          "from": "REF-systemd-resolved-257-server-switching-and-routing-domains",
+          "field": "related_milestones"
+        },
+        {
           "from": "TASK-042",
           "field": "milestone"
         },
@@ -9243,6 +9399,71 @@
       "backrefs": [
         {
           "from": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "REF-systemd-resolved-257-server-switching-and-routing-domains",
+      "title": "systemd-resolved 257 - server switching and routing domains",
+      "summary": "How systemd-resolved 257 (Debian 13) picks and switches DNS servers and routes a name to scopes: from the v257.13 man pages and source.",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "cli-reference",
+      "status": "current",
+      "path": "docs/reference/external/systemd-resolved-257-server-switching-and-routing-domains.md",
+      "tags": [
+        "reference",
+        "external",
+        "cli",
+        "dns"
+      ],
+      "component": null,
+      "technology": "systemd-resolved",
+      "priority": null,
+      "milestone": null,
+      "source": "https://github.com/systemd/systemd/tree/v257.13/src/resolve and man/resolved.conf.xml, man/systemd-resolved.service.xml, man/systemd.network.xml at the same tag",
+      "version": "257.13 (Debian 13 package 257.13-1~deb13u1)",
+      "headings": [
+        "systemd-resolved 257 - server switching and routing domains",
+        "Purpose",
+        "Server selection and switching",
+        "Routing a name to scopes",
+        "systemd-networkd: the link's list",
+        "Docker 26.1.5 embedded resolver (containers on these VMs)",
+        "Commands",
+        "Usage example",
+        "Known limitations",
+        "Verification"
+      ],
+      "relations": {
+        "related": [
+          "ADR-026",
+          "GUIDE-name-resolution-on-guests"
+        ],
+        "related_tasks": [
+          "TASK-091"
+        ],
+        "related_milestones": [
+          "M015"
+        ],
+        "related_implementations": [
+          "ansible/roles/internal_resolvers",
+          "ansible/roles/observability"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ADR-026",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-name-resolution-on-guests",
           "field": "related"
         }
       ]
@@ -15738,7 +15959,20 @@
           "M015"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "ADR-026",
+          "field": "related_tasks"
+        },
+        {
+          "from": "GUIDE-name-resolution-on-guests",
+          "field": "related"
+        },
+        {
+          "from": "REF-systemd-resolved-257-server-switching-and-routing-domains",
+          "field": "related_tasks"
+        }
+      ]
     }
   ],
   "by_type": {
@@ -15758,7 +15992,8 @@
     ],
     "cli-reference": [
       "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
-      "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba"
+      "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
+      "REF-systemd-resolved-257-server-switching-and-routing-domains"
     ],
     "decision": [
       "ADR-001",
@@ -15785,7 +16020,8 @@
       "ADR-022",
       "ADR-023",
       "ADR-024",
-      "ADR-025"
+      "ADR-025",
+      "ADR-026"
     ],
     "guide": [
       "GUIDE-adding-a-service",
@@ -15810,6 +16046,7 @@
       "GUIDE-map-operations",
       "GUIDE-map-services",
       "GUIDE-media-stack",
+      "GUIDE-name-resolution-on-guests",
       "GUIDE-plane",
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
@@ -16088,7 +16325,8 @@
     ],
     "cli": [
       "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
-      "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba"
+      "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
+      "REF-systemd-resolved-257-server-switching-and-routing-domains"
     ],
     "cluster": [
       "ADR-010",
@@ -16139,7 +16377,8 @@
       "ADR-021",
       "ADR-023",
       "ADR-024",
-      "ADR-025"
+      "ADR-025",
+      "ADR-026"
     ],
     "decisions": [
       "GUIDE-map-decisions"
@@ -16163,7 +16402,10 @@
       "GUIDE-disposable-vm"
     ],
     "dns": [
+      "ADR-026",
       "GUIDE-map-network",
+      "GUIDE-name-resolution-on-guests",
+      "REF-systemd-resolved-257-server-switching-and-routing-domains",
       "TASK-022",
       "TASK-042",
       "TASK-091"
@@ -16206,6 +16448,7 @@
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
       "REF-plane-external-s3-garage",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
+      "REF-systemd-resolved-257-server-switching-and-routing-domains",
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
       "REF-wiki-js-3-5-git-storage-navigation-and-metrics",
       "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet"
@@ -16257,6 +16500,7 @@
       "GUIDE-handoff",
       "GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest",
       "GUIDE-media-stack",
+      "GUIDE-name-resolution-on-guests",
       "GUIDE-plane",
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
@@ -16466,6 +16710,8 @@
       "ADR-012"
     ],
     "observability": [
+      "ADR-026",
+      "GUIDE-name-resolution-on-guests",
       "TASK-020",
       "TASK-031",
       "TASK-034",
@@ -16677,11 +16923,14 @@
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
       "REF-plane-external-s3-garage",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
+      "REF-systemd-resolved-257-server-switching-and-routing-domains",
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
       "REF-wiki-js-3-5-git-storage-navigation-and-metrics",
       "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet"
     ],
     "reliability": [
+      "ADR-026",
+      "GUIDE-name-resolution-on-guests",
       "TASK-091"
     ],
     "renovate": [

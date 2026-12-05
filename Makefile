@@ -1637,6 +1637,25 @@ observability-hosts:
 	@test "$(OBSERVABILITY_HOSTS_APPROVED)" = yes || (echo "Approve the agent on the Proxmox hosts with OBSERVABILITY_HOSTS_APPROVED=yes" >&2; exit 1)
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i ansible/inventories/proxmox-hosts.yml ansible/playbooks/configure-observability-agents.yml --limit "$(OBS_HOSTS_LIMIT)" --diff $(OBS_ANSIBLE_ARGS)
 
+# The internal DNS pair as the only resolvers (TASK-091, ADR-026) of the VMs whose root lists a public resolver beside
+# it: one drop-in for the link's netplan-generated .network unit and `networkctl reload`, nothing else.
+# Check mode first (RESOLVER_ANSIBLE_ARGS=--check), one guest first (RESOLVER_LIMIT=mgmt-secrets-01). Live
+# checklist: docs/guides/name-resolution-on-guests.md.
+RESOLVER_ROOTS := observability phase authentik
+RESOLVER_LIMIT ?= all
+RESOLVER_ANSIBLE_ARGS ?=
+.PHONY: resolver-check resolver-configure
+resolver-check:
+	$(VENV)/bin/python tests/resolver.py
+
+resolver-configure:
+	@test "$(RESOLVER_CONFIGURE_APPROVED)" = yes || (echo "Approve the resolver routing with RESOLVER_CONFIGURE_APPROVED=yes" >&2; exit 1)
+	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
+	@set -euo pipefail; umask 077; mkdir -p "$(CURDIR)/.local"; args=(); \
+	for root in $(RESOLVER_ROOTS); do inventory="$(CURDIR)/.local/$$root-inventory.json"; \
+	  $(TOFU) -chdir=terraform/stacks/$$root output -json ansible_inventory > "$$inventory"; args+=(-i "$$inventory"); done; \
+	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) "$${args[@]}" ansible/playbooks/configure-resolver.yml --limit "$(RESOLVER_LIMIT)" --diff $(RESOLVER_ANSIBLE_ARGS)
+
 # Read-only: members, roles, replication lag, and which member holds the virtual IP.
 postgresql-status:
 	@set -euo pipefail; \

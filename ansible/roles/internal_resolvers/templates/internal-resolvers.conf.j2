@@ -1,0 +1,7 @@
+# Managed by Ansible (role internal_resolvers, TASK-091, ADR-026). The empty DNS= drops the servers of the unit this
+# extends (from cloud-init, including the public one); the link keeps only the internal pair and its search domain.
+[Network]
+DNS=
+{% for server in internal_resolvers_servers %}
+DNS={{ server }}
+{% endfor %}
