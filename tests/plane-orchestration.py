@@ -1624,7 +1624,7 @@ def test_windmill():
         admin.cmd_push()
     plane_script = next(body for _, _, body in sent if body and body.get("path") == "f/plane/reconcile")
     assert plane_script["concurrent_limit"] == 1 and plane_script["schema"]["properties"]["dry_run"]["default"] is True
-    (schedule_body,) = [body for method, path, body in sent if path == "/w/homelab/schedules/create"]
+    (schedule_body,) = [body for method, path, body in sent if path == "/w/homelab/schedules/create" and body["path"] == "f/plane/reconcile_every_15min"]
     assert schedule_body["enabled"] is False and schedule_body["script_path"] == "f/plane/reconcile" and schedule_body["is_flow"] is False
     assert not any(m == "DELETE" or "/delete" in p for m, p, _ in sent)
     # An existing schedule follows the file: updated, and disabled again if someone enabled it by hand.

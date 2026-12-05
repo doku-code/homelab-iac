@@ -1,48 +1,40 @@
 ---
 id: TASK-088
 title: "Wiki.js as the DokuLab documentation portal: domain navigation, provenance, several repositories, publication checks"
-summary: The existing one-way publication (CI export, branch wiki, pull-only Git storage) gains domain navigation, source revision on every page, pages from the SDK repositories, failure detection and a backup requirement
+summary: The one-way publication to Wiki.js gains a portal home, domain pages, provenance, SDK repositories, freshness alerts and a backup requirement
 type: task
-status: planned
+status: in-progress
 priority: medium
 milestone: M017
 created: 2026-12-05
 updated: 2026-12-05
-tags: []
+tags: [wiki, documentation]
 depends_on: [TASK-029]
-related: [TASK-035, TASK-070, TASK-087]
-related_decisions: []
-related_implementations: []
-related_tests: []
+related: [TASK-035, TASK-070, TASK-087, GUIDE-wiki, REF-wiki-js-3-5-git-storage-navigation-and-metrics, ARCH-dokulab-program]
+related_decisions: [ADR-017, ADR-022]
+related_implementations: [scripts/wiki-export.py, scripts/wiki-admin.py, windmill/f/wiki/freshness.py, services/observability/alerts.yml, services/observability/cluster.alloy]
+related_tests: [tests/wiki.py, tests/observability.py, tests/windmill-k3s.py, tests/plane-orchestration.py]
 tests_justification: ""
-verification_commands: []
-evidence: []
+verification_commands:
+  - .venv/bin/python tests/wiki.py
+  - .venv/bin/python tests/observability.py
+  - .venv/bin/python tests/windmill-k3s.py
+  - .venv/bin/python tests/plane-orchestration.py
+evidence:
+  - "2026-12-05 tests/wiki.py PASS (export of this repository and of made-up repositories; see Evidence)"
 program:
   repo: homelab-iac
-  stage: planned
-  agent: none
-  workspace: ''
-  branch: ''
+  stage: review
+  agent: task-088-wiki-portal (claude-worker, claude-opus-5-5, medium); lead runs the live steps
+  workspace: /srv/agent-work/task-088-wiki-portal
+  branch: task/task-088-wiki-portal
   pr: ''
   ci: none
   artifacts: []
-  blockers: []
+  blockers: [live steps of the lead (wiki-configure, observability-configure, windmill-push, wiki-status) and the two live exercises of the acceptance criteria]
   authorization: 'granted 2026-12-04: ADR-021 standing authorization; operator directive of 2026-12-05'
   workstream: Engineering Platform
 ---
-
-<!--
-Task: the operational unit that guides an agent through one implementation step.
-Create when: work spans a session boundary or needs explicit verification evidence.
-Status vocabulary: planned | in-progress | blocked | completed | cancelled.
-Rules:
-- Never mark completed without evidence (command output, test result, commit).
-- If a command failed, record the failure. If nothing was verified, write "not verified".
-- Keep summaries proportional: a small task needs two factual sentences, not a log.
-- A feature or fix ships with its tests in the project's test framework, written in this task and listed in
-  `related_tests`. If no test is possible, say why in `tests_justification`; `harness check` refuses a completed
-  task that has implementation paths but neither.
--->
 
 # Wiki.js as the DokuLab documentation portal: domain navigation, provenance, several repositories, publication checks
 
@@ -101,35 +93,83 @@ them.
 
 ## Context
 
-Relevant documents, prior decisions and existing implementations to reuse:
+- [Portal guide](../docs/guides/wiki.md) (authoritative for how the chain works now); Wiki.js 3.5.0 behaviour read from
+  its source: [REF-wiki-js-3-5-git-storage-navigation-and-metrics](../docs/reference/external/wiki-js-3-5-git-storage-navigation-and-metrics.md).
+- Multi-repository evaluation: [DokuLab engineering program, "Documentation portal"](../docs/architecture/dokulab-program.md#documentation-portal).
+- Built on TASK-029 (deployment, export, configuration tool) and TASK-035 (maps, Forgejo wiki).
 
--
+## What was done (2026-12-05, worker, offline)
 
-## Acceptance criteria
+How the portal works (publication, domains, provenance, removed pages, SDK repositories, alerts, access, backup,
+live steps) is in the [guide](../docs/guides/wiki.md); the evaluation of several repositories is in the
+[architecture document](../docs/architecture/dokulab-program.md#documentation-portal). Only what neither says:
 
-- [ ]
+- **Tasks in the portal**: recommendation for ADR-022 (owned by the Plane worker, not edited here): "The wiki
+  publishes `tasks/` read-only as the Git record of each task; it shows no work state and is never an input to Plane
+  or to the reconciliation. Plane is not published to the wiki."
+- **Review round 1 (review-088)**, all ten findings fixed with tests: regular files only (links, submodules,
+  oversized and binary documents left out) and the token given to `git push` only (1); the first time a pending
+  commit was seen, kept in the Windmill state, with the first-parent line as fallback (2); no export over a newer
+  one, a refused push checked again (3); the metrics settings written whole, the fake refusing a partial object (4);
+  `PYTHONPATH` passed to the exporter, a full fetch (5); `tests/wiki.py` and an offline export in `validate.yml` (6);
+  credential patterns widened, AWS example keys allowed (7); registry tags pinned to their commit, clone timeout and
+  size caps (8); `/metrics` out of the route, `WikiPagesNotPulled` for 1h, `WikiMetricsMissing` (9); the registry's
+  status column parsed, skipped rows named, decisions and procedures domains link to their index (10).
+- **Review round 2 follow-ups**: only a commit on the remote's `main` is published (1); registry pins are full
+  40-character commits (2); the first scheduled freshness run counts from now (3); the route excludes exactly
+  `/metrics` in any case and with repeated slashes (4); `access_token`-style keys, process-group kill on timeout, and
+  helm errors other than identified download failures fail the test (5).
+- `tests/observability.py` and `tests/windmill-k3s.py` are not in `validate.yml`: both render charts with `helm`
+  and download them, which the CI container does not have. `tests/wiki.py` prints `SKIPPED` for its chart part there.
+
+## Acceptance status (2026-12-05)
+
+- [x] Domain navigation in the export, every entry leading to an existing page; no broken internal link (`tests/wiki.py`). Live sidebar: not verified
+- [x] Every page shows repository, commit and path of its source (`tests/wiki.py`)
+- [x] SDK repositories' documentation published from their release with provenance (export of 2026-12-05: 4 repositories; live: not verified)
+- [ ] A removed source page disappears from the portal; a failed publication raises an alert. Both exercised offline only; live exercise is the lead's
+- [x] Read access and the sensitive-content rule documented and the rule tested; live read access not verified
 
 ## Verification
 
-Commands that prove the criteria (also listed in `verification_commands`):
+```
+.venv/bin/python tests/wiki.py
+.venv/bin/python tests/observability.py
+.venv/bin/python tests/windmill-k3s.py
+.venv/bin/python tests/plane-orchestration.py
+.venv/bin/python scripts/wiki-export.py --out .local/wiki-export   # with network: the 4 SDK repositories
+```
 
-```
-```
+Live (the lead), in order: `scripts/secrets.py run /wiki /authentik -- make wiki-configure WIKI_CONFIGURE_APPROVED=yes`
+(expect `metrics: updated …`; the PUT carries the whole object), `scripts/secrets.py run / /monitoring /postgresql /authentik -- make observability-configure
+OBSERVABILITY_CONFIGURE_APPROVED=yes`, `scripts/secrets.py run /windmill -- make windmill-push`, one manual run of
+`f/wiki/freshness` (expect `"current": true`), then enable its schedule; after the first export of this change,
+`scripts/secrets.py run /wiki -- make wiki-status` (expect the page count "the same" as the export, `metrics endpoint: on at /metrics`).
+Exercises: delete a scratch document on `main` and confirm its page answers "not found" after the next pull; for the
+alert, a freshness run against a main ahead of the branch (or the workflow disabled for 30 minutes) must raise
+`AutomationJobStale` for `wiki-publication`.
 
 ## Tests
 
-Tests added or updated for this change (paths also listed in `related_tests`):
-
 | Test file | Covers | Command | Result |
 |-----------|--------|---------|--------|
-| | | | not run |
+| tests/wiki.py | export: portal, domains, provenance, related links, links; regular files only (links, oversized, binary); privacy and credential rule; token only in the push; no forced push; removal and rename between exports; no export over a newer one (both orders, re-run, shallow clone, refused push); freshness on the first-parent line; registry columns, tag pinning, size cap; Windmill first-seen state and child environment; metrics configuration written whole; route without `/metrics` | `.venv/bin/python tests/wiki.py` | PASS 2026-12-05 (round 1; chart part run with helm) |
+| tests/observability.py | wiki scrape keep-list, wiki alerts ask only for kept series, `WikiMetricsMissing` on `up` | `.venv/bin/python tests/observability.py` | PASS 2026-12-05 |
+| tests/windmill-k3s.py | the new script and schedule are published; no token in it | `.venv/bin/python tests/windmill-k3s.py` | PASS 2026-12-05 |
+| tests/plane-orchestration.py | Plane schedule found among several | `.venv/bin/python tests/plane-orchestration.py` | PASS 2026-12-05 |
 
 ## Evidence
 
 | Check | Result | Reference (commit / output / doc) | Date |
 |-------|--------|-----------------------------------|------|
-| | not verified | | |
+| Export of this repository with the SDK repositories (network to git.doku-lab.net, anonymous) | 223 pages; 16 domains; 4 repositories (doku-netbox-sdk v0.2.1, renovate-config v1.0.0, doku-tofu-modules v1.0.0, doku-ansible-collection v0.1.0) | `scripts/wiki-export.py --out` | 2026-12-05 |
+| tests/wiki.py, tests/observability.py, tests/windmill-k3s.py, tests/plane-orchestration.py | PASS | worker branch | 2026-12-05 |
+| Wiki.js 3.5.0 Git storage, navigation, guests, metrics | read in the source of the tag | REF-wiki-js-3-5-git-storage-navigation-and-metrics | 2026-12-05 |
+| Export after review round 1, registry tags pinned (anonymous, git.doku-lab.net) | 226 files; 4 repositories checked against their pinned commits; doku-secrets-sdk, doku-plane-sdk (no tag) and dokulab-sandbox (not public) named as skipped | `scripts/wiki-export.py --out` | 2026-12-05 |
+| Mutation check of the round 1 fixes (each fix reverted alone, tests/wiki.py run) | 13 of 13 reverted fixes make tests/wiki.py fail | worker job directory, not committed | 2026-12-05 |
+| Mutation check of the round 2 follow-ups (each reverted alone, tests/wiki.py run) | 9 of 9 reverted changes make tests/wiki.py fail | worker job directory, not committed | 2026-12-05 |
+| Live wiki (sidebar, page count, guest access, alerts, HTML sanitization, tag protection) | not verified (no access from the worker) | | |
 
 ## Completion summary
 
-_Not completed._
+_Not completed: the live steps and the two live exercises above are the lead's._

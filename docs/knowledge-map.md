@@ -26,7 +26,7 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 | M014 | active | medium | [Single sign-on with Authentik](../milestones/M014-single-sign-on-with-authentik.md) | completed: 1 | Authentik runs on k3s and signs the operator in to the web interfaces of the platform; each new service is added to it in the same change, and every service keeps a local administrator. |
 | M015 | active | high | [Recovery-critical services outside k3s](../milestones/M015-recovery-critical-services-outside-k3s.md) | blocked: 1, completed: 1, in-progress: 3 | Edge proxy pair, then Phase, observability, Forgejo, Authentik and Vaultwarden on their own Proxmox guests (ADR-020). |
 | M016 | active | high | [Engineering orchestration and the modular platform program](../milestones/M016-engineering-orchestration-and-the-modular-platform-program.md) | completed: 2, in-progress: 2 | One lead Claude Code session coordinates up to four delegated agents across repositories, with a durable backlog in tasks/ and a verified recovery procedure; foundation for the modular SDK initiative. |
-| M017 | active | high | [Engineering infrastructure: Forgejo organizations, package publication, Renovate and Plane](../milestones/M017-engineering-infrastructure-forgejo-organizations-package-pub.md) | in-progress: 5, planned: 2 | Program M02: organizations and repository conventions, native package publication from CI, Renovate proposing pull requests, Plane operational with API-driven task management. |
+| M017 | active | high | [Engineering infrastructure: Forgejo organizations, package publication, Renovate and Plane](../milestones/M017-engineering-infrastructure-forgejo-organizations-package-pub.md) | in-progress: 6, planned: 1 | Program M02: organizations and repository conventions, native package publication from CI, Renovate proposing pull requests, Plane operational with API-driven task management. |
 | M018 | active | high | [Automation SDK foundation](../milestones/M018-automation-sdk-foundation.md) | cancelled: 1, completed: 2, in-progress: 3 | Program M03: independently versioned secrets and NetBox SDKs, reusable OpenTofu modules, an Ansible collection, a reusable automation runtime and a deployment engine. |
 | M019 | active | high | [First operational workflow: a disposable Linux VM end to end](../milestones/M019-first-operational-workflow-a-disposable-linux-vm-end-to-end.md) | completed: 1, in-progress: 1, planned: 2 | Program M04: one documented CLI (later Windmill) provisions a disposable VM with inventory-based allocation, Phase credentials, OpenTofu, Ansible, monitoring and post-deployment verification. |
 | M023 | active | critical | [P0 storage: backup-pool, Proxmox Backup Server, shared installation media, Garage and centralized data services](../milestones/M023-p0-storage-backup-pool-proxmox-backup-server-shared-installa.md) | completed: 3, in-progress: 2, planned: 7 | backup-pool carries the PBS datastore, shared Proxmox installation media and Garage S3; data services centralized, PostgreSQL first; backups proven by restores. |
@@ -76,6 +76,7 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 | TASK-077 | in-progress | high | M024 | [CI baseline and execution architecture: runner topology, measured bottlenecks, pool and trust-boundary decision](../tasks/TASK-077-ci-baseline-and-execution-architecture-runner-topology-measu.md) | The verified runner topology and a measured baseline of queue and execution times across repositories, and the ADR for the general-purpose pool, the trusted publication path and the capacity policy. |
 | TASK-078 | in-progress | high | M024 | [General-purpose runner pool: ci-runner-02 on pve-lab through IaC, shared label, tuned capacity on ci-runner-01](../tasks/TASK-078-general-purpose-runner-pool-ci-runner-02-on-pve-lab-through.md) | A second CI runner VM on pve-lab from the published modules and collection, one shared validation label across organizations and repositories, capacity and memory of the existing runner set from measurements. |
 | TASK-083 | in-progress | medium | M019 | [Disposable VM: provisioning waits 15 minutes for a guest agent that Ansible installs later](../tasks/TASK-083-disposable-vm-provisioning-waits-15-minutes-for-a-guest-agen.md) | OpenTofu waits the provider's full agent timeout because the image has no qemu-guest-agent; make the wait configurable in the published module (or ship the agent in the image) so a small VM is ready in minutes. |
+| TASK-088 | in-progress | medium | M017 | [Wiki.js as the DokuLab documentation portal: domain navigation, provenance, several repositories, publication checks](../tasks/TASK-088-wiki-js-as-the-dokulab-documentation-portal-domain-navigatio.md) | The one-way publication to Wiki.js gains a portal home, domain pages, provenance, SDK repositories, freshness alerts and a backup requirement |
 | TASK-019 | blocked | high | M008 | [Phase on k3s with the shared PostgreSQL and migration from Infisical](../tasks/TASK-019-phase-on-k3s-with-the-shared-postgresql-and-migration-from-i.md) | Phase Console v2.79.0 runs on k3s with its database on the shared PostgreSQL; scripts/secrets.py selects the store, migrates and verifies; cutover waits for the operator's Phase account. |
 | TASK-030 | blocked | medium | M013 | [NetBox as the full inventory: real hardware, ports, cables, guests and diagram plugins](../tasks/TASK-030-netbox-as-the-full-inventory-real-hardware-ports-cables-gues.md) | NetBox holds named hardware models, ports, hardware facts, the cables the switch announces and what every guest is, draws diagrams through plugins, and the roots check their plans against it. |
 | TASK-040 | blocked | medium | M010 | [Home Assistant OS on pve-management: a dedicated VM for home automation](../tasks/TASK-040-home-assistant-os-on-pve-management-a-dedicated-vm-for-home.md) | home-assistant-01 (VM 390, 192.168.0.91) from the pinned HAOS image, OpenTofu root, DNS name, Homepage, monitoring, NetBox |
@@ -100,7 +101,6 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 | TASK-084 | planned | medium | M019 | [Windmill form for the disposable VM workflow (same versioned entry point)](../tasks/TASK-084-windmill-form-for-the-disposable-vm-workflow-same-versioned.md) | A Windmill form and flow that call scripts/disposable-vm.py up/down/list with the published SDK versions; Windmill stays an interface, never the engine or a recovery dependency (ADR-005). |
 | TASK-086 | planned | low | M019 | [Serial console getty restart loop on the Debian cloud-image VMs](../tasks/TASK-086-serial-console-getty-restart-loop-on-the-debian-cloud-image.md) | serial-getty@ttyS0 restarts every 10 s on VMs without a serial device (kernel console=ttyS0): give the VMs a serial device through the module or mask the unit in the baseline role, fleet-wide |
 | TASK-087 | planned | high | M017 | [Self-contained Plane work items and the documentation ownership model (Plane, Git and Forgejo, Wiki.js)](../tasks/TASK-087-self-contained-plane-work-items-and-the-documentation-owners.md) | Plane work items carry the full task content (goal, scope, acceptance, verification, evidence, decisions) with immutable source links; ADR-022 records who owns what; durable exports and Plane backup |
-| TASK-088 | planned | medium | M017 | [Wiki.js as the DokuLab documentation portal: domain navigation, provenance, several repositories, publication checks](../tasks/TASK-088-wiki-js-as-the-dokulab-documentation-portal-domain-navigatio.md) | The existing one-way publication (CI export, branch wiki, pull-only Git storage) gains domain navigation, source revision on every page, pages from the SDK repositories, failure detection and a backup requirement |
 | TASK-007 | completed | critical | M001 | [Scoped Proxmox API token and SSH access for pve-management](../tasks/TASK-007-pve-management-access.md) | Define and verify the dedicated automation identity, role and token on pve-management, and SSH access for Ansible. |
 | TASK-008 | completed | critical | M001 | [Reusable OpenTofu guest module and management VM root](../tasks/TASK-008-proxmox-guest-module-and-management-vm.md) | Write modules/opentofu/proxmox-guest (bpg/proxmox, cloud-init) and the stacks/management root that creates the Ubuntu management VM. |
 | TASK-009 | completed | high | M001 | [Ansible baseline for the management VM (toolchain and runner)](../tasks/TASK-009-management-vm-ansible-baseline.md) | Configure the management VM with Ansible: SSH hardening, guest agent, OpenTofu, Ansible environment, SOPS/age. No runner in M001 (ADR-008). |
@@ -211,6 +211,7 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 | ID | Type | Status | Version | Title |
 |----|------|--------|---------|-------|
 | REF-wiki-js-3-4-requirements-container-settings-and-migration-fr | library-reference | current | 3.4.0 | [Wiki.js 3.4: requirements, container settings and migration from 2.x](reference/external/wiki-js-3-4-requirements-container-settings-and-migration-fr.md) |
+| REF-wiki-js-3-5-git-storage-navigation-and-metrics | library-reference | current | 3.5.0 | [Wiki.js 3.5: Git storage pull, navigation menus, guest access and the metrics endpoint](reference/external/wiki-js-3-5-git-storage-navigation-and-metrics.md) |
 
 ### Windmill (Community Edition), VictoriaMetrics
 
@@ -245,7 +246,7 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 ### Architecture
 
 - **ARCH-data-services** [Data services: inventory and consolidation](architecture/data-services.md) (current) — data-services `architecture, data-services, postgresql, garage, valkey, redis, rabbitmq, minio` — Every database, cache, broker and object store in the homelab: version, owner, consumers, data, backup, external-service support, security boundary and the ADR-023 recommendation.
-- **ARCH-dokulab-program** [DokuLab engineering program: roadmap, repositories and package registry](architecture/dokulab-program.md) (current) — program `architecture, program, sdk, packages, forgejo, renovate, plane` — Roadmap, repositories, package contracts, milestones, acceptance scenarios and the registry of actual repositories, packages, versions and consumers of the DokuLab program.
+- **ARCH-dokulab-program** [DokuLab engineering program: roadmap, repositories and package registry](architecture/dokulab-program.md) (current) — program `architecture, program, sdk, packages, forgejo, renovate, plane, wiki` — Roadmap, repositories, package contracts, milestones, acceptance scenarios and the registry of actual repositories, packages, versions and consumers of the DokuLab program.
 - **ARCH-platform** [Target homelab platform architecture](architecture/platform.md) (current) — platform `architecture, platform, rebuild` — Layers and owners of the rebuilt homelab: Proxmox cluster, k3s, Headlamp, external NVMe storage via CSI, PostgreSQL/Patroni, Phase, Argo CD, Windmill, runner; TrueNAS for backups.
 
 ### Investigation result
@@ -289,6 +290,7 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 - **GUIDE-proxmox-backup-server-on-truenas-install-configure-register** [Proxmox Backup Server on TrueNAS: install, configure, register, restore test and recover](guides/proxmox-backup-server-on-truenas-install-configure-register.md) (current) `guide, pbs, backup, truenas, proxmox, recovery` — How the PBS VM on TrueNAS is built from the repository (VM file, unattended ISO, role pbs), its clients and their encryption keys, registered on doku-lab as a controlled operation, monitored, capacity-checked, restore-tested with a key-recovery drill and recovered; the lead's deployment checklist
 - **GUIDE-proxmox-installation-media** [Proxmox installation media on the shared storage media](guides/proxmox-installation-media.md) (current) `guide, proxmox, storage, truenas` — The NFS storage media on the NAS holds every ISO, template and import image once; registration, privileges, adding and retiring images, audit, NAS outages, the lead's checklist
 - **GUIDE-truenas-metrics-alerts-and-apps-as-files** [TrueNAS: metrics, alerts, apps and storage as files](guides/truenas-metrics-alerts-and-apps-as-files.md) (current) `guide` — How the NAS is watched, and how its apps and its datasets, zvols and NFS shares are described, compared and applied from the repository
+- **GUIDE-wiki** [Wiki.js documentation portal: publication, navigation, provenance, failure detection and access](guides/wiki.md) (current) `guide, wiki, ci, monitoring` — How the DokuLab documentation reaches Wiki.js from Git: the export, the portal and domain pages, provenance, removed pages, the SDK repositories, the alerts, who can read it and what to back up.
 
 ### Project reference
 
@@ -321,7 +323,7 @@ _No commit records. Generate with `harness history sync`._
 - **capacity**: ADR-025
 - **ceph**: ADR-012
 - **cert-manager**: TASK-022
-- **ci**: ADR-008, ADR-014, ADR-025, GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa, GUIDE-map-ci-cd, INV-ci-cd-baseline-and-runner-topology-2026-12-04, REF-forgejo-17-0-1-which-workflow-files-actions-reads, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, TASK-014, TASK-033
+- **ci**: ADR-008, ADR-014, ADR-025, GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa, GUIDE-map-ci-cd, GUIDE-wiki, INV-ci-cd-baseline-and-runner-topology-2026-12-04, REF-forgejo-17-0-1-which-workflow-files-actions-reads, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, TASK-014, TASK-033
 - **cilium**: ADR-019, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, TASK-041
 - **claude-code**: GUIDE-engineering-orchestration, TASK-047
 - **cli**: REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba
@@ -341,11 +343,11 @@ _No commit records. Generate with `harness history sync`._
 - **disposable-vm**: GUIDE-disposable-vm
 - **dns**: GUIDE-map-network, TASK-022, TASK-042
 - **docker-compose**: TASK-036, TASK-043, TASK-045, TASK-046
-- **documentation**: TASK-029, TASK-035
+- **documentation**: TASK-029, TASK-035, TASK-088
 - **edge**: ADR-020, M015, TASK-042, TASK-043, TASK-044, TASK-045, TASK-046
 - **encryption**: ADR-024
 - **etcd**: TASK-018, TASK-021
-- **external**: REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, REF-forgejo-17-0-1-which-workflow-files-actions-reads, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, REF-garage-v2-admin-api, REF-helm-charts-bundled-data-services, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet
+- **external**: REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, REF-forgejo-17-0-1-which-workflow-files-actions-reads, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, REF-garage-v2-admin-api, REF-helm-charts-bundled-data-services, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, REF-wiki-js-3-5-git-storage-navigation-and-metrics, REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet
 - **flux**: ADR-006
 - **forgejo**: ADR-014, ADR-021, ARCH-dokulab-program, GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa, GUIDE-map-ci-cd, REF-forgejo-17-0-1-which-workflow-files-actions-reads, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, TASK-014
 - **forward-auth**: TASK-027
@@ -353,7 +355,7 @@ _No commit records. Generate with `harness history sync`._
 - **gitops**: ADR-005, TASK-024
 - **gpu**: TASK-028
 - **grafana**: TASK-020, TASK-026, TASK-046
-- **guide**: GUIDE-adding-a-service, GUIDE-agent-worker-rules, GUIDE-charcoal-titanium-the-shared-design-system-and-each-service, GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa, GUIDE-disposable-vm, GUIDE-engineering-orchestration, GUIDE-garage, GUIDE-handoff, GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest, GUIDE-media-stack, GUIDE-plane, GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move, GUIDE-proxmox-backup-server-on-truenas-install-configure-register, GUIDE-proxmox-installation-media, GUIDE-truenas-metrics-alerts-and-apps-as-files
+- **guide**: GUIDE-adding-a-service, GUIDE-agent-worker-rules, GUIDE-charcoal-titanium-the-shared-design-system-and-each-service, GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa, GUIDE-disposable-vm, GUIDE-engineering-orchestration, GUIDE-garage, GUIDE-handoff, GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest, GUIDE-media-stack, GUIDE-plane, GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move, GUIDE-proxmox-backup-server-on-truenas-install-configure-register, GUIDE-proxmox-installation-media, GUIDE-truenas-metrics-alerts-and-apps-as-files, GUIDE-wiki
 - **handoff**: GUIDE-handoff
 - **hardware**: ADR-018, DOC-infrastructure-inventory, INV-new-proxmox-cluster-inventory, TASK-030
 - **harness**: TASK-001
@@ -388,7 +390,7 @@ _No commit records. Generate with `harness history sync`._
 - **media**: GUIDE-media-stack, TASK-036
 - **migration**: ADR-001, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, TASK-005, TASK-019, TASK-027, TASK-029, TASK-032, TASK-033
 - **minio**: ARCH-data-services
-- **monitoring**: TASK-037
+- **monitoring**: GUIDE-wiki, TASK-037
 - **netbox**: ADR-016, ADR-018, DOC-infrastructure-inventory, GUIDE-disposable-vm, M013, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, TASK-023, TASK-025, TASK-026, TASK-030
 - **network**: ADR-019, DOC-infrastructure-inventory, GUIDE-map-network, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte, TASK-031, TASK-041
 - **nfs**: TASK-017
@@ -419,7 +421,7 @@ _No commit records. Generate with `harness history sync`._
 - **rebuild**: ARCH-platform, DOC-project-overview
 - **recovery**: ADR-020, ADR-024, GUIDE-proxmox-backup-server-on-truenas-install-configure-register, M015, M023, TASK-004, TASK-012, TASK-042, TASK-043, TASK-044, TASK-045, TASK-046
 - **redis**: ADR-023, ARCH-data-services
-- **reference**: DOC-infrastructure-inventory, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, REF-forgejo-17-0-1-which-workflow-files-actions-reads, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, REF-garage-v2-admin-api, REF-helm-charts-bundled-data-services, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet
+- **reference**: DOC-infrastructure-inventory, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, REF-forgejo-17-0-1-which-workflow-files-actions-reads, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, REF-garage-v2-admin-api, REF-helm-charts-bundled-data-services, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, REF-wiki-js-3-5-git-storage-navigation-and-metrics, REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet
 - **renovate**: ARCH-dokulab-program
 - **repository**: TASK-001
 - **roadmap**: GUIDE-map-history, M002, M003, M004, M005, M006, M007, M008, M009, M010, M011, M012, M013, M014
@@ -449,7 +451,7 @@ _No commit records. Generate with `harness history sync`._
 - **vaultwarden**: TASK-032, TASK-044
 - **victoriametrics**: TASK-034, TASK-046
 - **vision**: DOC-project-overview
-- **wiki**: REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, TASK-029, TASK-035
+- **wiki**: ARCH-dokulab-program, GUIDE-wiki, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, REF-wiki-js-3-5-git-storage-navigation-and-metrics, TASK-029, TASK-035, TASK-088
 - **windmill**: ADR-005, ADR-011, TASK-025, TASK-026
 - **workstation**: ADR-009, GUIDE-handoff, TASK-028, TASK-048
 
@@ -484,7 +486,7 @@ _No commit records. Generate with `harness history sync`._
 - **Helm charts, TrueNAS apps, Phase**: REF-helm-charts-bundled-data-services
 - **NetBox**: REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll
 - **Proxmox Backup Server**: REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba
-- **Wiki.js**: REF-wiki-js-3-4-requirements-container-settings-and-migration-fr
+- **Wiki.js**: REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, REF-wiki-js-3-5-git-storage-navigation-and-metrics
 - **Windmill (Community Edition), VictoriaMetrics**: REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet
 - **bpg/proxmox OpenTofu provider, Proxmox VE storage API**: REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file
 - **forgejo**: REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr

@@ -2578,7 +2578,7 @@ wiki-export:
 	$(VENV)/bin/python scripts/wiki-export.py --out $(WIKI_EXPORT_DIR)
 
 wiki-publish:
-	@test "$(WIKI_PUBLISH_APPROVED)" = yes || (echo "Approve the push to the branch wiki of $(WIKI_REMOTE) with WIKI_PUBLISH_APPROVED=yes" >&2; exit 1)
+	@test "$(WIKI_PUBLISH_APPROVED)" = yes || (echo "Approve the push to the branch wiki of $(WIKI_REMOTE) with WIKI_PUBLISH_APPROVED=yes (only from a commit on its main: any other is refused)" >&2; exit 1)
 	$(VENV)/bin/python scripts/wiki-export.py --publish $(WIKI_REMOTE)
 
 #   scripts/secrets.py run /wiki -- make wiki-sync

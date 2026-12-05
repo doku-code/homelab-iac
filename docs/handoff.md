@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 5
 created: 2026-11-14
-updated: 2026-12-04
+updated: 2026-12-05
 tags: [guide, handoff, workstation, pve-management]
 related: [DOC-project-overview, ARCH-platform, ADR-009, ADR-010, ADR-012, ADR-014, INV-new-proxmox-cluster-inventory, INV-legacy-inventory, INV-pve-management-bootstrap, M001, M003]
 topics: [handoff, current-work, workstation, state, next-task]
@@ -252,6 +252,8 @@ These need the operator at the keyboard (logins, tokens); do them once, in this 
   completed): `https://wiki.doku-lab.net` is Wiki.js 3.5 (`services/wiki`, official chart, shared PostgreSQL,
   no volume). Its pages are this repository's documentation: `scripts/wiki-export.py` writes the page tree to
   the branch `wiki` (CI does it on every change of `main`), the wiki pulls that branch every five minutes.
+  Since TASK-088 it is the DokuLab portal: domain pages, provenance on every page, the SDK repositories' released
+  documentation, freshness alerts ([guide](guides/wiki.md)).
   **Edit the repository, never the wiki**: a page changed in the wiki is overwritten. Redeploy:
   `scripts/secrets.py run /wiki /postgresql -- make wiki-deploy WIKI_DEPLOY_APPROVED=yes`, then
   `scripts/secrets.py run /wiki /authentik -- make wiki-configure WIKI_CONFIGURE_APPROVED=yes` (site, proxy

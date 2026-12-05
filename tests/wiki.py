@@ -1,15 +1,22 @@
 #!/usr/bin/env python3
-"""Wiki.js (TASK-029): render the pinned official chart with our values, check the route and the wiring, run
-the documentation export on this repository and the configuration tool against an in-memory wiki.
+"""Wiki.js (TASK-029, TASK-088): render the pinned official chart with our values, check the route and the wiring,
+run the documentation export on this repository (portal, domains, provenance, links) and on small repositories made
+here (privacy, removal and rename, freshness, SDK repositories), and the configuration tool against an in-memory wiki.
 
 Needs `helm` and the chart download; no cluster, wiki or Forgejo access.
 """
 import importlib.util
+import json
+import os
+import shutil
+import posixpath
 import re
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
+from unittest import mock
 
 import yaml
 
@@ -38,13 +45,28 @@ def recipe(target):
     return match.group(1)
 
 
+# Download failures only (the network, or the registry refusing an anonymous pull); any other helm error fails the test.
+UNREACHABLE = re.compile(r"no such host|dial tcp|connection refused|i/o timeout|network is unreachable|failed to do request|"
+                         r"toomanyrequests|failed to fetch anonymous token|"
+                         r"temporary failure in name resolution|TLS handshake timeout", re.I)
+
+
 def chart():
+    """The rendered chart; None (with a printed SKIPPED line) where helm or the chart download is unavailable."""
     application = yaml.safe_load((ROOT / "services/argocd/apps/wiki.yaml").read_text())
     source = application["spec"]["sources"][0]
     assert re.fullmatch(r"\d+\.\d+\.\d+", source["targetRevision"]) and source["helm"]["releaseName"] == "wiki"
     assert application["spec"]["syncPolicy"]["automated"] == {"prune": False, "selfHeal": True}
+    if not shutil.which("helm"):
+        print("SKIPPED: the chart rendering (helm is not installed); run tests/wiki.py where helm is")
+        return None
     result = subprocess.run(["helm", "template", "wiki", f"oci://{source['repoURL']}/{source['chart']}", "--version", source["targetRevision"],
                              "--namespace", "wiki", "-f", str(DIR / "values.yaml")], capture_output=True, text=True)
+    if result.returncode != 0 and UNREACHABLE.search(result.stderr):
+        print(f"SKIPPED: the chart rendering (the chart could not be downloaded: {result.stderr.strip()[-160:]})")
+        return None
+    if result.returncode != 0:
+        print(f"FAILED: helm template: {result.stderr.strip()[-500:]}")
     assert result.returncode == 0, result.stderr
     docs = [d for d in yaml.safe_load_all(result.stdout) if d]
     kinds = [d["kind"] for d in docs]
@@ -74,15 +96,22 @@ def chart():
     return service["metadata"]["name"], service["spec"]["ports"][0]["port"]
 
 
-def access_and_database(service, port):
+def access_and_database(rendered):
     docs = {(d["kind"], d["metadata"]["name"]): d for d in yaml.safe_load_all((DIR / "access.yaml").read_text()) if d}
     assert ("Namespace", "wiki") in docs
     assert docs[("Middleware", "admin-lan")]["spec"]["ipAllowList"]["sourceRange"] == ["192.168.0.0/24", "10.42.0.0/16"]
     route = docs[("IngressRoute", "wiki")]["spec"]
     (rule,) = route["routes"]
-    assert route["entryPoints"] == ["websecure"] and rule["match"] == f"Host(`{HOST}`)" and route["tls"] == {}
+    assert route["entryPoints"] == ["websecure"] and rule["match"] == f"Host(`{HOST}`) && !PathRegexp(`(?i)^/+metrics/?$`)" and route["tls"] == {}, \
+        "the metrics endpoint is scraped from the Service, never served through the route"
     assert rule["middlewares"] == [{"name": "admin-lan"}], "LAN only"
-    assert rule["services"] == [{"name": service, "port": port}], "the route points at the chart's Service"
+    # The pattern as Go's regexp (Traefik v3) reads it; Python's re agrees for this one.
+    excluded = re.compile(re.search(r"PathRegexp\(`([^`]+)`\)", rule["match"]).group(1))
+    assert all(excluded.search(p) for p in ("/metrics", "/metrics/", "//metrics", "/Metrics", "///METRICS/"))
+    assert not any(excluded.search(p) for p in ("/metrics-overview", "/metricsx", "/docs/metrics", "/metrics/x", "/")), "only the endpoint"
+    if rendered:
+        service, port = rendered
+        assert rule["services"] == [{"name": service, "port": port}], "the route points at the chart's Service"
     apps = yaml.safe_load((ROOT / "ansible/vars/postgresql-apps.yml").read_text())["postgresql_apps"]
     assert "wiki" in [a["name"] for a in apps]
     assert not (ROOT / "services/ingress/legacy-routes.yaml").exists(), "the route to the old container is gone"
@@ -97,11 +126,16 @@ def exported_tree():
         assert files == export.build(second), "same commit, same tree"
         for name in files:
             assert (Path(first) / name).read_bytes() == (Path(second) / name).read_bytes(), f"{name}: not reproducible"
-        assert "README.md" in files and "docs/handoff.md" in files and "tasks.md" in files and "docs/decisions.md" in files
+        assert {"README.md", "repositories/homelab-iac.md", "docs/handoff.md", "tasks.md", "docs/decisions.md", "domains.md", export.MANIFEST} <= set(files)
         assert not [f for f in files if f.startswith("docs/archive")], "the archive is not published"
-        assert all(f == "README.md" or (f == f.lower() and "_" not in f) for f in files), "paths as the wiki files them"
-        pages = {f[:-3] for f in files}
-        for name in files:
+        assert all(f in ("README.md", export.MANIFEST) or (f == f.lower() and "_" not in f) for f in files), "paths as the wiki files them"
+        pages = {f[:-3] for f in files if f.endswith(".md")}
+        manifest = json.loads((Path(first) / export.MANIFEST).read_text())
+        assert manifest["pages"] == len(pages) and manifest["repositories"][0]["repository"] == export.REPOSITORY
+        assert manifest["repositories"][0]["commit"] == export.git_out(ROOT, "rev-parse", "HEAD")
+        assert export.MANIFEST.startswith("."), "a file whose name starts with a dot is never read by the wiki (storageFiles.isIgnoredPath)"
+        generated = {"README", "domains"} | {p for p in pages if p.startswith("domains/")} | {f.lower() for f in index_pages(first)}
+        for name in [f for f in files if f.endswith(".md")]:
             text = (Path(first) / name).read_text()
             match = export.FRONT_MATTER.match(text)
             assert match, name
@@ -110,6 +144,15 @@ def exported_tree():
             assert meta["title"] and meta["published"] is True and isinstance(meta["tags"], list) and len(meta["description"]) <= 250, name
             body = text[match.end():].lstrip("\n")
             assert body.startswith(f"# {meta['title']}\n"), f"{name}: the first heading is the page title"
+            if name[:-3] not in generated:
+                # Provenance: repository, the commit that last changed the file (immutable link), its path, the branch.
+                source = re.search(r"\*\*Source:\*\* (\S+) · commit \[([0-9a-f]{12})\]\(([^)]+)\) · `([^`]+)` · \[on main\]\(([^)]+)\)", body)
+                assert source, f"{name}: no provenance line"
+                repository, short, immutable, path, branch = source.groups()
+                assert repository == export.REPOSITORY and (ROOT / path).is_file(), name
+                commit = export.git_out(ROOT, "log", "-1", "--format=%H", "--", path)
+                assert commit.startswith(short) and immutable == f"{export.FORGEJO}{export.REPOSITORY}/src/commit/{commit}/{path}", name
+                assert branch == f"{export.SOURCE_URL}{path}", name
             fenced = False
             for line in body.split("\n"):
                 if line.lstrip().startswith(("```", "~~~")):
@@ -124,17 +167,505 @@ def exported_tree():
                         relative = not re.match(r"[a-z][a-z0-9+.-]*:|#", link, re.I)
                         assert not (relative and link.split("#")[0].endswith(".md")
                                     and (ROOT / Path(name).parent / link.split("#")[0]).exists()), f"{name}: {link} was not rewritten"
+        portal_and_domains(Path(first), pages)
     # Link rules on a made-up document.
-    pages = {"docs/a.md": "docs/a", "tasks/TASK-001-x.md": "tasks/task-001-x"}
-    body = "[t](../tasks/TASK-001-x.md#goal) [d](../tasks/) [s](../Makefile) [e](https://example.org/x.md) [h](#here)\n```\n[c](../tasks/TASK-001-x.md)\n```"
+    pages = {"docs/a.md": "docs/a", "tasks/TASK-001-x.md": "tasks/task-001-x", "docs/m/README.md": "docs/m"}
+    body = ("[t](../tasks/TASK-001-x.md#goal) [d](../tasks/) [s](../Makefile) [e](https://example.org/x.md) [h](#here) [m](m/)\n"
+            "```\n[c](../tasks/TASK-001-x.md)\n```")
     out = export.rewrite_links(body, "docs/a.md", pages, {"tasks"})
-    assert "[t](/tasks/task-001-x#goal)" in out and "[d](/tasks)" in out and f"[s]({export.SOURCE_URL}Makefile)" in out
+    assert "[t](/tasks/task-001-x#goal)" in out and "[d](/tasks)" in out and f"[s]({export.SOURCE_URL}Makefile)" in out and "[m](/docs/m)" in out
     assert "[e](https://example.org/x.md)" in out and "[h](#here)" in out and "[c](../tasks/TASK-001-x.md)" in out, "code blocks are left alone"
     assert export.page_path("docs/Some_File.md") == "docs/some-file" and export.page_path("README.md") == "README"
+    assert export.page_path("modules/vm/README.md") == "modules/vm", "a README below the root is its folder's page"
     workflow = (ROOT / ".forgejo/workflows/harness-wiki-publish.yml").read_text()
     assert 'scripts/wiki-export.py --publish "$WIKI_EXPORT_REMOTE"' in workflow and "WIKI_EXPORT_TOKEN: ${{ forgejo.token }}" in workflow
+    assert yaml.safe_load(workflow)[True]["push"]["paths"] == export.TRIGGERS, "the freshness check looks at what starts the export"
     source = (ROOT / "scripts/wiki-export.py").read_text()
     assert "GIT_CONFIG_VALUE_0" in source and "--force" not in source, "the token travels in the environment; history is kept"
+    pushes = [line for line in source.split("\n") if '"push"' in line]
+    assert pushes and not [line for line in pushes if re.search(r'"-f"|"--force|"\+|f"\+|\+refs', line)], "never a forced push"
+
+
+def index_pages(out):
+    """The folder index pages of an export (generated, so without provenance)."""
+    folders = {posixpath.dirname(s) for s in export.sources() if "/" in s}
+    folders |= {posixpath.dirname(f) for f in folders if "/" in f}
+    return [f for f in folders if f and (Path(out) / f"{f.lower()}.md").exists()]
+
+
+def portal_and_domains(out, pages):
+    """The portal home, the domain overview and the domain pages: every entry leads to a page, none is empty, a domain
+    exists exactly when a document's front matter names it, and every document of docs/ is reachable from one."""
+    home = (out / "README.md").read_text()
+    overview = (out / "domains.md").read_text()
+    members = {}
+    for source in export.sources():
+        meta, _, _ = export.read(ROOT, source)
+        if source.startswith("docs/"):
+            for slug in export.domains_of(meta):
+                members.setdefault(slug, set()).add(export.page_path(source))
+            if not export.domains_of(meta):
+                assert meta.get("type") in (None, "index") or "home" in export.terms_of(meta), f"{source}: in no domain"
+    written = {p.split("/", 1)[1] for p in pages if p.startswith("domains/")}
+    assert written == set(members), "a domain page for each domain with documents, and only those"
+    assert [s for s, *_ in export.DOMAINS if s in members] == re.findall(r"\]\(/domains/([a-z-]+)\)", overview)
+    assert re.findall(r"^- \[[^\]]+\]\(/domains/([a-z-]+)\)", home, re.M) == [s for s, *_ in export.DOMAINS if s in members]
+    for slug, expected in members.items():
+        page = (out / f"domains/{slug}.md").read_text()
+        listed = set(re.findall(r"^\| \[[^\]]+\]\(/([^)]+)\)", page, re.M))
+        folder = export.DOMAIN_INDEXES.get(slug)
+        if folder:
+            inside = {p for p in expected if posixpath.dirname(p) == folder.lower()}
+            assert inside and f"](/{folder})" in page and f"The {len(inside)} documents of `{folder}/`" in page, slug
+            assert not listed & inside, f"domains/{slug} repeats its index"
+            expected = expected - inside
+        assert listed == expected, f"domains/{slug}: {sorted(listed ^ expected)}"
+    assert export.domains_of({"type": "guide", "tags": ["map", "network"]}) == ["network"], "a map is not a procedure"
+    assert export.domains_of({"type": "decision", "topics": ["backup"]}) == ["recovery", "decisions"]
+    assert export.domains_of({"type": "nothing-known", "tags": ["unrelated"]}) == []
+    assert "](/docs/home)" in home and "](/docs/hubs/infrastructure-map)" in home and "](/repositories/homelab-iac)" in home
+    assert export.git_out(ROOT, "rev-parse", "HEAD") in home, "the home page says which commit it shows"
+    # The knowledge graph of the front matter is kept as links.
+    adr = (out / "docs/decisions" / (export.page_path(next(s for s in export.sources() if "/ADR-017-" in s)).rsplit("/", 1)[1] + ".md")).read_text()
+    assert re.search(r"> \*\*Related:\*\* .*\]\(/docs/decisions/adr-004-", adr), "related documents are linked"
+    tasks = (out / "tasks.md").read_text()
+    assert tasks.startswith("---") and "# Tasks (historical record)" in tasks and "owned by Plane" in tasks
+
+
+GIT_ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.org", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.org",
+           "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
+
+
+def commit(root, files, when, message="change"):
+    """Write (or, for None, delete) files in the repository at root and commit them at the given time."""
+    for name, text in files.items():
+        path = Path(root) / name
+        if text is None:
+            subprocess.run(["git", "-C", str(root), "rm", "-q", name], check=True)
+            continue
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        subprocess.run(["git", "-C", str(root), "add", "--", name], check=True)
+    env = {**os.environ, **GIT_ENV, "GIT_AUTHOR_DATE": f"@{when} +0000", "GIT_COMMITTER_DATE": f"@{when} +0000"}
+    subprocess.run(["git", "-C", str(root), "commit", "-q", "-m", message], check=True, env=env)
+
+
+def fixture(directory):
+    """A small repository shaped like this one: README, docs with links between them, one private, one secret-free."""
+    root = Path(directory) / "src"
+    subprocess.run(["git", "init", "-q", "--initial-branch", "main", str(root)], check=True)
+    doc = "---\nid: {id}\ntitle: {title}\nsummary: s\ntype: guide\nstatus: current\ntags: [{tags}]\nrelated: [{related}]\n---\n\n# {title}\n\n{body}\n"
+    commit(root, {
+        ".gitignore": ".local/\n",
+        "README.md": "# Fixture\n\nSee [a](docs/a.md).\n",
+        "docs/a.md": doc.format(id="DOC-a", title="A", tags="network", related="DOC-b", body="To [b](b.md) and [the Makefile](../Makefile)."),
+        "docs/b.md": doc.format(id="DOC-b", title="B", tags="garage", related="", body="Back to [a](a.md)."),
+        "docs/private.md": "---\ntitle: P\nvisibility: private\n---\n\n# P\n",
+        "Makefile": "all:\n",
+    }, 1_700_000_000)
+    (root / ".local").mkdir()
+    (root / ".local/notes.md").write_text("# ignored\n")
+    (root / "docs/untracked.md").write_text("# not committed\n")
+    return root
+
+
+def sensitive_and_private():
+    """Only what Git tracks is published, never .local, an untracked file or a page marked private; a page that
+    looks like it holds a credential stops the export."""
+    with tempfile.TemporaryDirectory(prefix="wiki-fixture-") as directory:
+        root = fixture(directory)
+        out = Path(directory) / "out"
+        files = export.build(out, root=root)
+        assert {"README.md", "repositories/homelab-iac.md", "docs/a.md", "docs/b.md", "docs.md", "domains.md", "domains/network.md", "domains/procedures.md",
+                "domains/garage.md", export.MANIFEST} == set(files), files
+        assert not any("private" in f or "untracked" in f or "local" in f for f in files)
+        a = (out / "docs/a.md").read_text()
+        assert "[b](/docs/b)" in a and "> **Related:** [B](/docs/b)" in a and f"{export.SOURCE_URL}Makefile" in a
+        # A tracked link (mode 120000) to a file outside, one to a file inside, a dangling one, a link to a folder
+        # holding a document, an oversized and a binary document: none is read, none stops the export.
+        outside = Path(directory) / "environ"
+        outside.write_text("WIKI_EXPORT_TOKEN=" + "0123456789abcdef" * 2 + "01234567\n")
+        (root / "docs/notes.md").symlink_to(outside)
+        (root / "docs/inside.md").symlink_to("a.md")
+        (root / "docs/dangling.md").symlink_to("nothing.md")
+        (root / "docs/linked").symlink_to(Path(directory) / "elsewhere", target_is_directory=True)
+        (Path(directory) / "elsewhere").mkdir()
+        (Path(directory) / "elsewhere/c.md").write_text("# outside the repository\n")
+        (root / "docs/big.md").write_text("# Big\n\n" + "x" * export.MAX_DOCUMENT)
+        (root / "docs/binary.md").write_bytes(b"# B\n\xff\xfe\x00")
+        subprocess.run(["git", "-C", str(root), "add", "docs"], check=True)
+        commit(root, {}, 1_700_000_050, "links")
+        assert export.git_out(root, "ls-files", "-s", "docs/notes.md").startswith("120000"), "the link is tracked as a link"
+        # Each layer on its own: the index (mode, link, outside the root) and the read (no link followed, size, UTF-8).
+        # Tracked as a regular file but a link on disk; tracked as a link but a plain file on disk (core.symlinks=false).
+        commit(root, {"docs/swapped.md": "# Swapped\n"}, 1_700_000_055)
+        (root / "docs/swapped.md").unlink()
+        (root / "docs/swapped.md").symlink_to(outside)
+        blob = subprocess.run(["git", "-C", str(root), "hash-object", "-w", "--stdin"], input=str(outside), text=True,
+                              capture_output=True, check=True).stdout.strip()
+        subprocess.run(["git", "-C", str(root), "update-index", "--add", "--cacheinfo", f"120000,{blob},docs/plain-link.md"], check=True)
+        (root / "docs/plain-link.md").write_text(str(outside))
+        with mock.patch("builtins.print"):
+            listed = export.tracked(root, ["docs"])
+            assert not {"docs/notes.md", "docs/inside.md", "docs/dangling.md", "docs/linked/c.md", "docs/swapped.md", "docs/plain-link.md"} & set(listed), listed
+            assert "docs/a.md" in listed and "docs/big.md" in listed, "regular files stay listed; their size is the read's concern"
+            for name in ("notes.md", "inside.md", "dangling.md", "big.md", "binary.md"):
+                assert export.content(root, f"docs/{name}") is None, name
+            assert export.content(root, "docs/a.md").startswith("---\n")
+        with mock.patch("builtins.print"):
+            files = export.build(Path(directory) / "out-links", root=root)
+        assert not [f for f in files if Path(f).stem in ("notes", "inside", "dangling", "big", "binary") or "linked" in f], files
+        assert "0123456789abcdef" not in "".join((Path(directory) / "out-links" / f).read_text() for f in files)
+        for name in ("notes.md", "inside.md", "dangling.md", "linked", "big.md", "binary.md", "swapped.md", "plain-link.md"):
+            subprocess.run(["git", "-C", str(root), "rm", "-q", "-f", "--cached", "-r", f"docs/{name}"], check=True)
+            path = root / "docs" / name
+            path.unlink()
+        commit(root, {}, 1_700_000_060, "no links")
+        # The patterns: a second net behind gitleaks. AWS's documented example key is allowed.
+        allowed = "AKIA" + "IOSFODNN7" + "EXAMPLE"
+        commit(root, {"docs/b.md": f"# B\n\n`{allowed}`, `token: <from Phase>`, commit 0123456789abcdef0123456789abcdef01234567\n"}, 1_700_000_080)
+        export.build(out, root=root)
+        hexadecimal = "0123456789abcdef" * 2 + "01234567"
+        for leak in ("-----BEGIN OPENSSH " + "PRIVATE KEY-----", "Authorization: Bearer abcdefghijklmnopqrstuvwxyz0123", "AKIA" + "ABCDEFGHIJKLMNOP",
+                     "nbt_" + "AbCdEf123456." + "0123456789abcdefABCDEF", "pss_" + "service:v2:" + "abcdef0123456789abcdef0123",
+                     "token: " + hexadecimal, "access_token: " + hexadecimal, "WIKI-API-TOKEN=" + hexadecimal, 'password = "' + hexadecimal + '"'):
+            commit(root, {"docs/b.md": f"# B\n\n```\n{leak}\n```\n"}, 1_700_000_100)
+            try:
+                export.build(out, root=root)
+            except ValueError as refused:
+                assert "docs/b.md" in str(refused) and leak not in str(refused), "the file is named, the value never"
+            else:
+                raise AssertionError(f"{leak[:20]}: exported")
+
+
+def forced(argv):
+    """The arguments of a git call that would rewrite a branch: -f, --force*, --mirror or a + refspec."""
+    return [a for a in argv if a in ("-f", "--force", "--mirror") or a.startswith(("--force-", "+"))] if "push" in argv else []
+
+
+def removal_and_rename():
+    """The branch is a chain of commits, never forced: Wiki.js 3.5 applies `git diff --name-status -M` between the
+    commit it last pulled and the new head (D deletes the page, R moves it; docs/reference/external Wiki.js Git
+    storage). A removed or renamed document shows up as exactly that between two exports."""
+    with tempfile.TemporaryDirectory(prefix="wiki-fixture-") as directory:
+        root = fixture(directory)
+        remote = Path(directory) / "remote.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+        subprocess.run(["git", "-C", str(root), "push", "-q", str(remote), "main"], check=True)
+        env = {**os.environ, **GIT_ENV, "WIKI_EXPORT_TOKEN": "synthetic-token-for-the-test"}
+        real, calls = subprocess.run, []
+
+        def recording(argv, *args, **kwargs):
+            calls.append((list(argv), kwargs.get("env")))
+            return real(argv, *args, **kwargs)
+
+        with mock.patch.dict(os.environ, env), mock.patch("builtins.print"), mock.patch("subprocess.run", recording):
+            export.publish(f"file://{remote}", with_repositories=False, root=root)
+            assert "WIKI_EXPORT_TOKEN" not in os.environ, "taken out of the process's environment"
+        for argv, child in calls:
+            seen = child if child is not None else {}
+            pushing = "push" in argv
+            assert "WIKI_EXPORT_TOKEN" not in seen, argv
+            assert ("GIT_CONFIG_VALUE_0" in seen) == pushing, f"the header goes to the push only: {argv}"
+            assert not forced(argv), f"never forced: {argv}"
+        assert [argv for argv, _ in calls if "push" in argv], "the export was pushed"
+        env.pop("WIKI_EXPORT_TOKEN")
+        with mock.patch.dict(os.environ, env), mock.patch("builtins.print"):
+            first = export.git_out(remote, "rev-parse", "wiki")
+            export.publish(f"file://{remote}", with_repositories=False, root=root)
+            assert export.git_out(remote, "rev-parse", "wiki") == first, "nothing changed: nothing pushed"
+            commit(root, {"docs/b.md": None, "docs/a.md": None, "docs/c.md": (root / "docs/a.md").read_text().replace("To [b](b.md) and ", "")}, 1_700_000_200)
+            subprocess.run(["git", "-C", str(root), "push", "-q", str(remote), "main"], check=True)
+            export.publish(f"file://{remote}", with_repositories=False, root=root)
+        assert export.git_out(remote, "rev-parse", "wiki~1") == first, "one commit on top of the previous export"
+        changes = export.git_out(remote, "diff", "--name-status", "-M", "wiki~1", "wiki").split("\n")
+        # A rename is R when git finds the two files similar enough (the page moves, its history kept), otherwise D and
+        # A (the old page is deleted, the new one created): either way nothing of the old path stays in the wiki.
+        gone = {line.split("\t")[1] for line in changes if line[0] in "DR"}
+        arrived = {line.split("\t")[-1] for line in changes if line[0] in "AR"}
+        assert {"docs/a.md", "docs/b.md", "domains/garage.md"} <= gone and "docs/c.md" in arrived, changes
+        assert not {"docs/a.md", "docs/b.md"} & set(export.git_out(remote, "ls-tree", "-r", "--name-only", "wiki").split("\n"))
+
+
+def bounded_timeout():
+    """A clone or ls-remote that times out is stopped with every process it started."""
+    with tempfile.TemporaryDirectory(prefix="wiki-timeout-") as directory:
+        pidfile = Path(directory) / "pid"
+        try:
+            started = time.monotonic()
+            export.bounded(["sh", "-c", f"sleep 60 >/dev/null 2>&1 & echo $! > {pidfile}; wait"], dict(os.environ), timeout=1)
+        except TimeoutError as stopped:
+            assert "sh -c" in str(stopped) and time.monotonic() - started < 10, "stopped at the timeout, not when the helper ends"
+        else:
+            raise AssertionError("the timeout must be raised")
+        helper = int(pidfile.read_text())
+        for _ in range(50):
+            try:
+                os.kill(helper, 0)
+            except ProcessLookupError:
+                break
+            if Path(f"/proc/{helper}/stat").exists() and Path(f"/proc/{helper}/stat").read_text().split()[2] == "Z":
+                break
+            time.sleep(0.1)
+        else:
+            raise AssertionError("the helper process outlived the timeout")
+    assert export.bounded(["git", "--version"], dict(os.environ))[0] == 0
+
+
+def newer_export_kept():
+    """Two exports in either order, and an old job run again: the branch ends with the newest commit's export."""
+    with tempfile.TemporaryDirectory(prefix="wiki-fixture-") as directory:
+        root = fixture(directory)
+        older = export.git_out(root, "rev-parse", "HEAD")
+        newer_root = Path(directory) / "newer"
+        subprocess.run(["git", "clone", "-q", str(root), str(newer_root)], check=True)
+        commit(newer_root, {"docs/b.md": "# B, newer\n"}, 1_700_000_100)
+        newer = export.git_out(newer_root, "rev-parse", "HEAD")
+        remote = Path(directory) / "remote.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+        to_main = lambda clone: subprocess.run(["git", "-C", str(clone), "push", "-q", str(remote), "HEAD:refs/heads/main"], check=True)  # noqa: E731
+        to_main(root)
+        exported = lambda: json.loads(export.git_out(remote, "show", f"wiki:{export.MANIFEST}"))["repositories"][0]["commit"]  # noqa: E731
+        with mock.patch.dict(os.environ, {**os.environ, **GIT_ENV}), mock.patch("builtins.print"):
+            # In order: the older commit's run, then the newer one's.
+            assert export.publish(f"file://{remote}", with_repositories=False, root=root) is True and exported() == older
+            to_main(newer_root)
+            assert export.publish(f"file://{remote}", with_repositories=False, root=newer_root) is True and exported() == newer
+            pushed = export.git_out(remote, "rev-parse", "wiki")
+            # Out of order: the older commit's run finishes last; its clone did not know the newer commit. It exits 0 and
+            # names both commits.
+            with mock.patch("builtins.print") as said:
+                assert export.publish(f"file://{remote}", with_repositories=False, root=root) is False
+            assert newer in str(said.call_args) and older in str(said.call_args) and "nothing pushed" in str(said.call_args)
+            assert export.git_out(remote, "rev-parse", "wiki") == pushed and exported() == newer, "the newer export stays"
+            # An old job run again from a full clone that knows the newer commit: not an ancestor, nothing pushed.
+            subprocess.run(["git", "-C", str(newer_root), "checkout", "-q", older], check=True)
+            assert export.publish(f"file://{remote}", with_repositories=False, root=newer_root) is False
+            assert export.git_out(remote, "rev-parse", "wiki") == pushed
+            # A shallow clone of the older commit: the remote's main is fetched, so it can tell, and pushes nothing.
+            shallow = Path(directory) / "shallow"
+            subprocess.run(["git", "clone", "-q", "--depth", "1", f"file://{root}", str(shallow)], check=True)
+            subprocess.run(["git", "-C", str(shallow), "checkout", "-q", older], check=True)
+            assert export.publish(f"file://{remote}", with_repositories=False, root=shallow) is False
+            try:  # a commit a shallow clone does not know: it stops rather than guess
+                export.is_ancestor(shallow, "0" * 40, older)
+            except RuntimeError as refused:
+                assert "shallow" in str(refused)
+            else:
+                raise AssertionError("a shallow clone must not decide which export is newer")
+            # A commit that is not on the remote's main (a workstation's own commit) is refused, naming both, and
+            # nothing is pushed: recorded in the manifest, it would stop every later export.
+            local = Path(directory) / "local"
+            subprocess.run(["git", "clone", "-q", f"file://{remote}", str(local)], check=True)
+            commit(local, {"docs/a.md": "# A, only here\n"}, 1_700_000_150)
+            try:
+                export.publish(f"file://{remote}", with_repositories=False, root=local)
+            except RuntimeError as refused:
+                mine, theirs = export.git_out(local, "rev-parse", "HEAD"), export.git_out(remote, "rev-parse", "main")
+                assert mine in str(refused) and theirs in str(refused) and "not on main" in str(refused)
+            else:
+                raise AssertionError("a commit outside the remote's main must never be published")
+            assert export.git_out(remote, "rev-parse", "wiki") == pushed
+            # A push refused because another export landed between the clone and the push is checked again, not forced.
+            subprocess.run(["git", "-C", str(newer_root), "checkout", "-q", "main"], check=True)
+            commit(newer_root, {"docs/a.md": "# A, newest\n"}, 1_700_000_200)
+            to_main(newer_root)
+            real_build, raced = export.build, []
+
+            def racing(out, repositories=(), root=export.ROOT):
+                if not raced:
+                    raced.append(1)
+                    other = Path(directory) / "other"
+                    subprocess.run(["git", "clone", "-q", "--branch", "wiki", f"file://{remote}", str(other)], check=True)
+                    (other / "extra.md").write_text("# meanwhile\n")
+                    subprocess.run(["git", "-C", str(other), "add", "extra.md"], check=True)
+                    subprocess.run(["git", "-C", str(other), "commit", "-q", "-m", "meanwhile"], check=True)
+                    subprocess.run(["git", "-C", str(other), "push", "-q", "origin", "wiki"], check=True)
+                return real_build(out, repositories, root)
+
+            with mock.patch.object(export, "build", racing):
+                assert export.publish(f"file://{remote}", with_repositories=False, root=newer_root) is True
+            assert exported() == export.git_out(newer_root, "rev-parse", "HEAD")
+            assert export.git_out(remote, "rev-parse", "wiki~1") != pushed, "built on top of what landed meanwhile"
+
+
+def freshness():
+    """--freshness: current right after an export; behind since the first commit on main that touches what the
+    export reads; a change elsewhere does not count."""
+    with tempfile.TemporaryDirectory(prefix="wiki-fixture-") as directory:
+        root = fixture(directory)
+        remote = Path(directory) / "remote.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+        push = lambda: subprocess.run(["git", "-C", str(root), "push", "-q", str(remote), "main"], check=True)  # noqa: E731
+        push()
+        with mock.patch.dict(os.environ, {**os.environ, **GIT_ENV}), mock.patch("builtins.print"):
+            export.publish(f"file://{remote}", with_repositories=False, root=root)
+        state = export.freshness(str(remote), now=1_800_000_000)
+        assert state["current"] and state["behind_since"] is None and state["pages"] == 9 and state["checked_at"] == 1_800_000_000
+        commit(root, {"terraform/x.tf": "# not documentation\n"}, 1_700_000_300)
+        push()
+        assert export.freshness(str(remote))["current"], "a commit outside the export's paths changes nothing"
+        commit(root, {"docs/b.md": "# B again\n"}, 1_700_000_400)
+        commit(root, {"docs/a.md": "# A again\n"}, 1_700_000_500)
+        push()
+        state = export.freshness(str(remote))
+        assert not state["current"] and state["behind_since"] == 1_700_000_400 and state["pending_commits"] == 2
+        assert state["main"] == export.git_out(root, "rev-parse", "HEAD") and [t for _, t in state["pending"]] == [1_700_000_400, 1_700_000_500]
+        # A worker's commit written long before it is merged: on the first-parent line the merge's time counts.
+        subprocess.run(["git", "-C", str(root), "checkout", "-q", "-b", "work", "HEAD~2"], check=True)
+        commit(root, {"docs/a.md": "# A, from a worker\n"}, 1_600_000_000)
+        subprocess.run(["git", "-C", str(root), "checkout", "-q", "main"], check=True)
+        merged_at = {**os.environ, **GIT_ENV, "GIT_AUTHOR_DATE": "@1700000600 +0000", "GIT_COMMITTER_DATE": "@1700000600 +0000"}
+        subprocess.run(["git", "-C", str(root), "merge", "-q", "--no-ff", "-X", "theirs", "-m", "merge", "work"], check=True, env=merged_at, capture_output=True)
+        push()
+        state = export.freshness(str(remote))
+        assert 1_600_000_000 not in [t for _, t in state["pending"]], "the worker's commit itself is not on the first-parent line"
+        assert state["pending"][-1][1] == 1_700_000_600 and state["behind_since"] == 1_700_000_400
+    assert export.trigger_pathspecs()[:2] == ["README.md", "AGENTS.md"] and "docs" in export.trigger_pathspecs()
+
+
+def registry_and_repositories():
+    """The SDK repositories come from the registry (public, with a release tag) and are published from that tag with
+    their provenance; links inside one stay inside it, other files lead to Forgejo at the tag."""
+    entries = {name: (tag, pinned) for name, tag, pinned in export.registry()}
+    assert entries["doku-automation/doku-netbox-sdk"][0] == "v0.2.1" and entries["doku-automation/doku-tofu-modules"][0] == "v1.0.0"
+    assert all(re.fullmatch(r"[0-9a-f]{40}", pinned) for _, pinned in entries.values()), "every published tag is pinned to its full commit"
+    published, skipped = export.read_registry()
+    assert export.REPOSITORY not in entries and dict(skipped)["doku-automation/doku-secrets-sdk"] == "no release tag", "skipped and named"
+    assert dict(skipped)["doku-platform/dokulab-sandbox"] == "not public" and "doku-automation/doku-plane-sdk" in dict(skipped)
+    with tempfile.TemporaryDirectory(prefix="wiki-registry-") as directory:
+        table = ("# R\n\n## Registry\n\n| Repository | Purpose | Package | Version | Consumers | Status | Task |\n|---|---|---|---|---|---|---|\n"
+                 "| `o/a` | p | x | v1.0.0 (commit 0123456789abcdef0123456789abcdef01234567) | c | public, active | T |\n"
+                 "| `o/b` | p | x | v1.0.0 (commit 0123456789abcdef0123456789abcdef01234567) | c | not public | T |\n"
+                 "| `o/c` | p | x | v1.0.0 (commit 0123456789abcdef0123456789abcdef01234567) | c | private (public later) | T |\n"
+                 "| `o/d` | p | x | planned | c | public | T |\n\n## Next\n")
+        (Path(directory) / export.REGISTRY).parent.mkdir(parents=True)
+        (Path(directory) / export.REGISTRY).write_text(table)
+        assert export.read_registry(directory) == ([("o/a", "v1.0.0", "0123456789abcdef0123456789abcdef01234567")], [("o/b", "not public"), ("o/c", "not public"), ("o/d", "no release tag")])
+        for unpinned in ("v1.0.0", "v1.0.0 (commit 0123456789ab)"):  # no commit, or an abbreviated one
+            (Path(directory) / export.REGISTRY).write_text(table.replace("v1.0.0 (commit 0123456789abcdef0123456789abcdef01234567) | c | public, active",
+                                                                         f"{unpinned} | c | public"))
+            try:
+                export.read_registry(directory)
+            except ValueError as refused:
+                assert "o/a" in str(refused) and "40-character" in str(refused)
+            else:
+                raise AssertionError("a public tag without its full commit must be refused: a tag can move")
+    with tempfile.TemporaryDirectory(prefix="wiki-fixture-") as directory:
+        root = fixture(directory)
+        sdk = Path(directory) / "sdk"
+        subprocess.run(["git", "init", "-q", "--initial-branch", "main", str(sdk)], check=True)
+        commit(sdk, {"README.md": "# doku-x\n\nSee [the module](modules/vm/) and [changes](CHANGELOG.md), [license](LICENSE).\n",
+                     "CHANGELOG.md": "# Changelog\n", "LICENSE": "MIT\n", "modules/vm/README.md": "# vm\n\nBack [up](../../README.md).\n",
+                     "tests/fixtures/README.md": "# fixture\n", ".github/notes.md": "# hidden\n"}, 1_700_000_000)
+        subprocess.run(["git", "-C", str(sdk), "tag", "v1.2.3"], check=True)
+        served = Path(directory) / "served/org"
+        served.mkdir(parents=True)
+        subprocess.run(["git", "clone", "-q", "--bare", str(sdk), str(served / "doku-x.git")], check=True)
+        tagged = export.git_out(sdk, "rev-parse", "HEAD")
+        repositories = export.fetch_repositories(Path(directory) / "work", [("org/doku-x", "v1.2.3", tagged)], base=f"file://{served.parent}/")
+        out = Path(directory) / "out"
+        files = export.build(out, repositories, root=root)
+        assert {"repositories/doku-x.md", "repositories/doku-x/changelog.md", "repositories/doku-x/modules/vm.md"} <= set(files)
+        assert not any("tests" in f or "github" in f for f in files), "tests and hidden folders are not documentation"
+        landing = (out / "repositories/doku-x.md").read_text()
+        assert f"**Source:** org/doku-x · commit [{tagged[:12]}]({export.FORGEJO}org/doku-x/src/commit/{tagged}/README.md)" in landing
+        assert f"[on v1.2.3]({export.FORGEJO}org/doku-x/src/tag/v1.2.3/README.md)" in landing
+        assert "[the module](/repositories/doku-x/modules/vm)" in landing and "[changes](/repositories/doku-x/changelog)" in landing
+        assert f"[license]({export.FORGEJO}org/doku-x/src/tag/v1.2.3/LICENSE)" in landing and "## Documentation of this release" in landing
+        assert "[up](/repositories/doku-x)" in (out / "repositories/doku-x/modules/vm.md").read_text()
+        home = (out / "README.md").read_text()
+        assert f"| [org/doku-x](/repositories/doku-x) | v1.2.3 at [{tagged[:12]}]" in home and "](/repositories/doku-x)" in (out / "domains/sdk.md").read_text()
+        manifest = json.loads((out / export.MANIFEST).read_text())
+        assert {"repository": "org/doku-x", "ref": "tag/v1.2.3", "commit": tagged, "documents": 3} in manifest["repositories"]
+        try:
+            export.fetch_repositories(Path(directory) / "again", [("org/doku-x", "v9.9.9", tagged)], base=f"file://{served.parent}/")
+        except RuntimeError as failed:
+            assert "org/doku-x v9.9.9" in str(failed)
+        else:
+            raise AssertionError("a release that cannot be read must stop the export, or its pages would be deleted")
+        # A tag moved to another commit: refused, naming the repository, before anything is cloned.
+        commit(sdk, {"README.md": "# doku-x, changed\n"}, 1_700_000_100)
+        subprocess.run(["git", "-C", str(sdk), "tag", "-f", "v1.2.3"], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(sdk), "push", "-q", "-f", str(served / "doku-x.git"), "refs/tags/v1.2.3"], check=True)
+        try:
+            export.fetch_repositories(Path(directory) / "moved", [("org/doku-x", "v1.2.3", tagged)], base=f"file://{served.parent}/")
+        except RuntimeError as moved:
+            assert "org/doku-x v1.2.3" in str(moved) and f"pins {tagged}" in str(moved), "the full commits are named"
+            assert not (Path(directory) / "moved/org__doku-x").exists(), "nothing cloned"
+        else:
+            raise AssertionError("a moved tag must stop the export")
+        # An abbreviated pin is not a pin: the tag must equal the full commit.
+        current = export.git_out(sdk, "rev-parse", "HEAD")
+        try:
+            export.fetch_repositories(Path(directory) / "short", [("org/doku-x", "v1.2.3", current[:12])], base=f"file://{served.parent}/")
+        except RuntimeError as short:
+            assert f"points at {current}" in str(short)
+        else:
+            raise AssertionError("a pin shorter than the full commit must stop the export")
+        # Too large: refused, never published in part.
+        with mock.patch.object(export, "MAX_REPOSITORY", 10):
+            try:
+                export.fetch_repositories(Path(directory) / "big", [("org/doku-x", "v1.2.3", export.git_out(sdk, "rev-parse", "HEAD"))],
+                                          base=f"file://{served.parent}/")
+            except RuntimeError as big:
+                assert "org/doku-x" in str(big) and "larger" in str(big)
+            else:
+                raise AssertionError("a repository over the size cap must stop the export")
+
+
+def windmill_freshness():
+    """The scheduled check reports through the existing route: homelab_job_* (AutomationJobStale/Failing) and the page
+    count WikiPagesNotPulled compares with the wiki's own."""
+    sys.modules.setdefault("wmill", type(sys)("wmill"))
+    check = load("wiki_freshness", "windmill/f/wiki/freshness.py")
+    current = check.metrics_text({"current": True, "behind_since": None, "pages": 223}, 0, 1_800_000_000)
+    assert 'homelab_job_last_success_timestamp_seconds{job="wiki-publication",instance="windmill"} 1800000000' in current
+    assert 'homelab_wiki_export_pages{job="wiki-publication",instance="windmill"} 223' in current
+    behind = check.metrics_text({"current": False, "behind_since": 1_700_000_400, "pages": 223}, 0, 1_800_000_000)
+    assert 'homelab_job_last_success_timestamp_seconds{job="wiki-publication",instance="windmill"} 1700000400' in behind
+    # The time a pending commit was first seen counts, not its author's clock; a commit already exported drops out.
+    status = {"current": False, "behind_since": 1_600_000_000, "pages": 223, "pending": [["aaa", 1_600_000_000], ["bbb", 1_600_000_100]]}
+    since, seen = check.behind_since(status, {}, 1_800_000_000)
+    assert since == 1_800_000_000 and seen == {"aaa": 1_800_000_000, "bbb": 1_800_000_000}, "first seen now, not hours ago"
+    later = {**status, "pending": [["bbb", 1_600_000_100], ["ccc", 1_600_000_200]]}
+    assert check.behind_since(later, seen, 1_800_000_900) == (1_800_000_000, {"bbb": 1_800_000_000, "ccc": 1_800_000_900})
+    assert check.behind_since(status, None, 1_800_000_000)[0] == 1_600_000_000, "no state: the first-parent time"
+    assert check.behind_since({"current": True}, seen, 1_800_000_000) == (1_800_000_000, {})
+    # report(): the first scheduled run (no state yet) counts from now; an unreadable or unsaved state falls back.
+    def reported(get_state, set_state=lambda state: None):
+        pushed = []
+        check.wmill.get_state, check.wmill.set_state = get_state, set_state
+        with mock.patch.dict(os.environ, {"WM_SCHEDULE_PATH": "f/wiki/freshness_every_15min"}), \
+                mock.patch.object(check.time, "time", lambda: 1_800_000_000), mock.patch("builtins.print"), \
+                mock.patch.object(check.urllib.request, "urlopen", lambda request, timeout: pushed.append(request.data.decode()) or mock.MagicMock()):
+            check.report(status)
+        return int(re.search(r"last_success_timestamp_seconds\S* (\d+)", pushed[0]).group(1))
+
+    def unavailable(*_):
+        raise RuntimeError("no state")
+
+    assert reported(lambda: None) == 1_800_000_000, "no state yet: first seen now"
+    assert reported(unavailable) == 1_600_000_000, "unreadable state: the first-parent time"
+    assert reported(lambda: None, unavailable) == 1_600_000_000, "a state that cannot be saved would never age: the first-parent time"
+    stale = check.metrics_text(status, 0, 1_800_000_900, since=1_800_000_000)
+    assert 'homelab_job_last_success_timestamp_seconds{job="wiki-publication",instance="windmill"} 1800000000' in stale
+    environ = {"PATH": "/usr/bin", "PYTHONPATH": "/tmp/windmill/cache/pip", "WM_TOKEN": "synthetic", "HOME": "/root", "WM_WORKSPACE": "w"}
+    child = check.child_environment(environ, "/tmp/scratch")
+    assert child == {"PATH": "/usr/bin", "PYTHONPATH": "/tmp/windmill/cache/pip", "HOME": "/tmp/scratch"}, "the requirements, never the token"
+    source = (ROOT / "windmill/f/wiki/freshness.py").read_text()
+    assert "env=child_environment(os.environ" in source and "os.environ.copy()" not in source and "**os.environ" not in source
+    assert "--filter" not in (ROOT / "scripts/wiki-export.py").read_text(), "a full fetch: the partial clone against Forgejo is untested"
+    failed = check.metrics_text(None, 3, 1_800_000_000)
+    assert "homelab_job_consecutive_failures" in failed and " 3\n" in failed and "last_success" not in failed
+    assert check.REMOTE == admin.GIT["repoUrl"] and check.EXPORTER.endswith("/raw/branch/main/scripts/wiki-export.py")
+    rules = {r["alert"]: r for g in yaml.safe_load((ROOT / "services/observability/alerts.yml").read_text())["groups"] for r in g["rules"]}
+    assert 'job="wiki-publication"' in rules["WikiPagesNotPulled"]["expr"] and "wiki_pages_total" in rules["WikiPagesNotPulled"]["expr"]
+    assert rules["WikiPagesNotPulled"]["for"] == "1h", "longer than an export and the next pulls"
+    assert 'absent(up{job="wiki"})' in rules["WikiMetricsMissing"]["expr"] and 'up{job="wiki"}) == 0' in rules["WikiMetricsMissing"]["expr"]
+    assert "1800" in rules["AutomationJobStale"]["expr"] and "homelab_job_last_success_timestamp_seconds" in rules["AutomationJobStale"]["expr"]
+    schedule = yaml.safe_load((ROOT / "windmill/f/wiki/freshness_every_15min.schedule.yaml").read_text())
+    assert schedule["enabled"] is False and schedule["script_path"] == "f/wiki/freshness"
 
 
 class FakeWiki(admin.Wiki):
@@ -151,6 +682,8 @@ class FakeWiki(admin.Wiki):
         self.strategies = [{"id": admin.LOCAL_STRATEGY, "module": "local", "displayName": "Local Authentication", "isEnabled": True}]
         self.pages = 0
         self.security = {"trustProxy": False, "disallowIframe": True}
+        self.metrics = {"isEnabled": False, "path": "/metrics", "allowAnonymousLocal": True, "allowAnonymousPrivate": False,
+                        "allowAnonymousExternal": False, "includeRuntime": True, "includeWiki": True}
 
     def call(self, method, path, body=None, expect=(200,)):
         if method != "GET":
@@ -171,6 +704,14 @@ class FakeWiki(admin.Wiki):
             return dict(self.security)
         if path == "/_api/system/security" and method == "PUT":
             self.security = dict(body)
+            return {"ok": True}
+        if path == "/_api/system/metrics" and method == "GET":
+            return dict(self.metrics)
+        if path == "/_api/system/metrics" and method == "PUT":
+            # Replaced as a whole, as for the security settings: a partial object is refused.
+            if set(body) != set(self.metrics):
+                raise AssertionError(f"partial metrics object: {sorted(set(self.metrics) - set(body))} missing")
+            self.metrics = dict(body)
             return {"ok": True}
         if path == "/_api/groups":
             return [{"id": "group-admin", "name": "Administrators"}, {"id": "group-users", "name": "Users"}]
@@ -202,6 +743,9 @@ def configuration():
     assert "trustProxy" in admin.configure_security(wiki) and wiki.security == {"trustProxy": True, "disallowIframe": True}, "other settings kept"
     assert "pull wiki" in admin.configure_storage(wiki)
     assert wiki.target["isEnabled"] and wiki.target["config"] == admin.GIT and wiki.target["contentTypes"]["activeTypes"] == ["pages"]
+    assert "updated" in admin.configure_metrics(wiki) and wiki.metrics == admin.METRICS
+    assert wiki.writes[-1] == ("PUT", "/_api/system/metrics", admin.METRICS), "the whole object, with the changes"
+    assert admin.METRICS["allowAnonymousExternal"] is False
     assert "created" in admin.configure_sso(wiki, "synthetic-secret")
     oidc = wiki.strategies[-1]
     assert oidc["module"] == "oidc" and oidc["autoEnrollGroups"] == ["group-admin"] and oidc["config"]["clientSecret"] == "synthetic-secret"
@@ -210,6 +754,7 @@ def configuration():
     # A second run writes the sign-in method again (its secret cannot be read back) and nothing else.
     wiki.writes.clear()
     assert "unchanged" in admin.configure_site(wiki) and "unchanged" in admin.configure_storage(wiki) and "unchanged" in admin.configure_security(wiki)
+    assert "unchanged" in admin.configure_metrics(wiki)
     assert wiki.writes == []
     assert "updated" in admin.configure_sso(wiki, "synthetic-secret") and len(wiki.strategies) == 2
     assert 'test "$(WIKI_CONFIGURE_APPROVED)" = yes' in recipe("wiki-configure") and 'test "$(WIKI_PUBLISH_APPROVED)" = yes' in recipe("wiki-publish")
@@ -297,15 +842,24 @@ def forgejo_wiki():
 
 
 def main():
-    service, port = chart()
-    access_and_database(service, port)
+    access_and_database(chart())
     exported_tree()
+    sensitive_and_private()
+    removal_and_rename()
+    bounded_timeout()
+    newer_export_kept()
+    freshness()
+    registry_and_repositories()
+    windmill_freshness()
     configuration()
     documentation_maps()
     forgejo_wiki()
     print("PASS: Wiki.js chart pinned with one replica, no volume and no bundled database, encrypted connection to the shared "
-          "PostgreSQL, LAN-only route, legacy route removed, reproducible export with wiki front matter and working links, "
-          "configuration tool idempotent with pull-only Git storage and the local sign-in kept; documentation maps equal to "
+          "PostgreSQL, LAN-only route, legacy route removed, reproducible export with wiki front matter, provenance on every "
+          "page and working links, portal and domain pages exactly for the domains with documents, only tracked and non-private "
+          "documents (never a link, an oversized or a binary file) and no credential-shaped text, removals and renames as one commit on top of the last export, never over a newer export, freshness "
+          "against main, SDK repositories from their pinned registry tag, freshness metrics for the alert route; "
+          "configuration tool idempotent with pull-only Git storage, the metrics endpoint and the local sign-in kept; documentation maps equal to "
           "the repository; Forgejo wiki reproducible with Home from docs/home.md, the maps in the sidebar and no dead link")
 
 
