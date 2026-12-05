@@ -237,7 +237,9 @@ def identifies(defaults, conditions, vm=None, volsize=None):
     env = jinja2.Environment(undefined=jinja2.StrictUndefined)
     env.tests["match"] = lambda value, pattern, ignorecase=False: re.match(pattern, str(value), re.I if ignorecase else 0) is not None
     env.tests["search"] = lambda value, pattern: re.search(pattern, str(value)) is not None
-    return all(env.compile_expression(condition)(**values) for condition in conditions)
+    # Ansible passes a string literal's backslashes on as written ('\Z' stays \Z); plain jinja2 would read them as
+    # escapes: doubled here, the stand-in sees what Ansible sees.
+    return all(env.compile_expression(condition.replace("\\", "\\\\"))(**values) for condition in conditions)
 
 
 def derive(defaults, identify, present, cases, stats):
@@ -353,7 +355,8 @@ def role():
     accepted = ("500GiB", "1TiB", 536870912000, "536870912000", "64MiB", "500G", "500 GiB", "500GB", "500gib", " 500 g ",
                 "64K", "1M", "500B", "500 b")
     refused = ("500 PiB", "500GiBs", "5.5GiB", "", "GiB", True, "-1G")
-    bad_serials = (system["serial"], system["serial"] + "-part3", "PBS-part1", "A" * 21, "a/b")
+    bad_serials = (system["serial"], system["serial"] + "-part3", "PBS-part1", "A" * 21, "a/b", "PBS-DATASTORE\n",
+                   "PBS-part1\n")
     cases = {"repository": (vm, None), "other": (with_serial("Xy12ab34"), None), "partition-like": (with_serial("PBS-partition"), None),
              "no datastore disk": ({**vm, "devices": [d for d in vm["devices"] if d is not datastore]}, None)}
     cases.update({f"serial {serial}": (with_serial(serial), None) for serial in bad_serials})
@@ -378,7 +381,7 @@ def role():
     serial_rule = next(c for c in identify if "pbs_datastore_serial is match" in c)
     pattern = re.search(r"match\('(.*)'\)", serial_rule).group(1)
     for serial, ok in (("PBS-DATASTORE", True), ("LvZQ5aZp", True), ("A" * 20, True), ("A" * 21, False), ("PBS DS", False),
-                       ("", False), ("a/b", False)):
+                       ("", False), ("a/b", False), ("PBS-DATASTORE\n", False)):
         assert bool(re.match(pattern, serial)) == ok, serial
     no_disk = results["no datastore disk"]
     assert no_disk["devices"] == 0 and no_disk["identify"] is False
