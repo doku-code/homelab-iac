@@ -56,17 +56,40 @@
     cache_valid_time: 3600
 
 # ── The datastore disk: formatted only when it carries nothing, mounted by UUID.
+# \Z, not $ (which also matches before a final newline), as the tool's re.fullmatch.
+# Before anything looks at a disk: the files name exactly one datastore disk, with a serial udev keeps as is (1 to 20
+# characters of A-Z a-z 0-9 . _ -: scripts/truenas-vms.py SERIAL_PATTERN), and its zvol with a size scripts/truenas-storage.py
+# reads the same way.
+- name: Refuse a datastore disk the files do not identify
+  ansible.builtin.assert:
+    that:
+      - pbs_datastore_devices | length == 1
+      - pbs_datastore_serial is match('^[A-Za-z0-9._-]{1,20}\Z')
+      - pbs_datastore_serial is not search('-part[0-9]+\Z')
+      - pbs_vm.devices | selectattr('dtype', 'equalto', 'DISK') | map(attribute='serial', default='') | select('equalto', pbs_datastore_serial) | list | length == 1
+      - pbs_datastore_zvols | length == 1
+      - pbs_datastore_volsize is match(pbs_datastore_size_pattern, ignorecase=True)
+      - pbs_datastore_bytes | int > 0
+    fail_msg: >-
+      services/truenas/vms/pbs.yaml must name one DISK with attach: after-install and a serial of 1 to 20 characters of
+      A-Z a-z 0-9 . _ -, no other disk's and not ending in -part<N>, and services/truenas/storage.yaml its zvol with a
+      volsize; nothing examined, nothing formatted
+    quiet: true
+
 - name: Find the datastore disk
   ansible.builtin.stat:
     path: "{{ pbs_datastore_disk }}"
+    follow: true
   register: pbs_disk
 
 - name: Refuse to go on without the datastore disk
   ansible.builtin.assert:
-    that: pbs_disk.stat.exists
+    that: pbs_disk.stat.exists and pbs_disk.stat.isblk
     fail_msg: >-
-      {{ pbs_datastore_disk }} is missing: attach it (scripts/secrets.py run /truenas -- make truenas-vms-apply
-      TRUENAS_VMS=pbs TRUENAS_VMS_INSTALLED=yes TRUENAS_VMS_APPROVED=yes) with the VM stopped, then start it
+      {{ pbs_datastore_disk }} is missing or not a block device: attach it (scripts/secrets.py run /truenas -- make
+      truenas-vms-apply TRUENAS_VMS=pbs TRUENAS_VMS_INSTALLED=yes TRUENAS_VMS_APPROVED=yes) with the VM stopped, then
+      start it; if TrueNAS stored another serial than the file's, record it in services/truenas/vms/pbs.yaml (the
+      guide's step 5)
     quiet: true
 
 # files/datastore-disk.sh decides, and changes nothing: "empty" only when blkid -p and wipefs both find nothing and
@@ -75,7 +98,7 @@
 - name: Examine the datastore disk (system disk, size, signatures)
   ansible.builtin.script: >-
     datastore-disk.sh {{ pbs_datastore_disk | quote }} {{ pbs_datastore_label | quote }}
-    {{ pbs_datastore_filesystem | quote }} {{ pbs_datastore_min_bytes | quote }}
+    {{ pbs_datastore_filesystem | quote }} {{ pbs_datastore_bytes | quote }}
   args:
     executable: /bin/bash
   register: pbs_disk_examined

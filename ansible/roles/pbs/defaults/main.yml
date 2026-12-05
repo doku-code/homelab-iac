@@ -5,11 +5,26 @@ pbs_settings: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../../services
 pbs_datastore: "{{ pbs_settings.datastore }}"
 pbs_major_version: "4"
 
-# The datastore disk: the zvol backup-pool/pbs-datastore, attached after the installation with serial PBS-DATASTORE.
-# It is formatted only when it carries nothing at all (no filesystem, no partition table, no signature), and only
-# when it is not the system disk and at least this large.
-pbs_datastore_disk: /dev/disk/by-id/virtio-PBS-DATASTORE
-pbs_datastore_min_bytes: 429496729600  # 400 GiB: the zvol is 500 GiB; a smaller disk is the wrong one
+# The datastore disk, derived from the files that create it (no second literal here): the VM file's one DISK with
+# attach: after-install gives the serial TrueNAS holds (the guest's /dev/disk/by-id/virtio-<serial>, udev's name of a
+# virtio disk with that serial) and its zvol; the storage file gives that zvol's size, which the guest's disk must
+# have to the byte. It is formatted only when it carries nothing at all (no filesystem, no partition table, no
+# signature), and only when it is a block device, not the system disk, and exactly that size.
+pbs_vm: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../../services/truenas/vms/pbs.yaml') | from_yaml }}"
+pbs_storage: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../../services/truenas/storage.yaml') | from_yaml }}"
+pbs_datastore_devices: "{{ pbs_vm.devices | selectattr('dtype', 'equalto', 'DISK') | selectattr('attach', 'defined') | selectattr('attach', 'equalto', 'after-install') | list }}"
+pbs_datastore_serial: "{{ (pbs_datastore_devices | first | default({})).get('serial', '') }}"
+pbs_datastore_disk: "/dev/disk/by-id/virtio-{{ pbs_datastore_serial }}"
+pbs_datastore_zvols: "{{ pbs_storage.datasets | selectattr('name', 'equalto', (pbs_datastore_devices | first | default({})).get('path', '') | regex_replace('^/dev/zvol/', '')) | list }}"
+pbs_datastore_volsize: "{{ (pbs_datastore_zvols | first | default({})).get('volsize', '') | string }}"
+# The zvol's volsize as scripts/truenas-storage.py size() reads it, the same expression (tests/pbs.py feeds both the
+# forms that tool accepts and compares the bytes): an integer, or digits, optional spaces, an optional K, M, G or T and
+# an optional "iB" or "B", in any case; units are binary. Anything else leaves no parts and the role refuses it.
+pbs_datastore_size_pattern: '^\s*([0-9]+)\s*([KMGT]?)(I?B)?\s*\Z'
+pbs_datastore_size_parts: >-
+  {{ pbs_datastore_volsize | regex_search(pbs_datastore_size_pattern, '\1', '\2', ignorecase=True) | default(['0', ''], true) }}
+pbs_datastore_bytes: >-
+  {{ (pbs_datastore_size_parts[0] | int) * 1024 ** (' KMGT'.index(pbs_datastore_size_parts[1] | upper or ' ')) }}
 pbs_datastore_filesystem: xfs
 pbs_datastore_label: pbs-datastore
 pbs_datastore_mount: "/mnt/datastore/{{ pbs_datastore }}"
