@@ -13,8 +13,9 @@ import copy
 import importlib.util
 import io
 import json
-import re
 import os
+import re
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -120,6 +121,47 @@ def test_retired_record():
     example = (ROOT / "terraform/stacks/pve-media/terraform.tfvars.example").read_text()
     for entry in record["retired"]:
         assert f"{entry['key']} =" not in example, f"retired key {entry['key']} is still in the example"
+
+
+EXAMPLE_TEST = """mock_provider "proxmox" {}
+variables {
+  media_observed = [{ id = "media", active = true, shared = true, content_types = ["iso", "vztmpl", "import"] }]
+}
+run "the_example_plans" {
+  command = plan
+  assert {
+    condition     = length(proxmox_download_file.image) >= 1 && alltrue([for k, f in proxmox_download_file.image : f.datastore_id == "media"])
+    error_message = "The example holds at least one image, downloaded into media."
+  }
+}
+"""
+
+
+def test_tfvars_example_is_complete():
+    """The checklist copies the example as the first terraform.tfvars: it must carry the endpoint and real images,
+    and satisfy every validation of the root (planned against a mocked provider, the example as terraform.tfvars)."""
+    example = (ROOT / "terraform/stacks/pve-media/terraform.tfvars.example").read_text()
+    assert re.search(r'^proxmox_endpoint\s*=\s*"https://192\.168\.0\.10:8006/"', example, flags=re.M), "endpoint"
+    checksums = re.findall(r'checksum\s*=\s*"([0-9a-f]+)"', example)
+    assert len(checksums) >= 1 and all(len(c) == 128 for c in checksums), "at least one image, each with its sha512"
+    assert len(re.findall(r'checksum_algorithm\s*=\s*"sha512"', example)) == len(checksums)
+    tofu = shutil.which("tofu")
+    assert tofu, "tofu is needed to check the example against the root's validations"
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp)
+        for part in ("terraform/stacks/pve-media", "terraform/modules/media-datastore"):
+            shutil.copytree(ROOT / part, tree / part, ignore=shutil.ignore_patterns(".terraform", "terraform.tfvars", "*.tfstate*", "*.tfplan"))
+        root = tree / "terraform/stacks/pve-media"
+        shutil.rmtree(root / "tests")
+        (root / "tests").mkdir()
+        (root / "tests/example.tftest.hcl").write_text(EXAMPLE_TEST)
+        (root / "terraform.tfvars").write_text(example)
+        env = {**os.environ, "TF_DATA_DIR": str(tree / "data"), "TF_IN_AUTOMATION": "1"}
+        init = subprocess.run([tofu, f"-chdir={root}", "init", "-backend=false", "-input=false", "-lockfile=readonly", "-no-color"],
+                              env=env, capture_output=True, text=True)
+        assert init.returncode == 0, init.stderr
+        result = subprocess.run([tofu, f"-chdir={root}", "test", "-no-color"], env=env, capture_output=True, text=True)
+        assert result.returncode == 0 and "1 passed, 0 failed" in result.stdout, result.stdout + result.stderr
 
 
 def target(makefile, name):
