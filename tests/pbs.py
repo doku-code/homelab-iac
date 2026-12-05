@@ -538,19 +538,21 @@ def assert_pvesm_shape(command, verbs=(("pvesm", "add", "pbs"), ("pvesm", "set")
     the two fixed file writes, and one pvesm add|set whose words hold no shell operator and no expansion but the two
     file names. Returns the pvesm words."""
     parts = command.split("; ")
-    assert parts[:4] == ["set -eu", "umask 077", "d=$(mktemp -d)", """trap 'rm -rf "$d"' EXIT"""], command
-    rest = parts[4:]
+    assert parts[:5] == ["set -eu", "umask 077", "d=$(mktemp -d -p /run pbs-pvesm.XXXXXX)", """trap 'rm -rf "$d"' EXIT""",
+                         "trap 'exit 129' HUP INT TERM"], command
+    rest = parts[5:]
     while rest and rest[0].startswith("IFS= read -r "):
         assert re.fullmatch(r"IFS= read -r (password|encryption_key|master_pubkey)", rest.pop(0)), command
     writes = {"""printf '%s\\n' "$encryption_key" > "$d/key.json\"""", """printf '%s' "$master_pubkey" | base64 -d > "$d/master-public.pem\""""}
     while len(rest) > 1:
         assert rest.pop(0) in writes, command
-    match = re.fullmatch(r"""printf '%s\\n' "\$password" \| (pvesm [^;]*) --password""", rest[0])
+    match = re.fullmatch(r"""printf '%s\\n' "\$password" \| (pvesm [^;\n]*) --password""", rest[0])
     assert match, command
     lexer = shlex.shlex(match.group(1), posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     words = list(lexer)
     assert not [w for w in words if set(w) <= PUNCTUATION], ("a shell operator", words)
+    assert not [w for w in words if "\n" in w or "\r" in w], ("a newline in a word", words)
     files = {"--encryption-key": "$d/key.json", "--master-pubkey": "$d/master-public.pem"}
     for i, word in enumerate(words):
         assert "$" not in word and "`" not in word or (words[i - 1] in files and files[words[i - 1]] == word), ("an expansion", word)
@@ -565,11 +567,13 @@ def run_pvesm(command, stdin):
     sandbox = pvesm_sandbox()
     log = sandbox / "pvesm.log"
     log.unlink(missing_ok=True)
+    # /run is the node's; here the sandbox stands in for it (the shape above was checked with /run).
+    command = command.replace("mktemp -d -p /run ", f"mktemp -d -p {sandbox} ")
     result = subprocess.run(["sh", "-c", command], input=stdin, capture_output=True, text=True,
                             env={"PATH": f"{sandbox / 'bin'}:{os.environ['PATH']}", "PVESM_LOG": str(log), "TMPDIR": str(sandbox)})
     assert result.returncode == 0, result.stderr
     (record,) = [json.loads(line) for line in log.read_text().splitlines()]
-    assert not [p for p in sandbox.iterdir() if p.name.startswith("tmp.")], "the remote temporary directory is removed"
+    assert not [p for p in sandbox.iterdir() if p.name.startswith("pbs-pvesm.")], "the remote temporary directory is removed"
     assert all(not Path(f).exists() for f in record["files"].values())
     return record
 MASTER_B64 = base64.b64encode(b"-----BEGIN PUBLIC KEY-----\nc3ludGhldGlj\n-----END PUBLIC KEY-----\n").decode()
@@ -604,6 +608,8 @@ class FakeCluster:
             return json.dumps(self.jobs)
         if text.startswith("pvesh get /nodes/pve-lab/storage/pbs-restore-test/content"):
             return json.dumps(self.backups)
+        if text.startswith("pvesh get /nodes/pve-lab/storage/pbs/content"):
+            return json.dumps(getattr(self, "main_backups", []))
         if isinstance(command, str):
             # The sensitive values: on standard input, then files and a piped password on pve-management; run for real
             # against a fake pvesm, which also sees its own arguments.
@@ -628,11 +634,15 @@ class FakeCluster:
         raise AssertionError(f"unexpected command {text}")
 
 
-def verified_record(path, fingerprint=KEY_FP, drill=True, copies=("phase", "bundle"), data_match=True, paper=False):
+def verified_record(path, fingerprint=KEY_FP, drill=True, copies=("phase", "bundle"), data_match=True, paper=False,
+                    companion=True, jobs_created_at=None):
     entry = {"copies": {c: {"at": "2026-12-05T12:00:00Z", "data_match": data_match} for c in copies},
-             "master_key_checks": {"companion": {"at": "2026-12-05T12:00:00Z"}, **({"paper": {"at": "2026-12-06"}} if paper else {})}}
+             "master_key_checks": {**({"companion": {"at": "2026-12-05T12:00:00Z"}} if companion else {}),
+                                   **({"paper": {"at": "2026-12-06"}} if paper else {})}}
     if drill:
         entry["restore_drill"] = {"source": 901}
+    if jobs_created_at:
+        entry["jobs_created_at"] = jobs_created_at
     path.write_text(json.dumps({"keys": {fingerprint: entry, "ef:" * 31 + "ef": {"restore_drill": {"source": 902}}}}))
 
 
@@ -707,7 +717,11 @@ def proxmox(tmp):
             assert_allowed_on_cluster(command)
     for bad in (["pvesh", "set", "/cluster/backup/x/../../access"], ["pvesh", "create", "/access/users"], ["pvesh", "delete", "/storage/pbs"],
                 ["pvesm", "remove", "pbs"], "x; " + commands[0], commands[0] + "; pvesm remove pbs", commands[0].replace("--password", "--password; id"),
-                commands[0].replace("pvesm add pbs pbs", "pvesm add pbs pbs $(id)")):
+                commands[0].replace("pvesm add pbs pbs", "pvesm add pbs pbs $(id)"),
+                # A newline is a command separator to the shell: neither between words nor inside a quoted word.
+                commands[0].replace("pvesm add pbs pbs", "pvesm add pbs pbs\nid"),
+                commands[0].replace("pvesm add pbs pbs", "pvesm add pbs pbs --content 'backup\nid'"),
+                commands[0].replace("trap 'exit 129' HUP INT TERM; ", "")):
         try:
             assert_allowed_on_cluster(bad)
         except AssertionError:
@@ -733,14 +747,36 @@ def proxmox(tmp):
     split.storages[1]["encryption-key"] = "cd:" * 31 + "cd"
     held = cluster_for(split, secrets=dict(SECRETS, **{"encryption-key": ""}))
     assert held.plan() == [] and any("the storages hold different keys" in l and "pbs-restore-test cd:" in l for l in held.lines), held.lines
+    # Only a check with the companion file's master key counts (a self-declared one cannot stand in for it).
+    verified_record(record, companion=False)
+    held = cluster_for(fake)
+    assert held.plan() == [] and any("no check with the companion file's master key" in line for line in held.lines)
+    verified_record(record)
     released = cluster_for(fake)
     assert [kind for kind, *_ in released.plan()] == ["job-create"] * 3 and released.held == []
-    assert any("paper copy of the master key: NOT verified yet" in line for line in released.lines)
+    assert any("paper copy of the master key: NOT verified yet; job changes are held 7 days after the first job" in line for line in released.lines)
+    # The paper copy unchecked: job changes held 7 days after the first job (plan and apply exit 3), or from the start
+    # with PBS_PAPER_GATE=yes; before the 7 days the plan names the date.
+    import datetime
+    at = lambda text: (lambda: datetime.datetime.fromisoformat(text))
+    verified_record(record, jobs_created_at="2026-12-06T02:00:00Z")
+    early = cluster_for(fake, now=at("2026-12-10T00:00:00+00:00"))
+    assert len(early.plan()) == 3 and not early.paper_hold and any("held from 2026-12-13" in line for line in early.lines)
+    late = cluster_for(fake, now=at("2026-12-13T03:00:00+00:00"))
+    assert late.plan() == [] and late.paper_hold and len(late.held) == 3
+    assert any(line.startswith("HOLD: the paper copy of the master key is still not verified 7 days after the first job") for line in late.lines)
+    verified_record(record)
+    gated = cluster_for(fake, paper_gate=True)
+    assert gated.plan() == [] and any("PBS_PAPER_GATE=yes" in line for line in gated.lines) and not gated.paper_hold
+    verified_record(record, paper=True, jobs_created_at="2026-11-01T00:00:00Z")
+    checked = cluster_for(fake, paper_gate=True)
+    assert len(checked.plan()) == 3 and not any("paper copy" in line for line in checked.lines)
     verified_record(record, paper=True)
-    checked = cluster_for(fake)
-    checked.plan()
-    assert not any("paper copy" in line for line in checked.lines)
     released.apply()
+    first = json.loads(record.read_text())["keys"][KEY_FP]["jobs_created_at"]
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", first), "the first job's date is recorded once"
+    released.record_first_jobs()
+    assert json.loads(record.read_text())["keys"][KEY_FP]["jobs_created_at"] == first
     jobs = {j["id"]: j for j in fake.jobs}
     assert jobs["pbs-recovery-daily"]["vmid"].split(",")[0] == "100" and jobs["pbs-k3s-weekly"]["schedule"] == "sun 02:30"
     assert all(j["storage"] == "pbs" and j["notification-mode"] == "notification-system" for j in jobs.values())
@@ -933,7 +969,12 @@ def keys(tmp):
     for word, copy_label in (("phase", "bundle"), ("recovery", "phase"), ("", "phase"), ("infisical", "bundle")):
         store.write_text(word + "\n")
         expect_failure(module, lambda: keys_for(environ).check(cluster, copy_label, master, "companion"), "the active store")
+    # As scripts/secrets.py: SECRET_STORE in the environment first, the file only without it.
     store.write_text("phase\n")
+    error = expect_failure(module, lambda: keys_for(dict(environ, SECRET_STORE="recovery")).check(cluster, "phase", master, "companion"),
+                           "the active store is 'recovery'", "SECRET_STORE in the environment")
+    assert module.active_store(store, {"SECRET_STORE": "recovery"}) == "recovery" and module.active_store(store, {"SECRET_STORE": ""}) == "phase"
+    assert module.active_store(store, {}) == "phase"
     calls.clear()
     assert keys_for(environ).check(cluster, "phase", master, "companion") == 0
     script, names, _, values = calls[0]
@@ -946,6 +987,19 @@ def keys(tmp):
     entry = json.loads((tmp / "record.json").read_text())["keys"][KEY_FP]
     assert set(entry["copies"]) == {"phase", "bundle"} and all(c["data_match"] is True for c in entry["copies"].values())
     assert set(entry["master_key_checks"]) == {"companion", "paper"}
+    # Optional once a job has run: the same check against the newest backup of the client's storage (namespace doku-lab).
+    store.write_text("phase\n")
+    expect_failure(module, lambda: keys_for(environ).check(cluster, "phase", master, "companion", "pbs"), "no backup on pbs", "first job")
+    expect_failure(module, lambda: keys_for(environ).check(cluster, "phase", master, "companion", "local"), "--from-storage")
+    fake.main_backups = [{"volid": "pbs:backup/vm/100/2026-12-07T01:30:00Z", "content": "backup", "ctime": 2},
+                         {"volid": "pbs:backup/ct/300/2026-12-06T01:30:00Z", "content": "backup", "ctime": 1}]
+    calls.clear()
+    assert keys_for(environ).check(cluster, "phase", master, "companion", "pbs") == 0
+    values = calls[0][3]
+    assert values["PBS_SNAPSHOT"] == "vm/100/2026-12-07T01:30:00Z" and values["PBS_NS"] == "doku-lab", "the client's namespace"
+    entry = json.loads((tmp / "record.json").read_text())["keys"][KEY_FP]
+    assert entry["master_key_checks"]["companion"]["storage"] == "pbs" and entry["copies"]["bundle"]["storage"] == "pbs-restore-test"
+    store.write_text("recovery\n")
     before = (tmp / "record.json").read_text()
     # A recovered key with another label, a copy with another label, a copy with the right label and other key bytes
     # (damaged): refused, nothing recorded.
@@ -1040,14 +1094,26 @@ def capacity():
                   {"id": "storage/pve-lab/local", "type": "storage"}]
     by_id = {g["vmid"]: g for g in guests}
 
+    discard = {"on": False}
+    unreadable = set()
+
     def config(node, kind, vmid):
         g = by_id[vmid]
+        if vmid in unreadable:
+            return None
         if kind == "lxc":
             return {"rootfs": f"local-lvm:vm-{vmid}-disk-0,size={g['gib']}G"}
-        found = {"scsi0": f"local-lvm:vm-{vmid}-disk-0,size={g['gib']}G", "ide2": "none,media=cdrom"}
+        flag = ",discard=on" if discard["on"] else ""
+        found = {"scsi0": f"local-lvm:vm-{vmid}-disk-0{flag},size={g['gib']}G", "ide2": "none,media=cdrom"}
         if g.get("data_gib"):
-            found["scsi1"] = f"local-lvm:vm-{vmid}-disk-1,size={g['data_gib']}G"
+            found["scsi1"] = f"local-lvm:vm-{vmid}-disk-1{flag},size={g['data_gib']}G"
         return found
+
+    def answer(used_gib, disks=1):
+        """A get-fsinfo answer: one file system per disk, the used space on the first."""
+        return {"result": [{"name": f"sd{chr(97 + i)}1", "mountpoint": f"/m{i}", "type": "ext4",
+                            "used-bytes": int((used_gib if i == 0 else 0) * gib), "total-bytes": 40 * gib,
+                            "disk": [{"dev": f"/dev/sd{chr(97 + i)}", "bus-type": "scsi", "unit": i}]} for i in range(disks)]}
 
     containers = sum(g.get("used", 0) for g in guests if g["kind"] == "lxc")
     vms = sum(g["gib"] + g.get("data_gib", 0) for g in guests if g["kind"] == "qemu")
@@ -1067,13 +1133,14 @@ def capacity():
                          {"name": "loop0", "mountpoint": "/snap/core", "type": "squashfs", "used-bytes": 1 * gib, "total-bytes": 1 * gib},
                          {"name": "sdb", "mountpoint": "/data", "type": "xfs", "used-bytes": 2 * gib, "total-bytes": 40 * gib}]}
     assert module.agent_used(fsinfo) == 8.0 and module.agent_used({"result": []}) is None and module.agent_used("refused") is None
+    assert len(module.agent_disks(answer(1, 2))) == 2 and module.agent_disks(fsinfo) == set(), "disks named under the file systems"
     for r in resources:
         if r.get("vmid") == 308:
             r["status"] = "stopped"
     asked = []
 
     class Source:
-        answers = {100: 8.0}
+        answers = {100: answer(8.0)}
 
         def resources(self):
             return resources
@@ -1085,9 +1152,19 @@ def capacity():
             asked.append(vmid)
             return self.answers.get(vmid)
 
+    # The agent's figure is what vzdump reads only with every data disk reported and discard=on: otherwise unknown.
+    without_discard = module.estimate(resources, JOBS, 500, fsinfo=Source().fsinfo, config=config)
+    assert "no discard=on on scsi0" in without_discard["why_unknown"][100] and 100 in without_discard["use_unknown"]
+    assert without_discard["why_unknown"][308] == "not running" and without_discard["why_unknown"][355] == "no agent answer"
+    discard["on"] = True
+    asked.clear()
     with_agent = module.estimate(resources, JOBS, 500, fsinfo=Source().fsinfo, config=config)
     assert 308 not in asked and 100 in asked and not [v for v in asked if v in (306, 307, 381)], "only running VMs ask their agent"
+    assert 100 not in with_agent["use_unknown"] and 100 not in with_agent["why_unknown"]
     assert abs(with_agent["first_backup_gib"]["low"] - containers - 8.0) < 0.2 and abs(with_agent["first_backup_gib"]["high"] - (containers + vms - 120 + 8)) < 0.5
+    Source.answers = {100: answer(8.0), 361: answer(5.0, disks=1)}
+    partial = module.estimate(resources, JOBS, 500, fsinfo=Source().fsinfo, config=config)
+    assert partial["why_unknown"][361] == "the agent reports 1 of 2 disks (a disk without a mounted file system?)", partial["why_unknown"]
     out = io.StringIO()
     import contextlib
     with contextlib.redirect_stdout(out):
@@ -1095,15 +1172,24 @@ def capacity():
     text = out.getvalue()
     assert "first backup:" in text and "with retention, 2%/day changed" in text and "950 new-guest on pve-lab" in text
     assert "w11-game" not in text, "excluded guests are not unlisted"
-    assert "fits" not in text and text.count("no verdict: the use of some guests is unknown") == 3, "no verdict from an estimate without agent data"
+    assert "fits" not in text and text.count("no verdict: the use or the disks of some guests are unknown") == 3, "no verdict from an estimate without agent data"
+    assert "VM 361: use unknown, the agent reports 1 of 2 disks" in text and "VM 308: use unknown, not running" in text
     assert "assumptions:" in text and "keep-last 3, keep-daily 7, keep-weekly 4, keep-monthly 3" in text and "daily job: up to 17 snapshots" in text
-    # Every guest's use known (agents answer, 308 running): a verdict.
+    # Every guest's use known (308 running, every agent reporting every disk, discard=on): a verdict.
     resources[[r.get("vmid") for r in resources].index(308)]["status"] = "running"
-    Source.answers = {g["vmid"]: 1.0 for g in guests if g["kind"] == "qemu"}
+    Source.answers = {g["vmid"]: answer(1.0, disks=2 if g.get("data_gib") else 1) for g in guests if g["kind"] == "qemu"}
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         assert module.main([], source=Source()) == 0
     assert "no verdict" not in out.getvalue() and "fits under the 80% alert" in out.getvalue()
+    # A guest whose configuration cannot be read (here a container: its mount points would count as nothing): no verdict.
+    unreadable.add(381)
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        assert module.main([], source=Source()) == 0
+    assert "fits" not in out.getvalue() and "configuration not readable: 381" in out.getvalue()
+    unreadable.clear()
+    discard["on"] = False
     for r in resources:
         r.pop("status", None)
     preview = module.render(module.estimate(resources, JOBS, 500, config=config))
@@ -1217,7 +1303,7 @@ def restore_test():
     RESTORE = load("pbs_restore_test", "scripts/pbs-restore-test.py")
     environ = {"PBS_DOKU_LAB_TOKEN_SECRET": "synthetic-token-secret"}
     test = lambda lab, keys=None, master="/synthetic/master-private.pem", **kw: RESTORE.RestoreTest(
-        runner=lab, sleep=lambda s: None, nonce="synthetic-nonce", keys=keys or FakeKeys(), master_key=master, environ=environ, **kw)
+        runner=lab, sleep=lambda s: None, nonce="synthetic-nonce", keys=keys or FakeKeys(), master_key=master, environ=environ, **{"master_source": "companion", **kw})
     # The drill: the key recovered from this backup with the master key, the copy restored through a temporary storage
     # that holds only that key, then the copy and the temporary storage removed; the record says the drill passed.
     lab, keys_ = FakeLab(), FakeKeys()
@@ -1263,8 +1349,10 @@ def restore_test():
     result = test(lab, master="/synthetic/keys/master-private.pem").test(901)
     assert result["exit_code"] == 2 and "the original master key" in result["result"]
     assert not [c for _, c, _ in lab.calls if not isinstance(c, str) and c[0] in ("vzdump", "pvesm")]
-    result = RESTORE.RestoreTest(runner=FakeLab(), sleep=lambda s: None, keys=FakeKeys(), master_key="/m", environ={}).test(901)
+    result = RESTORE.RestoreTest(runner=FakeLab(), sleep=lambda s: None, keys=FakeKeys(), master_key="/m", environ={}, master_source="companion").test(901)
     assert result["exit_code"] == 2 and "PBS_DOKU_LAB_TOKEN_SECRET" in result["result"]
+    result = RESTORE.RestoreTest(runner=FakeLab(), sleep=lambda s: None, keys=FakeKeys(), master_key="/m", environ=environ).test(901)
+    assert result["exit_code"] == 2 and "PBS_MASTER_SOURCE must be companion or paper" in result["result"], "no default source"
 
 
 def gates():
@@ -1335,7 +1423,7 @@ def master_wrapper(env):
         (tmp / "keys/master-private.pem").write_text("synthetic master key\n")
         with tarfile.open(payload, "w") as archive:
             archive.add(tmp / "keys/master-private.pem", arcname="keys/master-private.pem")
-        (tmp / "bin/age").write_text(f"#!/bin/sh\nexec cat {payload}\n")
+        (tmp / "bin/age").write_text(f"#!/bin/sh\nprintf '%s\\n' \"$@\" > {tmp}/age-args\nexec cat {payload}\n")
         (tmp / "venv/bin/python").write_text("#!/bin/sh\n"
                                               f'echo "$@ $PBS_MASTER_SOURCE" > {tmp}/seen; cat "$PBS_MASTER_KEY_FILE" >> {tmp}/seen; '
                                               f'dirname "$PBS_MASTER_KEY_FILE" >> {tmp}/seen; exit 7\n')
@@ -1352,15 +1440,33 @@ def master_wrapper(env):
         assert "--copy bundle" in seen[0] and seen[0].endswith("--master-source companion companion") and seen[1] == "synthetic master key"
         assert seen[2].startswith(str(tmp / "run" / "pbs-master-")), "decrypted into memory ($XDG_RUNTIME_DIR)"
         assert not list((tmp / "run").iterdir()), "the decrypted master key is removed although the step failed"
-        # A copy rebuilt from the paper: given as it is, source paper.
-        result = subprocess.run(["make", "--no-print-directory", "pbs-key-check", "PBS_KEY_COPY=phase", f"PBS_MASTER_KEY_FILE={tmp / 'keys/master-private.pem'}",
-                                 f"VENV={tmp / 'venv'}"], cwd=ROOT, capture_output=True, text=True, env=env)
-        assert (tmp / "seen").read_text().splitlines()[0].endswith("--master-source paper paper")
+        assert (tmp / "age-args").read_text().splitlines()[:3] == ["-d", "-i", str(identity)]
+        # The identity as scripts/secrets.py also finds it: DOKU_SECRETS_AGE_IDENTITY, else AGE_IDENTITY_FILE; neither, refused.
+        bare = {k: v for k, v in env.items() if k not in ("DOKU_SECRETS_AGE_IDENTITY", "AGE_IDENTITY_FILE")}
+        fallback = tmp / "fallback.txt"
+        fallback.write_text("synthetic")
+        for extra, expected in (({"AGE_IDENTITY_FILE": str(fallback)}, str(fallback)), ({}, None)):
+            (tmp / "seen").unlink(missing_ok=True)
+            result = subprocess.run(["make", "--no-print-directory", "pbs-key-check", "PBS_KEY_COPY=bundle", f"PBS_RECOVERY_FILE={payload}",
+                                     f"VENV={tmp / 'venv'}"], cwd=ROOT, capture_output=True, text=True,
+                                    env={**bare, **extra, "PATH": f"{tmp / 'bin'}:{env['PATH']}", "XDG_RUNTIME_DIR": str(tmp / "run")})
+            if expected:
+                assert (tmp / "age-args").read_text().splitlines()[2] == expected and (tmp / "seen").is_file()
+            else:
+                assert result.returncode != 0 and "Set DOKU_SECRETS_AGE_IDENTITY or AGE_IDENTITY_FILE" in result.stderr
+                assert not (tmp / "seen").exists(), "nothing runs without the identity"
+        # A copy rebuilt from the paper: given as it is, recorded as paper whatever PBS_MASTER_SOURCE says.
+        for claim in ([], ["PBS_MASTER_SOURCE=companion"]):
+            result = subprocess.run(["make", "--no-print-directory", "pbs-key-check", "PBS_KEY_COPY=phase", f"PBS_MASTER_KEY_FILE={tmp / 'keys/master-private.pem'}",
+                                     f"VENV={tmp / 'venv'}", *claim], cwd=ROOT, capture_output=True, text=True,
+                                    env={**env, "PBS_MASTER_SOURCE": "companion"})
+            assert (tmp / "seen").read_text().splitlines()[0].endswith("--master-source paper paper"), claim
         shutil.rmtree(tmp / "run", ignore_errors=True)
 
 
 def alert_check():
     """scripts/pbs-alert-check.py on a fake pve-lab: only the disposable slot without a lock; the unlock is checked."""
+    import contextlib
     module = load("pbs_alert_check", "scripts/pbs-alert-check.py")
 
     class Lab:
@@ -1385,7 +1491,9 @@ def alert_check():
             raise AssertionError(f"unexpected command {command}")
 
     posted = []
-    run = lambda lab: module.AlertCheck(901, "http://alertmanager", runner=lab, poster=lambda url, body: posted.append(body), out=lambda m: None)
+    free = {"leases": [], "local": []}
+    run = lambda lab, leases=free: module.AlertCheck(901, "http://alertmanager", runner=lab, poster=lambda url, body: posted.append(body),
+                                                     out=lambda m: None, leases=leases)
     disposable = {"name": "lab-disp-01", "tags": "disposable"}
     lab = Lab(dict(disposable))
     check = run(lab)
@@ -1397,9 +1505,26 @@ def alert_check():
         lab = Lab(dict(config))
         assert run(lab).failed_backup() == 2 and len(lab.calls) == 1, config
     never = Lab({})
-    assert module.AlertCheck(100, "x", runner=never, poster=None, out=print).failed_backup() == 2 and not never.calls
+    assert module.AlertCheck(100, "x", runner=never, poster=None, out=print, leases=free).failed_backup() == 2 and not never.calls
+    # The slot's NetBox lease (disposable-vm.py list): unleased, or this workstation's lease id; anything else refused
+    # before a command runs.
+    lease = {"name": "lab-disp-01", "vmid": 901, "lease_id": "11", "owner": "someone", "state": "leased"}
+    ours = {"leases": [lease], "local": [{"name": "lab-disp-01", "lease_id": "11"}]}
+    other_slot = {"leases": [dict(lease, name="lab-disp-02")], "local": []}
+    for leases in (ours, other_slot):
+        lab = Lab(dict(disposable))
+        with contextlib.redirect_stderr(io.StringIO()):
+            assert run(lab, leases).failed_backup() == 0, leases
+    for leases, why in (({"leases": [lease], "local": []}, "leased by 'someone' (lease 11), not by this workstation"),
+                        ({"leases": [lease], "local": [{"name": "lab-disp-01", "lease_id": "12"}]}, "not by this workstation"),
+                        ({"leases": [dict(lease, state="expired")], "local": [{"name": "lab-disp-01", "lease_id": "11"}]}, "lease is expired"),
+                        ({"leases": [dict(lease, state="inconsistent")], "local": []}, "lease is inconsistent"),
+                        (None, "no lease list"), ({"error": "x"}, "no lease list")):
+        lab, err = Lab(dict(disposable)), io.StringIO()
+        with contextlib.redirect_stderr(err):
+            assert run(lab, leases).failed_backup() == 2 and not lab.calls, leases
+        assert why in err.getvalue(), err.getvalue()
     # A failed unlock, or one that leaves the lock: exit 3, the manual command printed; a backup that did not fail: 1.
-    import contextlib
     for lab in (Lab(dict(disposable), unlock_code=2), Lab(dict(disposable), unlock_clears=False)):
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
@@ -1408,6 +1533,41 @@ def alert_check():
     lab = Lab(dict(disposable), vzdump_code=0)
     with contextlib.redirect_stderr(io.StringIO()):
         assert run(lab).failed_backup() == 1 and "lock" not in lab.config, "unlocked whatever the backup did"
+
+    # The unlock's own failure (the runner raises, the configuration is not JSON): exit 3 with the manual command.
+    class Raising(Lab):
+        def __init__(self, config, on, error):
+            super().__init__(config)
+            self.on, self.error = on, error
+
+        def __call__(self, command):
+            # Armed once the lock is set: the check's own reads before it work.
+            if command[:len(self.on)] == self.on and ["qm", "set", "901", "--lock", "backup"] in self.calls:
+                self.calls.append(command)
+                raise self.error
+            return super().__call__(command)
+
+    for on, error in ((["qm", "unlock"], OSError("ssh: connection reset")), (["pvesh", "get"], ValueError("not JSON"))):
+        lab, err = Raising(dict(disposable), on, error), io.StringIO()
+        with contextlib.redirect_stderr(err):
+            assert run(lab).failed_backup() == 3, on
+        assert "IS STILL LOCKED" in err.getvalue() and "qm unlock 901" in err.getvalue()
+    # A signal during the backup (SIGTERM, SIGHUP, SIGINT): the VM is still unlocked and checked, then exit 130.
+    interrupted = Raising(dict(disposable), ["vzdump"], module.Interrupted("SIGTERM"))
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        assert run(interrupted).failed_backup() == 130
+    assert "lock" not in interrupted.config and interrupted.calls[-2] == ["qm", "unlock", "901"] and "interrupted (SIGTERM)" in err.getvalue()
+    import signal as signals
+    previous = {n: signals.getsignal(n) for n in (signals.SIGTERM, signals.SIGHUP, signals.SIGINT)}
+    try:
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stderr(io.StringIO()) as err:
+            assert module.main(["--source", "901", "--alertmanager", "x", "--leases", str(Path(tmp) / "missing.json")]) == 2
+            assert "the lease list could not be read" in err.getvalue()
+            assert signals.getsignal(signals.SIGTERM) is module.interrupted and signals.getsignal(signals.SIGHUP) is module.interrupted
+    finally:
+        for number, handler in previous.items():
+            signals.signal(number, handler)
 
 
 def main():

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A Proxmox VE client's side of Proxmox Backup Server (TASK-066, ADR-024): a declaration such as services/pbs/backup-jobs.yaml.
 
-  plan [--api]   compare the client with the file; exit 2 when something would change or is held
+  plan [--api]   compare the client with the file; exit 2 when something would change or is held, 3 on the paper hold
   apply          register the storages, create or update the jobs (PBS_PROXMOX_APPROVED=yes)
 
 The declaration names its client (services/pbs/pbs.yaml `clients`): the PBS identity (<name>@pbs!<token>), the
@@ -30,14 +30,17 @@ Refusals: a storage of that name of another type, or naming another server, data
 repointed); a storage encrypted with another key (its backups would lose their key here). Encryption: the jobs of an
 encrypted storage are held, never created, until (1) both storages show the same key, (2)
 .local/pbs/key-copies-verified.json holds, under that key's fingerprint, a restore made with the key recovered from a
-backup by the master key's recovery copy (make pbs-restore-test) and the store's (phase) and the bundle's copies whose
-key data equal the recovered key's (make pbs-key-check), and (3) the original master private key is no longer in
-.local/pbs/keys (the workstation is itself backed up). PBS_PROXMOX_SET_PASSWORD=yes writes the token secret even when nothing else
+backup by the master key's recovery copy (make pbs-restore-test), a check with the companion file's master key, and
+the store's (phase) and the bundle's copies whose key data equal the recovered key's (make pbs-key-check), and (3) the
+original master private key is no longer in .local/pbs/keys (the workstation is itself backed up). The paper copy of
+the master key: until its check is recorded, job changes are held, and plan and apply exit 3, from 7 days after the
+first job (recorded as jobs_created_at), or from the start with PBS_PAPER_GATE=yes. PBS_PROXMOX_SET_PASSWORD=yes writes the token secret even when nothing else
 differs (after `make pbs-configure` replaced a lost token). Never removes a storage or a job; a job of the cluster that
 is not in the file is reported and left alone.
 """
 import argparse
 import base64
+import datetime
 import hashlib
 import json
 import os
@@ -65,6 +68,14 @@ FINGERPRINT = re.compile(r"\b(?:[0-9A-Fa-f]{2}:){31}[0-9A-Fa-f]{2}\b")
 IDENTITY = ("server", "datastore", "username", "namespace")
 # Recorded by make pbs-restore-test (restore_drill) and make pbs-key-check (copies) before any job is created.
 REQUIRED_COPIES = ("phase", "bundle")
+# The paper copy of the master key (guide step 11b): jobs may be created before it is checked, but their changes are
+# held, and every plan and apply exits 3, once this many days have passed since the first job (ADR-024 item 1);
+# PBS_PAPER_GATE=yes holds them from the start.
+PAPER_GRACE_DAYS = 7
+
+
+def utcnow():
+    return datetime.datetime.now(datetime.timezone.utc)
 
 
 class Failure(Exception):
@@ -125,7 +136,9 @@ def pvesm_command(verb, options, secrets, sensitive):
              "encryption-key": json.dumps(json.loads(secrets["encryption-key"]), separators=(",", ":")) if "encryption-key" in sensitive else "",
              "master-pubkey": secrets.get("master-pubkey", "")}
     order = [option for option in ("password", "encryption-key", "master-pubkey") if option in sensitive]
-    parts = ["set -eu", "umask 077", "d=$(mktemp -d)", """trap 'rm -rf "$d"' EXIT"""]
+    # /run: tmpfs, root only; the EXIT trap also runs on a fatal signal, which exits through the second trap.
+    parts = ["set -eu", "umask 077", "d=$(mktemp -d -p /run pbs-pvesm.XXXXXX)", """trap 'rm -rf "$d"' EXIT""",
+             "trap 'exit 129' HUP INT TERM"]
     parts += [f"IFS= read -r {option.replace('-', '_')}" for option in order]
     files = []
     if "encryption-key" in order:
@@ -216,7 +229,7 @@ def required_privileges(document):
 
 class Cluster:
     def __init__(self, host, document, runner=ssh, fingerprint=tls_fingerprint, set_password=False, api=None,
-                 secrets=None, verified=VERIFIED, master_original=MASTER_ORIGINAL):
+                 secrets=None, verified=VERIFIED, master_original=MASTER_ORIGINAL, paper_gate=False, now=utcnow):
         self.host, self.document, self.run, self.fingerprint, self.api = host, document, runner, fingerprint, api
         self.pbs_host = document["storage"]["server"]
         self.changes, self.held, self.lines, self.set_password = [], [], [], set_password
@@ -224,6 +237,7 @@ class Cluster:
         self.verified = Path(verified)
         self.key_fps = {}
         self.master_original = Path(master_original)
+        self.paper_gate, self.now, self.paper_hold, self.verified_key, self.live_jobs = paper_gate, now, False, None, set()
 
     def get(self, path):
         if self.api:
@@ -317,6 +331,8 @@ class Cluster:
             return False, f"no record for key {key_fp}"
         if not entry.get("restore_drill"):
             return False, "no restore with the key recovered by the master key (make pbs-restore-test)"
+        if not (entry.get("master_key_checks") or {}).get("companion"):
+            return False, "no check with the companion file's master key (make pbs-key-check PBS_RECOVERY_FILE=…)"
         copies = entry.get("copies", {})
         missing = [c for c in REQUIRED_COPIES if not (copies.get(c) or {}).get("data_match")]
         if missing:
@@ -324,10 +340,38 @@ class Cluster:
         if self.master_original.exists():
             return False, (f"{self.master_original.name} is still in .local/pbs/keys: the workstation is backed up, so the "
                            "master private key would reach PBS (remove .local/pbs/keys after the checks, guide step 11)")
+        self.verified_key = key_fp
         if not (entry.get("master_key_checks") or {}).get("paper"):
-            self.lines.append("paper copy of the master key: NOT verified yet (guide step 11, make pbs-key-check "
-                              "PBS_MASTER_SOURCE=paper; the jobs do not wait for it)")
+            check = "guide step 11b: make pbs-key-check PBS_MASTER_KEY_FILE=<rebuilt from the paper>"
+            if self.paper_gate:
+                return False, f"the paper copy of the master key is not verified and PBS_PAPER_GATE=yes ({check})"
+            first = entry.get("jobs_created_at")
+            if first:
+                since = self.now() - datetime.datetime.fromisoformat(first.replace("Z", "+00:00"))
+                if since >= datetime.timedelta(days=PAPER_GRACE_DAYS):
+                    self.paper_hold = True
+                    self.lines.append(f"HOLD: the paper copy of the master key is still not verified {since.days} days after "
+                                      f"the first job ({first}): {check}")
+                    return False, f"the paper copy is not verified {since.days} days after the first job"
+                due = (datetime.datetime.fromisoformat(first.replace("Z", "+00:00")) + datetime.timedelta(days=PAPER_GRACE_DAYS)).date()
+                self.lines.append(f"paper copy of the master key: NOT verified yet; job changes are held from {due} ({check})")
+            else:
+                self.lines.append(f"paper copy of the master key: NOT verified yet; job changes are held {PAPER_GRACE_DAYS} "
+                                  f"days after the first job ({check})")
         return True, ""
+
+    def record_first_jobs(self):
+        """The date the first job of this key existed on the cluster, kept once (the paper copy's grace starts there)."""
+        if not self.verified_key:
+            return
+        try:
+            record = json.loads(self.verified.read_text())
+        except (OSError, ValueError):
+            return
+        entry = record.get("keys", {}).get(self.verified_key)
+        if entry is not None and not entry.get("jobs_created_at"):
+            entry["jobs_created_at"] = self.now().strftime("%Y-%m-%dT%H:%M:%SZ")
+            self.verified.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
 
     def plan(self):
         document = self.document
@@ -366,6 +410,7 @@ class Cluster:
                 self.lines.append(f"storage {sid}: no change" + "".join(f", {w}" for w in words))
         verified, why = self.key_recovery_verified()
         live_jobs = {j["id"]: j for j in self.get("/cluster/backup")}
+        self.live_jobs = set(live_jobs) & {j["id"] for j in document["jobs"]}
         for job in document["jobs"]:
             wanted = job_options(job, storage["id"])
             if job["id"] not in live_jobs:
@@ -407,6 +452,8 @@ class Cluster:
             elif kind == "job-update":
                 self.run(self.host, ["pvesh", "set", f"/cluster/backup/{name}", *flags(options)])
             print(f"{kind} {name}: done")
+        if self.live_jobs or any(kind == "job-create" for kind, *_ in self.changes):
+            self.record_first_jobs()
 
 
 def main(argv=None):
@@ -434,16 +481,25 @@ def main(argv=None):
             if not endpoint or not token:
                 raise Failure("plan --api needs PROXMOX_VE_ENDPOINT and PROXMOX_VE_API_TOKEN (store path /pve-management)")
             api = Api(endpoint, token, os.environ.get("PVE_CA_FILE") or None)
-        cluster = Cluster(host, document, set_password=os.environ.get("PBS_PROXMOX_SET_PASSWORD") == "yes", api=api, secrets=secrets)
+        paper_gate = os.environ.get("PBS_PAPER_GATE") == "yes"
+        cluster = Cluster(host, document, set_password=os.environ.get("PBS_PROXMOX_SET_PASSWORD") == "yes", api=api, secrets=secrets,
+                          paper_gate=paper_gate)
         changes = cluster.plan()
         print("\n".join(cluster.lines))
         if args.command == "plan":
+            if cluster.paper_hold:
+                print("pbs-proxmox: HOLD: the paper copy of the master key is not verified (guide step 11b)", file=sys.stderr)
+                return 3
             return 2 if changes or cluster.held else 0
         cluster.apply()
-        again = Cluster(host, document, secrets=secrets)
+        again = Cluster(host, document, secrets=secrets, paper_gate=paper_gate)
         if again.plan():
             print("pbs-proxmox: the cluster still differs after apply:\n" + "\n".join(again.lines), file=sys.stderr)
             return 1
+        if again.paper_hold:
+            print("pbs-proxmox: HOLD: the paper copy of the master key is not verified (guide step 11b); job changes "
+                  "were not applied", file=sys.stderr)
+            return 3
         if again.held:
             print(f"{len(again.held)} job change(s) held until the key's recovery is verified: make pbs-restore-test, "
                   "make pbs-key-check (phase and bundle), remove .local/pbs/keys, then apply again")

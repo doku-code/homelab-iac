@@ -75,7 +75,7 @@ def ssh(host, command, stdin=None):
 
 class RestoreTest:
     def __init__(self, runner=ssh, sleep=time.sleep, nonce=None, disk_storage="local-lvm", keys=None, master_key=None,
-                 environ=os.environ, master_source="companion"):
+                 environ=os.environ, master_source=None):
         proxmox = module("pbs_proxmox", "scripts/pbs-proxmox.py")
         self.pvesm_command = proxmox.pvesm_command
         settings = proxmox.load()
@@ -132,7 +132,7 @@ class RestoreTest:
             if not self.master_key:
                 raise Stop(2, "the storage is encrypted: give the master private key's recovery copy (PBS_MASTER_KEY_FILE)")
             if self.master_source not in ("companion", "paper"):
-                raise Stop(2, f"PBS_MASTER_SOURCE must be companion or paper, not {self.master_source!r}")
+                raise Stop(2, f"PBS_MASTER_SOURCE must be companion or paper (set by make pbs-restore-test), not {self.master_source!r}")
             try:
                 self.keys.refuse_original(self.master_key)
             except Exception as error:  # the key tools' Failure
@@ -260,7 +260,7 @@ def main(argv=None):
     parser.add_argument("--storage", default="local-lvm", help="where the copy's disks go on pve-lab (the disposable VMs' own)")
     parser.add_argument("--master-key", default=os.environ.get("PBS_MASTER_KEY_FILE") or None,
                         help="the master private key's recovery copy (encrypted storage)")
-    parser.add_argument("--master-source", default=os.environ.get("PBS_MASTER_SOURCE") or "companion",
+    parser.add_argument("--master-source", default=os.environ.get("PBS_MASTER_SOURCE") or None,
                         choices=("companion", "paper"), help="where the master key's recovery copy comes from")
     args = parser.parse_args(argv)
     result = RestoreTest(disk_storage=args.storage, master_key=args.master_key,

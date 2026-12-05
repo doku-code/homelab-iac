@@ -127,8 +127,12 @@ def workdir():
     return Path(tempfile.mkdtemp(prefix=f"pbs-work-{os.getpid()}-", dir=parent))
 
 
-def active_store(path=STORE_FILE):
-    """The store scripts/secrets.py uses: the one word in .local/secret-store."""
+def active_store(path=STORE_FILE, environ=os.environ):
+    """The store scripts/secrets.py uses, as it chooses it: the environment variable SECRET_STORE first (which
+    `secrets.py run` also passes to the command it runs), else the one word in .local/secret-store."""
+    chosen = (environ.get("SECRET_STORE") or "").strip()
+    if chosen:
+        return chosen
     try:
         return Path(path).read_text().strip()
     except OSError:
@@ -227,11 +231,14 @@ class Keys:
                 "PBS_NS": storage.get("namespace", ""), "PBS_SNAPSHOT": snapshot}
 
     @staticmethod
-    def newest_test_snapshot(cluster):
+    def newest_test_snapshot(cluster, sid=None):
+        """The newest backup on the restore test's storage, or on `sid` (read on the restore test's node, pve-lab)."""
         test = cluster.document["restore_test_storage"]
-        backups = [s for s in cluster.get(f"/nodes/{test['nodes']}/storage/{test['id']}/content") if s.get("content") == "backup"]
+        sid = sid or test["id"]
+        backups = [s for s in cluster.get(f"/nodes/{test['nodes']}/storage/{sid}/content") if s.get("content") == "backup"]
         if not backups:
-            raise Failure(f"no backup on {test['id']}: make pbs-restore-test first (it makes one)")
+            hint = "make pbs-restore-test first (it makes one)" if sid == test["id"] else "wait for the first job's backup"
+            raise Failure(f"no backup on {sid}: {hint}")
         volid = max(backups, key=lambda s: s.get("ctime", 0))["volid"]
         return volid.split(":", 1)[1].removeprefix("backup/")
 
@@ -305,13 +312,15 @@ class Keys:
         self.record_path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
         return entry
 
-    def check(self, cluster, copy, master_key, master_source):
-        """Recover the key from the restore test's newest backup with the master key; compare with the storages and the copy."""
+    def check(self, cluster, copy, master_key, master_source, from_storage=None):
+        """Recover the key from the newest backup of the restore test's storage (or of `from_storage`, the client's
+        storage once a job has run) with the master key; compare with the storages and the copy."""
         if copy not in COPY_STORES or master_source not in MASTER_SOURCES:
             raise Failure(f"--copy must be one of {', '.join(COPY_STORES)} and --master-source one of {', '.join(MASTER_SOURCES)}")
-        store = active_store(self.store_file)
+        store = active_store(self.store_file, self.environ)
         if store != COPY_STORES[copy]:
-            raise Failure(f"the active store is {store or 'not set'!r} ({self.store_file}), not {COPY_STORES[copy]!r}: the "
+            source = "SECRET_STORE in the environment" if (self.environ.get("SECRET_STORE") or "").strip() else str(self.store_file)
+            raise Failure(f"the active store is {store or 'not set'!r} ({source}), not {COPY_STORES[copy]!r}: the "
                           f"{copy} copy is checked only while its store is selected (guide step 11)")
         self.refuse_original(master_key)
         document = cluster.document
@@ -327,10 +336,14 @@ class Keys:
             raise Failure(f"storage {test['id']} is not on the cluster or not encrypted: make pbs-proxmox-apply first")
         storage_fp = str(storage["encryption-key"]).lower()
         main_fp = str((storages.get(document["storage"]["id"]) or {}).get("encryption-key", "")).lower()
-        snapshot = self.newest_test_snapshot(cluster)
-        recovered, recovered_data = PROXMOX.key_material(self.recover(storage, snapshot, master_key, client), "the recovered key")
+        source = from_storage or test["id"]
+        if source not in (test["id"], document["storage"]["id"]):
+            raise Failure(f"--from-storage is {test['id']} or {document['storage']['id']}, not {source}")
+        snapshot = self.newest_test_snapshot(cluster, source)
+        recovered, recovered_data = PROXMOX.key_material(self.recover(storages.get(source) or storage, snapshot, master_key, client),
+                                                         "the recovered key")
         data_match = recovered_data == copy_data
-        result = {"snapshot": snapshot, "recovered": recovered, test["id"]: storage_fp,
+        result = {"storage": source, "snapshot": snapshot, "recovered": recovered, test["id"]: storage_fp,
                   document["storage"]["id"]: main_fp or None, copy: copy_fp, "key_data_equal": data_match,
                   "master_key": master_source}
         print(json.dumps(result, indent=2))
@@ -339,8 +352,8 @@ class Keys:
         if not data_match:
             raise Failure(f"the {copy} copy carries the right fingerprint but not the same key data: it is damaged; "
                           "the key copies are not verified; no job may be created")
-        self.write_record(recovered, copies={copy: {"at": self.now(), "snapshot": snapshot, "data_match": True}},
-                          master_key_checks={master_source: {"at": self.now(), "snapshot": snapshot}})
+        self.write_record(recovered, copies={copy: {"at": self.now(), "snapshot": snapshot, "storage": source, "data_match": True}},
+                          master_key_checks={master_source: {"at": self.now(), "snapshot": snapshot, "storage": source}})
         print(f"{copy} copy of the encryption key verified with the {master_source} master key; recorded in {self.record_path}")
         return 0
 
@@ -355,6 +368,8 @@ def main(argv=None):
     check.add_argument("--master-key", required=True, type=Path)
     check.add_argument("--master-source", choices=MASTER_SOURCES, required=True,
                        help="where the master key given comes from: the bundle's companion file, or rebuilt from the paper copy")
+    check.add_argument("--from-storage", help="the storage whose newest backup is read: pbs-restore-test (default) or, "
+                                              "once a job has run, pbs")
     sub.add_parser("sweep", help="remove working directories left by killed runs")
     forget = sub.add_parser("forget-check", help="the cluster's token may not remove a backup (expects PBS's 403)")
     for command in (check, forget):
@@ -378,7 +393,7 @@ def main(argv=None):
         cluster = PROXMOX.Cluster(host, document)
         if args.command == "forget-check":
             return keys.forget_check(cluster)
-        return keys.check(cluster, args.copy, args.master_key, args.master_source)
+        return keys.check(cluster, args.copy, args.master_key, args.master_source, args.from_storage)
     except Failure as error:
         print(f"pbs-keys: {error}", file=sys.stderr)
         return 1

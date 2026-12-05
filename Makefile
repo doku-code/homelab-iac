@@ -1,4 +1,6 @@
 SHELL := /bin/bash
+# `make` without a target only lists the entrypoints: setup-controller recreates .venv (--clear) and must be asked for.
+.DEFAULT_GOAL := help
 
 # Guard: Make silently ignores a variable no recipe reads, so `make dns-configure DNS_ANSIBLE_ARGS=--check` once
 # applied for real (2026-12-04). A variable named *_ARGS given on the command line (or *_ANSIBLE_ARGS, *_PLAN_ARGS
@@ -69,6 +71,22 @@ endef
 	runner-migration-bootstrap \
 	runner-migration-configure \
 	deploy-monitoring
+
+.PHONY: help install-hooks
+help:
+	@echo 'homelab-iac: name a target; `make` alone only prints this list. Common entrypoints:'
+	@echo '  setup-controller   recreate .venv from scratch (--clear drops the agent tools; reinstall them with'
+	@echo '                     .venv/bin/python -m pip install -r requirements-agents.txt), packages, collections'
+	@echo '  collections        install the pinned, checksum-verified doku.infra collection'
+	@echo '  install-hooks      install .githooks/pre-push: a push to main needs a merge-gate stamp'
+	@echo '  docs-maps          regenerate the maps in docs/home.md and docs/hubs/ (docs-maps-check: verify)'
+	@echo '  program-board      show the program board of tasks/'
+	@echo '  <name>-check       offline validation of a root, its role and Make guards (e.g. mgmt-check)'
+	@echo 'Integrating a worker branch (lead only): scripts/lead-integrate.sh <ref> (runs scripts/merge-gate.sh).'
+	@echo 'Every target: grep -E "^[a-z0-9-]+:" Makefile'
+
+install-hooks:
+	scripts/install-hooks.sh
 
 setup-controller:
 	"$(CONTROLLER_PYTHON)" -m venv --clear $(VENV)
@@ -1814,19 +1832,21 @@ define PBS_WITH_KEY
 endef
 # The master private key for a key check or drill, never the original in .local/pbs/keys (the scripts refuse it):
 # PBS_RECOVERY_FILE, the recovery bundle's PBS companion, decrypted with the bundle's age identity
-# (DOKU_SECRETS_AGE_IDENTITY) into a directory in memory ($$XDG_RUNTIME_DIR) that is removed when the recipe ends,
-# fails or is interrupted; or PBS_MASTER_KEY_FILE, a copy rebuilt from the paper (PBS_MASTER_SOURCE=paper, default).
+# (DOKU_SECRETS_AGE_IDENTITY, else AGE_IDENTITY_FILE as scripts/secrets.py uses) into a directory in memory
+# ($$XDG_RUNTIME_DIR) removed when the recipe ends, fails or is interrupted: recorded as source companion. Or
+# PBS_MASTER_KEY_FILE, a copy rebuilt from the paper: recorded as paper, whatever else is set.
 PBS_MASTER_SHELL = umask 077; \
 	if [ -n "$(PBS_RECOVERY_FILE)" ]; then \
 	  command -v age >/dev/null || { echo "Install age first" >&2; exit 1; }; \
-	  : "$${DOKU_SECRETS_AGE_IDENTITY:?set it to the age identity file of the recovery bundle}"; \
+	  identity="$${DOKU_SECRETS_AGE_IDENTITY:-$${AGE_IDENTITY_FILE:-}}"; \
+	  test -n "$$identity" || { echo "Set DOKU_SECRETS_AGE_IDENTITY or AGE_IDENTITY_FILE to the age identity file of the recovery bundle" >&2; exit 1; }; \
 	  dir="$$(mktemp -d "$${XDG_RUNTIME_DIR:-$${TMPDIR:-/tmp}}/pbs-master-XXXXXX")"; \
 	  trap 'rm -rf "$$dir"; rm -f "$${key:-}"' EXIT; trap 'exit 130' INT TERM HUP; \
-	  age -d -i "$$DOKU_SECRETS_AGE_IDENTITY" "$(PBS_RECOVERY_FILE)" | tar -xf - -C "$$dir" keys/master-private.pem; \
+	  age -d -i "$$identity" "$(PBS_RECOVERY_FILE)" | tar -xf - -C "$$dir" keys/master-private.pem; \
 	  export PBS_MASTER_KEY_FILE="$$dir/keys/master-private.pem" PBS_MASTER_SOURCE=companion; \
 	else \
 	  test -n "$(PBS_MASTER_KEY_FILE)" || { echo "Set PBS_RECOVERY_FILE (the bundle's PBS companion) or PBS_MASTER_KEY_FILE (rebuilt from the paper copy)" >&2; exit 1; }; \
-	  export PBS_MASTER_KEY_FILE="$(PBS_MASTER_KEY_FILE)" PBS_MASTER_SOURCE="$(or $(PBS_MASTER_SOURCE),paper)"; \
+	  export PBS_MASTER_KEY_FILE="$(PBS_MASTER_KEY_FILE)" PBS_MASTER_SOURCE=paper; \
 	fi;
 
 .PHONY: pbs-check pbs-secrets pbs-iso pbs-hostkey pbs-configure pbs-keys pbs-key-check pbs-forget-check pbs-key-sweep pbs-recovery-export pbs-capacity \
@@ -1898,7 +1918,8 @@ pbs-keys:
 pbs-key-check:
 	@[[ "$(PBS_KEY_COPY)" =~ ^(phase|bundle)$$ ]] || { echo "PBS_KEY_COPY is phase or bundle: which copy of the key the environment holds" >&2; exit 1; }
 	@set -euo pipefail; $(PBS_MASTER_SHELL) \
-	$(VENV)/bin/python scripts/pbs-keys.py check --copy "$(PBS_KEY_COPY)" --master-key "$$PBS_MASTER_KEY_FILE" --master-source "$$PBS_MASTER_SOURCE"
+	$(VENV)/bin/python scripts/pbs-keys.py check --copy "$(PBS_KEY_COPY)" --master-key "$$PBS_MASTER_KEY_FILE" --master-source "$$PBS_MASTER_SOURCE" \
+	  $(if $(PBS_KEY_FROM),--from-storage "$(PBS_KEY_FROM)")
 
 # The cluster's token cannot remove a backup: PBS must answer 403 to `snapshot forget` of the restore test's newest
 # snapshot (scripts/pbs-keys.py forget-check, in the pinned container; pvesh get on pve-management, nothing as root).
@@ -1964,14 +1985,17 @@ pbs-restore-test:
 # Induced failures for the alert path (guide step 12, scripts/pbs-alert-check.py): a backup of a disposable VM locked
 # on purpose fails (ProxmoxBackupFailed from pve-lab's journal through Loki's ruler), then the lock is removed and
 # checked (a VM that already has a lock, or is not the disposable slot, is refused; a failed unlock prints the manual
-# command and exits 3); and a test alert named like the datastore one, posted from this workstation to Alertmanager,
+# command and exits 3; a slot leased by another run is refused: the lease list comes from disposable-vm.py list with
+# /netbox); and a test alert named like the datastore one, posted from this workstation to Alertmanager,
 # proves the route to Discord. Root on pve-lab: pvesh get, qm set --lock backup, vzdump, qm unlock.
 #   make pbs-alert-check PBS_ALERT_CHECK_APPROVED=yes PBS_RESTORE_SOURCE=901
 PBS_ALERTMANAGER := http://192.168.0.55:9093
 pbs-alert-check:
 	@test "$(PBS_ALERT_CHECK_APPROVED)" = yes || (echo "Approve the induced failures (a locked disposable VM's backup, a test alert) with PBS_ALERT_CHECK_APPROVED=yes" >&2; exit 1)
 	@[[ "$(PBS_RESTORE_SOURCE)" =~ ^90[1-4]$$ ]] || { echo "PBS_RESTORE_SOURCE is the VMID of a disposable VM on pve-lab, 901-904" >&2; exit 1; }
-	$(VENV)/bin/python scripts/pbs-alert-check.py --source $(PBS_RESTORE_SOURCE) --alertmanager "$(PBS_ALERTMANAGER)"
+	@set -euo pipefail; listing="$$(mktemp)"; trap 'rm -f "$$listing"' EXIT; \
+	$(DOKU_SECRETS) run /netbox -- $(DISPOSABLE_VM) list > "$$listing"; \
+	$(VENV)/bin/python scripts/pbs-alert-check.py --source $(PBS_RESTORE_SOURCE) --alertmanager "$(PBS_ALERTMANAGER)" --leases "$$listing"
 
 # Read-only: a copy of the server's configuration (/etc/proxmox-backup, secrets included) in .local/pbs/, for the
 # recovery bundle's companion copy; older copies are removed (only the newest is kept; pbs-recovery-export removes it
