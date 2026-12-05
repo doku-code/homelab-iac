@@ -28,8 +28,10 @@ reviewed decision. Behaviour of the wiki itself: [Wiki.js 3.5 reference](../refe
    homelab-iac as one commit on top of the previous export (never forced). Same commits, same tree. The job's token
    is taken out of the process's environment at start and handed to the one `git push` only. An export never
    replaces a newer one: when the branch holds the export of a commit the job's commit does not contain (two runs
-   overlapping, or an old job run again), it pushes nothing; a push refused because another export landed meanwhile
-   is checked again once, never forced.
+   overlapping, or an old job run again), it pushes nothing, exits 0 and prints both commits; a push refused because
+   another export landed meanwhile is checked again once, never forced. Only a commit in the history of the remote's
+   `main` is published: any other is refused, naming both commits, because recorded in the manifest it would make
+   every later export skip. So `make wiki-publish` is never run from a commit that is not on `main`.
 3. The wiki's Git storage pulls that branch every five minutes (`syncMode: pull`, `scripts/wiki-admin.py`) and applies
    the diff since the commit it last pulled: new and changed files are imported, deleted ones deleted, renamed ones
    moved.
@@ -49,13 +51,14 @@ second source.
   the SDK repositories too, whose content the export does not review.
 - **SDK repositories**: every repository of the [registry](../architecture/dokulab-program.md#registry) whose status
   column has `public` as one of its comma-separated parts and whose version cell names a release tag and its commit
-  (`vX.Y.Z (commit <hash>)`): its tracked Markdown at that tag (README, CHANGELOG, module READMEs; not `tests/` or
+  (`vX.Y.Z (commit <40-character hash>)`): its tracked Markdown at that tag (README, CHANGELOG, module READMEs; not `tests/` or
   hidden folders), under `repositories/<name>/`. Read anonymously; each repository stays the owner of its
   documentation. A row that is not public or names no tag is skipped and named in the output. A public row with a
-  tag but no commit, a tag that no longer points at the pinned commit, a clone that fails or takes over two minutes,
+  tag but no full commit, a tag that no longer points at the pinned commit, a clone that fails or takes over two minutes (its helper processes stopped with it),
   or a checkout over 200 MB stops the export, naming the repository: a repository left out would delete its pages at
-  the next pull. To publish a new release, update the registry row (tag and commit): the change of `docs/` runs the
-  export.
+  the next pull. To publish a new release, update the registry row with the tag and its full 40-character commit
+  (`git ls-remote <repository> refs/tags/vX.Y.Z^{}`, or the tag itself for a lightweight tag): the change of `docs/`
+  runs the export.
 - **Generated pages**: the portal home (the wiki's home page), `domains` and `domains/<domain>`, one index per
   folder. `tasks` is labelled as the historical record: the work state of tasks belongs to Plane (ADR-022, TASK-087);
   the Git record (goal, scope, evidence) stays published, read-only like every page.
@@ -152,6 +155,9 @@ on k3s with nothing outside it depending on it. A wiki lost with its database is
 
 ## Live steps after a change of this chain
 
+In this order: the alert rules only after the metrics endpoint is on (otherwise `WikiMetricsMissing` fires after 30
+minutes), and the freshness schedule right after an export (otherwise the first runs report a branch behind).
+
 ```
 # 1. the wiki's metrics endpoint (configure changes only what differs)
 scripts/secrets.py run /wiki /authentik -- make wiki-configure WIKI_CONFIGURE_APPROVED=yes
@@ -169,8 +175,12 @@ scripts/secrets.py run /wiki -- make wiki-status
    export). That run is also the only proof that the Windmill worker image has `git` (unverified) and that the
    exporter finds its `pyyaml` through `PYTHONPATH`; with the schedule on and either missing, `AutomationJobFailing`
    fires.
-6. `curl -s -o /dev/null -w '%{http_code}\n' https://wiki.doku-lab.net/metrics` from the LAN answers 404 (no longer
-   served through the route), while the `up{job="wiki"}` series in VictoriaMetrics is 1.
+6. From the LAN, none of these answers metrics (expect 404, never a `wiki_` line), while `up{job="wiki"}` in
+   VictoriaMetrics is 1:
+   `for p in /metrics /metrics/ //metrics /Metrics; do curl -s https://wiki.doku-lab.net$p | grep -c '^wiki_'; done`
+   (each prints 0). The route excludes them with ``!PathRegexp(`(?i)^/+metrics/?$`)``: Traefik v3 rule syntax, Go
+   regexp, `(?i)` for any case, anchored by `^`/`$` [verified: Traefik reference "Rules and priority", v3 docs]. That
+   the k3s release here (`v1.35.8+k3s1`) bundles Traefik v3 is [unverified]: the probes are the check.
 7. Administration → Security (or the site's editor settings): HTML sanitization is on, so raw HTML from an SDK
    README cannot run script in a reader's session. Record the setting in the task.
 8. Forgejo: the release tags of the published repositories are protected (Settings → Tags), so a tag cannot be

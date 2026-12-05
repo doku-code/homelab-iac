@@ -115,6 +115,10 @@ live steps) is in the [guide](../docs/guides/wiki.md); the evaluation of several
   credential patterns widened, AWS example keys allowed (7); registry tags pinned to their commit, clone timeout and
   size caps (8); `/metrics` out of the route, `WikiPagesNotPulled` for 1h, `WikiMetricsMissing` (9); the registry's
   status column parsed, skipped rows named, decisions and procedures domains link to their index (10).
+- **Review round 2 follow-ups**: only a commit on the remote's `main` is published (1); registry pins are full
+  40-character commits (2); the first scheduled freshness run counts from now (3); the route excludes exactly
+  `/metrics` in any case and with repeated slashes (4); `access_token`-style keys, process-group kill on timeout, and
+  helm errors other than identified download failures fail the test (5).
 - `tests/observability.py` and `tests/windmill-k3s.py` are not in `validate.yml`: both render charts with `helm`
   and download them, which the CI container does not have. `tests/wiki.py` prints `SKIPPED` for its chart part there.
 
@@ -163,6 +167,7 @@ alert, a freshness run against a main ahead of the branch (or the workflow disab
 | Wiki.js 3.5.0 Git storage, navigation, guests, metrics | read in the source of the tag | REF-wiki-js-3-5-git-storage-navigation-and-metrics | 2026-12-05 |
 | Export after review round 1, registry tags pinned (anonymous, git.doku-lab.net) | 226 files; 4 repositories checked against their pinned commits; doku-secrets-sdk, doku-plane-sdk (no tag) and dokulab-sandbox (not public) named as skipped | `scripts/wiki-export.py --out` | 2026-12-05 |
 | Mutation check of the round 1 fixes (each fix reverted alone, tests/wiki.py run) | 13 of 13 reverted fixes make tests/wiki.py fail | worker job directory, not committed | 2026-12-05 |
+| Mutation check of the round 2 follow-ups (each reverted alone, tests/wiki.py run) | 9 of 9 reverted changes make tests/wiki.py fail | worker job directory, not committed | 2026-12-05 |
 | Live wiki (sidebar, page count, guest access, alerts, HTML sanitization, tag protection) | not verified (no access from the worker) | | |
 
 ## Completion summary
