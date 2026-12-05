@@ -352,6 +352,16 @@ jobs:
       - name: Contract test of the Plane adapter against the pinned doku-plane release
         run: make plane-contract-check CONTROLLER_PYTHON=/opt/controller-python/bin/python3
 
+      # Before a merge, not only when the export publishes on main: credential patterns, links, domains (TASK-088).
+      # The chart part prints SKIPPED where helm is not installed; no credential, no network for the export.
+      - name: Test the Wiki.js portal export and its checks offline
+        run: |
+          set -euo pipefail
+          .venv/bin/python tests/wiki.py
+          out="$(mktemp -d)"
+          .venv/bin/python scripts/wiki-export.py --out "$out/tree" --no-repositories
+          rm -rf "$out"
+
       - name: Parse configuration and check script syntax
         run: .venv/bin/python scripts/check-quality.py
 

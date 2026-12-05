@@ -21,8 +21,10 @@ builds that branch's content:
 - `.wiki-export.json` records what was exported from which commit (the wiki never reads a file whose name
   starts with a dot); `--freshness` compares it with main.
 
-A document whose front matter says `visibility: private` is not exported; a page that looks like it holds a
-credential stops the export. The output is the same for the same commits: no clock, no random order.
+Only regular files are read (never a symbolic link, a submodule or a path that leads out of the repository), each
+at most MAX_DOCUMENT bytes of UTF-8; anything else is left out and named on stderr. A document whose front matter
+says `visibility: private` is not exported; a page that looks like it holds a credential stops the export (a second
+net behind gitleaks, not a replacement). The output is the same for the same commits: no clock, no random order.
 
   wiki-export.py --out DIR [--no-repositories]   write the tree into DIR (emptied first, except .git)
   wiki-export.py --publish REMOTE                write it and push it to the branch `wiki` of REMOTE, as one
@@ -32,9 +34,12 @@ credential stops the export. The output is the same for the same commits: no clo
                                                  nothing changed
   wiki-export.py --freshness REMOTE              read-only: whether the branch `wiki` of REMOTE is the export
                                                  of main's newest change to what the export reads (one JSON line)
-The push uses git's own credentials; when WIKI_EXPORT_TOKEN is set it is sent as a header from the environment
-(never on a command line, never in a URL). The SDK repositories and --freshness are read anonymously: they are
-public.
+The push uses git's own credentials; when WIKI_EXPORT_TOKEN is set it is taken out of this process's environment at
+start and given, as a header in the environment, to the one `git push` only (never on a command line, never in a URL,
+never to another child). An export never replaces a newer one: when the branch already holds the export of a commit
+that is not an ancestor of HEAD (a newer main, or a re-run of an old job), nothing is pushed. The SDK repositories and
+--freshness are read anonymously: they are public. A registry row pins each release tag to its commit; the tag is
+checked against it before the clone.
 """
 import argparse
 import base64
@@ -46,6 +51,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import stat
 import time
 from pathlib import Path
 
@@ -121,6 +127,9 @@ DOMAINS = [
     ("decisions", "Decisions and contracts", "Decision records and the contracts the platform keeps.",
      {"type:decision", "contract", "decisions"}),
 ]
+# Domains whose documents are mostly one folder that already has its index page: the domain page links to that index
+# and lists only its documents outside the folder.
+DOMAIN_INDEXES = {"decisions": "docs/decisions", "procedures": "docs/guides"}
 # The maps (docs/hubs, tag `map`) are ways in: they appear in the domains of their subject, not under procedures.
 MAP_TAG = "map"
 START_HERE = ["docs/home.md", "docs/project-overview.md", "docs/handoff.md", "docs/architecture/platform.md"]
@@ -130,24 +139,74 @@ SENSITIVE = [
     ("a private key", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
     ("an authorization header with a value", re.compile(r"Authorization:\s*(?:Basic|Bearer)\s+[A-Za-z0-9+/=._-]{20,}")),
     ("an access token", re.compile(r"\b(?:ghp|gho|ghs|glpat)_[A-Za-z0-9]{20,}")),
-    ("an AWS-style access key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
+    # AWS's documented example keys end in EXAMPLE and are allowed.
+    ("an AWS-style access key", re.compile(r"\bAKIA(?![0-9A-Z]{9}EXAMPLE\b)[0-9A-Z]{16}\b")),
     ("an age secret key", re.compile(r"\bAGE-SECRET-KEY-1[0-9A-Z]{50,}")),
+    ("a NetBox token", re.compile(r"\bnbt_[A-Za-z0-9]{8,}\.?[A-Za-z0-9]{16,}")),
+    ("a Phase service token", re.compile(r"\bpss_(?:service|user):v\d+:[A-Za-z0-9:_-]{20,}")),
+    ("a token or password assigned a 40-character hexadecimal value",
+     re.compile(r"(?i)\b(?:token|password|passwd|secret|api_key)\b[\"']?\s*[=:]\s*[\"']?[0-9a-f]{40}\b")),
 ]
 FRONT_MATTER = re.compile(r"\A---\n(.*?)\n---\n", re.S)
 LEADING_COMMENT = re.compile(r"\A\s*<!--.*?-->\s*", re.S)
 LINK = re.compile(r"(?<!\!)\[([^\]\n]*)\]\(([^)\s]+)((?:\s+\"[^\"]*\")?)\)")
 H1 = re.compile(r"\A#[ \t]+(.+?)[ \t]*\n")
 TAG = re.compile(r"\bv\d+\.\d+\.\d+\b")
+PINNED = re.compile(r"\bcommit ([0-9a-f]{12,40})\b")
+MAX_DOCUMENT = 1_000_000          # bytes of one document
+MAX_REPOSITORY = 200_000_000      # bytes of one SDK repository's checkout
+GIT_TIMEOUT = 120                 # seconds of one clone or ls-remote
 
 
 def git_out(directory, *args):
     return subprocess.run(["git", "-C", str(directory), *args], check=True, text=True, capture_output=True).stdout.strip()
 
 
+def skipped(root, name, reason):
+    print(f"wiki-export: {Path(root).name}/{name} not published: {reason}", file=sys.stderr)
+
+
 def tracked(root, paths):
-    """The files Git tracks under these paths: an ignored or untracked file is never published."""
-    out = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--", *paths], check=True, capture_output=True).stdout
-    return sorted(name for name in out.decode().split("\0") if name)
+    """The regular files Git tracks under these paths: an ignored or untracked file is never published, nor a symbolic
+    link (mode 120000) or a submodule, nor a file whose path leads through a link or out of the repository."""
+    out = subprocess.run(["git", "-C", str(root), "ls-files", "-s", "-z", "--", *paths], check=True, capture_output=True).stdout
+    base, found = Path(root).resolve(), []
+    for entry in out.decode().split("\0"):
+        if not entry:
+            continue
+        info, name = entry.split("\t", 1)
+        if info.split()[0] not in ("100644", "100755"):
+            if name.endswith(".md"):
+                skipped(root, name, f"not a regular file in Git (mode {info.split()[0]})")
+            continue
+        path = Path(root) / name
+        if path.is_symlink() or path.resolve() != base / name or not path.is_file():
+            if name.endswith(".md"):
+                skipped(root, name, "a link, or not a regular file under the repository")
+            continue
+        found.append(name)
+    return sorted(found)
+
+
+def content(root, source):
+    """A document's text, read without following a link, or None (named on stderr) when it is not a regular file,
+    larger than MAX_DOCUMENT or not UTF-8."""
+    try:
+        descriptor = os.open(Path(root) / source, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    except OSError as error:
+        skipped(root, source, f"cannot be opened ({error.strerror})")
+        return None
+    with os.fdopen(descriptor, "rb") as handle:
+        info = os.fstat(handle.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_DOCUMENT:
+            skipped(root, source, f"not a regular file of at most {MAX_DOCUMENT} bytes")
+            return None
+        data = handle.read(MAX_DOCUMENT + 1)
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        skipped(root, source, "not UTF-8 text")
+        return None
 
 
 def last_commits(root, documents, head):
@@ -198,9 +257,16 @@ def split(text):
     return meta, text
 
 
-def private(root, source):
-    meta, _ = split((Path(root) / source).read_text())
-    return str(meta.get("visibility") or "").strip().lower() == "private"
+def publishable(root, source):
+    """Readable as a document (content) and not marked `visibility: private`."""
+    text = content(root, source)
+    if text is None:
+        return False
+    try:
+        meta, _ = split(text)
+    except yaml.YAMLError:
+        meta = {}
+    return str(meta.get("visibility") or "").strip().lower() != "private"
 
 
 def hidden(source):
@@ -210,16 +276,16 @@ def hidden(source):
 def sources(root=ROOT):
     """This repository's published documents: tracked, outside the archive and hidden folders, not marked private."""
     return [s for s in tracked(root, SINGLE + TREES)
-            if s.endswith(".md") and (s in SINGLE or "/" in s) and not s.startswith(EXCLUDED) and not hidden(s) and not private(root, s)]
+            if s.endswith(".md") and (s in SINGLE or "/" in s) and not s.startswith(EXCLUDED) and not hidden(s) and publishable(root, s)]
 
 
 def sdk_sources(root):
     """An SDK repository's published documents: its tracked Markdown outside tests/ and hidden folders."""
-    return [s for s in tracked(root, ["*.md"]) if not hidden(s) and "tests" not in s.split("/")[:-1] and not private(root, s)]
+    return [s for s in tracked(root, ["*.md"]) if not hidden(s) and "tests" not in s.split("/")[:-1] and publishable(root, s)]
 
 
 def read(root, source):
-    meta, text = split((Path(root) / source).read_text())
+    meta, text = split(content(root, source) or "")
     while LEADING_COMMENT.match(text):
         text = LEADING_COMMENT.sub("", text, count=1)
     text = text.lstrip("\n")
@@ -411,8 +477,15 @@ def domain_members(site):
 def domain_page(slug, site, items):
     _, title, summary, match = next(d for d in DOMAINS if d[0] == slug)
     lines = [f"# {title}", "", f"> {summary} Documents whose front matter names one of: "
-             + ", ".join(f"`{term}`" for term in sorted(match)) + ". [All domains](/domains)", "",
-             "| Document | Type | Status | Summary |", "|----------|------|--------|---------|"]
+             + ", ".join(f"`{term}`" for term in sorted(match)) + ". [All domains](/domains)", ""]
+    folder = DOMAIN_INDEXES.get(slug)
+    if folder:
+        inside = [item for item in items if posixpath.dirname(item[1]) == folder and not item[0].prefix]
+        items = [item for item in items if item not in inside]
+        lines += [f"The {len(inside)} documents of `{folder}/` are listed in [{INDEX_TITLES.get(folder, folder)}](/{folder}); "
+                  + ("the others:" if items else "there are no others."), ""]
+    if items:
+        lines += ["| Document | Type | Status | Summary |", "|----------|------|--------|---------|"]
     for repository, source, meta, doc_title in items:
         kind = "map" if MAP_TAG in terms_of(meta) else meta.get("type") or ""
         lines.append(table_row([f"[{doc_title}](/{site.pages[(repository.name, source)]})", kind, meta.get("status") or "",
@@ -471,30 +544,73 @@ def sdk_repository(name, root, tag):
     return Repository(name, root, f"tag/{tag}", f"repositories/{name.rsplit('/', 1)[-1]}/", sdk_sources(root))
 
 
-def registry(root=ROOT):
-    """(repository, tag) of each SDK repository of the registry that is public and names a release tag."""
+def read_registry(root=ROOT):
+    """The SDK repositories of the registry: ([(repository, tag, pinned commit)], [(repository, why it is skipped)]).
+
+    A row is published when its status column has the word `public` as one of its comma-separated parts and its
+    version column names a release tag `vX.Y.Z` with `commit <hex>`; a row that is not public or names no tag is
+    skipped (and named). A public row with a tag but no commit is an error: a tag alone can move."""
     section = (Path(root) / REGISTRY).read_text().split("\n## Registry", 1)[1].split("\n## ", 1)[0]
-    found = []
+    entries, skipped_rows = [], []
     for line in section.splitlines():
         cells = [c.strip() for c in line.strip().strip("|").split("|")]
         if len(cells) < 7 or not re.fullmatch(r"`[\w.-]+/[\w.-]+`", cells[0]):
             continue
-        name, tag = cells[0].strip("`"), TAG.search(cells[3])
-        if name != REPOSITORY and tag and re.search(r"\bpublic\b", cells[5].lower()):
-            found.append((name, tag.group(0)))
-    return found
+        name, version = cells[0].strip("`"), cells[3]
+        if name == REPOSITORY:
+            continue
+        public = "public" in [part.strip().lower() for part in cells[5].split(",")]
+        tag, pinned = TAG.search(version), PINNED.search(version)
+        if not public:
+            skipped_rows.append((name, "not public"))
+        elif not tag:
+            skipped_rows.append((name, "no release tag"))
+        elif not pinned:
+            raise ValueError(f"{REGISTRY}: {name} names the tag {tag.group(0)} without `commit <hash>`: pin it")
+        else:
+            entries.append((name, tag.group(0), pinned.group(1)))
+    return entries, skipped_rows
+
+
+def registry(root=ROOT):
+    return read_registry(root)[0]
+
+
+def tag_commit(url, tag, env):
+    """The commit a tag points at on the remote (peeled for an annotated tag), or None."""
+    out = subprocess.run(["git", "ls-remote", url, f"refs/tags/{tag}", f"refs/tags/{tag}^{{}}"], env=env, capture_output=True,
+                         text=True, timeout=GIT_TIMEOUT, check=True).stdout.split("\n")
+    refs = dict(reversed(line.split("\t")) for line in out if "\t" in line)
+    return refs.get(f"refs/tags/{tag}^{{}}") or refs.get(f"refs/tags/{tag}")
+
+
+def size_of(directory):
+    return sum(path.lstat().st_size for path in Path(directory).rglob("*"))
 
 
 def fetch_repositories(work, entries, base=FORGEJO):
-    """Each registry entry cloned at its tag, anonymously and read-only, into work. A failure stops the export: a
-    repository left out would delete its pages from the wiki at the next pull."""
+    """Each registry entry cloned at its tag, anonymously and read-only, into work, after checking that the tag still
+    points at the pinned commit. A failure stops the export, naming the repository: one left out would delete its
+    pages from the wiki at the next pull."""
+    env = {key: value for key, value in os.environ.items() if key != "WIKI_EXPORT_TOKEN"}
+    env["GIT_TERMINAL_PROMPT"] = "0"
     repositories = []
-    for name, tag in entries:
-        target = Path(work) / name.replace("/", "__")
-        clone = subprocess.run(["git", "-c", "advice.detachedHead=false", "clone", "--quiet", "--depth", "1", "--branch", tag,
-                                f"{base}{name}.git", str(target)], env=dict(os.environ, GIT_TERMINAL_PROMPT="0"), capture_output=True, text=True)
-        if clone.returncode != 0:
-            raise RuntimeError(f"{name} {tag} could not be read: {clone.stderr.strip()[-300:]}")
+    for name, tag, pinned in entries:
+        url, target = f"{base}{name}.git", Path(work) / name.replace("/", "__")
+        try:
+            commit = tag_commit(url, tag, env)
+            if not commit or not commit.startswith(pinned):
+                raise RuntimeError(f"the tag points at {(commit or 'nothing')[:12]}, the registry pins {pinned[:12]}")
+            clone = subprocess.run(["git", "-c", "advice.detachedHead=false", "clone", "--quiet", "--depth", "1", "--branch", tag,
+                                    url, str(target)], env=env, capture_output=True, text=True, timeout=GIT_TIMEOUT)
+            if clone.returncode != 0:
+                raise RuntimeError(clone.stderr.strip()[-300:])
+            if not git_out(target, "rev-parse", "HEAD").startswith(pinned):
+                raise RuntimeError("the clone is not at the pinned commit")
+            if size_of(target) > MAX_REPOSITORY:
+                raise RuntimeError(f"larger than {MAX_REPOSITORY} bytes")
+        except (RuntimeError, subprocess.SubprocessError) as error:
+            raise RuntimeError(f"{name} {tag} could not be read: {error}") from None
         repositories.append(sdk_repository(name, target, tag))
     return repositories
 
@@ -541,32 +657,67 @@ def git(directory, *args, env=None, capture=False):
     return subprocess.run(["git", "-C", str(directory), *args], check=True, env=env, text=True, capture_output=capture)
 
 
+def exported_commit(tree):
+    """The homelab-iac commit an exported tree records, or None (no manifest yet)."""
+    manifest = Path(tree) / MANIFEST
+    if not manifest.is_file():
+        return None
+    return next((r["commit"] for r in json.loads(manifest.read_text())["repositories"] if r["repository"] == REPOSITORY), None)
+
+
+def is_ancestor(root, older, newer):
+    """Whether older is in newer's history. A commit this full clone does not know is not (it reached main after this
+    checkout: a newer export); in a shallow clone that cannot be told, so it is an error."""
+    known = subprocess.run(["git", "-C", str(root), "cat-file", "-e", f"{older}^{{commit}}"], capture_output=True).returncode == 0
+    if not known:
+        if git_out(root, "rev-parse", "--is-shallow-repository") == "true":
+            raise RuntimeError(f"the commit {older[:12]} of the last export is unknown in this shallow clone: publish from a full clone")
+        return False
+    return subprocess.run(["git", "-C", str(root), "merge-base", "--is-ancestor", older, newer], capture_output=True).returncode == 0
+
+
 def publish(remote, with_repositories=True, root=ROOT):
+    """Push the export of HEAD unless the branch already holds the export of a commit HEAD does not contain. Returns
+    True when the branch holds this export afterwards (pushed or unchanged), False when a newer one was left alone."""
+    token = os.environ.pop("WIKI_EXPORT_TOKEN", None)  # no child but the push ever sees it
     env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
-    token = os.environ.get("WIKI_EXPORT_TOKEN")
+    push_env = dict(env)
     if token:
         header = "Authorization: Basic " + base64.b64encode(f"x-access-token:{token}".encode()).decode()
-        env.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="http.extraheader", GIT_CONFIG_VALUE_0=header)
+        push_env.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="http.extraheader", GIT_CONFIG_VALUE_0=header)
     commit = git(root, "rev-parse", "HEAD", capture=True).stdout.strip()
     with tempfile.TemporaryDirectory(prefix="wiki-export-") as directory:
-        # Read before the token is in any git call: the SDK repositories are public and fetched without it.
         repositories = fetch_repositories(Path(directory) / "sdk", registry(root)) if with_repositories else []
-        work = Path(directory) / "tree"
-        exists = subprocess.run(["git", "ls-remote", "--exit-code", "--heads", remote, BRANCH], env=env, capture_output=True).returncode == 0
-        if exists:
-            subprocess.run(["git", "clone", "--quiet", "--depth", "1", "--branch", BRANCH, remote, str(work)], check=True, env=env)
-        else:
-            work.mkdir()
-            git(work, "init", "--quiet", "--initial-branch", BRANCH)
-        files = build(work, repositories, root)
-        git(work, "add", "--all")
-        if not git(work, "status", "--porcelain", capture=True).stdout.strip():
-            print(f"wiki-export: {len(files)} files, nothing changed since the last export")
-            return
-        identity = ["-c", "user.name=homelab-iac wiki export", "-c", "user.email=wiki-export@doku-lab.net"]
-        git(work, *identity, "commit", "--quiet", "-m", f"docs: export of {commit}")
-        git(work, "push", "--quiet", remote, f"HEAD:refs/heads/{BRANCH}", env=env)
-        print(f"wiki-export: {len(files)} files pushed to the branch {BRANCH} (export of {commit[:12]})")
+        # Two attempts: a push refused because another export landed meanwhile is checked again, never forced.
+        for attempt in (1, 2):
+            work = Path(directory) / f"tree-{attempt}"
+            exists = subprocess.run(["git", "ls-remote", "--exit-code", "--heads", remote, BRANCH], env=env, capture_output=True).returncode == 0
+            if exists:
+                subprocess.run(["git", "clone", "--quiet", "--depth", "1", "--branch", BRANCH, remote, str(work)], check=True, env=env)
+            else:
+                work.mkdir()
+                git(work, "init", "--quiet", "--initial-branch", BRANCH)
+            previous = exported_commit(work)
+            if previous and previous != commit and not is_ancestor(root, previous, commit):
+                print(f"wiki-export: the branch {BRANCH} holds the export of {previous[:12]}, which {commit[:12]} does not "
+                      "contain (a newer main or an old job run again): nothing pushed")
+                return False
+            files = build(work, repositories, root)
+            git(work, "add", "--all")
+            if not git(work, "status", "--porcelain", capture=True).stdout.strip():
+                print(f"wiki-export: {len(files)} files, nothing changed since the last export")
+                return True
+            identity = ["-c", "user.name=homelab-iac wiki export", "-c", "user.email=wiki-export@doku-lab.net"]
+            git(work, *identity, "commit", "--quiet", "-m", f"docs: export of {commit}")
+            pushed = subprocess.run(["git", "-C", str(work), "push", "--quiet", remote, f"HEAD:refs/heads/{BRANCH}"],
+                                    env=push_env, capture_output=True, text=True)
+            if pushed.returncode == 0:
+                print(f"wiki-export: {len(files)} files pushed to the branch {BRANCH} (export of {commit[:12]})")
+                return True
+            if attempt == 2:
+                raise RuntimeError(f"the push to {BRANCH} was refused twice: {pushed.stderr.strip()[-300:]}")
+            print(f"wiki-export: the push was refused (the branch {BRANCH} moved meanwhile); checking again")
+    return False
 
 
 def trigger_pathspecs():
@@ -577,25 +728,27 @@ def trigger_pathspecs():
 def freshness(remote, now=None):
     """Whether the branch `wiki` of remote is the export of main's newest change to what the export reads.
 
-    Read-only and anonymous. `behind_since` is the commit time of the oldest commit on main, after the exported
-    one, that touches a path the export reads (None when the export is current): the branch has been behind
-    since then. `pages` is the number of pages of the export, which the wiki should hold too."""
+    Read-only and anonymous. `pending` lists the commits of main's first-parent line after the exported one that
+    touch a path the export reads, oldest first, as [hash, commit time]; `behind_since` is the first one's time (None
+    when current). On the first-parent line a merge's own time is when its change reached main; a commit that reached
+    main by fast-forward keeps its author's time, so the scheduled check (windmill/f/wiki/freshness.py) records when
+    it first saw each pending commit and uses that instead. `pages` is the number of pages of the export."""
     now = int(now if now is not None else time.time())
     env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
     with tempfile.TemporaryDirectory(prefix="wiki-freshness-") as directory:
         subprocess.run(["git", "init", "--quiet", "--bare", directory], check=True, capture_output=True)
-        subprocess.run(["git", "-C", directory, "fetch", "--quiet", "--filter=blob:none", remote,
+        subprocess.run(["git", "-C", directory, "fetch", "--quiet", remote,
                         "+refs/heads/main:refs/heads/main", f"+refs/heads/{BRANCH}:refs/heads/{BRANCH}"],
-                       check=True, env=env, capture_output=True)
+                       check=True, env=env, capture_output=True, timeout=600)
         manifest = json.loads(git_out(directory, "show", f"{BRANCH}:{MANIFEST}"))
         exported = next(r["commit"] for r in manifest["repositories"] if r["repository"] == REPOSITORY)
         main = git_out(directory, "rev-parse", "main")
         if subprocess.run(["git", "-C", directory, "merge-base", "--is-ancestor", exported, "main"], capture_output=True).returncode != 0:
             raise ValueError(f"the exported commit {exported[:12]} is not on main")
-        log = git_out(directory, "log", "--reverse", "--format=%H %ct", f"{exported}..main", "--", *trigger_pathspecs())
-        pending = [line.split() for line in log.split("\n") if line]
-    return {"main": main, "exported": exported, "current": not pending, "behind_since": int(pending[0][1]) if pending else None,
-            "pending_commits": len(pending), "pages": int(manifest["pages"]), "checked_at": now}
+        log = git_out(directory, "log", "--first-parent", "--reverse", "--format=%H %ct", f"{exported}..main", "--", *trigger_pathspecs())
+        pending = [[sha, int(when)] for sha, when in (line.split() for line in log.split("\n") if line)]
+    return {"main": main, "exported": exported, "current": not pending, "behind_since": pending[0][1] if pending else None,
+            "pending": pending[:500], "pending_commits": len(pending), "pages": int(manifest["pages"]), "checked_at": now}
 
 
 def main():
@@ -610,10 +763,14 @@ def main():
         print(json.dumps(freshness(args.freshness), sort_keys=True))
     elif args.publish:
         publish(args.publish, not args.no_repositories)
+        for name, reason in read_registry()[1]:
+            print(f"wiki-export: registry row {name} not published: {reason}")
     else:
         with tempfile.TemporaryDirectory(prefix="wiki-export-") as directory:
             repositories = [] if args.no_repositories else fetch_repositories(directory, registry())
             files = build(args.out, repositories)
+        for name, reason in ([] if args.no_repositories else read_registry()[1]):
+            print(f"wiki-export: registry row {name} not published: {reason}")
         print(f"wiki-export: {len(files)} files written to {args.out}")
 
 

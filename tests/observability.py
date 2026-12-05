@@ -227,7 +227,9 @@ def main():
     wiki_keep = re.search(r'prometheus.relabel "wiki".*?regex\s*=\s*"([^"]+)"', cluster, re.S).group(1)
     assert '"wiki.wiki.svc:80"' in cluster and 'metrics_path    = "/metrics"' in cluster and "_bucket" not in wiki_keep
     wiki_rules = [r for r in rules if r["alert"].startswith("Wiki")]
-    assert {r["alert"] for r in wiki_rules} == {"WikiPagesNotPulled", "WikiSchedulerStopped"}
+    assert {r["alert"] for r in wiki_rules} == {"WikiPagesNotPulled", "WikiSchedulerStopped", "WikiMetricsMissing"}
+    # up is kept, so a scrape answered with 401/403 (up == 0) or no scrape at all does not leave the page-count rule silent.
+    assert re.fullmatch(wiki_keep, "up") and "absent(up{job=\"wiki\"})" in next(r["expr"] for r in wiki_rules if r["alert"] == "WikiMetricsMissing")
     for rule in wiki_rules:
         for metric in re.findall(r"\bwiki_[a-z_]+", rule["expr"]):
             assert re.fullmatch(wiki_keep, metric), f"{rule['alert']}: {metric} is dropped by the wiki's keep-list"

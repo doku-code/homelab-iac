@@ -27,7 +27,8 @@ spec:
     - websecure
   routes:
     - kind: Rule
-      match: Host(`wiki.doku-lab.net`)
+      # /metrics is for the in-cluster scrape of the Service only (TASK-088): not served through the route.
+      match: Host(`wiki.doku-lab.net`) && !PathPrefix(`/metrics`)
       middlewares:
         - name: admin-lan
       services:

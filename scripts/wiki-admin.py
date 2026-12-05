@@ -125,7 +125,8 @@ def configure_metrics(wiki):
     current = wiki.call("GET", "/_api/system/metrics") or {}
     change = differs(current, METRICS)
     if change:
-        wiki.call("PUT", "/_api/system/metrics", change)
+        # The whole object, as configure_security does: nothing says the endpoint takes a partial one.
+        wiki.call("PUT", "/_api/system/metrics", {**current, **change})
     return f"metrics: {'updated ' + ', '.join(sorted(change)) if change else 'unchanged'} ({METRICS['path']}, anonymous from private addresses)"
 
 

@@ -135,16 +135,18 @@ uses it.
 
 ## Registry
 
-Actual state; update with each release and adoption. Forgejo host: the project's Forgejo (`origin`).
+Actual state; update with each release and adoption. Forgejo host: the project's Forgejo (`origin`). A release
+names its tag and the tag's commit (`vX.Y.Z (commit <hash>)`): the wiki export publishes a public repository's
+documentation at that tag only while the tag still points at that commit.
 
 | Repository | Purpose | Package / artifact | Version | Consumers | Status | Task |
 |---|---|---|---|---|---|---|
 | `Homelab/homelab-iac` | authoritative infrastructure consumer | none | n/a | operator | live, public | |
 | `doku-automation/doku-secrets-sdk` | secret-store client (Phase, recovery bundle) | PyPI `doku-secrets` | 0.1.0 merged, not published (publishing bot) | homelab-iac (planned) | public | TASK-050, TASK-051 |
-| `doku-automation/doku-netbox-sdk` | inventory, IPAM, reconciliation, disposable leases | PyPI `doku-netbox` | 0.2.1 published (tag v0.2.1; wheel and sdist pinned by hash) | homelab-iac (`requirements-doku.txt`: `scripts/netbox-sync.py`, `scripts/disposable-vm.py`) | public | TASK-052, TASK-053, TASK-061 |
-| `doku-platform/renovate-config` | shared Renovate presets, onboarded repositories | presets | v1.0.0 | Renovate | public | TASK-054 |
-| `doku-automation/doku-tofu-modules` | OpenTofu modules (headless-vm, headless-vm-disposable) | Git tags | v1.0.0 | homelab-iac (disposable-vm root, in progress) | public | TASK-057 |
-| `doku-automation/doku-ansible-collection` | `doku.infra` collection | collection archive (release asset) | v0.1.0 | homelab-iac (planned) | public | TASK-060 |
+| `doku-automation/doku-netbox-sdk` | inventory, IPAM, reconciliation, disposable leases | PyPI `doku-netbox` | 0.2.1 published (tag v0.2.1, commit 9f332b17e268; wheel and sdist pinned by hash) | homelab-iac (`requirements-doku.txt`: `scripts/netbox-sync.py`, `scripts/disposable-vm.py`) | public | TASK-052, TASK-053, TASK-061 |
+| `doku-platform/renovate-config` | shared Renovate presets, onboarded repositories | presets | v1.0.0 (commit 0fc8fce241ff) | Renovate | public | TASK-054 |
+| `doku-automation/doku-tofu-modules` | OpenTofu modules (headless-vm, headless-vm-disposable) | Git tags | v1.0.0 (commit a13b0a54412c) | homelab-iac (disposable-vm root, in progress) | public | TASK-057 |
+| `doku-automation/doku-ansible-collection` | `doku.infra` collection | collection archive (release asset) | v0.1.0 (commit 3fc773407d39) | homelab-iac (planned) | public | TASK-060 |
 | `doku-automation/doku-plane-sdk` | Plane API client and work-item sync | PyPI `doku-plane` | in development | lead session | public, created 2026-12-04 | TASK-056 |
 | `doku-platform/dokulab-sandbox` | independent consumer | none | planned | | not created | TASK-059 |
 
@@ -231,12 +233,15 @@ Each repository owns its documentation; Wiki.js (`wiki.doku-lab.net`) is the one
   homelab-iac's export to read each SDK repository at its release; (b) a dedicated publication repository assembled
   by its own CI; (c) one wiki storage target per repository (the site's storage
   settings hold one Git target, as `wiki-admin.py` reads them: not available without a second site).
-- Chosen: (a), implemented. The registry above is the list: a repository whose status says public and whose version
-  names a tag `vX.Y.Z` is cloned at that tag, anonymously, by the export on homelab-iac's `main`. Its tracked Markdown
-  goes to `repositories/<name>/`, each page with repository, commit and tag. The job token of homelab-iac is not
-  needed for this, since every program repository is public (audit above). A private repository could not be read
-  and is left out until it is public. Today: doku-netbox-sdk v0.2.1, renovate-config v1.0.0, doku-tofu-modules
-  v1.0.0, doku-ansible-collection v0.1.0. doku-secrets-sdk and doku-plane-sdk name no release tag yet.
+- Chosen: (a), implemented. The registry above is the list: a repository whose status column has `public` as one of
+  its parts and whose version names a tag and its commit (`vX.Y.Z (commit <hash>)`) is cloned at that tag,
+  anonymously, by the export on homelab-iac's `main`, after checking that the tag still points at that commit. Its
+  tracked Markdown goes to `repositories/<name>/`, each page with repository, commit and tag. The job token of
+  homelab-iac is not needed for this, since every program repository is public (audit above). A row that is not
+  public, or names no tag, is skipped and named in the export's output; a public row whose tag cannot be read, or no
+  longer points at the pinned commit, stops the export (left out, its pages would be deleted at the next pull).
+  Today: doku-netbox-sdk v0.2.1, renovate-config v1.0.0, doku-tofu-modules v1.0.0, doku-ansible-collection v0.1.0.
+  doku-secrets-sdk and doku-plane-sdk name no release tag yet; dokulab-sandbox is not public.
 - A release reaches the portal when its registry row is updated. That change of `docs/` runs the export: no new
   trigger, credential or repository. Not chosen: (b) adds a repository, a workflow and a token for what one script
   already does.
