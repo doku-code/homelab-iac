@@ -339,7 +339,7 @@ def test_drill():
     # On the cluster: reads only. pgbackrest info and a read-only transaction, nothing else is run there.
     commands = [t["ansible.builtin.command"]["argv"] for t in read["tasks"] if "ansible.builtin.command" in t]
     assert [c[0] for c in commands] == ["pgbackrest", "psql"] and commands[0][-1] == "info"
-    assert commands[1][-1].lstrip().startswith("BEGIN READ ONLY;") and "COMMIT;" in commands[1][-1]
+    assert commands[1][-4:-1] == ["-c", "SET default_transaction_read_only = on", "-c"] and commands[1][-1].startswith("SELECT ")
     assert not any(k in t for t in read["tasks"] for k in ("ansible.builtin.copy", "ansible.builtin.template", "ansible.builtin.file", "ansible.builtin.apt"))
     # On the disposable VM only: one of the four slots, the read-only key, archiving off, cleaned up in any case.
     guard = restore["pre_tasks"][0]["ansible.builtin.assert"]["that"]

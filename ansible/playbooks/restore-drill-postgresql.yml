@@ -69,11 +69,14 @@
           - ON_ERROR_STOP=1
           - -d
           - backup_marker
+          # Two commands of one session: the second runs read-only.
+          - -c
+          - SET default_transaction_read_only = on
           - -c
           - >-
-            BEGIN READ ONLY; SELECT id || ':' || nonce FROM marker WHERE taken_at <=
+            SELECT id || ':' || nonce FROM marker WHERE taken_at <=
             {{ ("to_timestamp(" ~ drill_reference[1:] ~ ")") if drill_reference.startswith('@') else ("'" ~ drill_reference ~ "'::timestamptz") }}
-            ORDER BY id DESC LIMIT 1; COMMIT;
+            ORDER BY id DESC LIMIT 1
       become_user: postgres
       register: drill_marker
       changed_when: false
