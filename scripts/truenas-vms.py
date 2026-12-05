@@ -421,7 +421,11 @@ def set_serials(session, plan):
         for device_id, attrs, device in updates:
             # vm.device.update(id: integer, vm_device_update: {attributes: object, vm: integer, order: integer|null}),
             # read from the live schema (core.get_methods, TrueNAS 25.10.7) on 2026-12-05: attributes alone is sent.
-            session.call("vm.device.update", device_id, {"attributes": attrs})
+            try:
+                session.call("vm.device.update", device_id, {"attributes": attrs})
+            except RuntimeError as error:
+                die(f"{name}: TrueNAS refused the serial update of {describe(device)}: {error}; nothing else was changed: "
+                    "set the serial in the TrueNAS interface (the VM's devices, the disk, Serial) and run the plan again")
             (kept,) = [d for vm in session.call("vm.query") if vm["name"] == name for d in vm.get("devices", [])
                        if d["id"] == device_id] or [{}]
             if kept.get("attributes", {}).get("serial") != attrs["serial"]:
@@ -488,33 +492,45 @@ def main(argv=None):
     if args.command == "start" and len(args.vms) != 1:
         die("usage: truenas-vms.py start <vm>")
     documents = load(args.vms)
-    session = Reconnecting(connect)
+    session = None
     try:
-        if args.command == "plan":
-            plan = compare(session, documents, args.installed, args.adopt)
-            print("\n".join(plan.lines))
-            return 1 if plan.manual else 2 if plan.changes() or plan.not_ready else 0
-        if args.command == "apply":
-            return apply(session, documents, args.installed, args.adopt)
-        (name,) = args.vms
-        (vm,) = [vm for vm in session.call("vm.query") if vm["name"] == name] or die(f"{name}: not on TrueNAS; apply first")
-        if not managed(vm):
-            die(f"{name}: the VM of this name is not managed here (no {MARKER!r}); not started")
-        # The VM starts only as its file says: nothing to create or update (a serial to set above all: the answer
-        # file installs only on the disk with the file's serial), no manual line, not in ERROR. A device that waits
-        # for --installed is not a reason to refuse.
-        plan = compare(session, documents, args.installed)
-        if plan.changes() or plan.manual or plan.not_ready or plan.foreign:
-            print("\n".join(plan.lines))
-            die(f"{name}: not started: the plan above is not clean (apply, or resolve its manual lines, first)")
-        try:
-            long_call(session, "vm.start", vm["id"])
-        except (RuntimeError, TimeoutError) as error:
-            die(f"{name}: not started: {error}")
-        print(f"{name}: started (console: the VM's display in the TrueNAS interface)")
-        return 0
+        session = Reconnecting(connect)
+        return run(args, documents, session)
+    except (RuntimeError, ConnectionError) as error:
+        # A failed read (vm.query, a choice method) or a closed connection: one line, no traceback. The display
+        # device's own refusal is handled where it is created (never TrueNAS's text there).
+        die(f"TrueNAS: {error}")
+    except TimeoutError as error:
+        die(f"TrueNAS gave no answer ({error}): {NOT_READY}", 2)
     finally:
-        session.close()
+        if session is not None:
+            session.close()
+
+
+def run(args, documents, session):
+    if args.command == "plan":
+        plan = compare(session, documents, args.installed, args.adopt)
+        print("\n".join(plan.lines))
+        return 1 if plan.manual else 2 if plan.changes() or plan.not_ready else 0
+    if args.command == "apply":
+        return apply(session, documents, args.installed, args.adopt)
+    (name,) = args.vms
+    (vm,) = [vm for vm in session.call("vm.query") if vm["name"] == name] or die(f"{name}: not on TrueNAS; apply first")
+    if not managed(vm):
+        die(f"{name}: the VM of this name is not managed here (no {MARKER!r}); not started")
+    # The VM starts only as its file says: nothing to create or update (a serial to set above all: the answer
+    # file installs only on the disk with the file's serial), no manual line, not in ERROR. A device that waits
+    # for --installed is not a reason to refuse.
+    plan = compare(session, documents, args.installed)
+    if plan.changes() or plan.manual or plan.not_ready or plan.foreign:
+        print("\n".join(plan.lines))
+        die(f"{name}: not started: the plan above is not clean (apply, or resolve its manual lines, first)")
+    try:
+        long_call(session, "vm.start", vm["id"])
+    except (RuntimeError, TimeoutError) as error:
+        die(f"{name}: not started: {error}")
+    print(f"{name}: started (console: the VM's display in the TrueNAS interface)")
+    return 0
 
 
 if __name__ == "__main__":

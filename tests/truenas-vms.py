@@ -109,6 +109,11 @@ class FakeTrueNAS:
                                   "attributes": attrs})
             return vm["devices"][-1]
         if method == "vm.device.update":
+            # As the schema: attributes of the device's type only (DISK: vm.device.create's VMDiskDevice).
+            extra = set(params[1]["attributes"]) - {"dtype", "path", "type", "serial", "iotype", "logical_sectorsize",
+                                                    "physical_sectorsize", "create_zvol", "zvol_name", "zvol_volsize"}
+            if extra:
+                raise RuntimeError(f"vm.device.update: [EINVAL] vm_device_update.attributes.{sorted(extra)[0]}: Extra inputs are not permitted")
             (device,) = [d for v in self.vms for d in v["devices"] if d["id"] == params[0]]
             if self.keep_update:
                 device["attributes"] = dict(params[1]["attributes"])
@@ -545,6 +550,75 @@ def libvirt_first_use(documents):
     assert "def __init__(self, url, verify=True, timeout=30):" in exporter and "session = Session(URL, VERIFY)" in exporter
 
 
+def more_paths(documents):
+    """The paths the review listed: the last try's timeout (then found, then not), vm.start's timeout, the datastore
+    disk's serial after --installed, the serial on a VM in an unknown or SUSPENDED state, a failing vm.query, and a
+    serial update the server rejects."""
+    paused = []
+    original_pause, original_connect = vms.pause, vms.connect
+    vms.pause = paused.append
+    try:
+        last = ("libvirt",) * (vms.CREATE_ATTEMPTS - 1)
+        fake = FakeTrueNAS(creates=last + ("timeout",))
+        code, text = quiet(vms.apply, fake, documents)
+        assert code == 0 and len(fake.vms) == 1 and "pbs: found (id" in text, text
+        fake = FakeTrueNAS(creates=last + ("late",))
+        code, text = quiet(vms.apply, fake, documents)
+        assert code == 2 and fake.vms == [] and f"not created after {vms.CREATE_ATTEMPTS} tries (no answer within 300 s" in text
+        # vm.start gives no answer: said in one line, exit 1, the session opened again.
+        os.environ["TRUENAS_VMS_APPROVED"] = "yes"
+
+        class SlowStart(FakeTrueNAS):
+            def call(self, method, *params):
+                if method == "vm.start":
+                    raise TimeoutError("The read operation timed out")
+                return super().call(method, *params)
+        slow = SlowStart()
+        quiet(vms.apply, slow, documents)
+        vms.connect = lambda: slow
+        code, text = quiet(vms.main, ["start", "pbs"])
+        assert code == 1 and "pbs: not started: The read operation timed out" in text and "Traceback" not in text
+        # The datastore disk, attached after the installation, gets a generated serial: set in the same run.
+        fake = FakeTrueNAS(generated_serial=True)
+        quiet(vms.apply, fake, documents)
+        code, text = quiet(vms.apply, fake, documents, True)
+        datastore = [d for d in fake.vms[0]["devices"] if d["attributes"].get("path") == "/dev/zvol/backup-pool/pbs-datastore"]
+        assert code == 0 and datastore[0]["attributes"]["serial"] == "PBS-DATASTORE", text
+        assert "pbs: set the serial of DISK /dev/zvol/backup-pool/pbs-datastore to 'PBS-DATASTORE'" in text
+        # A serial to set on a VM neither stopped nor in ERROR: manual, nothing updated.
+        for status in ({"state": "SUSPENDED"}, {}):
+            fake.vms[0]["devices"][0]["attributes"]["serial"] = "LvZQ5aZp"
+            fake.vms[0]["status"] = status
+            fake.calls.clear()
+            code, text = quiet(vms.apply, fake, documents, True)
+            state = status.get("state", "in an unknown state")
+            assert code == 1 and f"sets it only while the VM is stopped (it is {state})" in text, text
+            assert "vm.device.update" not in fake.methods()
+        fake.vms[0]["status"] = {"state": "STOPPED"}
+        # The server rejects the update's payload (a key its schema does not know): reported, the run stops.
+        fake.vms[0]["devices"][0]["attributes"]["size"] = 34359738368
+        code, text = quiet(vms.apply, fake, documents, True)
+        assert code == 1 and "TrueNAS refused the serial update of DISK /dev/zvol/apps-pool/vms/pbs-os" in text
+        assert "Extra inputs are not permitted" in text and fake.vms[0]["devices"][0]["attributes"]["serial"] == "LvZQ5aZp"
+        # A failing vm.query: one line from main, no traceback; a vm.query without answer: not ready, exit 2.
+        class Failing(FakeTrueNAS):
+            def call(self, method, *params):
+                if method == "vm.query":
+                    raise RuntimeError("vm.query: [ENOTAUTHENTICATED] Not authenticated")
+                return super().call(method, *params)
+        vms.connect = lambda: Failing()
+        code, text = quiet(vms.main, ["plan", "pbs"])
+        assert code == 1 and "truenas-vms: TrueNAS: vm.query: [ENOTAUTHENTICATED] Not authenticated" in text and "Traceback" not in text
+        silent = FakeTrueNAS()
+        silent.query_timeouts = 1
+        vms.connect = lambda: silent
+        code, text = quiet(vms.main, ["plan", "pbs"])
+        assert code == 2 and "TrueNAS gave no answer" in text and "not ready" in text
+    finally:
+        vms.pause, vms.connect = original_pause, original_connect
+        os.environ.pop("TRUENAS_VMS_APPROVED", None)
+
+
 def plan_target_exit():
     """make truenas-vms-plan passes the script's exit on: 2 (to apply, or not ready) fails the target as 1 does."""
     recipe = re.search(r"^truenas-vms-plan:.*?(?=^\S|\Z)", (ROOT / "Makefile").read_text(), re.M | re.S).group(0)
@@ -767,6 +841,7 @@ def main():
     start_refusals(documents)
     reconnects(documents)
     plan_target_exit()
+    more_paths(documents)
     guide_iso_steps()
     foreign(documents)
     refusals(documents)
