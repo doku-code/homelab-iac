@@ -6,6 +6,7 @@ on fakes (create, update, never remove, refuse), the coverage of every guest, an
 import base64
 import copy
 import importlib.util
+import io
 import ipaddress
 import json
 import os
@@ -95,6 +96,69 @@ def answer_file():
     assert first_boot.startswith("#!/bin/sh\n") and "ssh-keygen -lf" in first_boot
 
 
+def identities_for(defaults, environment, **overrides):
+    """identities.yml.j2 rendered as Ansible would, lookup('ansible.builtin.env', …) answered from `environment`."""
+    env = jinja2.Environment(undefined=jinja2.StrictUndefined, trim_blocks=True)
+    env.globals["lookup"] = lambda kind, name: environment.get(name, "") if kind == "ansible.builtin.env" else None
+    env.filters["bool"] = lambda value: value in (True, "true", "True", "yes", 1)
+    values = {**defaults, "pbs_datastore": "main", "pbs_exporter_token_lost": False, **overrides}
+    return yaml.safe_load(env.from_string((ROLE / "templates/identities.yml.j2").read_text()).render(**values))
+
+
+# What `lsblk -rnso NAME,TYPE <root device>` prints: on a PBS installed on LVM (the installer's ext4 layout: root is
+# pbs/root on the third partition) and, observed 2026-12-05 on mgmt-control-01, on a plain partition.
+LSBLK_PBS_LVM = "pbs-root lvm\nvda3 part\nvda disk\n"
+LSBLK_PARTITION = "sda2 part\nsda disk\n"
+FAKE_TOOLS = {
+    "readlink": 'case "$2" in /dev/disk/by-id/*) echo "$FAKE_DISK";; /dev/mapper/pbs-root) echo /dev/dm-0;; *) echo "$2";; esac',
+    "findmnt": 'echo "$FAKE_ROOT"',
+    "blockdev": '[ -n "$FAKE_SIZE" ] && echo "$FAKE_SIZE"',
+    "lsblk": '[ "$1" = -rnso ] && [ "$2" = NAME,TYPE ] || exit 9; printf "$FAKE_LSBLK"',
+    "blkid": '[ "$1" = -p ] || exit 9; printf "%b" "$FAKE_BLKID_OUT"; printf "%b" "$FAKE_BLKID_ERR" >&2; exit "$FAKE_BLKID_RC"',
+    "wipefs": 'case "$*" in *-a*|*--all*) exit 9;; esac; printf "%b" "$FAKE_WIPEFS"',
+}
+
+
+def datastore_disk():
+    """files/datastore-disk.sh with fake tools fed real lsblk output: it never calls the system disk or a disk it
+    could not probe empty, and only an agreeing pair of probes makes a disk "empty"."""
+    import tempfile
+    script = ROLE / "files/datastore-disk.sh"
+    with tempfile.TemporaryDirectory(prefix="pbs-disk-") as directory:
+        for name, body in FAKE_TOOLS.items():
+            path = Path(directory) / name
+            path.write_text(f"#!/bin/bash\n{body}\n")
+            path.chmod(0o755)
+
+        def examine(**fake):
+            env = {"PATH": f"{directory}:/usr/bin:/bin", "FAKE_DISK": "/dev/vdb", "FAKE_ROOT": "/dev/mapper/pbs-root",
+                   "FAKE_SIZE": str(500 * 2**30), "FAKE_LSBLK": LSBLK_PBS_LVM, "FAKE_BLKID_OUT": "", "FAKE_BLKID_ERR": "",
+                   "FAKE_BLKID_RC": "2", "FAKE_WIPEFS": "", **fake}
+            result = subprocess.run(["bash", str(script), "/dev/disk/by-id/virtio-PBS-DATASTORE", "pbs-datastore", "xfs",
+                                     str(400 * 2**30)], capture_output=True, text=True, env=env)
+            return result.returncode, (json.loads(result.stdout) if result.returncode == 0 else result.stderr)
+
+        assert examine() == (0, {"disk": "/dev/vdb", "bytes": 500 * 2**30, "state": "empty"})
+        assert examine(FAKE_BLKID_RC="0", FAKE_BLKID_OUT="UUID=1\nTYPE=xfs\nLABEL=pbs-datastore\n")[1]["state"] == "ours"
+        for fake, message in (
+                ({"FAKE_DISK": "/dev/vda"}, "is the system disk"),                            # LVM: the disk under pbs-root
+                ({"FAKE_DISK": "/dev/sda", "FAKE_ROOT": "/dev/sda2", "FAKE_LSBLK": LSBLK_PARTITION}, "is the system disk"),
+                ({"FAKE_LSBLK": ""}, "no disk found under the root filesystem"),
+                ({"FAKE_SIZE": str(32 * 2**30)}, "not the datastore disk"),
+                ({"FAKE_SIZE": ""}, "cannot be read"),
+                ({"FAKE_BLKID_ERR": "blkid: /dev/vdb: Permission denied\n"}, "could not be probed"),  # exit 2 with an error
+                ({"FAKE_BLKID_RC": "4"}, "could not be probed"),
+                ({"FAKE_WIPEFS": "xfs\n"}, "though blkid found nothing"),
+                ({"FAKE_BLKID_RC": "0", "FAKE_BLKID_OUT": "PTUUID=x\nPTTYPE=gpt\n"}, "already carries"),
+                ({"FAKE_BLKID_RC": "0", "FAKE_BLKID_OUT": "TYPE=ext4\nLABEL=pbs-datastore\n"}, "already carries"),
+                ({"FAKE_BLKID_RC": "0", "FAKE_BLKID_OUT": "TYPE=xfs\nLABEL=other\n"}, "already carries")):
+            code, text = examine(**fake)
+            assert code == 1 and message in text and "nothing formatted" in text, (fake, code, text)
+    # The tree form the first version parsed prints glyphs: never used again.
+    code = "\n".join(line for line in script.read_text().splitlines() if not line.lstrip().startswith("#"))
+    assert "lsblk -nso NAME" not in code and "lsblk -rnso NAME,TYPE" in code
+
+
 def role():
     defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
     tasks = yaml.safe_load((ROLE / "tasks/main.yml").read_text())
@@ -106,14 +170,15 @@ def role():
     # The disk: formatted only when blkid finds nothing; refused when it is the system disk, too small, or carries
     # anything but our own filesystem; mounted by UUID; the mount point immutable while empty.
     mkfs = by_name["Create the datastore filesystem on the empty disk"]
-    assert mkfs["when"] == "pbs_probe.rc == 2" and mkfs["ansible.builtin.command"].startswith("mkfs.xfs -L ")
+    assert mkfs["when"] == "pbs_disk_facts.state == 'empty'" and mkfs["ansible.builtin.command"].startswith("mkfs.xfs -L ")
+    for text in ((ROLE / "tasks/main.yml").read_text(), (ROLE / "files/datastore-disk.sh").read_text()):
+        for line in [l for l in text.splitlines() if "mkfs" in l and not l.lstrip().startswith("#")]:
+            assert not re.search(r"\s-[a-zA-Z]*f\b|--force", line), f"mkfs is never forced: {line}"
     assert defaults["pbs_datastore_filesystem"] == "xfs" and defaults["pbs_datastore_disk"] == "/dev/disk/by-id/virtio-PBS-DATASTORE"
     order = [t["name"] for t in tasks]
-    for guard in ("Refuse a datastore disk that is the system disk or too small", "Refuse to use a disk that carries something else",
-                  "Probe the datastore disk for any signature"):
-        assert order.index(guard) < order.index(mkfs["name"]), guard
-    assert "facts.disk != facts.root_disk" in by_name["Refuse a datastore disk that is the system disk or too small"]["ansible.builtin.assert"]["that"]
-    assert "blkid -p" in by_name["Probe the datastore disk for any signature"]["ansible.builtin.command"]
+    examine = by_name["Examine the datastore disk (system disk, size, signatures)"]
+    assert order.index(examine["name"]) < order.index(mkfs["name"]) and examine["ansible.builtin.script"].startswith("datastore-disk.sh ")
+    assert examine["check_mode"] is False and "failed_when" not in examine, "a refusal of the script stops the run"
     mount = by_name["Mount the datastore filesystem by UUID"]["ansible.posix.mount"]
     assert mount["src"] == "UUID={{ pbs_uuid.stdout }}" and "noatime" not in mount["opts"], "garbage collection relies on access times"
     assert order.index("Make the empty mount point immutable") < order.index("Mount the datastore filesystem by UUID")
@@ -122,23 +187,42 @@ def role():
     assert "Components: pbs-no-subscription" in repo and "Enabled: false" == by_name["Disable the enterprise repository"]["ansible.builtin.lineinfile"]["line"]
     assert not [t for t in tasks if "state" in str(t.get("ansible.builtin.file", {})) and "absent" in str(t)], "the role removes nothing"
     # Secrets: never logged; client tokens to .local on the workstation only; the exporter's token on the server only.
-    for name in ("Make the configuration match", "Write the new client token secrets for the secret store (workstation, .local only)",
-                 "Write the exporter's environment (its token)"):
+    write = "Write the new client token secrets for the secret store (workstation, .local only)"
+    for name in ("Make the configuration match", "Read the helper's answer", write, "Write the exporter's environment (its token)"):
         assert by_name[name]["no_log"] is True, name
-    assert by_name["Write the new client token secrets for the secret store (workstation, .local only)"]["delegate_to"] == "localhost"
+    assert by_name[write]["delegate_to"] == "localhost"
+    # A generated secret is never lost: the helper's failure does not stop the play before the secrets are written,
+    # and where they go is checked (and not holding an earlier run's secrets) before anything is generated.
+    helper_task = by_name["Make the configuration match"]
+    assert helper_task["failed_when"] is False and helper_task["changed_when"] is False
+    stop = "Stop when the configuration could not be made to match"
+    assert by_name[stop]["when"] == "pbs_answer.failed | default(false)"
+    assert order.index("Make the configuration match") < order.index(write) < order.index(stop)
+    for check in ("Require the secret store's /pbs path in the environment", "Check where new token secrets will be written (workstation, .local only)",
+                  "Refuse to overwrite token secrets an earlier run left unstored", "Create the directory of new token secrets"):
+        assert order.index(check) < order.index("Make the configuration match"), check
+    assert "PBS_ROOT_PASSWORD" in by_name["Require the secret store's /pbs path in the environment"]["ansible.builtin.assert"]["that"]
+    # Without the Authentik client secret (recovery without the store) the realm is left alone: not described at all.
+    description = by_name["Describe the configuration"]["ansible.builtin.set_fact"]["pbs_description"]
+    assert description["openid"].endswith("if pbs_oidc_client_key | length > 0 else [] }}")
+    assert by_name["Warn that the sign-in realm is left alone without its client secret"]["when"] == "pbs_oidc_client_key | length == 0"
     assert defaults["pbs_new_secrets_file"].endswith("/.local/pbs/new-secrets.env")
     assert re.fullmatch(r"\d+\.\d+\.\d+", str(defaults["pbs_exporter_version"])) and re.fullmatch(r"[0-9a-f]{64}", defaults["pbs_exporter_sha256"])
     assert "# renovate: datasource=github-releases depName=natrontech/pbs-exporter" in (ROLE / "defaults/main.yml").read_text()
     # Identities: one backup identity per client with DatastoreBackup on the datastore only; the exporter only audits.
     env = jinja2.Environment(undefined=jinja2.StrictUndefined, trim_blocks=True)
     values = dict(defaults, pbs_datastore="main", pbs_exporter_token_lost=False, pbs_admins=["someone@authentik"])
-    identities = yaml.safe_load(env.from_string((ROLE / "templates/identities.yml.j2").read_text()).render(**values))
+    identities = identities_for(defaults, {}, pbs_exporter_token_lost=False, pbs_admins=["someone@authentik"])
     assert [u["userid"] for u in identities["users"]] == ["doku-lab@pbs", "metrics@pbs"]
     assert {(a["path"], a["role"], a["auth_id"]) for a in identities["acls"]} == {
         ("/datastore/main", "DatastoreBackup", "doku-lab@pbs"), ("/datastore/main", "DatastoreBackup", "doku-lab@pbs!pve"),
         ("/", "Audit", "metrics@pbs"), ("/", "Audit", "metrics@pbs!exporter"), ("/", "Admin", "someone@authentik")}
     assert identities["tokens"][0] == {"userid": "doku-lab@pbs", "name": "pve", "comment": "Proxmox VE cluster doku-lab (storage pbs)",
-                                       "secret": "PBS_DOKU_LAB_TOKEN_SECRET"} and identities["tokens"][1]["regenerate"] is False
+                                       "store_as": "PBS_DOKU_LAB_TOKEN_SECRET", "stored": False}
+    assert identities["tokens"][1]["stored"] is True, "the exporter's environment file exists"
+    # `stored` follows the run's environment (the store's /pbs path) and the exporter's file, never a default.
+    assert identities_for(defaults, {"PBS_DOKU_LAB_TOKEN_SECRET": "x"})["tokens"][0]["stored"] is True
+    assert identities_for(defaults, {}, pbs_exporter_token_lost=True)["tokens"][1]["stored"] is False
     assert JOBS["storage"]["username"] == "doku-lab@pbs!pve"
     firewall = env.from_string((ROLE / "templates/firewall.nft.j2").read_text()).render(**defaults)
     assert "tcp dport 10019 ip saddr != { 192.168.0.55 } drop" in firewall and "flush ruleset" not in firewall
@@ -186,7 +270,10 @@ class FakePBS:
             self.tokens[tokenid] = f"synthetic-secret-{len(self.tokens)}"
             return json.dumps({"tokenid": tokenid, "value": self.tokens[tokenid]})
         if verb == "delete-token":
-            del self.tokens[f"{rest[0]}!{rest[1]}"]
+            tokenid = f"{rest[0]}!{rest[1]}"
+            del self.tokens[tokenid]
+            # Like PBS (inferred, not verified on 4.2): a deleted token's ACL entries go with it.
+            self.state["acl"] = [a for a in self.state["acl"] if a["ugid"] != tokenid]
             return ""
         if kind == "acl":
             self.state["acl"].append({"path": rest[0], "roleid": rest[1], "ugid": single["auth-id"]})
@@ -207,9 +294,7 @@ class FakePBS:
 def helper():
     apply = load("pbs_apply", "ansible/roles/pbs/files/pbs-apply.py")
     defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
-    env = jinja2.Environment(undefined=jinja2.StrictUndefined, trim_blocks=True)
-    identities = yaml.safe_load(env.from_string((ROLE / "templates/identities.yml.j2").read_text()).render(
-        **dict(defaults, pbs_datastore="main", pbs_exporter_token_lost=False)))
+    identities = identities_for(defaults, {})  # a fresh server: the store holds no client secret yet
     description = {
         "datastores": [{"name": "main", "path": "/mnt/datastore/main", "gc-schedule": "sun 05:30",
                         "notification-mode": "notification-system", "comment": "c", "namespaces": ["restore-test"]}],
@@ -237,6 +322,12 @@ def helper():
                           isdir=lambda p: p in made, mkdir=made.append)
     answer = server.apply(description)
     assert answer["changed"] and set(answer["secrets"]) == {"PBS_DOKU_LAB_TOKEN_SECRET", "PBS_EXPORTER_TOKEN"}
+    # Tokens come after everything else that can fail, and their rights right after them.
+    verbs = [" ".join(c[1:4]) for c in fake.calls]
+    first_token = verbs.index("user generate-token doku-lab@pbs")
+    assert first_token > max(i for i, v in enumerate(verbs) if v.startswith(("notification matcher create", "openid create")))
+    token_grant = next(i for i, c in enumerate(fake.calls) if c[1:3] == ["acl", "update"] and "!" in c[-1])
+    assert token_grant > first_token and all("!" not in c[-1] for c in fake.calls[:first_token] if c[1:3] == ["acl", "update"])
     assert made == ["/mnt/datastore/main/ns/restore-test"]
     store = fake.state["datastore"][0]
     assert store["path"] == "/mnt/datastore/main" and store["gc-schedule"] == "sun 05:30" and "reuse-datastore" not in store
@@ -252,7 +343,8 @@ def helper():
     assert not [c for c in fake.calls if any(w in c for w in ("remove", "delete"))], "nothing removed"
     secret_calls = [c for c in fake.calls if "synthetic-oidc" in c]
     assert len(secret_calls) == 1 and "create" in secret_calls[0]
-    # A second run changes nothing and creates no token (their secrets cannot be read back).
+    # A second run, its secrets now in the store, changes nothing and creates no token (secrets cannot be read back).
+    description = dict(description, **identities_for(defaults, {"PBS_DOKU_LAB_TOKEN_SECRET": "stored"}))
     fake.calls.clear()
     again = apply.Server(runner=fake, ismount=lambda p: p in mounted, environ={}, isdir=lambda p: p in made, mkdir=made.append).apply(description)
     assert again == {"changed": False, "actions": [], "secrets": {}}, again
@@ -261,13 +353,27 @@ def helper():
     changed["prune_jobs"][0]["schedule"] = "daily 05:00"
     again = apply.Server(runner=fake, ismount=lambda p: p in mounted, environ={}, isdir=lambda p: p in made, mkdir=made.append).apply(changed)
     assert again["actions"] == ["update prune-job main-retention: schedule"]
-    # The exporter's lost token is replaced (the only deletion there is); a client token never is.
-    lost = copy.deepcopy(description)
-    lost["tokens"][1]["regenerate"] = True
+    # A token whose secret the store lacks (said explicitly: stored false) is replaced, and its rights granted again
+    # (PBS drops a deleted token's ACL entries); the only deletion there is.
+    lost = dict(description, **identities_for(defaults, {}, pbs_exporter_token_lost=True))
     again = apply.Server(runner=fake, ismount=lambda p: p in mounted, environ={}, isdir=lambda p: p in made, mkdir=made.append).apply(lost)
-    assert [a for a in again["actions"] if "token" in a] == ["delete token metrics@pbs!exporter (its secret is lost; replaced)",
-                                                            "generate token metrics@pbs!exporter"]
-    assert set(again["secrets"]) == {"PBS_EXPORTER_TOKEN"}
+    assert [a for a in again["actions"] if "token" in a or "!" in a] == [
+        "delete token doku-lab@pbs!pve (the secret store holds no secret for it; replaced)", "generate token doku-lab@pbs!pve",
+        "delete token metrics@pbs!exporter (the secret store holds no secret for it; replaced)", "generate token metrics@pbs!exporter",
+        "grant DatastoreBackup on /datastore/main to doku-lab@pbs!pve", "grant Audit on / to metrics@pbs!exporter"]
+    assert set(again["secrets"]) == {"PBS_DOKU_LAB_TOKEN_SECRET", "PBS_EXPORTER_TOKEN"}
+    # Never silently: a token without `stored` or `store_as` is refused before anything is generated.
+    for key in ("stored", "store_as"):
+        unsaid = copy.deepcopy(description)
+        del unsaid["tokens"][0][key]
+        try:
+            never = FakePBS()
+            apply.Server(runner=never, ismount=lambda p: True, environ={"PBS_OIDC_CLIENT_KEY": "k"}, isdir=lambda p: False,
+                         mkdir=lambda p: None).apply(unsaid)
+            raise AssertionError(key)
+        except apply.Failure as error:
+            assert "stored: true or false" in str(error) and not never.tokens, error
+    failures_keep_secrets(apply, description)
     # Refusals: an unmounted datastore path, a datastore elsewhere, a system account, a realm without its key.
     for broken, message in (
             (lambda d, s: s.update(ismount=lambda p: False), "not a mounted filesystem"),
@@ -296,19 +402,68 @@ def helper():
     assert reused.state["datastore"][0]["reuse-datastore"] == "true"
 
 
+def failures_keep_secrets(apply, description):
+    """Whatever fails after a token was generated (a refusal, an unexpected CLI answer), the helper's answer still
+    carries its secret, and main() prints it with failed: true for the role to write before it stops."""
+    fresh = dict(description, tokens=[dict(t, stored=False) for t in description["tokens"]])
+
+    def run_main(fake):
+        server = apply.Server(runner=fake, ismount=lambda p: True, environ={"PBS_OIDC_CLIENT_KEY": "k"},
+                              isdir=lambda p: False, mkdir=lambda p: None)
+        saved = apply.Server, sys.stdin, sys.stdout
+        apply.Server, sys.stdin, sys.stdout = (lambda: server), io.StringIO(json.dumps(fresh)), io.StringIO()
+        try:
+            code = apply.main()
+            return code, json.loads(sys.stdout.getvalue())
+        finally:
+            apply.Server, sys.stdin, sys.stdout = saved
+
+    class GrantFails(FakePBS):  # the token's rights cannot be granted: a Failure after the token exists
+        def __call__(self, argv):
+            if argv[1:3] == ["acl", "update"] and "!" in argv[-1]:
+                raise apply.Failure("acl update: synthetic refusal")
+            return super().__call__(argv)
+
+    class ListBreaks(FakePBS):  # an inferred field is missing: a KeyError, not a Failure
+        def __call__(self, argv):
+            if argv[1:3] == ["acl", "list"] and any(c[1:3] == ["user", "generate-token"] for c in self.calls):
+                self.calls.append(argv)
+                return json.dumps([{"path": "/"}])
+            return super().__call__(argv)
+
+    class OtherField(FakePBS):  # generate-token answers without "value"
+        def __call__(self, argv):
+            out = super().__call__(argv)
+            return out.replace('"value"', '"secret"') if argv[1:3] == ["user", "generate-token"] else out
+
+    for fake, message in ((GrantFails(), "synthetic refusal"), (ListBreaks(), "KeyError")):
+        code, answer = run_main(fake)
+        assert code == 1 and answer["failed"] and message in answer["msg"], answer
+        assert answer["secrets"] == {n: fake.tokens[t] for n, t in (("PBS_DOKU_LAB_TOKEN_SECRET", "doku-lab@pbs!pve"),
+                                                                    ("PBS_EXPORTER_TOKEN", "metrics@pbs!exporter"))}
+    code, answer = run_main(OtherField())
+    assert code == 1 and "no 'value'" in answer["msg"] and "synthetic-secret-0" in answer["secrets"]["PBS_DOKU_LAB_TOKEN_SECRET_UNPARSED"]
+
+
 class FakeCluster:
     """ssh to pve-management and to the server: pvesh, pvesm and proxmox-backup-manager cert info, from memory."""
 
-    def __init__(self, fingerprint="aa:" * 31 + "aa"):
+    def __init__(self, fingerprint="aa:" * 31 + "aa", cert_info="json"):
         self.storages, self.jobs, self.hooks, self.matchers = [], [], [], []
-        self.fingerprint, self.calls = fingerprint, []
+        self.fingerprint, self.calls, self.cert_info = fingerprint, [], cert_info
 
     def __call__(self, host, command, stdin=None):
         self.calls.append((host, command, stdin))
         text = command if isinstance(command, str) else " ".join(command)
         if host == "192.168.0.15":
-            assert command == ["proxmox-backup-manager", "cert", "info", "--output-format", "json"], command
-            return json.dumps({"fingerprint": self.fingerprint})
+            if command == ["proxmox-backup-manager", "cert", "info", "--output-format", "json"]:
+                if self.cert_info == "missing":
+                    raise PROXMOX.Failure("192.168.0.15: proxmox-backup-manager cert info…: unknown option")
+                if self.cert_info == "text":
+                    return f"Subject: CN=pbs\nFingerprint (sha256): {self.fingerprint}\n"
+                return json.dumps({"fingerprint": self.fingerprint})
+            assert command == ["openssl", "x509", "-in", "/etc/proxmox-backup/proxy.pem", "-noout", "-fingerprint", "-sha256"], command
+            return f"sha256 Fingerprint={self.fingerprint.upper()}\n"
         assert host == "192.168.0.10"
         if text.startswith("pvesh get /storage"):
             return json.dumps(self.storages)
@@ -333,7 +488,13 @@ class FakeCluster:
         if text.startswith("pvesh create /cluster/notifications/matchers"):
             self.matchers.append({"name": command[command.index("--name") + 1]})
             return ""
-        if text.startswith("pvesh set /cluster/backup/") or text.startswith("pvesm set "):
+        if "pvesm set " in text:
+            assert text.startswith("set -eu; IFS= read -r secret; ") and text.endswith(' --password "$secret"') and stdin, text
+            words = shlex.split(command.split("pvesm set ", 1)[1].split(' --password')[0])
+            record = next(s for s in self.storages if s["storage"] == words[0])
+            record.update(dict(zip([w[2:] for w in words[1::2]], words[2::2])), password=stdin.strip())
+            return ""
+        if text.startswith("pvesh set /cluster/backup/"):
             return ""
         raise AssertionError(f"unexpected command {text}")
 
@@ -354,7 +515,8 @@ def coverage():
 
 
 def proxmox():
-    module = load("pbs_proxmox", "scripts/pbs-proxmox.py")
+    global PROXMOX
+    module = PROXMOX = load("pbs_proxmox", "scripts/pbs-proxmox.py")
     document = module.load()
     fake = FakeCluster()
     cluster = module.Cluster("192.168.0.10", "192.168.0.15", runner=fake, fingerprint=lambda host: "AA:" * 31 + "AA")
@@ -398,6 +560,48 @@ def proxmox():
         raise AssertionError("another storage named pbs accepted")
     except module.Failure as error:
         assert "not a Proxmox Backup Server storage" in str(error)
+    # The certificate read with openssl when cert info has no JSON form (or no such command): same check, same refusal.
+    for form in ("text", "missing"):
+        for presented, accepted in (("aa:" * 31 + "aa", True), ("bb:" * 31 + "bb", False)):
+            cluster = module.Cluster("192.168.0.10", "192.168.0.15", runner=FakeCluster(cert_info=form), fingerprint=lambda host: presented)
+            try:
+                cluster.plan(document)
+                assert accepted, form
+            except module.Failure as error:
+                assert not accepted and "not the server's own" in str(error), (form, error)
+    # A storage of that name pointing at another server, datastore or user is refused, never repointed.
+    for key, value in (("server", "192.168.0.99"), ("username", "root@pam"), ("datastore", "old")):
+        elsewhere = FakeCluster()
+        elsewhere.storages.append(dict(fake.storages[0], **{key: value}))
+        try:
+            module.Cluster("192.168.0.10", "192.168.0.15", runner=elsewhere, fingerprint=lambda host: "aa:" * 31 + "aa").plan(document)
+            raise AssertionError(key)
+        except module.Failure as error:
+            assert "points elsewhere" in str(error) and key in str(error)
+    # A rebuilt server (new certificate): the storages are updated with the fingerprint and the token secret, which
+    # travels on standard input; without the secret nothing is written.
+    rebuilt = FakeCluster(fingerprint="cc:" * 31 + "cc")
+    rebuilt.storages, rebuilt.jobs, rebuilt.hooks, rebuilt.matchers = copy.deepcopy(fake.storages), copy.deepcopy(fake.jobs), fake.hooks, fake.matchers
+    rebuilt.jobs[0]["schedule"] = "01:30"
+    cluster = module.Cluster("192.168.0.10", "192.168.0.15", runner=rebuilt, fingerprint=lambda host: "cc:" * 31 + "cc")
+    assert [(k, n, o) for k, n, o in cluster.plan(document)] == [("storage-update", "pbs", {"fingerprint": "cc:" * 31 + "cc"}),
+                                                                ("storage-update", "pbs-restore-test", {"fingerprint": "cc:" * 31 + "cc"})]
+    assert "storage pbs: to update fingerprint, token secret to write" in cluster.lines
+    try:
+        cluster.apply("")
+        raise AssertionError("an update without the secret")
+    except module.Failure as error:
+        assert "PBS_DOKU_LAB_TOKEN_SECRET" in str(error) and not [c for _, c, _ in rebuilt.calls if "pvesm set" in str(c)]
+    cluster.apply("new-synthetic-secret")
+    assert all(s["password"] == "new-synthetic-secret" and s["fingerprint"] == "cc:" * 31 + "cc" for s in rebuilt.storages)
+    assert not [c for _, c, _ in rebuilt.calls if "new-synthetic-secret" in str(c)], "the secret never on a command line here"
+    # After pbs-configure replaced the token, only the secret differs: PBS_PROXMOX_SET_PASSWORD writes it.
+    quiet_plan = module.Cluster("192.168.0.10", "192.168.0.15", runner=rebuilt, fingerprint=lambda host: "cc:" * 31 + "cc")
+    assert quiet_plan.plan(document) == []
+    forced = module.Cluster("192.168.0.10", "192.168.0.15", runner=rebuilt, fingerprint=lambda host: "cc:" * 31 + "cc", set_password=True)
+    assert forced.plan(document) == [("storage-update", "pbs", {}), ("storage-update", "pbs-restore-test", {})]
+    forced.apply("third-synthetic-secret")
+    assert all(s["password"] == "third-synthetic-secret" for s in rebuilt.storages)
     source = (ROOT / "scripts/pbs-proxmox.py").read_text()
     assert not re.search(r"pvesm (remove|delete)|pvesh delete|qm destroy", source), "never removes"
 
@@ -498,21 +702,33 @@ def gates():
     for target in ("pbs-configure", "pbs-proxmox-plan", "pbs-proxmox-apply", "pbs-restore-test", "pbs-config-backup"):
         assert "PBS_WITH_KEY" in recipe(target), f"{target}: the key comes from the store, through a file removed after the run"
     assert 'trap \'rm -f "$$key"\' EXIT' in (ROOT / "Makefile").read_text()
-    assert "scripts/secrets.py set /pbs" in recipe("pbs-configure") and 'rm -f "$(PBS_NEW_SECRETS)"' in recipe("pbs-configure")
+    configure = recipe("pbs-configure")
+    assert "scripts/secrets.py set /pbs" in configure and 'rm -f "$(PBS_NEW_SECRETS)"' in configure
+    # The secrets are stored even when the playbook failed, the file kept when storing fails, the playbook's status kept.
+    assert "|| rc=$$?" in configure and configure.index("|| rc=$$?") < configure.index("scripts/secrets.py set /pbs") < configure.index("exit $$rc")
+    assert "they stay in $(PBS_NEW_SECRETS)" in configure
+    # Without the Authentik client secret: a warning, not a refusal (recovery without the store).
+    assert "warning: SSO_PBS_CLIENT_SECRET is not set" in configure and "SSO_PBS_CLIENT_SECRET:-}\" || {" not in configure
+    # pbs-secrets: "no key" (exit 10 of the inner shell) is not "the store failed" (anything else stops).
+    secrets_recipe = recipe("pbs-secrets")
+    assert "|| exit 10" in secrets_recipe and '"$$rc" -ne 10' in secrets_recipe and "nothing created" in secrets_recipe
     assert ".local/" in (ROOT / ".gitignore").read_text()
 
 
 def main():
     settings()
     answer_file()
+    datastore_disk()
     role()
     helper()
     coverage()
     proxmox()
     restore_test()
     gates()
-    print("PASS: shared settings agree, answer file selects the system disk only, the role formats only an empty disk, "
-          "configuration helper, cluster registration and restore test on fakes, coverage of the 30 guests, Make gates")
+    print("PASS: shared settings agree, answer file selects the system disk only, the disk examined with real lsblk output "
+          "and formatted only when both probes find nothing, configuration helper (tokens last, secrets kept on failure, "
+          "replaced only when said lost), cluster registration (openssl fallback, no repointing, secret on stdin), restore "
+          "test on fakes, coverage of the 30 guests, Make gates")
 
 
 if __name__ == "__main__":

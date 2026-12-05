@@ -1764,7 +1764,8 @@ truenas-storage-apply:
 # deletes; a device marked attach: after-install (the PBS datastore disk) waits for TRUENAS_VMS_INSTALLED=yes.
 #   scripts/secrets.py run /truenas -- make truenas-vms-plan [TRUENAS_VMS=pbs] [TRUENAS_VMS_INSTALLED=yes]
 .PHONY: truenas-vms-check truenas-vms-plan truenas-vms-apply truenas-vms-start
-TRUENAS_VMS_FLAGS = $(if $(filter yes,$(TRUENAS_VMS_INSTALLED)),--installed)
+# TRUENAS_VMS_ADOPT=yes takes over a VM of the same name that lacks the "Managed by scripts/truenas-vms.py" marker.
+TRUENAS_VMS_FLAGS = $(if $(filter yes,$(TRUENAS_VMS_INSTALLED)),--installed) $(if $(filter yes,$(TRUENAS_VMS_ADOPT)),--adopt)
 
 truenas-vms-check:
 	$(VENV)/bin/python tests/truenas-vms.py
@@ -1807,8 +1808,11 @@ pbs-check:
 pbs-secrets:
 	@test "$(PBS_SECRETS_APPROVED)" = yes || (echo "Approve the creation of the missing PBS secrets with PBS_SECRETS_APPROVED=yes" >&2; exit 1)
 	scripts/ensure-secrets.py /pbs PBS_ROOT_PASSWORD
-	@set -euo pipefail; umask 077; \
-	if scripts/secrets.py run /pbs -- sh -c 'test -n "$${PBS_ROOT_SSH_PUBLIC_KEY:-}"' 2>/dev/null; then echo "/pbs: the SSH key exists, kept"; else \
+	@# /pbs is not empty now (the password): exit 10 from the inner shell means "no key", any other failure is the store's.
+	@set -euo pipefail; umask 077; rc=0; \
+	scripts/secrets.py run /pbs -- sh -c 'test -n "$${PBS_ROOT_SSH_PUBLIC_KEY:-}" || exit 10' || rc=$$?; \
+	if [ "$$rc" -eq 0 ]; then echo "/pbs: the SSH key exists, kept"; \
+	elif [ "$$rc" -ne 10 ]; then echo "/pbs could not be read (exit $$rc): nothing created" >&2; exit 1; else \
 	  d="$$(mktemp -d)"; trap 'rm -rf "$$d"' EXIT; ssh-keygen -q -t ed25519 -N "" -C "root@pbs.doku-lab.net (homelab-iac)" -f "$$d/key"; \
 	  { printf 'PBS_ROOT_SSH_PUBLIC_KEY=%s\n' "$$(cat "$$d/key.pub")"; printf 'PBS_ROOT_SSH_PRIVATE_KEY=%s\n' "$$(base64 -w0 "$$d/key")"; } \
 	    | scripts/secrets.py set /pbs >/dev/null; echo "/pbs: SSH key pair created"; fi
@@ -1827,22 +1831,30 @@ pbs-hostkey:
 	ssh-keygen -R $(PBS_HOST) >/dev/null 2>&1 || true; printf '%s\n' "$$key" >> "$$HOME/.ssh/known_hosts"; echo "pinned"
 
 #   scripts/secrets.py run /pbs /authentik -- make pbs-configure PBS_CONFIGURE_APPROVED=yes [PBS_ANSIBLE_ARGS=--check]
-# New client token secrets come back in $(PBS_NEW_SECRETS), go to the store (path /pbs) and the file is removed.
+# New client token secrets come back in $(PBS_NEW_SECRETS) and go to the store (path /pbs), even when the playbook
+# failed after generating them; the file is removed only once they are stored. Without SSO_PBS_CLIENT_SECRET
+# (/authentik not loaded, e.g. while recovering the store) the sign-in realm is left alone and root@pam is the way in.
 pbs-configure:
 	@test "$(PBS_CONFIGURE_APPROVED)" = yes || (echo "Approve the configuration of Proxmox Backup Server with PBS_CONFIGURE_APPROVED=yes" >&2; exit 1)
-	@test -n "$${SSO_PBS_CLIENT_SECRET:-}" || { echo "Set SSO_PBS_CLIENT_SECRET in the environment (store path /authentik; make authentik-secrets creates it)" >&2; exit 1; }
+	@test -n "$${SSO_PBS_CLIENT_SECRET:-}" || echo "warning: SSO_PBS_CLIENT_SECRET is not set (store path /authentik): the sign-in realm is left alone" >&2
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
-	$(call PBS_WITH_KEY,ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i ansible/inventories/pbs.yml --private-key "$$key" ansible/playbooks/configure-pbs.yml --diff $(PBS_ANSIBLE_ARGS))
-	@if [ -s "$(PBS_NEW_SECRETS)" ]; then scripts/secrets.py set /pbs < "$(PBS_NEW_SECRETS)" >/dev/null && rm -f "$(PBS_NEW_SECRETS)" && echo "new token secrets stored under /pbs"; fi
+	$(call PBS_WITH_KEY,rc=0; ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i ansible/inventories/pbs.yml --private-key "$$key" ansible/playbooks/configure-pbs.yml --diff $(PBS_ANSIBLE_ARGS) || rc=$$?; \
+	  if [ -s "$(PBS_NEW_SECRETS)" ]; then \
+	    scripts/secrets.py set /pbs < "$(PBS_NEW_SECRETS)" >/dev/null || { echo "the new token secrets could not be stored: they stay in $(PBS_NEW_SECRETS); store them with scripts/secrets.py set /pbs" >&2; exit 1; }; \
+	    rm -f "$(PBS_NEW_SECRETS)"; echo "new token secrets stored under /pbs"; fi; exit $$rc)
 
 #   scripts/secrets.py run /pbs -- make pbs-proxmox-plan
 pbs-proxmox-plan:
 	$(call PBS_WITH_KEY,rc=0; $(VENV)/bin/python scripts/pbs-proxmox.py plan || rc=$$?; test $$rc -eq 0 -o $$rc -eq 2)
 
-#   scripts/secrets.py run /pbs -- make pbs-proxmox-apply PBS_PROXMOX_APPROVED=yes
+#   scripts/secrets.py run /pbs -- make pbs-proxmox-apply PBS_PROXMOX_APPROVED=yes [PBS_PROXMOX_SET_PASSWORD=yes]
+# PBS_PROXMOX_SET_PASSWORD=yes rewrites the token secret on both storages (after pbs-configure replaced the token).
+# A token secret pbs-configure could not store yet ($(PBS_NEW_SECRETS), e.g. while recovering from the bundle) is newer
+# than the store's: it is used instead, read as data (never sourced), and the file is kept for the store.
 pbs-proxmox-apply:
 	@test "$(PBS_PROXMOX_APPROVED)" = yes || (echo "Read 'make pbs-proxmox-plan' first, then approve with PBS_PROXMOX_APPROVED=yes" >&2; exit 1)
-	$(call PBS_WITH_KEY,PBS_PROXMOX_APPROVED=yes $(VENV)/bin/python scripts/pbs-proxmox.py apply)
+	$(call PBS_WITH_KEY,if [ -s "$(PBS_NEW_SECRETS)" ]; then while IFS='=' read -r name value; do [ "$$name" != PBS_DOKU_LAB_TOKEN_SECRET ] || export PBS_DOKU_LAB_TOKEN_SECRET="$$value"; done < "$(PBS_NEW_SECRETS)"; echo "token secret from $(PBS_NEW_SECRETS) (not in the store yet)"; fi; \
+	  PBS_PROXMOX_APPROVED=yes PBS_PROXMOX_SET_PASSWORD="$(PBS_PROXMOX_SET_PASSWORD)" $(VENV)/bin/python scripts/pbs-proxmox.py apply)
 
 # Backs up a running disposable VM (make disposable-vm-up), verifies, restores it as VMID 999 on pve-lab, boots it,
 # checks a marker, removes the copy. Prints the JSON result to record as evidence.

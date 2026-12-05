@@ -1,6 +1,8 @@
 # Rendered by the role pbs into part of the helper's description: one user and one token per client with
 # DatastoreBackup on the datastore only (a token's rights are the intersection of its own and its user's), the
-# exporter's read-only identity, and Admin for the people named in pbs_admins.
+# exporter's read-only identity, and Admin for the people named in pbs_admins. `stored` tells the helper whether the
+# secret store holds a token's secret (the client's: in the environment of the run, loaded from /pbs; the exporter's:
+# its environment file on the server); a token whose secret is not stored is replaced, never kept useless.
 users:
 {% for client in pbs_clients %}
   - {userid: "{{ client.name }}@pbs", comment: "{{ client.comment }}"}
@@ -8,9 +10,9 @@ users:
   - {userid: "{{ pbs_metrics_user }}", comment: "Prometheus exporter (read-only)"}
 tokens:
 {% for client in pbs_clients %}
-  - {userid: "{{ client.name }}@pbs", name: "{{ client.token }}", comment: "{{ client.comment }}", secret: "{{ client.secret }}"}
+  - {userid: "{{ client.name }}@pbs", name: "{{ client.token }}", comment: "{{ client.comment }}", store_as: "{{ client.store_as }}", stored: {{ (lookup('ansible.builtin.env', client.store_as) | length > 0) | string | lower }}}
 {% endfor %}
-  - {userid: "{{ pbs_metrics_user }}", name: "{{ pbs_metrics_token }}", comment: pbs-exporter, secret: PBS_EXPORTER_TOKEN, regenerate: {{ pbs_exporter_token_lost | string | lower }}}
+  - {userid: "{{ pbs_metrics_user }}", name: "{{ pbs_metrics_token }}", comment: pbs-exporter, store_as: PBS_EXPORTER_TOKEN, stored: {{ (not pbs_exporter_token_lost | bool) | string | lower }}}
 acls:
 {% for client in pbs_clients %}
   - {path: "/datastore/{{ pbs_datastore }}", role: DatastoreBackup, auth_id: "{{ client.name }}@pbs"}

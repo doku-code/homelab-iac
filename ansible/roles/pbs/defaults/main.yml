@@ -32,12 +32,13 @@ pbs_verify:
 pbs_restore_test_namespace: restore-test
 
 # One backup identity per client: user <name>@pbs with token <token>, DatastoreBackup on the datastore only. The
-# token's secret is returned once and written to the secret store by `make pbs-configure` (path /pbs, under `secret`).
+# token's secret is returned once and written to the secret store by `make pbs-configure` (path /pbs, under the name
+# `store_as`). A run without that name in its environment (the store lost it) replaces the token: say so in the plan.
 pbs_clients:
   - name: doku-lab
     token: pve
     comment: Proxmox VE cluster doku-lab (storage pbs)
-    secret: PBS_DOKU_LAB_TOKEN_SECRET
+    store_as: PBS_DOKU_LAB_TOKEN_SECRET
 
 # Read-only identity of the exporter (Audit on /). Its token never leaves the server: it is written to the exporter's
 # environment file, and replaced if that file is lost.

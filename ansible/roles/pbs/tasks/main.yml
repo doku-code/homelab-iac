@@ -61,61 +61,38 @@
       TRUENAS_VMS=pbs TRUENAS_VMS_INSTALLED=yes TRUENAS_VMS_APPROVED=yes) with the VM stopped, then start it
     quiet: true
 
-- name: Describe the datastore disk and the system disk
-  ansible.builtin.shell: |
-    set -eu
-    disk="$(readlink -f {{ pbs_datastore_disk | quote }})"
-    root="$(findmnt -no SOURCE /)"
-    echo "{\"disk\": \"$disk\", \"bytes\": $(blockdev --getsize64 "$disk"), \"root_disk\": \"/dev/$(lsblk -no PKNAME "$(readlink -f "$root")" | tail -n 1)\", \"system_disks\": \"$(lsblk -nso NAME "$(readlink -f "$root")" | tail -n 1)\"}"
+# files/datastore-disk.sh decides, and changes nothing: "empty" only when blkid -p and wipefs both find nothing and
+# blkid reported no error; "ours" when it carries this role's labelled filesystem; anything else (the system disk,
+# a disk too small, a probe error, any other signature) stops the run before mkfs.
+- name: Examine the datastore disk (system disk, size, signatures)
+  ansible.builtin.script: >-
+    datastore-disk.sh {{ pbs_datastore_disk | quote }} {{ pbs_datastore_label | quote }}
+    {{ pbs_datastore_filesystem | quote }} {{ pbs_datastore_min_bytes | quote }}
   args:
     executable: /bin/bash
-  register: pbs_disk_facts
+  register: pbs_disk_examined
   changed_when: false
   check_mode: false
 
-- name: Refuse a datastore disk that is the system disk or too small
-  vars:
-    facts: "{{ pbs_disk_facts.stdout | from_json }}"
-  ansible.builtin.assert:
-    that:
-      - facts.disk != facts.root_disk
-      - (facts.disk | basename) != facts.system_disks
-      - facts.bytes | int >= pbs_datastore_min_bytes
-    fail_msg: "{{ facts.disk }} ({{ facts.bytes }} bytes) is the system disk or smaller than expected; nothing formatted"
-    quiet: true
-
-# blkid -p probes the device itself (not the cache): exit 2 means no filesystem, partition table or other signature.
-- name: Probe the datastore disk for any signature
-  ansible.builtin.command: blkid -p -o export {{ (pbs_disk_facts.stdout | from_json).disk }}
-  register: pbs_probe
-  changed_when: false
-  failed_when: pbs_probe.rc not in [0, 2]
-  check_mode: false
-
-- name: Refuse to use a disk that carries something else
-  ansible.builtin.assert:
-    that: >-
-      pbs_probe.rc == 2 or
-      ('TYPE=' ~ pbs_datastore_filesystem in pbs_probe.stdout_lines and 'LABEL=' ~ pbs_datastore_label in pbs_probe.stdout_lines)
-    fail_msg: >-
-      {{ (pbs_disk_facts.stdout | from_json).disk }} already carries {{ pbs_probe.stdout_lines | join(' ') }}, which is not
-      this role's datastore filesystem; it is neither formatted nor mounted. Inspect it by hand.
-    quiet: true
+- name: Read the examination
+  ansible.builtin.set_fact:
+    pbs_disk_facts: "{{ pbs_disk_examined.stdout | from_json }}"
 
 # XFS: inodes are allocated as needed (65,536 chunk directories and one file per chunk never run out of inodes),
 # no lost+found in the datastore directory, mkfs does not keep writing in the background (ext4's lazy
 # initialisation would load the single USB disk for hours), and PBS supports it (docs: ext4, xfs or zfs).
+# Never with -f: mkfs.xfs refuses on its own a device where it finds a signature the probes missed.
 - name: Create the datastore filesystem on the empty disk
-  ansible.builtin.command: mkfs.xfs -L {{ pbs_datastore_label }} {{ (pbs_disk_facts.stdout | from_json).disk }}
-  when: pbs_probe.rc == 2
+  ansible.builtin.command: mkfs.xfs -L {{ pbs_datastore_label }} {{ pbs_disk_facts.disk }}
+  when: pbs_disk_facts.state == 'empty'
   changed_when: true
 
 - name: Read the datastore filesystem's UUID
-  ansible.builtin.command: blkid -p -s UUID -o value {{ (pbs_disk_facts.stdout | from_json).disk }}
+  ansible.builtin.command: blkid -p -s UUID -o value {{ pbs_disk_facts.disk }}
   register: pbs_uuid
   changed_when: false
   check_mode: false
-  when: not ansible_check_mode or pbs_probe.rc == 0
+  when: not ansible_check_mode or pbs_disk_facts.state == 'ours'
 
 - name: Read whether the datastore is mounted
   ansible.builtin.command: findmnt -no SOURCE {{ pbs_datastore_mount }}
@@ -163,11 +140,63 @@
     path: /etc/pbs-exporter/env
   register: pbs_exporter_env
 
+# A client token whose secret is not in the environment is replaced (identities.yml.j2, `stored`): that is only right
+# when the run really has the store's /pbs path loaded. Its other values prove it.
+- name: Require the secret store's /pbs path in the environment
+  ansible.builtin.assert:
+    that: lookup('ansible.builtin.env', 'PBS_ROOT_PASSWORD') | length > 0
+    fail_msg: >-
+      Run under the secret store's /pbs path (scripts/secrets.py run /pbs [/authentik] -- make pbs-configure …): without
+      it every client token would look lost and be replaced
+    quiet: true
+
+# Where new token secrets land before `make pbs-configure` stores them. Checked before anything is generated: a
+# secret PBS shows once must have somewhere to go, and a file left by an earlier run is stored first, never overwritten.
+- name: Check where new token secrets will be written (workstation, .local only)
+  ansible.builtin.stat:
+    path: "{{ pbs_new_secrets_file }}"
+  register: pbs_new_secrets
+  delegate_to: localhost
+  become: false
+
+- name: Refuse to overwrite token secrets an earlier run left unstored
+  ansible.builtin.assert:
+    that: not pbs_new_secrets.stat.exists or pbs_new_secrets.stat.size == 0
+    fail_msg: >-
+      {{ pbs_new_secrets_file }} holds secrets of an earlier run: store them first
+      (scripts/secrets.py set /pbs < {{ pbs_new_secrets_file }}), then remove the file
+    quiet: true
+
+- name: Create the directory of new token secrets
+  ansible.builtin.file:
+    path: "{{ pbs_new_secrets_file | dirname }}"
+    state: directory
+    mode: "0700"
+  delegate_to: localhost
+  become: false
+  check_mode: false
+
 - name: Describe the identities
   ansible.builtin.set_fact:
     pbs_identities: "{{ lookup('ansible.builtin.template', 'identities.yml.j2') | from_yaml }}"
   vars:
     pbs_exporter_token_lost: "{{ not pbs_exporter_env.stat.exists }}"
+
+- name: Say which token secrets the store lacks (their tokens are generated or replaced)
+  ansible.builtin.debug:
+    msg: "No secret in the store for {{ item.userid }}!{{ item.name }} ({{ item.store_as }}): the token is generated or replaced"
+  loop: "{{ pbs_identities.tokens | rejectattr('stored') | list }}"
+  loop_control:
+    label: "{{ item.userid }}!{{ item.name }}"
+
+# Sign-in through Authentik is optional for the server: without its client secret (store path /authentik, which may
+# be what is being recovered) the realm is left as it is, and root@pam with its password and SSH stay the way in.
+- name: Warn that the sign-in realm is left alone without its client secret
+  ansible.builtin.debug:
+    msg: >-
+      SSO_PBS_CLIENT_SECRET is not set: the OpenID realm {{ pbs_oidc.realm }} is neither created nor changed. Sign in
+      as root@pam; run again under /authentik once the store is back.
+  when: pbs_oidc_client_key | length == 0
 
 - name: Describe the configuration
   ansible.builtin.set_fact:
@@ -189,8 +218,7 @@
           keep-last: 1
       verify_jobs:
         - "{{ {'id': pbs_datastore ~ '-verify', 'store': pbs_datastore} | combine(pbs_verify) }}"
-      openid:
-        - "{{ pbs_oidc | combine({'rotate-client-key': pbs_oidc_rotate_client_key}) }}"
+      openid: "{{ [pbs_oidc | combine({'rotate-client-key': pbs_oidc_rotate_client_key})] if pbs_oidc_client_key | length > 0 else [] }}"
       webhooks:
         - name: alertmanager
           url: "{{ pbs_alertmanager_url }}"
@@ -204,6 +232,8 @@
           match-severity: [error]
           comment: Failed jobs to Alertmanager
 
+# The helper always answers JSON with the secrets it generated, failed or not: they are written below before the
+# run fails, so a token PBS shows once is never lost to a later error.
 - name: Make the configuration match
   ansible.builtin.command: /usr/local/sbin/pbs-apply
   args:
@@ -211,27 +241,40 @@
   environment:
     PBS_OIDC_CLIENT_KEY: "{{ pbs_oidc_client_key }}"
   register: pbs_applied
-  changed_when: (pbs_applied.stdout | from_json).changed
-  failed_when: pbs_applied.rc != 0
+  changed_when: false
+  failed_when: false
   check_mode: false  # the helper itself honours check mode ("check" in its description)
   no_log: true
 
-- name: Show what changed (never a secret)
-  ansible.builtin.debug:
-    msg: "{{ (pbs_applied.stdout | from_json).actions if pbs_applied.rc == 0 else (pbs_applied.stdout | from_json).msg }}"
+- name: Read the helper's answer
+  ansible.builtin.set_fact:
+    pbs_answer: >-
+      {{ pbs_applied.stdout | from_json if (pbs_applied.stdout | default('') | trim).startswith('{')
+         else {'failed': true, 'msg': 'no answer from the helper (rc ' ~ pbs_applied.rc ~ ')', 'actions': [], 'secrets': {}} }}
+  no_log: true
 
 - name: Write the new client token secrets for the secret store (workstation, .local only)
   ansible.builtin.copy:
     dest: "{{ pbs_new_secrets_file }}"
     content: |
-      {% for name, value in (pbs_applied.stdout | from_json).secrets.items() if name != 'PBS_EXPORTER_TOKEN' %}
+      {% for name, value in pbs_answer.secrets.items() if name != 'PBS_EXPORTER_TOKEN' %}
       {{ name }}={{ value }}
       {% endfor %}
     mode: "0600"
   delegate_to: localhost
   become: false
-  when: (pbs_applied.stdout | from_json).secrets | dict2items | rejectattr('key', 'equalto', 'PBS_EXPORTER_TOKEN') | list | length > 0
+  when: pbs_answer.secrets | dict2items | rejectattr('key', 'equalto', 'PBS_EXPORTER_TOKEN') | list | length > 0
   no_log: true
+
+- name: Show what changed (never a secret)
+  ansible.builtin.debug:
+    msg: "{{ pbs_answer.actions }}"
+  changed_when: pbs_answer.changed | default(false)
+
+- name: Stop when the configuration could not be made to match
+  ansible.builtin.fail:
+    msg: "{{ pbs_answer.msg }} (new client token secrets, if any, are in {{ pbs_new_secrets_file }})"
+  when: pbs_answer.failed | default(false)
 
 # ── Exporter: a plain binary under its own user, its token in a file only it reads.
 - name: Create the exporter's user
@@ -275,12 +318,12 @@
       PBS_INSECURE=true
       PBS_USERNAME={{ pbs_metrics_user }}
       PBS_API_TOKEN_NAME={{ pbs_metrics_token }}
-      PBS_API_TOKEN={{ (pbs_applied.stdout | from_json).secrets.PBS_EXPORTER_TOKEN }}
+      PBS_API_TOKEN={{ pbs_answer.secrets.PBS_EXPORTER_TOKEN }}
       PBS_LISTEN_ADDRESS=:{{ pbs_exporter_port }}
     owner: root
     group: pbs-exporter
     mode: "0640"
-  when: "'PBS_EXPORTER_TOKEN' in (pbs_applied.stdout | from_json).secrets"
+  when: "'PBS_EXPORTER_TOKEN' in pbs_answer.secrets"
   no_log: true
   notify: Restart the exporter
 

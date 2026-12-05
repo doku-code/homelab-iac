@@ -4,10 +4,12 @@ by Ansible as root; the description arrives as JSON on standard input, the answe
 
 Objects: datastores, prune and verify jobs, users, API tokens, ACL entries, the OpenID Connect realm, webhook
 notification targets and matchers. Each is created when missing and updated when a managed key differs; nothing is
-ever removed, except a token whose secret was lost (`regenerate`, the metrics token only) which is replaced. A token's
-secret is returned once, under `secrets`, and never printed otherwise. With "check": true nothing is changed and the
-actions are listed. Everything goes through proxmox-backup-manager (no file is edited behind its back).
-Secret inputs come from the environment only: PBS_OIDC_CLIENT_KEY.
+ever removed, except a token whose secret the caller's store does not hold (`stored: false`, said explicitly for every
+token), which is replaced. A token's secret is returned once, under `secrets`, and never printed otherwise.
+Tokens come last, then the rights of the tokens: whatever fails before them generates no secret, and a failure after a
+token was generated still returns its secret (the answer carries `secrets` whether it failed or not).
+With "check": true nothing is changed and the actions are listed. Everything goes through proxmox-backup-manager
+(no file is edited behind its back). Secret inputs come from the environment only: PBS_OIDC_CLIENT_KEY.
 """
 import base64
 import json
@@ -83,7 +85,7 @@ class Server:
         if self.check:
             return None
         out = self.run(argv)
-        return json.loads(out) if secret_out else None
+        return out if secret_out else None
 
     # ── datastores and jobs ─────────────────────────────────────────────
     def datastores(self, wanted):
@@ -148,17 +150,36 @@ class Server:
         for token in wanted:
             userid, name = token["userid"], token["name"]
             tokenid = f"{userid}!{name}"
+            if not isinstance(token.get("stored"), bool) or not token.get("store_as"):
+                raise Failure(f"token {tokenid}: the caller must say where its secret goes (store_as) and whether the "
+                              "store holds it (stored: true or false)")
             # A user that does not exist yet (check mode) has no token to list.
             exists = userid in users and any(t.get("tokenid") == tokenid for t in self.read("user", "list-tokens", userid))
-            if exists and not token.get("regenerate"):
+            if exists and token["stored"]:
                 continue
             if exists:
-                self.change(f"delete token {tokenid} (its secret is lost; replaced)", [PBM, "user", "delete-token", userid, name])
+                # PBS shows a token's secret only when it is generated: the store's copy is the only one. Without it,
+                # the token is useless; a new secret replaces it (its rights are granted again below).
+                self.change(f"delete token {tokenid} (the secret store holds no secret for it; replaced)",
+                            [PBM, "user", "delete-token", userid, name])
             answer = self.change(f"generate token {tokenid}",
                                  [PBM, "user", "generate-token", userid, name, "--comment", token.get("comment", ""),
                                   "--output-format", "json"], secret_out=True)
             if answer is not None:
-                self.secrets[token["secret"]] = answer["value"]
+                self.keep_secret(tokenid, token["store_as"], answer)
+
+    def keep_secret(self, tokenid, name, output):
+        """The secret from generate-token's answer. An answer of another shape is kept whole (under <name>_UNPARSED,
+        for the store) before the run fails: PBS never shows that secret again."""
+        try:
+            value = json.loads(output).get("value")
+        except (ValueError, AttributeError):
+            value = None
+        if not value:
+            self.secrets[f"{name}_UNPARSED"] = output.strip()
+            raise Failure(f"generate-token {tokenid}: the answer has no 'value'; kept whole as {name}_UNPARSED for the "
+                          "secret store: take the secret from it by hand")
+        self.secrets[name] = value
 
     def acls(self, wanted):
         live = {(a["path"], a["roleid"], a["ugid"]) for a in self.read("acl", "list")}
@@ -220,26 +241,38 @@ class Server:
 
     def apply(self, description):
         self.check = bool(description.get("check"))
+        acls = description.get("acls", [])
         self.datastores(description.get("datastores", []))
         self.jobs("prune-job", description.get("prune_jobs", []))
         self.jobs("verify-job", description.get("verify_jobs", []))
         self.users(description.get("users", []))
-        self.tokens(description.get("tokens", []))
-        self.acls(description.get("acls", []))
+        self.acls([a for a in acls if "!" not in a["auth_id"]])
         self.openid(description.get("openid", []))
         self.webhooks(description.get("webhooks", []))
         self.matchers(description.get("matchers", []))
-        return {"changed": bool(self.actions) and not self.check, "actions": self.actions, "secrets": self.secrets}
+        # Last: what generates a secret, then what needs the token to exist (its rights).
+        self.tokens(description.get("tokens", []))
+        self.acls([a for a in acls if "!" in a["auth_id"]])
+        return self.answer()
+
+    def answer(self, error=None):
+        answer = {"changed": bool(self.actions) and not self.check, "actions": self.actions, "secrets": self.secrets}
+        if error is not None:
+            answer.update(failed=True, msg=error)
+        return answer
 
 
 def main():
+    server = Server()
     try:
-        answer = Server().apply(json.load(sys.stdin))
+        description = json.load(sys.stdin)
+        answer = server.apply(description)
     except Failure as error:
-        print(json.dumps({"failed": True, "msg": str(error)}))
-        return 1
+        answer = server.answer(str(error))
+    except Exception as error:  # noqa: BLE001 - an unexpected answer of the CLI must not lose a generated secret
+        answer = server.answer(f"{type(error).__name__}: {error}")
     print(json.dumps(answer))
-    return 0
+    return 1 if answer.get("failed") else 0
 
 
 if __name__ == "__main__":

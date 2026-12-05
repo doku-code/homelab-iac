@@ -3,20 +3,26 @@
 
   plan     compare the cluster with the file; exit 2 when something would change
   apply    register the storage, create or update the jobs and the failure notification (PBS_PROXMOX_APPROVED=yes;
-           PBS_DOKU_LAB_TOKEN_SECRET in the environment, store path /pbs, only when the storage is created)
+           PBS_DOKU_LAB_TOKEN_SECRET in the environment, store path /pbs, whenever a storage is created or updated)
+
+PBS_PROXMOX_SET_PASSWORD=yes writes the token secret to both storages even when nothing else differs: after
+`make pbs-configure` replaced the token (its secret was lost), the cluster's copy is stale and no plan can see it.
 
 Runs as root over SSH on pve-management (PBS_PROXMOX_HOST, default 192.168.0.10), the way `make proxmox-sso` does:
 no Proxmox API token gets the rights this needs (decision in docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md). The server's
-fingerprint is read from the server itself over SSH (its host key pinned) and must equal the certificate it presents
-on port 8007; only then is it written to the storage. The token secret travels on standard input, never on a command
-line of this workstation. Never removes a storage, a job or a notification object; a job of the cluster that is not
-in the file is reported and left alone.
+fingerprint is read from the server itself over SSH (its host key pinned; `proxmox-backup-manager cert info`, or
+openssl on /etc/proxmox-backup/proxy.pem when that has no JSON form) and must equal the certificate it presents on
+port 8007; only then is it written to the storage. The token secret travels from this workstation on standard input,
+never on its command lines; on pve-management it is an argument of pvesm (root-only host, no other way in). An
+existing storage that names another server, datastore or user is refused, never repointed. Never removes a storage,
+a job or a notification object; a job of the cluster that is not in the file is reported and left alone.
 """
 import argparse
 import base64
 import hashlib
 import json
 import os
+import re
 import shlex
 import ssl
 import subprocess
@@ -30,6 +36,9 @@ PBS_HOST = yaml.safe_load((ROOT / "services/pbs/pbs.yaml").read_text())["address
 JOBS = ROOT / "services/pbs/backup-jobs.yaml"
 BODY = ROOT / "ansible/roles/pbs/files/alertmanager-body.json"
 NODES = {"192.168.0.10", "192.168.0.11", "192.168.0.12", "192.168.0.14", "192.168.0.16"}
+FINGERPRINT = re.compile(r"\b(?:[0-9A-Fa-f]{2}:){31}[0-9A-Fa-f]{2}\b")
+# The storage's identity: what it points at. A difference there is another storage, not a drift to correct.
+IDENTITY = ("server", "datastore", "username")
 
 
 class Failure(Exception):
@@ -77,16 +86,30 @@ def same(wanted, live):
 
 
 class Cluster:
-    def __init__(self, host, pbs_host, runner=ssh, fingerprint=tls_fingerprint):
+    def __init__(self, host, pbs_host, runner=ssh, fingerprint=tls_fingerprint, set_password=False):
         self.host, self.pbs_host, self.run, self.fingerprint = host, pbs_host, runner, fingerprint
-        self.changes, self.lines = [], []
+        self.changes, self.lines, self.set_password = [], [], set_password
 
     def get(self, path):
         return json.loads(self.run(self.host, ["pvesh", "get", path, "--output-format", "json"]) or "[]")
 
+    def certificate_fingerprint(self):
+        """The server's own certificate fingerprint, read on the server: the CLI's JSON when it has one, else openssl."""
+        try:
+            info = json.loads(self.run(self.pbs_host, ["proxmox-backup-manager", "cert", "info", "--output-format", "json"]))
+            found = FINGERPRINT.search(str(info.get("fingerprint", ""))) if isinstance(info, dict) else None
+            if found:
+                return found.group(0)
+        except (Failure, ValueError):
+            pass
+        text = self.run(self.pbs_host, ["openssl", "x509", "-in", "/etc/proxmox-backup/proxy.pem", "-noout", "-fingerprint", "-sha256"])
+        found = FINGERPRINT.search(text)  # "sha256 Fingerprint=AA:BB:…" (OpenSSL 3) or "SHA256 Fingerprint=…"
+        if not found:
+            raise Failure(f"no SHA-256 fingerprint in the answer of openssl on {self.pbs_host}")
+        return found.group(0)
+
     def server_fingerprint(self):
-        info = json.loads(self.run(self.pbs_host, ["proxmox-backup-manager", "cert", "info", "--output-format", "json"]))
-        over_ssh = info["fingerprint"].lower()
+        over_ssh = self.certificate_fingerprint().lower()
         presented = self.fingerprint(self.pbs_host).lower()
         if over_ssh != presented:
             raise Failure(f"the certificate on {self.pbs_host}:8007 ({presented}) is not the server's own ({over_ssh}); refused")
@@ -106,10 +129,18 @@ class Cluster:
                 continue
             if storages[sid].get("type") != "pbs":
                 raise Failure(f"storage {sid} exists and is not a Proxmox Backup Server storage; refused")
+            elsewhere = {key: storages[sid].get(key) for key in IDENTITY if storages[sid].get(key) != wanted[key]}
+            if elsewhere:
+                raise Failure(f"storage {sid} exists and points elsewhere ({', '.join(f'{k} {v!r}' for k, v in sorted(elsewhere.items()))}); "
+                              "refused: rename or remove it on the cluster first")
             changed = same(wanted, storages[sid])
-            self.lines.append(f"storage {sid}: " + (f"to update {', '.join(sorted(changed))}" if changed else "no change"))
-            if changed:
+            if changed or self.set_password:
+                # The password cannot be read back: every update writes it, so a rebuilt server's new token gets in.
                 self.changes.append(("storage-update", sid, changed))
+                what = [f"to update {', '.join(sorted(changed))}"] if changed else []
+                self.lines.append(f"storage {sid}: " + ", ".join(what + ["token secret to write"]))
+            else:
+                self.lines.append(f"storage {sid}: no change")
         live_jobs = {j["id"]: j for j in self.get("/cluster/backup")}
         for job in document["jobs"]:
             wanted = job_options(job, storage["id"])
@@ -141,14 +172,15 @@ class Cluster:
     def apply(self, secret):
         def flags(options):
             return [part for key, value in options.items() for part in (f"--{key}", str(value))]
+        if any(kind.startswith("storage-") for kind, _, _ in self.changes) and not secret:
+            raise Failure("PBS_DOKU_LAB_TOKEN_SECRET is not set (store path /pbs; make pbs-configure writes it): a storage "
+                          "is created or updated only together with its token secret")
         for kind, name, options in self.changes:
-            if kind == "storage-create":
-                if not secret:
-                    raise Failure("PBS_DOKU_LAB_TOKEN_SECRET is not set (store path /pbs; make pbs-configure writes it)")
-                command = shlex.join(["pvesm", "add", "pbs", name, *flags(options)]) + ' --password "$secret"'
+            if kind in ("storage-create", "storage-update"):
+                # The secret is read from standard input by the remote shell; it never is an argument on this side.
+                verb = ["pvesm", "add", "pbs", name] if kind == "storage-create" else ["pvesm", "set", name]
+                command = shlex.join([*verb, *flags(options)]) + ' --password "$secret"'
                 self.run(self.host, f"set -eu; IFS= read -r secret; {command}", stdin=secret + "\n")
-            elif kind == "storage-update":
-                self.run(self.host, ["pvesm", "set", name, *flags(options)])
             elif kind == "job-create":
                 self.run(self.host, ["pvesh", "create", "/cluster/backup", "--id", name, *flags(options)])
             elif kind == "job-update":
@@ -173,7 +205,7 @@ def main(argv=None):
         return 1
     try:
         document = load()
-        cluster = Cluster(host, document["storage"]["server"])
+        cluster = Cluster(host, document["storage"]["server"], set_password=os.environ.get("PBS_PROXMOX_SET_PASSWORD") == "yes")
         changes = cluster.plan(document)
         print("\n".join(cluster.lines))
         if args.command == "plan":
