@@ -45,6 +45,8 @@
 - name: Simulate the installation
   ansible.builtin.command:
     argv: [apt-get, -s, install, --no-install-recommends, "pgbackrest={{ pgbackrest_version }}"]
+  environment:
+    LC_ALL: C # the checks below read apt's English lines ("Inst …", "is already the newest version")
   register: pgbackrest_simulation
   changed_when: false
   check_mode: false

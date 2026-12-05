@@ -936,7 +936,7 @@ def ansible_eval(cases, hosts="localhost", host_vars=None):
         (base / "inventory.json").write_text(json.dumps(inventory))
         (base / "eval.yml").write_text(yaml.safe_dump([{"hosts": hosts, "gather_facts": False, "tasks": tasks}]))
         result = subprocess.run([str(ROOT / ".venv/bin/ansible-playbook"), "-i", str(base / "inventory.json"), str(base / "eval.yml")],
-                                capture_output=True, text=True, env={**os.environ, "ANSIBLE_NOCOLOR": "1"})
+                                capture_output=True, text=True, env=ansible_env(base), cwd=base)
         assert result.returncode == 0, result.stdout[-3000:] + result.stderr[-2000:]
         found = {}
         for item in base.glob("*-*.json"):
@@ -962,6 +962,7 @@ def test_package_simulation():
     argv = by_name["Simulate the installation"]["ansible.builtin.command"]["argv"]
     assert argv[:3] == ["apt-get", "-s", "install"] and argv[-1] == "pgbackrest={{ pgbackrest_version }}"
     assert by_name["Simulate the installation"]["check_mode"] is False
+    assert by_name["Simulate the installation"]["environment"] == {"LC_ALL": "C"}, "the checks read apt's English lines"
     side_effects = by_name[names[refuse]]["vars"]["pgbackrest_side_effects"]
     clean = ["Reading package lists...", "The following NEW packages will be installed:", "  pgbackrest",
              "Inst libssh2-1t64 (1.11.1-1 Debian:13.8/stable [amd64])", "Inst pgbackrest (2.60.1-1.pgdg13+1 apt.postgresql.org [amd64])",
@@ -1090,6 +1091,12 @@ def test_restart_pending():
     assert "'switchover', pg_scope, '--leader', pg_old_leader, '--candidate', pg_candidate, '--force'" in text
     assert last["vars"]["pg_max_lag"] == load_yaml("ansible/roles/patroni_postgresql/defaults/main.yml")["patroni_dcs"]["maximum_lag_on_failover"]
 
+    # The scenarios' ansible-playbook sees none of the caller's Ansible settings and runs the linear strategy.
+    caller = {"ANSIBLE_STRATEGY": "free", "ANSIBLE_FORKS": "9", "POSTGRESQL_PRIMARY_IN_PLACE": "yes"}
+    with tempfile.TemporaryDirectory() as directory, mock.patch.dict(os.environ, caller):
+        env = ansible_env(Path(directory))
+        assert env["ANSIBLE_STRATEGY"] == "linear" and "ANSIBLE_FORKS" not in env and "POSTGRESQL_PRIMARY_IN_PLACE" not in env
+        assert Path(env["ANSIBLE_CONFIG"]).read_text() == "[defaults]\n"
     # End to end through ansible-playbook, /cluster and patronictl replaced by stand-ins over a scripted cluster.
     def cluster(**changes):
         members = [member("pg-01", "leader", "running", pending=True), member("pg-02", pending=True), member("pg-03", pending=True)]
@@ -1272,6 +1279,15 @@ module.exit_json(changed=True, rc=0, stdout=stdout, stdout_lines=stdout.splitlin
 """
 
 
+def ansible_env(base, **values):
+    """The environment for an ansible-playbook a test starts in the directory base: the caller's ANSIBLE_* and
+    POSTGRESQL_* removed (a strategy, callback or forks setting would change what the scenarios see), an empty
+    ansible.cfg of its own (none of the repository, the user or /etc), the linear strategy named, colour off."""
+    (base / "ansible.cfg").write_text("[defaults]\n")
+    clean = {k: v for k, v in os.environ.items() if not k.startswith(("ANSIBLE_", "POSTGRESQL_"))}
+    return {**clean, "ANSIBLE_CONFIG": str(base / "ansible.cfg"), "ANSIBLE_STRATEGY": "linear", "ANSIBLE_NOCOLOR": "1", **values}
+
+
 def restart_play(cluster, switchover="ok", in_place=False, **extra):
     """restart-postgresql-pending.yml run by ansible-playbook against three local hosts, with /cluster (and /primary,
     /replica) and patronictl replaced by stand-ins over one scripted cluster: (exit code, output, final state)."""
@@ -1289,7 +1305,9 @@ def restart_play(cluster, switchover="ok", in_place=False, **extra):
             if "delay" in task:
                 task["delay"] = 0
     for play in plays:
+        assert "strategy" not in play, "the scenarios assume the default, linear strategy"
         play["become"] = False
+        play["strategy"] = "linear"
         stand_in(play["tasks"])
     with tempfile.TemporaryDirectory() as directory:
         base = Path(directory)
@@ -1303,11 +1321,10 @@ def restart_play(cluster, switchover="ok", in_place=False, **extra):
         state_path = base / "state.json"
         state_path.write_text(json.dumps({"cluster": cluster, "calls": [], "switchover": switchover, "after_restart": AFTER_RESTART,
                                           "after_switchover": AFTER_SWITCHOVER, **extra}))
-        env = {**os.environ, "ANSIBLE_LIBRARY": str(base / "library"), "STANDIN_STATE": str(state_path),
-               "POSTGRESQL_RESTART_APPROVED": "yes", "ANSIBLE_FORKS": "1", "ANSIBLE_NOCOLOR": "1",
-               "POSTGRESQL_PRIMARY_IN_PLACE": "yes" if in_place else ""}
+        env = ansible_env(base, ANSIBLE_LIBRARY=str(base / "library"), STANDIN_STATE=str(state_path), POSTGRESQL_RESTART_APPROVED="yes",
+                          ANSIBLE_FORKS="1", POSTGRESQL_PRIMARY_IN_PLACE="yes" if in_place else "")
         result = subprocess.run([str(ROOT / ".venv/bin/ansible-playbook"), "-i", str(base / "inventory.json"), str(base / "play.yml")],
-                                capture_output=True, text=True, env=env)
+                                capture_output=True, text=True, env=env, cwd=base)
         return result.returncode, result.stdout + result.stderr, json.loads(state_path.read_text())
 
 
