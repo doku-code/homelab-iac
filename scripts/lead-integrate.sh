@@ -165,7 +165,14 @@ neutralize() {  # neutralize <git dir option...>: override every driver that git
     neutralized[$key]=1
     neutral+=("$key" "$value")
   done < <(git "$@" config -z --get-regexp '^(filter\..*\.(clean|smudge|process|required)|diff\..*\.(textconv|command)|merge\..*\.driver)$' || true)
-  if [[ -z ${neutralized[core.attributesfile]:-} ]]; then neutralized[core.attributesfile]=1; neutral+=(core.attributesFile /dev/null); fi
+  if [[ -z ${neutralized[core.attributesfile]:-} ]]; then
+    neutralized[core.attributesfile]=1
+    # And how a diff prints, for every diff whose output this script parses (each also pins these on its command
+    # line): no colour (an escape before "diff --git" or "+" hides the line from the parser), no rename or copy
+    # detection (a line copied into a new file would not show as added), the a/ and b/ prefixes.
+    neutral+=(core.attributesFile /dev/null color.ui never color.diff never diff.renames false diff.noprefix false
+              diff.mnemonicPrefix false diff.relative false)
+  fi
   config_count=${GIT_CONFIG_COUNT:-0}
   [[ $config_count =~ ^[0-9]{1,4}$ ]] || die "GIT_CONFIG_COUNT='$(clean <<<"$config_count")' is not a count"
   for ((i = 0; i < ${#neutral[@]}; i += 2)); do
@@ -354,7 +361,7 @@ git cat-file blob "$merge:harness.yaml" > "$private/candidate-harness.yaml" 2>/d
 
 # Does the candidate touch the gate?
 install_hooks_target() { git cat-file blob "$1:Makefile" 2>/dev/null | sed -n '/^install-hooks:/,/^$/p'; }
-changed=$(git -C "$wt" diff --name-only "$base" HEAD -- "${gate_paths[@]}" | clean | tr '\n' ' ')
+changed=$(git -C "$wt" diff --no-renames --no-color --name-only "$base" HEAD -- "${gate_paths[@]}" | clean | tr '\n' ' ')
 changed=${changed% }
 [[ $(install_hooks_target "$base") == "$(install_hooks_target "$merge")" ]] \
   || changed+=${changed:+ }"Makefile(install-hooks)"
@@ -386,7 +393,7 @@ done
 # of .gitleaksignore is the exception, reviewed by fingerprint, and not a gate change; any other change of it still is.
 if [[ ${#scan_exceptions[@]} -gt 0 ]]; then
   ignore_diff() { git "${nohooks[@]}" -c diff.external= -c core.attributesFile=/dev/null diff --no-ext-diff --no-textconv \
-                    --no-renames --no-color "$@" "$base" "$merge" -- .gitleaksignore; }
+                    --no-renames --no-color --src-prefix=a/ --dst-prefix=b/ "$@" "$base" "$merge" -- .gitleaksignore; }
   raw=$(ignore_diff --raw)
   [[ $raw =~ ^:(100644|000000)\ 100644\ [0-9a-f]+\ [0-9a-f]+\ [AM]$'\t'\.gitleaksignore$ ]] \
     || die "refused: --accept-scan-exception needs the candidate to change .gitleaksignore as a regular file, content only ($(clean <<<"${raw:-no change}")); main unchanged, nothing pushed"
@@ -441,7 +448,8 @@ fi
 # otherwise print "Binary files differ"), and a "+++ " line counts as a file header only before the file's first hunk
 # (an added line "++ x" shows as "+++ x" inside one).
 added_in() {  # added_in <word>
-  git -C "$wt" "${nohooks[@]}" -c diff.external= diff --no-ext-diff --no-textconv --text -U0 "$base" HEAD \
+  git -C "$wt" "${nohooks[@]}" -c diff.external= diff --no-ext-diff --no-textconv --text --no-color --no-renames \
+      --src-prefix=a/ --dst-prefix=b/ -U0 "$base" HEAD \
     | LC_ALL=C awk -v word="$1" '/^diff --git / { header = 1; next }
                                  header && /^\+\+\+ / { file = substr($0, 5); sub(/^b\//, "", file); next }
                                  /^@@/ { header = 0; next }
@@ -468,8 +476,8 @@ attributes=()
 mapfile -d '' -t attributes < <(git -C "$wt" diff --no-renames --name-only -z "$base" HEAD -- ':(glob)**/.gitattributes')
 if [[ ${#attributes[@]} -gt 0 ]]; then
   echo "lead-integrate: !!! the candidate changes .gitattributes:"
-  git -C "$wt" "${nohooks[@]}" -c diff.external= diff --no-ext-diff --no-textconv --text --no-renames --no-color -U0 \
-      "$base" HEAD -- ':(glob)**/.gitattributes' \
+  git -C "$wt" "${nohooks[@]}" -c diff.external= diff --no-ext-diff --no-textconv --text --no-renames --no-color \
+      --src-prefix=a/ --dst-prefix=b/ -U0 "$base" HEAD -- ':(glob)**/.gitattributes' \
     | LC_ALL=C awk '/^diff --git / { header = 1; next } /^@@/ { header = 0; next } !header && /^[-+]/' \
     | clean | cut -c1-300 | sed 's/^/  /'
   changed+=${changed:+ }".gitattributes($(printf '%s ' "${attributes[@]}" | clean | sed 's/ $//'))"

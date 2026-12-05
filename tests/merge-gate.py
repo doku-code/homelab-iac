@@ -2548,6 +2548,33 @@ def check_integration_binary_tripwires(tmp: Path):
     assert git(lead, env, "--git-dir", str(origin), "rev-parse", "main") == start
 
 
+def check_integration_tripwires_diff_config(tmp: Path):
+    """The tripwires parse a diff of their own shape whatever the lead's config says: with color.ui=always,
+    diff.renames=copies, diff.noprefix and diff.mnemonicPrefix in the global config, each case is still a gate change,
+    and so is a line copied with its whole file (copy detection would show no added line)."""
+    attributes = "hidden.txt -diff\nbinary.txt binary\nloop.txt -diff\n"
+    allowed = "token = abc  # gitleaks:allow\nmore\n"
+    env, origin, lead = setup_integration(tmp, fake_gate_files("main") | {".gitattributes": attributes, "allowed.txt": allowed})
+    for key, value in (("color.ui", "always"), ("color.diff", "always"), ("diff.renames", "copies"),
+                       ("diff.noprefix", "true"), ("diff.mnemonicPrefix", "true")):
+        git(lead, env, "config", "--global", key, value)
+    start = git(lead, env, "--git-dir", str(origin), "rev-parse", "main")
+    for name, files, shown in (
+            ("task/allow-nodiff", {"hidden.txt": "token = abc  # gitleaks:allow\n"}, "gitleaks:allow in: hidden.txt"),
+            ("task/allow-binary", {"binary.txt": "token = abc  # gitleaks:allow\n"}, "gitleaks:allow in: binary.txt"),
+            ("task/loop-nodiff", {"loop.txt": "MERGE_GATE_NO_LOOPBACK=1\n"}, "MERGE_GATE_NO_LOOPBACK in: loop.txt"),
+            ("task/allow-plusplus", {"plus.txt": "one\n++ token = abc  # gitleaks:allow\n"}, "gitleaks:allow in: plus.txt"),
+            ("task/allow-copied", {"copy.txt": allowed, "allowed.txt": allowed + "changed\n"}, "gitleaks:allow in: copy.txt")):
+        worker_branch(lead, env, name, files)
+        rc, out = integrate(lead, env, name)
+        assert rc != 0 and f"!!! the candidate adds {shown}" in out, (name, out)
+        assert "refused: the candidate touches the gate" in out, (name, out)
+        drop_worktrees(lead, env)
+    assert git(lead, env, "--git-dir", str(origin), "rev-parse", "main") == start
+    # The copy is what copy detection sees, under this config (the test's premise).
+    assert "copy from allowed.txt" in git(lead, env, "diff", "--no-color", "origin/main", "task/allow-copied")
+
+
 def check_gate_attribute_reads(tmp: Path):
     """merge-gate.sh's own plan reads the workflows as their blobs say, not from the checkout (ident) or through git
     archive (export-subst): the step runs the blob's text, and main's copy compares equal to the candidate's."""
@@ -2775,7 +2802,7 @@ def main():
     drop_root()
     check_real_workflows()
     check_role()
-    for check in (check_parser, check_tools, check_gate, check_integration, check_integration_bootstrap, check_integration_self_rewrite, check_integration_gate_account, check_integration_drivers, check_integration_attribute_reads, check_gate_attribute_reads, check_integration_binary_tripwires, check_integration_worktree_config, check_integration_env_overrides, check_clean_nested_c1, check_integration_unicode_fingerprint,
+    for check in (check_parser, check_tools, check_gate, check_integration, check_integration_bootstrap, check_integration_self_rewrite, check_integration_gate_account, check_integration_drivers, check_integration_attribute_reads, check_gate_attribute_reads, check_integration_binary_tripwires, check_integration_tripwires_diff_config, check_integration_worktree_config, check_integration_env_overrides, check_clean_nested_c1, check_integration_unicode_fingerprint,
                   check_weakened_gate, check_tool_verification, check_hook):
         with tempfile.TemporaryDirectory(prefix="merge-gate-test.") as tmp:
             check(Path(tmp))
