@@ -57,7 +57,8 @@
 
 # ── The datastore disk: formatted only when it carries nothing, mounted by UUID.
 # Before anything looks at a disk: the files name exactly one datastore disk, with a serial udev keeps as is (1 to 20
-# characters of A-Z a-z 0-9 . _ -: scripts/truenas-vms.py SERIAL_PATTERN), and its zvol with a size in bytes or KiB to TiB.
+# characters of A-Z a-z 0-9 . _ -: scripts/truenas-vms.py SERIAL_PATTERN), and its zvol with a size scripts/truenas-storage.py
+# reads the same way.
 - name: Refuse a datastore disk the files do not identify
   ansible.builtin.assert:
     that:
@@ -66,7 +67,8 @@
       - pbs_datastore_serial is not search('-part[0-9]+$')
       - pbs_vm.devices | selectattr('dtype', 'equalto', 'DISK') | map(attribute='serial', default='') | select('equalto', pbs_datastore_serial) | list | length == 1
       - pbs_datastore_zvols | length == 1
-      - pbs_datastore_volsize is match('^[0-9]+([KMGT]iB)?$')
+      - pbs_datastore_volsize is match(pbs_datastore_size_pattern, ignorecase=True)
+      - pbs_datastore_bytes | int > 0
     fail_msg: >-
       services/truenas/vms/pbs.yaml must name one DISK with attach: after-install and a serial of 1 to 20 characters of
       A-Z a-z 0-9 . _ -, no other disk's and not ending in -part<N>, and services/truenas/storage.yaml its zvol with a

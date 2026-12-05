@@ -17,7 +17,14 @@ pbs_datastore_serial: "{{ (pbs_datastore_devices | first | default({})).get('ser
 pbs_datastore_disk: "/dev/disk/by-id/virtio-{{ pbs_datastore_serial }}"
 pbs_datastore_zvols: "{{ pbs_storage.datasets | selectattr('name', 'equalto', (pbs_datastore_devices | first | default({})).get('path', '') | regex_replace('^/dev/zvol/', '')) | list }}"
 pbs_datastore_volsize: "{{ (pbs_datastore_zvols | first | default({})).get('volsize', '') | string }}"
-pbs_datastore_bytes: "{{ (pbs_datastore_volsize | regex_replace('[KMGT]iB$', '') | int) * {'': 1, 'KiB': 1024, 'MiB': 1048576, 'GiB': 1073741824, 'TiB': 1099511627776}[pbs_datastore_volsize | regex_replace('^[0-9]+', '')] }}"
+# The zvol's volsize as scripts/truenas-storage.py size() reads it, the same expression (tests/pbs.py feeds both the
+# forms that tool accepts and compares the bytes): an integer, or digits, optional spaces, an optional K, M, G or T and
+# an optional "iB" or "B", in any case; units are binary. Anything else leaves no parts and the role refuses it.
+pbs_datastore_size_pattern: '^\s*([0-9]+)\s*([KMGT]?)(I?B)?\s*\Z'
+pbs_datastore_size_parts: >-
+  {{ pbs_datastore_volsize | regex_search(pbs_datastore_size_pattern, '\1', '\2', ignorecase=True) | default(['0', ''], true) }}
+pbs_datastore_bytes: >-
+  {{ (pbs_datastore_size_parts[0] | int) * 1024 ** (' KMGT'.index(pbs_datastore_size_parts[1] | upper or ' ')) }}
 pbs_datastore_filesystem: xfs
 pbs_datastore_label: pbs-datastore
 pbs_datastore_mount: "/mnt/datastore/{{ pbs_datastore }}"

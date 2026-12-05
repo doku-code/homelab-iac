@@ -214,9 +214,18 @@ def role_values(defaults, vm=None, volsize=None):
     env.globals["lookup"] = lambda kind, path: next(yaml.safe_dump(v) for k, v in files.items() if path.endswith("/../../" + k))
     env.filters["from_yaml"] = yaml.safe_load
     env.filters["regex_replace"] = lambda value, pattern, replacement="": re.sub(pattern, replacement, str(value))  # to_text
+
+    def regex_search(value, pattern, *groups, ignorecase=False):
+        """Ansible's regex_search with back-references: the list of those groups, None without a match."""
+        found = re.search(pattern, str(value), re.I if ignorecase else 0)
+        # Jinja alone reads the template's '\1' as chr(1); Ansible passes it on as written: both name group 1.
+        index = [ord(g) if len(g) == 1 and ord(g) < 10 else int(g.lstrip("\\")) for g in groups]
+        return None if found is None else [found.group(i) for i in index]
+    env.filters["regex_search"] = regex_search
     values = {"playbook_dir": "ansible/playbooks"}
     names = ("pbs_vm", "pbs_storage", "pbs_datastore_devices", "pbs_datastore_serial", "pbs_datastore_disk",
-             "pbs_datastore_zvols", "pbs_datastore_volsize", "pbs_datastore_bytes")
+             "pbs_datastore_zvols", "pbs_datastore_volsize", "pbs_datastore_size_pattern", "pbs_datastore_size_parts",
+             "pbs_datastore_bytes")
     for name in names:
         values[name] = env.from_string(defaults[name]).render(values)
     return values
@@ -226,7 +235,7 @@ def identifies(defaults, conditions, vm=None, volsize=None):
     """The role's "Refuse a datastore disk the files do not identify" conditions, evaluated on the derived values."""
     values = role_values(defaults, vm=vm, volsize=volsize)
     env = jinja2.Environment(undefined=jinja2.StrictUndefined)
-    env.tests["match"] = lambda value, pattern: re.match(pattern, str(value)) is not None
+    env.tests["match"] = lambda value, pattern, ignorecase=False: re.match(pattern, str(value), re.I if ignorecase else 0) is not None
     env.tests["search"] = lambda value, pattern: re.search(pattern, str(value)) is not None
     return all(env.compile_expression(condition)(**values) for condition in conditions)
 
@@ -284,8 +293,20 @@ def role():
         assert not identifies(defaults, identify, changed), serial
     changed = {**vm, "devices": [d if d is not datastore else dict(d, serial="PBS-partition") for d in vm["devices"]]}
     assert identifies(defaults, identify, changed)
-    for volsize, size in (("500GiB", 500 * 2**30), ("1TiB", 2**40), ("536870912000", 500 * 2**30), ("64MiB", 64 * 2**20)):
-        assert role_values(defaults, volsize=volsize)["pbs_datastore_bytes"] == size, volsize
+    # One parser: every form scripts/truenas-storage.py accepts gives the role the same bytes; what it refuses, the role
+    # refuses too (before any disk is looked at).
+    storage = load("truenas_storage", "scripts/truenas-storage.py")
+    for volsize in ("500GiB", "1TiB", 536870912000, "536870912000", "64MiB", "500G", "500 GiB", "500GB", "500gib",
+                    " 500 g ", "64K", "1M", "500B", "500 b"):
+        assert role_values(defaults, volsize=volsize)["pbs_datastore_bytes"] == storage.size(volsize), volsize
+        assert identifies(defaults, identify, volsize=volsize) or storage.size(volsize) == 0, volsize
+    for volsize in ("500 PiB", "500GiBs", "5.5GiB", "", "GiB", True, "-1G"):
+        try:
+            storage.size(volsize)
+            raise AssertionError(f"the storage tool accepted {volsize!r}")
+        except storage.Invalid:
+            pass
+        assert not identifies(defaults, identify, volsize=volsize), volsize
     order = [t["name"] for t in tasks]
     examine = by_name["Examine the datastore disk (system disk, size, signatures)"]
     assert order.index(examine["name"]) < order.index(mkfs["name"]) and examine["ansible.builtin.script"].startswith("datastore-disk.sh ")
