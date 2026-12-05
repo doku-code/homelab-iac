@@ -337,6 +337,8 @@ def set_serials(session, plan):
     serial, then read back (TrueNAS must have kept it)."""
     for name, updates in plan.update_devices.items():
         for device_id, attrs, device in updates:
+            # vm.device.update(id: integer, vm_device_update: {attributes: object, vm: integer, order: integer|null}),
+            # read from the live schema (core.get_methods, TrueNAS 25.10.7) on 2026-12-05: attributes alone is sent.
             session.call("vm.device.update", device_id, {"attributes": attrs})
             (kept,) = [d for vm in session.call("vm.query") if vm["name"] == name for d in vm.get("devices", [])
                        if d["id"] == device_id] or [{}]
