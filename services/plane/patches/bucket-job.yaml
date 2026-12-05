@@ -23,6 +23,12 @@ spec:
             limits: {cpu: 100m, memory: 64Mi}
       containers:
         - name: plane-minio-bucket
+          # MinIO's root account from plane-doc-store in both positions of the object-store switch (patches/minio.yaml,
+          # TASK-071); identical to what the chart renders while Plane uses MinIO.
+          envFrom:
+            - secretRef:
+                name: plane-doc-store
+                optional: false
           args:
             - -c
             - |

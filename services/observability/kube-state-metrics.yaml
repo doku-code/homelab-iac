@@ -13,6 +13,8 @@ metricAllowlist:
   - kube_statefulset_status_replicas_ready
   - kube_daemonset_status_number_unavailable
   - kube_job_status_failed
+  - kube_cronjob_status_last_successful_time
+  - kube_cronjob_spec_suspend
   - kube_node_status_condition
   - kube_persistentvolumeclaim_status_phase
 resources:

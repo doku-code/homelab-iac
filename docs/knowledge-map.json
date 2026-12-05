@@ -2698,6 +2698,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-plane",
+          "field": "related"
+        },
+        {
           "from": "TASK-072",
           "field": "related"
         },
@@ -4447,6 +4451,7 @@
         "Client settings",
         "Deployment checklist (the lead, at the workstation)",
         "Adding a consumer",
+        "S3 consumers (audit, TASK-071)",
         "Backup and recovery",
         "Monitoring",
         "Verification"
@@ -4461,6 +4466,8 @@
           "ADR-020",
           "ADR-004",
           "REF-garage-v2-admin-api",
+          "REF-plane-external-s3-garage",
+          "GUIDE-plane",
           "ARCH-data-services",
           "GUIDE-truenas-metrics-alerts-and-apps-as-files",
           "GUIDE-adding-a-service"
@@ -4479,7 +4486,12 @@
           "services/observability/infrastructure.alloy"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "GUIDE-plane",
+          "field": "related"
+        }
+      ]
     },
     {
       "id": "GUIDE-handoff",
@@ -5333,14 +5345,20 @@
         "rabbitmq",
         "valkey",
         "backup",
-        "authentik"
+        "authentik",
+        "garage",
+        "s3",
+        "object-storage"
       ],
       "applies_to": [],
       "source_paths": [
         "services/plane",
+        "services/plane/object-store.yaml",
+        "services/plane/mirror/cronjob.yaml",
+        "services/plane/mirror/verify.yaml",
+        "scripts/plane-objects.py",
+        "tests/plane-objects.py",
         "services/plane/projects.yaml",
-        "services/plane/migration.yaml",
-        "scripts/plane_web.py",
         "services/plane/broker",
         "scripts/plane-sync.py",
         "scripts/plane_api.py",
@@ -5359,7 +5377,9 @@
         "services/argocd/apps/plane.yaml",
         "ansible/vars/postgresql-apps.yml",
         "ansible/vars/dns.yml",
-        "tests/plane.py"
+        "tests/plane.py",
+        "services/plane/migration.yaml",
+        "scripts/plane_web.py"
       ],
       "last_verified": null,
       "review_after": null,
@@ -5386,6 +5406,12 @@
         "Sign-up: invitations only",
         "Deployment",
         "Backups",
+        "Object storage",
+        "How the store is selected",
+        "Migration tool",
+        "The mirror (the second copy)",
+        "Live steps (the lead, in this order)",
+        "Retiring the bundled MinIO (not prepared here)",
         "Program tasks in Plane",
         "Projects",
         "What is published",
@@ -5416,6 +5442,9 @@
         "related": [
           "TASK-055",
           "TASK-056",
+          "TASK-071",
+          "REF-plane-external-s3-garage",
+          "GUIDE-garage",
           "ADR-005",
           "ADR-011",
           "ADR-012",
@@ -5423,15 +5452,19 @@
           "ADR-017",
           "ADR-021",
           "ADR-022",
+          "ADR-023",
           "GUIDE-engineering-orchestration",
           "GUIDE-agent-worker-rules",
           "ARCH-dokulab-program"
         ],
         "source_paths": [
           "services/plane",
+          "services/plane/object-store.yaml",
+          "services/plane/mirror/cronjob.yaml",
+          "services/plane/mirror/verify.yaml",
+          "scripts/plane-objects.py",
+          "tests/plane-objects.py",
           "services/plane/projects.yaml",
-          "services/plane/migration.yaml",
-          "scripts/plane_web.py",
           "services/plane/broker",
           "scripts/plane-sync.py",
           "scripts/plane_api.py",
@@ -5450,7 +5483,9 @@
           "services/argocd/apps/plane.yaml",
           "ansible/vars/postgresql-apps.yml",
           "ansible/vars/dns.yml",
-          "tests/plane.py"
+          "tests/plane.py",
+          "services/plane/migration.yaml",
+          "scripts/plane_web.py"
         ]
       },
       "backrefs": [
@@ -5468,6 +5503,10 @@
         },
         {
           "from": "GUIDE-engineering-orchestration",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-garage",
           "field": "related"
         },
         {
@@ -8412,6 +8451,10 @@
           "field": "related_milestones"
         },
         {
+          "from": "REF-plane-external-s3-garage",
+          "field": "related_milestones"
+        },
+        {
           "from": "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
           "field": "related_milestones"
         },
@@ -8975,6 +9018,73 @@
         },
         {
           "from": "TASK-030",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "REF-plane-external-s3-garage",
+      "title": "Plane 1.5.1 on an external S3 store, and Garage v2.6.0's S3 API",
+      "summary": "Which values and variables of plane-ce 1.9.2 and Plane 1.5.1 select an external S3 store, how uploads and downloads reach the browser, and what Garage v2.6.0 supports of what Plane uses",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "library-reference",
+      "status": "current",
+      "path": "docs/reference/external/plane-1-5-1-external-s3-and-garage-s3-api.md",
+      "tags": [
+        "reference",
+        "external",
+        "plane",
+        "garage",
+        "s3",
+        "minio"
+      ],
+      "component": null,
+      "technology": "Plane Community Edition (Django, boto3), Helm chart plane-ce, Garage S3 API",
+      "priority": null,
+      "milestone": null,
+      "source": "https://github.com/makeplane/plane/blob/v1.5.1/apps/api/plane/settings/storage.py",
+      "version": "Plane v1.5.1 (boto3 1.34.96), chart plane-ce 1.9.2, Garage v2.6.0",
+      "headings": [
+        "Plane 1.5.1 on an external S3 store, and Garage v2.6.0's S3 API",
+        "Purpose",
+        "Usage in this project",
+        "Key APIs",
+        "Chart plane-ce 1.9.2: what selects the store",
+        "Plane 1.5.1: the variables and the client",
+        "Garage v2.6.0: what Plane uses",
+        "Gotchas",
+        "Verification"
+      ],
+      "relations": {
+        "related_tasks": [
+          "TASK-071",
+          "TASK-068",
+          "TASK-055"
+        ],
+        "related_milestones": [
+          "M023"
+        ],
+        "related_implementations": [
+          "services/plane/object-store.yaml",
+          "scripts/plane-objects.py",
+          "services/plane/patches/minio.yaml",
+          "services/plane/mirror/cronjob.yaml",
+          "services/garage/buckets.yaml"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-garage",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-plane",
           "field": "related"
         }
       ]
@@ -13266,6 +13376,10 @@
           "field": "related_tasks"
         },
         {
+          "from": "REF-plane-external-s3-garage",
+          "field": "related_tasks"
+        },
+        {
           "from": "TASK-056",
           "field": "depends_on"
         },
@@ -14130,6 +14244,10 @@
           "field": "related_tasks"
         },
         {
+          "from": "REF-plane-external-s3-garage",
+          "field": "related_tasks"
+        },
+        {
           "from": "TASK-070",
           "field": "depends_on"
         },
@@ -14363,11 +14481,19 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-plane",
+          "field": "related"
+        },
+        {
           "from": "M023",
           "field": "related_tasks"
         },
         {
           "from": "REF-helm-charts-bundled-data-services",
+          "field": "related_tasks"
+        },
+        {
+          "from": "REF-plane-external-s3-garage",
           "field": "related_tasks"
         }
       ]
@@ -15440,6 +15566,7 @@
     ],
     "library-reference": [
       "REF-helm-charts-bundled-data-services",
+      "REF-plane-external-s3-garage",
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
       "REF-wiki-js-3-5-git-storage-navigation-and-metrics"
     ],
@@ -15809,6 +15936,7 @@
       "REF-garage-v2-admin-api",
       "REF-helm-charts-bundled-data-services",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
+      "REF-plane-external-s3-garage",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
       "REF-wiki-js-3-5-git-storage-navigation-and-metrics",
@@ -15835,7 +15963,8 @@
       "ADR-023",
       "ARCH-data-services",
       "GUIDE-garage",
-      "REF-garage-v2-admin-api"
+      "REF-garage-v2-admin-api",
+      "REF-plane-external-s3-garage"
     ],
     "gitops": [
       "ADR-005",
@@ -16030,7 +16159,8 @@
       "TASK-033"
     ],
     "minio": [
-      "ARCH-data-services"
+      "ARCH-data-services",
+      "REF-plane-external-s3-garage"
     ],
     "monitoring": [
       "GUIDE-wiki",
@@ -16134,7 +16264,8 @@
       "ADR-022",
       "ARCH-dokulab-program",
       "GUIDE-agent-worker-rules",
-      "GUIDE-plane"
+      "GUIDE-plane",
+      "REF-plane-external-s3-garage"
     ],
     "planning": [
       "M000",
@@ -16270,6 +16401,7 @@
       "REF-garage-v2-admin-api",
       "REF-helm-charts-bundled-data-services",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
+      "REF-plane-external-s3-garage",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
       "REF-wiki-js-3-5-git-storage-navigation-and-metrics",
@@ -16316,7 +16448,8 @@
     "s3": [
       "ADR-023",
       "GUIDE-garage",
-      "REF-garage-v2-admin-api"
+      "REF-garage-v2-admin-api",
+      "REF-plane-external-s3-garage"
     ],
     "sdk": [
       "ARCH-dokulab-program",

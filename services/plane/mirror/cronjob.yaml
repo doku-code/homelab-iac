@@ -1,0 +1,79 @@
+# The second copy of Plane's attachments while they live on Garage (TASK-071, docs/guides/plane.md "Object storage"):
+# every hour, Garage's bucket plane-uploads -> the bundled MinIO's bucket uploads, with scripts/plane-objects.py
+# `mirror` (copied here as mirror/*.py, checked equal by tests/plane-objects.py; `make plane-objects-mirror-files`).
+# It overwrites on MinIO only what differs from Garage, never deletes (objects deleted in Plane stay on MinIO), and
+# ends with a verify that must pass, or the run fails. Garage is read with the read-only key plane-uploads-read
+# (Secret plane-objects-mirror); MinIO is written with its root account from plane-doc-store. Plane's own key and the
+# admin key never reach this pod; no Kubernetes API token, no workstation, nothing installed at run time.
+#
+# Suspended while Plane uses MinIO: Garage is then empty or stale and MinIO is the live store, which the mirror must not
+# overwrite. The switch commit sets `suspend: false` together with doc_store_existingSecret (object-store.yaml).
+# Alerts: PlaneObjectsMirror* (services/observability/alerts.yml). The weekly full read of both copies: verify.yaml.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: plane-objects-mirror
+  namespace: plane
+  labels: {app.kubernetes.io/name: plane-objects-mirror}
+spec:
+  schedule: "17 * * * *"
+  timeZone: Etc/UTC
+  suspend: true
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 900
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    metadata:
+      labels: {app.kubernetes.io/name: plane-objects-mirror}
+    spec:
+      # A failed run is not retried within the hour: it fails the Job, which the alert sees; the next hour runs again.
+      backoffLimit: 0
+      activeDeadlineSeconds: 3000
+      # A failed Job, and its alert, go away two hours after it finished; a lasting failure keeps the alert firing.
+      ttlSecondsAfterFinished: 7200
+      template:
+        metadata:
+          labels: {app.kubernetes.io/name: plane-objects-mirror}
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: mirror
+              image: python:3.13.18-alpine@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e
+              command: [python3, -I, -B, /opt/plane-objects/plane-objects.py, mirror]
+              env:
+                - {name: PLANE_OBJECTS_GARAGE_URL, value: "https://s3.doku-lab.net"}
+                - {name: PLANE_OBJECTS_GARAGE_REGION, value: garage}
+                - {name: PLANE_OBJECTS_GARAGE_BUCKET, value: plane-uploads}
+                - {name: PLANE_OBJECTS_MINIO_URL, value: "http://plane-minio:9000"}
+                - {name: PLANE_OBJECTS_MINIO_REGION, value: us-east-1}
+                - {name: PLANE_OBJECTS_MINIO_BUCKET, value: uploads}
+                # Held in memory for one copy: above Plane's FILE_SIZE_LIMIT (20 MiB), within the memory limit.
+                - {name: PLANE_OBJECTS_MAX_OBJECT, value: "134217728"}
+                - name: PLANE_UPLOADS_READ_ACCESS_KEY_ID
+                  valueFrom: {secretKeyRef: {name: plane-objects-mirror, key: PLANE_UPLOADS_READ_ACCESS_KEY_ID}}
+                - name: PLANE_UPLOADS_READ_SECRET_ACCESS_KEY
+                  valueFrom: {secretKeyRef: {name: plane-objects-mirror, key: PLANE_UPLOADS_READ_SECRET_ACCESS_KEY}}
+                - name: MINIO_ROOT_USER
+                  valueFrom: {secretKeyRef: {name: plane-doc-store, key: MINIO_ROOT_USER}}
+                - name: MINIO_ROOT_PASSWORD
+                  valueFrom: {secretKeyRef: {name: plane-doc-store, key: MINIO_ROOT_PASSWORD}}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}
+              resources:
+                requests: {cpu: 10m, memory: 64Mi}
+                limits: {cpu: 500m, memory: 512Mi}
+              volumeMounts:
+                - {name: scripts, mountPath: /opt/plane-objects, readOnly: true}
+          volumes:
+            - name: scripts
+              configMap: {name: plane-objects-mirror-scripts}

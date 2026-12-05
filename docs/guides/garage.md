@@ -6,11 +6,11 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-04
-updated: 2026-12-04
+updated: 2026-12-05
 tags: [guide, garage, s3, truenas, data-services]
 topics: [garage, s3, object-storage, truenas, buckets, backup]
 source_paths: [services/truenas/apps/garage.yaml, services/truenas/schemas/garage-1.3.0.json, scripts/truenas-apps.py, services/garage/buckets.yaml, scripts/garage-buckets.py, scripts/garage-selftest.py, tests/garage.py, tests/truenas.py, ansible/vars/edge.yml, services/observability/alerts.yml, services/observability/infrastructure.alloy]
-related: [TASK-068, TASK-065, TASK-070, TASK-071, ADR-023, ADR-020, ADR-004, REF-garage-v2-admin-api, ARCH-data-services, GUIDE-truenas-metrics-alerts-and-apps-as-files, GUIDE-adding-a-service]
+related: [TASK-068, TASK-065, TASK-070, TASK-071, ADR-023, ADR-020, ADR-004, REF-garage-v2-admin-api, REF-plane-external-s3-garage, GUIDE-plane, ARCH-data-services, GUIDE-truenas-metrics-alerts-and-apps-as-files, GUIDE-adding-a-service]
 ---
 
 # Garage
@@ -201,6 +201,43 @@ In order; each step says what it prints. Steps 1 to 3 assume TASK-065 created th
 Removing a grant, a key or a bucket is never done by the script (it lists them as "left alone"): with the
 admin token, `garage bucket deny`, `garage key delete` or `garage bucket delete` in the app's shell (TrueNAS →
 Apps → garage → Shell), after the consumer has moved its data.
+
+A browser that receives presigned URLs from an application on another name (Plane) needs a CORS rule on the bucket.
+Garage lets only a key with `owner` on the bucket put it (`PutBucketCors`). **No runtime key is owner**: an owner key
+can change the bucket's CORS, website and lifecycle settings and delete the bucket once empty, and a lifecycle rule is
+a second way to delete every object. Give the bucket a separate admin key `<bucket>-admin` with `owner` alone, stored
+in `/garage` and never in a workload, used only to put such settings; read-only consumers (a mirror, backups) get a
+`<bucket>-read` key with `read` alone (`tests/garage.py` enforces the rule;
+[reference](../reference/external/plane-1-5-1-external-s3-and-garage-s3-api.md)).
+
+## S3 consumers (audit, TASK-071)
+
+Every S3 consumer or bundled object store the repository defines or documents, 2026-12-05 (search of `services/`,
+`ansible/`, `terraform/`, `windmill/`, `docs/` for MinIO, S3, buckets and object-storage settings). Support of an
+external endpoint is "verified" only where the reference named was read for the installed version; everything else is
+marked unverified and must be checked before a move. Garage is one node on one USB disk: **not highly available and
+not a backup** (neither a second copy nor 3-2-1); a consumer that moves here needs its own copy elsewhere.
+
+| Consumer | What it stores, where today | External S3, path style, custom region | Outcome |
+|---|---|---|---|
+| Plane (chart plane-ce 1.9.2, Plane v1.5.1) | attachments, uploads, exports: the chart's bundled MinIO (Silo), 10 GiB on `nvme-shared` (storage-01) | **yes**: `USE_MINIO=0`, `AWS_S3_ENDPOINT_URL`, `AWS_REGION`; boto3 sends path style to a custom endpoint; the browser reaches the endpoint by presigned URL (verified: [reference](../reference/external/plane-1-5-1-external-s3-and-garage-s3-api.md)) | **migrate now** (TASK-071): bucket `plane-uploads`, keys `plane-uploads` (read, write), `plane-uploads-read`, `plane-uploads-admin` (owner, CORS only), reversible switch, [Plane guide](plane.md#object-storage). Plane's live attachments then sit on `backup-pool`, the USB disk that is also the backup destination and is shared with PBS (ADR-023 allows it; not a PVC, so ADR-012 holds); the bundled MinIO stays as the hourly-mirrored second copy, and its exception stays, until TASK-070's backups exist and it is retired |
+| Backups of PostgreSQL and the applications (TASK-070) | nothing scheduled yet | the dump tools write files; an S3 client puts them | **migrate later**, TASK-070: a bucket and key per backup producer, plus a copy that does not live on this disk |
+| Proxmox Backup Server (TASK-066) | its datastore, a zvol on `backup-pool` | not used | **never through Garage**: PBS recovery must not depend on Garage (operator's rule); no S3 datastore |
+| Windmill (chart 4.0.324, in k3s) | jobs, logs and results in `doku-pg` | its object-storage settings: unverified | nothing to move: the chart's `minio.enabled: false` (`services/windmill/values.yaml`), no bundled store |
+| Loki (observability VM, role `observability`) | logs, `object_store: filesystem` on the VM's data disk | Loki's S3 storage: unverified for the pinned version | stays on its filesystem: monitoring of the NAS must not depend on the NAS; no bundled object store, so no exception entry. No VictoriaLogs is deployed |
+| Forgejo (TrueNAS catalog app) | repositories, LFS, attachments: `tank/forgejo_repos` and the app's datasets | Forgejo's `[storage]` MinIO type: unverified for the running version | stays local: the source of truth is not migrated early (AGENTS.md) and must not depend on Garage (ADR-020); its database is TASK-073 |
+| Authentik | media (icons) on its volume | its S3 media backend: unverified | stays: authentication must not depend on Garage; negligible data |
+| NetBox (chart 8.3.107) | images and attachments: none in use | django-storages S3: unverified | nothing to move; revisit if NetBox gets attachments |
+| Wiki.js (chart wiki 3.5.0) | pages and assets in `doku-pg` | storage targets: unverified for 3.x | nothing to move; a backup target belongs to TASK-070/TASK-088 |
+| Renovate (CronJob) | its cache, the pod's lifetime | an S3 repository cache: unverified | nothing to move (a cache) |
+| Nextcloud (TrueNAS catalog app) | files on `tank/nextcloud/data` | S3 primary storage exists but cannot be switched for an existing installation [unverified] | stays; TASK-074 moves only its database |
+| Vaultwarden, Home Assistant, media backups | local disks (`/var/lib/vaultwarden`, the VM, the workstation) | not assessed | stay: recovery-critical or not object stores; candidates for TASK-070's copies |
+| OpenTofu state | local on the workstation | the S3 backend exists | stays: remote state is deliberately postponed ([handoff](../handoff.md)) |
+| `ansible/roles/garage` (Garage 2.4.1, deleted CT209) | nothing (the guest is gone) | — | retire, TASK-075 |
+| `garage-selftest` | two test buckets | — | consumer since TASK-068 |
+
+`services/data-services-exceptions.yaml` needs no new entry: the scan finds no bundled object store besides Plane's,
+whose entry stays (TASK-071) until the bundled MinIO is retired.
 
 ## Backup and recovery
 

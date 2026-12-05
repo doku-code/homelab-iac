@@ -2617,17 +2617,27 @@ plane-secrets-init:
 	scripts/ensure-secrets.py /postgresql PG_APP_PLANE_PASSWORD
 	scripts/ensure-secrets.py /plane PLANE_SECRET_KEY PLANE_LIVE_SERVER_SECRET_KEY PLANE_MINIO_ROOT_PASSWORD PLANE_RABBITMQ_PASSWORD
 
-# Writes the five Secrets the chart is told to use (services/plane/values.yaml, external_secrets) from the
-# environment only; nothing is printed. The database URL is assembled here: role and database `plane` on the
-# shared PostgreSQL, encrypted (sslmode=require).
+# Writes the Secrets the chart is told to use (services/plane/values.yaml, external_secrets) from the environment
+# only; nothing is printed. The database URL is assembled here: role and database `plane` on the shared
+# PostgreSQL, encrypted (sslmode=require). Object storage (TASK-071, services/plane/object-store.yaml):
+# plane-doc-store always, exactly as before (the bundled MinIO: MinIO, its bucket Job and, on MinIO, Plane read it);
+# plane-garage-store (Plane on Garage, Plane's own key) and plane-objects-mirror (the mirror's read-only key) when
+# their keys are in /plane (written by garage-buckets-apply). While values.yaml points Plane at plane-garage-store both
+# are required, and nothing is applied without them.
 #   scripts/secrets.py run /plane /postgresql -- make plane-secrets PLANE_SECRETS_APPROVED=yes
 plane-secrets:
 	@test "$(PLANE_SECRETS_APPROVED)" = yes || (echo "Approve writing the Plane Secrets with PLANE_SECRETS_APPROVED=yes" >&2; exit 1)
 	@for v in $(PLANE_SECRET_INPUTS); do test -n "$${!v:-}" || { echo "Set $$v in the environment (store paths /plane and /postgresql; make plane-secrets-init creates what is missing)" >&2; exit 1; }; done
 	@safe='^[A-Za-z0-9._~-]+$$'; for v in PLANE_MINIO_ROOT_PASSWORD PLANE_RABBITMQ_PASSWORD PG_APP_PLANE_PASSWORD; do \
 	  [[ "$${!v}" =~ $$safe ]] || { echo "$$v goes into a URL: letters, digits and . _ ~ - only (plane-secrets-init generates such values)" >&2; exit 1; }; done
+	@set -euo pipefail; position="$$($(PLANE_OBJECTS) store)"; \
+	  for v in PLANE_UPLOADS_ACCESS_KEY_ID PLANE_UPLOADS_SECRET_ACCESS_KEY PLANE_UPLOADS_READ_ACCESS_KEY_ID PLANE_UPLOADS_READ_SECRET_ACCESS_KEY; do \
+	    case "$$position" in garage*) test -n "$${!v:-}" || { echo "Plane uses Garage (services/plane/values.yaml): set $$v (/plane, garage-buckets-apply)" >&2; exit 1; };; esac; done
 	@kubectl --context doku-lab create namespace plane --dry-run=client -o yaml | kubectl --context doku-lab apply -f - >/dev/null
-	@set -euo pipefail; k="kubectl --context doku-lab -n plane"; \
+	@set -euo pipefail; k="kubectl --context doku-lab -n plane"; written=""; \
+	  doc_store="$$($(PLANE_OBJECTS) secret-env plane-doc-store)"; garage=""; mirror=""; \
+	  if [ -n "$${PLANE_UPLOADS_ACCESS_KEY_ID:-}" ]; then garage="$$($(PLANE_OBJECTS) secret-env plane-garage-store)"; fi; \
+	  if [ -n "$${PLANE_UPLOADS_READ_ACCESS_KEY_ID:-}" ]; then mirror="$$($(PLANE_OBJECTS) secret-env plane-objects-mirror)"; fi; \
 	  $$k create secret generic plane-app-keys --dry-run=client -o yaml \
 	    --from-env-file=<(printf 'SECRET_KEY=%s\nLIVE_SERVER_SECRET_KEY=%s\n' "$$PLANE_SECRET_KEY" "$$PLANE_LIVE_SERVER_SECRET_KEY") \
 	    | $$k apply -f - >/dev/null; \
@@ -2638,14 +2648,18 @@ plane-secrets:
 	  $$k create secret generic plane-live-env --dry-run=client -o yaml \
 	    --from-env-file=<(printf 'REDIS_URL=$(PLANE_REDIS_URL)\n') \
 	    | $$k apply -f - >/dev/null; \
-	  $$k create secret generic plane-doc-store --dry-run=client -o yaml \
-	    --from-env-file=<(printf 'FILE_SIZE_LIMIT=20971520\nAWS_S3_BUCKET_NAME=uploads\nUSE_MINIO=1\nMINIO_ROOT_USER=plane\nMINIO_ROOT_PASSWORD=%s\nAWS_ACCESS_KEY_ID=plane\nAWS_SECRET_ACCESS_KEY=%s\nAWS_S3_ENDPOINT_URL=http://plane-minio:9000\n' \
-	      "$$PLANE_MINIO_ROOT_PASSWORD" "$$PLANE_MINIO_ROOT_PASSWORD") \
+	  $$k create secret generic plane-doc-store --dry-run=client -o yaml --from-env-file=<(printf '%s\n' "$$doc_store") \
 	    | $$k apply -f - >/dev/null; \
+	  if [ -n "$$garage" ]; then written="$$written plane-garage-store"; \
+	    $$k create secret generic plane-garage-store --dry-run=client -o yaml --from-env-file=<(printf '%s\n' "$$garage") \
+	      | $$k apply -f - >/dev/null; fi; \
+	  if [ -n "$$mirror" ]; then written="$$written plane-objects-mirror"; \
+	    $$k create secret generic plane-objects-mirror --dry-run=client -o yaml --from-env-file=<(printf '%s\n' "$$mirror") \
+	      | $$k apply -f - >/dev/null; fi; \
 	  $$k create secret generic plane-rabbitmq --dry-run=client -o yaml \
 	    --from-env-file=<(printf 'RABBITMQ_DEFAULT_USER=plane\nRABBITMQ_DEFAULT_PASS=%s\n' "$$PLANE_RABBITMQ_PASSWORD") \
 	    | $$k apply -f - >/dev/null; \
-	  echo "secrets plane-app-keys plane-app-env plane-live-env plane-doc-store plane-rabbitmq applied"
+	  echo "secrets plane-app-keys plane-app-env plane-live-env plane-doc-store plane-rabbitmq$$written applied; Plane's object store: $$($(PLANE_OBJECTS) store)"
 
 # Writes the Secrets, then hands Plane to Argo CD and waits until it is in sync and healthy. The database and its
 # role must exist first (`make postgresql-configure` with PG_APP_PLANE_PASSWORD in the environment).
@@ -2655,6 +2669,80 @@ plane-deploy:
 	@$(MAKE) --no-print-directory plane-secrets PLANE_SECRETS_APPROVED=yes
 	kubectl --context doku-lab apply -f services/argocd/apps/plane.yaml
 	$(call ARGOCD_WAIT,plane)
+
+# Plane's attachments between the bundled MinIO and Garage (TASK-071, docs/guides/plane.md "Object storage"):
+# scripts/plane-objects.py with the two stores of services/plane/object-store.yaml. The source is only read (GET and
+# HEAD); nothing is deleted on either side; copy skips what is already identical, so it resumes; verify reads both
+# sides and compares size, SHA-256 and Content-Type, exit 1 on any difference. copy and verify write a report under
+# .local/plane-objects/ (mode 0600). Each command prints its direction and both endpoints first. MinIO is reached
+# through a port-forward:
+#   kubectl --context doku-lab -n plane port-forward svc/plane-minio 9000         (in another shell)
+#   scripts/secrets.py run /plane -- make plane-objects-plan
+#   scripts/secrets.py run /plane -- make plane-objects-copy PLANE_OBJECTS_APPROVED=yes [PLANE_OBJECTS_MISSING_ONLY=yes]
+#     (PLANE_OBJECTS_MISSING_ONLY=yes: only what the destination lacks, for the catch-up towards the live store;
+#      PLANE_OBJECTS_RECHECK=yes: read both sides of same-size objects, to repair what a verify found damaged;
+#      a copy into the store Plane uses, as the working tree's values.yaml names it, is refused unless missing-only or
+#      PLANE_OBJECTS_OVERWRITE_LIVE=yes, which, like the direction, counts only on make's command line)
+#   scripts/secrets.py run /plane -- make plane-objects-verify
+#   scripts/secrets.py run /garage -- make plane-objects-cors-plan
+#   scripts/secrets.py run /garage -- make plane-objects-cors PLANE_OBJECTS_CORS_APPROVED=yes
+# The direction is to-garage unless make's command line says otherwise (the rollback: PLANE_OBJECTS_DIRECTION=to-minio
+# after the target name). A PLANE_OBJECTS_DIRECTION in the environment stops the target: a value left exported must
+# never choose a direction.
+PLANE_OBJECTS := $(VENV)/bin/python scripts/plane-objects.py
+PLANE_OBJECTS_DIRECTION_ARG = $(if $(filter command line,$(origin PLANE_OBJECTS_DIRECTION)),$(PLANE_OBJECTS_DIRECTION),$(if $(filter undefined,$(origin PLANE_OBJECTS_DIRECTION)),to-garage,FROM-ENVIRONMENT))
+PLANE_OBJECTS_DIRECTION_CHECK = @test "$(PLANE_OBJECTS_DIRECTION_ARG)" != FROM-ENVIRONMENT || { echo "PLANE_OBJECTS_DIRECTION is set in the environment: unset it; give the direction on make's command line (make $@ PLANE_OBJECTS_DIRECTION=to-minio)" >&2; exit 1; }
+PLANE_OBJECTS_OVERWRITE_CHECK = @test "$(filter-out undefined command line,$(origin PLANE_OBJECTS_OVERWRITE_LIVE))" = "" || { echo "PLANE_OBJECTS_OVERWRITE_LIVE is set in the environment: unset it; give it on make's command line (make $@ PLANE_OBJECTS_OVERWRITE_LIVE=yes)" >&2; exit 1; }
+PLANE_OBJECTS_FLAGS = --direction "$(PLANE_OBJECTS_DIRECTION_ARG)"$(if $(filter yes,$(PLANE_OBJECTS_MISSING_ONLY)), --missing-only)$(if $(filter yes,$(PLANE_OBJECTS_RECHECK)), --recheck)$(if $(and $(filter command line,$(origin PLANE_OBJECTS_OVERWRITE_LIVE)),$(filter yes,$(PLANE_OBJECTS_OVERWRITE_LIVE))), --overwrite-live)
+# The key names each Secret about Plane's object store must hold (scripts/plane-objects.py secret-env writes them;
+# tests/plane-objects.py checks the two lists agree): plane-objects-secrets-check compares names, never values.
+PLANE_OBJECTS_SECRET_KEYS = plane-doc-store:FILE_SIZE_LIMIT,AWS_S3_BUCKET_NAME,USE_MINIO,MINIO_ROOT_USER,MINIO_ROOT_PASSWORD,AWS_ACCESS_KEY_ID,AWS_SECRET_ACCESS_KEY,AWS_S3_ENDPOINT_URL \
+  plane-garage-store:FILE_SIZE_LIMIT,AWS_S3_BUCKET_NAME,USE_MINIO,AWS_ACCESS_KEY_ID,AWS_SECRET_ACCESS_KEY,AWS_S3_ENDPOINT_URL,AWS_REGION \
+  plane-objects-mirror:PLANE_UPLOADS_READ_ACCESS_KEY_ID,PLANE_UPLOADS_READ_SECRET_ACCESS_KEY
+.PHONY: plane-objects-check plane-objects-plan plane-objects-copy plane-objects-verify plane-objects-cors-plan plane-objects-cors \
+  plane-objects-secrets-check plane-objects-mirror-files
+
+plane-objects-check:
+	$(VENV)/bin/python tests/plane-objects.py
+
+plane-objects-plan:
+	$(PLANE_OBJECTS_DIRECTION_CHECK)
+	@$(PLANE_OBJECTS) plan --direction "$(PLANE_OBJECTS_DIRECTION_ARG)"; rc=$$?; test $$rc -eq 0 -o $$rc -eq 2
+
+plane-objects-copy:
+	@test "$(PLANE_OBJECTS_APPROVED)" = yes || (echo "Read 'make plane-objects-plan' first, then approve the copy with PLANE_OBJECTS_APPROVED=yes" >&2; exit 1)
+	$(PLANE_OBJECTS_DIRECTION_CHECK)
+	$(PLANE_OBJECTS_OVERWRITE_CHECK)
+	@PLANE_OBJECTS_APPROVED=yes $(PLANE_OBJECTS) copy $(PLANE_OBJECTS_FLAGS)
+
+plane-objects-verify:
+	$(PLANE_OBJECTS_DIRECTION_CHECK)
+	@$(PLANE_OBJECTS) verify --direction "$(PLANE_OBJECTS_DIRECTION_ARG)"
+
+plane-objects-cors-plan:
+	@$(PLANE_OBJECTS) cors-plan; rc=$$?; test $$rc -eq 0 -o $$rc -eq 2
+
+plane-objects-cors:
+	@test "$(PLANE_OBJECTS_CORS_APPROVED)" = yes || (echo "Read 'make plane-objects-cors-plan' first, then approve with PLANE_OBJECTS_CORS_APPROVED=yes" >&2; exit 1)
+	@PLANE_OBJECTS_CORS_APPROVED=yes $(PLANE_OBJECTS) cors
+
+# Read-only: the Secrets the switch to Garage and the two CronJobs read exist in the namespace and hold every expected
+# key (step 9's precondition). A go-template lists the key names of each; no value is ever read out.
+plane-objects-secrets-check:
+	@missing=0; for entry in $(PLANE_OBJECTS_SECRET_KEYS); do \
+	  secret=$${entry%%:*}; \
+	  names=$$(kubectl --context doku-lab -n plane get secret "$$secret" -o go-template='{{range $$name, $$_ := .data}}{{$$name}} {{end}}') \
+	    || { missing=1; continue; }; \
+	  echo "secret/$$secret: $$names"; \
+	  for name in $$(echo "$${entry#*:}" | tr , ' '); do \
+	    case " $$names " in *" $$name "*) ;; *) echo "secret/$$secret has no key $$name" >&2; missing=1;; esac; \
+	  done; \
+	done; \
+	test $$missing -eq 0 || { echo "Missing: run 'scripts/secrets.py run /plane /postgresql -- make plane-secrets PLANE_SECRETS_APPROVED=yes' after garage-buckets-apply" >&2; exit 1; }
+
+# The mirror's scripts are copies under services/plane/mirror (kustomize reads only below services/plane).
+plane-objects-mirror-files:
+	cp scripts/plane-objects.py scripts/garage-selftest.py services/plane/mirror/
 
 # ─────────────────────────────────────────────
 # NetBox (M013, ADR-016): inventory and IPAM on k3s (services/netbox), official chart, shared PostgreSQL.
