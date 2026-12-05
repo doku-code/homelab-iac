@@ -72,3 +72,15 @@ variable "dns_servers" {
   type        = list(string)
   default     = ["192.168.0.20", "9.9.9.9"]
 }
+
+# Test seam only (passed to modules/media-datastore): what the node reports. Null, the default, asks Proxmox.
+variable "media_observed" {
+  description = "Tests only: the storages the node reports. Leave unset."
+  type = list(object({
+    id            = string
+    active        = optional(bool)
+    shared        = optional(bool)
+    content_types = optional(set(string))
+  }))
+  default = null
+}

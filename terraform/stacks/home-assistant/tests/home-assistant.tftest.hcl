@@ -4,6 +4,8 @@ variables {
   proxmox_endpoint = "https://pve-management.invalid:8006/"
   profile          = { node = "pve-management", vm_id = 390, name = "home-assistant-01", ipv4 = "192.168.0.91/24", cores = 2, memory = 4096, disk_gb = 64 }
   haos_version     = "18.4"
+  # What a healthy pve-management reports (a mocked provider cannot fill the data source's list).
+  media_observed = [{ id = "media", active = true, shared = true, content_types = ["iso", "vztmpl", "import"] }]
 }
 
 run "appliance_contract" {
@@ -64,4 +66,12 @@ run "rejects_node_local_image_storage" {
     media_datastore = "local"
   }
   expect_failures = [var.media_datastore]
+}
+
+run "refuses_to_plan_when_media_is_unusable" {
+  command = plan
+  variables {
+    media_observed = [{ id = "media", active = false, shared = true, content_types = ["import"] }]
+  }
+  expect_failures = [proxmox_virtual_environment_vm.home_assistant]
 }
