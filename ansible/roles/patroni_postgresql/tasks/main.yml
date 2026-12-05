@@ -212,6 +212,28 @@
       make postgresql-backup-configure first (docs/guides/postgresql-backups.md).
   when: postgresql_wal_archive == 'pgbackrest'
 
+# "off" removes archive_command, but archive_mode leaves only with a restart: until then the primary keeps every WAL
+# segment, with no bound. The way back is "retiring" (archive_command /bin/true), the restart, then "off".
+- name: Read whether WAL archiving is in effect on this member
+  ansible.builtin.command:
+    argv: [psql, -X, -At, -c, SHOW archive_mode]
+  become: true
+  become_user: postgres
+  register: patroni_live_archive_mode
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: postgresql_wal_archive == 'off'
+
+- name: Refuse "off" while archive_mode is still on
+  ansible.builtin.assert:
+    that: not (patroni_live_archive_mode.rc == 0 and patroni_live_archive_mode.stdout == 'on')
+    fail_msg: >-
+      archive_mode is still on on {{ inventory_hostname }}: setting postgresql_wal_archive to "off" now would empty
+      archive_command and the primary would keep every WAL segment. Go through "retiring", restart
+      (make postgresql-restart-pending), then "off" (docs/guides/postgresql-backups.md, Rollback).
+  when: postgresql_wal_archive == 'off'
+
 - name: Write the cluster-wide Patroni settings
   ansible.builtin.template:
     src: dcs.yml.j2

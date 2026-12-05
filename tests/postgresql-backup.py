@@ -19,6 +19,7 @@ import tomllib
 from contextlib import redirect_stdout
 from pathlib import Path
 
+import jinja2
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -86,6 +87,19 @@ def test_archive_switch():
     assert names.index("Check the WAL-archiving switch") < guard < names.index("Write the cluster-wide Patroni settings")
     looked = tasks_of("ansible/roles/patroni_postgresql/tasks/main.yml")["Look for pgBackRest and its configuration"]["loop"]
     assert looked == ["/usr/bin/pgbackrest", "/etc/pgbackrest/pgbackrest.conf", "/etc/pgbackrest/conf.d/secrets.conf"]
+    # "off" is refused while the live archive_mode is on (the way back is "retiring", the restart, then "off"); the
+    # check reads only, and a member without a running PostgreSQL is not refused.
+    tasks = tasks_of("ansible/roles/patroni_postgresql/tasks/main.yml")
+    live = tasks["Read whether WAL archiving is in effect on this member"]
+    assert live["ansible.builtin.command"]["argv"] == ["psql", "-X", "-At", "-c", "SHOW archive_mode"]
+    assert live["when"] == "postgresql_wal_archive == 'off'" and live["failed_when"] is False and live["changed_when"] is False
+    refusal = tasks['Refuse "off" while archive_mode is still on']
+    assert refusal["when"] == "postgresql_wal_archive == 'off'" and '"retiring"' in refusal["ansible.builtin.assert"]["fail_msg"]
+    condition = refusal["ansible.builtin.assert"]["that"]
+    for rc, out, refused in ((0, "on", True), (0, "off", False), (2, "", False)):
+        value = jinja2.Environment().compile_expression(condition)(patroni_live_archive_mode={"rc": rc, "stdout": out})
+        assert value is (not refused), (rc, out)
+    assert names.index('Refuse "off" while archive_mode is still on') < names.index("Write the cluster-wide Patroni settings")
     # Every play that applies the Patroni role reads the switch; one that did not would drop the archive parameters.
     for playbook in ("configure-postgresql.yml", "upgrade-postgresql.yml"):
         for play in load_yaml(f"ansible/playbooks/{playbook}"):

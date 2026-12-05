@@ -309,7 +309,8 @@ Record each step's output in TASK-070 (evidence), with the sizes of step 11 and 
 - **After step 9**: commit `postgresql_wal_archive: "retiring"`, `make postgresql-configure` (archive_command becomes
   `/bin/true` at once: no WAL piles up), `make postgresql-backup-configure` (the timer stops), then, with the operator's
   approval, `make postgresql-restart-pending` (archive_mode off); then commit `"off"` and `make postgresql-configure`
-  once more. Never straight from "pgbackrest" to "off" (`ansible/vars/postgresql-backup.yml` says why).
+  once more. Never straight from "pgbackrest" to "off": the Patroni role refuses "off" on a member whose live
+  `archive_mode` is still on (archive_command would be empty and the primary would keep every segment, unbounded).
 - **Garage**: the bucket and keys stay (`garage-buckets.py` never deletes); removing them is a manual step in the
   [Garage guide](garage.md).
 - **The marker database** stays (a few kB); `DROP DATABASE backup_marker` by hand if the backups are retired for good.
