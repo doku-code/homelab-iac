@@ -21,7 +21,8 @@ related_implementations: []
 related_tests: []
 tests_justification: ''
 verification_commands: []
-evidence: []
+evidence:
+- '2026-12-05: not to be implemented for Plane: the operator replaces Plane with OpenProject (M025). The question it asks (who may overwrite a description) is answered for OpenProject in TASK-096 and TASK-097; supersession is recorded by TASK-098.'
 program:
   repo: doku-automation/doku-plane-sdk + Homelab/homelab-iac
   stage: planned
@@ -31,7 +32,8 @@ program:
   pr: ''
   ci: none
   artifacts: []
-  blockers: []
+  blockers:
+  - 'On hold: superseded by M025 unless TASK-098 finds a part that is provider-independent.'
   authorization: 'granted 2026-12-04: ADR-021 standing authorization'
   workstream: Automation SDK
 ---

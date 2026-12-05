@@ -31,6 +31,7 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 | M019 | active | high | [First operational workflow: a disposable Linux VM end to end](../milestones/M019-first-operational-workflow-a-disposable-linux-vm-end-to-end.md) | completed: 1, in-progress: 1, planned: 2 | Program M04: one documented CLI (later Windmill) provisions a disposable VM with inventory-based allocation, Phase credentials, OpenTofu, Ansible, monitoring and post-deployment verification. |
 | M023 | active | critical | [P0 storage: backup-pool, Proxmox Backup Server, shared installation media, Garage and centralized data services](../milestones/M023-p0-storage-backup-pool-proxmox-backup-server-shared-installa.md) | completed: 3, in-progress: 4, planned: 5 | backup-pool carries the PBS datastore, shared Proxmox installation media and Garage S3; data services centralized, PostgreSQL first; backups proven by restores. |
 | M024 | active | high | [CI/CD performance: runner pool, runtime images, caching, workflow architecture and observability](../milestones/M024-ci-cd-performance-runner-pool-runtime-images-caching-workflo.md) | in-progress: 2, planned: 5 | Measured CI capacity for four parallel workstreams: a general-purpose runner pool with pve-lab, trusted publication kept apart, prebuilt runtime images, caching, leaner workflows, runner observability. |
+| M025 | active | high | [OpenProject replaces Plane: native MCP, project hierarchy and work packages as the operational backlog](../milestones/M025-openproject-replaces-plane-native-mcp-project-hierarchy-and.md) | planned: 7 | Replace Plane with self-hosted OpenProject Community Edition on k3s: deployment, migration of every task record, native MCP for lead and workers, cutover, Plane retirement |
 | M011 | planned | medium | [Ceph and infrastructure expansion](../milestones/M011-ceph-and-expansion.md) | none | With enough hosts and NVMe devices, Ceph (RBD, CephFS) provides distributed storage through CSI, selected PVCs migrate to it and PostgreSQL replicas spread across hosts. |
 | M012 | planned | medium | [Backups and finalization](../milestones/M012-backups-and-finalization.md) | planned: 3 | Persistent data is inventoried and backed up to TrueNAS with tested, database-aware restores, and the obsolete infrastructure is retired. |
 | M020 | planned | high | [Independent sandbox consumer](../milestones/M020-independent-sandbox-consumer.md) | planned: 1 | Program M05: a separate infrastructure repository consumes only published SDK artifacts, never homelab-iac internals. |
@@ -104,6 +105,13 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 | TASK-086 | planned | low | M019 | [Serial console getty restart loop on the Debian cloud-image VMs](../tasks/TASK-086-serial-console-getty-restart-loop-on-the-debian-cloud-image.md) | serial-getty@ttyS0 restarts every 10 s on VMs without a serial device (kernel console=ttyS0): give the VMs a serial device through the module or mask the unit in the baseline role, fleet-wide |
 | TASK-089 | planned | medium | M018 | [doku-plane: description write policy (overwrite or unless-edited) and tables and task lists in the editor's form](../tasks/TASK-089-doku-plane-description-write-policy-overwrite-or-unless-edit.md) | SyncOptions.description = overwrite | unless-edited with the body and metadata digest rule, and Markdown tables and task lists rendered as the Plane editor stores them, so the homelab-iac adapter no longer drops the description from an operation itself. |
 | TASK-090 | planned | medium | M024 | [helm in the CI base image and the merge gate's tools, so the chart-render checks run everywhere](../tasks/TASK-090-helm-in-the-ci-base-image-and-the-merge-gate-s-tools-so-the.md) | The chart-render checks of the Plane, Wiki.js and observability tests print SKIPPED or fail outside the workstation because neither the CI base image nor the gate's verified tools carry helm; add it pinned by version and checksum and make those cases required. |
+| TASK-092 | planned | critical | M025 | [OpenProject on k3s through Argo CD: external PostgreSQL, Garage attachments, Phase, edge route and the platform integrations](../tasks/TASK-092-openproject-on-k3s-through-argo-cd-external-postgresql-garag.md) | OpenProject Community Edition pinned and deployed by the official chart with the shared PostgreSQL, a Garage bucket, Phase credentials, DNS/TLS/route, Homepage, monitoring, NetBox, Renovate and backup |
+| TASK-093 | planned | high | M025 | [Migration source inventory, manifest and a verified pre-migration backup of Plane](../tasks/TASK-093-migration-source-inventory-manifest-and-a-verified-pre-migra.md) | What Plane and Git hold today, which is authoritative per field, the migration manifest, and a recoverable backup of Plane's database, uploads and configuration |
+| TASK-094 | planned | high | M025 | [OpenProject engineering structure as code: project hierarchy, types, statuses, workflows, roles, custom fields, saved queries and boards](../tasks/TASK-094-openproject-engineering-structure-as-code-project-hierarchy.md) | The Program Management parent with a project per participating repository, the engineering state model, worker and lead roles, saved queries and boards, applied idempotently through API v3 |
+| TASK-095 | planned | high | M025 | [Migration tooling: task records, relations, comments and attachments into OpenProject with a durable identity mapping](../tasks/TASK-095-migration-tooling-task-records-relations-comments-and-attach.md) | Idempotent, resumable, dry-run-first migration of the 64 program tasks and the historical records into self-contained work packages with stable TASK identifiers, verified against the manifest |
+| TASK-096 | planned | high | M025 | [Native OpenProject MCP for the lead and the workers: identities, permissions, the restricted worker path and durable messages](../tasks/TASK-096-native-openproject-mcp-for-the-lead-and-the-workers-identiti.md) | The MCP endpoint verified and configured for Claude Code, separate lead, worker and read-only identities with negative-access tests, and the acknowledgement and reconciliation mechanism adapted |
+| TASK-097 | planned | high | M025 | [Cutover to OpenProject as the one operational backlog, lead scheduling through it, and the live acceptance scenario](../tasks/TASK-097-cutover-to-openproject-as-the-one-operational-backlog-lead-s.md) | Ownership contracts updated, freeze and final reconciliation, the orchestration provider switched, Plane writes disabled, and the fifteen-step collaborative scenario demonstrated live |
+| TASK-098 | planned | medium | M025 | [Plane retirement: disable its sync and broker, supersede Plane-only tasks, keep it recoverable, and the decommissioning proposal](../tasks/TASK-098-plane-retirement-disable-its-sync-and-broker-supersede-plane.md) | Plane stopped but recoverable for the rollback period, its Plane-only tasks superseded with explicit relations, and the resources eligible for removal proposed to the operator |
 | TASK-007 | completed | critical | M001 | [Scoped Proxmox API token and SSH access for pve-management](../tasks/TASK-007-pve-management-access.md) | Define and verify the dedicated automation identity, role and token on pve-management, and SSH access for Ansible. |
 | TASK-008 | completed | critical | M001 | [Reusable OpenTofu guest module and management VM root](../tasks/TASK-008-proxmox-guest-module-and-management-vm.md) | Write modules/opentofu/proxmox-guest (bpg/proxmox, cloud-init) and the stacks/management root that creates the Ubuntu management VM. |
 | TASK-009 | completed | high | M001 | [Ansible baseline for the management VM (toolchain and runner)](../tasks/TASK-009-management-vm-ansible-baseline.md) | Configure the management VM with Ansible: SSH hardening, guest agent, OpenTofu, Ansible environment, SOPS/age. No runner in M001 (ADR-008). |
@@ -327,13 +335,13 @@ _No commit records. Generate with `harness history sync`._
 - **ansible**: GUIDE-disposable-vm, GUIDE-map-deployment, TASK-009, TASK-014, TASK-015, TASK-017, TASK-018
 - **architecture**: ARCH-data-services, ARCH-dokulab-program, ARCH-platform, GUIDE-map-architecture
 - **archive**: ADR-007
-- **argocd**: ADR-006, ADR-011, GUIDE-map-deployment, GUIDE-plane, TASK-024, TASK-026
+- **argocd**: ADR-006, ADR-011, GUIDE-map-deployment, GUIDE-plane, TASK-024, TASK-026, TASK-092
 - **audit**: INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12
 - **authentication**: ADR-017
 - **authentik**: ADR-017, GUIDE-map-identity, M014, TASK-026, TASK-027, TASK-029, TASK-045
 - **authorization**: ADR-021
 - **automation**: TASK-025
-- **backup**: ADR-012, ADR-024, GUIDE-proxmox-backup-server-on-truenas-install-configure-register, M023, REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba, TASK-003, TASK-004, TASK-010
+- **backup**: ADR-012, ADR-024, GUIDE-proxmox-backup-server-on-truenas-install-configure-register, M023, REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba, TASK-003, TASK-004, TASK-010, TASK-093
 - **baseline**: INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12
 - **bootstrap**: ADR-002, ADR-008, GUIDE-map-dependencies, INV-pve-management-bootstrap, M001
 - **caddy**: TASK-022
@@ -347,7 +355,9 @@ _No commit records. Generate with `harness history sync`._
 - **cluster**: ADR-010, INV-new-proxmox-cluster-inventory, TASK-013
 - **compose**: ADR-006
 - **compute**: TASK-013
+- **configuration**: TASK-094
 - **csi**: ADR-012
+- **cutover**: TASK-097
 - **dashboard**: TASK-027
 - **data-services**: ADR-023, ARCH-data-services, GUIDE-garage, REF-helm-charts-bundled-data-services
 - **database**: ADR-013, ADR-015
@@ -368,7 +378,7 @@ _No commit records. Generate with `harness history sync`._
 - **flux**: ADR-006
 - **forgejo**: ADR-014, ADR-021, ARCH-dokulab-program, GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa, GUIDE-map-ci-cd, REF-forgejo-17-0-1-which-workflow-files-actions-reads, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, TASK-014
 - **forward-auth**: TASK-027
-- **garage**: ADR-023, ARCH-data-services, GUIDE-garage, REF-garage-v2-admin-api, REF-plane-external-s3-garage
+- **garage**: ADR-023, ARCH-data-services, GUIDE-garage, REF-garage-v2-admin-api, REF-plane-external-s3-garage, TASK-092
 - **gitops**: ADR-005, TASK-024
 - **gpu**: TASK-028
 - **grafana**: TASK-020, TASK-026, TASK-046
@@ -392,7 +402,7 @@ _No commit records. Generate with `harness history sync`._
 - **ipam**: ADR-016, TASK-023
 - **issue**: ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte
 - **jellyfin**: GUIDE-media-stack, TASK-036
-- **k3s**: ADR-006, ADR-011, ADR-019, ADR-020, GUIDE-map-services, GUIDE-plane, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, TASK-015, TASK-016, TASK-017, TASK-019, TASK-021, TASK-041
+- **k3s**: ADR-006, ADR-011, ADR-019, ADR-020, GUIDE-map-services, GUIDE-plane, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, TASK-015, TASK-016, TASK-017, TASK-019, TASK-021, TASK-041, TASK-092
 - **keepalived**: TASK-042
 - **kubernetes**: ADR-006, ADR-011
 - **layout**: TASK-006
@@ -404,9 +414,10 @@ _No commit records. Generate with `harness history sync`._
 - **management**: ADR-002, ADR-009
 - **map**: GUIDE-home, GUIDE-map-architecture, GUIDE-map-ci-cd, GUIDE-map-decisions, GUIDE-map-dependencies, GUIDE-map-deployment, GUIDE-map-history, GUIDE-map-identity, GUIDE-map-infrastructure, GUIDE-map-network, GUIDE-map-operations, GUIDE-map-services
 - **maps**: TASK-035
+- **mcp**: TASK-096
 - **media**: GUIDE-media-stack, TASK-036
 - **merge-gate**: TASK-090
-- **migration**: ADR-001, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, TASK-005, TASK-019, TASK-027, TASK-029, TASK-032, TASK-033
+- **migration**: ADR-001, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, TASK-005, TASK-019, TASK-027, TASK-029, TASK-032, TASK-033, TASK-093, TASK-095
 - **minio**: ARCH-data-services, REF-plane-external-s3-garage
 - **monitoring**: GUIDE-wiki, TASK-037
 - **netbox**: ADR-016, ADR-018, DOC-infrastructure-inventory, GUIDE-disposable-vm, M013, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, TASK-023, TASK-025, TASK-026, TASK-030
@@ -414,9 +425,10 @@ _No commit records. Generate with `harness history sync`._
 - **nfs**: TASK-017
 - **nvme**: ADR-012
 - **observability**: ADR-026, GUIDE-name-resolution-on-guests, TASK-020, TASK-031, TASK-034, TASK-046, TASK-091
+- **openproject**: M025, TASK-092, TASK-093, TASK-094, TASK-095, TASK-096, TASK-097
 - **opentofu**: ADR-003, GUIDE-disposable-vm, GUIDE-map-deployment, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, TASK-006, TASK-008, TASK-014, TASK-015, TASK-017, TASK-018
 - **operations**: GUIDE-map-operations
-- **orchestration**: ADR-021, GUIDE-agent-worker-rules, GUIDE-engineering-orchestration, M016, TASK-047
+- **orchestration**: ADR-021, GUIDE-agent-worker-rules, GUIDE-engineering-orchestration, M016, M025, TASK-047, TASK-096, TASK-097
 - **overview**: DOC-project-overview
 - **ownership**: ADR-022
 - **packages**: ADR-021, ARCH-dokulab-program, M016
@@ -425,11 +437,11 @@ _No commit records. Generate with `harness history sync`._
 - **performance**: INV-ci-cd-baseline-and-runner-topology-2026-12-04, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, TASK-028
 - **phase**: ADR-004, GUIDE-map-identity, REF-helm-charts-bundled-data-services, TASK-019, TASK-043
 - **plan**: INV-pve-management-bootstrap
-- **plane**: ADR-022, ARCH-dokulab-program, GUIDE-agent-worker-rules, GUIDE-plane, REF-plane-external-s3-garage, TASK-089
+- **plane**: ADR-022, ARCH-dokulab-program, GUIDE-agent-worker-rules, GUIDE-plane, M025, REF-plane-external-s3-garage, TASK-089, TASK-093, TASK-095, TASK-097, TASK-098
 - **planning**: M000, TASK-005
 - **platform**: ARCH-platform
 - **podman**: TASK-044
-- **postgresql**: ADR-013, ADR-015, ADR-023, ARCH-data-services, GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, TASK-018, TASK-038
+- **postgresql**: ADR-013, ADR-015, ADR-023, ARCH-data-services, GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, TASK-018, TASK-038, TASK-092
 - **program**: ADR-022, ARCH-dokulab-program, M017, M018, M019, M020, M021, M022, M023, TASK-049, TASK-050, TASK-051, TASK-052, TASK-053, TASK-054, TASK-055, TASK-056, TASK-057, TASK-058, TASK-059, TASK-060, TASK-061, TASK-062, TASK-065, TASK-066, TASK-067, TASK-068, TASK-069, TASK-070, TASK-071, TASK-072, TASK-073, TASK-074, TASK-075, TASK-076, TASK-077, TASK-078, TASK-079, TASK-080, TASK-081, TASK-082
 - **prometheus**: TASK-020
 - **proxmox**: ADR-002, ADR-010, ADR-020, ADR-024, GUIDE-map-infrastructure, GUIDE-proxmox-backup-server-on-truenas-install-configure-register, GUIDE-proxmox-installation-media, INV-new-proxmox-cluster-inventory, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte, M015, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, TASK-002, TASK-013, TASK-021, TASK-028
@@ -443,6 +455,7 @@ _No commit records. Generate with `harness history sync`._
 - **reliability**: ADR-026, GUIDE-name-resolution-on-guests, TASK-091
 - **renovate**: ARCH-dokulab-program
 - **repository**: TASK-001
+- **retirement**: TASK-098
 - **roadmap**: GUIDE-map-history, M002, M003, M004, M005, M006, M007, M008, M009, M010, M011, M012, M013, M014
 - **runbook**: TASK-012
 - **runner**: ADR-008, ADR-014, ADR-025, GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa, REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, TASK-009, TASK-014, TASK-033
@@ -450,7 +463,7 @@ _No commit records. Generate with `harness history sync`._
 - **s3**: ADR-023, GUIDE-garage, REF-garage-v2-admin-api, REF-plane-external-s3-garage
 - **sdk**: ARCH-dokulab-program, M016, TASK-089
 - **secrets**: ADR-004, GUIDE-map-identity, TASK-011, TASK-019, TASK-043
-- **security**: ADR-008, ADR-025, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, TASK-048
+- **security**: ADR-008, ADR-025, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, TASK-048, TASK-096
 - **service**: GUIDE-adding-a-service
 - **service-catalog**: ADR-005
 - **services**: GUIDE-map-services
@@ -472,6 +485,7 @@ _No commit records. Generate with `harness history sync`._
 - **vision**: DOC-project-overview
 - **wiki**: ARCH-dokulab-program, GUIDE-wiki, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, REF-wiki-js-3-5-git-storage-navigation-and-metrics, TASK-029, TASK-035, TASK-088
 - **windmill**: ADR-005, ADR-011, TASK-025, TASK-026
+- **workflow**: TASK-094
 - **workstation**: ADR-009, GUIDE-handoff, TASK-028, TASK-048
 
 ## By component

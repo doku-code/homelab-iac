@@ -1,0 +1,101 @@
+---
+id: TASK-095
+title: 'Migration tooling: task records, relations, comments and attachments into OpenProject with a durable identity mapping'
+summary: Idempotent, resumable, dry-run-first migration of the 64 program tasks and the historical records into self-contained work packages with stable TASK identifiers, verified against the manifest
+type: task
+status: planned
+priority: high
+milestone: M025
+created: 2026-12-05
+updated: 2026-12-05
+tags:
+- openproject
+- plane
+- migration
+depends_on:
+- TASK-092
+- TASK-093
+- TASK-094
+related:
+- M025
+- ADR-022
+related_decisions: []
+related_implementations: []
+related_tests: []
+tests_justification: ''
+verification_commands: []
+evidence: []
+program:
+  repo: homelab-iac
+  stage: planned
+  agent: none
+  workspace: ''
+  branch: ''
+  pr: ''
+  ci: none
+  artifacts: []
+  blockers: []
+  authorization: 'granted 2026-12-05: the operator''s directive ''Autonomous Engineering Continuation and OpenProject Migration'' and ADR-021; Community Edition only (no purchase, trial or Enterprise feature); no deletion of Plane''s database, object storage, volumes or repositories without the operator''s explicit approval'
+  workstream: Engineering Platform
+---
+
+<!--
+Task: the operational unit that guides an agent through one implementation step.
+Create when: work spans a session boundary or needs explicit verification evidence.
+Status vocabulary: planned | in-progress | blocked | completed | cancelled.
+Rules:
+- Never mark completed without evidence (command output, test result, commit).
+- If a command failed, record the failure. If nothing was verified, write "not verified".
+- Keep summaries proportional: a small task needs two factual sentences, not a log.
+- A feature or fix ships with its tests in the project's test framework, written in this task and listed in
+  `related_tests`. If no test is possible, say why in `tests_justification`; `harness check` refuses a completed
+  task that has implementation paths but neither.
+-->
+
+# Migration tooling: task records, relations, comments and attachments into OpenProject with a durable identity mapping
+
+## Goal
+
+Every program task and historical record becomes one self-contained work package in the right project, with its relations, comments and attachments, through a tool that can be run again without creating a duplicate and that keeps a durable mapping from each TASK identifier to its source and destination.
+
+## Context
+
+Relevant documents, prior decisions and existing implementations to reuse:
+
+- Operator's decision of 2026-12-05: OpenProject Community Edition replaces Plane (reasons: native MCP for agents, REST API v3, project hierarchy, work package relations, saved queries and boards). A migration of the project-management backend, not a restart of the program: every task identifier, milestone, dependency, decision and piece of evidence is kept. The other workstreams (M023, M024) keep their capacity.
+- The content renderer already exists: `scripts/plane_content.py` and `scripts/plane_description.py` turn a task record into a self-contained description (goal, context, scope, acceptance criteria, verification, tests, evidence, completion summary, links pinned to a commit). Reuse it with an OpenProject output (Markdown is native there) rather than writing another.
+- Order: projects, then work packages, then relations and parents, then comments and attachments. Supported API v3 only; no write to either database. A comment whose author or time cannot be set is imported as a quoted historical note naming the original author, time and source; nobody is impersonated.
+- States come from the evidence (`program.stage`, status), not a blanket Backlog. Demonstration and onboarding content of Plane is not migrated.
+- The mapping (TASK identifier, Plane project and item, OpenProject project and work package, source document and commit, status, evidence) is a file kept with the export under `.local/` and its non-sensitive form in Git.
+
+## Acceptance criteria
+
+- [ ] Dry run, explicit mappings, pagination, bounded retries, a resumable checkpoint, duplicate and conflict detection, and attachment checksums are implemented and tested offline with a fake API (interrupted run resumed; second run creates nothing).
+- [ ] A run against a controlled destination (a scratch project hierarchy on the instance) and then the real one; a repeated run reports zero operations.
+- [ ] Verification report against the manifest: counts by project and state, identifiers, priorities, milestones, relations, comments, attachments, acceptance criteria present in the description, PR, CI and release references, assignments, blockers and approvals; every unsupported mapping listed with its fallback.
+- [ ] A work package read alone tells a worker what to do without the Markdown file (checked on three items by a reader that has no repository).
+
+## Verification
+
+Commands that prove the criteria (also listed in `verification_commands`):
+
+```
+```
+
+## Tests
+
+Tests added or updated for this change (paths also listed in `related_tests`):
+
+| Test file | Covers | Command | Result |
+|-----------|--------|---------|--------|
+| | | | not run |
+
+## Evidence
+
+| Check | Result | Reference (commit / output / doc) | Date |
+|-------|--------|-----------------------------------|------|
+| | not verified | | |
+
+## Completion summary
+
+_Not completed._

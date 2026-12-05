@@ -1,0 +1,101 @@
+---
+id: TASK-097
+title: Cutover to OpenProject as the one operational backlog, lead scheduling through it, and the live acceptance scenario
+summary: Ownership contracts updated, freeze and final reconciliation, the orchestration provider switched, Plane writes disabled, and the fifteen-step collaborative scenario demonstrated live
+type: task
+status: planned
+priority: high
+milestone: M025
+created: 2026-12-05
+updated: 2026-12-05
+tags:
+- openproject
+- plane
+- cutover
+- orchestration
+depends_on:
+- TASK-095
+- TASK-096
+related:
+- M025
+- ADR-022
+related_decisions: []
+related_implementations: []
+related_tests: []
+tests_justification: ''
+verification_commands: []
+evidence: []
+program:
+  repo: homelab-iac
+  stage: planned
+  agent: none
+  workspace: ''
+  branch: ''
+  pr: ''
+  ci: none
+  artifacts: []
+  blockers: []
+  authorization: 'granted 2026-12-05: the operator''s directive ''Autonomous Engineering Continuation and OpenProject Migration'' and ADR-021; Community Edition only (no purchase, trial or Enterprise feature); no deletion of Plane''s database, object storage, volumes or repositories without the operator''s explicit approval'
+  workstream: Engineering Platform
+---
+
+<!--
+Task: the operational unit that guides an agent through one implementation step.
+Create when: work spans a session boundary or needs explicit verification evidence.
+Status vocabulary: planned | in-progress | blocked | completed | cancelled.
+Rules:
+- Never mark completed without evidence (command output, test result, commit).
+- If a command failed, record the failure. If nothing was verified, write "not verified".
+- Keep summaries proportional: a small task needs two factual sentences, not a log.
+- A feature or fix ships with its tests in the project's test framework, written in this task and listed in
+  `related_tests`. If no test is possible, say why in `tests_justification`; `harness check` refuses a completed
+  task that has implementation paths but neither.
+-->
+
+# Cutover to OpenProject as the one operational backlog, lead scheduling through it, and the live acceptance scenario
+
+## Goal
+
+OpenProject becomes the one operational backlog: ownership documents updated, a short freeze, final reconciliation, the provider switched, Plane's writes off, scheduling resumed from OpenProject, and the collaborative scenario demonstrated live with two workers.
+
+## Context
+
+Relevant documents, prior decisions and existing implementations to reuse:
+
+- Operator's decision of 2026-12-05: OpenProject Community Edition replaces Plane (reasons: native MCP for agents, REST API v3, project hierarchy, work package relations, saved queries and boards). A migration of the project-management backend, not a restart of the program: every task identifier, milestone, dependency, decision and piece of evidence is kept. The other workstreams (M023, M024) keep their capacity.
+- Until this task's cutover the current authority stays as it is (Git task records, synchronized to Plane). No second scheduler runs at any time.
+- Cutover order given by the operator: freeze task-state writes; checkpoint assignments and sessions; capture final source changes; final migration reconciliation; verify the destination; switch the orchestration provider; update active assignment mappings; disable Plane's write synchronization and broker; resume scheduling; verify new writes land only in OpenProject.
+- Ownership after cutover: OpenProject for work packages, objectives and acceptance criteria, priorities, assignments, dependencies, blockers, comments, scheduling, discovered work and completion summaries; Git and Forgejo for desired state, code, technical documentation, decisions, contracts, tests, PRs, CI, releases and evidence under source control; Wiki.js as the documentation portal published from Git; the Claude sessions for execution state.
+- The task files in Git are kept as history; after cutover they are no longer edited by hand as a second backlog, and a durable export of the work packages replaces `make plane-export`.
+
+## Acceptance criteria
+
+- [ ] ADR-022 superseded or amended by a decision that records the platform change and the ownership table; AGENTS.md, CLAUDE.md, the orchestration guide and the program document updated; Wiki.js links follow.
+- [ ] Rollback written down, including how work packages and comments created after cutover would be carried back.
+- [ ] The fifteen-step scenario of the directive (a work package created in OpenProject, discovered by the lead, assigned by priority and dependency, worker A reports and registers a real prerequisite, worker B implements it, review and CI evidence in OpenProject, A resumes, completion only after operational verification, an operator-created task or priority change recognized without a terminal instruction, session recovery without duplicate execution) is carried out on real work and recorded step by step.
+- [ ] After cutover a plan of the Plane synchronization shows it disabled, and no write reaches Plane.
+
+## Verification
+
+Commands that prove the criteria (also listed in `verification_commands`):
+
+```
+```
+
+## Tests
+
+Tests added or updated for this change (paths also listed in `related_tests`):
+
+| Test file | Covers | Command | Result |
+|-----------|--------|---------|--------|
+| | | | not run |
+
+## Evidence
+
+| Check | Result | Reference (commit / output / doc) | Date |
+|-------|--------|-----------------------------------|------|
+| | not verified | | |
+
+## Completion summary
+
+_Not completed._

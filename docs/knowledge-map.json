@@ -2406,6 +2406,10 @@
           "field": "related"
         },
         {
+          "from": "M025",
+          "field": "related_decisions"
+        },
+        {
           "from": "TASK-049",
           "field": "related"
         },
@@ -2606,6 +2610,10 @@
           "field": "related"
         },
         {
+          "from": "M025",
+          "field": "related_decisions"
+        },
+        {
           "from": "TASK-056",
           "field": "related_decisions"
         },
@@ -2623,6 +2631,34 @@
         },
         {
           "from": "TASK-089",
+          "field": "related"
+        },
+        {
+          "from": "TASK-092",
+          "field": "related"
+        },
+        {
+          "from": "TASK-093",
+          "field": "related"
+        },
+        {
+          "from": "TASK-094",
+          "field": "related"
+        },
+        {
+          "from": "TASK-095",
+          "field": "related"
+        },
+        {
+          "from": "TASK-096",
+          "field": "related"
+        },
+        {
+          "from": "TASK-097",
+          "field": "related"
+        },
+        {
+          "from": "TASK-098",
           "field": "related"
         }
       ]
@@ -2716,6 +2752,10 @@
         {
           "from": "GUIDE-plane",
           "field": "related"
+        },
+        {
+          "from": "M025",
+          "field": "related_decisions"
         },
         {
           "from": "TASK-072",
@@ -8830,6 +8870,116 @@
         {
           "from": "TASK-090",
           "field": "milestone"
+        }
+      ]
+    },
+    {
+      "id": "M025",
+      "title": "OpenProject replaces Plane: native MCP, project hierarchy and work packages as the operational backlog",
+      "summary": "Replace Plane with self-hosted OpenProject Community Edition on k3s: deployment, migration of every task record, native MCP for lead and workers, cutover, Plane retirement",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "milestone",
+      "status": "active",
+      "path": "milestones/M025-openproject-replaces-plane-native-mcp-project-hierarchy-and.md",
+      "tags": [
+        "openproject",
+        "plane",
+        "orchestration"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "OpenProject replaces Plane: native MCP, project hierarchy and work packages as the operational backlog",
+        "Objective",
+        "Scope",
+        "Expected deliverables",
+        "Dependencies",
+        "Acceptance criteria",
+        "Verification evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related_tasks": [
+          "TASK-092",
+          "TASK-093",
+          "TASK-094",
+          "TASK-095",
+          "TASK-096",
+          "TASK-097",
+          "TASK-098"
+        ],
+        "related_decisions": [
+          "ADR-022",
+          "ADR-021",
+          "ADR-023"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "TASK-092",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-092",
+          "field": "related"
+        },
+        {
+          "from": "TASK-093",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-093",
+          "field": "related"
+        },
+        {
+          "from": "TASK-094",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-094",
+          "field": "related"
+        },
+        {
+          "from": "TASK-095",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-095",
+          "field": "related"
+        },
+        {
+          "from": "TASK-096",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-096",
+          "field": "related"
+        },
+        {
+          "from": "TASK-097",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-097",
+          "field": "related"
+        },
+        {
+          "from": "TASK-098",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-098",
+          "field": "related"
         }
       ]
     },
@@ -15985,6 +16135,422 @@
           "field": "related_tasks"
         }
       ]
+    },
+    {
+      "id": "TASK-092",
+      "title": "OpenProject on k3s through Argo CD: external PostgreSQL, Garage attachments, Phase, edge route and the platform integrations",
+      "summary": "OpenProject Community Edition pinned and deployed by the official chart with the shared PostgreSQL, a Garage bucket, Phase credentials, DNS/TLS/route, Homepage, monitoring, NetBox, Renovate and backup",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-092-openproject-on-k3s-through-argo-cd-external-postgresql-garag.md",
+      "tags": [
+        "openproject",
+        "k3s",
+        "argocd",
+        "postgresql",
+        "garage"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "critical",
+      "milestone": "M025",
+      "source": null,
+      "version": null,
+      "headings": [
+        "OpenProject on k3s through Argo CD: external PostgreSQL, Garage attachments, Phase, edge route and the platform integrations",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "M025",
+          "ADR-022"
+        ],
+        "milestone": [
+          "M025"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "M025",
+          "field": "related_tasks"
+        },
+        {
+          "from": "TASK-094",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-095",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-096",
+          "field": "depends_on"
+        }
+      ]
+    },
+    {
+      "id": "TASK-093",
+      "title": "Migration source inventory, manifest and a verified pre-migration backup of Plane",
+      "summary": "What Plane and Git hold today, which is authoritative per field, the migration manifest, and a recoverable backup of Plane's database, uploads and configuration",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-093-migration-source-inventory-manifest-and-a-verified-pre-migra.md",
+      "tags": [
+        "openproject",
+        "plane",
+        "migration",
+        "backup"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M025",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Migration source inventory, manifest and a verified pre-migration backup of Plane",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "M025",
+          "ADR-022"
+        ],
+        "milestone": [
+          "M025"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "M025",
+          "field": "related_tasks"
+        },
+        {
+          "from": "TASK-095",
+          "field": "depends_on"
+        }
+      ]
+    },
+    {
+      "id": "TASK-094",
+      "title": "OpenProject engineering structure as code: project hierarchy, types, statuses, workflows, roles, custom fields, saved queries and boards",
+      "summary": "The Program Management parent with a project per participating repository, the engineering state model, worker and lead roles, saved queries and boards, applied idempotently through API v3",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-094-openproject-engineering-structure-as-code-project-hierarchy.md",
+      "tags": [
+        "openproject",
+        "workflow",
+        "configuration"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M025",
+      "source": null,
+      "version": null,
+      "headings": [
+        "OpenProject engineering structure as code: project hierarchy, types, statuses, workflows, roles, custom fields, saved queries and boards",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "M025",
+          "ADR-022"
+        ],
+        "depends_on": [
+          "TASK-092"
+        ],
+        "milestone": [
+          "M025"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "M025",
+          "field": "related_tasks"
+        },
+        {
+          "from": "TASK-095",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-096",
+          "field": "depends_on"
+        }
+      ]
+    },
+    {
+      "id": "TASK-095",
+      "title": "Migration tooling: task records, relations, comments and attachments into OpenProject with a durable identity mapping",
+      "summary": "Idempotent, resumable, dry-run-first migration of the 64 program tasks and the historical records into self-contained work packages with stable TASK identifiers, verified against the manifest",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-095-migration-tooling-task-records-relations-comments-and-attach.md",
+      "tags": [
+        "openproject",
+        "plane",
+        "migration"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M025",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Migration tooling: task records, relations, comments and attachments into OpenProject with a durable identity mapping",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "M025",
+          "ADR-022"
+        ],
+        "depends_on": [
+          "TASK-092",
+          "TASK-093",
+          "TASK-094"
+        ],
+        "milestone": [
+          "M025"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "M025",
+          "field": "related_tasks"
+        },
+        {
+          "from": "TASK-097",
+          "field": "depends_on"
+        }
+      ]
+    },
+    {
+      "id": "TASK-096",
+      "title": "Native OpenProject MCP for the lead and the workers: identities, permissions, the restricted worker path and durable messages",
+      "summary": "The MCP endpoint verified and configured for Claude Code, separate lead, worker and read-only identities with negative-access tests, and the acknowledgement and reconciliation mechanism adapted",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-096-native-openproject-mcp-for-the-lead-and-the-workers-identiti.md",
+      "tags": [
+        "openproject",
+        "mcp",
+        "orchestration",
+        "security"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M025",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Native OpenProject MCP for the lead and the workers: identities, permissions, the restricted worker path and durable messages",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "M025",
+          "ADR-022"
+        ],
+        "depends_on": [
+          "TASK-092",
+          "TASK-094"
+        ],
+        "milestone": [
+          "M025"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "M025",
+          "field": "related_tasks"
+        },
+        {
+          "from": "TASK-097",
+          "field": "depends_on"
+        }
+      ]
+    },
+    {
+      "id": "TASK-097",
+      "title": "Cutover to OpenProject as the one operational backlog, lead scheduling through it, and the live acceptance scenario",
+      "summary": "Ownership contracts updated, freeze and final reconciliation, the orchestration provider switched, Plane writes disabled, and the fifteen-step collaborative scenario demonstrated live",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-097-cutover-to-openproject-as-the-one-operational-backlog-lead-s.md",
+      "tags": [
+        "openproject",
+        "plane",
+        "cutover",
+        "orchestration"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M025",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Cutover to OpenProject as the one operational backlog, lead scheduling through it, and the live acceptance scenario",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "M025",
+          "ADR-022"
+        ],
+        "depends_on": [
+          "TASK-095",
+          "TASK-096"
+        ],
+        "milestone": [
+          "M025"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "M025",
+          "field": "related_tasks"
+        },
+        {
+          "from": "TASK-098",
+          "field": "depends_on"
+        }
+      ]
+    },
+    {
+      "id": "TASK-098",
+      "title": "Plane retirement: disable its sync and broker, supersede Plane-only tasks, keep it recoverable, and the decommissioning proposal",
+      "summary": "Plane stopped but recoverable for the rollback period, its Plane-only tasks superseded with explicit relations, and the resources eligible for removal proposed to the operator",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-098-plane-retirement-disable-its-sync-and-broker-supersede-plane.md",
+      "tags": [
+        "plane",
+        "retirement"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "medium",
+      "milestone": "M025",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Plane retirement: disable its sync and broker, supersede Plane-only tasks, keep it recoverable, and the decommissioning proposal",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "M025",
+          "ADR-022"
+        ],
+        "depends_on": [
+          "TASK-097"
+        ],
+        "milestone": [
+          "M025"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "M025",
+          "field": "related_tasks"
+        }
+      ]
     }
   ],
   "by_type": {
@@ -16107,7 +16673,8 @@
       "M021",
       "M022",
       "M023",
-      "M024"
+      "M024",
+      "M025"
     ],
     "overview": [
       "DOC-project-overview"
@@ -16206,7 +16773,14 @@
       "TASK-088",
       "TASK-089",
       "TASK-090",
-      "TASK-091"
+      "TASK-091",
+      "TASK-092",
+      "TASK-093",
+      "TASK-094",
+      "TASK-095",
+      "TASK-096",
+      "TASK-097",
+      "TASK-098"
     ]
   },
   "by_tag": {
@@ -16255,7 +16829,8 @@
       "GUIDE-map-deployment",
       "GUIDE-plane",
       "TASK-024",
-      "TASK-026"
+      "TASK-026",
+      "TASK-092"
     ],
     "audit": [
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12"
@@ -16286,7 +16861,8 @@
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
       "TASK-003",
       "TASK-004",
-      "TASK-010"
+      "TASK-010",
+      "TASK-093"
     ],
     "baseline": [
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12"
@@ -16351,8 +16927,14 @@
     "compute": [
       "TASK-013"
     ],
+    "configuration": [
+      "TASK-094"
+    ],
     "csi": [
       "ADR-012"
+    ],
+    "cutover": [
+      "TASK-097"
     ],
     "dashboard": [
       "TASK-027"
@@ -16487,7 +17069,8 @@
       "ARCH-data-services",
       "GUIDE-garage",
       "REF-garage-v2-admin-api",
-      "REF-plane-external-s3-garage"
+      "REF-plane-external-s3-garage",
+      "TASK-092"
     ],
     "gitops": [
       "ADR-005",
@@ -16619,7 +17202,8 @@
       "TASK-017",
       "TASK-019",
       "TASK-021",
-      "TASK-041"
+      "TASK-041",
+      "TASK-092"
     ],
     "keepalived": [
       "TASK-042"
@@ -16669,6 +17253,9 @@
     "maps": [
       "TASK-035"
     ],
+    "mcp": [
+      "TASK-096"
+    ],
     "media": [
       "GUIDE-media-stack",
       "TASK-036"
@@ -16684,7 +17271,9 @@
       "TASK-027",
       "TASK-029",
       "TASK-032",
-      "TASK-033"
+      "TASK-033",
+      "TASK-093",
+      "TASK-095"
     ],
     "minio": [
       "ARCH-data-services",
@@ -16730,6 +17319,15 @@
       "TASK-046",
       "TASK-091"
     ],
+    "openproject": [
+      "M025",
+      "TASK-092",
+      "TASK-093",
+      "TASK-094",
+      "TASK-095",
+      "TASK-096",
+      "TASK-097"
+    ],
     "opentofu": [
       "ADR-003",
       "GUIDE-disposable-vm",
@@ -16750,7 +17348,10 @@
       "GUIDE-agent-worker-rules",
       "GUIDE-engineering-orchestration",
       "M016",
-      "TASK-047"
+      "M025",
+      "TASK-047",
+      "TASK-096",
+      "TASK-097"
     ],
     "overview": [
       "DOC-project-overview"
@@ -16796,8 +17397,13 @@
       "ARCH-dokulab-program",
       "GUIDE-agent-worker-rules",
       "GUIDE-plane",
+      "M025",
       "REF-plane-external-s3-garage",
-      "TASK-089"
+      "TASK-089",
+      "TASK-093",
+      "TASK-095",
+      "TASK-097",
+      "TASK-098"
     ],
     "planning": [
       "M000",
@@ -16817,7 +17423,8 @@
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "TASK-018",
-      "TASK-038"
+      "TASK-038",
+      "TASK-092"
     ],
     "program": [
       "ADR-022",
@@ -16951,6 +17558,9 @@
     "repository": [
       "TASK-001"
     ],
+    "retirement": [
+      "TASK-098"
+    ],
     "roadmap": [
       "GUIDE-map-history",
       "M002",
@@ -17005,7 +17615,8 @@
       "ADR-008",
       "ADR-025",
       "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
-      "TASK-048"
+      "TASK-048",
+      "TASK-096"
     ],
     "service": [
       "GUIDE-adding-a-service"
@@ -17104,6 +17715,9 @@
       "ADR-011",
       "TASK-025",
       "TASK-026"
+    ],
+    "workflow": [
+      "TASK-094"
     ],
     "workstation": [
       "ADR-009",

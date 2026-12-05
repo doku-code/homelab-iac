@@ -1,0 +1,101 @@
+---
+id: TASK-094
+title: 'OpenProject engineering structure as code: project hierarchy, types, statuses, workflows, roles, custom fields, saved queries and boards'
+summary: The Program Management parent with a project per participating repository, the engineering state model, worker and lead roles, saved queries and boards, applied idempotently through API v3
+type: task
+status: planned
+priority: high
+milestone: M025
+created: 2026-12-05
+updated: 2026-12-05
+tags:
+- openproject
+- workflow
+- configuration
+depends_on:
+- TASK-092
+related:
+- M025
+- ADR-022
+related_decisions: []
+related_implementations: []
+related_tests: []
+tests_justification: ''
+verification_commands: []
+evidence: []
+program:
+  repo: homelab-iac
+  stage: planned
+  agent: none
+  workspace: ''
+  branch: ''
+  pr: ''
+  ci: none
+  artifacts: []
+  blockers: []
+  authorization: 'granted 2026-12-05: the operator''s directive ''Autonomous Engineering Continuation and OpenProject Migration'' and ADR-021; Community Edition only (no purchase, trial or Enterprise feature); no deletion of Plane''s database, object storage, volumes or repositories without the operator''s explicit approval'
+  workstream: Engineering Platform
+---
+
+<!--
+Task: the operational unit that guides an agent through one implementation step.
+Create when: work spans a session boundary or needs explicit verification evidence.
+Status vocabulary: planned | in-progress | blocked | completed | cancelled.
+Rules:
+- Never mark completed without evidence (command output, test result, commit).
+- If a command failed, record the failure. If nothing was verified, write "not verified".
+- Keep summaries proportional: a small task needs two factual sentences, not a log.
+- A feature or fix ships with its tests in the project's test framework, written in this task and listed in
+  `related_tests`. If no test is possible, say why in `tests_justification`; `harness check` refuses a completed
+  task that has implementation paths but neither.
+-->
+
+# OpenProject engineering structure as code: project hierarchy, types, statuses, workflows, roles, custom fields, saved queries and boards
+
+## Goal
+
+The engineering structure exists in OpenProject from a file in Git: the Program Management project with one subproject per participating repository and the domain projects that have real work, the work package types, the state model with its workflow per role, the custom fields that carry the stable identifiers, the saved queries and the boards.
+
+## Context
+
+Relevant documents, prior decisions and existing implementations to reuse:
+
+- Operator's decision of 2026-12-05: OpenProject Community Edition replaces Plane (reasons: native MCP for agents, REST API v3, project hierarchy, work package relations, saved queries and boards). A migration of the project-management backend, not a restart of the program: every task identifier, milestone, dependency, decision and piece of evidence is kept. The other workstreams (M023, M024) keep their capacity.
+- Repositories come from the registry in `docs/architecture/dokulab-program.md` and `services/plane/projects.yaml`, not from a proposed list: a project is created only for a participating repository or a domain with work in it (no empty projects).
+- State model wanted by the operator: Backlog, Ready, Implementation, Review, Waiting for CI, Blocked, Waiting for Approval, Publication, Integration / Operational Verification, Done, Cancelled or Superseded. Completion is the lead's: a worker's role can move its own work package to Review, never to Done, and cannot change priority.
+- Milestones (M000 to M025) keep their identifiers; program milestones are not package versions. No invented dates or durations.
+- What API v3 cannot create (the research lists it per object: types, statuses, workflows, custom fields, boards) is done once by hand from an exact written procedure, and the tool then verifies it; no internal web interface is automated for cosmetic configuration.
+- Reuse `scripts/plane_projects.py`, `services/plane/projects.yaml` and `views.yaml` as the source of names and filters where they are provider-independent.
+
+## Acceptance criteria
+
+- [ ] A plan-then-apply tool, idempotent, creates and verifies the project hierarchy, memberships and roles, versions or milestone objects, custom fields' use and the saved queries through API v3; a second apply changes nothing.
+- [ ] The saved queries exist and return the right items: active assignments, dependency-ready work, unassigned backlog, review queue, waiting for CI, waiting for publication, blocked, operator decisions, P0 work, operational verification, recently completed, per-repository status.
+- [ ] A board per active project reflects the states; what had to be done by hand is listed with its procedure.
+- [ ] Positive and negative permission tests for the worker, lead and read-only roles, run against the live instance and recorded.
+- [ ] Offline tests with a fake API in Validate.
+
+## Verification
+
+Commands that prove the criteria (also listed in `verification_commands`):
+
+```
+```
+
+## Tests
+
+Tests added or updated for this change (paths also listed in `related_tests`):
+
+| Test file | Covers | Command | Result |
+|-----------|--------|---------|--------|
+| | | | not run |
+
+## Evidence
+
+| Check | Result | Reference (commit / output / doc) | Date |
+|-------|--------|-----------------------------------|------|
+| | not verified | | |
+
+## Completion summary
+
+_Not completed._

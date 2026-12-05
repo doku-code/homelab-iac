@@ -29,6 +29,7 @@ evidence:
 - '2026-12-05 two review rounds (review-071: merge now; ten findings and ten follow-ups done); pre-merge, read-only: the live StatefulSet plane-minio-wl reads plane-doc-store exactly as the patch pins, no Secret plane-minio exists in namespace plane, MinIO pod 31 h old with 0 restarts; merged with both CronJobs suspended: nothing live changes until the switch commit (worker/task-071-switch 04d3beb487, not merged)'
 - '2026-12-05 live steps 2 to 5 and 8b: bucket plane-uploads and its three keys created (Garage matches services/garage/buckets.yaml), Secrets plane-garage-store and plane-objects-mirror applied with no Plane pod restarted; CORS set and read back (preflight from the Plane origin 200, from a foreign origin HTTP 403); the mirror alert test Job failed on the empty source as intended and PlaneObjectsMirrorFailed reached the discord receiver at 14:39Z (test Job deleted); the bundled MinIO bucket holds 0 objects (Plane has no attachment yet), so copy and verify have nothing to do; from the api pod the Garage endpoint answers (403 unsigned); Plane sends no Content-Security-Policy'
 - 2026-12-05 the switch (doc_store_existingSecret plane-garage-store, mirror and verify CronJobs released) merged with the guide corrections (the foreign-origin preflight answers 403; what to do when the source store is empty)
+- '2026-12-05 reassessed after the operator decided to replace Plane with OpenProject (M025): the switch of Plane to Garage (04d3beb48) was taken out of the merge candidate before it reached main (Plane files equal main: bundled object store, mirror and verify suspended). Done and kept: the bucket plane-uploads with its three keys and CORS rule, the copy of the objects in it (an additional copy, used as part of the pre-migration backup, TASK-093), the mirror alert shown firing. Not to be done: steps 9 to 12 (rollout, catch-up, functional upload) and the retirement of MinIO as a separate migration: the attachments go from Plane to OpenProject bucket directly (TASK-095), and MinIO is retired with Plane (TASK-098, operator approval for any deletion). The port-forward to MinIO was stopped at 18:53Z.'
 program:
   repo: homelab-iac
   stage: operational-verification
@@ -39,8 +40,7 @@ program:
   ci: none
   artifacts: []
   blockers:
-  - 'live after the merge: Argo CD rollout, steps 9 to 12 (secrets-check, rollout status, missing-only catch-up, a functional upload before the mirror first run at :17 since the mirror fails on an empty source)'
-  - 'operator: the accepted one-hour single-copy window, and how long on Garage with a green mirror and weekly verify before the bundled MinIO may be retired (retirement needs the operator)'
+  - Superseded in its remaining steps by M025 (TASK-095, TASK-098); kept open until the attachments are in OpenProject.
   authorization: granted 2026-12-04 for migration with rollback; deleting the old storage needs the operator's word
   workstream: Infrastructure
 ---
