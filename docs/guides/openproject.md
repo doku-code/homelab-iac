@@ -68,7 +68,7 @@ is LAN-only instead. `tests/authentik.py` (`NO_SSO`) checks all of it. Revisit i
 | `OPENPROJECT_SECRET_KEY_BASE` | `/openproject` | `make openproject-secrets-init` | `openproject-secret-key-base` / `secret-key-base` |
 | `OPENPROJECT_ADMIN_PASSWORD` | `/openproject` | `make openproject-secrets-init` (`--mixed`: OpenProject's default password rules want upper, lower, digit and special) | `openproject-seed-admin` / `OPENPROJECT_SEED_ADMIN_USER_PASSWORD` |
 | `PG_APP_OPENPROJECT_PASSWORD` | `/postgresql` | `make openproject-secrets-init` | `openproject-database` / `password` |
-| `OPENPROJECT_ATTACHMENTS_ACCESS_KEY_ID`, `…_SECRET_ACCESS_KEY` | `/openproject` | `make garage-buckets-apply` (Garage creates the key) | `openproject-s3` / `OPENPROJECT_FOG_CREDENTIALS_AWS__ACCESS__KEY__ID`, `…SECRET__ACCESS__KEY` |
+| `OPENPROJECT_ATTACHMENTS_ACCESS_KEY_ID`, `…_SECRET_ACCESS_KEY` | `/openproject` | `make garage-buckets-apply` (Garage creates the key) | `openproject-s3-credentials` / `OPENPROJECT_FOG_CREDENTIALS_AWS__ACCESS__KEY__ID`, `…SECRET__ACCESS__KEY` |
 
 `make openproject-secrets` writes the four Secrets from the environment: values only through a file descriptor,
 never on a command line or in the output; it prints the names. The chart's `lookup`-based values (generated secret
@@ -116,7 +116,7 @@ none of it has been observed yet.
 | # | Step | Command or action | Expected |
 |---|---|---|---|
 | 1 | Secrets in the store | `scripts/secrets.py inventory` (folders and key names only) | `/openproject`: `OPENPROJECT_SECRET_KEY_BASE`, `OPENPROJECT_ADMIN_PASSWORD`, `OPENPROJECT_ATTACHMENTS_ACCESS_KEY_ID`, `OPENPROJECT_ATTACHMENTS_SECRET_ACCESS_KEY`; `/postgresql`: `PG_APP_OPENPROJECT_PASSWORD` |
-| 2 | Secrets in the cluster | `kubectl --context doku-lab -n openproject get secrets` | `openproject-secret-key-base`, `openproject-database`, `openproject-s3`, `openproject-seed-admin`, then the chart's `openproject-core`, `-s3`… after the sync (no value displayed) |
+| 2 | Secrets in the cluster | `kubectl --context doku-lab -n openproject get secrets` | `openproject-secret-key-base`, `openproject-database`, `openproject-s3-credentials`, `openproject-seed-admin`, then the chart's `openproject-core`, `-s3`… after the sync (no value displayed) |
 | 3 | Database and extensions | on the leader as `postgres`: `psql -d openproject -Atc "select extname, extnamespace::regnamespace from pg_extension order by 1"` and `psql -Atc "select rolsuper from pg_roles where rolname='openproject'"` | `btree_gist|pg_catalog`, `pg_trgm|pg_catalog`, `plpgsql|pg_catalog`, `unaccent|pg_catalog`; `f` |
 | 4 | Extensions available before step 3 of the deployment | `psql -Atc "select name from pg_available_extensions where name in ('pg_trgm','btree_gist','unaccent')"` | three rows; none means the contrib modules are missing: stop |
 | 5 | Bucket, quota, CORS | `make garage-buckets-plan` after the apply | `nothing to change`; the plan before the apply listed `would set the quota` and `would set the CORS rules` |

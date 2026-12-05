@@ -4,7 +4,7 @@
 #
 # Argo CD renders the chart offline, so every value the chart would generate or read with `lookup` would change at
 # each render: every secret is an existing Secret written by `make openproject-secrets` from the secret store before
-# the first sync (openproject-secret-key-base, openproject-database, openproject-s3, openproject-seed-admin). None of
+# the first sync (openproject-secret-key-base, openproject-database, openproject-s3-credentials, openproject-seed-admin). None of
 # the chart's lookup-based values (admin_user.secret, oidc.existingSecret, the generated secret key base) is used.
 
 # Every image is pinned by tag and digest. The chart composes `<repository>:<tag>`, so the tag carries the digest
@@ -114,7 +114,9 @@ postgresql:
 s3:
   enabled: true
   auth:
-    existingSecret: openproject-s3
+    # Not openproject-s3: the chart renders a Secret of that name itself (the fog settings), and Argo CD would
+    # overwrite the key with it at every sync. One writer per object.
+    existingSecret: openproject-s3-credentials
   region: garage
   bucketName: openproject-attachments
   endpoint: https://s3.doku-lab.net

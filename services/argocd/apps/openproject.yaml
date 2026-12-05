@@ -1,6 +1,6 @@
 # OpenProject Community Edition under Argo CD (TASK-092): the pinned official chart with the values from this
 # repository, plus the manifests of services/openproject/access.yaml. The Secrets openproject-secret-key-base,
-# openproject-database, openproject-s3 and openproject-seed-admin are not in Git: `make openproject-secrets` writes
+# openproject-database, openproject-s3-credentials and openproject-seed-admin are not in Git: `make openproject-secrets` writes
 # them from the secret store before this file is applied. The chart's seeder Job is a Sync hook (values.yaml).
 apiVersion: argoproj.io/v1alpha1
 kind: Application

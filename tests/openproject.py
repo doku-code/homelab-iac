@@ -30,11 +30,12 @@ S3_HOST = "s3.doku-lab.net"
 SECRETS = {
     "openproject-secret-key-base": {"secret-key-base"},
     "openproject-database": {"password"},
-    "openproject-s3": {"OPENPROJECT_FOG_CREDENTIALS_AWS__ACCESS__KEY__ID", "OPENPROJECT_FOG_CREDENTIALS_AWS__SECRET__ACCESS__KEY"},
+    "openproject-s3-credentials": {"OPENPROJECT_FOG_CREDENTIALS_AWS__ACCESS__KEY__ID", "OPENPROJECT_FOG_CREDENTIALS_AWS__SECRET__ACCESS__KEY"},
     "openproject-seed-admin": {"OPENPROJECT_SEED_ADMIN_USER_PASSWORD"},
 }
 # The chart's own Secrets: settings only, no credential (the inline admin password "admin" is overridden, see below).
 CHART_SECRETS = {"openproject-core", "openproject-s3", "openproject-memcached", "openproject-environment"}
+assert not set(SECRETS) & CHART_SECRETS, "a Secret the chart renders is never also written by make (two writers)"
 PINNED = re.compile(r"\d+\.\d+(\.\d+)?(-[a-z0-9.]+)?@sha256:[0-9a-f]{64}")
 SYNTHETIC = {  # shapes of the real values (scripts/ensure-secrets.py, Garage's keys), not values
     "OPENPROJECT_SECRET_KEY_BASE": "a1" * 32, "OPENPROJECT_ADMIN_PASSWORD": "Aa1-" + "b2" * 32, "PG_APP_OPENPROJECT_PASSWORD": "c3" * 32,
@@ -130,7 +131,7 @@ def data_services(data):
     assert entry["extensions"] == [{"name": n, "schema": "pg_catalog"} for n in ("pg_trgm", "btree_gist", "unaccent")]
     assert data["environment"]["OPENPROJECT_SKIP_OPTIONAL_MIGRATIONS"] == "true", "no pgvector on the cluster"
     s3 = data["s3"]
-    assert s3 == {"enabled": True, "auth": {"existingSecret": "openproject-s3"}, "region": "garage", "bucketName": BUCKET,
+    assert s3 == {"enabled": True, "auth": {"existingSecret": "openproject-s3-credentials"}, "region": "garage", "bucketName": BUCKET,
                   "endpoint": f"https://{S3_HOST}", "host": S3_HOST, "port": 443, "pathStyle": True, "signatureVersion": 4,
                   "useIamProfile": False, "enableSignatureV4Streaming": False, "directUploads": False}, s3
     assert data["persistence"]["enabled"] is False and data["rustfs"]["bundled"] is False, "no volume, no bundled object store"
@@ -287,14 +288,14 @@ def make_targets():
         assert written["openproject-secret-key-base"]["secret-key-base"] == SYNTHETIC["OPENPROJECT_SECRET_KEY_BASE"]
         assert written["openproject-database"]["password"] == SYNTHETIC["PG_APP_OPENPROJECT_PASSWORD"]
         assert written["openproject-seed-admin"]["OPENPROJECT_SEED_ADMIN_USER_PASSWORD"] == SYNTHETIC["OPENPROJECT_ADMIN_PASSWORD"]
-        assert written["openproject-s3"] == {"OPENPROJECT_FOG_CREDENTIALS_AWS__ACCESS__KEY__ID": SYNTHETIC["OPENPROJECT_ATTACHMENTS_ACCESS_KEY_ID"],
+        assert written["openproject-s3-credentials"] == {"OPENPROJECT_FOG_CREDENTIALS_AWS__ACCESS__KEY__ID": SYNTHETIC["OPENPROJECT_ATTACHMENTS_ACCESS_KEY_ID"],
                                              "OPENPROJECT_FOG_CREDENTIALS_AWS__SECRET__ACCESS__KEY": SYNTHETIC["OPENPROJECT_ATTACHMENTS_SECRET_ACCESS_KEY"]}
         assert all("--context" in a["args"] and "doku-lab" in a["args"] for a in applied)
         assert all(a["args"][a["args"].index("-n") + 1] == NAMESPACE for a in applied if "-n" in a["args"])
         for value in SYNTHETIC.values():
             assert value not in result.stdout + result.stderr, "a value is never printed"
             assert value not in lines, "a value is never on a command line"
-        assert result.stdout.strip().endswith("secrets openproject-secret-key-base openproject-database openproject-s3 openproject-seed-admin applied")
+        assert result.stdout.strip().endswith("secrets openproject-secret-key-base openproject-database openproject-s3-credentials openproject-seed-admin applied")
         # A missing input stops the target before anything is applied, naming it; so does a value that is not plain.
         result, applied, _ = run({"OPENPROJECT_ATTACHMENTS_SECRET_ACCESS_KEY": None})
         assert result.returncode != 0 and "OPENPROJECT_ATTACHMENTS_SECRET_ACCESS_KEY" in result.stderr and not applied
@@ -332,7 +333,7 @@ def check_rendered(docs):
     assert core["OPENPROJECT_HOST__NAME"] == HOST and core["OPENPROJECT_HTTPS"] == "true"
     assert core["OPENPROJECT_SEED_ADMIN_USER_PASSWORD_RESET"] == "false"
     assert not [k for k in core if k.startswith("OPENPROJECT_COLLABORATIVE__EDITING")], "no real-time collaboration"
-    assert not [k for k in s3 if "ACCESS__KEY" in k], "the key is the Secret openproject-s3 from the store"
+    assert not [k for k in s3 if "ACCESS__KEY" in k], "the key is the Secret openproject-s3-credentials from the store"
     assert (s3["OPENPROJECT_FOG_DIRECTORY"], s3["OPENPROJECT_FOG_CREDENTIALS_ENDPOINT"], s3["OPENPROJECT_FOG_CREDENTIALS_HOST"]) == (BUCKET, f"https://{S3_HOST}", S3_HOST)
     assert (s3["OPENPROJECT_FOG_CREDENTIALS_PATH__STYLE"], s3["OPENPROJECT_FOG_CREDENTIALS_ENABLE__SIGNATURE__V4__STREAMING"],
             s3["OPENPROJECT_DIRECT__UPLOADS"]) == ("true", "false", "false")
@@ -369,7 +370,7 @@ def check_rendered(docs):
                 after = sources[sources.index("openproject-seed-admin") + 1:]
                 assert after == (["openproject-cron-environment"] if name == "openproject-cron" else []), \
                     f"{where}: the administrator's password from the store wins over the chart's inline default ({after})"
-                assert "openproject-s3" in sources and "openproject-core" in sources, where
+                assert {"openproject-core", "openproject-s3", "openproject-s3-credentials"} <= set(sources), where
             references = {e["name"]: e["valueFrom"]["secretKeyRef"] for e in container.get("env", []) if "valueFrom" in e and "secretKeyRef" in e["valueFrom"]}
             if "SECRET_KEY_BASE" in references:
                 assert references["SECRET_KEY_BASE"] == {"name": "openproject-secret-key-base", "key": "secret-key-base"}, where

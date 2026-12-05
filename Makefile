@@ -2790,12 +2790,12 @@ openproject-secrets:
 	    --from-env-file=<(printf 'secret-key-base=%s\n' "$$OPENPROJECT_SECRET_KEY_BASE") | $$k apply -f - >/dev/null; \
 	  $$k create secret generic openproject-database --dry-run=client -o yaml \
 	    --from-env-file=<(printf 'password=%s\n' "$$PG_APP_OPENPROJECT_PASSWORD") | $$k apply -f - >/dev/null; \
-	  $$k create secret generic openproject-s3 --dry-run=client -o yaml \
+	  $$k create secret generic openproject-s3-credentials --dry-run=client -o yaml \
 	    --from-env-file=<(printf 'OPENPROJECT_FOG_CREDENTIALS_AWS__ACCESS__KEY__ID=%s\nOPENPROJECT_FOG_CREDENTIALS_AWS__SECRET__ACCESS__KEY=%s\n' \
 	      "$$OPENPROJECT_ATTACHMENTS_ACCESS_KEY_ID" "$$OPENPROJECT_ATTACHMENTS_SECRET_ACCESS_KEY") | $$k apply -f - >/dev/null; \
 	  $$k create secret generic openproject-seed-admin --dry-run=client -o yaml \
 	    --from-env-file=<(printf 'OPENPROJECT_SEED_ADMIN_USER_PASSWORD=%s\n' "$$OPENPROJECT_ADMIN_PASSWORD") | $$k apply -f - >/dev/null; \
-	  echo "secrets openproject-secret-key-base openproject-database openproject-s3 openproject-seed-admin applied"
+	  echo "secrets openproject-secret-key-base openproject-database openproject-s3-credentials openproject-seed-admin applied"
 
 # Writes the Secrets, then hands OpenProject to Argo CD and waits until it is in sync and healthy (the first sync runs
 # the migrations and the seed: several minutes). The database with its extensions (make postgresql-configure) and the
