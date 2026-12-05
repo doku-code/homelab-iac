@@ -1108,6 +1108,8 @@ def keys(tmp):
         def run(settings, lines, workdir, env_names=(), interactive=None):
             script = " && ".join(lines)
             assert 'snapshot forget "$PBS_SNAPSHOT" --ns "$PBS_NS"' in script and "synthetic" not in script
+            # The declared repository and namespace, never the live storage's.
+            assert os.environ["PBS_REPOSITORY"] == "doku-lab@pbs!pve@192.168.0.15:main", os.environ["PBS_REPOSITORY"]
             asked.append((os.environ["PBS_NS"], os.environ["PBS_SNAPSHOT"]))
             real = os.environ["PBS_NS"] == "doku-lab/restore-test"
             if real:
@@ -1127,6 +1129,16 @@ def keys(tmp):
     gone = [s for s in fake.storages if s["storage"] != "pbs-k3s"]
     saved_storages, fake.storages = fake.storages, gone
     expect_failure(module, lambda: forgetting(("refused", "403")).forget_check(cluster), "pbs-k3s is not on the cluster")
+    fake.storages = saved_storages
+    # A live storage that is not the declared one (pbs-k3s registered without its namespace: the probe would test the
+    # root namespace; or pointing at another server: the token would go there) is refused before anything is asked.
+    for field, value, shown in (("namespace", "", "namespace ''"), ("server", "192.0.2.9", "server '192.0.2.9'"),
+                                ("datastore", "other", "datastore 'other'"), ("username", "root@pam!x", "username 'root@pam!x'")):
+        fake.storages = [dict(s, **{field: value}) if s["storage"] == "pbs-k3s" else s for s in saved_storages]
+        asked.clear()
+        expect_failure(module, lambda: forgetting(("refused", "Error: permission check failed. (403)")).forget_check(cluster),
+                       "storage pbs-k3s exists and points elsewhere", shown, "nothing was asked")
+        assert asked == [], field
     fake.storages = saved_storages
     expect_failure(module, lambda: forgetting(("removed", "")).forget_check(cluster), "PBS REMOVED", "before any job")
     expect_failure(module, lambda: forgetting(("refused", "Error: connection refused")).forget_check(cluster), "not for permissions")

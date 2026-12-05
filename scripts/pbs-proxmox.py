@@ -226,6 +226,22 @@ def all_storages(document):
             [dict(extra) for extra in document.get("storages", [])])
 
 
+def storage_identity(document, entry):
+    """What a storage of all_storages() must point at: the declared server, datastore, identity and namespace."""
+    storage = document["storage"]
+    return {"server": storage["server"], "datastore": storage["datastore"], "username": username(document["_client"]),
+            "namespace": entry["namespace"]}
+
+
+def points_elsewhere(wanted, live):
+    """The identity fields (IDENTITY) where the live storage differs from the declared one: another storage, refused."""
+    return {key: live.get(key) for key in IDENTITY if (live.get(key) or "") != wanted[key]}
+
+
+def elsewhere_message(sid, elsewhere):
+    return f"storage {sid} exists and points elsewhere ({', '.join(f'{k} {v!r}' for k, v in sorted(elsewhere.items()))})"
+
+
 def job_storage(document, job):
     return job.get("storage", document["storage"]["id"])
 
@@ -445,12 +461,10 @@ class Cluster:
         storages = {s["storage"]: s for s in self.get("/storage")}
         fingerprint = self.server_fingerprint()
         wanted_fp = self.wanted_key()
-        base = {"server": storage["server"], "datastore": storage["datastore"], "username": username(client),
-                "namespace": client["namespace"], "content": storage["content"], "prune-backups": storage["prune-backups"],
-                "fingerprint": fingerprint}
+        base = {"content": storage["content"], "prune-backups": storage["prune-backups"], "fingerprint": fingerprint}
         for entry in all_storages(document):
             sid = entry["id"]
-            wanted = dict(base, namespace=entry["namespace"], **({"nodes": entry["nodes"]} if entry.get("nodes") else {}))
+            wanted = dict(base, **storage_identity(document, entry), **({"nodes": entry["nodes"]} if entry.get("nodes") else {}))
             live = storages.get(sid)
             if live is None:
                 needs, words = self.encryption(sid, None, wanted_fp)
@@ -460,10 +474,9 @@ class Cluster:
                 continue
             if live.get("type") != "pbs":
                 raise Failure(f"storage {sid} exists and is not a Proxmox Backup Server storage; refused")
-            elsewhere = {key: live.get(key) for key in IDENTITY if (live.get(key) or "") != wanted[key]}
+            elsewhere = points_elsewhere(wanted, live)
             if elsewhere:
-                raise Failure(f"storage {sid} exists and points elsewhere ({', '.join(f'{k} {v!r}' for k, v in sorted(elsewhere.items()))}); "
-                              "refused: rename or remove it on the cluster first")
+                raise Failure(f"{elsewhere_message(sid, elsewhere)}; refused: rename or remove it on the cluster first")
             needs, words = self.encryption(sid, live, wanted_fp)
             changed = same(wanted, live)
             if changed or needs or self.set_password:

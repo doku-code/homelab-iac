@@ -265,7 +265,10 @@ class Keys:
     def forget_check(self, cluster):
         """The cluster's token asks PBS to forget the restore test's newest snapshot, then a snapshot that cannot exist
         in each other namespace the declaration writes to (the client's, and those of `storages` such as doku-lab/k3s):
-        passes only on PBS's 403 for every one."""
+        passes only on PBS's 403 for every one. Server, datastore, identity and namespace are the declaration's
+        (storage_identity); a live storage that differs in any of them is refused before anything is asked, so the
+        token goes only to the declared server and every declared namespace is the one tested. Only the server's
+        certificate fingerprint is read from the live storage."""
         document = cluster.document
         client, test = document["_client"], document["restore_test_storage"]
         secret = self.environ.get(client["store_as"])
@@ -276,7 +279,15 @@ class Keys:
         missing = [entry["id"] for entry in wanted if entry["id"] not in live]
         if missing:
             raise Failure(f"storage {', '.join(missing)} is not on the cluster: make pbs-proxmox-apply first")
-        storage = live[test["id"]]
+        declared = {}
+        for entry in wanted:
+            identity = PROXMOX.storage_identity(document, entry)
+            elsewhere = PROXMOX.points_elsewhere(identity, live[entry["id"]])
+            if elsewhere:
+                raise Failure(f"{PROXMOX.elsewhere_message(entry['id'], elsewhere)}: not the declared storage; nothing "
+                              "was asked (make pbs-proxmox-plan says what differs)")
+            declared[entry["id"]] = dict(identity, fingerprint=live[entry["id"]]["fingerprint"])
+        storage = declared[test["id"]]
         snapshot = self.newest_test_snapshot(cluster)
         result, error, permission = self.forget(storage, secret, snapshot)
         if result == "removed":
@@ -289,7 +300,7 @@ class Keys:
         for entry in wanted:
             if entry["id"] == test["id"]:
                 continue
-            probe = live[entry["id"]]
+            probe = declared[entry["id"]]
             result, error, permission = self.forget(probe, secret, self.PROBE_SNAPSHOT)
             if result == "removed" or not permission:
                 raise Failure(f"namespace {probe.get('namespace')!r} (storage {entry['id']}): PBS did not refuse the forget for "
