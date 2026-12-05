@@ -159,6 +159,10 @@ The first live rollout still goes to one member first (the guide's step 6).
 - `archive_mode=always` is refused unless `archive-mode-check=n`; the option's text says it is "critical to ensure that
   only one archiver is writing to the repository". [verified: pgBackRest 2.60.1 `doc/xml/reference.xml`,
   `archive-mode-check`]
+- Options marked `secure` (`repo-cipher-pass`, `repo-s3-key`, `repo-s3-key-secret` and `repo-s3-token` by inheritance)
+  are written as `--option=<redacted>` in the command-begin log line. [verified: pgBackRest 2.60.1
+  `src/command/command.c` cmdOption, `build/config.yaml`] Whether an error message can carry a value is not shown there.
+  [unverified]
 - `verify` "determines if the backups and archives in a repository are valid", optionally for one `--set`.
   [verified: pgBackRest 2.60.1 `doc/xml/reference.xml`, command `verify`] Not scheduled here (design notes).
 

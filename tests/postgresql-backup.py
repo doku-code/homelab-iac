@@ -888,6 +888,11 @@ def test_keys_and_gates():
     assert "archive-mode-check=n" in notes and "pgbackrest verify" in notes and "Neither is built" in notes
     assert "archive-mode-check" not in (ROLE / "templates/pgbackrest.conf.j2").read_text()
     assert "verify" not in (ROLE / "files/pgbackrest-run.py").read_text().split("def main", 1)[1]
+    # The lead's live list stays in the guide until the first run reads each item.
+    unverified = (ROOT / "docs/guides/postgresql-backups.md").read_text().split("**Unverified until read live.**", 1)[1].split("```sh", 1)[0]
+    for item in ("`/cluster` fields", "`stanza-create`", "queue-max drop", "point-in-time restore selects", "redacted",
+                 "Alloy 1.22's textfile block"):
+        assert item in unverified, item
     # The guide does not call the bundle's copy independent while its copy outside the homelab is the open blocker.
     custody = (ROOT / "docs/guides/postgresql-backups.md").read_text()
     row = next(line for line in custody.splitlines() if line.startswith("| Bundle copy |"))

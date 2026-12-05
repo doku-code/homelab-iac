@@ -295,6 +295,18 @@ A whole new cluster takes step 2 once more after step 3, so that the primary cre
 Offline first, every time: `make postgresql-backup-check postgresql-check garage-buckets-check`. Steps 9 and 13 need
 the operator (marked); everything else is the backup authorization of TASK-070.
 
+**Unverified until read live.** Each item was read in the source of the version installed, never observed here; the
+first live run confirms it or corrects this guide and the reference:
+
+| Item | What the source says | Where it is read live |
+|---|---|---|
+| Patroni's `/cluster` fields | 4.0.7: `members[]` with `name`, `role`, `state`, `lag`, `pending_restart`; `pause`; no `scope` (the playbook uses `patroni_scope`) | step 9's check play |
+| `stanza-create`'s text, and `archive_mode` | "already exists on repo1 and is valid" on a rerun; `archive_mode` not checked by `stanza-create` | step 5, and any later `make postgresql-backup-configure` |
+| The queue-max drop | past 4 GiB: WAL reported archived to PostgreSQL and dropped, an `.ok` file, a warning in the PostgreSQL log | only if Garage is down that long ("Dropped WAL") |
+| The set a point-in-time restore selects | the newest backup stopped before the target, an `error` one included (so the drill passes `--set`) | step 12 |
+| Secure options redacted | `repo1-cipher-pass` and the S3 keys appear as `<redacted>` in the command-begin log line; error messages not checked | the output of steps 5 and 11 |
+| Alloy 1.22's textfile block | `prometheus.exporter.unix` with `set_collectors` including `textfile` and `textfile { directory = … }` | step 6, on one member first |
+
 ```sh
 # 1. Sizing (read only). Record D, W and the formula's result in TASK-070; adjust the quota first if peak > 32 GiB.
 make postgresql-backup-size
