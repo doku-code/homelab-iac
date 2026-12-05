@@ -11,3 +11,6 @@
 4363a03f2a2a916abd9034a66095341fafbfbc2e:tests/plane.py:generic-api-key:249
 # TASK-066: Makefile line 1734 calls the Make macro that loads the PBS SSH key, with an approval flag as its first argument; no secret (checked by the lead, 2026-12-05)
 48299cb33a5dfa5a5787a91202dc6fd2e0cb2f7e:Makefile:generic-api-key:1734
+# TASK-066 round 2: the same Make macro call at line 1909, and a test fixture whose body is the word "synthetic" between PEM markers (checked by the lead, 2026-12-05)
+566726aa480858426fd3fc30022a054d7ac4bfca:Makefile:generic-api-key:1909
+566726aa480858426fd3fc30022a054d7ac4bfca:tests/pbs.py:private-key:733
