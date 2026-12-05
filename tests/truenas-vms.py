@@ -374,7 +374,25 @@ def display_password(documents):
                 raise RuntimeError("vm.device.create: [EINVAL] attributes.password" + f": {params[0]['attributes']['password']} is too short")
             return super().call(method, *params)
     code, text = quiet(vms.apply, Echo(), documents)
-    assert code == 1 and DISPLAY_SECRET not in text and "<password> is too short" in text
+    assert code == 1 and DISPLAY_SECRET not in text and "is too short" not in text, text
+    assert "DISPLAY could not be attached: vm.device.create refused it (EINVAL; fields: attributes.password); TrueNAS's text is not shown" in text
+    # Part of the value echoed (a prefix, a suffix): nothing of the server's text is printed, so none of it either.
+    for part in (DISPLAY_SECRET[:12], DISPLAY_SECRET[-10:], DISPLAY_SECRET[5:20]):
+        class Partial(FakeTrueNAS):
+            def call(self, method, *params, part=part):
+                if method == "vm.device.create" and params[0]["attributes"]["dtype"] == "DISPLAY":
+                    raise RuntimeError(f"vm.device.create: [EINVAL] attributes.password: starts with {part}")
+                return super().call(method, *params)
+        code, text = quiet(vms.apply, Partial(), documents)
+        assert code == 1 and part not in text and "fields: attributes.password" in text, text
+    # Another device's refusal keeps TrueNAS's text (no password is in it).
+    class NicRefused(FakeTrueNAS):
+        def call(self, method, *params):
+            if method == "vm.device.create" and params[0]["attributes"]["dtype"] == "NIC":
+                raise RuntimeError("vm.device.create: [EINVAL] attributes.mac: MAC in use")
+            return super().call(method, *params)
+    code, text = quiet(vms.apply, NicRefused(), documents)
+    assert code == 1 and "NIC bond0 could not be attached: vm.device.create: [EINVAL] attributes.mac: MAC in use" in text
     # Never in a file: a password key in a VM file is refused.
     document = copy.deepcopy(documents["pbs"])
     next(d for d in document["devices"] if d["dtype"] == "DISPLAY")["password"] = "x"

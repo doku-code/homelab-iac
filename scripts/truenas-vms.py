@@ -140,6 +140,17 @@ def display_password(name):
     return value, None
 
 
+def display_error(error):
+    """What may be said of a display device's refusal: the method, the error code and the field names, never the
+    server's text (it could repeat the password, or part of it)."""
+    text = str(error)
+    method = text.split(":", 1)[0] if re.fullmatch(r"[a-z_.]+", text.split(":", 1)[0]) else "the call"
+    code = re.search(r"\[([A-Z][A-Z0-9_]*)\]", text)
+    fields = sorted(set(re.findall(r"\b(?:attributes|vm_device_create|vm_device_update)(?:\.[a-z_]+)+", text)))
+    return (f"{method} refused it ({code.group(1) if code else 'no error code'}"
+            + (f"; fields: {', '.join(fields)}" if fields else "") + "); TrueNAS's text is not shown (it may repeat the password)")
+
+
 def die(message, code=1):
     print(f"truenas-vms: {message}", file=sys.stderr)
     sys.exit(code)
@@ -398,7 +409,7 @@ def apply(session, documents, installed=False, adopt=False):
                 try:
                     session.call("vm.device.create", payload)
                 except RuntimeError as error:
-                    message = str(error).replace(secret, "<password>") if secret else str(error)
+                    message = display_error(error) if device["dtype"] == "DISPLAY" else str(error)
                     die(f"{name}: {describe(device)} could not be attached: {message}")
                 print(f"{name}: attached {describe(device)}")
     if plan.not_ready:
