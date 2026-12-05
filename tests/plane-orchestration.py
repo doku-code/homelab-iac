@@ -1496,6 +1496,10 @@ def test_windmill():
     assert 'ARCHIVE = "https://git.doku-lab.net/Homelab/homelab-iac/archive/main.tar.gz"' in script
     assert '"--require-hashes"' in script and "requirements-doku.txt" in script and "extra-index-url" not in script
     assert 'filter="data"' in script
+    # A requirements header replaces what Windmill infers from the imports, its own client included (the first live
+    # run failed on "No module named 'wmill'"): listed, at the version the server runs (services/windmill/values.yaml).
+    server = re.search(r'^  tag: "([0-9.]+)"$', (ROOT / "services/windmill/values.yaml").read_text(), re.M).group(1)
+    assert script.startswith(f"# requirements:\n# pyyaml==6.0.3\n# wmill=={server}\n"), "the script's whole dependency list"
     assert "import doku_plane" not in script and "import yaml" not in script, "Windmill must not resolve the SDK from PyPI"
 
     wmill = types.ModuleType("wmill")
