@@ -24,6 +24,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import ssl
 import subprocess
 import sys
@@ -37,6 +38,10 @@ NODE_ADDRESSES = {"pve-management": "192.168.0.10", "pve-core": "192.168.0.11", 
 MEDIA_CONTENT = ("iso", "vztmpl", "import", "snippets")
 VOLID_RE = re.compile(r"(?<![\w.-])([A-Za-z][\w.-]*):(iso|vztmpl|import|snippets)/([^,\s]+)")
 STORAGE_RE = re.compile(r"^[a-z][a-z0-9-]{1,31}\Z")
+# The only volume IDs and paths that ever reach a remote shell (the --checksum mode). A file name comes from a storage
+# listing, so anybody who can put a file on a node or on the NAS chooses it: `local:iso/x;reboot;.iso` must never run.
+SAFE_VOLID_RE = re.compile(r"^[A-Za-z][\w.-]*:(iso|vztmpl|import|snippets)/[A-Za-z0-9._-]+\Z")
+SAFE_PATH_RE = re.compile(r"^/[A-Za-z0-9._/-]+\Z")
 EXIT_OK, EXIT_ERROR, EXIT_GUARD = 0, 1, 2
 
 
@@ -61,10 +66,16 @@ class Proxmox:
             return json.load(response)["data"]
 
 
+def remote_command(argv):
+    """The one string ssh hands to the remote root shell: every argument quoted (ssh joins its arguments with spaces
+    and the remote shell parses them again, so unquoted arguments would be shell code)."""
+    return shlex.join(argv)
+
+
 def ssh_runner(node, argv):
     """Runs a read-only command on a node as root; returns its standard output."""
     address = NODE_ADDRESSES[node]
-    result = subprocess.run(["ssh", "-o", "BatchMode=yes", f"root@{address}", "--", *argv],
+    result = subprocess.run(["ssh", "-o", "BatchMode=yes", f"root@{address}", "--", remote_command(argv)],
                             capture_output=True, text=True, timeout=1800, check=False)
     if result.returncode != 0:
         raise Failure(EXIT_ERROR, f"{node}: {' '.join(argv[:1])} failed: {result.stderr.strip()[:200]}")
@@ -75,14 +86,20 @@ def file_name(volid):
     return volid.split("/", 1)[1] if "/" in volid else volid.split(":", 1)[-1]
 
 
-def references(api, guests):
-    """{volid: [guest label, ...]} for every media volume ID found in a guest configuration."""
+def references(api, guests, unreadable=None):
+    """{volid: [guest label, ...]} for every media volume ID found in a guest configuration. A configuration the token
+    may not read (403) or that vanished meanwhile is recorded in `unreadable` and skipped: the audit goes on."""
     found = {}
     for guest in guests:
         kind, node, vmid = guest.get("type"), guest.get("node"), guest.get("vmid")
         if kind not in ("qemu", "lxc") or node is None or vmid is None:
             continue
-        config = api.get(f"/nodes/{node}/{kind}/{vmid}/config")
+        try:
+            config = api.get(f"/nodes/{node}/{kind}/{vmid}/config")
+        except urllib.error.HTTPError as error:
+            if unreadable is not None:
+                unreadable.append(f"{node}/{kind}/{vmid}: HTTP {error.code}")
+            continue
         label = f"{node}/{vmid} {guest.get('name') or config.get('name') or config.get('hostname') or ''}".strip()
         if config.get("template") in (1, "1"):
             label += " (template)"
@@ -121,7 +138,11 @@ def audit(api, storage_id="media", checksum=False, run=ssh_runner):
         report["notes"].append(f"storage {storage_id} is not active and shared on any node: every local file is listed as copy")
 
     guests = api.get("/cluster/resources", type="vm")
-    refs = references(api, guests)
+    report["unreadable_guests"] = []
+    refs = references(api, guests, report["unreadable_guests"])
+    if report["unreadable_guests"]:
+        report["notes"].append("guest configurations not read (their references are unknown, so nothing they might name is "
+                               "removable): " + ", ".join(report["unreadable_guests"]))
 
     # Node-local media.
     for node in nodes:
@@ -151,6 +172,12 @@ def audit(api, storage_id="media", checksum=False, run=ssh_runner):
     if checksum:
         sums = {}
         for item in report["local"]:
+            if not SAFE_VOLID_RE.match(item["volid"]) or (item["on_media"] and not SAFE_VOLID_RE.match(item["on_media"])):
+                item["checksum_refused"] = "file name with characters outside letters, digits, dot, dash, underscore: not hashed"
+                if item["status"] == "duplicate":
+                    item["status"] = "conflict"
+                    item["reason"] = "unsafe file name: inspect by hand"
+                continue
             item["sha256"] = sha256(run, item["node"], item["volid"])
             if item["status"] == "duplicate":
                 twin = item["on_media"]
@@ -180,7 +207,8 @@ def audit(api, storage_id="media", checksum=False, run=ssh_runner):
         "unreferenced_local": sum(1 for i in report["local"] if not i["referenced_by"]),
         # Redundant and unused: what the operator may approve for removal (after --checksum).
         "removable_after_approval": sorted(f"{i['node']} {i['volid']}" for i in report["local"]
-                                           if i["status"] == "duplicate" and not i["referenced_by"] and i.get("checksum_verified")),
+                                           if i["status"] == "duplicate" and not i["referenced_by"] and i.get("checksum_verified")
+                                           and not report["unreadable_guests"]),
         "unreferenced_media": sum(1 for i in report["media_files"] if not i["referenced_by"]),
     }
     if not checksum and report["summary"]["duplicate"]:
@@ -189,8 +217,10 @@ def audit(api, storage_id="media", checksum=False, run=ssh_runner):
 
 
 def sha256(run, node, volid):
+    if not SAFE_VOLID_RE.match(volid):
+        raise Failure(EXIT_GUARD, f"refused: unsafe volume ID {volid!r}")
     path = run(node, ["pvesm", "path", volid]).strip()
-    if not path.startswith("/") or "\n" in path:
+    if not SAFE_PATH_RE.match(path):
         raise Failure(EXIT_ERROR, f"{node}: unexpected path for {volid}")
     out = run(node, ["sha256sum", "--", path]).split()
     if not out or not re.fullmatch(r"[0-9a-f]{64}", out[0]):
@@ -216,7 +246,7 @@ def render(report):
     for item in sorted(report["local"], key=lambda i: (i["status"], i["node"], i["volid"])):
         refs = "; ".join(item["referenced_by"]) or "unreferenced"
         extra = f" [{item['reason']}]" if item.get("reason") else ""
-        mark = " sha256-verified" if item.get("checksum_verified") else ""
+        mark = " sha256-verified" if item.get("checksum_verified") else (" not hashed (unsafe name)" if item.get("checksum_refused") else "")
         lines.append(f"{item['status']:<10} {item['node']:<15} {human(item['size']):>10}  {item['volid']}  ({refs}){extra}{mark}")
     if report["copies_on_several_nodes"]:
         lines.append("")

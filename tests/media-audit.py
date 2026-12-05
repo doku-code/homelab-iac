@@ -9,6 +9,9 @@ GET requests, and over SSH only `pvesm path` and `sha256sum`.
 import importlib.util
 import io
 import json
+import shlex
+import subprocess
+import urllib.error
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -178,6 +181,71 @@ def test_script_only_reads():
     assert 'method="GET"' in source and "POST" not in source and "DELETE" not in source and "PUT" not in source
     for verb in ("rm ", "mv ", "cp ", "rsync", "pvesm free", "pvesm alloc", "unlink", "shutil"):
         assert verb not in source, verb
+
+
+def test_hostile_file_names_never_reach_a_shell():
+    api = FakeApi()
+    hostile = ["local:iso/x;reboot;.iso", "local:iso/a b.iso", "local:iso/$(id).iso", "local:iso/`id`.iso", "local:iso/x\nreboot.iso"]
+    api.content[("pve-core", "local")] += [{"volid": v, "content": "iso", "size": 1} for v in hostile]
+    # The same hostile name on media as well: a "duplicate" by name and size must not be hashed either.
+    api.content[("pve-management", "media")].append({"volid": "media:iso/x;reboot;.iso", "content": "iso", "size": 1})
+    sums = {v: "c" * 64 for v in [f"local:iso/{UBUNTU}", f"media:iso/{UBUNTU}", f"local:import/{DEBIAN}", f"media:import/{DEBIAN}",
+                                    f"local:import/deploy-runner-{DEBIAN}", f"local:vztmpl/{TEMPLATE}", f"media:vztmpl/{TEMPLATE}",
+                                    "local:iso/virtio-win.iso", "local:snippets/user-data.yml"]}
+    ssh = FakeSsh(sums)
+    report = ma.audit(api, checksum=True, run=ssh)
+    touched = " ".join(" ".join(argv) for _, argv in ssh.calls)
+    for volid in hostile:
+        item = by_volid(report, "pve-core", volid)
+        assert item.get("checksum_refused") and "sha256" not in item and item["status"] != "duplicate", item
+        assert volid not in touched, volid
+    assert by_volid(report, "pve-core", "local:iso/x;reboot;.iso")["reason"] == "unsafe file name: inspect by hand"
+    # A path answered by the node that is not a plain path is refused before sha256sum.
+    try:
+        ma.sha256(lambda node, argv: "/var/lib/vz/template/iso/a.iso;reboot\n", "pve-core", "local:iso/a.iso")
+        raise AssertionError("unsafe path accepted")
+    except ma.Failure:
+        pass
+    try:
+        ma.sha256(ssh, "pve-core", "local:iso/a b.iso")
+        raise AssertionError("unsafe volid accepted")
+    except ma.Failure as failure:
+        assert failure.code == ma.EXIT_GUARD
+
+
+def test_ssh_quotes_every_remote_argument():
+    seen = []
+    real = subprocess.run
+    try:
+        subprocess.run = lambda argv, **kw: seen.append(argv) or subprocess.CompletedProcess(argv, 0, "/x\n", "")
+        ma.ssh_runner("pve-core", ["sha256sum", "--", "/var/lib/vz/template/iso/a b;reboot.iso"])
+    finally:
+        subprocess.run = real
+    argv = seen[0]
+    assert argv[:5] == ["ssh", "-o", "BatchMode=yes", "root@192.168.0.11", "--"] and len(argv) == 6, argv
+    assert shlex.split(argv[5]) == ["sha256sum", "--", "/var/lib/vz/template/iso/a b;reboot.iso"], "the remote shell sees one argument"
+    assert argv[5] == "sha256sum -- '/var/lib/vz/template/iso/a b;reboot.iso'"
+
+
+def test_an_unreadable_guest_does_not_stop_the_audit():
+    api = FakeApi()
+    real_get = api.get
+
+    def get(path, **params):
+        if path == "/nodes/pve-core/qemu/701/config":
+            raise urllib.error.HTTPError(path, 403, "Permission check failed", {}, None)
+        return real_get(path, **params)
+    api.get = get
+    report = ma.audit(api)
+    assert report["unreadable_guests"] == ["pve-core/qemu/701: HTTP 403"]
+    assert any("not read" in n for n in report["notes"])
+    assert by_volid(report, "pve-core", "local:iso/virtio-win.iso")["referenced_by"] == []
+    assert by_volid(report, "pve-management", f"local:iso/{UBUNTU}")["referenced_by"], "the other guests are still read"
+    sums = {v: "d" * 64 for v in [f"local:iso/{UBUNTU}", f"media:iso/{UBUNTU}", f"local:import/{DEBIAN}", f"media:import/{DEBIAN}",
+                                    f"local:import/deploy-runner-{DEBIAN}", f"local:vztmpl/{TEMPLATE}", f"media:vztmpl/{TEMPLATE}",
+                                    "local:iso/virtio-win.iso", "local:snippets/user-data.yml"]}
+    report = ma.audit(api, checksum=True, run=FakeSsh(sums))
+    assert report["summary"]["removable_after_approval"] == [], "with a guest unread, nothing is offered for removal"
 
 
 def main():
