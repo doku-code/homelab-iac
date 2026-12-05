@@ -161,9 +161,13 @@ the repository:
 1. **pgBackRest's own warning.** It reads what `/var/log/pgbackrest/doku-pg-archive-push-async.log` and
    `doku-pg-archive-push.log` gained since its last run for `dropped WAL file '<segment>' because archive queue exceeded
    <size>` (the text of pgBackRest 2.60.1's source; both logs carry it, a segment counts once). Its read position is in
-   `archive-push-log.json` beside the metrics: a line is counted once, a rotated log is read to its end under its `.1`
-   name, a truncated one from the start; a log seen for the first time is read from its end. A log rotated twice
-   between two runs loses its tail (rotation is daily or weekly, the run every few minutes).
+   `archive-push-log.json` beside the metrics, with the log's inode and a fingerprint of its first line, so a line is
+   counted once. The package's own `/etc/logrotate.d/pgbackrest` (2.60.1-1.pgdg13+1) rotates `/var/log/pgbackrest/*.log`
+   weekly with `copytruncate` and `delaycompress`: the content is copied to `<log>.1` (uncompressed until the next
+   rotation) and the log truncated in place. The script then reads the unread tail from `<log>.1` and the log from its
+   start, even when it grew past the old offset before the run. A log missing for a while keeps its position; a log seen
+   for the first time is read from the end of its last complete line. Lost: what pgBackRest writes between logrotate's
+   copy and its truncation (logrotate's own caveat), and a tail rotated twice between two runs (weekly against minutes).
 2. **An advance after failing pushes it cannot check.** `pg_stat_archiver.last_archived_wal` moved since the last run
    while `info` could not read the repository **and** a push failed meanwhile (`failed_count` grew or
    `last_failed_time` is newer; `archiver.json` keeps the last run's values): a drop always follows failing pushes.
@@ -331,7 +335,7 @@ first live run confirms it or corrects this guide and the reference:
 | Patroni's `/cluster` fields | 4.0.7: `members[]` with `name`, `role`, `state`, `lag` (not on the leader), and only when set `pending_restart`, `tags`, `timeline`; `pause`; no `scope` (the playbook uses `patroni_scope`) | step 9's check play |
 | `patronictl switchover … --leader --candidate --force` | immediate, no prompt; a refusal prints "Switchover failed, details: 412, …" and exits 0; in quorum mode a named candidate need not be a quorum standby | step 9, the switchover's output |
 | `stanza-create`'s text, and `archive_mode` | "already exists on repo1 and is valid" on a rerun; `archive_mode` not checked by `stanza-create` | step 5, and any later `make postgresql-backup-configure` |
-| The queue-max drop | past 4 GiB: WAL reported archived to PostgreSQL and dropped, an `.ok` file, the warning `… P00   WARN: dropped WAL file '<segment>' because archive queue exceeded 4GB` in both archive-push logs and the PostgreSQL log | only if Garage is down that long ("Dropped WAL"); meanwhile how `/var/log/pgbackrest/*.log` is rotated on a member (`ls /etc/logrotate.d/`: renamed to `.1` or truncated, both handled) |
+| The queue-max drop | past 4 GiB: WAL reported archived to PostgreSQL and dropped, an `.ok` file, the warning `… P00   WARN: dropped WAL file '<segment>' because archive queue exceeded 4GB` in both archive-push logs and the PostgreSQL log | only if Garage is down that long ("Dropped WAL"); meanwhile that `/etc/logrotate.d/pgbackrest` on a member is the package's (`weekly`, `copytruncate`, `delaycompress`; a conffile, so a local edit would show in `dpkg --verify pgbackrest`) |
 | The set a point-in-time restore selects | the newest backup stopped before the target, an `error` one included (so the drill passes `--set`) | step 12 |
 | `annotation` in `info` | an object of strings, `{"marker": "42"}`, present only on a backup that has one (the script reads `.get("annotation")`) | step 11 |
 | `archive[].max` in `info` | a 24-character segment name, `"000000010000000A000000F0"`, or `null` while nothing is archived for that database (the script skips null) | step 10, then 11 |

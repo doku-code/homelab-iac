@@ -13,6 +13,7 @@ ARCHIVE_PUSH_QUEUE_MAX).
 """
 import datetime
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -443,32 +444,47 @@ def read_from(path, offset):
     return data[:end].decode("utf-8", "replace").splitlines(), offset + end
 
 
+def first_line(path):
+    """A fingerprint of a file's first complete line ("" when it has none yet): what tells the same log from one that
+    was truncated and written again past the old offset."""
+    with open(path, "rb") as handle:
+        head = handle.readline(4096)
+    return hashlib.sha256(head).hexdigest() if head.endswith(b"\n") else ""
+
+
 def new_log_lines(path, positions):
-    """The lines a log gained since the last run, each once. A log seen for the first time is read from its end (what
-    happened before the metrics existed is not counted); a rotated log (another inode) is read to its end under its
-    rotated name first, a truncated one from the start."""
+    """The lines a log gained since the last run, each once. pgbackrest's own logrotate file (Debian package
+    2.60.1-1.pgdg13+1, /etc/logrotate.d/pgbackrest) rotates weekly with copytruncate and delaycompress: the content
+    is copied to <log>.1 and the log truncated in place (same inode). So a log is the same one only with the same inode
+    and the same first line (fingerprint) and at least the old offset; otherwise its unread tail is read from <log>.1
+    (when that has the same first line and reaches the old offset) and the log itself from its start. A missing log
+    keeps its position; a log seen for the first time is read from the end of its last complete line (what happened
+    before the metrics existed is not counted). Never from the middle of a line. copytruncate itself can lose what is
+    written between its copy and its truncation (logrotate(8))."""
     key = os.path.basename(path)
     try:
         current = os.stat(path)
     except FileNotFoundError:
-        positions.pop(key, None)
         return []
     seen = positions.get(key)
-    lines, start = [], current.st_size
-    if seen is not None:
+    if seen is None:
+        _, end = read_from(path, 0)
+        positions[key] = {"inode": current.st_ino, "offset": end, "head": first_line(path)}
+        return []
+    head = seen.get("head", "")
+    lines = []
+    if current.st_ino == seen["inode"] and current.st_size >= seen["offset"] and (not head or first_line(path) == head):
         start = seen["offset"]
-        if seen["inode"] != current.st_ino:
-            start = 0
-            rotated = path + ".1"
-            try:
-                if os.stat(rotated).st_ino == seen["inode"]:
-                    lines += read_from(rotated, seen["offset"])[0]
-            except FileNotFoundError:
-                pass
-        elif current.st_size < start:
-            start = 0
+    else:
+        start = 0
+        rotated = path + ".1"
+        try:
+            if os.stat(rotated).st_size >= seen["offset"] and (not head or first_line(rotated) == head):
+                lines += read_from(rotated, seen["offset"])[0]
+        except FileNotFoundError:
+            pass
     found, end = read_from(path, start)
-    positions[key] = {"inode": current.st_ino, "offset": end}
+    positions[key] = {"inode": current.st_ino, "offset": end, "head": first_line(path)}
     return lines + found
 
 

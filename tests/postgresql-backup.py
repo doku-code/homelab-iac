@@ -599,19 +599,33 @@ def test_garage_outage():
         async_log.write_text("")
         code, prom, _ = run(1765112000)
         assert "pgbackrest_archive_dropped_segments 257" in prom, "a log rotated twice loses its tail: documented"
-        # A truncated log (copytruncate) is read from its start.
-        sync_log.write_text("")
-        drops(sync_log, 400, 2)
+        # copytruncate, as pgbackrest's logrotate file does: what was written since the last run is in .1, the log
+        # truncated in place (same inode) and written again, here past the old offset before the next run.
+        drops(sync_log, 400, 2)  # unread yet
+        (logs / "doku-pg-archive-push.log.1").write_bytes(sync_log.read_bytes())
+        with open(sync_log, "r+") as handle:
+            handle.truncate(0)
+        with open(sync_log, "a") as handle:
+            handle.write("2026-12-05 12:00:00.000 P00   INFO: archive-push command begin 2.60.1\n" * 400)
+        drops(sync_log, 402, 1)
         code, prom, _ = run(1765113000)
-        assert "pgbackrest_archive_dropped_segments 259" in prom
+        assert "pgbackrest_archive_dropped_segments 260" in prom, "400, 401 from .1 and 402 from the log, once each"
+        code, prom, _ = run(1765113100)
+        assert "pgbackrest_archive_dropped_segments 260" in prom, "nothing counted twice"
+        # A log missing for a while keeps its position; the new one is read from its start.
+        sync_log.unlink()
+        code, prom, _ = run(1765113200)
+        drops(sync_log, 403, 1)
+        code, prom, _ = run(1765113300)
+        assert "pgbackrest_archive_dropped_segments 261" in prom
         gap = json.loads((metrics_dir / "wal-gap.json").read_text())
-        assert gap["detected"] == 1765107200 and gap["last"] == 1765113000
+        assert gap["detected"] == 1765107200 and gap["last"] == 1765113300
         # 5. The backup taken before the last drop does not clear it; one that started after it does.
         fake.info = [{**fake.info[0], "backup": INFO[0]["backup"] + [
-            {"label": "F1", "type": "full", "timestamp": {"start": 1765112500, "stop": 1765113500}, "info": {}}]}]
+            {"label": "F1", "type": "full", "timestamp": {"start": 1765113200, "stop": 1765113500}, "info": {}}]}]
         code, prom, _ = run(1765114000)
         assert "pgbackrest_archive_gap_timestamp_seconds" in prom
-        fake.info[0]["backup"].append({"label": "F2", "type": "full", "timestamp": {"start": 1765113100, "stop": 1765114100}, "info": {}})
+        fake.info[0]["backup"].append({"label": "F2", "type": "full", "timestamp": {"start": 1765113400, "stop": 1765114100}, "info": {}})
         code, prom, _ = run(1765115000)
         assert "gap" not in prom and not (metrics_dir / "wal-gap.json").exists()
 
@@ -640,6 +654,18 @@ def test_garage_outage():
     assert run_module.update_gap(gap_path, None, now_archiver, 1765200100, previous={**before, "failed": 1765200000}) is None
     assert run_module.update_gap(gap_path, None, now_archiver, 1765200100, previous={"last_wal": before["last_wal"]}) is None
 
+    # Never from the middle of a line: a first look ends at the last complete line; the rest is read once complete.
+    with tempfile.TemporaryDirectory() as directory:
+        log = Path(directory) / "doku-pg-archive-push.log"
+        log.write_text("2026-12-05 10:00:00.000 P00   INFO: begin\n2026-12-05 10:00:01.000 P00   WARN: dropped WAL fi")
+        positions = {}
+        assert run_module.new_log_lines(str(log), positions) == [] and positions[log.name]["offset"] == 42
+        with open(log, "a") as handle:
+            handle.write("le '000000010000000C00000001' because archive queue exceeded 4GB\n")
+        assert [run_module.DROP_LINE.search(line).group(1) for line in run_module.new_log_lines(str(log), positions)] == ["000000010000000C00000001"]
+    # The package's logrotate mode, recorded in the guide and the reference.
+    guide = (ROOT / "docs/guides/postgresql-backups.md").read_text()
+    assert "copytruncate" in guide and "handled)" not in guide
     # The warning text is the one pgBackRest 2.60.1 writes (push.c archivePushDropWarning, recorded in the reference).
     assert run_module.DROP_LINE.search(old_drop) and "because archive queue exceeded" in run_module.DROP_LINE.pattern
     reference = (ROOT / "docs/reference/external/pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro.md").read_text()

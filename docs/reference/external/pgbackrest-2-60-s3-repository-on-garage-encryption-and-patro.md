@@ -175,6 +175,14 @@ same as a null"; `GetBucketInfo` returns `quotas`. [verified: garage-admin-v2.js
 `Directory alloy:"directory,attr,optional"`) and `docs/sources/reference/components/prometheus/prometheus.exporter.unix.md`]
 The first live rollout still goes to one member first (the guide's step 6).
 
+## Log rotation (package)
+
+The apt.postgresql.org package `pgbackrest_2.60.1-1.pgdg13+1_amd64.deb` (SHA-256 `0d4c7a59…c6b04e`, read with
+`dpkg-deb -x`) ships `/etc/logrotate.d/pgbackrest` as a conffile: `/var/log/pgbackrest/*.log { weekly; rotate 10;
+delaycompress; compress; notifempty; missingok; su root root; copytruncate }`. The log keeps its inode; the previous
+week is `<log>.1` (plain), older ones `.2.gz` onward. Its postinst creates `/var/log/pgbackrest`. [verified: package
+contents, 2026-12-05]
+
 ## Known limitations
 
 - Garage has no object lock: the members' key can delete (pgBackRest expires its own backups). A compromised member can
