@@ -306,7 +306,11 @@ class Keys:
                 continue
             probe = declared[entry["id"]]
             result, error, permission = self.forget(probe, secret, self.PROBE_SNAPSHOT)
-            if result == "removed" or not permission:
+            if result == "removed":
+                raise Failure(f"PBS ACCEPTED the forget of {self.PROBE_SNAPSHOT} in namespace {probe['namespace']!r} (storage "
+                              f"{entry['id']}) for {probe['username']}: the client holds Modify or Prune there and could remove "
+                              "every backup of it; fix its ACL (role pbs) before any job")
+            if not permission:
                 raise Failure(f"namespace {probe.get('namespace')!r} (storage {entry['id']}): PBS did not refuse the forget for "
                               f"permissions ({error[:200]!r}): the client may hold Modify or Prune there; fix its ACL (role pbs)")
             print(f"forget in namespace {probe.get('namespace')} ({entry['id']}) as {probe['username']}: refused by PBS "

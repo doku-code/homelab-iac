@@ -414,8 +414,9 @@ real ratio is measured after two weeks: `pbs_used / pbs_size` in Grafana, and th
 in PBS's summary; with it, rerun the what-if (below) and lengthen or shorten the history.
 
 **What-if without the cluster.** Save a measurement once (`scripts/secrets.py run /pve-management -- make pbs-capacity
-PBS_CAPACITY_ARGS=--json > .local/pbs/capacity.json`: per node and per job, no per-guest figures, but keep it in
-`.local/`), then `make pbs-capacity PBS_CAPACITY_JSON=.local/pbs/capacity.json PBS_CAPACITY_ARGS="--prune
+PBS_CAPACITY_ARGS=--json > .local/pbs/capacity.json`, after `mkdir -p .local/pbs`: per node and per job with each job's
+VMIDs, and per guest only the VMIDs whose use is unknown, the disks left out and any undeclared guest with its size; it
+stays in `.local/`, never in Git), then `make pbs-capacity PBS_CAPACITY_JSON=.local/pbs/capacity.json PBS_CAPACITY_ARGS="--prune
 keep-last=3,keep-daily=7,keep-weekly=3,keep-monthly=1 --prune pbs-k3s-weekly:keep-last=2"`: `--prune` sets every job's
 retention, `<job>:` one job's, `--datastore-gib` the size. The saved file records each job's VMIDs as
 declared when measured: once `backup-jobs.yaml` adds, removes or moves a guest or a job, `--from-json` refuses it
@@ -581,6 +582,7 @@ backup jobs (step 11) do.
 # 0. Capacity, read-only (record the numbers in TASK-066; see "Datastore estimate"). The endpoint defaults to
 #    pve-management's (MGMT_ENDPOINT); /pve-management holds only the token. Keep the --json result in .local/.
 scripts/secrets.py run /pve-management -- make pbs-capacity
+mkdir -p .local/pbs
 scripts/secrets.py run /pve-management -- make pbs-capacity PBS_CAPACITY_ARGS=--json > .local/pbs/capacity.json
 #    prints: a table per node, one line per job ("pbs-recovery-daily (daily, keep-last 3, keep-daily 7, …): 17 guests,
 #    N GiB used; up to 14 snapshots, the oldest 61 days; stored … at 1%/day, …"), then (guests, allocated GiB from each guest's disks, used GiB known, use unknown counted at its

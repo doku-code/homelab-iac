@@ -2198,7 +2198,7 @@ PBS_API_ENV = PROXMOX_VE_ENDPOINT="$${PROXMOX_VE_ENDPOINT:-$(MGMT_ENDPOINT)}"
 # Read-only: the guests' allocated and used disk per node and per job, a first-backup estimate and the retention
 # arithmetic against the datastore (automation token, VM.Audit; PBS_CAPACITY_SSH=<node> reads with pvesh as root
 # instead). PBS_CAPACITY_JSON=<file> recomputes from a saved `--json` measurement without reading the cluster (keep it
-# in .local/: it is per guest); PBS_CAPACITY_ARGS for the rest (--prune keep-daily=7,keep-weekly=3, --json, …).
+# in .local/: it names guests and the sizes of some); PBS_CAPACITY_ARGS for the rest (--prune keep-daily=7,keep-weekly=3, --json, …).
 #   scripts/secrets.py run /pve-management -- make pbs-capacity PBS_CAPACITY_ARGS=--json > .local/pbs/capacity.json
 #   make pbs-capacity PBS_CAPACITY_JSON=.local/pbs/capacity.json PBS_CAPACITY_ARGS="--prune keep-daily=7,keep-weekly=2"
 pbs-capacity:

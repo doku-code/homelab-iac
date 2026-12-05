@@ -539,8 +539,10 @@ def main(argv=None, source=None):
     parser.add_argument("--ssh", help="read with pvesh as root on this node instead of the API token")
     parser.add_argument("--datastore-gib", type=float, default=500, help="the datastore's size (services/truenas/storage.yaml volsize)")
     parser.add_argument("--compression", type=float, default=1.0, help="credit for compression (1.0: none)")
-    parser.add_argument("--json", action="store_true", help="the result as JSON: per node and per job, no per-guest figures "
-                                                                 "but the VMIDs whose use is unknown (keep it in .local/)")
+    parser.add_argument("--json", action="store_true", help="the result as JSON: per node and per job (with each job's "
+                                                                 "VMIDs), and per guest only the VMIDs whose use is unknown, "
+                                                                 "the disks left out and the undeclared guests with their "
+                                                                 "sizes (keep it in .local/)")
     parser.add_argument("--file", type=Path, default=JOBS)
     parser.add_argument("--prune", action="append", metavar="[JOB:]keep-last=N,keep-daily=N,…",
                         help="what-if retention for every job, or for the job named (repeatable); default: the role's")
@@ -548,6 +550,9 @@ def main(argv=None, source=None):
     args = parser.parse_args(argv)
     document = yaml.safe_load(args.file.read_text())
     retentions = retentions_for(document, args.prune)
+    if args.from_json and args.ssh:
+        print("pbs-capacity: --from-json reads no cluster; --ssh with it is refused (drop one)", file=sys.stderr)
+        return 2
     if args.from_json:
         try:
             saved = json.loads(args.from_json.read_text())

@@ -1177,6 +1177,11 @@ def keys(tmp):
         assert asked == [], field
     fake.storages = saved_storages
     expect_failure(module, lambda: forgetting(("removed", "")).forget_check(cluster), "PBS REMOVED", "before any job")
+    # A probe that PBS accepts (it holds Modify or Prune there): fails loudly, before the next namespace is asked.
+    asked.clear()
+    expect_failure(module, lambda: forgetting(("refused", "Error: permission check failed. (403)"), ("removed", "")).forget_check(cluster),
+                   "PBS ACCEPTED the forget of ct/0/2000-01-01T00:00:00Z in namespace 'doku-lab'", "Modify or Prune", "before any job")
+    assert [ns for ns, _ in asked] == ["doku-lab/restore-test", "doku-lab"]
     expect_failure(module, lambda: forgetting(("refused", "Error: connection refused")).forget_check(cluster), "not for permissions")
     # Only PBS's refusal counts: a local permission error (the client could not read a file) fails the check.
     local = "Error: unable to open file - Permission denied (os error 13)"
@@ -1453,6 +1458,10 @@ def capacity():
         del no_list["jobs"]["pbs-media-daily"]["vmids"]
         measured.write_text(json.dumps(no_list))
         refused_for(lambda d: None, "job pbs-media-daily has no guest list in the measurement")
+        # --from-json reads no cluster: --ssh with it is refused, nothing printed on stdout.
+        with contextlib.redirect_stderr(io.StringIO()) as err, contextlib.redirect_stdout(io.StringIO()) as printed:
+            assert module.main(["--from-json", str(measured), "--ssh", "192.168.0.10"], source=Untouchable()) == 2
+        assert "--ssh with it is refused" in err.getvalue() and printed.getvalue() == ""
         measured.write_text(json.dumps({k: v for k, v in saved.items() if k != "jobs"}))
         with contextlib.redirect_stderr(io.StringIO()) as err:
             assert module.main(["--from-json", str(measured)], source=Untouchable()) == 1
