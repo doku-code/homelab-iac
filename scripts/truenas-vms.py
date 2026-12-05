@@ -9,7 +9,8 @@
                  refused while the plan lists a manual difference
   start <vm>     start a VM that has a file (TRUENAS_VMS_APPROVED=yes); its autostart covers every later boot.
                  Refused, with the plan's lines, while that VM's plan has anything to create or update (a disk's
-                 serial to set: the installer would find no disk), a manual line, or the VM is not ready
+                 serial to set: the installer would find no disk), a manual line, or the VM is not ready, and
+                 while a DISK or RAW device not in the file is attached (the installer could take it)
 
 A device marked `attach: after-install` (a disk the installer must never see) is attached only when the run says
 the installation is over: --installed (make … TRUENAS_VMS_INSTALLED=yes).
@@ -79,6 +80,8 @@ LIBVIRT_DOWN = "Failed to connect to libvirt"
 # vm.create refusals worth another look at vm.query: libvirt starting, or a VM made by an earlier, unanswered call.
 RETRY_AFTER = (LIBVIRT_DOWN, "already exists", "Libvirt Domain")
 DISPLAY_PASSWORD_LENGTH = (16, 60)
+# Live devices not in a file that an installer would see as a disk: start refuses while one is attached.
+DISK_TYPES = ("DISK", "RAW")
 # Exit codes: 0 nothing to do, 1 an error or a manual difference, 2 changes to apply (plan), 3 a VM not ready yet.
 EXIT_NOT_READY = 3
 NOT_READY = ("libvirt not ready yet: run the plan again (if it still says so after ten minutes, look at the VM in "
@@ -314,6 +317,7 @@ class Plan:
     def __init__(self):
         self.create_vm, self.update_vm, self.create_devices, self.update_devices = {}, {}, {}, {}
         self.waiting, self.manual, self.lines, self.foreign, self.not_ready = {}, [], [], [], []
+        self.extra_disks = {}
 
     def changes(self):
         return bool(self.create_vm or self.update_vm or self.create_devices or self.update_devices)
@@ -432,6 +436,8 @@ def compare(session, documents, installed=False, adopt=False):
             out(f"  device {describe(device)}: to attach" + (f" (order {device['order']})" if "order" in device else "") + note)
         for live in extra:
             out(f"  device {describe(live)} (id {live['id']}): not in the file (left alone)")
+            if live_dtype(live) in DISK_TYPES:
+                plan.extra_disks.setdefault(name, []).append(live)
     for name in sorted(set(vms) - {path.stem for path in VMS.glob("*.yaml")}):
         plan.lines.append(f"{name}: runs on TrueNAS without a file here (left alone)")
     for line in plan.manual:
@@ -553,6 +559,11 @@ def run(args, documents, session):
     if plan.changes() or plan.manual or plan.foreign:
         print("\n".join(plan.lines))
         die(f"{name}: not started: the plan above is not clean (apply, or resolve its manual lines, first)")
+    if plan.extra_disks.get(name):
+        # Path and order only (describe() never prints other attributes); apply leaves such devices alone.
+        found = "; ".join(f"{describe(d)} (order {d.get('order')})" for d in plan.extra_disks[name])
+        die(f"{name}: not started: a disk not in the file is attached ({found}); the installer could install on it: "
+            "detach it in the TrueNAS interface (the VM's devices) or declare it in the file")
     if plan.not_ready:
         print("\n".join(plan.lines))
         die(f"{name}: not started: {NOT_READY}", EXIT_NOT_READY)

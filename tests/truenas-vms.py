@@ -800,8 +800,25 @@ def start_refusals(documents):
         # Not ready (a VM in ERROR: its plan reads nothing else) refuses with 3; every other refusal above is 1.
         assert code == 3 and not started and "pbs: not started: libvirt not ready yet" in text
         vm["status"] = {"state": "STOPPED"}
+        # A DISK or RAW device not in the file: start refuses, naming its path and order; apply leaves it alone.
+        for extra in ({"id": 801, "order": 1020, "attributes": {"dtype": "DISK", "path": "/dev/zvol/apps-pool/other",
+                                                               "serial": "X"}},
+                      {"id": 802, "order": 1021, "attributes": {"dtype": "RAW", "path": "/mnt/apps-pool/raw.img"}}):
+            vm["devices"].append(extra)
+            code, text, started = start()
+            path = extra["attributes"]["path"]
+            assert code == 1 and not started, text
+            assert f"a disk not in the file is attached ({extra['attributes']['dtype']} {path} (order {extra['order']}))" in text
+            code, text = quiet(vms.apply, fake, documents)
+            assert code == 0 and extra in vm["devices"] and "not in the file (left alone)" in text
+            vm["devices"].remove(extra)
+        # Other extra device types (a second NIC, a display) stay "left alone" and do not stop the start; a display's
+        # attributes are never printed.
+        vm["devices"].append({"id": 803, "order": 1022, "attributes": {"dtype": "NIC", "type": "VIRTIO", "nic_attach": "br1"}})
+        vm["devices"].append({"id": 804, "order": 1023, "attributes": {"dtype": "DISPLAY", "type": "SPICE", "password": "x" * 20}})
         code, text, started = start()
         assert code == 0 and started and vm["status"]["state"] == "RUNNING", text
+        assert "x" * 20 not in text
     finally:
         vms.connect = original
         del os.environ["TRUENAS_VMS_APPROVED"]

@@ -712,7 +712,8 @@ scripts/secrets.py run /truenas -- make truenas-vms-apply TRUENAS_VMS=pbs TRUENA
 #    TASK-066 what it showed (no line: compared and equal; "not comparable": vm.query does not return it).
 #    The start below refuses, printing the plan, while
 #    the plan shows "serial to set" (the answer file installs only on the disk with serial PBS-OS), anything else to
-#    create or update, a manual line or a VM not ready.
+#    create or update, a manual line or a VM not ready, and while a DISK or RAW device not in the file is attached
+#    ("a disk not in the file is attached (… (order N))": the installer could take it; detach it in TrueNAS).
 scripts/secrets.py run /truenas -- make truenas-vms-plan TRUENAS_VMS=pbs
 #    prints: "pbs: exists (id N, STOPPED)" and only the datastore disk "attached after the installation …"; exit 0
 scripts/secrets.py run /truenas -- make truenas-vms-start TRUENAS_VMS=pbs TRUENAS_VMS_APPROVED=yes
