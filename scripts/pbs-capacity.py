@@ -16,9 +16,10 @@ services/pbs/backup-jobs.yaml and prints, per node and in total, the allocated d
     they use: a disk without a mounted file system (raw, an LVM physical volume, ZFS, a database device) is invisible to
     the agent, and blocks freed in the guest are still read unless the disk has discard=on and the guest trims. So a
     running VM's use is taken from its guest agent (GET .../agent/get-fsinfo: the sum of `used-bytes` of its file
-    systems, each device once; VM.GuestAgent.Audit, also held on /vms) only when the agent reports at least as many
-    disks as the VM has backed-up data disks (efidisk0 and tpmstate0 count at their size) and every one of those disks
-    has discard=on. Otherwise, and for a stopped VM or one whose agent does not answer, the use is unknown and counted
+    systems, each device once; VM.GuestAgent.Audit, also held on /vms) only when every backed-up data disk is matched
+    in the agent's report by its serial (serial=, or QEMU's default drive-<key> for SCSI; virtio-blk, IDE and SATA
+    without serial= cannot be matched), its file systems cover at least 90% of it, and it has discard=on (efidisk0
+    and tpmstate0 count at their size). discard=on is necessary, not sufficient: the guest must also trim. Otherwise, and for a stopped VM or one whose agent does not answer, the use is unknown and counted
     at its allocation in the upper bound, with the reason printed.
 Then a first-backup estimate and the retention arithmetic against the datastore's size. Writes nothing anywhere.
 
@@ -150,32 +151,67 @@ def disks(kind, config):
     return included, excluded
 
 
-def agent_disks(answer):
-    """The distinct disks get-fsinfo reports under the file systems it lists (dev, else serial, else the bus address)."""
+SKIPPED_FS = ("squashfs", "iso9660", "tmpfs")
+# The share of a disk its file systems must cover for the agent's use to stand for the disk (ext4 and xfs keep a few
+# percent for metadata; a partition without a file system, an LVM physical volume with free extents, or a raw device
+# leaves more uncovered).
+COVERED = 0.9
+
+
+def expected_serial(key, value):
+    """How a guest names a VM disk in get-fsinfo's `serial`: the disk's serial= option when set; for SCSI without one,
+    QEMU's default, which ends in drive-<key> (udev: 0QEMU_QEMU_HARDDISK_drive-scsi1). None when it cannot be told:
+    virtio-blk without serial= has none, and IDE/SATA default to QEMU's QM000NN, which does not name the disk."""
+    for option in str(value).split(",")[1:]:
+        name, _, setting = option.partition("=")
+        if name == "serial" and setting:
+            return setting
+    return f"drive-{key}" if key.startswith("scsi") else None
+
+
+def serial_matches(reported, wanted):
+    reported = str(reported or "")
+    return reported == wanted or reported.endswith("_" + wanted) or reported.endswith("-" + wanted)
+
+
+def agent_disk_cover(answer):
+    """[(serial, file system GiB)] of get-fsinfo's answer: each file system's total size, once per disk it is on."""
     result = answer.get("result") if isinstance(answer, dict) else None
-    found = set()
+    found, seen = [], set()
     for fs in result if isinstance(result, list) else []:
-        if not isinstance(fs, dict) or fs.get("type") in ("squashfs", "iso9660", "tmpfs"):
+        if not isinstance(fs, dict) or fs.get("type") in SKIPPED_FS:
             continue
+        name = fs.get("name") or fs.get("mountpoint")
         for disk in fs.get("disk") or []:
-            if isinstance(disk, dict):
-                found.add(disk.get("dev") or disk.get("serial") or
-                          (disk.get("bus-type"), disk.get("bus"), disk.get("target"), disk.get("unit")))
+            if not isinstance(disk, dict) or not disk.get("serial") or (name, disk["serial"]) in seen:
+                continue
+            seen.add((name, disk["serial"]))
+            found.append((disk["serial"], int(fs.get("total-bytes") or 0) / GIB))
     return found
 
 
 def vm_use(answer, found, included):
-    """(known GiB, None) when the agent's answer accounts for what vzdump reads, else (0, the reason it does not)."""
+    """(known GiB, None) when the agent's answer accounts for what vzdump reads, else (0, the reason it does not).
+    Every backed-up data disk must be matched by its serial in the agent's report (counting disks proves nothing: the
+    agent lists partitions, and a mounted disk marked backup=0 could stand in for a raw one), its file systems must
+    cover most of it, and it must have discard=on."""
     used = agent_used(answer)
     if used is None:
         return 0.0, "no agent answer"
-    data = [key for key, _ in included if QEMU_DISK.fullmatch(key) and key not in ("efidisk0", "tpmstate0")]
-    reported = len(agent_disks(answer))
-    if reported < len(data):
-        return 0.0, f"the agent reports {reported} of {len(data)} disks (a disk without a mounted file system?)"
-    no_discard = [key for key in data if "discard=on" not in str(found.get(key, "")).split(",")]
-    if no_discard:
-        return 0.0, f"no discard=on on {', '.join(no_discard)} (freed blocks are still backed up)"
+    cover = agent_disk_cover(answer)
+    for key, size in included:
+        if not QEMU_DISK.fullmatch(key) or key in ("efidisk0", "tpmstate0"):
+            continue
+        wanted = expected_serial(key, found.get(key, ""))
+        if wanted is None:
+            return 0.0, f"{key} has no serial the agent can be matched by (set serial= on it)"
+        matched = [gib for serial, gib in cover if serial_matches(serial, wanted)]
+        if not matched:
+            return 0.0, f"the agent reports no file system on {key} (serial {wanted}): raw, an LVM PV or unmounted?"
+        if size and sum(matched) < COVERED * size:
+            return 0.0, f"the file systems on {key} cover {sum(matched):.0f} of {size:.0f} GiB"
+        if "discard=on" not in str(found.get(key, "")).split(","):
+            return 0.0, f"no discard=on on {key} (freed blocks are still backed up)"
     fixed = sum(size for key, size in included if key in ("efidisk0", "tpmstate0"))
     return used + fixed, None
 
@@ -187,7 +223,7 @@ def agent_used(answer):
         return None
     seen, used = set(), 0
     for fs in result:
-        if not isinstance(fs, dict) or "used-bytes" not in fs or fs.get("type") in ("squashfs", "iso9660", "tmpfs"):
+        if not isinstance(fs, dict) or "used-bytes" not in fs or fs.get("type") in SKIPPED_FS:
             continue
         device = fs.get("name") or fs.get("mountpoint")
         if device in seen:  # one device mounted twice (bind mounts, btrfs subvolumes) counts once
