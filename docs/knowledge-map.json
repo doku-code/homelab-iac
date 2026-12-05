@@ -2608,6 +2608,10 @@
         {
           "from": "TASK-088",
           "field": "related_decisions"
+        },
+        {
+          "from": "TASK-089",
+          "field": "related"
         }
       ]
     },
@@ -5512,6 +5516,10 @@
         {
           "from": "TASK-063",
           "field": "related"
+        },
+        {
+          "from": "TASK-089",
+          "field": "related"
         }
       ]
     },
@@ -8133,6 +8141,10 @@
         },
         {
           "from": "TASK-063",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-089",
           "field": "milestone"
         }
       ]
@@ -13936,6 +13948,10 @@
         "related": [
           "ADR-021"
         ],
+        "related_tests": [
+          "tests/merge-gate.py",
+          "tests/agent-worker.py"
+        ],
         "milestone": [
           "M016"
         ]
@@ -14436,7 +14452,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-071-object-storage-consolidation-plane-s-bundled-minio-and-other.md",
       "tags": [
         "program"
@@ -14466,6 +14482,11 @@
         "depends_on": [
           "TASK-068",
           "TASK-069"
+        ],
+        "related_tests": [
+          "tests/plane-objects.py",
+          "tests/plane.py",
+          "tests/garage.py"
         ],
         "milestone": [
           "M023"
@@ -15348,7 +15369,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-087-self-contained-plane-work-items-and-the-documentation-owners.md",
       "tags": [],
       "component": null,
@@ -15391,6 +15412,10 @@
         },
         {
           "from": "TASK-088",
+          "field": "related"
+        },
+        {
+          "from": "TASK-089",
           "field": "related"
         }
       ]
@@ -15476,6 +15501,52 @@
           "field": "related_tasks"
         }
       ]
+    },
+    {
+      "id": "TASK-089",
+      "title": "doku-plane: description write policy (overwrite or unless-edited) and tables and task lists in the editor's form",
+      "summary": "SyncOptions.description = overwrite | unless-edited with the body and metadata digest rule, and Markdown tables and task lists rendered as the Plane editor stores them, so the homelab-iac adapter no longer drops the description from an operation itself.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-089-doku-plane-description-write-policy-overwrite-or-unless-edit.md",
+      "tags": [
+        "plane",
+        "sdk"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "medium",
+      "milestone": "M018",
+      "source": null,
+      "version": null,
+      "headings": [
+        "doku-plane: description write policy (overwrite or unless-edited) and tables and task lists in the editor's form",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ADR-022",
+          "TASK-087",
+          "GUIDE-plane"
+        ],
+        "milestone": [
+          "M018"
+        ]
+      },
+      "backrefs": []
     }
   ],
   "by_type": {
@@ -15691,7 +15762,8 @@
       "TASK-085",
       "TASK-086",
       "TASK-087",
-      "TASK-088"
+      "TASK-088",
+      "TASK-089"
     ]
   },
   "by_tag": {
@@ -16265,7 +16337,8 @@
       "ARCH-dokulab-program",
       "GUIDE-agent-worker-rules",
       "GUIDE-plane",
-      "REF-plane-external-s3-garage"
+      "REF-plane-external-s3-garage",
+      "TASK-089"
     ],
     "planning": [
       "M000",
@@ -16453,7 +16526,8 @@
     ],
     "sdk": [
       "ARCH-dokulab-program",
-      "M016"
+      "M016",
+      "TASK-089"
     ],
     "secrets": [
       "ADR-004",

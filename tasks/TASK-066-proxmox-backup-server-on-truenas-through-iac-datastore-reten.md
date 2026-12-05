@@ -24,17 +24,19 @@ verification_commands: []
 evidence:
 - 2026-12-05 round-1 fixes imported (head 829d1117), merged as cand/066, verification passed after a .gitleaksignore entry for a Make macro call
 - '2026-12-05 round 2 imported (head effd3891): identities per namespace, client-side encryption with jobs held until three key copies are verified, read-only plan, capacity estimate (not validated: 44 GiB to 1633 GiB with retention until live per-VM usage is read), alerts through the Loki ruler, no Alertmanager port; lead added /pbs to the bootstrap paths; sandbox verification passed'
+- 2026-12-05 reviewed implementation merged to main through the merge gate (root, role, client-side encryption keys with recovery checks, capacity check, declarative jobs, alerts); nothing deployed yet
 program:
   repo: homelab-iac
-  stage: review
-  agent: task-066-pbs (claude-worker, claude-opus-5-5, medium)
+  stage: operational-verification
+  agent: task-066-pbs (claude-worker, claude-opus-5-5, medium), stopped; lead for deployment
   workspace: /srv/agent-work/task-066-pbs
   branch: task/task-066-pbs
   pr: ''
   ci: none
   artifacts: []
   blockers:
-  - round 2 with review-066 (keys, recovery independence, controlled root operation); candidate cand/066 verified in the sandbox (gitleaks-ok after two recorded false positives)
+  - 'deployment checklist (docs/guides/pbs.md): capacity step 0, keys with the operator typing the passphrase, restore and key drills, forget check, ACL check, alert delivery check'
+  - 'operator: confirm a copy of the age identity, the recovery bundle and its companion file exists outside the homelab and TrueNAS, else backup jobs stay gated on the paper check'
   authorization: 'granted 2026-12-04: the operator''s P0 storage directive (PBS deployment); a restore only into a disposable guest'
   workstream: Security and Recovery
 ---

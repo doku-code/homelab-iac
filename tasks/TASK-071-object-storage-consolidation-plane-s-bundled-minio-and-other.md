@@ -3,7 +3,7 @@ id: TASK-071
 title: 'Object-storage consolidation: Plane''s bundled MinIO and other S3 consumers move to Garage'
 summary: 'Per consumer: compatibility, backup, bucket and key, migration, integrity check, configuration, functional check, rollback; old storage retired only after verification.'
 type: task
-status: planned
+status: in-progress
 priority: medium
 milestone: M023
 created: 2026-12-04
@@ -19,20 +19,26 @@ related:
 - ADR-012
 related_decisions: []
 related_implementations: []
-related_tests: []
+related_tests:
+- tests/plane-objects.py
+- tests/plane.py
+- tests/garage.py
 tests_justification: ''
 verification_commands: []
-evidence: []
+evidence:
+- '2026-12-05 two review rounds (review-071: merge now; ten findings and ten follow-ups done); pre-merge, read-only: the live StatefulSet plane-minio-wl reads plane-doc-store exactly as the patch pins, no Secret plane-minio exists in namespace plane, MinIO pod 31 h old with 0 restarts; merged with both CronJobs suspended: nothing live changes until the switch commit (worker/task-071-switch 04d3beb487, not merged)'
 program:
   repo: homelab-iac
-  stage: planned
-  agent: none
-  workspace: ''
-  branch: ''
+  stage: operational-verification
+  agent: task-071-plane-objects (claude-worker, claude-opus-5-5, medium), idle; lead for the live steps
+  workspace: /srv/agent-work/task-071-plane-objects
+  branch: task/task-071-plane-objects
   pr: ''
   ci: none
   artifacts: []
-  blockers: []
+  blockers:
+  - 'live steps 1 to 12 of docs/guides/plane.md (Object storage): bucket and three keys, CORS with the admin key, mirror alert test on the empty bucket, plan, copy, verify, in-pod probe and CSP check, switch, missing-only catch-up, functional check'
+  - 'operator: the accepted one-hour single-copy window, and how long on Garage with a green mirror and weekly verify before the bundled MinIO may be retired (retirement needs the operator)'
   authorization: granted 2026-12-04 for migration with rollback; deleting the old storage needs the operator's word
   workstream: Infrastructure
 ---

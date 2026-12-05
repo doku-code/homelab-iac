@@ -23,18 +23,18 @@ tests_justification: ''
 verification_commands: []
 evidence:
 - 2026-12-05 worker branch imported (5 commits), merged as cand/067 with main, verification passed after adding the new root to the Renovate rules (tests/renovate.py); not yet reviewed, not live
+- 2026-12-05 part 1 merged to main through the merge gate (storage definition, grants, consumers prepared); the storage is not registered yet
 program:
   repo: homelab-iac
-  stage: review
-  agent: task-067-media (claude-worker, claude-opus-5-5, medium)
+  stage: operational-verification
+  agent: task-067-media (claude-worker, claude-opus-5-5, medium), stopped; lead for the live steps
   workspace: /srv/agent-work/task-067-media
   branch: task/task-067-media
   pr: ''
   ci: none
   artifacts: []
   blockers:
-  - 'review round 1 (review-067): old leases must stay removable, SSH argument quoting in the audit, a dropped image key must not delete the file on the NAS, privileges reduced; fix request written (.local/reviews/067-round1-findings.md), sent when a slot frees'
-  - 'registration approved by the operator on 2026-12-05: one pvesm add as root, then import; no Datastore.Allocate on /storage for the token'
+  - 'live: pre-checks, then the one-time root pvesm add approved by the operator (printed command must equal the reviewed one), import into the root; then part 2 (worker/task-067-part2 e1447d716) through review and the gate'
   authorization: 'granted 2026-12-04: the operator''s P0 storage directive; removing a node-local copy needs it verified unused'
   workstream: Infrastructure
 ---

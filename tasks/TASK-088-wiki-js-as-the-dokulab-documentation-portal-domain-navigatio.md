@@ -1,6 +1,6 @@
 ---
 id: TASK-088
-title: "Wiki.js as the DokuLab documentation portal: domain navigation, provenance, several repositories, publication checks"
+title: 'Wiki.js as the DokuLab documentation portal: domain navigation, provenance, several repositories, publication checks'
 summary: The one-way publication to Wiki.js gains a portal home, domain pages, provenance, SDK repositories, freshness alerts and a backup requirement
 type: task
 status: in-progress
@@ -8,30 +8,53 @@ priority: medium
 milestone: M017
 created: 2026-12-05
 updated: 2026-12-05
-tags: [wiki, documentation]
-depends_on: [TASK-029]
-related: [TASK-035, TASK-070, TASK-087, GUIDE-wiki, REF-wiki-js-3-5-git-storage-navigation-and-metrics, ARCH-dokulab-program]
-related_decisions: [ADR-017, ADR-022]
-related_implementations: [scripts/wiki-export.py, scripts/wiki-admin.py, windmill/f/wiki/freshness.py, services/observability/alerts.yml, services/observability/cluster.alloy]
-related_tests: [tests/wiki.py, tests/observability.py, tests/windmill-k3s.py, tests/plane-orchestration.py]
-tests_justification: ""
+tags:
+- wiki
+- documentation
+depends_on:
+- TASK-029
+related:
+- TASK-035
+- TASK-070
+- TASK-087
+- GUIDE-wiki
+- REF-wiki-js-3-5-git-storage-navigation-and-metrics
+- ARCH-dokulab-program
+related_decisions:
+- ADR-017
+- ADR-022
+related_implementations:
+- scripts/wiki-export.py
+- scripts/wiki-admin.py
+- windmill/f/wiki/freshness.py
+- services/observability/alerts.yml
+- services/observability/cluster.alloy
+related_tests:
+- tests/wiki.py
+- tests/observability.py
+- tests/windmill-k3s.py
+- tests/plane-orchestration.py
+tests_justification: ''
 verification_commands:
-  - .venv/bin/python tests/wiki.py
-  - .venv/bin/python tests/observability.py
-  - .venv/bin/python tests/windmill-k3s.py
-  - .venv/bin/python tests/plane-orchestration.py
+- .venv/bin/python tests/wiki.py
+- .venv/bin/python tests/observability.py
+- .venv/bin/python tests/windmill-k3s.py
+- .venv/bin/python tests/plane-orchestration.py
 evidence:
-  - "2026-12-05 tests/wiki.py PASS (export of this repository and of made-up repositories; see Evidence)"
+- 2026-12-05 tests/wiki.py PASS (export of this repository and of made-up repositories; see Evidence)
+- '2026-12-05 merged to main through the merge gate after two review rounds (review-088: merge now, five follow-ups done): domains, provenance, pinned SDK releases, freshness check, alerts; never run make wiki-publish from a commit that is not on main'
 program:
   repo: homelab-iac
-  stage: review
-  agent: task-088-wiki-portal (claude-worker, claude-opus-5-5, medium); lead runs the live steps
+  stage: operational-verification
+  agent: task-088-wiki-portal (claude-worker, claude-opus-5-5, medium), stopped; lead for the live steps
   workspace: /srv/agent-work/task-088-wiki-portal
-  branch: task/task-088-wiki-portal
+  branch: task/task-088-wiki
   pr: ''
   ci: none
   artifacts: []
-  blockers: [live steps of the lead (wiki-configure, observability-configure, windmill-push, wiki-status) and the two live exercises of the acceptance criteria]
+  blockers:
+  - 'live: wiki-configure, route synced, four /metrics probes, observability-configure after it, windmill-push and a manual freshness run showing current before the schedule is enabled, HTML sanitization and Forgejo tag protection checks, deletion exercise'
+  - 'operator: read access stays administrators only unless opened'
   authorization: 'granted 2026-12-04: ADR-021 standing authorization; operator directive of 2026-12-05'
   workstream: Engineering Platform
 ---

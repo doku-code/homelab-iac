@@ -20,17 +20,18 @@ verification_commands: []
 evidence:
 - '2026-12-05 worker delivered agent_timeout (default null: the mocked default plan is byte-identical to v1.1.0), provider behaviour recorded from the bpg/proxmox 0.112.0 source; PR doku-tofu-modules#3, CI success at a3c4dcc; consumer change prepared on cand/083 (module v1.2.0, agent_timeout 30s, cloud-init awaited before Ansible, tests for the gate); awaiting an independent review, the tag and a measured run'
 - 'baseline: up 16 min 44 s and 17 min 32 s, of which tofu apply 15 min 7 s and 15 min 47 s'
+- 2026-12-05 merged to main through the merge gate; module release v1.2.0 published earlier; end-to-end time after the change not measured yet
 program:
   repo: doku-tofu-modules
-  stage: review
-  agent: task-083-agent-wait (claude-worker, claude-opus-5-5, medium)
+  stage: operational-verification
+  agent: task-083-agent-wait (claude-worker, claude-opus-5-5, medium), stopped; lead for the measurement
   workspace: /srv/agent-work/task-083-agent-wait
   branch: task/task-083-agent-wait
   pr: doku-tofu-modules#3
   ci: passed
   artifacts: []
   blockers:
-  - independent review of the module change, then tag v1.2.0, merge cand/083, measure
+  - 'live: tofu init -upgrade of the disposable-vm root and one measured up/down against the baseline (16 min 44 s up, 17 min 32 s with teardown)'
   authorization: 'granted 2026-12-04: ADR-021 standing authorization (module release, reversible)'
   workstream: Automation SDK
 ---
