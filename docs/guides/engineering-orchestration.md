@@ -107,6 +107,16 @@ program:
   (`PLANE_OWNERSHIP`, `git` until it is accepted). An optional `workstream` key in the program block names the
   task's workstream (one of the eight in the guide); a task without one is not yet triaged. No Forgejo Kanban
   synchronization.
+- **Who owns what** (ADR-022 revision 3, TASK-087): Plane owns operational engineering management (scope as worked
+  on, acceptance criteria, priorities, assignments, planning, dependencies, blockers, discussion, progress, review
+  and verification status, completion summaries, new work); Git owns source, configuration, documentation,
+  decisions, contracts, runbooks, tests and implementation evidence; Forgejo pull requests, CI, releases and
+  artifacts; Wiki.js is the reader's portal published from Git, never a source. Each work item carries the whole
+  task (goal, scope, criteria, verification, tests, evidence, decisions) with a Forgejo permalink to the file at the
+  rendered commit, so a worker's `plane-task.py mine` is a complete assignment even without the task file
+  ([work-item content](plane.md#work-item-content)). A description a person edits in Plane is held, never
+  overwritten, under `plane` ownership. After the switch task files are frozen, not maintained by hand as a
+  duplicate; `make plane-export` keeps a readable record of every item ([export](plane.md#export-and-backup)).
 - Each repository has its own Plane project; a one-repository task's item lives there, program-level work
   (`program.level: program`, several repositories) in Program Management ([routing](plane.md#routing)).
 - **The cycle** (Plane-first scheduling): each loop iteration starts with `make plane-cycle` (read-only). It lists

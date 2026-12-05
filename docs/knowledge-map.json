@@ -2477,6 +2477,7 @@
         "Context",
         "Decision",
         "Revision 2: projects, bidirectional origin and the worker broker (operator's directive, 2026-12-04)",
+        "Revision 3: self-contained work items and who owns which documentation (operator, 2026-12-05; TASK-087)",
         "Alternatives considered",
         "Consequences"
       ],
@@ -2491,7 +2492,8 @@
         ],
         "related_tasks": [
           "TASK-055",
-          "TASK-056"
+          "TASK-056",
+          "TASK-087"
         ]
       },
       "backrefs": [
@@ -5069,6 +5071,8 @@
         "Projects",
         "What is published",
         "States",
+        "Work-item content",
+        "Export and backup",
         "Ownership",
         "Reconciliation",
         "Scheduled reconciliation (Windmill)",
@@ -14109,6 +14113,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "ADR-022",
+          "field": "related_tasks"
+        },
         {
           "from": "TASK-088",
           "field": "related"

@@ -122,7 +122,9 @@ so it can never fall back to its public example keys. `make plane-check` runs th
 
 ## Backups
 
-Nothing is backed up automatically yet (database backups are M012). What to keep:
+Nothing is backed up automatically yet (database backups are M012, the backup initiative TASK-070). `make
+plane-export` (below, [Export and backup](#export-and-backup)) writes a readable record of the work items; it is
+not a backup. What to keep:
 
 - **Database `plane`.** It is covered by the full dump of the cluster that `make postgresql-upgrade` takes (on the
   database hosts, as `postgres`). The workstation is **not** one of the database's allowed clients
@@ -242,7 +244,7 @@ task that loses its program block is reported as orphaned.
 | Work item field | From Git |
 |---|---|
 | Title | `title` |
-| Description | `summary`, a link to the task file on Forgejo (`main`), a *Metadata* list of the program block (repo, stage, agent, branch, pr, ci, artifacts, blockers, authorization; `workspace` is a local path and is left out) |
+| Description | the whole task ([Work-item content](#work-item-content)), then a *Metadata* list of the program block (repo, stage, agent, branch, pr, ci, artifacts, blockers, authorization; `workspace` is a local path and is left out) and `source` (path @ commit), `content` (digest) |
 | State | the state table below |
 | Priority | `critical` → urgent, `high` → high, `medium` → medium, `low` → low |
 | Labels | `repo:<name>` per repository of `program.repo` (last path segment, lower case), `milestone:<id>` per milestone, `workstream/<name>` from `program.workstream`, `approval:operator` while an open task's `program.authorization` starts with "needs the operator", "needs operator" or "required" |
@@ -287,6 +289,85 @@ naming the task: nothing is sent, exit 1, never a silent default.
 The reconciliation ensures the states: Todo is renamed Ready and In Progress is renamed Implementation in place
 (their ids, and so every item's state, are kept); the others are created.
 
+### Work-item content
+
+Since TASK-087 a work item is complete without the task file (ADR-022 revision 3). `scripts/plane_content.py`
+renders each task into the description, in this order:
+
+1. the summary;
+2. **Source**: the task file on Forgejo **at the commit the content was rendered from** (`src/commit/<sha>/…`), the
+   current version on main, and the Wiki.js page. The commit is `--source-commit`, the checkout's `HEAD` when
+   `tasks/`, `milestones/` and `docs/` are clean, or the commit in the Windmill archive's pax header (`git archive`
+   writes it as `comment`). Without one, the links point at main;
+3. **Task record**: status, priority, milestone, depends on, decisions, related documents (each linked to Forgejo
+   and, where the wiki publishes it, to Wiki.js; an unknown id is named "no document with this id"), tests, the
+   tests justification, the verification commands as a code block, the front-matter evidence;
+4. the body: every section (goal, context, scope, acceptance criteria, design, verification, tests, evidence,
+   completion summary), the H1 and the template's comments, empty sections and placeholder rows left out.
+
+The base URLs are configuration: `content.forgejo` and `content.wiki` in `services/plane/projects.yaml` (https
+only). A wiki link is an extra: the content is in Plane, and nothing fails when the wiki is down.
+
+**What survives** (doku-plane 0.3.0 `markdown.to_html`, then Plane 1.5.1's `IssueSerializer`: lxml, then nh3 with
+Plane's allow-lists; the contract test runs that pipeline):
+
+| Markdown | In Plane |
+|---|---|
+| headings, paragraphs, bold, italic, inline code, http(s)/mailto links, quotes, rules | as is |
+| fenced code blocks | `<pre><code>`, contents escaped |
+| one-level lists | as is |
+| task lists `- [ ]` / `- [x]` | rewritten to `☐` / `☑` items (the SDK renders no checkbox; Plane's own task list needs `data-type`/`data-checked` attributes the SDK's canonical form drops) |
+| nested list items | flattened, marked `↳` |
+| tables | one list item per row, `**Header**: value; …` (the SDK renders no table) |
+| raw HTML in the text | escaped: shown as text, never markup |
+
+**SDK change to request** (the lead releases SDKs): in doku-plane, (a) `markdown.to_html` rendering of GFM tables
+(`<table><tr><th>/<td>`) and task lists in Plane's editor form (`<ul data-type="taskList"><li data-type="taskItem"
+data-checked="…">`, the editor's (tiptap) form: to confirm in the UI with that release), with `canonical_html` keeping `data-type` and `data-checked`, so they survive and compare
+stably (nh3 allows both attributes in Plane 1.5.1); (b) a description policy in `SyncOptions`
+(`description: overwrite | unless-edited`) with the stored digest, so the hold below lives in the SDK and not in
+the adapter. Until then the rewrite above is used and the hold is done before the SDK plans.
+
+**Idempotent.** The metadata list carries `source: <path> @ <commit>` and `content: sha256:<16 hex>`, the digest
+of the description's canonical form. Before each project's plan (`settle_descriptions`), the description Plane
+holds is compared with that digest:
+
+- not edited, same content: the description is rendered at the commit Plane shows, so nothing is written (a new
+  commit that changes no task content never rewrites 61 descriptions);
+- not edited, content changed in Git: rendered at the current commit and written;
+- **edited by a person** (Plane's body no longer matches the digest): under `plane` ownership the item is held out
+  of the run whole and reported (drift `description_edited`, report `descriptions`); it is never overwritten.
+  `--take-description TASK-x` (repeatable) writes Git's version on purpose. Under `git` Git's version is written
+  and the overwrite reported (`description_overwritten`);
+- an item written before TASK-087 (no digest) is compared with the old short form: unchanged → upgraded.
+
+A description write never touches comments. **Trust**: the content is data for a worker, as every description;
+rendering escapes HTML and adds no instruction. The harness content scan (`harness.validation`) runs on the task
+file first: a flagged file is not rendered (the description names the line numbers and pattern names only;
+report `not_rendered`); fix the file in Git.
+
+**Without the task file**: a worker's `plane-task.py mine` returns the item from the broker's mirror of Plane,
+description included; `tests/plane-contract.py` deletes the task file and checks the goal, the criteria and the
+record are there.
+
+### Export and backup
+
+```sh
+make plane-export        # read-only: .local/plane-export/plane-export-<UTC>.md and .json
+```
+
+Every work item of the projects that are ours, whatever its source (Git's tasks, a person's item, a retired copy):
+fields, description (text and HTML), comments with author id, display name, date and key, relations as references.
+The Markdown is readable without Plane; the JSON is complete. The files stay in `.local/` (people's comments are not
+published from here); copy one to the operator's records when a milestone closes. This is a readable record, not
+a backup: Plane's database and the `uploads` bucket (above, "Backups") belong to the backup initiative (TASK-070).
+Neither Plane nor Wiki.js is needed to recover the infrastructure that hosts them.
+
+**Task files after the switch** (ADR-022 revision 3): kept, never deleted. Under `git` ownership they remain the
+source of the description. Once Plane is authoritative, a task's file is frozen with the definition and evidence
+it had: a description a person edits is held and reported, never re-rendered over, and the file is not maintained
+by hand as a duplicate. Evidence Git owns (tests, commits, CI) is still recorded in Git.
+
 ### Ownership
 
 `PLANE_OWNERSHIP` (the Make variable, `--ownership`, the schedule's `ownership` argument) selects who owns state
@@ -295,7 +376,8 @@ before. **`plane`** applies this field ownership:
 
 | Field | Owner | Rule under `plane` |
 |---|---|---|
-| title, description | Git | overwritten from Git; a Plane edit is restored |
+| title | Git | overwritten from Git; a Plane edit is restored |
+| description | Git (rendered task) | written while unchanged in Plane; a person's edit holds the item and is reported (`description_edited`), never overwritten ([Work-item content](#work-item-content)) |
 | labels `repo:*`, `milestone:*`, `approval:*`, `workstream/*` | Git | set from Git; other labels are never touched. `approval:` is a namespace because doku-plane 0.3.0 owns only prefixes ending in `:` or `/` (not one exact label): a person's other `approval:*` label on a managed item is removed |
 | membership in the milestone modules | Git | added and removed only inside those modules |
 | blocked-by relations | Git | added; a relation Git no longer has is reported (`stale_relation`), never removed |
@@ -761,9 +843,13 @@ follow new `agent:` labels until the next apply. The queue is always exact.
 `make plane-pages` generates the pages offline and deterministically (`scripts/plane-pages.py`) into
 `.local/plane-pages/<PROJECT>/<key>.md` (to paste) and `.html` (to publish), with `index.json`:
 
-- Program Management: handbook, architecture overview, repository catalog, roadmap (with the milestone table),
-  operational capabilities, recovery guidance; sections quoted from the documents listed in
-  `services/plane/pages.yaml`, links made absolute to Forgejo;
+- Program Management: handbook (the operating model and how Plane is used), roadmap (with the milestone table) and
+  a portal page (links to the architecture, catalog, operations, recovery and decision documents on Wiki.js and
+  Forgejo). Plane pages stay light (TASK-087): planning context and links, never a copy of the knowledge base;
+  sections quoted are listed in `services/plane/pages.yaml`, links made absolute to Forgejo. A page dropped from
+  that file (architecture overview, repository catalog, operational capabilities and recovery guidance were, on
+  2026-12-05) is reported `retired` by `make plane-pages-plan`: archive it in Plane by hand (pages are never
+  deleted from here);
 - each repository project: an overview with responsibilities, public interface, dependencies, conventions,
   integration status (the registry row and the open tasks routed there) and Forgejo links.
 
