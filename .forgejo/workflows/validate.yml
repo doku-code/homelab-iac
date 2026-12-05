@@ -203,6 +203,14 @@ jobs:
       - name: Validate OpenTofu root terraform/stacks/postgresql, Patroni role and access rules offline
         run: make postgresql-check
 
+      # Offline only (TASK-070): rendered templates, the scheduled-run script against fake commands, alerts, Make gates.
+      - name: Validate the PostgreSQL backups (pgBackRest role, archive switch, alerts, restore drill) offline
+        run: make postgresql-backup-check
+
+      # The coverage matrix of docs/architecture/backup-and-recovery.md lists every service of the repository.
+      - name: Test the backup coverage matrix offline
+        run: .venv/bin/python tests/backup-coverage.py
+
       # Offline only: mocked provider, rendered templates; synthetic login hash.
       - name: Validate OpenTofu root terraform/stacks/dns, AdGuard Home role and Make guards offline
         run: make dns-check

@@ -323,6 +323,14 @@
           "field": "related"
         },
         {
+          "from": "ARCH-backup-and-recovery",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-backup-and-recovery",
+          "field": "related_decisions"
+        },
+        {
           "from": "ARCH-dokulab-program",
           "field": "related_decisions"
         },
@@ -341,6 +349,10 @@
         {
           "from": "GUIDE-map-identity",
           "field": "related_decisions"
+        },
+        {
+          "from": "GUIDE-postgresql-backups",
+          "field": "related"
         },
         {
           "from": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
@@ -1254,6 +1266,14 @@
           "field": "related"
         },
         {
+          "from": "ARCH-backup-and-recovery",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-backup-and-recovery",
+          "field": "related_decisions"
+        },
+        {
           "from": "ARCH-data-services",
           "field": "related"
         },
@@ -1275,6 +1295,10 @@
         },
         {
           "from": "GUIDE-plane",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-postgresql-backups",
           "field": "related"
         },
         {
@@ -1671,6 +1695,10 @@
         },
         {
           "from": "GUIDE-plane",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-postgresql-backups",
           "field": "related"
         },
         {
@@ -2217,6 +2245,14 @@
           "field": "related"
         },
         {
+          "from": "ARCH-backup-and-recovery",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-backup-and-recovery",
+          "field": "related_decisions"
+        },
+        {
           "from": "ARCH-data-services",
           "field": "related"
         },
@@ -2690,6 +2726,14 @@
       },
       "backrefs": [
         {
+          "from": "ARCH-backup-and-recovery",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-backup-and-recovery",
+          "field": "related_decisions"
+        },
+        {
           "from": "ARCH-data-services",
           "field": "related"
         },
@@ -2707,6 +2751,10 @@
         },
         {
           "from": "GUIDE-plane",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-postgresql-backups",
           "field": "related"
         },
         {
@@ -2814,6 +2862,18 @@
       },
       "backrefs": [
         {
+          "from": "ARCH-backup-and-recovery",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-backup-and-recovery",
+          "field": "related_decisions"
+        },
+        {
+          "from": "GUIDE-postgresql-backups",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
           "field": "related"
         }
@@ -2890,6 +2950,104 @@
         },
         {
           "from": "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "ARCH-backup-and-recovery",
+      "title": "Backup and recovery: what covers each service, in which order it comes back, and what still has one copy",
+      "summary": "Per service: data, backup mechanism, consistency, restore and its order, state, and whether a copy outside backup-pool is needed; the one-disk failure domain; follow-ups",
+      "importance": 4,
+      "lifecycle": "active",
+      "topics": [
+        "backup",
+        "recovery",
+        "coverage",
+        "restore-order",
+        "key-custody",
+        "failure-domain",
+        "3-2-1"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "services/pbs/backup-jobs.yaml",
+        "services/garage/buckets.yaml",
+        "services/argocd/apps",
+        "ansible/roles/pgbackrest",
+        "tests/backup-coverage.py"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "architecture",
+      "status": "current",
+      "path": "docs/architecture/backup-and-recovery.md",
+      "tags": [
+        "architecture",
+        "backup",
+        "recovery",
+        "pbs",
+        "garage",
+        "postgresql",
+        "pgbackrest"
+      ],
+      "component": "backup",
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Backup and recovery",
+        "Overview",
+        "Structure",
+        "Failure domain: one disk",
+        "Coverage matrix",
+        "Data that needs a copy outside `backup-pool`",
+        "Key flows",
+        "Constraints",
+        "Design notes for the rest of TASK-070",
+        "Follow-up tasks"
+      ],
+      "relations": {
+        "related": [
+          "TASK-070",
+          "TASK-066",
+          "TASK-068",
+          "TASK-071",
+          "TASK-073",
+          "ADR-024",
+          "ADR-023",
+          "ADR-020",
+          "ADR-012",
+          "ADR-004",
+          "ARCH-data-services",
+          "GUIDE-postgresql-backups"
+        ],
+        "related_decisions": [
+          "ADR-024",
+          "ADR-023",
+          "ADR-020",
+          "ADR-012",
+          "ADR-004"
+        ],
+        "related_implementations": [
+          "services/pbs/backup-jobs.yaml",
+          "services/garage/buckets.yaml",
+          "ansible/roles/pgbackrest",
+          "tests/backup-coverage.py"
+        ],
+        "source_paths": [
+          "services/pbs/backup-jobs.yaml",
+          "services/garage/buckets.yaml",
+          "services/argocd/apps",
+          "ansible/roles/pgbackrest",
+          "tests/backup-coverage.py"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-postgresql-backups",
           "field": "related"
         }
       ]
@@ -2983,6 +3141,10 @@
       "backrefs": [
         {
           "from": "ADR-023",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-backup-and-recovery",
           "field": "related"
         },
         {
@@ -4498,6 +4660,10 @@
         {
           "from": "GUIDE-plane",
           "field": "related"
+        },
+        {
+          "from": "GUIDE-postgresql-backups",
+          "field": "related"
         }
       ]
     },
@@ -5523,6 +5689,139 @@
         },
         {
           "from": "TASK-089",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "GUIDE-postgresql-backups",
+      "title": "PostgreSQL backups: pgBackRest into Garage, key custody, restore drill",
+      "summary": "Native backups of doku-pg with pgBackRest into the Garage bucket doku-pg-backup: design, sizing, key custody and recovery, alerts, the restore drill and the lead's live checklist",
+      "importance": 4,
+      "lifecycle": "active",
+      "topics": [
+        "postgresql",
+        "pgbackrest",
+        "wal-archiving",
+        "point-in-time-recovery",
+        "key-recovery",
+        "restore-drill",
+        "garage"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "ansible/roles/pgbackrest",
+        "ansible/vars/postgresql-backup.yml",
+        "ansible/playbooks/configure-postgresql-backup.yml",
+        "ansible/playbooks/restart-postgresql-pending.yml",
+        "ansible/playbooks/restore-drill-postgresql.yml",
+        "ansible/roles/patroni_postgresql",
+        "services/garage/buckets.yaml",
+        "services/observability/alerts.yml",
+        "services/observability/log-alerts.yml",
+        "tests/postgresql-backup.py"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/postgresql-backups.md",
+      "tags": [
+        "guide",
+        "postgresql",
+        "patroni",
+        "backup",
+        "pgbackrest",
+        "garage",
+        "recovery"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "PostgreSQL backups",
+        "Design",
+        "Sizing",
+        "prints per member: <database_bytes>|<wal_bytes since reset>|<seconds since reset>; W = wal_bytes / seconds · 86400",
+        "Key custody and recovery",
+        "Monitoring",
+        "Restore drill",
+        "After a major-version upgrade",
+        "Limits",
+        "Live checklist (the lead)",
+        "1. Sizing (read only). Record D, W and the formula's result in TASK-070; adjust the quota first if peak > 32 GiB.",
+        "prints three lines like \"pg-01 | CHANGED | rc=0 >>\" then \"<database_bytes>|<wal_bytes>|<seconds>\"",
+        "2. The bucket, its two keys and its quota.",
+        "prints: \"key doku-pg-backup: would create; its secret goes to /postgresql as DOKU_PG_BACKUP_ACCESS_KEY_ID …\",",
+        "the same for doku-pg-backup-read, \"bucket doku-pg-backup: would create\", two grants,",
+        "\"bucket doku-pg-backup: would set its size quota to 40.0 GiB (42949672960 bytes; now none)\"; nothing else",
+        "prints the same as done, then \"after apply:\" and \"Garage matches services/garage/buckets.yaml\"",
+        "3. The passphrase (made once, never printed).",
+        "4. The bundle with the new values of /postgresql; copy it off the machine (OPERATOR: the copy outside the homelab,",
+        "and the paper copy of the passphrase if wanted).",
+        "5. pgBackRest on the members, check mode first: package, files, units \"changed\"; stanza-create skipped; no failure.",
+        "recap failed=0 on pg-01..03; \"Create or check the stanza\" changed on the primary only",
+        "each member: \"stanza: doku-pg\", \"status: error (no valid backups)\" — expected before the first backup",
+        "6. Metrics and alerts: the textfile collector on the members, then the rules.",
+        "in Grafana (Explore, VictoriaMetrics): pgbackrest_info_success{instance=~\"pg-0.\"} is 1 on three members",
+        "7. The switch: commit postgresql_wal_archive: \"pgbackrest\" in ansible/vars/postgresql-backup.yml (the Patroni role",
+        "refuses it on a member without step 5). Check mode, then the settings (a reload; nothing restarts):",
+        "diff of /etc/patroni/dcs.yml: archive_command, archive_mode \"on\", archive_timeout 900; \"Apply the cluster-wide",
+        "Patroni settings\" changed once",
+        "the three members with \"Pending restart: *\"",
+        "8. Nothing archives yet (archive_mode is still off): no alert expected besides PostgreSQLBackupNeverCompleted later.",
+        "9. OPERATOR'S APPROVAL: the restart of the shared database (seconds of interruption for every application).",
+        "standbys restarted one at a time, each streaming again, then the primary; \"Require that nothing is pending any",
+        "more\" ok. make postgresql-status: no pending restart, same leader, lag 0",
+        "10. Archiving end to end and the daily timer.",
+        "\"Check archiving end to end\" ok on the primary; \"Schedule the daily backup\" changed",
+        "11. The first full backup (minutes; the primary's load stays at idle priority).",
+        "the primary's journal: \"pgbackrest-run: backup succeeded (type full, marker 1, <n> s)\"; the others: \"not the primary\"",
+        "\"status: ok\", one full backup, its database and repository sizes, a WAL range: record them in TASK-070",
+        "12. The restore drill into a disposable VM, then the point-in-time variant.",
+        "JSON with \"name\": \"lab-disp-0N\", \"status\": \"ok\"",
+        "\"restore drill passed: backup <label> (full), marker 1:<nonce>, <n> databases read\"; the clean-up tasks ok",
+        "wait two minutes, note the time T (UTC), then:",
+        "\"restore drill passed: …, marker 2:<nonce>, …\" (the newest marker before T, reached by WAL replay)",
+        "13. OPERATOR (the bundle's copy outside the homelab exists): the key-recovery run, with the bundle as the store.",
+        ".local/secret-store = recovery (the handoff's procedure), SECRET_STORE unset; then",
+        "the same \"restore drill passed\" line: the bundle's passphrase and read key restore. Select phase again.",
+        "14. Alerts reach Discord: a failed run on purpose (an unknown type fails on the primary, after nothing was written).",
+        "the primary: non-zero exit and \"pgbackrest-run: backup FAILED: unknown backup type 'induced'\";",
+        "PostgreSQLBackupFailed (instance pg-0N) in Discord within ~15 minutes, resolved after",
+        "Rollback"
+      ],
+      "relations": {
+        "related": [
+          "TASK-070",
+          "ADR-015",
+          "ADR-023",
+          "ADR-024",
+          "ADR-004",
+          "ADR-012",
+          "ARCH-backup-and-recovery",
+          "GUIDE-garage",
+          "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro"
+        ],
+        "source_paths": [
+          "ansible/roles/pgbackrest",
+          "ansible/vars/postgresql-backup.yml",
+          "ansible/playbooks/configure-postgresql-backup.yml",
+          "ansible/playbooks/restart-postgresql-pending.yml",
+          "ansible/playbooks/restore-drill-postgresql.yml",
+          "ansible/roles/patroni_postgresql",
+          "services/garage/buckets.yaml",
+          "services/observability/alerts.yml",
+          "services/observability/log-alerts.yml",
+          "tests/postgresql-backup.py"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ARCH-backup-and-recovery",
           "field": "related"
         }
       ]
@@ -8471,6 +8770,10 @@
           "field": "related_milestones"
         },
         {
+          "from": "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
+          "field": "related_milestones"
+        },
+        {
           "from": "REF-plane-external-s3-garage",
           "field": "related_milestones"
         },
@@ -9042,6 +9345,68 @@
         },
         {
           "from": "TASK-030",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
+      "title": "pgBackRest 2.60: S3 repository on Garage, encryption and Patroni",
+      "summary": "pgBackRest 2.60.1 (trixie-pgdg) for PostgreSQL 18 under Patroni: package, S3 calls Garage v2.6.0 serves, client-side encryption, settings and restore options",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "cli-reference",
+      "status": "current",
+      "path": "docs/reference/external/pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro.md",
+      "tags": [
+        "reference",
+        "external",
+        "cli",
+        "pgbackrest",
+        "postgresql",
+        "garage",
+        "s3",
+        "backup"
+      ],
+      "component": null,
+      "technology": "pgBackRest (PostgreSQL backup and restore), Garage S3 API, Patroni",
+      "priority": null,
+      "milestone": null,
+      "source": "https://pgbackrest.org/configuration.html",
+      "version": "pgBackRest 2.60.1-1.pgdg13+1 (apt.postgresql.org trixie-pgdg); PostgreSQL 18; Garage v2.6.0",
+      "headings": [
+        "pgBackRest 2.60: S3 repository on Garage, encryption and Patroni",
+        "Purpose",
+        "Package",
+        "Commands",
+        "Usage example",
+        "Settings used (`/etc/pgbackrest/pgbackrest.conf`)",
+        "Garage v2.6.0 against what pgBackRest calls",
+        "Patroni",
+        "Known limitations",
+        "Verification"
+      ],
+      "relations": {
+        "related_tasks": [
+          "TASK-070"
+        ],
+        "related_milestones": [
+          "M023"
+        ],
+        "related_implementations": [
+          "ansible/roles/pgbackrest",
+          "ansible/playbooks/restore-drill-postgresql.yml",
+          "ansible/vars/postgresql-backup.yml"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-postgresql-backups",
           "field": "related"
         }
       ]
@@ -14125,6 +14490,10 @@
           "field": "related_tasks"
         },
         {
+          "from": "ARCH-backup-and-recovery",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
           "field": "related"
         },
@@ -14262,6 +14631,10 @@
         {
           "from": "ADR-023",
           "field": "related_tasks"
+        },
+        {
+          "from": "ARCH-backup-and-recovery",
+          "field": "related"
         },
         {
           "from": "GUIDE-garage",
@@ -14431,7 +14804,15 @@
           "field": "related_tasks"
         },
         {
+          "from": "ARCH-backup-and-recovery",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-garage",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-postgresql-backups",
           "field": "related"
         },
         {
@@ -14440,6 +14821,10 @@
         },
         {
           "from": "M023",
+          "field": "related_tasks"
+        },
+        {
+          "from": "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
           "field": "related_tasks"
         },
         {
@@ -14512,6 +14897,10 @@
         {
           "from": "ADR-023",
           "field": "related_tasks"
+        },
+        {
+          "from": "ARCH-backup-and-recovery",
+          "field": "related"
         },
         {
           "from": "GUIDE-garage",
@@ -14651,6 +15040,10 @@
         {
           "from": "ADR-023",
           "field": "related_tasks"
+        },
+        {
+          "from": "ARCH-backup-and-recovery",
+          "field": "related"
         },
         {
           "from": "REF-helm-charts-bundled-data-services",
@@ -15682,12 +16075,14 @@
       "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet"
     ],
     "architecture": [
+      "ARCH-backup-and-recovery",
       "ARCH-data-services",
       "ARCH-dokulab-program",
       "ARCH-platform"
     ],
     "cli-reference": [
       "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
+      "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba"
     ],
     "decision": [
@@ -15741,6 +16136,7 @@
       "GUIDE-map-services",
       "GUIDE-media-stack",
       "GUIDE-plane",
+      "GUIDE-postgresql-backups",
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
       "GUIDE-proxmox-installation-media",
@@ -15922,6 +16318,7 @@
       "TASK-018"
     ],
     "architecture": [
+      "ARCH-backup-and-recovery",
       "ARCH-data-services",
       "ARCH-dokulab-program",
       "ARCH-platform",
@@ -15962,8 +16359,11 @@
     "backup": [
       "ADR-012",
       "ADR-024",
+      "ARCH-backup-and-recovery",
+      "GUIDE-postgresql-backups",
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
       "M023",
+      "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
       "TASK-003",
       "TASK-004",
@@ -16018,6 +16418,7 @@
     ],
     "cli": [
       "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
+      "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba"
     ],
     "cluster": [
@@ -16134,6 +16535,7 @@
       "REF-garage-v2-admin-api",
       "REF-helm-charts-bundled-data-services",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
+      "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
       "REF-plane-external-s3-garage",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
@@ -16159,9 +16561,12 @@
     ],
     "garage": [
       "ADR-023",
+      "ARCH-backup-and-recovery",
       "ARCH-data-services",
       "GUIDE-garage",
+      "GUIDE-postgresql-backups",
       "REF-garage-v2-admin-api",
+      "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
       "REF-plane-external-s3-garage"
     ],
     "gitops": [
@@ -16188,6 +16593,7 @@
       "GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest",
       "GUIDE-media-stack",
       "GUIDE-plane",
+      "GUIDE-postgresql-backups",
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
       "GUIDE-proxmox-installation-media",
@@ -16438,12 +16844,14 @@
     "patroni": [
       "ADR-013",
       "ADR-015",
+      "GUIDE-postgresql-backups",
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
       "TASK-018",
       "TASK-038"
     ],
     "pbs": [
       "ADR-024",
+      "ARCH-backup-and-recovery",
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
       "TASK-004"
@@ -16452,6 +16860,11 @@
       "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "TASK-028"
+    ],
+    "pgbackrest": [
+      "ARCH-backup-and-recovery",
+      "GUIDE-postgresql-backups",
+      "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro"
     ],
     "phase": [
       "ADR-004",
@@ -16485,9 +16898,12 @@
       "ADR-013",
       "ADR-015",
       "ADR-023",
+      "ARCH-backup-and-recovery",
       "ARCH-data-services",
+      "GUIDE-postgresql-backups",
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
+      "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
       "TASK-018",
       "TASK-038"
     ],
@@ -16580,6 +16996,8 @@
     "recovery": [
       "ADR-020",
       "ADR-024",
+      "ARCH-backup-and-recovery",
+      "GUIDE-postgresql-backups",
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
       "M015",
       "M023",
@@ -16605,6 +17023,7 @@
       "REF-garage-v2-admin-api",
       "REF-helm-charts-bundled-data-services",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
+      "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
       "REF-plane-external-s3-garage",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
@@ -16656,6 +17075,7 @@
       "ADR-023",
       "GUIDE-garage",
       "REF-garage-v2-admin-api",
+      "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
       "REF-plane-external-s3-garage"
     ],
     "sdk": [

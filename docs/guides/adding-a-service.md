@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-04
-updated: 2026-12-04
+updated: 2026-12-05
 tags: [guide, service, homepage]
 related: [TASK-062, ADR-023, ARCH-data-services, ADR-011, ADR-017, ADR-020, ADR-016, ADR-004]
 topics: [service, homepage, integration]
@@ -51,7 +51,9 @@ may stay an open item of the service's task, with an owner; the Homepage card ne
       chart adds its data-service toggles to `CHART_TOGGLES` (or an empty list).
 - [ ] **NetBox**: the guest or the service registered (ADR-016, `make netbox-plan`).
 - [ ] **Monitoring and alerting**: metrics or a probe, and an alert where an outage matters.
-- [ ] **Backup and recovery**: what holds state, where its backup goes, how it is restored; or "stateless".
+- [ ] **Backup and recovery**: what holds state, where its backup goes, how it is restored; or "stateless". Its row in
+  the [coverage matrix](../architecture/backup-and-recovery.md#coverage-matrix) (`tests/backup-coverage.py` fails for
+  an Argo CD application without one); a database on `doku-pg` is covered by the cluster's backups.
 - [ ] **Documentation**: a guide in `docs/guides/` and the architecture or catalog entry
       ([program](../architecture/dokulab-program.md), [platform](../architecture/platform.md)).
 - [ ] **Dependency maintenance**: its pins reachable by Renovate (`services/renovate/README.md`).
