@@ -6880,6 +6880,44 @@
       ]
     },
     {
+      "id": "INV-plane-to-openproject-migration-source-inventory-field-author",
+      "title": "Plane to OpenProject: migration source inventory, field authority and manifest (2026-12-05)",
+      "summary": "What Plane and the Git task records hold, which is authoritative per field, what the destination must reproduce, and the verified pre-migration backup",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "investigation",
+      "status": "current",
+      "path": "docs/investigations/plane-to-openproject-migration-source-inventory-field-author.md",
+      "tags": [
+        "investigation"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Plane to OpenProject: migration source inventory, field authority and manifest (2026-12-05)",
+        "Question",
+        "Method",
+        "Findings",
+        "Source counts",
+        "Authority per field",
+        "Excluded from migration",
+        "Backup of Plane before migration",
+        "Inferences",
+        "Open questions"
+      ],
+      "relations": {},
+      "backrefs": []
+    },
+    {
       "id": "INV-pve-management-bootstrap",
       "title": "pve-management bootstrap — readiness and implementation plan",
       "summary": "Readiness, exact API privileges, SSH/TLS/state decisions, proposed VM values and the next step for provisioning mgmt-control-01 on pve-management; nothing applied.",
@@ -16531,7 +16569,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-093-migration-source-inventory-manifest-and-a-verified-pre-migra.md",
       "tags": [
         "openproject",
@@ -17376,6 +17414,7 @@
       "INV-legacy-inventory",
       "INV-new-proxmox-cluster-inventory",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
+      "INV-plane-to-openproject-migration-source-inventory-field-author",
       "INV-pve-management-bootstrap"
     ],
     "known-issue": [
@@ -17946,6 +17985,7 @@
       "INV-legacy-inventory",
       "INV-new-proxmox-cluster-inventory",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
+      "INV-plane-to-openproject-migration-source-inventory-field-author",
       "INV-pve-management-bootstrap"
     ],
     "ipam": [

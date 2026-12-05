@@ -3,7 +3,7 @@ id: TASK-093
 title: Migration source inventory, manifest and a verified pre-migration backup of Plane
 summary: What Plane and Git hold today, which is authoritative per field, the migration manifest, and a recoverable backup of Plane's database, uploads and configuration
 type: task
-status: planned
+status: in-progress
 priority: high
 milestone: M025
 created: 2026-12-05
@@ -24,11 +24,438 @@ related_implementations: []
 related_tests: []
 tests_justification: ''
 verification_commands: []
-evidence: []
+evidence:
+- '2'
+- '0'
+- '2'
+- '6'
+- '-'
+- '1'
+- '2'
+- '-'
+- '0'
+- '5'
+- ':'
+- ' '
+- i
+- n
+- v
+- e
+- n
+- t
+- o
+- r
+- y
+- ','
+- ' '
+- a
+- u
+- t
+- h
+- o
+- r
+- i
+- t
+- y
+- ' '
+- p
+- e
+- r
+- ' '
+- f
+- i
+- e
+- l
+- d
+- ','
+- ' '
+- e
+- x
+- c
+- l
+- u
+- s
+- i
+- o
+- n
+- s
+- ' '
+- a
+- n
+- d
+- ' '
+- t
+- h
+- e
+- ' '
+- v
+- e
+- r
+- i
+- f
+- i
+- e
+- d
+- ' '
+- b
+- a
+- c
+- k
+- u
+- p
+- ' '
+- r
+- e
+- c
+- o
+- r
+- d
+- e
+- d
+- ' '
+- i
+- n
+- ' '
+- d
+- o
+- c
+- s
+- /
+- i
+- n
+- v
+- e
+- s
+- t
+- i
+- g
+- a
+- t
+- i
+- o
+- n
+- s
+- /
+- p
+- l
+- a
+- n
+- e
+- '-'
+- t
+- o
+- '-'
+- o
+- p
+- e
+- n
+- p
+- r
+- o
+- j
+- e
+- c
+- t
+- '-'
+- m
+- i
+- g
+- r
+- a
+- t
+- i
+- o
+- n
+- '-'
+- s
+- o
+- u
+- r
+- c
+- e
+- '-'
+- i
+- n
+- v
+- e
+- n
+- t
+- o
+- r
+- y
+- '-'
+- f
+- i
+- e
+- l
+- d
+- '-'
+- a
+- u
+- t
+- h
+- o
+- r
+- .
+- m
+- d
+- ' '
+- (
+- '6'
+- '4'
+- ' '
+- l
+- i
+- v
+- e
+- ' '
+- i
+- t
+- e
+- m
+- s
+- ' '
+- a
+- l
+- l
+- ' '
+- w
+- i
+- t
+- h
+- ' '
+- a
+- ' '
+- G
+- i
+- t
+- ' '
+- i
+- d
+- e
+- n
+- t
+- i
+- f
+- i
+- e
+- r
+- ','
+- ' '
+- '5'
+- '3'
+- ' '
+- r
+- e
+- l
+- a
+- t
+- i
+- o
+- n
+- s
+- ','
+- ' '
+- '1'
+- ' '
+- c
+- o
+- m
+- m
+- e
+- n
+- t
+- ','
+- ' '
+- '0'
+- ' '
+- a
+- t
+- t
+- a
+- c
+- h
+- m
+- e
+- n
+- t
+- s
+- ;
+- ' '
+- d
+- u
+- m
+- p
+- ' '
+- r
+- e
+- s
+- t
+- o
+- r
+- e
+- d
+- ' '
+- i
+- n
+- t
+- o
+- ' '
+- a
+- ' '
+- d
+- i
+- s
+- p
+- o
+- s
+- a
+- b
+- l
+- e
+- ' '
+- P
+- o
+- s
+- t
+- g
+- r
+- e
+- S
+- Q
+- L
+- ' '
+- '1'
+- '8'
+- ' '
+- w
+- i
+- t
+- h
+- ' '
+- e
+- q
+- u
+- a
+- l
+- ' '
+- c
+- o
+- u
+- n
+- t
+- s
+- )
+- .
+- ' '
+- O
+- p
+- e
+- n
+- ':'
+- ' '
+- t
+- h
+- e
+- ' '
+- m
+- a
+- c
+- h
+- i
+- n
+- e
+- '-'
+- r
+- e
+- a
+- d
+- a
+- b
+- l
+- e
+- ' '
+- m
+- a
+- n
+- i
+- f
+- e
+- s
+- t
+- ' '
+- c
+- o
+- m
+- e
+- s
+- ' '
+- f
+- r
+- o
+- m
+- ' '
+- T
+- A
+- S
+- K
+- '-'
+- '0'
+- '9'
+- '5'
+- ' '
+- p
+- l
+- a
+- n
+- ;
+- ' '
+- a
+- ' '
+- c
+- o
+- p
+- y
+- ' '
+- o
+- f
+- ' '
+- t
+- h
+- e
+- ' '
+- d
+- u
+- m
+- p
+- ' '
+- o
+- u
+- t
+- s
+- i
+- d
+- e
+- ' '
+- t
+- h
+- e
+- ' '
+- w
+- o
+- r
+- k
+- s
+- t
+- a
+- t
+- i
+- o
+- n
 program:
   repo: homelab-iac
-  stage: planned
-  agent: none
+  stage: implementation
+  agent: lead
   workspace: ''
   branch: ''
   pr: ''
