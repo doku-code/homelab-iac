@@ -676,7 +676,7 @@ def windmill_freshness():
     assert 'absent(up{job="wiki"})' in rules["WikiMetricsMissing"]["expr"] and 'up{job="wiki"}) == 0' in rules["WikiMetricsMissing"]["expr"]
     assert "1800" in rules["AutomationJobStale"]["expr"] and "homelab_job_last_success_timestamp_seconds" in rules["AutomationJobStale"]["expr"]
     schedule = yaml.safe_load((ROOT / "windmill/f/wiki/freshness_every_15min.schedule.yaml").read_text())
-    assert schedule["enabled"] is False and schedule["script_path"] == "f/wiki/freshness"
+    assert schedule["enabled"] is True and schedule["script_path"] == "f/wiki/freshness"  # on since the verified manual run
 
 
 class FakeWiki(admin.Wiki):

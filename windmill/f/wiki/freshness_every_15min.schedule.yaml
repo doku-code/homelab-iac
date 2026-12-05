@@ -1,9 +1,9 @@
-# Committed disabled: the lead enables it (enabled: true, then make windmill-push) after one manual run of
-# f/wiki/freshness in Windmill has returned `"current": true` (docs/guides/wiki.md "Failure detection").
+# Enabled on 2026-12-05 after a manual run of f/wiki/freshness in Windmill returned `"current": true` for main
+# 2918df187e03 (238 pages) (docs/guides/wiki.md "Failure detection"). To stop it: enabled: true, then make windmill-push.
 summary: "Wiki publication freshness every 15 minutes"
 script_path: f/wiki/freshness
 schedule: "0 */15 * * * *"
 timezone: "UTC"
-enabled: false
+enabled: true
 args: {}
 no_flow_overlap: true

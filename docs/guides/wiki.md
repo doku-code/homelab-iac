@@ -172,7 +172,10 @@ scripts/secrets.py run /wiki -- make wiki-status
 ```
 
 5. Before the schedule is enabled, the manual run of `f/wiki/freshness` must print `"current": true` (after an
-   export). That run is also the only proof that the Windmill worker image has `git` (unverified) and that the
+   export). Wait a minute after `make windmill-push` before that run: Windmill resolves a new version's requirements
+   in a job of its own, and a run started before it ends still executes the previous version (seen on 2026-12-05:
+   the traceback's line numbers were the old file's). A `# requirements:` header replaces what Windmill infers from
+   the imports, so the header lists Windmill's own client too (`wmill`, at the server's version; `tests/wiki.py`). That run is also the only proof that the Windmill worker image has `git` (unverified) and that the
    exporter finds its `pyyaml` through `PYTHONPATH`; with the schedule on and either missing, `AutomationJobFailing`
    fires.
 6. From the LAN, none of these answers metrics (expect 404, never a `wiki_` line), while `up{job="wiki"}` in
