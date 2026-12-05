@@ -54,7 +54,12 @@ setting); the plan ends with 1 and `apply` changes nothing at all until it match
 (`core.get_methods`). **Not verified, the lead confirms live**: the shape `vm.device.update` accepts (its `accepts` was
 not dumped; the tool sends `(id, {"attributes": {…}})` with every attribute as read), that it keeps the serial (the tool
 reads it back and stops with the manual way if not), and why the serial sent on creation was not kept (the tool sent
-`serial: PBS-OS` in `vm.device.create` at every commit; the cause is not known here). A disk is an existing zvol
+`serial: PBS-OS` in `vm.device.create` at every commit; the cause is not known here). TrueNAS starts libvirt on first use: on a NAS that never ran a VM, `vm.create` answered `[EFAULT] Failed to connect to
+libvirt`, and the next try outlasted the client's 30 s while creating the VM all the same (seen live). `vm.create` and
+`vm.start` therefore wait up to 300 s (the exporter keeps its 30 s); `vm.create` is tried at most 4 times, 30 s apart,
+with `vm.query` read before each try, so a VM made by an unanswered call is found and never created twice. A VM in
+state `ERROR` right after its creation (`Libvirt Domain for pbs does not exist`; it read `STOPPED` a few minutes later)
+gets no device yet: `libvirt not ready yet: run the plan again` (exit 2). A disk is an existing zvol
 (TASK-065 creates them), never one another VM uses. `attach: after-install` keeps the datastore disk away from the
 installer: it is attached only with `TRUENAS_VMS_INSTALLED=yes`, to an existing, stopped VM.
 

@@ -35,16 +35,24 @@ class FakeTrueNAS:
     'LvZQ5aZp' for PBS-OS), and only vm.device.update sets the file's."""
 
     def __init__(self, vms=None, zvols=("apps-pool/vms/pbs-os", "backup-pool/pbs-datastore"), files=(ISO,),
-                 generated_serial=False, keep_update=True):
+                 generated_serial=False, keep_update=True, creates=(), error_reads=0):
         self.vms = copy.deepcopy(vms or [])
         self.zvols, self.files, self.calls = set(zvols), set(files), []
         self.next_id = 100
         self.generated_serial, self.keep_update = generated_serial, keep_update
+        # vm.create's answers in turn, as seen live: "libvirt" (refused, nothing made), "timeout" (made, no answer in
+        # time); then "ok". A VM made reads ERROR for error_reads vm.query calls, then STOPPED.
+        self.creates, self.error_reads = list(creates), error_reads
+        self.sock = FakeSocket(self)
 
     def call(self, method, *params):
         self.calls.append((method, copy.deepcopy(params)))
         if method == "vm.query":
-            return copy.deepcopy(self.vms)
+            for vm in self.vms:
+                if vm.get("_error_reads"):
+                    vm["_error_reads"] -= 1
+                    vm["status"] = {"state": "ERROR"} if vm["_error_reads"] else {"state": "STOPPED"}
+            return [{k: v for k, v in vm.items() if k != "_error_reads"} for vm in copy.deepcopy(self.vms)]
         if method == "vm.device.disk_choices":
             used = {d["attributes"]["path"] for vm in self.vms for d in vm["devices"] if d["attributes"]["dtype"] == "DISK"}
             return {f"/dev/zvol/{z}": z for z in self.zvols if f"/dev/zvol/{z}" not in used}
@@ -55,9 +63,17 @@ class FakeTrueNAS:
                 raise RuntimeError(f"filesystem.stat: {params[0]} not found")
             return {"type": "FILE"}
         if method == "vm.create":
+            self.sock.waited.append(("vm.create", self.sock.timeout))
+            outcome = self.creates.pop(0) if self.creates else "ok"
+            if outcome == "libvirt":
+                raise RuntimeError("vm.create: [EFAULT] Failed to connect to libvirt")
             self.next_id += 1
-            vm = dict(params[0], id=self.next_id, devices=[], status={"state": "STOPPED"})
+            vm = dict(params[0], id=self.next_id, devices=[], status={"state": "ERROR" if self.error_reads else "STOPPED"})
+            if self.error_reads:
+                vm["_error_reads"] = self.error_reads + 1
             self.vms.append(vm)
+            if outcome == "timeout":
+                raise TimeoutError("The read operation timed out")
             return {"id": vm["id"]}
         if method == "vm.update":
             (vm,) = [v for v in self.vms if v["id"] == params[0]]
@@ -80,6 +96,7 @@ class FakeTrueNAS:
                 device["attributes"] = dict(params[1]["attributes"])
             return device
         if method == "vm.start":
+            self.sock.waited.append(("vm.start", self.sock.timeout))
             (vm,) = [v for v in self.vms if v["id"] == params[0]]
             vm["status"] = {"state": "RUNNING"}
             return None
@@ -90,6 +107,19 @@ class FakeTrueNAS:
 
     def methods(self):
         return {method for method, _ in self.calls}
+
+
+class FakeSocket:
+    """The session's socket: its timeout, 30 s as the exporter's Session sets it, and what each long call waited."""
+
+    def __init__(self, owner):
+        self.timeout, self.waited = 30, []
+
+    def gettimeout(self):
+        return self.timeout
+
+    def settimeout(self, value):
+        self.timeout = value
 
 
 def quiet(function, *args, **kwargs):
@@ -320,6 +350,68 @@ def display_password(documents):
     assert "scripts/ensure-secrets.py /pbs PBS_ROOT_PASSWORD TRUENAS_VM_DISPLAY_PASSWORD_PBS" in recipe
 
 
+def libvirt_first_use(documents):
+    """The first apply on a NAS that never ran a VM, as seen live on 25.10.7: "Failed to connect to libvirt" (nothing
+    made), then a vm.create that made the VM but gave no answer in time, then the VM in ERROR for a while."""
+    paused = []
+    original = vms.pause
+    vms.pause = paused.append
+    try:
+        fake = FakeTrueNAS(creates=("libvirt", "timeout"), error_reads=3)
+        code, text = quiet(vms.apply, fake, documents)
+        creates = [p for m, p in fake.calls if m == "vm.create"]
+        assert len(creates) == 2 and len(fake.vms) == 1, "one VM, never created twice"
+        assert paused == [vms.CREATE_PAUSE_SECONDS] * 2
+        assert "try 1 of 4: libvirt is not running yet" in text and "try 2 of 4: no answer within 300 s" in text
+        assert f"pbs: found (id {fake.vms[0]['id']}): created by an earlier vm.create that gave no answer" in text
+        # vm.query before every try: after the refusal (nothing there) and after the timeout (found, not created again).
+        methods = [m for m, _ in fake.calls]
+        first, second = [i for i, m in enumerate(methods) if m == "vm.create"]
+        assert "vm.query" in methods[first + 1:second] and methods[second + 1] == "vm.query"
+        # ERROR right after the creation: not a failure, no device yet, exit 2 and the line to run the plan again.
+        assert code == 2 and "pbs: libvirt not ready yet: run the plan again" in text and fake.vms[0]["devices"] == []
+        assert fake.sock.waited == [("vm.create", 300), ("vm.create", 300)] and fake.sock.timeout == 30, "30 s again after"
+        plan = vms.compare(fake, documents)
+        assert plan.not_ready == ["pbs"] and "pbs: exists (id 101, ERROR): libvirt not ready yet: run the plan again" in plan.lines
+        assert not plan.manual and not plan.create_devices
+        # Minutes later: STOPPED, the devices are attached.
+        while fake.vms[0].get("_error_reads"):
+            fake.call("vm.query")
+        code, text = quiet(vms.apply, fake, documents)
+        assert code == 0 and len(fake.vms) == 1 and [d["attributes"]["dtype"] for d in fake.vms[0]["devices"]] == ["DISK", "CDROM", "NIC", "DISPLAY"], text
+        # libvirt never comes up: CREATE_ATTEMPTS tries, nothing made, exit 2 with the same advice.
+        paused.clear()
+        fake = FakeTrueNAS(creates=("libvirt",) * vms.CREATE_ATTEMPTS)
+        code, text = quiet(vms.apply, fake, documents)
+        assert code == 2 and fake.vms == [] and len(paused) == vms.CREATE_ATTEMPTS - 1
+        assert f"not created after {vms.CREATE_ATTEMPTS} tries" in text and "libvirt not ready yet: run the plan again" in text
+        # Any other refusal is not retried.
+        class Refusing(FakeTrueNAS):
+            def call(self, method, *params):
+                if method == "vm.create":
+                    raise RuntimeError("vm.create: [EINVAL] memory: too much")
+                return super().call(method, *params)
+        code, text = quiet(vms.apply, Refusing(), documents)
+        assert code == 1 and "not created: vm.create: [EINVAL] memory: too much" in text
+        # vm.start waits as long, then the socket is back at 30 s.
+        os.environ["TRUENAS_VMS_APPROVED"] = "yes"
+        start_fake = FakeTrueNAS()
+        quiet(vms.apply, start_fake, documents)
+        saved_connect = vms.connect
+        vms.connect = lambda: start_fake
+        try:
+            code, text = quiet(vms.main, ["start", "pbs"])
+        finally:
+            vms.connect = saved_connect
+            del os.environ["TRUENAS_VMS_APPROVED"]
+        assert code == 0 and start_fake.sock.waited[-1] == ("vm.start", 300) and start_fake.sock.timeout == 30
+    finally:
+        vms.pause = original
+    # The exporter keeps its 30 s for its own use.
+    exporter = (ROOT / "services/observability/truenas-exporter.py").read_text()
+    assert "def __init__(self, url, verify=True, timeout=30):" in exporter and "session = Session(URL, VERIFY)" in exporter
+
+
 def foreign(documents):
     """A VM of the same name that this tool did not create (NetBox still records an old "pbs" on TrueNAS)."""
     old = {"id": 5, "name": "pbs", "description": "the old backup server", "memory": 2048, "status": {"state": "STOPPED"},
@@ -390,7 +482,7 @@ def gates():
     no_key = subprocess.run(script + ["plan"], capture_output=True, text=True, env=env)
     assert no_key.returncode == 1 and "TRUENAS_API_KEY" in no_key.stderr
     source = (ROOT / "scripts/truenas-vms.py").read_text()
-    called = set(re.findall(r'session\.call\("([a-z_.]+)"', source))
+    called = set(re.findall(r'(?:session\.call|long_call)\((?:session, )?"([a-z_.]+)"', source))
     assert called == {"vm.query", "vm.create", "vm.update", "vm.device.create", "vm.device.update", "vm.device.disk_choices",
                       "vm.device.nic_attach_choices", "filesystem.stat", "vm.start"}, called
     assert not re.search(r"\.delete|\.stop|poweroff", source), "never deletes or stops"
@@ -412,6 +504,7 @@ def main():
     lifecycle(documents)
     serials(documents)
     display_password(documents)
+    libvirt_first_use(documents)
     foreign(documents)
     refusals(documents)
     gates()
