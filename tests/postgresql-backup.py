@@ -19,6 +19,7 @@ import tempfile
 import tomllib
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 import yaml
 
@@ -361,18 +362,25 @@ def test_script():
             with redirect_stdout(io.StringIO()) as out:
                 assert run_module.backup("auto", locked, runner=fake, opener=primary, today=monday) == 0
             assert not fake.calls and "holds the lock" in out.getvalue()
-            # An explicit run waits up to the bound, then fails with one line (make postgresql-backup-now fails).
+            # An explicit run waits up to the bound, then ends as its own outcome: not a failed backup.
             clock = iter(range(0, 100000, 30))
             naps = []
             fake = FakeCommands()
             try:
-                run_module.backup("full", {**locked, "lock_wait": 7200}, runner=fake, opener=primary, today=monday,
+                run_module.backup("full", {**locked, "lock_wait": 1800}, runner=fake, opener=primary, today=monday,
                                   sleep=naps.append, clock=lambda: next(clock))
-                raise AssertionError("an explicit run behind the lock must fail")
-            except run_module.Failure as error:
-                assert "held the lock for 7200 s; no full backup was taken" in str(error)
-            assert not fake.calls and 100 <= len(naps) <= 240 and max(naps) <= 30, len(naps)  # 30-s naps over 7200 s
-            assert run_module.settings({})["lock_wait"] == 7200 and run_module.settings({"LOCK_WAIT_SECONDS": "60"})["lock_wait"] == 60
+                raise AssertionError("an explicit run behind the lock must not start")
+            except run_module.LockBusy as error:
+                assert "held the lock for 1800 s; no full backup was started" in str(error)
+                assert not isinstance(error, run_module.Failure)
+            assert not fake.calls and 25 <= len(naps) <= 60 and max(naps) <= 30, len(naps)  # 30-s naps over 1800 s
+            assert run_module.settings({})["lock_wait"] == 1800 and run_module.settings({"LOCK_WAIT_SECONDS": "60"})["lock_wait"] == 60
+            # Through main: the distinct line and exit 75, no "backup FAILED" line, which the log alert matches.
+            busy = mock.patch.object(run_module, "backup", side_effect=run_module.LockBusy("another backup run held the lock"))
+            with busy, mock.patch.object(run_module, "metrics", return_value=0), redirect_stdout(io.StringIO()) as out:
+                assert run_module.main(["backup", "full"]) == 75
+            assert "pgbackrest-run: backup NOT STARTED: another backup run held the lock" in out.getvalue()
+            assert "FAILED" not in out.getvalue()
         fake = FakeCommands()
         with redirect_stdout(io.StringIO()):
             assert run_module.backup("full", locked, runner=fake, opener=primary, today=monday) == 0
@@ -451,7 +459,7 @@ def test_script():
                     assert run_module.main(["backup", "auto"]) == 1
                 line = out.getvalue().splitlines()[0]
                 assert line.startswith("pgbackrest-run: backup FAILED: "), line
-                assert re.search(log_alert_pattern(), line), line
+                assert re.search(log_alert_pattern()[0], line), line
             prom = (Path(directory) / "pgbackrest.prom").read_text()
             assert "pgbackrest_info_success 1" in prom
             assert oct((Path(directory) / "pgbackrest.prom").stat().st_mode & 0o777) == "0o644"
@@ -794,7 +802,8 @@ def log_alert_pattern():
     rules = {r["alert"]: r for g in load_yaml("services/observability/log-alerts.yml")["groups"] for r in g["rules"]}
     expr = rules["PostgreSQLBackupFailed"]["expr"]
     assert '{job="journal"}' in expr and "count_over_time" in expr
-    return re.search(r'\|~ "([^"]+)"', expr).group(1).replace("\\\\", "\\")
+    pattern, exclusion = re.search(r'\|~ "([^"]+)"\s*!~ "([^"]+)"', expr).groups()
+    return pattern.replace("\\\\", "\\"), exclusion
 
 
 def test_alerts(metrics_text):
@@ -826,13 +835,28 @@ def test_alerts(metrics_text):
         assert "max(" in rule["expr"], name
     assert "> 129600" in rules["PostgreSQLBackupTooOld"]["expr"], "36 hours for a daily backup"
     assert rules["PostgreSQLWALArchiveFailing"]["labels"]["severity"] == "critical"
-    pattern = log_alert_pattern()
+    pattern, exclusion = log_alert_pattern()
+
+    def alerts(line):
+        return bool(re.search(pattern, line)) and not re.search(exclusion, line)
     for line in ("pgbackrest-run: backup FAILED: archive_mode is not on",
-                 "pgbackrest-backup@auto.service: Failed with result 'timeout'."):
-        assert re.search(pattern, line), line
+                 "pgbackrest-backup@auto.service: Failed with result 'timeout'.",
+                 "pgbackrest-backup@full.service: Main process exited, code=exited, status=1/FAILURE",
+                 "pgbackrest-backup@full.service: Main process exited, code=exited, status=203/EXEC"):
+        assert alerts(line), line
     for line in ("pgbackrest-run: backup succeeded (type full, marker 42, 300 s)", "pgbackrest-run: not the primary; the primary takes the backup",
-                 "pgbackrest-metrics.service: Deactivated successfully."):
-        assert not re.search(pattern, line), line
+                 "pgbackrest-metrics.service: Deactivated successfully.",
+                 "pgbackrest-run: backup NOT STARTED: another backup run of this member held the lock for 1800 s",
+                 "pgbackrest-backup@full.service: Main process exited, code=exited, status=75/TEMPFAIL",
+                 "pgbackrest-backup@full.service: Failed with result 'exit-code'."):
+        assert not alerts(line), line
+    # The Make target shows the unit's last lines whatever the start returned, and keeps its exit status.
+    env = {**os.environ, "POSTGRESQL_BACKUP_NOW_APPROVED": "yes"}
+    recipe = subprocess.run(["make", "--no-print-directory", "-n", "postgresql-backup-now", "POSTGRESQL_BACKUP_TYPE=full"],
+                            cwd=ROOT, capture_output=True, text=True, env=env).stdout
+    start, journal = recipe.index("state=started"), recipe.index("journalctl -u pgbackrest-backup@full.service")
+    assert start < journal and '|| status=$?' in recipe[start:journal] and recipe.rstrip().endswith('exit "$status"'), recipe
+    assert "set -euo pipefail" in recipe, "the inventory step stays strict"
 
     # The textfile collector reads the role's directory on the PostgreSQL members only.
     groups = {"postgresql": {"vars": {"ansible_connection": "local"}, "hosts": {"pg-01": {"ansible_host": "192.168.0.61"}}},

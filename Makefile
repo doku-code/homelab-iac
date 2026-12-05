@@ -1568,16 +1568,18 @@ postgresql-restart-pending:
 	POSTGRESQL_RESTART_APPROVED=yes POSTGRESQL_PRIMARY_IN_PLACE="$(POSTGRESQL_PRIMARY_IN_PLACE)" ANSIBLE_HOST_KEY_CHECKING=True \
 	$(ANSIBLE) -i "$$inventory" ansible/playbooks/restart-postgresql-pending.yml
 
-# One backup now (POSTGRESQL_BACKUP_TYPE=full|diff, default full), on whichever member is the primary; waits for it.
+# One backup now (POSTGRESQL_BACKUP_TYPE=full|diff, default full), on whichever member is the primary; waits for it
+# (behind another run of the member up to LOCK_WAIT_SECONDS, 30 minutes) and always shows the unit's last lines.
 POSTGRESQL_BACKUP_TYPE ?= full
 postgresql-backup-now:
 	@test "$(POSTGRESQL_BACKUP_NOW_APPROVED)" = yes || (echo "Approve a backup now (load on the primary, space in Garage) with POSTGRESQL_BACKUP_NOW_APPROVED=yes" >&2; exit 1)
 	@case "$(POSTGRESQL_BACKUP_TYPE)" in full|diff) ;; *) echo "POSTGRESQL_BACKUP_TYPE is full or diff" >&2; exit 1;; esac
-	@$(POSTGRESQL_INVENTORY); \
+	@$(POSTGRESQL_INVENTORY); status=0; \
 	ANSIBLE_HOST_KEY_CHECKING=True $(VENV)/bin/ansible postgresql -i "$$inventory" -b -m ansible.builtin.systemd_service \
-	  -a "name=pgbackrest-backup@$(POSTGRESQL_BACKUP_TYPE).service state=started"; \
+	  -a "name=pgbackrest-backup@$(POSTGRESQL_BACKUP_TYPE).service state=started" || status=$$?; \
 	ANSIBLE_HOST_KEY_CHECKING=True $(VENV)/bin/ansible postgresql -i "$$inventory" -b -m ansible.builtin.command \
-	  -a "journalctl -u pgbackrest-backup@$(POSTGRESQL_BACKUP_TYPE).service -n 3 --no-pager -o cat"
+	  -a "journalctl -u pgbackrest-backup@$(POSTGRESQL_BACKUP_TYPE).service -n 5 --no-pager -o cat" || true; \
+	exit "$$status"
 
 # Read only, for the bucket's sizing (the guide's formula): on each member, the databases' total size in bytes, the
 # WAL written since the statistics were reset, and the seconds since then.

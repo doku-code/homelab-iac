@@ -34,12 +34,19 @@ class Failure(Exception):
     pass
 
 
+class LockBusy(Exception):
+    """An explicit backup that waited LOCK_WAIT_SECONDS for another run of this member and did not start."""
+
+
+LOCK_BUSY_EXIT = 75  # EX_TEMPFAIL (sysexits.h): try again later; the backup alert ignores it
+
+
 def settings(env=os.environ):
     return {"patroni_api": env.get("PATRONI_API", "http://127.0.0.1:8008"), "stanza": env.get("STANZA", "doku-pg"),
             "full_weekday": int(env.get("FULL_WEEKDAY", "7")),
             "metrics_directory": env.get("METRICS_DIRECTORY", "/var/lib/pgbackrest-metrics"),
             "lock_file": env.get("LOCK_FILE", "/var/spool/pgbackrest/pgbackrest-run.lock"),
-            "lock_wait": int(env.get("LOCK_WAIT_SECONDS", "7200")),
+            "lock_wait": int(env.get("LOCK_WAIT_SECONDS", "1800")),
             "log_directory": env.get("LOG_DIRECTORY", "/var/log/pgbackrest"),
             "queue_max": size_bytes(env.get("ARCHIVE_PUSH_QUEUE_MAX", "4GiB"))}
 
@@ -109,8 +116,10 @@ def backup(requested, config, runner=run, opener=urllib.request.urlopen, today=N
         return 0
     # One run at a time on this member: the timer's and a manual one would collide on pgBackRest's own lock, fail the
     # second (a FAILED line, an alert) and leave a marker row for a backup that never ran. The timer's run skips
-    # quietly; an explicit full or diff (make postgresql-backup-now) waits up to LOCK_WAIT_SECONDS (two hours), then
-    # fails, so that the make target does not look successful.
+    # quietly; an explicit full or diff (make postgresql-backup-now) waits up to LOCK_WAIT_SECONDS (30 minutes: the
+    # holder may run for hours, up to the unit's TimeoutStartSec=6h, and an operator at the keyboard wants an answer),
+    # then ends as LockBusy: its own line and exit code, not a failed backup, so that the make target does not look
+    # successful and no backup alert fires.
     with open(config["lock_file"], "a") as lock:
         deadline = clock() + (config["lock_wait"] if requested != "auto" else 0)
         while True:
@@ -122,8 +131,8 @@ def backup(requested, config, runner=run, opener=urllib.request.urlopen, today=N
                     print("pgbackrest-run: another backup run of this member holds the lock; this one does nothing")
                     return 0
                 if clock() >= deadline:
-                    raise Failure(f"another backup run of this member held the lock for {config['lock_wait']} s; "
-                                  f"no {requested} backup was taken") from None
+                    raise LockBusy(f"another backup run of this member held the lock for {config['lock_wait']} s; "
+                                   f"no {requested} backup was started; run it again once that one ended") from None
                 sleep(min(30, max(deadline - clock(), 0.01)))
         return locked_backup(requested, config, runner, today, now)
 
@@ -577,6 +586,9 @@ def main(argv):
     if len(argv) == 2 and argv[0] == "backup":
         try:
             code = backup(argv[1], config, runner=run)
+        except LockBusy as error:
+            print(f"pgbackrest-run: backup NOT STARTED: {error}", flush=True)
+            code = LOCK_BUSY_EXIT
         except Failure as error:
             print(f"pgbackrest-run: backup FAILED: {error}", flush=True)
             code = 1
