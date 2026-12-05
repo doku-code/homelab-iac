@@ -2641,6 +2641,13 @@ OPENPROJECT_MIGRATE_SOURCES = $(if $(OPENPROJECT_NO_PLANE_EXPORT),--no-plane-exp
   $(if $(OPENPROJECT_ATTACHMENTS),--attachments $(OPENPROJECT_ATTACHMENTS)) $(if $(OPENPROJECT_PREFIX),--prefix $(OPENPROJECT_PREFIX)) \
   $(if $(OPENPROJECT_DECISIONS),--decisions $(OPENPROJECT_DECISIONS))
 
+# The permission table (docs/guides/openproject-structure.md "Permission checks"), as the three non-administrator
+# role accounts: OPENPROJECT_LEAD_TOKEN at /openproject-lead, OPENPROJECT_WORKER_TOKEN and OPENPROJECT_READER_TOKEN
+# at /openproject-checks. It writes three scratch work packages in homelab-iac (the administrator deletes them).
+.PHONY: openproject-structure-checks
+openproject-structure-checks:
+	$(DOKU_SECRETS) run /openproject-lead /openproject-checks -- $(OPENPROJECT_STRUCTURE) checks
+
 .PHONY: openproject-migrate-check openproject-migrate-plan openproject-migrate-apply openproject-migrate-verify
 
 openproject-migrate-check:

@@ -31,6 +31,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(1, str(ROOT / "tests/fixtures/openproject"))
 import fake_openproject  # noqa: E402
 import openproject_api as op  # noqa: E402
+import openproject_checks  # noqa: E402
 import openproject_config as oc  # noqa: E402
 
 TOKEN = "PLACEHOLDER-OPENPROJECT-TOKEN-0123456789"
@@ -392,8 +393,12 @@ def test_apply_and_idempotence():
     assert all(v["sharing"] == "descendants" and v["status"] == "open" for v in fake.versions.values())
     assert {v["name"] for v in fake.versions.values()} >= {"M023 " + next(m["title"] for m in oc.milestone_records(ROOT) if m["id"] == "M023")}
     assert len(fake.labels) == len(cfg["labels"]["workstreams"]) + 1
-    assert {u["login"] for u in fake.users.values()} == {"dokulab-lead", "dokulab-worker", "dokulab-reader", "dokulab-migration"}
-    assert all(u["status"] == "invited" for u in fake.users.values() if u["login"] != "dokulab-lead")
+    assert {u["login"] for u in fake.users.values()} == {"admin", "dokulab-lead", "dokulab-worker", "dokulab-reader",
+                                                         "dokulab-migration"}
+    assert all(u["status"] == "invited" and not u["admin"] for u in fake.users.values() if u["login"] != "admin")
+    admin = next(u for u in fake.users.values() if u["login"] == "admin")
+    assert not any(op.href_id(m["_links"]["principal"]) == str(admin["id"]) for m in fake.memberships.values()), \
+        "the administrator is a member of nothing"
     assert len(fake.memberships) == len(fake.projects) * len(config()["members"])
     global_queries = [q for q in fake.queries.values() if not q["_links"]["project"]["href"]]
     assert len(global_queries) == sum(1 for q in cfg["queries"] if q["scope"] == "global")
@@ -541,6 +546,60 @@ def test_checklist():
     assert code == 1 and "maxLength 255 (wanted 16: checklist section D)" in out
 
 
+def role_clients(fake):
+    clients = {}
+    for role, login in (("lead", "dokulab-lead"), ("worker", "dokulab-worker"), ("reader", "dokulab-reader")):
+        token = f"PLACEHOLDER-{role.upper()}-TOKEN-0123456789"
+        fake.token_for(token, login)
+        clients[role] = op.Client(URL, token_env=openproject_checks.TOKEN_ENV[role], transport=fake, token=token,
+                                  sleep=lambda s: None)
+    return clients
+
+
+def test_permission_table():
+    """The lead role is held by a non-administrator; every row of the permission table runs under a non-administrator
+    account and gets the expected status from a fake that enforces the role permissions and workflows as entered by
+    the checklist; the guide holds the generated table."""
+    guide = (ROOT / "docs/guides/openproject-structure.md").read_text()
+    block = re.search(r"<!-- permission-table:start -->\n(.*?)<!-- permission-table:end -->", guide, re.S)
+    assert block and block.group(1) == openproject_checks.table(), "the guide's permission table differs from the file"
+    data = openproject_checks.load()
+    rows = data["rows"]
+    assert {r["role"] for r in rows} == set(openproject_checks.ROLES)
+    lead = [r for r in rows if r["role"] == "lead"]
+    assert any(r["method"] == "DELETE" and r["expect"] == [403] for r in lead), "the lead may not delete"
+    for why in ("edit", "assign", "comment", "relate", "set version", "Backlog → Ready", "Review → Done",
+                "add a member", "edit the project", "create an account"):
+        assert any(r.get("why") == why for r in lead), why
+    fake = seeded_fake()
+    assert run(fake, "apply")[0] == 0
+    assert not any(u["admin"] for u in fake.users.values() if u["login"] == "dokulab-lead")
+    out = io.StringIO()
+    code = ops.main(["checks"], out=out, role_clients=role_clients(fake))
+    text = out.getvalue()
+    assert code == 0 and "FAIL" not in text and f"checks: {len(rows)} row(s), 0 unexpected" in text, text
+    assert_no_token(fake, text)
+    # the expectations bite: a lead role that could delete, or a worker with edit rights, fails rows
+    fake = seeded_fake()
+    assert run(fake, "apply")[0] == 0
+    lead_role = next(r["id"] for r in fake.roles.values() if r["name"] == "DokuLab Lead")
+    worker_role = next(r["id"] for r in fake.roles.values() if r["name"] == "DokuLab Worker")
+    fake.role_permissions[lead_role].add("delete_work_packages")
+    fake.role_permissions[worker_role].add("edit_work_packages")
+    out = io.StringIO()
+    assert ops.main(["checks"], out=out, role_clients=role_clients(fake)) == 2
+    assert "FAIL 32 lead   DELETE" in out.getvalue() and "FAIL 22 worker PATCH work_packages/{wp} (priority)" in out.getvalue(), out.getvalue()
+    # an administrator holding a role: the checks refuse it, the plan blocks it
+    fake = seeded_fake()
+    assert run(fake, "apply")[0] == 0
+    clients = role_clients(fake)
+    next(u for u in fake.users.values() if u["login"] == "dokulab-lead")["admin"] = True
+    out = io.StringIO()
+    assert ops.main(["checks"], out=out, role_clients=clients) == 1 and "non-administrator" in out.getvalue()
+    code, text = run(fake, "plan")
+    assert code == 1 and "dokulab-lead: BLOCKING is an administrator: a role holder never is" in text, text
+
+
 def test_wiring():
     makefile = (ROOT / "Makefile").read_text()
     for target in ("openproject-structure-check", "openproject-structure-plan", "openproject-structure-apply",
@@ -563,7 +622,7 @@ def main():
     tests = (test_structure_file, test_status_mapping, test_worker_role_limits, test_client, test_redirects_and_urls,
              test_administration_gate,
              test_apply_and_idempotence, test_foreign_objects, test_retries_then_refusal, test_cli_without_environment,
-             test_checklist, test_wiring)
+             test_checklist, test_permission_table, test_wiring)
     for test in tests:
         if len(sys.argv) < 2 or test.__name__ in sys.argv[1:]:
             test()

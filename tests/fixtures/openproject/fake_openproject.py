@@ -35,14 +35,14 @@ def _id(link) -> str | None:
 
 
 class Fake:
-    def __init__(self, token: str = "fake-token", admin_login: str = "dokulab-lead"):
+    def __init__(self, token: str = "fake-token", admin_login: str = "admin"):
         self.token = token
         self.log: list[tuple[str, str, dict]] = []
         self.faults: list[list] = []
         self.after_commit: list[list] = []
         self.committed_then_failed = 0
         self.next_id = 100
-        self.users = {1: {"id": 1, "login": admin_login, "name": "DokuLab Lead", "admin": True, "status": "active"}}
+        self.users = {1: {"id": 1, "login": admin_login, "name": "OpenProject Admin", "admin": True, "status": "active"}}
         self.me = 1
         self.tokens = {token: 1}  # API token → user id (`token_for` adds another account's)
         self.statuses: dict[int, dict] = {}
@@ -63,8 +63,10 @@ class Fake:
         self.attachments: dict[int, dict] = {}
         self.conflicts: dict[int, int] = {}
         self.corrupt_uploads = False
-        # what a person enters under Administration → Work packages → Workflows: (role id, type id) → {(from, to)}
+        # what a person enters under Administration → Work packages → Workflows: (role id, type id) →
+        # {(from, to, only when the user is the assignee)}; and under Roles and permissions: role id → permissions
         self.workflows: dict[tuple[int, int], set] = {}
+        self.role_permissions: dict[int, set] = {}
         self.write_readonly_attributes = False   # the administration setting `apiv3_write_readonly_attributes`
         # The specification's relation model has one stored direction per pair; whether a posted `blocked` reads back
         # as `blocks` with the ends swapped is not documented (unverified live): the fake swaps, the tools accept both.
@@ -116,6 +118,7 @@ class Fake:
         for role in config["roles"].values():
             if not self.find(self.roles, role["name"]):
                 self.add_role(role["name"])
+            self.role_permissions[self.find(self.roles, role["name"])["id"]] = set(role["permissions"])
         for spec in config["custom_fields"].values():
             cid = self.new_id()
             self.custom_fields[cid] = {"id": cid, "name": spec["name"], "types": list(type_ids),
@@ -126,8 +129,8 @@ class Fake:
         for key, role in config["roles"].items():
             rid = self.find(self.roles, role["name"])["id"]
             steps = config["workflows"].get(key)
-            pairs = {(ids[a], ids[b]) for a in names for b in names if a != b} if steps == "all" else \
-                {(ids[st["from"]], ids[st["to"]]) for st in steps or []}
+            pairs = {(ids[a], ids[b], False) for a in names for b in names if a != b} if steps == "all" else \
+                {(ids[st["from"]], ids[st["to"]], bool(st.get("assignee"))) for st in steps or []}
             for tid in type_ids:   # entered for Task, then "Copy workflow" to the other types
                 self.workflows[(rid, tid)] = set(pairs)
 
@@ -234,6 +237,9 @@ class Fake:
         head = parts[0]
         if head == "users" and parts[1:] == ["me"]:
             return self.ok(self.user_repr(self.users[self.me]))
+        refused = self.denied(method, parts, payload)
+        if refused:
+            return self.error(refused, "MissingPermission" if refused == 403 else "NotFound")
         if method == "GET" and head in ("statuses", "types", "roles", "priorities") and len(parts) == 1:
             store = getattr(self, head)
             return self.collection(list(store.values()), query)
@@ -413,11 +419,76 @@ class Fake:
             if target != start:
                 project = str(_id(links.get("project")) or payload.get("_project") or _id((current or {})["_links"]["project"]))
                 type_id = int(_id(links.get("type") or (current or {}).get("_links", {}).get("type")))
-                roles = [int(_id(r)) for m in self.memberships.values()
-                         if _id(m["_links"]["principal"]) == str(self.me) and _id(m["_links"]["project"]) == project
-                         for r in m["_links"]["roles"]]
-                if not any((start, target) in self.workflows.get((rid, type_id), set()) for rid in roles):
+                roles = self.roles_in(project)
+                assignee = current is not None and _id((current["_links"].get("assignee") or {})) == str(self.me)
+                if not any(frm == start and to == target and (assignee or not own)
+                           for rid in roles for frm, to, own in self.workflows.get((rid, type_id), set())):
                     return "PropertyConstraintViolation"   # the status is not reachable from the default for this role
+        return None
+
+    def roles_in(self, project) -> list[int]:
+        return [int(_id(r)) for m in self.memberships.values()
+                if _id(m["_links"]["principal"]) == str(self.me) and _id(m["_links"]["project"]) == str(project)
+                for r in m["_links"]["roles"]]
+
+    def may(self, permission: str, project) -> bool:
+        return any(permission in self.role_permissions.get(rid, set()) for rid in self.roles_in(project))
+
+    def denied(self, method: str, parts: list[str], payload) -> int | None:  # noqa: C901 (one rule per endpoint)
+        """The permission check OpenProject makes for a non-administrator (an administrator passes every one): the
+        status to answer, or None. Only the endpoints the tools and the guide's permission table call."""
+        if self.users[self.me]["admin"]:
+            return None
+        payload = payload or {}
+        head, n = parts[0], len(parts)
+        need = lambda permission, project: None if self.may(permission, project) else 403  # noqa: E731
+        if head == "users" and method == "POST":
+            return 403
+        if head == "memberships" and method != "GET":
+            return need("manage_members", _id(payload.get("_links", {}).get("project")))
+        if head == "projects" and n == 1 and method == "POST":
+            return 403
+        if head == "projects" and n >= 2:
+            pid = parts[1] if parts[1].isdigit() else next((str(p["id"]) for p in self.projects.values()
+                                                             if p["identifier"] == parts[1]), None)
+            if n == 2 and method == "PATCH":
+                return need("edit_project", pid)
+            if n == 3 and parts[2] == "work_packages" and method == "POST":
+                return need("add_work_packages", pid)
+        if head == "versions" and method in ("POST", "PATCH"):
+            version = self.versions.get(int(parts[1])) if n == 2 and parts[1].isdigit() else None
+            project = _id((version or payload)["_links"].get("definingProject"))
+            return need("manage_versions", project)
+        if head == "queries" and n == 1 and method == "POST" and payload.get("public"):
+            project = _id((payload.get("_links") or {}).get("project"))
+            ok = self.may("manage_public_queries", project) if project else \
+                any(self.may("manage_public_queries", p) for p in self.projects)
+            return None if ok else 403
+        if head == "work_packages" and n == 1 and method == "POST":
+            return need("add_work_packages", _id((payload.get("_links") or {}).get("project")) or payload.get("_project"))
+        if head == "work_packages" and n >= 2 and parts[1].isdigit():
+            wp = self.work_packages.get(int(parts[1]))
+            if wp is None:
+                return None
+            project = _id(wp["_links"]["project"])
+            if not self.may("view_work_packages", project):
+                return 404
+            if n == 2 and method == "DELETE":
+                return need("delete_work_packages", project)
+            if n == 2 and method == "PATCH":
+                links = payload.get("_links") or {}
+                other = [k for k in payload if k not in ("lockVersion", "_links")] + \
+                    [k for k in links if k not in ("status", "version")]
+                if other and not self.may("edit_work_packages", project):
+                    return 403
+                if "version" in links and not (self.may("assign_versions", project) or self.may("edit_work_packages", project)):
+                    return 403
+                if "status" in links and not (self.may("change_work_package_status", project)
+                                              or self.may("edit_work_packages", project)):
+                    return 403
+            if n == 3 and method == "POST":
+                return need({"activities": "add_work_package_comments", "relations": "manage_work_package_relations",
+                             "attachments": "add_work_package_attachments"}.get(parts[2], "edit_work_packages"), project)
         return None
 
     def closed_version(self, links: dict, current: dict | None = None) -> bool:
@@ -468,6 +539,11 @@ class Fake:
             wp = self.work_packages[wid]
             if method == "GET":
                 return self.ok(wp)
+            if method == "DELETE":
+                del self.work_packages[wid]
+                for rid in [k for k, r in self.relations.items() if str(wid) in (_id(r["_links"]["from"]), _id(r["_links"]["to"]))]:
+                    del self.relations[rid]
+                return 204, {}, b""
             if method == "PATCH":
                 if self.conflicts.get(wid):
                     self.conflicts[wid] -= 1

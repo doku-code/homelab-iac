@@ -230,10 +230,13 @@ versions:
   status_by_milestone: {planned: open, active: open, blocked: open, completed: closed, cancelled: closed}
 
 # Accounts (API v3 POST /users, by an administrator's token). Created invited, with a synthetic .invalid address;
-# the administrator sets each password and creates each API token in the account (no API creates tokens). A login in
-# `members` that is not listed here (the lead's account, an administrator created at installation or in the UI) must
-# exist: the plan reports it missing and never creates it.
+# the administrator sets each password and creates each API token in the account (no API creates tokens). None of
+# them is an administrator, and the instance administrator (the account made at installation) is a member of
+# nothing: it enters the administration checklist and runs openproject-structure apply, nothing else. The plan
+# blocks when a member below is an administrator. A login in `members` that is not listed here must exist: the plan
+# reports it missing and never creates it.
 users:
+  lead: {login: dokulab-lead, first_name: DokuLab, last_name: Lead, email: dokulab-lead@agents.invalid}
   worker: {login: dokulab-worker, first_name: DokuLab, last_name: Worker, email: dokulab-worker@agents.invalid}
   reader: {login: dokulab-reader, first_name: DokuLab, last_name: Reader, email: dokulab-reader@agents.invalid}
   migration: {login: dokulab-migration, first_name: DokuLab, last_name: Migration, email: dokulab-migration@agents.invalid}

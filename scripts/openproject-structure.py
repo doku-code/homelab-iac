@@ -5,6 +5,7 @@ docs/guides/openproject-structure.md).
     openproject-structure.py [plan] [--json FILE]
     openproject-structure.py apply            # only through `make openproject-structure-apply` (approval variable)
     openproject-structure.py checklist        # the administration steps (no connection)
+    openproject-structure.py checks           # the permission table, as the lead, worker and reader (non-administrators)
 
 Reads services/openproject/structure.yaml and milestones/. Through API v3 it creates what API v3 can create:
 projects (the parent, then each subproject with its parent link), users (invited, synthetic address), memberships,
@@ -35,6 +36,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import openproject_api as op  # noqa: E402
 import openproject_checklist  # noqa: E402
+import openproject_checks  # noqa: E402
 import openproject_config as oc  # noqa: E402
 
 ROUNDS = 6
@@ -201,7 +203,12 @@ def plan_users(client, config, plan: Plan) -> dict[str, dict]:
     for login in logins:
         found = client.collection("users", [{"login": {"operator": "=", "values": [login]}}])
         found = [u for u in found if u.get("login") == login]
-        if found:
+        members = {lg for logins in config["members"].values() for lg in logins}
+        if found and found[0].get("admin") and login in members:
+            users[login] = found[0]
+            plan.block("user", login, "is an administrator: a role holder never is (an administrator bypasses the "
+                       "role's permissions and workflow); use a non-administrator account")
+        elif found:
             users[login] = found[0]
             plan.add("user", login, "ok")
         elif login in wanted:
@@ -472,9 +479,10 @@ def apply(client: op.Client, config: dict, root: Path, out) -> int:
     return 1
 
 
-def main(argv=None, *, client: op.Client | None = None, root: Path = oc.ROOT, out=sys.stdout) -> int:
+def main(argv=None, *, client: op.Client | None = None, root: Path = oc.ROOT, out=sys.stdout,
+         role_clients: dict | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("command", nargs="?", choices=("plan", "apply", "checklist"), default="plan")
+    parser.add_argument("command", nargs="?", choices=("plan", "apply", "checklist", "checks"), default="plan")
     parser.add_argument("--json", type=Path, help="also write the plan as JSON (plan only)")
     parser.add_argument("--config", type=Path, help="another structure file (tests)")
     parser.add_argument("--prefix", help="a scratch hierarchy: identifiers and names prefixed (guide \"Scratch run\")")
@@ -487,6 +495,13 @@ def main(argv=None, *, client: op.Client | None = None, root: Path = oc.ROOT, ou
     if args.command == "checklist":
         print(openproject_checklist.checklist(config), end="", file=out)
         return 0
+    if args.command == "checks":
+        try:
+            clients = role_clients or {role: op.from_environment(env) for role, env in openproject_checks.TOKEN_ENV.items()}
+            return openproject_checks.run(clients, out)
+        except (op.OpenProjectError, op.NoToken) as error:
+            print(f"error: {error}", file=out)
+            return 1
     try:
         client = client or op.from_environment(op.ADMIN_TOKEN_ENV)
         op.identity(client, admin=True)

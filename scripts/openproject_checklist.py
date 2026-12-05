@@ -108,6 +108,7 @@ def checklist(config: dict) -> str:  # noqa: C901
     section("G", "Check")
     item("make openproject-structure-plan: no BLOCKING line for a status, type or custom field. The plan cannot read "
          "a custom field's regular expression: open each field once and compare it with step D.")
-    item("Role permissions and workflow transitions: run the permission and transition table of the guide with the "
-         "worker, reader and lead tokens (non-administrator accounts) and record the results in the task.")
+    item("Role permissions and workflow transitions: after the accounts have tokens, run make "
+         "openproject-structure-checks (the lead, worker and reader accounts, none an administrator; the "
+         "administrator holds no role) and record the result in the task.")
     return "\n".join(lines).lstrip("\n") + "\n"

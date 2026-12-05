@@ -48,6 +48,8 @@ from typing import Any, Callable, Iterator
 API = "/api/v3"
 ADMIN_TOKEN_ENV = "OPENPROJECT_ADMIN_TOKEN"
 MIGRATION_TOKEN_ENV = "OPENPROJECT_MIGRATION_TOKEN"
+# The role accounts of the permission table (scripts/openproject_checks.py): non-administrators, like the migration's.
+ROLE_TOKEN_ENVS = ("OPENPROJECT_LEAD_TOKEN", "OPENPROJECT_WORKER_TOKEN", "OPENPROJECT_READER_TOKEN")
 URL_ENV = "OPENPROJECT_URL"
 TIMEOUT = 30
 RETRIES = 4
@@ -170,7 +172,7 @@ class Client:
         base = (base_url or os.environ.get(URL_ENV) or "").rstrip("/")
         if not _URL.match(base):
             raise OpenProjectError("CONFIG", URL_ENV, None, detail="OPENPROJECT_URL must be https://host[:port]")
-        if token_env not in (ADMIN_TOKEN_ENV, MIGRATION_TOKEN_ENV):
+        if token_env not in (ADMIN_TOKEN_ENV, MIGRATION_TOKEN_ENV, *ROLE_TOKEN_ENVS):
             raise OpenProjectError("CONFIG", "token", None, detail=f"unknown token variable {token_env!r}")
         self.token_env = token_env
         self.base = base
@@ -182,6 +184,7 @@ class Client:
         self.transport = transport or urllib_transport
         self.timeout, self.retries, self.sleep = timeout, retries, sleep
         self.calls = 0
+        self.last_status: int | None = None
 
     def __repr__(self) -> str:  # never shows the token
         return f"Client({self.base!r})"
@@ -220,6 +223,7 @@ class Client:
                 continue
             if status >= 400:
                 raise OpenProjectError(method, path, status, _identifier(answer))
+            self.last_status = status   # the exact 2xx, for the permission table
             if not accept_json:
                 return answer
             if status == 204 or not answer:

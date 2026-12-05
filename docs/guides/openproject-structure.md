@@ -166,9 +166,12 @@ subproject):
 Prerequisites:
 - OpenProject 18.0.1 is deployed and reachable at `OPENPROJECT_URL` (default `https://openproject.doku-lab.net`;
   override it if the deployment uses another name).
-- The lead's administrator account `dokulab-lead` has an API token in the secret store at `/openproject` as
-  `OPENPROJECT_ADMIN_TOKEN` (Account → Access tokens → API). Only `openproject-structure` uses it (users,
-  projects and memberships need an administrator); the tool refuses a token of a non-administrator.
+- The instance administrator (the account made at installation) has an API token in the secret store at
+  `/openproject` as `OPENPROJECT_ADMIN_TOKEN` (Account → Access tokens → API). Only `openproject-structure plan` and
+  `apply` use it (users, projects and memberships need an administrator); the tool refuses a token of a
+  non-administrator. The administrator is a member of no project and holds no DokuLab role: it enters the
+  administration checklist and creates the accounts, nothing else. The lead works as `dokulab-lead`, a
+  non-administrator account that holds DokuLab Lead (step 8); the plan blocks a role holder that is an administrator.
 - The demo projects seeded on a fresh database (research §10) are archived or deleted by hand, or at least none of
   them uses one of our names.
 
@@ -181,54 +184,75 @@ Prerequisites:
    if `structure.yaml` changed since this guide was generated (a test keeps the two equal at every commit).
 5. **Plan.** `make openproject-structure-plan` → exit 0. Every status, type, role and priority shows `ok`; then
    `project dokulab-program: create` and the subprojects `create (after project dokulab-program)`; the users of
-   `users:` create and `dokulab-lead: ok`; one label per entry of `labels:`, one version per milestone file and the
+   `users:` create; one label per entry of `labels:`, one version per milestone file and the
    queries: create or after; one manual board line per project; `plan: N to create, 0 blocking, M manual`.
 6. **Apply.** `make openproject-structure-apply OPENPROJECT_STRUCTURE_APPROVED=yes` → one `created …` line per
    object, then `applied: N created; now nothing to do`. Run it again → `applied: 0 created; nothing to do`.
 7. **Plan after apply.** Exit 0, every line `ok`, the custom fields found in every project and type, `plan: …
    0 blocking, M manual` (the boards). `.local/openproject/structure-plan.json` has `facts.custom_fields.task_id`
    = `customField<N>`: the migration reads it.
-8. **Accounts.** For `dokulab-worker`, `dokulab-reader` and `dokulab-migration`: Administration → Users → the user
-   → set a password, activate; log in as the user, create an API token, store it in the secret store, never in
-   `/openproject`: the migration's at `/openproject-migration` as `OPENPROJECT_MIGRATION_TOKEN` (the migration
-   refuses an administrator's token), the two others for the checks below, for example at `/openproject-checks` as
-   `OPENPROJECT_WORKER_TOKEN` and `OPENPROJECT_READER_TOKEN`. None of the three is an administrator.
+8. **Accounts.** For `dokulab-lead`, `dokulab-worker`, `dokulab-reader` and `dokulab-migration`: Administration →
+   Users → the user → set a password, activate; log in as the user, create an API token and store it in the secret
+   store, never in `/openproject`. None of the four is an administrator.
+
+   | Account | Role | Store path | Variable | Used by |
+   |---|---|---|---|---|
+   | the instance administrator | none (member of nothing) | `/openproject` | `OPENPROJECT_ADMIN_TOKEN` | `openproject-structure plan`/`apply` |
+   | `dokulab-lead` | DokuLab Lead | `/openproject-lead` | `OPENPROJECT_LEAD_TOKEN` | the lead's work, the permission checks |
+   | `dokulab-worker` | DokuLab Worker | `/openproject-checks` | `OPENPROJECT_WORKER_TOKEN` | the permission checks (workers get their own) |
+   | `dokulab-reader` | DokuLab Reader | `/openproject-checks` | `OPENPROJECT_READER_TOKEN` | the permission checks |
+   | `dokulab-migration` | DokuLab Migration | `/openproject-migration` | `OPENPROJECT_MIGRATION_TOKEN` | `openproject-migrate` (refuses an administrator) |
 9. **Boards.** Create them (section above); the plan shows them present.
 10. **Permission checks.** Below; each line has its expected status. Record the observed results in the task.
 
 ### Permission checks with each role's token
 
-Use a scratch work package in `homelab-iac`. The lead creates it (Task, Backlog), assigns it to `dokulab-worker`
-and moves it to Implementation; call its id `WP` and its `lockVersion` `LV`. Never put a token on the command
-line: give curl the credentials in a config read from a pipe.
+`make openproject-structure-checks` runs the table below in order with the lead's, the worker's and the reader's
+tokens; each account must be a non-administrator (the command refuses an administrator: one bypasses every role
+and workflow). The rows live in `services/openproject/permission-checks.yaml`; the tests run the same rows against
+the fake, which enforces the role permissions and workflows as the checklist enters them, and keep this table equal
+to the file. Expected: one `ok` line per row, then `checks: 34 row(s), 0 unexpected`, exit 0 (exit 2 lists `FAIL`
+lines). The run leaves three scratch work packages in `homelab-iac` (Done, Cancelled, Cancelled): the lead may not
+delete them (row 32), the administrator does (Work packages → the three → Delete).
 
-```bash
-op() {  # op <TOKEN variable name> <method> <path> [json]
-  local token="${!1}"
-  curl -sS -o /dev/null -w '%{http_code}\n' -X "$2" -K <(printf 'user = "apikey:%s"\n' "$token") \
-    -H 'Content-Type: application/json' ${4:+--data "$4"} "$OPENPROJECT_URL/api/v3/$3"
-}
-```
-
-| Role | Call | Expected |
-|---|---|---|
-| reader | `op OPENPROJECT_READER_TOKEN GET projects/homelab-iac` | 200 |
-| reader | `GET work_packages/WP` | 200 |
-| reader | `POST work_packages/WP/activities '{"comment":{"raw":"x"}}'` | 403 |
-| reader | `POST projects/homelab-iac/work_packages '{"subject":"x"}'` | 403 or 422 |
-| worker | `GET work_packages/WP` | 200 |
-| worker | `POST work_packages/WP/activities '{"comment":{"raw":"check"}}'` | 201 |
-| worker | `POST projects/homelab-iac/work_packages '{"subject":"worker check"}'` | 201, status Backlog |
-| worker | the same with `"_links":{"status":{"href":"/api/v3/statuses/<Done>"}}` | 422 (status not allowed) |
-| worker | `PATCH work_packages/WP '{"lockVersion":LV,"_links":{"priority":{"href":"/api/v3/priorities/<High>"}}}'` | 422 `PropertyIsReadOnly` or 403 |
-| worker | `PATCH work_packages/WP '{"lockVersion":LV,"subject":"x"}'` | 422 or 403 |
-| worker | `PATCH work_packages/WP '{"lockVersion":LV,"_links":{"status":{"href":"/api/v3/statuses/<Review>"}}}'` | 200 |
-| worker | then the same to `<Done>` (Review → Done), with the new lockVersion | 422 |
-| worker | `PATCH` to Review on a work package **not** assigned to it | 422 |
-| worker | `DELETE work_packages/WP` | 403 |
-| worker | `POST memberships …`, `POST versions …`, `POST queries '{"name":"x","public":true}'` | 403 or 422 each |
-| lead | `PATCH work_packages/WP` Review → Done | 200 |
-| lead | `DELETE` the scratch work packages | 204 |
+<!-- permission-table:start -->
+| # | Role | Call | Expected |
+|---|---|---|---|
+| 1 | lead | `POST projects/{project}/work_packages` | 201, status Backlog |
+| 2 | lead | `POST projects/{project}/work_packages` | 201 |
+| 3 | lead | `PATCH work_packages/{wp}` (edit) | 200 |
+| 4 | lead | `PATCH work_packages/{wp}` (assign) | 200 |
+| 5 | lead | `PATCH work_packages/{wp}` (Backlog → Ready) | 200 |
+| 6 | lead | `PATCH work_packages/{wp}` (Ready → Implementation) | 200 |
+| 7 | lead | `PATCH work_packages/{other}` (Backlog → Implementation) | 200 |
+| 8 | lead | `POST work_packages/{wp}/activities` (comment) | 201 |
+| 9 | lead | `POST work_packages/{wp}/relations` (relate) | 201 |
+| 10 | lead | `PATCH work_packages/{wp}` (set version) | 200 |
+| 11 | lead | `POST memberships` (add a member) | 403 or 422 |
+| 12 | lead | `PATCH projects/{project}` (edit the project) | 403 or 422 |
+| 13 | lead | `POST users` (create an account) | 403 or 422 |
+| 14 | reader | `GET projects/{project}` | 200 |
+| 15 | reader | `GET work_packages/{wp}` | 200 |
+| 16 | reader | `POST work_packages/{wp}/activities` | 403 |
+| 17 | reader | `POST projects/{project}/work_packages` | 403 or 422 |
+| 18 | worker | `GET work_packages/{wp}` | 200 |
+| 19 | worker | `POST work_packages/{wp}/activities` | 201 |
+| 20 | worker | `POST projects/{project}/work_packages` | 201, status Backlog |
+| 21 | worker | `POST projects/{project}/work_packages` (created in Done) | 422 |
+| 22 | worker | `PATCH work_packages/{wp}` (priority) | 403 or 422 |
+| 23 | worker | `PATCH work_packages/{wp}` (subject) | 403 or 422 |
+| 24 | worker | `PATCH work_packages/{wp}` (Implementation → Review (its own)) | 200 |
+| 25 | worker | `PATCH work_packages/{wp}` (Review → Done) | 422 |
+| 26 | worker | `PATCH work_packages/{other}` (Implementation → Review (not its own)) | 422 |
+| 27 | worker | `DELETE work_packages/{wp}` | 403 |
+| 28 | worker | `POST memberships` (add a member) | 403 or 422 |
+| 29 | worker | `POST versions` (create a version) | 403 or 422 |
+| 30 | worker | `POST queries` (a public query) | 403 or 422 |
+| 31 | lead | `PATCH work_packages/{wp}` (Review → Done) | 200 |
+| 32 | lead | `DELETE work_packages/{wp}` (the role leaves out delete_work_packages) | 403 |
+| 33 | lead | `PATCH work_packages/{other}` (Implementation → Cancelled) | 200 |
+| 34 | lead | `PATCH work_packages/{mine}` (Backlog → Cancelled) | 200 |
+<!-- permission-table:end -->
 
 Any other result is a finding: record it in the task. Fix it in `structure.yaml`, regenerate the checklist, make
 the same change by hand in the administration interface and run the table again; or keep the operation in the relay
@@ -361,7 +385,7 @@ F5. Copy workflow: from type "Task" and each role above to the types "Feature", 
 
 G. Check
 G1. make openproject-structure-plan: no BLOCKING line for a status, type or custom field. The plan cannot read a custom field's regular expression: open each field once and compare it with step D.
-G2. Role permissions and workflow transitions: run the permission and transition table of the guide with the worker, reader and lead tokens (non-administrator accounts) and record the results in the task.
+G2. Role permissions and workflow transitions: after the accounts have tokens, run make openproject-structure-checks (the lead, worker and reader accounts, none an administrator; the administrator holds no role) and record the result in the task.
 ```
 <!-- checklist:end -->
 
