@@ -1,4 +1,9 @@
-mock_provider "proxmox" {}
+mock_provider "proxmox" {
+  # No VM on the node: every run is a creation unless it says otherwise.
+  mock_data "proxmox_virtual_environment_vms" {
+    defaults = { vms = [] }
+  }
+}
 
 variables {
   proxmox_endpoint = "https://pve-management.invalid:8006/"
@@ -68,10 +73,45 @@ run "rejects_node_local_image_storage" {
   expect_failures = [var.media_datastore]
 }
 
-run "refuses_to_plan_when_media_is_unusable" {
+# Creating the VM (none with its ID on the node) needs media: no fallback to local.
+run "refuses_to_create_when_media_is_unusable" {
   command = plan
   variables {
     media_observed = [{ id = "media", active = false, shared = true, content_types = ["import"] }]
+  }
+  expect_failures = [proxmox_virtual_environment_vm.home_assistant]
+}
+
+# The VM exists (NAS down, or the token lacks Datastore.Audit): a change to the running hub can still be planned.
+run "existing_vm_plans_with_media_unusable" {
+  command = plan
+  variables {
+    media_observed = [{ id = "media", active = false, shared = true, content_types = ["import"] }]
+    profile        = { node = "pve-management", vm_id = 390, name = "home-assistant-01", ipv4 = "192.168.0.91/24", cores = 4, memory = 6144, disk_gb = 64 }
+  }
+  override_data {
+    target = data.proxmox_virtual_environment_vms.existing
+    values = {
+      vms = [{ name = "home-assistant-01", node_name = "pve-management", status = "running", tags = ["home-assistant", "terraform"], template = false, vm_id = 390 }]
+    }
+  }
+  assert {
+    condition     = local.vm_exists && proxmox_virtual_environment_vm.home_assistant.memory[0].dedicated == 6144
+    error_message = "An existing VM plans its change even when media is unusable."
+  }
+}
+
+# Another VM on the node does not count as this one.
+run "another_vm_on_the_node_is_not_this_one" {
+  command = plan
+  variables {
+    media_observed = [{ id = "media", active = false, shared = true, content_types = ["import"] }]
+  }
+  override_data {
+    target = data.proxmox_virtual_environment_vms.existing
+    values = {
+      vms = [{ name = "control-01", node_name = "pve-management", status = "running", tags = [], template = false, vm_id = 100 }]
+    }
   }
   expect_failures = [proxmox_virtual_environment_vm.home_assistant]
 }
