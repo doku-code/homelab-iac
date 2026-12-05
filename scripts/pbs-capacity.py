@@ -303,7 +303,10 @@ def measure(resources, document, fsinfo=None, config=None):
     empty = lambda: {"guests": 0, "allocated": 0.0, "used_known": 0.0, "used_unknown_allocated": 0.0}
     totals = empty()
     for job in document["jobs"]:
-        jobs[job["id"]] = dict(empty(), schedule=job["schedule"], kind=schedule_kind(job["schedule"]))
+        # The job's guests as declared when measured (public, as in backup-jobs.yaml): --from-json recomputes only
+        # while the declaration still lists the same jobs with the same guests.
+        jobs[job["id"]] = dict(empty(), schedule=job["schedule"], kind=schedule_kind(job["schedule"]),
+                               vmids=sorted(g["vmid"] for g in job["guests"]))
     for guest in resources:
         if guest.get("template") or guest.get("type") not in ("qemu", "lxc"):
             continue
@@ -358,6 +361,22 @@ def measure(resources, document, fsinfo=None, config=None):
 
 
 MEASURED = ("nodes", "jobs", "total", "use_unknown", "why_unknown", "allocation_from_maxdisk_only", "disks_left_out", "unlisted_guests")
+
+
+def declaration_differs(measured, document):
+    """How a saved measurement's jobs and guests differ from the declaration's, in both directions; empty if not."""
+    saved = {name: row.get("vmids") for name, row in measured["jobs"].items()}
+    now = {job["id"]: sorted(g["vmid"] for g in job["guests"]) for job in document["jobs"]}
+    differences = [f"job {name} is not in the measurement" for name in now if name not in saved]
+    differences += [f"job {name} of the measurement is not in the declaration" for name in saved if name not in now]
+    for name in saved.keys() & now.keys():
+        if saved[name] is None:
+            differences.append(f"job {name} has no guest list in the measurement")
+        elif saved[name] != now[name]:
+            added, removed = sorted(set(now[name]) - set(saved[name])), sorted(set(saved[name]) - set(now[name]))
+            differences.append(f"job {name}: guests " + ", ".join(
+                part for part in (f"added {added}" if added else "", f"removed {removed}" if removed else "") if part))
+    return sorted(differences)
 
 
 def compute(measured, datastore_gib, compression=1.0, retentions=None):
@@ -538,6 +557,11 @@ def main(argv=None, source=None):
         if not isinstance(saved, dict) or not all(key in saved for key in MEASURED):
             print(f"pbs-capacity: {args.from_json} is not a --json result with per-job figures (measured by an older "
                   "version?): measure again", file=sys.stderr)
+            return 1
+        differences = declaration_differs(saved, document)
+        if differences:
+            print(f"pbs-capacity: {args.from_json} was measured for other jobs or guests than {args.file.name} declares "
+                  f"({'; '.join(differences)}): measure again", file=sys.stderr)
             return 1
         result = compute(saved, args.datastore_gib, args.compression, retentions)
         print(json.dumps(result, indent=2) if args.json else render(result))

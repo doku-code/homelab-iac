@@ -1417,6 +1417,34 @@ def capacity():
                                 "pbs-k3s-weekly:keep-last=1"], source=Untouchable()) == 0
         assert "pbs-recovery-daily (daily, keep-daily 7, keep-weekly 2)" in what_if.getvalue()
         assert "pbs-k3s-weekly (weekly, keep-last 1)" in what_if.getvalue()
+        # Each job's guests as declared when measured: a saved measurement is recomputed only for the same jobs and guests.
+        declaration = yaml.safe_load(module.JOBS.read_text())
+        assert {name: row["vmids"] for name, row in saved["jobs"].items()} == {
+            job["id"]: sorted(g["vmid"] for g in job["guests"]) for job in declaration["jobs"]}
+        assert saved["jobs"]["pbs-k3s-weekly"]["vmids"] == [310, 311, 312]
+
+        def refused_for(change, *words):
+            changed = copy.deepcopy(declaration)
+            change(changed)
+            other = Path(tmp) / "backup-jobs.yaml"
+            other.write_text(yaml.safe_dump(changed))
+            with contextlib.redirect_stderr(io.StringIO()) as err, contextlib.redirect_stdout(io.StringIO()) as printed:
+                assert module.main(["--from-json", str(measured), "--file", str(other)], source=Untouchable()) == 1
+            assert printed.getvalue() == "" and "measure again" in err.getvalue(), err.getvalue()
+            for word in words:
+                assert word in err.getvalue(), (word, err.getvalue())
+
+        k3s = lambda d: next(j for j in d["jobs"] if j["id"] == "pbs-k3s-weekly")
+        daily = lambda d: next(j for j in d["jobs"] if j["id"] == "pbs-recovery-daily")
+        refused_for(lambda d: daily(d)["guests"].append(k3s(d)["guests"].pop()), "job pbs-k3s-weekly: guests removed [312]",
+                    "job pbs-recovery-daily: guests added [312]")
+        refused_for(lambda d: d["jobs"].append(dict(k3s(d), id="pbs-new-weekly", guests=[{"vmid": 999, "name": "new"}])),
+                    "job pbs-new-weekly is not in the measurement")
+        refused_for(lambda d: d["jobs"].remove(k3s(d)), "job pbs-k3s-weekly of the measurement is not in the declaration")
+        no_list = copy.deepcopy(saved)
+        del no_list["jobs"]["pbs-media-daily"]["vmids"]
+        measured.write_text(json.dumps(no_list))
+        refused_for(lambda d: None, "job pbs-media-daily has no guest list in the measurement")
         measured.write_text(json.dumps({k: v for k, v in saved.items() if k != "jobs"}))
         with contextlib.redirect_stderr(io.StringIO()) as err:
             assert module.main(["--from-json", str(measured)], source=Untouchable()) == 1

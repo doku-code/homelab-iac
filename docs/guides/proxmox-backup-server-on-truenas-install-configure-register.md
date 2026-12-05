@@ -417,7 +417,9 @@ in PBS's summary; with it, rerun the what-if (below) and lengthen or shorten the
 PBS_CAPACITY_ARGS=--json > .local/pbs/capacity.json`: per node and per job, no per-guest figures, but keep it in
 `.local/`), then `make pbs-capacity PBS_CAPACITY_JSON=.local/pbs/capacity.json PBS_CAPACITY_ARGS="--prune
 keep-last=3,keep-daily=7,keep-weekly=3,keep-monthly=1 --prune pbs-k3s-weekly:keep-last=2"`: `--prune` sets every job's
-retention, `<job>:` one job's, `--datastore-gib` the size.
+retention, `<job>:` one job's, `--datastore-gib` the size. The saved file records each job's VMIDs as
+declared when measured: once `backup-jobs.yaml` adds, removes or moves a guest or a job, `--from-json` refuses it
+("measure again").
 
 **If it stops fitting** (the 80 % alert, or a remeasured ratio worse than modelled), the remaining options, for the
 operator to choose:
