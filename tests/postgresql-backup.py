@@ -1115,9 +1115,17 @@ def test_restart_pending():
     rc, out, state = restart_play(cluster(), switchover="keeps-pending")
     assert rc == 0 and state["calls"][-2:] == ["switchover doku-pg --leader pg-01 --candidate pg-02 --force",
                                                "restart doku-pg pg-01 --pending --force"], state["calls"]
+    # A failback between the switchover and the old primary's restart: refused, never an in-place restart.
+    failback = {"pg-01": {"role": "leader", "state": "running"}, "pg-02": {"role": "replica", "state": "streaming", "lag": 0}}
+    rc, out, state = restart_play(cluster(), switchover="keeps-pending",
+                                  on_task={"Read the old primary's role before restarting it": {"now": failback}})
+    assert rc != 0 and "pg-01 leads again" in out and "not restarted in place" in out, out[-2000:]
+    assert not any(c.startswith("restart doku-pg pg-01") for c in state["calls"]), state["calls"]
     # Refused by the leader's API (patronictl exits 0): the play stops, nothing in place.
     rc, out, state = restart_play(cluster(), switchover="refuse")
     assert rc != 0 and "did not complete" in out and "Nothing was restarted in place" in out and "412" in out
+    # A refusal stops at once: any_errors_fatal sends every host to the rescue, so the run_once wait never runs.
+    assert "TASK [Wait until the candidate leads" not in out and "TASK [Stop with the cluster as it is]" in out, out[-3000:]
     assert state["calls"][-1].startswith("switchover") and leader_of(state) == ["pg-01"], state["calls"]
     # Accepted but never completed: the wait times out, same stop.
     rc, out, state = restart_play(cluster(), switchover="hang")

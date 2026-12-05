@@ -424,6 +424,8 @@ make postgresql-restart-pending POSTGRESQL_RESTART_APPROVED=yes
 #    If the switchover is refused or does not complete, the play stops with "did not complete (…)" and the cluster as
 #    it is: read `patronictl -c /etc/patroni/config.yml list` and `journalctl -u patroni` on both members; nothing was
 #    restarted in place. Run the step again once the cluster is healthy (members already restarted are skipped).
+#    If the old primary leads again before its own restart (a failback), the play stops with "leads again": not
+#    restarted in place; the same rerun switches over once more.
 #    POSTGRESQL_PRIMARY_IN_PLACE=yes restarts the primary in place instead: the lesser path (a longer interruption, the
 #    same leader), only on the operator's word.
 make postgresql-status                       # STOP POINT: after; another leader, the timeline one higher, no pending

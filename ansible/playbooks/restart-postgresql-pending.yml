@@ -271,7 +271,34 @@
       run_once: true
       when: pg_pending_leader | length > 0
 
-    # Patroni restarts the demoted primary as a replica, which normally applies the setting; restart it otherwise.
+    # Patroni restarts the demoted primary as a replica, which normally applies the setting; restart it otherwise. Its
+    # role is read again just before: a failback since the read above (another switchover, a failover) would make the
+    # restart an in-place restart of the primary, which only POSTGRESQL_PRIMARY_IN_PLACE=yes may do.
+    - name: Read the old primary's role before restarting it
+      ansible.builtin.uri:
+        url: "http://{{ ansible_host }}:8008/cluster"
+        return_content: true
+      register: pg_before_restart
+      check_mode: false
+      when:
+        - pg_pending_leader | length > 0
+        - inventory_hostname == pg_pending_leader
+        - not pg_in_place | bool
+
+    - name: Refuse to restart the old primary while it leads
+      ansible.builtin.assert:
+        that: >-
+          pg_before_restart.json.members | selectattr('name', 'equalto', inventory_hostname)
+          | selectattr('role', 'equalto', 'leader') | list | length == 0
+        fail_msg: >-
+          {{ inventory_hostname }} leads again (a failover or switchover after the switchover to {{ pg_candidate }}):
+          not restarted in place. Read `patronictl -c /etc/patroni/config.yml list` and make postgresql-status, then run
+          the play again; it switches over once more.
+      when:
+        - pg_pending_leader | length > 0
+        - inventory_hostname == pg_pending_leader
+        - not pg_in_place | bool
+
     - name: Restart the old primary if it is still pending
       ansible.builtin.command:
         argv: "{{ pg_patronictl + ['restart', pg_scope, inventory_hostname, '--pending', '--force'] }}"
