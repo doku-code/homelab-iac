@@ -7,13 +7,15 @@ tags:
 - planned
 - program
 editor: markdown
-date: '2026-12-04T00:00:00.000Z'
+date: '2026-12-05T00:00:00.000Z'
 dateCreated: '2026-12-04T00:00:00.000Z'
 ---
 
 # TASK-070 — Backup and recovery integration: PostgreSQL, Plane, Forgejo, Phase, Authentik, Vaultwarden, NetBox, state
 
-> **ID:** TASK-070 · **Type:** task · **Status:** planned · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha.md)
+> **ID:** TASK-070 · **Type:** task · **Status:** planned · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [e07c38caa426](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/e07c38caa426f7e68e55951bdeec22d70ffaee85/tasks/TASK-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha.md) · `tasks/TASK-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha.md)
+>
+> **Related:** [DokuLab engineering program](/docs/architecture/dokulab-program) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [TASK-066 — Proxmox Backup Server on TrueNAS through IaC: datastore, retention, verification, Proxmox registration, restore test](/tasks/task-066-proxmox-backup-server-on-truenas-through-iac-datastore-reten) · [TASK-068 — Garage on TrueNAS: s3.doku-lab.net, scoped buckets and keys, compatibility and negative-access tests](/tasks/task-068-garage-on-truenas-s3-doku-lab-net-scoped-buckets-and-keys-co)
 
 ## Goal
 
@@ -29,6 +31,10 @@ Every critical service can be restored, and that has been shown.
   single-disk location until a real backup disk is added, explicitly not resilient. SSD pool `apps-pool` (133 GiB free)
   holds an empty leftover `apps-pool/pbs_os`. The Garage app is in the TrueNAS community catalog (app 1.3.0, Garage
   v2.6.0). Proxmox: 30 guests, 1.5 TiB provisioned (788 GiB of it four stopped Windows VMs), no shared storage yet.
+- Wiki (requirement from TASK-088, [guide](/docs/guides/wiki#backup-and-recovery)): the database `wiki` on the shared
+  PostgreSQL holds the wiki's settings, accounts, menus and page history and is covered by the PostgreSQL backup;
+  configuration is Git plus Phase `/wiki`; no volume and no uploaded assets. The pages are generated from Git, and
+  nothing needs the wiki to be recovered.
 - Allocation on `backup-pool`: PBS datastore zvol 500 GiB (fully reserved); installation media dataset quota 100 GiB;
   Garage data quota 120 GiB and metadata quota 10 GiB; about 170 GiB (19 %) kept free. PBS system disk: a 32 GiB zvol on
   `apps-pool`. Retention: keep-last 3, daily 7, weekly 4, monthly 3.

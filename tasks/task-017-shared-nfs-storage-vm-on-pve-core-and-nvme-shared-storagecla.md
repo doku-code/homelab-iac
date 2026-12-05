@@ -17,7 +17,9 @@ dateCreated: '2026-11-17T00:00:00.000Z'
 
 # TASK-017 — Shared NFS storage VM on pve-core and nvme-shared StorageClass
 
-> **ID:** TASK-017 · **Type:** task · **Status:** completed · **Updated:** 2026-11-17 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-017-shared-nfs-storage-vm-on-pve-core-and-nvme-shared-storagecla.md)
+> **ID:** TASK-017 · **Type:** task · **Status:** completed · **Updated:** 2026-11-17 · **Source:** Homelab/homelab-iac · commit [3ed97a0aa92f](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/3ed97a0aa92ff2500b4c1a646976b45c3598df2e/tasks/TASK-017-shared-nfs-storage-vm-on-pve-core-and-nvme-shared-storagecla.md) · `tasks/TASK-017-shared-nfs-storage-vm-on-pve-core-and-nvme-shared-storagecla.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-017-shared-nfs-storage-vm-on-pve-core-and-nvme-shared-storagecla.md)
+>
+> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [New Proxmox cluster inventory](/docs/investigations/new-proxmox-cluster-inventory) · [Current handoff and next steps](/docs/handoff) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp)
 
 ## Goal
 

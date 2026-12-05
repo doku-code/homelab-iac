@@ -14,7 +14,9 @@ dateCreated: '2026-11-12T00:00:00.000Z'
 
 # TASK-001 — Reset repository to the agent harness and record the rebuild direction
 
-> **ID:** TASK-001 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-001-repository-reset-and-alignment.md)
+> **ID:** TASK-001 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-04 · **Source:** Homelab/homelab-iac · commit [63e240672d8d](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/63e240672d8d2c7492ef4472dd56da3304288518/tasks/TASK-001-repository-reset-and-alignment.md) · `tasks/TASK-001-repository-reset-and-alignment.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-001-repository-reset-and-alignment.md)
+>
+> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [ADR-007: Archive the legacy workflow, keep live roots](/docs/decisions/adr-007-archive-legacy-workflow-keep-live-roots)
 
 **Authorization:** OFFLINE_CODE (repository only). A task status never authorizes a live change by itself.
 

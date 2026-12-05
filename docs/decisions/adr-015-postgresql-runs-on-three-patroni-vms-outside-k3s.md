@@ -15,7 +15,9 @@ dateCreated: '2026-11-17T00:00:00.000Z'
 
 # ADR-015: PostgreSQL runs on three Patroni VMs outside k3s
 
-> **ID:** ADR-015 · **Type:** decision · **Status:** accepted · **Updated:** 2026-11-17 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-015-postgresql-runs-on-three-patroni-vms-outside-k3s.md)
+> **ID:** ADR-015 · **Type:** decision · **Status:** accepted · **Updated:** 2026-11-17 · **Source:** Homelab/homelab-iac · commit [f82489a5c118](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/f82489a5c118832583ec0ce958586a2b8b60d514/docs/decisions/ADR-015-postgresql-runs-on-three-patroni-vms-outside-k3s.md) · `docs/decisions/ADR-015-postgresql-runs-on-three-patroni-vms-outside-k3s.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-015-postgresql-runs-on-three-patroni-vms-outside-k3s.md)
+>
+> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [ADR-013: Central PostgreSQL with Patroni](/docs/decisions/adr-013-central-postgresql-patroni) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [TASK-018 — PostgreSQL platform: three Patroni VMs outside k3s with a virtual IP](/tasks/task-018-postgresql-platform-three-patroni-vms-outside-k3s-with-a-vir) · [M007 — PostgreSQL platform](/milestones/m007-postgresql-platform)
 
 ## Context
 

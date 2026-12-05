@@ -16,7 +16,9 @@ dateCreated: '2026-11-14T00:00:00.000Z'
 
 # ADR-010: New Proxmox cluster founded on pve-management
 
-> **ID:** ADR-010 · **Type:** decision · **Status:** accepted · **Updated:** 2026-11-16 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-010-new-proxmox-cluster-on-pve-management.md)
+> **ID:** ADR-010 · **Type:** decision · **Status:** accepted · **Updated:** 2026-11-16 · **Source:** Homelab/homelab-iac · commit [2f2f2d55bada](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/2f2f2d55bada87fa8d885972ad5a03533c7cf58c/docs/decisions/ADR-010-new-proxmox-cluster-on-pve-management.md) · `docs/decisions/ADR-010-new-proxmox-cluster-on-pve-management.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-010-new-proxmox-cluster-on-pve-management.md)
+>
+> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [ADR-001: Rolling infrastructure rebuild](/docs/decisions/adr-001-rolling-infrastructure-rebuild) · [ADR-009: Management VM as a GNOME admin workstation](/docs/decisions/adr-009-management-vm-gnome-admin-workstation) · [New Proxmox cluster inventory](/docs/investigations/new-proxmox-cluster-inventory) · [M002 — New Proxmox cluster (four nodes)](/milestones/m002-proxmox-compute-capacity) · [M011 — Ceph and infrastructure expansion](/milestones/m011-ceph-and-expansion)
 
 ## Context
 

@@ -13,7 +13,9 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # TASK-056 — Plane as the program's task interface: API integration for tasks, dependencies, boards and agent assignments
 
-> **ID:** TASK-056 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-05 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-056-plane-as-the-program-s-task-interface-api-integration-for-ta.md)
+> **ID:** TASK-056 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [5516013fd3bf](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/5516013fd3bf9ceee166cc9e7123c7c5c04548cd/tasks/TASK-056-plane-as-the-program-s-task-interface-api-integration-for-ta.md) · `tasks/TASK-056-plane-as-the-program-s-task-interface-api-integration-for-ta.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-056-plane-as-the-program-s-task-interface-api-integration-for-ta.md)
+>
+> **Related:** [DokuLab engineering program](/docs/architecture/dokulab-program) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [ADR-022 — Plane owns the work state of program tasks; Git keeps their definition (proposal)](/docs/decisions/adr-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d) · [TASK-055 — Plane Community Edition on k3s: deployment, data services, authentication and backups](/tasks/task-055-plane-community-edition-on-k3s-deployment-data-services-auth) · [TASK-063 — doku-plane 0.2.0: orchestration capabilities of the Plane SDK](/tasks/task-063-doku-plane-0-2-0-orchestration-capabilities-of-the-plane-sdk)
 
 ## Goal
 

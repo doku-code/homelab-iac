@@ -14,7 +14,9 @@ dateCreated: '2026-11-12T00:00:00.000Z'
 
 # TASK-007 — Scoped Proxmox API token and SSH access for pve-management
 
-> **ID:** TASK-007 · **Type:** task · **Status:** completed · **Updated:** 2026-11-14 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-007-pve-management-access.md)
+> **ID:** TASK-007 · **Type:** task · **Status:** completed · **Updated:** 2026-11-14 · **Source:** Homelab/homelab-iac · commit [aa131802c404](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/aa131802c404b778a0b6b8381a96b66d41d2c6eb/tasks/TASK-007-pve-management-access.md) · `tasks/TASK-007-pve-management-access.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-007-pve-management-access.md)
+>
+> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [ADR-002: pve-management as a standalone host](/docs/decisions/adr-002-pve-management-standalone-host) · [TASK-001 — Reset repository to the agent harness and record the rebuild direction](/tasks/task-001-repository-reset-and-alignment)
 
 **Authorization:** LIVE_CHANGE — operator creates the identity; agent verifies read-only. A task status never authorizes a live change by itself.
 

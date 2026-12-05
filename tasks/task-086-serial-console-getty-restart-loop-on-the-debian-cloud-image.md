@@ -12,7 +12,7 @@ dateCreated: '2026-12-05T00:00:00.000Z'
 
 # TASK-086 — Serial console getty restart loop on the Debian cloud-image VMs
 
-> **ID:** TASK-086 · **Type:** task · **Status:** planned · **Updated:** 2026-12-05 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-086-serial-console-getty-restart-loop-on-the-debian-cloud-image.md)
+> **ID:** TASK-086 · **Type:** task · **Status:** planned · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [33084aa8ee8b](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/33084aa8ee8bce2ff41cc308c34a6122a9c34da1/tasks/TASK-086-serial-console-getty-restart-loop-on-the-debian-cloud-image.md) · `tasks/TASK-086-serial-console-getty-restart-loop-on-the-debian-cloud-image.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-086-serial-console-getty-restart-loop-on-the-debian-cloud-image.md)
 
 ## Goal
 

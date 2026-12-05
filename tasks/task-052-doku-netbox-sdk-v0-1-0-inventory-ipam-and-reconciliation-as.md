@@ -13,7 +13,9 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # TASK-052 — doku-netbox-sdk v0.1.0: inventory, IPAM and reconciliation as a package
 
-> **ID:** TASK-052 · **Type:** task · **Status:** cancelled · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-052-doku-netbox-sdk-v0-1-0-inventory-ipam-and-reconciliation-as.md)
+> **ID:** TASK-052 · **Type:** task · **Status:** cancelled · **Updated:** 2026-12-04 · **Source:** Homelab/homelab-iac · commit [9d2ad357bb91](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/9d2ad357bb9166d2de20370bae6d851b61457b4f/tasks/TASK-052-doku-netbox-sdk-v0-1-0-inventory-ipam-and-reconciliation-as.md) · `tasks/TASK-052-doku-netbox-sdk-v0-1-0-inventory-ipam-and-reconciliation-as.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-052-doku-netbox-sdk-v0-1-0-inventory-ipam-and-reconciliation-as.md)
+>
+> **Related:** [DokuLab engineering program](/docs/architecture/dokulab-program) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv)
 
 ## Goal
 

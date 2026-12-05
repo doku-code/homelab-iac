@@ -15,7 +15,9 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # TASK-047 — Orchestration foundations: lead role, worker boundaries, program backlog fields and session recovery
 
-> **ID:** TASK-047 · **Type:** task · **Status:** completed · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-047-orchestration-foundations-lead-role-worker-boundaries-progra.md)
+> **ID:** TASK-047 · **Type:** task · **Status:** completed · **Updated:** 2026-12-04 · **Source:** Homelab/homelab-iac · commit [c1062b8348ad](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/c1062b8348ada25d2a02e376f63cf1e1418f04a5/tasks/TASK-047-orchestration-foundations-lead-role-worker-boundaries-progra.md) · `tasks/TASK-047-orchestration-foundations-lead-role-worker-boundaries-progra.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-047-orchestration-foundations-lead-role-worker-boundaries-progra.md)
+>
+> **Related:** [Engineering orchestration](/docs/guides/engineering-orchestration) · [TASK-048 — Separate Unix identity for delegated worker sessions on mgmt-control-01](/tasks/task-048-separate-unix-identity-for-delegated-worker-sessions-on-mgmt)
 
 ## Goal
 

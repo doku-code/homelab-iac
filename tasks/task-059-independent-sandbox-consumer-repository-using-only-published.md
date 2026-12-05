@@ -13,7 +13,9 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # TASK-059 — Independent sandbox consumer repository using only published artifacts
 
-> **ID:** TASK-059 · **Type:** task · **Status:** planned · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-059-independent-sandbox-consumer-repository-using-only-published.md)
+> **ID:** TASK-059 · **Type:** task · **Status:** planned · **Updated:** 2026-12-04 · **Source:** Homelab/homelab-iac · commit [6f058aa22488](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/6f058aa22488b3d8701156c2760dd17645e4d32d/tasks/TASK-059-independent-sandbox-consumer-repository-using-only-published.md) · `tasks/TASK-059-independent-sandbox-consumer-repository-using-only-published.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-059-independent-sandbox-consumer-repository-using-only-published.md)
+>
+> **Related:** [DokuLab engineering program](/docs/architecture/dokulab-program) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [TASK-050 — doku-secrets-sdk v0.1.0: the secret-store client as a package](/tasks/task-050-doku-secrets-sdk-v0-1-0-the-secret-store-client-as-a-package) · [TASK-052 — doku-netbox-sdk v0.1.0: inventory, IPAM and reconciliation as a package](/tasks/task-052-doku-netbox-sdk-v0-1-0-inventory-ipam-and-reconciliation-as) · [TASK-057 — doku-tofu-modules: the headless-vm OpenTofu module as a versioned Git-tagged module](/tasks/task-057-doku-tofu-modules-the-headless-vm-opentofu-module-as-a-versi) · [TASK-061 — doku-netbox v0.2.0: disposable leases and plan-file allocation checks](/tasks/task-061-doku-netbox-v0-2-0-disposable-leases-and-plan-file-allocatio)
 
 ## Goal
 

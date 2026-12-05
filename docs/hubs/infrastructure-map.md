@@ -15,7 +15,9 @@ dateCreated: '2026-11-25T00:00:00.000Z'
 
 # Infrastructure map
 
-> **ID:** GUIDE-map-infrastructure · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/infrastructure-map.md)
+> **ID:** GUIDE-map-infrastructure · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [793782b29a26](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/793782b29a26430bbd34a6da73a3fab3d22b2552/docs/hubs/infrastructure-map.md) · `docs/hubs/infrastructure-map.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/infrastructure-map.md)
+>
+> **Related:** [Infrastructure inventory](/docs/reference/infrastructure-inventory) · [Target homelab platform architecture](/docs/architecture/platform) · [ADR-010: New Proxmox cluster founded on pve-management](/docs/decisions/adr-010-new-proxmox-cluster-on-pve-management) · [ADR-016: NetBox is the inventory and IPAM source of truth, populated from Git and read-only discovery](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f)
 
 The picture and the tables below come from the [infrastructure inventory](/docs/reference/infrastructure-inventory),
 which `make netbox-docs` writes from NetBox; NetBox itself follows the cluster every 15 minutes. A guest that was

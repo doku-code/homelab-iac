@@ -16,7 +16,9 @@ dateCreated: '2026-11-20T00:00:00.000Z'
 
 # TASK-029 — Wiki.js 3 on k3s showing this repository's documentation
 
-> **ID:** TASK-029 · **Type:** task · **Status:** completed · **Updated:** 2026-11-20 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-029-wiki-js-3-on-k3s-showing-this-repository-s-documentation.md)
+> **ID:** TASK-029 · **Type:** task · **Status:** completed · **Updated:** 2026-11-20 · **Source:** Homelab/homelab-iac · commit [d1657d98a7d8](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/d1657d98a7d86d170498bee4bbcc07a6b249f78b/tasks/TASK-029-wiki-js-3-on-k3s-showing-this-repository-s-documentation.md) · `tasks/TASK-029-wiki-js-3-on-k3s-showing-this-repository-s-documentation.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-029-wiki-js-3-on-k3s-showing-this-repository-s-documentation.md)
+>
+> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [M014 — Single sign-on with Authentik](/milestones/m014-single-sign-on-with-authentik) · [Wiki.js 3.4: requirements, container settings and migration from 2.x](/docs/reference/external/wiki-js-3-4-requirements-container-settings-and-migration-fr) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in) · [ADR-015: PostgreSQL runs on three Patroni VMs outside k3s](/docs/decisions/adr-015-postgresql-runs-on-three-patroni-vms-outside-k3s) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [TASK-024 — Argo CD on k3s and every service of the cluster under it](/tasks/task-024-argo-cd-on-k3s-and-netbox-as-its-first-application)
 
 ## Goal
 

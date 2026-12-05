@@ -13,7 +13,9 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # TASK-060 — Ansible collection doku.infra: generic roles as a versioned collection
 
-> **ID:** TASK-060 · **Type:** task · **Status:** completed · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-060-ansible-collection-doku-infra-generic-roles-as-a-versioned-c.md)
+> **ID:** TASK-060 · **Type:** task · **Status:** completed · **Updated:** 2026-12-04 · **Source:** Homelab/homelab-iac · commit [a6763fd77467](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/a6763fd774678db1d75bfe98cb540115e11a73fc/tasks/TASK-060-ansible-collection-doku-infra-generic-roles-as-a-versioned-c.md) · `tasks/TASK-060-ansible-collection-doku-infra-generic-roles-as-a-versioned-c.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-060-ansible-collection-doku-infra-generic-roles-as-a-versioned-c.md)
+>
+> **Related:** [DokuLab engineering program](/docs/architecture/dokulab-program) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [TASK-049 — Forgejo program conventions: organization CI runners, branch protection, package and bot credentials](/tasks/task-049-forgejo-program-conventions-organization-ci-runners-branch-p)
 
 ## Goal
 

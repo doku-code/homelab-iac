@@ -13,7 +13,9 @@ dateCreated: '2026-11-12T00:00:00.000Z'
 
 # M009 — Argo CD and Windmill
 
-> **ID:** M009 · **Type:** milestone · **Status:** active · **Updated:** 2026-11-18 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M009-argocd-windmill.md)
+> **ID:** M009 · **Type:** milestone · **Status:** active · **Updated:** 2026-11-18 · **Source:** Homelab/homelab-iac · commit [8b160e13299e](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/8b160e13299eb88273d798795f679dead2c64b99/milestones/M009-argocd-windmill.md) · `milestones/M009-argocd-windmill.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M009-argocd-windmill.md)
+>
+> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [homelab-iac — project vision and overview](/docs/project-overview) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-005: Windmill over a versioned service catalog](/docs/decisions/adr-005-windmill-service-catalog) · [ADR-014: Dedicated Forgejo deployment runner](/docs/decisions/adr-014-dedicated-forgejo-deployment-runner) · [TASK-024 — Argo CD on k3s and every service of the cluster under it](/tasks/task-024-argo-cd-on-k3s-and-netbox-as-its-first-application) · [TASK-025 — Windmill on k3s reading its data from NetBox](/tasks/task-025-windmill-on-k3s-reading-its-data-from-netbox) · [M005 — Headlamp](/milestones/m005-headlamp) · [M008 — Phase](/milestones/m008-phase)
 
 ## Objective
 

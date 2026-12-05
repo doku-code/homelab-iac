@@ -1,0 +1,36 @@
+{
+  "generator": "scripts/wiki-export.py",
+  "pages": 236,
+  "repositories": [
+    {
+      "repository": "Homelab/homelab-iac",
+      "ref": "branch/main",
+      "commit": "5da454524fc5785d21c7a162ea22e61609b9f79e",
+      "documents": 196
+    },
+    {
+      "repository": "doku-automation/doku-netbox-sdk",
+      "ref": "tag/v0.2.1",
+      "commit": "9f332b17e26884ec4400ebae2d23bf175b356bf8",
+      "documents": 3
+    },
+    {
+      "repository": "doku-platform/renovate-config",
+      "ref": "tag/v1.0.0",
+      "commit": "0fc8fce241ffefb35ae61c33b4b5372658c82616",
+      "documents": 1
+    },
+    {
+      "repository": "doku-automation/doku-tofu-modules",
+      "ref": "tag/v1.0.0",
+      "commit": "a13b0a54412c07e89b2116868f01f3630098ffab",
+      "documents": 5
+    },
+    {
+      "repository": "doku-automation/doku-ansible-collection",
+      "ref": "tag/v0.1.0",
+      "commit": "3fc773407d39bd6799d66d8cc60d88a4d6efa019",
+      "documents": 3
+    }
+  ]
+}

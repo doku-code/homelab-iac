@@ -1,0 +1,33 @@
+---
+title: Kubernetes and GitOps
+description: 'Domain: The k3s cluster and what Argo CD keeps in it.'
+published: true
+tags:
+- domain
+editor: markdown
+---
+
+# Kubernetes and GitOps
+
+> The k3s cluster and what Argo CD keeps in it. Documents whose front matter names one of: `argocd`, `etcd`, `flux`, `gitops`, `headlamp`, `helm`, `k3s`, `kubernetes`. [All domains](/domains)
+
+| Document | Type | Status | Summary |
+|----------|------|--------|---------|
+| [Deployment map](/docs/hubs/deployment-map) | map | current | What deploys what: the OpenTofu root of each guest, the playbook that configures it and the Argo CD application of each service. |
+| [Service catalog](/docs/hubs/service-catalog) | map | current | Every service of the platform: its site, where it runs, what signs people in and where its data lives. |
+| [Target homelab platform architecture](/docs/architecture/platform) | architecture | current | Layers and owners of the rebuilt homelab: Proxmox cluster, k3s, Headlamp, external NVMe storage via CSI, PostgreSQL/Patroni, Phase, Argo CD, Windmill, runner; TrueNAS for backups. |
+| [ADR-005: Windmill over a versioned service catalog](/docs/decisions/adr-005-windmill-service-catalog) | decision | accepted | Each service declares a service.yaml catalog entry whose input schema drives a Windmill form; Windmill triggers versioned workflows and never replaces OpenTofu, Ansible or Forgejo. |
+| [ADR-006: Compose first, Kubernetes later](/docs/decisions/adr-006-compose-first-kubernetes-later) | decision | superseded | Applications run as Compose projects on VMs; k3s with Argo CD is a future option. Supersedes the legacy K3s/Flux-first direction. |
+| [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) | decision | accepted | New applications run on k3s (OpenTofu VMs, Ansible bootstrap, embedded etcd); Argo CD reconciles them from Forgejo; Headlamp is the Kubernetes UI; Windmill automates workflows. Supersedes ADR-006. |
+| [ADR-014: Dedicated Forgejo deployment runner](/docs/decisions/adr-014-dedicated-forgejo-deployment-runner) | decision | accepted | A runner VM created with OpenTofu and configured with Ansible runs approved OpenTofu, Ansible, k3s and Helm jobs with scoped credentials; CT301 stays validation-only. Amends ADR-008. |
+| [ADR-015: PostgreSQL runs on three Patroni VMs outside k3s](/docs/decisions/adr-015-postgresql-runs-on-three-patroni-vms-outside-k3s) | decision | accepted | Operator decision 2026-11-17: the shared PostgreSQL platform is three Patroni VMs outside k3s with etcd and a virtual IP, not an operator inside k3s. |
+| [ADR-019 — Cilium is the pod network of the k3s cluster: native routing, kube-proxy replaced, installed by the k3s role](/docs/decisions/adr-019-cilium-is-the-pod-network-of-the-k3s-cluster-native-routing) | decision | accepted | Cilium 1.20 replaces Flannel, k3s' policy controller and kube-proxy on doku-lab; the k3s role owns the chart, Argo CD only what needs a working network |
+| [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) | decision | accepted | Phase, observability, Forgejo, Authentik and Vaultwarden move to one guest each on Proxmox; an edge proxy pair with a shared address fronts every name outside k3s; Traefik in k3s keeps the names of k… |
+| [Charcoal Titanium](/docs/guides/charcoal-titanium-the-shared-design-system-and-each-service) | guide | current | The design tokens, the preview, what each service takes from them and how, how to change, deploy and undo a theme. |
+| [Plane Community Edition on k3s](/docs/guides/plane) | guide | current | Plane CE in k3s: deployment, sign-in, backups, and the program in Plane: projects, states, ownership, reconciliation, events, the worker broker, messages, promotion, recovery. |
+| [PostgreSQL major-version upgrade](/docs/guides/postgresql-major-version-upgrade-how-the-shared-cluster-move) | guide | current | What make postgresql-upgrade does, what it leaves behind, how to go back, and what the move from 17 to 18 on 2026-11-27 showed. |
+| [New Proxmox cluster inventory](/docs/investigations/new-proxmox-cluster-inventory) | investigation | current | Authoritative read-only audit of the new doku-lab cluster (pve-management, pve-core, pve-infra, new pve-lab .16): membership, hardware, NVMe, network, guests, capacity, placement. |
+| [Performance audit, baseline and Cilium adoption plan (2026-12-01)](/docs/investigations/performance-audit-baseline-and-cilium-adoption-plan-2026-12) | investigation | current | Measured audit of hosts, Proxmox, network, storage, PostgreSQL, k3s and monitoring on 2026-12-01: findings by severity, the performance baseline to compare against, and the plan to replace Flannel wi… |
+| [Helm charts and TrueNAS apps: bundled data services and external-service settings](/docs/reference/external/helm-charts-and-truenas-apps-bundled-data-services) | library-reference | current | Chart values that switch on bundled databases, caches, brokers and object stores, their defaults and external settings; what the TrueNAS apps and Phase bundle. |
+| [Wiki.js 3.5: Git storage pull, navigation menus, guest access and the metrics endpoint](/docs/reference/external/wiki-js-3-5-git-storage-navigation-and-metrics) | library-reference | current | Wiki.js 3.5.0 from its source: a pull applies the diff since the last agreed commit (deletes, moves), dotfiles ignored, menus in the database, guests denied, metrics endpoint. |
+| [homelab-iac — project vision and overview](/docs/project-overview) | overview | current | Authoritative vision, rolling-rebuild strategy, target stack and roadmap M000-M012, current status, confirmed decisions vs pending technical choices; read first. |

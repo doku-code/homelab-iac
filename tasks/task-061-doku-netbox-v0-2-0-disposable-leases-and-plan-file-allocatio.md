@@ -13,7 +13,9 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # TASK-061 — doku-netbox v0.2.0: disposable leases and plan-file allocation checks
 
-> **ID:** TASK-061 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-061-doku-netbox-v0-2-0-disposable-leases-and-plan-file-allocatio.md)
+> **ID:** TASK-061 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-04 · **Source:** Homelab/homelab-iac · commit [45fe44e88e9f](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/45fe44e88e9ff3d3386bed3d0d72de002cbfcc5b/tasks/TASK-061-doku-netbox-v0-2-0-disposable-leases-and-plan-file-allocatio.md) · `tasks/TASK-061-doku-netbox-v0-2-0-disposable-leases-and-plan-file-allocatio.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-061-doku-netbox-v0-2-0-disposable-leases-and-plan-file-allocatio.md)
+>
+> **Related:** [DokuLab engineering program](/docs/architecture/dokulab-program) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [TASK-058 — First operational workflow: provision a disposable Linux VM from one CLI](/tasks/task-058-first-operational-workflow-provision-a-disposable-linux-vm-f) · [TASK-052 — doku-netbox-sdk v0.1.0: inventory, IPAM and reconciliation as a package](/tasks/task-052-doku-netbox-sdk-v0-1-0-inventory-ipam-and-reconciliation-as)
 
 ## Goal
 

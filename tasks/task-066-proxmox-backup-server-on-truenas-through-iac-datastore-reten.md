@@ -13,7 +13,9 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # TASK-066 — Proxmox Backup Server on TrueNAS through IaC: datastore, retention, verification, Proxmox registration, restore test
 
-> **ID:** TASK-066 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-05 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-066-proxmox-backup-server-on-truenas-through-iac-datastore-reten.md)
+> **ID:** TASK-066 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [5516013fd3bf](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/5516013fd3bf9ceee166cc9e7123c7c5c04548cd/tasks/TASK-066-proxmox-backup-server-on-truenas-through-iac-datastore-reten.md) · `tasks/TASK-066-proxmox-backup-server-on-truenas-through-iac-datastore-reten.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-066-proxmox-backup-server-on-truenas-through-iac-datastore-reten.md)
+>
+> **Related:** [DokuLab engineering program](/docs/architecture/dokulab-program) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [TASK-065 — Storage foundation on backup-pool: datasets, zvols and quotas as code, capacity monitoring](/tasks/task-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas)
 
 ## Goal
 

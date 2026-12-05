@@ -13,7 +13,9 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # TASK-065 — Storage foundation on backup-pool: datasets, zvols and quotas as code, capacity monitoring
 
-> **ID:** TASK-065 · **Type:** task · **Status:** completed · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas.md)
+> **ID:** TASK-065 · **Type:** task · **Status:** completed · **Updated:** 2026-12-04 · **Source:** Homelab/homelab-iac · commit [fad22000a9c8](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/fad22000a9c8649d7d45fd1e3e5a8b56338a12a0/tasks/TASK-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas.md) · `tasks/TASK-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas.md)
+>
+> **Related:** [DokuLab engineering program](/docs/architecture/dokulab-program) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups)
 
 ## Goal
 

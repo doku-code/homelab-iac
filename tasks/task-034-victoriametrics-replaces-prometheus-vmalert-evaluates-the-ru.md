@@ -14,7 +14,9 @@ dateCreated: '2026-11-24T00:00:00.000Z'
 
 # TASK-034 — VictoriaMetrics replaces Prometheus; vmalert evaluates the rules
 
-> **ID:** TASK-034 · **Type:** task · **Status:** completed · **Updated:** 2026-11-24 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-034-victoriametrics-replaces-prometheus-vmalert-evaluates-the-ru.md)
+> **ID:** TASK-034 · **Type:** task · **Status:** completed · **Updated:** 2026-11-24 · **Source:** Homelab/homelab-iac · commit [1e541831c703](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/1e541831c703521f9e4a4703b2b762b5283301e3/tasks/TASK-034-victoriametrics-replaces-prometheus-vmalert-evaluates-the-ru.md) · `tasks/TASK-034-victoriametrics-replaces-prometheus-vmalert-evaluates-the-ru.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-034-victoriametrics-replaces-prometheus-vmalert-evaluates-the-ru.md)
+>
+> **Related:** [TASK-020 — Lean observability: Prometheus, Loki, Grafana and Alloy](/tasks/task-020-lean-observability-prometheus-loki-grafana-and-alloy) · [TASK-031 — Switch port counters over SNMP in Prometheus and Grafana](/tasks/task-031-switch-port-counters-over-snmp-in-prometheus-and-grafana)
 
 ## Goal
 

@@ -15,7 +15,9 @@ dateCreated: '2026-11-18T00:00:00.000Z'
 
 # M014 — Single sign-on with Authentik
 
-> **ID:** M014 · **Type:** milestone · **Status:** active · **Updated:** 2026-11-20 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M014-single-sign-on-with-authentik.md)
+> **ID:** M014 · **Type:** milestone · **Status:** active · **Updated:** 2026-11-20 · **Source:** Homelab/homelab-iac · commit [fb1e2d4ce8d6](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/fb1e2d4ce8d6f68f49387528ba57416c018bfa31/milestones/M014-single-sign-on-with-authentik.md) · `milestones/M014-single-sign-on-with-authentik.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M014-single-sign-on-with-authentik.md)
+>
+> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [homelab-iac — project vision and overview](/docs/project-overview) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [TASK-026 — Authentik on k3s and single sign-on for Argo CD, Grafana, NetBox and Windmill](/tasks/task-026-authentik-on-k3s-and-single-sign-on-for-argo-cd-grafana-netb) · [M004 — k3s bootstrap](/milestones/m004-k3s-bootstrap) · [M007 — PostgreSQL platform](/milestones/m007-postgresql-platform) · [M009 — Argo CD and Windmill](/milestones/m009-argocd-windmill)
 
 ## Objective
 

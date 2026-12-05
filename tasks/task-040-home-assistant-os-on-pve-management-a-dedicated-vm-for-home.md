@@ -15,7 +15,9 @@ dateCreated: '2026-11-30T00:00:00.000Z'
 
 # TASK-040 — Home Assistant OS on pve-management: a dedicated VM for home automation
 
-> **ID:** TASK-040 · **Type:** task · **Status:** blocked · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-040-home-assistant-os-on-pve-management-a-dedicated-vm-for-home.md)
+> **ID:** TASK-040 · **Type:** task · **Status:** blocked · **Updated:** 2026-12-04 · **Source:** Homelab/homelab-iac · commit [9d2ad357bb91](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/9d2ad357bb9166d2de20370bae6d851b61457b4f/tasks/TASK-040-home-assistant-os-on-pve-management-a-dedicated-vm-for-home.md) · `tasks/TASK-040-home-assistant-os-on-pve-management-a-dedicated-vm-for-home.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-040-home-assistant-os-on-pve-management-a-dedicated-vm-for-home.md)
+>
+> **Related:** [Home Assistant](/docs/guides/home-assistant-the-vm-first-sign-in-devices-backups-and-rest) · [ADR-003: OpenTofu for new infrastructure](/docs/decisions/adr-003-opentofu-for-new-infrastructure) · [ADR-008: Workstation bootstrap, validation-only CI](/docs/decisions/adr-008-workstation-bootstrap-ct301-validation-only) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-016: NetBox is the inventory and IPAM source of truth, populated from Git and read-only discovery](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in)
 
 ## Goal
 

@@ -15,7 +15,9 @@ dateCreated: '2026-11-12T00:00:00.000Z'
 
 # ADR-005: Windmill over a versioned service catalog
 
-> **ID:** ADR-005 · **Type:** decision · **Status:** accepted · **Updated:** 2026-11-14 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-005-windmill-service-catalog.md)
+> **ID:** ADR-005 · **Type:** decision · **Status:** accepted · **Updated:** 2026-11-14 · **Source:** Homelab/homelab-iac · commit [002a65a6d044](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/002a65a6d044d9e90cb99c93606b84e11dd82acc/docs/decisions/ADR-005-windmill-service-catalog.md) · `docs/decisions/ADR-005-windmill-service-catalog.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-005-windmill-service-catalog.md)
+>
+> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [TASK-006 — Target repository layout, OpenTofu toolchain and management Make targets](/tasks/task-006-target-layout-and-service-contract) · [M003 — Dedicated Forgejo deployment runner](/milestones/m003-deployment-runner)
 
 > Responsibilities update 2026-11-14 ([ADR-011](/docs/decisions/adr-011-k3s-first-argocd-headlamp)): Kubernetes applications are reconciled by Argo CD; Windmill triggers workflows and schedules, Headlamp administers Kubernetes, the runner executes approved jobs.
 

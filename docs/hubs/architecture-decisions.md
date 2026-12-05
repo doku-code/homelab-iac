@@ -14,7 +14,9 @@ dateCreated: '2026-11-25T00:00:00.000Z'
 
 # Architecture decisions
 
-> **ID:** GUIDE-map-decisions · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/architecture-decisions.md)
+> **ID:** GUIDE-map-decisions · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [f24ed13f2f9d](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/f24ed13f2f9d844a963cea9320d57993246f4599/docs/hubs/architecture-decisions.md) · `docs/hubs/architecture-decisions.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/architecture-decisions.md)
+>
+> **Related:** [homelab-iac — project vision and overview](/docs/project-overview)
 
 A decision record states one choice, why it was made and what it costs. A record is a snapshot: a later record
 replaces it, it is not rewritten. New one: `.venv/bin/harness new decision "<title>" --summary "<one line>"`.
@@ -45,6 +47,8 @@ replaces it, it is not rewritten. New one: `.venv/bin/harness new decision "<tit
 | ADR-021 | [Autonomous engineering program: standing authorization, approval boundaries and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) | accepted | 2026-12-04 |  |
 | ADR-022 | [Plane owns the work state of program tasks; Git keeps their definition (proposal)](/docs/decisions/adr-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d) | proposed | 2026-12-04 |  |
 | ADR-023 | [Data services: PostgreSQL first on the shared cluster, Garage for S3, centralized caches and brokers, explicit exceptions](/docs/decisions/adr-023-data-services-postgresql-first-on-the-shared-cluster-garage) | accepted | 2026-12-04 |  |
+| ADR-024 | [Backups go to Proxmox Backup Server on TrueNAS, encrypted by the clients from the first backup; the cluster side is a declared file applied as a controlled operation](/docs/decisions/adr-024-backups-go-to-proxmox-backup-server-on-truenas-without-clien) | accepted | 2026-12-04 |  |
+| ADR-025 | [CI execution architecture: one validation label on a general-purpose runner pool, trusted publication and deployment apart](/docs/decisions/adr-025-ci-execution-architecture-one-validation-label-on-a-general) | proposed | 2026-12-05 |  |
 <!-- map:decisions:end -->
 
 Which decision governs which concern: [architecture map](/docs/hubs/architecture-map), "Responsibilities".

@@ -17,7 +17,9 @@ dateCreated: '2026-11-19T00:00:00.000Z'
 
 # TASK-027 — Homepage on k3s behind Authentik, rearranged for the doku-lab cluster, with a new widget data API
 
-> **ID:** TASK-027 · **Type:** task · **Status:** completed · **Updated:** 2026-11-19 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-027-homepage-on-k3s-behind-authentik-rearranged-for-the-doku-lab.md)
+> **ID:** TASK-027 · **Type:** task · **Status:** completed · **Updated:** 2026-11-19 · **Source:** Homelab/homelab-iac · commit [c9688a27e4f3](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/c9688a27e4f3e045cbacfcca7e06f74fc24ae21a/tasks/TASK-027-homepage-on-k3s-behind-authentik-rearranged-for-the-doku-lab.md) · `tasks/TASK-027-homepage-on-k3s-behind-authentik-rearranged-for-the-doku-lab.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-027-homepage-on-k3s-behind-authentik-rearranged-for-the-doku-lab.md)
+>
+> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [M014 — Single sign-on with Authentik](/milestones/m014-single-sign-on-with-authentik) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap) · [TASK-026 — Authentik on k3s and single sign-on for Argo CD, Grafana, NetBox and Windmill](/tasks/task-026-authentik-on-k3s-and-single-sign-on-for-argo-cd-grafana-netb) · [TASK-024 — Argo CD on k3s and every service of the cluster under it](/tasks/task-024-argo-cd-on-k3s-and-netbox-as-its-first-application)
 
 ## Goal
 

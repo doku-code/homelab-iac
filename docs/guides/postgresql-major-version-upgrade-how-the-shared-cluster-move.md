@@ -15,7 +15,9 @@ dateCreated: '2026-11-27T00:00:00.000Z'
 
 # PostgreSQL major-version upgrade
 
-> **ID:** GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move · **Type:** guide · **Status:** current · **Updated:** 2026-11-27 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/postgresql-major-version-upgrade-how-the-shared-cluster-move.md)
+> **ID:** GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move · **Type:** guide · **Status:** current · **Updated:** 2026-11-27 · **Source:** Homelab/homelab-iac · commit [f82489a5c118](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/f82489a5c118832583ec0ce958586a2b8b60d514/docs/guides/postgresql-major-version-upgrade-how-the-shared-cluster-move.md) · `docs/guides/postgresql-major-version-upgrade-how-the-shared-cluster-move.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/postgresql-major-version-upgrade-how-the-shared-cluster-move.md)
+>
+> **Related:** [ADR-015: PostgreSQL runs on three Patroni VMs outside k3s](/docs/decisions/adr-015-postgresql-runs-on-three-patroni-vms-outside-k3s) · [TASK-018 — PostgreSQL platform: three Patroni VMs outside k3s with a virtual IP](/tasks/task-018-postgresql-platform-three-patroni-vms-outside-k3s-with-a-vir) · [TASK-038 — Shared PostgreSQL from 17 to 18: project repository, rehearsed upgrade playbook, cluster upgraded](/tasks/task-038-shared-postgresql-from-17-to-18-project-repository-rehearsed)
 
 The shared cluster (`pg-01` to `pg-03`, Patroni, virtual IP `192.168.0.60`) runs **PostgreSQL 18** since
 2026-11-27. This page says where the version comes from, how the cluster moves to the next one, and how it goes

@@ -15,7 +15,9 @@ dateCreated: '2026-11-27T00:00:00.000Z'
 
 # TASK-039 — Charcoal Titanium: one design system for the services' interfaces
 
-> **ID:** TASK-039 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-039-charcoal-titanium-one-design-system-for-the-services-interfa.md)
+> **ID:** TASK-039 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-04 · **Source:** Homelab/homelab-iac · commit [9f23fdf0862a](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/9f23fdf0862a380fd5bd2e94ada5d9f3a0343f5e/tasks/TASK-039-charcoal-titanium-one-design-system-for-the-services-interfa.md) · `tasks/TASK-039-charcoal-titanium-one-design-system-for-the-services-interfa.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-039-charcoal-titanium-one-design-system-for-the-services-interfa.md)
+>
+> **Related:** [Charcoal Titanium](/docs/guides/charcoal-titanium-the-shared-design-system-and-each-service) · [TASK-027 — Homepage on k3s behind Authentik, rearranged for the doku-lab cluster, with a new widget data API](/tasks/task-027-homepage-on-k3s-behind-authentik-rearranged-for-the-doku-lab)
 
 ## Goal
 

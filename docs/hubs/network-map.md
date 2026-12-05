@@ -16,7 +16,9 @@ dateCreated: '2026-11-25T00:00:00.000Z'
 
 # Network and names
 
-> **ID:** GUIDE-map-network · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/network-map.md)
+> **ID:** GUIDE-map-network · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [71b3a8910a5f](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/71b3a8910a5ff1c267cb43b2b20322bb1524183b/docs/hubs/network-map.md) · `docs/hubs/network-map.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/network-map.md)
+>
+> **Related:** [Infrastructure inventory](/docs/reference/infrastructure-inventory) · [ADR-016: NetBox is the inventory and IPAM source of truth, populated from Git and read-only discovery](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f)
 
 One LAN, 192.168.0.0/24, behind pfSense (never changed by automation). `dns-01` answers the names below for the LAN;
 almost all of them point at the cluster's shared address, where Traefik picks the route and presents the

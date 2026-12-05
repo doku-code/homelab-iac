@@ -1,0 +1,39 @@
+---
+title: Platform services
+description: 'Domain: The services people use and how each is integrated.'
+published: true
+tags:
+- domain
+editor: markdown
+---
+
+# Platform services
+
+> The services people use and how each is integrated. Documents whose front matter names one of: `design-system`, `grafana`, `home-assistant`, `homepage`, `integration`, `inventory`, `ipam`, `jellyfin`, `media`, `monitoring`, `netbox`, `observability`, `service`, `service-catalog`, `services`, `smart-home`, `theme`, `vaultwarden`, `wiki`, `windmill`. [All domains](/domains)
+
+| Document | Type | Status | Summary |
+|----------|------|--------|---------|
+| [Service catalog](/docs/hubs/service-catalog) | map | current | Every service of the platform: its site, where it runs, what signs people in and where its data lives. |
+| [NetBox 4.7 REST API, chart 8.3.107 and the netbox.netbox collection](/docs/reference/external/netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll) | api-reference | current | What the NetBox deployment and reconciliation rely on: chart values, superuser and v2 tokens, filters used by the sync, nb_inventory behaviour. |
+| [DokuLab engineering program](/docs/architecture/dokulab-program) | architecture | current | Roadmap, repositories, package contracts, milestones, acceptance scenarios and the registry of actual repositories, packages, versions and consumers of the DokuLab program. |
+| [Target homelab platform architecture](/docs/architecture/platform) | architecture | current | Layers and owners of the rebuilt homelab: Proxmox cluster, k3s, Headlamp, external NVMe storage via CSI, PostgreSQL/Patroni, Phase, Argo CD, Windmill, runner; TrueNAS for backups. |
+| [ADR-005: Windmill over a versioned service catalog](/docs/decisions/adr-005-windmill-service-catalog) | decision | accepted | Each service declares a service.yaml catalog entry whose input schema drives a Windmill form; Windmill triggers versioned workflows and never replaces OpenTofu, Ansible or Forgejo. |
+| [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) | decision | accepted | New applications run on k3s (OpenTofu VMs, Ansible bootstrap, embedded etcd); Argo CD reconciles them from Forgejo; Headlamp is the Kubernetes UI; Windmill automates workflows. Supersedes ADR-006. |
+| [ADR-016: NetBox is the inventory and IPAM source of truth, populated from Git and read-only discovery](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f) | decision | accepted | NetBox on k3s holds the intended inventory and address plan; Git owns what OpenTofu defines, Proxmox is only observed, NetBox is never a bootstrap dependency. |
+| [ADR-018 — NetBox holds the physical inventory: Git says what a device is, machines report their hardware, people place it](/docs/decisions/adr-018-netbox-holds-the-physical-inventory-git-says-what-a-device-i) | decision | accepted | Device identity comes from inventory.yaml, hardware and cabling from what hosts and the switch report, placement stays with people in NetBox; diagram plugins are installed on a volume. |
+| [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) | decision | accepted | Phase, observability, Forgejo, Authentik and Vaultwarden move to one guest each on Proxmox; an edge proxy pair with a shared address fronts every name outside k3s; Traefik in k3s keeps the names of k… |
+| [Adding a service](/docs/guides/adding-a-service) | guide | current | Where a new service's deployment goes, and the service integration contract as the checklist its change and its task must meet |
+| [Charcoal Titanium](/docs/guides/charcoal-titanium-the-shared-design-system-and-each-service) | guide | current | The design tokens, the preview, what each service takes from them and how, how to change, deploy and undo a theme. |
+| [Disposable VM](/docs/guides/disposable-vm) | guide | current | How make disposable-vm-up\|down\|list\|check claim a NetBox slot, plan and guard one VM, apply, configure and verify it, and remove it again; exit codes, state, guards and recovery. |
+| [Home Assistant](/docs/guides/home-assistant-the-vm-first-sign-in-devices-backups-and-rest) | guide | current | Operate home-assistant-01: how it was built, the owner's steps, the Matter-first smart home (Govee bulbs by native Matter, Home Assistant the only controller), backups and restore |
+| [Media services on pve-infra](/docs/guides/media-stack) | guide | current | What runs where, how a request travels, how the NAS is protected, and how to operate, test, back up and restore the media services. |
+| [Plane Community Edition on k3s](/docs/guides/plane) | guide | current | Plane CE in k3s: deployment, sign-in, backups, and the program in Plane: projects, states, ownership, reconciliation, events, the worker broker, messages, promotion, recovery. |
+| [Proxmox Backup Server on TrueNAS](/docs/guides/proxmox-backup-server-on-truenas-install-configure-register) | guide | current | How the PBS VM on TrueNAS is built from the repository (VM file, unattended ISO, role pbs), its clients and their encryption keys, registered on doku-lab as a controlled operation, monitored, capacit… |
+| [Wiki.js documentation portal](/docs/guides/wiki) | guide | current | How the DokuLab documentation reaches Wiki.js from Git: the export, the portal and domain pages, provenance, removed pages, the SDK repositories, the alerts, who can read it and what to back up. |
+| [Legacy homelab inventory](/docs/investigations/legacy-inventory) | investigation | needs-review | Legacy hosts, guests, services and local Terraform states, with retired hosts, stale state and endpoint hazards; starting point for the M000 live inventory. |
+| [New Proxmox cluster inventory](/docs/investigations/new-proxmox-cluster-inventory) | investigation | current | Authoritative read-only audit of the new doku-lab cluster (pve-management, pve-core, pve-infra, new pve-lab .16): membership, hardware, NVMe, network, guests, capacity, placement. |
+| [Performance audit, baseline and Cilium adoption plan (2026-12-01)](/docs/investigations/performance-audit-baseline-and-cilium-adoption-plan-2026-12) | investigation | current | Measured audit of hosts, Proxmox, network, storage, PostgreSQL, k3s and monitoring on 2026-12-01: findings by severity, the performance baseline to compare against, and the plan to replace Flannel wi… |
+| [Wiki.js 3.4: requirements, container settings and migration from 2.x](/docs/reference/external/wiki-js-3-4-requirements-container-settings-and-migration-fr) | library-reference | current | Wiki.js 3 needs PostgreSQL 17 or 18 with ltree and pg_trgm; a 2.x wiki is not upgraded in place but exported as a package from its administration area and imported into a new 3.x instance. |
+| [Wiki.js 3.5: Git storage pull, navigation menus, guest access and the metrics endpoint](/docs/reference/external/wiki-js-3-5-git-storage-navigation-and-metrics) | library-reference | current | Wiki.js 3.5.0 from its source: a pull applies the diff since the last agreed commit (deletes, moves), dotfiles ignored, menus in the database, guests denied, metrics endpoint. |
+| [homelab-iac — project vision and overview](/docs/project-overview) | overview | current | Authoritative vision, rolling-rebuild strategy, target stack and roadmap M000-M012, current status, confirmed decisions vs pending technical choices; read first. |
+| [Infrastructure inventory](/docs/reference/infrastructure-inventory) | reference | current | Devices, cabling, networks, addresses and virtual machines of the homelab, generated from NetBox: change NetBox or services/netbox/inventory.yaml, not this page. |

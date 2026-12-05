@@ -14,7 +14,9 @@ dateCreated: '2026-11-12T00:00:00.000Z'
 
 # M000 — Infrastructure inventory and migration planning
 
-> **ID:** M000 · **Type:** milestone · **Status:** active · **Updated:** 2026-11-14 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M000-inventory-and-migration-planning.md)
+> **ID:** M000 · **Type:** milestone · **Status:** active · **Updated:** 2026-11-14 · **Source:** Homelab/homelab-iac · commit [002a65a6d044](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/002a65a6d044d9e90cb99c93606b84e11dd82acc/milestones/M000-inventory-and-migration-planning.md) · `milestones/M000-inventory-and-migration-planning.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M000-inventory-and-migration-planning.md)
+>
+> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [ADR-001: Rolling infrastructure rebuild](/docs/decisions/adr-001-rolling-infrastructure-rebuild) · [ADR-007: Archive the legacy workflow, keep live roots](/docs/decisions/adr-007-archive-legacy-workflow-keep-live-roots) · [TASK-001 — Reset repository to the agent harness and record the rebuild direction](/tasks/task-001-repository-reset-and-alignment) · [TASK-002 — Live read-only inventory of Proxmox hosts, guests and storage](/tasks/task-002-live-proxmox-inventory)
 
 > Roadmap 2026-11-14: the dependency map and migration order moved to M010, the PBS restore to M012. M000 keeps the repository reset and the live inventory, including the hosts' NVMe devices (needed by M002 and M006).
 

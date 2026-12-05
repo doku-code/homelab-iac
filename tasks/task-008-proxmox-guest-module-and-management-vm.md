@@ -14,7 +14,9 @@ dateCreated: '2026-11-12T00:00:00.000Z'
 
 # TASK-008 — Reusable OpenTofu guest module and management VM root
 
-> **ID:** TASK-008 · **Type:** task · **Status:** completed · **Updated:** 2026-11-16 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-008-proxmox-guest-module-and-management-vm.md)
+> **ID:** TASK-008 · **Type:** task · **Status:** completed · **Updated:** 2026-11-16 · **Source:** Homelab/homelab-iac · commit [2f2f2d55bada](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/2f2f2d55bada87fa8d885972ad5a03533c7cf58c/tasks/TASK-008-proxmox-guest-module-and-management-vm.md) · `tasks/TASK-008-proxmox-guest-module-and-management-vm.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-008-proxmox-guest-module-and-management-vm.md)
+>
+> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [ADR-002: pve-management as a standalone host](/docs/decisions/adr-002-pve-management-standalone-host) · [ADR-003: OpenTofu for new infrastructure](/docs/decisions/adr-003-opentofu-for-new-infrastructure) · [TASK-006 — Target repository layout, OpenTofu toolchain and management Make targets](/tasks/task-006-target-layout-and-service-contract) · [TASK-007 — Scoped Proxmox API token and SSH access for pve-management](/tasks/task-007-pve-management-access) · [TASK-010 — OpenTofu state management and backups](/tasks/task-010-state-management-and-backups)
 
 **Authorization:** OFFLINE_CODE, then LIVE_CHANGE apply with approval. A task status never authorizes a live change by itself.
 

@@ -13,7 +13,9 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # TASK-057 — doku-tofu-modules: the headless-vm OpenTofu module as a versioned Git-tagged module
 
-> **ID:** TASK-057 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-057-doku-tofu-modules-the-headless-vm-opentofu-module-as-a-versi.md)
+> **ID:** TASK-057 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-04 · **Source:** Homelab/homelab-iac · commit [9d2ad357bb91](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/9d2ad357bb9166d2de20370bae6d851b61457b4f/tasks/TASK-057-doku-tofu-modules-the-headless-vm-opentofu-module-as-a-versi.md) · `tasks/TASK-057-doku-tofu-modules-the-headless-vm-opentofu-module-as-a-versi.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-057-doku-tofu-modules-the-headless-vm-opentofu-module-as-a-versi.md)
+>
+> **Related:** [DokuLab engineering program](/docs/architecture/dokulab-program) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [TASK-049 — Forgejo program conventions: organization CI runners, branch protection, package and bot credentials](/tasks/task-049-forgejo-program-conventions-organization-ci-runners-branch-p)
 
 ## Goal
 

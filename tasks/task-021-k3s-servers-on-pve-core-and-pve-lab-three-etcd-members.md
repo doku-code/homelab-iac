@@ -16,7 +16,9 @@ dateCreated: '2026-11-18T00:00:00.000Z'
 
 # TASK-021 — k3s servers on pve-core and pve-lab: three etcd members
 
-> **ID:** TASK-021 · **Type:** task · **Status:** completed · **Updated:** 2026-11-18 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-021-k3s-servers-on-pve-core-and-pve-lab-three-etcd-members.md)
+> **ID:** TASK-021 · **Type:** task · **Status:** completed · **Updated:** 2026-11-18 · **Source:** Homelab/homelab-iac · commit [d7ecc92ab296](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/d7ecc92ab2963229cfb931f8f53749b6a0c7fe08/tasks/TASK-021-k3s-servers-on-pve-core-and-pve-lab-three-etcd-members.md) · `tasks/TASK-021-k3s-servers-on-pve-core-and-pve-lab-three-etcd-members.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-021-k3s-servers-on-pve-core-and-pve-lab-three-etcd-members.md)
+>
+> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [Current handoff and next steps](/docs/handoff) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [TASK-015 — k3s cluster on doku-lab: first server on pve-lab](/tasks/task-015-k3s-cluster-on-doku-lab-first-server-on-pve-lab)
 
 ## Goal
 

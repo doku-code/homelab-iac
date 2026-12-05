@@ -12,7 +12,7 @@ dateCreated: '2026-12-05T00:00:00.000Z'
 
 # TASK-085 — DNS: a dry run that applied; read-only plan target, unknown *_ARGS refused, one resolver at a time
 
-> **ID:** TASK-085 · **Type:** task · **Status:** completed · **Updated:** 2026-12-05 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-085-dns-a-dry-run-that-applied-read-only-plan-target-unknown-arg.md)
+> **ID:** TASK-085 · **Type:** task · **Status:** completed · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [e319bc3ad20a](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/e319bc3ad20afa85a56514aa55393f817cbb44b8/tasks/TASK-085-dns-a-dry-run-that-applied-read-only-plan-target-unknown-arg.md) · `tasks/TASK-085-dns-a-dry-run-that-applied-read-only-plan-target-unknown-arg.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-085-dns-a-dry-run-that-applied-read-only-plan-target-unknown-arg.md)
 
 ## Goal
 

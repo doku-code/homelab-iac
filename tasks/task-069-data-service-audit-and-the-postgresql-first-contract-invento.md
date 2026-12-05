@@ -13,7 +13,9 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # TASK-069 — Data-service audit and the PostgreSQL-first contract: inventory, ADR, validation of new deployments
 
-> **ID:** TASK-069 · **Type:** task · **Status:** completed · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-069-data-service-audit-and-the-postgresql-first-contract-invento.md)
+> **ID:** TASK-069 · **Type:** task · **Status:** completed · **Updated:** 2026-12-04 · **Source:** Homelab/homelab-iac · commit [40775fd9724b](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/40775fd9724b3941727fd0e2702eaa7c20372496/tasks/TASK-069-data-service-audit-and-the-postgresql-first-contract-invento.md) · `tasks/TASK-069-data-service-audit-and-the-postgresql-first-contract-invento.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-069-data-service-audit-and-the-postgresql-first-contract-invento.md)
+>
+> **Related:** [DokuLab engineering program](/docs/architecture/dokulab-program) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups)
 
 ## Goal
 

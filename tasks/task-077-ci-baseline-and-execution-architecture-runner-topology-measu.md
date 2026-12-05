@@ -13,7 +13,9 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # TASK-077 — CI baseline and execution architecture: runner topology, measured bottlenecks, pool and trust-boundary decision
 
-> **ID:** TASK-077 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-05 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-077-ci-baseline-and-execution-architecture-runner-topology-measu.md)
+> **ID:** TASK-077 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [5e76f7ee1691](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/5e76f7ee16913f0358c6c99beaca655300221223/tasks/TASK-077-ci-baseline-and-execution-architecture-runner-topology-measu.md) · `tasks/TASK-077-ci-baseline-and-execution-architecture-runner-topology-measu.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-077-ci-baseline-and-execution-architecture-runner-topology-measu.md)
+>
+> **Related:** [DokuLab engineering program](/docs/architecture/dokulab-program) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [ADR-008: Workstation bootstrap, validation-only CI](/docs/decisions/adr-008-workstation-bootstrap-ct301-validation-only)
 
 ## Goal
 

@@ -14,7 +14,9 @@ dateCreated: '2026-11-27T00:00:00.000Z'
 
 # Charcoal Titanium
 
-> **ID:** GUIDE-charcoal-titanium-the-shared-design-system-and-each-service · **Type:** guide · **Status:** current · **Updated:** 2026-11-27 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/charcoal-titanium-the-shared-design-system-and-each-service.md)
+> **ID:** GUIDE-charcoal-titanium-the-shared-design-system-and-each-service · **Type:** guide · **Status:** current · **Updated:** 2026-11-27 · **Source:** Homelab/homelab-iac · commit [0d54e28a3afb](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/0d54e28a3afb9204220ea482af100f465e5aa5bc/docs/guides/charcoal-titanium-the-shared-design-system-and-each-service.md) · `docs/guides/charcoal-titanium-the-shared-design-system-and-each-service.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/charcoal-titanium-the-shared-design-system-and-each-service.md)
+>
+> **Related:** [TASK-039 — Charcoal Titanium: one design system for the services' interfaces](/tasks/task-039-charcoal-titanium-one-design-system-for-the-services-interfa) · [TASK-027 — Homepage on k3s behind Authentik, rearranged for the doku-lab cluster, with a new widget data API](/tasks/task-027-homepage-on-k3s-behind-authentik-rearranged-for-the-doku-lab) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in)
 
 One visual identity for the services' interfaces: neutral charcoal surfaces with a slight warmth, off-white primary
 actions, fine borders, compact type, and colour only where it means something (states, data series, logos, syntax).

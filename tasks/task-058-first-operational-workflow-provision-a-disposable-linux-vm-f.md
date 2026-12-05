@@ -13,7 +13,9 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # TASK-058 — First operational workflow: provision a disposable Linux VM from one CLI
 
-> **ID:** TASK-058 · **Type:** task · **Status:** completed · **Updated:** 2026-12-05 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-058-first-operational-workflow-provision-a-disposable-linux-vm-f.md)
+> **ID:** TASK-058 · **Type:** task · **Status:** completed · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [8f1fe92ad955](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/8f1fe92ad9558778b250485cd68887a4227fbbc0/tasks/TASK-058-first-operational-workflow-provision-a-disposable-linux-vm-f.md) · `tasks/TASK-058-first-operational-workflow-provision-a-disposable-linux-vm-f.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-058-first-operational-workflow-provision-a-disposable-linux-vm-f.md)
+>
+> **Related:** [DokuLab engineering program](/docs/architecture/dokulab-program) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [TASK-050 — doku-secrets-sdk v0.1.0: the secret-store client as a package](/tasks/task-050-doku-secrets-sdk-v0-1-0-the-secret-store-client-as-a-package) · [TASK-052 — doku-netbox-sdk v0.1.0: inventory, IPAM and reconciliation as a package](/tasks/task-052-doku-netbox-sdk-v0-1-0-inventory-ipam-and-reconciliation-as) · [TASK-057 — doku-tofu-modules: the headless-vm OpenTofu module as a versioned Git-tagged module](/tasks/task-057-doku-tofu-modules-the-headless-vm-opentofu-module-as-a-versi) · [TASK-061 — doku-netbox v0.2.0: disposable leases and plan-file allocation checks](/tasks/task-061-doku-netbox-v0-2-0-disposable-leases-and-plan-file-allocatio)
 
 ## Goal
 

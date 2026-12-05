@@ -15,7 +15,9 @@ dateCreated: '2026-11-14T00:00:00.000Z'
 
 # ADR-013: Central PostgreSQL with Patroni
 
-> **ID:** ADR-013 · **Type:** decision · **Status:** accepted · **Updated:** 2026-11-17 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-013-central-postgresql-patroni.md)
+> **ID:** ADR-013 · **Type:** decision · **Status:** accepted · **Updated:** 2026-11-17 · **Source:** Homelab/homelab-iac · commit [ed3822d3246a](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/ed3822d3246a5893d97ce7dc0f5bb7cecc73509d/docs/decisions/ADR-013-central-postgresql-patroni.md) · `docs/decisions/ADR-013-central-postgresql-patroni.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-013-central-postgresql-patroni.md)
+>
+> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap) · [ADR-015: PostgreSQL runs on three Patroni VMs outside k3s](/docs/decisions/adr-015-postgresql-runs-on-three-patroni-vms-outside-k3s) · [M007 — PostgreSQL platform](/milestones/m007-postgresql-platform) · [M011 — Ceph and infrastructure expansion](/milestones/m011-ceph-and-expansion)
 
 > **Changed by [ADR-015](/docs/decisions/adr-015-postgresql-runs-on-three-patroni-vms-outside-k3s) (2026-11-17):** the
 > platform runs on three Patroni VMs **outside** k3s, not on k3s with the Zalando operator. The rest of this

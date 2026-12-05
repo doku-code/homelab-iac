@@ -13,7 +13,9 @@ dateCreated: '2026-11-12T00:00:00.000Z'
 
 # M011 — Ceph and infrastructure expansion
 
-> **ID:** M011 · **Type:** milestone · **Status:** planned · **Updated:** 2026-11-14 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M011-ceph-and-expansion.md)
+> **ID:** M011 · **Type:** milestone · **Status:** planned · **Updated:** 2026-11-14 · **Source:** Homelab/homelab-iac · commit [002a65a6d044](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/002a65a6d044d9e90cb99c93606b84e11dd82acc/milestones/M011-ceph-and-expansion.md) · `milestones/M011-ceph-and-expansion.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M011-ceph-and-expansion.md)
+>
+> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [homelab-iac — project vision and overview](/docs/project-overview) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [ADR-013: Central PostgreSQL with Patroni](/docs/decisions/adr-013-central-postgresql-patroni) · [ADR-010: New Proxmox cluster founded on pve-management](/docs/decisions/adr-010-new-proxmox-cluster-on-pve-management) · [M010 — Rolling application migration](/milestones/m010-rolling-application-migration)
 
 ## Objective
 

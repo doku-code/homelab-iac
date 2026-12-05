@@ -13,7 +13,9 @@ dateCreated: '2026-11-12T00:00:00.000Z'
 
 # M003 — Dedicated Forgejo deployment runner
 
-> **ID:** M003 · **Type:** milestone · **Status:** completed · **Updated:** 2026-11-17 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M003-deployment-runner.md)
+> **ID:** M003 · **Type:** milestone · **Status:** completed · **Updated:** 2026-11-17 · **Source:** Homelab/homelab-iac · commit [c8415e618ebf](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/c8415e618ebfe9f82a8b242cc5877f87d56963d0/milestones/M003-deployment-runner.md) · `milestones/M003-deployment-runner.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M003-deployment-runner.md)
+>
+> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [homelab-iac — project vision and overview](/docs/project-overview) · [New Proxmox cluster inventory](/docs/investigations/new-proxmox-cluster-inventory) · [ADR-014: Dedicated Forgejo deployment runner](/docs/decisions/adr-014-dedicated-forgejo-deployment-runner) · [ADR-008: Workstation bootstrap, validation-only CI](/docs/decisions/adr-008-workstation-bootstrap-ct301-validation-only) · [TASK-014 — Bootstrap deployment runner VM on pve-core](/tasks/task-014-bootstrap-deployment-runner-vm) · [M002 — New Proxmox cluster (four nodes)](/milestones/m002-proxmox-compute-capacity)
 
 ## Objective
 

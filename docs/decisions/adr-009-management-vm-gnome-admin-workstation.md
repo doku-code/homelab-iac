@@ -16,7 +16,9 @@ dateCreated: '2026-11-14T00:00:00.000Z'
 
 # ADR-009: Management VM as a GNOME admin workstation
 
-> **ID:** ADR-009 · **Type:** decision · **Status:** accepted · **Updated:** 2026-11-14 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-009-management-vm-gnome-admin-workstation.md)
+> **ID:** ADR-009 · **Type:** decision · **Status:** accepted · **Updated:** 2026-11-14 · **Source:** Homelab/homelab-iac · commit [002a65a6d044](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/002a65a6d044d9e90cb99c93606b84e11dd82acc/docs/decisions/ADR-009-management-vm-gnome-admin-workstation.md) · `docs/decisions/ADR-009-management-vm-gnome-admin-workstation.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-009-management-vm-gnome-admin-workstation.md)
+>
+> **Related:** [ADR-002: pve-management as a standalone host](/docs/decisions/adr-002-pve-management-standalone-host) · [ADR-008: Workstation bootstrap, validation-only CI](/docs/decisions/adr-008-workstation-bootstrap-ct301-validation-only) · [pve-management bootstrap — readiness and implementation plan](/docs/investigations/pve-management-bootstrap) · [TASK-008 — Reusable OpenTofu guest module and management VM root](/tasks/task-008-proxmox-guest-module-and-management-vm) · [TASK-009 — Ansible baseline for the management VM (toolchain and runner)](/tasks/task-009-management-vm-ansible-baseline) · [M001 — Management workstation](/milestones/m001-bootstrap-pve-management)
 
 ## Context
 

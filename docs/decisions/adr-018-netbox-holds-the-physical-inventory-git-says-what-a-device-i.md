@@ -15,7 +15,9 @@ dateCreated: '2026-11-21T00:00:00.000Z'
 
 # ADR-018 — NetBox holds the physical inventory: Git says what a device is, machines report their hardware, people place it
 
-> **ID:** ADR-018 · **Type:** decision · **Status:** accepted · **Updated:** 2026-11-21 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-018-netbox-holds-the-physical-inventory-git-says-what-a-device-i.md)
+> **ID:** ADR-018 · **Type:** decision · **Status:** accepted · **Updated:** 2026-11-21 · **Source:** Homelab/homelab-iac · commit [690ffe230679](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/690ffe230679d7168a0397d614528d02f7914d0e/docs/decisions/ADR-018-netbox-holds-the-physical-inventory-git-says-what-a-device-i.md) · `docs/decisions/ADR-018-netbox-holds-the-physical-inventory-git-says-what-a-device-i.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-018-netbox-holds-the-physical-inventory-git-says-what-a-device-i.md)
+>
+> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [Infrastructure inventory](/docs/reference/infrastructure-inventory) · [TASK-030 — NetBox as the full inventory: real hardware, ports, cables, guests and diagram plugins](/tasks/task-030-netbox-as-the-full-inventory-real-hardware-ports-cables-gues) · [TASK-023 — NetBox on k3s, initial inventory, reconciliation and Ansible inventory](/tasks/task-023-netbox-on-k3s-initial-inventory-reconciliation-and-ansible-i) · [M013 — NetBox inventory and IPAM](/milestones/m013-netbox-inventory-and-ipam)
 
 ## Context
 

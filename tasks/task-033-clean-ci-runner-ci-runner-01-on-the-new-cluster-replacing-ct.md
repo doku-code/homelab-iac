@@ -15,7 +15,9 @@ dateCreated: '2026-11-24T00:00:00.000Z'
 
 # TASK-033 — Clean CI runner ci-runner-01 on the new cluster, replacing CT301
 
-> **ID:** TASK-033 · **Type:** task · **Status:** completed · **Updated:** 2026-11-24 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-033-clean-ci-runner-ci-runner-01-on-the-new-cluster-replacing-ct.md)
+> **ID:** TASK-033 · **Type:** task · **Status:** completed · **Updated:** 2026-11-24 · **Source:** Homelab/homelab-iac · commit [3af44401c2b0](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/3af44401c2b0ddc35c2742b75113a7e9fa5c1239/tasks/TASK-033-clean-ci-runner-ci-runner-01-on-the-new-cluster-replacing-ct.md) · `tasks/TASK-033-clean-ci-runner-ci-runner-01-on-the-new-cluster-replacing-ct.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-033-clean-ci-runner-ci-runner-01-on-the-new-cluster-replacing-ct.md)
+>
+> **Related:** [ADR-008: Workstation bootstrap, validation-only CI](/docs/decisions/adr-008-workstation-bootstrap-ct301-validation-only) · [ADR-014: Dedicated Forgejo deployment runner](/docs/decisions/adr-014-dedicated-forgejo-deployment-runner)
 
 ## Goal
 

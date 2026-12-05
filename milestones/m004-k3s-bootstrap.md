@@ -13,7 +13,9 @@ dateCreated: '2026-11-12T00:00:00.000Z'
 
 # M004 — k3s bootstrap
 
-> **ID:** M004 · **Type:** milestone · **Status:** completed · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M004-k3s-bootstrap.md)
+> **ID:** M004 · **Type:** milestone · **Status:** completed · **Updated:** 2026-12-04 · **Source:** Homelab/homelab-iac · commit [0c6fbecd6cfc](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/0c6fbecd6cfc4b9036d54b04510f19ef9bd6694c/milestones/M004-k3s-bootstrap.md) · `milestones/M004-k3s-bootstrap.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M004-k3s-bootstrap.md)
+>
+> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [homelab-iac — project vision and overview](/docs/project-overview) · [New Proxmox cluster inventory](/docs/investigations/new-proxmox-cluster-inventory) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [TASK-015 — k3s cluster on doku-lab: first server on pve-lab](/tasks/task-015-k3s-cluster-on-doku-lab-first-server-on-pve-lab) · [TASK-021 — k3s servers on pve-core and pve-lab: three etcd members](/tasks/task-021-k3s-servers-on-pve-core-and-pve-lab-three-etcd-members) · [TASK-041 — Cilium replaces Flannel and kube-proxy on the k3s cluster, with Hubble](/tasks/task-041-cilium-replaces-flannel-and-kube-proxy-on-the-k3s-cluster-wi) · [M002 — New Proxmox cluster (four nodes)](/milestones/m002-proxmox-compute-capacity)
 
 ## Objective
 

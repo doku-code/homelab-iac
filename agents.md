@@ -8,7 +8,7 @@ editor: markdown
 
 # homelab-iac — agent instructions
 
-> [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/AGENTS.md)
+> **Source:** Homelab/homelab-iac · commit [1b8dc486cd2c](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/1b8dc486cd2caad4ed402081929b995f20da131a/AGENTS.md) · `AGENTS.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/AGENTS.md)
 
 Public Infrastructure-as-Code repository for a homelab under a **rolling rebuild**: the running
 infrastructure provisions its replacement, one service at a time. Every committed file is

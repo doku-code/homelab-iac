@@ -12,7 +12,7 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # M024 — CI/CD performance: runner pool, runtime images, caching, workflow architecture and observability
 
-> **ID:** M024 · **Type:** milestone · **Status:** active · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M024-ci-cd-performance-runner-pool-runtime-images-caching-workflo.md)
+> **ID:** M024 · **Type:** milestone · **Status:** active · **Updated:** 2026-12-04 · **Source:** Homelab/homelab-iac · commit [2d98eb62e939](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/2d98eb62e9396f6ccd7959bc3974bd33fe2d29e7/milestones/M024-ci-cd-performance-runner-pool-runtime-images-caching-workflo.md) · `milestones/M024-ci-cd-performance-runner-pool-runtime-images-caching-workflo.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M024-ci-cd-performance-runner-pool-runtime-images-caching-workflo.md)
 
 ## Objective
 

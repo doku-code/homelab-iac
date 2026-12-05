@@ -17,7 +17,9 @@ dateCreated: '2026-11-12T00:00:00.000Z'
 
 # ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap
 
-> **ID:** ADR-004 · **Type:** decision · **Status:** accepted · **Updated:** 2026-11-14 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-004-secrets-phase-runtime-sops-bootstrap.md)
+> **ID:** ADR-004 · **Type:** decision · **Status:** accepted · **Updated:** 2026-11-14 · **Source:** Homelab/homelab-iac · commit [002a65a6d044](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/002a65a6d044d9e90cb99c93606b84e11dd82acc/docs/decisions/ADR-004-secrets-phase-runtime-sops-bootstrap.md) · `docs/decisions/ADR-004-secrets-phase-runtime-sops-bootstrap.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-004-secrets-phase-runtime-sops-bootstrap.md)
+>
+> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [TASK-011 — SOPS + age bootstrap secrets](/tasks/task-011-sops-age-bootstrap-secrets) · [M001 — Management workstation](/milestones/m001-bootstrap-pve-management) · [M002 — New Proxmox cluster (four nodes)](/milestones/m002-proxmox-compute-capacity)
 
 > Placement update 2026-11-14: Phase runs on k3s ([ADR-011](/docs/decisions/adr-011-k3s-first-argocd-headlamp)), on the central PostgreSQL when officially supported ([ADR-013](/docs/decisions/adr-013-central-postgresql-patroni)) and external NVMe-backed PVCs ([ADR-012](/docs/decisions/adr-012-external-nvme-storage-truenas-backups)). Infisical stays in use until secrets migrate incrementally; the rebuild is not blocked on Phase.
 

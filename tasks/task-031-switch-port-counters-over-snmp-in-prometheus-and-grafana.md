@@ -14,7 +14,9 @@ dateCreated: '2026-11-22T00:00:00.000Z'
 
 # TASK-031 — Switch port counters over SNMP in Prometheus and Grafana
 
-> **ID:** TASK-031 · **Type:** task · **Status:** completed · **Updated:** 2026-11-22 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-031-switch-port-counters-over-snmp-in-prometheus-and-grafana.md)
+> **ID:** TASK-031 · **Type:** task · **Status:** completed · **Updated:** 2026-11-22 · **Source:** Homelab/homelab-iac · commit [9e30d895d17d](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/9e30d895d17dd85cb8555e51ea1187f750601efb/tasks/TASK-031-switch-port-counters-over-snmp-in-prometheus-and-grafana.md) · `tasks/TASK-031-switch-port-counters-over-snmp-in-prometheus-and-grafana.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-031-switch-port-counters-over-snmp-in-prometheus-and-grafana.md)
+>
+> **Related:** [Bursts of full-size frames are lost on the way into the Intel I219 hosts](/docs/issues/bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte) · [TASK-030 — NetBox as the full inventory: real hardware, ports, cables, guests and diagram plugins](/tasks/task-030-netbox-as-the-full-inventory-real-hardware-ports-cables-gues)
 
 ## Goal
 

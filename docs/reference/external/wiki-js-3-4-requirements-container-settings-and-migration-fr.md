@@ -16,7 +16,9 @@ dateCreated: '2026-11-19T00:00:00.000Z'
 
 # Wiki.js 3.4: requirements, container settings and migration from 2.x
 
-> **ID:** REF-wiki-js-3-4-requirements-container-settings-and-migration-fr · **Type:** library-reference · **Status:** current · **Updated:** 2026-11-19 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/wiki-js-3-4-requirements-container-settings-and-migration-fr.md)
+> **ID:** REF-wiki-js-3-4-requirements-container-settings-and-migration-fr · **Type:** library-reference · **Status:** current · **Updated:** 2026-11-19 · **Source:** Homelab/homelab-iac · commit [d1657d98a7d8](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/d1657d98a7d86d170498bee4bbcc07a6b249f78b/docs/reference/external/wiki-js-3-4-requirements-container-settings-and-migration-fr.md) · `docs/reference/external/wiki-js-3-4-requirements-container-settings-and-migration-fr.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/wiki-js-3-4-requirements-container-settings-and-migration-fr.md)
+>
+> **Related:** [TASK-027 — Homepage on k3s behind Authentik, rearranged for the doku-lab cluster, with a new widget data API](/tasks/task-027-homepage-on-k3s-behind-authentik-rearranged-for-the-doku-lab) · [M010 — Rolling application migration](/milestones/m010-rolling-application-migration)
 
 ## Purpose
 

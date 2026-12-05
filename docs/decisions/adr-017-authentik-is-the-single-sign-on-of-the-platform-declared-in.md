@@ -15,7 +15,9 @@ dateCreated: '2026-11-18T00:00:00.000Z'
 
 # ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency
 
-> **ID:** ADR-017 · **Type:** decision · **Status:** accepted · **Updated:** 2026-11-18 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-017-authentik-is-the-single-sign-on-of-the-platform-declared-in.md)
+> **ID:** ADR-017 · **Type:** decision · **Status:** accepted · **Updated:** 2026-11-18 · **Source:** Homelab/homelab-iac · commit [623f86071be0](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/623f86071be05697c08e1a1407ffc2e6b65ce1d2/docs/decisions/ADR-017-authentik-is-the-single-sign-on-of-the-platform-declared-in.md) · `docs/decisions/ADR-017-authentik-is-the-single-sign-on-of-the-platform-declared-in.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-017-authentik-is-the-single-sign-on-of-the-platform-declared-in.md)
+>
+> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-015: PostgreSQL runs on three Patroni VMs outside k3s](/docs/decisions/adr-015-postgresql-runs-on-three-patroni-vms-outside-k3s) · [ADR-016: NetBox is the inventory and IPAM source of truth, populated from Git and read-only discovery](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f) · [TASK-026 — Authentik on k3s and single sign-on for Argo CD, Grafana, NetBox and Windmill](/tasks/task-026-authentik-on-k3s-and-single-sign-on-for-argo-cd-grafana-netb) · [M014 — Single sign-on with Authentik](/milestones/m014-single-sign-on-with-authentik)
 
 ## Context
 

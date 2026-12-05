@@ -14,7 +14,7 @@ dateCreated: '2026-11-24T00:00:00.000Z'
 
 # TASK-032 — Vaultwarden on k3s with its vault in the shared PostgreSQL
 
-> **ID:** TASK-032 · **Type:** task · **Status:** completed · **Updated:** 2026-11-24 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-032-vaultwarden-on-k3s-with-its-vault-in-the-shared-postgresql.md)
+> **ID:** TASK-032 · **Type:** task · **Status:** completed · **Updated:** 2026-11-24 · **Source:** Homelab/homelab-iac · commit [aae90b7de5c2](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/aae90b7de5c22f6de45e2b8e4d018e1e3a741f4c/tasks/TASK-032-vaultwarden-on-k3s-with-its-vault-in-the-shared-postgresql.md) · `tasks/TASK-032-vaultwarden-on-k3s-with-its-vault-in-the-shared-postgresql.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-032-vaultwarden-on-k3s-with-its-vault-in-the-shared-postgresql.md)
 
 ## Goal
 

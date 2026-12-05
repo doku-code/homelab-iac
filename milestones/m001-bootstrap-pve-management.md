@@ -14,7 +14,9 @@ dateCreated: '2026-11-12T00:00:00.000Z'
 
 # M001 — Management workstation
 
-> **ID:** M001 · **Type:** milestone · **Status:** completed · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M001-bootstrap-pve-management.md)
+> **ID:** M001 · **Type:** milestone · **Status:** completed · **Updated:** 2026-12-04 · **Source:** Homelab/homelab-iac · commit [0c6fbecd6cfc](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/0c6fbecd6cfc4b9036d54b04510f19ef9bd6694c/milestones/M001-bootstrap-pve-management.md) · `milestones/M001-bootstrap-pve-management.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M001-bootstrap-pve-management.md)
+>
+> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [pve-management bootstrap — readiness and implementation plan](/docs/investigations/pve-management-bootstrap) · [ADR-009: Management VM as a GNOME admin workstation](/docs/decisions/adr-009-management-vm-gnome-admin-workstation) · [ADR-003: OpenTofu for new infrastructure](/docs/decisions/adr-003-opentofu-for-new-infrastructure) · [ADR-010: New Proxmox cluster founded on pve-management](/docs/decisions/adr-010-new-proxmox-cluster-on-pve-management) · [ADR-008: Workstation bootstrap, validation-only CI](/docs/decisions/adr-008-workstation-bootstrap-ct301-validation-only) · [TASK-006 — Target repository layout, OpenTofu toolchain and management Make targets](/tasks/task-006-target-layout-and-service-contract) · [TASK-007 — Scoped Proxmox API token and SSH access for pve-management](/tasks/task-007-pve-management-access) · [TASK-008 — Reusable OpenTofu guest module and management VM root](/tasks/task-008-proxmox-guest-module-and-management-vm) · [TASK-009 — Ansible baseline for the management VM (toolchain and runner)](/tasks/task-009-management-vm-ansible-baseline) · [TASK-010 — OpenTofu state management and backups](/tasks/task-010-state-management-and-backups) · [TASK-028 — Workstation VM renders on the host's graphics adapter](/tasks/task-028-workstation-vm-renders-on-the-host-s-graphics-adapter)
 
 ## Objective
 

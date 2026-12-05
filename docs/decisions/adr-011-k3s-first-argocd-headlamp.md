@@ -17,7 +17,9 @@ dateCreated: '2026-11-14T00:00:00.000Z'
 
 # ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration
 
-> **ID:** ADR-011 · **Type:** decision · **Status:** accepted · **Updated:** 2026-11-14 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-011-k3s-first-argocd-headlamp.md)
+> **ID:** ADR-011 · **Type:** decision · **Status:** accepted · **Updated:** 2026-11-14 · **Source:** Homelab/homelab-iac · commit [002a65a6d044](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/002a65a6d044d9e90cb99c93606b84e11dd82acc/docs/decisions/ADR-011-k3s-first-argocd-headlamp.md) · `docs/decisions/ADR-011-k3s-first-argocd-headlamp.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-011-k3s-first-argocd-headlamp.md)
+>
+> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [ADR-005: Windmill over a versioned service catalog](/docs/decisions/adr-005-windmill-service-catalog) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [ADR-014: Dedicated Forgejo deployment runner](/docs/decisions/adr-014-dedicated-forgejo-deployment-runner) · [M004 — k3s bootstrap](/milestones/m004-k3s-bootstrap) · [M005 — Headlamp](/milestones/m005-headlamp) · [M009 — Argo CD and Windmill](/milestones/m009-argocd-windmill)
 
 ## Context
 

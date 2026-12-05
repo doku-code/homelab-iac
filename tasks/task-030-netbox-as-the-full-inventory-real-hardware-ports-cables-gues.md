@@ -15,7 +15,9 @@ dateCreated: '2026-11-20T00:00:00.000Z'
 
 # TASK-030 — NetBox as the full inventory: real hardware, ports, cables, guests and diagram plugins
 
-> **ID:** TASK-030 · **Type:** task · **Status:** blocked · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-030-netbox-as-the-full-inventory-real-hardware-ports-cables-gues.md)
+> **ID:** TASK-030 · **Type:** task · **Status:** blocked · **Updated:** 2026-12-04 · **Source:** Homelab/homelab-iac · commit [9d2ad357bb91](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/9d2ad357bb9166d2de20370bae6d851b61457b4f/tasks/TASK-030-netbox-as-the-full-inventory-real-hardware-ports-cables-gues.md) · `tasks/TASK-030-netbox-as-the-full-inventory-real-hardware-ports-cables-gues.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-030-netbox-as-the-full-inventory-real-hardware-ports-cables-gues.md)
+>
+> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [Infrastructure inventory](/docs/reference/infrastructure-inventory) · [NetBox 4.7 REST API, chart 8.3.107 and the netbox.netbox collection](/docs/reference/external/netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll) · [ADR-018 — NetBox holds the physical inventory: Git says what a device is, machines report their hardware, people place it](/docs/decisions/adr-018-netbox-holds-the-physical-inventory-git-says-what-a-device-i) · [ADR-016: NetBox is the inventory and IPAM source of truth, populated from Git and read-only discovery](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [TASK-023 — NetBox on k3s, initial inventory, reconciliation and Ansible inventory](/tasks/task-023-netbox-on-k3s-initial-inventory-reconciliation-and-ansible-i)
 
 ## Goal
 

@@ -16,7 +16,9 @@ dateCreated: '2026-11-20T00:00:00.000Z'
 
 # TASK-028 — Workstation VM renders on the host's graphics adapter
 
-> **ID:** TASK-028 · **Type:** task · **Status:** completed · **Updated:** 2026-11-20 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-028-workstation-vm-renders-on-the-host-s-graphics-adapter.md)
+> **ID:** TASK-028 · **Type:** task · **Status:** completed · **Updated:** 2026-11-20 · **Source:** Homelab/homelab-iac · commit [d5f7cdd42e26](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/d5f7cdd42e260a74a898315432eb993a1a063085/tasks/TASK-028-workstation-vm-renders-on-the-host-s-graphics-adapter.md) · `tasks/TASK-028-workstation-vm-renders-on-the-host-s-graphics-adapter.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-028-workstation-vm-renders-on-the-host-s-graphics-adapter.md)
+>
+> **Related:** [ADR-009: Management VM as a GNOME admin workstation](/docs/decisions/adr-009-management-vm-gnome-admin-workstation)
 
 ## Goal
 

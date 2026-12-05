@@ -15,7 +15,9 @@ dateCreated: '2026-11-12T00:00:00.000Z'
 
 # TASK-003 — Service dependency, network/DNS and data/backup map
 
-> **ID:** TASK-003 · **Type:** task · **Status:** planned · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-003-service-dependency-and-data-map.md)
+> **ID:** TASK-003 · **Type:** task · **Status:** planned · **Updated:** 2026-12-04 · **Source:** Homelab/homelab-iac · commit [9d2ad357bb91](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/9d2ad357bb9166d2de20370bae6d851b61457b4f/tasks/TASK-003-service-dependency-and-data-map.md) · `tasks/TASK-003-service-dependency-and-data-map.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-003-service-dependency-and-data-map.md)
+>
+> **Related:** [Target homelab platform architecture](/docs/architecture/platform)
 
 > Roadmap 2026-11-14: moved from M000 to M010.
 

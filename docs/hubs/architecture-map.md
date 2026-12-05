@@ -14,7 +14,9 @@ dateCreated: '2026-11-25T00:00:00.000Z'
 
 # Architecture map
 
-> **ID:** GUIDE-map-architecture · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/architecture-map.md)
+> **ID:** GUIDE-map-architecture · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [f82489a5c118](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/f82489a5c118832583ec0ce958586a2b8b60d514/docs/hubs/architecture-map.md) · `docs/hubs/architecture-map.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/architecture-map.md)
+>
+> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [homelab-iac — project vision and overview](/docs/project-overview) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-003: OpenTofu for new infrastructure](/docs/decisions/adr-003-opentofu-for-new-infrastructure)
 
 Start with the [platform architecture](/docs/architecture/platform): the target, its layers and owners, the key flows
 and the constraints. The [project overview](/docs/project-overview) says why; the decisions are listed in

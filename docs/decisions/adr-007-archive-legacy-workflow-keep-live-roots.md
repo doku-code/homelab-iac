@@ -15,7 +15,9 @@ dateCreated: '2026-11-12T00:00:00.000Z'
 
 # ADR-007: Archive the legacy workflow, keep live roots
 
-> **ID:** ADR-007 · **Type:** decision · **Status:** accepted · **Updated:** 2026-11-12 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-007-archive-legacy-workflow-keep-live-roots.md)
+> **ID:** ADR-007 · **Type:** decision · **Status:** accepted · **Updated:** 2026-11-12 · **Source:** Homelab/homelab-iac · commit [26966227a1bd](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/26966227a1bd65a1aa868d1ae66f3abcc91520ab/docs/decisions/ADR-007-archive-legacy-workflow-keep-live-roots.md) · `docs/decisions/ADR-007-archive-legacy-workflow-keep-live-roots.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-007-archive-legacy-workflow-keep-live-roots.md)
+>
+> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [Legacy homelab inventory](/docs/investigations/legacy-inventory) · [TASK-001 — Reset repository to the agent harness and record the rebuild direction](/tasks/task-001-repository-reset-and-alignment) · [M000 — Infrastructure inventory and migration planning](/milestones/m000-inventory-and-migration-planning)
 
 ## Context
 

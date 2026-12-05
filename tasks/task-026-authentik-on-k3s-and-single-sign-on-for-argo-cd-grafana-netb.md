@@ -18,7 +18,9 @@ dateCreated: '2026-11-18T00:00:00.000Z'
 
 # TASK-026 — Authentik on k3s and single sign-on for Argo CD, Grafana, NetBox and Windmill
 
-> **ID:** TASK-026 · **Type:** task · **Status:** completed · **Updated:** 2026-11-18 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-026-authentik-on-k3s-and-single-sign-on-for-argo-cd-grafana-netb.md)
+> **ID:** TASK-026 · **Type:** task · **Status:** completed · **Updated:** 2026-11-18 · **Source:** Homelab/homelab-iac · commit [623f86071be0](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/623f86071be05697c08e1a1407ffc2e6b65ce1d2/tasks/TASK-026-authentik-on-k3s-and-single-sign-on-for-argo-cd-grafana-netb.md) · `tasks/TASK-026-authentik-on-k3s-and-single-sign-on-for-argo-cd-grafana-netb.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-026-authentik-on-k3s-and-single-sign-on-for-argo-cd-grafana-netb.md)
+>
+> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-015: PostgreSQL runs on three Patroni VMs outside k3s](/docs/decisions/adr-015-postgresql-runs-on-three-patroni-vms-outside-k3s) · [TASK-024 — Argo CD on k3s and every service of the cluster under it](/tasks/task-024-argo-cd-on-k3s-and-netbox-as-its-first-application) · [TASK-018 — PostgreSQL platform: three Patroni VMs outside k3s with a virtual IP](/tasks/task-018-postgresql-platform-three-patroni-vms-outside-k3s-with-a-vir)
 
 ## Goal
 

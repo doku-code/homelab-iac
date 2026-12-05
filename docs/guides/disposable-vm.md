@@ -16,7 +16,9 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # Disposable VM
 
-> **ID:** GUIDE-disposable-vm · **Type:** guide · **Status:** current · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/disposable-vm.md)
+> **ID:** GUIDE-disposable-vm · **Type:** guide · **Status:** current · **Updated:** 2026-12-04 · **Source:** Homelab/homelab-iac · commit [e4fe141b15ad](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/e4fe141b15ad00fdfef32da022e0b919915349e0/docs/guides/disposable-vm.md) · `docs/guides/disposable-vm.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/disposable-vm.md)
+>
+> **Related:** [TASK-058 — First operational workflow: provision a disposable Linux VM from one CLI](/tasks/task-058-first-operational-workflow-provision-a-disposable-linux-vm-f) · [TASK-061 — doku-netbox v0.2.0: disposable leases and plan-file allocation checks](/tasks/task-061-doku-netbox-v0-2-0-disposable-leases-and-plan-file-allocatio) · [ADR-005: Windmill over a versioned service catalog](/docs/decisions/adr-005-windmill-service-catalog) · [ADR-008: Workstation bootstrap, validation-only CI](/docs/decisions/adr-008-workstation-bootstrap-ct301-validation-only) · [ADR-016: NetBox is the inventory and IPAM source of truth, populated from Git and read-only discovery](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv)
 
 The first operational workflow of the program (TASK-058): a person or an agent at the operator workstation gets
 a Debian 13 VM on `pve-lab` that is configured, monitored and verified, in one command, and removes it with
@@ -147,7 +149,7 @@ It never touches a VM the guards do not identify as its own.
   `.venv/bin/ansible-playbook`, then `PATH`).
 - `services/netbox/doku-netbox.yaml`: the doku-netbox configuration (generated, no secrets): lease pool, `max_ttl`,
   and what the reconciliation reads.
-- `terraform/stacks/disposable-vm/`: the root, over `headless-vm-disposable` of doku-tofu-modules v1.1.0 (the lease
+- `terraform/stacks/disposable-vm/`: the root, over `headless-vm-disposable` of doku-tofu-modules v1.2.0 (the lease
   id goes into the VM description through the module's `description` input), with its mocked `tofu test` suite;
   inputs, plan shape and outputs in its README.
 - `ansible/playbooks/configure-disposable-vm.yml`: the configuration.

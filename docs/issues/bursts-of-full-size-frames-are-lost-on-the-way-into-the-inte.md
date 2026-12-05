@@ -15,7 +15,7 @@ dateCreated: '2026-11-21T00:00:00.000Z'
 
 # Bursts of full-size frames are lost on the way into the Intel I219 hosts
 
-> **ID:** ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte · **Type:** known-issue · **Status:** open · **Updated:** 2026-12-02 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/issues/bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte.md)
+> **ID:** ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte · **Type:** known-issue · **Status:** open · **Updated:** 2026-12-02 · **Source:** Homelab/homelab-iac · commit [e118cd1c8f07](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/e118cd1c8f07483ab4728445e890571ae9a795de/docs/issues/bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte.md) · `docs/issues/bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/issues/bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte.md)
 
 ## Description
 

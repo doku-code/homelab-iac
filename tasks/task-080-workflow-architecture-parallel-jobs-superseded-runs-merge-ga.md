@@ -13,7 +13,9 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # TASK-080 — Workflow architecture: parallel jobs, superseded runs, merge-gate evidence reuse, reusable conventions for repositories
 
-> **ID:** TASK-080 · **Type:** task · **Status:** planned · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-080-workflow-architecture-parallel-jobs-superseded-runs-merge-ga.md)
+> **ID:** TASK-080 · **Type:** task · **Status:** planned · **Updated:** 2026-12-04 · **Source:** Homelab/homelab-iac · commit [2d98eb62e939](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/2d98eb62e9396f6ccd7959bc3974bd33fe2d29e7/tasks/TASK-080-workflow-architecture-parallel-jobs-superseded-runs-merge-ga.md) · `tasks/TASK-080-workflow-architecture-parallel-jobs-superseded-runs-merge-ga.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-080-workflow-architecture-parallel-jobs-superseded-runs-merge-ga.md)
+>
+> **Related:** [DokuLab engineering program](/docs/architecture/dokulab-program) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [ADR-008: Workstation bootstrap, validation-only CI](/docs/decisions/adr-008-workstation-bootstrap-ct301-validation-only) · [TASK-078 — General-purpose runner pool: ci-runner-02 on pve-lab through IaC, shared label, tuned capacity on ci-runner-01](/tasks/task-078-general-purpose-runner-pool-ci-runner-02-on-pve-lab-through) · [TASK-079 — CI runtime images and caching: prebuilt, digest-pinned tools instead of per-run installation](/tasks/task-079-ci-runtime-images-and-caching-prebuilt-digest-pinned-tools-i)
 
 ## Goal
 

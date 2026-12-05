@@ -13,7 +13,9 @@ dateCreated: '2026-11-12T00:00:00.000Z'
 
 # M002 — New Proxmox cluster (four nodes)
 
-> **ID:** M002 · **Type:** milestone · **Status:** completed · **Updated:** 2026-11-16 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M002-proxmox-compute-capacity.md)
+> **ID:** M002 · **Type:** milestone · **Status:** completed · **Updated:** 2026-11-16 · **Source:** Homelab/homelab-iac · commit [2f2f2d55bada](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/2f2f2d55bada87fa8d885972ad5a03533c7cf58c/milestones/M002-proxmox-compute-capacity.md) · `milestones/M002-proxmox-compute-capacity.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M002-proxmox-compute-capacity.md)
+>
+> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [homelab-iac — project vision and overview](/docs/project-overview) · [New Proxmox cluster inventory](/docs/investigations/new-proxmox-cluster-inventory) · [ADR-010: New Proxmox cluster founded on pve-management](/docs/decisions/adr-010-new-proxmox-cluster-on-pve-management) · [ADR-001: Rolling infrastructure rebuild](/docs/decisions/adr-001-rolling-infrastructure-rebuild) · [TASK-013 — Reinstall pve-core and form the new Proxmox cluster](/tasks/task-013-reinstall-pve-core-and-form-cluster) · [M001 — Management workstation](/milestones/m001-bootstrap-pve-management)
 
 ## Objective
 

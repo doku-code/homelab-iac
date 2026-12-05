@@ -16,7 +16,9 @@ dateCreated: '2026-11-16T00:00:00.000Z'
 
 # New Proxmox cluster inventory
 
-> **ID:** INV-new-proxmox-cluster-inventory · **Type:** investigation · **Status:** current · **Updated:** 2026-11-17 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/investigations/new-proxmox-cluster-inventory.md)
+> **ID:** INV-new-proxmox-cluster-inventory · **Type:** investigation · **Status:** current · **Updated:** 2026-11-17 · **Source:** Homelab/homelab-iac · commit [509f01975188](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/509f019751886705cebf2718f8fc97d885c03359/docs/investigations/new-proxmox-cluster-inventory.md) · `docs/investigations/new-proxmox-cluster-inventory.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/investigations/new-proxmox-cluster-inventory.md)
+>
+> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [homelab-iac — project vision and overview](/docs/project-overview) · [Current handoff and next steps](/docs/handoff) · [ADR-010: New Proxmox cluster founded on pve-management](/docs/decisions/adr-010-new-proxmox-cluster-on-pve-management) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [Legacy homelab inventory](/docs/investigations/legacy-inventory) · [M002 — New Proxmox cluster (four nodes)](/milestones/m002-proxmox-compute-capacity) · [M003 — Dedicated Forgejo deployment runner](/milestones/m003-deployment-runner) · [M004 — k3s bootstrap](/milestones/m004-k3s-bootstrap) · [M006 — External NVMe-backed storage](/milestones/m006-external-nvme-storage) · [M011 — Ceph and infrastructure expansion](/milestones/m011-ceph-and-expansion) · [TASK-013 — Reinstall pve-core and form the new Proxmox cluster](/tasks/task-013-reinstall-pve-core-and-form-cluster)
 
 Authoritative inventory of the **new** Proxmox environment. The old, independent environment is in
 [INV-legacy-inventory](/docs/investigations/legacy-inventory). Update this page when hardware or membership changes.

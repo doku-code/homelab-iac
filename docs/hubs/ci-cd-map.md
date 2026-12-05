@@ -15,11 +15,17 @@ dateCreated: '2026-11-25T00:00:00.000Z'
 
 # CI/CD map
 
-> **ID:** GUIDE-map-ci-cd · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/ci-cd-map.md)
+> **ID:** GUIDE-map-ci-cd · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [508e256391bf](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/508e256391bfbe48fd5bd15f1f69fb0225e6b6e3/docs/hubs/ci-cd-map.md) · `docs/hubs/ci-cd-map.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/ci-cd-map.md)
+>
+> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [ADR-008: Workstation bootstrap, validation-only CI](/docs/decisions/adr-008-workstation-bootstrap-ct301-validation-only) · [ADR-014: Dedicated Forgejo deployment runner](/docs/decisions/adr-014-dedicated-forgejo-deployment-runner)
 
-Two runners, separated by trust: `ci-runner-01` (label `homelab-iac`) validates and holds no infrastructure
-credential; `deploy-runner-01` (label `homelab-deploy`) runs the gated deployments. No workflow on these runners is
-started by a pull request.
+Runners, separated by trust ([ADR-025](/docs/decisions/adr-025-ci-execution-architecture-one-validation-label-on-a-general),
+[guide](/docs/guides/ci-runners)): the pool runner `ci-runner-02` takes every registration a fork pull request can
+reach (homelab-iac and the organizations; label `validation`, and the older labels such as `homelab-iac`), with no
+infrastructure credential and no host path; the trusted `ci-runner-01` serves the private repositories, and its
+second process (label `homelab-publish`, this repository only, off unless the lead starts it for a dispatch) is the
+one place a job may mount the socket; `deploy-runner-01` (label `homelab-deploy`) runs the gated deployments. No
+workflow of this repository is started by a pull request.
 
 ## Workflows
 
@@ -29,7 +35,7 @@ started by a pull request.
 | [Deploy](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/.forgejo/workflows/deploy.yml) | workflow_dispatch | `homelab-deploy` | `DEPLOY_RUNNER_APPROVED` | deploy |
 | [Documentation validation](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/.forgejo/workflows/harness-docs-validate.yml) | push to main, workflow_dispatch | `homelab-iac` | `CI_QUALITY_APPROVED` | check |
 | [Wiki publication](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/.forgejo/workflows/harness-wiki-publish.yml) | push to main, workflow_dispatch | `homelab-iac` | `CI_QUALITY_APPROVED` | publish |
-| [Publish CI base image](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/.forgejo/workflows/publish-ci-base.yml) | workflow_dispatch | `homelab-iac` |  | publish |
+| [Publish CI base image](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/.forgejo/workflows/publish-ci-base.yml) | workflow_dispatch | `homelab-publish` |  | publish |
 | [Validate](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/.forgejo/workflows/validate.yml) | push to main, workflow_dispatch | `homelab-iac` | `CI_QUALITY_APPROVED` | validate |
 <!-- map:workflows:end -->
 
@@ -51,7 +57,7 @@ The verification commands of [`harness.yaml`](https://git.doku-lab.net/Homelab/h
 | `k3s-cluster-check` | OpenTofu root k3s (fmt, validate, mocked tofu test), configure-k3s syntax, host-key script, role/template/kubeconfig/Make guard tests; offline |
 | `storage-check` | OpenTofu root storage (fmt, validate, mocked tofu test), playbook syntax, NFS role/StorageClass/Make guard tests; offline |
 | `postgresql-check` | OpenTofu root postgresql (fmt, validate, mocked tofu test), playbook syntax, Patroni role/access/Make guard tests; offline |
-| `ci-runner-check` | OpenTofu root ci-runner (fmt, validate, mocked tofu test), playbook syntax, runner configuration and Make guard tests; offline |
+| `ci-runner-check` | OpenTofu roots ci-runner and ci-runner-pool (fmt, validate, mocked tofu test; the pool root fetches doku-tofu-modules v1.1.0), playbook syntax, rendered runner pool configuration, clean-up script, Homepage card and Make guard tests; offline |
 | `dns-check` | OpenTofu root dns (fmt, validate, mocked tofu test), playbook syntax, AdGuard Home role/configuration/Make guard tests; offline |
 | `truenas-check` |  |
 | `theme-check` | The NAS's apps as files, placeholders for secrets, gated apply; offline |
@@ -59,6 +65,7 @@ The verification commands of [`harness.yaml`](https://git.doku-lab.net/Homelab/h
 | `vaultwarden-check` | OpenTofu root vaultwarden (fmt, validate, mocked tofu test), playbook syntax, the service's unit, firewall, edge route and Make guard tests; offline |
 | `media-check` | OpenTofu root media (fmt, validate, mocked tofu test), playbook syntax, Compose project, NAS protection, firewall, routes and Make guard tests; offline |
 | `home-assistant-check` | Home Assistant OS root, pinned image, guest network script and Make guards; offline |
+| `pve-media-check` | Shared installation media roots pve-media-storage and pve-media and module media-datastore (fmt, validate, mocked tofu test), plan policy, the definition's decisions, haos-image.sh refusals, media audit against fake API answers; offline |
 | `phase-check` | OpenTofu root phase (fmt, validate, mocked tofu test), its playbook, the Compose project, the edge route and Make guards, and scripts/secrets.py with fake stores (workstation only; needs age) |
 | `observability-check` | Renders the four pinned observability charts, checks allow-lists against dashboard and alert queries, routes and agent templates (workstation only; needs helm and the chart downloads) |
 | `ingress-check` | Renders the pinned cert-manager chart and checks issuer, wildcard certificate, Traefik store and the routes carried over from the legacy Caddy (workstation only; needs helm and the chart download) |

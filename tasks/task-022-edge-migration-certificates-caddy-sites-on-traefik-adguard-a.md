@@ -18,7 +18,9 @@ dateCreated: '2026-11-18T00:00:00.000Z'
 
 # TASK-022 — Edge migration: certificates, Caddy sites on Traefik, AdGuard as code
 
-> **ID:** TASK-022 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-022-edge-migration-certificates-caddy-sites-on-traefik-adguard-a.md)
+> **ID:** TASK-022 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-04 · **Source:** Homelab/homelab-iac · commit [9f23fdf0862a](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/9f23fdf0862a380fd5bd2e94ada5d9f3a0343f5e/tasks/TASK-022-edge-migration-certificates-caddy-sites-on-traefik-adguard-a.md) · `tasks/TASK-022-edge-migration-certificates-caddy-sites-on-traefik-adguard-a.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-022-edge-migration-certificates-caddy-sites-on-traefik-adguard-a.md)
+>
+> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [Current handoff and next steps](/docs/handoff) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [TASK-021 — k3s servers on pve-core and pve-lab: three etcd members](/tasks/task-021-k3s-servers-on-pve-core-and-pve-lab-three-etcd-members)
 
 ## Goal
 

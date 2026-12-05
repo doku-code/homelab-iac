@@ -11,10 +11,6 @@ editor: markdown
 
 > Generated from the repository: [docs/reference/](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/)
 
-## Sections
-
-- [External references](/docs/reference/external)
-
 ## Documents
 
 | Document | Status | Summary |

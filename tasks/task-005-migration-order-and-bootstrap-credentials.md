@@ -14,7 +14,9 @@ dateCreated: '2026-11-12T00:00:00.000Z'
 
 # TASK-005 — Migration order and bootstrap credential requirements
 
-> **ID:** TASK-005 · **Type:** task · **Status:** planned · **Updated:** 2026-11-14 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-005-migration-order-and-bootstrap-credentials.md)
+> **ID:** TASK-005 · **Type:** task · **Status:** planned · **Updated:** 2026-11-14 · **Source:** Homelab/homelab-iac · commit [002a65a6d044](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/002a65a6d044d9e90cb99c93606b84e11dd82acc/tasks/TASK-005-migration-order-and-bootstrap-credentials.md) · `tasks/TASK-005-migration-order-and-bootstrap-credentials.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-005-migration-order-and-bootstrap-credentials.md)
+>
+> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [ADR-001: Rolling infrastructure rebuild](/docs/decisions/adr-001-rolling-infrastructure-rebuild) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap) · [TASK-002 — Live read-only inventory of Proxmox hosts, guests and storage](/tasks/task-002-live-proxmox-inventory) · [TASK-003 — Service dependency, network/DNS and data/backup map](/tasks/task-003-service-dependency-and-data-map) · [TASK-004 — Representative PBS restore test](/tasks/task-004-pbs-representative-restore)
 
 > Roadmap 2026-11-14: moved from M000 to M010.
 

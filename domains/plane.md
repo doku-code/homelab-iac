@@ -1,0 +1,24 @@
+---
+title: Plane and orchestration
+description: 'Domain: Work tracking and how the agents of the program are coordinated.'
+published: true
+tags:
+- domain
+editor: markdown
+---
+
+# Plane and orchestration
+
+> Work tracking and how the agents of the program are coordinated. Documents whose front matter names one of: `agents`, `background-sessions`, `backlog`, `brief-template`, `claude-code`, `delegation`, `intake`, `orchestration`, `plane`, `program`, `program-sync`, `project-management`, `reconciliation`, `roadmap`, `session-recovery`, `subagents`, `worker-broker`, `worker-rules`, `worktrees`. [All domains](/domains)
+
+| Document | Type | Status | Summary |
+|----------|------|--------|---------|
+| [Development history](/docs/hubs/development-history) | map | current | Milestones, the tasks under each and what is open now. |
+| [DokuLab engineering program](/docs/architecture/dokulab-program) | architecture | current | Roadmap, repositories, package contracts, milestones, acceptance scenarios and the registry of actual repositories, packages, versions and consumers of the DokuLab program. |
+| [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) | decision | accepted | The lead session runs the DokuLab program under a standing authorization with a short operator decision list; SDKs in doku-automation, platform in doku-platform; homelab-iac stays the consumer. |
+| [ADR-022 — Plane owns the work state of program tasks; Git keeps their definition (proposal)](/docs/decisions/adr-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d) | decision | proposed | Proposal: Plane owns the work state of program tasks under a guard; tasks/ keeps definition and evidence; work may start in Plane and be promoted; workers act only through the lead's broker. |
+| [Engineering orchestration](/docs/guides/engineering-orchestration) | guide | current | How the lead Claude Code session delegates, isolates and tracks work across repositories, how many agents run at once, what a worker may touch, and how a resumed session reconciles state. |
+| [Plane Community Edition on k3s](/docs/guides/plane) | guide | current | Plane CE in k3s: deployment, sign-in, backups, and the program in Plane: projects, states, ownership, reconciliation, events, the worker broker, messages, promotion, recovery. |
+| [Worker rules: how a delegated worker discovers work, reports and acknowledges](/docs/guides/agent-worker-rules) | guide | current | The working rules every worker brief includes: no credentials, plane-task.py mine and report through the broker, inbox and ack, discoveries never pull a worker off its assignment. |
+| [Plane 1.5.1 on an external S3 store, and Garage v2.6.0's S3 API](/docs/reference/external/plane-1-5-1-external-s3-and-garage-s3-api) | library-reference | current | Which values and variables of plane-ce 1.9.2 and Plane 1.5.1 select an external S3 store, how uploads and downloads reach the browser, and what Garage v2.6.0 supports of what Plane uses |
+| [homelab-iac — project vision and overview](/docs/project-overview) | overview | current | Authoritative vision, rolling-rebuild strategy, target stack and roadmap M000-M012, current status, confirmed decisions vs pending technical choices; read first. |

@@ -15,7 +15,9 @@ dateCreated: '2026-11-25T00:00:00.000Z'
 
 # Development history
 
-> **ID:** GUIDE-map-history · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/development-history.md)
+> **ID:** GUIDE-map-history · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [5516013fd3bf](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/5516013fd3bf9ceee166cc9e7123c7c5c04548cd/docs/hubs/development-history.md) · `docs/hubs/development-history.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/development-history.md)
+>
+> **Related:** [homelab-iac — project vision and overview](/docs/project-overview) · [Current handoff and next steps](/docs/handoff)
 
 Git is the history; milestones and tasks record why and with what evidence. Progress bars:
 [dashboard](/docs/dashboard). The order of the milestones as a picture: [dependency map](/docs/hubs/dependency-map).
@@ -59,8 +61,8 @@ Git is the history; milestones and tasks record why and with what evidence. Prog
 | TASK-064 | [Enforced pre-merge validation of homelab-iac merge candidates](/tasks/task-064-enforced-pre-merge-validation-of-homelab-iac-merge-candidate) | in-progress | M016 | 2026-12-05 |
 | TASK-066 | [Proxmox Backup Server on TrueNAS through IaC: datastore, retention, verification, Proxmox registration, restore test](/tasks/task-066-proxmox-backup-server-on-truenas-through-iac-datastore-reten) | in-progress | M023 | 2026-12-05 |
 | TASK-067 | [Shared Proxmox installation media on TrueNAS NFS: storage on every node, audit and consolidation, consumers](/tasks/task-067-shared-proxmox-installation-media-on-truenas-nfs-storage-on) | in-progress | M023 | 2026-12-05 |
-| TASK-070 | [Backup and recovery integration: PostgreSQL, Plane, Forgejo, Phase, Authentik, Vaultwarden, NetBox, state](/tasks/task-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha) | planned | M023 | 2026-12-04 |
-| TASK-071 | [Object-storage consolidation: Plane's bundled MinIO and other S3 consumers move to Garage](/tasks/task-071-object-storage-consolidation-plane-s-bundled-minio-and-other) | planned | M023 | 2026-12-04 |
+| TASK-070 | [Backup and recovery integration: PostgreSQL, Plane, Forgejo, Phase, Authentik, Vaultwarden, NetBox, state](/tasks/task-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha) | planned | M023 | 2026-12-05 |
+| TASK-071 | [Object-storage consolidation: Plane's bundled MinIO and other S3 consumers move to Garage](/tasks/task-071-object-storage-consolidation-plane-s-bundled-minio-and-other) | in-progress | M023 | 2026-12-04 |
 | TASK-072 | [Central Valkey for k3s applications: NetBox and Plane leave their own instances](/tasks/task-072-central-valkey-for-k3s-applications-netbox-and-plane-leave-t) | planned | M023 | 2026-12-04 |
 | TASK-073 | [Forgejo's database moves from the TrueNAS app's bundled PostgreSQL to the shared cluster](/tasks/task-073-forgejo-s-database-moves-from-the-truenas-app-s-bundled-post) | planned | M023 | 2026-12-04 |
 | TASK-074 | [Nextcloud's database moves from the TrueNAS app's bundled PostgreSQL to the shared cluster](/tasks/task-074-nextcloud-s-database-moves-from-the-truenas-app-s-bundled-po) | planned | M023 | 2026-12-04 |
@@ -75,8 +77,9 @@ Git is the history; milestones and tasks record why and with what evidence. Prog
 | TASK-083 | [Disposable VM: provisioning waits 15 minutes for a guest agent that Ansible installs later](/tasks/task-083-disposable-vm-provisioning-waits-15-minutes-for-a-guest-agen) | in-progress | M019 | 2026-12-05 |
 | TASK-084 | [Windmill form for the disposable VM workflow (same versioned entry point)](/tasks/task-084-windmill-form-for-the-disposable-vm-workflow-same-versioned) | planned | M019 | 2026-12-05 |
 | TASK-086 | [Serial console getty restart loop on the Debian cloud-image VMs](/tasks/task-086-serial-console-getty-restart-loop-on-the-debian-cloud-image) | planned | M019 | 2026-12-05 |
-| TASK-087 | [Self-contained Plane work items and the documentation ownership model (Plane, Git and Forgejo, Wiki.js)](/tasks/task-087-self-contained-plane-work-items-and-the-documentation-owners) | planned | M017 | 2026-12-05 |
-| TASK-088 | [Wiki.js as the DokuLab documentation portal: domain navigation, provenance, several repositories, publication checks](/tasks/task-088-wiki-js-as-the-dokulab-documentation-portal-domain-navigatio) | planned | M017 | 2026-12-05 |
+| TASK-087 | [Self-contained Plane work items and the documentation ownership model (Plane, Git and Forgejo, Wiki.js)](/tasks/task-087-self-contained-plane-work-items-and-the-documentation-owners) | in-progress | M017 | 2026-12-05 |
+| TASK-088 | [Wiki.js as the DokuLab documentation portal: domain navigation, provenance, several repositories, publication checks](/tasks/task-088-wiki-js-as-the-dokulab-documentation-portal-domain-navigatio) | in-progress | M017 | 2026-12-05 |
+| TASK-089 | [doku-plane: description write policy (overwrite or unless-edited) and tables and task lists in the editor's form](/tasks/task-089-doku-plane-description-write-policy-overwrite-or-unless-edit) | planned | M018 | 2026-12-05 |
 <!-- map:tasks:end -->
 
 ## Milestones
@@ -107,6 +110,6 @@ Git is the history; milestones and tasks record why and with what evidence. Prog
 | M020 | [Independent sandbox consumer](/milestones/m020-independent-sandbox-consumer) | planned | M016 | [TASK-059](/tasks/task-059-independent-sandbox-consumer-repository-using-only-published) (planned) |
 | M021 | [Incremental homelab adoption of the SDKs](/milestones/m021-incremental-homelab-adoption-of-the-sdks) | planned | M016 | [TASK-051](/tasks/task-051-homelab-iac-adopts-doku-secrets-scripts-secrets-py-becomes-a) (completed), [TASK-053](/tasks/task-053-homelab-iac-adopts-doku-netbox-netbox-sync-and-the-autosync) (in-progress) |
 | M022 | [Advanced infrastructure engineering](/milestones/m022-advanced-infrastructure-engineering) | planned | M016 |  |
-| M023 | [P0 storage: backup-pool, Proxmox Backup Server, shared installation media, Garage and centralized data services](/milestones/m023-p0-storage-backup-pool-proxmox-backup-server-shared-installa) | active |  | [TASK-065](/tasks/task-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas) (completed), [TASK-066](/tasks/task-066-proxmox-backup-server-on-truenas-through-iac-datastore-reten) (in-progress), [TASK-067](/tasks/task-067-shared-proxmox-installation-media-on-truenas-nfs-storage-on) (in-progress), [TASK-068](/tasks/task-068-garage-on-truenas-s3-doku-lab-net-scoped-buckets-and-keys-co) (completed), [TASK-069](/tasks/task-069-data-service-audit-and-the-postgresql-first-contract-invento) (completed), [TASK-070](/tasks/task-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha) (planned), [TASK-071](/tasks/task-071-object-storage-consolidation-plane-s-bundled-minio-and-other) (planned) |
+| M023 | [P0 storage: backup-pool, Proxmox Backup Server, shared installation media, Garage and centralized data services](/milestones/m023-p0-storage-backup-pool-proxmox-backup-server-shared-installa) | active |  | [TASK-065](/tasks/task-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas) (completed), [TASK-066](/tasks/task-066-proxmox-backup-server-on-truenas-through-iac-datastore-reten) (in-progress), [TASK-067](/tasks/task-067-shared-proxmox-installation-media-on-truenas-nfs-storage-on) (in-progress), [TASK-068](/tasks/task-068-garage-on-truenas-s3-doku-lab-net-scoped-buckets-and-keys-co) (completed), [TASK-069](/tasks/task-069-data-service-audit-and-the-postgresql-first-contract-invento) (completed), [TASK-070](/tasks/task-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha) (planned), [TASK-071](/tasks/task-071-object-storage-consolidation-plane-s-bundled-minio-and-other) (in-progress) |
 | M024 | [CI/CD performance: runner pool, runtime images, caching, workflow architecture and observability](/milestones/m024-ci-cd-performance-runner-pool-runtime-images-caching-workflo) | active |  |  |
 <!-- map:milestones:end -->

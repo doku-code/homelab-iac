@@ -13,7 +13,9 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # TASK-049 — Forgejo program conventions: organization CI runners, branch protection, package and bot credentials
 
-> **ID:** TASK-049 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-049-forgejo-program-conventions-organization-ci-runners-branch-p.md)
+> **ID:** TASK-049 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-04 · **Source:** Homelab/homelab-iac · commit [63e240672d8d](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/63e240672d8d2c7492ef4472dd56da3304288518/tasks/TASK-049-forgejo-program-conventions-organization-ci-runners-branch-p.md) · `tasks/TASK-049-forgejo-program-conventions-organization-ci-runners-branch-p.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-049-forgejo-program-conventions-organization-ci-runners-branch-p.md)
+>
+> **Related:** [DokuLab engineering program](/docs/architecture/dokulab-program) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv)
 
 ## Goal
 

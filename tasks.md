@@ -1,15 +1,17 @@
 ---
-title: Tasks
-description: 'Tasks: index of tasks/ in the homelab-iac repository'
+title: Tasks (historical record)
+description: 'Tasks (historical record): index of tasks/ in the homelab-iac repository'
 published: true
 tags:
 - index
 editor: markdown
 ---
 
-# Tasks
+# Tasks (historical record)
 
 > Generated from the repository: [tasks/](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/)
+
+The Git record of each program task: goal, scope, evidence and completion. Their work state (status, assignment, progress) is owned by Plane (ADR-022, TASK-087); this list is kept as the record and, like every page of this wiki, is read-only: change the repository.
 
 ## Documents
 
@@ -85,7 +87,7 @@ editor: markdown
 | [TASK-068 — Garage on TrueNAS: s3.doku-lab.net, scoped buckets and keys, compatibility and negative-access tests](/tasks/task-068-garage-on-truenas-s3-doku-lab-net-scoped-buckets-and-keys-co) | completed | Garage from the TrueNAS catalog as code, data and metadata on backup-pool datasets, TLS endpoint s3.doku-lab.net, one bucket and key per consumer, proven by S3 and negative-access tests. |
 | [TASK-069 — Data-service audit and the PostgreSQL-first contract: inventory, ADR, validation of new deployments](/tasks/task-069-data-service-audit-and-the-postgresql-first-contract-invento) | completed | Every database, cache, broker and object store in the homelab inventoried; a PostgreSQL-first, centralized data-service ADR; a test that refuses unapproved bundled data services. |
 | [TASK-070 — Backup and recovery integration: PostgreSQL, Plane, Forgejo, Phase, Authentik, Vaultwarden, NetBox, state](/tasks/task-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha) | planned | Native, application-consistent backups of the critical services into Garage or PBS, each with a verified restore, an independent recovery path for keys, and the shared failure domain documented. |
-| [TASK-071 — Object-storage consolidation: Plane's bundled MinIO and other S3 consumers move to Garage](/tasks/task-071-object-storage-consolidation-plane-s-bundled-minio-and-other) | planned | Per consumer: compatibility, backup, bucket and key, migration, integrity check, configuration, functional check, rollback; old storage retired only after verification. |
+| [TASK-071 — Object-storage consolidation: Plane's bundled MinIO and other S3 consumers move to Garage](/tasks/task-071-object-storage-consolidation-plane-s-bundled-minio-and-other) | in-progress | Per consumer: compatibility, backup, bucket and key, migration, integrity check, configuration, functional check, rollback; old storage retired only after verification. |
 | [TASK-072 — Central Valkey for k3s applications: NetBox and Plane leave their own instances](/tasks/task-072-central-valkey-for-k3s-applications-netbox-and-plane-leave-t) | planned | One Valkey in k3s with an ACL user per application; NetBox's queue and cache and Plane's cache move to it, or a recorded incompatibility keeps an application instance. |
 | [TASK-073 — Forgejo's database moves from the TrueNAS app's bundled PostgreSQL to the shared cluster](/tasks/task-073-forgejo-s-database-moves-from-the-truenas-app-s-bundled-post) | planned | Dump, restore into database forgejo on doku-pg, switch, verify, rollback kept; done with or before Forgejo's move to its own guest (ADR-020). |
 | [TASK-074 — Nextcloud's database moves from the TrueNAS app's bundled PostgreSQL to the shared cluster](/tasks/task-074-nextcloud-s-database-moves-from-the-truenas-app-s-bundled-po) | planned | Nextcloud described as a TrueNAS app file, its PostgreSQL moved to doku-pg with a verified rollback; its bundled Redis assessed. |
@@ -101,5 +103,6 @@ editor: markdown
 | [TASK-084 — Windmill form for the disposable VM workflow (same versioned entry point)](/tasks/task-084-windmill-form-for-the-disposable-vm-workflow-same-versioned) | planned | A Windmill form and flow that call scripts/disposable-vm.py up/down/list with the published SDK versions; Windmill stays an interface, never the engine or a recovery dependency (ADR-005). |
 | [TASK-085 — DNS: a dry run that applied; read-only plan target, unknown *_ARGS refused, one resolver at a time](/tasks/task-085-dns-a-dry-run-that-applied-read-only-plan-target-unknown-arg) | completed | make dns-configure DNS_ANSIBLE_ARGS=--check applied for real on 2026-12-04 because the target read no such variable; reconstruct and verify the change, add a genuine read-only plan and a guard agains… |
 | [TASK-086 — Serial console getty restart loop on the Debian cloud-image VMs](/tasks/task-086-serial-console-getty-restart-loop-on-the-debian-cloud-image) | planned | serial-getty@ttyS0 restarts every 10 s on VMs without a serial device (kernel console=ttyS0): give the VMs a serial device through the module or mask the unit in the baseline role, fleet-wide |
-| [TASK-087 — Self-contained Plane work items and the documentation ownership model (Plane, Git and Forgejo, Wiki.js)](/tasks/task-087-self-contained-plane-work-items-and-the-documentation-owners) | planned | Plane work items carry the full task content (goal, scope, acceptance, verification, evidence, decisions) with immutable source links; ADR-022 records who owns what; durable exports and Plane backup |
-| [TASK-088 — Wiki.js as the DokuLab documentation portal: domain navigation, provenance, several repositories, publication checks](/tasks/task-088-wiki-js-as-the-dokulab-documentation-portal-domain-navigatio) | planned | The existing one-way publication (CI export, branch wiki, pull-only Git storage) gains domain navigation, source revision on every page, pages from the SDK repositories, failure detection and a backu… |
+| [TASK-087 — Self-contained Plane work items and the documentation ownership model (Plane, Git and Forgejo, Wiki.js)](/tasks/task-087-self-contained-plane-work-items-and-the-documentation-owners) | in-progress | Plane work items carry the full task content (goal, scope, acceptance, verification, evidence, decisions) with immutable source links; ADR-022 records who owns what; durable exports and Plane backup |
+| [TASK-088 — Wiki.js as the DokuLab documentation portal: domain navigation, provenance, several repositories, publication checks](/tasks/task-088-wiki-js-as-the-dokulab-documentation-portal-domain-navigatio) | in-progress | The one-way publication to Wiki.js gains a portal home, domain pages, provenance, SDK repositories, freshness alerts and a backup requirement |
+| [TASK-089 — doku-plane: description write policy (overwrite or unless-edited) and tables and task lists in the editor's form](/tasks/task-089-doku-plane-description-write-policy-overwrite-or-unless-edit) | planned | SyncOptions.description = overwrite \| unless-edited with the body and metadata digest rule, and Markdown tables and task lists rendered as the Plane editor stores them, so the homelab-iac adapter no… |

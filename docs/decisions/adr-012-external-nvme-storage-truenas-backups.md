@@ -18,7 +18,9 @@ dateCreated: '2026-11-14T00:00:00.000Z'
 
 # ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later
 
-> **ID:** ADR-012 · **Type:** decision · **Status:** accepted · **Updated:** 2026-11-14 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-012-external-nvme-storage-truenas-backups.md)
+> **ID:** ADR-012 · **Type:** decision · **Status:** accepted · **Updated:** 2026-11-14 · **Source:** Homelab/homelab-iac · commit [002a65a6d044](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/002a65a6d044d9e90cb99c93606b84e11dd82acc/docs/decisions/ADR-012-external-nvme-storage-truenas-backups.md) · `docs/decisions/ADR-012-external-nvme-storage-truenas-backups.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-012-external-nvme-storage-truenas-backups.md)
+>
+> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [ADR-010: New Proxmox cluster founded on pve-management](/docs/decisions/adr-010-new-proxmox-cluster-on-pve-management) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-013: Central PostgreSQL with Patroni](/docs/decisions/adr-013-central-postgresql-patroni) · [M006 — External NVMe-backed storage](/milestones/m006-external-nvme-storage) · [M011 — Ceph and infrastructure expansion](/milestones/m011-ceph-and-expansion) · [M012 — Backups and finalization](/milestones/m012-backups-and-finalization)
 
 ## Context
 

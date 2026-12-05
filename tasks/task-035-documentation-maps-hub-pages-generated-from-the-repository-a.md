@@ -15,7 +15,9 @@ dateCreated: '2026-11-25T00:00:00.000Z'
 
 # TASK-035 — Documentation maps: hub pages generated from the repository and a wiki with a curated sidebar
 
-> **ID:** TASK-035 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-035-documentation-maps-hub-pages-generated-from-the-repository-a.md)
+> **ID:** TASK-035 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-04 · **Source:** Homelab/homelab-iac · commit [63e240672d8d](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/63e240672d8d2c7492ef4472dd56da3304288518/tasks/TASK-035-documentation-maps-hub-pages-generated-from-the-repository-a.md) · `tasks/TASK-035-documentation-maps-hub-pages-generated-from-the-repository-a.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-035-documentation-maps-hub-pages-generated-from-the-repository-a.md)
+>
+> **Related:** [homelab-iac](/docs/home) · [Current handoff and next steps](/docs/handoff) · [TASK-029 — Wiki.js 3 on k3s showing this repository's documentation](/tasks/task-029-wiki-js-3-on-k3s-showing-this-repository-s-documentation)
 
 ## Goal
 

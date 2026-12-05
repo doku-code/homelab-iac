@@ -17,7 +17,9 @@ dateCreated: '2026-11-17T00:00:00.000Z'
 
 # TASK-020 — Lean observability: Prometheus, Loki, Grafana and Alloy
 
-> **ID:** TASK-020 · **Type:** task · **Status:** completed · **Updated:** 2026-11-17 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-020-lean-observability-prometheus-loki-grafana-and-alloy.md)
+> **ID:** TASK-020 · **Type:** task · **Status:** completed · **Updated:** 2026-11-17 · **Source:** Homelab/homelab-iac · commit [23c6d1b95023](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/23c6d1b95023ea0e11d34fdc21372671a1796305/tasks/TASK-020-lean-observability-prometheus-loki-grafana-and-alloy.md) · `tasks/TASK-020-lean-observability-prometheus-loki-grafana-and-alloy.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-020-lean-observability-prometheus-loki-grafana-and-alloy.md)
+>
+> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [Current handoff and next steps](/docs/handoff) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-015: PostgreSQL runs on three Patroni VMs outside k3s](/docs/decisions/adr-015-postgresql-runs-on-three-patroni-vms-outside-k3s) · [TASK-018 — PostgreSQL platform: three Patroni VMs outside k3s with a virtual IP](/tasks/task-018-postgresql-platform-three-patroni-vms-outside-k3s-with-a-vir)
 
 ## Goal
 

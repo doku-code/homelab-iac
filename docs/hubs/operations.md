@@ -14,7 +14,9 @@ dateCreated: '2026-11-25T00:00:00.000Z'
 
 # Operations
 
-> **ID:** GUIDE-map-operations · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/operations.md)
+> **ID:** GUIDE-map-operations · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [c94b4b3a172d](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/c94b4b3a172da0a030432401839dbf54efcac987/docs/hubs/operations.md) · `docs/hubs/operations.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/operations.md)
+>
+> **Related:** [Current handoff and next steps](/docs/handoff)
 
 The commands in use and the current state are in the [handoff](/docs/handoff) ("Commands", "Infrastructure now").
 

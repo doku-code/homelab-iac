@@ -17,7 +17,9 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # ADR-021: autonomous engineering program, standing authorization and repository organizations
 
-> **ID:** ADR-021 · **Type:** decision · **Status:** accepted · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-021-autonomous-engineering-program-standing-authorization-approv.md)
+> **ID:** ADR-021 · **Type:** decision · **Status:** accepted · **Updated:** 2026-12-04 · **Source:** Homelab/homelab-iac · commit [e3fdf213a5fa](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/e3fdf213a5fae1b6452bd88d302907c9782bc1dd/docs/decisions/ADR-021-autonomous-engineering-program-standing-authorization-approv.md) · `docs/decisions/ADR-021-autonomous-engineering-program-standing-authorization-approv.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-021-autonomous-engineering-program-standing-authorization-approv.md)
+>
+> **Related:** [Engineering orchestration](/docs/guides/engineering-orchestration) · [ADR-005: Windmill over a versioned service catalog](/docs/decisions/adr-005-windmill-service-catalog) · [ADR-008: Workstation bootstrap, validation-only CI](/docs/decisions/adr-008-workstation-bootstrap-ct301-validation-only) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap) · [TASK-047 — Orchestration foundations: lead role, worker boundaries, program backlog fields and session recovery](/tasks/task-047-orchestration-foundations-lead-role-worker-boundaries-progra) · [TASK-048 — Separate Unix identity for delegated worker sessions on mgmt-control-01](/tasks/task-048-separate-unix-identity-for-delegated-worker-sessions-on-mgmt) · [M016 — Engineering orchestration and the modular platform program](/milestones/m016-engineering-orchestration-and-the-modular-platform-program)
 
 ## Context
 

@@ -15,7 +15,9 @@ dateCreated: '2026-11-25T00:00:00.000Z'
 
 # Service catalog
 
-> **ID:** GUIDE-map-services · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/service-catalog.md)
+> **ID:** GUIDE-map-services · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [bd3c764a370c](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/bd3c764a370c7f39af024c7fd974925c71f845bc/docs/hubs/service-catalog.md) · `docs/hubs/service-catalog.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/service-catalog.md)
+>
+> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in)
 
 ## On k3s, under Argo CD
 
@@ -46,7 +48,7 @@ on <https://argocd.doku-lab.net>.
 | PostgreSQL 18 with Patroni | `pg-01`, `pg-02`, `pg-03`; clients use 192.168.0.60 | The applications' data must not depend on the cluster that runs them ([ADR-015](/docs/decisions/adr-015-postgresql-runs-on-three-patroni-vms-outside-k3s)) |
 | NFS volumes | `storage-01` | Same reason ([ADR-012](/docs/decisions/adr-012-external-nvme-storage-truenas-backups)) |
 | DNS for the LAN, AdGuard Home | `dns-01`, 192.168.0.20 | The cluster needs names to start |
-| Forgejo runners | `ci-runner-01` (validation, no credentials), `deploy-runner-01` (gated deployments) | Separated by trust ([ADR-014](/docs/decisions/adr-014-dedicated-forgejo-deployment-runner)) |
+| Forgejo runners | pool `ci-runner-02` (public repositories, fork pull requests; no credentials, no host path), trusted `ci-runner-01` (private repositories; the publication label, off by default), `deploy-runner-01` (gated deployments); [guide](/docs/guides/ci-runners) | Separated by trust ([ADR-014](/docs/decisions/adr-014-dedicated-forgejo-deployment-runner), [ADR-025](/docs/decisions/adr-025-ci-execution-architecture-one-validation-label-on-a-general)) |
 | Tailscale subnet routers | `ts-router-01`, `ts-router-02` | Remote access must outlive the cluster |
 | Forgejo, Nextcloud, Plex, qBittorrent | TrueNAS applications | Not part of the migration; reached through the edge proxy pair ([`edge.yml`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/ansible/vars/edge.yml)) |
 

@@ -18,7 +18,9 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # Helm charts and TrueNAS apps: bundled data services and external-service settings
 
-> **ID:** REF-helm-charts-bundled-data-services · **Type:** library-reference · **Status:** current · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/helm-charts-and-truenas-apps-bundled-data-services.md)
+> **ID:** REF-helm-charts-bundled-data-services · **Type:** library-reference · **Status:** current · **Updated:** 2026-12-04 · **Source:** Homelab/homelab-iac · commit [d8bf4e6f0504](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/d8bf4e6f0504d9c46f2cd16db3e996eaa8179e11/docs/reference/external/helm-charts-and-truenas-apps-bundled-data-services.md) · `docs/reference/external/helm-charts-and-truenas-apps-bundled-data-services.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/helm-charts-and-truenas-apps-bundled-data-services.md)
+>
+> **Related:** [TASK-069 — Data-service audit and the PostgreSQL-first contract: inventory, ADR, validation of new deployments](/tasks/task-069-data-service-audit-and-the-postgresql-first-contract-invento) · [TASK-071 — Object-storage consolidation: Plane's bundled MinIO and other S3 consumers move to Garage](/tasks/task-071-object-storage-consolidation-plane-s-bundled-minio-and-other) · [TASK-072 — Central Valkey for k3s applications: NetBox and Plane leave their own instances](/tasks/task-072-central-valkey-for-k3s-applications-netbox-and-plane-leave-t) · [TASK-073 — Forgejo's database moves from the TrueNAS app's bundled PostgreSQL to the shared cluster](/tasks/task-073-forgejo-s-database-moves-from-the-truenas-app-s-bundled-post) · [TASK-074 — Nextcloud's database moves from the TrueNAS app's bundled PostgreSQL to the shared cluster](/tasks/task-074-nextcloud-s-database-moves-from-the-truenas-app-s-bundled-po) · [M023 — P0 storage: backup-pool, Proxmox Backup Server, shared installation media, Garage and centralized data services](/milestones/m023-p0-storage-backup-pool-proxmox-backup-server-shared-installa)
 
 ## Purpose
 

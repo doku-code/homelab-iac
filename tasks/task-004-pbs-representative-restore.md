@@ -15,7 +15,9 @@ dateCreated: '2026-11-12T00:00:00.000Z'
 
 # TASK-004 — Representative PBS restore test
 
-> **ID:** TASK-004 · **Type:** task · **Status:** planned · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-004-pbs-representative-restore.md)
+> **ID:** TASK-004 · **Type:** task · **Status:** planned · **Updated:** 2026-12-04 · **Source:** Homelab/homelab-iac · commit [9d2ad357bb91](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/9d2ad357bb9166d2de20370bae6d851b61457b4f/tasks/TASK-004-pbs-representative-restore.md) · `tasks/TASK-004-pbs-representative-restore.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-004-pbs-representative-restore.md)
+>
+> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [TASK-003 — Service dependency, network/DNS and data/backup map](/tasks/task-003-service-dependency-and-data-map)
 
 > Roadmap 2026-11-14: moved from M000 to M012.
 

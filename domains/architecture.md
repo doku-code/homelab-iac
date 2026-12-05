@@ -1,0 +1,25 @@
+---
+title: Infrastructure architecture
+description: 'Domain: Layers, owners and the shape of the platform.'
+published: true
+tags:
+- domain
+editor: markdown
+---
+
+# Infrastructure architecture
+
+> Layers, owners and the shape of the platform. Documents whose front matter names one of: `architecture`, `bootstrap`, `dependencies`, `overview`, `platform`, `strategy`, `type:architecture`, `type:overview`, `vision`. [All domains](/domains)
+
+| Document | Type | Status | Summary |
+|----------|------|--------|---------|
+| [Architecture map](/docs/hubs/architecture-map) | map | current | How the pieces fit: the layers from the hardware to the applications, and which tool owns which concern. |
+| [Dependency map](/docs/hubs/dependency-map) | map | current | What needs what to run, the order in which the platform starts, and the order in which it was built. |
+| [Data services: inventory and consolidation](/docs/architecture/data-services) | architecture | current | Every database, cache, broker and object store in the homelab: version, owner, consumers, data, backup, external-service support, security boundary and the ADR-023 recommendation. |
+| [DokuLab engineering program](/docs/architecture/dokulab-program) | architecture | current | Roadmap, repositories, package contracts, milestones, acceptance scenarios and the registry of actual repositories, packages, versions and consumers of the DokuLab program. |
+| [Target homelab platform architecture](/docs/architecture/platform) | architecture | current | Layers and owners of the rebuilt homelab: Proxmox cluster, k3s, Headlamp, external NVMe storage via CSI, PostgreSQL/Patroni, Phase, Argo CD, Windmill, runner; TrueNAS for backups. |
+| [ADR-001: Rolling infrastructure rebuild](/docs/decisions/adr-001-rolling-infrastructure-rebuild) | decision | accepted | Rebuild service by service using the running homelab to provision its replacement; no big-bang rebuild, no full hardware duplication. |
+| [ADR-002: pve-management as a standalone host](/docs/decisions/adr-002-pve-management-standalone-host) | decision | superseded | The fresh Proxmox host pve-management stays outside the compute cluster and runs only management VMs (IaC toolchain, runner, later Windmill/Phase). |
+| [ADR-008: Workstation bootstrap, validation-only CI](/docs/decisions/adr-008-workstation-bootstrap-ct301-validation-only) | decision | accepted | The first OpenTofu applies on pve-management run from the workstation through approval-gated Make targets; CT301 never holds Proxmox credentials nor applies; a trusted runner comes later. |
+| [pve-management bootstrap — readiness and implementation plan](/docs/investigations/pve-management-bootstrap) | investigation | current | Readiness, exact API privileges, SSH/TLS/state decisions, proposed VM values and the next step for provisioning mgmt-control-01 on pve-management; nothing applied. |
+| [homelab-iac — project vision and overview](/docs/project-overview) | overview | current | Authoritative vision, rolling-rebuild strategy, target stack and roadmap M000-M012, current status, confirmed decisions vs pending technical choices; read first. |

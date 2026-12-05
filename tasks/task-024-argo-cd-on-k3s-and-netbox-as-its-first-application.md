@@ -14,7 +14,9 @@ dateCreated: '2026-11-18T00:00:00.000Z'
 
 # TASK-024 — Argo CD on k3s and every service of the cluster under it
 
-> **ID:** TASK-024 · **Type:** task · **Status:** completed · **Updated:** 2026-11-18 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-024-argo-cd-on-k3s-and-netbox-as-its-first-application.md)
+> **ID:** TASK-024 · **Type:** task · **Status:** completed · **Updated:** 2026-11-18 · **Source:** Homelab/homelab-iac · commit [90f0b5652b32](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/90f0b5652b32f1a4c7024da99dcd750285e4718b/tasks/TASK-024-argo-cd-on-k3s-and-netbox-as-its-first-application.md) · `tasks/TASK-024-argo-cd-on-k3s-and-netbox-as-its-first-application.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-024-argo-cd-on-k3s-and-netbox-as-its-first-application.md)
+>
+> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-016: NetBox is the inventory and IPAM source of truth, populated from Git and read-only discovery](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f) · [TASK-023 — NetBox on k3s, initial inventory, reconciliation and Ansible inventory](/tasks/task-023-netbox-on-k3s-initial-inventory-reconciliation-and-ansible-i) · [TASK-022 — Edge migration: certificates, Caddy sites on Traefik, AdGuard as code](/tasks/task-022-edge-migration-certificates-caddy-sites-on-traefik-adguard-a)
 
 ## Goal
 

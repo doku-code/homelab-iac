@@ -17,7 +17,9 @@ dateCreated: '2026-11-17T00:00:00.000Z'
 
 # TASK-014 — Bootstrap deployment runner VM on pve-core
 
-> **ID:** TASK-014 · **Type:** task · **Status:** completed · **Updated:** 2026-11-17 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-014-bootstrap-deployment-runner-vm.md)
+> **ID:** TASK-014 · **Type:** task · **Status:** completed · **Updated:** 2026-11-17 · **Source:** Homelab/homelab-iac · commit [c8415e618ebf](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/c8415e618ebfe9f82a8b242cc5877f87d56963d0/tasks/TASK-014-bootstrap-deployment-runner-vm.md) · `tasks/TASK-014-bootstrap-deployment-runner-vm.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-014-bootstrap-deployment-runner-vm.md)
+>
+> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [New Proxmox cluster inventory](/docs/investigations/new-proxmox-cluster-inventory) · [Current handoff and next steps](/docs/handoff) · [ADR-014: Dedicated Forgejo deployment runner](/docs/decisions/adr-014-dedicated-forgejo-deployment-runner) · [ADR-008: Workstation bootstrap, validation-only CI](/docs/decisions/adr-008-workstation-bootstrap-ct301-validation-only) · [ADR-003: OpenTofu for new infrastructure](/docs/decisions/adr-003-opentofu-for-new-infrastructure)
 
 **Authorization:** LIVE_CHANGE with approval. Every apply, credential creation and runner registration needs
 the operator's explicit approval for that operation; a task status never authorizes one.

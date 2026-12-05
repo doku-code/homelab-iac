@@ -14,7 +14,9 @@ dateCreated: '2026-11-12T00:00:00.000Z'
 
 # TASK-009 — Ansible baseline for the management VM (toolchain and runner)
 
-> **ID:** TASK-009 · **Type:** task · **Status:** completed · **Updated:** 2026-11-17 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-009-management-vm-ansible-baseline.md)
+> **ID:** TASK-009 · **Type:** task · **Status:** completed · **Updated:** 2026-11-17 · **Source:** Homelab/homelab-iac · commit [3ed97a0aa92f](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/3ed97a0aa92ff2500b4c1a646976b45c3598df2e/tasks/TASK-009-management-vm-ansible-baseline.md) · `tasks/TASK-009-management-vm-ansible-baseline.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-009-management-vm-ansible-baseline.md)
+>
+> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [ADR-002: pve-management as a standalone host](/docs/decisions/adr-002-pve-management-standalone-host) · [TASK-008 — Reusable OpenTofu guest module and management VM root](/tasks/task-008-proxmox-guest-module-and-management-vm) · [TASK-011 — SOPS + age bootstrap secrets](/tasks/task-011-sops-age-bootstrap-secrets)
 
 **Authorization:** LIVE_CHANGE with approval. A task status never authorizes a live change by itself.
 

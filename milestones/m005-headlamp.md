@@ -13,7 +13,9 @@ dateCreated: '2026-11-12T00:00:00.000Z'
 
 # M005 — Headlamp
 
-> **ID:** M005 · **Type:** milestone · **Status:** completed · **Updated:** 2026-11-14 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M005-headlamp.md)
+> **ID:** M005 · **Type:** milestone · **Status:** completed · **Updated:** 2026-11-14 · **Source:** Homelab/homelab-iac · commit [37310c90642b](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/37310c90642b0687212b992deefa392eabbc0d4c/milestones/M005-headlamp.md) · `milestones/M005-headlamp.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M005-headlamp.md)
+>
+> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [homelab-iac — project vision and overview](/docs/project-overview) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [TASK-016 — Headlamp on k3s with LAN-only ingress and token login](/tasks/task-016-headlamp-on-k3s-with-lan-only-ingress-and-token-login) · [M004 — k3s bootstrap](/milestones/m004-k3s-bootstrap)
 
 ## Objective
 

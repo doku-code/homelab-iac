@@ -17,7 +17,9 @@ dateCreated: '2026-11-14T00:00:00.000Z'
 
 # TASK-013 — Reinstall pve-core and form the new Proxmox cluster
 
-> **ID:** TASK-013 · **Type:** task · **Status:** completed · **Updated:** 2026-11-16 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-013-reinstall-pve-core-and-form-cluster.md)
+> **ID:** TASK-013 · **Type:** task · **Status:** completed · **Updated:** 2026-11-16 · **Source:** Homelab/homelab-iac · commit [2f2f2d55bada](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/2f2f2d55bada87fa8d885972ad5a03533c7cf58c/tasks/TASK-013-reinstall-pve-core-and-form-cluster.md) · `tasks/TASK-013-reinstall-pve-core-and-form-cluster.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-013-reinstall-pve-core-and-form-cluster.md)
+>
+> **Related:** [Current handoff and next steps](/docs/handoff) · [Target homelab platform architecture](/docs/architecture/platform) · [Legacy homelab inventory](/docs/investigations/legacy-inventory) · [pve-management bootstrap — readiness and implementation plan](/docs/investigations/pve-management-bootstrap) · [New Proxmox cluster inventory](/docs/investigations/new-proxmox-cluster-inventory) · [ADR-010: New Proxmox cluster founded on pve-management](/docs/decisions/adr-010-new-proxmox-cluster-on-pve-management) · [ADR-001: Rolling infrastructure rebuild](/docs/decisions/adr-001-rolling-infrastructure-rebuild) · [ADR-003: OpenTofu for new infrastructure](/docs/decisions/adr-003-opentofu-for-new-infrastructure) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [TASK-009 — Ansible baseline for the management VM (toolchain and runner)](/tasks/task-009-management-vm-ansible-baseline)
 
 **Authorization:** reinstalling `pve-core`, creating the cluster, joining nodes, quorum/QDevice changes,
 API identities and OpenTofu applies are each operator-approved operations. A task status never

@@ -1,89 +1,69 @@
 ---
-title: homelab-iac
-description: ''
+title: DokuLab documentation
+description: Portal of the DokuLab documentation, generated from Git
 published: true
-tags: []
+tags:
+- index
+- home
 editor: markdown
 ---
 
-# homelab-iac
+# DokuLab documentation
 
-> [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/README.md)
+> Generated from Git by `scripts/wiki-export.py`: export of Homelab/homelab-iac at [5da454524fc5](https://git.doku-lab.net/Homelab/homelab-iac/commit/5da454524fc5785d21c7a162ea22e61609b9f79e). Each repository owns its documentation: change it there, never here. Every page names its repository, commit and path.
 
-Infrastructure as Code for a self-hosted homelab that is being rebuilt into a reproducible,
-automated platform: OpenTofu provisions Proxmox guests, Ansible configures them, Docker Compose
-runs services, Forgejo holds the source of truth and runs CI, and Windmill provides forms and
-schedules that trigger the same versioned workflows.
+## Domains
 
-The rebuild is **rolling**: the running homelab provisions its replacement, services move one at
-a time with validation and rollback, and emptied machines are reinstalled and joined. The first
-new node, `pve-management`, is a standalone bootstrap and recovery host.
+- [Infrastructure architecture](/domains/architecture) (10)
+- [Proxmox hosts and cluster](/domains/proxmox) (22)
+- [Networking and DNS](/domains/network) (8)
+- [TrueNAS and storage](/domains/storage) (13)
+- [Kubernetes and GitOps](/domains/kubernetes) (18)
+- [Platform services](/domains/services) (24)
+- [Databases and data services](/domains/data-services) (12)
+- [Garage object storage](/domains/garage) (6)
+- [Backup and recovery](/domains/recovery) (15)
+- [Forgejo and CI/CD](/domains/forgejo) (19)
+- [Plane and orchestration](/domains/plane) (9)
+- [SDK catalog and interfaces](/domains/sdk) (20)
+- [Procedures](/domains/procedures) (17)
+- [Troubleshooting](/domains/troubleshooting) (6)
+- [Security and access](/domains/security) (16)
+- [Decisions and contracts](/domains/decisions) (26)
 
 ## Start here
 
-| Need | Document |
-|------|----------|
-| What runs where, what deploys what: the maps | [docs/home.md](/docs/home), [docs/hubs/](/docs/hubs) |
-| Vision, strategy, repository map | [docs/project-overview.md](/docs/project-overview) |
-| Target architecture and layer ownership | [docs/architecture/platform.md](/docs/architecture/platform) |
-| Decisions | [docs/decisions/](/docs/decisions) |
-| Roadmap and progress | [docs/dashboard.md](/docs/dashboard), [milestones/](/milestones), [tasks/](/tasks) |
-| What exists today (legacy, unverified) | [docs/investigations/legacy-inventory.md](/docs/investigations/legacy-inventory) |
-| Previous workflow, runbooks and evidence | [docs/archive/codex-2026/](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/archive/codex-2026/README.md) |
+- [homelab-iac](/docs/home): Entry page of the documentation: what the platform is, the cluster at a glance and the maps that answer one question each.
+- [homelab-iac — project vision and overview](/docs/project-overview): Authoritative vision, rolling-rebuild strategy, target stack and roadmap M000-M012, current status, confirmed decisions vs pending technical choices; read firs…
+- [Current handoff and next steps](/docs/handoff): Read first in a new session: what exists, where the state lives, how to work from mgmt-control-01, the current and next task.
+- [Target homelab platform architecture](/docs/architecture/platform): Layers and owners of the rebuilt homelab: Proxmox cluster, k3s, Headlamp, external NVMe storage via CSI, PostgreSQL/Patroni, Phase, Argo CD, Windmill, runner;…
 
-Agent instructions: [AGENTS.md](/agents) (Codex and others), [CLAUDE.md](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/CLAUDE.md) (Claude Code).
+## Maps
 
-## Controller setup
+- [Architecture map](/docs/hubs/architecture-map)
+- [Infrastructure map](/docs/hubs/infrastructure-map)
+- [Service catalog](/docs/hubs/service-catalog)
+- [Network and names](/docs/hubs/network-map)
+- [Deployment map](/docs/hubs/deployment-map)
+- [Dependency map](/docs/hubs/dependency-map)
+- [Identity and secrets map](/docs/hubs/identity-and-secrets-map)
+- [CI/CD map](/docs/hubs/ci-cd-map)
+- [Architecture decisions](/docs/hubs/architecture-decisions)
+- [Operations](/docs/hubs/operations)
+- [Development history](/docs/hubs/development-history)
 
-```bash
-make setup-controller
-```
+## Repositories
 
-`make setup-controller` ends with `make collections`, which installs DokuLab's own Ansible collection
-`doku.infra` (roles `headless_baseline`, `guest_base`, `nfs_server`; source
-[doku-automation/doku-ansible-collection](https://git.doku-lab.net/doku-automation/doku-ansible-collection), public).
-The pin is `ansible/requirements.yml`: the release asset's URL, its version, its SHA-256 and the SHA-256 of
-its `FILES.json`. The target downloads the asset once into `.local/collections/` (no credential), refuses it
-unless its SHA-256 equals the pin, installs it from that verified file into `ansible/collections/`
-(git-ignored, replacing whatever was there), which `ansible.cfg`'s `collections_path` searches first, and
-checks the installed `FILES.json`. Every live target that runs a playbook using `doku.infra` reruns it after
-its approval gates. Never install that file with `ansible-galaxy collection install -r`, which skips the
-check. Third-party collections (`collections/requirements.yml`) are installed into `~/.ansible/collections`,
-named explicitly, so that `ansible/collections` holds only verified DokuLab releases. To upgrade: read the
-release's `CHANGELOG.md` and its README's "homelab-iac adoption" table, change URL, `version`, `sha256` and
-`files_sha256` together (the digest from the release's verify job, checked again after your own download
-with `sha256sum`; `tar -xOzf <asset> FILES.json | sha256sum` for the second), run `make collections` and
-`.venv/bin/python tests/collection-adoption.py`, then `--check --diff` against the hosts before the first
-real run.
+| Repository | Published revision | Documents |
+|------------|--------------------|-----------|
+| [Homelab/homelab-iac](/repositories/homelab-iac) | main at [5da454524fc5](https://git.doku-lab.net/Homelab/homelab-iac/commit/5da454524fc5785d21c7a162ea22e61609b9f79e) | 196 |
+| [doku-automation/doku-netbox-sdk](/repositories/doku-netbox-sdk) | v0.2.1 at [9f332b17e268](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/commit/9f332b17e26884ec4400ebae2d23bf175b356bf8) | 3 |
+| [doku-platform/renovate-config](/repositories/renovate-config) | v1.0.0 at [0fc8fce241ff](https://git.doku-lab.net/doku-platform/renovate-config/commit/0fc8fce241ffefb35ae61c33b4b5372658c82616) | 1 |
+| [doku-automation/doku-tofu-modules](/repositories/doku-tofu-modules) | v1.0.0 at [a13b0a54412c](https://git.doku-lab.net/doku-automation/doku-tofu-modules/commit/a13b0a54412c07e89b2116868f01f3630098ffab) | 5 |
+| [doku-automation/doku-ansible-collection](/repositories/doku-ansible-collection) | v0.1.0 at [3fc773407d39](https://git.doku-lab.net/doku-automation/doku-ansible-collection/commit/3fc773407d39bd6799d66d8cc60d88a4d6efa019) | 3 |
 
-```bash
-.venv/bin/python -m pip install -r requirements-agents.txt
-```
+## Records
 
-```bash
-.venv/bin/harness status
-```
-
-`make setup-controller` also installs the DokuLab packages listed in `requirements-doku.txt` (today
-`doku-secrets`, the secret-store client; `doku-netbox`, the NetBox reconciliation that `scripts/netbox-sync.py` runs
-on; and `doku-plane`, the Plane sync of the program tasks) from the `doku-automation` Forgejo package registry, which
-allows anonymous reads, so no token is needed. They are pinned to an exact version and to the sha256 of the published
-wheel and sdist, and installed with `--isolated --require-hashes --no-deps --only-binary :all:`: a file that differs
-from the release is refused, no `pip.conf` or `PIP_*` variable can add an index, and nothing is built from source.
-The registry is the only index in that file (`--index-url`; `tests/doku-packages.py` checks all of this, in CI too).
-Never install a `doku-*` package with `--extra-index-url` or from
-`requirements-controller.txt`: pip takes the highest version from every index it is given, including a name squatted
-on pypi.org. To upgrade, change the version, copy both hashes from the registry's simple page
-(`…/api/packages/doku-automation/pypi/simple/doku-secrets/`), check them against the release, and run
-`make setup-controller` and `make phase-check`. Renovate leaves that file alone (`renovate.json`). The Make targets
-that call the `doku-secrets` command itself read `doku-secrets.toml` and the same `.local/secret-store`.
-
-Secrets are never committed. Infisical supplies runtime secrets today; Phase and SOPS + age are
-the target ([ADR-004](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap)).
-
-## Legacy implementation
-
-`terraform/stacks/`, `ansible/`, `services/`, `gitops/`, `scripts/`, `tests/` and the `Makefile`
-still manage live resources and keep working as before; several Terraform roots hold their only
-state as local files beside the code. They are migrated or retired service by service
-([ADR-007](/docs/decisions/adr-007-archive-legacy-workflow-keep-live-roots)).
+- [Decisions](/docs/decisions)
+- [Milestones](/milestones)
+- [Tasks (historical record)](/tasks)

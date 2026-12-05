@@ -14,7 +14,9 @@ dateCreated: '2026-11-25T00:00:00.000Z'
 
 # homelab-iac
 
-> **ID:** GUIDE-home · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/home.md)
+> **ID:** GUIDE-home · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [793782b29a26](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/793782b29a26430bbd34a6da73a3fab3d22b2552/docs/home.md) · `docs/home.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/home.md)
+>
+> **Related:** [homelab-iac — project vision and overview](/docs/project-overview) · [Target homelab platform architecture](/docs/architecture/platform) · [Current handoff and next steps](/docs/handoff)
 
 Infrastructure as Code for a self-hosted homelab under a **rolling rebuild**: the running infrastructure provisions
 its replacement, one service at a time. OpenTofu creates the guests on the Proxmox cluster `doku-lab`, Ansible

@@ -14,7 +14,9 @@ dateCreated: '2026-11-12T00:00:00.000Z'
 
 # TASK-010 — OpenTofu state management and backups
 
-> **ID:** TASK-010 · **Type:** task · **Status:** completed · **Updated:** 2026-11-16 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-010-state-management-and-backups.md)
+> **ID:** TASK-010 · **Type:** task · **Status:** completed · **Updated:** 2026-11-16 · **Source:** Homelab/homelab-iac · commit [2f2f2d55bada](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/2f2f2d55bada87fa8d885972ad5a03533c7cf58c/tasks/TASK-010-state-management-and-backups.md) · `tasks/TASK-010-state-management-and-backups.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-010-state-management-and-backups.md)
+>
+> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [ADR-003: OpenTofu for new infrastructure](/docs/decisions/adr-003-opentofu-for-new-infrastructure) · [TASK-006 — Target repository layout, OpenTofu toolchain and management Make targets](/tasks/task-006-target-layout-and-service-contract)
 
 **Authorization:** LIVE_CHANGE (backup storage) with approval. A task status never authorizes a live change by itself.
 

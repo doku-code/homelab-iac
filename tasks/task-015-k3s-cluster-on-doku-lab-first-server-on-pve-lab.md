@@ -15,7 +15,9 @@ dateCreated: '2026-11-17T00:00:00.000Z'
 
 # TASK-015 — k3s cluster on doku-lab: first server on pve-lab
 
-> **ID:** TASK-015 · **Type:** task · **Status:** completed · **Updated:** 2026-11-17 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-015-k3s-cluster-on-doku-lab-first-server-on-pve-lab.md)
+> **ID:** TASK-015 · **Type:** task · **Status:** completed · **Updated:** 2026-11-17 · **Source:** Homelab/homelab-iac · commit [e7b98176b44c](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/e7b98176b44c886272dc0fe199d1abca2a7e3542/tasks/TASK-015-k3s-cluster-on-doku-lab-first-server-on-pve-lab.md) · `tasks/TASK-015-k3s-cluster-on-doku-lab-first-server-on-pve-lab.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-015-k3s-cluster-on-doku-lab-first-server-on-pve-lab.md)
+>
+> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [New Proxmox cluster inventory](/docs/investigations/new-proxmox-cluster-inventory) · [Current handoff and next steps](/docs/handoff) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [ADR-008: Workstation bootstrap, validation-only CI](/docs/decisions/adr-008-workstation-bootstrap-ct301-validation-only) · [ADR-003: OpenTofu for new infrastructure](/docs/decisions/adr-003-opentofu-for-new-infrastructure)
 
 **Authorization:** operator granted standing autonomy for goal-directed work on 2026-11-17; Claude Code still
 asks the operator for credential and privilege changes (ACL, Infisical secret).

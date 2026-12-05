@@ -14,7 +14,9 @@ dateCreated: '2026-11-12T00:00:00.000Z'
 
 # Legacy homelab inventory
 
-> **ID:** INV-legacy-inventory · **Type:** investigation · **Status:** needs-review · **Updated:** 2026-11-21 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/investigations/legacy-inventory.md)
+> **ID:** INV-legacy-inventory · **Type:** investigation · **Status:** needs-review · **Updated:** 2026-11-21 · **Source:** Homelab/homelab-iac · commit [7d78f3e1032f](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/7d78f3e1032f506853f96811d1d5af4a805c361b/docs/investigations/legacy-inventory.md) · `docs/investigations/legacy-inventory.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/investigations/legacy-inventory.md)
+>
+> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [ADR-007: Archive the legacy workflow, keep live roots](/docs/decisions/adr-007-archive-legacy-workflow-keep-live-roots) · [ADR-008: Workstation bootstrap, validation-only CI](/docs/decisions/adr-008-workstation-bootstrap-ct301-validation-only) · [pve-management bootstrap — readiness and implementation plan](/docs/investigations/pve-management-bootstrap) · [New Proxmox cluster inventory](/docs/investigations/new-proxmox-cluster-inventory) · [TASK-002 — Live read-only inventory of Proxmox hosts, guests and storage](/tasks/task-002-live-proxmox-inventory) · [TASK-003 — Service dependency, network/DNS and data/backup map](/tasks/task-003-service-dependency-and-data-map)
 
 ## Question
 

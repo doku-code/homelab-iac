@@ -8,13 +8,15 @@ tags:
 - reference
 - external
 editor: markdown
-date: '2026-12-04T00:00:00.000Z'
+date: '2026-12-05T00:00:00.000Z'
 dateCreated: '2026-12-04T00:00:00.000Z'
 ---
 
 # Windmill 1.864 schedule failure handling and the VictoriaMetrics import API
 
-> **ID:** REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet · **Type:** api-reference · **Status:** current · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/windmill-1-864-schedule-failure-handling-and-the-victoriamet.md)
+> **ID:** REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet · **Type:** api-reference · **Status:** current · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [46a466201415](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/46a4662014150d26f1e2f3ee706f3072ca3de0cd/docs/reference/external/windmill-1-864-schedule-failure-handling-and-the-victoriamet.md) · `docs/reference/external/windmill-1-864-schedule-failure-handling-and-the-victoriamet.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/windmill-1-864-schedule-failure-handling-and-the-victoriamet.md)
+>
+> **Related:** [TASK-056 — Plane as the program's task interface: API integration for tasks, dependencies, boards and agent assignments](/tasks/task-056-plane-as-the-program-s-task-interface-api-integration-for-ta)
 
 ## Purpose
 
@@ -64,6 +66,16 @@ A 2xx status with no body on success (the documentation names no code); parse er
   same script (a resource of type `state`) [verified: PyPI `wmill` README and the Windmill docs]; whether the state
   is separate per schedule is not documented [unverified]. `WM_SCHEDULE_PATH` is set in a job a schedule started
   [inferred: Windmill's job environment variables]; a manual run has none and pushes nothing.
+
+## Windmill: queued and running jobs of a script
+
+`GET /api/w/{workspace}/jobs/queue/list?script_path_exact=f/plane/reconcile` (bearer token; OpenAPI of 1.864.1,
+operation `listQueue`) answers a JSON array of `QueuedJob` objects: the jobs of that script that are queued or
+running (`running: true` once a worker took it); an empty array when none. `scripts/plane-sync.py migrate --apply`
+refuses unless this array is empty and `schedules/get` for `f/plane/reconcile_every_15min` answers disabled or 404
+(`migrate_refusal`, asked once at the start of the apply, no override; `tests/plane-sync.py` and
+`tests/plane-orchestration.py` against a fake). Not yet exercised against the live instance: before the first live
+migration the lead starts `f/plane/reconcile` by hand and checks that this call lists it with the lead's token.
 
 ## VictoriaMetrics: import API
 

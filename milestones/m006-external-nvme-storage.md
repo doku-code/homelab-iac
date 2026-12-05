@@ -13,7 +13,9 @@ dateCreated: '2026-11-12T00:00:00.000Z'
 
 # M006 — External NVMe-backed storage
 
-> **ID:** M006 · **Type:** milestone · **Status:** completed · **Updated:** 2026-11-16 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M006-external-nvme-storage.md)
+> **ID:** M006 · **Type:** milestone · **Status:** completed · **Updated:** 2026-11-16 · **Source:** Homelab/homelab-iac · commit [0740571ad536](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/0740571ad5361677778c6963f13d64c8e2f4ac41/milestones/M006-external-nvme-storage.md) · `milestones/M006-external-nvme-storage.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M006-external-nvme-storage.md)
+>
+> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [homelab-iac — project vision and overview](/docs/project-overview) · [New Proxmox cluster inventory](/docs/investigations/new-proxmox-cluster-inventory) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [TASK-017 — Shared NFS storage VM on pve-core and nvme-shared StorageClass](/tasks/task-017-shared-nfs-storage-vm-on-pve-core-and-nvme-shared-storagecla) · [M004 — k3s bootstrap](/milestones/m004-k3s-bootstrap)
 
 ## Objective
 

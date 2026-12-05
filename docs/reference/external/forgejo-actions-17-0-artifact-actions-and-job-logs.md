@@ -16,7 +16,7 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # Forgejo Actions 17.0: artifact actions and job logs
 
-> **ID:** REF-forgejo-actions-17-0-artifact-actions-and-job-logs · **Type:** api-reference · **Status:** current · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/forgejo-actions-17-0-artifact-actions-and-job-logs.md)
+> **ID:** REF-forgejo-actions-17-0-artifact-actions-and-job-logs · **Type:** api-reference · **Status:** current · **Updated:** 2026-12-04 · **Source:** Homelab/homelab-iac · commit [09605bcf7005](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/09605bcf700525a03c239bea709f260845b4916a/docs/reference/external/forgejo-actions-17-0-artifact-actions-and-job-logs.md) · `docs/reference/external/forgejo-actions-17-0-artifact-actions-and-job-logs.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/forgejo-actions-17-0-artifact-actions-and-job-logs.md)
 
 ## Purpose
 

@@ -14,7 +14,9 @@ dateCreated: '2026-11-17T00:00:00.000Z'
 
 # TASK-016 — Headlamp on k3s with LAN-only ingress and token login
 
-> **ID:** TASK-016 · **Type:** task · **Status:** completed · **Updated:** 2026-11-17 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-016-headlamp-on-k3s-with-lan-only-ingress-and-token-login.md)
+> **ID:** TASK-016 · **Type:** task · **Status:** completed · **Updated:** 2026-11-17 · **Source:** Homelab/homelab-iac · commit [660812dd7488](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/660812dd74880f034e1c78c4995b435a7f1894c6/tasks/TASK-016-headlamp-on-k3s-with-lan-only-ingress-and-token-login.md) · `tasks/TASK-016-headlamp-on-k3s-with-lan-only-ingress-and-token-login.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-016-headlamp-on-k3s-with-lan-only-ingress-and-token-login.md)
+>
+> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [Current handoff and next steps](/docs/handoff) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp)
 
 ## Goal
 

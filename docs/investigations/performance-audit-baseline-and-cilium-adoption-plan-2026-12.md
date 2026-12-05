@@ -22,7 +22,9 @@ dateCreated: '2026-12-01T00:00:00.000Z'
 
 # Performance audit, baseline and Cilium adoption plan (2026-12-01)
 
-> **ID:** INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12 · **Type:** investigation · **Status:** current · **Updated:** 2026-12-01 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/investigations/performance-audit-baseline-and-cilium-adoption-plan-2026-12.md)
+> **ID:** INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12 · **Type:** investigation · **Status:** current · **Updated:** 2026-12-01 · **Source:** Homelab/homelab-iac · commit [e55cafdf396c](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/e55cafdf396cddc7448112be32285aa59bf2cea5/docs/investigations/performance-audit-baseline-and-cilium-adoption-plan-2026-12.md) · `docs/investigations/performance-audit-baseline-and-cilium-adoption-plan-2026-12.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/investigations/performance-audit-baseline-and-cilium-adoption-plan-2026-12.md)
+>
+> **Related:** [Current handoff and next steps](/docs/handoff) · [Target homelab platform architecture](/docs/architecture/platform) · [New Proxmox cluster inventory](/docs/investigations/new-proxmox-cluster-inventory) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [ADR-015: PostgreSQL runs on three Patroni VMs outside k3s](/docs/decisions/adr-015-postgresql-runs-on-three-patroni-vms-outside-k3s)
 
 Read-only audit of the running infrastructure with bounded benchmarks, done from `mgmt-control-01` on
 2026-12-01. **Nothing was changed**: no package installed, no setting touched, no restart; every temporary

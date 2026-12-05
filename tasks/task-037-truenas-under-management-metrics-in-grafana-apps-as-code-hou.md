@@ -14,7 +14,7 @@ dateCreated: '2026-11-27T00:00:00.000Z'
 
 # TASK-037 — TrueNAS under management: metrics in Grafana, apps as code, housekeeping
 
-> **ID:** TASK-037 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-037-truenas-under-management-metrics-in-grafana-apps-as-code-hou.md)
+> **ID:** TASK-037 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-04 · **Source:** Homelab/homelab-iac · commit [9f23fdf0862a](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/9f23fdf0862a380fd5bd2e94ada5d9f3a0343f5e/tasks/TASK-037-truenas-under-management-metrics-in-grafana-apps-as-code-hou.md) · `tasks/TASK-037-truenas-under-management-metrics-in-grafana-apps-as-code-hou.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-037-truenas-under-management-metrics-in-grafana-apps-as-code-hou.md)
 
 ## Goal
 

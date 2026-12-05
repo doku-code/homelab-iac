@@ -4,7 +4,7 @@ description: Plane work items carry the full task content (goal, scope, acceptan
 published: true
 tags:
 - task
-- planned
+- in-progress
 editor: markdown
 date: '2026-12-05T00:00:00.000Z'
 dateCreated: '2026-12-05T00:00:00.000Z'
@@ -12,7 +12,9 @@ dateCreated: '2026-12-05T00:00:00.000Z'
 
 # TASK-087 — Self-contained Plane work items and the documentation ownership model (Plane, Git and Forgejo, Wiki.js)
 
-> **ID:** TASK-087 · **Type:** task · **Status:** planned · **Updated:** 2026-12-05 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-087-self-contained-plane-work-items-and-the-documentation-owners.md)
+> **ID:** TASK-087 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [5516013fd3bf](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/5516013fd3bf9ceee166cc9e7123c7c5c04548cd/tasks/TASK-087-self-contained-plane-work-items-and-the-documentation-owners.md) · `tasks/TASK-087-self-contained-plane-work-items-and-the-documentation-owners.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-087-self-contained-plane-work-items-and-the-documentation-owners.md)
+>
+> **Related:** [ADR-022 — Plane owns the work state of program tasks; Git keeps their definition (proposal)](/docs/decisions/adr-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d) · [TASK-056 — Plane as the program's task interface: API integration for tasks, dependencies, boards and agent assignments](/tasks/task-056-plane-as-the-program-s-task-interface-api-integration-for-ta)
 
 ## Goal
 

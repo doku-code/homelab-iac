@@ -15,7 +15,9 @@ dateCreated: '2026-11-18T00:00:00.000Z'
 
 # TASK-025 — Windmill on k3s reading its data from NetBox
 
-> **ID:** TASK-025 · **Type:** task · **Status:** completed · **Updated:** 2026-11-18 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-025-windmill-on-k3s-reading-its-data-from-netbox.md)
+> **ID:** TASK-025 · **Type:** task · **Status:** completed · **Updated:** 2026-11-18 · **Source:** Homelab/homelab-iac · commit [8b160e13299e](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/8b160e13299eb88273d798795f679dead2c64b99/tasks/TASK-025-windmill-on-k3s-reading-its-data-from-netbox.md) · `tasks/TASK-025-windmill-on-k3s-reading-its-data-from-netbox.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-025-windmill-on-k3s-reading-its-data-from-netbox.md)
+>
+> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [ADR-005: Windmill over a versioned service catalog](/docs/decisions/adr-005-windmill-service-catalog) · [ADR-016: NetBox is the inventory and IPAM source of truth, populated from Git and read-only discovery](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f) · [ADR-015: PostgreSQL runs on three Patroni VMs outside k3s](/docs/decisions/adr-015-postgresql-runs-on-three-patroni-vms-outside-k3s) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [TASK-024 — Argo CD on k3s and every service of the cluster under it](/tasks/task-024-argo-cd-on-k3s-and-netbox-as-its-first-application) · [TASK-023 — NetBox on k3s, initial inventory, reconciliation and Ansible inventory](/tasks/task-023-netbox-on-k3s-initial-inventory-reconciliation-and-ansible-i)
 
 ## Goal
 

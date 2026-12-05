@@ -17,7 +17,9 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # Garage v2 admin API
 
-> **ID:** REF-garage-v2-admin-api · **Type:** api-reference · **Status:** current · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/garage-v2-admin-api.md)
+> **ID:** REF-garage-v2-admin-api · **Type:** api-reference · **Status:** current · **Updated:** 2026-12-04 · **Source:** Homelab/homelab-iac · commit [0ea93b4a26c1](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/0ea93b4a26c1310f858e8a1a763a6ee8f2a3cdb6/docs/reference/external/garage-v2-admin-api.md) · `docs/reference/external/garage-v2-admin-api.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/garage-v2-admin-api.md)
+>
+> **Related:** [TASK-068 — Garage on TrueNAS: s3.doku-lab.net, scoped buckets and keys, compatibility and negative-access tests](/tasks/task-068-garage-on-truenas-s3-doku-lab-net-scoped-buckets-and-keys-co) · [M023 — P0 storage: backup-pool, Proxmox Backup Server, shared installation media, Garage and centralized data services](/milestones/m023-p0-storage-backup-pool-proxmox-backup-server-shared-installa)
 
 ## Purpose
 

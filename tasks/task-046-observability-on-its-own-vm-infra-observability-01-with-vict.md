@@ -19,7 +19,9 @@ dateCreated: '2026-12-02T00:00:00.000Z'
 
 # TASK-046 — Observability on its own VM: infra-observability-01
 
-> **ID:** TASK-046 · **Type:** task · **Status:** completed · **Updated:** 2026-12-02 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-046-observability-on-its-own-vm-infra-observability-01-with-vict.md)
+> **ID:** TASK-046 · **Type:** task · **Status:** completed · **Updated:** 2026-12-02 · **Source:** Homelab/homelab-iac · commit [c94b4b3a172d](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/c94b4b3a172da0a030432401839dbf54efcac987/tasks/TASK-046-observability-on-its-own-vm-infra-observability-01-with-vict.md) · `tasks/TASK-046-observability-on-its-own-vm-infra-observability-01-with-vict.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-046-observability-on-its-own-vm-infra-observability-01-with-vict.md)
+>
+> **Related:** [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [ADR-015: PostgreSQL runs on three Patroni VMs outside k3s](/docs/decisions/adr-015-postgresql-runs-on-three-patroni-vms-outside-k3s) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in) · [TASK-042 — Edge proxy pair outside k3s: infra-edge-01 and infra-edge-02 with a shared address](/tasks/task-042-edge-proxy-pair-outside-k3s-infra-edge-01-and-infra-edge-02) · [TASK-045 — Authentik on its own VM: infra-identity-01 under Docker Compose behind the edge pair](/tasks/task-045-authentik-on-its-own-vm-infra-identity-01-under-docker-compo)
 
 ## Goal
 

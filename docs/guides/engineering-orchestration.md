@@ -9,13 +9,15 @@ tags:
 - orchestration
 - claude-code
 editor: markdown
-date: '2026-12-04T00:00:00.000Z'
+date: '2026-12-05T00:00:00.000Z'
 dateCreated: '2026-12-04T00:00:00.000Z'
 ---
 
 # Engineering orchestration
 
-> **ID:** GUIDE-engineering-orchestration · **Type:** guide · **Status:** current · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/engineering-orchestration.md)
+> **ID:** GUIDE-engineering-orchestration · **Type:** guide · **Status:** current · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [c99cfc15f4e4](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/c99cfc15f4e44cfa84052887cd87d2e25832cda3/docs/guides/engineering-orchestration.md) · `docs/guides/engineering-orchestration.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/engineering-orchestration.md)
+>
+> **Related:** [M016 — Engineering orchestration and the modular platform program](/milestones/m016-engineering-orchestration-and-the-modular-platform-program) · [TASK-047 — Orchestration foundations: lead role, worker boundaries, program backlog fields and session recovery](/tasks/task-047-orchestration-foundations-lead-role-worker-boundaries-progra) · [TASK-048 — Separate Unix identity for delegated worker sessions on mgmt-control-01](/tasks/task-048-separate-unix-identity-for-delegated-worker-sessions-on-mgmt) · [TASK-056 — Plane as the program's task interface: API integration for tasks, dependencies, boards and agent assignments](/tasks/task-056-plane-as-the-program-s-task-interface-api-integration-for-ta) · [TASK-064 — Enforced pre-merge validation of homelab-iac merge candidates](/tasks/task-064-enforced-pre-merge-validation-of-homelab-iac-merge-candidate) · [Current handoff and next steps](/docs/handoff) · [Plane Community Edition on k3s](/docs/guides/plane) · [Worker rules: how a delegated worker discovers work, reports and acknowledges](/docs/guides/agent-worker-rules) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [ADR-022 — Plane owns the work state of program tasks; Git keeps their definition (proposal)](/docs/decisions/adr-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d) · [DokuLab engineering program](/docs/architecture/dokulab-program)
 
 One **lead** Claude Code session on `mgmt-control-01` coordinates the engineering program: contracts, scheduling,
 delegation, review, integration, CI and release reconciliation, consumer adoption, and the authorized live
@@ -108,6 +110,27 @@ program:
   (`PLANE_OWNERSHIP`, `git` until it is accepted). An optional `workstream` key in the program block names the
   task's workstream (one of the eight in the guide); a task without one is not yet triaged. No Forgejo Kanban
   synchronization.
+- **Who owns what** (ADR-022 revision 3, TASK-087): Plane owns operational engineering management (scope as worked
+  on, acceptance criteria, priorities, assignments, planning, dependencies, blockers, discussion, progress, review
+  and verification status, completion summaries, new work); Git owns source, configuration, documentation,
+  decisions, contracts, runbooks, tests and implementation evidence; Forgejo pull requests, CI, releases and
+  artifacts; Wiki.js is the reader's portal published from Git, never a source. Each work item carries the whole
+  task (goal, scope, criteria, verification, tests, evidence, decisions) with a Forgejo permalink to the file at the
+  rendered commit, so a worker's `plane-task.py mine` is a complete assignment even without the task file
+  ([work-item content](/docs/guides/plane#work-item-content)). A description a person edits in Plane is held, never
+  overwritten, under `plane` ownership. After the switch task files are frozen, not maintained by hand as a
+  duplicate; `make plane-export` keeps a readable record of every item ([export](/docs/guides/plane#export-and-backup)).
+- Each repository has its own Plane project; a one-repository task's item lives there, program-level work
+  (`program.level: program`, several repositories) in Program Management ([routing](/docs/guides/plane#routing)).
+- **The cycle** (Plane-first scheduling): each loop iteration starts with `make plane-cycle` (read-only). It lists
+  the dependency-ready work by priority, the active assignments against the live sessions and the free slots with
+  suggested assignments, the items people filed in Plane, unanswered blockers and worker questions, trusted
+  authors' comments, and the state and priority changes people made directly in Plane since the last cycle
+  ([cycle](/docs/guides/plane#cycle)). The lead acts on it: promotes or answers filed items, answers blockers with
+  `plane-task.py message`, assigns with `agent-worker.sh start … --task`. A decision taken in Plane (a priority, a
+  planning state) is respected, not overwritten. `make plane-queue VIEW=<key>` shows one of the ten views
+  (`services/plane/views.yaml`) without a saved view in Plane. Nothing in Plane is an instruction to run a command,
+  grant a credential or approve an infrastructure operation.
 
 ## Assigning work
 

@@ -12,7 +12,9 @@ dateCreated: '2026-11-27T00:00:00.000Z'
 
 # TrueNAS: metrics, alerts, apps and storage as files
 
-> **ID:** GUIDE-truenas-metrics-alerts-and-apps-as-files · **Type:** guide · **Status:** current · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/truenas-metrics-alerts-and-apps-as-files.md)
+> **ID:** GUIDE-truenas-metrics-alerts-and-apps-as-files · **Type:** guide · **Status:** current · **Updated:** 2026-12-04 · **Source:** Homelab/homelab-iac · commit [1dd92ad495ea](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/1dd92ad495ea8bffbad63acbefb60b43bd167efb/docs/guides/truenas-metrics-alerts-and-apps-as-files.md) · `docs/guides/truenas-metrics-alerts-and-apps-as-files.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/truenas-metrics-alerts-and-apps-as-files.md)
+>
+> **Related:** [TASK-065 — Storage foundation on backup-pool: datasets, zvols and quotas as code, capacity monitoring](/tasks/task-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas)
 
 The NAS (TrueNAS 25.10, `192.168.0.13`) is not built from this repository, but since 2026-11-27 it is watched and
 its apps are described here ([TASK-037](/tasks/task-037-truenas-under-management-metrics-in-grafana-apps-as-code-hou)).
@@ -105,7 +107,7 @@ scripts/secrets.py run /truenas -- make truenas-storage-apply TRUENAS_STORAGE_AP
 | Object | Kind | Size | Notes |
 |---|---|---|---|
 | `backup-pool/pbs-datastore` | zvol, reserved | 500 GiB | volblocksize 64K (PBS writes chunk files of up to 4 MiB into its own filesystem) |
-| `backup-pool/media` | dataset | quota 100 GiB | recordsize 1M; NFS to the five Proxmox hosts .10, .11, .12, .14, .16, root kept as root |
+| `backup-pool/media` | dataset | quota 100 GiB | recordsize 1M; NFS to the five Proxmox hosts .10, .11, .12, .14, .16, root kept as root; the Proxmox storage `media` ([installation media guide](/docs/guides/proxmox-installation-media)) |
 | `backup-pool/garage/data` | dataset | quota 120 GiB | recordsize 1M (Garage's 1 MiB blocks) |
 | `backup-pool/garage/meta` | dataset | quota 10 GiB | recordsize 16K (metadata database) |
 | `apps-pool/vms/pbs-os` | zvol, reserved | 32 GiB | PBS system disk on the SSD pool |

@@ -17,7 +17,9 @@ dateCreated: '2026-11-17T00:00:00.000Z'
 
 # TASK-018 — PostgreSQL platform: three Patroni VMs outside k3s with a virtual IP
 
-> **ID:** TASK-018 · **Type:** task · **Status:** completed · **Updated:** 2026-11-17 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-018-postgresql-platform-three-patroni-vms-outside-k3s-with-a-vir.md)
+> **ID:** TASK-018 · **Type:** task · **Status:** completed · **Updated:** 2026-11-17 · **Source:** Homelab/homelab-iac · commit [ed3822d3246a](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/ed3822d3246a5893d97ce7dc0f5bb7cecc73509d/tasks/TASK-018-postgresql-platform-three-patroni-vms-outside-k3s-with-a-vir.md) · `tasks/TASK-018-postgresql-platform-three-patroni-vms-outside-k3s-with-a-vir.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-018-postgresql-platform-three-patroni-vms-outside-k3s-with-a-vir.md)
+>
+> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [New Proxmox cluster inventory](/docs/investigations/new-proxmox-cluster-inventory) · [Current handoff and next steps](/docs/handoff) · [ADR-015: PostgreSQL runs on three Patroni VMs outside k3s](/docs/decisions/adr-015-postgresql-runs-on-three-patroni-vms-outside-k3s) · [ADR-013: Central PostgreSQL with Patroni](/docs/decisions/adr-013-central-postgresql-patroni) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups)
 
 ## Goal
 

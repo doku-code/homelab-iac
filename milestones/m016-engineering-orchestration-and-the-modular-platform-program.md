@@ -16,7 +16,9 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # M016 — Engineering orchestration and the modular platform program
 
-> **ID:** M016 · **Type:** milestone · **Status:** active · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M016-engineering-orchestration-and-the-modular-platform-program.md)
+> **ID:** M016 · **Type:** milestone · **Status:** active · **Updated:** 2026-12-04 · **Source:** Homelab/homelab-iac · commit [0c6fbecd6cfc](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/0c6fbecd6cfc4b9036d54b04510f19ef9bd6694c/milestones/M016-engineering-orchestration-and-the-modular-platform-program.md) · `milestones/M016-engineering-orchestration-and-the-modular-platform-program.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M016-engineering-orchestration-and-the-modular-platform-program.md)
+>
+> **Related:** [Engineering orchestration](/docs/guides/engineering-orchestration) · [TASK-047 — Orchestration foundations: lead role, worker boundaries, program backlog fields and session recovery](/tasks/task-047-orchestration-foundations-lead-role-worker-boundaries-progra) · [TASK-048 — Separate Unix identity for delegated worker sessions on mgmt-control-01](/tasks/task-048-separate-unix-identity-for-delegated-worker-sessions-on-mgmt) · [TASK-064 — Enforced pre-merge validation of homelab-iac merge candidates](/tasks/task-064-enforced-pre-merge-validation-of-homelab-iac-merge-candidate)
 
 ## Objective
 

@@ -13,7 +13,9 @@ dateCreated: '2026-11-12T00:00:00.000Z'
 
 # M008 — Phase
 
-> **ID:** M008 · **Type:** milestone · **Status:** completed · **Updated:** 2026-11-17 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M008-phase.md)
+> **ID:** M008 · **Type:** milestone · **Status:** completed · **Updated:** 2026-11-17 · **Source:** Homelab/homelab-iac · commit [5b833c37d7af](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/5b833c37d7af32f9a30f8d161fd720789b031ae1/milestones/M008-phase.md) · `milestones/M008-phase.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M008-phase.md)
+>
+> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [homelab-iac — project vision and overview](/docs/project-overview) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap) · [ADR-015: PostgreSQL runs on three Patroni VMs outside k3s](/docs/decisions/adr-015-postgresql-runs-on-three-patroni-vms-outside-k3s) · [ADR-013: Central PostgreSQL with Patroni](/docs/decisions/adr-013-central-postgresql-patroni) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [TASK-019 — Phase on k3s with the shared PostgreSQL and migration from Infisical](/tasks/task-019-phase-on-k3s-with-the-shared-postgresql-and-migration-from-i) · [M007 — PostgreSQL platform](/milestones/m007-postgresql-platform)
 
 ## Objective
 

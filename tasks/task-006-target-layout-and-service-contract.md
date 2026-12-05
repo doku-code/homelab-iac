@@ -15,7 +15,9 @@ dateCreated: '2026-11-12T00:00:00.000Z'
 
 # TASK-006 — Target repository layout, OpenTofu toolchain and management Make targets
 
-> **ID:** TASK-006 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-006-target-layout-and-service-contract.md)
+> **ID:** TASK-006 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-04 · **Source:** Homelab/homelab-iac · commit [63e240672d8d](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/63e240672d8d2c7492ef4472dd56da3304288518/tasks/TASK-006-target-layout-and-service-contract.md) · `tasks/TASK-006-target-layout-and-service-contract.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-006-target-layout-and-service-contract.md)
+>
+> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [ADR-003: OpenTofu for new infrastructure](/docs/decisions/adr-003-opentofu-for-new-infrastructure) · [ADR-005: Windmill over a versioned service catalog](/docs/decisions/adr-005-windmill-service-catalog) · [TASK-001 — Reset repository to the agent harness and record the rebuild direction](/tasks/task-001-repository-reset-and-alignment)
 
 **Authorization:** OFFLINE_CODE. A task status never authorizes a live change by itself.
 
