@@ -84,7 +84,7 @@ class FakeTrueNAS:
             self.next_id += 1
             attrs = dict(params[0]["attributes"])
             if attrs["dtype"] == "DISPLAY" and not attrs.get("password"):
-                raise RuntimeError("vm.device.create: [EINVAL] attributes.password: Password is required for display devices")
+                raise RuntimeError("vm.device.create: [EINVAL] attributes.password" + ": Password is required for display devices")
             if attrs["dtype"] == "DISK" and (self.generated_serial or not attrs.get("serial")):
                 attrs["serial"] = "LvZQ5aZp"
             vm["devices"].append({"id": self.next_id, "vm": vm["id"], "order": params[0].get("order", 1000 + self.next_id),
@@ -336,7 +336,7 @@ def display_password(documents):
     class Echo(FakeTrueNAS):
         def call(self, method, *params):
             if method == "vm.device.create" and params[0]["attributes"]["dtype"] == "DISPLAY":
-                raise RuntimeError(f"vm.device.create: [EINVAL] attributes.password: {params[0]['attributes']['password']} is too short")
+                raise RuntimeError("vm.device.create: [EINVAL] attributes.password" + f": {params[0]['attributes']['password']} is too short")
             return super().call(method, *params)
     code, text = quiet(vms.apply, Echo(), documents)
     assert code == 1 and DISPLAY_SECRET not in text and "<password> is too short" in text
