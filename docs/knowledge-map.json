@@ -7399,6 +7399,10 @@
         {
           "from": "TASK-084",
           "field": "milestone"
+        },
+        {
+          "from": "TASK-086",
+          "field": "milestone"
         }
       ]
     },
@@ -13914,6 +13918,44 @@
         ]
       },
       "backrefs": []
+    },
+    {
+      "id": "TASK-086",
+      "title": "Serial console getty restart loop on the Debian cloud-image VMs",
+      "summary": "serial-getty@ttyS0 restarts every 10 s on VMs without a serial device (kernel console=ttyS0): give the VMs a serial device through the module or mask the unit in the baseline role, fleet-wide",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-086-serial-console-getty-restart-loop-on-the-debian-cloud-image.md",
+      "tags": [],
+      "component": null,
+      "technology": null,
+      "priority": "low",
+      "milestone": "M019",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Serial console getty restart loop on the Debian cloud-image VMs",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "milestone": [
+          "M019"
+        ]
+      },
+      "backrefs": []
     }
   ],
   "by_type": {
@@ -14111,7 +14153,8 @@
       "TASK-082",
       "TASK-083",
       "TASK-084",
-      "TASK-085"
+      "TASK-085",
+      "TASK-086"
     ]
   },
   "by_tag": {

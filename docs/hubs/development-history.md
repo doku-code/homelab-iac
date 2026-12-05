@@ -73,6 +73,7 @@ Git is the history; milestones and tasks record why and with what evidence. Prog
 | TASK-082 | [CI throughput verification: representative concurrent workloads against the baseline](../../tasks/TASK-082-ci-throughput-verification-representative-concurrent-workloa.md) | planned | M024 | 2026-12-04 |
 | TASK-083 | [Disposable VM: provisioning waits 15 minutes for a guest agent that Ansible installs later](../../tasks/TASK-083-disposable-vm-provisioning-waits-15-minutes-for-a-guest-agen.md) | in-progress | M019 | 2026-12-05 |
 | TASK-084 | [Windmill form for the disposable VM workflow (same versioned entry point)](../../tasks/TASK-084-windmill-form-for-the-disposable-vm-workflow-same-versioned.md) | planned | M019 | 2026-12-05 |
+| TASK-086 | [Serial console getty restart loop on the Debian cloud-image VMs](../../tasks/TASK-086-serial-console-getty-restart-loop-on-the-debian-cloud-image.md) | planned | M019 | 2026-12-05 |
 <!-- map:tasks:end -->
 
 ## Milestones
