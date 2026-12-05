@@ -10,7 +10,8 @@ live under a prefix unique to the run and are deleted at the end, also after a f
 
 The S3 client is a small Signature V4 implementation on the standard library (path-style addressing, payload
 signed with its SHA-256): boto3 is not among the repository's requirements, and the test needs nine requests.
-A redirect is never followed (it would hand the signed headers to another host): a 3xx answer is an error.
+A redirect is never followed (it would hand the signed headers to another host): a 3xx answer is an error. No proxy
+from the environment is used either.
 Environment: GARAGE_SELFTEST_A_ACCESS_KEY_ID, GARAGE_SELFTEST_A_SECRET_ACCESS_KEY, the same for B (store path
 /garage-selftest); optional GARAGE_S3_URL (default https://s3.doku-lab.net), GARAGE_S3_REGION (default garage).
 """
@@ -75,7 +76,9 @@ HANDLERS = []
 
 
 def opener():
-    return urllib.request.build_opener(NoRedirect, *HANDLERS)
+    # ProxyHandler({}): no proxy from the environment (http_proxy and the like): the signed requests, plain http to the
+    # port-forward included, go to the address named and nowhere else.
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect, *HANDLERS)
 
 
 class S3Error(Exception):
