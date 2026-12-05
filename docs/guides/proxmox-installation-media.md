@@ -244,8 +244,9 @@ running guest may still name) and downloads it again. **Do not switch in place.*
   repointing it is an in-place update of the running workstation's configuration. Leave as is; when the ISO is no
   longer needed, ejecting it (`file_id = "none"`) plus a `removed` block is the clean end, an operator decision.
 - **`home-assistant`**: switched in part 2; it calls `media-datastore` for `pve-management`; plan shows no change
-  (`import_from` is ignored). The check only blocks a plan that creates the VM; for the existing VM an unusable
-  `media` is a warning, so a change to the running hub can be planned during a NAS outage.
+  (`import_from` is ignored). The check only blocks a plan that creates the VM: the root lists the node's VMs
+  (`VM.Audit`, held on `/vms`) and, when VM 390 exists, plans whatever the state of `media`, so a change to the running
+  hub can be planned during a NAS outage. A token that cannot see the VM is treated as a creation (safe direction).
 - **`disposable-vm`**: switched in part 2; the next `make disposable-vm-up` needs the Debian image on `media`
   (`pve-media` apply) and `Datastore.Audit` on `/storage/media` for the `/pve-management` token. A lease created
   before keeps `local:import/…` in its stored tfvars: the root accepts it so `down` can destroy that VM.
@@ -291,7 +292,7 @@ Both:
   (hard mount). Eject installation ISOs after use.
 - **Installations wait**: creating a VM from `media:import`, a container from `media:vztmpl` or booting an ISO fails
   with the module's message (OpenTofu) or the workflow's refusal (disposable VMs); there is no node-local fallback.
-  Plans of `pve-media` stop at the precondition; a plan of `home-assistant` only warns for the existing VM (it stops
+  Plans of `pve-media` stop at the precondition; a plan of `home-assistant` goes ahead for the existing VM (it stops
   only when it would create the VM).
 - **Processes touching `/mnt/pve/media` wait** (hard mount): `ls` or `df` on that path hangs until the NAS answers.
 
