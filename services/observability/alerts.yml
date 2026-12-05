@@ -260,6 +260,19 @@ groups:
         for: 1h
         labels: {severity: warning}
         annotations: {summary: "No series of the CronJob plane/plane-objects-verify: it is gone or kube-state-metrics does not report it, and the verify's alerts cannot fire"}
+      # OpenProject (TASK-092): the web interface is the probe "openproject" (ServiceNotAnswering). What the probe cannot
+      # see: the background worker (mail, notifications, attachment processing) stopped while the pages still answer,
+      # and a seeder run (migrations at each sync) that failed.
+      - alert: OpenProjectWorkerUnavailable
+        expr: 'kube_deployment_status_replicas_available{namespace="openproject", deployment="openproject-worker-default"} < 1'
+        for: 15m
+        labels: {severity: warning}
+        annotations: {summary: "OpenProject's background worker has had no available replica for 15 minutes: notifications and jobs wait (make openproject-status)"}
+      - alert: OpenProjectSeederFailed
+        expr: 'kube_job_status_failed{namespace="openproject", job_name=~"openproject-seeder-.+"} > 0'
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "OpenProject's seeder {{ $labels.job_name }} failed: the migrations of the last sync did not complete (docs/guides/openproject.md)"}
       - alert: VolumeAlmostFull
         expr: 'kubelet_volume_stats_used_bytes / kubelet_volume_stats_capacity_bytes > 0.85'
         for: 15m

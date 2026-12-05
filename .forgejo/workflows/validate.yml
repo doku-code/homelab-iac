@@ -318,6 +318,11 @@ jobs:
       - name: Test the data-service policy (bundled data services are central or listed exceptions) offline
         run: .venv/bin/python tests/data-services.py
 
+      # Offline: values, pins, route, secrets wiring and Make targets against a stand-in kubectl; the chart rendering
+      # prints SKIPPED where helm is missing (TASK-090).
+      - name: Test OpenProject's deployment (pins, external data services, secrets by reference, Make targets) offline
+        run: make openproject-check
+
       # Offline only: two fake S3 servers on 127.0.0.1 (MinIO and Garage), no call to Plane, MinIO or Garage.
       - name: Test Plane's object-storage migration tool and its settings offline
         run: .venv/bin/python tests/plane-objects.py

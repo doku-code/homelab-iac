@@ -1,0 +1,192 @@
+# OpenProject Community Edition (TASK-092): values for the official chart `openproject`, pinned in
+# services/argocd/apps/openproject.yaml (chart 15.0.0 from https://charts.openproject.org). Guide:
+# docs/guides/openproject.md; facts and sources: docs/reference/external/openproject-18-0-1-helm-chart-15-0-0-*.md.
+#
+# Argo CD renders the chart offline, so every value the chart would generate or read with `lookup` would change at
+# each render: every secret is an existing Secret written by `make openproject-secrets` from the secret store before
+# the first sync (openproject-secret-key-base, openproject-database, openproject-s3, openproject-seed-admin). None of
+# the chart's lookup-based values (admin_user.secret, oidc.existingSecret, the generated secret key base) is used.
+
+# Every image is pinned by tag and digest. The chart composes `<repository>:<tag>`, so the tag carries the digest
+# (Renovate's helm-values manager updates both together); `sha256` stays empty because the chart would then drop the
+# tag from the reference. IfNotPresent: a digest never changes, the node keeps what it pulled.
+image:
+  registry: docker.io
+  repository: openproject/openproject
+  tag: "18.0.1-slim@sha256:8dc8ce665d08be13f30b9949aba683773941cffc3740e6edbd2da03252e3f3b3"
+  imagePullPolicy: IfNotPresent
+
+# The seeder's init container only runs pg_isready against the shared cluster (a client, not a database server):
+# the client of the cluster's major version.
+dbInit:
+  image:
+    registry: docker.io
+    repository: postgres
+    tag: "18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71"
+    imagePullPolicy: IfNotPresent
+  resourcesPreset: none
+  resources:
+    requests: {cpu: 10m, memory: 32Mi}
+    limits: {memory: 64Mi}
+
+# The init containers of web, worker and seeder (the tmp directory, the wait for the database and its migrations)
+# run the application's image: the chart's own sizes.
+appInit:
+  resourcesPreset: none
+  resources:
+    requests: {cpu: 50m, memory: 512Mi}
+    limits: {memory: 1Gi}
+
+# One web replica (Recreate, the chart's default strategy): a handful of people and the agents. Sizing
+# (docs/guides/openproject.md "Resources"): the documentation's smallest installation (up to 200 users) is 4 GiB for
+# the whole application with two Puma workers; one web pod with the image's default of two Puma workers lives in
+# about 1-1.5 GiB. Request what it uses, limit at twice that; no CPU limit beyond 2 cores, so that the start (asset
+# loading, migrations check) is not throttled into the startup probe's deadline.
+replicaCount: 1
+resourcesPreset: none
+resources:
+  requests: {cpu: 250m, memory: 1536Mi}
+  limits: {cpu: "2", memory: 3Gi}
+
+# One background worker (GoodJob), all queues. Four threads instead of the chart's twenty: four is what the
+# documentation sizes a small installation with, and each thread holds a database connection.
+workers:
+  default:
+    queues: ""
+    maxThreads: 4
+    replicaCount: 1
+    strategy:
+      type: Recreate
+    resourcesPreset: none
+    resources:
+      requests: {cpu: 100m, memory: 768Mi}
+      limits: {cpu: "1", memory: 2Gi}
+
+# No incoming mail (the cron Deployment only polls IMAP), no backup jobs of the chart (backup: docs/guides/openproject.md).
+cron:
+  enabled: false
+backup:
+  enabled: false
+
+# No real-time collaboration server: both switches, or the application would still announce a websocket URL.
+hocuspocus:
+  enabled: false
+
+# The Rails cache: the chart's bundled memcached, transient (64 MiB of items, no volume). No central cache exists
+# (ADR-023; listed in services/data-services-exceptions.yaml).
+memcached:
+  bundled: true
+  image:
+    registry: docker.io
+    repository: memcached
+    tag: "1.6.45-alpine@sha256:084fb554292d1447bc2c68b80c2331b98834514f56c866bc21a61be3c2ee376d"
+    sha256: ""
+    imagePullPolicy: IfNotPresent
+  memoryLimit: 64
+  resourcesPreset: none
+  resources:
+    requests: {cpu: 10m, memory: 96Mi}
+    limits: {memory: 128Mi}
+
+# The shared PostgreSQL (ADR-015, ADR-023): database and role `openproject`, declared in
+# ansible/vars/postgresql-apps.yml with the extensions pg_trgm, btree_gist and unaccent created in pg_catalog by the
+# cluster (the role is no superuser). Encrypted like every client of the cluster; its members present a
+# self-signed certificate, so there is nothing to verify against (sslmode=require).
+postgresql:
+  bundled: false
+  connection:
+    host: 192.168.0.60
+    port: 5432
+  auth:
+    username: openproject
+    database: openproject
+    existingSecret: openproject-database
+    secretKeys:
+      userPasswordKey: password
+  options:
+    sslmode: require
+
+# Attachments on Garage (TASK-068): bucket openproject-attachments and its own read-write key
+# (services/garage/buckets.yaml), no volume. Path style, no V4 streaming signatures (not every S3 implementation
+# accepts them), no direct uploads from the browser (an AWS feature; uploads go through OpenProject). Downloads are
+# presigned URLs the browser opens at s3.doku-lab.net (the edge pair, LAN only): the bucket's CORS rule allows GET
+# and HEAD from https://openproject.doku-lab.net only, and the host is declared below for the content security policy.
+s3:
+  enabled: true
+  auth:
+    existingSecret: openproject-s3
+  region: garage
+  bucketName: openproject-attachments
+  endpoint: https://s3.doku-lab.net
+  host: s3.doku-lab.net
+  port: 443
+  pathStyle: true
+  signatureVersion: 4
+  useIamProfile: false
+  enableSignatureV4Streaming: false
+  directUploads: false
+persistence:
+  enabled: false
+rustfs:
+  bundled: false
+
+openproject:
+  host: openproject.doku-lab.net
+  https: true
+  hsts: true
+  cache:
+    store: memcache
+  secretKeyBase:
+    existingSecret: openproject-secret-key-base
+    secretKey: secret-key-base
+  # The administrator seeded on the empty database (login `admin`): the local break-glass account. Its password is
+  # OPENPROJECT_SEED_ADMIN_USER_PASSWORD of the Secret openproject-seed-admin, the last envFrom source of every
+  # container, so it overrides the chart's inline default. `secret` stays empty: the chart would read it with lookup.
+  extraEnvVarsSecret: openproject-seed-admin
+  admin_user:
+    password_reset: "false"
+    name: "OpenProject Admin"
+    mail: openproject-admin@doku-lab.invalid
+    secret: ""
+  oidc:
+    enabled: false
+  realtime_collaboration:
+    enabled: false
+  # /tmp and /app/tmp for the read-only root filesystem: the chart's generic ephemeral volumes (an emptyDir lacks the
+  # sticky bit Ruby requires; the chart's init container sets it on its own directory). On local-path, the node's disk:
+  # the claim disappears with the pod and its size is not enforced, so 1 GiB instead of the chart's 5 GiB is a
+  # declaration, not a reservation. Never nvme-shared: Retain would keep a directory on storage-01 per pod start.
+  useTmpVolumes: true
+  tmpVolumesStorage: 1Gi
+  tmpVolumesStorageClassName: local-path
+
+# Settings forced through the environment (an overridden setting cannot be changed in the interface).
+environment:
+  # Local accounts only, created by an administrator: 0 is "disabled" (Setting::SelfRegistration at v18.0.1).
+  OPENPROJECT_SELF__REGISTRATION: "0"
+  OPENPROJECT_LOGIN__REQUIRED: "true"
+  # pgvector is not installed on the shared cluster: the optional migrations of the LLM module (work package
+  # embeddings) are never run.
+  OPENPROJECT_SKIP_OPTIONAL_MIGRATIONS: "true"
+  # Garage's name for the content security policy (fog's host is set, so OpenProject does not assume AWS S3).
+  OPENPROJECT_REMOTE__STORAGE__DOWNLOAD__HOST: s3.doku-lab.net
+  OPENPROJECT_REMOTE__STORAGE__UPLOAD__HOST: s3.doku-lab.net
+
+# The seeder (migrations, then the seed) as an Argo CD Sync hook, deleted and created again at every sync: under
+# Argo CD the Helm revision is always 1, so the chart's Job name never changes and a plain Job could not be updated.
+# Sync, not PreSync: the chart's own Secrets (openproject-core, -s3, -memcached, -environment) that the seeder reads
+# are applied in the Sync phase; a PreSync hook would wait for them forever on the first install.
+seederJob:
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+  resourcesPreset: none
+  resources:
+    requests: {cpu: 100m, memory: 512Mi}
+    limits: {memory: 1Gi}
+
+# The route is services/openproject/access.yaml (Traefik IngressRoute, LAN only).
+ingress:
+  enabled: false
+metrics:
+  enabled: false

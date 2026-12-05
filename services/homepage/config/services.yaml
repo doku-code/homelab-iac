@@ -62,6 +62,13 @@
         icon: plane.png
         href: https://plane.doku-lab.net
         description: Projects and work items · operator and agents
+    # OpenProject (TASK-092), Plane's successor: its status line asks the health check (/health_checks/default:
+    # the application and its database) through Traefik, as a browser on the LAN would.
+    - OpenProject:
+        id: openproject-service
+        icon: openproject.png
+        href: https://openproject.doku-lab.net
+        description: Projects and work packages · operator and agents
     # Renovate has no interface of its own: the card opens the bot's Forgejo page (its pull requests and
     # activity); its status line is the last run of the CronJob (metrics/sources.json, kind "cronjob").
     - Renovate:

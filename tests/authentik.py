@@ -325,6 +325,27 @@ def forward_auth():
                               for r in routes), f"{name}: every route of {host} asks Authentik"
 
 
+# Web services that cannot sign in through Authentik (exceptions to ADR-017), one reason each: no blueprint, not in
+# AUTHENTIK_CLIENTS or AUTHENTIK_FORWARD_AUTH, no forward authentication on their route (their API is called with
+# tokens), and their guide records the exception under the heading below. Local accounts only, the administrator kept.
+NO_SSO = {
+    "plane": ("docs/guides/plane.md", "services/plane", "single sign-on is not in Plane's Community Edition"),
+    "openproject": ("docs/guides/openproject.md", "services/openproject",
+                    "OpenID Connect and SAML are Enterprise features (Professional plan) of OpenProject 18: "
+                    "not used without a licence, by the operator's decision"),
+}
+
+
+def exceptions():
+    """The exceptions of NO_SSO are what they say: nothing of Authentik is wired to them."""
+    wired = set((make_var("AUTHENTIK_CLIENTS") + " " + make_var("AUTHENTIK_FORWARD_AUTH")).split())
+    for name, (guide, directory, reason) in NO_SSO.items():
+        assert reason and name.upper() not in wired and not (DIR / f"blueprints/homelab-{name}.yaml").exists(), name
+        assert "## Sign-in: local accounts only (exception to ADR-017)" in (ROOT / guide).read_text(), f"{guide}: the exception is recorded"
+        manifests = "".join(p.read_text() for p in (ROOT / directory).rglob("*.y*ml"))
+        assert "authentik" not in manifests.lower(), f"{name}: no forward authentication, no client"
+
+
 def tools():
     """ensure-secrets never replaces a value and gives up when the store cannot be read; the admin tool only reads
     and re-applies blueprints."""
@@ -352,6 +373,10 @@ def tools():
     fake_run.read = Result(2, "", "secrets: phase: no secrets at /demo")
     ensure.main(["/demo", "FIRST"])
     assert stored[-1].startswith("FIRST=") and len(stored) == 2
+    # --mixed (OpenProject's password rules, TASK-092): upper, lower, digit, special, and the same 256 random bits.
+    ensure.main(["--mixed", "/demo", "ADMIN"])
+    assert re.fullmatch(r"ADMIN=Aa1-[0-9a-f]{64}\n", stored[-1]), "a password the default rules accept"
+    del stored[-1]
     fake_run.read = Result(2, "", "secrets: phase failed (exit 1); its output is withheld")
     try:
         ensure.main(["/demo", "KEPT"])
@@ -382,6 +407,7 @@ def main():
     blueprints()
     clients()
     forward_auth()
+    exceptions()
     tools()
     print("PASS: Authentik pinned on its own VM without a Docker socket, shared PostgreSQL over TLS, firewall, LAN-only edge "
           "route, blueprints with client secrets from the environment and group-restricted applications, six "

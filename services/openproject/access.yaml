@@ -1,0 +1,38 @@
+# Namespace, access restriction and route of OpenProject (TASK-092).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: openproject
+---
+# Only the administration LAN may reach OpenProject, and the pods of the cluster (the dashboard checks it). The
+# agents call the API v3 and /mcp from the LAN with their own tokens: no forward authentication in front of it
+# (it would refuse those calls), and no single sign-on (an Enterprise feature; docs/guides/openproject.md).
+# Needs the real client address: the k3s role sets externalTrafficPolicy: Local on Traefik.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: admin-lan
+  namespace: openproject
+spec:
+  ipAllowList:
+    sourceRange:
+      - 192.168.0.0/24
+      - 10.42.0.0/16
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: openproject
+  namespace: openproject
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    - kind: Rule
+      match: Host(`openproject.doku-lab.net`)
+      middlewares:
+        - name: admin-lan
+      services:
+        - name: openproject
+          port: 8080
+  tls: {}

@@ -1,0 +1,408 @@
+#!/usr/bin/env python3
+"""OpenProject Community Edition (TASK-092): pins, values, route, data services, secrets wiring, the Homepage card,
+monitoring and the Make targets, offline; `make openproject-secrets` against a stand-in kubectl (values never on a
+command line or in the output); then the pinned chart rendered with our values where helm and the chart download are
+available (a SKIPPED line otherwise: the values-level checks above still ran).
+
+No cluster, no secret store, no loopback listener, no harness; standard library and PyYAML.
+"""
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+DIR = ROOT / "services/openproject"
+HOST = "openproject.doku-lab.net"
+NAMESPACE = "openproject"
+DATABASE = "192.168.0.60"
+CLUSTER = "192.168.0.45"
+BUCKET = "openproject-attachments"
+S3_HOST = "s3.doku-lab.net"
+# The Secrets `make openproject-secrets` writes -> their keys (the chart reads exactly these names).
+SECRETS = {
+    "openproject-secret-key-base": {"secret-key-base"},
+    "openproject-database": {"password"},
+    "openproject-s3": {"OPENPROJECT_FOG_CREDENTIALS_AWS__ACCESS__KEY__ID", "OPENPROJECT_FOG_CREDENTIALS_AWS__SECRET__ACCESS__KEY"},
+    "openproject-seed-admin": {"OPENPROJECT_SEED_ADMIN_USER_PASSWORD"},
+}
+# The chart's own Secrets: settings only, no credential (the inline admin password "admin" is overridden, see below).
+CHART_SECRETS = {"openproject-core", "openproject-s3", "openproject-memcached", "openproject-environment"}
+PINNED = re.compile(r"\d+\.\d+(\.\d+)?(-[a-z0-9.]+)?@sha256:[0-9a-f]{64}")
+SYNTHETIC = {  # shapes of the real values (scripts/ensure-secrets.py, Garage's keys), not values
+    "OPENPROJECT_SECRET_KEY_BASE": "a1" * 32, "OPENPROJECT_ADMIN_PASSWORD": "Aa1-" + "b2" * 32, "PG_APP_OPENPROJECT_PASSWORD": "c3" * 32,
+    "OPENPROJECT_ATTACHMENTS_ACCESS_KEY_ID": "GK" + "d4" * 12, "OPENPROJECT_ATTACHMENTS_SECRET_ACCESS_KEY": "e5" * 32,
+}
+# Download failures only (no network, the repository refusing); any other helm error fails the test.
+UNREACHABLE = re.compile(r"no such host|dial tcp|connection refused|i/o timeout|network is unreachable|failed to do request|"
+                         r"looks like .* is not a valid chart repository|could not be retrieved|"
+                         r"temporary failure in name resolution|TLS handshake timeout", re.I)
+sys.dont_write_bytecode = True
+
+
+def make_var(name):
+    match = re.search(rf"^{name} := (.+)$", (ROOT / "Makefile").read_text(), re.M)
+    assert match, name
+    return match.group(1).strip()
+
+
+def recipe(target):
+    match = re.search(rf"^{target}:.*\n((?:\t.*\n)+)", (ROOT / "Makefile").read_text(), re.M)
+    assert match, target
+    return match.group(1)
+
+
+def mebibytes(quantity):
+    match = re.fullmatch(r"(\d+)(Mi|Gi)", str(quantity))
+    assert match, quantity
+    return int(match.group(1)) * (1024 if match.group(2) == "Gi" else 1)
+
+
+def millicores(quantity):
+    text = str(quantity)
+    return int(text[:-1]) if text.endswith("m") else int(float(text) * 1000)
+
+
+def values():
+    return yaml.safe_load((DIR / "values.yaml").read_text())
+
+
+def application():
+    (app,) = [d for d in yaml.safe_load_all((ROOT / "services/argocd/apps/openproject.yaml").read_text()) if d]
+    return app
+
+
+def pins():
+    """The chart at a pinned release from its repository, every image by tag and digest, Renovate can read both."""
+    app = application()
+    chart, ref, manifests = app["spec"]["sources"]
+    assert (chart["repoURL"], chart["chart"], chart["targetRevision"]) == (make_var("OPENPROJECT_REPO"), "openproject", make_var("OPENPROJECT_CHART_VERSION"))
+    assert re.fullmatch(r"\d+\.\d+\.\d+", chart["targetRevision"]) and chart["helm"]["releaseName"] == "openproject"
+    assert chart["helm"]["valueFiles"] == ["$values/services/openproject/values.yaml"] and ref["ref"] == "values"
+    assert manifests["path"] == "services/openproject" and manifests["directory"] == {"include": "access.yaml"}
+    assert app["spec"]["destination"]["namespace"] == NAMESPACE and app["spec"]["project"] == "platform"
+    assert app["spec"]["syncPolicy"]["automated"] == {"prune": False, "selfHeal": True}, "nothing is deleted automatically"
+    data = values()
+    image = data["image"]
+    assert (image["registry"], image["repository"]) == ("docker.io", "openproject/openproject")
+    assert re.fullmatch(r"\d+\.\d+\.\d+-slim@sha256:[0-9a-f]{64}", image["tag"]), "a release of the slim image, by tag and digest"
+    assert not image.get("sha256"), "with sha256 the chart drops the tag (and Renovate would move one without the other)"
+    tags = []
+
+    def walk(node, path):
+        if isinstance(node, dict):
+            if "tag" in node and "repository" in node:
+                tags.append((path, node))
+            for key, value in node.items():
+                walk(value, f"{path}.{key}" if path else key)
+
+    walk(data, "")
+    assert {p for p, _ in tags} == {"image", "dbInit.image", "memcached.image"}, tags
+    for path, node in tags:
+        assert PINNED.fullmatch(str(node["tag"])), f"{path}: tag and digest, never a floating tag"
+        assert not re.search(r"latest|rc|nightly|dev", str(node["tag"]).split("@")[0]), f"{path}: a release"
+        assert node.get("imagePullPolicy") == "IfNotPresent", f"{path}: a digest never changes"
+        assert not node.get("sha256"), path
+    # Renovate: the argocd manager reads services/argocd/apps, helm-values reads **/values.yaml (tag@digest together).
+    renovate = json.loads((ROOT / "renovate.json").read_text())
+    assert re.search(renovate["argocd"]["managerFilePatterns"][0].strip("/"), "services/argocd/apps/openproject.yaml")
+    (plain,) = [r for r in renovate["packageRules"] if r.get("matchManagers") == ["kubernetes"]]
+    assert "**/values.yaml" in plain["matchFileNames"], "values files belong to the helm-values manager"
+    return data
+
+
+def data_services(data):
+    """External PostgreSQL with its extensions, attachments on Garage, the memcached exception; nothing else bundled."""
+    database = data["postgresql"]
+    assert database["bundled"] is False and database["connection"] == {"host": DATABASE, "port": 5432}
+    assert database["auth"] == {"username": "openproject", "database": "openproject", "existingSecret": "openproject-database",
+                                "secretKeys": {"userPasswordKey": "password"}}, "the password only by reference"
+    assert database["options"] == {"sslmode": "require"}, "encrypted like every client of the cluster"
+    apps = yaml.safe_load((ROOT / "ansible/vars/postgresql-apps.yml").read_text())["postgresql_apps"]
+    (entry,) = [a for a in apps if a["name"] == "openproject"]
+    assert entry["extensions"] == [{"name": n, "schema": "pg_catalog"} for n in ("pg_trgm", "btree_gist", "unaccent")]
+    assert data["environment"]["OPENPROJECT_SKIP_OPTIONAL_MIGRATIONS"] == "true", "no pgvector on the cluster"
+    s3 = data["s3"]
+    assert s3 == {"enabled": True, "auth": {"existingSecret": "openproject-s3"}, "region": "garage", "bucketName": BUCKET,
+                  "endpoint": f"https://{S3_HOST}", "host": S3_HOST, "port": 443, "pathStyle": True, "signatureVersion": 4,
+                  "useIamProfile": False, "enableSignatureV4Streaming": False, "directUploads": False}, s3
+    assert data["persistence"]["enabled"] is False and data["rustfs"]["bundled"] is False, "no volume, no bundled object store"
+    environment = data["environment"]
+    assert environment["OPENPROJECT_REMOTE__STORAGE__DOWNLOAD__HOST"] == S3_HOST == environment["OPENPROJECT_REMOTE__STORAGE__UPLOAD__HOST"]
+    buckets = yaml.safe_load((ROOT / "services/garage/buckets.yaml").read_text())
+    assert buckets["keys"][BUCKET] == {"store": "/openproject"}
+    assert buckets["buckets"][BUCKET]["grants"] == {BUCKET: ["read", "write"]}
+    assert buckets["buckets"][BUCKET]["cors"] == [{"origins": [f"https://{HOST}"], "methods": ["GET", "HEAD"], "max_age": 3600}]
+    assert sum(BUCKET in b["grants"] for b in buckets["buckets"].values()) == 1, "its key reaches its bucket only"
+    assert data["memcached"]["bundled"] is True and data["openproject"]["cache"]["store"] == "memcache"
+    exceptions = yaml.safe_load((ROOT / "services/data-services-exceptions.yaml").read_text())["exceptions"]
+    assert [e["component"] for e in exceptions if e["service"] == "openproject"] == ["memcached"], "the one bundled data service"
+    assert data["cron"]["enabled"] is False and data["backup"]["enabled"] is False
+    assert data["hocuspocus"]["enabled"] is False and data["openproject"]["realtime_collaboration"]["enabled"] is False, "both switches"
+    assert data["ingress"]["enabled"] is False and data["metrics"]["enabled"] is False
+    assert "service" not in data, "the chart's Service (openproject:8080) is what the route names"
+
+
+def secrets_by_reference(data):
+    """Every secret is an existing Secret; none of the chart's lookup-based values is used; sign-in is local only."""
+    op = data["openproject"]
+    assert op["secretKeyBase"] == {"existingSecret": "openproject-secret-key-base", "secretKey": "secret-key-base"}
+    assert op["extraEnvVarsSecret"] == "openproject-seed-admin"
+    admin = op["admin_user"]
+    assert "password" not in admin and admin["secret"] == "" and "secretKeys" not in admin, "never through admin_user.password or .secret"
+    assert admin["password_reset"] == "false" and admin["mail"].endswith(".invalid"), "no real person's address"
+    assert op["oidc"] == {"enabled": False}, "no single sign-on: an Enterprise feature (docs/guides/openproject.md)"
+    assert "auth" not in data["hocuspocus"], "hocuspocus is off: no secret for it"
+    environment = data["environment"]
+    assert not [k for k in environment if re.search(r"PASSWORD|SECRET|TOKEN|KEY__ID|ACCESS__KEY|SECRET_KEY_BASE", k)], "no credential in values"
+    assert environment["OPENPROJECT_SELF__REGISTRATION"] == "0", "0 is disabled (Setting::SelfRegistration, v18.0.1)"
+    assert environment["OPENPROJECT_LOGIN__REQUIRED"] == "true"
+    text = "".join(p.read_text() for p in DIR.rglob("*"))
+    assert not re.search(r"OPENID__CONNECT|OPENPROJECT_SAML|ENTERPRISE_TOKEN|OMNIAUTH", text), "no provider seeded around the licence"
+    assert data["seederJob"]["annotations"] == {"argocd.argoproj.io/hook": "Sync", "argocd.argoproj.io/hook-delete-policy": "BeforeHookCreation"}, \
+        "the seeder as a Sync hook, recreated at each sync (a PreSync hook would wait for the chart's Secrets forever)"
+
+
+def resources(data):
+    """Requests and limits for every component; one web and one worker replica; the sum fits the cluster's headroom."""
+    components = {"web": data["resources"], "worker": data["workers"]["default"]["resources"], "memcached": data["memcached"]["resources"],
+                  "seeder": data["seederJob"]["resources"], "init": data["appInit"]["resources"], "db-init": data["dbInit"]["resources"]}
+    for name, block in components.items():
+        assert {"cpu", "memory"} <= set(block["requests"]) and "memory" in block["limits"], name
+        assert mebibytes(block["requests"]["memory"]) <= mebibytes(block["limits"]["memory"]), name
+        if "cpu" in block["limits"]:
+            assert millicores(block["requests"]["cpu"]) <= millicores(block["limits"]["cpu"]), name
+    for owner in (data, data["workers"]["default"], data["memcached"], data["seederJob"], data["appInit"], data["dbInit"]):
+        assert owner["resourcesPreset"] == "none", "explicit resources, no preset"
+    assert data["replicaCount"] == 1 and data["workers"]["default"]["replicaCount"] == 1 and data["workers"]["default"]["maxThreads"] == 4
+    running = sum(mebibytes(components[n]["requests"]["memory"]) for n in ("web", "worker", "memcached"))
+    assert running <= 2560, f"{running} MiB requested by the running pods: the cluster has about 11 GiB free across three servers"
+    op = data["openproject"]
+    assert op["useTmpVolumes"] is True and op["tmpVolumesStorageClassName"] == "local-path" and op["tmpVolumesStorage"] == "1Gi", \
+        "the node's disk, released with the pod; never nvme-shared (Retain)"
+
+
+def route_and_integrations():
+    docs = {(d["kind"], d["metadata"]["name"]): d for d in yaml.safe_load_all((DIR / "access.yaml").read_text()) if d}
+    assert set(docs) == {("Namespace", NAMESPACE), ("Middleware", "admin-lan"), ("IngressRoute", "openproject")}
+    assert docs[("Middleware", "admin-lan")]["spec"]["ipAllowList"]["sourceRange"] == ["192.168.0.0/24", "10.42.0.0/16"]
+    route = docs[("IngressRoute", "openproject")]["spec"]
+    (rule,) = route["routes"]
+    assert route["entryPoints"] == ["websecure"] and route["tls"] == {}, "the wildcard certificate of Traefik's default store"
+    assert rule["match"] == f"Host(`{HOST}`)" and rule["middlewares"] == [{"name": "admin-lan"}], "LAN only, no forward authentication"
+    assert rule["services"] == [{"name": "openproject", "port": 8080}]
+    dns = {r["domain"]: r["answer"] for r in yaml.safe_load((ROOT / "ansible/vars/dns.yml").read_text())["adguard_rewrites"]}
+    assert dns[HOST] == CLUSTER, "Traefik in k3s is the front door of an application in k3s (ADR-020)"
+    project = (ROOT / "services/argocd/access.yaml").read_text()
+    assert "    - https://charts.openproject.org\n" in project and "namespace: openproject}" in project
+    # Homepage card with its status line, the probe and the alerts.
+    groups = yaml.safe_load((ROOT / "services/homepage/config/services.yaml").read_text())
+    cards = {card[name]["id"]: dict(card[name], name=name) for group in groups for entries in group.values() for card in entries for name in card}
+    card = cards["openproject-service"]
+    assert (card["name"], card["href"], card["icon"]) == ("OpenProject", f"https://{HOST}", "openproject.png") and card["description"]
+    assert '"openproject-service": "openproject"' in (ROOT / "services/homepage/config/custom.js").read_text()
+    sources = json.loads((ROOT / "services/homepage/metrics/sources.json").read_text())["services"]
+    assert sources["openproject"]["url"] == f"https://{HOST}/health_checks/default"
+    alloy = (ROOT / "services/observability/infrastructure.alloy").read_text()
+    assert re.search(r'name\s+= "openproject"\n\s+address = "https://openproject\.doku-lab\.net/health_checks/default"', alloy)
+    rules = {r["alert"]: r for g in yaml.safe_load((ROOT / "services/observability/alerts.yml").read_text())["groups"] for r in g["rules"]}
+    assert 'deployment="openproject-worker-default"' in rules["OpenProjectWorkerUnavailable"]["expr"]
+    assert 'job_name=~"openproject-seeder-.+"' in rules["OpenProjectSeederFailed"]["expr"]
+    # ADR-017's exception is recorded where the Authentik test reads it.
+    assert re.search(r'^    "openproject": \("docs/guides/openproject\.md", "services/openproject",', (ROOT / "tests/authentik.py").read_text(), re.M)
+
+
+FAKE_KUBECTL = r'''
+"""Stand-in for kubectl: `create ... --dry-run=client -o yaml` prints the object, `apply -f -` records it; every
+command line is logged so the test can prove no value is on one."""
+import json, os, sys
+args = sys.argv[1:]
+with open(os.environ["FAKE_KUBECTL_ARGV"], "a") as out:
+    out.write(json.dumps(args) + "\n")
+if "apply" in args:
+    with open(os.environ["FAKE_KUBECTL_LOG"], "a") as out:
+        out.write(json.dumps({"args": args, "stdin": sys.stdin.read()}) + "\n")
+elif args[args.index("create") + 1] == "namespace":
+    print("apiVersion: v1\nkind: Namespace\nmetadata:\n  name: " + args[args.index("namespace") + 1])
+else:
+    name = args[args.index("generic") + 1]
+    (source,) = [a.split("=", 1)[1] for a in args if a.startswith("--from-env-file=")]
+    data = dict(line.split("=", 1) for line in open(source).read().splitlines() if line)
+    print(json.dumps({"apiVersion": "v1", "kind": "Secret", "metadata": {"name": name}, "stringData": data}))
+'''
+
+
+def make_targets():
+    """Each mutating target behind its approval; openproject-secrets against a stand-in kubectl."""
+    base = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": os.environ.get("HOME", "/nonexistent")}
+    for target, guard in (("openproject-secrets-init", "OPENPROJECT_SECRETS_INIT_APPROVED"), ("openproject-secrets", "OPENPROJECT_SECRETS_APPROVED"),
+                          ("openproject-deploy", "OPENPROJECT_DEPLOY_APPROVED")):
+        assert f'test "$({guard})" = yes' in recipe(target), target
+        refused = subprocess.run(["make", "--no-print-directory", "-C", str(ROOT), target], capture_output=True, text=True, env=base)
+        assert refused.returncode != 0 and "Approve" in refused.stderr and guard in refused.stderr, target
+    init = recipe("openproject-secrets-init")
+    assert "scripts/ensure-secrets.py /postgresql PG_APP_OPENPROJECT_PASSWORD" in init
+    assert "scripts/ensure-secrets.py /openproject OPENPROJECT_SECRET_KEY_BASE" in init
+    assert "scripts/ensure-secrets.py --mixed /openproject OPENPROJECT_ADMIN_PASSWORD" in init, "OpenProject's default password rules"
+    deploy = recipe("openproject-deploy")
+    assert "openproject-secrets OPENPROJECT_SECRETS_APPROVED=yes" in deploy and "apply -f services/argocd/apps/openproject.yaml" in deploy
+    assert "helm " not in deploy and "ARGOCD_WAIT,openproject" in deploy
+    status = recipe("openproject-status")
+    assert "secret" not in status.lower() and " delete " not in status and " apply " not in status, "read-only"
+    assert "/health_checks/default" in status and "/mcp" in status
+    assert "tests/openproject.py" in recipe("openproject-check")
+    inputs = re.search(r"^OPENPROJECT_SECRET_INPUTS := ((?:.*\\\n)*.*)$", (ROOT / "Makefile").read_text(), re.M).group(1)
+    assert set(inputs.replace("\\", " ").split()) == set(SYNTHETIC), inputs
+
+    with tempfile.TemporaryDirectory(prefix="openproject-test-") as tmp:
+        kubectl = Path(tmp) / "kubectl"
+        kubectl.write_text(f"#!{sys.executable}\n" + FAKE_KUBECTL)
+        kubectl.chmod(kubectl.stat().st_mode | stat.S_IXUSR)
+        log, argv = Path(tmp) / "applied.jsonl", Path(tmp) / "argv.jsonl"
+
+        def run(extra):
+            for path in (log, argv):
+                if path.exists():
+                    path.unlink()
+            env = {**base, **SYNTHETIC, "PATH": f"{tmp}:{base['PATH']}", "FAKE_KUBECTL_LOG": str(log), "FAKE_KUBECTL_ARGV": str(argv),
+                   "OPENPROJECT_SECRETS_APPROVED": "yes", **extra}
+            env = {k: v for k, v in env.items() if v is not None}
+            result = subprocess.run(["make", "--no-print-directory", "-C", str(ROOT), "openproject-secrets"], capture_output=True, text=True, env=env)
+            applied = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+            lines = argv.read_text() if argv.exists() else ""
+            return result, applied, lines
+
+        result, applied, lines = run({})
+        assert result.returncode == 0, result.stderr
+        objects = [yaml.safe_load(a["stdin"]) for a in applied]
+        written = {o["metadata"]["name"]: o["stringData"] for o in objects if o["kind"] == "Secret"}
+        assert {name: set(data) for name, data in written.items()} == SECRETS, written
+        assert written["openproject-secret-key-base"]["secret-key-base"] == SYNTHETIC["OPENPROJECT_SECRET_KEY_BASE"]
+        assert written["openproject-database"]["password"] == SYNTHETIC["PG_APP_OPENPROJECT_PASSWORD"]
+        assert written["openproject-seed-admin"]["OPENPROJECT_SEED_ADMIN_USER_PASSWORD"] == SYNTHETIC["OPENPROJECT_ADMIN_PASSWORD"]
+        assert written["openproject-s3"] == {"OPENPROJECT_FOG_CREDENTIALS_AWS__ACCESS__KEY__ID": SYNTHETIC["OPENPROJECT_ATTACHMENTS_ACCESS_KEY_ID"],
+                                             "OPENPROJECT_FOG_CREDENTIALS_AWS__SECRET__ACCESS__KEY": SYNTHETIC["OPENPROJECT_ATTACHMENTS_SECRET_ACCESS_KEY"]}
+        assert all("--context" in a["args"] and "doku-lab" in a["args"] for a in applied)
+        assert all(a["args"][a["args"].index("-n") + 1] == NAMESPACE for a in applied if "-n" in a["args"])
+        for value in SYNTHETIC.values():
+            assert value not in result.stdout + result.stderr, "a value is never printed"
+            assert value not in lines, "a value is never on a command line"
+        assert result.stdout.strip().endswith("secrets openproject-secret-key-base openproject-database openproject-s3 openproject-seed-admin applied")
+        # A missing input stops the target before anything is applied, naming it; so does a value that is not plain.
+        result, applied, _ = run({"OPENPROJECT_ATTACHMENTS_SECRET_ACCESS_KEY": None})
+        assert result.returncode != 0 and "OPENPROJECT_ATTACHMENTS_SECRET_ACCESS_KEY" in result.stderr and not applied
+        result, applied, _ = run({"OPENPROJECT_ADMIN_PASSWORD": "has space%s"})
+        assert result.returncode != 0 and "OPENPROJECT_ADMIN_PASSWORD" in result.stderr and not applied
+        assert "has space" not in result.stderr
+
+
+def rendered():
+    """The chart as Argo CD renders it; None, with one SKIPPED line, where helm or the chart download is missing."""
+    if not shutil.which("helm"):
+        print("SKIPPED: the chart rendering (helm is not installed): images, secrets wiring, hook and volumes of the "
+              "rendered manifests; the values-level checks ran. Run tests/openproject.py where helm is (make openproject-check)")
+        return None
+    chart = application()["spec"]["sources"][0]
+    result = subprocess.run(["helm", "template", "openproject", chart["chart"], "--repo", chart["repoURL"], "--version", chart["targetRevision"],
+                             "--namespace", NAMESPACE, "-f", str(DIR / "values.yaml")], capture_output=True, text=True)
+    if result.returncode != 0 and UNREACHABLE.search(result.stderr):
+        print(f"SKIPPED: the chart rendering (the chart could not be downloaded: {result.stderr.strip()[-160:]})")
+        return None
+    assert result.returncode == 0, result.stderr[-800:]
+    return [d for d in yaml.safe_load_all(result.stdout) if d]
+
+
+def check_rendered(docs):
+    kinds = {(d["kind"], d["metadata"]["name"]) for d in docs}
+    assert not {k for k, _ in kinds} & {"StatefulSet", "PersistentVolumeClaim", "Ingress", "CronJob", "HorizontalPodAutoscaler"}, \
+        "no bundled database, no volume, no Ingress (the route is access.yaml), no backup or cron jobs"
+    secrets = {d["metadata"]["name"]: d for d in docs if d["kind"] == "Secret"}
+    assert set(secrets) == CHART_SECRETS, sorted(secrets)
+    assert "secret-key-base-auto-generated" not in secrets, "the secret key base is the Secret from the store"
+    core, s3 = secrets["openproject-core"]["stringData"], secrets["openproject-s3"]["stringData"]
+    assert (core["DATABASE_HOST"], core["DATABASE_PORT"], core["OPENPROJECT_DB_SSLMODE"]) == (DATABASE, "5432", "require")
+    assert core["DATABASE_URL"] == f"postgresql://openproject@{DATABASE}:5432/openproject", "no password in the URL"
+    assert core["OPENPROJECT_HOST__NAME"] == HOST and core["OPENPROJECT_HTTPS"] == "true"
+    assert core["OPENPROJECT_SEED_ADMIN_USER_PASSWORD_RESET"] == "false"
+    assert not [k for k in core if k.startswith("OPENPROJECT_COLLABORATIVE__EDITING")], "no real-time collaboration"
+    assert not [k for k in s3 if "ACCESS__KEY" in k], "the key is the Secret openproject-s3 from the store"
+    assert (s3["OPENPROJECT_FOG_DIRECTORY"], s3["OPENPROJECT_FOG_CREDENTIALS_ENDPOINT"], s3["OPENPROJECT_FOG_CREDENTIALS_HOST"]) == (BUCKET, f"https://{S3_HOST}", S3_HOST)
+    assert (s3["OPENPROJECT_FOG_CREDENTIALS_PATH__STYLE"], s3["OPENPROJECT_FOG_CREDENTIALS_ENABLE__SIGNATURE__V4__STREAMING"],
+            s3["OPENPROJECT_DIRECT__UPLOADS"]) == ("true", "false", "false")
+    environment = secrets["openproject-environment"]["stringData"]
+    assert environment["OPENPROJECT_SELF__REGISTRATION"] == "0" and environment["OPENPROJECT_SKIP_OPTIONAL_MIGRATIONS"] == "true"
+
+    workloads = {d["metadata"]["name"]: d for d in docs if d["kind"] in ("Deployment", "Job")}
+    assert set(workloads) == {"openproject-web", "openproject-worker-default", "openproject-memcached", "openproject-seeder-1"}, sorted(workloads)
+    for name in ("openproject-web", "openproject-worker-default", "openproject-memcached"):
+        assert workloads[name]["spec"]["replicas"] == 1, name
+    seeder = workloads["openproject-seeder-1"]
+    assert seeder["metadata"]["annotations"]["argocd.argoproj.io/hook"] == "Sync"
+    assert seeder["metadata"]["annotations"]["argocd.argoproj.io/hook-delete-policy"] == "BeforeHookCreation"
+    for name in ("openproject-web", "openproject-worker-default"):
+        assert "argocd.argoproj.io/hook" not in (workloads[name]["metadata"].get("annotations") or {}), f"{name} stays a tracked resource"
+    for name, workload in workloads.items():
+        pod = workload["spec"]["template"]["spec"]
+        for container in pod.get("initContainers", []) + pod["containers"]:
+            where = f"{name}/{container['name']}"
+            assert PINNED.search(container["image"].split(":", 1)[-1]) and re.search(r":[^/@]+@sha256:[0-9a-f]{64}$", container["image"]), \
+                f"{where}: {container['image']}: tag and digest"
+            limits, requests = container["resources"].get("limits", {}), container["resources"].get("requests", {})
+            assert "memory" in limits and "memory" in requests, f"{where}: requests and limits"
+            if name == "openproject-memcached":
+                continue
+            sources = [e["secretRef"]["name"] for e in container.get("envFrom", []) if "secretRef" in e]
+            if sources:
+                assert sources[-1] == "openproject-seed-admin", f"{where}: the administrator's password from the store wins over the chart's inline default"
+                assert "openproject-s3" in sources and "openproject-core" in sources, where
+            references = {e["name"]: e["valueFrom"]["secretKeyRef"] for e in container.get("env", []) if "valueFrom" in e and "secretKeyRef" in e["valueFrom"]}
+            if "SECRET_KEY_BASE" in references:
+                assert references["SECRET_KEY_BASE"] == {"name": "openproject-secret-key-base", "key": "secret-key-base"}, where
+            if "OPENPROJECT_DB_PASSWORD" in references:
+                assert references["OPENPROJECT_DB_PASSWORD"] == {"name": "openproject-database", "key": "password"}, where
+        for volume in pod.get("volumes", []):
+            if "ephemeral" in volume:
+                spec = volume["ephemeral"]["volumeClaimTemplate"]["spec"]
+                assert spec["storageClassName"] == "local-path" and spec["resources"]["requests"]["storage"] == "1Gi", f"{name}: {volume['name']}"
+            assert "persistentVolumeClaim" not in volume, f"{name}: no persistent volume"
+    web = workloads["openproject-web"]["spec"]["template"]["spec"]["containers"][0]
+    assert {e["name"] for e in web.get("env", [])} >= {"SECRET_KEY_BASE", "OPENPROJECT_DB_PASSWORD"}, "the two secrets of the web"
+    (service,) = [d for d in docs if d["kind"] == "Service" and d["metadata"]["name"] == "openproject"]
+    assert [p["port"] for p in service["spec"]["ports"]] == [8080], "the port the route names"
+
+
+def documentation():
+    guide = (ROOT / "docs/guides/openproject.md").read_text()
+    for section in ("## Sign-in: local accounts only (exception to ADR-017)", "## Live checklist", "## Rollback", "## Backup", "## Resources"):
+        assert section in guide, section
+    for step in ("openproject-secrets-init", "postgresql-configure", "garage-buckets-apply", "openproject-deploy", "/mcp", "401"):
+        assert step in guide, step
+    assert list((ROOT / "docs/reference/external").glob("openproject-18-0-1-*.md")), "the reference with its sources"
+
+
+def main():
+    data = pins()
+    data_services(data)
+    secrets_by_reference(data)
+    resources(data)
+    route_and_integrations()
+    documentation()
+    make_targets()
+    docs = rendered()
+    if docs is not None:
+        check_rendered(docs)
+    print("PASS: OpenProject chart and images pinned by digest, shared PostgreSQL with its extensions, attachments on Garage, "
+          "memcached the one listed exception, every secret by reference and none of the chart's lookups, Sync-hook seeder, "
+          "registration off, resources set, LAN-only route, card, probe and alerts; openproject-secrets writes four Secrets "
+          "without printing a value or putting one on a command line" + ("" if docs is not None else " (rendering SKIPPED)"))
+
+
+if __name__ == "__main__":
+    main()
