@@ -13,7 +13,7 @@
     headless_baseline_hostname: "{{ stage_a_hostname }}"
   roles:
     - doku.infra.headless_baseline
-    - resolver_routing   # internal names to the internal DNS servers only (TASK-091)
+    - internal_resolvers   # the internal DNS pair as the link's only resolvers (TASK-091)
     - observability
   tasks:
     - name: Keep SSH key-only and without root login

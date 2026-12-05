@@ -1,30 +1,33 @@
 #!/usr/bin/env python3
-"""Guests keep resolving internal names (TASK-091, ADR-026): the resolver_routing role, its drop-in, where it runs,
-and the roots whose resolver list puts a public server beside the internal pair.
+"""Guests keep resolving internal names (TASK-091, ADR-026 option (a)): the internal_resolvers role, its drop-in,
+where it runs, and the roots whose resolver list puts a public server beside the internal pair.
 
-Offline: no guest, no network, no loopback listener, no helm. Ansible runs with the local connection only.
+Offline: no guest, no network, no loopback listener, no helm, no root. The role runs end to end with Ansible's local
+connection against stub systemctl, ip, networkctl and resolvectl commands, in check mode and for real, writing its
+drop-in into a temporary directory.
 """
 import json
 import os
 import re
+import stat
 import subprocess
 import tempfile
 from pathlib import Path
 
-import jinja2
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-ROLE = ROOT / "ansible/roles/resolver_routing"
+ROLE = ROOT / "ansible/roles/internal_resolvers"
 PLAYBOOKS = ROOT / "ansible/playbooks"
 ANSIBLE = str(ROOT / ".venv/bin/ansible-playbook")
-INTERNAL = {"192.168.0.20", "192.168.0.70", "192.168.0.71"}
+PAIR = ["192.168.0.70", "192.168.0.71"]
 PUBLIC = re.compile(r"^(?!10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)\d+\.\d+\.\d+\.\d+$")
+UNIT = "10-netplan-eth0.network"
 
 # Roots whose default list holds an internal server and a public one, and why each is covered or not.
-# VM: systemd-resolved, sticky current server -> the role, in the guest's own playbook and configure-resolver.yml.
-# LXC: glibc reads /etc/resolv.conf in order on every lookup (no current server to get stuck on): no change.
-# Home Assistant OS is not a Debian guest and runs no Ansible from this repository.
+# VM: systemd-networkd + systemd-resolved (sticky current server) -> the role, in the guest's own playbook and
+# configure-resolver.yml. LXC: glibc reads /etc/resolv.conf in order on every lookup: no change. Home Assistant OS is
+# not a Debian guest and runs no Ansible from this repository.
 MIXED_ROOTS = {
     "observability": ("vm", "configure-observability.yml"),
     "phase": ("vm", "configure-phase.yml"),
@@ -36,123 +39,179 @@ MIXED_ROOTS = {
     "home-assistant": ("haos", None),
 }
 
+# Stand-ins for the guest's commands. They answer like systemd 257 and iproute2 on a Debian 13 VM (fact C of the
+# review: the netplan-generated unit, search domain doku-lab.net) and log every call to $STUB/log.
+STUB = r"""#!/bin/sh
+echo "$(basename "$0") $*" >> "$STUB/log"
+case "$(basename "$0") $*" in
+  "systemctl is-active systemd-networkd") cat "$STUB/networkd"; [ "$(cat "$STUB/networkd")" = active ] ;;
+  "ip -o -4 route show default") cat "$STUB/routes" ;;
+  "ip -o -4 addr show dev eth0")
+    if [ -f "$STUB/reloaded" ] && [ -f "$STUB/address-after" ]; then cat "$STUB/address-after"
+    else echo "2: eth0    inet 192.168.0.55/24 brd 192.168.0.255 scope global eth0\       valid_lft forever preferred_lft forever"; fi ;;
+  "networkctl status --no-pager eth0")
+    printf '%s\n' "* 2: eth0" "                   Link File: /usr/lib/systemd/network/99-default.link" \
+      "                Network File: /run/systemd/network/10-netplan-eth0.network" "                       State: routable (configured)" \
+      "                 DNS Domain: doku-lab.net" ;;
+  "networkctl reload") touch "$STUB/reloaded" ;;
+  "resolvectl dns eth0")
+    if [ -f "$STUB/reloaded" ] && [ ! -f "$STUB/dns-stuck" ]; then echo "Link 2 (eth0): 192.168.0.70 192.168.0.71"
+    else echo "Link 2 (eth0): 192.168.0.70 192.168.0.71 9.9.9.9"; fi ;;
+  *) echo "unexpected: $(basename "$0") $*" >&2; exit 99 ;;
+esac
+"""
+
 
 def default_lists(root):
     """Every literal list of resolver addresses a root defines (variable defaults and inline profiles)."""
     text = "\n".join(p.read_text() for p in sorted((ROOT / "terraform/stacks" / root).glob("*.tf")))
-    lists = []
-    for match in re.finditer(r'variable "dns_servers" \{.*?default\s*=\s*(\[[^\]]*\])', text, re.S):
-        lists.append(json.loads(match.group(1)))
-    for match in re.finditer(r"dns_servers\s*=\s*(\[[^\]]*\])", text):
-        lists.append(json.loads(match.group(1)))
-    return lists
+    lists = [json.loads(m.group(1)) for m in re.finditer(r'variable "dns_servers" \{.*?default\s*=\s*(\[[^\]]*\])', text, re.S)]
+    return lists + [json.loads(m.group(1)) for m in re.finditer(r"dns_servers\s*=\s*(\[[^\]]*\])", text)]
+
+
+def roles_of(playbook):
+    return [r if isinstance(r, str) else r["role"] for play in yaml.safe_load((PLAYBOOKS / playbook).read_text()) for r in play.get("roles", [])]
 
 
 def roots():
-    """The roots, their resolver lists and the playbook coverage."""
     mixed = {}
-    for directory in sorted((ROOT / "terraform/stacks").iterdir()):
-        for servers in default_lists(directory.name) if directory.is_dir() else []:
+    for directory in sorted(p for p in (ROOT / "terraform/stacks").iterdir() if p.is_dir()):
+        for servers in default_lists(directory.name):
             if any(PUBLIC.match(s) for s in servers) and not all(PUBLIC.match(s) for s in servers):
                 mixed[directory.name] = servers
     assert set(mixed) == set(MIXED_ROOTS), f"a root lists a public resolver beside an internal one: classify it here {sorted(set(mixed) ^ set(MIXED_ROOTS))}"
     for root, (kind, playbook) in MIXED_ROOTS.items():
-        roles = []
-        if playbook:
-            for play in yaml.safe_load((PLAYBOOKS / playbook).read_text()):
-                roles += [r if isinstance(r, str) else r["role"] for r in play.get("roles", [])]
+        roles = roles_of(playbook) if playbook else []
         if kind == "vm":
-            assert "doku.infra.headless_baseline" in roles and roles.index("resolver_routing") == roles.index("doku.infra.headless_baseline") + 1, \
-                f"{playbook}: the routing right after the baseline, so a new guest is born with it"
+            assert set(PAIR) <= set(mixed[root]), root
+            assert roles.index("internal_resolvers") == roles.index("doku.infra.headless_baseline") + 1, \
+                f"{playbook}: the resolvers right after the baseline, so a new guest is born with them"
         else:
-            assert "resolver_routing" not in roles, f"{playbook}: {root} runs no systemd-resolved ({kind})"
+            assert "internal_resolvers" not in roles, f"{playbook}: {root} runs no systemd-networkd ({kind})"
     # The DNS guests ask public resolvers only, so they never depend on themselves; their playbook leaves them alone.
-    assert default_lists("dns") == [["9.9.9.9", "1.1.1.1"]]
-    dns_roles = [r if isinstance(r, str) else r["role"] for play in yaml.safe_load((PLAYBOOKS / "configure-dns.yml").read_text()) for r in play.get("roles", [])]
-    assert "resolver_routing" not in dns_roles
-    # The standalone playbook covers exactly the VM groups of the mixed roots.
+    assert default_lists("dns") == [["9.9.9.9", "1.1.1.1"]] and "internal_resolvers" not in roles_of("configure-dns.yml")
     (play,) = yaml.safe_load((PLAYBOOKS / "configure-resolver.yml").read_text())
-    assert play["hosts"] == "observability:phase:authentik:disposable" and play["roles"] == ["resolver_routing"] and play["become"] is True
+    assert play["hosts"] == "observability:phase:authentik:disposable" and play["roles"] == ["internal_resolvers"] and play["become"] is True
+    assert not (ROOT / "ansible/roles/resolver_routing").exists(), "option (b)'s role is gone"
     return mixed
 
 
-def dropin(**overrides):
-    values = {**yaml.safe_load((ROLE / "defaults/main.yml").read_text()), **overrides}
-    env = jinja2.Environment(undefined=jinja2.StrictUndefined, keep_trailing_newline=True)
-    env.filters["regex_replace"] = lambda value, pattern, replacement: re.sub(pattern, replacement, value)
-    return env.from_string((ROLE / "templates/internal-names.conf.j2").read_text()).render(**values)
-
-
-def rendered():
+def defaults_and_template():
     defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
-    assert set(defaults["resolver_routing_servers"]) == INTERNAL and defaults["resolver_routing_servers"][0] == "192.168.0.20"
-    assert defaults["resolver_routing_domains"] == ["doku-lab.net", "home.arpa", "0.168.192.in-addr.arpa"]
-    dns_names = {r["domain"] for r in yaml.safe_load((ROOT / "ansible/vars/dns.yml").read_text())["adguard_rewrites"]}
-    assert all(any(n == d or n.endswith("." + d) for d in defaults["resolver_routing_domains"]) for n in dns_names), \
-        "every local answer of the LAN DNS is under a routed domain"
-    assert defaults["resolver_routing_dropin"].startswith("/etc/systemd/resolved.conf.d/") and defaults["resolver_routing_dropin"].endswith(".conf")
-    text = dropin()
-    lines = [line for line in text.splitlines() if line and not line.startswith("#")]
-    assert lines == ["[Resolve]", "DNS=192.168.0.20 192.168.0.70 192.168.0.71",
-                     "Domains=~doku-lab.net ~home.arpa ~0.168.192.in-addr.arpa"], lines
-    assert "FallbackDNS" not in text and "9.9.9.9" not in text
-    # Option (a) of ADR-026 is one variable: the route-only root domain sends every name to the internal servers.
-    assert "Domains=~.\n" in dropin(resolver_routing_domains=["."])
-
-
-def ansible(playbook, extra_vars, expect_ok):
-    with tempfile.TemporaryDirectory() as directory:
-        base = Path(directory)
-        (base / "inventory.json").write_text(json.dumps({"all": {"hosts": {"guest": {"ansible_connection": "local"}},
-                                                                 "children": {"dns": {"hosts": {"dns-01": {"ansible_connection": "local"}}}}}}))
-        (base / "play.yml").write_text(yaml.safe_dump(playbook))
-        (base / "vars.json").write_text(json.dumps(extra_vars))
-        result = subprocess.run([ANSIBLE, "-i", str(base / "inventory.json"), str(base / "play.yml"), "-e", f"@{base / 'vars.json'}"],
-                                capture_output=True, text=True, cwd=ROOT,
-                                env={**os.environ, "ANSIBLE_NOCOLOR": "1", "ANSIBLE_ROLES_PATH": str(ROOT / "ansible/roles")})
-        assert (result.returncode == 0) == expect_ok, result.stdout[-1500:] + result.stderr[-800:]
-        return result.stdout
-
-
-def tasks():
-    """The role's guards, evaluated by Ansible itself on synthetic input (nothing is written: only the assert tasks run)."""
-    role_tasks = yaml.safe_load((ROLE / "tasks/main.yml").read_text())
-    by_name = {t["name"]: t for t in role_tasks}
-    block = {t["name"]: t for t in by_name["Route the internal names to the internal servers only"]["block"]}
-    assert by_name["Route the internal names to the internal servers only"]["when"] == "resolver_routing_active.stdout == 'active'"
-    probe = by_name["Find out whether systemd-resolved answers this guest's lookups"]
-    assert probe["check_mode"] is False and probe["changed_when"] is False and probe["failed_when"] is False
-    assert block["Write the routing of the internal names"]["notify"] == "Restart systemd-resolved"
-    assert block["Write the routing of the internal names"]["ansible.builtin.template"]["mode"] == "0644"
-    read = block["Read the routing domains of every link"]
-    assert read["ansible.builtin.command"]["argv"] == ["resolvectl", "domain"] and read["check_mode"] is False and read["changed_when"] is False
+    assert defaults["internal_resolvers_servers"] == PAIR, "the pair only: no shared address, no public resolver"
+    assert defaults["internal_resolvers_network_dir"] == "/etc/systemd/network" and defaults["internal_resolvers_owner"] == "root"
     handlers = yaml.safe_load((ROLE / "handlers/main.yml").read_text())
-    assert handlers == [{"name": "Restart systemd-resolved", "ansible.builtin.systemd_service": {"name": "systemd-resolved", "state": "restarted"}}]
+    assert handlers == [{"name": "Reload systemd-networkd", "ansible.builtin.command": {"argv": ["networkctl", "reload"]}, "changed_when": True}]
+    tasks = yaml.safe_load((ROLE / "tasks/main.yml").read_text())
+    names = [t["name"] for t in tasks] + [t["name"] for t in tasks[-1]["block"]]
+    # Every check before the first change (review finding 4).
+    first_change = names.index("Create the drop-in directory")
+    for check in ("Refuse a DNS guest, a guest that is one of the servers, and a public server in the list",
+                  "Refuse anything but one interface with a default route", "Refuse a link that no .network file configures"):
+        assert names.index(check) < first_change, check
 
-    defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
-    guard = by_name["Refuse a DNS guest and a public server in the internal list"]
-    links = block["Refuse a link that also routes an internal domain"]
 
-    def play(hosts, task, **extra):
-        return [{"hosts": hosts, "gather_facts": False, "vars": defaults, "tasks": [task]}], extra
+def ansible(base, task_vars=None, check=False, host="guest", host_vars=None, expect_ok=True):
+    """Run the role on a stub guest; returns (output, recap of the host)."""
+    inventory = {"all": {"hosts": {"guest": {"ansible_connection": "local", "ansible_host": "192.168.0.55",
+                                             "ansible_python_interpreter": str(ROOT / ".venv/bin/python"), **(host_vars or {})}},
+                         "children": {"dns": {"hosts": {"dns-01": {"ansible_connection": "local", "ansible_host": "192.168.0.70",
+                                                                   "ansible_python_interpreter": str(ROOT / ".venv/bin/python")}}}}}}
+    (base / "inventory.json").write_text(json.dumps(inventory))
+    (base / "play.yml").write_text(yaml.safe_dump([{"hosts": host, "gather_facts": False, "roles": ["internal_resolvers"]}]))
+    (base / "vars.json").write_text(json.dumps({"internal_resolvers_network_dir": str(base / "network"),
+                                                "internal_resolvers_owner": os.getuid() and __import__("pwd").getpwuid(os.getuid()).pw_name or "root",
+                                                **(task_vars or {})}))
+    args = [ANSIBLE, "-i", str(base / "inventory.json"), str(base / "play.yml"), "-e", f"@{base / 'vars.json'}"] + (["--check", "--diff"] if check else [])
+    result = subprocess.run(args, capture_output=True, text=True, cwd=ROOT,
+                            env={**os.environ, "ANSIBLE_NOCOLOR": "1", "ANSIBLE_ROLES_PATH": str(ROOT / "ansible/roles"),
+                                 "PATH": f"{base / 'bin'}:{os.environ['PATH']}", "STUB": str(base)})
+    output = result.stdout + result.stderr
+    assert (result.returncode == 0) == expect_ok, output[-2500:]
+    recap = re.search(rf"^{host}\s*:\s*(.+)$", result.stdout, re.M)
+    return output, (dict(re.findall(r"(\w+)=(\d+)", recap.group(1))) if recap else {})
 
-    ansible(*play("guest", guard), expect_ok=True)
-    ansible(*play("dns-01", guard), expect_ok=False)  # a DNS guest must not depend on itself
-    ansible(*play("guest", guard, resolver_routing_servers=["192.168.0.70", "9.9.9.9"]), expect_ok=False)
-    clean = "Global: ~doku-lab.net ~home.arpa ~0.168.192.in-addr.arpa\nLink 2 (eth0):\nLink 3 (docker0):"
-    ansible(*play("guest", links, resolver_routing_links={"stdout": clean, "stdout_lines": clean.splitlines()}), expect_ok=True)
-    for bad in ("Link 2 (eth0): doku-lab.net", "Link 2 (eth0): ~home.arpa lan"):
-        output = "Global: ~doku-lab.net\n" + bad
-        ansible(*play("guest", links, resolver_routing_links={"stdout": output, "stdout_lines": output.splitlines()}), expect_ok=False)
+
+def guest(directory, networkd="active", routes="default via 192.168.0.1 dev eth0 proto static\n"):
+    base = Path(directory)
+    (base / "bin").mkdir(exist_ok=True)
+    for name in ("systemctl", "ip", "networkctl", "resolvectl"):
+        path = base / "bin" / name
+        path.write_text(STUB)
+        path.chmod(path.stat().st_mode | stat.S_IXUSR)
+    (base / "networkd").write_text(networkd + "\n")
+    (base / "routes").write_text(routes)
+    (base / "log").write_text("")
+    (base / "network").mkdir(exist_ok=True)
+    return base
+
+
+def log(base):
+    return (base / "log").read_text().splitlines()
+
+
+def end_to_end():
+    dropin = Path(UNIT + ".d") / "50-internal-resolvers.conf"
+    expected = ["[Network]", "DNS=", "DNS=192.168.0.70", "DNS=192.168.0.71"]
+
+    # Check mode on a fresh guest (review finding 3): a diff, no failure, nothing written, networkd not reloaded.
+    with tempfile.TemporaryDirectory() as d:
+        base = guest(d)
+        output, recap = ansible(base, check=True)
+        assert "would be:" in output and "DNS=192.168.0.70" in output and not (base / "network" / dropin).exists()
+        assert "networkctl reload" not in log(base) and recap["failed"] == "0" and recap["changed"] == "2", recap
+        assert "Read the link's resolvers after the change" in output and "resolvectl dns eth0" not in log(base)
+
+    # For real: the drop-in, one reload, then the checks of the list, the address and the default route; a second run
+    # changes nothing. Check mode afterwards shows no difference.
+    with tempfile.TemporaryDirectory() as d:
+        base = guest(d)
+        output, recap = ansible(base)
+        lines = [line for line in (base / "network" / dropin).read_text().splitlines() if line and not line.startswith("#")]
+        assert lines == expected, lines
+        assert log(base).count("networkctl reload") == 1 and recap["changed"] == "3" and recap["failed"] == "0", recap
+        calls = log(base)
+        assert calls.index("networkctl reload") > calls.index("ip -o -4 addr show dev eth0"), "the address is read before"
+        (base / "log").write_text("")
+        output, recap = ansible(base)
+        assert "networkctl reload" not in log(base) and recap["changed"] == "0", recap
+        output, recap = ansible(base, check=True)
+        assert recap["changed"] == "0", recap
+
+    # The reload did not leave the pair alone on the link, or the address changed: the run fails, after the reload.
+    for marker, content in (("dns-stuck", ""), ("address-after", "2: eth0    inet 192.168.0.99/24 scope global eth0\n")):
+        with tempfile.TemporaryDirectory() as d:
+            base = guest(d)
+            (base / marker).write_text(content)
+            output, _ = ansible(base, expect_ok=False)
+            assert "after the reload" in output, output[-800:]
+
+    # A guest without systemd-networkd (a container): reported, nothing read beyond that, nothing written.
+    with tempfile.TemporaryDirectory() as d:
+        base = guest(d, networkd="inactive")
+        output, recap = ansible(base)
+        assert "systemd-networkd is not running" in output and "systemctl is-active systemd-networkd" in log(base)
+        assert not [c for c in log(base) if c.startswith(("networkctl", "resolvectl", "ip -o"))], log(base)
+        assert recap["changed"] == "0" and not any((base / "network").iterdir())
+
+    # Refused before any change: two interfaces with a default route; a DNS guest by group or by address; a public server.
+    with tempfile.TemporaryDirectory() as d:
+        base = guest(d, routes="default via 192.168.0.1 dev eth0\ndefault via 10.0.0.1 dev eth1\n")
+        output, _ = ansible(base, expect_ok=False)
+        assert "one interface with a default route" in output and not any((base / "network").iterdir())
+    for kwargs in ({"host": "dns-01"}, {"host_vars": {"ansible_host": "192.168.0.71"}},
+                   {"task_vars": {"internal_resolvers_servers": ["192.168.0.70", "9.9.9.9"]}}):
+        with tempfile.TemporaryDirectory() as d:
+            base = guest(d)
+            output, _ = ansible(base, expect_ok=False, **kwargs)
+            assert "never on a DNS guest" in output and not [c for c in log(base) if c != "ip link"], kwargs
 
 
 def syntax_and_make():
-    for playbook in ("configure-resolver.yml",):
-        result = subprocess.run([ANSIBLE, "--syntax-check", "-i", "ansible/inventories/homelab.yml", f"ansible/playbooks/{playbook}"],
-                                capture_output=True, text=True, cwd=ROOT, env={**os.environ, "ANSIBLE_NOCOLOR": "1"})
-        assert result.returncode == 0, result.stdout + result.stderr
-    makefile = (ROOT / "Makefile").read_text()
-    assert re.search(r"^RESOLVER_ROOTS := observability phase authentik$", makefile, re.M)
+    result = subprocess.run([ANSIBLE, "--syntax-check", "-i", "ansible/inventories/homelab.yml", "ansible/playbooks/configure-resolver.yml"],
+                            capture_output=True, text=True, cwd=ROOT, env={**os.environ, "ANSIBLE_NOCOLOR": "1"})
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert re.search(r"^RESOLVER_ROOTS := observability phase authentik$", (ROOT / "Makefile").read_text(), re.M)
     result = subprocess.run(["make", "--no-print-directory", "resolver-configure"], cwd=ROOT, capture_output=True, text=True,
                             env={"PATH": "/usr/bin:/bin", "HOME": "/nonexistent"})
     assert result.returncode != 0 and "RESOLVER_CONFIGURE_APPROVED" in result.stderr, result.stderr
@@ -160,11 +219,12 @@ def syntax_and_make():
 
 def main():
     mixed = roots()
-    rendered()
-    tasks()
+    defaults_and_template()
+    end_to_end()
     syntax_and_make()
-    print(f"PASS: {len(mixed)} roots with a public resolver beside the internal pair classified, the VMs' playbooks route "
-          "internal names to the internal servers only, the drop-in, the DNS guests left alone, the role's guards, Make guard")
+    print(f"PASS: {len(mixed)} roots with a public resolver beside the internal pair classified; the role run end to end on a "
+          "stub guest (check mode diff on a fresh guest, drop-in, one reload, list/address/route checked, idempotent, "
+          "skip without networkd, refusals before any change); Make guard")
 
 
 if __name__ == "__main__":

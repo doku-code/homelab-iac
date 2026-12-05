@@ -1,0 +1,128 @@
+---
+# Every check runs before the first change.
+- name: Refuse a DNS guest, a guest that is one of the servers, and a public server in the list
+  ansible.builtin.assert:
+    that:
+      # A DNS guest asks public resolvers only (terraform/stacks/dns): it must not depend on itself or its peer.
+      - "'dns' not in group_names"
+      - (ansible_host | default(inventory_hostname)) not in internal_resolvers_servers
+      - internal_resolvers_servers | length > 0
+      - internal_resolvers_servers | reject('match', '^(10\\.|192\\.168\\.|172\\.(1[6-9]|2[0-9]|3[01])\\.)') | list == []
+    fail_msg: "internal_resolvers: never on a DNS guest, and only private addresses as the servers."
+    quiet: true
+
+# A container gets /etc/resolv.conf from Proxmox and reads it with glibc, which asks the servers in order on every
+# lookup: nothing to fix there, and no systemd-networkd to configure.
+- name: Find out whether systemd-networkd manages this guest's network
+  ansible.builtin.command:
+    argv: [systemctl, is-active, systemd-networkd]
+  register: internal_resolvers_networkd
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Report a guest without systemd-networkd
+  ansible.builtin.debug:
+    msg: "systemd-networkd is not running on {{ inventory_hostname }}: nothing to change."
+  when: internal_resolvers_networkd.stdout != 'active'
+
+- name: Make the internal servers the only resolvers of the default route's link
+  when: internal_resolvers_networkd.stdout == 'active'
+  block:
+    - name: Find the interface of the default route
+      ansible.builtin.command:
+        argv: [ip, -o, -4, route, show, default]
+      register: internal_resolvers_route
+      changed_when: false
+      check_mode: false
+
+    - name: Keep the interface
+      ansible.builtin.set_fact:
+        internal_resolvers_interface: "{{ internal_resolvers_route.stdout_lines | map('regex_search', ' dev (\\S+)', '\\1') | select | map('first') | unique | list }}"
+
+    - name: Refuse anything but one interface with a default route
+      ansible.builtin.assert:
+        that: internal_resolvers_interface | length == 1
+        fail_msg: "{{ inventory_hostname }}: expected one interface with a default route, found {{ internal_resolvers_route.stdout_lines }}"
+        quiet: true
+
+    - name: Read which .network file configures it
+      ansible.builtin.command:
+        argv: [networkctl, status, --no-pager, "{{ internal_resolvers_interface[0] }}"]
+      register: internal_resolvers_status
+      changed_when: false
+      check_mode: false
+
+    - name: Keep the unit's name
+      ansible.builtin.set_fact:
+        internal_resolvers_unit: "{{ (internal_resolvers_status.stdout | regex_search('Network File: (\\S+)', '\\1') or ['']) | first | basename }}"
+
+    - name: Refuse a link that no .network file configures
+      ansible.builtin.assert:
+        that: internal_resolvers_unit is match('^[A-Za-z0-9_.@-]+\\.network$')
+        fail_msg: "{{ inventory_hostname }}: no .network file for {{ internal_resolvers_interface[0] }} ({{ internal_resolvers_status.stdout_lines[:12] }})"
+        quiet: true
+
+    - name: Read the interface's addresses before the change
+      ansible.builtin.command:
+        argv: [ip, -o, -4, addr, show, dev, "{{ internal_resolvers_interface[0] }}"]
+      register: internal_resolvers_addresses_before
+      changed_when: false
+      check_mode: false
+
+    - name: Look for the drop-in directory
+      ansible.builtin.stat:
+        path: "{{ internal_resolvers_network_dir }}/{{ internal_resolvers_unit }}.d"
+      register: internal_resolvers_dir
+
+    - name: Create the drop-in directory
+      ansible.builtin.file:
+        path: "{{ internal_resolvers_network_dir }}/{{ internal_resolvers_unit }}.d"
+        state: directory
+        owner: "{{ internal_resolvers_owner }}"
+        group: "{{ internal_resolvers_owner }}"
+        mode: "0755"
+
+    - name: Write the link's resolvers
+      ansible.builtin.template:
+        src: internal-resolvers.conf.j2
+        dest: "{{ internal_resolvers_network_dir }}/{{ internal_resolvers_unit }}.d/{{ internal_resolvers_dropin }}"
+        owner: "{{ internal_resolvers_owner }}"
+        group: "{{ internal_resolvers_owner }}"
+        mode: "0644"
+      when: internal_resolvers_dir.stat.exists or not ansible_check_mode
+      notify: Reload systemd-networkd
+
+    # In check mode a missing directory is not created, and the template task would fail on it: show what it would write.
+    - name: Show the drop-in that would be written
+      ansible.builtin.debug:
+        msg: "{{ (internal_resolvers_network_dir ~ '/' ~ internal_resolvers_unit ~ '.d/' ~ internal_resolvers_dropin ~ ' would be:\n' ~ lookup('ansible.builtin.template', 'internal-resolvers.conf.j2')).splitlines() }}"
+      changed_when: true
+      when: ansible_check_mode and not internal_resolvers_dir.stat.exists
+
+    - name: Apply the drop-in now
+      ansible.builtin.meta: flush_handlers
+
+    - name: Read the link's resolvers after the change
+      ansible.builtin.command:
+        argv: [resolvectl, dns, "{{ internal_resolvers_interface[0] }}"]
+      register: internal_resolvers_dns
+      changed_when: false
+      when: not ansible_check_mode
+
+    - name: Read the interface's addresses and default route after the change
+      ansible.builtin.command:
+        argv: [sh, -c, "ip -o -4 addr show dev \"$1\"; echo; ip -o -4 route show default", sh, "{{ internal_resolvers_interface[0] }}"]
+      register: internal_resolvers_after
+      changed_when: false
+      when: not ansible_check_mode
+
+    - name: Check the link's resolvers, its addresses and its default route
+      ansible.builtin.assert:
+        that:
+          - (internal_resolvers_dns.stdout.split(':', 1) | last).split() == internal_resolvers_servers
+          - internal_resolvers_addresses_before.stdout | regex_findall('inet (\\S+)') == (internal_resolvers_after.stdout.split('\n\n') | first) | regex_findall('inet (\\S+)')
+          - (' dev ' ~ internal_resolvers_interface[0]) in internal_resolvers_after.stdout
+        fail_msg: "{{ inventory_hostname }}: after the reload: {{ internal_resolvers_dns.stdout }} / {{ internal_resolvers_after.stdout_lines }}"
+        quiet: true
+      when: not ansible_check_mode

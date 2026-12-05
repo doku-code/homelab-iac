@@ -1,0 +1,17 @@
+---
+# The resolver list of a VM outside k3s (TASK-091, ADR-026 option (a), docs/guides/name-resolution-on-guests.md).
+# systemd-resolved asks one current server per link and moves to the next entry after one timeout, REFUSED or lost
+# connection, and nothing moves it back while that entry answers. The roots give these VMs "dns-01, dns-02,
+# 9.9.9.9" through cloud-init (netplan writes /run/systemd/network/10-netplan-<if>.network), so a VM can settle on
+# the public resolver: then internal names fail or get their public address (2026-12-05, twice on
+# infra-observability-01). This role leaves the internal pair as the link's only servers, persistently, with a
+# drop-in for the netplan-generated unit (an empty DNS= resets the list). The search domain stays. The price: with
+# both DNS guests down this guest and its containers resolve no name at all (Alertmanager has its own list).
+#
+# The pair, not the shared address 192.168.0.20: .20 is held by one of the two, so it fails with that one and adds
+# a timeout before the other is asked; and three entries is all that glibc and Docker read from the uplink file.
+internal_resolvers_servers: [192.168.0.70, 192.168.0.71]
+# Where the drop-in directory goes (<unit>.network.d/ under it). Tests point it at a temporary directory.
+internal_resolvers_network_dir: /etc/systemd/network
+internal_resolvers_dropin: 50-internal-resolvers.conf
+internal_resolvers_owner: root

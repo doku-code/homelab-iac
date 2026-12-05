@@ -1,5 +1,0 @@
-# Managed by Ansible (role resolver_routing, TASK-091). Names under the domains below go to these servers only:
-# never to the public resolver this guest's network link may also list. Everything else keeps the link's list.
-[Resolve]
-DNS={{ resolver_routing_servers | join(' ') }}
-Domains={{ resolver_routing_domains | map('regex_replace', '^', '~') | join(' ') }}

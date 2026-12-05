@@ -1637,8 +1637,8 @@ observability-hosts:
 	@test "$(OBSERVABILITY_HOSTS_APPROVED)" = yes || (echo "Approve the agent on the Proxmox hosts with OBSERVABILITY_HOSTS_APPROVED=yes" >&2; exit 1)
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i ansible/inventories/proxmox-hosts.yml ansible/playbooks/configure-observability-agents.yml --limit "$(OBS_HOSTS_LIMIT)" --diff $(OBS_ANSIBLE_ARGS)
 
-# Internal names resolved by the internal DNS servers only (TASK-091, ADR-026) on the VMs whose root lists a public
-# resolver beside the internal pair: one systemd-resolved drop-in and a restart of systemd-resolved, nothing else.
+# The internal DNS pair as the only resolvers (TASK-091, ADR-026) of the VMs whose root lists a public resolver beside
+# it: one drop-in for the link's netplan-generated .network unit and `networkctl reload`, nothing else.
 # Check mode first (RESOLVER_ANSIBLE_ARGS=--check), one guest first (RESOLVER_LIMIT=mgmt-secrets-01). Live
 # checklist: docs/guides/name-resolution-on-guests.md.
 RESOLVER_ROOTS := observability phase authentik
