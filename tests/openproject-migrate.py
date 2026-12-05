@@ -351,12 +351,15 @@ def test_duplicates_conflicts_and_refusals():
     w.fake.corrupt_uploads = False
     code, out = w.run("apply", "--attachments", str(files))
     assert code == 1 and "does not match its manifest's sha256" in out
-    # a persistent 5xx: bounded retries, then one line
+    # a persistent 5xx: the POST is never retried blindly; looked up, tried once more, then one line naming the record
     w = World()
     assert w.run("plan")[0] == 0
     w.fake.fail("POST", "/work_packages$", 503, 99)
     code, out = w.run("apply")
-    assert code == 1 and out.strip().splitlines()[-1].startswith("error: POST /api/v3/work_packages: 503")
+    last = out.strip().splitlines()[-1]
+    assert code == 1 and last.startswith(f"error: {RECORDS[0]['id']} work package: not created after two uncertain attempts"), last
+    assert "POST /api/v3/work_packages: 503" in last
+    assert sum(1 for m, url, _ in w.fake.log if m == "POST" and url.endswith("/work_packages")) == 2
     # before the structure exists: refused with the step to run
     bare = fake_openproject.Fake(token=TOKEN)
     bare.seed_standard()
@@ -364,6 +367,50 @@ def test_duplicates_conflicts_and_refusals():
     out = io.StringIO()
     code = mig.main(["apply"], client=client(bare), root=ROOT, local=w.local, git_copy=None, commit=COMMIT, out=out)
     assert code == 1 and "make openproject-structure-apply" in out.getvalue()
+
+
+def test_uncertain_posts():
+    """OpenProject commits a POST and the answer is lost (timeout) or replaced (502): every object class is looked up
+    again and adopted, never created twice; the client never repeats a POST except after 429."""
+    first = next(r for r in RECORDS if r["program"])
+    dependent = next(r for r in RECORDS if r["depends_on"])
+    for status in (None, 502):
+        w = World()
+        export = plane_export(tmp=w.tmp)
+        files = attachments_manifest(first["id"], w.tmp)
+        assert w.run("plan", "--export", str(export), "--attachments", str(files))[0] == 0
+        w.fake.fail_after_commit("POST", "/work_packages$", status, 2)
+        w.fake.fail_after_commit("POST", "/relations$", status, 1)
+        w.fake.fail_after_commit("POST", "/activities$", status, 1)
+        w.fake.fail_after_commit("POST", "/attachments$", status, 1)
+        code, out = w.run("apply", "--export", str(export), "--attachments", str(files))
+        assert code == 0, out
+        assert w.fake.committed_then_failed == 5 and out.count("adopted    ") == 5, out
+        ids = [wp[w.field("Task identifier")] for wp in w.fake.work_packages.values()]
+        assert len(ids) == len(set(ids)) == len(RECORDS), "one work package per record"
+        assert len(w.fake.relations) == sum(len(r["depends_on"]) for r in RECORDS), "one relation per pair"
+        assert len(w.fake.activities) == 1 and len(w.fake.attachments) == 1
+        assert dependent["id"]  # the relation adopted belongs to a record with dependencies
+        writes = len(w.writes())
+        assert w.run("apply", "--export", str(export), "--attachments", str(files))[0] == 0
+        assert len(w.writes()) == writes
+    # the client: a POST answered 503 is sent once (Uncertain); answered 429 it is retried
+    fake = structured()
+    c = client(fake)
+    fake.log.clear()
+    fake.fail("POST", "/labels$", 503, 1)
+    try:
+        c.post("labels", {"name": "x"})
+        raise AssertionError("must raise")
+    except op.Uncertain as error:
+        assert error.status == 503
+    assert sum(1 for m, url, _ in fake.log if m == "POST" and url.endswith("/labels")) == 1
+    fake.fail("POST", "/labels$", 429, 2)
+    c.post("labels", {"name": "y"})
+    assert sum(1 for m, url, _ in fake.log if m == "POST" and url.endswith("/labels")) == 4
+    # a GET is still retried on 5xx
+    fake.fail("GET", "/statuses$", 503, 2)
+    assert c.collection("statuses")
 
 
 def test_scratch_and_history():
@@ -405,7 +452,8 @@ def test_wiring():
 
 def main():
     tests = (test_renderer_on_real_records, test_publication_filter, test_plan_is_a_dry_run, test_apply_idempotent_and_verify,
-             test_resume_from_checkpoint, test_duplicates_conflicts_and_refusals, test_scratch_and_history, test_wiring)
+             test_resume_from_checkpoint, test_duplicates_conflicts_and_refusals, test_uncertain_posts,
+             test_scratch_and_history, test_wiring)
     for test in tests:
         if len(sys.argv) < 2 or test.__name__ in sys.argv[1:]:
             test()

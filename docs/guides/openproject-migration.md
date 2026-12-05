@@ -133,8 +133,15 @@ fields, labels and users are the instance's, shared with the real run; versions 
 1. Announce the freeze (below). Run `make plane-export` for the final export, commit any pending task records.
 2. `make openproject-migrate-plan`; resolve every CONFLICT (in Git, or decide to accept Git's values).
 3. `make openproject-migrate-apply OPENPROJECT_MIGRATE_APPROVED=yes` (add `OPENPROJECT_MIGRATE_FLAGS=--accept-conflicts`
-   only after that decision). An interruption (network, a 5xx after the bounded retries, a checksum mismatch) ends
-   with one `error:` line; fix the cause and run the same command again: nothing is created twice.
+   only after that decision). An interruption (network, a 5xx, a checksum mismatch) ends with one `error:` line
+   naming the record; fix the cause and run the same command again.
+
+   Why nothing is created twice: a read is looked up before every create (the task identifier, a relation's two
+   ends, a note's key line, an attachment's file name), and a create (POST) is never repeated blindly. The client
+   retries a POST only on 429, which OpenProject answers before doing any work. After a 5xx, a timeout or a lost
+   connection, OpenProject may have committed it, so the tool looks the object up again: present once, it is
+   adopted (`adopted …`); absent, it is created once more; still uncertain, or present twice, the run stops. The
+   tests commit a POST and then lose or replace its answer for every object class.
 4. Run it once more: `applied: 0 work package(s) created; 91 in OpenProject`.
 5. `make openproject-migrate-verify`: `verify: equal`. Exit 2 lists `DIFF` lines (missing, status, priority,
    version, labels, acceptance criteria, source link, relations, comment and attachment counts, counts by project

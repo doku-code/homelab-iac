@@ -439,6 +439,7 @@ def run_action(client: op.Client, action: dict):
 
 def apply(client: op.Client, config: dict, root: Path, out) -> int:
     done = 0
+    uncertain: str | None = None  # the action whose POST failed uncertainly in the last round
     for _ in range(ROUNDS):
         plan = make_plan(client, config, root)
         if plan.blocking:
@@ -454,7 +455,17 @@ def apply(client: op.Client, config: dict, root: Path, out) -> int:
             print(f"applied: {done} created; " + ("nothing to do" if done == 0 else "now nothing to do"), file=out)
             return 0
         for action in plan.actions:
-            run_action(client, action)
+            try:
+                run_action(client, action)
+            except op.Uncertain as error:
+                # OpenProject may have created it: plan again, which finds it (ours) or creates it once more
+                name = f"{action['kind']} {action['name']}"
+                if uncertain == name:
+                    print(f"error: {error} (twice for {name}; nothing more is written)", file=out)
+                    return 1
+                uncertain = name
+                print(f"uncertain  {name}: {error}; planning again", file=out)
+                break
             done += 1
             print(f"created    {action['kind']} {action['name']}", file=out)
     print(f"refused: still creating after {ROUNDS} rounds", file=out)

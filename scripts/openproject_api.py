@@ -19,8 +19,12 @@ this repository (only a transitive one of the controller's packages), and urllib
 - Forms: `form(path, payload)` posts to `<path>/form` and returns the validated payload and its validation errors.
 - `update(path, change)`: PATCH with the current `lockVersion`; on 409 UpdateConflict it reads the resource again and
   retries at most LOCK_RETRIES times, then raises.
-- Bounded retries (RETRIES) with exponential backoff on 429 and 5xx and on connection failures; a `Retry-After`
-  is honoured up to MAX_BACKOFF seconds. Every call has a timeout.
+- Bounded retries (RETRIES) with exponential backoff; a `Retry-After` is honoured up to MAX_BACKOFF seconds. Every
+  call has a timeout. GET and PATCH (PATCH carries the lockVersion, so a repeated one that already applied answers
+  409 and `update` re-reads) are retried on 429, 5xx and connection failures. POST creates: it is retried only on 429
+  (the request was refused before any work). A 5xx, a timeout or a lost connection after a POST raises `Uncertain`:
+  OpenProject may have committed it. The caller then looks the object up again and adopts it, or creates it once
+  more if it is absent (openproject-migrate.py `create_once`; openproject-structure.py plans again).
 - Errors are one line: method, path, status and OpenProject's `errorIdentifier` (never a request or response body:
   a body may hold a description). `Unreachable` is a connection failure or a 429/5xx after the retries;
   `OpenProjectError` is any other refusal.
@@ -72,6 +76,10 @@ class OpenProjectError(RuntimeError):
 
 class Unreachable(OpenProjectError):
     """No connection, a timeout, or 429/5xx after the bounded retries: may be retried later."""
+
+
+class Uncertain(Unreachable):
+    """A POST failed in a way that does not tell whether OpenProject committed it (5xx, timeout, lost connection)."""
 
 
 class NoToken(RuntimeError):
@@ -197,10 +205,14 @@ class Client:
             try:
                 status, answer_headers, answer = self.transport(method, url, headers, body, self.timeout)
             except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as error:
+                if method == "POST":
+                    raise Uncertain(method, path, None, detail=f"{type(error).__name__}; it may have been created") from None
                 if attempt > self.retries:
                     raise Unreachable(method, path, None, detail=type(error).__name__) from None
                 self.sleep(self._backoff(attempt, None))
                 continue
+            if status >= 500 and method == "POST":
+                raise Uncertain(method, path, status, _identifier(answer), detail="it may have been created")
             if status == 429 or status >= 500:
                 if attempt > self.retries:
                     raise Unreachable(method, path, status, _identifier(answer), detail=f"after {attempt} attempts")

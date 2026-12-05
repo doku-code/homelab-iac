@@ -464,14 +464,27 @@ def test_foreign_objects():
 
 def test_retries_then_refusal():
     fake = seeded_fake()
-    fake.fail("POST", "/projects$", 503, 2)
+    fake.fail("POST", "/projects$", 503, 1)
     code, out = run(fake, "apply")
-    assert code == 0, "two 503s are retried"
+    assert code == 0 and "uncertain  project dokulab-program" in out, "a 5xx on a POST: planned again, created once"
+    assert len(fake.projects) == len(oc.project_keys(config()))
+    # committed, then the answer lost (timeout) or replaced (502): the next plan finds it; nothing twice
+    for status in (None, 502):
+        fake = seeded_fake()
+        fake.fail_after_commit("POST", "/projects$", status, 1)
+        fake.fail_after_commit("POST", "/versions$", status, 1)
+        fake.fail_after_commit("POST", "/queries$", status, 1)
+        code, out = run(fake, "apply")
+        assert code == 0 and fake.committed_then_failed == 3, out
+        assert len(fake.projects) == len(oc.project_keys(config()))
+        assert len({v["name"] for v in fake.versions.values()}) == len(fake.versions)
+        assert len({(q["name"], str(q["_links"].get("project"))) for q in fake.queries.values()}) == len(fake.queries)
+        assert run(fake, "apply")[1].strip().endswith("nothing to do")
     fake = seeded_fake()
     fake.fail("POST", "/projects$", 503, 99)
     code, out = run(fake, "apply")
     assert code == 1 and out.strip().splitlines()[-1].startswith("error: POST /api/v3/projects: 503")
-    assert sum(1 for m, url, _ in fake.log if m == "POST") == op.RETRIES + 1
+    assert sum(1 for m, url, _ in fake.log if m == "POST" and url.endswith("/projects")) == 2, "a POST is never retried blindly"
     # a refusal of the queries form writes no query
     fake = seeded_fake()
     fake.filter_names.discard("updatedAt")

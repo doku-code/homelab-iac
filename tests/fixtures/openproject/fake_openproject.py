@@ -39,6 +39,8 @@ class Fake:
         self.token = token
         self.log: list[tuple[str, str, dict]] = []
         self.faults: list[list] = []
+        self.after_commit: list[list] = []
+        self.committed_then_failed = 0
         self.next_id = 100
         self.users = {1: {"id": 1, "login": admin_login, "name": "DokuLab Lead", "admin": True, "status": "active"}}
         self.me = 1
@@ -164,6 +166,22 @@ class Fake:
             if fault[0] == method and fault[1].search(path) and fault[3] > 0:
                 fault[3] -= 1
                 return self.error(fault[2], "InternalError" if fault[2] >= 500 else "TooManyRequests")
+        for fault in self.after_commit:
+            if fault[0] == method and fault[1].search(path) and fault[3] > 0:
+                fault[3] -= 1
+                self.committed_then_failed += 1
+                self.dispatch(method, path, query, body, headers)  # the request is committed …
+                if fault[2] is None:
+                    raise TimeoutError("timed out")              # … and the answer is lost
+                return self.error(fault[2], "InternalError")   # … or replaced by a proxy's 5xx
+        return self.dispatch(method, path, query, body, headers)
+
+    def fail_after_commit(self, method: str, path_regex: str, status: int | None, times: int = 1):
+        """Commit the next `times` matching requests, then answer `status` (None: a timeout): the case where
+        OpenProject wrote the object and the proxy lost or replaced the answer."""
+        self.after_commit.append([method, re.compile(path_regex), status, times])
+
+    def dispatch(self, method, path, query, body, headers):
         if not path.startswith(API + "/"):
             return self.error(404, "NotFound")
         payload = None

@@ -341,6 +341,13 @@ class Destination:
             self.fields[key] = names[spec["name"]]
         self.reload_work_packages()
 
+    def find_work_packages(self, task_id: str) -> list[dict]:
+        """Every work package of the hierarchy whose task identifier is `task_id` (any status)."""
+        ids = [str(p["id"]) for p in self.projects.values()]
+        return self.client.collection("work_packages", [{self.fields["task_id"]: {"operator": "=", "values": [task_id]}},
+                                                        {"status": {"operator": "*", "values": []}},
+                                                        {"project": {"operator": "=", "values": ids}}])
+
     def reload_work_packages(self):
         field = self.fields["task_id"]
         ids = [str(p["id"]) for p in self.projects.values()]
@@ -358,6 +365,25 @@ class Destination:
             self.work_packages[task_id] = wp
         if duplicates:
             raise Refused("duplicate task identifiers in OpenProject: " + ", ".join(sorted(duplicates)))
+
+
+def create_once(create, lookup, what: str, say):
+    """POST once; after an uncertain failure (5xx, timeout, lost connection: OpenProject may have committed it) look
+    the object up: present once → adopt it; absent → create it once more; present twice → refuse."""
+    for attempt in (1, 2):
+        try:
+            return create()
+        except op.Uncertain as error:
+            found = lookup()
+            if len(found) == 1:
+                say(f"adopted    {what}: created although the answer was lost ({error.status or 'no answer'})")
+                return found[0]
+            if len(found) > 1:
+                raise Refused(f"{what}: {len(found)} copies after an uncertain create; remove the extra by hand") from None
+            if attempt == 2:
+                raise Refused(f"{what}: not created after two uncertain attempts ({error})") from None
+            say(f"retry      {what}: absent after an uncertain create; creating it once more")
+    raise AssertionError("unreachable")  # pragma: no cover
 
 
 # -- mapping and checkpoint ----------------------------------------------------------------------------------------
@@ -483,7 +509,9 @@ def apply(client, config, records, by_task, attachments, mapping: Mapping, args,
             mapping.save()
             say(f"checkpoint: stopped after {created} creation(s); run again to resume")
             return EXIT_CHECKPOINT
-        wp = client.post("work_packages", wp_payload(record, dest, by_task.get(record["id"])))
+        payload = wp_payload(record, dest, by_task.get(record["id"]))
+        wp = create_once(lambda: client.post("work_packages", payload),
+                         lambda record=record: dest.find_work_packages(record["id"]), f"{record['id']} work package", say)
         dest.work_packages[record["id"]] = wp
         created += 1
         run["created"] = created
@@ -499,7 +527,10 @@ def apply(client, config, records, by_task, attachments, mapping: Mapping, args,
             b = str(dest.work_packages[dep]["id"])
             if relation_exists(relations, a, b):
                 continue
-            client.post(f"work_packages/{a}/relations", {"type": "blocked", "_links": {"to": href("work_packages", b)}})
+            create_once(lambda a=a, b=b: client.post(f"work_packages/{a}/relations",
+                                                     {"type": "blocked", "_links": {"to": href("work_packages", b)}}),
+                        lambda a=a, b=b: [r for r in involved(client, a) if relation_exists([r], a, b)],
+                        f"{record['id']} blocked by {dep}", say)
             say(f"relation   {record['id']} blocked by {dep}")
     # 3. versions and 4. labels (people's other labels and a version a person set are kept)
     for record in records:
@@ -541,7 +572,11 @@ def apply(client, config, records, by_task, attachments, mapping: Mapping, args,
                 continue
             if any(p.search(str(comment.get("text") or "")) for _, p in _wiki_export().SENSITIVE):
                 raise Refused(f"{record['id']}: a Plane comment looks like it holds a credential; nothing more imported")
-            client.post(f"work_packages/{wp_id}/activities", {"comment": {"raw": comment_note(item["ref"], comment)}})
+            create_once(lambda wp_id=wp_id, item=item, comment=comment: client.post(
+                            f"work_packages/{wp_id}/activities", {"comment": {"raw": comment_note(item["ref"], comment)}}),
+                        lambda wp_id=wp_id, key=key: [a for a in client.collection(f"work_packages/{wp_id}/activities")
+                                                      if key in str((a.get("comment") or {}).get("raw") or "")],
+                        f"{record['id']} comment {key}", say)
             say(f"comment    {record['id']} from {item['ref']}")
         mapping.entry(record["id"])["comments"] = len(item["comments"])
         mapping.save()
@@ -559,7 +594,12 @@ def apply(client, config, records, by_task, attachments, mapping: Mapping, args,
             attachment = present.get(spec["file_name"])
             if attachment is None:
                 body, ctype = multipart(spec["file_name"], content)
-                attachment = client.request("POST", f"work_packages/{wp_id}/attachments", raw=body, content_type=ctype)
+                attachment = create_once(
+                    lambda wp_id=wp_id, body=body, ctype=ctype: client.request(
+                        "POST", f"work_packages/{wp_id}/attachments", raw=body, content_type=ctype),
+                    lambda wp_id=wp_id, name=spec["file_name"]: [
+                        a for a in client.collection(f"work_packages/{wp_id}/attachments") if a.get("fileName") == name],
+                    f"{record['id']} attachment {spec['file_name']}", say)
                 say(f"attachment {record['id']} {spec['file_name']}")
             observed = verify_upload(client, attachment, spec["sha256"])
             if observed != spec["sha256"]:
