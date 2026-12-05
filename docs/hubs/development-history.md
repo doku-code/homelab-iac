@@ -77,6 +77,8 @@ Git is the history; milestones and tasks record why and with what evidence. Prog
 | TASK-087 | [Self-contained Plane work items and the documentation ownership model (Plane, Git and Forgejo, Wiki.js)](../../tasks/TASK-087-self-contained-plane-work-items-and-the-documentation-owners.md) | in-progress | M017 | 2026-12-05 |
 | TASK-088 | [Wiki.js as the DokuLab documentation portal: domain navigation, provenance, several repositories, publication checks](../../tasks/TASK-088-wiki-js-as-the-dokulab-documentation-portal-domain-navigatio.md) | in-progress | M017 | 2026-12-05 |
 | TASK-089 | [doku-plane: description write policy (overwrite or unless-edited) and tables and task lists in the editor's form](../../tasks/TASK-089-doku-plane-description-write-policy-overwrite-or-unless-edit.md) | planned | M018 | 2026-12-05 |
+| TASK-090 | [helm in the CI base image and the merge gate's tools, so the chart-render checks run everywhere](../../tasks/TASK-090-helm-in-the-ci-base-image-and-the-merge-gate-s-tools-so-the.md) | planned | M024 | 2026-12-05 |
+| TASK-091 | [Guests keep resolving internal names: no public resolver beside the internal pair, and an alert when a guest cannot resolve one](../../tasks/TASK-091-guests-keep-resolving-internal-names-no-public-resolver-besi.md) | planned | M015 | 2026-12-05 |
 <!-- map:tasks:end -->
 
 ## Milestones

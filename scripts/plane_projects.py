@@ -73,6 +73,9 @@ def problems(data) -> list[str]:
             out.append(f"project {ident}: kind {spec['kind']!r} not in {list(KINDS)}")
         if not isinstance(spec["name"], str) or not spec["name"].strip():
             out.append(f"project {ident}: name must be text")
+        elif PLANE_FORBIDDEN_NAME.search(spec["name"]):
+            out.append(f"project {ident}: Plane refuses a project name with any of & + , : ; $ ^ }} {{ * = ? @ # | ' < > . ( ) % ! - "
+                       f"({spec['name']!r}); write a repository's name with spaces for hyphens")
     programs = [i for i, s in projects.items() if isinstance(s, dict) and s.get("kind") == "program"]
     if programs != [data["program"]]:
         out.append(f"program {data['program']!r} must be the one project of kind program (found {programs})")
@@ -187,6 +190,10 @@ def repository_of_project(ident: str, config: dict) -> tuple[str, dict] | None:
     return found[0] if len(found) == 1 else None
 
 
+# Plane 1.5.1, plane/db/models/project.py: FORBIDDEN_IDENTIFIER_CHARS_PATTERN = r"^.*[&+,:;$^}{*=?@#|'<>.()%!-].*$",
+# applied to a project's name and identifier on create and update (plane/api/serializers/project.py): "Project name
+# cannot contain special characters." Read in the installed image on 2026-12-05.
+PLANE_FORBIDDEN_NAME = re.compile(r"[&+,:;$^}{*=?@#|'<>.()%!-]")
 _REPO_NAME = re.compile(r"^[a-z0-9][a-z0-9._-]{0,62}$")
 
 

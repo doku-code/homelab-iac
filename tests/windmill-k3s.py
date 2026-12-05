@@ -8,6 +8,7 @@ Compose deployment.)
 import ast
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 import yaml
@@ -15,6 +16,9 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 DIR = ROOT / "services/windmill"
 HOST = "windmill.doku-lab.net"
+# The image tag the chart deploys: scripts pin Windmill's client (the `wmill` package) to it.
+WINDMILL_VERSION = re.search(r'^  tag: "([0-9.]+)"$', (DIR / "values.yaml").read_text(), re.M).group(1)
+REQUIREMENT_OF = {"pyyaml": "yaml"}  # package name -> the module it provides, where they differ
 
 
 def make_var(name):
@@ -75,6 +79,19 @@ def scripts():
         tree = ast.parse(text)
         assert any(isinstance(node, ast.FunctionDef) and node.name == "main" for node in tree.body), f"{source}: no main()"
         assert not re.search(r"nbt_[A-Za-z0-9]{6,}|Bearer [A-Za-z0-9]{20,}", text), f"{source}: a token in a script"
+        # A `# requirements:` header is the script's whole dependency list: Windmill then installs nothing it would
+        # have inferred from the imports, its own client included (found live on 2026-12-05: "No module named
+        # 'wmill'"). So every import that is not the standard library is listed there, pinned.
+        header = re.match(r"# requirements:\n((?:# \S+\n)+)", text)
+        imported = {alias.name.split(".")[0] for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names} | {
+            node.module.split(".")[0] for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) and node.module and not node.level}
+        third_party = {name for name in imported if name not in sys.stdlib_module_names}
+        if header:
+            pins = dict(line[2:].split("==") for line in header.group(1).splitlines())
+            assert all(re.fullmatch(r"[0-9]+(\.[0-9]+)+", version) for version in pins.values()), f"{source}: every requirement pinned"
+            assert third_party <= {REQUIREMENT_OF.get(name.lower(), name) for name in pins}, f"{source}: imports {sorted(third_party)}, lists {sorted(pins)}"
+            if "wmill" in pins:  # the client of the server's own version (services/windmill: the chart's appVersion)
+                assert pins["wmill"] == WINDMILL_VERSION, f"{source}: wmill {pins['wmill']}, the server runs {WINDMILL_VERSION}"
         if "plane" in source.parts:  # the Plane key comes from the workspace variable only (tests/plane-orchestration.py)
             assert 'wmill.get_variable("f/plane/api_key")' in text and "PLANE_API_KEY=" not in text, source
         if "wiki" in source.parts:  # anonymous and read-only: no variable, no token, only the metrics push writes

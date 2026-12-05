@@ -661,6 +661,10 @@ def windmill_freshness():
     child = check.child_environment(environ, "/tmp/scratch")
     assert child == {"PATH": "/usr/bin", "PYTHONPATH": "/tmp/windmill/cache/pip", "HOME": "/tmp/scratch"}, "the requirements, never the token"
     source = (ROOT / "windmill/f/wiki/freshness.py").read_text()
+    # A requirements header replaces what Windmill infers from the imports, its own client included (the first live
+    # run failed on "No module named 'wmill'"): listed, at the version the server runs (services/windmill/values.yaml).
+    server = re.search(r'^  tag: "([0-9.]+)"$', (ROOT / "services/windmill/values.yaml").read_text(), re.M).group(1)
+    assert source.startswith(f"# requirements:\n# pyyaml==6.0.3\n# wmill=={server}\n"), "the script's whole dependency list"
     assert "env=child_environment(os.environ" in source and "os.environ.copy()" not in source and "**os.environ" not in source
     assert "--filter" not in (ROOT / "scripts/wiki-export.py").read_text(), "a full fetch: the partial clone against Forgejo is untested"
     failed = check.metrics_text(None, 3, 1_800_000_000)

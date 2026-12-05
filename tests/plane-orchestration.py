@@ -1210,7 +1210,7 @@ def test_projects_and_members():
     assert result.returncode == 0, result.stderr
     plane = w.plane()
     assert set(plane["projects"]) == {"HOMEL", "SYNCTEST", "IAC", "SSDK", "NSDK", "PSDK", "TOFU", "ANSB", "RENO"}
-    assert plane["projects"]["IAC"]["name"] == "homelab-iac" and plane["projects"]["IAC"]["project_lead"] == OPERATOR
+    assert plane["projects"]["IAC"]["name"] == "homelab iac" and plane["projects"]["IAC"]["project_lead"] == OPERATOR
     assert "doku-automation/doku-plane-sdk" in plane["projects"]["PSDK"]["description"]
     members = {(m["project"], m["role"]): m["status"] for m in report["members"]}
     assert members[("IAC", "operator")] == "present", "the operator is admin as the project lead of a created project"
@@ -1235,7 +1235,7 @@ def test_project_conflict():
 
     def people(store):
         store["projects"]["TOFU"]["name"] = "Tofu demo"
-        store["projects"]["RENO"]["name"] = "renovate-config"
+        store["projects"]["RENO"]["name"] = "renovate config"
         store["projects"]["IAC"]["name"] = "Infrastructure"
         store["foreign_projects"] = ["TOFU", "RENO", "IAC"]
     w.edit(people)
@@ -1496,6 +1496,10 @@ def test_windmill():
     assert 'ARCHIVE = "https://git.doku-lab.net/Homelab/homelab-iac/archive/main.tar.gz"' in script
     assert '"--require-hashes"' in script and "requirements-doku.txt" in script and "extra-index-url" not in script
     assert 'filter="data"' in script
+    # A requirements header replaces what Windmill infers from the imports, its own client included (the first live
+    # run failed on "No module named 'wmill'"): listed, at the version the server runs (services/windmill/values.yaml).
+    server = re.search(r'^  tag: "([0-9.]+)"$', (ROOT / "services/windmill/values.yaml").read_text(), re.M).group(1)
+    assert script.startswith(f"# requirements:\n# pyyaml==6.0.3\n# wmill=={server}\n"), "the script's whole dependency list"
     assert "import doku_plane" not in script and "import yaml" not in script, "Windmill must not resolve the SDK from PyPI"
 
     wmill = types.ModuleType("wmill")

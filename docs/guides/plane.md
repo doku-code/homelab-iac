@@ -447,7 +447,7 @@ repository has no project):
 | Project | Kind | Holds |
 |---|---|---|
 | **HOMEL**, "Program Management" | program | program-level items (see "Routing"): objectives, milestones as modules, cross-repository dependencies, global priorities, integration and release coordination. The existing project, renamed by the reconciliation; the identifier HOMEL and every item id stay |
-| **IAC** homelab-iac, **SSDK** doku-secrets-sdk, **NSDK** doku-netbox-sdk, **PSDK** doku-plane-sdk, **TOFU** doku-tofu-modules, **ANSB** doku-ansible-collection, **RENO** renovate-config | repository | the work of one repository: its program tasks, bugs, improvements, tests, technical debt found while working |
+| **IAC** "homelab iac", **SSDK** "doku secrets sdk", **NSDK** "doku netbox sdk", **PSDK** "doku plane sdk", **TOFU** "doku tofu modules", **ANSB** "doku ansible collection", **RENO** "renovate config" (the repository's name with spaces for hyphens: Plane 1.5.1 refuses a project name holding a hyphen, a dot or other punctuation, found at the first live apply on 2026-12-05) | repository | the work of one repository: its program tasks, bugs, improvements, tests, technical debt found while working |
 
 Each repository entry names its project and its Forgejo path (`owner/name`). **The reconciliation creates a
 configured project that does not exist** (as the automation account, with the operator as project lead, the

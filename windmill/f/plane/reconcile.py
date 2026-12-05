@@ -1,5 +1,6 @@
 # requirements:
 # pyyaml==6.0.3
+# wmill==1.876.1
 """Scheduled Plane reconciliation of the program tasks (TASK-056, docs/guides/plane.md "Scheduled reconciliation").
 
 Reads tasks/ and milestones/ from the public homelab-iac repository at main (an archive download, read-only),

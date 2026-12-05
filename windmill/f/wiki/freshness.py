@@ -1,5 +1,6 @@
 # requirements:
 # pyyaml==6.0.3
+# wmill==1.876.1
 """Does the wiki show the current main? Scheduled check of the documentation publication (TASK-088,
 docs/guides/wiki.md "Failure detection").
 
