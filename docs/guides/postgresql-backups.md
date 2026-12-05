@@ -189,7 +189,12 @@ cluster:
 **Point in time**: `POSTGRESQL_RESTORE_TARGET="2026-12-06 10:00:00+00"` restores to that time (`--type=time`) from
 the newest backup without errors that ended before it, named with `--set` (pgBackRest alone would take the newest that
 ended before the target even with checksum errors), and expects the newest marker written up to it: it proves WAL replay
-as well. Cost: nothing beyond the WAL archive the
+as well. Before restoring, it checks on the primary (read only) that the repository holds the WAL up to the target: the
+primary's last archived segment arrived at least two minutes after the target, and the repository is not behind it
+(dropped WAL). Otherwise it refuses with the time to wait for (the target plus `archive_timeout` plus two minutes),
+because a recovery that ends before its target stops with a FATAL error (PostgreSQL 18, "Archive Recovery"). Recovery to
+a time also needs a commit after the target in the archived WAL; the applications on the cluster provide them, and a
+target in a period with no write at all would still fail during the restore. Cost: nothing beyond the WAL archive the
 backups already need, so it is in.
 
 Not built here (follow-ups in the [matrix's document](../architecture/backup-and-recovery.md#follow-up-tasks)): restoring
@@ -286,7 +291,10 @@ make disposable-vm-up DISPOSABLE_VM_APPROVED=yes DISPOSABLE_OWNER=lead DISPOSABL
 scripts/secrets.py run /postgresql -- make postgresql-restore-drill POSTGRESQL_RESTORE_DRILL_APPROVED=yes DISPOSABLE_NAME=lab-disp-0N
 #    "restore drill passed: backup <label> (full), marker 1:<nonce>, <n> databases read"; the clean-up tasks ok
 make postgresql-backup-now POSTGRESQL_BACKUP_NOW_APPROVED=yes POSTGRESQL_BACKUP_TYPE=diff   # marker 2
-#    wait two minutes, note the time T (UTC), then:
+#    wait two minutes, note the time T (UTC). WAL written at T reaches the repository only when its segment closes
+#    (archive_timeout: at most 15 minutes later): wait until T + 17 minutes. Earlier, the drill refuses before restoring
+#    anything ("the segment holding the target is not archived yet: wait until HH:MM UTC"); wait and run it again.
+#    Never force a WAL switch for the drill. Then:
 scripts/secrets.py run /postgresql -- make postgresql-restore-drill POSTGRESQL_RESTORE_DRILL_APPROVED=yes DISPOSABLE_NAME=lab-disp-0N POSTGRESQL_RESTORE_TARGET="<T>+00"
 #    "restore drill passed: …, marker 2:<nonce>, …" (the newest marker before T, reached by WAL replay)
 

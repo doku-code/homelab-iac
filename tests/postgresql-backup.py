@@ -179,6 +179,7 @@ class FakeCommands:
         self.info, self.marker_exists, self.markers = info, marker_exists, list(markers)  # (id, taken_at epoch, nonce)
         self.archive_command = "pgbackrest --stanza=doku-pg archive-push %p"
         self.last_wal = "000000010000000A000000F0"
+        self.archived_at = 1766000000  # last_archived_time the drill's coverage check reads
 
     def select_marker(self, sql):
         """The drill's marker query against the rows in self.markers."""
@@ -210,6 +211,8 @@ class FakeCommands:
                 out = self.recovery
             elif sql.startswith("SELECT id || ':' || nonce FROM marker"):
                 out = self.select_marker(sql)
+            elif "archive_timeout" in sql:
+                out = f"{self.archived_at}|{self.last_wal}|900|16777216"
             elif "pg_stat_archiver" in sql:
                 out = f"1765000000|1764990000|3|{self.last_wal}|16777216"
         elif argv[0] == "pgbackrest" and argv[-1] == "backup":
@@ -443,6 +446,31 @@ def test_drill_expect():
             raise AssertionError(bad)
         except run_module.Failure as error:
             assert "ended before" in str(error) or "is not a time like" in str(error), error
+
+    # A target newer than what is archived: refused before anything is restored, with the time to wait for. The
+    # coverage query runs in the read-only session too; nothing forces a WAL switch.
+    late = start + 2 * 86400 + 7200
+    fake.archived_at = late + 60
+    try:
+        run_module.drill_expect(config, target, runner=fake)
+        raise AssertionError("an unarchived target must be refused")
+    except run_module.Failure as error:
+        wait = datetime.datetime.fromtimestamp(late + 900 + 120, datetime.timezone.utc).strftime("%Y-%m-%d %H:%M")
+        assert f"the segment holding the target is not archived yet: wait until {wait} UTC" in str(error), error
+    fake.archived_at = late + 121
+    assert run_module.drill_expect(config, target, runner=fake)["label"] == "F1_D2"
+    coverage = [c for c in fake.calls if c[0] == "psql" and "archive_timeout" in c[-1]]
+    assert coverage and all("SET default_transaction_read_only = on" in c for c in coverage)
+    assert not any("pg_switch_wal" in " ".join(c) for c in fake.calls)
+    # Dropped WAL (the repository behind the primary's archiver): no target past the gap is reachable.
+    with_archive = [{**repository(first, later, broken)[0], "archive": [
+        {"id": "18-1", "database": {"id": 1}, "min": "000000010000000A00000001", "max": "000000010000000A000000E0"}]}]
+    fake = FakeCommands(info=with_archive, markers=rows)
+    try:
+        run_module.drill_expect(config, target, runner=fake)
+        raise AssertionError("dropped WAL must be refused")
+    except run_module.Failure as error:
+        assert "dropped WAL" in str(error), error
 
 
 def log_alert_pattern():

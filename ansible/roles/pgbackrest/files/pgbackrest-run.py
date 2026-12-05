@@ -121,6 +121,29 @@ def parse_target(text):
     return datetime.datetime.strptime(text + "00", "%Y-%m-%d %H:%M:%S%z")
 
 
+ARCHIVE_MARGIN = 120  # seconds between a segment's last write and its arrival in the repository, generously
+
+
+def require_archived(info, target, runner=run):
+    """Refuse a point-in-time target the repository cannot reach yet, before anything is restored. WAL written at the
+    target sits in a segment that closes at the latest archive_timeout after it opened (while anything is written), and
+    reaches the repository moments later: until then recovery would end before the target with a FATAL error. Read on
+    the primary in a read-only session; the drill never forces a WAL switch."""
+    row = psql_read("SELECT coalesce(extract(epoch FROM last_archived_time)::bigint, 0), coalesce(last_archived_wal, ''), "
+                    "(SELECT setting FROM pg_settings WHERE name = 'archive_timeout'), "
+                    "(SELECT setting FROM pg_settings WHERE name = 'wal_segment_size') FROM pg_stat_archiver", runner=runner)
+    archived, last_wal, timeout, segment_size = row.split("|")
+    archived, timeout = int(archived), int(timeout)
+    wait = datetime.datetime.fromtimestamp(target.timestamp() + timeout + ARCHIVE_MARGIN, datetime.timezone.utc)
+    behind = segments_behind(info, {"last_wal": last_wal, "segment_size": int(segment_size)})
+    if behind:
+        raise Failure(f"the repository lacks {behind} WAL segment(s) the primary counts as archived (dropped WAL): no "
+                      "point in time after the gap can be reached; take a backup and drill without a target")
+    if target.timestamp() > archived - ARCHIVE_MARGIN:
+        raise Failure("the segment holding the target is not archived yet: wait until "
+                      f"{wait:%Y-%m-%d %H:%M} UTC, then run the drill again")
+
+
 def drill_expect(config, target_text="", runner=run):
     """What the restore drill must find, read on the primary without writing anything.
 
@@ -140,6 +163,8 @@ def drill_expect(config, target_text="", runner=run):
         raise Failure("the repository holds no backup without errors" + (f" that ended before {target_text}" if target else "")
                       + ": take one first (make postgresql-backup-now)")
     chosen = max(good, key=lambda b: int(b["timestamp"]["stop"]))
+    if target is not None:
+        require_archived(info, target, runner)
     annotated = str((chosen.get("annotation") or {}).get("marker", ""))
     if target is not None:
         where, source = f"taken_at <= to_timestamp({int(target.timestamp())})", "target"
