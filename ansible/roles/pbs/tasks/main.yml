@@ -63,11 +63,14 @@
     that:
       - pbs_datastore_devices | length == 1
       - pbs_datastore_serial is match('^[A-Za-z0-9._-]{1,20}$')
+      - pbs_datastore_serial is not search('-part[0-9]+$')
+      - pbs_vm.devices | selectattr('dtype', 'equalto', 'DISK') | map(attribute='serial', default='') | select('equalto', pbs_datastore_serial) | list | length == 1
       - pbs_datastore_zvols | length == 1
       - pbs_datastore_volsize is match('^[0-9]+([KMGT]iB)?$')
     fail_msg: >-
       services/truenas/vms/pbs.yaml must name one DISK with attach: after-install and a serial of 1 to 20 characters of
-      A-Z a-z 0-9 . _ -, and services/truenas/storage.yaml its zvol with a volsize; nothing examined, nothing formatted
+      A-Z a-z 0-9 . _ -, no other disk's and not ending in -part<N>, and services/truenas/storage.yaml its zvol with a
+      volsize; nothing examined, nothing formatted
     quiet: true
 
 - name: Find the datastore disk

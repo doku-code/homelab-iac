@@ -395,6 +395,25 @@ def serials(documents):
         broken["devices"][0]["serial"] = bad
         code, text = quiet(vms.validate, "pbs", broken)
         assert code == 1 and "a disk's serial is a quoted string of 1 to 20 characters" in text, bad
+    # A serial ending in -part<N> (udev's name of another disk's partition), two disks with one serial: refused.
+    for serial in ("LvZQ5aZp-part3", "PBS-part1"):
+        broken = copy.deepcopy(documents["pbs"])
+        broken["devices"][3]["serial"] = serial
+        code, text = quiet(vms.validate, "pbs", broken)
+        assert code == 1 and "never ends in -part<N>" in text, serial
+    broken = copy.deepcopy(documents["pbs"])
+    broken["devices"][3]["serial"] = broken["devices"][0]["serial"]
+    code, text = quiet(vms.validate, "pbs", broken)
+    assert code == 1 and "two disks have the same serial" in text
+    fine = copy.deepcopy(documents["pbs"])
+    fine["devices"][3]["serial"] = "PBS-partition"
+    assert vms.validate("pbs", fine)
+    # Across the VMs of the directory as well.
+    other = copy.deepcopy(documents["pbs"])
+    other["devices"] = [dict(other["devices"][0], path="/dev/zvol/apps-pool/vms/other")]
+    code, text = quiet(vms.unique_serials, {"pbs": documents["pbs"], "other": other})
+    assert code == 1 and "serial 'LvZQ5aZp' is also a disk's of pbs.yaml" in text
+    assert quiet(vms.unique_serials, {"pbs": documents["pbs"]}) == (None, "")
     digits = copy.deepcopy(documents["pbs"])
     digits["devices"][0]["serial"] = "12345"
     assert vms.validate("pbs", digits)

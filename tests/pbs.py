@@ -106,7 +106,9 @@ def answer_file():
     other = {**vm, "devices": [dict(system[0], serial="Ab3dE6gH")] + datastore}
     assert tomllib.loads(iso.render_answer(SETTINGS, HASH, KEY, other))["disk-setup"]["filter"] == {"ID_SERIAL": "Ab3dE6gH"}
     for devices in ([{k: v for k, v in system[0].items() if k != "serial"}] + datastore, system * 2 + datastore,
-                    [dict(system[0], serial="A" * 21)], [dict(system[0], serial='x" y')], datastore):
+                    [dict(system[0], serial="A" * 21)], [dict(system[0], serial='x" y')], datastore,
+                    [dict(system[0], serial="Ab3dE6gH-part1")] + datastore,
+                    system + [dict(datastore[0], serial=system[0]["serial"])]):
         try:
             iso.render_answer(SETTINGS, HASH, KEY, {**vm, "devices": devices})
             raise AssertionError(f"accepted {devices}")
@@ -220,6 +222,15 @@ def role_values(defaults, vm=None, volsize=None):
     return values
 
 
+def identifies(defaults, conditions, vm=None, volsize=None):
+    """The role's "Refuse a datastore disk the files do not identify" conditions, evaluated on the derived values."""
+    values = role_values(defaults, vm=vm, volsize=volsize)
+    env = jinja2.Environment(undefined=jinja2.StrictUndefined)
+    env.tests["match"] = lambda value, pattern: re.match(pattern, str(value)) is not None
+    env.tests["search"] = lambda value, pattern: re.search(pattern, str(value)) is not None
+    return all(env.compile_expression(condition)(**values) for condition in conditions)
+
+
 def role():
     defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
     tasks = yaml.safe_load((ROLE / "tasks/main.yml").read_text())
@@ -264,6 +275,15 @@ def role():
         assert bool(re.match(pattern, serial)) == ok, serial
     broken = {**vm, "devices": [d for d in vm["devices"] if d is not datastore]}
     assert role_values(defaults, vm=broken)["pbs_datastore_devices"] == []
+    # The identification refuses (before any disk is looked at) a serial that is another disk's, or that ends in
+    # -part<N> (udev's name of a partition of the disk with the serial before it).
+    assert identifies(defaults, identify, vm)
+    assert not identifies(defaults, identify, broken)
+    for serial in (system["serial"], system["serial"] + "-part3", "PBS-part1", "A" * 21, "a/b"):
+        changed = {**vm, "devices": [d if d is not datastore else dict(d, serial=serial) for d in vm["devices"]]}
+        assert not identifies(defaults, identify, changed), serial
+    changed = {**vm, "devices": [d if d is not datastore else dict(d, serial="PBS-partition") for d in vm["devices"]]}
+    assert identifies(defaults, identify, changed)
     for volsize, size in (("500GiB", 500 * 2**30), ("1TiB", 2**40), ("536870912000", 500 * 2**30), ("64MiB", 64 * 2**20)):
         assert role_values(defaults, volsize=volsize)["pbs_datastore_bytes"] == size, volsize
     order = [t["name"] for t in tasks]

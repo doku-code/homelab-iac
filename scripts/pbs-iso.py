@@ -55,9 +55,12 @@ def system_serial(vm=None):
     if len(disks) != 1:
         die(f"{VM.relative_to(ROOT)}: expected one system disk (a DISK without attach: after-install), found {len(disks)}")
     serial = disks[0].get("serial")
-    if not isinstance(serial, str) or not re.fullmatch(SERIAL, serial):
+    if not isinstance(serial, str) or not re.fullmatch(SERIAL, serial) or re.search(r"-part[0-9]+\Z", serial):
         die(f"{VM.relative_to(ROOT)}: the system disk has no usable serial ({serial!r}): the answer file selects the disk "
             "by it; record the serial TrueNAS holds (make truenas-vms-plan shows it)")
+    others = [d for d in vm.get("devices") or [] if d.get("dtype") == "DISK" and d is not disks[0] and d.get("serial") == serial]
+    if others:
+        die(f"{VM.relative_to(ROOT)}: another disk has the system disk's serial {serial!r}: the filter would take either")
     return serial
 
 

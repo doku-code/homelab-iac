@@ -89,6 +89,9 @@ DISPLAY_PASSWORD_LENGTH = (16, 60)
 # from it and links /dev/disk/by-id/virtio-<ID_SERIAL> (systemd's 60-persistent-storage.rules); a longer serial or a
 # character a file name or udev would not keep as is would make them differ from the file.
 SERIAL_PATTERN = r"[A-Za-z0-9._-]{1,20}"
+# udev links a partition as /dev/disk/by-id/virtio-<serial>-part<N>: a serial ending so would name another disk's
+# partition. And one serial per disk: the installer's filter and the by-id link would otherwise take either disk.
+PARTITION_SUFFIX = r"-part[0-9]+"
 SERIAL_FIXED = ("TrueNAS 25.10.7 does not change a disk's serial after creation (vm.device.update: [EINVAL] "
                 "attributes.serial: This field is read-only.)")
 # What is derived from a VM's disk serials, to rebuild when the file records another one.
@@ -286,7 +289,7 @@ def validate(name, document):
         problems.append("memory (MiB) is required")
     if not str(document.get("description", "")).endswith(MARKER):
         problems.append(f"description must end with {MARKER!r} (how this tool knows its own VMs)")
-    paths = []
+    paths, serials = [], []
     for index, device in enumerate(document.get("devices") or []):
         dtype = device.get("dtype")
         if dtype not in DEVICE_KEYS:
@@ -307,6 +310,11 @@ def validate(name, document):
                 problems.append(f"devices[{index}]: a disk's serial is a quoted string of 1 to 20 characters of A-Z a-z 0-9 "
                                 ". _ - (the kernel keeps 20 bytes of a virtio serial; udev's ID_SERIAL and by-id name must "
                                 "equal it)")
+            elif isinstance(serial, str) and re.search(PARTITION_SUFFIX + r"\Z", serial):
+                problems.append(f"devices[{index}]: a disk's serial never ends in -part<N> (udev's name of a partition of "
+                                "the disk whose serial comes before it)")
+            elif serial:
+                serials.append(serial)
             if not str(device.get("path", "")).startswith("/dev/zvol/"):
                 problems.append(f"devices[{index}]: a disk is an existing zvol (/dev/zvol/…); this tool creates none")
             paths.append(device.get("path"))
@@ -314,13 +322,28 @@ def validate(name, document):
             problems.append(f"devices[{index}]: a CD-ROM image lies under /mnt/")
     if len(paths) != len(set(paths)):
         problems.append("a disk is declared twice")
+    if len(serials) != len(set(serials)):
+        problems.append("two disks have the same serial (the installer's filter and the by-id link would take either)")
     if problems:
         die(f"{name}.yaml: " + "; ".join(problems))
     return document
 
 
+def unique_serials(documents):
+    """One serial per disk across the VMs of the directory, too: a disk may move to another VM, a serial must not repeat."""
+    seen = {}
+    for name, document in documents.items():
+        for device in document.get("devices") or []:
+            if device.get("dtype") == "DISK" and device.get("serial"):
+                if device["serial"] in seen and seen[device["serial"]] != name:
+                    die(f"{name}.yaml: serial {device['serial']!r} is also a disk's of {seen[device['serial']]}.yaml; one "
+                        "serial per disk")
+                seen[device["serial"]] = name
+
+
 def load(names):
     documents = {path.stem: validate(path.stem, yaml.safe_load(path.read_text())) for path in sorted(VMS.glob("*.yaml"))}
+    unique_serials(documents)
     unknown = set(names) - set(documents)
     if unknown:
         die(f"no file for {', '.join(sorted(unknown))} in {VMS.relative_to(ROOT)}")
