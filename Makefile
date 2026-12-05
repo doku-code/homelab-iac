@@ -966,11 +966,13 @@ PLANE_BROKER_UNITS := services/plane/broker
 SYSTEMD_USER_DIR ?= $(HOME)/.config/systemd/user
 SYSTEMCTL_USER ?= systemctl --user
 AGENT_WORKER_USER ?= claude-worker
+# The PATH of the broker's unit: where this account keeps the secret store's CLI, then the system directories.
+PLANE_BROKER_PATH ?= $(HOME)/.local/share/mise/shims:$(HOME)/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 plane-broker-install:
 	@test "$$(id -un)" != "$(AGENT_WORKER_USER)" || { echo "The broker runs on the lead's account, never the worker's" >&2; exit 1; }
 	@mkdir -p $(SYSTEMD_USER_DIR)
 	@for unit in plane-broker.service plane-broker.timer; do \
-	  sed -e 's|@REPO@|$(CURDIR)|g' -e 's|@DOKU_SECRETS@|$(DOKU_SECRETS)|g' $(PLANE_BROKER_UNITS)/$$unit > $(SYSTEMD_USER_DIR)/$$unit; done
+	  sed -e 's|@REPO@|$(CURDIR)|g' -e 's|@DOKU_SECRETS@|$(DOKU_SECRETS)|g' -e 's|@TOOLS_PATH@|$(PLANE_BROKER_PATH)|g' $(PLANE_BROKER_UNITS)/$$unit > $(SYSTEMD_USER_DIR)/$$unit; done
 	$(SYSTEMCTL_USER) daemon-reload
 	$(SYSTEMCTL_USER) enable --now plane-broker.timer
 
