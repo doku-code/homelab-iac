@@ -212,6 +212,7 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 
 ### Investigation result
 
+- **INV-ci-cd-baseline-and-runner-topology-2026-12-04** [CI/CD baseline and runner topology (2026-12-04)](investigations/ci-cd-baseline-and-runner-topology-2026-12-04.md) (current) `investigation, ci, runners, performance` — Measured runner topology, run durations and where a Validate run spends its time, before the M024 optimisations; the numbers TASK-082 compares against.
 - **INV-legacy-inventory** [Legacy homelab inventory (archived repository, operator corrections, state review)](investigations/legacy-inventory.md) (needs-review) — inventory `investigation, inventory, legacy` — Legacy hosts, guests, services and local Terraform states, with retired hosts, stale state and endpoint hazards; starting point for the M000 live inventory.
 - **INV-new-proxmox-cluster-inventory** [New Proxmox cluster inventory](investigations/new-proxmox-cluster-inventory.md) (current) `investigation, inventory, proxmox, cluster, hardware` — Authoritative read-only audit of the new doku-lab cluster (pve-management, pve-core, pve-infra, new pve-lab .16): membership, hardware, NVMe, network, guests, capacity, placement.
 - **INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12** [Performance audit, baseline and Cilium adoption plan (2026-12-01)](investigations/performance-audit-baseline-and-cilium-adoption-plan-2026-12.md) (current) `investigation, audit, performance, baseline, cilium, hubble, k3s, proxmox, network, storage, postgresql` — Measured audit of hosts, Proxmox, network, storage, PostgreSQL, k3s and monitoring on 2026-12-01: findings by severity, the performance baseline to compare against, and the plan to replace Flannel with Cilium and Hubble.
@@ -278,7 +279,7 @@ _No commit records. Generate with `harness history sync`._
 - **caddy**: TASK-022
 - **ceph**: ADR-012
 - **cert-manager**: TASK-022
-- **ci**: ADR-008, ADR-014, GUIDE-map-ci-cd, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, TASK-014, TASK-033
+- **ci**: ADR-008, ADR-014, GUIDE-map-ci-cd, INV-ci-cd-baseline-and-runner-topology-2026-12-04, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, TASK-014, TASK-033
 - **cilium**: ADR-019, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, TASK-041
 - **claude-code**: GUIDE-engineering-orchestration, TASK-047
 - **cluster**: ADR-010, INV-new-proxmox-cluster-inventory, TASK-013
@@ -324,7 +325,7 @@ _No commit records. Generate with `harness history sync`._
 - **infrastructure**: GUIDE-map-infrastructure
 - **ingress**: GUIDE-map-network, TASK-022
 - **inventory**: ADR-016, ADR-018, DOC-infrastructure-inventory, INV-legacy-inventory, INV-new-proxmox-cluster-inventory, M000, M013, TASK-002, TASK-003, TASK-023, TASK-030
-- **investigation**: INV-legacy-inventory, INV-new-proxmox-cluster-inventory, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, INV-pve-management-bootstrap
+- **investigation**: INV-ci-cd-baseline-and-runner-topology-2026-12-04, INV-legacy-inventory, INV-new-proxmox-cluster-inventory, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, INV-pve-management-bootstrap
 - **ipam**: ADR-016, TASK-023
 - **issue**: ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte
 - **jellyfin**: GUIDE-media-stack, TASK-036
@@ -357,7 +358,7 @@ _No commit records. Generate with `harness history sync`._
 - **packages**: ADR-021, ARCH-dokulab-program, M016
 - **patroni**: ADR-013, ADR-015, GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move, TASK-018, TASK-038
 - **pbs**: TASK-004
-- **performance**: INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, TASK-028
+- **performance**: INV-ci-cd-baseline-and-runner-topology-2026-12-04, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, TASK-028
 - **phase**: ADR-004, GUIDE-map-identity, REF-helm-charts-bundled-data-services, TASK-019, TASK-043
 - **plan**: INV-pve-management-bootstrap
 - **plane**: ADR-022, ARCH-dokulab-program, GUIDE-agent-worker-rules, GUIDE-plane
@@ -380,6 +381,7 @@ _No commit records. Generate with `harness history sync`._
 - **roadmap**: GUIDE-map-history, M002, M003, M004, M005, M006, M007, M008, M009, M010, M011, M012, M013, M014
 - **runbook**: TASK-012
 - **runner**: ADR-008, ADR-014, TASK-009, TASK-014, TASK-033
+- **runners**: INV-ci-cd-baseline-and-runner-topology-2026-12-04
 - **s3**: ADR-023, GUIDE-garage, REF-garage-v2-admin-api
 - **sdk**: ARCH-dokulab-program, M016
 - **secrets**: ADR-004, GUIDE-map-identity, TASK-011, TASK-019, TASK-043

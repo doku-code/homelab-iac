@@ -666,6 +666,10 @@
           "field": "related_decisions"
         },
         {
+          "from": "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
+          "field": "related"
+        },
+        {
           "from": "INV-legacy-inventory",
           "field": "related"
         },
@@ -5230,6 +5234,58 @@
           "field": "related"
         }
       ]
+    },
+    {
+      "id": "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
+      "title": "CI/CD baseline and runner topology (2026-12-04)",
+      "summary": "Measured runner topology, run durations and where a Validate run spends its time, before the M024 optimisations; the numbers TASK-082 compares against.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "investigation",
+      "status": "current",
+      "path": "docs/investigations/ci-cd-baseline-and-runner-topology-2026-12-04.md",
+      "tags": [
+        "investigation",
+        "ci",
+        "runners",
+        "performance"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "CI/CD baseline and runner topology (2026-12-04)",
+        "Question",
+        "Method",
+        "Findings",
+        "Runners (Forgejo 17.0.1, forgejo-runner 13.0.0, podman with the rootful socket)",
+        "Durations (seconds, waiting included)",
+        "Hosts",
+        "Inferences",
+        "Open questions"
+      ],
+      "relations": {
+        "related": [
+          "ADR-008"
+        ],
+        "related_tasks": [
+          "TASK-077",
+          "TASK-078",
+          "TASK-079",
+          "TASK-080",
+          "TASK-081",
+          "TASK-082"
+        ]
+      },
+      "backrefs": []
     },
     {
       "id": "INV-legacy-inventory",
@@ -13408,6 +13464,10 @@
       },
       "backrefs": [
         {
+          "from": "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
+          "field": "related_tasks"
+        },
+        {
           "from": "TASK-078",
           "field": "depends_on"
         },
@@ -13468,6 +13528,10 @@
       },
       "backrefs": [
         {
+          "from": "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
+          "field": "related_tasks"
+        },
+        {
           "from": "TASK-080",
           "field": "depends_on"
         },
@@ -13523,6 +13587,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
+          "field": "related_tasks"
+        },
         {
           "from": "TASK-080",
           "field": "depends_on"
@@ -13581,6 +13649,10 @@
       },
       "backrefs": [
         {
+          "from": "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
+          "field": "related_tasks"
+        },
+        {
           "from": "TASK-082",
           "field": "depends_on"
         }
@@ -13632,6 +13704,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
+          "field": "related_tasks"
+        },
         {
           "from": "TASK-082",
           "field": "depends_on"
@@ -13686,7 +13762,12 @@
           "M024"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
+          "field": "related_tasks"
+        }
+      ]
     }
   ],
   "by_type": {
@@ -13753,6 +13834,7 @@
       "GUIDE-truenas-metrics-alerts-and-apps-as-files"
     ],
     "investigation": [
+      "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
       "INV-legacy-inventory",
       "INV-new-proxmox-cluster-inventory",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
@@ -13982,6 +14064,7 @@
       "ADR-008",
       "ADR-014",
       "GUIDE-map-ci-cd",
+      "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
       "TASK-014",
       "TASK-033"
@@ -14215,6 +14298,7 @@
       "TASK-030"
     ],
     "investigation": [
+      "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
       "INV-legacy-inventory",
       "INV-new-proxmox-cluster-inventory",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
@@ -14390,6 +14474,7 @@
       "TASK-004"
     ],
     "performance": [
+      "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "TASK-028"
     ],
@@ -14567,6 +14652,9 @@
       "TASK-009",
       "TASK-014",
       "TASK-033"
+    ],
+    "runners": [
+      "INV-ci-cd-baseline-and-runner-topology-2026-12-04"
     ],
     "s3": [
       "ADR-023",
