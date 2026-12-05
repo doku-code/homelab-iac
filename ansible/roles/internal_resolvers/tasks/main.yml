@@ -63,6 +63,21 @@
         fail_msg: "{{ inventory_hostname }}: no .network file for {{ internal_resolvers_interface[0] }} ({{ internal_resolvers_status.stdout_lines[:12] }})"
         quiet: true
 
+    # With DHCP the lease's servers come back after the empty DNS= (UseDNS), and the reload restarts the DHCP client:
+    # the role is for static links only, which is what every root creates today.
+    - name: Read the unit that configures the link
+      ansible.builtin.slurp:
+        src: "{{ internal_resolvers_status.stdout | regex_search('Network File: (\\S+)', '\\1') | first }}"
+      register: internal_resolvers_unit_file
+
+    - name: Refuse a link configured by DHCPv4
+      ansible.builtin.assert:
+        that:
+          - not (internal_resolvers_unit_file.content | b64decode) is search('(?mi)^\\s*DHCP\\s*=\\s*(yes|true|on|1|ipv4)\\s*$')
+          - not internal_resolvers_status.stdout is search('(?i)DHCP(v)?4')
+        fail_msg: "{{ inventory_hostname }}: {{ internal_resolvers_interface[0] }} uses DHCPv4 ({{ internal_resolvers_unit }}): its lease would add servers after the empty DNS= and the reload would restart the client. Not changed."
+        quiet: true
+
     - name: Read the interface's addresses before the change
       ansible.builtin.command:
         argv: [ip, -o, -4, addr, show, dev, "{{ internal_resolvers_interface[0] }}"]
@@ -103,26 +118,63 @@
     - name: Apply the drop-in now
       ansible.builtin.meta: flush_handlers
 
-    - name: Read the link's resolvers after the change
-      ansible.builtin.command:
-        argv: [resolvectl, dns, "{{ internal_resolvers_interface[0] }}"]
-      register: internal_resolvers_dns
-      changed_when: false
+    # networkctl reload returns once the files are read; the link is reconfigured and resolved gets the list afterwards.
+    - name: Check the link after the reload
       when: not ansible_check_mode
+      block:
+        - name: Wait for networkd to finish configuring the link
+          ansible.builtin.command:
+            argv: [networkctl, status, --no-pager, "{{ internal_resolvers_interface[0] }}"]
+          register: internal_resolvers_state
+          changed_when: false
+          until: internal_resolvers_state.stdout is search('State:\\s+routable \\(configured\\)')
+          retries: "{{ internal_resolvers_wait_retries }}"
+          delay: "{{ internal_resolvers_wait_delay }}"
 
-    - name: Read the interface's addresses and default route after the change
-      ansible.builtin.command:
-        argv: [sh, -c, "ip -o -4 addr show dev \"$1\"; echo; ip -o -4 route show default", sh, "{{ internal_resolvers_interface[0] }}"]
-      register: internal_resolvers_after
-      changed_when: false
-      when: not ansible_check_mode
+        - name: Wait for the link to list the internal pair only
+          ansible.builtin.command:
+            argv: [resolvectl, dns, "{{ internal_resolvers_interface[0] }}"]
+          register: internal_resolvers_dns
+          changed_when: false
+          until: (internal_resolvers_dns.stdout.split(':', 1) | last).split() == internal_resolvers_servers
+          retries: "{{ internal_resolvers_wait_retries }}"
+          delay: "{{ internal_resolvers_wait_delay }}"
 
-    - name: Check the link's resolvers, its addresses and its default route
-      ansible.builtin.assert:
-        that:
-          - (internal_resolvers_dns.stdout.split(':', 1) | last).split() == internal_resolvers_servers
-          - internal_resolvers_addresses_before.stdout | regex_findall('inet (\\S+)') == (internal_resolvers_after.stdout.split('\n\n') | first) | regex_findall('inet (\\S+)')
-          - (' dev ' ~ internal_resolvers_interface[0]) in internal_resolvers_after.stdout
-        fail_msg: "{{ inventory_hostname }}: after the reload: {{ internal_resolvers_dns.stdout }} / {{ internal_resolvers_after.stdout_lines }}"
-        quiet: true
-      when: not ansible_check_mode
+        - name: Check that the interface keeps its addresses
+          ansible.builtin.command:
+            argv: [ip, -o, -4, addr, show, dev, "{{ internal_resolvers_interface[0] }}"]
+          register: internal_resolvers_addresses_after
+          changed_when: false
+          until: internal_resolvers_addresses_after.stdout | regex_findall('inet (\\S+)') == internal_resolvers_addresses_before.stdout | regex_findall('inet (\\S+)')
+          retries: "{{ internal_resolvers_wait_retries }}"
+          delay: "{{ internal_resolvers_wait_delay }}"
+
+        - name: Check that the default route is still on the interface
+          ansible.builtin.command:
+            argv: [ip, -o, -4, route, show, default]
+          register: internal_resolvers_route_after
+          changed_when: false
+          until: (' dev ' ~ internal_resolvers_interface[0] ~ ' ') in (internal_resolvers_route_after.stdout ~ ' ')
+          retries: "{{ internal_resolvers_wait_retries }}"
+          delay: "{{ internal_resolvers_wait_delay }}"
+
+        # A second source (another link, a global DNS= in resolved.conf.d) must not bring a public resolver back.
+        - name: Check that no link and no global setting lists another server
+          ansible.builtin.command:
+            argv: [resolvectl, dns]
+          register: internal_resolvers_all_dns
+          changed_when: false
+          until: >-
+            internal_resolvers_all_dns.stdout_lines | map('regex_replace', '^[^:]*:', '') | map('split') | flatten
+            | map('regex_replace', '[%#].*$', '') | reject('in', internal_resolvers_servers) | list == []
+          retries: "{{ internal_resolvers_wait_retries }}"
+          delay: "{{ internal_resolvers_wait_delay }}"
+      rescue:
+        - name: Report what did not hold after the reload
+          ansible.builtin.fail:
+            msg: >-
+              {{ inventory_hostname }}: after the reload, "{{ ansible_failed_task.name }}" did not hold within
+              {{ internal_resolvers_wait_retries }} tries: {{ ansible_failed_result.stdout_lines | default(ansible_failed_result.msg) }}.
+              Look with: networkctl status {{ internal_resolvers_interface[0] }}; resolvectl status; ip -4 addr show dev
+              {{ internal_resolvers_interface[0] }}; ip -4 route; journalctl -u systemd-networkd -u systemd-resolved --since -10min.
+              Rollback: rm {{ internal_resolvers_network_dir }}/{{ internal_resolvers_unit }}.d/{{ internal_resolvers_dropin }} and networkctl reload.

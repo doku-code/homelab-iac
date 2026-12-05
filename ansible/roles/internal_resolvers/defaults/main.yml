@@ -15,3 +15,6 @@ internal_resolvers_servers: [192.168.0.70, 192.168.0.71]
 internal_resolvers_network_dir: /etc/systemd/network
 internal_resolvers_dropin: 50-internal-resolvers.conf
 internal_resolvers_owner: root
+# After the reload: how long to wait for networkd and resolved (tries, seconds between them).
+internal_resolvers_wait_retries: 10
+internal_resolvers_wait_delay: 1
