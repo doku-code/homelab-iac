@@ -1,0 +1,426 @@
+#!/usr/bin/env python3
+"""Offline: the scheduling views (services/plane/views.yaml), the generated pages (services/plane/pages.yaml,
+scripts/plane-pages.py) and the optional web-session module (scripts/plane_web.py) against a fake of Plane v1.5.1's
+web application API on a loopback port. Nothing else is contacted."""
+from __future__ import annotations
+
+import contextlib
+import copy
+import datetime
+import importlib.util
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+import plane_projects  # noqa: E402
+import plane_views  # noqa: E402
+import plane_web  # noqa: E402
+
+
+def load(name: str, path: Path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+pages_mod = load("plane_pages", ROOT / "scripts/plane-pages.py")
+NOW = datetime.datetime(2026, 12, 5, tzinfo=datetime.timezone.utc)
+ME = "1d13ce47-f4b7-44e0-96dd-1e76893d8707"
+PERSON = "6f4dc0f3-97fc-4c7e-9187-c14a013e566a"
+
+
+def entry(tid, state, group, priority="medium", labels=(), project="IAC", updated="2026-12-04T10:00:00Z", rank=None):
+    return {"external_id": tid, "state": state, "state_group": group, "priority": priority, "labels": list(labels),
+            "project": project, "updated_at": updated, "ready_rank": rank}
+
+
+def test_views_file():
+    raw = yaml.safe_load((ROOT / "services/plane/views.yaml").read_text())
+    views = plane_views.load()
+    assert len(views) == 10 and len({v["key"] for v in views}) == 10
+    assert [v["key"] for v in views] == ["active-assignments", "dependency-ready", "unassigned-backlog", "review-queue",
+                                         "waiting-ci-publication", "blocked", "operator-decisions", "p0-infrastructure",
+                                         "operational-verification", "recently-completed"]
+    broken = {
+        "unknown key": lambda d: d["views"][0]["filter"].update(colour=["red"]),
+        "unknown state": lambda d: d["views"][1]["filter"].update(states=["Doing"]),
+        "unknown priority": lambda d: d["views"][7]["filter"].update(priorities=["critical"]),
+        "deps not true": lambda d: d["views"][1]["filter"].update(dependencies_done="yes"),
+        "days not positive": lambda d: d["views"][9]["filter"].update(updated_within_days=0),
+        "nested any": lambda d: d["views"][3]["filter"]["any"].append({"any": [{"states": ["Ready"]}]}),
+        "duplicate key": lambda d: d["views"].append(copy.deepcopy(d["views"][0])),
+        "bad scope": lambda d: d["views"][0].update(scope=["team"]),
+        "bad order": lambda d: d["views"][0].update(order="random"),
+        "missing field": lambda d: d["views"][0].pop("description"),
+        "format": lambda d: d.update(format="x/2"),
+        "empty filter": lambda d: d["views"][0].update(filter={}),
+    }
+    for name, change in broken.items():
+        data = copy.deepcopy(raw)
+        change(data)
+        assert plane_views.problems(data), f"{name} is refused"
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "views.yaml"
+        path.write_text("views: [")
+        with contextlib.suppress(plane_views.ViewError):
+            plane_views.load(path)
+            raise AssertionError("unreadable file accepted")
+    result = subprocess.run([sys.executable, str(ROOT / "scripts/plane_views.py"), "check"], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+
+
+def test_evaluate():
+    views = {v["key"]: v for v in plane_views.load()}
+    board = [entry("TASK-1", "Ready", "unstarted", "high"),
+             entry("TASK-2", "Ready", "unstarted", "urgent", project="SSDK"),
+             entry("TASK-3", "Ready", "unstarted", "urgent"),                                   # an open dependency
+             entry("TASK-4", "Ready", "unstarted", "urgent", labels=["agent:w4"]),
+             entry("TASK-5", "Implementation", "started", labels=["agent:w5", "worker:ready"]),
+             entry("TASK-6", "Blocked / Waiting for Approval", "unstarted", "high", labels=["approval:operator"]),
+             entry("TASK-7", "Done", "completed", updated="2026-12-01T00:00:00Z"),
+             entry("TASK-8", "Done", "completed", updated="2026-10-01T00:00:00Z"),
+             entry("TASK-9", "Backlog", "backlog", "urgent", labels=["workstream/Infrastructure"], project="HOMEL"),
+             entry("TASK-10", "Review", "started", updated="2026-12-04T12:00:00Z")]
+    git = {"TASK-3": {"open_dependencies": ["TASK-9"]}}
+    keys = lambda key, project=None: [e["external_id"] for e in plane_views.evaluate(views[key], board, git, NOW, project)]  # noqa: E731
+    assert keys("dependency-ready") == ["TASK-2", "TASK-1"], "priority first; open dependency and assigned left out"
+    assert keys("dependency-ready", "IAC") == ["TASK-1"]
+    assert keys("active-assignments") == ["TASK-4", "TASK-5"]
+    assert keys("unassigned-backlog") == ["TASK-2", "TASK-3", "TASK-9", "TASK-1"]
+    assert keys("review-queue") == ["TASK-10", "TASK-5"], "newest first; Review or worker:ready"
+    assert keys("blocked") == keys("operator-decisions") == ["TASK-6"]
+    assert keys("p0-infrastructure") == ["TASK-9"]
+    assert keys("recently-completed") == ["TASK-7"], "older than 14 days left out"
+    assert plane_views.evaluate(views["recently-completed"], [entry("T", "Done", "completed", updated="")], {}, NOW), \
+        "an update time that cannot be read is kept"
+    with contextlib.suppress(plane_views.ViewError):
+        plane_views.by_key(list(views.values()), "nope")
+        raise AssertionError("unknown view")
+
+
+def test_checklist_and_rich_filters():
+    views = plane_views.load()
+    text = plane_views.checklist(views)
+    for view in views:
+        assert f"[{view['key']}] {view['name']}" in text
+    assert "State is any of: Ready" in text and "not expressible in Plane: every dependency completed" in text
+    assert "Labels do NOT include any label starting with: agent:" in text
+    result = subprocess.run([sys.executable, str(ROOT / "scripts/plane_views.py"), "checklist"], capture_output=True, text=True)
+    assert result.returncode == 0 and result.stdout.strip() == text.strip()
+    ids = {"states": {"Ready": ["s-r1", "s-r2"], "Review": ["s-v"]},
+           "labels": {"agent:w1": ["l-a1"], "agent:w2": ["l-a2"], "worker:ready": ["l-w"]}}
+    by = {v["key"]: v for v in views}
+    assert plane_views.rich_filters(by["dependency-ready"]["filter"], ids) == {
+        "and": [{"state_id__in": ["s-r1", "s-r2"]}, {"not": {"label_id__in": ["l-a1", "l-a2"]}}]}, "dependencies_done is left out"
+    assert plane_views.rich_filters(by["review-queue"]["filter"], ids) == {
+        "or": [{"state_id__in": ["s-v"]}, {"label_id__in": ["l-w"]}]}
+    assert {"state_group__in": ["none"]} in plane_views.rich_filters(by["operator-decisions"]["filter"], ids)["and"], \
+        "a label that does not exist yet matches nothing (never an unfiltered view)"
+    with contextlib.suppress(plane_views.ViewError):
+        plane_views.rich_filters({"states": ["Done"]}, ids)
+        raise AssertionError("a state without an id")
+
+
+def test_pages():
+    config = plane_projects.load()
+    pages = pages_mod.build(ROOT, config)
+    again = pages_mod.build(ROOT, config)
+    assert pages == again, "deterministic"
+    keyset = {(p["project"], p["key"]) for p in pages}
+    assert {("HOMEL", k) for k in ("handbook", "architecture", "repository-catalog", "roadmap",
+                                   "operational-capabilities", "recovery")} <= keyset
+    assert {(s["project"], "overview") for s in config["repositories"].values()} <= keyset, "every repository project"
+    for page in pages:
+        assert "Git is authoritative" in page["markdown"] and pages_mod.SOURCE_URL in page["markdown"]
+        found = plane_web.PAGE_MARKER.search(page["html"])
+        assert found and found.group(1, 2, 3) == (page["project"], page["key"], page["version"]), page["key"]
+        assert "<script" not in page["html"].lower()
+    homel = {p["key"]: p for p in pages if p["project"] == "HOMEL"}
+    assert "| M017 " in homel["roadmap"]["markdown"] or "[M017]" in homel["roadmap"]["markdown"]
+    assert "](../" not in "".join(p["markdown"] for p in pages), "relative links are made absolute"
+    psdk = next(p for p in pages if p["project"] == "PSDK")
+    assert "doku-automation/doku-plane-sdk" in psdk["markdown"] and "## Public interface" in psdk["markdown"]
+    # HTML: escaped, links kept.
+    assert pages_mod.to_html("a <b> & [x](https://e/) `c<d>`") == \
+        '<p>a &lt;b&gt; &amp; <a href="https://e/">x</a> <code>c&lt;d&gt;</code></p>'
+    # A section that disappeared is an error, not a silently empty page.
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        for rel in ("services/plane", "docs/architecture", "docs/hubs", "milestones", "tasks"):
+            shutil.copytree(ROOT / rel, root / rel)
+        for rel in ("docs/guides", "docs/decisions"):
+            shutil.copytree(ROOT / rel, root / rel)
+        (root / "docs/home.md").write_text("x")
+        (root / "docs/handoff.md").write_text("x")
+        out = root / "out"
+        result = subprocess.run([sys.executable, str(ROOT / "scripts/plane-pages.py"), "--root", str(root), "--output", str(out), "--list"],
+                                capture_output=True, text=True)
+        assert result.returncode == 0 and "PSDK" in result.stdout, result.stderr
+        index = json.loads((out / "index.json").read_text())
+        assert len(index) == len(pages) and (out / "HOMEL/handbook.md").exists() and (out / "IAC/overview.html").exists()
+        path = root / "docs/hubs/operations.md"
+        path.write_text(path.read_text().replace("## Routine", "## Daily"))
+        result = subprocess.run([sys.executable, str(ROOT / "scripts/plane-pages.py"), "--root", str(root), "--output", str(out)],
+                                capture_output=True, text=True)
+        assert result.returncode == 1 and "no heading 'Routine'" in result.stderr
+
+
+# ---------------------------------------------------------------- a fake of Plane v1.5.1's web application API
+
+class FakeWeb:
+    def __init__(self, version="1.5.1"):
+        self.version, self.password = version, "correct horse"
+        self.projects = {"HOMEL": "p-homel", "IAC": "p-iac"}
+        self.views = {"views/": [], "projects/p-homel/views/": [], "projects/p-iac/views/": []}
+        self.pages = {"projects/p-homel/pages/": [], "projects/p-iac/pages/": []}
+        self.log: list[tuple[str, str]] = []
+        self.seq = 0
+
+    def handler(self):
+        fake = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def reply(self, status, body=None, headers=()):
+                raw = json.dumps(body).encode() if body is not None else b""
+                self.send_response(status)
+                for k, v in headers:
+                    self.send_header(k, v)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def signed_in(self):
+                return "session-id=s1" in (self.headers.get("Cookie") or "")
+
+            def handle_any(self, method):
+                path = urllib.parse.urlparse(self.path).path
+                length = int(self.headers.get("Content-Length") or 0)
+                raw = self.rfile.read(length) if length else b""
+                fake.log.append((method, path))
+                if path == "/api/instances/":
+                    return self.reply(200, {"config": {}, "instance": {"current_version": f"v{fake.version}"}})
+                if path == "/auth/get-csrf-token/":
+                    return self.reply(200, {"csrf_token": "t0"}, [("Set-Cookie", "csrftoken=t0; Path=/")])
+                if path == "/auth/sign-in/":
+                    form = urllib.parse.parse_qs(raw.decode())
+                    if form.get("csrfmiddlewaretoken") != ["t0"] or self.headers.get("X-CSRFToken") != "t0":
+                        return self.reply(403, {"detail": "CSRF"})
+                    if form.get("password") != [fake.password]:
+                        return self.reply(302, None, [("Location", "/?error_code=5005&error_message=AUTHENTICATION_FAILED")])
+                    return self.reply(302, None, [("Location", "/"), ("Set-Cookie", "session-id=s1; Path=/; HttpOnly"),
+                                                  ("Set-Cookie", "csrftoken=t1; Path=/")])
+                if not self.signed_in():
+                    return self.reply(401, {"detail": "not signed in"})
+                if method != "GET" and self.headers.get("X-CSRFToken") != "t1":
+                    return self.reply(403, {"detail": "CSRF rotated token expected"})
+                if path == "/api/users/me/":
+                    return self.reply(200, {"id": ME})
+                rest = path.removeprefix("/api/workspaces/homelab-iac/")
+                if rest == "projects/":
+                    return self.reply(200, [{"id": pid, "identifier": ident} for ident, pid in fake.projects.items()])
+                found = re.fullmatch(r"projects/(p-[a-z]+)/(states|issue-labels)/", rest)
+                if found:
+                    if found.group(2) == "states":
+                        names = ["Backlog", "Ready", "Blocked / Waiting for Approval", "Implementation", "Review",
+                                 "Waiting for CI", "Integration / Operational Verification", "Done", "Cancelled"]
+                        return self.reply(200, [{"id": f"{found.group(1)}-s{n}", "name": s} for n, s in enumerate(names)])
+                    return self.reply(200, [{"id": f"{found.group(1)}-agent", "name": "agent:w1", "parent": None},
+                                            {"id": f"{found.group(1)}-ws", "name": "workstream", "parent": None},
+                                            {"id": f"{found.group(1)}-infra", "name": "workstream/Infrastructure", "parent": f"{found.group(1)}-ws"}])
+                body = json.loads(raw) if raw else {}
+                for store, kind in ((fake.views, "views/"), (fake.pages, "pages/")):
+                    for base, rows in store.items():
+                        if rest == base:
+                            if method == "GET":
+                                return self.reply(200, [{k: v for k, v in r.items() if k != "description_html"} for r in rows])
+                            if method == "POST":
+                                fake.seq += 1
+                                row = {**body, "id": f"{kind[0]}{fake.seq}", "owned_by": ME}
+                                rows.append(row)
+                                return self.reply(201, row)
+                        if rest.startswith(base):
+                            tail = rest[len(base):].strip("/").split("/")
+                            row = next((r for r in rows if r["id"] == tail[0]), None)
+                            if row is None:
+                                return self.reply(404, {})
+                            if row["owned_by"] != ME and method != "GET":
+                                return self.reply(403, {"detail": "only the owner"})
+                            if method == "GET":
+                                return self.reply(200, row)
+                            if method == "DELETE" and kind == "views/":
+                                rows.remove(row)
+                                return self.reply(204)
+                            if method == "PATCH" and (kind == "views/" or tail[1:] == ["description"]):
+                                row.update(body)
+                                return self.reply(200, row)
+                return self.reply(404, {"detail": rest})
+
+            def do_GET(self):
+                self.handle_any("GET")
+
+            def do_POST(self):
+                self.handle_any("POST")
+
+            def do_PATCH(self):
+                self.handle_any("PATCH")
+
+            def do_DELETE(self):
+                self.handle_any("DELETE")
+
+        return Handler
+
+
+@contextlib.contextmanager
+def serve(fake):
+    server = ThreadingHTTPServer(("127.0.0.1", 0), fake.handler())
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}"
+    finally:
+        server.shutdown()
+
+
+def web(url, *args, env=None):
+    environment = {k: v for k, v in os.environ.items() if not k.startswith("PLANE_AUTOMATION")}
+    environment.update(env if env is not None else {"PLANE_AUTOMATION_EMAIL": "automation@example.invalid",
+                                                     "PLANE_AUTOMATION_PASSWORD": "correct horse"})
+    result = subprocess.run([sys.executable, str(ROOT / "scripts/plane_web.py"), *args, "--url", url], capture_output=True,
+                            text=True, env=environment, timeout=120)
+    return result, (json.loads(result.stdout) if result.returncode == 0 else None)
+
+
+def test_web_views():
+    fake = FakeWeb()
+    fake.views["projects/p-iac/views/"].append({"id": "person-1", "name": "Blocked", "owned_by": PERSON,
+                                                "description": "mine", "rich_filters": {}})
+    with serve(fake) as url:
+        # No password in the environment, a password given as an argument is not an option at all.
+        result, _ = web(url, "views", env={})
+        assert result.returncode == 2 and "PLANE_AUTOMATION_PASSWORD" in result.stderr and fake.log == []
+        result, _ = web(url, "views", "--password", "x")
+        assert result.returncode == 2 and "unrecognized arguments" in result.stderr
+        # A wrong password: refused, the password never printed.
+        fake.password = "other"
+        result, _ = web(url, "views")
+        assert result.returncode == 2 and "5005" in result.stderr and "correct horse" not in result.stderr + result.stdout
+        fake.password = "correct horse"
+        # Plan: 10 workspace views + 10 per project; the person's view of the same name is foreign.
+        result, plan = web(url, "views")
+        assert result.returncode == 0, result.stderr
+        status = [(a["project"], a["key"], a["status"]) for a in plan["actions"]]
+        assert ("IAC", "blocked", "foreign") in status and len(status) == 30
+        assert sum(s == "create" for _, _, s in status) == 29 and plan["mode"] == "plan" and plan["version"] == "1.5.1"
+        assert not [m for m, _ in fake.log if m != "GET" and m != "POST"] and \
+            {p for m, p in fake.log if m == "POST"} == {"/auth/sign-in/"}, "a plan writes nothing"
+        # Apply, then idempotent; the person's view is untouched.
+        result, applied = web(url, "views", "--apply")
+        assert result.returncode == 0 and sum(a["status"] == "created" for a in applied["actions"]) == 29, result.stderr
+        ours = [v for v in fake.views["projects/p-iac/views/"] if v["owned_by"] == ME]
+        dep = next(v for v in ours if v["name"] == "Dependency-ready")
+        assert "[homelab-iac view dependency-ready]" in dep["description"] and "dependencies_done" in dep["description"]
+        assert dep["rich_filters"] == {"and": [{"state_id__in": ["p-iac-s1"]}, {"not": {"label_id__in": ["p-iac-agent"]}}]}
+        assert dep["display_filters"]["order_by"] == "priority"
+        ws_p0 = next(v for v in fake.views["views/"] if v["name"] == "P0 infrastructure")
+        assert {"label_id__in": ["p-homel-infra", "p-iac-infra"]} in ws_p0["rich_filters"]["and"], "a workspace view spans projects"
+        result, again = web(url, "views", "--apply")
+        assert {a["status"] for a in again["actions"]} == {"unchanged", "foreign"}
+        # A changed definition is an update of our view only.
+        dep["description"] = "edited in the UI [homelab-iac view dependency-ready]"
+        result, again = web(url, "views", "--apply")
+        assert [(a["project"], a["key"]) for a in again["actions"] if a["status"] == "updated"] == [("IAC", "dependency-ready")]
+        # Remove: only ours; the person's view stays.
+        result, removed = web(url, "views", "--remove", "--apply")
+        assert result.returncode == 0 and sum(a["status"] == "deleted" for a in removed["actions"]) == 29
+        assert fake.views["projects/p-iac/views/"] == [{"id": "person-1", "name": "Blocked", "owned_by": PERSON,
+                                                        "description": "mine", "rich_filters": {}}]
+        assert not [p for m, p in fake.log if m == "DELETE" and "person-1" in p]
+        # Another release: refused before signing in.
+        fake.version, before = "1.6.0", len(fake.log)
+        result, _ = web(url, "views")
+        assert result.returncode == 2 and "1.6.0 is not a supported version" in result.stderr
+        assert [p for _, p in fake.log[before:]] == ["/api/instances/"]
+
+
+def test_web_pages():
+    fake = FakeWeb()
+    with tempfile.TemporaryDirectory() as directory:
+        out = Path(directory)
+        result = subprocess.run([sys.executable, str(ROOT / "scripts/plane-pages.py"), "--output", str(out)], capture_output=True, text=True)
+        assert result.returncode == 0, result.stderr
+        fake.pages["projects/p-iac/pages/"].append({"id": "person-p", "name": "homelab-iac: overview", "owned_by": PERSON,
+                                                    "description_html": "<p>my notes</p>"})
+        with serve(fake) as url:
+            result, plan = web(url, "pages", "--pages", str(out))
+            assert result.returncode == 0, result.stderr
+            status = {(a["project"], a["key"]): a["status"] for a in plan["actions"]}
+            assert status[("HOMEL", "handbook")] == "create" and status[("IAC", "overview")] == "foreign"
+            assert status[("PSDK", "overview")] == "skipped", "a project that does not exist yet"
+            result, _ = web(url, "pages", "--pages", str(out), "--apply")
+            homel = fake.pages["projects/p-homel/pages/"]
+            assert result.returncode == 0 and len(homel) == 6
+            assert all("Git is authoritative" in p["description_html"] for p in homel)
+            assert fake.pages["projects/p-iac/pages/"][0]["description_html"] == "<p>my notes</p>", "a person's page is left alone"
+            result, again = web(url, "pages", "--pages", str(out), "--apply")
+            assert {a["status"] for a in again["actions"]} == {"unchanged", "foreign", "skipped"}
+            # A newer generation: only the changed page is updated, through the description endpoint.
+            index = json.loads((out / "index.json").read_text())
+            first = next(e for e in index if e["key"] == "handbook")
+            html_path = out / "HOMEL/handbook.html"
+            text = html_path.read_text().replace(first["version"], "0123456789ab").replace("<p>How", "<p>Now how")
+            html_path.write_text(text)
+            first["version"] = "0123456789ab"
+            (out / "index.json").write_text(json.dumps(index))
+            result, again = web(url, "pages", "--pages", str(out), "--apply")
+            assert [a["key"] for a in again["actions"] if a["status"] == "updated"] == ["handbook"]
+            assert ("PATCH", f"/api/workspaces/homelab-iac/projects/p-homel/pages/{next(p['id'] for p in homel if p['name'] == 'Handbook')}/description/") in fake.log
+            assert not [m for m, _ in fake.log if m == "DELETE"], "pages are never deleted"
+            result = subprocess.run([sys.executable, str(ROOT / "scripts/plane_web.py"), "pages", "--remove", "--url", url],
+                                    capture_output=True, text=True)
+            assert result.returncode == 2 and "pages are never deleted" in result.stderr
+
+
+def test_wiring():
+    makefile = (ROOT / "Makefile").read_text()
+    for target in ("plane-cycle", "plane-queue", "plane-views-checklist", "plane-views-plan", "plane-views-apply",
+                   "plane-pages", "plane-pages-plan", "plane-pages-apply", "plane-migrate-plan", "plane-migrate-apply"):
+        assert re.search(rf"^{target}:", makefile, re.M), target
+    assert "PLANE_VIEWS_APPROVED" in makefile and "PLANE_PAGES_APPROVED" in makefile and "PLANE_MIGRATE_APPROVED" in makefile
+    assert "tests/plane-views.py" in (ROOT / ".forgejo/workflows/validate.yml").read_text()
+    assert "SUPPORTED = (\"1.5.1\",)" in (ROOT / "scripts/plane_web.py").read_text()
+    for name in ("plane_web.py", "plane-pages.py", "plane_views.py"):
+        text = (ROOT / "scripts" / name).read_text()
+        assert "subprocess" not in text and "eval(" not in text and "exec(" not in text, f"{name}: nothing from Plane runs"
+    assert "argv" not in re.sub(r"argv: list\[str\] \| None = None|parse_args\(argv\)|main\(argv", "",
+                                (ROOT / "scripts/plane_web.py").read_text()), "the password is never an argument"
+
+
+def main():
+    tests = (test_views_file, test_evaluate, test_checklist_and_rich_filters, test_pages, test_web_views, test_web_pages, test_wiring)
+    for test in tests:
+        if len(sys.argv) < 2 or test.__name__ in sys.argv[1:]:
+            test()
+    print("PASS: plane-views (the ten views: file, evaluation, checklist, rich filters; generated pages: deterministic, "
+          "authoritative source, markers; plane_web against a fake v1.5.1 web API: pinned version, password from the "
+          "environment, plan/apply, only its own views and pages, removal, Make and CI wiring)")
+
+
+if __name__ == "__main__":
+    main()
