@@ -112,23 +112,46 @@
 - name: Apply the units before enabling them
   ansible.builtin.meta: flush_handlers
 
-- name: Find the primary
+# Everything above works on a member being built (Patroni not running yet). The stanza is the primary's business: ask
+# each member's own Patroni, take the leader from whichever answers, and skip the stanza when none does.
+- name: Ask this member's Patroni for the cluster
   ansible.builtin.uri:
     url: "http://{{ ansible_host }}:8008/cluster"
     return_content: true
+    timeout: 10
   register: pgbackrest_cluster
+  failed_when: false
   check_mode: false
 
-- name: Name the primary
+- name: Name the primary from any member that answers
   ansible.builtin.set_fact:
-    pgbackrest_leader: >-
-      {{ (pgbackrest_cluster.json.members | selectattr('role', 'equalto', 'leader') | map(attribute='name') | list + [''])
-         | first }}
+    pgbackrest_answers: "{{ pgbackrest_answers_expr }}"
+    pgbackrest_leader: "{{ pgbackrest_leader_expr }}"
+  vars:
+    pgbackrest_answers_expr: >-
+      {{ ansible_play_hosts | map('extract', hostvars, 'pgbackrest_cluster') | selectattr('json', 'defined')
+         | map(attribute='json') | selectattr('members', 'defined') | list }}
+    pgbackrest_leader_expr: >-
+      {{ (ansible_play_hosts | map('extract', hostvars, 'pgbackrest_cluster') | selectattr('json', 'defined')
+          | map(attribute='json') | selectattr('members', 'defined') | map(attribute='members') | flatten
+          | selectattr('role', 'equalto', 'leader') | map(attribute='name') | list + ['']) | first }}
 
-- name: Require one running primary
+- name: Say why the stanza step is skipped
+  ansible.builtin.debug:
+    msg: >-
+      No member of this run has a running Patroni ({{ ansible_play_hosts | join(', ') }}): pgBackRest is configured,
+      the stanza is neither created nor checked. A rebuilt member needs nothing more; on a new cluster run this target
+      again once Patroni runs (docs/guides/postgresql-backups.md).
+  when: pgbackrest_answers | length == 0
+  run_once: true
+
+- name: Require one running primary where Patroni answers
   ansible.builtin.assert:
     that: pgbackrest_leader in groups['postgresql']
-    fail_msg: Patroni reports no leader; the stanza is created on the primary.
+    fail_msg: >-
+      Patroni answers on {{ ansible_play_hosts | length }} member(s) but reports no leader (a failover in progress?):
+      the stanza is created on the primary; run this target again once a leader runs.
+  when: pgbackrest_answers | length > 0
 
 # Creates the repository's stanza on the first run, checks it against this cluster on every later one (pgBackRest
 # refuses a stanza of another database system). Writes to the bucket only.

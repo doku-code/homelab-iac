@@ -226,6 +226,22 @@ applies then: in 2.60.1 the drop is decided before the archive-info check, in th
 alike (source, `src/command/archive/push/push.c`), so a long delay ends in dropped WAL ("Dropped WAL" above). That
 order is read in the source, *not observed*.
 
+## A rebuilt or new member
+
+With archiving on, the Patroni role refuses a member without pgBackRest's files, and refuses archiving into a repository
+whose stanza is missing (read only, `pgbackrest info`; an unreadable repository does not block it). For a member
+rebuilt from scratch, in order, each limited to that member (`POSTGRESQL_CONFIGURE_ARGS` /
+`POSTGRESQL_BACKUP_CONFIGURE_ARGS` with `--limit pg-0N`):
+
+1. `make postgresql-configure`: the disk, the packages and the PostgreSQL project's repository, etcd; it stops at
+   "Refuse WAL archiving before pgBackRest is configured on this member". Expected.
+2. `make postgresql-backup-configure`: pgBackRest, its configuration and units. Patroni does not run on the member yet,
+   so the role says "No member of this run has a running Patroni …" and skips the stanza, which the cluster's primary
+   already holds.
+3. `make postgresql-configure` again: Patroni starts, the member clones from the primary.
+
+A whole new cluster takes step 2 once more after step 3, so that the primary creates the stanza.
+
 ## Limits
 
 - **One disk.** Garage's data is on the USB disk `backup-pool`, the same disk as PBS's datastore: not resilient, not

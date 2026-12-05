@@ -602,12 +602,67 @@ def test_drill():
 
 
 def expression(text, **values):
-    """A Jinja expression of a playbook, evaluated as Ansible would, with the one Ansible filter the playbooks use."""
-    env = jinja2.Environment()
-    env.filters["regex_replace"] = lambda value, pattern, replacement: re.sub(pattern, replacement.replace("\\\\", "\\"), value)
+    """A Jinja expression of a playbook, evaluated as Ansible would (ansible_env's filters)."""
     inner = text.strip()
     assert inner.startswith("{{") and inner.endswith("}}"), text
-    return env.compile_expression(inner[2:-2])(**values)
+    return ansible_env().compile_expression(inner[2:-2])(**values)
+
+
+def ansible_env():
+    """Jinja with the Ansible filters the roles' expressions use."""
+    env = jinja2.Environment()
+    env.filters["regex_replace"] = lambda value, pattern, replacement: re.sub(pattern, replacement.replace("\\\\", "\\"), value)
+    env.filters["from_json"] = json.loads
+    env.filters["extract"] = lambda item, container, key=None: container[item][key] if key is not None else container[item]
+    env.filters["flatten"] = lambda items: [x for item in items for x in (item if isinstance(item, list) else [item])]
+    return env
+
+
+def test_rebuilt_member():
+    """A member being built: the role writes everything first and asks each member's own Patroni for the leader; the
+    stanza step runs only where a leader is known, with a message when no member answers. The Patroni role refuses
+    archiving into a repository without the stanza, read only."""
+    tasks = yaml.safe_load((ROLE / "tasks/main.yml").read_text())
+    names = [t["name"] for t in tasks]
+    ask = names.index("Ask this member's Patroni for the cluster")
+    for written in ("Install pgBackRest {{ pgbackrest_version }}", "Write pgBackRest's configuration",
+                    "Write the repository's key and passphrase", "Install the backup and metrics units"):
+        assert names.index(written) < ask, written
+    assert ask < names.index("Create or check the stanza (on the primary)")
+    by_name = {t["name"]: t for t in tasks}
+    assert by_name["Ask this member's Patroni for the cluster"]["failed_when"] is False
+    leader_expr = by_name["Name the primary from any member that answers"]["vars"]["pgbackrest_leader_expr"]
+    answers_expr = by_name["Name the primary from any member that answers"]["vars"]["pgbackrest_answers_expr"]
+    env = ansible_env()
+
+    def evaluate(text, hostvars, hosts):
+        return env.compile_expression(text.strip()[2:-2])(hostvars=hostvars, ansible_play_hosts=hosts)
+    silent = {"msg": "Status code was -1: Connection refused", "status": -1}
+    cluster = {"json": {"members": [{"name": "pg-01", "role": "leader"}, {"name": "pg-02", "role": "replica"}]}}
+    # The rebuilt member alone (--limit), Patroni not running there: no answer, no leader, the stanza skipped.
+    alone = {"pg-03": {"pgbackrest_cluster": silent}}
+    assert evaluate(answers_expr, alone, ["pg-03"]) == [] and evaluate(leader_expr, alone, ["pg-03"]) == ""
+    # The whole cluster, the rebuilt member silent: the leader from the others.
+    all_three = {"pg-01": {"pgbackrest_cluster": cluster}, "pg-02": {"pgbackrest_cluster": cluster}, "pg-03": {"pgbackrest_cluster": silent}}
+    assert evaluate(leader_expr, all_three, ["pg-01", "pg-02", "pg-03"]) == "pg-01"
+    skipped = by_name["Say why the stanza step is skipped"]
+    assert skipped["when"] == "pgbackrest_answers | length == 0" and "A rebuilt member needs nothing more" in skipped["ansible.builtin.debug"]["msg"]
+    assert by_name["Require one running primary where Patroni answers"]["when"] == "pgbackrest_answers | length > 0"
+    for stanza_task in ("Create or check the stanza (on the primary)", "Read whether WAL archiving is in effect"):
+        assert "pgbackrest_leader" in str(by_name[stanza_task]["when"]), stanza_task
+
+    # The Patroni role: the stanza, not only the files.
+    patroni = tasks_of("ansible/roles/patroni_postgresql/tasks/main.yml")
+    read = patroni["Read the repository's stanza"]
+    assert read["ansible.builtin.command"]["argv"][-2:] == ["--output=json", "info"] and read["failed_when"] is False
+    refuse = patroni["Refuse WAL archiving into a repository without the stanza"]
+    condition = refuse["ansible.builtin.assert"]["that"]
+    for rc, code, allowed in ((0, 0, True), (0, 2, True), (0, 1, False), (0, 3, False), (1, None, True)):
+        stdout = json.dumps([{"name": "doku-pg", "status": {"code": code}}]) if code is not None else ""
+        assert env.compile_expression(condition)(patroni_pgbackrest_info={"rc": rc, "stdout": stdout}) is allowed, (rc, code)
+    order = list(patroni)
+    assert order.index("Refuse WAL archiving before pgBackRest is configured on this member") < order.index(refuse["name"]) \
+        < order.index("Write the cluster-wide Patroni settings")
 
 
 def test_restart_pending():
@@ -713,6 +768,7 @@ def main():
     test_drill_expect()
     test_drill()
     test_restart_pending()
+    test_rebuilt_member()
     test_keys_and_gates()
     print("PASS: WAL-archiving switch (off, pgbackrest, retiring) in the Patroni settings with its guard; pgBackRest role "
           "(encrypted S3 repository in Garage, secrets apart and unlogged, nothing of PostgreSQL restarted or opened); "

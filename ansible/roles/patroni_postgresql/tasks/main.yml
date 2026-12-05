@@ -212,6 +212,30 @@
       make postgresql-backup-configure first (docs/guides/postgresql-backups.md).
   when: postgresql_wal_archive == 'pgbackrest'
 
+# The files are not enough: archive-push needs the repository's stanza. Read only (pgbackrest info). Stanza status 1
+# (missing stanza path) or 3 (missing stanza data) refuses; an unreadable repository (Garage down) does not block the
+# configuration of PostgreSQL itself, PostgreSQLWALArchiveFailing says it.
+- name: Read the repository's stanza
+  ansible.builtin.command:
+    argv: [pgbackrest, "--stanza={{ patroni_scope }}", --output=json, info]
+  become: true
+  become_user: postgres
+  register: patroni_pgbackrest_info
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: postgresql_wal_archive == 'pgbackrest'
+
+- name: Refuse WAL archiving into a repository without the stanza
+  ansible.builtin.assert:
+    that: >-
+      not (patroni_pgbackrest_info.rc == 0
+           and ((patroni_pgbackrest_info.stdout | from_json | first).status.code | int) in [1, 3])
+    fail_msg: >-
+      The backup repository has no stanza {{ patroni_scope }} yet: run make postgresql-backup-configure while a primary
+      runs (it creates the stanza), then this target again (docs/guides/postgresql-backups.md).
+  when: postgresql_wal_archive == 'pgbackrest'
+
 # "off" removes archive_command, but archive_mode leaves only with a restart: until then the primary keeps every WAL
 # segment, with no bound. The way back is "retiring" (archive_command /bin/true), the restart, then "off".
 - name: Read whether WAL archiving is in effect on this member
