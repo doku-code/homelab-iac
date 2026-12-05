@@ -2371,11 +2371,17 @@ ARGOCD_HELM_ARGS := argocd argo-cd --repo $(ARGOCD_REPO) --version $(ARGOCD_CHAR
 # Waits until the named application is in sync with Git and healthy.
 ARGOCD_WAIT = kubectl --context doku-lab -n argocd wait --timeout=900s --for=jsonpath='{.status.sync.status}'=Synced application/$(1) && kubectl --context doku-lab -n argocd wait --timeout=900s --for=jsonpath='{.status.health.status}'=Healthy application/$(1)
 
-.PHONY: argocd-check argocd-deploy argocd-password
+.PHONY: argocd-check argocd-deploy argocd-access argocd-password
 
 # Offline: renders the pinned chart with our values and checks route, project and applications (needs the chart download).
 argocd-check:
 	$(VENV)/bin/python tests/argocd.py
+
+# Applies only services/argocd/access.yaml (the projects: which repositories and namespaces each may use, and Argo CD's
+# route), without upgrading Argo CD: needed before an application that uses a new chart repository or namespace.
+argocd-access:
+	@test "$(ARGOCD_ACCESS_APPROVED)" = yes || (echo "Approve applying services/argocd/access.yaml with ARGOCD_ACCESS_APPROVED=yes" >&2; exit 1)
+	kubectl --context doku-lab apply -f services/argocd/access.yaml
 
 # Argo CD generates its own keys and the first admin password (see argocd-password). The only input is the
 # client secret of the single sign-on (ADR-017), written as the Secret `argocd-sso` that oidc.config refers to:
@@ -2804,10 +2810,15 @@ openproject-secrets:
 
 # Writes the Secrets, then hands OpenProject to Argo CD and waits until it is in sync and healthy (the first sync runs
 # the migrations and the seed: several minutes). The database with its extensions (make postgresql-configure) and the
-# bucket with its key (make garage-buckets-apply) must exist first.
+# bucket with its key (make garage-buckets-apply) must exist first, and Argo CD's project must allow the chart
+# repository and the namespace (make argocd-access): the target refuses otherwise, before writing anything.
 #   scripts/secrets.py run /openproject /postgresql -- make openproject-deploy OPENPROJECT_DEPLOY_APPROVED=yes
 openproject-deploy:
 	@test "$(OPENPROJECT_DEPLOY_APPROVED)" = yes || (echo "Approve the OpenProject deployment with OPENPROJECT_DEPLOY_APPROVED=yes" >&2; exit 1)
+	@set -euo pipefail; p="kubectl --context doku-lab -n argocd get appproject platform -o jsonpath"; \
+	  repos=" $$($$p='{.spec.sourceRepos[*]}') "; spaces=" $$($$p='{.spec.destinations[*].namespace}') "; \
+	  [[ "$$repos" == *" $(OPENPROJECT_REPO) "* && "$$spaces" == *" openproject "* ]] || { \
+	    echo "Argo CD's project platform does not allow $(OPENPROJECT_REPO) and the namespace openproject yet: make argocd-access ARGOCD_ACCESS_APPROVED=yes first" >&2; exit 1; }
 	@$(MAKE) --no-print-directory openproject-secrets OPENPROJECT_SECRETS_APPROVED=yes
 	kubectl --context doku-lab apply -f services/argocd/apps/openproject.yaml
 	$(call ARGOCD_WAIT,openproject)

@@ -244,9 +244,14 @@ import json, os, sys
 args = sys.argv[1:]
 with open(os.environ["FAKE_KUBECTL_ARGV"], "a") as out:
     out.write(json.dumps(args) + "\n")
-if "apply" in args:
+if "get" in args and "appproject" in args:
+    path = [a for a in args if a.startswith("jsonpath=")][0]
+    print(os.environ["FAKE_PROJECT_REPOS" if "sourceRepos" in path else "FAKE_PROJECT_NAMESPACES"], end="")
+elif "wait" in args:
+    pass
+elif "apply" in args:
     with open(os.environ["FAKE_KUBECTL_LOG"], "a") as out:
-        out.write(json.dumps({"args": args, "stdin": sys.stdin.read()}) + "\n")
+        out.write(json.dumps({"args": args, "stdin": sys.stdin.read() if args[-1] == "-" else ""}) + "\n")
 elif args[args.index("create") + 1] == "namespace":
     print("apiVersion: v1\nkind: Namespace\nmetadata:\n  name: " + args[args.index("namespace") + 1])
 else:
@@ -261,7 +266,7 @@ def make_targets():
     """Each mutating target behind its approval; openproject-secrets against a stand-in kubectl."""
     base = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": os.environ.get("HOME", "/nonexistent")}
     for target, guard in (("openproject-secrets-init", "OPENPROJECT_SECRETS_INIT_APPROVED"), ("openproject-secrets", "OPENPROJECT_SECRETS_APPROVED"),
-                          ("openproject-deploy", "OPENPROJECT_DEPLOY_APPROVED")):
+                          ("openproject-deploy", "OPENPROJECT_DEPLOY_APPROVED"), ("argocd-access", "ARGOCD_ACCESS_APPROVED")):
         assert f'test "$({guard})" = yes' in recipe(target), target
         refused = subprocess.run(["make", "--no-print-directory", "-C", str(ROOT), target], capture_output=True, text=True, env=base)
         assert refused.returncode != 0 and "Approve" in refused.stderr and guard in refused.stderr, target
@@ -286,14 +291,17 @@ def make_targets():
         kubectl.chmod(kubectl.stat().st_mode | stat.S_IXUSR)
         log, argv = Path(tmp) / "applied.jsonl", Path(tmp) / "argv.jsonl"
 
-        def run(extra):
+        allowed = {"FAKE_PROJECT_REPOS": f"https://charts.example {make_var('OPENPROJECT_REPO')}", "FAKE_PROJECT_NAMESPACES": "wiki openproject"}
+
+        def run(extra, target="openproject-secrets"):
             for path in (log, argv):
                 if path.exists():
                     path.unlink()
             env = {**base, **SYNTHETIC, "PATH": f"{tmp}:{base['PATH']}", "FAKE_KUBECTL_LOG": str(log), "FAKE_KUBECTL_ARGV": str(argv),
-                   "OPENPROJECT_SECRETS_APPROVED": "yes", **extra}
+                   "OPENPROJECT_SECRETS_APPROVED": "yes", **allowed, **extra}
             env = {k: v for k, v in env.items() if v is not None}
-            result = subprocess.run(["make", "--no-print-directory", "-C", str(ROOT), "openproject-secrets"], capture_output=True, text=True, env=env)
+            result = subprocess.run(["make", "--no-print-directory", "-C", str(ROOT), target], capture_output=True, text=True, env=env,
+                                    stdin=subprocess.DEVNULL, timeout=60)
             applied = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
             lines = argv.read_text() if argv.exists() else ""
             return result, applied, lines
@@ -320,6 +328,19 @@ def make_targets():
         result, applied, _ = run({"OPENPROJECT_ADMIN_PASSWORD": "has space%s"})
         assert result.returncode != 0 and "OPENPROJECT_ADMIN_PASSWORD" in result.stderr and not applied
         assert "has space" not in result.stderr
+        # Argo CD's project: argocd-access applies that one file; openproject-deploy refuses, before writing anything,
+        # while the project does not allow the chart repository and the namespace.
+        result, applied, _ = run({"ARGOCD_ACCESS_APPROVED": "yes"}, "argocd-access")
+        assert result.returncode == 0 and [a["args"] for a in applied] == [["--context", "doku-lab", "apply", "-f", "services/argocd/access.yaml"]], applied
+        for missing in ({"FAKE_PROJECT_REPOS": "https://charts.example"}, {"FAKE_PROJECT_NAMESPACES": "wiki openprojectx"}):
+            result, applied, _ = run({"OPENPROJECT_DEPLOY_APPROVED": "yes", **missing}, "openproject-deploy")
+            assert result.returncode != 0 and not applied, missing
+            assert [l for l in result.stderr.strip().splitlines() if not l.startswith("make: ")] == ["Argo CD's project platform does not allow https://charts.openproject.org and the "
+                                                          "namespace openproject yet: make argocd-access ARGOCD_ACCESS_APPROVED=yes first"], result.stderr
+        result, applied, lines = run({"OPENPROJECT_DEPLOY_APPROVED": "yes"}, "openproject-deploy")
+        assert result.returncode == 0, result.stderr
+        assert [a["args"][-1] for a in applied][-1] == "services/argocd/apps/openproject.yaml" and len(applied) == 6, "namespace, four Secrets, the application"
+        assert '"wait"' in lines and "application/openproject" in lines
 
 
 def render_live():

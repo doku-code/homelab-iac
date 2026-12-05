@@ -108,11 +108,16 @@ The lead runs these on the workstation, in this order (each target refuses witho
    environment, [Garage guide](garage.md)) — bucket, key with read and write on it only, the 20 GiB quota and the
    CORS rule.
 5. `make dns-plan`, then `make dns-apply DNS_APPLY_APPROVED=yes DNS_PLAN_SHA256=<printed by the plan>` — the answer `openproject.doku-lab.net → 192.168.0.45`.
-6. `scripts/secrets.py run /openproject /postgresql -- make openproject-deploy OPENPROJECT_DEPLOY_APPROVED=yes` —
-   Secrets, the Argo CD application (the platform project already allows the chart repository and namespace once
-   `services/argocd/access.yaml` is synced), waits for Synced/Healthy. The first sync runs every migration and the seed:
-   expect several minutes.
-7. Homepage and monitoring pick up the card, the status line, the probe and the alerts on their next deployment
+6. `make argocd-access ARGOCD_ACCESS_APPROVED=yes` — applies only `services/argocd/access.yaml`, where the project
+   `platform` now allows the chart repository `https://charts.openproject.org` and the namespace `openproject`. Nothing
+   else applies that file except `make argocd-deploy`, which also upgrades Argo CD. Without it the project refuses the
+   application. Check: `kubectl --context doku-lab -n argocd get appproject platform -o jsonpath='{.spec.sourceRepos}'`
+   lists the repository.
+7. `scripts/secrets.py run /openproject /postgresql -- make openproject-deploy OPENPROJECT_DEPLOY_APPROVED=yes` —
+   refuses with one line, before writing anything, while the project does not allow the repository and the namespace;
+   then the Secrets, the Argo CD application, and waits for Synced/Healthy. The first sync runs every migration and the
+   seed: expect several minutes.
+8. Homepage and monitoring pick up the card, the status line, the probe and the alerts on their next deployment
    (`make homepage-deploy HOMEPAGE_DEPLOY_APPROVED=yes` and `make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes`, each
    with its usual environment).
 
