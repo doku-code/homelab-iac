@@ -137,6 +137,25 @@ same as a null"; `GetBucketInfo` returns `quotas`. [verified: garage-admin-v2.js
 - With `archive_mode=on` only the primary archives (a standby with `on`, not `always`, does not); after a failover the new
   primary archives with the same stanza. [verified: PostgreSQL documentation, continuous archiving]
 
+### Controlled switchover (Patroni 4.0.7)
+
+- `patronictl -c /etc/patroni/config.yml switchover <scope> --leader <leader> --candidate <standby> --force`: with
+  `--force` every prompt is answered (leader and candidate from the options) and, without `--scheduled`, the switchover
+  is immediate. patronictl POSTs `/switchover` to the leader's API, which answers after polling the DCS for up to
+  `2 × max(10, loop_wait)` seconds: 200 'Successfully switched over to "<name>"' (or '… instead of …'), 412 when not
+  possible, 503 when it failed or its status is unknown. Any status but 200/202 prints "Switchover failed, details:
+  <status>, <reason>" and returns normally (exit 0); an exception falls back to writing the failover key into the DCS.
+  [verified: source 4.0.7 `patroni/ctl.py` `_do_failover_or_switchover`, `patroni/api.py` `do_POST_failover`,
+  `poll_failover_result`]
+- The leader's API refuses (412) a candidate that is not a member, is tagged `nofailover`, is not running, lags past
+  `maximum_lag_on_failover` or is on an older timeline (`failover_limitation`, `is_failover_possible`). With
+  `synchronous_mode: quorum` (`is_quorum_commit_mode`) the "candidate name does not match with sync_standby" check is
+  skipped, and the HA loop ignores the quorum requirement when a candidate is named ("when failover candidate is set,
+  we can ignore quorum requirements"). [verified: source 4.0.7 `patroni/api.py`, `patroni/ha.py`]
+- `/cluster` (`cluster_as_json`) carries `pending_restart`, `tags` and `timeline` only when the member's data has them,
+  and `lag` only for members other than the leader ("unknown" without an LSN). [verified: source 4.0.7
+  `patroni/utils.py`]
+
 ## Alloy's textfile collector (the metrics' path)
 
 `prometheus.exporter.unix` in Alloy **1.22.0** (`alloy_agent_version` 1.22.0-1): the collector named `textfile` in

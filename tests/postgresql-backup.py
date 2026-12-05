@@ -896,8 +896,7 @@ def test_restart_pending():
     assert rolling["serial"] == 1 and rolling["any_errors_fatal"] is True
     problems = check["vars"]["pg_cluster_problems"]
     assert last["vars"]["pg_cluster_problems"] == problems
-    assert last["tasks"][1]["name"] == "Refuse the primary's restart unless every standby streams again"
-    assert [t["name"] for t in last["tasks"]].index("Restart PostgreSQL on the primary") > 1
+    assert last["tasks"][1]["name"] == "Refuse the primary's turn unless every standby streams again"
 
     def member(name, role="replica", state="streaming", lag=0, pending=None):
         item = {"name": name, "role": role, "state": state, "api_url": f"http://{name}:8008/patroni"}
@@ -923,26 +922,173 @@ def test_restart_pending():
         assert any(expected in p for p in problems_found), (expected, problems_found)
         assert not any("\\" in p or "\x01" in p for p in problems_found), problems_found
 
-    # The order: standbys first; the primary only once no standby is pending (its turn in the last play otherwise).
+    # patronictl's restart and switchover: the role's scope (no scope field in /cluster), no prompt.
     facts = {t["name"]: t for t in rolling["tasks"]}
-    describe = facts["Describe this member"]["ansible.builtin.set_fact"]
-    now_expr = facts["Leave the primary for last"]["ansible.builtin.set_fact"]["pg_restart_now"]
-
-    only_leader = [member("pg-01", "leader", "running", pending=True), member("pg-02", pending=False), member("pg-03")]
-    leader_expr = last["tasks"][2]["ansible.builtin.set_fact"]["pg_pending_leader"]
-    turn = [(now_expr, {"pg_cluster": {"json": {"members": members}}, "pg_member": describe["pg_member"],
-                        "pg_pending_standbys": describe["pg_pending_standbys"]}) for members in (healthy, only_leader)]
-    turn += [(leader_expr, {"pg_cluster": {"json": {"members": members}}})
-             for members in (only_leader, [member("pg-01", "leader", "running")])]
-    now_healthy, now_only_leader, pending_leader, none_pending = ansible_eval(turn, hosts="postgresql")
-    assert now_healthy == {"pg-01": False, "pg-02": True, "pg-03": True}, now_healthy
-    assert now_only_leader == {"pg-01": True, "pg-02": False, "pg-03": False}, now_only_leader
-    assert set(pending_leader.values()) == {"pg-01"} and set(none_pending.values()) == {""}
-    # patronictl's restart: the role's scope (no scope field in /cluster), the pending flag, no prompt.
     argv = facts["Restart PostgreSQL on this member"]["ansible.builtin.command"]["argv"]
     assert "'restart', pg_scope, inventory_hostname, '--pending', '--force'" in argv
-    assert rolling["vars"]["pg_scope"] == load_yaml("ansible/roles/patroni_postgresql/defaults/main.yml")["patroni_scope"]
-    assert "json.scope" not in (ROOT / "ansible/playbooks/restart-postgresql-pending.yml").read_text()
+    assert rolling["vars"]["pg_scope"] == last["vars"]["pg_scope"] == load_yaml("ansible/roles/patroni_postgresql/defaults/main.yml")["patroni_scope"]
+    text = (ROOT / "ansible/playbooks/restart-postgresql-pending.yml").read_text()
+    assert "json.scope" not in text
+    assert "'switchover', pg_scope, '--leader', pg_old_leader, '--candidate', pg_candidate, '--force'" in text
+    assert last["vars"]["pg_max_lag"] == load_yaml("ansible/roles/patroni_postgresql/defaults/main.yml")["patroni_dcs"]["maximum_lag_on_failover"]
+
+    # End to end through ansible-playbook, /cluster and patronictl replaced by stand-ins over a scripted cluster.
+    def cluster(**changes):
+        members = [member("pg-01", "leader", "running", pending=True), member("pg-02", pending=True), member("pg-03", pending=True)]
+        for item in members:
+            item["timeline"] = 3
+            item.update(changes.get(item["name"], {}))
+        return {"members": members}
+
+    def leader_of(state):
+        return [m["name"] for m in state["cluster"]["members"] if m["role"] == "leader"]
+
+    # The switchover: standbys one at a time, then leadership to the first qualified standby by name, on the next
+    # timeline; the demoted primary needs no restart of its own; applications see one switchover.
+    rc, out, state = restart_play(cluster())
+    assert rc == 0, out[-3000:]
+    assert state["calls"] == ["restart doku-pg pg-02 --pending --force", "restart doku-pg pg-03 --pending --force",
+                              "switchover doku-pg --leader pg-01 --candidate pg-02 --force"], state["calls"]
+    assert leader_of(state) == ["pg-02"] and {m["timeline"] for m in state["cluster"]["members"]} == {4}
+    # The candidate: not one tagged nofailover; pg-03 then.
+    rc, out, state = restart_play(cluster(**{"pg-02": {"tags": {"nofailover": True}}}))
+    assert rc == 0 and state["calls"][-1] == "switchover doku-pg --leader pg-01 --candidate pg-03 --force", state["calls"]
+    # The demoted primary still pending: restarted as a replica after the switchover.
+    rc, out, state = restart_play(cluster(), switchover="keeps-pending")
+    assert rc == 0 and state["calls"][-2:] == ["switchover doku-pg --leader pg-01 --candidate pg-02 --force",
+                                               "restart doku-pg pg-01 --pending --force"], state["calls"]
+    # Refused by the leader's API (patronictl exits 0): the play stops, nothing in place.
+    rc, out, state = restart_play(cluster(), switchover="refuse")
+    assert rc != 0 and "did not complete" in out and "Nothing was restarted in place" in out and "412" in out
+    assert state["calls"][-1].startswith("switchover") and leader_of(state) == ["pg-01"], state["calls"]
+    # Accepted but never completed: the wait times out, same stop.
+    rc, out, state = restart_play(cluster(), switchover="hang")
+    assert rc != 0 and "did not complete" in out and "pg-02 is not the running leader" in out
+    assert not any(c.startswith("restart doku-pg pg-01") for c in state["calls"])
+    # No qualified standby: refused before any switchover.
+    rc, out, state = restart_play(cluster(**{n: {"tags": {"nofailover": True}} for n in ("pg-02", "pg-03")}))
+    assert rc != 0 and "no standby is restarted, streaming, without lag" in out and not any("switchover" in c for c in state["calls"])
+    # The lesser path, only by name: in place, the same timeline.
+    rc, out, state = restart_play(cluster(), in_place=True)
+    assert rc == 0, out[-3000:]
+    assert state["calls"][-1] == "restart doku-pg pg-01 --pending --force" and not any("switchover" in c for c in state["calls"])
+    assert leader_of(state) == ["pg-01"] and {m["timeline"] for m in state["cluster"]["members"]} == {3}
+    # An unhealthy cluster: nothing at all.
+    rc, out, state = restart_play(cluster(**{"pg-03": {"state": "running"}}))
+    assert rc != 0 and state["calls"] == [] and "pg-03 is not streaming from the leader" in out
+    # Nothing pending: nothing called, the final check passes.
+    rc, out, state = restart_play({"members": [{**m, "pending_restart": False} for m in cluster()["members"]]})
+    assert rc == 0 and state["calls"] == [], (state["calls"], out[-2000:])
+
+
+STANDIN_URI = """#!/usr/bin/python
+import json, os, urllib.parse
+from ansible.module_utils.basic import AnsibleModule
+
+module = AnsibleModule(argument_spec=dict(url=dict(type="str", required=True), return_content=dict(type="bool", default=False),
+                                          status_code=dict(type="raw", default=200)), supports_check_mode=True)
+path = os.environ["STANDIN_STATE"]
+with open(path) as handle:
+    state = json.load(handle)
+state["reads"] = state.get("reads", 0) + 1
+for name, fields in state.get("on_read", {}).pop(str(state["reads"]), {}).items():
+    next(m for m in state["cluster"]["members"] if m["name"] == name).update(fields)
+with open(path, "w") as handle:
+    json.dump(state, handle)
+url = urllib.parse.urlsplit(module.params["url"])
+me = next((m for m in state["cluster"]["members"] if m["name"] == url.hostname), {})
+if url.path == "/cluster":
+    status = 200
+elif url.path == "/primary":
+    status = 200 if me.get("role") == "leader" and me.get("state") == "running" else 503
+elif url.path == "/replica":
+    status = 200 if me.get("role") != "leader" and me.get("state") == "streaming" else 503
+else:
+    module.fail_json(msg="unexpected " + url.path)
+wanted = module.params["status_code"]
+wanted = [int(w) for w in (wanted if isinstance(wanted, list) else [wanted])]
+if status not in wanted:
+    module.fail_json(msg="Status code was %d" % status, status=status)
+module.exit_json(changed=False, status=status, json=state["cluster"])
+"""
+
+STANDIN_PATRONICTL = """#!/usr/bin/python
+import json, os
+from ansible.module_utils.basic import AnsibleModule
+
+module = AnsibleModule(argument_spec=dict(argv=dict(type="list", elements="str", required=True)))
+argv = module.params["argv"]
+assert argv[:3] == ["patronictl", "-c", "/etc/patroni/config.yml"], argv
+path = os.environ["STANDIN_STATE"]
+with open(path) as handle:
+    state = json.load(handle)
+state["calls"].append(" ".join(argv[3:]))
+members = {m["name"]: m for m in state["cluster"]["members"]}
+stdout = ""
+if argv[3] == "restart":
+    item = members[argv[5]]
+    item.pop("pending_restart", None)
+    if item["role"] != "leader":
+        item.update(state.get("after_restart", {"state": "streaming", "lag": 0}))
+elif argv[3] == "switchover":
+    old, new = argv[argv.index("--leader") + 1], argv[argv.index("--candidate") + 1]
+    mode = state.get("switchover", "ok")
+    if mode == "refuse":
+        stdout = "Switchover failed, details: 412, switchover is not possible: no good candidates have been found"
+    elif mode == "hang":
+        stdout = "Could not switchover using Patroni api, falling back to DCS"
+    else:
+        timeline = members[old]["timeline"] + 1
+        members[new].update(role="leader", state="running", timeline=timeline)
+        members[new].pop("lag", None)
+        members[old].update(role="replica", state="streaming", lag=0)
+        for item in members.values():
+            item["timeline"] = timeline
+        if mode != "keeps-pending":
+            members[old].pop("pending_restart", None)
+        stdout = 'Successfully switched over to "%s"' % new
+with open(path, "w") as handle:
+    json.dump(state, handle)
+module.exit_json(changed=True, rc=0, stdout=stdout, stdout_lines=stdout.splitlines())
+"""
+
+
+def restart_play(cluster, switchover="ok", in_place=False, **extra):
+    """restart-postgresql-pending.yml run by ansible-playbook against three local hosts, with /cluster (and /primary,
+    /replica) and patronictl replaced by stand-ins over one scripted cluster: (exit code, output, final state)."""
+    plays = load_yaml("ansible/playbooks/restart-postgresql-pending.yml")
+
+    def stand_in(tasks):
+        for task in tasks:
+            for key in ("block", "rescue", "always"):
+                stand_in(task.get(key, []))
+            if "ansible.builtin.uri" in task:
+                task["pg_uri_standin"] = task.pop("ansible.builtin.uri")
+            if "ansible.builtin.command" in task:
+                task["pg_patronictl_standin"] = task.pop("ansible.builtin.command")
+            task.pop("become_user", None)
+            if "delay" in task:
+                task["delay"] = 0
+    for play in plays:
+        play["become"] = False
+        stand_in(play["tasks"])
+    with tempfile.TemporaryDirectory() as directory:
+        base = Path(directory)
+        (base / "library").mkdir()
+        (base / "library" / "pg_uri_standin.py").write_text(STANDIN_URI)
+        (base / "library" / "pg_patronictl_standin.py").write_text(STANDIN_PATRONICTL)
+        (base / "play.yml").write_text(yaml.safe_dump(plays))
+        hosts = {name: {"ansible_connection": "local", "ansible_host": name, "ansible_python_interpreter": sys.executable}
+                 for name in MEMBERS}
+        (base / "inventory.json").write_text(json.dumps({"all": {"children": {"postgresql": {"hosts": hosts}}}}))
+        state_path = base / "state.json"
+        state_path.write_text(json.dumps({"cluster": cluster, "calls": [], "switchover": switchover, **extra}))
+        env = {**os.environ, "ANSIBLE_LIBRARY": str(base / "library"), "STANDIN_STATE": str(state_path),
+               "POSTGRESQL_RESTART_APPROVED": "yes", "ANSIBLE_FORKS": "1", "ANSIBLE_NOCOLOR": "1",
+               "POSTGRESQL_PRIMARY_IN_PLACE": "yes" if in_place else ""}
+        result = subprocess.run([str(ROOT / ".venv/bin/ansible-playbook"), "-i", str(base / "inventory.json"), str(base / "play.yml")],
+                                capture_output=True, text=True, env=env)
+        return result.returncode, result.stdout + result.stderr, json.loads(state_path.read_text())
 
 
 def test_keys_and_gates():

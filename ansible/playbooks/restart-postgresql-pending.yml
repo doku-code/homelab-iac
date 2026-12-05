@@ -1,8 +1,13 @@
 ---
 # Restarts the members of doku-pg whose PostgreSQL waits for a restart ("pending restart" in Patroni, e.g. after
 # archive_mode changed: TASK-070). Run only through `make postgresql-restart-pending POSTGRESQL_RESTART_APPROVED=yes`.
-# Standbys first, one at a time, each streaming again before the next; the primary last, restarted in place by Patroni
-# (no switchover): every application loses its connections for the seconds PostgreSQL takes to stop and start.
+# Standbys first, one at a time, each streaming again before the next. The primary last, by a controlled switchover
+# (the operator's approval: "supported rolling restart and controlled switchover procedures"): leadership moves to a
+# standby that was restarted, runs with the new setting and has no lag; Patroni demotes the old primary (a fresh start
+# as a replica, which applies the setting too). Applications connected to the primary lose their connections once, at
+# the switchover; the restart of a standby drops only that standby's connections. If the switchover is refused or does
+# not complete the play stops with the cluster as it is; it never restarts the primary in place by itself. The in-place
+# restart is the lesser path, only with POSTGRESQL_PRIMARY_IN_PLACE=yes (a longer interruption, no new timeline).
 # A member that is not pending is not touched. Same access as make postgresql-configure; no credential needed on the
 # workstation: patronictl authenticates to the REST API with restapi.authentication from /etc/patroni/config.yml.
 #
@@ -72,16 +77,11 @@
     - name: Describe this member
       ansible.builtin.set_fact:
         pg_member: "{{ pg_cluster.json.members | selectattr('name', 'equalto', inventory_hostname) | first }}"
-        pg_pending_standbys: >-
-          {{ pg_cluster.json.members | rejectattr('role', 'equalto', 'leader') | selectattr('pending_restart', 'defined')
-             | selectattr('pending_restart') | map(attribute='name') | list }}
 
-    # The primary goes last: while any standby is still pending, the primary's turn waits for a later pass.
+    # Standbys only: the primary's turn is the switchover in the next play.
     - name: Leave the primary for last
       ansible.builtin.set_fact:
-        pg_restart_now: >-
-          {{ (pg_member.pending_restart | default(false)) and
-             (pg_member.role != 'leader' or pg_pending_standbys | length == 0) }}
+        pg_restart_now: "{{ (pg_member.pending_restart | default(false)) and pg_member.role != 'leader' }}"
 
     - name: Restart PostgreSQL on this member
       ansible.builtin.command:
@@ -91,7 +91,7 @@
 
     - name: Wait until this member runs again
       ansible.builtin.uri:
-        url: "http://{{ ansible_host }}:8008/{{ 'primary' if pg_member.role == 'leader' else 'replica?lag=16MB' }}"
+        url: "http://{{ ansible_host }}:8008/replica?lag=16MB"
         status_code: 200
       register: pg_back
       retries: 60
@@ -99,60 +99,163 @@
       until: pg_back.status == 200
       when: pg_restart_now | bool
 
-- name: Restart the primary if it was left for last
+# patronictl switchover (Patroni 4.0.7, patroni/ctl.py _do_failover_or_switchover): --leader and --candidate named,
+# --force answers every prompt and, without --scheduled, switches at once. A refusal by the leader's API (412: the
+# candidate fails failover_limitation, lags past maximum_lag_on_failover or is on an older timeline) prints "Switchover
+# failed, details: <status>, <reason>" and still exits 0: the play reads the output and then the cluster, never the exit
+# code alone. With synchronous_mode quorum a named candidate need not be a quorum standby (patroni/api.py
+# is_failover_possible; patroni/ha.py: "when failover candidate is set, we can ignore quorum requirements").
+- name: Move the primary to a restarted standby
   hosts: postgresql
   become: true
   gather_facts: false
   any_errors_fatal: true
   vars:
     pg_scope: doku-pg
+    pg_patronictl: [patronictl, -c, /etc/patroni/config.yml]
+    pg_max_lag: 1048576 # maximum_lag_on_failover (ansible/roles/patroni_postgresql/defaults/main.yml)
+    pg_in_place: "{{ lookup('ansible.builtin.env', 'POSTGRESQL_PRIMARY_IN_PLACE') == 'yes' }}"
     pg_cluster_problems: *cluster_problems
+    pg_leader: "{{ (pg_cluster.json.members | selectattr('role', 'equalto', 'leader') | map(attribute='name') | list + ['']) | first }}"
+    # A standby that was restarted (nothing pending), streams, has no lag and may be promoted; the first by name.
+    # /cluster carries pending_restart, tags and timeline only when set (patroni/utils.py cluster_as_json).
+    pg_candidates: >-
+      {{ pg_cluster.json.members | rejectattr('role', 'equalto', 'leader') | selectattr('state', 'equalto', 'streaming')
+         | selectattr('lag', 'defined') | selectattr('lag', 'equalto', 0) | map(attribute='name')
+         | reject('in', pg_cluster.json.members | selectattr('pending_restart', 'defined') | selectattr('pending_restart')
+                        | map(attribute='name') | list)
+         | reject('in', pg_cluster.json.members | selectattr('tags', 'defined') | selectattr('tags.nofailover', 'defined')
+                        | selectattr('tags.nofailover') | map(attribute='name') | list)
+         | sort | list }}
+    # What the cluster still lacks after the switchover: the candidate leading on the next timeline, the old leader a
+    # replica again within the lag bound.
+    pg_switch_waiting: >-
+      {{ ([] if (pg_switch.json.members | selectattr('name', 'equalto', pg_candidate) | selectattr('role', 'equalto', 'leader')
+                 | selectattr('state', 'equalto', 'running') | list) else [pg_candidate ~ ' is not the running leader'])
+         + ([] if (pg_switch.json.members | selectattr('name', 'equalto', pg_old_leader) | rejectattr('role', 'equalto', 'leader')
+                   | selectattr('state', 'equalto', 'streaming') | list) else [pg_old_leader ~ ' is not streaming as a replica'])
+         + ([] if (pg_switch.json.members | selectattr('name', 'equalto', pg_old_leader) | map(attribute='lag', default='unknown')
+                   | select('number') | select('le', pg_max_lag) | list) else [pg_old_leader ~ ' lags past ' ~ pg_max_lag ~ ' bytes'])
+         + ([] if (pg_switch.json.members | selectattr('name', 'equalto', pg_candidate) | map(attribute='timeline', default=0)
+                   | first | default(0) | int) == pg_timeline_before + 1 else ['the timeline did not advance by one']) }}
   tasks:
     - name: Read the cluster again
       ansible.builtin.uri:
         url: "http://{{ ansible_host }}:8008/cluster"
         return_content: true
       register: pg_cluster
+      check_mode: false
       run_once: true
 
-    - name: Refuse the primary's restart unless every standby streams again
+    - name: Refuse the primary's turn unless every standby streams again
       ansible.builtin.assert:
         that: pg_cluster_problems | length == 0
-        fail_msg: "The primary was not restarted: {{ pg_cluster_problems | join('; ') }}"
+        fail_msg: "The primary was not touched: {{ pg_cluster_problems | join('; ') }}"
       run_once: true
 
-    - name: Name the pending primary
+    - name: Name the pending primary and its successor
       ansible.builtin.set_fact:
         pg_pending_leader: >-
-          {{ (pg_cluster.json.members | selectattr('role', 'equalto', 'leader') | selectattr('pending_restart', 'defined')
-              | selectattr('pending_restart') | map(attribute='name') | list + ['']) | first }}
+          {{ (pg_cluster.json.members | selectattr('role', 'equalto', 'leader') | selectattr('pending_restart', 'defined') | selectattr('pending_restart')
+              | map(attribute='name') | list + ['']) | first }}
+        pg_old_leader: "{{ pg_leader }}"
+        pg_candidate: "{{ (pg_candidates + ['']) | first }}"
+        pg_timeline_before: >-
+          {{ (pg_cluster.json.members | selectattr('role', 'equalto', 'leader') | map(attribute='timeline', default=0)
+              | first | default(0)) | int }}
       run_once: true
 
-    - name: Restart PostgreSQL on the primary
-      ansible.builtin.command:
-        argv: [patronictl, -c, /etc/patroni/config.yml, restart, "{{ pg_scope }}", "{{ inventory_hostname }}", --pending, --force]
-      become_user: postgres
-      when: inventory_hostname == pg_pending_leader
+    - name: Refuse the switchover without a qualified standby
+      ansible.builtin.assert:
+        that: pg_candidate | length > 0
+        fail_msg: >-
+          The primary {{ pg_old_leader }} was not touched: no standby is restarted, streaming, without lag and allowed to
+          fail over ({{ pg_cluster.json.members | rejectattr('role', 'equalto', 'leader') | map(attribute='name') | join(', ') }}
+          as /cluster shows them). Run the play again once one is; the in-place restart (POSTGRESQL_PRIMARY_IN_PLACE=yes)
+          is the lesser path.
+      run_once: true
+      when: pg_pending_leader | length > 0 and not pg_in_place | bool
 
-    - name: Wait until the primary runs again
+    - name: Switch over, and wait for the new primary
+      when: pg_pending_leader | length > 0 and not pg_in_place | bool
+      block:
+        - name: Switch over to the restarted standby
+          ansible.builtin.command:
+            argv: "{{ pg_patronictl + ['switchover', pg_scope, '--leader', pg_old_leader, '--candidate', pg_candidate, '--force'] }}"
+          become_user: postgres
+          register: pg_switchover
+          changed_when: true
+          failed_when: pg_switchover.rc != 0 or 'failed, details' in pg_switchover.stdout
+          when: inventory_hostname == pg_old_leader
+
+        - name: Wait until the candidate leads and the old primary streams from it
+          ansible.builtin.uri:
+            url: "http://{{ ansible_host }}:8008/cluster"
+            return_content: true
+          register: pg_switch
+          retries: 36
+          delay: 5
+          until: pg_switch.status == 200 and pg_switch_waiting | length == 0
+          run_once: true
+      rescue:
+        - name: Stop with the cluster as it is
+          ansible.builtin.fail:
+            msg: >-
+              The switchover from {{ pg_old_leader }} to {{ pg_candidate }} did not complete
+              ({{ (pg_switchover.stdout_lines | default([]) | select('search', 'failed|Successfully|instead') | list
+                   + (pg_switch_waiting if pg_switch is defined and pg_switch.json is defined else [])) | join('; ') }}).
+              Nothing was restarted in place. Read `patronictl -c /etc/patroni/config.yml list` and `journalctl -u patroni`
+              on both members, and make postgresql-status; run the play again once the cluster is healthy.
+
+    - name: Read the cluster after the switchover
       ansible.builtin.uri:
-        url: "http://{{ ansible_host }}:8008/primary"
+        url: "http://{{ ansible_host }}:8008/cluster"
+        return_content: true
+      register: pg_cluster
+      check_mode: false
+      run_once: true
+      when: pg_pending_leader | length > 0
+
+    # Patroni restarts the demoted primary as a replica, which normally applies the setting; restart it otherwise.
+    - name: Restart the old primary if it is still pending
+      ansible.builtin.command:
+        argv: "{{ pg_patronictl + ['restart', pg_scope, inventory_hostname, '--pending', '--force'] }}"
+      become_user: postgres
+      when:
+        - pg_pending_leader | length > 0
+        - inventory_hostname == pg_pending_leader
+        - pg_in_place | bool or (pg_cluster.json.members | selectattr('name', 'equalto', inventory_hostname)
+          | selectattr('pending_restart', 'defined') | selectattr('pending_restart') | list | length > 0)
+
+    - name: Wait until the old primary runs again
+      ansible.builtin.uri:
+        url: "http://{{ ansible_host }}:8008/{{ 'primary' if pg_in_place | bool else 'replica?lag=1MB' }}"
         status_code: 200
       register: pg_back
       retries: 60
       delay: 5
       until: pg_back.status == 200
-      when: inventory_hostname == pg_pending_leader
+      when: pg_pending_leader | length > 0 and inventory_hostname == pg_pending_leader
 
-    - name: Read what is still pending
+    - name: Read the cluster at the end
       ansible.builtin.uri:
         url: "http://{{ ansible_host }}:8008/cluster"
         return_content: true
-      register: pg_after
+      register: pg_cluster
+      check_mode: false
       run_once: true
 
-    - name: Require that nothing is pending any more
+    - name: Require one leader, every other member streaming, nothing pending, and the expected timeline
       ansible.builtin.assert:
-        that: pg_after.json.members | selectattr('pending_restart', 'defined') | selectattr('pending_restart') | list | length == 0
-        fail_msg: "Still pending: {{ pg_after.json.members | selectattr('pending_restart', 'defined') | selectattr('pending_restart') | map(attribute='name') | list }}"
+        that:
+          - pg_cluster_problems | length == 0
+          - pg_cluster.json.members | selectattr('pending_restart', 'defined') | selectattr('pending_restart') | list | length == 0
+          - >-
+            pg_pending_leader | length == 0 or
+            (pg_cluster.json.members | selectattr('role', 'equalto', 'leader') | map(attribute='timeline', default=0) | first | int)
+            == pg_timeline_before | int + (0 if pg_in_place | bool else 1)
+        fail_msg: >-
+          After the restart: {{ (pg_cluster_problems + (pg_cluster.json.members | selectattr('pending_restart', 'defined') | selectattr('pending_restart')
+          | map(attribute='name') | map('regex_replace', '^(.*)$', '\1 is still pending') | list)) | join('; ') or
+          'the timeline is not the expected one' }}
       run_once: true

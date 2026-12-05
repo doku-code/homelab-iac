@@ -1559,12 +1559,14 @@ postgresql-backup-configure:
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-postgresql-backup.yml --diff $(POSTGRESQL_BACKUP_CONFIGURE_ARGS)
 
 # Restarts the members whose PostgreSQL waits for a restart (archive_mode after postgresql_wal_archive changed):
-# standbys first, the primary last and in place. Every application loses its connections for seconds. The operator's
-# approval of the restart itself, not only of the backups.
+# standbys one at a time, then a controlled switchover to a restarted standby (applications connected to the primary
+# lose their connections once). POSTGRESQL_PRIMARY_IN_PLACE=yes restarts the primary in place instead: the lesser
+# path, a longer interruption. The operator's approval of the restart itself, not only of the backups.
 postgresql-restart-pending:
 	@test "$(POSTGRESQL_RESTART_APPROVED)" = yes || (echo "Restarting PostgreSQL interrupts every application: approve with POSTGRESQL_RESTART_APPROVED=yes" >&2; exit 1)
 	@$(POSTGRESQL_INVENTORY); \
-	POSTGRESQL_RESTART_APPROVED=yes ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/restart-postgresql-pending.yml
+	POSTGRESQL_RESTART_APPROVED=yes POSTGRESQL_PRIMARY_IN_PLACE="$(POSTGRESQL_PRIMARY_IN_PLACE)" ANSIBLE_HOST_KEY_CHECKING=True \
+	$(ANSIBLE) -i "$$inventory" ansible/playbooks/restart-postgresql-pending.yml
 
 # One backup now (POSTGRESQL_BACKUP_TYPE=full|diff, default full), on whichever member is the primary; waits for it.
 POSTGRESQL_BACKUP_TYPE ?= full
