@@ -56,6 +56,7 @@ gate_tools=${MERGE_GATE_TOOLS:-/opt/merge-gate-tools}
 gate_path=${MERGE_GATE_PATH:-/usr/bin:/bin}
 gate_python=${MERGE_GATE_PYTHON:-/usr/bin/python3}
 stray_roots=${MERGE_GATE_STRAY_ROOTS:-/ /tmp /var/tmp /dev/shm /run}
+stray_prune=${MERGE_GATE_STRAY_PRUNE-/var/lib/containerd /var/lib/docker /var/lib/containers}  # empty: nothing left out
 keep_days=${MERGE_GATE_KEEP_DAYS:-14}
 runtime_max=2h memory_max=8G tasks_max=4096
 output_max=$(( ${MERGE_GATE_OUTPUT_MAX_MIB:-64} * 1024 * 1024 ))  # unit output kept and shown; the rest is cut
@@ -297,8 +298,18 @@ gate_idle() {  # nothing may run as the gate account, and it may own nothing out
   pgrep -u "$gate_user" >/dev/null || rc=$?
   [[ $rc == 1 ]] || die "processes of $gate_user are running (pgrep exit $rc): refusing to gate"
   read -r -a roots <<<"$stray_roots"
+  # A container engine's storage holds image layers whose files carry numeric owners from inside the images; one of
+  # them can equal the gate account's uid without being its file. Such a directory is left out only while it is a
+  # real directory of root that no other account can enter or write (so the gate account cannot have put anything
+  # there); each one left out is named.
+  local dir prune=()
+  for dir in $stray_prune; do
+    [[ -d $dir && ! -L $dir && $(stat -c '%U:%a' -- "$dir") =~ ^root:7[01][01]$ ]] || continue
+    prune+=(-o -path "$dir")
+    echo "lead-integrate: not searched for files of $gate_user: $dir (root-only container storage)"
+  done
   rc=0
-  sudo -n find "${roots[@]}" -mindepth 1 -xdev \( -path "$gate_runs" -prune \) -o -user "$gate_user" -print \
+  sudo -n find "${roots[@]}" -mindepth 1 -xdev \( -path "$gate_runs" "${prune[@]}" \) -prune -o -user "$gate_user" -print \
     > "$private/strays" 2> "$private/strays.err" || rc=$?
   if grep -q '^sudo:' "$private/strays.err" || [[ $rc -gt 1 ]]; then
     cat "$private/strays.err" >&2

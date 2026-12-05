@@ -1294,7 +1294,7 @@ def setup_integration(tmp: Path, files: dict):
     env.update(PATH=f"{stubs}:{env['PATH']}", MERGE_GATE_PATH=f"{gate_bin}:/usr/bin:/bin", SUDO_LOG=str(tmp / "sudo.log"), PGREP_BUSY=str(tmp / "pgrep.busy"), GETENT_FAIL=str(tmp / "getent.fail"),
                SYSTEMD_RUN_ARGV=str(tmp / "systemd-run.argv"), MERGE_GATE_USER=getpass.getuser(),
                MERGE_GATE_GROUP=group, MERGE_GATE_ROOT=str(gate_root), MERGE_GATE_TOOLS="none",
-               MERGE_GATE_STRAY_ROOTS=str(tmp / "stray"), MERGE_GATE_PUBLIC_IPV4="198.51.100.7",
+               MERGE_GATE_STRAY_ROOTS=str(tmp / "stray"), MERGE_GATE_STRAY_PRUNE="", MERGE_GATE_PUBLIC_IPV4="198.51.100.7",
                MERGE_GATE_IF_INET6=str(tmp / "if_inet6"))
     (tmp / "if_inet6").write_text(IF_INET6)
     (tmp / "gate.calls").write_text("")
@@ -1442,7 +1442,7 @@ def check_integration(tmp: Path):
     assert not list(stamps.glob("*.ok")), "no stamp without a pass"
     check_unit_argv(tmp, env, start)
     sudo = (tmp / "sudo.log").read_text().splitlines()
-    finds = [line for line in sudo if line.startswith(f"-n find {tmp / 'stray'} -mindepth 1 -xdev ( -path {runs} -prune ) -o -user ")]
+    finds = [line for line in sudo if line.startswith(f"-n find {tmp / 'stray'} -mindepth 1 -xdev ( -path {runs} ) -prune -o -user ")]
     assert len(finds) == 4, "the account's files are searched for before and after each of the two units"
     calls = gate_calls(tmp)
     assert len(calls) == 1 and calls[0][0] == "main" and calls[0][2] == str(tmp / "merge-gate/candidates.git"), calls
@@ -1524,6 +1524,16 @@ def check_integration(tmp: Path):
     nothing_moved(rc, out, f"files of {env['MERGE_GATE_USER']} exist outside {runs}")
     assert f"  {tmp / 'stray/shm-leftover'}" in out, out
     (tmp / "stray/shm-leftover").unlink()
+    # Container storage is left out of the search only while it is root's and closed to every other account: a
+    # directory of another owner under such a name is still searched.
+    engine = tmp / "stray/engine"
+    engine.mkdir(mode=0o700)
+    (engine / "layer-file").write_text("x\n")
+    rc, out = integrate(lead, dict(env, MERGE_GATE_STRAY_PRUNE=str(engine)), "task/one")
+    nothing_moved(rc, out, f"files of {env['MERGE_GATE_USER']} exist outside {runs}")
+    assert f"  {engine / 'layer-file'}" in out and "not searched" not in out, out
+    (engine / "layer-file").unlink()
+    engine.rmdir()
     assert units() == calls_before
 
     # The gate tree must be the lead's, 2750, and not a link.
