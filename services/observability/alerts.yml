@@ -357,14 +357,21 @@ groups:
         labels: {severity: critical}
         annotations: {summary: "The primary of doku-pg fails to archive WAL to Garage: point-in-time recovery stops at the last archived segment, and pg_wal grows"}
       # Past archive-push-queue-max pgBackRest tells PostgreSQL the WAL was archived and drops it (pg_stat_archiver
-      # advances, WALArchiveFailing resolves): the repository then lags behind what PostgreSQL counts as archived, and
-      # the gap stays recorded until a backup that started after it completes. Point-in-time recovery is possible only
-      # to backups, not between them, until then (guide: "Dropped WAL").
+      # advances, WALArchiveFailing resolves). The metrics run records the gap from pgBackRest's warning in its
+      # archive-push logs, from an advance while the repository is unreadable, or from the repository lagging behind;
+      # each member keeps it until a backup that started after the last drop completes. Point-in-time recovery is
+      # possible only to backups, not between them, until then (guide: "Dropped WAL").
       - alert: PostgreSQLWALDropped
         expr: 'max(pgbackrest_archive_repository_behind_segments{job="node"}) > 0 or max(pgbackrest_archive_gap_timestamp_seconds{job="node"}) > 0'
         for: 10m
         labels: {severity: critical}
         annotations: {summary: "pgBackRest dropped WAL of doku-pg (archive queue full): no point-in-time recovery across the gap; repair the cause and take a full backup at once (make postgresql-backup-now POSTGRESQL_BACKUP_TYPE=full)"}
+      # The queue as pgBackRest measures it, before the drop: time to repair Garage's reachability or go to "retiring".
+      - alert: PostgreSQLWALArchiveQueueFilling
+        expr: 'max(pgbackrest_archive_ready_bytes{job="node"} / pgbackrest_archive_push_queue_max_bytes{job="node"}) >= 0.75'
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "WAL waiting to be archived on the primary of doku-pg reached {{ $value | humanizePercentage }} of archive-push-queue-max: past it pgBackRest drops it (guide: Dropped WAL, Before the drop)"}
       # Failures that later succeed: the archive queue grows meanwhile, on its way to the drop above.
       - alert: PostgreSQLWALArchiveRetrying
         expr: 'max(increase(pgbackrest_archive_failed_count{job="node"}[6h])) > 0'

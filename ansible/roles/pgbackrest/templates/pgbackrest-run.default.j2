@@ -3,3 +3,5 @@ PATRONI_API=http://{{ ansible_host }}:8008
 STANZA={{ pgbackrest_stanza }}
 FULL_WEEKDAY={{ pgbackrest_full_weekday }}
 METRICS_DIRECTORY={{ pgbackrest_metrics_directory }}
+LOG_DIRECTORY=/var/log/pgbackrest
+ARCHIVE_PUSH_QUEUE_MAX={{ pgbackrest_archive_push_queue_max }}

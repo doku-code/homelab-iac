@@ -8,7 +8,8 @@
 
 Runs as postgres (local socket, peer authentication). Every outcome is one line on stdout, which systemd puts in the
 journal that Alloy ships to Loki: "pgbackrest-run: backup FAILED …" is what the alert PostgreSQLBackupFailed matches.
-Settings come from /etc/default/pgbackrest-run (PATRONI_API, STANZA, FULL_WEEKDAY, METRICS_DIRECTORY).
+Settings come from /etc/default/pgbackrest-run (PATRONI_API, STANZA, FULL_WEEKDAY, METRICS_DIRECTORY, LOG_DIRECTORY,
+ARCHIVE_PUSH_QUEUE_MAX).
 """
 import datetime
 import fcntl
@@ -36,7 +37,17 @@ def settings(env=os.environ):
     return {"patroni_api": env.get("PATRONI_API", "http://127.0.0.1:8008"), "stanza": env.get("STANZA", "doku-pg"),
             "full_weekday": int(env.get("FULL_WEEKDAY", "7")),
             "metrics_directory": env.get("METRICS_DIRECTORY", "/var/lib/pgbackrest-metrics"),
-            "lock_file": env.get("LOCK_FILE", "/var/spool/pgbackrest/pgbackrest-run.lock")}
+            "lock_file": env.get("LOCK_FILE", "/var/spool/pgbackrest/pgbackrest-run.lock"),
+            "log_directory": env.get("LOG_DIRECTORY", "/var/log/pgbackrest"),
+            "queue_max": size_bytes(env.get("ARCHIVE_PUSH_QUEUE_MAX", "4GiB"))}
+
+
+def size_bytes(text):
+    """A pgBackRest size ("4GiB", "4GB", "512MB"): its units are powers of 1024 either way."""
+    match = re.fullmatch(r"\s*(\d+)\s*([KMGT]?)(?:i?B)?\s*", text, re.I)
+    if not match:
+        raise Failure(f"size {text!r}: a number and B, KB, MB, GB or TB")
+    return int(match.group(1)) * 1024 ** "_KMGT".index(match.group(2).upper() or "_")
 
 RECENT = 12 * 3600  # an automatic run skips a backup of a kind that finished less than this ago
 
@@ -280,10 +291,18 @@ def render_metrics(info, archiver, now, gap=None):
             metric("pgbackrest_archive_repository_behind_segments", "gauge",
                    "Segments PostgreSQL counts as archived that the repository does not hold (dropped WAL; primary only).",
                    [({}, behind)])
+    if archiver is not None and archiver.get("ready_bytes") is not None:
+        metric("pgbackrest_archive_ready_bytes", "gauge",
+               "WAL waiting to be archived (.ready files times the segment size; pgBackRest drops past the limit below).",
+               [({}, archiver["ready_bytes"])])
+        metric("pgbackrest_archive_push_queue_max_bytes", "gauge", "pgBackRest's archive-push-queue-max.",
+               [({}, archiver["queue_max"])])
     if gap is not None:
         metric("pgbackrest_archive_gap_timestamp_seconds", "gauge",
-               "When dropped WAL was detected; written until a backup started after it completes (primary only).",
+               "When dropped WAL was first detected on this member; written until a backup started after the last drop completes.",
                [({}, int(gap["detected"]))])
+        metric("pgbackrest_archive_dropped_segments", "gauge", "Segments pgBackRest's log reported dropped in this gap.",
+               [({}, int(gap.get("dropped", 0)))])
     return "\n".join(lines) + "\n"
 
 
@@ -319,28 +338,46 @@ def segments_behind(info, archiver):
     return max(pushed - held, 0)
 
 
-def update_gap(path, info, archiver, now):
-    """The gap stays known after the queue drains and the repository catches up again: point-in-time recovery across
-    it is impossible until a backup that started after it completes. Kept in a small file next to the metrics."""
-    gap = None
+def update_gap(path, info, archiver, now, dropped=(), previous_wal=None):
+    """Dropped WAL, recorded on this member until a backup that started after the last drop completes: point-in-time
+    recovery across it is impossible until then. Three signs, each enough:
+      - pgBackRest's own drop warning in its archive-push log (`dropped`), the case of a Garage outage: pushes fail,
+        info fails, the queue is dropped, and the repository catches up within seconds once Garage is back;
+      - PostgreSQL's last archived segment advanced while `pgbackrest info` could not read the repository
+        (`previous_wal`, the segment of the last run): an advance is reported only for pushed or dropped segments;
+      - the repository's newest segment behind PostgreSQL's last archived one (segments_behind).
+    Kept in a small file next to the metrics."""
     try:
         with open(path) as handle:
             gap = json.load(handle)
     except (OSError, ValueError):
         gap = None
     behind = segments_behind(info, archiver)
-    if behind and gap is None:
-        gap = {"detected": int(now), "segment": archiver.get("last_wal")}
-    if gap is not None and info is not None:
+    reasons = []
+    if dropped:
+        reasons.append("dropped")
+    if info is None and archiver is not None and previous_wal:
+        size = archiver.get("segment_size")
+        before, after = segment_number(previous_wal, size), segment_number(archiver.get("last_wal"), size)
+        if before is not None and after is not None and after > before:
+            reasons.append("advanced-unreadable")
+    if behind:
+        reasons.append("behind")
+    if reasons:
+        segment = dropped[0] if dropped else (archiver or {}).get("last_wal", "")
+        gap = gap or {"detected": int(now), "segment": segment, "dropped": 0, "reasons": []}
+        gap["last"] = int(now)
+        gap["dropped"] = gap.get("dropped", 0) + len(dropped)
+        gap["reasons"] = sorted(set(gap.get("reasons", [])) | set(reasons))
+    elif gap is not None and info is not None:
         backups = [b for stanza in info for b in stanza.get("backup") or [] if not b.get("error")]
-        if not behind and any(int(b["timestamp"]["start"]) > gap["detected"] for b in backups):
+        if any(int(b["timestamp"]["start"]) > gap.get("last", gap["detected"]) for b in backups):
             gap = None
     if gap is None:
         if os.path.exists(path):
             os.remove(path)
     else:
-        with open(path, "w") as handle:
-            json.dump(gap, handle)
+        write_json(path, gap)
     return gap
 
 
@@ -356,10 +393,89 @@ def read_archiver(runner=run):
         return None
     row = psql("SELECT coalesce(extract(epoch FROM last_archived_time)::bigint, 0), "
                "coalesce(extract(epoch FROM last_failed_time)::bigint, 0), failed_count, coalesce(last_archived_wal, ''), "
-               "(SELECT setting FROM pg_settings WHERE name = 'wal_segment_size') FROM pg_stat_archiver", runner=runner)
-    archived, failed, count, last_wal, segment_size = row.split("|")
+               "(SELECT setting FROM pg_settings WHERE name = 'wal_segment_size'), current_setting('data_directory') "
+               "FROM pg_stat_archiver", runner=runner)
+    archived, failed, count, last_wal, segment_size, data_directory = row.split("|")
     return {"archived": int(archived), "failed": int(failed), "failed_count": int(count), "last_wal": last_wal,
-            "segment_size": int(segment_size)}
+            "segment_size": int(segment_size), "data_directory": data_directory}
+
+
+def ready_bytes(archiver, listdir=os.listdir):
+    """The archive queue as pgBackRest measures it before dropping: the .ready files in pg_wal/archive_status times
+    the segment size (push.c archivePushDrop). None when the directory cannot be read."""
+    try:
+        names = listdir(os.path.join(archiver["data_directory"], "pg_wal", "archive_status"))
+    except OSError:
+        return None
+    return sum(1 for name in names if name.endswith(".ready")) * archiver["segment_size"]
+
+
+# pgBackRest 2.60.1, src/command/archive/push/push.c archivePushDropWarning, logged with LOG_WARN by the asynchronous
+# process (<stanza>-archive-push-async.log) and again by archive_command's process from the .ok file
+# (<stanza>-archive-push.log): "<date> <time>.<ms> P00   WARN: dropped WAL file '<segment>' because archive queue
+# exceeded <size>".
+DROP_LINE = re.compile(r" WARN: dropped WAL file '([0-9A-F]{24})' because archive queue exceeded ")
+
+
+def read_from(path, offset):
+    """Complete lines of a file from a byte offset, and the offset after the last complete line."""
+    with open(path, "rb") as handle:
+        handle.seek(offset)
+        data = handle.read()
+    end = data.rfind(b"\n") + 1
+    return data[:end].decode("utf-8", "replace").splitlines(), offset + end
+
+
+def new_log_lines(path, positions):
+    """The lines a log gained since the last run, each once. A log seen for the first time is read from its end (what
+    happened before the metrics existed is not counted); a rotated log (another inode) is read to its end under its
+    rotated name first, a truncated one from the start."""
+    key = os.path.basename(path)
+    try:
+        current = os.stat(path)
+    except FileNotFoundError:
+        positions.pop(key, None)
+        return []
+    seen = positions.get(key)
+    lines, start = [], current.st_size
+    if seen is not None:
+        start = seen["offset"]
+        if seen["inode"] != current.st_ino:
+            start = 0
+            rotated = path + ".1"
+            try:
+                if os.stat(rotated).st_ino == seen["inode"]:
+                    lines += read_from(rotated, seen["offset"])[0]
+            except FileNotFoundError:
+                pass
+        elif current.st_size < start:
+            start = 0
+    found, end = read_from(path, start)
+    positions[key] = {"inode": current.st_ino, "offset": end}
+    return lines + found
+
+
+def dropped_wal(log_directory, stanza, position_path):
+    """Segments pgBackRest dropped since the last run, from its archive-push logs on this member (both carry the same
+    warning: counted once). The positions are kept in a small file next to the metrics."""
+    try:
+        with open(position_path) as handle:
+            positions = json.load(handle)
+    except (OSError, ValueError):
+        positions = {}
+    names = set()
+    for log in (f"{stanza}-archive-push-async.log", f"{stanza}-archive-push.log"):
+        for line in new_log_lines(os.path.join(log_directory, log), positions):
+            if match := DROP_LINE.search(line):
+                names.add(match.group(1))
+    write_json(position_path, positions)
+    return sorted(names)
+
+
+def write_json(path, value):
+    with tempfile.NamedTemporaryFile("w", dir=os.path.dirname(path) or ".", prefix=".state-", delete=False) as handle:
+        json.dump(value, handle)
+    os.replace(handle.name, path)
 
 
 def metrics(config, runner=run, now=None):
@@ -372,7 +488,26 @@ def metrics(config, runner=run, now=None):
     info, result = read_info(config, runner)
     now = now if now is not None else time.time()
     directory = config["metrics_directory"]
-    gap = update_gap(os.path.join(directory, "wal-gap.json"), info, archiver, now) if archiver is not None else None
+    if archiver is not None:
+        archiver["ready_bytes"], archiver["queue_max"] = ready_bytes(archiver), config["queue_max"]
+    # The drop warnings are read on every member: a demoted primary's log still holds the drops of its last hours.
+    try:
+        dropped = dropped_wal(config["log_directory"], config["stanza"], os.path.join(directory, "archive-push-log.json"))
+    except OSError as error:
+        print(f"pgbackrest-run: the archive-push logs could not be read: {error}")
+        dropped = []
+    state_path = os.path.join(directory, "archiver.json")
+    try:
+        with open(state_path) as handle:
+            previous_wal = json.load(handle).get("last_wal")
+    except (OSError, ValueError):
+        previous_wal = None
+    gap = update_gap(os.path.join(directory, "wal-gap.json"), info, archiver, now, dropped, previous_wal)
+    if archiver is not None:
+        write_json(state_path, {"last_wal": archiver["last_wal"]})
+    if dropped:
+        print(f"pgbackrest-run: pgBackRest dropped {len(dropped)} WAL segment(s), {dropped[0]} to {dropped[-1]}: "
+              "no point-in-time recovery across them until the next backup")
     text = render_metrics(info, archiver, now, gap)
     with tempfile.NamedTemporaryFile("w", dir=directory, prefix=".pgbackrest-", suffix=".tmp", delete=False) as handle:
         handle.write(text)

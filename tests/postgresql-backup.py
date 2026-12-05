@@ -209,6 +209,7 @@ class FakeCommands:
         self.archive_command = "pgbackrest --stanza=doku-pg archive-push %p"
         self.last_wal = "000000010000000A000000F0"
         self.archived_at = 1766000000  # last_archived_time the drill's coverage check reads
+        self.failed_count, self.data_directory = 3, "/nonexistent-data"
 
     def select_marker(self, sql):
         """The drill's marker query against the rows in self.markers."""
@@ -243,7 +244,7 @@ class FakeCommands:
             elif "archive_timeout" in sql:
                 out = f"{self.archived_at}|{self.last_wal}|900|16777216"
             elif "pg_stat_archiver" in sql:
-                out = f"1765000000|1764990000|3|{self.last_wal}|16777216"
+                out = f"1765000000|1764990000|{self.failed_count}|{self.last_wal}|16777216|{self.data_directory}"
         elif argv[0] == "pgbackrest" and argv[-1] == "backup":
             rc = self.backup_rc
         elif argv[0] == "pgbackrest" and argv[-1] == "info":
@@ -409,8 +410,9 @@ def test_script():
     # Metrics: the newest good backup of each type; a backup with errors does not count.
     archiver = run_module.read_archiver(FakeCommands())
     assert archiver == {"archived": 1765000000, "failed": 1764990000, "failed_count": 3, "last_wal": "000000010000000A000000F0",
-                        "segment_size": 16777216}, archiver
-    text = run_module.render_metrics(INFO, archiver, 1765090000, {"detected": 1765080000})
+                        "segment_size": 16777216, "data_directory": "/nonexistent-data"}, archiver
+    text = run_module.render_metrics(INFO, {**archiver, "ready_bytes": 0, "queue_max": 4 * 1024 ** 3}, 1765090000,
+                                       {"detected": 1765080000, "dropped": 3})
     assert "pgbackrest_archive_repository_behind_segments 0" in text and "pgbackrest_archive_gap_timestamp_seconds 1765080000" in text
     assert 'pgbackrest_backup_last_completed_timestamp_seconds{stanza="doku-pg",type="diff"} 1765087000' in text
     assert 'pgbackrest_backup_last_completed_timestamp_seconds{stanza="doku-pg",type="full"} 1765000600' in text
@@ -422,6 +424,7 @@ def test_script():
     assert "pgbackrest_info_success 0" in standby_text and "pgbackrest_archive_" not in standby_text
     assert run_module.read_archiver(FakeCommands(recovery="t")) is None
     test_dropped_wal(archiver)
+    test_garage_outage()
     # No archiver series unless archiving is in effect: switch set but not yet restarted (mode off), "retiring"
     # (/bin/true, mode still on until the restart), a rollback to "off" (mode off, or on with an empty command).
     for mode, command in (("off", "pgbackrest --stanza=doku-pg archive-push %p"), ("on", "/bin/true"), ("off", "(disabled)"),
@@ -469,12 +472,119 @@ def test_dropped_wal(archiver):
         fake = FakeCommands(info=INFO)
         fake.last_wal = "000000010000000B00000010"
         with redirect_stdout(io.StringIO()):
-            assert run_module.metrics({"stanza": "doku-pg", "metrics_directory": directory}, runner=fake, now=1765130000) == 0
+            assert run_module.metrics({**run_module.settings({"LOG_DIRECTORY": directory}), "metrics_directory": directory}, runner=fake, now=1765130000) == 0
         order = [c[-1] for c in fake.calls]
         assert order.index("info") > max(i for i, c in enumerate(order) if "pg_stat_archiver" in c)
         prom = (Path(directory) / "pgbackrest.prom").read_text()
         assert "pgbackrest_archive_repository_behind_segments 32" in prom
         assert "pgbackrest_archive_gap_timestamp_seconds 1765130000" in prom
+
+
+def test_garage_outage():
+    """The main drop case, end to end through the metrics run: Garage unreachable, pushes fail and so does info, the
+    ready queue grows (warned at 75 %), pgBackRest drops it (its warning in both archive-push logs), Garage comes back
+    and the repository catches up within seconds. The gap stays reported until a backup that started after the drop."""
+    segment = 16777216
+    with tempfile.TemporaryDirectory() as directory:
+        base = Path(directory)
+        metrics_dir, logs, data = base / "metrics", base / "log", base / "data"
+        for path in (metrics_dir, logs, data / "pg_wal" / "archive_status"):
+            path.mkdir(parents=True)
+        config = {**run_module.settings({"LOG_DIRECTORY": str(logs), "ARCHIVE_PUSH_QUEUE_MAX": "4GiB"}),
+                  "metrics_directory": str(metrics_dir)}
+        assert config["queue_max"] == 4 * 1024 ** 3 and run_module.size_bytes("512MB") == 512 * 1024 ** 2
+        async_log, sync_log = logs / "doku-pg-archive-push-async.log", logs / "doku-pg-archive-push.log"
+        old_drop = "2026-12-01 03:00:00.001 P00   WARN: dropped WAL file '000000010000000A00000001' because archive queue exceeded 4GB\n"
+        async_log.write_text(old_drop)  # before the metrics existed: not counted
+        sync_log.write_text("2026-12-05 04:00:00.000 P00   INFO: pushed WAL file '000000010000000A000000F0' to the archive asynchronously\n")
+        fake = FakeCommands(info=INFO)
+        fake.data_directory = str(data)
+
+        def run(now):
+            with redirect_stdout(io.StringIO()) as out:
+                code = run_module.metrics(config, runner=fake, now=now)
+            return code, (metrics_dir / "pgbackrest.prom").read_text(), out.getvalue()
+
+        def ready(count):
+            status = data / "pg_wal" / "archive_status"
+            for item in status.iterdir():
+                item.unlink()
+            for index in range(count):
+                (status / f"000000010000000B{index:08X}.ready").touch()
+                (status / f"000000010000000A{index:08X}.done").touch()
+
+        def drops(log, first, count):
+            with open(log, "a") as handle:
+                for index in range(first, first + count):
+                    handle.write(f"2026-12-05 10:{index % 60:02d}:00.000 P00   WARN: dropped WAL file "
+                                 f"'000000010000000B{index:08X}' because archive queue exceeded 4GB\n")
+
+        # 1. Healthy: nothing in the queue, no gap.
+        code, prom, _ = run(1765100000)
+        assert code == 0 and "pgbackrest_archive_ready_bytes 0" in prom and "gap" not in prom
+        assert f"pgbackrest_archive_push_queue_max_bytes {4 * 1024 ** 3}" in prom
+        # 2. Garage unreachable: pushes fail (failed_count grows), info fails, the queue grows to 200 segments (78 %).
+        fake.info, fake.failed_count = None, 40
+        ready(200)
+        code, prom, out = run(1765103600)
+        assert code == 1 and "pgbackrest info FAILED" in out
+        assert f"pgbackrest_archive_ready_bytes {200 * segment}" in prom and "gap" not in prom
+        # 3. Past 4 GiB: pgBackRest drops the queue, reports it archived (last_archived_wal jumps), logs the warning in
+        #    both logs (the same segments: counted once), info still fails.
+        drops(async_log, 0, 257)
+        drops(sync_log, 0, 257)
+        ready(0)
+        fake.last_wal = "000000010000000B00000100"
+        code, prom, out = run(1765107200)
+        gap = json.loads((metrics_dir / "wal-gap.json").read_text())
+        assert gap["detected"] == 1765107200 and gap["dropped"] == 257 and gap["reasons"] == ["advanced-unreadable", "dropped"]
+        assert "pgbackrest_archive_gap_timestamp_seconds 1765107200" in prom and "pgbackrest_archive_dropped_segments 257" in prom
+        assert "dropped 257 WAL segment(s), 000000010000000B00000000 to 000000010000000B00000100" in out
+        # 4. Garage back: the repository caught up within seconds (not behind), no new drop line, the async log
+        #    rotated meanwhile: the gap is still reported; the old lines are not counted again.
+        fake.info = [{**INFO[0], "archive": [{**INFO[0]["archive"][0], "max": "000000010000000B00000101"}]}]
+        fake.last_wal = "000000010000000B00000101"
+        async_log.rename(logs / "doku-pg-archive-push-async.log.1")
+        async_log.write_text("2026-12-05 11:00:00.000 P00   INFO: archive-push command end: completed successfully\n")
+        code, prom, _ = run(1765110800)
+        assert code == 0 and "pgbackrest_archive_repository_behind_segments 0" in prom
+        assert "pgbackrest_archive_gap_timestamp_seconds 1765107200" in prom and "pgbackrest_archive_dropped_segments 257" in prom
+        # A drop written to the rotated file after the last run is still read, once.
+        drops(logs / "doku-pg-archive-push-async.log.1", 300, 1)
+        async_log.rename(logs / "doku-pg-archive-push-async.log.2")  # rotated again: an unknown inode, from the start
+        (logs / "doku-pg-archive-push-async.log.1").rename(logs / "doku-pg-archive-push-async.log.3")
+        async_log.write_text("")
+        code, prom, _ = run(1765112000)
+        assert "pgbackrest_archive_dropped_segments 257" in prom, "a log rotated twice loses its tail: documented"
+        # A truncated log (copytruncate) is read from its start.
+        sync_log.write_text("")
+        drops(sync_log, 400, 2)
+        code, prom, _ = run(1765113000)
+        assert "pgbackrest_archive_dropped_segments 259" in prom
+        gap = json.loads((metrics_dir / "wal-gap.json").read_text())
+        assert gap["detected"] == 1765107200 and gap["last"] == 1765113000
+        # 5. The backup taken before the last drop does not clear it; one that started after it does.
+        fake.info = [{**fake.info[0], "backup": INFO[0]["backup"] + [
+            {"label": "F1", "type": "full", "timestamp": {"start": 1765112500, "stop": 1765113500}, "info": {}}]}]
+        code, prom, _ = run(1765114000)
+        assert "pgbackrest_archive_gap_timestamp_seconds" in prom
+        fake.info[0]["backup"].append({"label": "F2", "type": "full", "timestamp": {"start": 1765113100, "stop": 1765114100}, "info": {}})
+        code, prom, _ = run(1765115000)
+        assert "gap" not in prom and not (metrics_dir / "wal-gap.json").exists()
+
+        # (b) alone: the archived segment advanced while info could not read the repository, no log line (a log
+        # unreadable or elsewhere): a gap all the same; no advance, no gap.
+        fake.info = None
+        code, prom, _ = run(1765116000)
+        assert "gap" not in prom
+        fake.last_wal = "000000010000000B00000110"
+        code, prom, _ = run(1765117000)
+        assert json.loads((metrics_dir / "wal-gap.json").read_text())["reasons"] == ["advanced-unreadable"]
+
+    # The warning text is the one pgBackRest 2.60.1 writes (push.c archivePushDropWarning, recorded in the reference).
+    assert run_module.DROP_LINE.search(old_drop) and "because archive queue exceeded" in run_module.DROP_LINE.pattern
+    reference = (ROOT / "docs/reference/external/pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro.md").read_text()
+    assert "dropped WAL file '%s' because archive queue exceeded %s" in reference
 
 
 def test_drill_expect():
@@ -576,7 +686,8 @@ def test_alerts(metrics_text):
     rules = {r["alert"]: r for g in load_yaml("services/observability/alerts.yml")["groups"] if g["name"] == "postgresql-backups" for r in g["rules"]}
     assert set(rules) == {"PostgreSQLBackupTooOld", "PostgreSQLBackupNeverCompleted", "PostgreSQLBackupRepositoryUnreadable",
                           "PostgreSQLWALArchiveFailing", "PostgreSQLWALArchiveStale", "PostgreSQLBackupUnobserved",
-                          "PostgreSQLWALDropped", "PostgreSQLWALArchiveRetrying", "PostgreSQLBackupChecksumErrors"}, sorted(rules)
+                          "PostgreSQLWALDropped", "PostgreSQLWALArchiveRetrying", "PostgreSQLBackupChecksumErrors",
+                          "PostgreSQLWALArchiveQueueFilling"}, sorted(rules)
     assert rules["PostgreSQLBackupChecksumErrors"]["labels"]["severity"] == "critical"
     # Unobserved only for a reporter that existed: seen in seven days and missing for an hour (no absent(): it would
     # fire from the moment the rules are deployed until the first metrics exist), or a file no longer rewritten.

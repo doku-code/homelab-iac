@@ -137,7 +137,8 @@ newest value of the three members (a failover changes nothing):
 | `PostgreSQLBackupRepositoryUnreadable` | no member can read the repository for an hour (Garage, key, passphrase) |
 | `PostgreSQLWALArchiveFailing` (critical) | the primary's last archive attempt failed, for 15 minutes |
 | `PostgreSQLWALArchiveStale` | nothing archived for two hours |
-| `PostgreSQLWALDropped` (critical) | the repository's newest segment lags behind what PostgreSQL counts as archived, or such a gap was seen and no backup has started since (see below) |
+| `PostgreSQLWALDropped` (critical) | pgBackRest logged a drop, the archived segment advanced while the repository was unreadable, or the repository lags behind what PostgreSQL counts as archived; held until a backup that started after the last drop (see below) |
+| `PostgreSQLWALArchiveQueueFilling` | WAL waiting to be archived reached 75 % of `archive-push-queue-max` (3 GiB of 4): act before pgBackRest drops it |
 | `PostgreSQLWALArchiveRetrying` | any failed archive attempt in six hours, even one that later succeeded |
 | `PostgreSQLBackupUnobserved` | members that reported in the last seven days stopped for an hour, or the file is no longer rewritten (timer, Alloy, the textfile collector); silent before the first report |
 
@@ -152,18 +153,42 @@ The archive queue is bounded on purpose (`archive-push-queue-max` 4 GiB): the sh
 before the point-in-time chain. Past the bound pgBackRest **tells PostgreSQL the WAL was archived and drops it**, the
 whole queue at once in asynchronous mode, with only a warning in the PostgreSQL log, which Alloy does not ship
 ([reference](../reference/external/pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro.md)). PostgreSQL's
-archiver then looks healthy and `PostgreSQLWALArchiveFailing` resolves exactly when the chain breaks. So the metrics
-script compares, on the primary, `pg_stat_archiver.last_archived_wal` (read first) with the repository's newest segment
-(`info`'s `archive[].max`, read second; `archive-push` reports success only once the segment is stored): a positive
-difference is dropped WAL. It records the moment in `wal-gap.json` beside the metrics and keeps
-`pgbackrest_archive_gap_timestamp_seconds` until a backup that started after it completes, because the repository
-catches up again once the queue drains while the gap stays.
+archiver then looks healthy and `PostgreSQLWALArchiveFailing` resolves exactly when the chain breaks. The usual cause is
+Garage unreachable: pushes fail, `pgbackrest info` fails too, the queue is dropped, and once Garage is back the repository
+catches up within seconds. So the metrics script (every member, every few minutes) watches on the member, not through
+the repository:
+
+1. **pgBackRest's own warning.** It reads what `/var/log/pgbackrest/doku-pg-archive-push-async.log` and
+   `doku-pg-archive-push.log` gained since its last run for `dropped WAL file '<segment>' because archive queue exceeded
+   <size>` (the text of pgBackRest 2.60.1's source; both logs carry it, a segment counts once). Its read position is in
+   `archive-push-log.json` beside the metrics: a line is counted once, a rotated log is read to its end under its `.1`
+   name, a truncated one from the start; a log seen for the first time is read from its end. A log rotated twice
+   between two runs loses its tail (rotation is daily or weekly, the run every few minutes).
+2. **An advance it cannot see in the repository.** `pg_stat_archiver.last_archived_wal` moved since the last run
+   (`archiver.json`) while `info` could not read the repository: PostgreSQL counts segments as archived that cannot
+   have reached it, so they were dropped. Rarely, a repository unreadable only for `info` while pushes work gives the
+   same sign: a gap reported for nothing, cleared by the next backup.
+3. **The repository behind.** `pg_stat_archiver.last_archived_wal` (read first) ahead of `info`'s `archive[].max`
+   (read second), for the case where `info` works.
+
+Any of them records the gap in `wal-gap.json` beside the metrics, with the number of segments the log named; the
+member keeps `pgbackrest_archive_gap_timestamp_seconds` and `pgbackrest_archive_dropped_segments` until a backup that
+started after the last drop completes.
+
+**Before the drop.** `pgbackrest_archive_ready_bytes` is the queue as pgBackRest measures it (the `.ready` files in
+`pg_wal/archive_status` times the segment size); `PostgreSQLWALArchiveQueueFilling` warns at 75 % of
+`archive-push-queue-max`. Then: repair what stops the pushes (Garage's reachability: the edge pair, Garage itself, the
+key, the quota; `/var/log/pgbackrest/doku-pg-archive-push-async.log` says which). If it will last longer than the
+remaining quarter of the queue (at the cluster's WAL rate, `pgbackrest_archive_ready_bytes`' slope in Grafana), switch
+archiving to `"retiring"` (`/bin/true`, no restart: [rollback](#rollback)) so that nothing more queues and the drop never
+happens; the point-in-time chain then has a gap that the next full backup after `"pgbackrest"` returns closes.
 
 When `PostgreSQLWALDropped` fires: repair the cause (Garage, the edge pair, the key, the quota: `PostgreSQLWALArchiveRetrying`
 and `/var/log/pgbackrest/doku-pg-archive-push-async.log` on the primary say which), then **take a full backup at once**
 (`make postgresql-backup-now POSTGRESQL_BACKUP_NOW_APPROVED=yes POSTGRESQL_BACKUP_TYPE=full`). Until it completes,
 recovery is possible to the end of an existing backup, not to a point between them past the gap. The record is on the
-member that was primary when it was seen; after a failover the new primary starts without it.
+member that was primary when it was seen, and stays there after a failover: every member reads its own logs and clears
+its record only after such a backup.
 
 ### A full bucket
 
@@ -278,7 +303,8 @@ A whole new cluster takes step 2 once more after step 3, so that the primary cre
   repository are the defences.
 - **Garage down** stops backups and WAL archiving; PostgreSQL keeps running. WAL waits in `pg_wal` up to 4 GiB, then
   is dropped (the point-in-time chain has a gap until the next backup); `PostgreSQLWALArchiveFailing` fires within
-  15 minutes, `PostgreSQLWALDropped` when the drop happens ("Dropped WAL" above).
+  15 minutes, `PostgreSQLWALArchiveQueueFilling` at 3 GiB, `PostgreSQLWALDropped` at the first metrics run after the
+  drop, from pgBackRest's warning in its log ("Dropped WAL" above).
 - **An unplanned failover leaves a gap.** Only the primary archives (`archive_mode=on`). A standby promoted by Patroni
   archives what it writes from then on, never the WAL it received by streaming (PostgreSQL 18, section 26.2.9: it "will
   not archive any WAL or timeline history files that it did not generate itself"). Segments the old primary had not
@@ -302,7 +328,7 @@ first live run confirms it or corrects this guide and the reference:
 |---|---|---|
 | Patroni's `/cluster` fields | 4.0.7: `members[]` with `name`, `role`, `state`, `lag`, `pending_restart`; `pause`; no `scope` (the playbook uses `patroni_scope`) | step 9's check play |
 | `stanza-create`'s text, and `archive_mode` | "already exists on repo1 and is valid" on a rerun; `archive_mode` not checked by `stanza-create` | step 5, and any later `make postgresql-backup-configure` |
-| The queue-max drop | past 4 GiB: WAL reported archived to PostgreSQL and dropped, an `.ok` file, a warning in the PostgreSQL log | only if Garage is down that long ("Dropped WAL") |
+| The queue-max drop | past 4 GiB: WAL reported archived to PostgreSQL and dropped, an `.ok` file, the warning `… P00   WARN: dropped WAL file '<segment>' because archive queue exceeded 4GB` in both archive-push logs and the PostgreSQL log | only if Garage is down that long ("Dropped WAL"); meanwhile how `/var/log/pgbackrest/*.log` is rotated on a member (`ls /etc/logrotate.d/`: renamed to `.1` or truncated, both handled) |
 | The set a point-in-time restore selects | the newest backup stopped before the target, an `error` one included (so the drill passes `--set`) | step 12 |
 | Secure options redacted | `repo1-cipher-pass` and the S3 keys appear as `<redacted>` in the command-begin log line; error messages not checked | the output of steps 5 and 11 |
 | Alloy 1.22's textfile block | `prometheus.exporter.unix` with `set_collectors` including `textfile` and `textfile { directory = … }` | step 6, on one member first |
