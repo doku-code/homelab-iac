@@ -178,8 +178,9 @@ def blueprints():
         assert attrs["signing_key"].name == "Find", "tokens are signed with a key pair, which every client can verify"
         assert attrs["grant_types"] == ["authorization_code", "refresh_token"], "no grant is allowed unless listed (2026.5+)"
         assert attrs["redirect_uris"], slug
-        # Proxmox sends the browser's own address without a path: its four names and its four node addresses.
-        allowed = {"proxmox": r"https://(pve-(management|core|infra|lab)\.doku-lab\.net|192\.168\.0\.1[0126]:8006)",
+        # Proxmox sends the browser's own address without a path: its five names and its five node addresses
+        # (pve-compute joined the cluster on 2026-11-24; the realm is cluster-wide, so its name must be allowed too).
+        allowed = {"proxmox": r"https://(pve-(management|core|infra|lab|compute)\.doku-lab\.net|192\.168\.0\.1[01246]:8006)",
                    "pbs": r"https://(pbs\.doku-lab\.net|192\.168\.0\.15:8007)"}.get(
             slug, rf"https://{slug}\.doku-lab\.net/[\w/.-]*")
         # The wiki generates the identifier in its callback address: one anchored pattern, this host and path only.
