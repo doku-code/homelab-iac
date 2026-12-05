@@ -339,6 +339,13 @@ groups:
         for: 36h
         labels: {severity: warning}
         annotations: {summary: "The PostgreSQL backup repository in Garage is readable and holds no backup"}
+      # A backup that found invalid page checksums completes with exit 0 and is flagged in the repository: the data on
+      # the primary is damaged. It stays until expired with its full backup.
+      - alert: PostgreSQLBackupChecksumErrors
+        expr: 'max(pgbackrest_backup_error_count{job="node"}) > 0'
+        for: 5m
+        labels: {severity: critical}
+        annotations: {summary: "{{ $value }} PostgreSQL backup(s) in Garage found invalid page checksums: data on the primary of doku-pg is damaged (pgbackrest info --set=<label>)"}
       - alert: PostgreSQLBackupRepositoryUnreadable
         expr: 'max(pgbackrest_info_success{job="node"}) == 0'
         for: 1h

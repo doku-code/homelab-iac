@@ -296,9 +296,25 @@ def test_script():
             assert run_module.backup("auto", config, runner=fake, opener=primary, today=today) == 0
         sql = [c[-1] for c in fake.calls if c[0] == "psql"]
         assert sql[0] == "SHOW archive_mode" and "CREATE DATABASE backup_marker" in sql and "REVOKE ALL ON DATABASE backup_marker FROM PUBLIC" in sql
-        assert fake.calls[-1] == ["pgbackrest", "--stanza=doku-pg", f"--type={kind}", "--annotation=marker=42", "backup"]
+        assert ["pgbackrest", "--stanza=doku-pg", f"--type={kind}", "--annotation=marker=42", "backup"] in fake.calls
+        assert fake.calls[-1][-1] == "info", "the finished backup is checked for page checksum errors"
         assert re.search(r"pgbackrest-run: backup succeeded \(type %s, marker 42, \d+ s\)" % kind, out.getvalue())
     assert run_module.backup_type("full", monday, 7) == "full"
+
+    # A backup that found invalid page checksums exits 0 in pgBackRest: the run reports it as a failure, not a success.
+    fake = FakeCommands(info=INFO)  # the newest backup in INFO is flagged error: true
+    out = io.StringIO()
+    try:
+        with redirect_stdout(out):
+            run_module.backup("auto", config, runner=fake, opener=primary, today=monday)
+        raise AssertionError("a backup with checksum errors must fail")
+    except run_module.Failure as error:
+        assert "20261208-041500F_20261208-041500D completed with invalid page checksums" in str(error), error
+        assert "succeeded" not in out.getvalue()
+    clean = [{**INFO[0], "backup": INFO[0]["backup"][:2]}]
+    with redirect_stdout(io.StringIO()) as out:
+        assert run_module.backup("auto", config, runner=FakeCommands(info=clean), opener=primary, today=monday) == 0
+    assert "backup succeeded" in out.getvalue()
 
     # Without archiving there is no backup: a failure before anything is written.
     fake = FakeCommands(archive_mode="off")
@@ -350,6 +366,7 @@ def test_script():
     assert "pgbackrest_archive_repository_behind_segments 0" in text and "pgbackrest_archive_gap_timestamp_seconds 1765080000" in text
     assert 'pgbackrest_backup_last_completed_timestamp_seconds{stanza="doku-pg",type="diff"} 1765087000' in text
     assert 'pgbackrest_backup_last_completed_timestamp_seconds{stanza="doku-pg",type="full"} 1765000600' in text
+    assert 'pgbackrest_backup_error_count{stanza="doku-pg"} 1' in text
     assert 'pgbackrest_backup_count{stanza="doku-pg"} 2' in text and 'pgbackrest_stanza_status_code{stanza="doku-pg"} 0' in text
     assert "pgbackrest_archive_last_archived_timestamp_seconds 1765000000" in text and "pgbackrest_archive_failed_count 3" in text
     # A standby reports the repository but no archiver; an unreadable repository is info_success 0.
@@ -511,7 +528,8 @@ def test_alerts(metrics_text):
     rules = {r["alert"]: r for g in load_yaml("services/observability/alerts.yml")["groups"] if g["name"] == "postgresql-backups" for r in g["rules"]}
     assert set(rules) == {"PostgreSQLBackupTooOld", "PostgreSQLBackupNeverCompleted", "PostgreSQLBackupRepositoryUnreadable",
                           "PostgreSQLWALArchiveFailing", "PostgreSQLWALArchiveStale", "PostgreSQLBackupUnobserved",
-                          "PostgreSQLWALDropped", "PostgreSQLWALArchiveRetrying"}, sorted(rules)
+                          "PostgreSQLWALDropped", "PostgreSQLWALArchiveRetrying", "PostgreSQLBackupChecksumErrors"}, sorted(rules)
+    assert rules["PostgreSQLBackupChecksumErrors"]["labels"]["severity"] == "critical"
     assert rules["PostgreSQLWALDropped"]["labels"]["severity"] == "critical"
     dropped = rules["PostgreSQLWALDropped"]["expr"]
     assert "pgbackrest_archive_repository_behind_segments" in dropped and "pgbackrest_archive_gap_timestamp_seconds" in dropped

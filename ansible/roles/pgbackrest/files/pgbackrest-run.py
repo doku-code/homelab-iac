@@ -99,6 +99,14 @@ def backup(requested, config, runner=run, opener=urllib.request.urlopen, today=N
                     check=False)
     if result.returncode != 0:
         raise Failure(f"pgbackrest backup --type={kind} exited {result.returncode}: {result.stderr.strip()[-400:]}")
+    # pgBackRest completes a backup that found invalid page checksums and exits 0, flagging it error: true. That is
+    # damaged data on the primary, not a successful backup.
+    info, _ = read_info(config, runner)
+    backups = [b for stanza in info or [] for b in stanza.get("backup") or []]
+    newest = max(backups, key=lambda b: int(b["timestamp"]["stop"])) if backups else None
+    if newest is not None and newest.get("error"):
+        raise Failure(f"backup {newest['label']} completed with invalid page checksums in the database "
+                      "(pgbackrest info --set=<label> lists the files): the data on the primary is damaged")
     print(f"pgbackrest-run: backup succeeded (type {kind}, marker {marker}, {time.monotonic() - started:.0f} s)")
     return 0
 
@@ -200,6 +208,9 @@ def render_metrics(info, archiver, now, gap=None):
                [(labels, int((stanza.get("status") or {}).get("code", 99)))])
         good = [b for b in stanza.get("backup") or [] if not b.get("error")]
         metric("pgbackrest_backup_count", "gauge", "Backups in the repository.", [(labels, len(good))])
+        damaged = [b for b in stanza.get("backup") or [] if b.get("error")]
+        metric("pgbackrest_backup_error_count", "gauge",
+               "Backups in the repository that found invalid page checksums (not counted above).", [(labels, len(damaged))])
         last = {}
         for item in good:
             if item.get("type") in TYPES:

@@ -133,6 +133,7 @@ newest value of the three members (a failover changes nothing):
 |---|---|
 | `PostgreSQLBackupTooOld` | the newest backup ended more than 36 hours ago |
 | `PostgreSQLBackupNeverCompleted` | the repository is readable and has held no backup for 36 hours |
+| `PostgreSQLBackupChecksumErrors` (critical) | a backup in the repository found invalid page checksums: pgBackRest completes such a backup with exit 0, the run reports it as FAILED (damaged data on the primary) |
 | `PostgreSQLBackupRepositoryUnreadable` | no member can read the repository for an hour (Garage, key, passphrase) |
 | `PostgreSQLWALArchiveFailing` (critical) | the primary's last archive attempt failed, for 15 minutes |
 | `PostgreSQLWALArchiveStale` | nothing archived for two hours |
