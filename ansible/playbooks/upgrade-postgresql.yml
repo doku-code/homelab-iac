@@ -345,3 +345,13 @@
     - name: Show the version
       ansible.builtin.debug:
         msg: "{{ pg_version.stdout }}. The old data directories are still on every member; remove them once the applications are confirmed."
+
+    # The leader's play applied the role alone: a cluster-wide write that needs every member ("off", TASK-070) was
+    # skipped there and in each standby's turn. The upgrade procedure ends with a full make postgresql-configure.
+    - name: Say that the cluster-wide settings still need a full configure
+      ansible.builtin.debug:
+        msg: >-
+          The cluster-wide Patroni settings were not written during the upgrade (this play lacked
+          {{ patroni_cluster_write_missing | join(', ') }}). Finish with: scripts/secrets.py run /postgresql -- make
+          postgresql-configure POSTGRESQL_CONFIGURE_APPROVED=yes (all members, no --limit).
+      when: patroni_cluster_write_missing | default([]) | length > 0

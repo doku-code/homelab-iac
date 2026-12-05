@@ -41,6 +41,13 @@ is not an upgrade**: the data directory carries the version (`/var/lib/postgresq
 # 1. raise patroni_postgresql_version in the role, commit
 # 2. from the workstation:
 scripts/secrets.py run /postgresql -- make postgresql-upgrade POSTGRESQL_UPGRADE_FROM=<running version> POSTGRESQL_UPGRADE_APPROVED=yes
+# 3. always, once it ends: a full configure, all members, no --limit. The upgrade applies the role to the leader
+#    alone, then to one standby at a time; with WAL archiving "off" (TASK-070) the cluster-wide Patroni settings are
+#    written only by a run that reaches every member, so the upgrade's last play may say "The cluster-wide Patroni
+#    settings were not written during the upgrade".
+scripts/secrets.py run /postgresql -- make postgresql-configure POSTGRESQL_CONFIGURE_APPROVED=yes
+#    expected: "Apply the cluster-wide Patroni settings" ok or changed on the leader, no "were not applied" line,
+#    every member ok; then make postgresql-status shows three members, one leader, the new version.
 ```
 
 ```mermaid

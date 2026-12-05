@@ -131,6 +131,20 @@ def test_archive_switch():
     assert lacks("pg-01", "off") == {"pg-01": ["pg-02", "pg-03"]}, "--limit <leader> with off: skipped"
     assert lacks("pg-03", "pgbackrest") == {"pg-03": ["the leader pg-01"]}
     assert lacks("pg-03", "off") == {"pg-03": ["the leader pg-01", "pg-01", "pg-02"]}
+    # The upgrade applies the role to the leader alone, then one standby at a time: with "off" the write is skipped
+    # there, so its last play says so and the upgrade procedure ends with a full configure.
+    upgrade = load_yaml("ansible/playbooks/upgrade-postgresql.yml")
+    role_plays = [play for play in upgrade if any(r.get("role") == "patroni_postgresql" for r in play.get("roles", []))]
+    assert [play["hosts"] for play in role_plays] == ["pg_leader", "pg_standby"] and role_plays[1]["serial"] == 1
+    assert lacks("pg-01", "off") != {"pg-01": []}, "the leader's play alone cannot write off"
+    finish = upgrade[-1]["tasks"][-1]
+    assert upgrade[-1]["hosts"] == "pg_leader" and finish["name"] == "Say that the cluster-wide settings still need a full configure"
+    assert finish["when"] == "patroni_cluster_write_missing | default([]) | length > 0"
+    assert "make postgresql-configure POSTGRESQL_CONFIGURE_APPROVED=yes" in " ".join(finish["ansible.builtin.debug"]["msg"].split())
+    procedure = (ROOT / "docs/guides/postgresql-major-version-upgrade-how-the-shared-cluster-move.md").read_text()
+    steps = procedure.split("## The upgrade", 1)[1].split("```", 2)[1]
+    assert steps.index("make postgresql-upgrade") < steps.index("# 3.") < steps.index("make postgresql-configure POSTGRESQL_CONFIGURE_APPROVED=yes")
+    assert "expected:" in steps.split("# 3.", 1)[1]
     # Every play that applies the Patroni role reads the switch; one that did not would drop the archive parameters.
     for playbook in ("configure-postgresql.yml", "upgrade-postgresql.yml"):
         for play in load_yaml(f"ansible/playbooks/{playbook}"):
