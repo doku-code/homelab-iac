@@ -235,6 +235,10 @@ jobs:
       - name: Validate OpenTofu root terraform/stacks/observability and its playbook offline
         run: make observability-vm-check
 
+      # Offline only: fakes for pvesm, pvesh, ssh and proxmox-backup-client; no helm, no harness, no listener.
+      - name: Test Proxmox Backup Server's role, declaration, scripts, retention, capacity model and backup alerts offline
+        run: .venv/bin/python tests/pbs.py
+
       # Offline only: mocked provider, rendered templates, blueprints; synthetic values
       - name: Validate OpenTofu root terraform/stacks/authentik, the single sign-on role, blueprints, client wiring and Make guards offline
         run: make authentik-check

@@ -23,9 +23,13 @@ acls:
 {% for person in pbs_admins %}
   - {path: /, role: Admin, auth_id: "{{ person }}"}
 {% endfor %}
-# Retention per client namespace (max-depth 0: the restore test's namespace below it keeps only its last backup).
+# Retention per client namespace (max-depth 0: the namespaces below it have their own: the restore test's keeps only its
+# last backup, those of pbs_namespace_prune their own retention).
 prune_jobs:
 {% for client in pbs_clients %}
   - {{ {'id': pbs_datastore ~ '-' ~ client.name, 'store': pbs_datastore, 'ns': client.namespace, 'max-depth': 0} | combine(pbs_prune) | to_json }}
 {% endfor %}
   - {id: "{{ pbs_datastore }}-restore-test", store: "{{ pbs_datastore }}", ns: "{{ pbs_restore_test_namespace }}", schedule: "{{ pbs_prune.schedule }}", keep-last: 1}
+{% for entry in pbs_namespace_prune %}
+  - {{ {'id': pbs_datastore ~ '-' ~ entry.id, 'store': pbs_datastore, 'ns': entry.namespace, 'max-depth': 0, 'schedule': pbs_prune.schedule} | combine(entry.prune) | to_json }}
+{% endfor %}

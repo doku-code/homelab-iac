@@ -3,6 +3,13 @@
 
   make pbs-capacity            (with the automation token of store path /pve-management, read from PROXMOX_VE_ENDPOINT and PROXMOX_VE_API_TOKEN)
   make pbs-capacity PBS_CAPACITY_SSH=192.168.0.10   (the same read as root: pvesh get, nothing else)
+  make pbs-capacity PBS_CAPACITY_JSON=.local/pbs/capacity.json PBS_CAPACITY_ARGS="--prune keep-daily=7,keep-weekly=2"
+                               (a what-if on a saved --json measurement: nothing is read from the cluster)
+
+--json prints the result per node and per job (guests, allocated, used, retention, snapshots, stored size per rate):
+no figure per guest, only the VMIDs whose use is unknown. --from-json recomputes it with the current declaration's
+jobs, the role's retention and any --prune, without reading the cluster. --prune keep-last=N,keep-daily=N,… sets a
+what-if retention for every job; <job id>:keep-… for one job (repeatable).
 
 Reads the guests from /cluster/resources (type vm) and each listed guest's configuration
 (/nodes/<node>/<qemu|lxc>/<vmid>/config: VM.Audit, which the automation token holds on /vms), joins them with
@@ -26,11 +33,12 @@ Then a first-backup estimate and the retention arithmetic against the datastore'
 Model, printed with the result so the numbers can be checked:
   - PBS stores a chunk once and skips zero blocks: a guest's first backup is at most its used space (its allocation
     where the use is unknown), before compression (--compression, default 1.0: no credit).
-  - Retention is the server's prune job (role pbs, pbs_prune). PBS applies the keep-* options in order, and each only
+  - Retention is the server's prune job of each job's namespace (role pbs: pbs_prune for the client's namespace,
+    pbs_namespace_prune for those below it such as doku-lab/k3s), or the --prune what-if. PBS applies the keep-* options in order, and each only
     considers backups older than those the previous options kept, in periods none of them kept (PBS documentation,
-    "Prune" and its prune simulator; pbs-datastore prune.rs). So keep-last 3, daily 7, weekly 4, monthly 3 keeps about
+    "Prune" and its prune simulator; pbs-datastore prune.rs). So keep-last 3, daily 7, weekly 4, monthly 3 kept about
     17 snapshots of a daily job, and as many of a weekly one (keep-daily keeps seven more weekly snapshots, one per
-    day it ran). prune_keep() below is that selection; the kept set is simulated for each day of a year of the job's
+    day it ran); keep-last 3, daily 7, weekly 3, monthly 1 keeps 14 of a daily job, the oldest about 61 days old. prune_keep() below is that selection; the kept set is simulated for each day of a year of the job's
     schedule, and the worst day counts.
   - Every kept snapshot adds the chunks that changed since the next older kept one: min(1, rate x gap in days) of the
     guest. Garbage collection runs weekly and frees only chunks unused for more than a day, so up to 8 more days of
@@ -69,8 +77,8 @@ SELECTORS = (("keep-last", lambda t: t.isoformat()), ("keep-hourly", lambda t: t
 
 
 def retention(path=ROLE_DEFAULTS):
-    keep = yaml.safe_load(Path(path).read_text())["pbs_prune"]
-    return {option: int(keep[option]) for option, _ in SELECTORS if keep.get(option)}
+    """The client namespace's retention (role pbs, pbs_prune)."""
+    return keeps(yaml.safe_load(Path(path).read_text())["pbs_prune"])
 
 
 def prune_keep(times, keep):
@@ -233,15 +241,72 @@ def agent_used(answer):
     return used / GIB if seen else None
 
 
-def estimate(resources, document, datastore_gib, compression=1.0, fsinfo=None, config=None, keep=None):
-    keep = keep or retention()
-    factors = retention_factors(keep)
+def keeps(options):
+    """The keep-* options of a prune setting, in PBS's order, as integers; zero or absent options left out."""
+    return {option: int(options[option]) for option, _ in SELECTORS if options.get(option)}
+
+
+def job_retentions(document, path=ROLE_DEFAULTS):
+    """Each job's retention: the server's prune job of the namespace the job's storage writes to (role pbs: pbs_prune
+    for the client's namespace, pbs_namespace_prune for the namespaces below it)."""
+    defaults = yaml.safe_load(Path(path).read_text())
+    below = {entry["namespace"]: keeps(entry["prune"]) for entry in defaults.get("pbs_namespace_prune") or []}
+    namespaces = {s["id"]: s["namespace"] for s in document.get("storages") or []}
+    found = {}
+    for job in document["jobs"]:
+        sid = job.get("storage", document["storage"]["id"])
+        if sid == document["storage"]["id"]:
+            found[job["id"]] = keeps(defaults["pbs_prune"])
+        elif namespaces.get(sid) in below:
+            found[job["id"]] = below[namespaces[sid]]
+        else:
+            raise SystemExit(f"pbs-capacity: job {job['id']}: no prune job in the role for the namespace of storage {sid}")
+    return found
+
+
+def parse_prune(values, jobs):
+    """--prune keep-last=N,keep-daily=N,… for every job, or <job id>:keep-… for one; later values win."""
+    names = {option for option, _ in SELECTORS}
+    all_jobs, per_job = None, {}
+    for value in values or []:
+        job, sep, spec = value.rpartition(":") if ":" in value else ("", "", value)
+        if sep and job not in jobs:
+            raise SystemExit(f"pbs-capacity: --prune {value}: no job {job!r} in the declaration ({', '.join(jobs)})")
+        keep = {}
+        for item in spec.split(","):
+            option, eq, number = item.strip().partition("=")
+            if option not in names or not eq or not number.isdigit():
+                raise SystemExit(f"pbs-capacity: --prune {value}: {item!r} is not keep-<last|hourly|daily|weekly|monthly|yearly>=N")
+            keep[option] = int(number)
+        keep = keeps(keep)
+        if not keep:
+            raise SystemExit(f"pbs-capacity: --prune {value}: keeps nothing")
+        if sep:
+            per_job[job] = keep
+        else:
+            all_jobs = keep
+    return all_jobs, per_job
+
+
+def retentions_for(document, prune=None, path=ROLE_DEFAULTS):
+    """The role's retention per job, with the what-if of --prune applied (every job, then per job)."""
+    found = job_retentions(document, path)
+    all_jobs, per_job = parse_prune(prune, list(found))
+    return {job: per_job.get(job) or all_jobs or keep for job, keep in found.items()}
+
+
+def measure(resources, document, fsinfo=None, config=None):
+    """What the cluster says: per node and per job, the guests, the disks a backup includes and their known use."""
     declared = {g["vmid"]: (job, g) for job in document["jobs"] for g in job["guests"]}
     excluded = {g["vmid"] for g in document.get("excluded", [])}
-    nodes, unlisted, boot_only, unknown, left_out, why_unknown = {}, [], [], [], [], {}
+    nodes, jobs, unlisted, boot_only, unknown, left_out, why_unknown = {}, {}, [], [], [], [], {}
     empty = lambda: {"guests": 0, "allocated": 0.0, "used_known": 0.0, "used_unknown_allocated": 0.0}
     totals = empty()
-    retained = {rate: {"low": 0.0, "high": 0.0} for rate in RATES}
+    for job in document["jobs"]:
+        # The job's guests as declared when measured (public, as in backup-jobs.yaml): --from-json recomputes only
+        # while the declaration still lists the same jobs with the same guests.
+        jobs[job["id"]] = dict(empty(), schedule=job["schedule"], kind=schedule_kind(job["schedule"]),
+                               vmids=sorted(g["vmid"] for g in job["guests"]))
     for guest in resources:
         if guest.get("template") or guest.get("type") not in ("qemu", "lxc"):
             continue
@@ -277,41 +342,98 @@ def estimate(resources, document, datastore_gib, compression=1.0, fsinfo=None, c
                 why_unknown[vmid] = reason
         if unknown_part > 0:
             unknown.append(vmid)
-        row = nodes.setdefault(guest["node"], empty())
-        for target in (row, totals):
+        for target in (nodes.setdefault(guest["node"], empty()), totals, jobs[job["id"]]):
             target["guests"] += 1
             target["allocated"] += allocated
             target["used_known"] += known
             target["used_unknown_allocated"] += unknown_part
-        for rate in RATES:
-            factor = factors[schedule_kind(job["schedule"])][rate] / compression
-            retained[rate]["low"] += known * factor
-            retained[rate]["high"] += (known + unknown_part) * factor
     rounded = lambda d: {k: round(v, 1) if isinstance(v, float) else v for k, v in d.items()}
     return {
-        "datastore_gib": datastore_gib,
-        "retention": keep,
-        "factors": {kind: {(f"{int(k * 100)}%/day" if isinstance(k, float) else k): round(v, 2) if isinstance(v, float) else v
-                           for k, v in f.items()} for kind, f in factors.items()},
         "nodes": {name: rounded(row) for name, row in sorted(nodes.items())},
+        "jobs": {name: rounded(row) for name, row in jobs.items()},
         "total": rounded(totals),
-        "first_backup_gib": {"low": round(totals["used_known"] / compression, 1),
-                             "high": round((totals["used_known"] + totals["used_unknown_allocated"]) / compression, 1)},
-        "with_retention_gib": {f"{int(rate * 100)}%/day": {k: round(v, 1) for k, v in r.items()} for rate, r in retained.items()},
         "use_unknown": sorted(unknown),
         "why_unknown": {vmid: why_unknown[vmid] for vmid in sorted(why_unknown)},
         "allocation_from_maxdisk_only": sorted(boot_only),
         "disks_left_out": left_out,
         "unlisted_guests": unlisted,
-        "compression": compression,
     }
 
 
+MEASURED = ("nodes", "jobs", "total", "use_unknown", "why_unknown", "allocation_from_maxdisk_only", "disks_left_out", "unlisted_guests")
+
+
+def declaration_differs(measured, document):
+    """How a saved measurement's jobs and guests differ from the declaration's, in both directions; empty if not."""
+    saved = {name: row.get("vmids") for name, row in measured["jobs"].items()}
+    now = {job["id"]: sorted(g["vmid"] for g in job["guests"]) for job in document["jobs"]}
+    differences = [f"job {name} is not in the measurement" for name in now if name not in saved]
+    differences += [f"job {name} of the measurement is not in the declaration" for name in saved if name not in now]
+    for name in saved.keys() & now.keys():
+        if saved[name] is None:
+            differences.append(f"job {name} has no guest list in the measurement")
+        elif saved[name] != now[name]:
+            added, removed = sorted(set(now[name]) - set(saved[name])), sorted(set(saved[name]) - set(now[name]))
+            differences.append(f"job {name}: guests " + ", ".join(
+                part for part in (f"added {added}" if added else "", f"removed {removed}" if removed else "") if part))
+    return sorted(differences)
+
+
+def compute(measured, datastore_gib, compression=1.0, retentions=None):
+    """The datastore arithmetic on a measurement: each job's first backup and its stored size on the worst day of its
+    retention, per rate; the totals. `retentions` maps a job to its keep-* options."""
+    cache, jobs = {}, {}
+    retained = {rate: {"low": 0.0, "high": 0.0} for rate in RATES}
+    for name, row in measured["jobs"].items():
+        if name not in retentions:
+            raise SystemExit(f"pbs-capacity: job {name} of the measurement is not in the declaration: measure again")
+        keep = retentions[name]
+        key = tuple(sorted(keep.items()))
+        if key not in cache:
+            cache[key] = retention_factors(keep)
+        factors = cache[key][row["kind"]]
+        stored = {}
+        for rate in RATES:
+            low = row["used_known"] * factors[rate] / compression
+            high = (row["used_known"] + row["used_unknown_allocated"]) * factors[rate] / compression
+            stored[f"{int(rate * 100)}%/day"] = {"low": round(low, 1), "high": round(high, 1)}
+            retained[rate]["low"] += low
+            retained[rate]["high"] += high
+        jobs[name] = dict(row, retention=keep, snapshots=factors["snapshots"], oldest_days=factors["oldest_days"],
+                          factors={f"{int(r * 100)}%/day": round(factors[r], 2) for r in RATES}, stored_gib=stored)
+    totals = measured["total"]
+    return dict(
+        {key: measured[key] for key in MEASURED},
+        jobs=jobs,
+        datastore_gib=datastore_gib,
+        compression=compression,
+        first_backup_gib={"low": round(totals["used_known"] / compression, 1),
+                          "high": round((totals["used_known"] + totals["used_unknown_allocated"]) / compression, 1)},
+        with_retention_gib={f"{int(rate * 100)}%/day": {k: round(v, 1) for k, v in r.items()} for rate, r in retained.items()},
+    )
+
+
+def estimate(resources, document, datastore_gib, compression=1.0, fsinfo=None, config=None, keep=None, prune=None):
+    """measure() then compute(); `keep` applies one retention to every job (as --prune without a job), `prune` the
+    --prune values."""
+    retentions = retentions_for(document, prune)
+    if keep:
+        retentions = {job: keep for job in retentions}
+    return compute(measure(resources, document, fsinfo, config), datastore_gib, compression, retentions)
+
+
 def render(result):
-    size, keep = result["datastore_gib"], result["retention"]
+    size = result["datastore_gib"]
     out = [f"{'node':<14}{'guests':>7}{'allocated GiB':>15}{'used GiB (known)':>18}{'use unknown (alloc.) GiB':>27}"]
     for name, row in list(result["nodes"].items()) + [("total", result["total"])]:
         out.append(f"{name:<14}{row['guests']:>7}{row['allocated']:>15.1f}{row['used_known']:>18.1f}{row['used_unknown_allocated']:>27.1f}")
+    out += ["", "per job (stored GiB on the worst day, upper bound):"]
+    for name, job in result["jobs"].items():
+        keep = ", ".join(f"{k} {v}" for k, v in job["retention"].items())
+        stored = ", ".join(f"{s['high']:.1f} at {rate}" for rate, s in job["stored_gib"].items())
+        out.append(f"  {name} ({job['kind']}, {keep}): {job['guests']} guests, {job['used_known']:.1f} GiB used"
+                   + (f" (+{job['used_unknown_allocated']:.1f} unknown, at allocation)" if job["used_unknown_allocated"] else "")
+                   + f"; up to {job['snapshots']} snapshots, the oldest {job['oldest_days']} days; stored {stored}")
     first = result["first_backup_gib"]
     out += ["", f"first backup: {first['low']:.1f} GiB (known use only) to {first['high']:.1f} GiB (unknown use counted at "
                 f"its allocation) of a {size:g} GiB datastore ({100 * first['high'] / size:.0f}% at most)"]
@@ -330,14 +452,14 @@ def render(result):
                    f"{', '.join(map(str, result['allocation_from_maxdisk_only'])) or 'none'}; "
                    "the upper bound counts them at their allocation (each reason above says what would make it known)")
     out += ["", "assumptions:",
-            f"  retention (role pbs, pbs_prune): {', '.join(f'{k} {v}' for k, v in keep.items())}; applied in order, each "
-            "option only on backups older than the previous ones kept (PBS prune)",
-            *[f"  {kind} job: up to {f['snapshots']} snapshots kept, the oldest {f['oldest_days']} days old; stored over first "
-              f"backup on the worst day: " + ", ".join(f"{f[r]} at {r}" for r in ("1%/day", "2%/day", "5%/day"))
-              for kind, f in result["factors"].items()],
+            "  retention: each job's namespace's prune job on the server (role pbs: pbs_prune, pbs_namespace_prune) or the "
+            "--prune what-if; the options applied in order, each only on backups older than the previous ones kept (PBS prune)",
+            *[f"  {name}: stored over first backup on the worst day: " + ", ".join(f"{v} at {r}" for r, v in job["factors"].items())
+              for name, job in result["jobs"].items()],
             f"  every kept snapshot adds min(1, rate x days since the next older one) of the guest; {GC_LAG_DAYS} more days "
             "of changes until the weekly garbage collection frees them",
-            f"  first backup at most the used space (zero blocks skipped), compression credit x{result['compression']:g}",
+            f"  first backup at most the used space (zero blocks skipped), compression credit x{result['compression']:g}; "
+            "no credit for deduplication across guests",
             "  allocation: the disks a backup includes, read from each guest's configuration (no CD-ROM, no backup=0; "
             "a container's mount points only with backup=1)"]
     if result["allocation_from_maxdisk_only"]:
@@ -417,17 +539,46 @@ def main(argv=None, source=None):
     parser.add_argument("--ssh", help="read with pvesh as root on this node instead of the API token")
     parser.add_argument("--datastore-gib", type=float, default=500, help="the datastore's size (services/truenas/storage.yaml volsize)")
     parser.add_argument("--compression", type=float, default=1.0, help="credit for compression (1.0: none)")
-    parser.add_argument("--json", action="store_true")
+    parser.add_argument("--json", action="store_true", help="the result as JSON: per node and per job (with each job's "
+                                                                 "VMIDs), and per guest only the VMIDs whose use is unknown, "
+                                                                 "the disks left out and the undeclared guests with their "
+                                                                 "sizes (keep it in .local/)")
     parser.add_argument("--file", type=Path, default=JOBS)
+    parser.add_argument("--prune", action="append", metavar="[JOB:]keep-last=N,keep-daily=N,…",
+                        help="what-if retention for every job, or for the job named (repeatable); default: the role's")
+    parser.add_argument("--from-json", type=Path, help="recompute from a saved --json result, without reading the cluster")
     args = parser.parse_args(argv)
+    document = yaml.safe_load(args.file.read_text())
+    retentions = retentions_for(document, args.prune)
+    if args.from_json and args.ssh:
+        print("pbs-capacity: --from-json reads no cluster; --ssh with it is refused (drop one)", file=sys.stderr)
+        return 2
+    if args.from_json:
+        try:
+            saved = json.loads(args.from_json.read_text())
+        except (OSError, ValueError) as error:
+            print(f"pbs-capacity: {args.from_json} could not be read: {error}", file=sys.stderr)
+            return 1
+        if not isinstance(saved, dict) or not all(key in saved for key in MEASURED):
+            print(f"pbs-capacity: {args.from_json} is not a --json result with per-job figures (measured by an older "
+                  "version?): measure again", file=sys.stderr)
+            return 1
+        differences = declaration_differs(saved, document)
+        if differences:
+            print(f"pbs-capacity: {args.from_json} was measured for other jobs or guests than {args.file.name} declares "
+                  f"({'; '.join(differences)}): measure again", file=sys.stderr)
+            return 1
+        result = compute(saved, args.datastore_gib, args.compression, retentions)
+        print(json.dumps(result, indent=2) if args.json else render(result))
+        return 0
     try:
         source = source or (SshSource(args.ssh) if args.ssh else ApiSource())
         resources = source.resources()
     except (urllib.error.URLError, OSError, ValueError, RuntimeError) as error:
         print(f"pbs-capacity: the guests could not be read: {getattr(error, 'reason', error)}", file=sys.stderr)
         return 1
-    result = estimate(resources, yaml.safe_load(args.file.read_text()), args.datastore_gib, args.compression,
-                      source.fsinfo, getattr(source, "config", None))
+    result = compute(measure(resources, document, source.fsinfo, getattr(source, "config", None)), args.datastore_gib,
+                     args.compression, retentions)
     print(json.dumps(result, indent=2) if args.json else render(result))
     return 0
 
