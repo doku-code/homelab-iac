@@ -386,11 +386,18 @@ def serials(documents):
     except RuntimeError as error:
         assert str(error) == READ_ONLY
     # Each serial meets what udev keeps (20 bytes of a virtio serial, characters a by-id name keeps as is).
-    for bad in ("A" * 21, "PBS OS", "PBS/OS", "", "é"):
+    # As YAML reads them: `serial:` and `serial: null` (None), `serial: 12345` and `serial: 0x1F` (integers) are refused
+    # as pbs-iso.py refuses them; a string of digits is a serial like any other.
+    read = [yaml.safe_load(f"serial: {text}")["serial"] for text in ("", "null", "12345", "0x1F", "''")]
+    assert read == [None, None, 12345, 31, ""]
+    for bad in ("A" * 21, "PBS OS", "PBS/OS", "", "é", *read):
         broken = copy.deepcopy(documents["pbs"])
         broken["devices"][0]["serial"] = bad
         code, text = quiet(vms.validate, "pbs", broken)
-        assert code == 1 and "a disk's serial is 1 to 20 characters" in text, bad
+        assert code == 1 and "a disk's serial is a quoted string of 1 to 20 characters" in text, bad
+    digits = copy.deepcopy(documents["pbs"])
+    digits["devices"][0]["serial"] = "12345"
+    assert vms.validate("pbs", digits)
     assert vms.validate("pbs", copy.deepcopy(documents["pbs"]))
 
 

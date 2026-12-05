@@ -300,9 +300,13 @@ def validate(name, document):
         if dtype in ("DISK", "CDROM") and not device.get("path"):
             problems.append(f"devices[{index}]: a {dtype} names its path")
         if dtype == "DISK":
-            if "serial" in device and not re.fullmatch(SERIAL_PATTERN, str(device["serial"])):
-                problems.append(f"devices[{index}]: a disk's serial is 1 to 20 characters of A-Z a-z 0-9 . _ - (the kernel "
-                                "keeps 20 bytes of a virtio serial; udev's ID_SERIAL and by-id name must equal it)")
+            # A string only: YAML reads `serial:`/`serial: null` as None and `12345`/`0x1F` as integers, which would be
+            # sent as they are (None: TrueNAS generates one; an integer against a string schema).
+            serial = device.get("serial", "")
+            if "serial" in device and not (isinstance(serial, str) and re.fullmatch(SERIAL_PATTERN, serial)):
+                problems.append(f"devices[{index}]: a disk's serial is a quoted string of 1 to 20 characters of A-Z a-z 0-9 "
+                                ". _ - (the kernel keeps 20 bytes of a virtio serial; udev's ID_SERIAL and by-id name must "
+                                "equal it)")
             if not str(device.get("path", "")).startswith("/dev/zvol/"):
                 problems.append(f"devices[{index}]: a disk is an existing zvol (/dev/zvol/…); this tool creates none")
             paths.append(device.get("path"))
