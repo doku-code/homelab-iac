@@ -280,7 +280,8 @@ def cycle(board: list[dict], where: dict, sessions: dict[str, str], git: dict[st
             if str(row.get("external_id") or "").startswith(plane_api.RELAY_PREFIX):
                 worker = str(row["external_id"]).split(":")[1] if row["external_id"].count(":") >= 2 else "?"
                 worker_notes.append({"task": tid, "ref": entry["ref"], "worker": worker, "text": _text(row["html"])})
-            elif not row.get("external_source") and row["author_id"] in trusted:
+            elif not row.get("external_source") and row["author_id"] in trusted and row["author_id"] != automation:
+                # a person's decision: the automation account's own comments are never an operator decision
                 decisions.append({"task": tid, "ref": entry["ref"], "by": names.get(row["author_id"], row["author_id"]),
                                   "at": row["created_at"], "text": _text(row["html"])})
     filed = []
@@ -385,6 +386,9 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as error:  # noqa: BLE001 - the board is still read
             broker_note = {"kind": "broker", "failed": f"{type(error).__name__}: {error}"}
     cycle_path = state_dir() / "cycle.json"
+    # The next cycle starts from this one's start, not from after the read: a change made while the boards are read
+    # is shown again next time rather than lost.
+    started = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
     try:
         session = connect()
         board, where, board_notes = read_boards(session, config, ps.SOURCE, git)
@@ -424,14 +428,14 @@ def main(argv: list[str] | None = None) -> int:
     report = {"items": len(board), "read_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
               "snapshot": bool(snapshot), **report}
     if cycled is not None:
-        report["cycle"] = cycled
+        report["cycle"] = {**cycled, "started_at": started}
     print(json.dumps(report, indent=1) if args.json else text_report(report))
     if not args.no_snapshot:
         ps.write_atomic(path, json.dumps({"taken": report["read_at"], "items": {
             i["external_id"]: {"state": i["state"], "priority": i["priority"], "cycle": i["cycle"]} for i in board}},
             indent=1, sort_keys=True) + "\n")
         if cycled is not None:
-            ps.write_atomic(cycle_path, json.dumps({"at": report["read_at"]}) + "\n")
+            ps.write_atomic(cycle_path, json.dumps({"at": started}) + "\n")
     return EXIT_DRIFT if report["drift"] else EXIT_CLEAN
 
 
