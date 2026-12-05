@@ -3,11 +3,11 @@ id: TASK-083
 title: 'Disposable VM: provisioning waits 15 minutes for a guest agent that Ansible installs later'
 summary: OpenTofu waits the provider's full agent timeout because the image has no qemu-guest-agent; make the wait configurable in the published module (or ship the agent in the image) so a small VM is ready in minutes.
 type: task
-status: planned
+status: in-progress
 priority: medium
 milestone: M019
 created: 2026-12-05
-updated: 2026-12-05
+updated: '2026-12-05'
 tags: []
 depends_on:
 - TASK-058
@@ -20,10 +20,10 @@ verification_commands: []
 evidence: []
 program:
   repo: doku-tofu-modules
-  stage: planned
-  agent: none
-  workspace: ''
-  branch: ''
+  stage: implementation
+  agent: task-083-agent-wait (claude-worker, claude-opus-5-5, medium)
+  workspace: /srv/agent-work/task-083-agent-wait
+  branch: task/task-083-agent-wait
   pr: ''
   ci: none
   artifacts: []
