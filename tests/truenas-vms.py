@@ -159,6 +159,9 @@ def committed():
     assert "filter.ID_NET_NAME_MAC = \"enx{{ pbs_mac | replace(':', '') }}\"" in answer  # the address: tests/pbs.py
     # Only settings the installed API knows (vm.create's properties), and only its device types.
     api = ROOT / ".reference/truenas-api-25.10.7.json"
+    if not api.exists():
+        print("SKIPPED: the file's settings and device keys against the API extract (.reference/truenas-api-25.10.7.json "
+              "is git-ignored and absent here)")
     if api.exists():
         methods = json.loads(api.read_text())["methods"]
         accepted = set(methods["vm.create"]["accepts"][0]["properties"])
@@ -591,6 +594,8 @@ def gates():
                       "vm.device.nic_attach_choices", "filesystem.stat", "vm.start"}, called
     assert not re.search(r"\.delete|\.stop|poweroff", source), "never deletes or stops"
     api = ROOT / ".reference/truenas-api-25.10.7.json"
+    if not api.exists():
+        print("SKIPPED: the methods called against the API extract (.reference/truenas-api-25.10.7.json absent here)")
     if api.exists():
         # The extract in .reference predates vm.device.update; core.get_methods listed it live on 25.10.7 (2026-12-05).
         assert called - {"vm.device.update"} <= set(json.loads(api.read_text())["methods"]), "only methods of the installed API"
