@@ -102,7 +102,7 @@ this repository. Where each lives:
 |---|---|---|
 | Passphrase and the members' write key, in use | each member, `/etc/pgbackrest/conf.d/secrets.conf` (0640 root:postgres) | the cluster |
 | Store copy | Phase `/postgresql` (`PG_BACKUP_CIPHER_PASS`, `DOKU_PG_BACKUP_*`, `DOKU_PG_BACKUP_READ_*`) | Phase, **whose own database is in these backups**: never the only copy |
-| Bundle copy | the recovery bundle: `/postgresql` is a bootstrap path (`doku-secrets.toml`), age-encrypted, off the machine | the age identity only |
+| Bundle copy | the recovery bundle: `/postgresql` is a bootstrap path (`doku-secrets.toml`), age-encrypted; today on the workstation (VM 100) only, a copy outside the homelab is the open blocker below | the age identity only; while it is on the workstation alone, also that VM (and PBS, which backs it up) |
 | Paper copy of the passphrase (recommended) | printed once by the operator from the bundle, kept apart from the age identity | nothing here |
 | Image copies | PBS's backups of pg-01..03 hold `secrets.conf` (encrypted with PBS's own key, ADR-024) | PBS and its key |
 
@@ -207,6 +207,9 @@ cluster:
    drill. Indexes are not read (pg_dump writes only their definitions); an index-only corruption passes. The result
    line is `restore drill passed: backup <label> (<type>), marker <id:nonce>, <n>
    databases read`.
+   The drill's Ansible gets only the read key and the passphrase: `scripts/secrets.py run /postgresql` exports the whole
+   path, and `make postgresql-restore-drill` unsets every other variable (superuser and replication passwords, the write
+   key, the applications' passwords) before it starts.
 4. Always, pass or fail: PostgreSQL stopped, the data directory, the passphrase and the key removed from the VM;
    `make disposable-vm-down` removes the VM.
 
@@ -298,7 +301,7 @@ scripts/secrets.py run /garage -- make garage-buckets-apply GARAGE_APPLY_APPROVE
 # 3. The passphrase (made once, never printed).
 make postgresql-backup-secrets POSTGRESQL_BACKUP_SECRETS_APPROVED=yes
 
-# 4. The bundle with the new values of /postgresql; copy it off the machine (OPERATOR: the copy outside the homelab,
+# 4. The bundle with the new values of /postgresql (OPERATOR: then the copy outside the homelab, which lifts the blocker,
 #    and the paper copy of the passphrase if wanted).
 scripts/secrets.py recovery-export
 

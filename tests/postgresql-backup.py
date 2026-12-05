@@ -789,6 +789,26 @@ def test_keys_and_gates():
     result = subprocess.run(["make", "--no-print-directory", "postgresql-backup-configure", "POSTGRESQL_BACKUP_CONFIGURE_APPROVED=yes"],
                             cwd=ROOT, capture_output=True, text=True, env=env)
     assert result.returncode != 0 and "DOKU_PG_BACKUP_ACCESS_KEY_ID" in result.stderr, result.stderr
+    # The drill's Ansible sees only its three secrets: the rest of /postgresql is unset before it starts. The recipe's
+    # filter, run with a synthetic /postgresql environment (no tofu, no ansible: compgen lists what stays exported).
+    synthetic = {**env, **SYNTHETIC, "DOKU_PG_BACKUP_READ_ACCESS_KEY_ID": "GKread", "DOKU_PG_BACKUP_READ_SECRET_ACCESS_KEY": "r" * 40,
+                 "PG_APP_PLANE_PASSWORD": "p" * 40, "ANSIBLE_CONFIG": "/nonexistent.cfg"}
+    probe = ('drill-env-names: ; @set -euo pipefail; $(POSTGRESQL_DRILL_ENV_FILTER); compgen -e | sort | tr "\\n" " "')
+    result = subprocess.run(["make", "--no-print-directory", "--eval", probe, "drill-env-names"], cwd=ROOT, capture_output=True,
+                            text=True, env=synthetic)
+    kept = set(result.stdout.split())
+    assert result.returncode == 0 and {"DOKU_PG_BACKUP_READ_ACCESS_KEY_ID", "DOKU_PG_BACKUP_READ_SECRET_ACCESS_KEY",
+                                       "PG_BACKUP_CIPHER_PASS", "ANSIBLE_CONFIG", "PATH"} <= kept, (result.stdout, result.stderr)
+    for gone in ("PG_SUPERUSER_PASSWORD", "PG_REPLICATION_PASSWORD", "PG_REWIND_PASSWORD", "PG_RESTAPI_PASSWORD",
+                 "DOKU_PG_BACKUP_ACCESS_KEY_ID", "DOKU_PG_BACKUP_SECRET_ACCESS_KEY", "PG_APP_PLANE_PASSWORD"):
+        assert gone not in kept, gone
+    recipe = subprocess.run(["make", "-n", "--no-print-directory", "postgresql-restore-drill", "POSTGRESQL_RESTORE_DRILL_APPROVED=yes",
+                             "DISPOSABLE_NAME=lab-disp-01"], cwd=ROOT, capture_output=True, text=True, env=env).stdout
+    assert recipe.index("compgen -e") < recipe.index("restore-drill-postgresql.yml"), "filtered before ansible-playbook starts"
+    # The guide does not call the bundle's copy independent while its copy outside the homelab is the open blocker.
+    custody = (ROOT / "docs/guides/postgresql-backups.md").read_text()
+    row = next(line for line in custody.splitlines() if line.startswith("| Bundle copy |"))
+    assert "off the machine" not in row and "blocker" in row, row
     result = subprocess.run(["make", "--no-print-directory", "postgresql-backup-expire", "POSTGRESQL_BACKUP_EXPIRE_APPROVED=yes",
                              "POSTGRESQL_BACKUP_EXPIRE_KEEP=0"], cwd=ROOT, capture_output=True, text=True, env=env)
     assert result.returncode != 0 and "1 or 2" in result.stderr, result.stderr

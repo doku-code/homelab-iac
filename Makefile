@@ -1523,6 +1523,13 @@ postgresql-upgrade:
 .PHONY: postgresql-backup-check postgresql-backup-secrets postgresql-backup-configure postgresql-restart-pending postgresql-backup-now postgresql-backup-expire postgresql-backup-size postgresql-backup-info postgresql-restore-drill
 POSTGRESQL_BACKUP_SECRETS := DOKU_PG_BACKUP_ACCESS_KEY_ID DOKU_PG_BACKUP_SECRET_ACCESS_KEY PG_BACKUP_CIPHER_PASS
 POSTGRESQL_DRILL_SECRETS := DOKU_PG_BACKUP_READ_ACCESS_KEY_ID DOKU_PG_BACKUP_READ_SECRET_ACCESS_KEY PG_BACKUP_CIPHER_PASS
+# `scripts/secrets.py run /postgresql` exports the whole path (superuser and replication passwords, the write key): the
+# drill's Ansible keeps only its three names, the shell's own variables and ANSIBLE_*; every other one is unset in the
+# recipe's shell before ansible-playbook starts (no value ever appears on a command line).
+POSTGRESQL_DRILL_KEEP_ENV := PATH HOME USER LOGNAME SHELL LANG LC_ALL LC_CTYPE TERM TMPDIR SSH_AUTH_SOCK
+POSTGRESQL_DRILL_ENV_FILTER = keep=" $(POSTGRESQL_DRILL_KEEP_ENV) $(POSTGRESQL_DRILL_SECRETS) "; \
+	for v in $$(compgen -e); do case "$$keep" in *" $$v "*) continue;; esac; case "$$v" in ANSIBLE_*) continue;; esac; \
+	unset "$$v" 2>/dev/null || true; done
 POSTGRESQL_INVENTORY = set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/postgresql-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
 	$(TOFU) -chdir=$(POSTGRESQL_DIR) output -json ansible_inventory > "$$inventory"
 
@@ -1606,6 +1613,7 @@ postgresql-restore-drill:
 	@for v in $(POSTGRESQL_DRILL_SECRETS); do test -n "$${!v:-}" || { echo "Set $$v in the environment (store path /postgresql, or the recovery bundle for the key-recovery run)" >&2; exit 1; }; done
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
 	@$(POSTGRESQL_INVENTORY); \
+	$(POSTGRESQL_DRILL_ENV_FILTER); \
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" -i ".local/disposable/$(DISPOSABLE_NAME)/inventory.json" \
 	  ansible/playbooks/restore-drill-postgresql.yml -e '{"drill_target_time": "$(POSTGRESQL_RESTORE_TARGET)"}'
 
