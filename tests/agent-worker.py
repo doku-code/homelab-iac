@@ -25,6 +25,9 @@ SUDO_STUB = """\
 echo "$*" >> "$SUDO_LOG"
 while [ $# -gt 0 ]; do case "$1" in -u|-g) shift 2 ;; --) shift; break ;; -*) shift ;; *) break ;; esac; done
 if [ -e "$SUDO_JUNK" ] && [[ " $* " == *" bundle create "* ]]; then echo "# v2 git bundle"; echo junk; exit 0; fi
+# The helper starts the worker's login shell. Here the "worker" is the current user, whose login profile is the
+# host's (Debian's /etc/profile resets PATH, which would hide the stubs): same command, no login profile.
+if [ "${1:-}" = bash ] && [ "${2:-}" = -lc ]; then shift 2; exec bash -c "$@"; fi
 exec "$@"
 """
 
@@ -117,7 +120,7 @@ def check_fetch():
                                 env={**env, "AGENT_WORKER_BUNDLE_MAX_MIB": "0"}, capture_output=True, text=True)
         assert result.returncode != 0 and "larger than 0 MiB: refused" in result.stderr, result
         assert git("rev-parse", "refs/remotes/worker/one", cwd=lead) == worker_head
-        # A malformed object in the worker's branch fails transfer.fsckObjects.
+        # A malformed object in the worker's branch is refused on every git (the helper checks the pack itself).
         tree = git("rev-parse", "HEAD^{tree}", cwd=clone)
         bad = subprocess.run(["git", "hash-object", "-t", "commit", "-w", "--literally", "--stdin"], cwd=clone, env=env,
                              input=f"tree {tree}\nparent {git('rev-parse', 'HEAD', cwd=clone)}\nauthor bad <x> nodate\n"
@@ -126,8 +129,10 @@ def check_fetch():
         good_head = git("rev-parse", "HEAD", cwd=clone)
         git("update-ref", "refs/heads/task/one", bad, cwd=clone)
         result = helper("fetch", "one", str(lead))
-        assert result.returncode != 0 and "transfer.fsckObjects" in result.stderr, result
+        assert result.returncode != 0 and "fails the object check" in result.stderr, result
         assert git("rev-parse", "refs/remotes/worker/one", cwd=lead) == worker_head
+        present = subprocess.run(["git", "cat-file", "-e", bad], cwd=lead, env=env, capture_output=True)
+        assert present.returncode != 0, "the malformed object is not in the lead's repository"
         git("update-ref", "refs/heads/task/one", good_head, cwd=clone)
         # What the worker wrote is not a valid bundle: refused, nothing fetched.
         (clone / "d.txt").write_text("d\n")

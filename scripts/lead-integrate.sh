@@ -52,10 +52,15 @@ gate_user=${MERGE_GATE_USER:-claude-gate}
 gate_group=${MERGE_GATE_GROUP:-claude-gate}
 gate_root=${MERGE_GATE_ROOT:-/srv/merge-gate}
 gate_runs=$gate_root/runs
+# The gate account's home in the password database. Tools that ask the database rather than $HOME (Ansible's
+# `echo ~user` for its temporary directory over the local connection) would write there, and it is read-only in the
+# unit: each run's own home directory is mounted over it for that unit.
+gate_home=$(getent passwd "$gate_user" | cut -d: -f6)
 gate_tools=${MERGE_GATE_TOOLS:-/opt/merge-gate-tools}
 gate_path=${MERGE_GATE_PATH:-/usr/bin:/bin}
 gate_python=${MERGE_GATE_PYTHON:-/usr/bin/python3}
 stray_roots=${MERGE_GATE_STRAY_ROOTS:-/ /tmp /var/tmp /dev/shm /run}
+stray_prune=${MERGE_GATE_STRAY_PRUNE-/var/lib/containerd /var/lib/docker /var/lib/containers}  # empty: nothing left out
 keep_days=${MERGE_GATE_KEEP_DAYS:-14}
 runtime_max=2h memory_max=8G tasks_max=4096
 output_max=$(( ${MERGE_GATE_OUTPUT_MAX_MIB:-64} * 1024 * 1024 ))  # unit output kept and shown; the rest is cut
@@ -297,8 +302,21 @@ gate_idle() {  # nothing may run as the gate account, and it may own nothing out
   pgrep -u "$gate_user" >/dev/null || rc=$?
   [[ $rc == 1 ]] || die "processes of $gate_user are running (pgrep exit $rc): refusing to gate"
   read -r -a roots <<<"$stray_roots"
+  # A container engine's storage holds image layers whose files carry numeric owners from inside the images; one of
+  # them can equal the gate account's uid without being its file. Such a directory is left out only while it is a
+  # real directory of root:root that no other account can enter (700 or 710, so the gate account cannot have put
+  # anything there); each one left out is named. A name is a plain absolute path: find's -path takes a pattern.
+  local dir dirs prune=()
+  read -r -a dirs <<<"$stray_prune"
+  for dir in "${dirs[@]}"; do
+    [[ $dir =~ ^/[A-Za-z0-9._/-]*[A-Za-z0-9._-]$ && $dir != *..* && $dir != *//* && $dir != */. && $dir != */./* ]] \
+      || die "MERGE_GATE_STRAY_PRUNE: $dir is not a plain absolute path"
+    [[ -d $dir && ! -L $dir && $(stat -c '%U:%G:%a' -- "$dir") =~ ^root:root:7[01]0$ ]] || continue
+    prune+=(-o -path "$dir")
+    echo "lead-integrate: not searched for files of $gate_user: $dir (root-only container storage)"
+  done
   rc=0
-  sudo -n find "${roots[@]}" -mindepth 1 -xdev \( -path "$gate_runs" -prune \) -o -user "$gate_user" -print \
+  sudo -n find "${roots[@]}" -mindepth 1 -xdev \( -path "$gate_runs" "${prune[@]}" \) -prune -o -user "$gate_user" -print \
     > "$private/strays" 2> "$private/strays.err" || rc=$?
   if grep -q '^sudo:' "$private/strays.err" || [[ $rc -gt 1 ]]; then
     cat "$private/strays.err" >&2
@@ -319,10 +337,27 @@ run_unit() {  # run_unit <mode> <label> <code-dir>: unit_rc, unit_out (this run'
   for old in "$gate_runs"/run.*; do
     [[ -e $old ]] && { sudo -n rm -rf --one-file-system -- "$old"; echo "lead-integrate: removed the leftover $old"; }
   done
-  run=$gate_runs/run.${sha:0:12}.$label.$mode.$(date +%Y%m%d%H%M%S).$$
-  sudo -n install -d -o "$gate_user" -g "$gate_group" -m 0700 -- "$run"
+  # A short name: the steps' TMPDIR is below it, and a Unix socket's path (a provider plugin of terraform or tofu
+  # opens one in TMPDIR) is limited to 107 bytes; with the label and the mode in the name the first real run failed
+  # there. The mode and the gate are one letter each (c or s: checks, steps; t, m or c: the trusted checks, main's gate, the candidate's); the unit's
+  # name and the log have them in full.
+  run=$gate_runs/run.${sha:0:12}.${mode:0:1}${label:0:1}.$(date +%H%M%S).$$
+  sudo -n install -d -o "$gate_user" -g "$gate_group" -m 0700 -- "$run" "$run/home"
   current_run=$run
-  expect_stat "$run" "$gate_user" "$gate_group" 700 directory
+  # The runs directory is setgid: whether install keeps that bit on the new directory depends on the tool (GNU keeps
+  # it, uutils clears it). Either way the directory is the gate account's alone, with the gate's own group.
+  expect_stat "$run" "$gate_user" "$gate_group" '2700|700' directory
+  # The run directory is the gate account's alone (0700): the lead looks inside it as root.
+  local home_stat
+  home_stat=$(sudo -n stat -c '%U:%G:%a:%F' -- "$run/home") || die "$run/home does not exist"
+  [[ $home_stat =~ ^$gate_user:$gate_group:(2700|700):directory$ ]] \
+    || die "$run/home is $home_stat, expected $gate_user:$gate_group:700:directory (refusing to run the gate)"
+  local home_props=()
+  if [[ $gate_home =~ ^/[A-Za-z0-9/._-]+$ && -d $gate_home && ! -L $gate_home ]]; then
+    home_props=(-p BindPaths="$run/home:$gate_home")
+  else
+    echo "lead-integrate: NOTE the home of $gate_user ('$gate_home') is not an existing plain directory: nothing is mounted over it" | tee -a "$log"
+  fi
   unit=merge-gate-${sha:0:12}-$label-$mode-$$-$attempt
   local inaccessible net_props path
   read -r -a inaccessible <<<"${net[inaccessible]}"
@@ -344,11 +379,40 @@ run_unit() {  # run_unit <mode> <label> <code-dir>: unit_rc, unit_out (this run'
       || die "the steps unit's network properties are incomplete ($dir/net/props)"
     echo "lead-integrate: NOTE $edge_limit" | tee -a "$log"
   fi
+  # RestrictSUIDSGID= refuses every chmod with a set-id bit, directories included, and the steps make setgid
+  # directories (the worker relay's 2750 and 2770, which tests/agent-worker.py and tests/plane-broker.py build): the
+  # steps units run without it, the checks unit (nothing of the candidate runs) keeps it. A set-id file of the gate
+  # account must then never be executable by anyone outside the unit. What holds instead, each asserted here or in
+  # the properties below (removing one breaks the argument):
+  # - inside the unit no process gains anything from a set-id file (NoNewPrivileges=);
+  # - the unit writes only to its run directory (removed after the unit; below $gate_runs, 2750, which only the lead
+  #   and the gate's group can enter: the group's members are checked here), to its private /tmp and /var/tmp (below
+  #   a root-only directory of the host) and to /dev/shm, which with PrivateDevices= is the host's own /dev/shm bound
+  #   into the private /dev: steps are refused unless the host (PID 1's view) mounts it nosuid;
+  # - the unit shares the host's network namespace, so it can hand a file descriptor to a process outside over a Unix
+  #   socket: executing through it ignores set-id bits, because the kernel treats a mount of another mount namespace
+  #   as nosuid, and the unit has its own mount namespace (PrivateTmp=, ProtectSystem=; never JoinsNamespaceOf=).
+  local setid_props=(-p RestrictSUIDSGID=yes)
+  if [[ $mode == steps ]]; then
+    setid_props=()
+    [[ ,$(findmnt --task 1 -n -o OPTIONS --target /dev/shm), == *,nosuid,* ]] \
+      || die "/dev/shm is not mounted nosuid: refusing to run steps without RestrictSUIDSGID="
+    local group_entry member others
+    group_entry=$(getent group "$gate_group") || die "no group $gate_group"
+    while IFS= read -r member; do
+      [[ -z $member || $member == "$lead_user" || $member == "$gate_user" ]] \
+        || die "group $gate_group has the member $(clean <<<"$member"): only $lead_user may enter $gate_runs; refusing to run steps without RestrictSUIDSGID="
+    done < <(cut -d: -f4 <<<"$group_entry" | tr ',' '\n')
+    others=$(getent passwd | awk -F: -v gid="$(cut -d: -f3 <<<"$group_entry")" -v gate="$gate_user" -v lead="$lead_user" \
+      '$4 == gid && $1 != gate && $1 != lead { printf "%s ", $1 }')
+    [[ -z $others ]] \
+      || die "accounts with $gate_group as their primary group: $(clean <<<"$others"); refusing to run steps without RestrictSUIDSGID="
+  fi
   gate_argv=(systemd-run --wait --pipe --collect --quiet --expand-environment=no --unit="$unit"
     -p User="$gate_user" -p Group="$gate_group"
-    -p PrivateTmp=yes -p PrivateDevices=yes -p NoNewPrivileges=yes -p RestrictSUIDSGID=yes -p RemoveIPC=yes
+    -p PrivateTmp=yes -p PrivateDevices=yes -p NoNewPrivileges=yes "${setid_props[@]}" -p RemoveIPC=yes
     -p ProtectSystem=strict -p ProtectHome=yes -p ProtectProc=invisible -p ProcSubset=pid
-    "${net_props[@]}" -p ReadWritePaths="$run"
+    "${net_props[@]}" -p ReadWritePaths="$run" "${home_props[@]}"
     -p KillMode=control-group -p RuntimeMaxSec="$runtime_max" -p MemoryMax="$memory_max" -p TasksMax="$tasks_max"
     -p UMask=0077 -p WorkingDirectory="$run"
     -p Environment=PATH="$gate_path" -p Environment=HOME="$run/home" -p Environment=LANG=C.UTF-8

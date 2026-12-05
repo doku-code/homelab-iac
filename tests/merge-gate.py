@@ -17,6 +17,7 @@ import ipaddress
 import json
 import os
 from pathlib import Path
+import pwd
 import re
 import shutil
 import struct
@@ -169,7 +170,10 @@ def check_network_probe():
         finally:
             P.socket = real
     # Unfiltered, on loopback only: not filtered, and said so.
-    assert P.udp("127.0.0.1") == "sent" and P.tcp("127.0.0.1", P.PORT, 2.0) in ("refused", "connected")
+    if os.environ.get(M.NO_LOOPBACK_ENV) == "1":  # the gate's own steps unit: loopback is denied and the probe says so
+        assert P.udp("127.0.0.1") == "filtered" and P.tcp("127.0.0.1", P.PORT, 2.0) == "filtered"
+    else:
+        assert P.udp("127.0.0.1") == "sent" and P.tcp("127.0.0.1", P.PORT, 2.0) in ("refused", "connected")
     subprocess.run([sys.executable, "-I", "-c", f"compile(open({str(path)!r}).read(), 'probe', 'exec')"], check=True)
 
 
@@ -279,7 +283,7 @@ def toy_env(tmp: Path) -> dict:
         """))
     env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "MERGE_GATE", "LEAD_INTEGRATE"))}
     env.update(HOME=str(home), GIT_CONFIG_NOSYSTEM="1", MERGE_GATE_PYTHON=sys.executable,
-               MERGE_GATE_TMPDIR=str(tmp), LC_ALL="C")
+               MERGE_GATE_TMPDIR=str(tmp), MERGE_GATE_TMPDIR_MAX="4096", LC_ALL="C")  # the toy gate opens no socket
     return env
 
 
@@ -339,19 +343,21 @@ def check_real_workflows():
                 script = script.replace(old, new)
             assert entry["script"] == script, key
     assert used_skips == set(M.SKIPS), f"stale skips: {set(M.SKIPS) - used_skips}"
-    # Only the gate sets MERGE_GATE_NO_LOOPBACK, and only the two tests with a loopback case read it: a workflow or a
+    # Only the gate sets MERGE_GATE_NO_LOOPBACK, and only the tests with a loopback case read it: a workflow or a
     # Makefile naming it would make CI skip those cases after the merge (lead-integrate.sh also flags an added one).
     named = set(subprocess.run(["git", "grep", "-l", "-I", "-e", M.NO_LOOPBACK_ENV, "--", ".", ":!docs/knowledge-map.*"],
                                cwd=ROOT, capture_output=True, text=True).stdout.split())
     assert named <= {"scripts/merge-gate-steps.py", "scripts/lead-integrate.sh", "tests/merge-gate.py",
-                     "tests/plane-sync.py", "tests/plane-broker.py", "docs/guides/engineering-orchestration.md"}, named
-    assert "tests/plane-sync.py" in named and "tests/plane-broker.py" in named, named
-    # The steps unit denies loopback: a test the gate runs that listens on loopback must skip that case there.
-    for entry in workflow_steps:
-        for test in sorted(set(re.findall(r"tests/[\w.-]+\.py", entry.get("script") or ""))):
-            text = (ROOT / test).read_text()
-            if re.search(r"\(\s*[\"']127\.0\.0\.1[\"']\s*,\s*0\s*\)", text):
-                assert f'os.environ.get("{M.NO_LOOPBACK_ENV}") == "1"' in text, f"{test} listens on loopback"
+                     "tests/plane-sync.py", "tests/plane-broker.py", "tests/garage.py", "tests/homepage-k3s.py",
+                     "docs/guides/engineering-orchestration.md"}, named
+    assert {"tests/plane-sync.py", "tests/plane-broker.py", "tests/garage.py"} <= named, named
+    # The steps unit denies loopback: a test that listens on loopback must skip that case there. Every test file is
+    # held to it, whether a step names it or reaches it through a Make target (the first real run failed on one that
+    # a step ran through make).
+    for path in sorted((ROOT / "tests").glob("*.py")):
+        text = path.read_text()
+        if path.name != "merge-gate.py" and re.search(r"\(\s*[\"']127\.0\.0\.1[\"']\s*,\s*0\s*\)", text):
+            assert f'os.environ.get("{M.NO_LOOPBACK_ENV}") == "1"' in text, f"tests/{path.name} listens on loopback"
     for workflow, pairs in M.SUBSTITUTIONS.items():
         for old, _new in pairs:
             assert any(old in raw.get("run", "") for wf, raw in expected if wf == workflow), f"stale substitution {old}"
@@ -953,6 +959,12 @@ def check_gate(tmp: Path):
     assert "ok    3/8 merge-gate: generated docs are current (harness docs index, make docs-maps)" in out, out
     assert f"merge-gate: harness: the candidate's own copy" in out, out
     assert not list(tmp.glob("merge-gate.*")), "a passing gate removes its work directory"
+    # A work directory too long for a Unix socket in the steps' TMPDIR is refused before any step, and removed.
+    limit = len(str(tmp)) + len("/merge-gate.XXXXXX/tmp") - 1
+    result = run(["bash", str(gate), ".", "main"], repo, dict(env, MERGE_GATE_TMPDIR_MAX=str(limit)), check=False)
+    assert result.returncode == 2 and f"longer than {limit} bytes" in result.stderr, result.stderr
+    assert not list(tmp.glob("merge-gate.*")) and (marks / "order").read_text().split()[-1] == "docs"
+    assert run(["bash", str(gate), ".", "main"], repo, dict(env, MERGE_GATE_TMPDIR_MAX=str(limit + 1)), check=False).returncode == 0
     (repo / "untracked.txt").unlink()
 
     # A test case that skips itself prints a SKIPPED line: counted into the PASS line and named.
@@ -1237,7 +1249,8 @@ while [ $# -gt 0 ]; do
     *) break ;;
   esac
 done
-cd "$wd" && exec env -i "${envs[@]}" "$@"
+# The test's run directories are below a long temporary path; no step here opens a socket in TMPDIR.
+cd "$wd" && exec env -i "${envs[@]}" MERGE_GATE_TMPDIR_MAX=4096 "$@"
 """
 GITLEAKS_STUB = """\
 #!/usr/bin/env bash
@@ -1255,12 +1268,32 @@ if [ "$1" = ahosts ]; then
   printf '192.0.2.31      STREAM %s\\n192.0.2.31      DGRAM\\n2001:db8::31    STREAM\\n' "$2"
   exit 0
 fi
+# The gate's group and the accounts: as a host where only the lead and the gate account are in the group, unless the
+# test says otherwise (a real group of the test's user may have other members or be someone's primary group).
+if [ "$1" = group ] && [ $# -eq 2 ]; then
+  [ -e "$GETENT_GROUP" ] && { cat "$GETENT_GROUP"; exit 0; }
+  printf '%s:\\n' "$(/usr/bin/getent group "$2" | cut -d: -f1-3)"
+  exit 0
+fi
+if [ "$1" = passwd ] && [ $# -eq 1 ]; then
+  /usr/bin/getent passwd "$(id -un)"
+  [ -e "$GETENT_PASSWD" ] && cat "$GETENT_PASSWD"
+  exit 0
+fi
 exec /usr/bin/getent "$@"
 """
 # A global address (scope 00), a link-local one and loopback: only the first is this host's global IPv6 address.
 IF_INET6 = ("20010db8000000000000000000000099 02 40 00 80 eth0\n"
             "fe800000000000000000000000000001 02 40 20 80 eth0\n"
             "00000000000000000000000000000001 01 80 10 80 lo\n")
+FINDMNT_STUB = """\
+#!/usr/bin/env bash
+# Stub findmnt: the host's /dev/shm (PID 1's view) is mounted nosuid unless the test says otherwise; any other
+# question is a failure.
+[ "$*" = "--task 1 -n -o OPTIONS --target /dev/shm" ] || { echo "findmnt stub: unexpected arguments: $*" >&2; exit 64; }
+[ -e "$FINDMNT_SUID" ] && { echo rw,nodev,relatime; exit 0; }
+echo rw,nosuid,nodev,inode64
+"""
 PGREP_STUB = """\
 #!/usr/bin/env bash
 # Stub pgrep: the gate account is idle unless the test says otherwise.
@@ -1279,7 +1312,8 @@ def setup_integration(tmp: Path, files: dict):
     env = toy_env(tmp)
     stubs = tmp / "stubs"
     stubs.mkdir()
-    for name, text in (("sudo", SUDO_STUB), ("pgrep", PGREP_STUB), ("systemd-run", SYSTEMD_RUN_STUB), ("getent", GETENT_STUB)):
+    for name, text in (("sudo", SUDO_STUB), ("pgrep", PGREP_STUB), ("systemd-run", SYSTEMD_RUN_STUB), ("getent", GETENT_STUB),
+                       ("findmnt", FINDMNT_STUB)):
         (stubs / name).write_text(text)
         (stubs / name).chmod(0o755)
     group = grp.getgrgid(os.getgid()).gr_name
@@ -1291,10 +1325,10 @@ def setup_integration(tmp: Path, files: dict):
     gate_bin.mkdir()
     (gate_bin / "gitleaks").write_text(GITLEAKS_STUB)
     (gate_bin / "gitleaks").chmod(0o755)
-    env.update(PATH=f"{stubs}:{env['PATH']}", MERGE_GATE_PATH=f"{gate_bin}:/usr/bin:/bin", SUDO_LOG=str(tmp / "sudo.log"), PGREP_BUSY=str(tmp / "pgrep.busy"), GETENT_FAIL=str(tmp / "getent.fail"),
+    env.update(PATH=f"{stubs}:{env['PATH']}", MERGE_GATE_PATH=f"{gate_bin}:/usr/bin:/bin", SUDO_LOG=str(tmp / "sudo.log"), PGREP_BUSY=str(tmp / "pgrep.busy"), FINDMNT_SUID=str(tmp / "findmnt.suid"), GETENT_GROUP=str(tmp / "getent.group"), GETENT_PASSWD=str(tmp / "getent.passwd"), GETENT_FAIL=str(tmp / "getent.fail"),
                SYSTEMD_RUN_ARGV=str(tmp / "systemd-run.argv"), MERGE_GATE_USER=getpass.getuser(),
                MERGE_GATE_GROUP=group, MERGE_GATE_ROOT=str(gate_root), MERGE_GATE_TOOLS="none",
-               MERGE_GATE_STRAY_ROOTS=str(tmp / "stray"), MERGE_GATE_PUBLIC_IPV4="198.51.100.7",
+               MERGE_GATE_STRAY_ROOTS=str(tmp / "stray"), MERGE_GATE_STRAY_PRUNE="", MERGE_GATE_PUBLIC_IPV4="198.51.100.7",
                MERGE_GATE_IF_INET6=str(tmp / "if_inet6"))
     (tmp / "if_inet6").write_text(IF_INET6)
     (tmp / "gate.calls").write_text("")
@@ -1357,9 +1391,14 @@ def drop_runs(tmp):
 def expected_unit_argv(env, run_dir, code_dir, base, sha, mode):
     """The exact systemd-run command line lead-integrate.sh must use (what sudo -n is given)."""
     user, group = env["MERGE_GATE_USER"], env["MERGE_GATE_GROUP"]
+    # The run's home is mounted over the account's home of the password database (where `echo ~user` points).
+    home = pwd.getpwnam(user).pw_dir
+    home_bind = ["-p", f"BindPaths={run_dir}/home:{home}"] if os.path.isdir(home) and not os.path.islink(home) else []
     return ["--wait", "--pipe", "--collect", "--quiet", "--expand-environment=no", None,  # --unit=<varies>
             "-p", f"User={user}", "-p", f"Group={group}",
-            "-p", "PrivateTmp=yes", "-p", "PrivateDevices=yes", "-p", "NoNewPrivileges=yes", "-p", "RestrictSUIDSGID=yes",
+            "-p", "PrivateTmp=yes", "-p", "PrivateDevices=yes", "-p", "NoNewPrivileges=yes",
+            # Only the checks unit refuses set-id bits: the steps build the relay's setgid directories.
+            *(["-p", "RestrictSUIDSGID=yes"] if mode == "checks" else []),
             "-p", "RemoveIPC=yes", "-p", "ProtectSystem=strict", "-p", "ProtectHome=yes",
             "-p", "ProtectProc=invisible", "-p", "ProcSubset=pid",
             *[a for path in M.GATE_NETWORK["inaccessible"] for a in ("-p", f"InaccessiblePaths={path}")],
@@ -1370,7 +1409,7 @@ def expected_unit_argv(env, run_dir, code_dir, base, sha, mode):
                "-p", f"BindReadOnlyPaths={code_dir}/net/resolv.conf:/etc/resolv.conf",
                "-p", f"BindReadOnlyPaths={code_dir}/net/hosts:/etc/hosts",
                "-p", f"Environment={M.NO_LOOPBACK_ENV}=1"]),
-            "-p", f"ReadWritePaths={run_dir}",
+            "-p", f"ReadWritePaths={run_dir}", *home_bind,
             "-p", "KillMode=control-group", "-p", "RuntimeMaxSec=2h", "-p", "MemoryMax=8G", "-p", "TasksMax=4096",
             "-p", "UMask=0077", "-p", f"WorkingDirectory={run_dir}",
             "-p", f"Environment=PATH={env['MERGE_GATE_PATH']}", "-p", f"Environment=HOME={run_dir}/home",
@@ -1394,7 +1433,7 @@ def check_unit_argv(tmp, env, base):
         run_dir = next(a.split("=", 1)[1] for a in argv if a.startswith("ReadWritePaths="))
         code_dir = str(Path(argv[-3]).parent)
         assert Path(run_dir).parent == tmp / "merge-gate/runs" and Path(code_dir).parent == tmp / "merge-gate", argv
-        assert f".{mode}." in Path(run_dir).name, run_dir
+        assert re.fullmatch(rf"run\.[0-9a-f]{{12}}\.{mode[0]}[tmc]\.[0-9]{{6}}\.[0-9]+", Path(run_dir).name), run_dir
         expected = expected_unit_argv(env, run_dir, code_dir, base, argv[-1], mode)
         assert argv[5].startswith("--unit=merge-gate-") and f"-{mode}-" in argv[5], argv[5]
         assert argv[:5] + argv[6:] == expected[:5] + expected[6:], \
@@ -1405,7 +1444,10 @@ def check_unit_argv(tmp, env, base):
     assert not any("pkill" in line for line in sudo), "the unit's cgroup is killed, never pkill"
     assert not (tmp / "systemd-run.argv.stdin").exists(), (tmp / "systemd-run.argv.stdin").read_text()
     for run_dir in run_dirs:
-        assert f"-n install -d -o {env['MERGE_GATE_USER']} -g {env['MERGE_GATE_GROUP']} -m 0700 -- {run_dir}" in sudo, sudo
+        assert f"-n install -d -o {env['MERGE_GATE_USER']} -g {env['MERGE_GATE_GROUP']} -m 0700 -- {run_dir} {run_dir}/home" in sudo, sudo
+        # The run directory is the gate account's alone: the lead reads the home's owner and mode as root (a plain
+        # stat passed here, where the test user owns everything, and failed on the first real run).
+        assert f"-n stat -c %U:%G:%a:%F -- {run_dir}/home" in sudo, sudo
         assert f"-n rm -rf --one-file-system -- {run_dir}" in sudo, "every run directory is removed after its run"
     return run_dirs
 
@@ -1442,7 +1484,7 @@ def check_integration(tmp: Path):
     assert not list(stamps.glob("*.ok")), "no stamp without a pass"
     check_unit_argv(tmp, env, start)
     sudo = (tmp / "sudo.log").read_text().splitlines()
-    finds = [line for line in sudo if line.startswith(f"-n find {tmp / 'stray'} -mindepth 1 -xdev ( -path {runs} -prune ) -o -user ")]
+    finds = [line for line in sudo if line.startswith(f"-n find {tmp / 'stray'} -mindepth 1 -xdev ( -path {runs} ) -prune -o -user ")]
     assert len(finds) == 4, "the account's files are searched for before and after each of the two units"
     calls = gate_calls(tmp)
     assert len(calls) == 1 and calls[0][0] == "main" and calls[0][2] == str(tmp / "merge-gate/candidates.git"), calls
@@ -1465,7 +1507,7 @@ def check_integration(tmp: Path):
     integrate(lead, hostile, "task/one")
     for unit_mode in ("checks", "steps"):
         gate_env = dict(line.split("=", 1) for line in (tmp / f"gate.env.{unit_mode}").read_text().splitlines() if "=" in line)
-        assert set(gate_env) - {"PWD", "SHLVL", "_", "OLDPWD"} == {
+        assert set(gate_env) - {"PWD", "SHLVL", "_", "OLDPWD", "MERGE_GATE_TMPDIR_MAX"} == {  # the last: the stub unit's own
             "PATH", "HOME", "LANG", "TMPDIR", "MERGE_GATE_TMPDIR", "MERGE_GATE_MODE", "MERGE_GATE_PYTHON",
             "MERGE_GATE_TOOLS", "MERGE_GATE_HARNESS", "MERGE_GATE_PLAN", "MERGE_GATE_GITLEAKSIGNORE",
             "MERGE_GATE_BASE", "MERGE_GATE_TAIL"} | ({M.NO_LOOPBACK_ENV} if unit_mode == "steps" else set()), gate_env
@@ -1524,7 +1566,56 @@ def check_integration(tmp: Path):
     nothing_moved(rc, out, f"files of {env['MERGE_GATE_USER']} exist outside {runs}")
     assert f"  {tmp / 'stray/shm-leftover'}" in out, out
     (tmp / "stray/shm-leftover").unlink()
+    # Container storage is left out of the search only while it is root's and closed to every other account: a
+    # directory of another owner under such a name is still searched.
+    engine = tmp / "stray/engine"
+    engine.mkdir(mode=0o700)
+    (engine / "layer-file").write_text("x\n")
+    rc, out = integrate(lead, dict(env, MERGE_GATE_STRAY_PRUNE=str(engine)), "task/one")
+    nothing_moved(rc, out, f"files of {env['MERGE_GATE_USER']} exist outside {runs}")
+    assert f"  {engine / 'layer-file'}" in out and "not searched" not in out, out
+    # The same directory seen as root:root 0700 (a stat stub for that path only) is left out and named; a file of the
+    # account beside it is still found; a name that is a pattern is refused.
+    real_stat, stubs = shutil.which("stat", path="/usr/bin:/bin"), Path(env["PATH"].split(":")[0])
+    (stubs / "stat").write_text(f'#!/bin/sh\nfor a; do last=$a; done\n[ "$last" = "{engine}" ] && [ "$2" = "%U:%G:%a" ] && '
+                                f'{{ echo root:root:700; exit 0; }}\nexec {real_stat} "$@"\n')
+    (stubs / "stat").chmod(0o755)
+    (tmp / "stray/beside").write_text("x\n")
+    rc, out = integrate(lead, dict(env, MERGE_GATE_STRAY_PRUNE=str(engine)), "task/one")
+    nothing_moved(rc, out, f"files of {env['MERGE_GATE_USER']} exist outside {runs}")
+    assert f"not searched for files of {env['MERGE_GATE_USER']}: {engine}" in out, out
+    assert f"  {tmp / 'stray/beside'}" in out and str(engine / "layer-file") not in out, out
+    assert f"( -path {runs} -o -path {engine} ) -prune -o -user " in (tmp / "sudo.log").read_text()
+    (tmp / "stray/beside").unlink()
+    rc, out = integrate(lead, dict(env, MERGE_GATE_STRAY_PRUNE=str(tmp / "stray/*")), "task/one")
+    nothing_moved(rc, out, "is not a plain absolute path")
+    (stubs / "stat").unlink()
+    (engine / "layer-file").unlink()
+    engine.rmdir()
     assert units() == calls_before
+
+    # The steps units run without RestrictSUIDSGID= (they build setgid directories): refused when /dev/shm, the one
+    # shared place they can write, would honour a set-id file. The checks unit has run by then; nothing moves.
+    (tmp / "findmnt.suid").write_text("")
+    rc, out = integrate(lead, env, "task/one")
+    nothing_moved(rc, out, "/dev/shm is not mounted nosuid")
+    assert units()[0] == calls_before[0] and units()[1] == calls_before[1] + 1, "the checks ran, no steps unit started"
+    (tmp / "findmnt.suid").unlink()
+    calls_before = units()
+    # ... and when anyone but the lead could enter the runs directory: another member of the gate's group, or an
+    # account that has it as its primary group.
+    gate_group = grp.getgrgid(os.getgid())
+    (tmp / "getent.group").write_text(f"{gate_group.gr_name}:x:{gate_group.gr_gid}:{env['MERGE_GATE_USER']},intruder\n")
+    rc, out = integrate(lead, env, "task/one")
+    nothing_moved(rc, out, f"group {gate_group.gr_name} has the member intruder")
+    (tmp / "getent.group").unlink()
+    (tmp / "getent.passwd").write_text(f"sidedoor:x:4242:{gate_group.gr_gid}::/nonexistent:/usr/sbin/nologin\n")
+    rc, out = integrate(lead, env, "task/one")
+    nothing_moved(rc, out, "accounts with")
+    assert "sidedoor" in out, out
+    (tmp / "getent.passwd").unlink()
+    assert units()[0] == calls_before[0], "no steps unit started"
+    calls_before = units()
 
     # The gate tree must be the lead's, 2750, and not a link.
     (tmp / "merge-gate").chmod(0o2770)
@@ -1986,7 +2077,25 @@ def check_default_goal_and_docs():
     assert "set -euo pipefail" in INTEGRATE.read_text()
 
 
+def drop_root():
+    """CI runs this file as root in its container. The gate's protections are file modes (a plan the gate cannot
+    write, a read-only code copy) and file modes do not bind root, so the gate rightly refuses there. The cases run
+    as an unprivileged account instead, as they do everywhere else; nothing is skipped."""
+    if os.geteuid() != 0:
+        return
+    home = tempfile.mkdtemp(prefix="merge-gate-home.")
+    os.chown(home, 65534, 65534)
+    os.setgroups([])
+    os.setgid(65534)
+    os.setuid(65534)
+    # The checkout belongs to another account now: git must still read it; everything written goes to temporary
+    # directories created after this point.
+    os.environ.update(HOME=home, USER="nobody", LOGNAME="nobody", GIT_CONFIG_COUNT="1",
+                      GIT_CONFIG_KEY_0="safe.directory", GIT_CONFIG_VALUE_0="*", PYTHONDONTWRITEBYTECODE="1")
+
+
 def main():
+    drop_root()
     check_real_workflows()
     check_role()
     for check in (check_parser, check_tools, check_gate, check_integration, check_integration_bootstrap,

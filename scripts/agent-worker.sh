@@ -243,6 +243,20 @@ PY"
     IFS= read -r header < "$bundle" || true
     [[ $header == "# v2 git bundle" || $header == "# v3 git bundle" ]] || die "what the worker wrote is not a git bundle"
     lead_git -C "$repo" bundle verify --quiet "$bundle" >/dev/null 2>&1 || die "the worker's bundle does not verify against $repo"
+    # The objects are checked here, before the lead's repository takes them, whatever the installed git does with
+    # transfer.fsckObjects for a bundle (2.39 fetches a malformed object from one, 2.53 refuses it): the bundle is
+    # unpacked into a throwaway repository that borrows the lead's objects, and its pack is indexed again strictly.
+    check=$(mktemp -d "${TMPDIR:-/tmp}/agent-worker.$slug.check.XXXXXX")
+    trap 'rm -f -- "$bundle"; rm -rf -- "$check"' EXIT
+    lead_git init --quiet --bare "$check"
+    lead_git -C "$repo" rev-parse --path-format=absolute --git-path objects > "$check/objects/info/alternates"
+    lead_git -C "$check" bundle unbundle "$bundle" >/dev/null 2>&1 || die "the worker's bundle does not unpack: refused"
+    packs=("$check"/objects/pack/*.pack)
+    [[ -f ${packs[0]} ]] || die "the worker's bundle holds no pack: refused"
+    for pack in "${packs[@]}"; do
+      lead_git -C "$check" index-pack --strict -o "$check/strict.idx" "$pack" >/dev/null 2>&1 \
+        || die "the worker's bundle fails the object check (index-pack --strict): refused"
+    done
     lead_git -c transfer.fsckObjects=true -C "$repo" fetch --quiet "$bundle" "+refs/heads/$branch:refs/remotes/worker/$slug" \
       || die "the worker's bundle fails the object check (transfer.fsckObjects): refused"
     lead_git -C "$repo" log --oneline "HEAD..worker/$slug"
