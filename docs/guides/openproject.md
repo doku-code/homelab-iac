@@ -117,9 +117,11 @@ The lead runs these on the workstation, in this order (each target refuses witho
    refuses with one line, before writing anything, while the project does not allow the repository and the namespace;
    then the Secrets, the Argo CD application, and waits for Synced/Healthy. The first sync runs every migration and the
    seed: expect several minutes.
-8. Homepage and monitoring pick up the card, the status line, the probe and the alerts on their next deployment
-   (`make homepage-deploy HOMEPAGE_DEPLOY_APPROVED=yes` and `make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes`, each
-   with its usual environment).
+8. Homepage and monitoring pick up the integrations on their next deployment, each target with its usual environment:
+   the card and its status line with `make homepage-deploy HOMEPAGE_DEPLOY_APPROVED=yes`; the probe (Alloy on the
+   observability VM, `infrastructure.alloy`) with `make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes`; the two
+   alerts (vmalert's rules, `alerts.yml`, copied by the observability role) with
+   `make observability-configure OBSERVABILITY_CONFIGURE_APPROVED=yes`.
 
 **Quota (20 GiB).** Garage's data has 120 GiB on one USB-backed pool shared with every other bucket; a sixth keeps a
 runaway upload from filling it, and is far above what a homelab's project attachments reach (attachment limit

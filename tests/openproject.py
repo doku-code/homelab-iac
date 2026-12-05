@@ -561,6 +561,11 @@ def documentation():
         assert section in guide, section
     for step in ("openproject-secrets-init", "postgresql-configure", "garage-buckets-apply", "openproject-deploy", "/mcp", "401"):
         assert step in guide, step
+    # Each integration by the target that deploys it: the probe is Alloy's (agents), the alerts are vmalert's rules,
+    # copied by the observability role (configure).
+    assert "services/observability/alerts.yml" in (ROOT / "ansible/roles/observability/tasks/main.yml").read_text()
+    assert "infrastructure.alloy" in (ROOT / "ansible/roles/alloy_agent/templates/config.alloy.j2").read_text()
+    assert re.search(r"the probe .*?make observability-agents .*?the two\s+alerts .*?make observability-configure", guide, re.S)
     demo = re.search(r"^\| 7 \| Demo data replaced \|(.*)$", guide, re.M).group(1)
     assert demo.index("create the first real project") < demo.index("delete the seeded demonstration projects") and "other order" in demo, \
         "the seeder recreates the demonstration projects whenever no project exists"
