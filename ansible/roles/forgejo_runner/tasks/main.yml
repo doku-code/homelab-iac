@@ -244,8 +244,40 @@
     runner_instance: "{{ instance }}"
   register: forgejo_runner_unit_results
 
-# An instance with `enabled: false` is stopped and disabled and its configuration (its registration) removed, so
-# nothing of it stays at rest on the host; `state` sets the requested state of one enabled instance.
+# Restart only what changed: an instance whose own configuration or unit changed, every enabled instance when the
+# binary or the registry login changed. Turning one instance on or off (the publication process) leaves the others
+# and their running jobs alone. The decision is written to a marker per instance before anything is (re)started, and
+# the marker is removed only after the restart, so a run that fails in between (a restart that does not come back, a
+# dropped connection, Ctrl-C) leaves it behind and the next run restarts the instance although its files are by then
+# unchanged.
+- name: Select the runner instances whose configuration changed
+  ansible.builtin.set_fact:
+    forgejo_runner_changed_names: >-
+      {%- set everything = (forgejo_runner_registry_auth_result.changed | default(false))
+                           or (forgejo_runner_binary_result.changed | default(false)) -%}
+      {%- set own = ((forgejo_runner_config_results.results | default([]))
+                     + (forgejo_runner_unit_results.results | default([])))
+                    | selectattr('changed') | map(attribute='instance.name') | list -%}
+      {%- set enabled = forgejo_runner_selected_instances
+                        | rejectattr('enabled', 'defined') | map(attribute='name') | list
+                        + forgejo_runner_selected_instances
+                        | selectattr('enabled', 'defined') | selectattr('enabled') | map(attribute='name') | list -%}
+      {{ enabled | select('in', enabled if everything else own) | unique | list }}
+
+- name: Mark the runner instances whose configuration changed for a restart
+  ansible.builtin.copy:
+    dest: "{{ forgejo_runner_restart_marker_dir }}/.restart-{{ item.name }}"
+    content: "configuration or unit changed; removed after the restart\n"
+    owner: root
+    group: root
+    mode: "0600"
+  loop: "{{ forgejo_runner_selected_instances | selectattr('name', 'in', forgejo_runner_changed_names) | list }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# An instance with `enabled: false` is stopped and disabled and its configuration (its registration) removed right
+# after, before any restart that could fail, so nothing of it stays at rest on the host; `state` sets the requested
+# state of one enabled instance.
 - name: Enable and set runner services to the requested state
   ansible.builtin.systemd_service:
     name: "{{ item.service_name }}.service"
@@ -257,25 +289,51 @@
     label: "{{ item.name }}"
   register: forgejo_runner_service_results
 
-# Restart only what changed: an instance whose own configuration or unit changed, every running instance when the
-# binary or the registry login changed, never one that was just started above. Turning one instance on or off
-# (the publication process) leaves the others and their running jobs alone.
+- name: Remove the configuration of disabled runner instances
+  ansible.builtin.file:
+    path: "{{ item.config_file }}"
+    state: absent
+  loop: "{{ forgejo_runner_selected_instances | selectattr('enabled', 'defined') | rejectattr('enabled') | list }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Remove the restart markers of disabled runner instances
+  ansible.builtin.file:
+    path: "{{ forgejo_runner_restart_marker_dir }}/.restart-{{ item.name }}"
+    state: absent
+  loop: "{{ forgejo_runner_selected_instances | selectattr('enabled', 'defined') | rejectattr('enabled') | list }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Find the runner instances marked for a restart
+  ansible.builtin.stat:
+    path: "{{ forgejo_runner_restart_marker_dir }}/.restart-{{ item.name }}"
+  loop: "{{ forgejo_runner_selected_instances | rejectattr('enabled', 'defined') | list
+            + forgejo_runner_selected_instances | selectattr('enabled', 'defined') | selectattr('enabled') | list }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: forgejo_runner_restart_markers
+
+# A marked instance is restarted when it should run and was already active before the task above; one that was
+# inactive has just been started with the new files (a unit whose `enabled` flipped while it ran counts as active).
 - name: Select the runner instances to restart
   ansible.builtin.set_fact:
     forgejo_runner_restart_names: >-
-      {%- set everything = (forgejo_runner_registry_auth_result.changed | default(false))
-                           or (forgejo_runner_binary_result.changed | default(false)) -%}
-      {%- set own = ((forgejo_runner_config_results.results | default([]))
-                     + (forgejo_runner_unit_results.results | default([])))
-                    | selectattr('changed') | map(attribute='instance.name') | list -%}
-      {%- set started = (forgejo_runner_service_results.results | default([]))
-                        | selectattr('changed') | map(attribute='item.name') | list -%}
-      {%- set running = forgejo_runner_selected_instances
-                        | selectattr('enabled', 'undefined') | map(attribute='name') | list
-                        + forgejo_runner_selected_instances
-                        | selectattr('enabled', 'defined') | selectattr('enabled') | map(attribute='name') | list -%}
-      {{ (running | select('in', running if everything else own) | reject('in', started) | unique | list)
-         if forgejo_runner_service_state == 'started' else [] }}
+      {%- set marked = forgejo_runner_restart_markers.results | default([])
+                       | selectattr('stat.exists', 'defined') | selectattr('stat.exists')
+                       | map(attribute='item') | list -%}
+      {%- set was_active = forgejo_runner_service_results.results | default([])
+                           | selectattr('status', 'defined')
+                           | selectattr('status.ActiveState', 'defined')
+                           | selectattr('status.ActiveState', 'equalto', 'active')
+                           | map(attribute='item.name') | list -%}
+      {{ marked | selectattr('name', 'in', was_active)
+                | map(attribute='name')
+                | select('in', (marked | rejectattr('state', 'defined') | map(attribute='name') | list
+                                if forgejo_runner_service_state == 'started' else [])
+                               + (marked | selectattr('state', 'defined') | selectattr('state', 'equalto', 'started')
+                                  | map(attribute='name') | list))
+                | list }}
 
 - name: Restart the runner instances whose configuration changed
   ansible.builtin.systemd_service:
@@ -286,10 +344,11 @@
   loop_control:
     label: "{{ item.name }}"
 
-- name: Remove the configuration of disabled runner instances
+- name: Clear the restart markers once the instances run the current configuration
   ansible.builtin.file:
-    path: "{{ item.config_file }}"
+    path: "{{ item.stat.path }}"
     state: absent
-  loop: "{{ forgejo_runner_selected_instances | selectattr('enabled', 'defined') | rejectattr('enabled') | list }}"
+  loop: "{{ forgejo_runner_restart_markers.results | default([]) | selectattr('stat.exists', 'defined')
+            | selectattr('stat.exists') | list }}"
   loop_control:
-    label: "{{ item.name }}"
+    label: "{{ item.item.name }}"

@@ -55,7 +55,8 @@ jobs in status **waiting or running** whose `runs-on` matches the labels (`ItRun
 `id`, `run_id`, `name`, `runs_on`, `status`, `attempt`, `task_id`, `html_url`. Without `labels` it returns every
 waiting or running job. Read in the v17.0 branch: `templates/swagger/v1_json.tmpl` and
 `routers/api/v1/shared/runners.go` `GetActionRunJobs` [verified: source]. `GET …/actions/tasks` is not a substitute:
-it lists tasks, which exist only once a runner has picked a job up [verified: review round 2].
+it lists tasks, which exist only once a runner has picked a job up [verified: review round 2]. A `running` entry is a
+job a runner holds: before a publication only `waiting` ones are cancelled (the guide's step 11).
 
 `POST /api/v1/repos/{owner}/{repo}/actions/runs/{run_id}/cancel` — cancels a pending or running run; 204 on success
 [verified: swagger v17.0].

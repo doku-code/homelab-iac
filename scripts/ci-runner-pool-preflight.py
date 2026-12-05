@@ -11,8 +11,11 @@ For each node that would hold a planned runner, it adds up the configured maximu
 of 2 GiB on pve-lab, in place of whatever slot guests exist right now) and the planned runners (in place of the same
 VMIDs if they exist already), and refuses when the sum is above the node's memory less the reserve (3 GiB by default:
 the Proxmox host itself, its page cache and the guests' overhead). --exclude-stopped names stopped guests the operator
-does not count (they stay stopped while the runner exists): each is printed as excluded, and a running guest or one
-that is not on the node is refused. It prints the sum per node and never a credential.
+does not count (they stay stopped while the runner exists): each is printed as excluded; refused are a running guest,
+one that starts at boot (onboot=1) or is managed by HA (either could start later and overcommit the node: clear it
+first), and a VMID found on none of the nodes checked. The exclusions are not part of the plan: record the printed
+list and the reason each guest stays stopped in TASK-078 next to the plan summary. It prints the sum per node and never
+a credential.
 TLS is always verified (the cluster's authority keys/pve-management-root-ca.crt, or --cafile).
 """
 
@@ -52,8 +55,9 @@ class ExcludeError(ValueError):
 
 
 def assess(node, total_bytes, guests, runners, reserve_mib, exclude=frozenset()):
-    """guests: [{'vmid', 'name', 'maxmem' (bytes), 'status'}] on the node; runners: the planned ones on it; exclude:
-    VMIDs of stopped guests the operator does not count. Raises ExcludeError for a running or absent excluded guest."""
+    """guests: [{'vmid', 'name', 'maxmem' (bytes), 'status', and for an excluded one 'onboot' and 'ha'}] on the node;
+    runners: the planned ones on it; exclude: VMIDs of stopped guests the operator does not count. Raises ExcludeError
+    for an excluded guest that is absent, not stopped, starts at boot or is managed by HA."""
     planned = {vmid for _node, vmid, _memory, _name in runners}
     present = {int(g["vmid"]): g for g in guests}
     for vmid in sorted(exclude):
@@ -61,13 +65,20 @@ def assess(node, total_bytes, guests, runners, reserve_mib, exclude=frozenset())
             raise ExcludeError(f"{node}: guest {vmid} is not on this node; exclude only stopped guests of the node checked")
         if present[vmid].get("status") != "stopped":
             raise ExcludeError(f"{node}: guest {vmid} ({present[vmid].get('name', '?')}) is {present[vmid].get('status', 'in an unknown state')}; only a stopped guest may be excluded")
+        if int(present[vmid].get("onboot") or 0):
+            raise ExcludeError(f"{node}: guest {vmid} ({present[vmid].get('name', '?')}) starts at boot (onboot=1); "
+                               "clear onboot first or count it")
+        if present[vmid].get("ha"):
+            raise ExcludeError(f"{node}: guest {vmid} ({present[vmid].get('name', '?')}) is managed by HA "
+                               f"({present[vmid]['ha']}); remove it from HA first or count it")
     lines, used = [], 0
     for guest in sorted(guests, key=lambda g: int(g["vmid"])):
         vmid = int(guest["vmid"])
         if vmid in planned or (node == SLOT_NODE and vmid in SLOT_VMIDS):
             continue
         if vmid in exclude:
-            lines.append(f"  {vmid:>5} {guest.get('name', '?'):<24} {int(guest.get('maxmem', 0)) // MIB:>6} MiB excluded (stopped, --exclude-stopped)")
+            lines.append(f"  {vmid:>5} {guest.get('name', '?'):<24} {int(guest.get('maxmem', 0)) // MIB:>6} MiB excluded "
+                         "(stopped, onboot=0, not under HA, --exclude-stopped)")
             continue
         mib = int(guest.get("maxmem", 0)) // MIB
         used += mib
@@ -124,28 +135,54 @@ def main(argv=None):
     endpoint = endpoint or "https://192.168.0.10:8006/"
     client = Client(endpoint, os.environ["PROXMOX_VE_API_TOKEN"], args.cafile)
 
-    ok = True
-    for node in sorted({r[0] for r in runners}):
-        try:
+    exclude = {int(v) for v in args.exclude_stopped.split(",") if v.strip()}
+    nodes = sorted({r[0] for r in runners})
+    readings = {}
+    try:
+        ha = {}
+        if exclude:
+            # sid "vm:700" or "ct:700"; a guest listed here may be started by the HA manager at any time.
+            ha = {int(r["sid"].split(":")[1]): r.get("state", "managed") for r in client.get("/cluster/ha/resources")
+                  if ":" in str(r.get("sid", ""))}
+        for node in nodes:
             total = client.get(f"/nodes/{node}/status")["memory"]["total"]
-            guests = client.get(f"/nodes/{node}/qemu") + client.get(f"/nodes/{node}/lxc")
-        except urllib.error.HTTPError as error:
-            print(f"ci-runner-pool-preflight: {node}: HTTP {error.code} {error.reason} (VM.Audit and Sys.Audit are needed)", file=sys.stderr)
-            return 1
-        except urllib.error.URLError as error:
-            print(f"ci-runner-pool-preflight: cannot read {node}: {error.reason}", file=sys.stderr)
-            return 1
-        exclude = {int(v) for v in args.exclude_stopped.split(",") if v.strip()}
-        if len({r[0] for r in runners}) > 1:
-            # Several nodes checked at once: each VMID applies to the node that has it.
-            exclude &= {int(g["vmid"]) for g in guests}
+            guests = []
+            for kind in ("qemu", "lxc"):
+                for guest in client.get(f"/nodes/{node}/{kind}"):
+                    vmid = int(guest["vmid"])
+                    if vmid in exclude:
+                        config = client.get(f"/nodes/{node}/{kind}/{vmid}/config")
+                        guest = {**guest, "onboot": config.get("onboot", 0), "ha": ha.get(vmid)}
+                    guests.append(guest)
+            readings[node] = (total, guests)
+    except urllib.error.HTTPError as error:
+        print(f"ci-runner-pool-preflight: HTTP {error.code} {error.reason} (VM.Audit and Sys.Audit are needed)", file=sys.stderr)
+        return 1
+    except urllib.error.URLError as error:
+        print(f"ci-runner-pool-preflight: cannot read the cluster: {error.reason}", file=sys.stderr)
+        return 1
+    found = {int(g["vmid"]) for _total, guests in readings.values() for g in guests}
+    if exclude - found:
+        print(f"ci-runner-pool-preflight: refused: guest(s) {', '.join(map(str, sorted(exclude - found)))} are on none of "
+              f"the nodes checked ({', '.join(nodes)}); exclude only stopped guests of those nodes", file=sys.stderr)
+        return 1
+
+    ok = True
+    for node in nodes:
+        total, guests = readings[node]
+        # Each excluded VMID applies to the node that has it.
+        here = exclude & {int(g["vmid"]) for g in guests}
         try:
-            verdict, lines = assess(node, total, guests, [r for r in runners if r[0] == node], args.reserve_mib, exclude)
+            verdict, lines = assess(node, total, guests, [r for r in runners if r[0] == node], args.reserve_mib, here)
         except ExcludeError as error:
             print(f"ci-runner-pool-preflight: refused: {error}", file=sys.stderr)
             return 1
         print("\n".join(lines))
         ok = ok and verdict
+    if exclude:
+        print("ci-runner-pool-preflight: guests excluded: " + ", ".join(map(str, sorted(exclude)))
+              + ". The plan does not carry this list: record it, with the reason each stays stopped, in TASK-078 next to "
+              "the plan summary.")
     if not ok:
         print("ci-runner-pool-preflight: refused. Size the runner down (5 GiB: 2 slots), place it on another node, or "
               "free memory on the node first (ADR-025, 'Numbers').", file=sys.stderr)

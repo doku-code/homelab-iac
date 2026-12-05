@@ -60,16 +60,23 @@ Measured by the lead on 2026-12-04 and 2026-12-05 (read-only; Forgejo 17.0.1, fo
    infrastructure material and offer no host path: `valid_volumes` are the named work caches of the registrations a
    runner holds, none on the pool. The playbook marks each registration `public` and refuses one on a runner that
    holds a publication registration; a registration without the mark is refused too. At every configure it reads
-   each registration's repository or organization anonymously from Forgejo (200: public, 404: hidden) and refuses a
-   mark that disagrees, so a repository made public later cannot stay on ci-runner-01 unnoticed.
+   each registration's repository or organization anonymously from Forgejo (200: public, 404: hidden; no `.netrc`,
+   no basic authentication) and refuses a mark that disagrees, so a repository made public later cannot stay on
+   ci-runner-01 unnoticed. Its limit: it catches only a `public: false` registration that is public. A 404 also
+   answers a typo or stale `scope`, and a repository of a `limited` organization, hidden from anonymous clients but
+   visible to and forkable by any signed-in account; neither is caught. The lead covers them with an authenticated
+   existence and visibility check of the private scopes (the guide's step 5), once and after any scope or visibility
+   change.
 2. **ci-runner-01 runs only code the operator's collaborators write**: the private repositories, and publication.
 3. **Publication is off by default.** The `publish` process (homelab-iac's repository registration, label
    `homelab-publish`, capacity 1, its own home, no cache server, the only `valid_volumes` entry for the socket) is
    started only for a publication: the lead cancels queued `homelab-publish` jobs (Forgejo gives a new runner the
    oldest pending one), configures with `CI_RUNNER_PUBLISH=enabled`, dispatches, and configures again without it,
-   which stops and disables the service and removes its configuration — its registration — from the VM. The role
+   which stops and disables the service and removes its configuration — its registration — from the VM, directly
+   after stopping it and before any other instance is restarted, so a failed restart cannot leave it behind. The role
    restarts only an instance whose own configuration or unit changed, so the toggle leaves the `main` process and its
-   jobs alone. Turning it on permanently is a later decision once the fork pull-request gate is verified live (the
+   jobs alone; the decision is kept in a marker per instance until the restart succeeded, so a run that fails in
+   between still restarts it on the next run. Turning it on permanently is a later decision once the fork pull-request gate is verified live (the
    guide's step 10).
 4. **One general-purpose label, `validation`**, always `ci-base`, on every ci-base registration. The old labels stay
    as aliases until every workflow has moved. Each runner has its own registration per scope; no instance-wide one.
@@ -130,7 +137,9 @@ Measured by the lead on 2026-12-04 and 2026-12-05 (read-only; Forgejo 17.0.1, fo
   or stopped), the four disposable slots at 2 GiB if the node is pve-lab, and the planned runner, at most the node's
   memory less a 3 GiB reserve. A refused plan gets no checksum and cannot be applied. By the repository's own examples
   pve-lab (28 GiB; k3s-server-03 6, infra-identity-01 4, pg-02 4, dns-02 1 GiB, slots 8) is refused even at 5 GiB;
-  **the lead runs the preflight live and chooses the node from its output**; nothing here assumes pve-lab.
+  **the lead runs the preflight live and chooses the node from its output**; nothing here assumes pve-lab. Stopped
+  guests may be left out only by name, and only if they cannot start by themselves (not `onboot=1`, not under HA);
+  the plan does not carry that list, so it is recorded in TASK-078 next to the plan summary.
 
 ### Numbers (recommended)
 
@@ -155,13 +164,20 @@ slots come from ci-runner-03 (VM 305, .35), not from ci-runner-01.
   operator workstation, Phase, NetBox, pfSense's interface — and the internet. The operator's rule "do not execute
   untrusted contributed code on runners that possess … unrestricted access to the management network" is not met
   while this stays open. Either:
-  - **apply**: `ci_runner_egress_filter: true` in `configure-ci-runner.yml`. The runner's own `inet` table
-    `ci_runner_egress` (forward hook, priority −10) accepts traffic from the Podman bridges (`podman*`) to
-    `192.168.0.20:53` (udp, tcp) and `192.168.0.21:443` and drops the rest to `192.168.0.0/24`; the internet, and input
-    to the runner itself (its cache server), are unaffected. Implemented and tested (`tests/ci-runner.py` renders the
-    table), **off by default**; the probe in the guide checks it. Jobs then still reach every name behind the edge
-    on 443 (each needs its own credential), not the hosts behind it directly; IPv6 is not filtered (the LAN routes
-    none today).
+  - **apply**: `ci_runner_egress_filter: true` in `configure-ci-runner.yml`. It covers the pool hosts only, the
+    hosts in `ci_runner_pool_hosts` — today **ci-runner-02** — which the playbook requires to be exactly the hosts
+    with a public registration; **ci-runner-01 is never filtered** (its private jobs and the publication build, whose
+    `RUN` steps use `podman0`, would otherwise lose the LAN: a firewall change nobody decided), and a configure there
+    removes any egress table. On a pool host the runner's own `inet` table `ci_runner_egress` (forward hook, priority
+    −10) accepts traffic from the Podman bridges (`podman*`) to `192.168.0.20:53` (udp, tcp) and `192.168.0.21:443` and
+    drops the rest to `192.168.0.0/24`; the internet, and input to the runner itself (its cache server), are
+    unaffected. It is loaded on every configure (it deletes and recreates only its own table), so a table missing
+    from the live ruleset comes back. Implemented and tested (`tests/ci-runner.py` renders the table and runs `nft -c`
+    where it can), **off by default**. Its limits: (a) it drops only `192.168.0.0/24`; other private ranges routed
+    through the gateway stay reachable; (b) it fails open if the job bridges are not named `podman*` (netavark's
+    default), and only the guide's step-8 probe, run with the filter on, proves the names; (c) jobs still reach every
+    name behind the edge on 443 (each needs its own credential), not the hosts behind it directly; IPv6 is not
+    filtered (the LAN routes none today).
   - **accept in writing** (in TASK-078), with the reason.
   The guide's step 5 stops until one of the two is recorded.
 

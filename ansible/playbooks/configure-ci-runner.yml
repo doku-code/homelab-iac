@@ -135,7 +135,11 @@
     # Egress of job containers (ADR-025, "Network", an open operator decision): when true, the runner's own table drops
     # traffic forwarded from the Podman bridges to the LAN, except the resolver and the edge address (git.doku-lab.net).
     # Off until the operator decides; the decision is this one variable (-e ci_runner_egress_filter=true, or here).
+    # It covers the pool hosts only (ci_runner_pool_hosts: exactly the hosts with a public registration, checked below);
+    # ci-runner-01's private jobs and the publication build are never filtered: every other host gets the "off" branch.
     ci_runner_egress_filter: false
+    ci_runner_pool_hosts: [ci-runner-02]
+    ci_runner_egress_filtered: "{{ ci_runner_egress_filter | bool and inventory_hostname in ci_runner_pool_hosts }}"
     ci_runner_egress_lan: 192.168.0.0/24
     ci_runner_egress_allowed:
       - {address: 192.168.0.20, proto: udp, port: 53}
@@ -244,10 +248,12 @@
           - ci_runner_host_publish | length == 0 or ci_runner_host_connections.values() | selectattr('public') | list | length == 0
           - ci_runner_host_connections.values() | rejectattr('public', 'defined') | list | length == 0
           - ci_runner_host_volumes | select('search', '/') | list | length == 0
+          - (inventory_hostname in ci_runner_pool_hosts) == (ci_runner_host_connections.values() | selectattr('public') | list | length > 0)
         fail_msg: >-
           {{ inventory_hostname }} has no validation registration in ci_runner_connections, a publication registration
-          it must not hold, a public registration beside the publication process, a registration without `public`, or a
-          host path among its work caches.
+          it must not hold, a public registration beside the publication process, a registration without `public`, a
+          host path among its work caches, or is listed in ci_runner_pool_hosts (the egress filter's hosts) although
+          it holds no public registration, or the other way round.
 
     - name: Read each registration's visibility from Forgejo, anonymously
       ansible.builtin.uri:
@@ -255,6 +261,9 @@
         method: GET
         status_code: [200, 404]
         validate_certs: true
+        # Really anonymous: no ~/.netrc credentials (the module's default) and no basic authentication.
+        use_netrc: false
+        force_basic_auth: false
       register: ci_runner_visibility
       loop: "{{ ci_runner_host_connections | dict2items }}"
       loop_control:
@@ -508,7 +517,7 @@
         validate: /usr/sbin/nft -c -f %s
       notify: Load the exporter's firewall table
 
-    - name: Filter the job containers' traffic to the LAN (ci_runner_egress_filter)
+    - name: Filter the job containers' traffic to the LAN (ci_runner_egress_filter, pool hosts only)
       ansible.builtin.copy:
         dest: /etc/nftables.d/ci-runner-egress.nft
         content: "{{ ci_runner_egress_table }}"
@@ -516,14 +525,22 @@
         group: root
         mode: "0600"
         validate: /usr/sbin/nft -c -f %s
-      when: ci_runner_egress_filter | bool
-      notify: Load the egress table
+      when: ci_runner_egress_filtered | bool
+      register: ci_runner_egress_file
 
-    - name: No egress table when the filter is off
+    # Loaded on every run, not only when the file changed: a table missing from the live ruleset (deleted by hand, a
+    # lost handler) comes back. Idempotent: the file deletes and recreates its own table only.
+    - name: Load the egress table (ci_runner_egress_filter on a pool host)
+      ansible.builtin.command:
+        argv: [nft, -f, /etc/nftables.d/ci-runner-egress.nft]
+      changed_when: ci_runner_egress_file.changed
+      when: ci_runner_egress_filtered | bool
+
+    - name: No egress table when the filter is off or the host is not a pool host
       ansible.builtin.file:
         path: /etc/nftables.d/ci-runner-egress.nft
         state: absent
-      when: not ci_runner_egress_filter | bool
+      when: not ci_runner_egress_filtered | bool
       register: ci_runner_egress_removed
 
     - name: Remove the loaded egress table when the filter is off
@@ -532,7 +549,7 @@
       register: ci_runner_egress_delete
       changed_when: ci_runner_egress_delete.rc == 0
       failed_when: false
-      when: not ci_runner_egress_filter | bool
+      when: not ci_runner_egress_filtered | bool
 
     - name: Load the exporter's firewall table at boot
       ansible.builtin.lineinfile:
@@ -559,11 +576,6 @@
     - name: Load the exporter's firewall table
       ansible.builtin.command:
         argv: [nft, -f, /etc/nftables.d/ci-runner-exporter.nft]
-      changed_when: true
-
-    - name: Load the egress table
-      ansible.builtin.command:
-        argv: [nft, -f, /etc/nftables.d/ci-runner-egress.nft]
       changed_when: true
 
     - name: Restart the node exporter
