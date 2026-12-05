@@ -519,6 +519,24 @@ def start_refusals(documents):
         del os.environ["TRUENAS_VMS_APPROVED"]
 
 
+def guide_iso_steps():
+    """The guide's ISO copies: the prepared ISO (root's password hash) never ends up readable by others: our own file at
+    that name removed first (scp keeps an existing file's mode), 0600 after the copy, "600 0" a stop condition, and the
+    only 0644 is the official ISO's (step 4); the fallback is chown and 0400."""
+    text = (ROOT / "docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md").read_text()
+    step2 = text[text.index("# 2. The prepared ISO"):text.index("# 3. The VM without its datastore disk")]
+    remove = step2.index("ssh root@192.168.0.10 rm -f /mnt/pve/media/template/iso/pbs-installer.iso")
+    copy_at = step2.index("scp .local/pbs/pbs-installer.iso root@192.168.0.10:/mnt/pve/media/template/iso/pbs-installer.iso")
+    restrict = step2.index("chmod 0600 /mnt/pve/media/template/iso/pbs-installer.iso")
+    assert remove < copy_at < restrict and '"600 0" is a stop' in step2.replace("\n#    ", " ")
+    assert "chmod 0644" not in step2
+    step3 = text[text.index("# 3. The VM without its datastore disk"):text.index("# 4. Installed and powered off")]
+    assert "chmod 0400" in step3 and "chown <uid>:<gid>" in step3 and "chmod 0644" not in step3
+    step4 = text[text.index("# 4. Installed and powered off"):text.index("# 5. Attach the datastore disk")]
+    assert "scp .local/pbs/proxmox-backup-server_4.2-1.iso" in step4 and "chmod 0644" in step4
+    assert "never widened to 0644" in text
+
+
 def foreign(documents):
     """A VM of the same name that this tool did not create (NetBox still records an old "pbs" on TrueNAS)."""
     old = {"id": 5, "name": "pbs", "description": "the old backup server", "memory": 2048, "status": {"state": "STOPPED"},
@@ -615,6 +633,7 @@ def main():
     display_password(documents)
     libvirt_first_use(documents)
     start_refusals(documents)
+    guide_iso_steps()
     foreign(documents)
     refusals(documents)
     gates()

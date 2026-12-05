@@ -100,16 +100,20 @@ node's mount of that dataset, as root: `root@192.168.0.10:/mnt/pve/media/templat
 `media`, mounted on all five nodes; the export maps root to root, `services/truenas/storage.yaml`), the checksum read
 back there. The lead did exactly this for step 2 on 2026-12-05 and the checksums matched.
 
-**File mode.** `scp` creates the file with the source's mode (`.local/pbs/` files are 0600) and the export keeps root
-as root: on the NAS it is 0600, owned by uid 0. Whether TrueNAS's VM process (QEMU under libvirt) can open a root-only
+**File mode.** `scp` creates a *new* file with the source's mode (`.local/pbs/` files are 0600), but over an existing
+file it keeps that file's mode, and step 4 leaves this very name at 0644: a re-installation that repeated step 2 as a
+plain copy would leave the prepared ISO (root's password hash) readable by everyone on an export five nodes mount.
+Step 2 therefore removes our own installer file at that name first, sets 0600 right after the copy, and stops unless
+`stat` prints `600 0` (the export keeps root as root: owner uid 0). Lead, 2026-12-05 16:02Z: the prepared ISO is on the
+dataset at mode 600, owner 0, 1481310208 bytes. Whether TrueNAS's VM process (QEMU under libvirt) can open a root-only
 file depends on the user libvirt runs QEMU as on TrueNAS 25.10.7, which neither the API schema nor the documentation
-read here says: **unverified**. The prepared ISO carries the root password's hash, so it stays 0600 for its ten
-minutes on the NAS; if `make truenas-vms-start` stops with `pbs: not started: …` naming the ISO's path (permission
-denied), make it 0644 on the node for the installation (`ssh root@192.168.0.10 chmod 0644
-/mnt/pve/media/template/iso/pbs-installer.iso`), start again, and record in TASK-066 which it was. The official ISO
-that replaces it (step 4) holds nothing private and stays attached as the CD-ROM, which QEMU opens at every start: it
-is made 0644 in any case, so no later boot depends on the answer. It holds the root password's
-hash and root's public key, and every Proxmox host mounts that dataset: as soon as the installer has powered the VM off,
+read here says: **unverified**. The prepared ISO is **never widened to 0644**: if `make truenas-vms-start` stops with
+`pbs: not started: …` naming the ISO's path (permission denied), the lead reads which user the VM process runs as (from
+that error or from TrueNAS) and gives the file to that user alone, `chown <uid>:<gid>` and mode 0400 on the node
+(numeric ids as on the NAS: NFS passes them through), starts again, and records in TASK-066 which it was. The official
+ISO that replaces it (step 4) holds nothing private and stays attached as the CD-ROM, which QEMU opens at every start:
+it is made 0644 in any case, so no later boot depends on the answer. The prepared ISO holds the root
+password's hash and root's public key, and every Proxmox host mounts that dataset: as soon as the installer has powered the VM off,
 the official ISO overwrites it under the same name (the CD-ROM keeps pointing at an existing file; the system disk boots
 first), before the VM starts again, and the local prepared ISO and answer file are deleted.
 
@@ -646,10 +650,14 @@ scripts/secrets.py run /authentik /postgresql -- make authentik-deploy AUTHENTIK
 scripts/secrets.py run /pbs -- make pbs-iso
 #    prints: ".local/pbs/pbs-installer.iso: sha256 <hex>" and "next: copy it to the NAS as /mnt/backup-pool/media/…"
 #    The copy goes through a Proxmox node's mount of the media dataset (no SSH to TrueNAS); same checksum on both sides.
+#    First remove our own installer file of an earlier installation, if there is one: scp over an existing file keeps
+#    that file's mode, and step 4 leaves this name at 0644 ("File mode"). Only this installer file is removed.
+ssh root@192.168.0.10 rm -f /mnt/pve/media/template/iso/pbs-installer.iso
 scp .local/pbs/pbs-installer.iso root@192.168.0.10:/mnt/pve/media/template/iso/pbs-installer.iso
-ssh root@192.168.0.10 'sha256sum /mnt/pve/media/template/iso/pbs-installer.iso; stat -c "%a %u" /mnt/pve/media/template/iso/pbs-installer.iso'
+ssh root@192.168.0.10 'chmod 0600 /mnt/pve/media/template/iso/pbs-installer.iso; sha256sum /mnt/pve/media/template/iso/pbs-installer.iso; stat -c "%a %u" /mnt/pve/media/template/iso/pbs-installer.iso'
 sha256sum .local/pbs/pbs-installer.iso
-#    prints: the same hex twice (the node's line and the workstation's) and "600 0" (root-only: see "File mode")
+#    prints: the same hex twice (the node's line and the workstation's) and "600 0". Anything but "600 0" is a stop:
+#    remove the file on the node (the rm -f above), repeat step 2, and never start the VM while it reads otherwise.
 
 # 3. The VM without its datastore disk: plan, apply, start. The installer runs unattended (~10 min; watch it on the
 #    VM's display: TrueNAS → Virtualization → pbs → Display) and powers the VM off when done.
@@ -684,8 +692,10 @@ scripts/secrets.py run /truenas /pbs -- make truenas-vms-plan TRUENAS_VMS=pbs
 #    prints: "pbs: exists (id N, STOPPED)" and only the datastore disk "attached after the installation …"; exit 0
 scripts/secrets.py run /truenas /pbs -- make truenas-vms-start TRUENAS_VMS=pbs TRUENAS_VMS_APPROVED=yes
 #    prints: "pbs: started (console: the VM's display in the TrueNAS interface)". Wait until TrueNAS shows it stopped.
-#    "pbs: not started: … pbs-installer.iso … Permission denied" (or similar): the root-only ISO ("File mode"):
-#    ssh root@192.168.0.10 chmod 0644 /mnt/pve/media/template/iso/pbs-installer.iso, start again, record it.
+#    "pbs: not started: … pbs-installer.iso … Permission denied" (or similar): the root-only ISO ("File mode"). Never
+#    0644 for this file: read the VM process's user from that error or from TrueNAS, then
+#    ssh root@192.168.0.10 'chown <uid>:<gid> /mnt/pve/media/template/iso/pbs-installer.iso; chmod 0400 /mnt/pve/media/template/iso/pbs-installer.iso'
+#    start again, and record it in TASK-066.
 
 # 4. Installed and powered off: the official ISO replaces the prepared one under the same name before anything starts
 #    the VM again (the CD-ROM must point at an existing file; the hash and key leave the shared dataset), and the
