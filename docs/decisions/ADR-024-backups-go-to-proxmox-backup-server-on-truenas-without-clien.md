@@ -6,7 +6,7 @@ type: decision
 status: proposed
 importance: 4
 created: 2026-12-04
-updated: 2026-12-04
+updated: 2026-12-05
 tags: [decision, backup, pbs, truenas, proxmox, recovery]
 component: backup
 topics: [pbs, backup, encryption, proxmox-privileges, recovery-bundle]
@@ -51,6 +51,12 @@ Proposed by the TASK-066 worker; the operator decides.
    never used by a client; the exporter's read-only token never leaves the server.
 5. **Failures go to Alertmanager** (PBS's own webhook target and the cluster's), like every other alert; fill level,
    silence and stale backups are vmalert rules on the exporter's metrics.
+6. **Rebuilding PBS never needs Phase.** Phase (`mgmt-secrets-01`) is backed up only to this server, so everything a
+   rebuild needs comes from Git and the recovery bundle: the four `/pbs` values (root password, root SSH key pair, the
+   cluster's token secret) become a bootstrap path of the bundle; the sign-in realm is optional (the role leaves it
+   alone without `SSO_PBS_CLIENT_SECRET`, root@pam stays the way in); a token generated while the store is unavailable
+   stays in `.local/pbs/new-secrets.env`, from which `make pbs-proxmox-apply` registers it, until Phase is restored and
+   it is stored. Steps: the guide's *Recovery* section.
 
 ## Alternatives considered
 
@@ -60,11 +66,17 @@ Proposed by the TASK-066 worker; the operator decides.
   standing credential with `Sys.Modify` on `/`.
 - **Retention on the cluster (`prune-backups` on the storage)** — would give the cluster's token prune rights on the
   datastore; rejected for the single-owner rule.
+- **`/pbs` in Phase only** — simpler, but a lost PBS system disk together with a lost Phase would leave no way to
+  rebuild the server that holds Phase's backups.
 
 ## Consequences
 
-- `/pbs` (root password, root SSH key, the cluster's token secret) must be in the recovery bundle: proposed addition of
-  `/pbs` to `bootstrap_paths` in `doku-secrets.toml` (a change to the secret tooling, the lead's to make).
+- `/pbs` must be in the recovery bundle. **Proposed change, the lead's to apply** (secret architecture): add `"/pbs"`
+  to `bootstrap_paths` in `doku-secrets.toml` line 12, to the same default in `scripts/secrets.py` (compared with the
+  file by `tests/secrets.py` `cli_settings()`), and to the expected tuple in `tests/secrets.py` line 218; then run
+  `scripts/secrets.py recovery-export`. Until then, a rebuild of PBS with Phase lost is not possible from the bundle.
+- `/truenas` is not a bootstrap path: without Phase, the TrueNAS steps (zvol, VM, ISO) are done in its interface from
+  the values of `services/truenas/vms/pbs.yaml`.
 - The datastore is on one USB disk: a disk failure loses every backup. The second copy (another disk, or a sync to
   Garage with server-side encryption) is follow-up work, recorded in the guide.
 - Until the operator decides, item 2 is what the Make targets do.

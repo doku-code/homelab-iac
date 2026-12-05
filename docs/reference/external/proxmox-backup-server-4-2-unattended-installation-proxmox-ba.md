@@ -11,7 +11,7 @@ source: https://pbs.proxmox.com/docs/ ; https://pve.proxmox.com/wiki/Automated_I
 source_authority: official
 verified: 2026-12-04
 created: 2026-12-04
-updated: 2026-12-04
+updated: 2026-12-05
 tags: [reference, external, cli, pbs, backup]
 related_tasks: [TASK-066]
 related_milestones: [M023]
@@ -122,7 +122,14 @@ with `Audit` on `/` sees every job. Its README says it was tested with PBS 3.x. 
 
 - PBS's OpenID realm has no group claim (4.2): rights are granted per person by root.
 - Field names of `--output-format json` for webhook headers and token generation are inferred; the role's helper runs in
-  check mode first (`PBS_ANSIBLE_ARGS=--check`), so a mismatch shows before anything changes.
+  check mode first (`PBS_ANSIBLE_ARGS=--check`), so a mismatch shows before anything changes. A `generate-token` answer
+  without `value` is kept whole (`<name>_UNPARSED`) for the store before the run fails.
+- `proxmox-backup-manager cert info --output-format json` is not confirmed to exist with that output; `scripts/pbs-proxmox.py`
+  falls back to `openssl x509 -in /etc/proxmox-backup/proxy.pem -noout -fingerprint -sha256` (the certificate the
+  proxy serves). [inferred]
+- Deleting an API token removes its ACL entries (the helper grants them again after replacing a token). [inferred]
+- `verify <store> --ns <namespace>` limiting a manual verification to one namespace [inferred from the verify job's
+  `ns` option]; the restore test also checks the snapshot's verification state as the cluster lists it.
 - pbs-exporter is community software, tested by its authors against PBS 3.x.
 
 ## Verification

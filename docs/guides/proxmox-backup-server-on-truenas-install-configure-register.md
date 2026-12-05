@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 4
 created: 2026-12-04
-updated: 2026-12-04
+updated: 2026-12-05
 tags: [guide, pbs, backup, truenas, proxmox, recovery]
 topics: [pbs, backup, restore-test, truenas-vm, recovery-bundle, monitoring]
 related: [TASK-066, TASK-065, TASK-067, TASK-058, ADR-024, ADR-004, ADR-012, ADR-017, ADR-020, REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba, GUIDE-adding-a-service, GUIDE-disposable-vm]
@@ -24,7 +24,7 @@ it is in the repository; facts about PBS and its tools, with versions and source
 | What | Where |
 |---|---|
 | Name, address | `pbs.doku-lab.net` (edge pair, LAN only) → `https://192.168.0.15:8007`; the previous PBS's address (NetBox: VM `pbs`, cluster `truenas`, reserved) |
-| VM | `services/truenas/vms/pbs.yaml`: 2 vCPU (host CPU), 4 GiB, UEFI, autostart; virtio disks on `apps-pool/vms/pbs-os` (32 GiB, serial `PBS-OS`) and `backup-pool/pbs-datastore` (500 GiB, serial `PBS-DATASTORE`, attached after the installation); virtio NIC on `bond0` (macvtap: the API offers no bridge; the NAS itself cannot reach the VM, nothing needs it to); CD-ROM `/mnt/backup-pool/install-media/template/iso/pbs-installer.iso` |
+| VM | `services/truenas/vms/pbs.yaml`: 2 vCPU (host CPU), 4 GiB, UEFI, autostart; virtio disks on `apps-pool/vms/pbs-os` (32 GiB, serial `PBS-OS`) and `backup-pool/pbs-datastore` (500 GiB, serial `PBS-DATASTORE`, attached after the installation); virtio NIC on `bond0` (macvtap: the API offers no bridge; the NAS itself cannot reach the VM, nothing needs it to); CD-ROM `/mnt/backup-pool/media/template/iso/pbs-installer.iso` |
 | Shared values | `services/pbs/pbs.yaml` (address, gateway, DNS, MAC, ISO and checksum, the assistant's container) |
 | Installation | `services/pbs/answer.toml.j2` + `services/pbs/first-boot.sh`, prepared by `scripts/pbs-iso.py` |
 | Configuration | `ansible/roles/pbs`, `ansible/playbooks/configure-pbs.yml`, `ansible/inventories/pbs.yml` |
@@ -41,9 +41,18 @@ methods of the installed API (TrueNAS 25.10.7): `vm.query`, `vm.create`, `vm.upd
 `vm.device.disk_choices`, `vm.device.nic_attach_choices`, `filesystem.stat`, `vm.start`. It creates a missing VM and
 missing devices and updates VM settings; it never deletes a VM or a device and leaves a VM without a file alone. That API
 has no method to change or remove a device: a device that differs is reported as *manual* (change it in the TrueNAS
-interface) and the run ends with 1. A disk is an existing zvol (TASK-065 creates them), never one another VM uses.
-`attach: after-install` keeps the datastore disk away from the installer: it is attached only with
-`TRUENAS_VMS_INSTALLED=yes`, to an existing, stopped VM.
+interface); the plan ends with 1 and `apply` changes nothing at all until it matches. A disk is an existing zvol
+(TASK-065 creates them), never one another VM uses. `attach: after-install` keeps the datastore disk away from the
+installer: it is attached only with `TRUENAS_VMS_INSTALLED=yes`, to an existing, stopped VM.
+
+A VM this tool manages ends its description with `Managed by scripts/truenas-vms.py` (each file's description carries
+it, so a VM it creates has it). A VM of the same name without it is reported and left alone, and the run stops: NetBox
+still records an older `pbs` on TrueNAS, and whatever has that name now is not taken over by accident. Rename or remove
+it in TrueNAS after checking its disks, or take it over deliberately with `TRUENAS_VMS_ADOPT=yes` (`--adopt`): the
+settings and the marker are written, missing devices attached, its own devices left as they are.
+
+The VM has a SPICE display bound to the NAS's loopback, reached through the TrueNAS interface (*Virtualization → pbs →
+Display*): the installer's progress and, after the first boot, the SSH host key fingerprints on the login screen.
 
 ## Unattended installation
 
@@ -51,16 +60,25 @@ The answer file installs on the disk whose serial is `PBS-OS` (ext4 on LVM, 2 Gi
 the card whose name is `enx00a098660015` (the fixed MAC), the root password as a SHA-512 hash, root's SSH key, and
 powers the VM off when done (`reboot-mode = "power-off"`). There is no size filter in the installer; the serial and the
 late attachment are the two guards. The first boot writes the SSH host key fingerprints to the console's login screen,
-the second channel for pinning the host key (`make pbs-hostkey`). The prepared ISO holds the hash and the public key:
-once the server is installed it is overwritten on the NAS by the official ISO, under the same name (the VM's CD-ROM
-must keep pointing at an existing file, and the disk boots first).
+the second channel for pinning the host key (`make pbs-hostkey`).
+
+Where the ISO lives: `scripts/pbs-iso.py` writes the prepared ISO to `.local/pbs/pbs-installer.iso` on the workstation
+(with `.local/pbs/answer.toml`, mode 0600, and the checked official ISO `.local/pbs/proxmox-backup-server_4.2-1.iso`).
+The lead copies it to the installation media dataset `backup-pool/media` (TASK-065, a Proxmox NFS storage, hence
+`template/iso/`): `/mnt/backup-pool/media/template/iso/pbs-installer.iso`, the VM's CD-ROM. It holds the root password's
+hash and root's public key, and every Proxmox host mounts that dataset: as soon as the installer has powered the VM off,
+the official ISO overwrites it under the same name (the CD-ROM keeps pointing at an existing file; the system disk boots
+first), before the VM starts again, and the local prepared ISO and answer file are deleted.
 
 ## Configuration (role pbs)
 
 - **Repository**: `pbs-no-subscription`; the enterprise one disabled (`Enabled: false`), not removed.
-- **Datastore disk**: `/dev/disk/by-id/virtio-PBS-DATASTORE`, refused if it is the system disk or smaller than 400 GiB.
-  `blkid -p` must find nothing at all (no filesystem, no partition table) before `mkfs.xfs -L pbs-datastore`; a disk
-  carrying our own XFS label is mounted, anything else stops the run. Mounted by UUID at `/mnt/datastore/main` (fstab,
+- **Datastore disk**: `/dev/disk/by-id/virtio-PBS-DATASTORE`, examined by `files/datastore-disk.sh` (changes nothing):
+  refused if it is any disk the root filesystem lives on (`lsblk -rnso NAME,TYPE` of the root device, through LVM and
+  partitions) or smaller than 400 GiB, or if it cannot be read. It is *empty* only when `blkid -p` exits 2 with nothing
+  on standard error **and** `wipefs` lists no signature; only then `mkfs.xfs -L pbs-datastore` (never `-f`: mkfs.xfs
+  itself refuses a device with a signature the probes missed). A disk carrying our own XFS label is mounted; anything
+  else, or any probe error, stops the run. Mounted by UUID at `/mnt/datastore/main` (fstab,
   `defaults`: garbage collection uses access times); the empty mount point is immutable (`chattr +i`), so a missing disk
   makes backups fail instead of filling the system disk.
   **Why XFS**: inodes are allocated as needed (65,536 chunk directories plus one file per chunk never exhaust them), no
@@ -73,12 +91,21 @@ must keep pointing at an existing file, and the disk boots first).
 - **Identities**: `doku-lab@pbs` and its token `doku-lab@pbs!pve`, `DatastoreBackup` on `/datastore/main` for both
   (a token's rights are the intersection). The token's secret is printed once by PBS, written by the role to
   `.local/pbs/new-secrets.env` on the workstation, put into Phase `/pbs` by `make pbs-configure` and the file removed.
+  Tokens are generated last (after the jobs, realm and notifications), then granted their rights; if anything fails after
+  a token was generated, its secret is still written to that file before the run stops, and `make pbs-configure` stores
+  it even when the playbook failed (the file stays if storing fails). Before anything is generated the role checks that
+  the run has `/pbs` loaded and that no earlier run left unstored secrets in the file. A token that exists while the
+  store holds no secret for it (said explicitly: `stored: false` when `PBS_DOKU_LAB_TOKEN_SECRET` is not in the run's
+  environment) is replaced and the plan says so; afterwards the cluster needs the new secret
+  (`make pbs-proxmox-apply … PBS_PROXMOX_SET_PASSWORD=yes`).
   `metrics@pbs!exporter` has `Audit` on `/`; its secret stays on the server (`/etc/pbs-exporter/env`), replaced if lost.
   `root@pam` is never touched by the role.
 - **Sign-in** (ADR-017): realm `authentik` (OpenID Connect, client `pbs`, `preferred_username`, autocreate); blueprint
   `services/authentik/blueprints/homelab-pbs.yaml`, open to `homelab-admins`. PBS has no group claim: a person signing in
   for the first time has no rights until root grants them (`pbs_admins: [<username>@authentik]` in the role's variables,
-  or `proxmox-backup-manager acl update / Admin --auth-id <username>@authentik`). Root keeps its password.
+  or `proxmox-backup-manager acl update / Admin --auth-id <username>@authentik`). Root keeps its password. Without
+  `SSO_PBS_CLIENT_SECRET` in the environment (`/authentik` not loaded, e.g. while the store itself is being recovered)
+  the realm is left as it is with a warning, and root@pam (password, SSH key) is the way in.
 - **Notifications**: webhook target `alertmanager` (`http://192.168.0.55:9093/api/v2/alerts`, alert `PBSJobFailed`) and
   matcher `failures` (severity `error`): failed garbage collection, prune, verify and sync jobs reach Discord through
   Alertmanager. The cluster's failed backup jobs take the same path (`backup-failures` matcher, `type=vzdump`). The
@@ -93,9 +120,20 @@ never removed; `PBS_ANSIBLE_ARGS=--check` lists the actions without changing any
 
 `scripts/pbs-proxmox.py` (`make pbs-proxmox-plan|apply`) runs as root over SSH on pve-management (ADR-024): storage `pbs`
 (all nodes) and `pbs-restore-test` (namespace `restore-test`, pve-lab only), `keep-all=1` (retention is the server's);
-the fingerprint is read on the server over SSH (`proxmox-backup-manager cert info`) and must equal the certificate the
-server presents on 8007, otherwise nothing is written; the token secret travels on standard input. Jobs not in the file
-are left alone; nothing is removed.
+the fingerprint is read on the server over SSH (`proxmox-backup-manager cert info --output-format json`, or
+`openssl x509 -in /etc/proxmox-backup/proxy.pem -noout -fingerprint -sha256` when that has no JSON form) and must equal
+the certificate the server presents on 8007, otherwise nothing is written. An existing storage of that name that points
+at another server, datastore or user is refused, never repointed. Every create or update of a storage writes the token
+secret too (it cannot be read back); `PBS_PROXMOX_SET_PASSWORD=yes` writes it when nothing else differs. Jobs not in the
+file are left alone; nothing is removed.
+
+Where secrets travel: from the workstation, the token secret goes to pve-management on SSH's standard input, never on a
+command line of the workstation; there `pvesm` takes it as an argument (`--password`), so it is briefly in that root-only
+host's process list. On PBS, the OpenID client secret reaches `pbs-apply` through its environment and
+`proxmox-backup-manager openid create|update` as an argument; generated token secrets are printed by
+`proxmox-backup-manager` to the helper, which returns them to Ansible (`no_log`). The secret store's values reach the
+workstation's commands through `scripts/secrets.py run` (environment), the root SSH key through a mode-0600 file removed
+after each run.
 
 ### Coverage
 
@@ -159,18 +197,43 @@ What must exist outside PBS, and where it lives:
 | Item | Where | Why it is enough |
 |---|---|---|
 | The way to rebuild the server | Git (this guide's files) | VM file, ISO preparation, role, jobs |
-| Root password, root SSH key, the cluster's token secret | Phase `/pbs`, and the recovery bundle (**proposed**: `/pbs` in `bootstrap_paths` of `doku-secrets.toml`) | Phase itself is a guest backed up here: restoring it must not need Phase |
-| Datastore encryption key | none: no client-side encryption (ADR-024) | nothing to lose |
+| Root password, root SSH key, the cluster's token secret | Phase `/pbs`, **and the recovery bundle once `/pbs` is a bootstrap path** (proposed below; until then Phase only) | Phase is a guest backed up here: rebuilding PBS must not need Phase |
+| Authentik client secret | Phase `/authentik` | not needed to rebuild: without it the sign-in realm is left alone and root@pam is the way in |
+| Datastore encryption key | none: no client-side encryption ([ADR-024](../decisions/ADR-024-backups-go-to-proxmox-backup-server-on-truenas-without-clien.md)) | nothing to lose |
 | Server configuration copy | `make pbs-config-backup` → `.local/pbs/config-<date>.tar.gz` on the workstation (holds secrets: never committed) | everything in it is also rebuilt by the role; the copy shortens a rebuild and keeps the token hashes |
 | The chunks | the zvol `backup-pool/pbs-datastore` | survives a lost system disk; the single USB disk is the open risk below |
 
-**Rebuild after a lost system disk** (the datastore zvol intact): recreate `apps-pool/vms/pbs-os` (TASK-065), steps 3-9
-of the checklist; the role mounts the existing XFS (its label is checked) and takes the datastore over without emptying
-it; new tokens come back, `make pbs-proxmox-apply` sees the new fingerprint and the storage is updated (for the new
-token secret run `pvesm set pbs --password` on pve-management with the value from `/pbs`).
-**Without Phase**: the same four `/pbs` values come from the recovery bundle (`scripts/secrets.py recovery-export`),
-and Phase is the first guest to restore. **Open risk**: one USB disk holds every backup; a second copy (another disk on
-the NAS, or a PBS sync job to Garage with server-side encryption) is follow-up work.
+**Proposed change, the lead's to apply** (secret architecture, ADR-004): add `"/pbs"` to `bootstrap_paths` in
+`doku-secrets.toml` line 12 (`bootstrap_paths = ["/pve-management", "/postgresql", "/k3s", "/ingress", "/phase", "/pbs"]`),
+to the same default in `scripts/secrets.py` (its `bootstrap_paths`, which `tests/secrets.py` `cli_settings()` compares
+with the file; this worker could not open that script), and to the expected tuple in `tests/secrets.py` line 218; then
+`scripts/secrets.py recovery-export` (with `AGE_RECIPIENTS_FILE`) writes a bundle that holds `/pbs`. `/pbs` holds four
+values (`PBS_ROOT_PASSWORD`, `PBS_ROOT_SSH_PUBLIC_KEY`, `PBS_ROOT_SSH_PRIVATE_KEY`, `PBS_DOKU_LAB_TOKEN_SECRET`).
+
+Which case needs what:
+
+- **Phase lost, PBS running**: the cluster's storage `pbs` keeps its own copy of the token secret
+  (`/etc/pve/priv/storage/pbs.pw` on the cluster): restore `mgmt-secrets-01` (VM 308) from the cluster (*Backup* of
+  the VM, or `qmrestore` on its node) without Phase. Nothing here needs the store.
+- **PBS system disk lost, Phase running** (the datastore zvol intact): recreate `apps-pool/vms/pbs-os` (TASK-065), then
+  checklist steps 2 to 9. The role finds the labelled XFS on the datastore disk, mounts it and takes the datastore over
+  without emptying it (`--reuse-datastore`). The tokens are gone with `/etc/proxmox-backup`: the role generates new ones
+  and `make pbs-configure` stores them; then `make pbs-proxmox-apply … PBS_PROXMOX_SET_PASSWORD=yes` writes the new
+  fingerprint and secret to both storages.
+- **PBS system disk and Phase both lost**: the same steps with the recovery bundle as the store (`/pbs` from the bundle,
+  as the handoff describes for Phase itself; `/truenas` is not in the bundle: do the TrueNAS steps 3 to 5 in its
+  interface with the values of `services/truenas/vms/pbs.yaml`). `make pbs-configure` runs without `/authentik` (the
+  realm is left alone); the new token secret cannot be stored in the bundle, so it stays in `.local/pbs/new-secrets.env`
+  (the target says so and keeps the file). `make pbs-proxmox-apply` takes the token secret from that file while it
+  exists (newer than any store), so the cluster gets the new one; restore Phase from the storage `pbs`, then store it:
+  ```sh
+  scripts/secrets.py run /pbs -- make pbs-proxmox-apply PBS_PROXMOX_APPROVED=yes PBS_PROXMOX_SET_PASSWORD=yes  # recovery store selected
+  # restore VM 308 (Phase) from the storage pbs; select Phase again as the store, then:
+  scripts/secrets.py set /pbs < .local/pbs/new-secrets.env && rm -f .local/pbs/new-secrets.env
+  ```
+
+**Open risk**: one USB disk holds every backup; a second copy (another disk on the NAS, or a PBS sync job to Garage with
+server-side encryption) is follow-up work.
 
 ## Service integration
 
@@ -201,62 +264,90 @@ the NAS, or a PBS sync job to Garage with server-side encryption) is follow-up w
 
 ## Deployment checklist (the lead, in order)
 
-Prerequisites: this change merged; TASK-065 applied (zvols `apps-pool/vms/pbs-os` and `backup-pool/pbs-datastore`, the
-installation media dataset at `/mnt/backup-pool/install-media`, mounted on the NAS). Docker on the workstation.
+Prerequisites: this change merged; TASK-065 applied (`make truenas-storage-apply`: zvols `apps-pool/vms/pbs-os` and
+`backup-pool/pbs-datastore`, dataset `backup-pool/media` with `template/iso/` in it); no VM named `pbs` on TrueNAS, or
+one deliberately adopted (step 3); Docker on the workstation; SSH to TrueNAS as its administrator for the two copies.
+The prepared ISO exists from step 2 until step 4, on the workstation and on the NAS, and nowhere afterwards.
 
 ```sh
-# 1. Secrets: root password and SSH key (/pbs), Authentik client secret (/authentik), then the blueprint.
+# 1. Secrets: root password and SSH key (/pbs), the Authentik client (/authentik), then the blueprint.
 make pbs-secrets PBS_SECRETS_APPROVED=yes
+#    prints: what ensure-secrets created or kept for PBS_ROOT_PASSWORD, then "/pbs: SSH key pair created" (or
+#    "…exists, kept"); "/pbs could not be read (exit N): nothing created" means the store failed: fix that first.
 make authentik-secrets AUTHENTIK_SECRETS_APPROVED=yes
 scripts/secrets.py run /authentik /postgresql -- make authentik-deploy AUTHENTIK_DEPLOY_APPROVED=yes
 
-# 2. The installation ISO, then onto the NAS (TrueNAS shell or SCP as its administrator; the path of pbs.yaml).
+# 2. The prepared ISO, in .local/pbs/ (official ISO checked against its SHA-256, answer file 0600, assistant in a
+#    pinned container), then onto the media dataset as the VM's CD-ROM.
 scripts/secrets.py run /pbs -- make pbs-iso
-scp .local/pbs/pbs-installer.iso <truenas-admin>@192.168.0.13:/mnt/backup-pool/install-media/template/iso/pbs-installer.iso
+#    prints: ".local/pbs/pbs-installer.iso: sha256 <hex>" and "next: copy it to the NAS as /mnt/backup-pool/media/…"
+scp .local/pbs/pbs-installer.iso <truenas-admin>@192.168.0.13:/mnt/backup-pool/media/template/iso/pbs-installer.iso
 
-# 3. The VM without its datastore disk: plan, apply, start. The installer powers the VM off when done (~10 min).
+# 3. The VM without its datastore disk: plan, apply, start. The installer runs unattended (~10 min; watch it on the
+#    VM's display: TrueNAS → Virtualization → pbs → Display) and powers the VM off when done.
 scripts/secrets.py run /truenas -- make truenas-vms-plan TRUENAS_VMS=pbs
+#    prints: "pbs: to create (2 vCPU, 4096 MiB)", four devices "to attach (order 1000…1004)", the datastore disk
+#    "attached after the installation (run again with --installed)". "exists … and is not managed here" means another
+#    VM has the name: check it, then rename it in TrueNAS or add TRUENAS_VMS_ADOPT=yes to plan and apply.
 scripts/secrets.py run /truenas -- make truenas-vms-apply TRUENAS_VMS=pbs TRUENAS_VMS_APPROVED=yes
+#    prints: the plan, "pbs: created (id N)", "pbs: attached …" for each device; exit 0
 scripts/secrets.py run /truenas -- make truenas-vms-start TRUENAS_VMS=pbs TRUENAS_VMS_APPROVED=yes
+#    prints: "pbs: started (console: the VM's display in the TrueNAS interface)". Wait until TrueNAS shows it stopped.
 
-# 4. Installed and powered off: attach the datastore disk, start again.
+# 4. Installed and powered off: the official ISO replaces the prepared one under the same name before anything starts
+#    the VM again (the CD-ROM must point at an existing file; the hash and key leave the shared dataset), and the
+#    local prepared ISO and answer file go.
+scp .local/pbs/proxmox-backup-server_4.2-1.iso <truenas-admin>@192.168.0.13:/mnt/backup-pool/media/template/iso/pbs-installer.iso
+ssh <truenas-admin>@192.168.0.13 sha256sum /mnt/backup-pool/media/template/iso/pbs-installer.iso
+#    prints: 2fb299deac3929253712c9c3dfc9237edbe70af83c8848467616b771a1d5453e (the official ISO, services/pbs/pbs.yaml)
+rm -f .local/pbs/pbs-installer.iso .local/pbs/answer.toml
+
+# 5. Attach the datastore disk to the stopped VM, start it again.
 scripts/secrets.py run /truenas -- make truenas-vms-plan TRUENAS_VMS=pbs TRUENAS_VMS_INSTALLED=yes
+#    prints: "pbs: exists (id N, STOPPED)" and "device DISK /dev/zvol/backup-pool/pbs-datastore: to attach (order 1003)"
 scripts/secrets.py run /truenas -- make truenas-vms-apply TRUENAS_VMS=pbs TRUENAS_VMS_INSTALLED=yes TRUENAS_VMS_APPROVED=yes
 scripts/secrets.py run /truenas -- make truenas-vms-start TRUENAS_VMS=pbs TRUENAS_VMS_APPROVED=yes
 
-# 5. Replace the prepared ISO on the NAS by the official one (same name): the hash and key leave the NAS.
-scp .local/pbs/proxmox-backup-server_4.2-1.iso <truenas-admin>@192.168.0.13:/mnt/backup-pool/install-media/template/iso/pbs-installer.iso
-rm -f .local/pbs/pbs-installer.iso .local/pbs/answer.toml
-
-# 6. Pin the host key: compare with the fingerprint on the VM's console (TrueNAS → Virtualization → pbs → Display).
+# 6. Pin the host key: compare with the fingerprints the first boot wrote on the VM's login screen (its display).
 make pbs-hostkey
-ssh-keygen -F 192.168.0.15 >/dev/null && echo pinned
+#    prints: the ED25519 fingerprint, asks "Type yes to pin it", then "pinned"
 
 # 7. Record the installed version (evidence), then configure: check mode first, then for real.
-scripts/secrets.py run /pbs -- sh -c 'umask 077; printf %s "$PBS_ROOT_SSH_PRIVATE_KEY" | base64 -d > .local/pbs/id && ssh -i .local/pbs/id root@192.168.0.15 proxmox-backup-manager versions; rm -f .local/pbs/id'
+scripts/secrets.py run /pbs -- sh -c 'umask 077; k="$(mktemp)"; printf %s "$PBS_ROOT_SSH_PRIVATE_KEY" | base64 -d > "$k"; ssh -i "$k" root@192.168.0.15 proxmox-backup-manager versions; rm -f "$k"'
+#    prints: proxmox-backup-server 4.2.x running version …
 scripts/secrets.py run /pbs /authentik -- make pbs-configure PBS_CONFIGURE_APPROVED=yes PBS_ANSIBLE_ARGS=--check
+#    prints: the disk examination ("state": "empty"), "No secret in the store for doku-lab@pbs!pve … generated or
+#    replaced", and under "Show what changed" the list of actions (create datastore main …, generate token …);
+#    nothing is changed. A refusal of the disk ("…; nothing formatted") stops here.
 scripts/secrets.py run /pbs /authentik -- make pbs-configure PBS_CONFIGURE_APPROVED=yes
+#    prints: the same actions done, then "new token secrets stored under /pbs". Run it again: "Show what changed" is [].
 
-# 8. Observability: scrape, alert rules, the firewall rule for 9093 (review the diff first).
+# 8. Observability: scrape, alert rules, port 9093 for the PBS and Proxmox hosts (review the diff first).
 scripts/secrets.py run / /monitoring /postgresql /authentik -- make observability-configure OBSERVABILITY_CONFIGURE_APPROVED=yes OBSERVABILITY_ANSIBLE_ARGS=--check
 scripts/secrets.py run / /monitoring /postgresql /authentik -- make observability-configure OBSERVABILITY_CONFIGURE_APPROVED=yes
 
-# 9. The cluster: plan (shows the fingerprint check), apply, plan again (empty).
+# 9. The cluster: plan (the fingerprint check), apply, plan again.
 scripts/secrets.py run /pbs -- make pbs-proxmox-plan
+#    prints: "storage pbs: to create on 192.168.0.15 (main)", the same for pbs-restore-test, three "job …: to create",
+#    "notification target alertmanager: to create", "notification matcher backup-failures: to create"
 scripts/secrets.py run /pbs -- make pbs-proxmox-apply PBS_PROXMOX_APPROVED=yes
+#    prints: the plan, then "storage-create pbs: done" … "matcher-create backup-failures: done"; exit 0
 scripts/secrets.py run /pbs -- make pbs-proxmox-plan
+#    prints: "storage pbs: no change", "job …: no change" for each: nothing left
 
-# 10. Edge route (lan_only) and Homepage card; sign-in check.
+# 10. Edge route (LAN only) and Homepage card; the sign-in check.
 scripts/secrets.py run /ingress -- make edge-configure EDGE_CONFIGURE_APPROVED=yes
 scripts/secrets.py run / /homepage -- make homepage-deploy HOMEPAGE_DEPLOY_APPROVED=yes
 scripts/secrets.py run /authentik -- .venv/bin/python scripts/sso-check.py pbs
 
-# 11. First backups: run the daily job once by hand (or wait for 01:30), then the restore test.
-ssh root@192.168.0.10 pvesh create /nodes/pve-compute/vzdump --vmid 309 --storage pbs --mode snapshot   # a small one first
+# 11. First backups: a small one by hand (or wait for 01:30), then the restore test with a disposable VM.
+ssh root@192.168.0.10 pvesh create /nodes/pve-compute/vzdump --vmid 309 --storage pbs --mode snapshot
 make disposable-vm-up DISPOSABLE_VM_APPROVED=yes DISPOSABLE_OWNER=lead DISPOSABLE_TTL=24h
 scripts/secrets.py run /pbs -- make pbs-restore-test PBS_RESTORE_TEST_APPROVED=yes PBS_RESTORE_SOURCE=901
+#    prints: one JSON line, checks backup/verify/restore/boot/marker "ok", cleanup "removed", exit_code 0
 make disposable-vm-down DISPOSABLE_VM_APPROVED=yes DISPOSABLE_NAME=lab-disp-01
 scripts/secrets.py run /pbs -- make pbs-config-backup
+#    prints: "<sha256>  .local/pbs/config-<date>.tar.gz"
 
 # 12. NetBox: in services/netbox/inventory.yaml set the VM pbs to status active, address_status active and a new
 #     description; run `.venv/bin/python scripts/netbox-sync.py doku-config`, update the two lines of tests/netbox.py
