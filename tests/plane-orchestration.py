@@ -1537,6 +1537,10 @@ def test_windmill():
 
         def install(root, lib):  # the pinned SDK: here, the fake (the script gives plane-sync a clean environment)
             shutil.copytree(FAKE_SDK / "doku_plane", lib / "doku_plane")
+            # The real install also puts the vendored harness into lib (pip --target): plane-sync's content scan and
+            # `python -m harness.cli check` import it from there, whether or not the test's interpreter has it
+            # installed (the merge gate's and CI's Validate environment do not).
+            shutil.copytree(ROOT / "tools/agent-harness/harness", lib / "harness", ignore=shutil.ignore_patterns("__pycache__"))
             (lib / "FAKE_PLANE_STORE").write_text(str(store))
 
         printed = []

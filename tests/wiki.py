@@ -33,6 +33,13 @@ def load(name, path):
     return module
 
 
+# scripts/forgejo-wiki.py imports the harness. The publication workflow installs the vendored copy; Validate's
+# environment (CI and the merge gate) does not, so the test reads that same copy from the repository.
+try:
+    import harness  # noqa: F401
+except ImportError:
+    sys.path.insert(0, str(ROOT / "tools/agent-harness"))
+
 export = load("wiki_export", "scripts/wiki-export.py")
 maps = load("docs_maps", "scripts/docs-maps.py")
 forgejo = load("forgejo_wiki", "scripts/forgejo-wiki.py")
