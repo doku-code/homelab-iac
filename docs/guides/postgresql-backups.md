@@ -208,7 +208,8 @@ To recover, in order:
 1. **Raise the quota** if Garage has room (`GarageAlmostFull` quiet): `quota.max_size` in `services/garage/buckets.yaml`,
    reviewed, then `make garage-buckets-plan` and `make garage-buckets-apply GARAGE_APPLY_APPROVED=yes`. Archiving resumes
    on its own; take a full backup if WAL was dropped meanwhile ("Dropped WAL").
-2. Otherwise **expire by hand**, which deletes backups: `make postgresql-backup-expire POSTGRESQL_BACKUP_EXPIRE_APPROVED=yes
+2. Otherwise **expire by hand**, which deletes backups. Read `make postgresql-backup-info` first (which full backups
+   exist, which one the keep count leaves), then `make postgresql-backup-expire POSTGRESQL_BACKUP_EXPIRE_APPROVED=yes
    POSTGRESQL_BACKUP_EXPIRE_KEEP=1` keeps the newest full backup with its differentials and WAL and removes the older
    one (on the primary only; the others print "not the primary"). pgBackRest then rewrites its `backup.info`, smaller
    than before, which the quota lets through (inferred from both sources, *not observed*).
@@ -376,7 +377,7 @@ make postgresql-backup-info
 scripts/secrets.py run /switch /garage -- make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes OBS_ANSIBLE_ARGS="--limit postgresql --check"
 scripts/secrets.py run /switch /garage -- make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes OBS_ANSIBLE_ARGS="--limit pg-01"
 .venv/bin/ansible pg-01 -i .local/postgresql-inventory.json -b -m ansible.builtin.command -a "systemctl is-active alloy"
-#    "active"; then, within two scrape intervals, in Grafana (Explore, VictoriaMetrics):
+#    STOP POINT: "active"; then, within two scrape intervals, in Grafana (Explore, VictoriaMetrics):
 #    pgbackrest_metrics_timestamp_seconds{instance="pg-01"} exists. Only then the other two:
 scripts/secrets.py run /switch /garage -- make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes OBS_ANSIBLE_ARGS="--limit pg-02,pg-03"
 #    if Alloy is not active on pg-01: journalctl -u alloy -n 50 there, fix alloy_agent's template, nothing else changes
@@ -387,10 +388,11 @@ scripts/secrets.py run / /monitoring /postgresql /authentik -- make observabilit
 #    refuses it on a member without step 5). Check mode, then the settings (a reload; nothing restarts):
 scripts/secrets.py run /postgresql -- make postgresql-configure POSTGRESQL_CONFIGURE_APPROVED=yes POSTGRESQL_CONFIGURE_ARGS=--check
 scripts/secrets.py run /postgresql -- make postgresql-configure POSTGRESQL_CONFIGURE_APPROVED=yes
-#    diff of /etc/patroni/dcs.yml: archive_command, archive_mode "on", archive_timeout 900; "Apply the cluster-wide
-#    Patroni settings" changed once
+#    STOP POINT after the check mode: the diff of /etc/patroni/dcs.yml holds exactly the three keys archive_command,
+#    archive_mode "on", archive_timeout 900, and nothing restarts (no "Restart" task changed). Then the real run: the
+#    same diff; "Apply the cluster-wide Patroni settings" changed once
 make postgresql-status
-#    the three members with "Pending restart: *"
+#    STOP POINT: the three members with "Pending restart: *", the same leader and timeline as before, none restarted
 
 # 8. Nothing archives yet (archive_mode is still off): no alert expected besides PostgreSQLBackupNeverCompleted later.
 
@@ -432,6 +434,12 @@ make postgresql-backup-now POSTGRESQL_BACKUP_NOW_APPROVED=yes
 #    the primary's journal: "pgbackrest-run: backup succeeded (type full, marker 1, <n> s)"; the others: "not the primary"
 make postgresql-backup-info
 #    "status: ok", one full backup, its database and repository sizes, a WAL range: record them in TASK-070
+#    STOP POINT: the fields the metrics and the drill parse, in the JSON form, on the primary:
+.venv/bin/ansible <primary> -i .local/postgresql-inventory.json -b --become-user postgres -m ansible.builtin.command \
+  -a "pgbackrest --stanza=doku-pg --output=json info"
+#    status.code 0; archive[].database.id and min/max (segment names); backup[].label, type, timestamp.start/stop
+#    (epoch seconds), info.size, info.repository.delta, annotation.marker, error absent or false. A field that differs
+#    from the "unverified until read live" table: stop, and correct the script and this guide first.
 
 # 12. The restore drill into a disposable VM, then the point-in-time variant.
 make disposable-vm-up DISPOSABLE_VM_APPROVED=yes DISPOSABLE_OWNER=lead DISPOSABLE_SIZE=medium DISPOSABLE_TTL=24h

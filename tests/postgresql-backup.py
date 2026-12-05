@@ -1223,6 +1223,14 @@ def test_keys_and_gates():
     assert "archive-mode-check=n" in notes and "pgbackrest verify" in notes and "Neither is built" in notes
     assert "archive-mode-check" not in (ROLE / "templates/pgbackrest.conf.j2").read_text()
     assert "verify" not in (ROLE / "files/pgbackrest-run.py").read_text().split("def main", 1)[1]
+    # The reviewer's stop points stay explicit in the checklist.
+    checklist = (ROOT / "docs/guides/postgresql-backups.md").read_text().split("## Live checklist (the lead)", 1)[1].split("\n## ", 1)[0]
+    for step, mark in (("# 5.", "STOP POINT: read the simulation's output"), ("# 6.", 'STOP POINT: "active"'),
+                       ("# 7.", "STOP POINT after the check mode"), ("# 9.", "STOP POINT: before"),
+                       ("# 9.", "STOP POINT right after the switchover"), ("# 11.", "STOP POINT: the fields the metrics")):
+        section = checklist.split(step, 1)[1].split(f"\n# {int(step[2:-1]) + 1}.", 1)[0]
+        assert mark in section, (step, mark)
+    assert "Read `make postgresql-backup-info` first" in (ROOT / "docs/guides/postgresql-backups.md").read_text()
     # The lead's live list stays in the guide until the first run reads each item.
     unverified = (ROOT / "docs/guides/postgresql-backups.md").read_text().split("**Unverified until read live.**", 1)[1].split("```sh", 1)[0]
     for item in ("`/cluster` fields", "`stanza-create`", "queue-max drop", "point-in-time restore selects", "redacted",
