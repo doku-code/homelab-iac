@@ -251,7 +251,8 @@ for rev in "$base" "$merge"; do
     || die "refused: .gitleaksignore in $( [[ $rev == "$base" ]] && echo "$remote/main" || echo "the candidate" ) is not a regular file (mode 100644): $(clean <<<"$entry"); main unchanged, nothing pushed"
 done
 # Accepted secret-scan exceptions: the candidate's .gitleaksignore must be main's with exactly the accepted lines
-# added (no line removed or changed, no mode or type change), each naming a commit of the candidate. Then that change
+# added, besides comment lines (no line removed or changed, no mode or type change), each naming a commit of the
+# candidate. The trusted copy for the run is main's text plus the accepted lines, without the candidate's comments. Then that change
 # of .gitleaksignore is the exception, reviewed by fingerprint, and not a gate change; any other change of it still is.
 if [[ ${#scan_exceptions[@]} -gt 0 ]]; then
   ignore_diff() { git "${nohooks[@]}" -c diff.external= -c core.attributesFile=/dev/null diff --no-ext-diff --no-textconv \
@@ -270,6 +271,19 @@ if [[ ${#scan_exceptions[@]} -gt 0 ]]; then
   declare -A accepted_seen=()
   while IFS= read -r line; do
     if [[ -z $line ]]; then continue; fi
+    # A comment (gitleaks skips a line that starts with # after trimming; a fingerprint starts with 40 hex digits): at
+    # column 1 only, at most 400 bytes, no control character. A carriage return anywhere refuses the line.
+    if [[ $line == *$'\r'* ]]; then
+      echo "lead-integrate: the candidate's .gitleaksignore adds a line with a carriage return: $(clean <<<"$line" | cut -c1-200)" >&2
+      added_ok=0; continue
+    fi
+    if [[ $line == '#'* ]]; then
+      if (( $(printf '%s' "$line" | LC_ALL=C wc -c) > 400 )) || LC_ALL=C grep -q '[[:cntrl:]]' <<<"$line"; then
+        echo "lead-integrate: the candidate's .gitleaksignore adds a comment longer than 400 bytes or with a control character: $(clean <<<"$line" | cut -c1-200)" >&2
+        added_ok=0
+      fi
+      continue
+    fi
     is_accepted=0
     for fp in "${scan_exceptions[@]}"; do [[ $line == "$fp" ]] && { is_accepted=1; accepted_seen[$fp]=1; }; done
     if [[ $is_accepted == 0 ]]; then

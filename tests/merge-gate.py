@@ -1919,7 +1919,7 @@ def check_integration(tmp: Path):
     assert f"  fingerprint={fp} file=creds.txt rule=generic-api-key line=1" in out, out
     assert "re-run with --accept-scan-exception <fingerprint>" in out, out
     git(lead, env, "branch", "-q", "-f", "task/fp-extra", "task/fp")
-    for branch, lines in (("task/fp", f"main-ignore-entry\n{fp}\n"),
+    for branch, lines in (("task/fp", f"main-ignore-entry\n# 2026-12-05 false positive: a test fixture, reviewed\n{fp}\n"),
                           ("task/fp-extra", f"main-ignore-entry\n{fp}\nsomething-else\n")):
         git(lead, env, "checkout", "-q", branch)
         write_files(lead, {".gitleaksignore": lines})
@@ -1969,6 +1969,19 @@ def check_integration(tmp: Path):
             rc, out = integrate(lead, env, name, *args)
             nothing_moved(rc, out, "refused: .gitleaksignore in the candidate is not a regular file (mode 100644)")
             assert units() == calls, "refused before any unit"
+    # Comments beside an exception (the repository's convention): `#` in column 1, short, no control character.
+    # (A comment accepted: task/fp carries one, see its successful run below.)
+    for name, comment, ok in (("task/fp-indented", "  # indented: not a comment by this rule", False),
+                              ("task/fp-cr", "# with a carriage return\r", False),
+                              ("task/fp-ctrl", "# with an escape \x1b[2J", False),
+                              ("task/fp-tab", "# with a\ttab", False),
+                              ("task/fp-long", "# " + "x" * 399, False),
+                              ("task/fp-fp-cr", fp + "\r", False)):
+        ignore_branch(name, lambda path, comment=comment: path.write_bytes(
+            f"main-ignore-entry\n{comment}\n{fp}\n".encode("utf-8", "surrogateescape")))
+        rc, out = integrate(lead, env, name, "--accept-scan-exception", fp)
+        assert not ok
+        nothing_moved(rc, out, "refused: --accept-scan-exception needs the candidate's own .gitleaksignore")
     ignore_branch("task/fp-changed", changed_line)
     rc, out = integrate(lead, env, "task/fp-changed", "--accept-scan-exception", fp)
     nothing_moved(rc, out, "the candidate removes or changes lines of main's .gitleaksignore")
