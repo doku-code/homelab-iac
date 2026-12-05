@@ -31,6 +31,200 @@ evidence:
 - '2026-12-05 TrueNAS VM tool after the first live run, three review rounds by review-066tn (opus, high): round 1 merge after four majors (display password length for SPICE, start must refuse while the plan has changes, tests/truenas-vms.py into Validate, the prepared ISO''s mode on a second copy), round 2 merge after one minor (exit codes), round 3 merge. Result (branch task/task-066-capacity, head 019d98190): the display password is 32 hexadecimal characters under /truenas (make truenas-vms-secrets), compared by equality only and reported as not comparable when TrueNAS does not return it; the server''s text is never printed for a display device; start runs the comparison and refuses while changes, manual lines or an extra DISK or RAW device exist; exit codes 0 nothing, 2 changes, 3 not ready, 1 error; a reconnect after every timeout, opened before the old session is closed; the serial set through vm.device.update on a stopped VM with a read-back; a committed public-schema fixture (tests/fixtures/truenas-api/)
   so the two schema checks no longer skip; a Validate step make truenas-vms-check. Capacity review (review-066cap, opus): merge. On the candidate: tests truenas-vms, pbs, truenas, truenas-storage exit 0 with no SKIPPED.'
 - 'Live items still to read (guide''s checklist): whether vm.query returns the display password, whether vm.device.update keeps the serial and accepts the echoed zvol keys, the SPICE limit, the prepared ISO''s mode (600, owner 0 when last read) and the VM process''s user, the display not listening on the LAN, vmalert keeping the eight-day timer across a restart.'
+- '2'
+- '0'
+- '2'
+- '6'
+- '-'
+- '1'
+- '2'
+- '-'
+- '0'
+- '5'
+- ' '
+- '2'
+- '0'
+- ':'
+- '1'
+- '2'
+- Z
+- ':'
+- ' '
+- c
+- a
+- p
+- a
+- c
+- i
+- t
+- y
+- ','
+- ' '
+- r
+- e
+- t
+- e
+- n
+- t
+- i
+- o
+- n
+- ' '
+- a
+- n
+- d
+- ' '
+- t
+- h
+- e
+- ' '
+- T
+- r
+- u
+- e
+- N
+- A
+- S
+- ' '
+- V
+- M
+- ' '
+- t
+- o
+- o
+- l
+- ' '
+- f
+- i
+- x
+- e
+- s
+- ' '
+- m
+- e
+- r
+- g
+- e
+- d
+- ' '
+- t
+- o
+- ' '
+- m
+- a
+- i
+- n
+- ' '
+- i
+- n
+- ' '
+- '7'
+- c
+- '1'
+- '6'
+- '3'
+- '1'
+- '9'
+- d
+- '0'
+- ' '
+- t
+- h
+- r
+- o
+- u
+- g
+- h
+- ' '
+- t
+- h
+- e
+- ' '
+- g
+- a
+- t
+- e
+- ' '
+- (
+- r
+- e
+- v
+- i
+- e
+- w
+- ' '
+- r
+- o
+- u
+- n
+- d
+- ' '
+- '3'
+- ':'
+- ' '
+- m
+- e
+- r
+- g
+- e
+- )
+- ;
+- ' '
+- t
+- h
+- e
+- ' '
+- l
+- i
+- v
+- e
+- ' '
+- s
+- t
+- e
+- p
+- s
+- ' '
+- (
+- s
+- e
+- c
+- r
+- e
+- t
+- s
+- ','
+- ' '
+- p
+- l
+- a
+- n
+- ','
+- ' '
+- a
+- p
+- p
+- l
+- y
+- ','
+- ' '
+- i
+- n
+- s
+- t
+- a
+- l
+- l
+- e
+- r
+- )
+- ' '
+- f
+- o
+- l
+- l
+- o
+- w
 program:
   repo: homelab-iac
   stage: operational-verification

@@ -32,6 +32,322 @@ evidence:
 - '2026-12-05 interim control used until this merge: the lead refused by hand any candidate touching a .gitattributes or adding a .lfsconfig (none did)'
 - '2026-12-05 live checks by the lead: systemd manager and client 259.9; git 2.53.0 reads a quoted pattern directly followed by an attribute as that attribute; the four GIT_CONFIG_COUNT overrides stop git-lfs from running on a filter=lfs path in a scratch repository; no colour or copy-detection setting in any git config scope; nothing GIT_* under sudo; gitleaks 8.30.1 with --redact=100 writes Match and Secret as REDACTED'
 - '2026-12-05: the first gate run on the candidate with the follow-ups failed at step 19 (make ci-runner-check): since the socket-free seam the executed plays run in the steps unit, which hides the memory and processor facts the role reads; the test''s fixture play now supplies fixed facts (80d2e078) and the second run started. The lead''s scratch probe had never passed its options into the unit (the harness was always installed, Ansible never): corrected. Follow-up for the gate''s owner: a supported make gate-probe TESTS=… so the lead keeps no scratch copy.'
+- '2'
+- '0'
+- '2'
+- '6'
+- '-'
+- '1'
+- '2'
+- '-'
+- '0'
+- '5'
+- ' '
+- '2'
+- '0'
+- ':'
+- '1'
+- '2'
+- Z
+- ':'
+- ' '
+- t
+- h
+- e
+- ' '
+- f
+- o
+- l
+- l
+- o
+- w
+- '-'
+- u
+- p
+- s
+- ' '
+- a
+- f
+- t
+- e
+- r
+- ' '
+- t
+- h
+- e
+- ' '
+- s
+- e
+- c
+- u
+- r
+- i
+- t
+- y
+- ' '
+- r
+- e
+- v
+- i
+- e
+- w
+- ' '
+- m
+- e
+- r
+- g
+- e
+- d
+- ' '
+- t
+- o
+- ' '
+- m
+- a
+- i
+- n
+- ' '
+- i
+- n
+- ' '
+- '7'
+- c
+- '1'
+- '6'
+- '3'
+- '1'
+- '9'
+- d
+- '0'
+- ' '
+- w
+- i
+- t
+- h
+- ' '
+- t
+- h
+- e
+- ' '
+- r
+- e
+- v
+- i
+- e
+- w
+- e
+- d
+- ' '
+- g
+- a
+- t
+- e
+- '-'
+- c
+- h
+- a
+- n
+- g
+- e
+- ' '
+- a
+- c
+- c
+- e
+- p
+- t
+- a
+- n
+- c
+- e
+- ' '
+- t
+- h
+- e
+- ' '
+- o
+- p
+- e
+- r
+- a
+- t
+- o
+- r
+- ' '
+- a
+- u
+- t
+- h
+- o
+- r
+- i
+- z
+- e
+- d
+- ' '
+- (
+- t
+- r
+- u
+- s
+- t
+- e
+- d
+- ' '
+- c
+- h
+- e
+- c
+- k
+- s
+- ','
+- ' '
+- t
+- h
+- e
+- ' '
+- s
+- t
+- e
+- p
+- s
+- ' '
+- o
+- f
+- ' '
+- m
+- a
+- i
+- n
+- ','
+- ' '
+- t
+- h
+- e
+- ' '
+- s
+- t
+- e
+- p
+- s
+- ' '
+- o
+- f
+- ' '
+- t
+- h
+- e
+- ' '
+- c
+- a
+- n
+- d
+- i
+- d
+- a
+- t
+- e
+- ':'
+- ' '
+- P
+- A
+- S
+- S
+- ','
+- ' '
+- '5'
+- '8'
+- ' '
+- r
+- a
+- n
+- ','
+- ' '
+- '1'
+- '1'
+- ' '
+- s
+- k
+- i
+- p
+- p
+- e
+- d
+- ' '
+- b
+- y
+- ' '
+- d
+- e
+- s
+- i
+- g
+- n
+- )
+- ;
+- ' '
+- t
+- h
+- e
+- ' '
+- w
+- i
+- k
+- i
+- ' '
+- t
+- e
+- s
+- t
+- ' '
+- r
+- a
+- c
+- e
+- ' '
+- f
+- o
+- u
+- n
+- d
+- ' '
+- b
+- y
+- ' '
+- g
+- a
+- t
+- e
+- ' '
+- r
+- u
+- n
+- ' '
+- '2'
+- ' '
+- f
+- i
+- x
+- e
+- d
+- ' '
+- i
+- n
+- ' '
+- t
+- h
+- e
+- ' '
+- s
+- a
+- m
+- e
+- ' '
+- b
+- a
+- t
+- c
+- h
 program:
   repo: homelab-iac
   stage: operational-verification

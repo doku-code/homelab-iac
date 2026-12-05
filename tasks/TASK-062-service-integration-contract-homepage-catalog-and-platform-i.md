@@ -1,6 +1,6 @@
 ---
 id: TASK-062
-title: "Service integration contract: Homepage, catalog and platform integration for every deployed service"
+title: 'Service integration contract: Homepage, catalog and platform integration for every deployed service'
 summary: Every deployed service gets its Homepage entry, DNS, TLS, auth, Phase, NetBox, monitoring, backup and documentation integrations, checked by a test; Plane and Renovate first
 type: task
 status: in-progress
@@ -20,9 +20,373 @@ related:
 related_decisions: []
 related_implementations: []
 related_tests: []
-tests_justification: ""
+tests_justification: ''
 verification_commands: []
-evidence: []
+evidence:
+- '2'
+- '0'
+- '2'
+- '6'
+- '-'
+- '1'
+- '2'
+- '-'
+- '0'
+- '5'
+- ':'
+- ' '
+- t
+- h
+- e
+- ' '
+- o
+- p
+- e
+- r
+- a
+- t
+- o
+- r
+- ' '
+- d
+- i
+- r
+- e
+- c
+- t
+- i
+- v
+- e
+- ' '
+- o
+- n
+- ' '
+- p
+- l
+- a
+- t
+- f
+- o
+- r
+- m
+- ' '
+- a
+- c
+- c
+- e
+- s
+- s
+- i
+- b
+- i
+- l
+- i
+- t
+- y
+- ' '
+- m
+- a
+- k
+- e
+- s
+- ' '
+- t
+- h
+- e
+- ' '
+- c
+- o
+- n
+- t
+- r
+- a
+- c
+- t
+- ' '
+- p
+- e
+- r
+- m
+- a
+- n
+- e
+- n
+- t
+- ' '
+- a
+- n
+- d
+- ' '
+- a
+- d
+- d
+- s
+- ' '
+- a
+- c
+- c
+- e
+- s
+- s
+- i
+- b
+- i
+- l
+- i
+- t
+- y
+- ' '
+- e
+- v
+- i
+- d
+- e
+- n
+- c
+- e
+- ' '
+- (
+- t
+- h
+- e
+- ' '
+- i
+- n
+- t
+- e
+- n
+- d
+- e
+- d
+- ' '
+- h
+- u
+- m
+- a
+- n
+- ' '
+- a
+- n
+- d
+- ' '
+- m
+- a
+- c
+- h
+- i
+- n
+- e
+- ' '
+- c
+- o
+- n
+- s
+- u
+- m
+- e
+- r
+- s
+- ' '
+- s
+- h
+- o
+- w
+- n
+- ' '
+- t
+- o
+- ' '
+- u
+- s
+- e
+- ' '
+- t
+- h
+- e
+- ' '
+- s
+- e
+- r
+- v
+- i
+- c
+- e
+- ','
+- ' '
+- l
+- o
+- g
+- g
+- i
+- n
+- g
+- ','
+- ' '
+- v
+- e
+- r
+- i
+- f
+- i
+- e
+- d
+- ' '
+- m
+- a
+- c
+- h
+- i
+- n
+- e
+- ' '
+- a
+- u
+- t
+- h
+- e
+- n
+- t
+- i
+- c
+- a
+- t
+- i
+- o
+- n
+- )
+- ;
+- ' '
+- m
+- i
+- l
+- e
+- s
+- t
+- o
+- n
+- e
+- ' '
+- M
+- '0'
+- '2'
+- '6'
+- ' '
+- c
+- a
+- r
+- r
+- i
+- e
+- s
+- ' '
+- t
+- h
+- e
+- ' '
+- a
+- u
+- d
+- i
+- t
+- ' '
+- a
+- n
+- d
+- ' '
+- t
+- h
+- e
+- ' '
+- c
+- h
+- e
+- c
+- k
+- s
+- ' '
+- (
+- T
+- A
+- S
+- K
+- '-'
+- '0'
+- '9'
+- '9'
+- ' '
+- t
+- o
+- ' '
+- T
+- A
+- S
+- K
+- '-'
+- '1'
+- '0'
+- '4'
+- )
+- ','
+- ' '
+- t
+- h
+- i
+- s
+- ' '
+- t
+- a
+- s
+- k
+- ' '
+- k
+- e
+- e
+- p
+- s
+- ' '
+- t
+- h
+- e
+- ' '
+- c
+- o
+- n
+- t
+- r
+- a
+- c
+- t
+- ' '
+- t
+- e
+- x
+- t
+- ' '
+- a
+- n
+- d
+- ' '
+- i
+- t
+- s
+- ' '
+- c
+- o
+- n
+- s
+- i
+- s
+- t
+- e
+- n
+- c
+- y
+- ' '
+- t
+- e
+- s
+- t
+- s
 program:
   repo: Homelab/homelab-iac
   stage: review

@@ -29,6 +29,402 @@ evidence:
 - '2026-12-05 two review rounds (review-071: merge now; ten findings and ten follow-ups done); pre-merge, read-only: the live StatefulSet plane-minio-wl reads plane-doc-store exactly as the patch pins, no Secret plane-minio exists in namespace plane, MinIO pod 31 h old with 0 restarts; merged with both CronJobs suspended: nothing live changes until the switch commit (worker/task-071-switch 04d3beb487, not merged)'
 - '2026-12-05 live steps 2 to 5 and 8b: bucket plane-uploads and its three keys created (Garage matches services/garage/buckets.yaml), Secrets plane-garage-store and plane-objects-mirror applied with no Plane pod restarted; CORS set and read back (preflight from the Plane origin 200, from a foreign origin HTTP 403); the mirror alert test Job failed on the empty source as intended and PlaneObjectsMirrorFailed reached the discord receiver at 14:39Z (test Job deleted); the bundled MinIO bucket holds 0 objects (Plane has no attachment yet), so copy and verify have nothing to do; from the api pod the Garage endpoint answers (403 unsigned); Plane sends no Content-Security-Policy'
 - 2026-12-05 the switch (doc_store_existingSecret plane-garage-store, mirror and verify CronJobs released) merged with the guide corrections (the foreign-origin preflight answers 403; what to do when the source store is empty)
+- '2026-12-05 reassessed after the operator decided to replace Plane with OpenProject (M025): the switch of Plane to Garage (04d3beb48) was taken out of the merge candidate before it reached main (Plane files equal main: bundled object store, mirror and verify suspended). Done and kept: the bucket plane-uploads with its three keys and CORS rule, the copy of the objects in it (an additional copy, used as part of the pre-migration backup, TASK-093), the mirror alert shown firing. Not to be done: steps 9 to 12 (rollout, catch-up, functional upload) and the retirement of MinIO as a separate migration: the attachments go from Plane to OpenProject bucket directly (TASK-095), and MinIO is retired with Plane (TASK-098, operator approval for any deletion). The port-forward to MinIO was stopped at 18:53Z.'
+- '2'
+- '0'
+- '2'
+- '6'
+- '-'
+- '1'
+- '2'
+- '-'
+- '0'
+- '5'
+- ':'
+- ' '
+- t
+- h
+- e
+- ' '
+- h
+- u
+- m
+- a
+- n
+- ' '
+- i
+- n
+- t
+- e
+- r
+- f
+- a
+- c
+- e
+- s
+- ' '
+- o
+- f
+- ' '
+- G
+- a
+- r
+- a
+- g
+- e
+- ' '
+- (
+- n
+- a
+- t
+- i
+- v
+- e
+- ' '
+- a
+- d
+- m
+- i
+- n
+- i
+- s
+- t
+- r
+- a
+- t
+- i
+- o
+- n
+- ' '
+- i
+- n
+- t
+- e
+- r
+- f
+- a
+- c
+- e
+- ','
+- ' '
+- S
+- '3'
+- ' '
+- o
+- b
+- j
+- e
+- c
+- t
+- ' '
+- b
+- r
+- o
+- w
+- s
+- e
+- r
+- ' '
+- w
+- i
+- t
+- h
+- ' '
+- r
+- e
+- a
+- d
+- '-'
+- o
+- n
+- l
+- y
+- ' '
+- k
+- e
+- y
+- s
+- ' '
+- o
+- n
+- ' '
+- b
+- a
+- c
+- k
+- u
+- p
+- ' '
+- b
+- u
+- c
+- k
+- e
+- t
+- s
+- )
+- ' '
+- a
+- r
+- e
+- ' '
+- T
+- A
+- S
+- K
+- '-'
+- '1'
+- '0'
+- '1'
+- ','
+- ' '
+- s
+- h
+- a
+- r
+- e
+- d
+- ' '
+- b
+- e
+- t
+- w
+- e
+- e
+- n
+- ' '
+- M
+- '0'
+- '2'
+- '6'
+- ' '
+- a
+- n
+- d
+- ' '
+- t
+- h
+- i
+- s
+- ' '
+- s
+- t
+- o
+- r
+- a
+- g
+- e
+- ' '
+- w
+- o
+- r
+- k
+- s
+- t
+- r
+- e
+- a
+- m
+- '2'
+- '0'
+- '2'
+- '6'
+- '-'
+- '1'
+- '2'
+- '-'
+- '0'
+- '5'
+- ' '
+- '2'
+- '0'
+- ':'
+- '1'
+- '2'
+- Z
+- ':'
+- ' '
+- m
+- a
+- i
+- n
+- ' '
+- (
+- '7'
+- c
+- '1'
+- '6'
+- '3'
+- '1'
+- '9'
+- d
+- '0'
+- )
+- ' '
+- c
+- a
+- r
+- r
+- i
+- e
+- s
+- ' '
+- t
+- h
+- e
+- ' '
+- G
+- a
+- r
+- a
+- g
+- e
+- ' '
+- c
+- o
+- n
+- s
+- u
+- m
+- e
+- r
+- s
+- ' '
+- c
+- o
+- d
+- e
+- ' '
+- w
+- i
+- t
+- h
+- ' '
+- P
+- l
+- a
+- n
+- e
+- ' '
+- l
+- e
+- f
+- t
+- ' '
+- o
+- n
+- ' '
+- i
+- t
+- s
+- ' '
+- b
+- u
+- n
+- d
+- l
+- e
+- d
+- ' '
+- s
+- t
+- o
+- r
+- e
+- ' '
+- (
+- t
+- h
+- e
+- ' '
+- s
+- w
+- i
+- t
+- c
+- h
+- ' '
+- w
+- a
+- s
+- ' '
+- r
+- e
+- v
+- e
+- r
+- t
+- e
+- d
+- ' '
+- b
+- e
+- f
+- o
+- r
+- e
+- ' '
+- t
+- h
+- e
+- ' '
+- g
+- a
+- t
+- e
+- ','
+- ' '
+- a
+- s
+- ' '
+- t
+- h
+- e
+- ' '
+- o
+- p
+- e
+- r
+- a
+- t
+- o
+- r
+- ' '
+- d
+- i
+- r
+- e
+- c
+- t
+- e
+- d
+- ' '
+- f
+- o
+- r
+- ' '
+- P
+- l
+- a
+- n
+- e
+- '-'
+- o
+- n
+- l
+- y
+- ' '
+- o
+- p
+- e
+- r
+- a
+- t
+- i
+- o
+- n
+- s
+- )
 program:
   repo: homelab-iac
   stage: operational-verification
@@ -39,8 +435,7 @@ program:
   ci: none
   artifacts: []
   blockers:
-  - 'live after the merge: Argo CD rollout, steps 9 to 12 (secrets-check, rollout status, missing-only catch-up, a functional upload before the mirror first run at :17 since the mirror fails on an empty source)'
-  - 'operator: the accepted one-hour single-copy window, and how long on Garage with a green mirror and weekly verify before the bundled MinIO may be retired (retirement needs the operator)'
+  - Superseded in its remaining steps by M025 (TASK-095, TASK-098); kept open until the attachments are in OpenProject.
   authorization: granted 2026-12-04 for migration with rollback; deleting the old storage needs the operator's word
   workstream: Infrastructure
 ---
