@@ -347,7 +347,11 @@ run_unit() {  # run_unit <mode> <label> <code-dir>: unit_rc, unit_out (this run'
   # The runs directory is setgid: whether install keeps that bit on the new directory depends on the tool (GNU keeps
   # it, uutils clears it). Either way the directory is the gate account's alone, with the gate's own group.
   expect_stat "$run" "$gate_user" "$gate_group" '2700|700' directory
-  expect_stat "$run/home" "$gate_user" "$gate_group" '2700|700' directory
+  # The run directory is the gate account's alone (0700): the lead looks inside it as root.
+  local home_stat
+  home_stat=$(sudo -n stat -c '%U:%G:%a:%F' -- "$run/home") || die "$run/home does not exist"
+  [[ $home_stat =~ ^$gate_user:$gate_group:(2700|700):directory$ ]] \
+    || die "$run/home is $home_stat, expected $gate_user:$gate_group:700:directory (refusing to run the gate)"
   local home_props=()
   if [[ $gate_home =~ ^/[A-Za-z0-9/._-]+$ && -d $gate_home && ! -L $gate_home ]]; then
     home_props=(-p BindPaths="$run/home:$gate_home")
