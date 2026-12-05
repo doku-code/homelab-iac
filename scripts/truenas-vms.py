@@ -3,11 +3,16 @@
 
   plan [vm…]     compare the files with TrueNAS; exit 2 when something would change, 1 when something differs
                  that this tool cannot change (it says what to do instead)
-  apply [vm…]    create the VMs and devices that are missing and update VM settings (TRUENAS_VMS_APPROVED=yes)
+  apply [vm…]    create the VMs and devices that are missing and update VM settings (TRUENAS_VMS_APPROVED=yes);
+                 refused while the plan lists a manual difference
   start <vm>     start a VM that has a file (TRUENAS_VMS_APPROVED=yes); its autostart covers every later boot
 
 A device marked `attach: after-install` (a disk the installer must never see) is attached only when the run says
 the installation is over: --installed (make … TRUENAS_VMS_INSTALLED=yes).
+
+A VM this tool manages carries MARKER in its description (each file's description ends with it, so a VM it creates
+has it). A VM of the same name without it (an older one, someone else's) is left alone and blocks the run, unless
+--adopt says to take it over (make … TRUENAS_VMS_ADOPT=yes): the next update writes the marker.
 
 Never deletes a VM or a device, never touches a VM without a file, never attaches a disk another VM uses, and only
 calls the methods of the installed API (.reference/truenas-api-25.10.7.json, TrueNAS 25.10.7). That API has no
@@ -38,6 +43,7 @@ DEVICE_KEYS = {
     "DISPLAY": {"type", "resolution", "bind", "web", "port", "web_port"},
 }
 OWN_KEYS = {"dtype", "order", "attach"}
+MARKER = "Managed by scripts/truenas-vms.py"
 
 
 def die(message, code=1):
@@ -66,6 +72,8 @@ def validate(name, document):
         problems.append(f"unknown settings: {', '.join(sorted(unknown))}")
     if not isinstance(document.get("memory"), int):
         problems.append("memory (MiB) is required")
+    if not str(document.get("description", "")).endswith(MARKER):
+        problems.append(f"description must end with {MARKER!r} (how this tool knows its own VMs)")
     paths = []
     for index, device in enumerate(document.get("devices") or []):
         dtype = device.get("dtype")
@@ -132,13 +140,17 @@ def describe(device):
 class Plan:
     def __init__(self):
         self.create_vm, self.update_vm, self.create_devices = {}, {}, {}
-        self.waiting, self.manual, self.lines = {}, [], []
+        self.waiting, self.manual, self.lines, self.foreign = {}, [], [], []
 
     def changes(self):
         return bool(self.create_vm or self.update_vm or self.create_devices)
 
 
-def compare(session, documents, installed=False):
+def managed(vm):
+    return MARKER in (vm.get("description") or "")
+
+
+def compare(session, documents, installed=False, adopt=False):
     vms = {vm["name"]: vm for vm in session.call("vm.query")}
     in_use = {d["attributes"].get("path"): vm["name"] for vm in vms.values() for d in vm.get("devices", [])
               if live_dtype(d) == "DISK"}
@@ -155,10 +167,19 @@ def compare(session, documents, installed=False):
             plan.create_vm[name] = settings
             pairs, extra = [(device, None) for device in wanted], []
             out(f"{name}: to create ({settings['vcpus'] if 'vcpus' in settings else 1} vCPU, {settings['memory']} MiB)")
+        elif not managed(vm) and not adopt:
+            # Same name, not ours (no marker): nothing is changed or attached; the run stops until someone decides.
+            plan.foreign.append(name)
+            plan.manual.append(f"{name}: a VM of this name exists (id {vm['id']}) without {MARKER!r} in its "
+                               "description; left alone. Rename or remove it in TrueNAS, or take it over with --adopt "
+                               "(TRUENAS_VMS_ADOPT=yes) after checking its disks")
+            out(f"{name}: exists (id {vm['id']}) and is not managed here (left alone)")
+            continue
         else:
             changed = {key: value for key, value in settings.items() if key in UPDATABLE and vm.get(key) != value}
             fixed = {key: value for key, value in settings.items() if key in CREATE_ONLY and vm.get(key) != value}
-            out(f"{name}: exists (id {vm['id']}, {vm.get('status', {}).get('state', 'state unknown')})")
+            out(f"{name}: exists (id {vm['id']}, {vm.get('status', {}).get('state', 'state unknown')})"
+                + ("" if managed(vm) else "; adopted: the description takes the marker"))
             for key, value in changed.items():
                 out(f"  {key}: {vm.get(key)!r} -> {value!r}")
             if changed:
@@ -210,9 +231,12 @@ def compare(session, documents, installed=False):
     return plan
 
 
-def apply(session, documents, installed=False):
-    plan = compare(session, documents, installed)
+def apply(session, documents, installed=False, adopt=False):
+    plan = compare(session, documents, installed, adopt)
     print("\n".join(plan.lines))
+    if plan.manual:
+        print("truenas-vms: nothing applied: resolve the manual differences first (the plan lists them)", file=sys.stderr)
+        return 1
     ids = {}
     for name, settings in plan.create_vm.items():
         ids[name] = session.call("vm.create", settings)["id"]
@@ -229,7 +253,7 @@ def apply(session, documents, installed=False):
                     payload["order"] = device["order"]
                 session.call("vm.device.create", payload)
                 print(f"{name}: attached {describe(device)}")
-    left = compare(session, documents, installed)
+    left = compare(session, documents, installed, adopt)
     return 1 if left.changes() or left.manual else 0
 
 
@@ -238,6 +262,7 @@ def main(argv=None):
     parser.add_argument("command", choices=("plan", "apply", "start"))
     parser.add_argument("vms", nargs="*")
     parser.add_argument("--installed", action="store_true", help="attach the devices marked attach: after-install")
+    parser.add_argument("--adopt", action="store_true", help=f"take over a VM of the same name without {MARKER!r}")
     args = parser.parse_args(argv)
     if args.command in ("apply", "start") and os.environ.get("TRUENAS_VMS_APPROVED") != "yes":
         die("read the plan first, then approve with TRUENAS_VMS_APPROVED=yes")
@@ -247,13 +272,15 @@ def main(argv=None):
     session = connect()
     try:
         if args.command == "plan":
-            plan = compare(session, documents, args.installed)
+            plan = compare(session, documents, args.installed, args.adopt)
             print("\n".join(plan.lines))
             return 1 if plan.manual else 2 if plan.changes() else 0
         if args.command == "apply":
-            return apply(session, documents, args.installed)
+            return apply(session, documents, args.installed, args.adopt)
         (name,) = args.vms
         (vm,) = [vm for vm in session.call("vm.query") if vm["name"] == name] or die(f"{name}: not on TrueNAS; apply first")
+        if not managed(vm):
+            die(f"{name}: the VM of this name is not managed here (no {MARKER!r}); not started")
         session.call("vm.start", vm["id"])
         print(f"{name}: started (console: the VM's display in the TrueNAS interface)")
         return 0
