@@ -16,12 +16,17 @@ the marker read inside the copy equals the one written before the backup. Exit 0
 4 a check failed, 1 a tool failed. Runs as root over SSH on pve-lab and on the server, like the other live targets.
 
 Key-recovery drill (the storage is encrypted, ADR-024): the restore does not use the cluster's key. The backup's
-rsa-encrypted.key is fetched and decrypted with the master private key given (PBS_MASTER_KEY_FILE: the copy from the
-recovery bundle's companion file or typed from the paper copy; scripts/pbs-keys.py asks for its passphrase); the
-recovered key's fingerprint must equal the storage's; a temporary storage pbs-key-drill (pve-lab only, same server,
-datastore, identity and namespace, the recovered key, no master key) is added, the copy restored from it, and the
-temporary storage removed (only that name, only when this run added it; Proxmox VE removes its key file with it).
-A passed drill is recorded in .local/pbs/key-copies-verified.json (restore_drill), which the backup jobs wait for.
+rsa-encrypted.key is fetched and decrypted with the master private key given (PBS_MASTER_KEY_FILE: a recovery copy,
+decrypted from the recovery bundle's companion file or rebuilt from the paper copy, PBS_MASTER_SOURCE companion|paper;
+never the original in .local/pbs/keys, which is refused; scripts/pbs-keys.py asks for its passphrase); the recovered
+key's fingerprint must equal the storage's; a temporary storage pbs-key-drill (pve-lab only, same server, datastore,
+identity and namespace, the recovered key, no master key) is added (the key and the token secret as files and standard
+input, never arguments: scripts/pbs-proxmox.py pvesm_command), the copy restored from it, and the temporary storage
+removed (only that name, only when this run added it; Proxmox VE removes its key file with it). A passed drill is
+recorded under the key's fingerprint in .local/pbs/key-copies-verified.json (restore_drill), which the jobs wait for.
+
+Clients: the test is the cluster client's (doku-lab: pve-lab, the disposable VMs, the storage pbs-restore-test). A
+standalone Proxmox VE client has no restore test or key drill yet, so its encrypted jobs stay held (guide, Clients).
 """
 import argparse
 import json
@@ -70,8 +75,9 @@ def ssh(host, command, stdin=None):
 
 class RestoreTest:
     def __init__(self, runner=ssh, sleep=time.sleep, nonce=None, disk_storage="local-lvm", keys=None, master_key=None,
-                 environ=os.environ):
+                 environ=os.environ, master_source="companion"):
         proxmox = module("pbs_proxmox", "scripts/pbs-proxmox.py")
+        self.pvesm_command = proxmox.pvesm_command
         settings = proxmox.load()
         self.key_fingerprint, self.client = proxmox.key_fingerprint, settings["_client"]
         self.storage = settings["restore_test_storage"]["id"]
@@ -81,7 +87,7 @@ class RestoreTest:
         self.encrypted = bool(settings["storage"].get("encrypted"))
         self.run, self.sleep, self.environ = runner, sleep, environ
         self.keys = keys if keys is not None or not self.encrypted else module("pbs_keys", "scripts/pbs-keys.py").Keys()
-        self.master_key = master_key
+        self.master_key, self.master_source = master_key, master_source
         self.nonce = nonce or os.urandom(16).hex()  # not the module secrets: scripts/secrets.py would shadow it
         self.checks, self.created, self.disk_storage, self.source_name = {}, False, disk_storage, None
         self.drill_created, self.recovered_fp = False, None
@@ -125,6 +131,12 @@ class RestoreTest:
         if self.encrypted:
             if not self.master_key:
                 raise Stop(2, "the storage is encrypted: give the master private key's recovery copy (PBS_MASTER_KEY_FILE)")
+            if self.master_source not in ("companion", "paper"):
+                raise Stop(2, f"PBS_MASTER_SOURCE must be companion or paper, not {self.master_source!r}")
+            try:
+                self.keys.refuse_original(self.master_key)
+            except Exception as error:  # the key tools' Failure
+                raise Stop(2, str(error)) from None
             if not self.environ.get(self.client["store_as"]):
                 raise Stop(2, f"{self.client['store_as']} is not set (store path /pbs): the drill's storage needs it")
             if DRILL in {s["storage"] for s in self.pve_json("pvesh", "get", "/storage")}:
@@ -165,13 +177,14 @@ class RestoreTest:
             self.checks["key_recovered"] = "differs"
             raise Stop(4, f"the recovered key {self.recovered_fp} is not the storage's ({storage.get('encryption-key')})")
         self.checks["key_recovered"] = "ok"
-        options = ["pvesm", "add", "pbs", DRILL, "--server", storage["server"], "--datastore", storage["datastore"],
-                   "--username", storage["username"], "--namespace", storage["namespace"], "--fingerprint", storage["fingerprint"],
-                   "--content", "backup", "--nodes", NODE, "--prune-backups", "keep-all=1"]
+        options = {"server": storage["server"], "datastore": storage["datastore"], "username": storage["username"],
+                   "namespace": storage["namespace"], "fingerprint": storage["fingerprint"], "content": "backup",
+                   "nodes": NODE, "prune-backups": "keep-all=1"}
+        command, stdin = self.pvesm_command(["pvesm", "add", "pbs", DRILL], options,
+                                            {"password": self.environ[self.client["store_as"]], "encryption-key": key},
+                                            ("password", "encryption-key"))
         self.drill_created = True
-        self.run(NODE_ADDRESS, "set -eu; IFS= read -r secret; IFS= read -r key; " + shlex.join(options)
-                 + ' --password "$secret" --encryption-key "$key"',
-                 stdin=self.environ[self.client["store_as"]] + "\n" + json.dumps(json.loads(key), separators=(",", ":")) + "\n")
+        self.run(NODE_ADDRESS, command, stdin=stdin)
         return f"{DRILL}:{volid.split(':', 1)[1]}"
 
     def restore(self, volid):
@@ -222,7 +235,10 @@ class RestoreTest:
             self.boot()
             code, message = 0, "restore test passed" + (" with the key recovered by the master key" if self.encrypted else "")
             if self.encrypted:
-                self.keys.write_record(self.recovered_fp, restore_drill={"source": source, "snapshot": volid.split(":", 1)[1]})
+                snapshot = volid.split(":", 1)[1]
+                self.keys.write_record(self.recovered_fp, restore_drill={"source": source, "snapshot": snapshot,
+                                                                         "master_key": self.master_source},
+                                       master_key_checks={self.master_source: {"snapshot": snapshot, "by": "restore drill"}})
         except Stop as stop:
             code, message = stop.code, str(stop)
         finally:
@@ -244,8 +260,11 @@ def main(argv=None):
     parser.add_argument("--storage", default="local-lvm", help="where the copy's disks go on pve-lab (the disposable VMs' own)")
     parser.add_argument("--master-key", default=os.environ.get("PBS_MASTER_KEY_FILE") or None,
                         help="the master private key's recovery copy (encrypted storage)")
+    parser.add_argument("--master-source", default=os.environ.get("PBS_MASTER_SOURCE") or "companion",
+                        choices=("companion", "paper"), help="where the master key's recovery copy comes from")
     args = parser.parse_args(argv)
-    result = RestoreTest(disk_storage=args.storage, master_key=args.master_key).test(args.source)
+    result = RestoreTest(disk_storage=args.storage, master_key=args.master_key,
+                         master_source=args.master_source).test(args.source)
     print(json.dumps(result, indent=2))
     return result["exit_code"]
 

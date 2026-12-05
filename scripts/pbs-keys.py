@@ -2,7 +2,7 @@
 """Client-side encryption keys of Proxmox Backup Server (TASK-066, ADR-024), on the operator workstation.
 
   create  [--client doku-lab]                         make pbs-keys
-  check   --copy phase|bundle --master-key <file>     make pbs-key-check
+  check   --copy phase|bundle --master-key <file> --master-source companion|paper     make pbs-key-check
 
 `create` makes what the store's path /pbs does not hold yet, with proxmox-backup-client in the pinned Debian container
 of services/pbs/pbs.yaml (the workstation is Ubuntu):
@@ -16,11 +16,20 @@ The values for the store are written to .local/pbs/new-keys.env, which the Make 
 
 `check` proves the key can be recovered without the cluster and that a copy is the same key: from the newest backup
 of the restore test's storage it fetches rsa-encrypted.key (the client's key encrypted to the master key, in every
-backup), decrypts it with the master private key given (asks for the passphrase), and compares the recovered key's
-fingerprint with the storage's (`encryption-key` in the cluster's storage configuration) and with the copy in the
-environment (PBS_DOKU_LAB_ENCRYPTION_KEY, from the store: --copy phase, or from the recovery bundle: --copy bundle). On
-success it records the copy in .local/pbs/key-copies-verified.json, which scripts/pbs-proxmox.py requires before it
-creates backup jobs. The recovered key is removed with the working directory; nothing is printed but fingerprints.
+backup), decrypts it with the master private key given (asks for the passphrase), and compares
+  - the recovered key's fingerprint with both storages' (`encryption-key` in the cluster's storage configuration);
+  - the recovered key's bytes (`data`, both made with --kdf none) with the copy's in the environment
+    (PBS_DOKU_LAB_ENCRYPTION_KEY). The fingerprint is a label stored beside the key: equal labels prove nothing.
+The copy's label must match the active store, read from .local/secret-store as scripts/secrets.py reads it: `phase`
+for --copy phase, `recovery` (the bundle) for --copy bundle. The master key given must not be the original in
+.local/pbs/keys: the check exercises a recovery copy, the companion file's (--master-source companion) or one rebuilt
+from the paper copy (--master-source paper). On success it records the copy and the master key's source under the key's
+fingerprint in .local/pbs/key-copies-verified.json (other keys' entries are kept), which scripts/pbs-proxmox.py
+requires before it creates backup jobs. Nothing is printed but fingerprints.
+
+Working directories (the recovered key, a copy of the master key) are made under $XDG_RUNTIME_DIR (memory, the
+operator's only) when it exists, else .local/pbs; removed on exit, on SIGTERM and SIGHUP, and a directory left by a
+killed run (its process gone) is removed by the next run.
 """
 import argparse
 import base64
@@ -28,6 +37,7 @@ import datetime
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -40,6 +50,10 @@ SETTINGS = ROOT / "services/pbs/pbs.yaml"
 LOCAL = ROOT / ".local/pbs"
 KEYS = LOCAL / "keys"
 NEW_KEYS = LOCAL / "new-keys.env"
+STORE_FILE = ROOT / ".local/secret-store"
+# The copy's label and the store that must be active when it is checked (scripts/secrets.py store names).
+COPY_STORES = {"phase": "phase", "bundle": "recovery"}
+MASTER_SOURCES = ("companion", "paper")
 
 
 def proxmox():
@@ -82,19 +96,60 @@ def container(settings, lines, workdir, env_names=(), interactive=None):
     return subprocess.run(argv).returncode
 
 
+def work_parents():
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    return [Path(runtime)] if runtime and Path(runtime).is_dir() else [LOCAL]
+
+
+def sweep(parents=None):
+    """Removes working directories of runs whose process is gone (named pbs-work-<pid>-…); returns what it removed."""
+    removed = []
+    for parent in parents or [*work_parents(), LOCAL]:
+        for path in Path(parent).glob("pbs-work-*") if Path(parent).is_dir() else []:
+            pid = path.name.split("-")[2]
+            alive = pid.isdigit() and Path(f"/proc/{pid}").exists() and int(pid) != 0
+            if not alive and path.is_dir():
+                shutil.rmtree(path, ignore_errors=True)
+                removed.append(path)
+    return removed
+
+
 def workdir():
-    LOCAL.mkdir(parents=True, exist_ok=True)
-    return Path(tempfile.mkdtemp(prefix="work-", dir=LOCAL))
+    parent = work_parents()[0]
+    parent.mkdir(parents=True, exist_ok=True)
+    return Path(tempfile.mkdtemp(prefix=f"pbs-work-{os.getpid()}-", dir=parent))
+
+
+def active_store(path=STORE_FILE):
+    """The store scripts/secrets.py uses: the one word in .local/secret-store."""
+    try:
+        return Path(path).read_text().strip()
+    except OSError:
+        return ""
+
+
+def under(path, directory):
+    try:
+        Path(path).resolve().relative_to(Path(directory).resolve())
+        return True
+    except ValueError:
+        return False
 
 
 class Keys:
     def __init__(self, settings=None, runner=container, environ=os.environ, keys=KEYS, new_keys=NEW_KEYS,
-                 record=None, now=None, work=workdir):
+                 record=None, now=None, work=workdir, store_file=STORE_FILE):
         self.settings = settings or yaml.safe_load(SETTINGS.read_text())
         self.run, self.environ, self.keys, self.new_keys = runner, environ, Path(keys), Path(new_keys)
         self.record_path = Path(record) if record else PROXMOX.VERIFIED
         self.now = now or (lambda: datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
-        self.workdir = work
+        self.workdir, self.store_file = work, Path(store_file)
+
+    def refuse_original(self, master_key):
+        """A check or drill exercises a recovery copy of the master key, never the original that pbs-keys made."""
+        if under(master_key, self.keys):
+            raise Failure(f"{master_key} is the original master key in {self.keys}: give the recovery copy (decrypted from "
+                          "the bundle's companion file, or rebuilt from the paper copy), outside that directory")
 
     def client(self, name=None):
         clients = {c["name"]: c for c in self.settings["clients"]}
@@ -150,6 +205,7 @@ class Keys:
 
     def recover(self, storage, snapshot, master_key, client):
         """The client's key recovered from a backup's rsa-encrypted.key with the master private key: its JSON text."""
+        self.refuse_original(master_key)
         if not Path(master_key).is_file():
             raise Failure(f"no master private key at {master_key} (from the recovery bundle's companion file or the paper copy)")
         secret = self.environ.get(client["store_as"])
@@ -178,47 +234,64 @@ class Keys:
             shutil.rmtree(work, ignore_errors=True)
 
     def write_record(self, fingerprint, **updates):
+        """Updates the entry of one key (by fingerprint); the entries of other keys are kept as they are."""
         try:
             record = json.loads(self.record_path.read_text())
         except (OSError, ValueError):
             record = {}
-        if record.get("fingerprint") != fingerprint:
-            record = {"fingerprint": fingerprint}
+        if not isinstance(record, dict) or not isinstance(record.get("keys"), dict):
+            record = {"keys": {}}
+        entry = record["keys"].setdefault(fingerprint, {})
         for key, value in updates.items():
-            if key == "copies":
-                record.setdefault("copies", {}).update(value)
+            if key in ("copies", "master_key_checks"):
+                entry.setdefault(key, {}).update(value)
             else:
-                record[key] = value
+                entry[key] = value
         self.record_path.parent.mkdir(parents=True, exist_ok=True)
         self.record_path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
-        return record
+        return entry
 
-    def check(self, cluster, copy, master_key):
-        """Recover the key from the restore test's newest backup with the master key; compare with the storage and the copy."""
+    def check(self, cluster, copy, master_key, master_source):
+        """Recover the key from the restore test's newest backup with the master key; compare with the storages and the copy."""
+        if copy not in COPY_STORES or master_source not in MASTER_SOURCES:
+            raise Failure(f"--copy must be one of {', '.join(COPY_STORES)} and --master-source one of {', '.join(MASTER_SOURCES)}")
+        store = active_store(self.store_file)
+        if store != COPY_STORES[copy]:
+            raise Failure(f"the active store is {store or 'not set'!r} ({self.store_file}), not {COPY_STORES[copy]!r}: the "
+                          f"{copy} copy is checked only while its store is selected (guide step 11)")
+        self.refuse_original(master_key)
         document = cluster.document
         client, test = document["_client"], document["restore_test_storage"]
         key_name = client["encryption_key_as"]
+        copy_text = self.environ.get(key_name)
+        if not copy_text:
+            raise Failure(f"{key_name} is not in the environment: run under the {copy} copy (guide, 'Key custody')")
+        copy_fp, copy_data = PROXMOX.key_material(copy_text, f"{key_name} ({copy})")
         storages = {s["storage"]: s for s in cluster.get("/storage")}
         storage = storages.get(test["id"])
         if not storage or not storage.get("encryption-key"):
             raise Failure(f"storage {test['id']} is not on the cluster or not encrypted: make pbs-proxmox-apply first")
         storage_fp = str(storage["encryption-key"]).lower()
+        main_fp = str((storages.get(document["storage"]["id"]) or {}).get("encryption-key", "")).lower()
         backups = [s for s in cluster.get(f"/nodes/{test['nodes']}/storage/{test['id']}/content") if s.get("content") == "backup"]
         if not backups:
             raise Failure(f"no backup on {test['id']}: make pbs-restore-test first (it makes one)")
         volid = max(backups, key=lambda s: s.get("ctime", 0))["volid"]
         snapshot = volid.split(":", 1)[1].removeprefix("backup/")
-        recovered = PROXMOX.key_fingerprint(self.recover(storage, snapshot, master_key, client), "the recovered key")
-        copy_text = self.environ.get(key_name)
-        if not copy_text:
-            raise Failure(f"{key_name} is not in the environment: run under the {copy} copy (guide, 'Key custody')")
-        copy_fp = PROXMOX.key_fingerprint(copy_text, f"{key_name} ({copy})")
-        result = {"snapshot": snapshot, "recovered": recovered, "storage": storage_fp, copy: copy_fp}
+        recovered, recovered_data = PROXMOX.key_material(self.recover(storage, snapshot, master_key, client), "the recovered key")
+        data_match = recovered_data == copy_data
+        result = {"snapshot": snapshot, "recovered": recovered, test["id"]: storage_fp,
+                  document["storage"]["id"]: main_fp or None, copy: copy_fp, "key_data_equal": data_match,
+                  "master_key": master_source}
         print(json.dumps(result, indent=2))
-        if not recovered == storage_fp == copy_fp:
+        if not recovered == storage_fp == main_fp == copy_fp:
             raise Failure("the fingerprints differ: the key copies are not verified; no job may be created")
-        self.write_record(recovered, copies={copy: {"at": self.now(), "snapshot": snapshot}})
-        print(f"{copy} copy of the encryption key verified; recorded in {self.record_path}")
+        if not data_match:
+            raise Failure(f"the {copy} copy carries the right fingerprint but not the same key data: it is damaged; "
+                          "the key copies are not verified; no job may be created")
+        self.write_record(recovered, copies={copy: {"at": self.now(), "snapshot": snapshot, "data_match": True}},
+                          master_key_checks={master_source: {"at": self.now(), "snapshot": snapshot}})
+        print(f"{copy} copy of the encryption key verified with the {master_source} master key; recorded in {self.record_path}")
         return 0
 
 
@@ -228,11 +301,20 @@ def main(argv=None):
     create = sub.add_parser("create")
     create.add_argument("--client")
     check = sub.add_parser("check")
-    check.add_argument("--copy", choices=("phase", "bundle"), required=True)
+    check.add_argument("--copy", choices=tuple(COPY_STORES), required=True)
     check.add_argument("--master-key", required=True, type=Path)
+    check.add_argument("--master-source", choices=MASTER_SOURCES, required=True,
+                       help="where the master key given comes from: the bundle's companion file, or rebuilt from the paper copy")
+    sub.add_parser("sweep", help="remove working directories left by killed runs")
     check.add_argument("--file", type=Path, default=PROXMOX.JOBS)
     args = parser.parse_args(argv)
     os.umask(0o077)
+    for number in (signal.SIGTERM, signal.SIGHUP):  # unwind, so the working directory is removed
+        signal.signal(number, lambda signum, frame: sys.exit(128 + signum))
+    for path in sweep():
+        print(f"removed {path}, left by a killed run", file=sys.stderr)
+    if args.command == "sweep":
+        return 0
     try:
         keys = Keys()
         if args.command == "create":
@@ -241,7 +323,7 @@ def main(argv=None):
         host = os.environ.get("PBS_PROXMOX_HOST", document["_client"]["hosts"][0])
         if host not in document["_client"]["hosts"]:
             raise Failure(f"{host} is not one of the hosts of client {document['_client']['name']}; refused")
-        return keys.check(PROXMOX.Cluster(host, document), args.copy, args.master_key)
+        return keys.check(PROXMOX.Cluster(host, document), args.copy, args.master_key, args.master_source)
     except Failure as error:
         print(f"pbs-keys: {error}", file=sys.stderr)
         return 1

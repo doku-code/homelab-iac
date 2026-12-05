@@ -479,9 +479,99 @@ def coverage():
 
 # Synthetic key material in the shape proxmox-backup-client writes (`key create --kdf none`): not a real key.
 KEY_FP = "ab:" * 31 + "ab"
+KEY_DATA = base64.b64encode(b"synthetic-key-data-32-bytes-long").decode()
 KEY_JSON = json.dumps({"kdf": None, "created": "2026-12-05T10:00:00Z", "modified": "2026-12-05T10:00:00Z",
-                       "data": "c3ludGhldGljLWtleS1kYXRh", "fingerprint": KEY_FP}, indent=2)
+                       "data": KEY_DATA, "fingerprint": KEY_FP}, indent=2)
 OTHER_KEY_JSON = KEY_JSON.replace(KEY_FP, "cd:" * 31 + "cd")
+# The right label, other key bytes: what a mangled copy that still parses looks like.
+DAMAGED_KEY_JSON = KEY_JSON.replace(KEY_DATA, base64.b64encode(b"synthetic-key-data-32-bytes-LONG").decode())
+PVESM_SANDBOX = []
+# The fake pvesm: what pve-storage's PVE/CLI/pvesm.pm does with the options this repository passes. encryption-key and
+# master-pubkey are file names (the master key's content is base64-encoded); --password without a value is read from
+# standard input when that is not a terminal (PVE/JSONSchema.pm get_options, PVE/PTY.pm read_password).
+FAKE_PVESM = """import base64, json, os, sys
+args = sys.argv[1:]
+record = {"argv": args, "files": {}}
+verb = args[0]
+name, rest = (args[2], args[3:]) if verb == "add" else (args[1], args[2:])
+assert (verb == "add" and args[1] == "pbs") or verb == "set", args
+record.update(verb=verb, name=name, options={})
+i = 0
+while i < len(rest):
+    option = rest[i][2:]
+    if option == "password" and (i + 1 == len(rest) or rest[i + 1].startswith("--")):
+        assert not sys.stdin.isatty()
+        record["options"]["password"] = sys.stdin.readline().rstrip("\\n")
+        i += 1
+        continue
+    value = rest[i + 1]
+    if option in ("encryption-key", "master-pubkey"):
+        record["files"][option] = value
+        content = open(value, "rb").read()
+        value = base64.b64encode(content).decode() if option == "master-pubkey" else content.decode()
+    record["options"][option] = value
+    i += 2
+with open(os.environ["PVESM_LOG"], "a") as log:
+    log.write(json.dumps(record) + "\\n")
+"""
+
+
+def pvesm_sandbox():
+    if not PVESM_SANDBOX:
+        import atexit
+        import shutil
+        import tempfile
+        directory = Path(tempfile.mkdtemp(prefix="pbs-pvesm-"))
+        atexit.register(shutil.rmtree, directory, True)
+        (directory / "bin").mkdir()
+        (directory / "bin/pvesm").write_text(f"#!{sys.executable}\n" + FAKE_PVESM)
+        (directory / "bin/pvesm").chmod(0o755)
+        PVESM_SANDBOX.append(directory)
+    return PVESM_SANDBOX[0]
+
+
+PUNCTUATION = set("();<>|&")
+
+
+def assert_pvesm_shape(command, verbs=(("pvesm", "add", "pbs"), ("pvesm", "set"))):
+    """The only form of a remote shell command (ADR-024 item 2, review-066 m2): a fixed prelude, one `read` per value,
+    the two fixed file writes, and one pvesm add|set whose words hold no shell operator and no expansion but the two
+    file names. Returns the pvesm words."""
+    parts = command.split("; ")
+    assert parts[:4] == ["set -eu", "umask 077", "d=$(mktemp -d)", """trap 'rm -rf "$d"' EXIT"""], command
+    rest = parts[4:]
+    while rest and rest[0].startswith("IFS= read -r "):
+        assert re.fullmatch(r"IFS= read -r (password|encryption_key|master_pubkey)", rest.pop(0)), command
+    writes = {"""printf '%s\\n' "$encryption_key" > "$d/key.json\"""", """printf '%s' "$master_pubkey" | base64 -d > "$d/master-public.pem\""""}
+    while len(rest) > 1:
+        assert rest.pop(0) in writes, command
+    match = re.fullmatch(r"""printf '%s\\n' "\$password" \| (pvesm [^;]*) --password""", rest[0])
+    assert match, command
+    lexer = shlex.shlex(match.group(1), posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    words = list(lexer)
+    assert not [w for w in words if set(w) <= PUNCTUATION], ("a shell operator", words)
+    files = {"--encryption-key": "$d/key.json", "--master-pubkey": "$d/master-public.pem"}
+    for i, word in enumerate(words):
+        assert "$" not in word and "`" not in word or (words[i - 1] in files and files[words[i - 1]] == word), ("an expansion", word)
+    assert any(tuple(words[:len(v)]) == v for v in verbs), words
+    return words
+
+
+def run_pvesm(command, stdin):
+    """Runs the remote shell command for real against the fake pvesm: what pvesm received, and the temporary directory
+    removed."""
+    assert_pvesm_shape(command)
+    sandbox = pvesm_sandbox()
+    log = sandbox / "pvesm.log"
+    log.unlink(missing_ok=True)
+    result = subprocess.run(["sh", "-c", command], input=stdin, capture_output=True, text=True,
+                            env={"PATH": f"{sandbox / 'bin'}:{os.environ['PATH']}", "PVESM_LOG": str(log), "TMPDIR": str(sandbox)})
+    assert result.returncode == 0, result.stderr
+    (record,) = [json.loads(line) for line in log.read_text().splitlines()]
+    assert not [p for p in sandbox.iterdir() if p.name.startswith("tmp.")], "the remote temporary directory is removed"
+    assert all(not Path(f).exists() for f in record["files"].values())
+    return record
 MASTER_B64 = base64.b64encode(b"-----BEGIN PUBLIC KEY-----\nc3ludGhldGlj\n-----END PUBLIC KEY-----\n").decode()
 SECRETS = {"password": "synthetic-token-secret", "encryption-key": KEY_JSON, "master-pubkey": MASTER_B64}
 
@@ -493,6 +583,7 @@ class FakeCluster:
     def __init__(self, fingerprint="aa:" * 31 + "aa", cert_info="json"):
         self.storages, self.jobs, self.backups = [], [], []
         self.fingerprint, self.calls, self.cert_info = fingerprint, [], cert_info
+        self.pvesm_argv = []
 
     def __call__(self, host, command, stdin=None):
         self.calls.append((host, command, stdin))
@@ -513,26 +604,21 @@ class FakeCluster:
             return json.dumps(self.jobs)
         if text.startswith("pvesh get /nodes/pve-lab/storage/pbs-restore-test/content"):
             return json.dumps(self.backups)
-        if "pvesm add pbs " in text or "pvesm set " in text:
-            # The sensitive values: one `read` per value from stdin, then `--option "$variable"` after the plain options.
-            assert isinstance(command, str) and command.startswith("set -eu; IFS= read -r password; ") and stdin, text
-            variables = re.findall(r"IFS= read -r (\w+); ", command)
-            values = dict(zip(variables, stdin.split("\n")))
-            assert len(stdin.split("\n")) == len(variables) + 1, "one line per value"
-            verb = "pvesm add pbs " if "pvesm add pbs " in text else "pvesm set "
-            plain = command.split(verb, 1)[1].split(' --password "$password"')[0]
-            words = shlex.split(plain)
-            options = dict(zip([w[2:] for w in words[1::2]], words[2::2]))
-            sensitive = {option: values[variable] for option, variable in re.findall(r'--([a-z-]+) "\$(\w+)"', command)}
-            if "encryption-key" in sensitive:
-                options["encryption-key"], options["_key"] = json.loads(sensitive["encryption-key"])["fingerprint"], sensitive["encryption-key"]
-            if "master-pubkey" in sensitive:
-                options["master-pubkey"], options["_master"] = 1, sensitive["master-pubkey"]
-            options["password"] = sensitive["password"]
-            if verb == "pvesm add pbs ":
-                self.storages.append({"storage": words[0], "type": "pbs", **options})
+        if isinstance(command, str):
+            # The sensitive values: on standard input, then files and a piped password on pve-management; run for real
+            # against a fake pvesm, which also sees its own arguments.
+            received = run_pvesm(command, stdin)
+            self.pvesm_argv.append(received["argv"])
+            options = dict(received["options"])
+            if "encryption-key" in options:
+                options["_key"] = options["encryption-key"].strip()
+                options["encryption-key"] = json.loads(options["_key"])["fingerprint"]
+            if "master-pubkey" in options:
+                options["_master"], options["master-pubkey"] = options["master-pubkey"], 1
+            if received["verb"] == "add":
+                self.storages.append({"storage": received["name"], "type": "pbs", **options})
             else:
-                next(s for s in self.storages if s["storage"] == words[0]).update(options)
+                next(s for s in self.storages if s["storage"] == received["name"]).update(options)
             return ""
         if text.startswith("pvesh create /cluster/backup"):
             self.jobs.append(dict(zip([w[2:] for w in command[3::2]], command[4::2])))
@@ -542,11 +628,23 @@ class FakeCluster:
         raise AssertionError(f"unexpected command {text}")
 
 
-def verified_record(path, fingerprint=KEY_FP, drill=True, copies=("phase", "bundle")):
-    record = {"fingerprint": fingerprint, "copies": {c: {"at": "2026-12-05T12:00:00Z"} for c in copies}}
+def verified_record(path, fingerprint=KEY_FP, drill=True, copies=("phase", "bundle"), data_match=True, paper=False):
+    entry = {"copies": {c: {"at": "2026-12-05T12:00:00Z", "data_match": data_match} for c in copies},
+             "master_key_checks": {"companion": {"at": "2026-12-05T12:00:00Z"}, **({"paper": {"at": "2026-12-06"}} if paper else {})}}
     if drill:
-        record["restore_drill"] = {"source": 901}
-    path.write_text(json.dumps(record))
+        entry["restore_drill"] = {"source": 901}
+    path.write_text(json.dumps({"keys": {fingerprint: entry, "ef:" * 31 + "ef": {"restore_drill": {"source": 902}}}}))
+
+
+def assert_allowed_on_cluster(command):
+    if isinstance(command, str):
+        assert_pvesm_shape(command)
+        return
+    assert all(isinstance(w, str) for w in command) and len(command) >= 3, command
+    allowed = (command[:2] == ["pvesh", "get"] and re.fullmatch(r"(/[A-Za-z0-9_.-]+)+", command[2]) and ".." not in command[2]
+               or command[:3] == ["pvesh", "create", "/cluster/backup"]
+               or command[:2] == ["pvesh", "set"] and re.fullmatch(r"/cluster/backup/[A-Za-z0-9_-]+", command[2]))
+    assert allowed, f"not an allowed command on the cluster: {command}"
 
 
 def expect_failure(module, call, *words):
@@ -566,8 +664,9 @@ def proxmox(tmp):
     assert client["hosts"][0] == "192.168.0.10" and module.username(client) == "doku-lab@pbs!pve"
     record = tmp / "key-copies-verified.json"
     same = lambda host: "AA:" * 31 + "AA"
+    original = tmp / "keys/master-private.pem"
     cluster_for = lambda fake, **kw: module.Cluster("192.168.0.10", document, runner=fake, fingerprint=kw.pop("presented", same),
-                                                    verified=record, **{"secrets": dict(SECRETS), **kw})
+                                                    verified=record, master_original=original, **{"secrets": dict(SECRETS), **kw})
     fake = FakeCluster()
     cluster = cluster_for(fake)
     changes = cluster.plan()
@@ -597,21 +696,50 @@ def proxmox(tmp):
         assert storage["fingerprint"] == "aa:" * 31 + "aa"
     commands = [c for _, c, _ in fake.calls if "pvesm" in str(c)]
     assert len(commands) == 2 and not [c for c in commands if "synthetic" in c or "c3ludGhldGlj" in c], "secrets on stdin only"
+    # Nor on pvesm's command line on the host, where /proc/<pid>/cmdline is readable by every local account (m5).
+    assert len(fake.pvesm_argv) == 2 and not [a for a in fake.pvesm_argv if "synthetic" in " ".join(a) or "c3ludGhldGlj" in " ".join(a)]
+    assert fake.pvesm_argv[0][-1] == "--password", "the password option last, without a value: read from standard input"
     assert not fake.jobs, "no job before the key's recovery is verified"
-    # Every command run on the cluster is pvesh get/create/set or pvesm add/set (ADR-024 item 2).
+    # Every command run on the cluster is exactly one of the allowed forms (ADR-024 item 2): pvesh get; pvesh create
+    # /cluster/backup; pvesh set /cluster/backup/<id>; the pvesm add pbs|set shell command, matched whole.
     for host, command, _ in fake.calls:
         if host == "192.168.0.10":
-            text = command if isinstance(command, str) else shlex.join(command)
-            assert re.search(r"(^|; )(pvesh (get|create|set) |pvesm (add pbs|set) )", text), text
+            assert_allowed_on_cluster(command)
+    for bad in (["pvesh", "set", "/cluster/backup/x/../../access"], ["pvesh", "create", "/access/users"], ["pvesh", "delete", "/storage/pbs"],
+                ["pvesm", "remove", "pbs"], "x; " + commands[0], commands[0] + "; pvesm remove pbs", commands[0].replace("--password", "--password; id"),
+                commands[0].replace("pvesm add pbs pbs", "pvesm add pbs pbs $(id)")):
+        try:
+            assert_allowed_on_cluster(bad)
+        except AssertionError:
+            continue
+        raise AssertionError(f"the allow-list accepted {bad}")
     # The record of pbs-restore-test and pbs-key-check releases the jobs, and only when complete and for this key.
     for partial, why in ((dict(drill=False), "no restore with the key recovered"), (dict(copies=("phase",)), "copies not verified: bundle"),
-                         (dict(fingerprint="cd:" * 31 + "cd"), "the record is for key")):
+                         (dict(data_match=False), "copies not verified: phase, bundle"),
+                         (dict(fingerprint="cd:" * 31 + "cd"), f"no record for key {KEY_FP}")):
         verified_record(record, **partial)
         held = cluster_for(fake)
         assert held.plan() == [] and len(held.held) == 3 and any(why in line for line in held.lines), (partial, held.lines)
+    # The original master private key still on the workstation (backed up nightly): held.
     verified_record(record)
+    original.parent.mkdir()
+    original.write_text("synthetic")
+    held = cluster_for(fake)
+    assert held.plan() == [] and len(held.held) == 3 and any("master-private.pem is still in .local/pbs/keys" in l for l in held.lines)
+    original.unlink()
+    # The two storages with different keys (the key not in the environment, so not compared): held, both named.
+    split = FakeCluster()
+    split.storages = copy.deepcopy(fake.storages)
+    split.storages[1]["encryption-key"] = "cd:" * 31 + "cd"
+    held = cluster_for(split, secrets=dict(SECRETS, **{"encryption-key": ""}))
+    assert held.plan() == [] and any("the storages hold different keys" in l and "pbs-restore-test cd:" in l for l in held.lines), held.lines
     released = cluster_for(fake)
     assert [kind for kind, *_ in released.plan()] == ["job-create"] * 3 and released.held == []
+    assert any("paper copy of the master key: NOT verified yet" in line for line in released.lines)
+    verified_record(record, paper=True)
+    checked = cluster_for(fake)
+    checked.plan()
+    assert not any("paper copy" in line for line in checked.lines)
     released.apply()
     jobs = {j["id"]: j for j in fake.jobs}
     assert jobs["pbs-recovery-daily"]["vmid"].split(",")[0] == "100" and jobs["pbs-k3s-weekly"]["schedule"] == "sun 02:30"
@@ -680,6 +808,11 @@ def proxmox(tmp):
     newer.write_text("PBS_DOKU_LAB_TOKEN_SECRET=from-file\n$(touch /tmp/never)=x\nnot a line\n")
     picked = module.secrets_for(client, document["_encryption"], {"PBS_DOKU_LAB_TOKEN_SECRET": "from-env", "PBS_MASTER_PUBKEY": "m"}, newer)
     assert picked == {"password": "from-file", "encryption-key": "", "master-pubkey": "m"}
+    # The key's bytes, not its label: a KDF-protected key, short key data or data that is not base64 are refused.
+    assert module.key_material(KEY_JSON) == (KEY_FP, b"synthetic-key-data-32-bytes-long")
+    for broken, words in ((KEY_JSON.replace('"kdf": null', '"kdf": "scrypt"'), "KDF"), (KEY_JSON.replace(KEY_DATA, "c2hvcnQ="), "5 bytes"),
+                          (KEY_JSON.replace(KEY_DATA, "not base64!"), "not base64")):
+        expect_failure(module, lambda: module.key_material(broken), words)
     # The read-only plan with the automation token: it checks its privileges first and names what is missing, and runs
     # nothing over SSH (nothing as root, not even on the server).
     class FakeApi:
@@ -747,9 +880,11 @@ def keys(tmp):
         works.append(path)
         return path
 
+    store = tmp / "secret-store"
+
     def keys_for(environ, **kw):
         return module.Keys(settings=SETTINGS, runner=container, environ=environ, keys=tmp / "keys", new_keys=tmp / "new-keys.env",
-                           record=tmp / "record.json", now=lambda: "2026-12-05T12:00:00Z", work=work, **kw)
+                           record=tmp / "record.json", now=lambda: "2026-12-05T12:00:00Z", work=work, store_file=store, **kw)
 
     # create: the key and the master key pair; the store gets the key and the public half, the private half and its
     # paper copy stay in .local/pbs/keys (0600); the working directory is removed.
@@ -780,30 +915,65 @@ def keys(tmp):
                       "encryption-key": KEY_FP, "master-pubkey": 1}]
     fake.backups = [{"volid": "pbs-restore-test:backup/vm/901/2026-12-05T10:00:00Z", "content": "backup", "ctime": 2},
                     {"volid": "pbs-restore-test:backup/vm/901/2026-12-04T10:00:00Z", "content": "backup", "ctime": 1}]
+    fake.storages.append(dict(fake.storages[0], storage="pbs", namespace="doku-lab"))
     cluster = PROXMOX.Cluster("192.168.0.10", document, runner=fake)
-    master = tmp / "keys/master-private.pem"
+    # The original master key in .local/pbs/keys is refused (also through a link to it): a recovery copy is exercised.
+    original = tmp / "keys/master-private.pem"
+    (tmp / "recovery").mkdir()
+    master = tmp / "recovery/master-private.pem"
+    master.write_text(original.read_text())
+    (tmp / "recovery/link.pem").symlink_to(original)
     environ = {"PBS_DOKU_LAB_TOKEN_SECRET": "synthetic-token-secret", "PBS_DOKU_LAB_ENCRYPTION_KEY": KEY_JSON}
-    expect_failure(module, lambda: keys_for(environ).check(cluster, "phase", tmp / "absent.pem"), "no master private key")
-    expect_failure(module, lambda: keys_for({"PBS_DOKU_LAB_ENCRYPTION_KEY": KEY_JSON}).check(cluster, "phase", master), "PBS_DOKU_LAB_TOKEN_SECRET")
+    store.write_text("phase\n")
+    for given in (original, tmp / "recovery/link.pem", tmp / "keys/../keys/master-private.pem"):
+        expect_failure(module, lambda: keys_for(environ).check(cluster, "phase", given, "companion"), "the original master key")
+    expect_failure(module, lambda: keys_for(environ).check(cluster, "phase", tmp / "absent.pem", "companion"), "no master private key")
+    expect_failure(module, lambda: keys_for({"PBS_DOKU_LAB_ENCRYPTION_KEY": KEY_JSON}).check(cluster, "phase", master, "companion"), "PBS_DOKU_LAB_TOKEN_SECRET")
+    # The copy's label must be the active store's (.local/secret-store): bundle only with the recovery store selected.
+    for word, copy_label in (("phase", "bundle"), ("recovery", "phase"), ("", "phase"), ("infisical", "bundle")):
+        store.write_text(word + "\n")
+        expect_failure(module, lambda: keys_for(environ).check(cluster, copy_label, master, "companion"), "the active store")
+    store.write_text("phase\n")
     calls.clear()
-    assert keys_for(environ).check(cluster, "phase", master) == 0
+    assert keys_for(environ).check(cluster, "phase", master, "companion") == 0
     script, names, _, values = calls[0]
     assert set(names) == {"PBS_PASSWORD", "PBS_FINGERPRINT", "PBS_REPOSITORY", "PBS_NS", "PBS_SNAPSHOT"}
     assert values["PBS_SNAPSHOT"] == "vm/901/2026-12-05T10:00:00Z" and values["PBS_NS"] == "doku-lab/restore-test", "the newest backup"
     assert values["PBS_REPOSITORY"] == "doku-lab@pbs!pve@192.168.0.15:main" and values["PBS_PASSWORD"] == "synthetic-token-secret"
     assert "PBS_PASSWORD" not in os.environ or os.environ["PBS_PASSWORD"] != "synthetic-token-secret", "restored after the run"
-    keys_for(environ).check(cluster, "bundle", master)
-    record = json.loads((tmp / "record.json").read_text())
-    assert record["fingerprint"] == KEY_FP and set(record["copies"]) == {"phase", "bundle"}
-    container.recovered = OTHER_KEY_JSON
+    store.write_text("recovery\n")
+    keys_for(environ).check(cluster, "bundle", master, "paper")
+    entry = json.loads((tmp / "record.json").read_text())["keys"][KEY_FP]
+    assert set(entry["copies"]) == {"phase", "bundle"} and all(c["data_match"] is True for c in entry["copies"].values())
+    assert set(entry["master_key_checks"]) == {"companion", "paper"}
     before = (tmp / "record.json").read_text()
-    expect_failure(module, lambda: keys_for(environ).check(cluster, "phase", master), "fingerprints differ")
+    # A recovered key with another label, a copy with another label, a copy with the right label and other key bytes
+    # (damaged): refused, nothing recorded.
+    container.recovered = OTHER_KEY_JSON
+    expect_failure(module, lambda: keys_for(environ).check(cluster, "bundle", master, "companion"), "fingerprints differ")
     container.recovered = KEY_JSON
-    expect_failure(module, lambda: keys_for(dict(environ, PBS_DOKU_LAB_ENCRYPTION_KEY=OTHER_KEY_JSON)).check(cluster, "bundle", master), "fingerprints differ")
+    expect_failure(module, lambda: keys_for(dict(environ, PBS_DOKU_LAB_ENCRYPTION_KEY=OTHER_KEY_JSON)).check(cluster, "bundle", master, "companion"), "fingerprints differ")
+    expect_failure(module, lambda: keys_for(dict(environ, PBS_DOKU_LAB_ENCRYPTION_KEY=DAMAGED_KEY_JSON)).check(cluster, "bundle", master, "companion"),
+                   "not the same key data", "damaged")
+    container.recovered = DAMAGED_KEY_JSON
+    expect_failure(module, lambda: keys_for(environ).check(cluster, "bundle", master, "companion"), "not the same key data")
+    container.recovered = KEY_JSON
+    # The cluster's two storages with different keys: refused.
+    fake.storages[1]["encryption-key"] = "cd:" * 31 + "cd"
+    expect_failure(module, lambda: keys_for(environ).check(cluster, "bundle", master, "companion"), "fingerprints differ")
+    fake.storages[1]["encryption-key"] = KEY_FP
     assert (tmp / "record.json").read_text() == before, "a failed check records nothing"
-    # A record for another key starts over.
+    # The record is keyed by the key's fingerprint: another key's entry never resets this one.
     keys_for(environ).write_record("cd:" * 31 + "cd", restore_drill={"source": 901})
-    assert json.loads((tmp / "record.json").read_text()) == {"fingerprint": "cd:" * 31 + "cd", "restore_drill": {"source": 901}}
+    keys = json.loads((tmp / "record.json").read_text())["keys"]
+    assert keys["cd:" * 31 + "cd"] == {"restore_drill": {"source": 901}} and keys[KEY_FP] == entry
+    # Working directories left by a killed run (its process gone) are removed; a live run's are not.
+    (tmp / "sweep").mkdir()
+    dead, alive = tmp / "sweep/pbs-work-999999999-x", tmp / f"sweep/pbs-work-{os.getpid()}-y"
+    dead.mkdir()
+    alive.mkdir()
+    (dead / "recovered.json").write_text("synthetic")
+    assert module.sweep([tmp / "sweep"]) == [dead] and alive.is_dir() and not dead.exists()
     expect_failure(PROXMOX, lambda: PROXMOX.key_fingerprint('{"data": "x"}'), "no key data or no fingerprint")
     expect_failure(PROXMOX, lambda: PROXMOX.key_fingerprint("not json"), "not a proxmox-backup-client key file")
     lines = " && ".join(module.install_lines(SETTINGS))
@@ -874,6 +1044,10 @@ class FakeKeys:
     def write_record(self, fingerprint, **updates):
         self.records.append((fingerprint, updates))
 
+    def refuse_original(self, master_key):
+        if str(master_key).startswith("/synthetic/keys/"):
+            raise PROXMOX.Failure(f"{master_key} is the original master key")
+
 
 class FakeLab:
     """ssh to pve-lab and to the server for the restore test: a running disposable VM 901 with an agent, the encrypted
@@ -889,6 +1063,7 @@ class FakeLab:
         if drill_exists:
             self.storages.append({"storage": "pbs-key-drill", "type": "pbs"})
         self.files, self.backups, self.calls, self.marker_survives, self.restored_from = {}, [], [], marker_survives, None
+        self.pvesm_argv = []
 
     def __call__(self, host, command, stdin=None):
         self.calls.append((host, command, stdin))
@@ -899,12 +1074,13 @@ class FakeLab:
             return ""
         assert host == "192.168.0.16"
         if isinstance(command, str):
-            assert command.startswith("set -eu; IFS= read -r secret; IFS= read -r key; pvesm add pbs pbs-key-drill ")
-            assert command.endswith(' --password "$secret" --encryption-key "$key"') and "--master-pubkey" not in command
-            words = shlex.split(command.split("pvesm add pbs ", 1)[1].split(" --password")[0])
-            secret, key, rest = stdin.split("\n")
-            self.storages.append({"storage": words[0], **dict(zip([w[2:] for w in words[1::2]], words[2::2])),
-                                  "encryption-key": json.loads(key)["fingerprint"], "password": secret})
+            assert "--master-pubkey" not in command
+            received = run_pvesm(command, stdin)
+            assert received["verb"] == "add" and received["name"] == "pbs-key-drill"
+            self.pvesm_argv.append(received["argv"])
+            options = dict(received["options"])
+            options["encryption-key"] = json.loads(options["encryption-key"])["fingerprint"]
+            self.storages.append({"storage": received["name"], **options})
             return ""
         c = command
         if c[:3] == ["pvesh", "get", "/storage"]:
@@ -972,7 +1148,9 @@ def restore_test():
                                 "cleanup": "removed", "drill_storage": "removed"}
     assert lab.restored_from == "pbs-key-drill:backup/vm/901/2026-12-04T10:00:00Z", "not through the cluster's own key"
     assert keys_.asked == [("pbs-restore-test", "vm/901/2026-12-04T10:00:00Z", "/synthetic/master-private.pem", "doku-lab")]
-    assert keys_.records == [(KEY_FP, {"restore_drill": {"source": 901, "snapshot": "backup/vm/901/2026-12-04T10:00:00Z"}})]
+    assert keys_.records == [(KEY_FP, {"restore_drill": {"source": 901, "snapshot": "backup/vm/901/2026-12-04T10:00:00Z", "master_key": "companion"},
+                                       "master_key_checks": {"companion": {"snapshot": "backup/vm/901/2026-12-04T10:00:00Z", "by": "restore drill"}}})]
+    assert len(lab.pvesm_argv) == 1 and "synthetic" not in " ".join(lab.pvesm_argv[0]) and lab.pvesm_argv[0][-1] == "--password"
     assert [s["storage"] for s in lab.storages] == ["pbs-restore-test"] and 999 not in lab.vms and lab.vms[901]["status"] == "running"
     drill_commands = [c for _, c, _ in lab.calls if isinstance(c, str)]
     assert len(drill_commands) == 1 and "synthetic-token-secret" not in drill_commands[0] and "c3ludGhldGlj" not in drill_commands[0]
@@ -1002,6 +1180,10 @@ def restore_test():
     assert not [c for _, c, _ in lab.calls if not isinstance(c, str) and c[0] in ("vzdump", "pvesm")]
     result = test(FakeLab(), master=None).test(901)
     assert result["exit_code"] == 2 and "PBS_MASTER_KEY_FILE" in result["result"]
+    lab = FakeLab()
+    result = test(lab, master="/synthetic/keys/master-private.pem").test(901)
+    assert result["exit_code"] == 2 and "the original master key" in result["result"]
+    assert not [c for _, c, _ in lab.calls if not isinstance(c, str) and c[0] in ("vzdump", "pvesm")]
     result = RESTORE.RestoreTest(runner=FakeLab(), sleep=lambda s: None, keys=FakeKeys(), master_key="/m", environ={}).test(901)
     assert result["exit_code"] == 2 and "PBS_DOKU_LAB_TOKEN_SECRET" in result["result"]
 
