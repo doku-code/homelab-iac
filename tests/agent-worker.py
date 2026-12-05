@@ -130,6 +130,8 @@ def check_fetch():
         git("update-ref", "refs/heads/task/one", bad, cwd=clone)
         result = helper("fetch", "one", str(lead))
         assert result.returncode != 0 and "fails the object check" in result.stderr, result
+        # git's own reason is kept for diagnosis (the malformed author line), prefixed and without control characters.
+        assert re.search(r"^agent-worker:   git: .*(badDate|bad date|missingEmail|author)", result.stderr, re.M | re.I), result.stderr
         assert git("rev-parse", "refs/remotes/worker/one", cwd=lead) == worker_head
         present = subprocess.run(["git", "cat-file", "-e", bad], cwd=lead, env=env, capture_output=True)
         assert present.returncode != 0, "the malformed object is not in the lead's repository"
@@ -141,6 +143,7 @@ def check_fetch():
         (tmp / "junk").write_text("")
         result = helper("fetch", "one", str(lead))
         assert result.returncode != 0 and "does not verify" in result.stderr, result
+        assert "agent-worker:   git: " in result.stderr, result.stderr
         assert git("rev-parse", "refs/remotes/worker/one", cwd=lead) == worker_head
         (tmp / "junk").unlink()
         check_lead_writes(script, env, area, lead, tmp)
@@ -327,7 +330,8 @@ def main():
         assert configs().returncode == 0
         for key, value in (("core.fsmonitor", "touch /tmp/owned"), ("core.hooksPath", "/tmp"), ("core.pager", "sh"),
                            ("filter.x.clean", "sh"), ("diff.x.command", "sh"), ("credential.helper", "!sh"),
-                           ("include.path", "/tmp/x"), ("includeIf.gitdir:/.path", "/tmp/x"),
+                           # A name that does not exist: a shared /tmp/x would be read by git config itself.
+                           ("include.path", f"{tmp}/no-such-include"), ("includeIf.gitdir:/.path", f"{tmp}/no-such-include"),
                            ("uploadpack.packObjectsHook", "sh"), ("core.sshCommand", "sh")):
             subprocess.run(["git", "-C", f"{tmp}/hooked", "config", key, value], check=True, env=env)
             result = configs()

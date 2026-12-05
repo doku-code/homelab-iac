@@ -1290,6 +1290,8 @@ SYSTEMD_RUN_STUB = """\
 #!/usr/bin/env bash
 # Stub systemd-run: records its argv (one per line), then runs the command as a unit would: in WorkingDirectory=,
 # with nothing but the Environment= assignments (no User= switch, no sandbox).
+# The version lead-integrate.sh reads to decide on PrivatePIDs= (the workstation's systemd unless the test says).
+if [ "$1" = --version ]; then echo "systemd ${SYSTEMD_VERSION:-259} (${SYSTEMD_VERSION:-259}.9-1ubuntu1)"; echo "+PAM +AUDIT"; exit 0; fi
 printf '%s\\n' "$@" > "$SYSTEMD_RUN_ARGV"
 # The lead's driver rewritten in place while a unit runs (an editor, or a checkout that writes over the file): the
 # running lead-integrate.sh must not read any of it.
@@ -1366,6 +1368,12 @@ last=${!#}
 if grep -qxF -- "$last" "$SUDO_LOCKED"; then out=${out/:0:/:700:}; fi
 printf '%s\n' "$out"
 """
+ID_STUB = """\
+#!/usr/bin/env bash
+# Stub id: uid 0 when the test says so (lead-integrate.sh must refuse to run as root); the real id otherwise.
+[ "$1" = -u ] && [ -e "$ID_ROOT" ] && { echo 0; exit 0; }
+exec /usr/bin/id "$@"
+"""
 PGREP_STUB = """\
 #!/usr/bin/env bash
 # Stub pgrep: the gate account is idle unless the test says otherwise.
@@ -1385,7 +1393,7 @@ def setup_integration(tmp: Path, files: dict):
     stubs = tmp / "stubs"
     stubs.mkdir()
     for name, text in (("sudo", SUDO_STUB), ("pgrep", PGREP_STUB), ("systemd-run", SYSTEMD_RUN_STUB), ("getent", GETENT_STUB),
-                       ("findmnt", FINDMNT_STUB), ("stat", STAT_STUB)):
+                       ("findmnt", FINDMNT_STUB), ("stat", STAT_STUB), ("id", ID_STUB)):
         (stubs / name).write_text(text)
         (stubs / name).chmod(0o755)
     group = grp.getgrgid(os.getgid()).gr_name
@@ -1397,7 +1405,7 @@ def setup_integration(tmp: Path, files: dict):
     gate_bin.mkdir()
     (gate_bin / "gitleaks").write_text(GITLEAKS_STUB)
     (gate_bin / "gitleaks").chmod(0o755)
-    env.update(PATH=f"{stubs}:{env['PATH']}", MERGE_GATE_PATH=f"{gate_bin}:/usr/bin:/bin", SUDO_LOG=str(tmp / "sudo.log"), PGREP_BUSY=str(tmp / "pgrep.busy"), FINDMNT_SUID=str(tmp / "findmnt.suid"), GETENT_GROUP=str(tmp / "getent.group"), GETENT_PASSWD=str(tmp / "getent.passwd"), GETENT_FAIL=str(tmp / "getent.fail"), GETENT_NOUSER=str(tmp / "getent.nouser"), GETENT_HOME=str(tmp / "getent.home"),
+    env.update(PATH=f"{stubs}:{env['PATH']}", MERGE_GATE_PATH=f"{gate_bin}:/usr/bin:/bin", SUDO_LOG=str(tmp / "sudo.log"), PGREP_BUSY=str(tmp / "pgrep.busy"), FINDMNT_SUID=str(tmp / "findmnt.suid"), GETENT_GROUP=str(tmp / "getent.group"), GETENT_PASSWD=str(tmp / "getent.passwd"), GETENT_FAIL=str(tmp / "getent.fail"), GETENT_NOUSER=str(tmp / "getent.nouser"), ID_ROOT=str(tmp / "id.root"), GETENT_HOME=str(tmp / "getent.home"),
                SYSTEMD_RUN_ARGV=str(tmp / "systemd-run.argv"), MERGE_GATE_USER=getpass.getuser(),
                MERGE_GATE_GROUP=group, MERGE_GATE_ROOT=str(gate_root), MERGE_GATE_TOOLS="none",
                MERGE_GATE_STRAY_ROOTS=str(tmp / "stray"), MERGE_GATE_STRAY_PRUNE="", MERGE_GATE_PUBLIC_IPV4="198.51.100.7",
@@ -1463,7 +1471,7 @@ def drop_runs(tmp):
         shutil.rmtree(kept)
 
 
-def expected_unit_argv(env, run_dir, code_dir, base, sha, mode, home):
+def expected_unit_argv(env, run_dir, code_dir, base, sha, mode, home, no_pid_namespace=False):
     """The exact systemd-run command line lead-integrate.sh must use (what sudo -n is given). `home`: the account's
     home of the password database the run's home is mounted over (where `echo ~user` points), or None: no mount."""
     user, group = env["MERGE_GATE_USER"], env["MERGE_GATE_GROUP"]
@@ -1474,7 +1482,7 @@ def expected_unit_argv(env, run_dir, code_dir, base, sha, mode, home):
             # Only the checks unit refuses set-id bits: the steps build the relay's setgid directories.
             *(["-p", "RestrictSUIDSGID=yes"] if mode == "checks" else []),
             "-p", "RemoveIPC=yes", "-p", "ProtectSystem=strict", "-p", "ProtectHome=yes",
-            "-p", "ProtectProc=invisible", "-p", "ProcSubset=pid",
+            "-p", "ProtectProc=invisible", "-p", "ProcSubset=pid", *([] if no_pid_namespace else ["-p", "PrivatePIDs=yes"]),
             *[a for path in M.GATE_NETWORK["inaccessible"] for a in ("-p", f"InaccessiblePaths={path}")],
             *(["-p", "PrivateNetwork=yes", "-p", "RestrictAddressFamilies=AF_UNIX"] if mode == "checks" else
               ["-p", f"IPAddressDeny={' '.join(M.GATE_NETWORK['deny'])} 2001:db8::99/128 198.51.100.7/32",
@@ -1499,7 +1507,7 @@ def expected_unit_argv(env, run_dir, code_dir, base, sha, mode, home):
             str(Path(env["MERGE_GATE_ROOT"]) / "candidates.git"), sha]
 
 
-def check_unit_argv(tmp, env, base, home="default"):
+def check_unit_argv(tmp, env, base, home="default", no_pid_namespace=False):
     """Both units (trusted checks, then steps): exact argv, distinct 0700 run directories, stdin not the caller's."""
     home = tmp / "gate-home" if home == "default" else home
     run_dirs = []
@@ -1509,7 +1517,7 @@ def check_unit_argv(tmp, env, base, home="default"):
         code_dir = str(Path(argv[-3]).parent)
         assert Path(run_dir).parent == tmp / "merge-gate/runs" and Path(code_dir).parent == tmp / "merge-gate", argv
         assert re.fullmatch(rf"run\.[0-9a-f]{{12}}\.{mode[0]}[tmc]\.[0-9]{{6}}\.[0-9]+", Path(run_dir).name), run_dir
-        expected = expected_unit_argv(env, run_dir, code_dir, base, argv[-1], mode, home)
+        expected = expected_unit_argv(env, run_dir, code_dir, base, argv[-1], mode, home, no_pid_namespace)
         assert argv[5].startswith("--unit=merge-gate-") and f"-{mode}-" in argv[5], argv[5]
         assert argv[:5] + argv[6:] == expected[:5] + expected[6:], \
             "\n".join(f"{a!r} != {b!r}" for a, b in zip(argv, expected) if a != b) or (argv, expected)
@@ -2110,6 +2118,21 @@ def check_integration_gate_account(tmp: Path):
         note = f"lead-integrate: NOTE the home of {env['MERGE_GATE_USER']} ('{home}') is not an existing plain directory: nothing is mounted over it"
         assert out.count(note) == 2 and note in (stamps / f"{origin_main()}.log").read_text(), out
         check_unit_argv(tmp, env, start, home=None)
+    # systemd before 257 has no PrivatePIDs=: the units run without it, and the output and the stamp say so.
+    (tmp / "getent.home").write_text(str(tmp / "gate-home"))
+    for version, pids in (("256", False), ("257", True), ("garbage", False)):
+        start = origin_main()
+        worker_branch(lead, env, f"task/systemd-{version}", {"systemd.txt": f"{version}\n"})
+        rc, out = integrate(lead, env | {"SYSTEMD_VERSION": version}, f"task/systemd-{version}")
+        assert rc == 0, out
+        stamp = (stamps / f"{origin_main()}.ok").read_text()
+        assert ("without PrivatePIDs=" in out) == (not pids) and ("private_pids=no" in stamp) == (not pids), out
+        check_unit_argv(tmp, env, start, no_pid_namespace=not pids)
+    # Never as root.
+    (tmp / "id.root").write_text("")
+    rc, out = integrate(lead, env, "task/nouser")
+    assert rc != 0 and "refusing to run as root" in out, out
+    (tmp / "id.root").unlink()
     # No passwd entry: a message, not a silent end under set -e.
     (tmp / "getent.nouser").write_text("")
     worker_branch(lead, env, "task/nouser", {"nouser.txt": "x\n"})

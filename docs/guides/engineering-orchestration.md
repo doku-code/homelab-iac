@@ -184,7 +184,9 @@ approves a credentialed, privileged or infrastructure operation (ADR-021).
 `scripts/lead-integrate.sh <worker-ref|branch> [--message M] [--no-push] [--accept-gate-change]
 [--accept-removed-steps] [--accept-scan-exception <fingerprint>]...`, run in `~/homelab-iac` on `main`, is the lead's only path to `main` in homelab-iac
 ([TASK-064](../../tasks/TASK-064-enforced-pre-merge-validation-of-homelab-iac-merge-candidate.md)). It stops at the
-first failure, before `main` moves, and runs one integration at a time (a lock in `.local/merge-gate/`). **Nothing of
+first failure, before `main` moves, and runs one integration at a time (a lock in `.local/merge-gate/`). It refuses
+to run as root (it is the lead's, and uses `sudo -n` itself), and it is one function called on its last line, so
+rewriting the checkout it is read from (its own fast-forward, an editor) cannot change a running integration. **Nothing of
 the candidate runs as the lead**: no hook, no generator, no script; its workflows and `harness.yaml` are read as data
 by main's parser.
 
@@ -251,6 +253,7 @@ that the trusted checks passed; it does not prove a hostile candidate harmless. 
      checks: -p RestrictSUIDSGID=yes   (steps: absent, they build the relay's setgid directories; refused unless
              /dev/shm is nosuid; the run directory is below runs/, 2750 for the lead and the gate's group only)
      -p ProtectSystem=strict -p ProtectHome=yes -p ProtectProc=invisible -p ProcSubset=pid
+     -p PrivatePIDs=yes   (where `systemd-run --version` reports 257 or later; otherwise a NOTE and `private_pids=no` in the stamp)
      -p InaccessiblePaths=-/run/dbus -p InaccessiblePaths=-/run/cups ...      (GATE_NETWORK["inaccessible"])
      checks: -p PrivateNetwork=yes -p RestrictAddressFamilies=AF_UNIX
      steps:  (main's merge-gate-steps.py --unit-network <code>/net writes these into <code>/net/props)
@@ -271,7 +274,7 @@ that the trusted checks passed; it does not prove a hostile candidate harmless. 
 
    The unit's environment is exactly that list; nothing of the lead's session reaches it, not even stdin. Only its
    run directory (0700, the gate's) is writable; it cannot create setuid or setgid files, `/tmp` and `/dev` are
-   private, other processes are invisible, the D-Bus socket directory is inaccessible (`-`: no error where it does not
+   private, other processes are invisible (and, with `PrivatePIDs=`, in another PID namespace), the D-Bus socket directory is inaccessible (`-`: no error where it does not
    exist), IPC objects go with it, and the whole cgroup is killed when it ends. The Docker socket is not needed:
    `docker compose config` works without the daemon. Before and after each unit, the gate is refused while a process
    of `claude-gate` runs or a file of `claude-gate` exists outside `/srv/merge-gate/runs` (`find / /tmp /var/tmp

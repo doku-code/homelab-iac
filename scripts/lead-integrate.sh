@@ -41,6 +41,8 @@ main() {
 die() { echo "lead-integrate: $*" >&2; exit 1; }
 # Everything derived from the candidate (names, paths, unit output) passes through this before a terminal or a stamp.
 clean() { LC_ALL=C tr -d '\000-\010\013-\037\177'; }
+# The lead runs it, never root: as root every check of an owner below would hold trivially and sudo would add nothing.
+(( EUID != 0 )) && [[ $(id -u) != 0 ]] || die "refusing to run as root: run it as the lead (it uses sudo -n itself for the units and the run directories)"
 ref="" message="" push=1 accept_gate=0 accept_removed=0 scan_exceptions=()
 while [[ $# -gt 0 ]]; do
   case $1 in
@@ -99,6 +101,12 @@ for value in "$gate_root" "$gate_tools" "$gate_path" "$gate_python"; do
   [[ $value =~ ^[A-Za-z0-9/._:-]+$ ]] || die "unexpected characters in '$value' (it becomes a systemd property)"
 done
 [[ -x $gate_python ]] || die "$gate_python missing (the role installs python3-yaml)"
+# PrivatePIDs= (systemd 257 and later): each unit's processes in a PID namespace of their own. An older systemd
+# refuses the property, so it is set where systemd-run reports 257 or later; otherwise a NOTE and the stamp say so.
+systemd_version=$(systemd-run --version 2>/dev/null | awk 'NR == 1 && $1 == "systemd" { sub(/[^0-9].*/, "", $2); print $2 }' || true)
+pid_props=() pid_note=""
+if [[ $systemd_version =~ ^[0-9]+$ ]] && (( systemd_version >= 257 )); then pid_props=(-p PrivatePIDs=yes)
+else pid_note="systemd-run reports version '$(clean <<<"${systemd_version:-unknown}")': the units run without PrivatePIDs= (systemd 257 or later)"; fi
 
 repo=$(git rev-parse --show-toplevel)
 cd "$repo"
@@ -456,7 +464,7 @@ run_unit() {  # run_unit <mode> <label> <code-dir>: unit_rc, unit_out (this run'
   gate_argv=(systemd-run --wait --pipe --collect --quiet --expand-environment=no --unit="$unit"
     -p User="$gate_user" -p Group="$gate_group"
     -p PrivateTmp=yes -p PrivateDevices=yes -p NoNewPrivileges=yes "${setid_props[@]}" -p RemoveIPC=yes
-    -p ProtectSystem=strict -p ProtectHome=yes -p ProtectProc=invisible -p ProcSubset=pid
+    -p ProtectSystem=strict -p ProtectHome=yes -p ProtectProc=invisible -p ProcSubset=pid "${pid_props[@]}"
     "${net_props[@]}" -p ReadWritePaths="$run" "${home_props[@]}"
     -p KillMode=control-group -p RuntimeMaxSec="$runtime_max" -p MemoryMax="$memory_max" -p TasksMax="$tasks_max"
     -p UMask=0077 -p WorkingDirectory="$run"
@@ -467,6 +475,7 @@ run_unit() {  # run_unit <mode> <label> <code-dir>: unit_rc, unit_out (this run'
     -p Environment=MERGE_GATE_GITLEAKSIGNORE="$( [[ -f $dir/gitleaksignore ]] && echo "$dir/gitleaksignore" )"
     -p Environment=MERGE_GATE_BASE="$base" -p Environment=MERGE_GATE_TAIL=200
     /bin/bash --noprofile --norc "$dir/merge-gate.sh" "$gate_root/candidates.git" "$sha")
+  [[ -z $pid_note ]] || echo "lead-integrate: NOTE $pid_note" | tee -a "$log"
   { echo "lead-integrate: running the $label gate ($mode) from $dir as $gate_user in unit $unit"
     printf 'lead-integrate: sudo -n'; printf ' %q' "${gate_argv[@]}"; echo; } | tee -a "$log"
   current_unit=$unit
@@ -613,6 +622,7 @@ stamp=$stamps/$sha.ok
   [[ -z $no_loopback ]] || printf 'no_loopback_env=%s\n' "$no_loopback"
   printf '%s' "$skipped_cases"
   printf 'network_limit=%s\n' "$edge_limit"
+  [[ -z $pid_note ]] || printf 'private_pids=no (%s)\n' "$pid_note"
   printf '%s' "$maps_stat"
   [[ $bootstrap == 0 ]] || printf 'gate=bootstrap (candidate gate; %s/main had none)\n' "$remote"
   [[ $gate_tools != none ]] || printf 'tools=unverified (MERGE_GATE_TOOLS=none)\n'
