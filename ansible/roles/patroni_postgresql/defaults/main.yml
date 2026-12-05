@@ -76,3 +76,6 @@ patroni_dcs:
 # The password of application "phase" comes from PG_APP_PHASE_PASSWORD. Nothing is ever dropped here.
 postgresql_apps: []
 postgresql_app_group: app
+# Extensions an application entry may ask the superuser for (`extensions`): contrib modules the server package
+# carries, nothing that needs another package, a preload library or a restart.
+postgresql_app_extensions_allowed: [pg_trgm, btree_gist, unaccent]
