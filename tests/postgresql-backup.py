@@ -86,19 +86,39 @@ def test_archive_switch():
     assert names.index("Check the WAL-archiving switch") < guard < names.index("Write the cluster-wide Patroni settings")
     looked = tasks_of("ansible/roles/patroni_postgresql/tasks/main.yml")["Look for pgBackRest and its configuration"]["loop"]
     assert looked == ["/usr/bin/pgbackrest", "/etc/pgbackrest/pgbackrest.conf", "/etc/pgbackrest/conf.d/secrets.conf"]
-    # "off" is refused while the live archive_mode is on (the way back is "retiring", the restart, then "off"); the
-    # check reads only, and a member without a running PostgreSQL is not refused.
+    # "off" is accepted only where archive_mode is known to be off: a member holding a database must answer "off" (a
+    # failed read refuses); a member being built (no PG_VERSION) has nothing to keep. The check reads only.
     tasks = tasks_of("ansible/roles/patroni_postgresql/tasks/main.yml")
+    has_database = tasks["Find whether this member holds a database"]
+    assert has_database["ansible.builtin.stat"]["path"] == "{{ patroni_data_dir }}/PG_VERSION"
     live = tasks["Read whether WAL archiving is in effect on this member"]
     assert live["ansible.builtin.command"]["argv"] == ["psql", "-X", "-At", "-c", "SHOW archive_mode"]
-    assert live["when"] == "postgresql_wal_archive == 'off'" and live["failed_when"] is False and live["changed_when"] is False
-    refusal = tasks['Refuse "off" while archive_mode is still on']
+    assert live["when"] == "postgresql_wal_archive == 'off' and patroni_has_database.stat.exists"
+    assert live["failed_when"] is False and live["changed_when"] is False
+    refusal = tasks['Refuse "off" unless archive_mode is known to be off']
     assert refusal["when"] == "postgresql_wal_archive == 'off'" and '"retiring"' in refusal["ansible.builtin.assert"]["fail_msg"]
+    assert "could not be read" in refusal["ansible.builtin.assert"]["fail_msg"]
     condition = refusal["ansible.builtin.assert"]["that"]
-    scenarios = ((0, "on", True), (0, "off", False), (2, "", False))
-    values = ansible_values([(condition, {"patroni_live_archive_mode": {"rc": rc, "stdout": out}}) for rc, out, _ in scenarios])
+    scenarios = ((True, {"rc": 0, "stdout": "on"}, True), (True, {"rc": 0, "stdout": "off"}, False),
+                 (True, {"rc": 2, "stdout": "", "stderr": "connection refused"}, True),
+                 (False, {"skipped": True, "changed": False}, False))
+    values = ansible_values([(condition, {"patroni_has_database": {"stat": {"exists": exists}}, "patroni_live_archive_mode": read})
+                             for exists, read, _ in scenarios])
     assert values == [not refused for _, _, refused in scenarios], values
-    assert names.index('Refuse "off" while archive_mode is still on') < names.index("Write the cluster-wide Patroni settings")
+    order = list(tasks)
+    assert order.index("Find whether this member holds a database") < order.index("Read whether WAL archiving is in effect on this member") \
+        < order.index(refusal["name"]) < order.index("Write the cluster-wide Patroni settings")
+    # The cluster-wide write only from a play that reached the leader (its checks ran there); otherwise a message.
+    apply = tasks["Apply the cluster-wide Patroni settings"]
+    skipped = tasks["Say why the cluster-wide settings are not applied"]
+    cluster = {"json": {"members": [{"name": "pg-01", "role": "leader"}, {"name": "pg-02", "role": "replica"}]}}
+    limited = ansible_eval([(apply["when"], {"patroni_cluster": cluster}), (skipped["when"], {"patroni_cluster": cluster})],
+                           hosts="pg-03")
+    whole = ansible_eval([(apply["when"], {"patroni_cluster": cluster}), (skipped["when"], {"patroni_cluster": cluster})],
+                         hosts="postgresql")
+    assert limited == [{"pg-03": False}, {"pg-03": True}], limited
+    assert set(whole[0].values()) == {True} and set(whole[1].values()) == {False}, whole
+    assert ansible_eval([(apply["when"], {"patroni_cluster": cluster})], hosts="pg-01")[0] == {"pg-01": True}
     # Every play that applies the Patroni role reads the switch; one that did not would drop the archive parameters.
     for playbook in ("configure-postgresql.yml", "upgrade-postgresql.yml"):
         for play in load_yaml(f"ansible/playbooks/{playbook}"):

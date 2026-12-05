@@ -238,6 +238,14 @@
 
 # "off" removes archive_command, but archive_mode leaves only with a restart: until then the primary keeps every WAL
 # segment, with no bound. The way back is "retiring" (archive_command /bin/true), the restart, then "off".
+# "off" is accepted only where it is known: a member that holds a database must answer, and say off; a member being
+# built (no PG_VERSION yet) has no archive_mode to keep. A failed read (PostgreSQL down) refuses.
+- name: Find whether this member holds a database
+  ansible.builtin.stat:
+    path: "{{ patroni_data_dir }}/PG_VERSION"
+  register: patroni_has_database
+  when: postgresql_wal_archive == 'off'
+
 - name: Read whether WAL archiving is in effect on this member
   ansible.builtin.command:
     argv: [psql, -X, -At, -c, SHOW archive_mode]
@@ -247,15 +255,18 @@
   changed_when: false
   failed_when: false
   check_mode: false
-  when: postgresql_wal_archive == 'off'
+  when: postgresql_wal_archive == 'off' and patroni_has_database.stat.exists
 
-- name: Refuse "off" while archive_mode is still on
+- name: Refuse "off" unless archive_mode is known to be off
   ansible.builtin.assert:
-    that: not (patroni_live_archive_mode.rc == 0 and patroni_live_archive_mode.stdout == 'on')
+    that: not patroni_has_database.stat.exists or (patroni_live_archive_mode.rc == 0 and patroni_live_archive_mode.stdout == 'off')
     fail_msg: >-
-      archive_mode is still on on {{ inventory_hostname }}: setting postgresql_wal_archive to "off" now would empty
-      archive_command and the primary would keep every WAL segment. Go through "retiring", restart
-      (make postgresql-restart-pending), then "off" (docs/guides/postgresql-backups.md, Rollback).
+      {% if patroni_live_archive_mode.rc | default(1) == 0 %}archive_mode is still {{ patroni_live_archive_mode.stdout }}
+      on {{ inventory_hostname }}: setting postgresql_wal_archive to "off" now would empty archive_command and the primary
+      would keep every WAL segment. Go through "retiring", restart (make postgresql-restart-pending), then "off"
+      (docs/guides/postgresql-backups.md, Rollback).{% else %}archive_mode could not be read on {{ inventory_hostname }}
+      ({{ patroni_live_archive_mode.stderr | default('') | trim }}): "off" is written only where it is known to be off.
+      Start PostgreSQL on that member, or keep the switch where it was.{% endif %}
   when: postgresql_wal_archive == 'off'
 
 - name: Write the cluster-wide Patroni settings
@@ -308,6 +319,17 @@
   delay: 4
   until: patroni_cluster.json.members | selectattr('role', 'equalto', 'leader') | selectattr('state', 'equalto', 'running') | list | length == 1
 
+# The cluster-wide settings are written only by a play that reached the leader: its checks (archive_mode, pgBackRest,
+# the stanza) ran there. A play limited to other members (a rebuilt member) leaves them as they are and says so.
+- name: Say why the cluster-wide settings are not applied
+  ansible.builtin.debug:
+    msg: >-
+      The cluster-wide Patroni settings were not applied: this play did not reach the leader
+      {{ (patroni_cluster.json.members | selectattr('role', 'equalto', 'leader') | first).name }} (--limit). Run
+      make postgresql-configure without --limit to apply them.
+  run_once: true
+  when: (patroni_cluster.json.members | selectattr('role', 'equalto', 'leader') | first).name not in ansible_play_hosts
+
 - name: Apply the cluster-wide Patroni settings
   ansible.builtin.command:
     argv: [patronictl, -c, /etc/patroni/config.yml, edit-config, --replace, /etc/patroni/dcs.yml, --force]
@@ -316,6 +338,7 @@
   register: patroni_edit_config
   changed_when: "'Not changed' not in patroni_edit_config.stdout"
   run_once: true
+  when: (patroni_cluster.json.members | selectattr('role', 'equalto', 'leader') | first).name in ansible_play_hosts
 
 - name: Create application roles and databases on the primary
   ansible.builtin.include_tasks: apps.yml
