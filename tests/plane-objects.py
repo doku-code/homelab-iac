@@ -35,6 +35,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = [sys.executable, str(ROOT / "scripts/plane-objects.py")]
 CONFIG = yaml.safe_load((ROOT / "services/plane/object-store.yaml").read_text())
 CRONJOB = yaml.safe_load((ROOT / "services/plane/mirror/cronjob.yaml").read_text())
+VERIFY = yaml.safe_load((ROOT / "services/plane/mirror/verify.yaml").read_text())
 MINIO_PASSWORD = "c3" * 32  # shapes of the real values, not values
 RUNTIME = ("GK" + "f6" * 12, "a7" * 32)  # plane-uploads: read, write
 READ = ("GK" + "b8" * 12, "c9" * 32)  # plane-uploads-read: read
@@ -42,6 +43,7 @@ ADMIN = ("GK" + "d0" * 12, "e1" * 32)  # plane-uploads-admin: owner
 SECRET_VALUES = (MINIO_PASSWORD, RUNTIME[1], READ[1], ADMIN[1])
 GARAGE_URL, MINIO_URL = "https://s3.test", "http://127.0.0.1:9000"
 WS = "1f0e3c2a-0000-4000-8000-000000000001"
+SETTLED = "2026-01-01T00:00:00.000Z"  # the LastModified of seeded objects: long before any run
 sys.dont_write_bytecode = True
 
 
@@ -65,7 +67,7 @@ class FakeS3:
 
     def __init__(self, host, bucket, region, keys):
         self.host, self.bucket, self.region, self.keys = host, bucket, region, keys  # access -> (secret, permissions)
-        self.objects = {}  # key -> {"body": bytes, "headers": {...}, "etag": str}
+        self.objects = {}  # key -> {"body": bytes, "headers": {...}, "etag": str, "modified": ISO 8601}
         self.cors = None
         self.requests = []  # (method, path, query, access key)
         self.fail_puts_after = None  # every PUT after this many succeeded fails (an interrupted copy)
@@ -76,9 +78,9 @@ class FakeS3:
         self.no_is_truncated = False
         self.after_listing = []  # callables run once after the next listing (an object changed or gone meanwhile)
 
-    def put(self, key, body, content_type="application/octet-stream", etag=None, **extra):
+    def put(self, key, body, content_type="application/octet-stream", etag=None, modified=SETTLED, **extra):
         self.objects[key] = {"body": body, "headers": {"content-type": content_type, **extra},
-                             "etag": etag or hashlib.md5(body).hexdigest()}
+                             "etag": etag or hashlib.md5(body).hexdigest(), "modified": modified}
 
     def writes(self):
         return [r for r in self.requests if r[0] not in ("GET", "HEAD")]
@@ -145,7 +147,8 @@ class FakeS3:
                 return self.error(400, "BadDigest")
             self.puts += 1
             kept = {k: v for k, v in headers.items() if k in tool.KEPT_HEADERS or k.startswith("x-amz-meta-")}
-            self.objects[key] = {"body": body, "headers": kept, "etag": hashlib.md5(body).hexdigest()}
+            self.objects[key] = {"body": body, "headers": kept, "etag": hashlib.md5(body).hexdigest(),
+                                 "modified": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")}
             return 200, {"ETag": f'"{self.objects[key]["etag"]}"'}, b"", None
         return self.error(400, "NotImplemented")
 
@@ -157,7 +160,8 @@ class FakeS3:
         page = keys[start:start + 2]  # pages of two: the tool must follow continuation tokens
         more = start + 2 < len(keys)
         contents = "".join(f"<Contents><Key>{xml.sax.saxutils.escape(k)}</Key><Size>{len(self.objects[k]['body'])}</Size>"
-                           f"<ETag>&quot;{self.objects[k]['etag']}&quot;</ETag></Contents>" for k in page)
+                           f"<ETag>&quot;{self.objects[k]['etag']}&quot;</ETag>"
+                           f"<LastModified>{self.objects[k]['modified']}</LastModified></Contents>" for k in page)
         token = f"<NextContinuationToken>{start + 2}</NextContinuationToken>" if more else ""
         flag = "" if self.no_is_truncated else f"<IsTruncated>{'true' if more else 'false'}</IsTruncated>"
         text = (f'<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Name>{self.bucket}</Name>'
@@ -195,7 +199,7 @@ class InProcess(urllib.request.HTTPSHandler, urllib.request.HTTPHandler):
     def http_open(self, req):
         parts = urllib.parse.urlsplit(req.full_url)
         fake = self.fakes.get(parts.netloc)
-        if fake is None:
+        if fake is None or req.host != parts.netloc:  # req.host: where a real connection goes (a proxy, if one is set)
             self.elsewhere.append(req.full_url)
             raise urllib.error.URLError(f"{parts.netloc}: unreachable in this test")
         method = req.get_method()
@@ -232,13 +236,21 @@ class World:
                              {RUNTIME[0]: (RUNTIME[1], {"read", "write"}), READ[0]: (READ[1], {"read"}), ADMIN[0]: (ADMIN[1], {"owner"})})
         self.handler = InProcess({"127.0.0.1:9000": self.minio, "s3.test": self.garage})
         self.reports = Path(tempfile.mkdtemp(prefix="plane-objects-reports-")) / "reports"
+        self.values = self.reports.parent / "values.yaml"
+        self.position("minio")
         mirror, cors = CONFIG["mirror"]["key"], CONFIG["cors"]["key"]
         garage = stores["garage"]
         self.env = {"PLANE_MINIO_ROOT_PASSWORD": MINIO_PASSWORD, garage["access_key_env"]: RUNTIME[0], garage["secret_env"]: RUNTIME[1],
                     mirror["access_key_env"]: READ[0], mirror["secret_env"]: READ[1],
                     cors["access_key_env"]: ADMIN[0], cors["secret_env"]: ADMIN[1],
                     "PLANE_OBJECTS_MINIO_URL": MINIO_URL, "PLANE_OBJECTS_GARAGE_URL": GARAGE_URL,
-                    "PLANE_OBJECTS_REPORT_DIR": str(self.reports)}
+                    "PLANE_OBJECTS_REPORT_DIR": str(self.reports), "PLANE_OBJECTS_VALUES": str(self.values)}
+
+    def position(self, store):
+        """Plane on that store, as services/plane/values.yaml would say (the tool reads the position from it)."""
+        values = yaml.safe_load((ROOT / "services/plane/values.yaml").read_text())
+        values["external_secrets"]["doc_store_existingSecret"] = CONFIG["stores"][store]["secret_name"]
+        self.values.write_text(yaml.safe_dump(values))
 
     def run(self, *argv, **env):
         """The tool's main() in this process, with this environment only and the fakes behind urllib."""
@@ -424,6 +436,7 @@ def refusals():
         (("cors",), {}, "PLANE_OBJECTS_CORS_APPROVED=yes"),
         (("cors-plan",), {"PLANE_UPLOADS_ADMIN_ACCESS_KEY_ID": None}, "PLANE_UPLOADS_ADMIN_ACCESS_KEY_ID (store path /garage"),
         (("verify", "--missing-only"), {}, "--missing-only is an option of copy"),
+        (("plan", "--overwrite-live"), {}, "--overwrite-live is an option of copy"),
         (("plan",), {"PLANE_OBJECTS_GARAGE_URL": "http://s3.test"}, "https only"),
         (("plan",), {"PLANE_OBJECTS_MINIO_URL": "http://minio.example.test:9000"}, "https only, or http at"),
         (("mirror",), {"MINIO_ROOT_PASSWORD": None}, "not in the environment"),
@@ -521,6 +534,29 @@ def configuration():
     assert plain["PLANE_OBJECTS_MINIO_REGION"] == minio["region"] and plain["PLANE_OBJECTS_MINIO_BUCKET"] == minio["bucket"]
     assert set(tool.MIRROR_ENV) <= {e["name"] for e in container["env"]}
     assert int(plain["PLANE_OBJECTS_MAX_OBJECT"]) > int(values["env"]["doc_upload_size_limit"])
+    # The weekly verify: the mirror's pod in every respect but its command, name and two settings; enabled exactly with
+    # the mirror; weekly, at another minute and hour; Jobs labelled for `kubectl get jobs -l`.
+    mirror_pod, verify_pod = (c["spec"]["jobTemplate"]["spec"]["template"]["spec"] for c in (CRONJOB, VERIFY))
+    (verify_container,) = verify_pod["containers"]
+    assert verify_container["command"] == [*container["command"][:-1], "mirror-verify"]
+    assert {k: v for k, v in verify_container.items() if k not in ("name", "command", "env")} == {
+        k: v for k, v in container.items() if k not in ("name", "command", "env")}
+    assert {k: v for k, v in verify_pod.items() if k != "containers"} == {k: v for k, v in mirror_pod.items() if k != "containers"}
+    assert [e for e in verify_container["env"] if e["name"] != "PLANE_OBJECTS_VERIFY_GRACE"] == \
+        [e for e in container["env"] if e["name"] != "PLANE_OBJECTS_MAX_OBJECT"]
+    assert all("value" in e or set(e["valueFrom"]) == {"secretKeyRef"} for e in verify_container["env"])
+    assert VERIFY["metadata"]["name"] == "plane-objects-verify" and VERIFY["spec"]["suspend"] is CRONJOB["spec"]["suspend"]
+    assert VERIFY["spec"]["concurrencyPolicy"] == "Forbid" and VERIFY["spec"]["jobTemplate"]["spec"]["backoffLimit"] == 0
+    minute, hour, day, month, weekday = VERIFY["spec"]["schedule"].split()
+    assert (day, month) == ("*", "*") and weekday.isdigit() and hour.isdigit(), "weekly"
+    assert minute != CRONJOB["spec"]["schedule"].split()[0] and CRONJOB["spec"]["schedule"].split()[1] == "*"
+    assert VERIFY["spec"]["jobTemplate"]["spec"]["activeDeadlineSeconds"] == 10800
+    for cronjob in (CRONJOB, VERIFY):
+        name = cronjob["metadata"]["name"]
+        assert cronjob["spec"]["jobTemplate"]["metadata"]["labels"] == {"app.kubernetes.io/name": name}
+        assert cronjob["spec"]["jobTemplate"]["spec"]["template"]["metadata"]["labels"] == {"app.kubernetes.io/name": name}
+    kustomization = yaml.safe_load((ROOT / "services/plane/kustomization.yaml").read_text())
+    assert {"mirror/cronjob.yaml", "mirror/verify.yaml"} <= set(kustomization["resources"])
     # The mirror's copies of the scripts are the scripts (kustomize reads only below services/plane).
     for name in ("plane-objects.py", "garage-selftest.py"):
         assert (ROOT / "services/plane/mirror" / name).read_bytes() == (ROOT / "scripts" / name).read_bytes(), \
@@ -563,11 +599,112 @@ def make_targets():
     dry = make("-n", "plane-objects-copy", "PLANE_OBJECTS_APPROVED=yes", "PLANE_OBJECTS_MISSING_ONLY=yes")
     assert '--direction "to-garage" --missing-only' in dry.stdout, dry.stdout
     assert "--missing-only" not in make("-n", "plane-objects-copy", "PLANE_OBJECTS_APPROVED=yes").stdout
+    # Overwriting the live store: only from make's command line; from the environment the target stops.
+    live = make("-n", "plane-objects-copy", "PLANE_OBJECTS_APPROVED=yes", "PLANE_OBJECTS_OVERWRITE_LIVE=yes")
+    assert '--direction "to-garage" --overwrite-live' in live.stdout, live.stdout
+    exported = make("plane-objects-copy", "PLANE_OBJECTS_APPROVED=yes", env={"PLANE_OBJECTS_OVERWRITE_LIVE": "yes"})
+    assert exported.returncode != 0 and "PLANE_OBJECTS_OVERWRITE_LIVE is set in the environment" in exported.stderr, exported.stderr
+    assert "copy " not in exported.stdout
     check = re.search(r"^plane-objects-secrets-check:\n((?:\t.*\n)+)", makefile, re.M).group(1)
-    assert "get secret plane-garage-store plane-objects-mirror -o name" in check and not re.search(r"kubectl[^|;]*\b(apply|create|delete|patch|edit)\b", check)
+    assert not re.search(r"kubectl[^|;]*\b(apply|create|delete|patch|edit)\b", check) and "jsonpath" not in check and "-o yaml" not in check
+    secrets_check(make)
     assert "tests/plane-objects.py" in makefile
     workflow = (ROOT / ".forgejo/workflows/validate.yml").read_text()
     assert "run: .venv/bin/python tests/plane-objects.py" in workflow, "CI runs this test"
+
+
+def secrets_check(make):
+    """make plane-objects-secrets-check against a stand-in kubectl: it asks for key names (a go-template over .data,
+    never a value), lists them, and fails naming each Secret or key that is missing. The expected names are exactly
+    what secret-env writes."""
+    makefile = (ROOT / "Makefile").read_text()
+    listed = re.search(r"^PLANE_OBJECTS_SECRET_KEYS = ((?:.*\\\n)*.*)$", makefile, re.M).group(1).replace("\\\n", " ").split()
+    expected = {entry.split(":")[0]: entry.split(":")[1].split(",") for entry in listed}
+    world = World()
+    for name in expected:
+        saved = dict(os.environ)
+        os.environ.update(world.env)
+        os.environ["PLANE_OBJECTS_VALUES"] = str(ROOT / "services/plane/values.yaml")
+        os.environ["MINIO_ROOT_USER"] = "plane"
+        try:
+            written = tool.secret_env(tool.load(), name)
+        finally:
+            os.environ.clear()
+            os.environ.update(saved)
+        assert expected[name] == [line.split("=", 1)[0] for line in written.splitlines()], name
+    bin_dir = Path(tempfile.mkdtemp(prefix="plane-objects-kubectl-"))
+    calls = bin_dir / "calls"
+    stub = bin_dir / "kubectl"
+    # Answers as kubectl would to the template: the names of .data's keys; plane-objects-mirror lacks one, and
+    # plane-garage-store is absent when STUB_ABSENT says so.
+    stub.write_text("#!/bin/sh\n"
+                    f"echo \"$*\" >> {calls}\n"
+                    'case "$*" in\n'
+                    f'  *" plane-doc-store "*) printf "{' '.join(sorted(expected['plane-doc-store']))} " ;;\n'
+                    f'  *" plane-garage-store "*) [ -n "$STUB_ABSENT" ] && {{ echo "secrets \\"plane-garage-store\\" not found" >&2; exit 1; }}; '
+                    f'printf "{' '.join(sorted(expected['plane-garage-store']))} " ;;\n'
+                    '  *" plane-objects-mirror "*) printf "PLANE_UPLOADS_READ_ACCESS_KEY_ID " ;;\n'
+                    "esac\n")
+    stub.chmod(0o755)
+    path = f"{bin_dir}:{os.environ['PATH']}"
+    result = make("plane-objects-secrets-check", env={"PATH": path})
+    assert result.returncode != 0, result
+    assert "secret/plane-objects-mirror has no key PLANE_UPLOADS_READ_SECRET_ACCESS_KEY" in result.stderr, result.stderr
+    assert "has no key" not in result.stderr.replace("secret/plane-objects-mirror has no key PLANE_UPLOADS_READ_SECRET_ACCESS_KEY", "")
+    assert "secret/plane-garage-store: " in result.stdout and "make plane-secrets" in result.stderr
+    asked = calls.read_text().splitlines()
+    assert len(asked) == 3 and all(" get secret " in a and "-o go-template={{range $name, $_ := .data}}{{$name}} {{end}}" in a for a in asked), asked
+    absent = make("plane-objects-secrets-check", env={"PATH": path, "STUB_ABSENT": "1"})
+    assert absent.returncode != 0 and "plane-garage-store\" not found" in absent.stderr, absent.stderr
+    stub.write_text(stub.read_text().replace('printf "PLANE_UPLOADS_READ_ACCESS_KEY_ID "',
+                                             'printf "PLANE_UPLOADS_READ_ACCESS_KEY_ID PLANE_UPLOADS_READ_SECRET_ACCESS_KEY "'))
+    complete = make("plane-objects-secrets-check", env={"PATH": path})
+    assert complete.returncode == 0 and complete.stdout.count("secret/") == 3 and not complete.stderr, complete
+
+
+def live_store():
+    """A copy into the store Plane uses is refused before any request (the position from values.yaml), in either
+    position and direction, unless --missing-only (which leaves what differs alone) or --overwrite-live; into the
+    other store it runs as before."""
+    for store in ("minio", "garage"):
+        for direction in ("to-garage", "to-minio"):
+            world = World()
+            world.position(store)
+            seed(world.minio)
+            world.garage.objects = {k: {**v, "headers": dict(v["headers"])} for k, v in world.minio.objects.items()}
+            source, destination = (getattr(world, name) for name in tool.DIRECTIONS[direction])
+            changed = f"{WS}/k0-cover.jpg"
+            destination.put(changed, os.urandom(1000), "image/jpeg")  # the same key, other content: one object differs
+            kept = destination.objects[changed]["body"]
+            refused = world.run("copy", "--direction", direction, PLANE_OBJECTS_APPROVED="yes")
+            if tool.DIRECTIONS[direction][1] == store:
+                assert refused.returncode == 1 and f"{store} is the store Plane uses" in refused.stderr, (store, direction, refused)
+                assert "working tree's services/plane/values.yaml" in refused.stderr
+                assert not world.minio.requests and not world.garage.requests, "refused before any request"
+                held = world.run("copy", "--direction", direction, "--missing-only", PLANE_OBJECTS_APPROVED="yes")
+                assert held.returncode == 3 and "1 differing left alone" in held.stdout, (store, direction, held)
+                assert destination.objects[changed]["body"] == kept, "the live object is not overwritten"
+                assert world.latest_report()["overwrite_live"] is False
+                forced = world.run("copy", "--direction", direction, "--overwrite-live", PLANE_OBJECTS_APPROVED="yes")
+                assert forced.returncode == 0 and "1 copied" in forced.stdout, (store, direction, forced)
+                assert world.latest_report()["overwrite_live"] is True
+            else:
+                assert refused.returncode == 0 and "1 copied" in refused.stdout, (store, direction, refused)
+                assert world.latest_report()["overwrite_live"] is False
+            assert destination.objects[changed]["body"] == source.objects[changed]["body"] or tool.DIRECTIONS[direction][1] == store
+            assert not source.writes(), "the source only read"
+
+
+def no_proxy():
+    """A proxy in the environment changes nothing: the signed requests go to the address named (the fakes answer only
+    there), plain http to the port-forward included."""
+    assert not any(isinstance(h, urllib.request.ProxyHandler) for h in selftest.opener().handlers), "no proxy handler"
+    world = World()
+    seed(world.minio)
+    proxies = {name: "http://proxy.invalid:3128" for name in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "all_proxy", "ALL_PROXY")}
+    result = world.run("plan", **proxies, no_proxy="", NO_PROXY="")
+    assert result.returncode == 2 and "copy would write 9 missing" in result.stdout, result
+    assert world.minio.requests and world.garage.requests
 
 
 # ------------------------------------------------------------------------------ end to end, through the fakes
@@ -846,6 +983,64 @@ def mirror():
     # Only https to Garage.
     assert world.run("mirror", **{**env, "PLANE_OBJECTS_GARAGE_URL": "http://s3.test"}).returncode == 1
 
+    # The weekly verify (verify.yaml's environment): both sides read in full, nothing written to either. Damage at
+    # rest on MinIO with its metadata intact passes the mirror's cheap rule, every hour; the weekly run finds it.
+    verify_env = {**env, **{e["name"]: e["value"] for e in VERIFY["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]["env"]
+                            if "value" in e}, "PLANE_OBJECTS_GARAGE_URL": GARAGE_URL, "PLANE_OBJECTS_MINIO_URL": MINIO_URL}
+    world.garage.put(f"{WS}/n3-third.png", os.urandom(300), "image/png")
+    assert world.run("mirror", **env).returncode == 0
+    for fake in (world.minio, world.garage):  # all of it settled: the verify compares everything
+        for found in fake.objects.values():
+            found["modified"] = SETTLED
+    clean = world.run("mirror-verify", **verify_env)
+    assert clean.returncode == 0, clean
+    assert clean.stdout.startswith(f"mirror-verify to-minio: source garage {GARAGE_URL}/plane-uploads -> destination minio {MINIO_URL}/uploads")
+    assert "11 on Garage" in clean.stdout and "11 identical on MinIO (both read), 0 different" in clean.stdout, clean
+    rotten = f"{WS}/k2-cover.jpg"
+    body = bytearray(world.minio.objects[rotten]["body"])
+    body[7] ^= 0x01
+    world.minio.objects[rotten]["body"] = bytes(body)  # ETag, headers and recorded hash as they were
+    assert world.run("mirror", **env).returncode == 0, "the cheap rule cannot see it"
+    mark = (len(world.minio.requests), len(world.garage.requests))
+    puts = world.minio.puts
+    found = world.run("mirror-verify", **verify_env)
+    assert found.returncode == 1 and "1 different" in found.stdout and f"DIFFERENT  {rotten}: content differs (SHA-256)" in found.stderr, found
+    assert world.minio.puts == puts and not [r for r in world.minio.requests[mark[0]:] + world.garage.requests[mark[1]:] if r[0] not in ("GET", "HEAD")]
+    assert f"/uploads/{rotten}" in {r[1] for r in world.minio.body_reads()[-11:]}, "MinIO's copy is read"
+    assert signers(world.garage, mark[1]) == {READ[0]}
+    assert len(world.reports_written()) == reports, "no report file"
+    # MinIO's client refuses writes in this mode, not only the code path.
+    garage_side, minio_side = None, None
+    saved = dict(os.environ)
+    os.environ.update({**world.env, **{k: v for k, v in verify_env.items() if v is not None}})
+    try:
+        with redirect_stdout(io.StringIO()):
+            garage_side, minio_side = tool.mirror_sides("mirror-verify", writes=False)
+    finally:
+        os.environ.clear()
+        os.environ.update(saved)
+    for side in (garage_side, minio_side):
+        try:
+            side.s3.request("PUT", side.bucket, "k", body=b"")
+            raise AssertionError("a write went through")
+        except PermissionError:
+            pass
+    # The repair stays manual: a copy to-minio with --recheck (MinIO is not live after the switch).
+    world.position("garage")
+    repaired = world.run("copy", "--direction", "to-minio", "--recheck", PLANE_OBJECTS_APPROVED="yes")
+    assert repaired.returncode == 0 and "1 copied" in repaired.stdout, repaired
+    assert world.run("mirror-verify", **verify_env).returncode == 0
+    # An upload the mirror has not copied yet is within the grace: not a difference. An old object missing is one.
+    world.garage.put(f"{WS}/n4-just-now.png", os.urandom(200), "image/png",
+                     modified=datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z"))
+    recent = world.run("mirror-verify", **verify_env)
+    assert recent.returncode == 0 and "1 modified within 7200 s (not compared)" in recent.stdout, recent
+    world.garage.put(f"{WS}/n5-old-missing.png", os.urandom(200), "image/png")
+    missing = world.run("mirror-verify", **verify_env)
+    assert missing.returncode == 1 and f"DIFFERENT  {WS}/n5-old-missing.png: missing on the destination" in missing.stderr, missing
+    # Before the switch Garage is empty: the run fails, as the mirror's.
+    assert World().run("mirror-verify", **verify_env).returncode == 1
+
 
 def main():
     signature_reference()
@@ -863,6 +1058,8 @@ def main():
     faults()
     cors()
     mirror()
+    live_store()
+    no_proxy()
     print("PASS: plane-objects.py (no socket: urllib answered in-process by two fake S3 stores checking signatures, regions and "
           "each key's permissions) plans without writing, copies MinIO -> Garage with the stored headers (idempotent without "
           "reading bodies again, resumable, --missing-only holds what differs), verifies by size, SHA-256 and Content-Type "
@@ -870,6 +1067,8 @@ def main():
           "plain http to Garage, empty sources and a direction from the environment, survives truncated bodies, bad "
           "listings, objects changed or gone meanwhile (reports 0600 in a 0700 directory, aborted runs too); the mirror "
           "runs on the standard library, overwrites only what differs, keeps what Plane deleted, fails on a failed write; "
+          "the weekly mirror-verify reads both sides, writes nothing and finds damage the mirror cannot see; a copy into "
+          "the live store needs --missing-only or --overwrite-live; no proxy is used; the Secret check reads key names only; "
           "CORS with the admin key only; signing matches AWS's published examples; settings, CronJob, alerts and Make "
           "targets agree")
 

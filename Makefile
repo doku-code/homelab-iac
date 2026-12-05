@@ -2223,7 +2223,9 @@ plane-deploy:
 #   scripts/secrets.py run /plane -- make plane-objects-plan
 #   scripts/secrets.py run /plane -- make plane-objects-copy PLANE_OBJECTS_APPROVED=yes [PLANE_OBJECTS_MISSING_ONLY=yes]
 #     (PLANE_OBJECTS_MISSING_ONLY=yes: only what the destination lacks, for the catch-up towards the live store;
-#      PLANE_OBJECTS_RECHECK=yes: read both sides of same-size objects, to repair what a verify found damaged)
+#      PLANE_OBJECTS_RECHECK=yes: read both sides of same-size objects, to repair what a verify found damaged;
+#      a copy into the store Plane uses, as the working tree's values.yaml names it, is refused unless missing-only or
+#      PLANE_OBJECTS_OVERWRITE_LIVE=yes, which, like the direction, counts only on make's command line)
 #   scripts/secrets.py run /plane -- make plane-objects-verify
 #   scripts/secrets.py run /garage -- make plane-objects-cors-plan
 #   scripts/secrets.py run /garage -- make plane-objects-cors PLANE_OBJECTS_CORS_APPROVED=yes
@@ -2233,7 +2235,13 @@ plane-deploy:
 PLANE_OBJECTS := $(VENV)/bin/python scripts/plane-objects.py
 PLANE_OBJECTS_DIRECTION_ARG = $(if $(filter command line,$(origin PLANE_OBJECTS_DIRECTION)),$(PLANE_OBJECTS_DIRECTION),$(if $(filter undefined,$(origin PLANE_OBJECTS_DIRECTION)),to-garage,FROM-ENVIRONMENT))
 PLANE_OBJECTS_DIRECTION_CHECK = @test "$(PLANE_OBJECTS_DIRECTION_ARG)" != FROM-ENVIRONMENT || { echo "PLANE_OBJECTS_DIRECTION is set in the environment: unset it; give the direction on make's command line (make $@ PLANE_OBJECTS_DIRECTION=to-minio)" >&2; exit 1; }
-PLANE_OBJECTS_FLAGS = --direction "$(PLANE_OBJECTS_DIRECTION_ARG)"$(if $(filter yes,$(PLANE_OBJECTS_MISSING_ONLY)), --missing-only)$(if $(filter yes,$(PLANE_OBJECTS_RECHECK)), --recheck)
+PLANE_OBJECTS_OVERWRITE_CHECK = @test "$(filter-out undefined command line,$(origin PLANE_OBJECTS_OVERWRITE_LIVE))" = "" || { echo "PLANE_OBJECTS_OVERWRITE_LIVE is set in the environment: unset it; give it on make's command line (make $@ PLANE_OBJECTS_OVERWRITE_LIVE=yes)" >&2; exit 1; }
+PLANE_OBJECTS_FLAGS = --direction "$(PLANE_OBJECTS_DIRECTION_ARG)"$(if $(filter yes,$(PLANE_OBJECTS_MISSING_ONLY)), --missing-only)$(if $(filter yes,$(PLANE_OBJECTS_RECHECK)), --recheck)$(if $(and $(filter command line,$(origin PLANE_OBJECTS_OVERWRITE_LIVE)),$(filter yes,$(PLANE_OBJECTS_OVERWRITE_LIVE))), --overwrite-live)
+# The key names each Secret about Plane's object store must hold (scripts/plane-objects.py secret-env writes them;
+# tests/plane-objects.py checks the two lists agree): plane-objects-secrets-check compares names, never values.
+PLANE_OBJECTS_SECRET_KEYS = plane-doc-store:FILE_SIZE_LIMIT,AWS_S3_BUCKET_NAME,USE_MINIO,MINIO_ROOT_USER,MINIO_ROOT_PASSWORD,AWS_ACCESS_KEY_ID,AWS_SECRET_ACCESS_KEY,AWS_S3_ENDPOINT_URL \
+  plane-garage-store:FILE_SIZE_LIMIT,AWS_S3_BUCKET_NAME,USE_MINIO,AWS_ACCESS_KEY_ID,AWS_SECRET_ACCESS_KEY,AWS_S3_ENDPOINT_URL,AWS_REGION \
+  plane-objects-mirror:PLANE_UPLOADS_READ_ACCESS_KEY_ID,PLANE_UPLOADS_READ_SECRET_ACCESS_KEY
 .PHONY: plane-objects-check plane-objects-plan plane-objects-copy plane-objects-verify plane-objects-cors-plan plane-objects-cors \
   plane-objects-secrets-check plane-objects-mirror-files
 
@@ -2247,6 +2255,7 @@ plane-objects-plan:
 plane-objects-copy:
 	@test "$(PLANE_OBJECTS_APPROVED)" = yes || (echo "Read 'make plane-objects-plan' first, then approve the copy with PLANE_OBJECTS_APPROVED=yes" >&2; exit 1)
 	$(PLANE_OBJECTS_DIRECTION_CHECK)
+	$(PLANE_OBJECTS_OVERWRITE_CHECK)
 	@PLANE_OBJECTS_APPROVED=yes $(PLANE_OBJECTS) copy $(PLANE_OBJECTS_FLAGS)
 
 plane-objects-verify:
@@ -2260,10 +2269,19 @@ plane-objects-cors:
 	@test "$(PLANE_OBJECTS_CORS_APPROVED)" = yes || (echo "Read 'make plane-objects-cors-plan' first, then approve with PLANE_OBJECTS_CORS_APPROVED=yes" >&2; exit 1)
 	@PLANE_OBJECTS_CORS_APPROVED=yes $(PLANE_OBJECTS) cors
 
-# Read-only: the two Secrets the switch to Garage needs exist in the namespace (step 9's precondition; names only).
+# Read-only: the Secrets the switch to Garage and the two CronJobs read exist in the namespace and hold every expected
+# key (step 9's precondition). A go-template lists the key names of each; no value is ever read out.
 plane-objects-secrets-check:
-	@kubectl --context doku-lab -n plane get secret plane-garage-store plane-objects-mirror -o name \
-	  || { echo "Missing: run 'scripts/secrets.py run /plane /postgresql -- make plane-secrets PLANE_SECRETS_APPROVED=yes' after garage-buckets-apply" >&2; exit 1; }
+	@missing=0; for entry in $(PLANE_OBJECTS_SECRET_KEYS); do \
+	  secret=$${entry%%:*}; \
+	  names=$$(kubectl --context doku-lab -n plane get secret "$$secret" -o go-template='{{range $$name, $$_ := .data}}{{$$name}} {{end}}') \
+	    || { missing=1; continue; }; \
+	  echo "secret/$$secret: $$names"; \
+	  for name in $$(echo "$${entry#*:}" | tr , ' '); do \
+	    case " $$names " in *" $$name "*) ;; *) echo "secret/$$secret has no key $$name" >&2; missing=1;; esac; \
+	  done; \
+	done; \
+	test $$missing -eq 0 || { echo "Missing: run 'scripts/secrets.py run /plane /postgresql -- make plane-secrets PLANE_SECRETS_APPROVED=yes' after garage-buckets-apply" >&2; exit 1; }
 
 # The mirror's scripts are copies under services/plane/mirror (kustomize reads only below services/plane).
 plane-objects-mirror-files:

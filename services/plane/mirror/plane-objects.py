@@ -9,7 +9,9 @@
                            it again. --missing-only copies only keys absent on the destination and reports the ones that
                            differ without writing them (exit 3): the catch-up towards the store Plane uses.
                            --recheck reads both sides of every object of the same size instead of trusting equal
-                           ETags: the repair after a verify found an object damaged on the destination
+                           ETags: the repair after a verify found an object damaged on the destination.
+                           A copy whose destination is the store Plane uses (the position read from the working
+                           tree's services/plane/values.yaml) is refused unless --missing-only, or --overwrite-live
   verify                   every source object must be on the destination with the same size, SHA-256 (both sides
                            read in full, not the ETag: multipart ETags differ between implementations) and
                            Content-Type; exit 1 on any difference; objects only on the destination are listed, not a
@@ -17,6 +19,9 @@
   mirror                   the scheduled second copy (services/plane/mirror): Garage -> MinIO, overwriting on MinIO what
                            differs, never deleting, then a verify by the cheap comparison below; settings from the
                            environment only, standard library only, a summary on stdout and no report file
+  mirror-verify            the weekly check of that copy (services/plane/mirror): Garage -> MinIO verified in full (both
+                           sides read, as verify), never a write to either; objects modified on Garage within
+                           PLANE_OBJECTS_VERIFY_GRACE seconds (default 7200) are the mirror's next run, not a difference
   cors-plan, cors          the CORS rule of services/plane/object-store.yaml on the Garage bucket, compared or put
                            (PLANE_OBJECTS_CORS_APPROVED=yes) with the bucket's admin key (owner, nothing else; /garage)
   secret-env <secret>      the env-file of plane-doc-store (the bundled MinIO, as before TASK-071), plane-garage-store
@@ -227,10 +232,18 @@ def local(tag):
 
 
 class Listed:
-    __slots__ = ("size", "etag")
+    __slots__ = ("size", "etag", "modified")
 
-    def __init__(self, size, etag):
-        self.size, self.etag = size, etag
+    def __init__(self, size, etag, modified=None):
+        self.size, self.etag, self.modified = size, etag, modified
+
+
+def timestamp(value):
+    """A listing's LastModified (ISO 8601, UTC) as an aware datetime; None when absent or not a time."""
+    try:
+        return datetime.datetime.fromisoformat((value or "").strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
 
 
 def unquote_etag(value):
@@ -253,7 +266,7 @@ def listing(s3, bucket):
         for element in root:
             if local(element.tag) == "Contents":
                 fields = {local(child.tag): child.text or "" for child in element}
-                objects[fields["Key"]] = Listed(int(fields["Size"]), unquote_etag(fields.get("ETag")))
+                objects[fields["Key"]] = Listed(int(fields["Size"]), unquote_etag(fields.get("ETag")), timestamp(fields.get("LastModified")))
             elif local(element.tag) == "IsTruncated":
                 truncated = (element.text or "").strip()
             elif local(element.tag) == "NextContinuationToken":
@@ -448,16 +461,22 @@ def copy_objects(src, dst, report, missing_only=False, allow_empty=False, max_ob
     return counts
 
 
-def verify_objects(src, dst, report, allow_empty=False, full=True):
+def verify_objects(src, dst, report, allow_empty=False, full=True, settled_before=None):
     """Every source object on the destination: in full (both read: size, SHA-256, Content-Type) or by the cheap
-    comparison of a copy (the mirror). Fills report; returns the number of differences."""
+    comparison of a copy (the mirror). With settled_before, a source object listed as modified after it is not
+    compared (counted as recent). Fills report; returns the number of differences."""
     have = source_listing(src, allow_empty)
     there = listing(dst.s3, dst.bucket)
     entries = report["objects"] = []
-    report["differences"] = report["vanished"] = 0
+    report["differences"] = report["vanished"] = report["recent"] = 0
     for key in sorted(have):
         entry = {"key": key, "size": have[key].size}
         entries.append(entry)
+        modified = have[key].modified
+        if settled_before is not None and modified is not None and modified > settled_before:
+            entry["status"] = "recent: modified on the source after the mirror's last run, not compared"
+            report["recent"] += 1
+            continue
         try:
             if key not in there:
                 raise ValueError("missing on the destination")
@@ -503,12 +522,17 @@ def reported(run, report):
             print(f"aborted; report {path}", file=sys.stderr)
 
 
-def cmd_copy(config, direction, missing_only=False, allow_empty=False, recheck=False, **_):
+def cmd_copy(config, direction, missing_only=False, allow_empty=False, recheck=False, overwrite_live=False, **_):
     if os.environ.get("PLANE_OBJECTS_APPROVED") != "yes":
         die("read 'make plane-objects-plan' first, then approve the copy with PLANE_OBJECTS_APPROVED=yes")
+    live = position(config)
+    if direction in DIRECTIONS and DIRECTIONS[direction][1] == live and not (missing_only or overwrite_live):
+        die(f"{live} is the store Plane uses (doc_store_existingSecret in the working tree's services/plane/values.yaml): "
+            f"a copy into it would overwrite live objects that differ; --missing-only, or --overwrite-live "
+            f"(make: PLANE_OBJECTS_OVERWRITE_LIVE=yes on the command line) if that is meant")
     src, dst = sides(config, direction, "copy", writes=True)
     report = describe(src, dst, direction, "copy")
-    report["missing_only"], report["recheck"] = missing_only, recheck
+    report["missing_only"], report["recheck"], report["overwrite_live"] = missing_only, recheck, overwrite_live and live == dst.name
     counts = reported(lambda: copy_objects(src, dst, report, missing_only, allow_empty, recheck=recheck), report)
     print(f"{src.name} -> {dst.name}: {counts['copied']} copied ({human(report['bytes_written'])}), {counts['skipped']} already identical, "
           f"{counts['held']} differing left alone, {counts['vanished']} gone from the source, {counts['failed']} failed; "
@@ -534,19 +558,27 @@ def cmd_verify(config, direction, allow_empty=False, **_):
     return 1 if differences else 0
 
 
-def cmd_mirror():
-    """The scheduled Garage -> MinIO copy: environment only, no report file, a verify at the end that must pass."""
+def mirror_sides(command, writes):
+    """(Garage, MinIO) of the scheduled jobs, from the environment only, after printing both endpoints. Garage is
+    always read-only; MinIO too unless the command writes (the mirror)."""
     missing = [name for name in MIRROR_ENV if not os.environ.get(name)]
     if missing:
         die(f"not in the environment: {', '.join(missing)}")
     env = os.environ
     garage_url, minio_url = checked_url("garage", env["PLANE_OBJECTS_GARAGE_URL"]), checked_url("minio", env["PLANE_OBJECTS_MINIO_URL"])
-    print(f"mirror to-minio: source garage {garage_url}/{env['PLANE_OBJECTS_GARAGE_BUCKET']} -> "
+    print(f"{command} to-minio: source garage {garage_url}/{env['PLANE_OBJECTS_GARAGE_BUCKET']} -> "
           f"destination minio {minio_url}/{env['PLANE_OBJECTS_MINIO_BUCKET']}", flush=True)
     garage = Side("garage", garage_url, env["PLANE_OBJECTS_GARAGE_REGION"], env["PLANE_OBJECTS_GARAGE_BUCKET"],
                   env["PLANE_UPLOADS_READ_ACCESS_KEY_ID"], env["PLANE_UPLOADS_READ_SECRET_ACCESS_KEY"], source=True)
     minio = Side("minio", minio_url, env["PLANE_OBJECTS_MINIO_REGION"], env["PLANE_OBJECTS_MINIO_BUCKET"],
-                 env["MINIO_ROOT_USER"], env["MINIO_ROOT_PASSWORD"], source=False)
+                 env["MINIO_ROOT_USER"], env["MINIO_ROOT_PASSWORD"], source=not writes)
+    return garage, minio
+
+
+def cmd_mirror():
+    """The scheduled Garage -> MinIO copy: environment only, no report file, a verify at the end that must pass."""
+    garage, minio = mirror_sides("mirror", writes=True)
+    env = os.environ
     max_object = int(env.get("PLANE_OBJECTS_MAX_OBJECT") or MAX_OBJECT)
     copied, checked = {"status": "aborted"}, {"status": "aborted"}
     counts = copy_objects(garage, minio, copied, max_object=max_object)
@@ -555,6 +587,22 @@ def cmd_mirror():
           f"{counts['vanished']} gone from Garage, {counts['failed']} failed; verify: {checked['source_count']} on Garage, "
           f"{differences} not on MinIO as on Garage, {len(checked['only_on_destination'])} only on MinIO (kept)")
     return 1 if counts["failed"] or differences else 0
+
+
+def cmd_mirror_verify():
+    """The weekly full check of the mirror's copy: both sides read, nothing written (both clients GET and HEAD only).
+    Objects modified on Garage within the grace are left to the mirror's next run. Exit 1 on any difference."""
+    garage, minio = mirror_sides("mirror-verify", writes=False)
+    grace = int(os.environ.get("PLANE_OBJECTS_VERIFY_GRACE") or 7200)
+    settled_before = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=grace)
+    checked = {"status": "aborted"}
+    differences = verify_objects(garage, minio, checked, full=True, settled_before=settled_before)
+    count = checked["source_count"]
+    print(f"mirror-verify: {count} on Garage ({human(checked['source_bytes'])}), "
+          f"{count - differences - checked['vanished'] - checked['recent']} identical on MinIO (both read), "
+          f"{differences} different, {checked['recent']} modified within {grace} s (not compared), "
+          f"{checked['vanished']} gone from Garage meanwhile, {len(checked['only_on_destination'])} only on MinIO (kept)")
+    return 1 if differences else 0
 
 
 def cors_document(cors):
@@ -640,19 +688,23 @@ def secret_env(config, name):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("command", choices=["plan", "copy", "verify", "mirror", "cors-plan", "cors", "secret-env", "store"])
+    parser.add_argument("command", choices=["plan", "copy", "verify", "mirror", "mirror-verify", "cors-plan", "cors", "secret-env",
+                                            "store"])
     parser.add_argument("secret", nargs="?")
     parser.add_argument("--direction", default="to-garage")
     parser.add_argument("--missing-only", action="store_true", help="copy: only keys absent on the destination")
     parser.add_argument("--recheck", action="store_true", help="copy: read both sides of every object of the same size")
+    parser.add_argument("--overwrite-live", action="store_true", help="copy: allowed to overwrite objects of the store Plane uses")
     parser.add_argument("--allow-empty", action="store_true", help="plan, copy, verify: an empty source is not an error")
     args = parser.parse_args(argv)
-    for option, given in (("--missing-only", args.missing_only), ("--recheck", args.recheck)):
+    for option, given in (("--missing-only", args.missing_only), ("--recheck", args.recheck), ("--overwrite-live", args.overwrite_live)):
         if given and args.command != "copy":
             die(f"{option} is an option of copy")
     try:
         if args.command == "mirror":
             return cmd_mirror()
+        if args.command == "mirror-verify":
+            return cmd_mirror_verify()
         config = load()
         if args.command == "store":
             name = position(config)
@@ -667,7 +719,8 @@ def main(argv=None):
         if args.command in ("cors-plan", "cors"):
             return cmd_cors(config, args.command == "cors")
         command = {"plan": cmd_plan, "copy": cmd_copy, "verify": cmd_verify}[args.command]
-        return command(config, args.direction, missing_only=args.missing_only, allow_empty=args.allow_empty, recheck=args.recheck)
+        return command(config, args.direction, missing_only=args.missing_only, allow_empty=args.allow_empty, recheck=args.recheck,
+                       overwrite_live=args.overwrite_live)
     except ERRORS as error:
         die(f"{args.command}: {error}")
 

@@ -215,7 +215,9 @@ groups:
         annotations: {summary: "{{ $labels.namespace }}/{{ $labels.pod }} is not running"}
       # Plane's second copy (TASK-071): the hourly Garage -> MinIO mirror (services/plane/mirror/cronjob.yaml). A run
       # that fails (copy or final verify), and, while it is enabled, a last success older than two runs (two hours,
-      # held 30 minutes) or none at all for two hours. kube-state-metrics' CronJob and Job series.
+      # held 30 minutes) or none at all for two hours. kube-state-metrics' CronJob and Job series. Both CronJobs
+      # exist in either position from integration on: their series missing for an hour (CronJob deleted,
+      # kube-state-metrics not scraped, allow-list regressed) is an alert of its own, or every other rule is silent.
       - alert: PlaneObjectsMirrorFailed
         expr: 'kube_job_status_failed{namespace="plane", job_name=~"plane-objects-mirror-.+"} > 0'
         for: 1m
@@ -231,6 +233,33 @@ groups:
         for: 2h
         labels: {severity: warning}
         annotations: {summary: "Plane's attachment mirror (Garage to MinIO) is enabled and has never succeeded: Plane's attachments have one copy only"}
+      - alert: PlaneObjectsMirrorUnobserved
+        expr: 'absent(kube_cronjob_spec_suspend{namespace="plane", cronjob="plane-objects-mirror"})'
+        for: 1h
+        labels: {severity: warning}
+        annotations: {summary: "No series of the CronJob plane/plane-objects-mirror: it is gone or kube-state-metrics does not report it, and the mirror's alerts cannot fire"}
+      # The weekly full read of both copies (services/plane/mirror/verify.yaml): a run that fails, and, while it is
+      # enabled, a last success older than eight days or none at all for eight days (vmalert restarts reset `for`).
+      - alert: PlaneObjectsVerifyFailed
+        expr: 'kube_job_status_failed{namespace="plane", job_name=~"plane-objects-verify-.+"} > 0'
+        for: 1m
+        labels: {severity: warning}
+        annotations: {summary: "The weekly verify of Plane's attachment mirror failed in {{ $labels.job_name }}: MinIO's copy differs from Garage (repair: docs/guides/plane.md)"}
+      - alert: PlaneObjectsVerifyStale
+        expr: '(time() - kube_cronjob_status_last_successful_time{namespace="plane", cronjob="plane-objects-verify"} > 691200) and on(namespace, cronjob) (kube_cronjob_spec_suspend{namespace="plane", cronjob="plane-objects-verify"} == 0)'
+        for: 1h
+        labels: {severity: warning}
+        annotations: {summary: "The weekly verify of Plane's attachment mirror last succeeded {{ $value | humanizeDuration }} ago"}
+      - alert: PlaneObjectsVerifyNeverSucceeded
+        expr: 'absent(kube_cronjob_status_last_successful_time{namespace="plane", cronjob="plane-objects-verify"}) and on() (kube_cronjob_spec_suspend{namespace="plane", cronjob="plane-objects-verify"} == 0)'
+        for: 8d
+        labels: {severity: warning}
+        annotations: {summary: "The weekly verify of Plane's attachment mirror is enabled and has not succeeded in eight days"}
+      - alert: PlaneObjectsVerifyUnobserved
+        expr: 'absent(kube_cronjob_spec_suspend{namespace="plane", cronjob="plane-objects-verify"})'
+        for: 1h
+        labels: {severity: warning}
+        annotations: {summary: "No series of the CronJob plane/plane-objects-verify: it is gone or kube-state-metrics does not report it, and the verify's alerts cannot fire"}
       - alert: VolumeAlmostFull
         expr: 'kubelet_volume_stats_used_bytes / kubelet_volume_stats_capacity_bytes > 0.85'
         for: 15m

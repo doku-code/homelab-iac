@@ -8,7 +8,7 @@
 #
 # Suspended while Plane uses MinIO: Garage is then empty or stale and MinIO is the live store, which the mirror must not
 # overwrite. The switch commit sets `suspend: false` together with doc_store_existingSecret (object-store.yaml).
-# Alerts: PlaneObjectsMirrorFailed and PlaneObjectsMirrorStale (services/observability/alerts.yml).
+# Alerts: PlaneObjectsMirror* (services/observability/alerts.yml). The weekly full read of both copies: verify.yaml.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -24,6 +24,8 @@ spec:
   successfulJobsHistoryLimit: 1
   failedJobsHistoryLimit: 1
   jobTemplate:
+    metadata:
+      labels: {app.kubernetes.io/name: plane-objects-mirror}
     spec:
       # A failed run is not retried within the hour: it fails the Job, which the alert sees; the next hour runs again.
       backoffLimit: 0

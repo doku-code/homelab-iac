@@ -17,6 +17,8 @@ resources:
   - redirects.yaml
   # The hourly Garage -> MinIO mirror of Plane's attachments (TASK-071), suspended until the switch to Garage.
   - mirror/cronjob.yaml
+  # Its weekly full verify (both copies read, never a write), suspended likewise.
+  - mirror/verify.yaml
 # The mirror's two scripts, copies of scripts/plane-objects.py and scripts/garage-selftest.py (kustomize reads only
 # files below this directory; tests/plane-objects.py checks the copies are equal). The name gets a content hash, so a
 # change of either script rolls into the CronJob.
