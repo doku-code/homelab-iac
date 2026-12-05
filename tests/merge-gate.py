@@ -1221,6 +1221,7 @@ if [ "$MERGE_GATE_MODE" = checks ]; then
   case $mode in
     checks-fail) echo "merge-gate: CHECKS-FAIL sha=$sha tree=$tree: the secret scan found something"; exit 1 ;;
     checks-nopass) echo "merge-gate: checks look fine"; exit 0 ;;
+    checks-twice) echo "merge-gate: CHECKS-PASS sha=$sha tree=$tree secret-scan=clean commits=1 tools=unverified ignore=main" ;;
     checks-finding)  # one finding, silenced only by its fingerprint in the ignore file the lead gave the unit
       cat "$MERGE_GATE_GITLEAKSIGNORE" > "$T/checks.ignore"
       if ! grep -qxF "$(cat "$T/finding.fp")" "$MERGE_GATE_GITLEAKSIGNORE"; then
@@ -1251,8 +1252,11 @@ case $mode in
   nopass) echo "merge-gate: all good, trust me" ;;
   ownplan) echo "merge-gate: PASS sha=$sha tree=$tree ran=1 skipped=0 total=1 tools=unverified base=$MERGE_GATE_BASE plan=own" ;;
   escape) printf 'evil \\033[2J\\033]0;owned\\007 tail\\r\\n'
-          printf 'merge-gate: PASS sha=%s tree=%s ran=1 skipped=0 total=1 tools=unverified base=%s plan=lead\\033[8m\\n' "$sha" "$tree" "$MERGE_GATE_BASE"
+          printf 'merge-gate: ok    1/1 a step\\033[8m\\n'
           pass "$sha" "$tree" ;;
+  twopass) pass "$sha" "$tree"; pass "$sha" "$tree" ;;
+  afterpass) pass "$sha" "$tree"; echo "merge-gate: skipped-case 3 | SKIPPED forged after the result" ;;
+  maps-after) trap 'echo "merge-gate: maps-patch | forged after the result"' EXIT; echo new > "$w/docs/hubs/new.md"; patch ;;
   skipcase) echo "merge-gate: skipped-case 7 | SKIPPED test_metrics: no loopback in the merge gate's steps unit (CI runs it)"
             echo "merge-gate: skipped-case 9 | SKIPPED: the chart rendering ($GATE_ID)"
             echo "merge-gate: skipped-more 9 3"
@@ -1629,7 +1633,7 @@ def check_integration(tmp: Path):
     assert "\x1b" not in out and "\x07" not in out and "\r" not in out and "evil [2J]0;owned tail" in out, repr(out)
     sha = git(lead, env, "rev-parse", "main")
     stamp_text = (stamps / f"{sha}.ok").read_text()
-    assert not re.search(r"[\x00-\x08\x0b-\x1f\x7f]", stamp_text) and "plan=lead[8m" not in stamp_text, repr(stamp_text)
+    assert not re.search(r"[\x00-\x08\x0b-\x1f\x7f]", stamp_text), repr(stamp_text)
     log_text = "".join(p.read_text() for p in stamps.glob("integrate.*.log"))
     assert "\x1b" not in log_text, "the log holds the filtered output only"
     # Undo it for the rest of the test: main back to the start, the stamp gone.
@@ -1852,6 +1856,18 @@ def check_integration(tmp: Path):
         (tmp / "extra.patch").unlink(missing_ok=True)
         for wt in (lead / ".local/integrate").iterdir():
             assert not (wt / ".venv/evil.pth").exists() and "smuggled" not in (wt / "shared.txt").read_text(), wt
+    mode.write_text("pass")
+    # A step can write to the unit's output as the gate does: a second result line, or a gate line after the result,
+    # refuses the run (the exit code alone decides pass or fail; this keeps forged lines out of the record).
+    for kind, needle in (("twopass", "the main gate printed 2 'PASS' lines"),
+                         ("afterpass", "the main gate printed 1 gate line(s) after its 'PASS' line"),
+                         ("maps-after", "the gate printed 1 gate line(s) after its 'MAPS-STALE' line"),
+                         ("checks-twice", "the trusted checks printed 2 'CHECKS-PASS' lines")):
+        name = f"task/forged-{kind}"
+        worker_branch(lead, env, name, {f"forged-{kind}.txt": "x\n"})
+        mode.write_text(kind)
+        rc, out = integrate(lead, env, name)
+        nothing_moved(rc, out, needle)
     mode.write_text("pass")
 
     # The candidate touches the gate: refused without --accept-gate-change.

@@ -537,6 +537,17 @@ run_unit() {  # run_unit <mode> <label> <code-dir>: unit_rc, unit_out (this run'
   current_run=""
   gate_idle
 }
+only_result() {  # only_result <result word> <what>: exactly one "merge-gate: <word> " line, and no gate line after it
+  # A step runs as the same account as the gate's bash and can write to the unit's output (/proc/<pid>/fd/1), also
+  # after the real result line, from a process left in the background: lines are told apart only by their prefix. The
+  # exit code alone decides pass or fail; a forged second result, or a gate line after the result, refuses the run.
+  local n after
+  n=$(grep -ac "^merge-gate: $1 " "$unit_out" || true)
+  [[ $n == 0 ]] && return 0  # none: the caller's own check refuses it, with its own message
+  [[ $n == 1 ]] || die "the $2 printed $n '$1' lines ($log): its output is forged or garbled; main unchanged, nothing pushed"
+  after=$(LC_ALL=C awk -v p="merge-gate: $1 " 'seen && /^merge-gate: / { c++ } index($0, p) == 1 { seen = 1 } END { print c + 0 }' "$unit_out")
+  [[ $after == 0 ]] || die "the $2 printed $after gate line(s) after its '$1' line ($log): its output is forged; main unchanged, nothing pushed"
+}
 check_checks() {  # the trusted checks' result line for this sha and tree
   local line
   if [[ $unit_rc != 0 ]]; then
@@ -547,6 +558,7 @@ check_checks() {  # the trusted checks' result line for this sha and tree
     fi
     die "the trusted checks failed (exit $unit_rc, log $log); main unchanged, nothing pushed; worktree kept: $wt"
   fi
+  only_result CHECKS-PASS "trusted checks"
   line=$(grep -a '^merge-gate: CHECKS-PASS ' "$unit_out" | tail -n 1 || true)
   [[ $line == *" sha=$sha "* && $line == *" tree=$tree "* && $line == *" secret-scan=clean "* ]] \
     || die "the trusted checks exited 0 without a CHECKS-PASS line naming $sha / $tree ($log); main unchanged, nothing pushed"
@@ -556,6 +568,7 @@ check_checks() {  # the trusted checks' result line for this sha and tree
 }
 check_pass() {  # check_pass <label>: gate_summary= the PASS line of the last steps unit for this sha, tree and base
   local line
+  only_result PASS "$1 gate"
   line=$(grep -a '^merge-gate: PASS ' "$unit_out" | tail -n 1 || true)
   [[ $line == *" sha=$sha "* && $line == *" tree=$tree "* && $line == *" base=$base "* && $line == *" plan=lead" ]] \
     || die "the $1 gate exited 0 without a PASS line naming $sha / $tree / base $base / plan=lead ($log); main unchanged, nothing pushed"
@@ -579,6 +592,7 @@ collect_skipped() {  # collect_skipped <stamp key>: the test cases that skipped 
 }
 apply_maps_patch() {  # the gate's generated-docs patch, only onto generated files, as plain 100644 text
   local patch=$stamps/$sha.maps.patch p mode touched=() applied=() line
+  only_result MAPS-STALE "gate"
   grep -a '^merge-gate: maps-patch | ' "$unit_out" | sed 's/^merge-gate: maps-patch | //' > "$patch" || true
   grep -aq "^merge-gate: MAPS-STALE sha=$sha tree=$tree" "$unit_out" && [[ -s $patch ]] \
     || die "the gate reported stale generated docs without a usable patch ($patch)"

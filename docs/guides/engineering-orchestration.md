@@ -341,7 +341,12 @@ that the trusted checks passed; it does not prove a hostile candidate harmless. 
    prints that starts with `SKIPPED` (indented or not, `SKIPPED name: why` or `SKIPPED: why`, from any test) into
    its PASS line (`cases_skipped=`) and names the first 50 of each step (the rest as one count). The lead's run
    refuses a PASS whose names and counts do not add up, lists the skipped cases at its end, and the stamp records
-   each (`skipped_case=` for main's gate, `skipped_case_candidate=` for the candidate's). The Plane contract
+   each (`skipped_case=` for main's gate, `skipped_case_candidate=` for the candidate's). **That record is evidence, not a
+   trusted measurement**: a step runs as the same account as the gate's own bash and can write to the unit's output
+   (`/proc/<pid>/fd/1`), so in either pass the skip lines are what the candidate's code let through (in the
+   candidate's pass the counting code is the candidate's own too). Pass or fail is the unit's exit code alone, and a
+   forged result fails closed: a second `PASS`, `CHECKS-PASS` or `MAPS-STALE` line, or any `merge-gate:` line after
+   it, refuses the run. The Plane contract
    step (`make plane-contract-check`, the SDK's fake Plane on a loopback port) is a reviewed skip (`LOOPBACK_SKIPS`).
    CI runs all three on the push to main; the lead can run `make plane-contract-check` in the main checkout before
    integrating a change to the Plane adapter.
