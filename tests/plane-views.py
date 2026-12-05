@@ -140,8 +140,7 @@ def test_pages():
     again = pages_mod.build(ROOT, config)
     assert pages == again, "deterministic"
     keyset = {(p["project"], p["key"]) for p in pages}
-    assert {("HOMEL", k) for k in ("handbook", "architecture", "repository-catalog", "roadmap",
-                                   "operational-capabilities", "recovery")} <= keyset
+    assert {k for p, k in keyset if p == "HOMEL"} == {"handbook", "roadmap", "portal"}, "Plane pages stay light (TASK-087)"
     assert {(s["project"], "overview") for s in config["repositories"].values()} <= keyset, "every repository project"
     for page in pages:
         assert "Git is authoritative" in page["markdown"] and pages_mod.SOURCE_URL in page["markdown"]
@@ -150,6 +149,10 @@ def test_pages():
         assert "<script" not in page["html"].lower()
     homel = {p["key"]: p for p in pages if p["project"] == "HOMEL"}
     assert "| M017 " in homel["roadmap"]["markdown"] or "[M017]" in homel["roadmap"]["markdown"]
+    portal = homel["portal"]["markdown"]
+    assert "(https://wiki.doku-lab.net/docs/architecture/platform) ([source](" in portal and "## Overview" not in portal, \
+        "the portal links the knowledge base, it never copies it"
+    assert "services/plane/pages.yaml" in portal.split("\n\n")[1], "the portal page's own source"
     assert "](../" not in "".join(p["markdown"] for p in pages), "relative links are made absolute"
     psdk = next(p for p in pages if p["project"] == "PSDK")
     assert "doku-automation/doku-plane-sdk" in psdk["markdown"] and "## Public interface" in psdk["markdown"]
@@ -171,11 +174,11 @@ def test_pages():
         assert result.returncode == 0 and "PSDK" in result.stdout, result.stderr
         index = json.loads((out / "index.json").read_text())
         assert len(index) == len(pages) and (out / "HOMEL/handbook.md").exists() and (out / "IAC/overview.html").exists()
-        path = root / "docs/hubs/operations.md"
-        path.write_text(path.read_text().replace("## Routine", "## Daily"))
+        path = root / "docs/architecture/dokulab-program.md"
+        path.write_text(path.read_text().replace("## Milestones and waves", "## Waves"))
         result = subprocess.run([sys.executable, str(ROOT / "scripts/plane-pages.py"), "--root", str(root), "--output", str(out)],
                                 capture_output=True, text=True)
-        assert result.returncode == 1 and "no heading 'Routine'" in result.stderr
+        assert result.returncode == 1 and "no heading 'Milestones and waves'" in result.stderr
 
 
 # ---------------------------------------------------------------- a fake of Plane v1.5.1's web application API
@@ -386,20 +389,24 @@ def test_web_pages():
         assert result.returncode == 0, result.stderr
         fake.pages["projects/p-iac/pages/"].append({"id": "person-p", "name": "homelab-iac: overview", "owned_by": PERSON,
                                                     "description_html": "<p>my notes</p>"})
+        # A page generated before TASK-087 slimmed the pages (pages.yaml no longer has it): reported, never deleted.
+        fake.pages["projects/p-homel/pages/"].append({"id": "old-recovery", "name": "Recovery guidance", "owned_by": ME,
+                                                      "description_html": "<p>homelab-iac page HOMEL/recovery, version 0123456789ab</p>"})
         with serve(fake) as url:
             result, plan = web(url, "pages", "--pages", str(out))
             assert result.returncode == 0, result.stderr
             status = {(a["project"], a["key"]): a["status"] for a in plan["actions"]}
             assert status[("HOMEL", "handbook")] == "create" and status[("IAC", "overview")] == "foreign"
+            assert status[("HOMEL", "recovery")] == "retired" and ("HOMEL", "portal") in status
             assert status[("PSDK", "overview")] == "skipped", "a project that does not exist yet"
             result, _ = web(url, "pages", "--pages", str(out), "--apply")
             homel = fake.pages["projects/p-homel/pages/"]
-            assert result.returncode == 0 and len(homel) == 6
-            assert all("Git is authoritative" in p["description_html"] for p in homel)
+            assert result.returncode == 0 and len(homel) == 4 and any(p["id"] == "old-recovery" for p in homel)
+            assert all("Git is authoritative" in p["description_html"] for p in homel if p["id"] != "old-recovery")
             assert fake.pages["projects/p-iac/pages/"][0]["description_html"] == "<p>my notes</p>", "a person's page is left alone"
             assert fake.pages["projects/p-tofu/pages/"] == [] and status[("TOFU", "overview")] == "skipped", "not ours"
             result, again = web(url, "pages", "--pages", str(out), "--apply")
-            assert {a["status"] for a in again["actions"]} == {"unchanged", "foreign", "skipped"}
+            assert {a["status"] for a in again["actions"]} == {"unchanged", "foreign", "skipped", "retired"}
             # A newer generation: only the changed page is updated, through the description endpoint.
             index = json.loads((out / "index.json").read_text())
             first = next(e for e in index if e["key"] == "handbook")
@@ -417,7 +424,7 @@ def test_web_pages():
             result, _ = web(url, "views", "--only", "HOMEL/handbook")
             assert result.returncode == 2 and "--only and --update are for pages" in result.stderr
             result, again = web(url, "pages", "--pages", str(out), "--only", "HOMEL/handbook", "--apply", "--update")
-            assert [(a["key"], a["status"]) for a in again["actions"]] == [("handbook", "updated")], again
+            assert [(a["key"], a["status"]) for a in again["actions"]] == [("handbook", "updated"), ("recovery", "retired")], again
             assert ("PATCH", f"/api/workspaces/homelab-iac/projects/p-homel/pages/{next(p['id'] for p in homel if p['name'] == 'Handbook')}/description/") in fake.log
             assert not [m for m, _ in fake.log if m == "DELETE"], "pages are never deleted"
             result = subprocess.run([sys.executable, str(ROOT / "scripts/plane_web.py"), "pages", "--remove", "--url", url],
