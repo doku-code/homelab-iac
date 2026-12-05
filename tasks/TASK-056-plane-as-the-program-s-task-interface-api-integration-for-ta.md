@@ -28,6 +28,7 @@ evidence:
 - 2026-12-05 round d review fixes imported (head cdc98f79), cand/056d verified in the sandbox (gitleaks-ok); re-review by review-056d running
 - 2026-12-05 round e (TASK-087) merged to main through the merge gate; the migration and web cases run in the gate without a socket
 - '2026-12-05 live from main 2918df187e03: plane-sync-apply created the seven repository projects (ANSB, IAC, NSDK, PSDK, RENO, SSDK, TOFU; names as Plane 1.5.1 accepts) and applied 69 of 73 operations; 4 failed because Plane creates a project with modules off (400 Modules are not enabled for this project: two modules in IAC, two add_to_module); fixed in the adapter (projects created with modules and saved views on, an owned project with one off gets it switched on; fake and test)'
+- '2026-12-05: no further Plane-only work (Pages, Views, the repository-project migration of 47 items, the broker timer): the operator replaces Plane with OpenProject (M025). The adapter change that enables modules and views on our projects is merged as code and not applied. What exists stays as history and as the source for TASK-094 and TASK-096.'
 program:
   repo: doku-automation/doku-plane-sdk + Homelab/homelab-iac
   stage: operational-verification

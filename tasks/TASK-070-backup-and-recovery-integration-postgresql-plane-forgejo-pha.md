@@ -25,10 +25,501 @@ verification_commands: []
 evidence:
 - '2026-12-05 first part delivered by the worker (branch worktree-task-070-backups, head 755df1fe4, five commits; report .local/reviews/report-070-backups.md, not in Git): the coverage matrix docs/architecture/backup-and-recovery.md with tests/backup-coverage.py; pgBackRest 2.60.1 backups of the shared PostgreSQL into the Garage bucket doku-pg-backup (role pgbackrest, the WAL-archiving switch in the Patroni settings, a separate approval-gated restart target, bucket quotas in garage-buckets.py, six metric alerts and one log alert, a restore drill into a disposable VM with the read-only key, the guide docs/guides/postgresql-backups.md with a 14-step live checklist); design notes and seven proposed follow-ups. Nothing was run against infrastructure. Not merged: review by review-070 (opus, high: credentials and recovery) running.'
 - 'Open for the operator from that delivery: the restart of the shared PostgreSQL that turns WAL archiving on (every application loses its connections for a few seconds); the recovery bundle has no copy outside the homelab yet, so the key-recovery run cannot prove an independent path (blocker of the third acceptance criterion); the members'' Garage key can delete backups (Garage has no object lock).'
+- '2'
+- '0'
+- '2'
+- '6'
+- '-'
+- '1'
+- '2'
+- '-'
+- '0'
+- '5'
+- ':'
+- ' '
+- r
+- e
+- v
+- i
+- e
+- w
+- ' '
+- r
+- o
+- u
+- n
+- d
+- ' '
+- '1'
+- ':'
+- ' '
+- n
+- o
+- ' '
+- b
+- l
+- o
+- c
+- k
+- e
+- r
+- ','
+- ' '
+- m
+- e
+- r
+- g
+- e
+- ' '
+- a
+- f
+- t
+- e
+- r
+- ' '
+- s
+- i
+- x
+- ' '
+- m
+- a
+- j
+- o
+- r
+- s
+- ;
+- ' '
+- a
+- l
+- l
+- ' '
+- n
+- i
+- n
+- e
+- t
+- e
+- e
+- n
+- ' '
+- f
+- i
+- n
+- d
+- i
+- n
+- g
+- s
+- ' '
+- f
+- i
+- x
+- e
+- d
+- ' '
+- (
+- '2'
+- '0'
+- ' '
+- c
+- o
+- m
+- m
+- i
+- t
+- s
+- ','
+- ' '
+- h
+- e
+- a
+- d
+- ' '
+- '8'
+- a
+- '2'
+- '7'
+- '2'
+- '4'
+- '2'
+- '4'
+- '9'
+- )
+- .
+- ' '
+- R
+- o
+- u
+- n
+- d
+- ' '
+- '2'
+- ':'
+- ' '
+- m
+- e
+- r
+- g
+- e
+- ' '
+- a
+- f
+- t
+- e
+- r
+- ' '
+- t
+- w
+- o
+- ' '
+- m
+- a
+- j
+- o
+- r
+- s
+- ' '
+- (
+- d
+- r
+- o
+- p
+- p
+- e
+- d
+- '-'
+- W
+- A
+- L
+- ' '
+- d
+- e
+- t
+- e
+- c
+- t
+- i
+- o
+- n
+- ' '
+- m
+- i
+- s
+- s
+- e
+- s
+- ' '
+- a
+- ' '
+- G
+- a
+- r
+- a
+- g
+- e
+- ' '
+- o
+- u
+- t
+- a
+- g
+- e
+- ':'
+- ' '
+- d
+- e
+- t
+- e
+- c
+- t
+- ' '
+- o
+- n
+- ' '
+- t
+- h
+- e
+- ' '
+- m
+- e
+- m
+- b
+- e
+- r
+- ' '
+- p
+- l
+- u
+- s
+- ' '
+- a
+- ' '
+- q
+- u
+- e
+- u
+- e
+- ' '
+- w
+- a
+- r
+- n
+- i
+- n
+- g
+- ;
+- ' '
+- t
+- h
+- e
+- ' '
+- p
+- r
+- i
+- m
+- a
+- r
+- y
+- ' '
+- g
+- o
+- e
+- s
+- ' '
+- t
+- h
+- r
+- o
+- u
+- g
+- h
+- ' '
+- a
+- ' '
+- c
+- o
+- n
+- t
+- r
+- o
+- l
+- l
+- e
+- d
+- ' '
+- s
+- w
+- i
+- t
+- c
+- h
+- o
+- v
+- e
+- r
+- ','
+- ' '
+- n
+- e
+- v
+- e
+- r
+- ' '
+- a
+- n
+- ' '
+- i
+- n
+- '-'
+- p
+- l
+- a
+- c
+- e
+- ' '
+- r
+- e
+- s
+- t
+- a
+- r
+- t
+- ' '
+- b
+- y
+- ' '
+- d
+- e
+- f
+- a
+- u
+- l
+- t
+- )
+- ' '
+- a
+- n
+- d
+- ' '
+- f
+- i
+- v
+- e
+- ' '
+- s
+- m
+- a
+- l
+- l
+- e
+- r
+- ' '
+- i
+- t
+- e
+- m
+- s
+- ;
+- ' '
+- w
+- o
+- r
+- k
+- e
+- r
+- ' '
+- o
+- n
+- ' '
+- t
+- h
+- e
+- m
+- .
+- ' '
+- T
+- h
+- e
+- ' '
+- o
+- p
+- e
+- r
+- a
+- t
+- o
+- r
+- ' '
+- a
+- p
+- p
+- r
+- o
+- v
+- e
+- d
+- ' '
+- t
+- h
+- e
+- ' '
+- c
+- o
+- n
+- t
+- r
+- o
+- l
+- l
+- e
+- d
+- ' '
+- m
+- a
+- i
+- n
+- t
+- e
+- n
+- a
+- n
+- c
+- e
+- ' '
+- o
+- n
+- ' '
+- '2'
+- '0'
+- '2'
+- '6'
+- '-'
+- '1'
+- '2'
+- '-'
+- '0'
+- '5'
+- ' '
+- (
+- n
+- o
+- ' '
+- s
+- i
+- m
+- u
+- l
+- t
+- a
+- n
+- e
+- o
+- u
+- s
+- ' '
+- r
+- e
+- s
+- t
+- a
+- r
+- t
+- ','
+- ' '
+- n
+- o
+- ' '
+- m
+- a
+- j
+- o
+- r
+- ' '
+- u
+- p
+- g
+- r
+- a
+- d
+- e
+- )
+- ;
+- ' '
+- n
+- o
+- t
+- ' '
+- s
+- t
+- a
+- r
+- t
+- e
+- d
 program:
   repo: homelab-iac
   stage: review
-  agent: task-070-backups (claude-worker, claude-opus-5-5, medium), idle after its report; reviewer review-070 (in-process, opus, high)
+  agent: worker session task-070-backups (claude-opus-5-5, medium); reviewer review-070 (opus, high)
   workspace: /srv/agent-work/task-070-backups
   branch: worktree-task-070-backups
   pr: ''
