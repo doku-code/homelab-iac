@@ -136,17 +136,17 @@ uses it.
 ## Registry
 
 Actual state; update with each release and adoption. Forgejo host: the project's Forgejo (`origin`). A release
-names its tag and the tag's commit (`vX.Y.Z (commit <hash>)`): the wiki export publishes a public repository's
+names its tag and the tag's full commit (`vX.Y.Z (commit <40-character hash>)`): the wiki export publishes a public repository's
 documentation at that tag only while the tag still points at that commit.
 
 | Repository | Purpose | Package / artifact | Version | Consumers | Status | Task |
 |---|---|---|---|---|---|---|
 | `Homelab/homelab-iac` | authoritative infrastructure consumer | none | n/a | operator | live, public | |
 | `doku-automation/doku-secrets-sdk` | secret-store client (Phase, recovery bundle) | PyPI `doku-secrets` | 0.1.0 merged, not published (publishing bot) | homelab-iac (planned) | public | TASK-050, TASK-051 |
-| `doku-automation/doku-netbox-sdk` | inventory, IPAM, reconciliation, disposable leases | PyPI `doku-netbox` | 0.2.1 published (tag v0.2.1, commit 9f332b17e268; wheel and sdist pinned by hash) | homelab-iac (`requirements-doku.txt`: `scripts/netbox-sync.py`, `scripts/disposable-vm.py`) | public | TASK-052, TASK-053, TASK-061 |
-| `doku-platform/renovate-config` | shared Renovate presets, onboarded repositories | presets | v1.0.0 (commit 0fc8fce241ff) | Renovate | public | TASK-054 |
-| `doku-automation/doku-tofu-modules` | OpenTofu modules (headless-vm, headless-vm-disposable) | Git tags | v1.0.0 (commit a13b0a54412c) | homelab-iac (disposable-vm root, in progress) | public | TASK-057 |
-| `doku-automation/doku-ansible-collection` | `doku.infra` collection | collection archive (release asset) | v0.1.0 (commit 3fc773407d39) | homelab-iac (planned) | public | TASK-060 |
+| `doku-automation/doku-netbox-sdk` | inventory, IPAM, reconciliation, disposable leases | PyPI `doku-netbox` | 0.2.1 published (tag v0.2.1, commit 9f332b17e26884ec4400ebae2d23bf175b356bf8; wheel and sdist pinned by hash) | homelab-iac (`requirements-doku.txt`: `scripts/netbox-sync.py`, `scripts/disposable-vm.py`) | public | TASK-052, TASK-053, TASK-061 |
+| `doku-platform/renovate-config` | shared Renovate presets, onboarded repositories | presets | v1.0.0 (commit 0fc8fce241ffefb35ae61c33b4b5372658c82616) | Renovate | public | TASK-054 |
+| `doku-automation/doku-tofu-modules` | OpenTofu modules (headless-vm, headless-vm-disposable) | Git tags | v1.0.0 (commit a13b0a54412c07e89b2116868f01f3630098ffab) | homelab-iac (disposable-vm root, in progress) | public | TASK-057 |
+| `doku-automation/doku-ansible-collection` | `doku.infra` collection | collection archive (release asset) | v0.1.0 (commit 3fc773407d39bd6799d66d8cc60d88a4d6efa019) | homelab-iac (planned) | public | TASK-060 |
 | `doku-automation/doku-plane-sdk` | Plane API client and work-item sync | PyPI `doku-plane` | in development | lead session | public, created 2026-12-04 | TASK-056 |
 | `doku-platform/dokulab-sandbox` | independent consumer | none | planned | | not created | TASK-059 |
 
@@ -234,7 +234,7 @@ Each repository owns its documentation; Wiki.js (`wiki.doku-lab.net`) is the one
   by its own CI; (c) one wiki storage target per repository (the site's storage
   settings hold one Git target, as `wiki-admin.py` reads them: not available without a second site).
 - Chosen: (a), implemented. The registry above is the list: a repository whose status column has `public` as one of
-  its parts and whose version names a tag and its commit (`vX.Y.Z (commit <hash>)`) is cloned at that tag,
+  its parts and whose version names a tag and its full commit (`vX.Y.Z (commit <40-character hash>)`) is cloned at that tag,
   anonymously, by the export on homelab-iac's `main`, after checking that the tag still points at that commit. Its
   tracked Markdown goes to `repositories/<name>/`, each page with repository, commit and tag. The job token of
   homelab-iac is not needed for this, since every program repository is public (audit above). A row that is not

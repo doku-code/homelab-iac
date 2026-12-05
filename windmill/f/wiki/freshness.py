@@ -11,8 +11,9 @@ admits the k3s servers):
 
 - homelab_job_*{job="wiki-publication"}: the last success is now while the branch is the export of main; otherwise
   the moment this check first saw the oldest commit the export has not taken (kept in the script state, so a commit
-  written hours before it was merged does not count from its author's clock). Without a state it falls back to the
-  commit time on the first-parent line. vmalert's group `automation` alerts when that is over 30 minutes old
+  written hours before it was merged does not count from its author's clock; the first scheduled run, with no state
+  yet, counts from now). Only when the state cannot be read or saved does it fall back to the commit time on the
+  first-parent line. vmalert's group `automation` alerts when that is over 30 minutes old
   (AutomationJobStale: the export workflow failed or did not run) and when the check itself failed 3 runs in a row
   (AutomationJobFailing);
 - homelab_wiki_export_pages: how many pages the export holds; WikiPagesNotPulled (group `wiki`) compares it with
@@ -95,7 +96,8 @@ def report(status):
     try:
         state = wmill.get_state()
         state = state if isinstance(state, dict) else {}
-        seen = state.get("seen") if isinstance(state.get("seen"), dict) else ({} if state else None)
+        # No state yet (the first scheduled run: manual runs save none) is an empty one: pending commits first seen now.
+        seen = state.get("seen") if isinstance(state.get("seen"), dict) else {}
     except Exception:  # noqa: BLE001 - unreadable state: the first-parent fallback
         state, seen = {}, None
     failures = 0 if status else int(state.get("failures") or 0) + 1
@@ -103,8 +105,10 @@ def report(status):
     since, kept = behind_since(status, seen, now) if status else (None, state.get("seen") or {})
     try:
         wmill.set_state({"failures": failures, "seen": kept})
-    except Exception as error:  # noqa: BLE001
+    except Exception as error:  # noqa: BLE001 - not kept, "first seen now" would never age: the first-parent fallback
         print(f"status: the script state was not saved ({type(error).__name__})")
+        if status:
+            since = behind_since(status, None, now)[0]
     try:
         request = urllib.request.Request(METRICS_URL, data=metrics_text(status, failures, now, since).encode(), method="POST",
                                          headers={"Content-Type": "text/plain"})

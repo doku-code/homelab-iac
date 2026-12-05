@@ -27,8 +27,10 @@ spec:
     - websecure
   routes:
     - kind: Rule
-      # /metrics is for the in-cluster scrape of the Service only (TASK-088): not served through the route.
-      match: Host(`wiki.doku-lab.net`) && !PathPrefix(`/metrics`)
+      # /metrics is for the in-cluster scrape of the Service only (TASK-088): not served through the route, in any case
+      # and with any number of leading slashes; other paths starting with "metrics" stay reachable. Traefik v3 rule
+      # syntax (bundled with k3s; Go regexp, unanchored unless ^ and $ are given).
+      match: Host(`wiki.doku-lab.net`) && !PathRegexp(`(?i)^/+metrics/?$`)
       middlewares:
         - name: admin-lan
       services:

@@ -48,6 +48,7 @@ import os
 import posixpath
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -145,14 +146,14 @@ SENSITIVE = [
     ("a NetBox token", re.compile(r"\bnbt_[A-Za-z0-9]{8,}\.?[A-Za-z0-9]{16,}")),
     ("a Phase service token", re.compile(r"\bpss_(?:service|user):v\d+:[A-Za-z0-9:_-]{20,}")),
     ("a token or password assigned a 40-character hexadecimal value",
-     re.compile(r"(?i)\b(?:token|password|passwd|secret|api_key)\b[\"']?\s*[=:]\s*[\"']?[0-9a-f]{40}\b")),
+     re.compile(r"(?i)\b(?:[a-z0-9]+[_-])*(?:token|password|passwd|secret|api_key)\b[\"']?\s*[=:]\s*[\"']?[0-9a-f]{40}\b")),
 ]
 FRONT_MATTER = re.compile(r"\A---\n(.*?)\n---\n", re.S)
 LEADING_COMMENT = re.compile(r"\A\s*<!--.*?-->\s*", re.S)
 LINK = re.compile(r"(?<!\!)\[([^\]\n]*)\]\(([^)\s]+)((?:\s+\"[^\"]*\")?)\)")
 H1 = re.compile(r"\A#[ \t]+(.+?)[ \t]*\n")
 TAG = re.compile(r"\bv\d+\.\d+\.\d+\b")
-PINNED = re.compile(r"\bcommit ([0-9a-f]{12,40})\b")
+PINNED = re.compile(r"\bcommit ([0-9a-f]{40})\b")
 MAX_DOCUMENT = 1_000_000          # bytes of one document
 MAX_REPOSITORY = 200_000_000      # bytes of one SDK repository's checkout
 GIT_TIMEOUT = 120                 # seconds of one clone or ls-remote
@@ -566,7 +567,7 @@ def read_registry(root=ROOT):
         elif not tag:
             skipped_rows.append((name, "no release tag"))
         elif not pinned:
-            raise ValueError(f"{REGISTRY}: {name} names the tag {tag.group(0)} without `commit <hash>`: pin it")
+            raise ValueError(f"{REGISTRY}: {name} names the tag {tag.group(0)} without `commit <40-character hash>`: pin it")
         else:
             entries.append((name, tag.group(0), pinned.group(1)))
     return entries, skipped_rows
@@ -576,10 +577,25 @@ def registry(root=ROOT):
     return read_registry(root)[0]
 
 
+def bounded(argv, env, timeout=None):
+    """Run argv in its own process group; on timeout the whole group is killed (git's helpers included), so nothing
+    outlives it in the temporary directory. Returns (exit code, stdout, stderr); raises TimeoutError."""
+    process = subprocess.Popen(argv, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+    try:
+        out, err = process.communicate(timeout=timeout or GIT_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        os.killpg(process.pid, signal.SIGKILL)
+        process.communicate()
+        raise TimeoutError(f"{' '.join(argv[:3])} took over {timeout or GIT_TIMEOUT} seconds") from None
+    return process.returncode, out, err
+
+
 def tag_commit(url, tag, env):
     """The commit a tag points at on the remote (peeled for an annotated tag), or None."""
-    out = subprocess.run(["git", "ls-remote", url, f"refs/tags/{tag}", f"refs/tags/{tag}^{{}}"], env=env, capture_output=True,
-                         text=True, timeout=GIT_TIMEOUT, check=True).stdout.split("\n")
+    code, out, err = bounded(["git", "ls-remote", url, f"refs/tags/{tag}", f"refs/tags/{tag}^{{}}"], env)
+    if code != 0:
+        raise RuntimeError(err.strip()[-300:])
+    out = out.split("\n")
     refs = dict(reversed(line.split("\t")) for line in out if "\t" in line)
     return refs.get(f"refs/tags/{tag}^{{}}") or refs.get(f"refs/tags/{tag}")
 
@@ -599,17 +615,17 @@ def fetch_repositories(work, entries, base=FORGEJO):
         url, target = f"{base}{name}.git", Path(work) / name.replace("/", "__")
         try:
             commit = tag_commit(url, tag, env)
-            if not commit or not commit.startswith(pinned):
-                raise RuntimeError(f"the tag points at {(commit or 'nothing')[:12]}, the registry pins {pinned[:12]}")
-            clone = subprocess.run(["git", "-c", "advice.detachedHead=false", "clone", "--quiet", "--depth", "1", "--branch", tag,
-                                    url, str(target)], env=env, capture_output=True, text=True, timeout=GIT_TIMEOUT)
-            if clone.returncode != 0:
-                raise RuntimeError(clone.stderr.strip()[-300:])
-            if not git_out(target, "rev-parse", "HEAD").startswith(pinned):
+            if commit != pinned:
+                raise RuntimeError(f"the tag points at {commit or 'nothing'}, the registry pins {pinned}")
+            code, _, err = bounded(["git", "-c", "advice.detachedHead=false", "clone", "--quiet", "--depth", "1", "--branch", tag,
+                                    url, str(target)], env)
+            if code != 0:
+                raise RuntimeError(err.strip()[-300:])
+            if git_out(target, "rev-parse", "HEAD") != pinned:
                 raise RuntimeError("the clone is not at the pinned commit")
             if size_of(target) > MAX_REPOSITORY:
                 raise RuntimeError(f"larger than {MAX_REPOSITORY} bytes")
-        except (RuntimeError, subprocess.SubprocessError) as error:
+        except (RuntimeError, TimeoutError, subprocess.SubprocessError) as error:
             raise RuntimeError(f"{name} {tag} could not be read: {error}") from None
         repositories.append(sdk_repository(name, target, tag))
     return repositories
@@ -676,6 +692,24 @@ def is_ancestor(root, older, newer):
     return subprocess.run(["git", "-C", str(root), "merge-base", "--is-ancestor", older, newer], capture_output=True).returncode == 0
 
 
+def on_remote_main(root, remote, commit, env):
+    """Whether commit is in the history of the remote's main (fetched, without credentials, when this clone does not
+    know that commit yet). Returns the remote main's commit, or raises naming both."""
+    code, out, err = bounded(["git", "ls-remote", remote, "refs/heads/main"], env)
+    main = out.split("\t", 1)[0].strip() if code == 0 else ""
+    if not main:
+        raise RuntimeError(f"the main branch of {remote} cannot be read: {err.strip()[-200:]}")
+    known = subprocess.run(["git", "-C", str(root), "cat-file", "-e", f"{main}^{{commit}}"], capture_output=True).returncode == 0
+    if not known:
+        code, _, err = bounded(["git", "-C", str(root), "fetch", "--quiet", "--no-tags", remote, "refs/heads/main"], env)
+        if code != 0:
+            raise RuntimeError(f"the main branch of {remote} cannot be fetched: {err.strip()[-200:]}")
+    if subprocess.run(["git", "-C", str(root), "merge-base", "--is-ancestor", commit, main], capture_output=True).returncode != 0:
+        raise RuntimeError(f"{commit} is not on main of {remote} (main is {main}): only a commit on main is published, "
+                           "or every later export would stop at it")
+    return main
+
+
 def publish(remote, with_repositories=True, root=ROOT):
     """Push the export of HEAD unless the branch already holds the export of a commit HEAD does not contain. Returns
     True when the branch holds this export afterwards (pushed or unchanged), False when a newer one was left alone."""
@@ -686,6 +720,7 @@ def publish(remote, with_repositories=True, root=ROOT):
         header = "Authorization: Basic " + base64.b64encode(f"x-access-token:{token}".encode()).decode()
         push_env.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="http.extraheader", GIT_CONFIG_VALUE_0=header)
     commit = git(root, "rev-parse", "HEAD", capture=True).stdout.strip()
+    on_remote_main(root, remote, commit, env)
     with tempfile.TemporaryDirectory(prefix="wiki-export-") as directory:
         repositories = fetch_repositories(Path(directory) / "sdk", registry(root)) if with_repositories else []
         # Two attempts: a push refused because another export landed meanwhile is checked again, never forced.
@@ -699,7 +734,7 @@ def publish(remote, with_repositories=True, root=ROOT):
                 git(work, "init", "--quiet", "--initial-branch", BRANCH)
             previous = exported_commit(work)
             if previous and previous != commit and not is_ancestor(root, previous, commit):
-                print(f"wiki-export: the branch {BRANCH} holds the export of {previous[:12]}, which {commit[:12]} does not "
+                print(f"wiki-export: the branch {BRANCH} holds the export of {previous}, which {commit} does not "
                       "contain (a newer main or an old job run again): nothing pushed")
                 return False
             files = build(work, repositories, root)

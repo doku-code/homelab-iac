@@ -14,6 +14,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from unittest import mock
 
@@ -44,7 +45,9 @@ def recipe(target):
     return match.group(1)
 
 
+# Download failures only (the network, or the registry refusing an anonymous pull); any other helm error fails the test.
 UNREACHABLE = re.compile(r"no such host|dial tcp|connection refused|i/o timeout|network is unreachable|failed to do request|"
+                         r"toomanyrequests|failed to fetch anonymous token|"
                          r"temporary failure in name resolution|TLS handshake timeout", re.I)
 
 
@@ -62,6 +65,8 @@ def chart():
     if result.returncode != 0 and UNREACHABLE.search(result.stderr):
         print(f"SKIPPED: the chart rendering (the chart could not be downloaded: {result.stderr.strip()[-160:]})")
         return None
+    if result.returncode != 0:
+        print(f"FAILED: helm template: {result.stderr.strip()[-500:]}")
     assert result.returncode == 0, result.stderr
     docs = [d for d in yaml.safe_load_all(result.stdout) if d]
     kinds = [d["kind"] for d in docs]
@@ -97,9 +102,13 @@ def access_and_database(rendered):
     assert docs[("Middleware", "admin-lan")]["spec"]["ipAllowList"]["sourceRange"] == ["192.168.0.0/24", "10.42.0.0/16"]
     route = docs[("IngressRoute", "wiki")]["spec"]
     (rule,) = route["routes"]
-    assert route["entryPoints"] == ["websecure"] and rule["match"] == f"Host(`{HOST}`) && !PathPrefix(`/metrics`)" and route["tls"] == {}, \
+    assert route["entryPoints"] == ["websecure"] and rule["match"] == f"Host(`{HOST}`) && !PathRegexp(`(?i)^/+metrics/?$`)" and route["tls"] == {}, \
         "the metrics endpoint is scraped from the Service, never served through the route"
     assert rule["middlewares"] == [{"name": "admin-lan"}], "LAN only"
+    # The pattern as Go's regexp (Traefik v3) reads it; Python's re agrees for this one.
+    excluded = re.compile(re.search(r"PathRegexp\(`([^`]+)`\)", rule["match"]).group(1))
+    assert all(excluded.search(p) for p in ("/metrics", "/metrics/", "//metrics", "/Metrics", "///METRICS/"))
+    assert not any(excluded.search(p) for p in ("/metrics-overview", "/metricsx", "/docs/metrics", "/metrics/x", "/")), "only the endpoint"
     if rendered:
         service, port = rendered
         assert rule["services"] == [{"name": service, "port": port}], "the route points at the chart's Service"
@@ -319,7 +328,7 @@ def sensitive_and_private():
         hexadecimal = "0123456789abcdef" * 2 + "01234567"
         for leak in ("-----BEGIN OPENSSH " + "PRIVATE KEY-----", "Authorization: Bearer abcdefghijklmnopqrstuvwxyz0123", "AKIA" + "ABCDEFGHIJKLMNOP",
                      "nbt_" + "AbCdEf123456." + "0123456789abcdefABCDEF", "pss_" + "service:v2:" + "abcdef0123456789abcdef0123",
-                     "token: " + hexadecimal, 'password = "' + hexadecimal + '"'):
+                     "token: " + hexadecimal, "access_token: " + hexadecimal, "WIKI-API-TOKEN=" + hexadecimal, 'password = "' + hexadecimal + '"'):
             commit(root, {"docs/b.md": f"# B\n\n```\n{leak}\n```\n"}, 1_700_000_100)
             try:
                 export.build(out, root=root)
@@ -342,6 +351,7 @@ def removal_and_rename():
         root = fixture(directory)
         remote = Path(directory) / "remote.git"
         subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+        subprocess.run(["git", "-C", str(root), "push", "-q", str(remote), "main"], check=True)
         env = {**os.environ, **GIT_ENV, "WIKI_EXPORT_TOKEN": "synthetic-token-for-the-test"}
         real, calls = subprocess.run, []
 
@@ -365,6 +375,7 @@ def removal_and_rename():
             export.publish(f"file://{remote}", with_repositories=False, root=root)
             assert export.git_out(remote, "rev-parse", "wiki") == first, "nothing changed: nothing pushed"
             commit(root, {"docs/b.md": None, "docs/a.md": None, "docs/c.md": (root / "docs/a.md").read_text().replace("To [b](b.md) and ", "")}, 1_700_000_200)
+            subprocess.run(["git", "-C", str(root), "push", "-q", str(remote), "main"], check=True)
             export.publish(f"file://{remote}", with_repositories=False, root=root)
         assert export.git_out(remote, "rev-parse", "wiki~1") == first, "one commit on top of the previous export"
         changes = export.git_out(remote, "diff", "--name-status", "-M", "wiki~1", "wiki").split("\n")
@@ -374,6 +385,31 @@ def removal_and_rename():
         arrived = {line.split("\t")[-1] for line in changes if line[0] in "AR"}
         assert {"docs/a.md", "docs/b.md", "domains/garage.md"} <= gone and "docs/c.md" in arrived, changes
         assert not {"docs/a.md", "docs/b.md"} & set(export.git_out(remote, "ls-tree", "-r", "--name-only", "wiki").split("\n"))
+
+
+def bounded_timeout():
+    """A clone or ls-remote that times out is stopped with every process it started."""
+    with tempfile.TemporaryDirectory(prefix="wiki-timeout-") as directory:
+        pidfile = Path(directory) / "pid"
+        try:
+            started = time.monotonic()
+            export.bounded(["sh", "-c", f"sleep 60 >/dev/null 2>&1 & echo $! > {pidfile}; wait"], dict(os.environ), timeout=1)
+        except TimeoutError as stopped:
+            assert "sh -c" in str(stopped) and time.monotonic() - started < 10, "stopped at the timeout, not when the helper ends"
+        else:
+            raise AssertionError("the timeout must be raised")
+        helper = int(pidfile.read_text())
+        for _ in range(50):
+            try:
+                os.kill(helper, 0)
+            except ProcessLookupError:
+                break
+            if Path(f"/proc/{helper}/stat").exists() and Path(f"/proc/{helper}/stat").read_text().split()[2] == "Z":
+                break
+            time.sleep(0.1)
+        else:
+            raise AssertionError("the helper process outlived the timeout")
+    assert export.bounded(["git", "--version"], dict(os.environ))[0] == 0
 
 
 def newer_export_kept():
@@ -387,31 +423,53 @@ def newer_export_kept():
         newer = export.git_out(newer_root, "rev-parse", "HEAD")
         remote = Path(directory) / "remote.git"
         subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+        to_main = lambda clone: subprocess.run(["git", "-C", str(clone), "push", "-q", str(remote), "HEAD:refs/heads/main"], check=True)  # noqa: E731
+        to_main(root)
         exported = lambda: json.loads(export.git_out(remote, "show", f"wiki:{export.MANIFEST}"))["repositories"][0]["commit"]  # noqa: E731
         with mock.patch.dict(os.environ, {**os.environ, **GIT_ENV}), mock.patch("builtins.print"):
             # In order: the older commit's run, then the newer one's.
             assert export.publish(f"file://{remote}", with_repositories=False, root=root) is True and exported() == older
+            to_main(newer_root)
             assert export.publish(f"file://{remote}", with_repositories=False, root=newer_root) is True and exported() == newer
             pushed = export.git_out(remote, "rev-parse", "wiki")
-            # Out of order: the older commit's run finishes last; its clone does not know the newer commit.
-            assert export.publish(f"file://{remote}", with_repositories=False, root=root) is False
+            # Out of order: the older commit's run finishes last; its clone did not know the newer commit. It exits 0 and
+            # names both commits.
+            with mock.patch("builtins.print") as said:
+                assert export.publish(f"file://{remote}", with_repositories=False, root=root) is False
+            assert newer in str(said.call_args) and older in str(said.call_args) and "nothing pushed" in str(said.call_args)
             assert export.git_out(remote, "rev-parse", "wiki") == pushed and exported() == newer, "the newer export stays"
             # An old job run again from a full clone that knows the newer commit: not an ancestor, nothing pushed.
             subprocess.run(["git", "-C", str(newer_root), "checkout", "-q", older], check=True)
             assert export.publish(f"file://{remote}", with_repositories=False, root=newer_root) is False
             assert export.git_out(remote, "rev-parse", "wiki") == pushed
-            # A shallow clone cannot tell: it stops rather than guess.
+            # A shallow clone of the older commit: the remote's main is fetched, so it can tell, and pushes nothing.
             shallow = Path(directory) / "shallow"
             subprocess.run(["git", "clone", "-q", "--depth", "1", f"file://{root}", str(shallow)], check=True)
-            try:
-                export.publish(f"file://{remote}", with_repositories=False, root=shallow)
+            subprocess.run(["git", "-C", str(shallow), "checkout", "-q", older], check=True)
+            assert export.publish(f"file://{remote}", with_repositories=False, root=shallow) is False
+            try:  # a commit a shallow clone does not know: it stops rather than guess
+                export.is_ancestor(shallow, "0" * 40, older)
             except RuntimeError as refused:
                 assert "shallow" in str(refused)
             else:
                 raise AssertionError("a shallow clone must not decide which export is newer")
+            # A commit that is not on the remote's main (a workstation's own commit) is refused, naming both, and
+            # nothing is pushed: recorded in the manifest, it would stop every later export.
+            local = Path(directory) / "local"
+            subprocess.run(["git", "clone", "-q", f"file://{remote}", str(local)], check=True)
+            commit(local, {"docs/a.md": "# A, only here\n"}, 1_700_000_150)
+            try:
+                export.publish(f"file://{remote}", with_repositories=False, root=local)
+            except RuntimeError as refused:
+                mine, theirs = export.git_out(local, "rev-parse", "HEAD"), export.git_out(remote, "rev-parse", "main")
+                assert mine in str(refused) and theirs in str(refused) and "not on main" in str(refused)
+            else:
+                raise AssertionError("a commit outside the remote's main must never be published")
+            assert export.git_out(remote, "rev-parse", "wiki") == pushed
             # A push refused because another export landed between the clone and the push is checked again, not forced.
             subprocess.run(["git", "-C", str(newer_root), "checkout", "-q", "main"], check=True)
             commit(newer_root, {"docs/a.md": "# A, newest\n"}, 1_700_000_200)
+            to_main(newer_root)
             real_build, raced = export.build, []
 
             def racing(out, repositories=(), root=export.ROOT):
@@ -471,26 +529,28 @@ def registry_and_repositories():
     their provenance; links inside one stay inside it, other files lead to Forgejo at the tag."""
     entries = {name: (tag, pinned) for name, tag, pinned in export.registry()}
     assert entries["doku-automation/doku-netbox-sdk"][0] == "v0.2.1" and entries["doku-automation/doku-tofu-modules"][0] == "v1.0.0"
-    assert all(re.fullmatch(r"[0-9a-f]{12,40}", pinned) for _, pinned in entries.values()), "every published tag is pinned to a commit"
+    assert all(re.fullmatch(r"[0-9a-f]{40}", pinned) for _, pinned in entries.values()), "every published tag is pinned to its full commit"
     published, skipped = export.read_registry()
     assert export.REPOSITORY not in entries and dict(skipped)["doku-automation/doku-secrets-sdk"] == "no release tag", "skipped and named"
     assert dict(skipped)["doku-platform/dokulab-sandbox"] == "not public" and "doku-automation/doku-plane-sdk" in dict(skipped)
     with tempfile.TemporaryDirectory(prefix="wiki-registry-") as directory:
         table = ("# R\n\n## Registry\n\n| Repository | Purpose | Package | Version | Consumers | Status | Task |\n|---|---|---|---|---|---|---|\n"
-                 "| `o/a` | p | x | v1.0.0 (commit 0123456789ab) | c | public, active | T |\n"
-                 "| `o/b` | p | x | v1.0.0 (commit 0123456789ab) | c | not public | T |\n"
-                 "| `o/c` | p | x | v1.0.0 (commit 0123456789ab) | c | private (public later) | T |\n"
+                 "| `o/a` | p | x | v1.0.0 (commit 0123456789abcdef0123456789abcdef01234567) | c | public, active | T |\n"
+                 "| `o/b` | p | x | v1.0.0 (commit 0123456789abcdef0123456789abcdef01234567) | c | not public | T |\n"
+                 "| `o/c` | p | x | v1.0.0 (commit 0123456789abcdef0123456789abcdef01234567) | c | private (public later) | T |\n"
                  "| `o/d` | p | x | planned | c | public | T |\n\n## Next\n")
         (Path(directory) / export.REGISTRY).parent.mkdir(parents=True)
         (Path(directory) / export.REGISTRY).write_text(table)
-        assert export.read_registry(directory) == ([("o/a", "v1.0.0", "0123456789ab")], [("o/b", "not public"), ("o/c", "not public"), ("o/d", "no release tag")])
-        (Path(directory) / export.REGISTRY).write_text(table.replace("v1.0.0 (commit 0123456789ab) | c | public, active", "v1.0.0 | c | public"))
-        try:
-            export.read_registry(directory)
-        except ValueError as unpinned:
-            assert "o/a" in str(unpinned) and "commit" in str(unpinned)
-        else:
-            raise AssertionError("a public tag without its commit must be refused: a tag can move")
+        assert export.read_registry(directory) == ([("o/a", "v1.0.0", "0123456789abcdef0123456789abcdef01234567")], [("o/b", "not public"), ("o/c", "not public"), ("o/d", "no release tag")])
+        for unpinned in ("v1.0.0", "v1.0.0 (commit 0123456789ab)"):  # no commit, or an abbreviated one
+            (Path(directory) / export.REGISTRY).write_text(table.replace("v1.0.0 (commit 0123456789abcdef0123456789abcdef01234567) | c | public, active",
+                                                                         f"{unpinned} | c | public"))
+            try:
+                export.read_registry(directory)
+            except ValueError as refused:
+                assert "o/a" in str(refused) and "40-character" in str(refused)
+            else:
+                raise AssertionError("a public tag without its full commit must be refused: a tag can move")
     with tempfile.TemporaryDirectory(prefix="wiki-fixture-") as directory:
         root = fixture(directory)
         sdk = Path(directory) / "sdk"
@@ -503,7 +563,7 @@ def registry_and_repositories():
         served.mkdir(parents=True)
         subprocess.run(["git", "clone", "-q", "--bare", str(sdk), str(served / "doku-x.git")], check=True)
         tagged = export.git_out(sdk, "rev-parse", "HEAD")
-        repositories = export.fetch_repositories(Path(directory) / "work", [("org/doku-x", "v1.2.3", tagged[:12])], base=f"file://{served.parent}/")
+        repositories = export.fetch_repositories(Path(directory) / "work", [("org/doku-x", "v1.2.3", tagged)], base=f"file://{served.parent}/")
         out = Path(directory) / "out"
         files = export.build(out, repositories, root=root)
         assert {"repositories/doku-x.md", "repositories/doku-x/changelog.md", "repositories/doku-x/modules/vm.md"} <= set(files)
@@ -519,7 +579,7 @@ def registry_and_repositories():
         manifest = json.loads((out / export.MANIFEST).read_text())
         assert {"repository": "org/doku-x", "ref": "tag/v1.2.3", "commit": tagged, "documents": 3} in manifest["repositories"]
         try:
-            export.fetch_repositories(Path(directory) / "again", [("org/doku-x", "v9.9.9", tagged[:12])], base=f"file://{served.parent}/")
+            export.fetch_repositories(Path(directory) / "again", [("org/doku-x", "v9.9.9", tagged)], base=f"file://{served.parent}/")
         except RuntimeError as failed:
             assert "org/doku-x v9.9.9" in str(failed)
         else:
@@ -529,12 +589,20 @@ def registry_and_repositories():
         subprocess.run(["git", "-C", str(sdk), "tag", "-f", "v1.2.3"], check=True, capture_output=True)
         subprocess.run(["git", "-C", str(sdk), "push", "-q", "-f", str(served / "doku-x.git"), "refs/tags/v1.2.3"], check=True)
         try:
-            export.fetch_repositories(Path(directory) / "moved", [("org/doku-x", "v1.2.3", tagged[:12])], base=f"file://{served.parent}/")
+            export.fetch_repositories(Path(directory) / "moved", [("org/doku-x", "v1.2.3", tagged)], base=f"file://{served.parent}/")
         except RuntimeError as moved:
-            assert "org/doku-x v1.2.3" in str(moved) and "pins" in str(moved)
+            assert "org/doku-x v1.2.3" in str(moved) and f"pins {tagged}" in str(moved), "the full commits are named"
             assert not (Path(directory) / "moved/org__doku-x").exists(), "nothing cloned"
         else:
             raise AssertionError("a moved tag must stop the export")
+        # An abbreviated pin is not a pin: the tag must equal the full commit.
+        current = export.git_out(sdk, "rev-parse", "HEAD")
+        try:
+            export.fetch_repositories(Path(directory) / "short", [("org/doku-x", "v1.2.3", current[:12])], base=f"file://{served.parent}/")
+        except RuntimeError as short:
+            assert f"points at {current}" in str(short)
+        else:
+            raise AssertionError("a pin shorter than the full commit must stop the export")
         # Too large: refused, never published in part.
         with mock.patch.object(export, "MAX_REPOSITORY", 10):
             try:
@@ -564,6 +632,22 @@ def windmill_freshness():
     assert check.behind_since(later, seen, 1_800_000_900) == (1_800_000_000, {"bbb": 1_800_000_000, "ccc": 1_800_000_900})
     assert check.behind_since(status, None, 1_800_000_000)[0] == 1_600_000_000, "no state: the first-parent time"
     assert check.behind_since({"current": True}, seen, 1_800_000_000) == (1_800_000_000, {})
+    # report(): the first scheduled run (no state yet) counts from now; an unreadable or unsaved state falls back.
+    def reported(get_state, set_state=lambda state: None):
+        pushed = []
+        check.wmill.get_state, check.wmill.set_state = get_state, set_state
+        with mock.patch.dict(os.environ, {"WM_SCHEDULE_PATH": "f/wiki/freshness_every_15min"}), \
+                mock.patch.object(check.time, "time", lambda: 1_800_000_000), mock.patch("builtins.print"), \
+                mock.patch.object(check.urllib.request, "urlopen", lambda request, timeout: pushed.append(request.data.decode()) or mock.MagicMock()):
+            check.report(status)
+        return int(re.search(r"last_success_timestamp_seconds\S* (\d+)", pushed[0]).group(1))
+
+    def unavailable(*_):
+        raise RuntimeError("no state")
+
+    assert reported(lambda: None) == 1_800_000_000, "no state yet: first seen now"
+    assert reported(unavailable) == 1_600_000_000, "unreadable state: the first-parent time"
+    assert reported(lambda: None, unavailable) == 1_600_000_000, "a state that cannot be saved would never age: the first-parent time"
     stale = check.metrics_text(status, 0, 1_800_000_900, since=1_800_000_000)
     assert 'homelab_job_last_success_timestamp_seconds{job="wiki-publication",instance="windmill"} 1800000000' in stale
     environ = {"PATH": "/usr/bin", "PYTHONPATH": "/tmp/windmill/cache/pip", "WM_TOKEN": "synthetic", "HOME": "/root", "WM_WORKSPACE": "w"}
@@ -762,6 +846,7 @@ def main():
     exported_tree()
     sensitive_and_private()
     removal_and_rename()
+    bounded_timeout()
     newer_export_kept()
     freshness()
     registry_and_repositories()
