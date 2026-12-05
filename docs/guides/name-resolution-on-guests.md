@@ -97,7 +97,11 @@ info` or a restart of systemd-resolved, more journal volume while it runs):
 ```
 sudo resolvectl log-level debug
 journalctl -u systemd-resolved -f -o short-iso | grep -E 'Switching to|Timeout reached|REFUSED|truncated|feature level|Retrying transaction|fragment'
-# and a capture to compare query IDs with AdGuard's log (fragments included):
+```
+
+A capture, to compare query IDs with AdGuard's log, IP fragments included:
+
+```
 sudo timeout 3h tcpdump -ni eth0 -w /var/tmp/dns-091.pcap 'port 53 or (ip[6:2] & 0x1fff != 0)'
 ```
 
@@ -115,7 +119,9 @@ answer would be.
 1. Refuses a DNS guest (group `dns`, or `ansible_host` among the servers) and a public address in its list.
 2. Skips a guest where `systemd-networkd` is not active (containers): reported, nothing written.
 3. Finds the default route's interface (`ip -o -4 route show default`; exactly one) and the unit that configures it
-   (`networkctl status <interface>`, line `Network File:`), and reads the interface's addresses.
+   (`networkctl status <interface>`, line `Network File:`), refuses the link if that unit or the status shows DHCPv4
+   (a lease would add its servers after the empty `DNS=`, and the reload restarts the DHCP client; no root uses DHCP
+   today), and reads the interface's addresses.
 4. Writes `/etc/systemd/network/<unit>.d/50-internal-resolvers.conf`:
    ```
    [Network]
@@ -125,8 +131,12 @@ answer would be.
    ```
    The empty `DNS=` clears the servers of the unit it extends (systemd.network(5)); drop-ins in `/etc` apply to a unit
    in `/run` and override it. The search domain stays.
-5. Runs `networkctl reload` once (handler), then checks: `resolvectl dns <interface>` lists exactly the pair, the
-   interface has the same IPv4 addresses as before, the default route is still there.
+5. Runs `networkctl reload` once (handler). The reload returns once the files are read; the link is reconfigured and
+   resolved gets the list afterwards, so the role then waits for `networkctl status <interface>` to show
+   `State: routable (configured)` and checks, each retried up to 10 times a second apart: `resolvectl dns <interface>`
+   lists exactly the pair; the interface has the same IPv4 addresses as before; the default route is still on it;
+   `resolvectl dns` (global and every link) lists no other server. What does not hold is reported with the commands to
+   look at it and the rollback.
 
 **What the reload does** (systemd v257.13 source and networkctl(1)): it re-reads the `.network` files and their drop-ins
 (the drop-ins are part of each file's recorded stats, `network_reload`), and reconfigures only the links whose file
@@ -163,7 +173,10 @@ query). With both DNS guests down no container resolves anything, with one excep
   resolver tries at most three upstreams in order on every query, 4 s each, and keeps no current server
   (`libnetwork/resolver.go`, `forwardExtDNS`) [verified: source]; with both members down the third answers after about
   8 s, so the container's Go resolver gets `timeout:10` instead of its default 5 s (Go `net/dnsconfig_unix.go`)
-  [verified: Go 1.24 source; Alertmanager's toolchain and its use of the pure-Go resolver not checked].
+  [verified: Go 1.24 source]. Alertmanager v0.35.0 is built with the `netgo` tag (`.promu.yml`), which forces the
+  pure-Go resolver, on a busybox base [verified: its repository at v0.35.0]; Docker keeps `dns_opt` in the container's
+  `resolv.conf` under its embedded resolver, adding only `ndots:0` if missing (`OverrideOptions`, `TransformForIntNS`,
+  v26.1.5) [verified: source]. With both members down a lookup takes about 8 to 9 s, inside the 10 s.
 - Nothing else on these VMs needs a public name during a DNS outage: the databases are addressed by IP, Grafana's
   sign-in is internal, no mail is configured. Package updates, image pulls and ACME wait for the DNS pair.
 
@@ -235,21 +248,26 @@ Nothing here touches the DNS guests, pfSense, DNS records or the shared address.
    Expected: `active` twice; one `default via 192.168.0.1 dev eth0`; `Network File: /run/systemd/network/10-netplan-eth0.network`;
    link servers `.70 .71 9.9.9.9` (on `infra-observability-01` `.70 .71`: the lead's runtime measure of 16:02Z);
    domain `doku-lab.net`; `/etc/systemd/network` empty; `nameserver 127.0.0.53`. Anything else: stop and report.
-2. **Check mode on all three:**
+2. **Check mode on the three named VMs:**
    `make resolver-configure RESOLVER_CONFIGURE_APPROVED=yes RESOLVER_ANSIBLE_ARGS=--check`.
    Expected per host: `changed=2` (the directory, and "Show the drop-in that would be written" listing the four lines),
-   `failed=0`; no reload, no check of the result (skipped in check mode). Measured on a stub guest by `tests/resolver.py`.
-3. **One unimportant guest first, with a ping running:** in a second terminal `ping -i 0.2 192.168.0.38`, then
-   `make resolver-configure RESOLVER_CONFIGURE_APPROVED=yes RESOLVER_LIMIT=mgmt-secrets-01`. Expected: `changed=3`
-   (directory, drop-in, reload), `failed=0`, the role's own check passed; the ping loses nothing. Then on the guest:
-   `resolvectl dns eth0` → `192.168.0.70 192.168.0.71`; `cat /run/systemd/resolve/resolv.conf` → those two and
-   `search doku-lab.net`; `resolvectl query --cache=no git.doku-lab.net` → `192.168.0.21`;
-   `resolvectl query --cache=no deb.debian.org` → an answer; `journalctl -u systemd-networkd --since -5min` →
+   `failed=0`; no reload; the checks after the reload are skipped. Measured on a stand-in guest by `tests/resolver.py`.
+   The order of the real runs below keeps the secret store (`mgmt-secrets-01`) for last: if a reload broke a guest's
+   network, every later step that reads the store would stop.
+3. **A disposable VM first.** The role runs in its playbook, right after the baseline, so one
+   `make disposable-vm-up DISPOSABLE_VM_APPROVED=yes DISPOSABLE_OWNER=<who>` exercises it on a guest born with
+   `.70 .71 9.9.9.9`. As soon as the result names the slot, start `ping -i 0.2 192.168.0.24N` from the workstation and
+   leave it running through the configuration. Expected: exit code 0 and the orchestrator's usual checks, unchanged
+   (`ssh_hostname`, `cloud-init status`, the services active, `node_load1` in VictoriaMetrics: the agent writes through
+   names pinned in `/etc/hosts`); the role's own checks after the reload are part of the configuration step, so a
+   failure there would end the run with exit code 1 and the usual teardown. The ping loses nothing. Then, on the VM
+   (`ssh debian@192.168.0.24N`):
+   `resolvectl dns` → `Global:` empty, `Link 2 (eth0): 192.168.0.70 192.168.0.71`, no other server;
+   `cat /run/systemd/resolve/resolv.conf` → those two and `search doku-lab.net`;
+   `resolvectl query --cache=no git.doku-lab.net` → `192.168.0.21`; `resolvectl query --cache=no deb.debian.org` → an
+   answer; `journalctl -u systemd-networkd -b | grep -i reconfiguring` →
    `eth0: Reconfiguring with /run/systemd/network/10-netplan-eth0.network (dropins: …50-internal-resolvers.conf)` and
-   no address removed. Containers: `docker exec <one of Phase's containers> cat /etc/resolv.conf` shows the upstreams
-   it was created with (Docker writes them as a comment, format not checked); after the next `docker compose up` that
-   recreates it, `.70 .71`. A second run: `changed=0`.
-4. **Prove it on that guest** with a rule on the guest itself, removed afterwards:
+   no address removed. **The proof** on this VM, with a rule on the VM itself:
    ```
    sudo nft add table inet task091
    sudo nft 'add chain inet task091 out { type filter hook output priority 0; }'
@@ -259,22 +277,34 @@ Nothing here touches the DNS guests, pfSense, DNS records or the shared address.
    ```
    Expected: `192.168.0.21` every time (the first after a few seconds), current server `192.168.0.71`. Then the same
    two rules for `192.168.0.71`: `git.doku-lab.net` **fails** and so does `deb.debian.org` (the price of option (a)),
-   never a public address. `sudo nft delete table inet task091`; `git.doku-lab.net` → `192.168.0.21` again.
-5. **`infra-observability-01`:** `make resolver-configure RESOLVER_CONFIGURE_APPROVED=yes RESOLVER_LIMIT=infra-observability-01`,
-   ping running as in step 3. This replaces the lead's runtime measure (fact E): the drop-in is persistent and the
-   reload hands networkd's list to resolved, the same two servers. Nothing else to undo; to see it survive, the next
-   reboot or `sudo networkctl reconfigure eth0` keeps `.70 .71`. Then `make observability-configure OBSERVABILITY_CONFIGURE_APPROVED=yes` with the
-   store paths the handoff names for it (check mode first: `OBSERVABILITY_ANSIBLE_ARGS=--check`) recreates Alertmanager
-   with its list; it also runs the role here, which then reports `changed=0` for it. Expected:
-   `docker exec <alertmanager container> cat /etc/resolv.conf` → `nameserver 127.0.0.11`, `options timeout:10 …`;
-   `docker exec <alertmanager container> nslookup discord.com` → an answer. Optional, approved separately: repeat
-   step 4's two rules on this VM and check that an alert still reaches Discord.
-6. **`infra-identity-01`**, as step 3. Disposable VMs get it at their next lease.
+   never a public address. `sudo nft delete table inet task091`; `git.doku-lab.net` → `192.168.0.21` again. Then
+   `make disposable-vm-down DISPOSABLE_VM_APPROVED=yes DISPOSABLE_NAME=lab-disp-0N`: exit code 0.
+4. **`infra-identity-01`**, ping running (`ping -i 0.2 192.168.0.54`):
+   `make resolver-configure RESOLVER_CONFIGURE_APPROVED=yes RESOLVER_LIMIT=infra-identity-01`. Expected: `changed=3`
+   (directory, drop-in, reload), `failed=0`, the ping loses nothing; on the VM the same reads as in step 3 (without
+   the proof). Containers: `docker exec <one of Authentik's containers> cat /etc/resolv.conf` shows the upstreams it was
+   created with (Docker writes them as a comment, format not checked): still `.70 .71 9.9.9.9` until the next
+   `docker compose up` recreates it, harmless (the embedded resolver asks in order). A second run: `changed=0`.
+   Sign in once through `https://auth.doku-lab.net/`.
+5. **`infra-observability-01`**, ping running (`ping -i 0.2 192.168.0.55`):
+   `make resolver-configure RESOLVER_CONFIGURE_APPROVED=yes RESOLVER_LIMIT=infra-observability-01`. Expected as in step 4.
+   This replaces the lead's runtime measure (fact E): the drop-in is persistent and the reload hands networkd's list to
+   resolved, the same two servers; nothing else to undo, and a reboot or `sudo networkctl reconfigure eth0` keeps
+   `.70 .71`. Then `make observability-configure OBSERVABILITY_CONFIGURE_APPROVED=yes` with the store paths the handoff
+   names for it (check mode first: `OBSERVABILITY_ANSIBLE_ARGS=--check`, which shows the `dns`/`dns_opt` lines of the
+   Compose file) recreates Alertmanager with its own list; the role runs there too and reports `changed=0`. Expected:
+   `docker exec <alertmanager container> cat /etc/resolv.conf` → `nameserver 127.0.0.11` and `options timeout:10`
+   (Docker keeps the overriding options and adds only `ndots:0` if missing); `docker exec <alertmanager container>
+   nslookup discord.com` → an answer (the image is busybox-based). Optional, approved separately: step 3's two rules on
+   this VM, and an alert still reaches Discord (about 8 to 9 s per lookup, inside the 10 s timeout).
+6. **`mgmt-secrets-01` last**, ping running (`ping -i 0.2 192.168.0.38`):
+   `make resolver-configure RESOLVER_CONFIGURE_APPROVED=yes RESOLVER_LIMIT=mgmt-secrets-01`. Expected as in step 4; then
+   one read from the store (`scripts/secrets.py` for any path the next step needs) works.
 7. **The probe, one host first** (review finding 6): `scripts/secrets.py run /switch /garage -- make observability-agents
-   OBSERVABILITY_AGENTS_APPROVED=yes OBS_ANSIBLE_ARGS=--limit=mgmt-secrets-01`. On the host: `systemctl status alloy`
+   OBSERVABILITY_AGENTS_APPROVED=yes OBS_ANSIBLE_ARGS=--limit=infra-identity-01`. On the host: `systemctl status alloy`
    (active, no restart loop); `journalctl -u alloy --since -5min | grep -i resolver` (no error); the component's health
    in Alloy's interface (`curl -s http://127.0.0.1:12345/api/v0/web/components`, entry `prometheus.exporter.blackbox.resolver`,
-   healthy) [field names not checked]. In VictoriaMetrics: `probe_success{job="integrations/blackbox/internal-name",instance="mgmt-secrets-01"}`
+   healthy) [field names not checked]. In VictoriaMetrics: `probe_success{job="integrations/blackbox/internal-name",instance="infra-identity-01"}`
    exists and is 1. Then the other agent hosts, then `make observability-hosts OBSERVABILITY_HOSTS_APPROVED=yes`
    (Proxmox hosts), then the rule with `observability-configure`. Before the k3s and PostgreSQL hosts get it, read their
    first resolver (table above).

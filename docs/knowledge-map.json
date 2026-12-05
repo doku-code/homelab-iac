@@ -5448,7 +5448,6 @@
         "How systemd-resolved chooses, and when it switches",
         "Why the first design (a global route-only domain) does not work",
         "Why resolved left a server that was answering",
-        "and a capture to compare query IDs with AdGuard's log (fragments included):",
         "What changes (ADR-026, option (a))",
         "The VMs' link lists the internal pair alone",
         "What containers get, and alert delivery",
@@ -9369,7 +9368,6 @@
         "Docker 26.1.5 embedded resolver (containers on these VMs)",
         "Commands",
         "Usage example",
-        "/etc/systemd/network/10-netplan-eth0.network.d/50-internal-resolvers.conf (role internal_resolvers)",
         "Known limitations",
         "Verification"
       ],

@@ -104,7 +104,9 @@ internal entry (or one at the second after an earlier switch) and stay there whi
   `libnetwork/resolver.go` `maxExtDNS = 3`].
 - Per query, in order: an upstream that times out (4 s, `extIOTimeout`), fails to connect, or answers `SERVFAIL` or
   `REFUSED` is skipped for the next; no current server is kept [verified: `forwardExtDNS`].
-- `dns_opt` values replace the options written into the container's `resolv.conf` [verified: `OverrideOptions`]; the
+- `dns_opt` values replace the options written into the container's `resolv.conf`, kept under the embedded resolver
+  with only `ndots:0` added if missing [verified: `OverrideOptions`, `TransformForIntNS`]. Alertmanager v0.35.0 is built
+  with the `netgo` tag on a busybox base, so it uses the pure-Go resolver [verified: its `.promu.yml`, `Dockerfile`]; the
   Go resolver reads `timeout:n` (default 5 s, 2 attempts) [verified: Go 1.24 `net/dnsconfig_unix.go`].
 
 ## Commands
@@ -121,14 +123,17 @@ internal entry (or one at the second after an earlier switch) and stay there whi
 
 ## Usage example
 
+`/etc/systemd/network/10-netplan-eth0.network.d/50-internal-resolvers.conf`, written by the role `internal_resolvers`:
+
 ```
-# /etc/systemd/network/10-netplan-eth0.network.d/50-internal-resolvers.conf (role internal_resolvers)
 [Network]
 DNS=
 DNS=192.168.0.70
 DNS=192.168.0.71
 ```
-then `networkctl reload`.
+then `networkctl reload`. The reload returns once the files are read; the link is reconfigured and resolved gets the
+list afterwards, so a check right after it waits for `networkctl status <if>` to show `State: routable (configured)`
+[inferred from `network_reload` queuing the reconfiguration; the role retries each check].
 
 ## Known limitations
 
