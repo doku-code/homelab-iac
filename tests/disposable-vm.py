@@ -294,6 +294,7 @@ class World:
         self.hooks = {}  # "allocation-check" | "init" | "apply" -> callable
         self.metrics_appear = True
         self.cloud_init = (0, "status: done\nextended_status: done\nerrors: []\n")
+        self.cloud_init_calls = []  # for each cloud-init wait: how many Ansible runs came before it
         self.state = []
         self.ansible_code = 0
         self.keygen_code = 0
@@ -333,7 +334,8 @@ class World:
             if command == "hostname":
                 return 0, self.lease["name"] + "\n"
             if "cloud-init" in command:
-                assert command == "timeout 300 cloud-init status --wait --long", command
+                assert command == "timeout 600 cloud-init status --wait --long", command
+                self.cloud_init_calls.append(len([c for c in self.calls if c[0][0] == "ansible-playbook"]))
                 return self.cloud_init
             if command.startswith("systemctl is-active"):
                 return 0, "active\n" * len(dv.SERVICES)
@@ -475,6 +477,8 @@ def test_up_and_down():
     with world() as w:
         code, result = run(w, "up", "--owner", "fixture-owner", "--size", "small", "--ttl", "24h")
         assert code == 0, result
+        # cloud-init is awaited once before Ansible (the ordering gate) and checked again after it (verification).
+        assert w.cloud_init_calls == [0, 1], w.cloud_init_calls
         assert {"name", "vmid", "node", "address", "lease", "owner", "expires", "plan_sha256", "checks", "status", "exit_code"} <= set(result)
         assert (result["name"], result["vmid"], result["node"], result["lease"]) == ("lab-disp-02", 902, "pve-lab", LEASE["lease_id"])
         assert len(result["plan_sha256"]) == 64
@@ -693,6 +697,17 @@ def test_up_refusals_and_failures():
         w.ansible_code = 2
         code, result = run(w, "up", "--owner", "fixture-owner")
         assert code == 1 and result["teardown"]["status"] == "ok" and 902 not in w.proxmox.vm
+        # cloud-init not finished (a timeout, or a real error) before configuration: Ansible never starts, the VM
+        # and the lease are removed.
+        w.ansible_code = 0
+        for answer in ((124, ""), (1, "status: error\nerrors:\n\t- module failed\n")):
+            w.cloud_init = answer
+            before = len([c for c in w.calls if c[0][0] == "ansible-playbook"])
+            code, result = run(w, "up", "--owner", "fixture-owner")
+            assert code == dv.EXIT_VERIFY and "cloud-init" in result["error"] and "before configuration" in result["error"], result
+            assert len([c for c in w.calls if c[0][0] == "ansible-playbook"]) == before, "Ansible must not run"
+            assert result["teardown"]["status"] == "ok" and not w.proxmox.vm, result
+        w.cloud_init = (0, "status: done\nextended_status: done\nerrors: []\n")
         assert_secrets_contained(w)
 
 

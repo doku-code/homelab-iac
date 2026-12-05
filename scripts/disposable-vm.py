@@ -198,6 +198,9 @@ class Deps:
         self.sleep, self.clock = sleep, clock
 
 
+CLOUD_INIT_WAIT = 600  # seconds; package_upgrade took about 3 minutes in the measured runs
+
+
 def cloud_init_done(code, out):
     """cloud-init finished without an error. Exit code 2 is "done with recoverable errors" (cloud-init 23.4 and
     later): accepted only when the error list is empty, which is the case of a deprecation warning. Proxmox writes
@@ -523,6 +526,12 @@ class Workflow:
         code, _ = self.d.runner.run(["bash", PIN_HOSTKEY, NODE_ADDRESS, lease["vmid"], ip], env={"KNOWN_HOSTS": str(self.d.known_hosts)})
         if code != 0:
             raise Failure(EXIT_VERIFY, f"host key of {ip} not pinned (exit code {code})")
+        # The root no longer waits for the guest agent (agent_timeout, TASK-083), so the apply returns while
+        # cloud-init still runs package_upgrade. Ansible starts only once cloud-init is done: the two never run apt
+        # at the same time. An ordering gate, not a check moved: verify_up still checks cloud_init_done afterwards.
+        code, out = self.ssh(ip, f"timeout {CLOUD_INIT_WAIT} cloud-init status --wait --long")
+        if not cloud_init_done(code, out):
+            raise Failure(EXIT_VERIFY, f"cloud-init on {ip} did not finish before configuration (exit code {code})")
         inventory = self.lease_dir(name) / "inventory.json"
         write_private(inventory, self.tofu(name, "output", "-json", "ansible_inventory", capture=True))
         hosts = json.loads(inventory.read_text())["all"]["children"]["disposable"]["hosts"]
@@ -546,7 +555,7 @@ class Workflow:
         checks["guest_agent_address"] = ip in addresses
         code, out = self.ssh(ip, "hostname")
         checks["ssh_hostname"] = code == 0 and out.strip() == name
-        code, out = self.ssh(ip, "timeout 300 cloud-init status --wait --long")
+        code, out = self.ssh(ip, f"timeout {CLOUD_INIT_WAIT} cloud-init status --wait --long")
         checks["cloud_init_done"] = cloud_init_done(code, out)
         code, out = self.ssh(ip, "systemctl is-active " + " ".join(SERVICES))
         checks["services_active"] = code == 0 and out.split() == ["active"] * len(SERVICES)
