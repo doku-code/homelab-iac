@@ -423,6 +423,61 @@ def inbox_view(slug: str, relay: Path | None = None, owner: int | None = None) -
     return out
 
 
+MAX_MIRROR_ITEM = 4 * 1024 * 1024  # bytes read of one mirrored item (the largest description is far below)
+
+
+def annotate_descriptions(mirror: Path, root: Path, config: dict, source: str) -> list[str]:
+    """Every mirrored item with a description gets `description_verified` and `description_check`
+    (plane_description.verify: Plane holds what the sync wrote, and that is the rendering of the task file in the
+    lead's checkout at the stored commit). Always set by the lead, never read from the description: an item of
+    another source, an edited description or one that cannot be checked is false, and `plane-task.py mine` says the
+    description is information only (docs/guides/agent-worker-rules.md). Written like the export: relative to the
+    mirror's directory descriptors, files 0640. Returns problems (one per item that could not be annotated)."""
+    import plane_description
+
+    problems: list[str] = []
+    fd = _open_dir(mirror, f"mirror {mirror}", owner=os.geteuid())
+    try:
+        try:
+            items = _open_dir("items", f"mirror {mirror}/items", owner=os.geteuid(), dir_fd=fd)
+        except FileNotFoundError:
+            return problems
+        try:
+            docs = None
+            for name in sorted(os.listdir(items)):
+                if not name.endswith(".json") or name.startswith("."):
+                    continue
+                try:
+                    handle = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0), dir_fd=items)
+                    with os.fdopen(handle, "rb") as stream:
+                        data = json.loads(stream.read(MAX_MIRROR_ITEM).decode())
+                except (OSError, ValueError) as error:
+                    problems.append(f"mirror item {name}: not annotated ({type(error).__name__})")
+                    continue
+                if not isinstance(data, dict) or "description_html" not in data:
+                    continue
+                task = str(data.get("external_id") or "") if data.get("external_source") == source else None
+                if docs is None:
+                    docs = plane_description.doc_index(root)
+                data.update(plane_description.verify(str(data.get("description_html") or ""), task, root, config, docs))
+                text = (json.dumps(data, indent=1, ensure_ascii=False, sort_keys=True) + "\n").encode()
+                tmp = f".{name}.tmp"
+                out = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0), 0o640, dir_fd=items)
+                try:
+                    os.fchmod(out, 0o640)
+                    view = memoryview(text)
+                    while view:
+                        view = view[os.write(out, view):]
+                finally:
+                    os.close(out)
+                os.replace(tmp, name, src_dir_fd=items, dst_dir_fd=items)
+        finally:
+            os.close(items)
+    finally:
+        os.close(fd)
+    return problems
+
+
 def write_pending(mirror: Path, delivery: dict, workers, at: str) -> None:
     """The pending index in the mirror (the lead's, 0640): per worker of the policy, the messages still pending in
     the ledger's delivery state, as {message_id, comment_id, version, item}. Written relative to the mirror's
@@ -631,7 +686,7 @@ def run(root: Path, tasks: list[dict], rows: list[dict], *, state: Path, connect
         return report
     try:
         with plane_lock.writer(wait=0):
-            _apply(report, policy, config, relay, ledger, state, connect, current)
+            _apply(report, policy, config, relay, ledger, state, connect, current, root=root, source=source)
             record_status(state, report)
     except plane_lock.Busy as error:
         raise Busy(str(error)) from None
@@ -671,7 +726,7 @@ def restrict_projects(base, policy: dict, config: dict) -> list[str]:
 
 
 def _apply(report: dict, policy: dict, config: dict, relay: Path, ledger: Path, state: Path, connect: Callable,
-           current: dict[str, dict] | None = None) -> None:
+           current: dict[str, dict] | None = None, *, root: Path, source: str) -> None:
     """Under the writer lock; the SDK broker also takes its own lock in the ledger (one run at a time)."""
     spool, mirror = relay / "spool", relay / "mirror"
     try:
@@ -707,6 +762,7 @@ def _apply(report: dict, policy: dict, config: dict, relay: Path, ledger: Path, 
             check_root(mirror, "mirror")
             exported = plane_api.broker_mirror(base, policy, mirror, trusted)
             report["problems"] += exported.get("problems", [])
+            report["problems"] += annotate_descriptions(mirror, root, config, source)
             write_pending(mirror, plane_api.delivery_state(ledger), policy["workers"], report["at"])
         else:
             report["warnings"].append(f"{mirror} does not exist (the agent_worker role creates it): no mirror written")
