@@ -13,6 +13,18 @@
     label: "{{ item.name }}"
   no_log: true
 
+# Declared extensions are checked against the allow-list before anything is created (TASK-092).
+- name: Validate the extensions
+  ansible.builtin.assert:
+    that:
+      - item.1.name is match('^[a-z][a-z0-9_]{1,62}$')
+      - item.1.schema | default('public') is match('^[a-z][a-z0-9_]{1,62}$')
+      - item.1.name in postgresql_app_extensions_allowed
+    fail_msg: "Extension {{ item.1.name }} of {{ item.0.name }}: a lowercase name, one of {{ postgresql_app_extensions_allowed | join(', ') }}."
+  loop: "{{ postgresql_apps | subelements('extensions', skip_missing=True) }}"
+  loop_control:
+    label: "{{ item.0.name }}: {{ item.1.name }}"
+
 - name: Create the group role that marks application logins
   community.postgresql.postgresql_user:
     login_unix_socket: /var/run/postgresql
@@ -118,17 +130,6 @@
 # Extensions an application expects in a schema its role cannot create objects in (OpenProject: pg_trgm, btree_gist
 # and unaccent in pg_catalog). The superuser creates them in the application's database; the application's own
 # CREATE EXTENSION IF NOT EXISTS then finds them. Created once: never updated, moved or dropped here.
-- name: Validate the extensions
-  ansible.builtin.assert:
-    that:
-      - item.1.name is match('^[a-z][a-z0-9_]{1,62}$')
-      - item.1.schema | default('public') is match('^[a-z][a-z0-9_]{1,62}$')
-      - item.1.name in postgresql_app_extensions_allowed
-    fail_msg: "Extension {{ item.1.name }} of {{ item.0.name }}: a lowercase name, one of {{ postgresql_app_extensions_allowed | join(', ') }}."
-  loop: "{{ postgresql_apps | subelements('extensions', skip_missing=True) }}"
-  loop_control:
-    label: "{{ item.0.name }}: {{ item.1.name }}"
-
 - name: Create the extensions an application expects
   community.postgresql.postgresql_ext:
     login_unix_socket: /var/run/postgresql

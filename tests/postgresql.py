@@ -173,7 +173,9 @@ def test_role():
     assert extension["state"] == "present" and "version" not in extension and "cascade" not in extension
     assert extension["login_db"] == "{{ item.0.name }}" and "subelements('extensions'" in apps["Create the extensions an application expects"]["loop"]
     order = list(apps)
-    assert order.index("Validate the extensions") < order.index("Create the extensions an application expects")
+    assert order.index("Validate the extensions") < order.index("Create the group role that marks application logins"), \
+        "the declared extensions are validated before any role, database or extension is created"
+    assert order[:2] == ["Validate the application list and its passwords", "Validate the extensions"]
     assert order.index("Create the application databases") < order.index("Create the extensions an application expects")
     assert "postgresql_app_extensions_allowed" in str(apps["Validate the extensions"]["ansible.builtin.assert"]["that"])
     helper = apps["Create the helper roles an application expects"]["community.postgresql.postgresql_user"]
