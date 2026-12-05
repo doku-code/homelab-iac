@@ -364,7 +364,10 @@ that the trusted checks passed; it does not prove a hostile candidate harmless. 
    comes from main's `merge-gate-steps.py --unit-network` (`GATE_NETWORK`, never named by the candidate): it resolves
    the host with the lead's resolver (a name that does not resolve stops the integration), reads the global IPv6
    addresses from `/proc/net/if_inet6`, learns the public IPv4 from `1.1.1.1` (TXT `whoami.cloudflare`, class CH;
-   `MERGE_GATE_PUBLIC_IPV4` overrides; never printed or stamped), and writes the unit's own `resolv.conf` (the public resolvers `1.1.1.1` and
+   `MERGE_GATE_PUBLIC_IPV4` overrides; never printed or stamped by the lead's run, its errors included: a malformed
+   value is named, not quoted, and a refused unit property by its key only. The steps themselves can read it from
+   `<code>/net/props` or ask an outside service and print it into the unit's output, which lands in the lead's
+   local log only: the lead never copies a unit log into Git, Plane or a report without reading it first), and writes the unit's own `resolv.conf` (the public resolvers `1.1.1.1` and
    `9.9.9.9`) and `hosts` (the resolved addresses of `git.doku-lab.net`) into the read-only code copy, bound over
    `/etc/resolv.conf` and `/etc/hosts`; systemd-resolved's varlink sockets are inaccessible, so glibc's nss-resolve
    cannot ask the stub and falls back to that `resolv.conf`. This assumes the site lets the workstation query public

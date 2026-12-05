@@ -666,7 +666,7 @@ run_unit() {  # run_unit <mode> <label> <code-dir>: unit_rc, unit_out (this run'
     local prop
     while IFS= read -r prop; do
       [[ $prop =~ ^(InaccessiblePaths|IPAddressDeny|IPAddressAllow|RestrictAddressFamilies|BindReadOnlyPaths|Environment)=[A-Za-z0-9.:/_=\ -]+$ ]] \
-        || die "unexpected steps-unit property from the parser: $(clean <<<"$prop")"
+        || die "unexpected steps-unit property from the parser: ${prop%%[^A-Za-z]*} (only the leading letters of the line; its value is not shown: the address properties hold this host's and the site's addresses; $dir/net/props)"
       net_props+=(-p "$prop")
     done < "$dir/net/props"
     [[ " ${net_props[*]} " == *" IPAddressDeny="* && " ${net_props[*]} " == *" BindReadOnlyPaths=$dir/net/hosts:/etc/hosts "* ]] \

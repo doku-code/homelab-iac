@@ -2619,6 +2619,31 @@ def check_integration_regular_reads(tmp: Path):
             drop_worktrees(lead, env)
 
 
+def check_integration_public_ipv4_errors(tmp: Path):
+    """The site's public IPv4 is not printed on the error paths either: a malformed MERGE_GATE_PUBLIC_IPV4 is named, not
+    quoted, and a steps-unit property main's parser writes that the lead refuses is named by its key only."""
+    env, origin, lead = setup_integration(tmp, fake_gate_files("main"))
+    worker_branch(lead, env, "task/plain", {"feature-1.txt": "one\n"})
+    start = git(lead, env, "--git-dir", str(origin), "rev-parse", "main")
+    malformed = "198.51.100.777"
+    rc, out = integrate(lead, dict(env, MERGE_GATE_PUBLIC_IPV4=malformed), "task/plain")
+    assert rc != 0 and "MERGE_GATE_PUBLIC_IPV4 is not an IPv4 address" in out and malformed not in out, out
+    assert git(lead, env, "--git-dir", str(origin), "rev-parse", "main") == start
+    drop_worktrees(lead, env)
+    # A main parser whose IPAddressDeny line the lead refuses (a character outside the allowed set at its end).
+    marker = "f\"IPAddressDeny={' '.join(deny)}\","
+    parser = STEPS.read_text().replace(marker, marker[:-2] + ";\",")
+    assert parser != STEPS.read_text()
+    other = tmp / "other"
+    git(tmp, env, "clone", "-q", str(origin), str(other))
+    write_files(other, {"scripts/merge-gate-steps.py": parser})
+    commit_all(other, env, "toy: main's parser writes a property the lead refuses")
+    git(other, env, "push", "-q", "origin", "main")
+    rc, out = integrate(lead, env, "task/plain")
+    assert rc != 0 and "unexpected steps-unit property from the parser: IPAddressDeny (only the leading letters" in out, out
+    assert env["MERGE_GATE_PUBLIC_IPV4"] not in out and "2001:db8::99" not in out, out
+
+
 def check_gate_attribute_reads(tmp: Path):
     """merge-gate.sh's own plan reads the workflows as their blobs say, not from the checkout (ident) or through git
     archive (export-subst): the step runs the blob's text, and main's copy compares equal to the candidate's."""
@@ -2846,7 +2871,7 @@ def main():
     drop_root()
     check_real_workflows()
     check_role()
-    for check in (check_parser, check_tools, check_gate, check_integration, check_integration_bootstrap, check_integration_self_rewrite, check_integration_gate_account, check_integration_drivers, check_integration_attribute_reads, check_gate_attribute_reads, check_integration_binary_tripwires, check_integration_tripwires_diff_config, check_integration_git_env, check_integration_regular_reads, check_integration_worktree_config, check_integration_env_overrides, check_clean_nested_c1, check_integration_unicode_fingerprint,
+    for check in (check_parser, check_tools, check_gate, check_integration, check_integration_bootstrap, check_integration_self_rewrite, check_integration_gate_account, check_integration_drivers, check_integration_attribute_reads, check_gate_attribute_reads, check_integration_binary_tripwires, check_integration_tripwires_diff_config, check_integration_git_env, check_integration_regular_reads, check_integration_public_ipv4_errors, check_integration_worktree_config, check_integration_env_overrides, check_clean_nested_c1, check_integration_unicode_fingerprint,
                   check_weakened_gate, check_tool_verification, check_hook):
         with tempfile.TemporaryDirectory(prefix="merge-gate-test.") as tmp:
             check(Path(tmp))

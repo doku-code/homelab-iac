@@ -160,9 +160,13 @@ def _public_ipv4() -> str:
     import ipaddress
     import socket
     import struct
+    # The address is the site's: no error names it (ipaddress's own message would quote the value).
     given = os.environ.get("MERGE_GATE_PUBLIC_IPV4")
     if given:
-        return str(ipaddress.IPv4Address(given))
+        try:
+            return str(ipaddress.IPv4Address(given))
+        except ValueError:
+            raise PlanError("MERGE_GATE_PUBLIC_IPV4 is not an IPv4 address") from None
     ident = os.getpid() & 0xFFFF
     query = (struct.pack(">HHHHHH", ident, 0x0100, 1, 0, 0, 0) + b"\x06whoami\x0acloudflare\x00"
              + struct.pack(">HH", 16, 3))
@@ -181,7 +185,10 @@ def _public_ipv4() -> str:
     data = reply[at + 10:at + 10 + length]
     if rtype != 16 or not data:
         raise PlanError("cannot learn the site's public IPv4 (no TXT answer); set MERGE_GATE_PUBLIC_IPV4")
-    return str(ipaddress.IPv4Address(data[1:1 + data[0]].decode("ascii", "replace")))
+    try:
+        return str(ipaddress.IPv4Address(data[1:1 + data[0]].decode("ascii", "replace")))
+    except ValueError:
+        raise PlanError("the public resolver's whoami answer is not an IPv4 address; set MERGE_GATE_PUBLIC_IPV4") from None
 
 
 def unit_network(outdir: Path) -> tuple[list[str], list[str]]:
