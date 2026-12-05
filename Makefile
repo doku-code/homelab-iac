@@ -924,7 +924,7 @@ endef
 
 .PHONY: plane-sync-check plane-contract-check plane-sync-items plane-sync-plan plane-sync-apply plane-board plane-task-replay \
 	plane-broker plane-broker-install plane-trusted-ids plane-cycle plane-queue plane-views-checklist plane-views-plan \
-	plane-views-apply plane-pages plane-pages-plan plane-pages-apply plane-migrate-plan plane-migrate-apply
+	plane-views-apply plane-pages plane-pages-plan plane-pages-apply plane-migrate-plan plane-migrate-apply plane-export
 
 # Offline only: mapping, state table, determinism, the SDK adapter against a fake SDK, events, board drift, Make
 # guards; nothing contacted.
@@ -974,6 +974,13 @@ plane-sync-apply:
 # Board, broker and events use the fixed targets of scripts/plane-sync.py (no overrides).
 plane-board:
 	$(DOKU_SECRETS) run /plane -- $(PLANE_BOARD)
+
+# Read-only: every work item of our projects (fields, description, comments with author and date, relations) to
+# .local/plane-export/plane-export-<UTC>.md and .json, readable without Plane (TASK-087). Not a backup: Plane's
+# database and uploads are TASK-070's.
+plane-export:
+	$(DOKU_SECRETS) run /plane -- $(VENV)/bin/python scripts/plane-export.py --url $(PLANE_URL) --workspace $(PLANE_WORKSPACE) \
+	  --project $(PLANE_PROJECT)
 
 # Send the orchestration events queued while Plane was unreachable (each is compare-and-set, applied once).
 plane-task-replay:
