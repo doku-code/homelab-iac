@@ -189,24 +189,44 @@ to run as root (it is the lead's, and uses `sudo -n` itself), and it is one func
 rewriting the checkout it is read from (its own fast-forward, an editor) cannot change a running integration. **Nothing of
 the candidate runs as the lead**: no hook, no generator, no script; its workflows and `harness.yaml` are read as data
 by main's parser. What that rests on, for the git calls that handle the candidate's content as the lead (the worktree
-merge, the amend after a generated-docs patch, the fast-forward of the main checkout, and its diffs, `ls-tree`,
-`cat-file` and `show`):
+merge, the amend after a generated-docs patch, the fast-forward of the main checkout, and its diffs, `ls-tree` and
+`cat-file`):
+
+- **Reads.** Every file of a commit that decides something (the candidate's workflows and `harness.yaml`, the
+  Makefile's `install-hooks` target, the parser, the code copy's gate files, main's trusted files and
+  `.gitleaksignore`) is read as its blob says, with `git ls-tree -r -z` and `git cat-file blob`, which apply no
+  attribute; regular files only, a link or a submodule refuses. Never `git archive` and never a checkout: they take
+  `export-ignore`, `export-subst`, `ident`, `eol` and `working-tree-encoding` from the commit's own `.gitattributes`,
+  so a candidate could hide an added workflow from the check or show main's parser other text than the blob Forgejo
+  runs. `merge-gate.sh` derives its own plan (local runs) the same way, after the tree check on the commit. Every diff
+  whose output decides something reads files as text (`--text`, `--no-ext-diff`, `--no-textconv`): a `-diff` or
+  `binary` attribute cannot turn the `gitleaks:allow` and `MERGE_GATE_NO_LOOPBACK` tripwires into "Binary files
+  differ".
 
 - **Drivers.** Git runs a filter, textconv, external diff or merge driver that some config scope defines whenever a
   `.gitattributes` names it; on the workstation `/etc/gitconfig` defines git-lfs's filter for every repository.
   So (1) a merge result that adds a `.lfsconfig` anywhere, a `.gitattributes` that is not a regular file, or a
-  `.gitattributes` line (any depth) setting `filter`, `diff`, `merge`, `ident` or `export-subst` that main does not
-  have at the same path is refused outright, `--accept-gate-change` or not (the repository uses none of them; unsets
-  such as `-diff` pass); and (2) every driver configured in any scope the checkout sees (system, global, local,
+  `.gitattributes` line (any depth) that sets `filter`, `diff`, `merge`, `ident`, `export-subst` or `export-ignore`
+  and is not on main at the same path, exactly, is refused outright, `--accept-gate-change` or not (the repository
+  uses none of them). The line is matched raw, under `LC_ALL=C`, never split into words (git reads attributes right
+  after a quoted pattern's closing quote, `"*"filter=lfs`): a comment is git's (`#` after spaces, tabs and CRs only; a
+  vertical tab or a Unicode space before it makes it a pattern), the plain unsets (`-diff`, `!merge`, ... with no
+  value) are dropped, and any other mention of those names after the start, a blank, a quote or `[attr]` is refused,
+  a pattern that only looks like one included. (2) **Every** change of a `.gitattributes` (added, changed or removed,
+  any depth) is a gate change, its lines shown. (3) Every driver configured in any scope (system, global, local,
   worktree, includes, environment) is turned off for all of the script's git calls (exported `GIT_CONFIG_COUNT`
   entries: clean, smudge and process empty, required false, textconv and command empty, a merge driver replaced by
   `git merge-file`), with `GIT_LFS_SKIP_SMUDGE=1`, `GIT_ATTR_NOSYSTEM=1` and `core.attributesFile=/dev/null` as belt
-  and braces. The candidate's attributes still apply where they select nothing (text, eol, whitespace).
+  and braces. The scopes are read in the main checkout and again in the integration worktree, which is added
+  without a checkout so that configuration loading only there (an `includeIf` on its gitdir) is seen before its
+  first checkout: a driver first seen there is overridden too. The candidate's attributes still apply where they
+  select nothing (text, eol, whitespace).
 - **Hooks.** The checkout of main into the worktree, the fetch, the merge, the amend and the fast-forward run with
   `core.hooksPath=/dev/null`; only the final `git push` runs the lead's hooks directory (`.git/hooks`, where
   `install-hooks.sh` copies the pre-push hook, which requires the stamp; `reference-transaction`, if installed, fires
-  there too). The run is refused while any scope sets `core.hooksPath`, so no hooks directory a checkout could
-  change is ever used. No file of the candidate can reach `.git/hooks`.
+  there too). The run is refused while any scope sets `core.hooksPath`, in the main checkout or (checked again
+  before anything is checked out there) in the integration worktree, so no hooks directory a checkout could change
+  is ever used. No file of the candidate can reach `.git/hooks`.
 - **Steps.** The workflow steps and the generated-docs step run in the gate's units as `claude-gate`, never as the
   lead; the lead's process only reads their output.
 
@@ -228,7 +248,8 @@ that the trusted checks passed; it does not prove a hostile candidate harmless. 
    changed `on:` or `runs-on:` in any workflow** (each named, e.g. `validate.yml(runs-on)`), **a changed
    workflow-level `env:`, job-level `env:` or job `if:`** (no step digest covers them: `validate.yml(env)`,
    `validate.yml(job validate env)`, `validate.yml(job validate if)`; a job-level `MERGE_GATE_NO_LOOPBACK` or
-   `if: false` would make CI skip cases after the merge), a change of `.gitleaksignore` or `.gitleaks.toml`, an inline
+   `if: false` would make CI skip cases after the merge), any change of a `.gitattributes` at any depth (named as
+   `.gitattributes(<paths>)`, its changed lines shown), a change of `.gitleaksignore` or `.gitleaks.toml`, an inline
    `gitleaks:allow` the candidate adds (named per file and stamped as `gitleaks_allow=`), and
    `MERGE_GATE_NO_LOOPBACK` added in any file (stamped as `no_loopback_env=`; only the gate sets it, and
    `tests/merge-gate.py` limits which files may name it). **Both tripwires find only the literal name**: a name built
@@ -261,7 +282,9 @@ that the trusted checks passed; it does not prove a hostile candidate harmless. 
    `.gitleaksignore`; no file of the candidate configures the scanner and nothing of it runs; the result line is
    `CHECKS-PASS`), then the **steps** (`MERGE_GATE_MODE=steps`). A failed scan prints each finding as
    `fingerprint="<commit>:<file>:<rule>:<line>" file="…" rule="…" line=<n>` (from gitleaks' redacted JSON report, each
-   field a JSON string so a file name cannot start a line of its own; never the match or the secret), and the lead's run repeats them in its refusal. **A false positive in the same run**: the worker adds
+   field a JSON string so a file name cannot start a line of its own; never the match or the secret), and the lead's run repeats them in its refusal.
+   The strings are ASCII (`\u` escapes): the fingerprint to pass is the JSON string's **decoded** value (`café.txt`,
+   not `caf\u00e9.txt`), which is the line the worker adds, and exactly that is accepted. **A false positive in the same run**: the worker adds
    the fingerprint line to the candidate's `.gitleaksignore` in a later commit than the finding (CI's own scan reads that
    file after the merge), and the lead, having reviewed the finding, re-runs with `--accept-scan-exception <fingerprint>`
    (repeatable). It is refused unless the candidate's `.gitleaksignore` is main's with exactly the accepted lines added, besides
@@ -293,6 +316,8 @@ that the trusted checks passed; it does not prove a hostile candidate harmless. 
                    10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 fc00::/7 64:ff9b::/96 64:ff9b:1::/48
                    <this host's global IPv6 addresses>/128 <the site's public IPv4>/32"   (one line; explicit
                    prefixes: systemd 259 refuses the names localhost, link-local, multicast in a transient unit)
+                   (printed and logged with the last two kinds counted, never shown: "(+N of this host and the site,
+                   not shown)")
              -p "IPAddressAllow=<addresses of git.doku-lab.net>"          (nothing on loopback)
              -p "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK"
              -p BindReadOnlyPaths=<code>/net/resolv.conf:/etc/resolv.conf -p BindReadOnlyPaths=<code>/net/hosts:/etc/hosts
@@ -331,7 +356,7 @@ that the trusted checks passed; it does not prove a hostile candidate harmless. 
    comes from main's `merge-gate-steps.py --unit-network` (`GATE_NETWORK`, never named by the candidate): it resolves
    the host with the lead's resolver (a name that does not resolve stops the integration), reads the global IPv6
    addresses from `/proc/net/if_inet6`, learns the public IPv4 from `1.1.1.1` (TXT `whoami.cloudflare`, class CH;
-   `MERGE_GATE_PUBLIC_IPV4` overrides), and writes the unit's own `resolv.conf` (the public resolvers `1.1.1.1` and
+   `MERGE_GATE_PUBLIC_IPV4` overrides; never printed or stamped), and writes the unit's own `resolv.conf` (the public resolvers `1.1.1.1` and
    `9.9.9.9`) and `hosts` (the resolved addresses of `git.doku-lab.net`) into the read-only code copy, bound over
    `/etc/resolv.conf` and `/etc/hosts`; systemd-resolved's varlink sockets are inaccessible, so glibc's nss-resolve
    cannot ask the stub and falls back to that `resolv.conf`. This assumes the site lets the workstation query public
@@ -385,8 +410,10 @@ that the trusted checks passed; it does not prove a hostile candidate harmless. 
    stamp; the patch is committed into the merge and the candidate gated again.
 6. Only on CHECKS-PASS and PASS (lines naming that sha and tree; PASS also the base and `plan=lead`; both with
    `tools=verified`): the stamp `.local/merge-gate/<sha>.ok` (sha, tree, both summary lines, gate changes, changed,
-   moved and removed CI steps, the generated-docs diffstat), a fast-forward of `main`, and `git push origin main`
-   (with `--no-push` the push is left to the lead; the stamp still covers it).
+   moved and removed CI steps, the generated-docs diffstat, and one `env_override=<name>` line for every
+   `MERGE_GATE_*` and `LEAD_INTEGRATE_*` variable set for the run, which a NOTE at its start also names: the name
+   only, never the value), a fast-forward of `main`, and `git push origin main` (with `--no-push` the push is left to
+   the lead; the stamp still covers it).
 
 **The gate** (`scripts/merge-gate.sh <git-dir> <ref>`) checks out the exact commit with its full history in a fresh
 directory, prints its sha and tree, verifies its tools, and runs **every** `run:` step of `validate.yml` and then of
