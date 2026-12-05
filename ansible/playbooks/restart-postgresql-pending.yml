@@ -1,0 +1,107 @@
+---
+# Restarts the members of doku-pg whose PostgreSQL waits for a restart ("pending restart" in Patroni, e.g. after
+# archive_mode changed: TASK-070). Run only through `make postgresql-restart-pending POSTGRESQL_RESTART_APPROVED=yes`.
+# Standbys first, one at a time, each streaming again before the next; the primary last, restarted in place by Patroni
+# (no switchover): every application loses its connections for the seconds PostgreSQL takes to stop and start.
+# A member that is not pending is not touched. Same access as make postgresql-configure; no credential needed.
+- name: Restart the pending members of doku-pg
+  hosts: postgresql
+  become: true
+  gather_facts: false
+  serial: 1
+  any_errors_fatal: true
+  order: sorted
+  vars:
+    pg_patronictl: [patronictl, -c, /etc/patroni/config.yml]
+  pre_tasks:
+    - name: Require the approval
+      ansible.builtin.assert:
+        that: lookup('ansible.builtin.env', 'POSTGRESQL_RESTART_APPROVED') == 'yes'
+        fail_msg: Restarting PostgreSQL interrupts every application; approve with POSTGRESQL_RESTART_APPROVED=yes.
+      run_once: true
+  tasks:
+    - name: Read the cluster
+      ansible.builtin.uri:
+        url: "http://{{ ansible_host }}:8008/cluster"
+        return_content: true
+      register: pg_cluster
+      check_mode: false
+
+    - name: Describe this member
+      ansible.builtin.set_fact:
+        pg_member: "{{ pg_cluster.json.members | selectattr('name', 'equalto', inventory_hostname) | first }}"
+        pg_pending_standbys: >-
+          {{ pg_cluster.json.members | rejectattr('role', 'equalto', 'leader') | selectattr('pending_restart', 'defined')
+             | selectattr('pending_restart') | map(attribute='name') | list }}
+
+    # The primary goes last: while any standby is still pending, the primary's turn waits for a later pass.
+    - name: Leave the primary for last
+      ansible.builtin.set_fact:
+        pg_restart_now: >-
+          {{ (pg_member.pending_restart | default(false)) and
+             (pg_member.role != 'leader' or pg_pending_standbys | length == 0) }}
+
+    - name: Restart PostgreSQL on this member
+      ansible.builtin.command:
+        argv: "{{ pg_patronictl + ['restart', pg_cluster.json.scope | default('doku-pg'), inventory_hostname, '--pending', '--force'] }}"
+      become_user: postgres
+      when: pg_restart_now | bool
+
+    - name: Wait until this member runs again
+      ansible.builtin.uri:
+        url: "http://{{ ansible_host }}:8008/{{ 'primary' if pg_member.role == 'leader' else 'replica?lag=16MB' }}"
+        status_code: 200
+      register: pg_back
+      retries: 60
+      delay: 5
+      until: pg_back.status == 200
+      when: pg_restart_now | bool
+
+- name: Restart the primary if it was left for last
+  hosts: postgresql
+  become: true
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+    - name: Read the cluster again
+      ansible.builtin.uri:
+        url: "http://{{ ansible_host }}:8008/cluster"
+        return_content: true
+      register: pg_cluster
+      run_once: true
+
+    - name: Name the pending primary
+      ansible.builtin.set_fact:
+        pg_pending_leader: >-
+          {{ (pg_cluster.json.members | selectattr('role', 'equalto', 'leader') | selectattr('pending_restart', 'defined')
+              | selectattr('pending_restart') | map(attribute='name') | list + ['']) | first }}
+      run_once: true
+
+    - name: Restart PostgreSQL on the primary
+      ansible.builtin.command:
+        argv: [patronictl, -c, /etc/patroni/config.yml, restart, "{{ pg_cluster.json.scope | default('doku-pg') }}", "{{ inventory_hostname }}", --pending, --force]
+      become_user: postgres
+      when: inventory_hostname == pg_pending_leader
+
+    - name: Wait until the primary runs again
+      ansible.builtin.uri:
+        url: "http://{{ ansible_host }}:8008/primary"
+        status_code: 200
+      register: pg_back
+      retries: 60
+      delay: 5
+      until: pg_back.status == 200
+      when: inventory_hostname == pg_pending_leader
+
+    - name: Read what is still pending
+      ansible.builtin.uri:
+        url: "http://{{ ansible_host }}:8008/cluster"
+        return_content: true
+      register: pg_after
+      run_once: true
+
+    - name: Require that nothing is pending any more
+      ansible.builtin.assert:
+        that: pg_after.json.members | selectattr('pending_restart', 'defined') | selectattr('pending_restart') | list | length == 0
+        fail_msg: "Still pending: {{ pg_after.json.members | selectattr('pending_restart', 'defined') | selectattr('pending_restart') | map(attribute='name') | list }}"
+      run_once: true

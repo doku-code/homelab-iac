@@ -1,0 +1,177 @@
+---
+# pgBackRest on a member of doku-pg (TASK-070). Changes nothing of PostgreSQL itself: no restart, no pg_hba, no
+# replication or firewall rule (it only connects out, to Garage through the edge pair, on 443). The WAL-archiving
+# parameters are the Patroni role's (postgresql_wal_archive). Guide: docs/guides/postgresql-backups.md.
+- name: Require a member of the PostgreSQL platform on Debian 13
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.distribution == 'Debian'
+      - ansible_facts.distribution_major_version == '13'
+      - "'postgresql' in group_names"
+      - postgresql_wal_archive in ['off', 'pgbackrest', 'retiring']
+    fail_msg: The role pgbackrest configures the members of doku-pg (terraform/stacks/postgresql) only.
+
+- name: Require the backup credentials from the environment
+  ansible.builtin.assert:
+    that:
+      - pgbackrest_s3_key | length >= 16
+      - pgbackrest_s3_key_secret | length >= 32
+      - pgbackrest_cipher_pass | length >= 32
+      - pgbackrest_cipher_pass is not search("[\s\n]")
+    fail_msg: >-
+      Set DOKU_PG_BACKUP_ACCESS_KEY_ID, DOKU_PG_BACKUP_SECRET_ACCESS_KEY (make garage-buckets-apply writes them) and
+      PG_BACKUP_CIPHER_PASS (make postgresql-backup-secrets) in store path /postgresql.
+  no_log: true
+
+- name: Look for the PostgreSQL project's repository (the Patroni role adds it)
+  ansible.builtin.stat:
+    path: /etc/apt/sources.list.d/pgdg.sources
+  register: pgbackrest_pgdg
+
+- name: Refuse without that repository
+  ansible.builtin.assert:
+    that: pgbackrest_pgdg.stat.exists
+    fail_msg: /etc/apt/sources.list.d/pgdg.sources is missing; run make postgresql-configure first.
+
+- name: Install pgBackRest {{ pgbackrest_version }}
+  ansible.builtin.apt:
+    name: "pgbackrest={{ pgbackrest_version }}"
+    state: present
+    install_recommends: false
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Resolve Garage's S3 name without DNS
+  ansible.builtin.lineinfile:
+    path: /etc/hosts
+    regexp: '\s{{ pgbackrest_s3_endpoint | regex_escape }}$'
+    line: "{{ pgbackrest_s3_address }} {{ pgbackrest_s3_endpoint }}"
+
+- name: Create pgBackRest's directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: postgres
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: /etc/pgbackrest, owner: root, mode: "0750"}
+    - {path: /etc/pgbackrest/conf.d, owner: root, mode: "0750"}
+    - {path: /var/log/pgbackrest, owner: postgres, mode: "0750"}
+    - {path: /var/spool/pgbackrest, owner: postgres, mode: "0750"}
+    # Read by Alloy (user alloy) through the textfile collector: world-readable, writable by postgres only.
+    - {path: "{{ pgbackrest_metrics_directory }}", owner: postgres, mode: "0755"}
+
+- name: Write pgBackRest's configuration
+  ansible.builtin.template:
+    src: pgbackrest.conf.j2
+    dest: /etc/pgbackrest/pgbackrest.conf
+    owner: root
+    group: postgres
+    mode: "0640"
+
+- name: Write the repository's key and passphrase
+  ansible.builtin.template:
+    src: secrets.conf.j2
+    dest: /etc/pgbackrest/conf.d/secrets.conf
+    owner: root
+    group: postgres
+    mode: "0640"
+  no_log: true
+
+- name: Install the scheduled runs' script
+  ansible.builtin.copy:
+    src: pgbackrest-run.py
+    dest: /usr/local/sbin/pgbackrest-run
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Write the script's settings
+  ansible.builtin.template:
+    src: pgbackrest-run.default.j2
+    dest: /etc/default/pgbackrest-run
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install the backup and metrics units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - pgbackrest-backup@.service
+    - pgbackrest-backup.timer
+    - pgbackrest-metrics.service
+    - pgbackrest-metrics.timer
+  notify: Reload systemd
+
+- name: Apply the units before enabling them
+  ansible.builtin.meta: flush_handlers
+
+- name: Find the primary
+  ansible.builtin.uri:
+    url: "http://{{ ansible_host }}:8008/cluster"
+    return_content: true
+  register: pgbackrest_cluster
+  check_mode: false
+
+- name: Name the primary
+  ansible.builtin.set_fact:
+    pgbackrest_leader: >-
+      {{ (pgbackrest_cluster.json.members | selectattr('role', 'equalto', 'leader') | map(attribute='name') | list + [''])
+         | first }}
+
+- name: Require one running primary
+  ansible.builtin.assert:
+    that: pgbackrest_leader in groups['postgresql']
+    fail_msg: Patroni reports no leader; the stanza is created on the primary.
+
+# Creates the repository's stanza on the first run, checks it against this cluster on every later one (pgBackRest
+# refuses a stanza of another database system). Writes to the bucket only.
+- name: Create or check the stanza (on the primary)
+  ansible.builtin.command:
+    argv: [pgbackrest, "--stanza={{ pgbackrest_stanza }}", stanza-create]
+  become_user: postgres
+  register: pgbackrest_stanza_create
+  changed_when: "'already exists' not in (pgbackrest_stanza_create.stdout + pgbackrest_stanza_create.stderr)"
+  when: inventory_hostname == pgbackrest_leader
+
+- name: Read whether WAL archiving is in effect
+  ansible.builtin.command:
+    argv: [psql, -X, -At, -c, SHOW archive_mode]
+  become_user: postgres
+  register: pgbackrest_archive_mode
+  changed_when: false
+  check_mode: false
+  when: inventory_hostname == pgbackrest_leader
+
+# Proves the whole path once archiving runs: a WAL switch on the primary, the segment pushed, found in the bucket.
+- name: Check archiving end to end (on the primary, after the restart)
+  ansible.builtin.command:
+    argv: [pgbackrest, "--stanza={{ pgbackrest_stanza }}", check]
+  become_user: postgres
+  changed_when: false
+  when:
+    - inventory_hostname == pgbackrest_leader
+    - postgresql_wal_archive == 'pgbackrest'
+    - pgbackrest_archive_mode.stdout == 'on'
+
+- name: Report the metrics on every member
+  ansible.builtin.systemd_service:
+    name: pgbackrest-metrics.timer
+    enabled: true
+    state: started
+  ignore_errors: "{{ ansible_check_mode }}" # the unit file does not exist yet in a first check run
+
+# Scheduled only while WAL is archived: a backup without its WAL cannot be restored. Before the restart archive_mode is
+# still off: the timer then fails loudly (PostgreSQLBackupFailed), which is what the guide's order avoids.
+- name: Schedule the daily backup
+  ansible.builtin.systemd_service:
+    name: pgbackrest-backup.timer
+    enabled: "{{ postgresql_wal_archive == 'pgbackrest' }}"
+    state: "{{ 'started' if postgresql_wal_archive == 'pgbackrest' else 'stopped' }}"
+  ignore_errors: "{{ ansible_check_mode }}"

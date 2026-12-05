@@ -1,0 +1,414 @@
+#!/usr/bin/env python3
+"""Offline tests of the PostgreSQL native backups (TASK-070): the WAL-archiving switch in the Patroni settings, the
+role pgbackrest (templates, secrets, what it never touches), its scheduled-run script against fake commands, the
+alerts and the textfile collector that feeds them, the restore drill's guards, the Garage bucket and the Make gates.
+
+No infrastructure, no network, no loopback listener, no helm: templates render with ansible-playbook on localhost,
+the script runs in this process with its commands replaced, Make runs with an empty environment.
+"""
+import datetime
+import importlib.util
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import tomllib
+from contextlib import redirect_stdout
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+PATRONI = ROOT / "ansible/roles/patroni_postgresql"
+ROLE = ROOT / "ansible/roles/pgbackrest"
+ALLOY = ROOT / "ansible/roles/alloy_agent"
+MEMBERS = {"pg-01": "192.168.0.61", "pg-02": "192.168.0.62", "pg-03": "192.168.0.63"}
+SYNTHETIC = {"PG_SUPERUSER_PASSWORD": "s" * 40, "PG_REPLICATION_PASSWORD": "r" * 40, "PG_REWIND_PASSWORD": "w" * 40,
+             "PG_RESTAPI_PASSWORD": "a" * 40, "DOKU_PG_BACKUP_ACCESS_KEY_ID": "GKsynthetic0000000000000000",
+             "DOKU_PG_BACKUP_SECRET_ACCESS_KEY": "synthetic-secret-" + "k" * 40, "PG_BACKUP_CIPHER_PASS": "synthetic-pass-" + "p" * 40}
+
+
+def load_yaml(path):
+    return yaml.safe_load((ROOT / path).read_text())
+
+
+def render(role_dir, template, extra=None, host="pg-02", groups=None):
+    """One template of a role, rendered by ansible-playbook on localhost with the role's defaults at group "all"."""
+    with tempfile.TemporaryDirectory() as directory:
+        base = Path(directory)
+        defaults = yaml.safe_load((role_dir / "defaults/main.yml").read_text())
+        children = groups or {"postgresql": {"vars": {"patroni_virtual_ip": "192.168.0.60", "ansible_connection": "local"},
+                                             "hosts": {name: {"ansible_host": ip} for name, ip in MEMBERS.items()}}}
+        (base / "inventory.json").write_text(json.dumps({"all": {"vars": {**defaults, "role_path": str(role_dir)}, "children": children}}))
+        (base / "render.yml").write_text(yaml.safe_dump([{"hosts": host, "gather_facts": False, "tasks": [
+            {"ansible.builtin.template": {"src": str(role_dir / "templates" / template), "dest": str(base / "out")}}]}]))
+        facts = {"ansible_facts": {"memtotal_mb": 3916}, **(extra or {})}
+        result = subprocess.run([str(ROOT / ".venv/bin/ansible-playbook"), "-i", str(base / "inventory.json"), "-e", json.dumps(facts),
+                                 str(base / "render.yml")], capture_output=True, text=True,
+                                env={**os.environ, "ANSIBLE_NOCOLOR": "1", **SYNTHETIC})
+        assert result.returncode == 0, result.stdout + result.stderr
+        return (base / "out").read_text()
+
+
+def tasks_of(path):
+    return {t["name"]: t for t in yaml.safe_load((ROOT / path).read_text())}
+
+
+def test_archive_switch():
+    """The switch adds exactly the archive parameters to the cluster-wide settings, and the way back archives nothing."""
+    switch = load_yaml("ansible/vars/postgresql-backup.yml")["postgresql_wal_archive"]
+    assert switch in ("off", "pgbackrest", "retiring"), switch
+    params = {}
+    for value in ("off", "pgbackrest", "retiring"):
+        dcs = yaml.safe_load(render(PATRONI, "dcs.yml.j2", {"postgresql_wal_archive": value}))
+        params[value] = dcs["postgresql"]["parameters"]
+        bootstrap = yaml.safe_load(render(PATRONI, "patroni.yml.j2", {"postgresql_wal_archive": value}))["bootstrap"]["dcs"]
+        assert bootstrap == dcs, f"{value}: the bootstrap settings and the applied ones agree"
+        # Nothing else changes: replication, synchronous mode and every other parameter stay as they are.
+        assert {k: v for k, v in dcs.items() if k != "postgresql"} == {k: v for k, v in load_yaml(
+            "ansible/roles/patroni_postgresql/defaults/main.yml")["patroni_dcs"].items() if k != "postgresql"}
+    assert not {k for k in params["off"] if k.startswith("archive_")}
+    archive = {k: v for k, v in params["pgbackrest"].items() if k.startswith("archive_")}
+    assert archive == {"archive_mode": "on", "archive_command": "pgbackrest --stanza=doku-pg archive-push %p", "archive_timeout": 900}, archive
+    assert {k: v for k, v in params["retiring"].items() if k.startswith("archive_")} == {"archive_mode": "off", "archive_command": "/bin/true"}
+    base = {k: v for k, v in params["off"].items()}
+    assert {k: v for k, v in params["pgbackrest"].items() if not k.startswith("archive_")} == base
+    # The stanza in archive_command is the role's.
+    assert load_yaml("ansible/roles/pgbackrest/defaults/main.yml")["pgbackrest_stanza"] == load_yaml(
+        "ansible/roles/patroni_postgresql/defaults/main.yml")["patroni_scope"]
+
+    # The Patroni role refuses "pgbackrest" before pgBackRest is configured, and checks before it writes the settings.
+    names = [t["name"] for t in yaml.safe_load((PATRONI / "tasks/main.yml").read_text())]
+    guard = names.index("Refuse WAL archiving before pgBackRest is configured on this member")
+    assert names.index("Check the WAL-archiving switch") < guard < names.index("Write the cluster-wide Patroni settings")
+    looked = tasks_of("ansible/roles/patroni_postgresql/tasks/main.yml")["Look for pgBackRest and its configuration"]["loop"]
+    assert looked == ["/usr/bin/pgbackrest", "/etc/pgbackrest/pgbackrest.conf", "/etc/pgbackrest/conf.d/secrets.conf"]
+    # Every play that applies the Patroni role reads the switch; one that did not would drop the archive parameters.
+    for playbook in ("configure-postgresql.yml", "upgrade-postgresql.yml"):
+        for play in load_yaml(f"ansible/playbooks/{playbook}"):
+            roles = [r if isinstance(r, str) else r["role"] for r in play.get("roles", [])]
+            if "patroni_postgresql" in roles:
+                assert "../vars/postgresql-backup.yml" in play["vars_files"], f"{playbook}: {play['name']}"
+
+
+def test_role():
+    defaults = load_yaml("ansible/roles/pgbackrest/defaults/main.yml")
+    assert re.fullmatch(r"\d+\.\d+\.\d+-\d+\.pgdg13\+\d+", defaults["pgbackrest_version"]), "pinned, from trixie-pgdg"
+    patroni = load_yaml("ansible/roles/patroni_postgresql/defaults/main.yml")
+    assert defaults["pgbackrest_pg_path"] == f"/var/lib/postgresql/{patroni['patroni_postgresql_version']}/{patroni['patroni_scope']}"
+    conf = render(ROLE, "pgbackrest.conf.j2")
+    settings = dict(line.split("=", 1) for line in conf.splitlines() if "=" in line and not line.startswith("#"))
+    expected = {"repo1-type": "s3", "repo1-s3-endpoint": "s3.doku-lab.net", "repo1-s3-bucket": "doku-pg-backup",
+                "repo1-s3-region": "garage", "repo1-s3-uri-style": "path", "repo1-storage-verify-tls": "y",
+                "repo1-cipher-type": "aes-256-cbc", "repo1-retention-full": "2", "backup-standby": "n",
+                "archive-async": "y", "pg1-path": "/var/lib/postgresql/18/doku-pg", "process-max": "1", "start-fast": "n"}
+    assert {k: settings.get(k) for k in expected} == expected, settings
+    assert "[doku-pg]" in conf
+    for secret in ("DOKU_PG_BACKUP_SECRET_ACCESS_KEY", "PG_BACKUP_CIPHER_PASS", "DOKU_PG_BACKUP_ACCESS_KEY_ID"):
+        assert SYNTHETIC[secret] not in conf, "no secret in pgbackrest.conf"
+    secrets_conf = render(ROLE, "secrets.conf.j2")
+    assert {line.split("=", 1)[0] for line in secrets_conf.splitlines() if "=" in line} == {"repo1-s3-key", "repo1-s3-key-secret", "repo1-cipher-pass"}
+    assert f"repo1-cipher-pass={SYNTHETIC['PG_BACKUP_CIPHER_PASS']}" in secrets_conf
+
+    tasks = tasks_of("ansible/roles/pgbackrest/tasks/main.yml")
+    assert tasks["Require the backup credentials from the environment"]["no_log"] is True
+    written = tasks["Write the repository's key and passphrase"]
+    assert written["no_log"] is True and written["ansible.builtin.template"]["mode"] == "0640" and written["ansible.builtin.template"]["group"] == "postgres"
+    assert tasks["Install pgBackRest {{ pgbackrest_version }}"]["ansible.builtin.apt"]["name"] == "pgbackrest={{ pgbackrest_version }}"
+    # Never touches PostgreSQL itself: no service of the cluster, no pg_hba, no firewall, no Patroni settings.
+    text = "\n".join(line for line in (ROLE / "tasks/main.yml").read_text().splitlines() if not line.lstrip().startswith("#"))
+    for forbidden in ("patroni.service", "name: patroni", "postgresql@", "nftables", "pg_hba", "edit-config", "reloaded", "restarted",
+                      "patronictl", "pg_ctl"):
+        assert forbidden not in text, forbidden
+    services = [t for t in tasks.values() if "ansible.builtin.systemd_service" in t]
+    assert {t["ansible.builtin.systemd_service"]["name"] for t in services} == {"pgbackrest-metrics.timer", "pgbackrest-backup.timer"}
+    scheduled = tasks["Schedule the daily backup"]["ansible.builtin.systemd_service"]
+    assert scheduled["enabled"] == "{{ postgresql_wal_archive == 'pgbackrest' }}", "no backups without archived WAL"
+    # Writes to the bucket happen on the primary only; the end-to-end check only once archiving is in effect.
+    assert tasks["Create or check the stanza (on the primary)"]["when"] == "inventory_hostname == pgbackrest_leader"
+    assert "pgbackrest_archive_mode.stdout == 'on'" in tasks["Check archiving end to end (on the primary, after the restart)"]["when"]
+    # Garage's name resolves without DNS to the edge pair, which answers for s3 to the LAN.
+    dns = {r["domain"]: r["answer"] for r in load_yaml("ansible/vars/dns.yml")["dns_rewrites"]} if "dns_rewrites" in load_yaml("ansible/vars/dns.yml") else None
+    answers = re.findall(r"\{domain: s3\.doku-lab\.net, answer: ([0-9.]+)\}", (ROOT / "ansible/vars/dns.yml").read_text())
+    assert answers == [defaults["pgbackrest_s3_address"]], (answers, dns)
+    site = next(s for s in load_yaml("ansible/vars/edge.yml")["edge_sites"] if s["name"] == "s3")
+    assert site["lan_only"] is True and "192.168.0.13:30188" in site["backend"]
+
+    units = {name: render(ROLE, f"{name}.j2") for name in ("pgbackrest-backup@.service", "pgbackrest-backup.timer",
+                                                           "pgbackrest-metrics.service", "pgbackrest-metrics.timer")}
+    for name in ("pgbackrest-backup@.service", "pgbackrest-metrics.service"):
+        assert "User=postgres" in units[name] and "EnvironmentFile=/etc/default/pgbackrest-run" in units[name]
+    assert "IOSchedulingClass=idle" in units["pgbackrest-backup@.service"] and "backup %i" in units["pgbackrest-backup@.service"]
+    assert "Unit=pgbackrest-backup@auto.service" in units["pgbackrest-backup.timer"]
+    assert "OnCalendar=*-*-* 04:15:00" in units["pgbackrest-backup.timer"], "after the PBS jobs of 01:30 and 03:00"
+    jobs = load_yaml("services/pbs/backup-jobs.yaml")["jobs"]
+    assert all(job["schedule"] < "04:15" for job in jobs if job["schedule"][0].isdigit())
+    default = render(ROLE, "pgbackrest-run.default.j2", host="pg-03")
+    assert "PATRONI_API=http://192.168.0.63:8008" in default and "STANZA=doku-pg" in default
+
+
+def script():
+    spec = importlib.util.spec_from_file_location("pgbackrest_run", ROLE / "files/pgbackrest-run.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class FakeCommands:
+    """psql and pgbackrest as the script calls them, recording every command."""
+
+    def __init__(self, archive_mode="on", backup_rc=0, recovery="f", info=None, marker_exists=True):
+        self.calls, self.archive_mode, self.backup_rc, self.recovery = [], archive_mode, backup_rc, recovery
+        self.info, self.marker_exists = info, marker_exists
+
+    def __call__(self, argv, check=True):
+        self.calls.append(argv)
+        out, rc = "", 0
+        if argv[0] == "psql":
+            sql = argv[-1]
+            if sql == "SHOW archive_mode":
+                out = self.archive_mode
+            elif sql.startswith("SELECT 1 FROM pg_database"):
+                out = "1" if self.marker_exists else ""
+            elif sql.startswith("INSERT INTO marker"):
+                out = "42\nINSERT 0 1"
+            elif sql == "SELECT pg_is_in_recovery()":
+                out = self.recovery
+            elif "pg_stat_archiver" in sql:
+                out = "1765000000|1764990000|3"
+        elif argv[0] == "pgbackrest" and argv[-1] == "backup":
+            rc = self.backup_rc
+        elif argv[0] == "pgbackrest" and argv[-1] == "info":
+            rc, out = (0, json.dumps(self.info)) if self.info is not None else (1, "")
+        result = subprocess.CompletedProcess(argv, rc, out, "ERROR: [039]: synthetic" if rc else "")
+        if check and rc:
+            raise run_module.Failure("synthetic failure")
+        return result
+
+
+class Answer:
+    def __init__(self, status):
+        self.status = status
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+
+run_module = script()
+INFO = [{"name": "doku-pg", "status": {"code": 0, "message": "ok"}, "backup": [
+    {"label": "20261206-041500F", "type": "full", "timestamp": {"start": 1765000000, "stop": 1765000600},
+     "info": {"size": 2_000_000_000, "repository": {"size": 400_000_000, "delta": 400_000_000}}},
+    {"label": "20261207-041500F_20261207-041500D", "type": "diff", "timestamp": {"start": 1765086900, "stop": 1765087000},
+     "info": {"size": 2_100_000_000, "repository": {"size": 410_000_000, "delta": 30_000_000}}},
+    {"label": "20261208-041500F_20261208-041500D", "type": "diff", "error": True, "timestamp": {"start": 1765173300, "stop": 1765173400},
+     "info": {"size": 2_100_000_000, "repository": {"size": 410_000_000, "delta": 30_000_000}}}]}]
+
+
+def test_script():
+    config = run_module.settings({"PATRONI_API": "http://192.168.0.61:8008", "METRICS_DIRECTORY": "/nonexistent"})
+    sunday, monday = datetime.date(2026, 12, 6), datetime.date(2026, 12, 7)
+    primary = lambda url, timeout: Answer(200)  # noqa: E731
+
+    # Not the primary: nothing runs, the timer's run succeeds.
+    def standby(url, timeout):
+        raise run_module.urllib.error.HTTPError(url, 503, "standby", {}, None)
+    fake = FakeCommands()
+    out = io.StringIO()
+    with redirect_stdout(out):
+        assert run_module.backup("auto", config, runner=fake, opener=standby, today=sunday) == 0
+    assert not fake.calls and "not the primary" in out.getvalue()
+
+    # The primary: archiving checked, the marker written, then the backup of the day's type.
+    for today, kind in ((sunday, "full"), (monday, "diff")):
+        fake = FakeCommands(marker_exists=False)
+        with redirect_stdout(io.StringIO()) as out:
+            assert run_module.backup("auto", config, runner=fake, opener=primary, today=today) == 0
+        sql = [c[-1] for c in fake.calls if c[0] == "psql"]
+        assert sql[0] == "SHOW archive_mode" and "CREATE DATABASE backup_marker" in sql and "REVOKE ALL ON DATABASE backup_marker FROM PUBLIC" in sql
+        assert fake.calls[-1] == ["pgbackrest", "--stanza=doku-pg", f"--type={kind}", "backup"]
+        assert re.search(r"pgbackrest-run: backup succeeded \(type %s, marker 42, \d+ s\)" % kind, out.getvalue())
+    assert run_module.backup_type("full", monday, 7) == "full"
+
+    # Without archiving there is no backup: a failure before anything is written.
+    fake = FakeCommands(archive_mode="off")
+    try:
+        run_module.backup("auto", config, runner=fake, opener=primary, today=monday)
+        raise AssertionError("archive_mode off must fail")
+    except run_module.Failure as error:
+        assert "archive_mode is not on" in str(error)
+    assert not [c for c in fake.calls if c[0] == "pgbackrest" or "INSERT" in c[-1]]
+
+    # Patroni's API silent: a failure, never a guess.
+    def silent(url, timeout):
+        raise run_module.urllib.error.URLError("refused")
+    try:
+        run_module.backup("auto", config, runner=FakeCommands(), opener=silent)
+        raise AssertionError("no answer must fail")
+    except run_module.Failure as error:
+        assert "did not answer" in str(error)
+
+    # main(): a failed backup prints the line the log alert matches, and still writes the metrics.
+    with tempfile.TemporaryDirectory() as directory:
+        saved = (run_module.settings, run_module.backup, run_module.run)
+        run_module.settings = lambda env=os.environ: {**config, "metrics_directory": directory}
+        run_module.run = FakeCommands(info=INFO)
+        try:
+            for raised in (run_module.Failure("pgbackrest backup --type=diff exited 39: ERROR"), KeyError("boom")):
+                def failing(*_args, raised=raised, **_kwargs):
+                    raise raised
+                run_module.backup = failing
+                with redirect_stdout(io.StringIO()) as out:
+                    assert run_module.main(["backup", "auto"]) == 1
+                line = out.getvalue().splitlines()[0]
+                assert line.startswith("pgbackrest-run: backup FAILED: "), line
+                assert re.search(log_alert_pattern(), line), line
+            prom = (Path(directory) / "pgbackrest.prom").read_text()
+            assert "pgbackrest_info_success 1" in prom
+            assert oct((Path(directory) / "pgbackrest.prom").stat().st_mode & 0o777) == "0o644"
+            assert not list(Path(directory).glob(".pgbackrest-*")), "written atomically, no temporary file left"
+            with redirect_stdout(io.StringIO()):
+                assert run_module.main(["nonsense"]) == 2
+        finally:
+            run_module.settings, run_module.backup, run_module.run = saved
+
+    # Metrics: the newest good backup of each type; a backup with errors does not count.
+    text = run_module.render_metrics(INFO, (1765000000, 1764990000, 3), 1765090000)
+    assert 'pgbackrest_backup_last_completed_timestamp_seconds{stanza="doku-pg",type="diff"} 1765087000' in text
+    assert 'pgbackrest_backup_last_completed_timestamp_seconds{stanza="doku-pg",type="full"} 1765000600' in text
+    assert 'pgbackrest_backup_count{stanza="doku-pg"} 2' in text and 'pgbackrest_stanza_status_code{stanza="doku-pg"} 0' in text
+    assert "pgbackrest_archive_last_archived_timestamp_seconds 1765000000" in text and "pgbackrest_archive_failed_count 3" in text
+    # A standby reports the repository but no archiver; an unreadable repository is info_success 0.
+    standby_text = run_module.render_metrics(None, None, 1765090000)
+    assert "pgbackrest_info_success 0" in standby_text and "pgbackrest_archive_" not in standby_text
+    assert run_module.read_archiver(FakeCommands(recovery="t")) is None
+    assert run_module.read_archiver(FakeCommands()) == (1765000000, 1764990000, 3)
+    for line in text.splitlines():
+        assert line.startswith("#") or re.fullmatch(r'[a-z_]+(\{[a-z_]+="[^"]*"(,[a-z_]+="[^"]*")*\})? -?\d+', line), line
+    return text
+
+
+def log_alert_pattern():
+    rules = {r["alert"]: r for g in load_yaml("services/observability/log-alerts.yml")["groups"] for r in g["rules"]}
+    expr = rules["PostgreSQLBackupFailed"]["expr"]
+    assert '{job="journal"}' in expr and "count_over_time" in expr
+    return re.search(r'\|~ "([^"]+)"', expr).group(1).replace("\\\\", "\\")
+
+
+def test_alerts(metrics_text):
+    rules = {r["alert"]: r for g in load_yaml("services/observability/alerts.yml")["groups"] if g["name"] == "postgresql-backups" for r in g["rules"]}
+    assert set(rules) == {"PostgreSQLBackupTooOld", "PostgreSQLBackupNeverCompleted", "PostgreSQLBackupRepositoryUnreadable",
+                          "PostgreSQLWALArchiveFailing", "PostgreSQLWALArchiveStale", "PostgreSQLBackupUnobserved"}, sorted(rules)
+    produced = set(re.findall(r"^(pgbackrest_[a-z_]+)", metrics_text, re.M))
+    for name, rule in rules.items():
+        assert rule["for"] and rule["labels"]["severity"] in ("warning", "critical") and rule["annotations"]["summary"]
+        used = set(re.findall(r"\bpgbackrest_[a-z_]+", rule["expr"]))
+        assert used and used <= produced, f"{name}: {sorted(used - produced)} is never written"
+        assert 'job="node"' in rule["expr"], f"{name}: the textfile collector's series carry job node"
+        # Every member reports; the rules take the newest over all of them, so a failover changes nothing.
+        assert "max(" in rule["expr"] or "absent(" in rule["expr"], name
+    assert "> 129600" in rules["PostgreSQLBackupTooOld"]["expr"], "36 hours for a daily backup"
+    assert rules["PostgreSQLWALArchiveFailing"]["labels"]["severity"] == "critical"
+    pattern = log_alert_pattern()
+    for line in ("pgbackrest-run: backup FAILED: archive_mode is not on",
+                 "pgbackrest-backup@auto.service: Failed with result 'timeout'."):
+        assert re.search(pattern, line), line
+    for line in ("pgbackrest-run: backup succeeded (type full, marker 42, 300 s)", "pgbackrest-run: not the primary; the primary takes the backup",
+                 "pgbackrest-metrics.service: Deactivated successfully."):
+        assert not re.search(pattern, line), line
+
+    # The textfile collector reads the role's directory on the PostgreSQL members only.
+    groups = {"postgresql": {"vars": {"ansible_connection": "local"}, "hosts": {"pg-01": {"ansible_host": "192.168.0.61"}}},
+              "storage": {"vars": {"ansible_connection": "local"}, "hosts": {"storage-01": {"ansible_host": "192.168.0.50"}}}}
+    member = render(ALLOY, "config.alloy.j2", host="pg-01", groups=groups)
+    other = render(ALLOY, "config.alloy.j2", host="storage-01", groups=groups)
+    directory = load_yaml("ansible/roles/pgbackrest/defaults/main.yml")["pgbackrest_metrics_directory"]
+    assert f'textfile {{\n    directory = "{directory}"\n  }}' in member and '"textfile"' in member
+    assert "textfile" not in other
+
+
+def test_drill():
+    plays = load_yaml("ansible/playbooks/restore-drill-postgresql.yml")
+    read, restore = plays
+    assert read["hosts"] == "postgresql" and restore["hosts"] == "disposable"
+    # On the cluster: reads only. pgbackrest info and a read-only transaction, nothing else is run there.
+    commands = [t["ansible.builtin.command"]["argv"] for t in read["tasks"] if "ansible.builtin.command" in t]
+    assert [c[0] for c in commands] == ["pgbackrest", "psql"] and commands[0][-1] == "info"
+    assert commands[1][-1].lstrip().startswith("BEGIN READ ONLY;") and "COMMIT;" in commands[1][-1]
+    assert not any(k in t for t in read["tasks"] for k in ("ansible.builtin.copy", "ansible.builtin.template", "ansible.builtin.file", "ansible.builtin.apt"))
+    # On the disposable VM only: one of the four slots, the read-only key, archiving off, cleaned up in any case.
+    guard = restore["pre_tasks"][0]["ansible.builtin.assert"]["that"]
+    assert "inventory_hostname is match('^lab-disp-0[1-4]$')" in guard and "groups['disposable'] | length == 1" in guard
+    assert "DOKU_PG_BACKUP_READ_ACCESS_KEY_ID" in restore["vars"]["drill_s3_key"]
+    assert restore["pre_tasks"][1]["no_log"] is True
+    block = next(t for t in restore["tasks"] if "block" in t)
+    steps = {t["name"]: t for t in block["block"]}
+    secrets_task = steps["Write the read-only key and the passphrase"]
+    assert secrets_task["no_log"] is True and secrets_task["vars"]["pgbackrest_s3_key"] == "{{ drill_s3_key }}"
+    assert "--archive-mode=off" in steps["Restore the backup"]["ansible.builtin.command"]["argv"]
+    start = " ".join(steps["Start the restored copy on a local socket only"]["ansible.builtin.command"]["argv"])
+    assert "listen_addresses=''" in start and "archive_mode=off" in start
+    assert "drill_marker.stdout == drill_expected.marker" in steps["Prove the restore"]["ansible.builtin.assert"]["that"]
+    cleanup = {t["name"]: t for t in block["always"]}
+    removed = cleanup["Remove the restored data, the key and the passphrase from the VM"]["loop"]
+    assert "/etc/pgbackrest/conf.d/secrets.conf" in removed and "{{ pgbackrest_pg_path }}" in removed
+    # The marker the drill compares is the one the scheduled backup writes, in the database the drill reads.
+    source = (ROLE / "files/pgbackrest-run.py").read_text()
+    assert 'MARKER_DATABASE = "backup_marker"' in source and "-d\n          - backup_marker" in (ROOT / "ansible/playbooks/restore-drill-postgresql.yml").read_text()
+
+
+def test_keys_and_gates():
+    buckets = load_yaml("services/garage/buckets.yaml")
+    assert buckets["buckets"]["doku-pg-backup"]["grants"] == {"doku-pg-backup": ["read", "write"], "doku-pg-backup-read": ["read"]}
+    defaults = (ROLE / "defaults/main.yml").read_text()
+    # The keys' secrets land in /postgresql under the names the role and the drill read.
+    assert buckets["keys"]["doku-pg-backup"]["store"] == buckets["keys"]["doku-pg-backup-read"]["store"] == "/postgresql"
+    assert "'DOKU_PG_BACKUP_ACCESS_KEY_ID'" in defaults and "'DOKU_PG_BACKUP_SECRET_ACCESS_KEY'" in defaults
+    assert load_yaml("ansible/roles/pgbackrest/defaults/main.yml")["pgbackrest_s3_bucket"] == "doku-pg-backup"
+    # Key custody: /postgresql is a bootstrap path of the recovery bundle, so neither Phase (whose database is in
+    # these backups), nor Garage, nor PBS holds the only copy of the passphrase or the read key.
+    recovery = tomllib.loads((ROOT / "doku-secrets.toml").read_text())["recovery"]
+    assert "/postgresql" in recovery["bootstrap_paths"]
+
+    env = {"PATH": "/usr/bin:/bin", "HOME": "/nonexistent"}
+    for target, variable in (("postgresql-backup-secrets", "POSTGRESQL_BACKUP_SECRETS_APPROVED"),
+                             ("postgresql-backup-configure", "POSTGRESQL_BACKUP_CONFIGURE_APPROVED"),
+                             ("postgresql-restart-pending", "POSTGRESQL_RESTART_APPROVED"),
+                             ("postgresql-backup-now", "POSTGRESQL_BACKUP_NOW_APPROVED"),
+                             ("postgresql-restore-drill", "POSTGRESQL_RESTORE_DRILL_APPROVED")):
+        result = subprocess.run(["make", "--no-print-directory", target], cwd=ROOT, capture_output=True, text=True, env=env)
+        assert result.returncode != 0 and variable in result.stderr, (target, result.stderr)
+    for extra, message in ((["DISPOSABLE_NAME=pg-01"], "lab-disp-01..04"),
+                           (["DISPOSABLE_NAME=lab-disp-02", "POSTGRESQL_RESTORE_TARGET=yesterday"], "a time like"),
+                           (["DISPOSABLE_NAME=lab-disp-09"], "lab-disp-01..04")):
+        result = subprocess.run(["make", "--no-print-directory", "postgresql-restore-drill", "POSTGRESQL_RESTORE_DRILL_APPROVED=yes", *extra],
+                                cwd=ROOT, capture_output=True, text=True, env=env)
+        assert result.returncode != 0 and message in result.stderr, (extra, result.stderr)
+    result = subprocess.run(["make", "--no-print-directory", "postgresql-backup-configure", "POSTGRESQL_BACKUP_CONFIGURE_APPROVED=yes"],
+                            cwd=ROOT, capture_output=True, text=True, env=env)
+    assert result.returncode != 0 and "DOKU_PG_BACKUP_ACCESS_KEY_ID" in result.stderr, result.stderr
+    result = subprocess.run(["make", "--no-print-directory", "postgresql-backup-now", "POSTGRESQL_BACKUP_NOW_APPROVED=yes",
+                             "POSTGRESQL_BACKUP_TYPE=incr"], cwd=ROOT, capture_output=True, text=True, env=env)
+    assert result.returncode != 0 and "full or diff" in result.stderr
+
+
+def main():
+    test_archive_switch()
+    test_role()
+    metrics_text = test_script()
+    test_alerts(metrics_text)
+    test_drill()
+    test_keys_and_gates()
+    print("PASS: WAL-archiving switch (off, pgbackrest, retiring) in the Patroni settings with its guard; pgBackRest role "
+          "(encrypted S3 repository in Garage, secrets apart and unlogged, nothing of PostgreSQL restarted or opened); "
+          "scheduled runs on the primary only with a marker; alerts on metrics the script writes and on its failure line; "
+          "the drill reads only on the cluster and cleans up the disposable VM; keys in a bootstrap path; Make gates")
+
+
+if __name__ == "__main__":
+    main()

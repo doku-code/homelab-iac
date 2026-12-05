@@ -1,0 +1,5 @@
+# Managed by Ansible (role pgbackrest): settings of /usr/local/sbin/pgbackrest-run on {{ inventory_hostname }}.
+PATRONI_API=http://{{ ansible_host }}:8008
+STANZA={{ pgbackrest_stanza }}
+FULL_WEEKDAY={{ pgbackrest_full_weekday }}
+METRICS_DIRECTORY={{ pgbackrest_metrics_directory }}

@@ -322,6 +322,45 @@ groups:
         for: 5m
         labels: {severity: warning}
         annotations: {summary: "The {{ $labels.type }} job {{ $labels.id }} of Proxmox Backup Server failed its last run"}
+  # PostgreSQL native backups (TASK-070, docs/guides/postgresql-backups.md): pgBackRest on the members of doku-pg writes
+  # the repository's state every 10 minutes (pgbackrest-run metrics, node_exporter's textfile collector, job "node").
+  # Every member reads the same repository, and only the primary reports WAL archiving, so the rules take the newest
+  # value over the members (max): a failover changes nothing. A failed run is a log alert (log-alerts.yml).
+  - name: postgresql-backups
+    rules:
+      # Daily backups at 04:15: late after 36 hours.
+      - alert: PostgreSQLBackupTooOld
+        expr: 'time() - max(pgbackrest_backup_last_completed_timestamp_seconds{job="node"}) > 129600'
+        for: 1h
+        labels: {severity: warning}
+        annotations: {summary: "The newest PostgreSQL backup in Garage ended {{ $value | humanizeDuration }} ago (journalctl -u 'pgbackrest-backup@*' on the primary)"}
+      - alert: PostgreSQLBackupNeverCompleted
+        expr: 'max(pgbackrest_info_success{job="node"}) == 1 unless on() max(pgbackrest_backup_last_completed_timestamp_seconds{job="node"})'
+        for: 36h
+        labels: {severity: warning}
+        annotations: {summary: "The PostgreSQL backup repository in Garage is readable and holds no backup"}
+      - alert: PostgreSQLBackupRepositoryUnreadable
+        expr: 'max(pgbackrest_info_success{job="node"}) == 0'
+        for: 1h
+        labels: {severity: warning}
+        annotations: {summary: "No member of doku-pg can read the backup repository in Garage (pgbackrest info): Garage, the key or the passphrase"}
+      - alert: PostgreSQLWALArchiveFailing
+        expr: 'max(pgbackrest_archive_last_failed_timestamp_seconds{job="node"} > pgbackrest_archive_last_archived_timestamp_seconds{job="node"})'
+        for: 15m
+        labels: {severity: critical}
+        annotations: {summary: "The primary of doku-pg fails to archive WAL to Garage: point-in-time recovery stops at the last archived segment, and pg_wal grows"}
+      # archive_timeout ends a segment every 15 minutes while anything is written; two hours of nothing archived is
+      # an archiver that stopped, not a quiet database.
+      - alert: PostgreSQLWALArchiveStale
+        expr: 'time() - max(pgbackrest_archive_last_archived_timestamp_seconds{job="node"}) > 7200'
+        for: 15m
+        labels: {severity: warning}
+        annotations: {summary: "The primary of doku-pg archived no WAL for {{ $value | humanizeDuration }}"}
+      - alert: PostgreSQLBackupUnobserved
+        expr: 'absent(pgbackrest_metrics_timestamp_seconds{job="node"}) or time() - max(pgbackrest_metrics_timestamp_seconds{job="node"}) > 3600'
+        for: 30m
+        labels: {severity: warning}
+        annotations: {summary: "No member of doku-pg reports the backup repository's state (pgbackrest-metrics.timer, Alloy's textfile collector): the backup alerts cannot fire"}
   # Scheduled automation outside Prometheus' reach: the Plane worker broker (systemd user timer on mgmt-control-01,
   # every 2 minutes) and the Windmill reconciliation f/plane/reconcile (every 15 minutes) push their status to
   # VictoriaMetrics after each run (homelab_job_*, docs/guides/plane.md "Failure visibility"). last_over_time keeps a

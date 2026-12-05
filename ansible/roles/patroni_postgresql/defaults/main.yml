@@ -71,6 +71,24 @@ patroni_dcs:
       # NVMe everywhere: a random page costs about what a sequential one does.
       random_page_cost: 1.1
 
+# WAL archiving for pgBackRest (TASK-070): the switch postgresql_wal_archive lives in ansible/vars/postgresql-backup.yml,
+# shared with the pgbackrest role. "off" adds nothing; "pgbackrest" adds the three parameters below (archive_mode needs
+# a restart of every member: Patroni marks them "pending restart" and nothing restarts by itself); "retiring" keeps
+# archive_mode on until the next restart but archives nothing (/bin/true), so no WAL piles up on the way back.
+# archive_timeout: an idle hour still ends a segment every 15 minutes, which bounds the loss to 15 minutes of writes.
+postgresql_wal_archive: "off"
+patroni_wal_archive_parameters:
+  pgbackrest:
+    archive_mode: "on"
+    archive_command: pgbackrest --stanza={{ patroni_scope }} archive-push %p
+    archive_timeout: 900
+  retiring:
+    archive_mode: "off"
+    archive_command: /bin/true
+patroni_dcs_effective: >-
+  {{ patroni_dcs | combine({'postgresql': {'parameters': patroni_wal_archive_parameters[postgresql_wal_archive]}}, recursive=True)
+     if postgresql_wal_archive in patroni_wal_archive_parameters else patroni_dcs }}
+
 # Applications: one database and one login role of the same name each (ansible/vars/postgresql-apps.yml);
 # `extra_databases` names further databases the same role owns (the Arr tools keep their logs in a second one).
 # The password of application "phase" comes from PG_APP_PHASE_PASSWORD. Nothing is ever dropped here.

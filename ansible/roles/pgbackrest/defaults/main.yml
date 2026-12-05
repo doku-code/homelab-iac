@@ -1,0 +1,47 @@
+---
+# PostgreSQL native backups (TASK-070, docs/guides/postgresql-backups.md): pgBackRest on every member of doku-pg,
+# repository in the Garage bucket below, encrypted by pgBackRest before it leaves the member. Only the member that is
+# primary when the timer fires takes the backup (no new network path between members: backup-standby needs pgBackRest's
+# own SSH or TLS protocol between hosts). Every member pushes WAL when it is primary and reports the repository's state.
+#
+# Package: the PostgreSQL project's repository (trixie-pgdg), which the Patroni role already configures. Debian 13's own
+# pgbackrest is 2.55.1, older than PostgreSQL 18 support (2.56). The version is pinned exactly; a newer one is a
+# change here (docs/reference/external/pgbackrest-2-60-s3-repository-on-garage-encryption-and-patroni.md).
+pgbackrest_version: "2.60.1-1.pgdg13+1"
+pgbackrest_stanza: doku-pg
+pgbackrest_pg_path: /var/lib/postgresql/18/doku-pg
+pgbackrest_pg_socket: /var/run/postgresql
+
+# Garage (TASK-068) through the edge pair, path style, region "garage"; the name is pinned in /etc/hosts so that a
+# backup or a WAL push does not depend on DNS (the way alloy_agent pins its ingestion names).
+pgbackrest_s3_endpoint: s3.doku-lab.net
+pgbackrest_s3_address: 192.168.0.21
+pgbackrest_s3_bucket: doku-pg-backup
+pgbackrest_s3_region: garage
+pgbackrest_repo_path: /doku-pg
+
+# Retention, on the full backups: two kept (weekly full, daily differential, every WAL segment in between), so the
+# oldest point to restore to is 7 to 14 days back. The bucket's quota and the sizing are in the guide.
+pgbackrest_retention_full: 2
+pgbackrest_full_weekday: 7 # ISO weekday of the full backup (7 = Sunday); the other days take a differential
+pgbackrest_schedule: "*-*-* 04:15:00" # after PBS's 01:30 and 03:00 jobs, which also read these VMs' disks
+
+# WAL is pushed asynchronously through a local spool. If Garage is unreachable the queue grows to this size; beyond
+# it pgBackRest drops WAL (and says so in its log) rather than fill the data disk and stop the database: the point-in-
+# time chain then has a gap until the next full backup, and PostgreSQLWALArchiveFailing has fired long before.
+pgbackrest_archive_push_queue_max: 4GiB
+
+# The metrics the members' Alloy agents read with node_exporter's textfile collector (alloy_agent_textfile_directory).
+pgbackrest_metrics_directory: /var/lib/pgbackrest-metrics
+pgbackrest_metrics_interval: 10min
+
+# Credentials from the environment only (store path /postgresql, a bootstrap path of the recovery bundle):
+#   DOKU_PG_BACKUP_ACCESS_KEY_ID / DOKU_PG_BACKUP_SECRET_ACCESS_KEY  Garage key doku-pg-backup (read, write)
+#   PG_BACKUP_CIPHER_PASS                                             the repository's encryption passphrase
+pgbackrest_s3_key: "{{ lookup('ansible.builtin.env', 'DOKU_PG_BACKUP_ACCESS_KEY_ID') }}"
+pgbackrest_s3_key_secret: "{{ lookup('ansible.builtin.env', 'DOKU_PG_BACKUP_SECRET_ACCESS_KEY') }}"
+pgbackrest_cipher_pass: "{{ lookup('ansible.builtin.env', 'PG_BACKUP_CIPHER_PASS') }}"
+
+# The switch shared with the Patroni role (ansible/vars/postgresql-backup.yml): backups are scheduled only while
+# WAL is archived, since a backup without its WAL cannot be restored.
+postgresql_wal_archive: "off"

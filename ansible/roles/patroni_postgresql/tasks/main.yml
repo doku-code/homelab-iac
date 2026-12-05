@@ -190,6 +190,28 @@
     enabled: true
     state: started
 
+# WAL archiving (TASK-070, ansible/vars/postgresql-backup.yml). With "pgbackrest" every member's archive_command calls
+# pgBackRest: without it installed and configured, every segment would fail to archive and stay in pg_wal.
+- name: Check the WAL-archiving switch
+  ansible.builtin.assert:
+    that: postgresql_wal_archive in ['off', 'pgbackrest', 'retiring']
+    fail_msg: postgresql_wal_archive is one of off, pgbackrest, retiring (ansible/vars/postgresql-backup.yml).
+
+- name: Look for pgBackRest and its configuration
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop: [/usr/bin/pgbackrest, /etc/pgbackrest/pgbackrest.conf, /etc/pgbackrest/conf.d/secrets.conf]
+  register: patroni_pgbackrest_files
+  when: postgresql_wal_archive == 'pgbackrest'
+
+- name: Refuse WAL archiving before pgBackRest is configured on this member
+  ansible.builtin.assert:
+    that: patroni_pgbackrest_files.results | map(attribute='stat.exists') | min
+    fail_msg: >-
+      postgresql_wal_archive is "pgbackrest" but pgBackRest is not configured on {{ inventory_hostname }}: run
+      make postgresql-backup-configure first (docs/guides/postgresql-backups.md).
+  when: postgresql_wal_archive == 'pgbackrest'
+
 - name: Write the cluster-wide Patroni settings
   ansible.builtin.template:
     src: dcs.yml.j2

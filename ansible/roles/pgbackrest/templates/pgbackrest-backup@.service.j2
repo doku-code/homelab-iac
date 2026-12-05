@@ -1,0 +1,17 @@
+# Managed by Ansible (role pgbackrest). %i: auto (the timer), full or diff (make postgresql-backup-now).
+# A no-op on a member that is not the primary; low CPU and I/O priority on the one that is.
+[Unit]
+Description=pgBackRest backup of {{ pgbackrest_stanza }} (%i)
+After=network-online.target patroni.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=postgres
+Group=postgres
+EnvironmentFile=/etc/default/pgbackrest-run
+ExecStart=/usr/bin/python3 /usr/local/sbin/pgbackrest-run backup %i
+Nice=10
+IOSchedulingClass=idle
+CPUSchedulingPolicy=batch
+TimeoutStartSec=6h

@@ -16,3 +16,11 @@ groups:
         labels: {severity: warning}
         annotations:
           summary: "A backup on {{ $labels.instance }} failed in the last 10 minutes (journalctl -t vzdump there, or the task log in the Proxmox interface)"
+      # PostgreSQL native backups (TASK-070): pgbackrest-run prints "pgbackrest-run: backup FAILED: <reason>" for every
+      # failed run, even an unexpected error; systemd's "Failed with result" catches a run killed before it could
+      # (timeout, out of memory). Both are in the member's journal, which Alloy ships.
+      - alert: PostgreSQLBackupFailed
+        expr: 'sum by (instance) (count_over_time({job="journal"} |~ "pgbackrest-run: backup FAILED|pgbackrest-backup@[a-z]+\\.service: Failed with result" [15m])) > 0'
+        labels: {severity: warning}
+        annotations:
+          summary: "The PostgreSQL backup on {{ $labels.instance }} failed in the last 15 minutes (journalctl -u 'pgbackrest-backup@*' and /var/log/pgbackrest there)"

@@ -1517,6 +1517,88 @@ postgresql-upgrade:
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/upgrade-postgresql.yml \
 	  -e postgresql_upgrade_from=$(POSTGRESQL_UPGRADE_FROM) -e postgresql_upgrade_backup_dir="$(CURDIR)/$(POSTGRESQL_BACKUP_DIR)" $(POSTGRESQL_UPGRADE_ARGS)
 
+# PostgreSQL native backups (TASK-070, docs/guides/postgresql-backups.md): pgBackRest on pg-01..03 into the Garage
+# bucket doku-pg-backup, encrypted on the members. Every target that reaches the members uses the access of
+# postgresql-configure (the OpenTofu inventory, SSH as the members' administrator, sudo): no root SSH, no new client.
+.PHONY: postgresql-backup-check postgresql-backup-secrets postgresql-backup-configure postgresql-restart-pending postgresql-backup-now postgresql-backup-size postgresql-backup-info postgresql-restore-drill
+POSTGRESQL_BACKUP_SECRETS := DOKU_PG_BACKUP_ACCESS_KEY_ID DOKU_PG_BACKUP_SECRET_ACCESS_KEY PG_BACKUP_CIPHER_PASS
+POSTGRESQL_DRILL_SECRETS := DOKU_PG_BACKUP_READ_ACCESS_KEY_ID DOKU_PG_BACKUP_READ_SECRET_ACCESS_KEY PG_BACKUP_CIPHER_PASS
+POSTGRESQL_INVENTORY = set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/postgresql-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
+	$(TOFU) -chdir=$(POSTGRESQL_DIR) output -json ansible_inventory > "$$inventory"
+
+# Offline only: the role's templates and script, the alerts, the drill's guards, the playbooks' syntax.
+postgresql-backup-check:
+	$(ANSIBLE) ansible/playbooks/configure-postgresql-backup.yml --syntax-check -i ansible/inventories/homelab.yml
+	$(ANSIBLE) ansible/playbooks/restart-postgresql-pending.yml --syntax-check -i ansible/inventories/homelab.yml
+	$(ANSIBLE) ansible/playbooks/restore-drill-postgresql.yml --syntax-check -i ansible/inventories/homelab.yml
+	$(VENV)/bin/python tests/postgresql-backup.py
+
+# The repository's encryption passphrase, made once (never replaced, never printed): store path /postgresql, a
+# bootstrap path of the recovery bundle. Export the bundle again afterwards (the guide's key custody).
+postgresql-backup-secrets:
+	@test "$(POSTGRESQL_BACKUP_SECRETS_APPROVED)" = yes || (echo "Approve the creation of the missing backup passphrase with POSTGRESQL_BACKUP_SECRETS_APPROVED=yes" >&2; exit 1)
+	scripts/ensure-secrets.py /postgresql PG_BACKUP_CIPHER_PASS
+
+# Installs and configures pgBackRest on the members, creates the stanza, schedules the backups while
+# postgresql_wal_archive is "pgbackrest" (ansible/vars/postgresql-backup.yml). Restarts nothing.
+#   scripts/secrets.py run /postgresql -- make postgresql-backup-configure POSTGRESQL_BACKUP_CONFIGURE_APPROVED=yes
+# POSTGRESQL_BACKUP_CONFIGURE_ARGS=--check first (the commands that write to Garage are skipped in check mode).
+postgresql-backup-configure:
+	@test "$(POSTGRESQL_BACKUP_CONFIGURE_APPROVED)" = yes || (echo "Approve configuration of pgBackRest on the PostgreSQL members with POSTGRESQL_BACKUP_CONFIGURE_APPROVED=yes" >&2; exit 1)
+	@for v in $(POSTGRESQL_BACKUP_SECRETS); do test -n "$${!v:-}" || { echo "Set $$v in the environment (store path /postgresql: make garage-buckets-apply writes the key, make postgresql-backup-secrets the passphrase)" >&2; exit 1; }; done
+	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
+	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
+	@$(POSTGRESQL_INVENTORY); \
+	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-postgresql-backup.yml --diff $(POSTGRESQL_BACKUP_CONFIGURE_ARGS)
+
+# Restarts the members whose PostgreSQL waits for a restart (archive_mode after postgresql_wal_archive changed):
+# standbys first, the primary last and in place. Every application loses its connections for seconds. The operator's
+# approval of the restart itself, not only of the backups.
+postgresql-restart-pending:
+	@test "$(POSTGRESQL_RESTART_APPROVED)" = yes || (echo "Restarting PostgreSQL interrupts every application: approve with POSTGRESQL_RESTART_APPROVED=yes" >&2; exit 1)
+	@$(POSTGRESQL_INVENTORY); \
+	POSTGRESQL_RESTART_APPROVED=yes ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/restart-postgresql-pending.yml
+
+# One backup now (POSTGRESQL_BACKUP_TYPE=full|diff, default full), on whichever member is the primary; waits for it.
+POSTGRESQL_BACKUP_TYPE ?= full
+postgresql-backup-now:
+	@test "$(POSTGRESQL_BACKUP_NOW_APPROVED)" = yes || (echo "Approve a backup now (load on the primary, space in Garage) with POSTGRESQL_BACKUP_NOW_APPROVED=yes" >&2; exit 1)
+	@case "$(POSTGRESQL_BACKUP_TYPE)" in full|diff) ;; *) echo "POSTGRESQL_BACKUP_TYPE is full or diff" >&2; exit 1;; esac
+	@$(POSTGRESQL_INVENTORY); \
+	ANSIBLE_HOST_KEY_CHECKING=True $(VENV)/bin/ansible postgresql -i "$$inventory" -b -m ansible.builtin.systemd_service \
+	  -a "name=pgbackrest-backup@$(POSTGRESQL_BACKUP_TYPE).service state=started"; \
+	ANSIBLE_HOST_KEY_CHECKING=True $(VENV)/bin/ansible postgresql -i "$$inventory" -b -m ansible.builtin.command \
+	  -a "journalctl -u pgbackrest-backup@$(POSTGRESQL_BACKUP_TYPE).service -n 3 --no-pager -o cat"
+
+# Read only, for the bucket's sizing (the guide's formula): on each member, the databases' total size in bytes, the
+# WAL written since the statistics were reset, and the seconds since then.
+postgresql-backup-size:
+	@$(POSTGRESQL_INVENTORY); \
+	ANSIBLE_HOST_KEY_CHECKING=True $(VENV)/bin/ansible postgresql -i "$$inventory" -b --become-user postgres -m ansible.builtin.command \
+	  -a "psql -XAt -c \"SELECT (SELECT sum(pg_database_size(datname)) FROM pg_database) AS database_bytes, wal_bytes, extract(epoch FROM now() - stats_reset)::bigint AS seconds FROM pg_stat_wal\""
+
+# Read only: the repository as each member sees it (backups, WAL range, status).
+postgresql-backup-info:
+	@$(POSTGRESQL_INVENTORY); \
+	ANSIBLE_HOST_KEY_CHECKING=True $(VENV)/bin/ansible postgresql -i "$$inventory" -b --become-user postgres -m ansible.builtin.command \
+	  -a "pgbackrest --stanza=doku-pg info"
+
+# The restore drill into one disposable VM (make disposable-vm-up first; make disposable-vm-down after). Reads the
+# newest backup and its marker on the primary, restores with the read-only key, checks, removes data and secrets.
+#   scripts/secrets.py run /postgresql -- make postgresql-restore-drill POSTGRESQL_RESTORE_DRILL_APPROVED=yes DISPOSABLE_NAME=lab-disp-0N
+# POSTGRESQL_RESTORE_TARGET="2026-12-06 10:00:00+00" recovers to that time instead (point in time).
+POSTGRESQL_RESTORE_TARGET ?=
+postgresql-restore-drill:
+	@test "$(POSTGRESQL_RESTORE_DRILL_APPROVED)" = yes || (echo "Approve the restore drill into the disposable VM with POSTGRESQL_RESTORE_DRILL_APPROVED=yes" >&2; exit 1)
+	@case "$(DISPOSABLE_NAME)" in lab-disp-0[1-4]) ;; *) echo "DISPOSABLE_NAME is the disposable VM to restore into: lab-disp-01..04 (make disposable-vm-up)" >&2; exit 1;; esac
+	@case '$(POSTGRESQL_RESTORE_TARGET)' in ''|[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]\ [0-9][0-9]:[0-9][0-9]:[0-9][0-9][+-][0-9][0-9]) ;; *) echo "POSTGRESQL_RESTORE_TARGET is empty or a time like 2026-12-06 10:00:00+00" >&2; exit 1;; esac
+	@test -f ".local/disposable/$(DISPOSABLE_NAME)/inventory.json" || { echo "No .local/disposable/$(DISPOSABLE_NAME)/inventory.json: make disposable-vm-up first" >&2; exit 1; }
+	@for v in $(POSTGRESQL_DRILL_SECRETS); do test -n "$${!v:-}" || { echo "Set $$v in the environment (store path /postgresql, or the recovery bundle for the key-recovery run)" >&2; exit 1; }; done
+	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
+	@$(POSTGRESQL_INVENTORY); \
+	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" -i ".local/disposable/$(DISPOSABLE_NAME)/inventory.json" \
+	  ansible/playbooks/restore-drill-postgresql.yml -e '{"drill_target_time": "$(POSTGRESQL_RESTORE_TARGET)"}'
+
 # ─────────────────────────────────────────────
 # Lean observability (TASK-020): Prometheus, Loki and Grafana on k3s, Alloy as the only collector (one in
 # the cluster, one on every VM). Official charts, pinned; kept in sync by Argo CD.

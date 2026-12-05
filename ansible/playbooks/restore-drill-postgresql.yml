@@ -1,0 +1,309 @@
+---
+# Restore drill of the PostgreSQL backups (TASK-070). Run only through `make postgresql-restore-drill`, with two
+# inventories: the cluster's (terraform/stacks/postgresql, read only here) and one disposable VM's
+# (.local/disposable/<name>/inventory.json, TASK-058). Guide: docs/guides/postgresql-backups.md.
+#
+# 1. On the primary, read only: the newest backup (pgbackrest info) and the marker row written just before it began.
+# 2. On the disposable VM: PostgreSQL and pgBackRest of the cluster's versions, the repository with the read-only key
+#    (doku-pg-backup-read: the drill cannot write to or remove anything from the bucket), the backup restored into a
+#    PostgreSQL that listens on a local socket only, with archiving off; the marker row and every database checked.
+# 3. Always, success or not: PostgreSQL stopped, its data, the key and the passphrase removed from the VM. The VM
+#    itself goes with make disposable-vm-down.
+#
+# drill_target_time (POSTGRESQL_RESTORE_TARGET): a point in time to recover to instead of the newest backup's end.
+- name: Read the newest backup and its marker on the primary
+  hosts: postgresql
+  become: true
+  gather_facts: false
+  any_errors_fatal: true
+  vars_files:
+    - ../roles/pgbackrest/defaults/main.yml
+  vars:
+    drill_target_time: ""
+  tasks:
+    - name: Find the primary
+      ansible.builtin.uri:
+        url: "http://{{ ansible_host }}:8008/cluster"
+        return_content: true
+      register: drill_cluster
+      run_once: true
+
+    - name: Name the primary
+      ansible.builtin.set_fact:
+        drill_leader: "{{ drill_cluster.json.members | selectattr('role', 'equalto', 'leader') | map(attribute='name') | first }}"
+      run_once: true
+
+    - name: Read the repository
+      ansible.builtin.command:
+        argv: [pgbackrest, "--stanza={{ pgbackrest_stanza }}", --output=json, info]
+      become_user: postgres
+      register: drill_info
+      changed_when: false
+      when: inventory_hostname == drill_leader
+
+    - name: Pick the newest good backup
+      ansible.builtin.set_fact:
+        drill_backup: "{{ (drill_info.stdout | from_json | first).backup | rejectattr('error', 'equalto', true) | list }}"
+      when: inventory_hostname == drill_leader
+
+    - name: Require a backup
+      ansible.builtin.assert:
+        that: drill_backup | length > 0
+        fail_msg: The repository holds no backup of {{ pgbackrest_stanza }}; take one first (make postgresql-backup-now).
+      when: inventory_hostname == drill_leader
+
+    - name: Describe the backup and the reference time of the marker
+      ansible.builtin.set_fact:
+        drill_newest: "{{ drill_backup | sort(attribute='timestamp.stop') | last }}"
+        drill_reference: "{{ drill_target_time if drill_target_time | length > 0 else '@' ~ (drill_backup | sort(attribute='timestamp.stop') | last).timestamp.start }}"
+      when: inventory_hostname == drill_leader
+
+    # The marker row: the newest one written before the backup began (or before the target time). Read-only transaction.
+    - name: Read the marker row that the restored copy must hold
+      ansible.builtin.command:
+        argv:
+          - psql
+          - -X
+          - -At
+          - -v
+          - ON_ERROR_STOP=1
+          - -d
+          - backup_marker
+          - -c
+          - >-
+            BEGIN READ ONLY; SELECT id || ':' || nonce FROM marker WHERE taken_at <=
+            {{ ("to_timestamp(" ~ drill_reference[1:] ~ ")") if drill_reference.startswith('@') else ("'" ~ drill_reference ~ "'::timestamptz") }}
+            ORDER BY id DESC LIMIT 1; COMMIT;
+      become_user: postgres
+      register: drill_marker
+      changed_when: false
+      when: inventory_hostname == drill_leader
+
+    - name: Keep what the drill compares
+      ansible.builtin.set_fact:
+        drill_expected:
+          label: "{{ drill_newest.label }}"
+          type: "{{ drill_newest.type }}"
+          stop: "{{ drill_newest.timestamp.stop }}"
+          database_bytes: "{{ drill_newest.info.size }}"
+          marker: "{{ drill_marker.stdout_lines | select('match', '^[0-9]+:[0-9a-f]+$') | first }}"
+          target: "{{ drill_target_time }}"
+      when: inventory_hostname == drill_leader
+
+- name: Restore into the disposable VM, prove it, remove it
+  hosts: disposable
+  become: true
+  gather_facts: true
+  any_errors_fatal: true
+  vars_files:
+    - ../roles/pgbackrest/defaults/main.yml
+  vars:
+    drill_expected: "{{ (groups['postgresql'] | map('extract', hostvars) | selectattr('drill_expected', 'defined') | first).drill_expected }}"
+    drill_s3_key: "{{ lookup('ansible.builtin.env', 'DOKU_PG_BACKUP_READ_ACCESS_KEY_ID') }}"
+    drill_s3_key_secret: "{{ lookup('ansible.builtin.env', 'DOKU_PG_BACKUP_READ_SECRET_ACCESS_KEY') }}"
+    drill_bin: /usr/lib/postgresql/18/bin
+    drill_socket: /run/postgresql-drill
+  pre_tasks:
+    - name: Refuse anything but one of the four disposable slots
+      ansible.builtin.assert:
+        that:
+          - inventory_hostname is match('^lab-disp-0[1-4]$')
+          - ansible_host == '192.168.0.24' ~ inventory_hostname[-1]
+          - groups['disposable'] | length == 1
+        fail_msg: The drill restores into one disposable VM of TASK-058 (lab-disp-01..04) only.
+
+    - name: Require the read-only key and the passphrase
+      ansible.builtin.assert:
+        that:
+          - drill_s3_key | length >= 16
+          - drill_s3_key_secret | length >= 32
+          - pgbackrest_cipher_pass | length >= 32
+        fail_msg: Set DOKU_PG_BACKUP_READ_ACCESS_KEY_ID, DOKU_PG_BACKUP_READ_SECRET_ACCESS_KEY and PG_BACKUP_CIPHER_PASS (store path /postgresql).
+      no_log: true
+
+    - name: Require room for the restored database (twice its size, and 2 GiB)
+      ansible.builtin.assert:
+        that: >-
+          (ansible_facts.mounts | selectattr('mount', 'equalto', '/') | first).size_available
+          > (drill_expected.database_bytes | int) * 2 + 2147483648
+        fail_msg: "The backup holds {{ (drill_expected.database_bytes | int / 1073741824) | round(1) }} GiB; take a bigger VM (DISPOSABLE_SIZE=medium)."
+  tasks:
+    - name: Create the postgresql-common configuration directory
+      ansible.builtin.file:
+        path: /etc/postgresql-common
+        state: directory
+        mode: "0755"
+
+    - name: Keep the PostgreSQL package from creating its own cluster
+      ansible.builtin.copy:
+        dest: /etc/postgresql-common/createcluster.conf
+        content: "create_main_cluster = false\n"
+        mode: "0644"
+
+    - name: Install PostgreSQL from the PostgreSQL project's repository, as on the members
+      ansible.builtin.include_role:
+        name: patroni_postgresql
+        tasks_from: packages.yml
+
+    - name: Install pgBackRest {{ pgbackrest_version }}
+      ansible.builtin.apt:
+        name: "pgbackrest={{ pgbackrest_version }}"
+        state: present
+        install_recommends: false
+
+    - name: Resolve Garage's S3 name without DNS
+      ansible.builtin.lineinfile:
+        path: /etc/hosts
+        regexp: '\s{{ pgbackrest_s3_endpoint | regex_escape }}$'
+        line: "{{ pgbackrest_s3_address }} {{ pgbackrest_s3_endpoint }}"
+
+    - name: Restore, start and check
+      block:
+        - name: Create pgBackRest's directories
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: directory
+            owner: postgres
+            group: postgres
+            mode: "0750"
+          loop: [/etc/pgbackrest, /etc/pgbackrest/conf.d, /var/log/pgbackrest, /var/spool/pgbackrest, "{{ drill_socket }}",
+                 "{{ pgbackrest_pg_path | dirname }}"]
+
+        - name: Create the empty data directory the backup is restored into
+          ansible.builtin.file:
+            path: "{{ pgbackrest_pg_path }}"
+            state: directory
+            owner: postgres
+            group: postgres
+            mode: "0700"
+
+        - name: Write the drill's pgBackRest configuration (the cluster's, with the read-only key)
+          ansible.builtin.template:
+            src: "{{ playbook_dir }}/../roles/pgbackrest/templates/pgbackrest.conf.j2"
+            dest: /etc/pgbackrest/pgbackrest.conf
+            owner: postgres
+            group: postgres
+            mode: "0640"
+
+        - name: Write the read-only key and the passphrase
+          ansible.builtin.template:
+            src: "{{ playbook_dir }}/../roles/pgbackrest/templates/secrets.conf.j2"
+            dest: /etc/pgbackrest/conf.d/secrets.conf
+            owner: postgres
+            group: postgres
+            mode: "0600"
+          # Task variables win over the role defaults loaded as vars_files: the drill's key is the read-only one.
+          vars:
+            pgbackrest_s3_key: "{{ drill_s3_key }}"
+            pgbackrest_s3_key_secret: "{{ drill_s3_key_secret }}"
+          no_log: true
+
+        # The data directory at the members' path, so that the settings Patroni wrote into it still apply. Archiving
+        # off in the restored copy: it must never push WAL, and its key could not anyway.
+        - name: Restore the backup
+          ansible.builtin.command:
+            argv: "{{ ['pgbackrest', '--stanza=' ~ pgbackrest_stanza, '--archive-mode=off', '--log-level-console=info']
+                      + (['--type=time', '--target=' ~ drill_expected.target, '--target-action=promote']
+                         if drill_expected.target | length > 0 else
+                         ['--set=' ~ drill_expected.label, '--type=immediate', '--target-action=promote'])
+                      + ['restore'] }}"
+          become_user: postgres
+          register: drill_restore
+          changed_when: true
+
+        - name: Start the restored copy on a local socket only
+          ansible.builtin.command:
+            argv:
+              - "{{ drill_bin }}/pg_ctl"
+              - -D
+              - "{{ pgbackrest_pg_path }}"
+              - -l
+              - /var/log/pgbackrest/drill-postgresql.log
+              - -w
+              - -t
+              - "3600"
+              - -o
+              - >-
+                -c listen_addresses='' -c port=5433 -c unix_socket_directories={{ drill_socket }} -c archive_mode=off
+                -c ssl=off -c logging_collector=off -c shared_buffers=128MB -c effective_cache_size=256MB
+              - start
+          become_user: postgres
+          changed_when: true
+
+        - name: Wait for the end of recovery
+          ansible.builtin.command:
+            argv: [psql, -X, -At, -h, "{{ drill_socket }}", -p, "5433", -d, postgres, -c, SELECT pg_is_in_recovery()]
+          become_user: postgres
+          register: drill_recovery
+          changed_when: false
+          retries: 120
+          delay: 5
+          until: drill_recovery.stdout == 'f'
+
+        - name: Read the marker row from the restored copy
+          ansible.builtin.command:
+            argv: [psql, -X, -At, -h, "{{ drill_socket }}", -p, "5433", -d, backup_marker, -c,
+                   "SELECT id || ':' || nonce FROM marker ORDER BY id DESC LIMIT 1"]
+          become_user: postgres
+          register: drill_marker
+          changed_when: false
+
+        - name: List the restored databases
+          ansible.builtin.command:
+            argv: [psql, -X, -At, -h, "{{ drill_socket }}", -p, "5433", -d, postgres, -c,
+                   "SELECT datname FROM pg_database WHERE datallowconn AND NOT datistemplate ORDER BY 1"]
+          become_user: postgres
+          register: drill_databases
+          changed_when: false
+
+        # Every database opens and its catalog and largest tables can be read to the end.
+        - name: Read every restored database
+          ansible.builtin.command:
+            argv: [psql, -X, -At, -v, ON_ERROR_STOP=1, -h, "{{ drill_socket }}", -p, "5433", -d, "{{ item }}", -c,
+                   "SELECT count(*) FROM pg_class; SELECT coalesce(sum(n_live_tup), 0) FROM pg_stat_user_tables"]
+          become_user: postgres
+          loop: "{{ drill_databases.stdout_lines }}"
+          register: drill_reads
+          changed_when: false
+
+        - name: Prove the restore
+          ansible.builtin.assert:
+            that:
+              - drill_marker.stdout == drill_expected.marker
+              - "'backup_marker' in drill_databases.stdout_lines"
+              - drill_reads.results | map(attribute='rc') | max == 0
+            fail_msg: "Marker {{ drill_marker.stdout }} in the restored copy, {{ drill_expected.marker }} on the primary"
+            success_msg: >-
+              restore drill passed: backup {{ drill_expected.label }} ({{ drill_expected.type }}), marker {{ drill_marker.stdout }},
+              {{ drill_databases.stdout_lines | length }} databases read
+
+      always:
+        - name: Stop the restored copy
+          ansible.builtin.command:
+            argv: ["{{ drill_bin }}/pg_ctl", -D, "{{ pgbackrest_pg_path }}", -m, immediate, stop]
+          become_user: postgres
+          register: drill_stop
+          changed_when: drill_stop.rc == 0
+          failed_when: false
+
+        - name: Remove the restored data, the key and the passphrase from the VM
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: absent
+          loop:
+            - /etc/pgbackrest/conf.d/secrets.conf
+            - /etc/pgbackrest
+            - "{{ pgbackrest_pg_path }}"
+            - /var/spool/pgbackrest
+            - "{{ drill_socket }}"
+
+        - name: Confirm the clean-up
+          ansible.builtin.stat:
+            path: "{{ item }}"
+          loop: [/etc/pgbackrest, "{{ pgbackrest_pg_path }}"]
+          register: drill_left
+
+        - name: Require that nothing of the drill is left but its logs
+          ansible.builtin.assert:
+            that: drill_left.results | map(attribute='stat.exists') | select | list | length == 0
+            fail_msg: The drill's data or secrets are still on {{ inventory_hostname }}; remove the VM (make disposable-vm-down).
