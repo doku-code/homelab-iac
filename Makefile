@@ -2635,8 +2635,11 @@ OPENPROJECT_MIGRATE_FLAGS ?=
 OPENPROJECT_MIGRATE = OPENPROJECT_URL=$(OPENPROJECT_URL) $(VENV)/bin/python scripts/openproject-migrate.py
 # The export is required (the same file for plan, apply and verify); OPENPROJECT_NO_PLANE_EXPORT=yes only for a scratch run.
 OPENPROJECT_NO_PLANE_EXPORT ?=
+# OPENPROJECT_DECISIONS: a decisions file other than services/openproject/migration-decisions.yaml (scratch run only).
+OPENPROJECT_DECISIONS ?=
 OPENPROJECT_MIGRATE_SOURCES = $(if $(OPENPROJECT_NO_PLANE_EXPORT),--no-plane-export,$(if $(OPENPROJECT_EXPORT),--export $(OPENPROJECT_EXPORT))) \
-  $(if $(OPENPROJECT_ATTACHMENTS),--attachments $(OPENPROJECT_ATTACHMENTS)) $(if $(OPENPROJECT_PREFIX),--prefix $(OPENPROJECT_PREFIX))
+  $(if $(OPENPROJECT_ATTACHMENTS),--attachments $(OPENPROJECT_ATTACHMENTS)) $(if $(OPENPROJECT_PREFIX),--prefix $(OPENPROJECT_PREFIX)) \
+  $(if $(OPENPROJECT_DECISIONS),--decisions $(OPENPROJECT_DECISIONS))
 
 .PHONY: openproject-migrate-check openproject-migrate-plan openproject-migrate-apply openproject-migrate-verify
 
@@ -2647,7 +2650,8 @@ openproject-migrate-plan:
 	@[[ -z "$(OPENPROJECT_PREFIX)" || "$(OPENPROJECT_PREFIX)" =~ ^[a-z][a-z0-9]{0,15}-$$ ]] || { echo "OPENPROJECT_PREFIX is like scratch-" >&2; exit 1; }
 	$(DOKU_SECRETS) run /openproject-migration -- $(OPENPROJECT_MIGRATE) plan $(OPENPROJECT_MIGRATE_SOURCES)
 
-# OPENPROJECT_MIGRATE_FLAGS: --limit N (a checkpoint), --accept-conflicts.
+# OPENPROJECT_MIGRATE_FLAGS: --limit N (a checkpoint). Differences with Plane are decided in
+# services/openproject/migration-decisions.yaml, never by a flag.
 openproject-migrate-apply:
 	@test "$(OPENPROJECT_MIGRATE_APPROVED)" = yes || (echo "Writing the task records to OpenProject needs OPENPROJECT_MIGRATE_APPROVED=yes (look at openproject-migrate-plan first)" >&2; exit 1)
 	$(DOKU_SECRETS) run /openproject-migration -- $(OPENPROJECT_MIGRATE) apply $(OPENPROJECT_MIGRATE_SOURCES) $(OPENPROJECT_MIGRATE_FLAGS)

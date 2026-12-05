@@ -73,20 +73,48 @@ specification does not name the algorithm; the source suggests MD5, so expect a 
 
 | File | Content | In Git |
 |---|---|---|
-| `.local/openproject/<real\|scratch>/manifest.json` | written by `plan`: its inputs (the commit, and the SHA-256 of the export, the decisions file and the attachments manifest), source counts (records, by project, by status, relations, the export's counts), the identifiers, the expected destination of each record (titles, and the SHA-256 of each description and title), UNSUPPORTED entries with their fallback, conflicts. `apply` and `verify` compute it again from the same inputs and refuse unless it is the same, byte for byte ("plan again and review") | no |
+| `.local/openproject/<real\|scratch>/manifest.json` | written by `plan`: its inputs (the commit, and the SHA-256 of the export, the decisions file and the attachments manifest), source counts (records, by project, by status, relations, the export's counts), the identifiers, the expected destination of each record (titles, and the SHA-256 of each description and title), every blocking line (CONFLICT, UNSUPPORTED) with the decision that matched it, the decisions that matched nothing. `apply` and `verify` compute it again from the same inputs and refuse unless it is the same, byte for byte ("plan again and review") | no |
+| `services/openproject/migration-decisions.yaml` | the lead's decision for every blocking line, and the attachment count in Plane (section Decisions) | yes, reviewed with the plan |
+| `.local/openproject/<real\|scratch>/decisions-todo.yaml` | written by `plan`: the undecided lines as entries to complete | no |
 | `services/openproject/migration-manifest.json` and `.sha256` | the same bytes and their hash, written by a real `plan`: the audit trail of what was approved. No description, comment or withheld title is in it (their SHA-256 stand in) | the lead commits it with the approval of the plan |
 | `.local/openproject/<real\|scratch>/mapping.json` | TASK id → Plane item, project, work package, source, status, last run; the runs with `stopped`/`finished`. Written atomically (0600) after every change: the checkpoint | no |
 | `services/openproject/mapping.yaml` | the mapping without the run evidence (TASK → Plane ref, project, work package id, source, status); written by a real `apply` only | the lead commits it after the real run |
 
-## Conflicts
+## Decisions
 
-Each record in the export is compared with Git: title, state (Plane's state must be one of the OpenProject
-statuses it covers), priority (`urgent` = `critical`) and blocked-by. A record with a `program` block that the
-export lacks is a conflict too. Every difference is a `CONFLICT` line in the plan and the manifest; nothing is
-resolved silently. `apply` refuses while there is one. After the lead decided (normally: correct the record in Git,
-or accept that Git wins), `--accept-conflicts` writes Git's values; the Plane value stays in the manifest. An item
-that exists only in Plane is an `UNSUPPORTED` line and is not migrated: promote it into a task record first or
-create it by hand.
+Nothing that originated in Plane is dropped or overwritten without a decision a person made and committed. The plan
+compares each record with its Plane item on everything the export carries: title, state (Plane's state must be one
+of the OpenProject statuses it covers), priority (`urgent` = `critical`), the description (still the one the sync
+last wrote, by the body digest the sync stored in the metadata, or edited in Plane since?), labels (every label the
+sync does not own, and the sync's own `workstream/`, `approval:` and `milestone:` labels against Git), assignees,
+and every relation kind (`blocked_by` and `blocking` against Git's depends_on; any other kind, such as `relates_to`
+or `duplicate`, exists only in Plane). Each difference is a `CONFLICT` line. These are `UNSUPPORTED` lines:
+
+- a Plane-only item, a second item for one task, an item naming a record that is not in `tasks/`, a retired
+  `:moved` copy that holds comments (one without comments is only listed as `skipped`);
+- a depends_on or milestone naming an id that has no record (none today: the plan prints the raw and the kept
+  depends_on counts, `88 blocked-by relation(s) (88 depends_on entries in Git)`), and a withheld record;
+- once per run, what the export cannot carry: the activity history, comment edits and deletions, reactions, the
+  comments' formatting, links and mentions (exported as plain text), and dates, estimates and cycles. Their fallback
+  is the verified Plane database dump (TASK-093).
+
+Every line blocks `apply` until `services/openproject/migration-decisions.yaml` holds an entry with exactly its
+`subject`, `field`, `plane` and `git` values (a long or structured value as its SHA-256, as the plan prints it),
+with `choose`, `reason`, `date` and `by`. The plan writes the undecided lines, ready to complete, to
+`.local/openproject/<real|scratch>/decisions-todo.yaml`. Choices:
+
+| choose | for | effect |
+|---|---|---|
+| `git` | a record's field | Git's value is written; the Plane value is posted as a note on the work package ("Plane value not migrated … Git's value was kept. Decided <date> by <who>: <reason>", the value quoted), once, by a key line |
+| `exclude` | a Plane-only object | not migrated |
+| `note` (with `target: TASK-NNN`) | a Plane-only object | its title, state, labels, description and comments are posted as one quoted note on that work package |
+| `accept` | a loss | the fallback stands |
+
+Plane never wins by a decision: to keep Plane's value, correct the task record in Git and plan again. A value that
+changed after the decision voids it: the line blocks again and the entry is reported `UNUSED`. The file also holds
+`attachments_in_plane`, the number of attachments Plane holds at the final export (0 on 2026-12-05); the plan
+refuses an attachments manifest with a different count. The manifest records the file's SHA-256, so apply runs only
+with the version the plan was made with. The lead reviews and commits the decisions with the approved plan.
 
 ## Commands
 
@@ -104,7 +132,7 @@ plan stops apply until a new plan was made and reviewed. Only a scratch run may 
 
 ```sh
 make openproject-migrate-check                       # offline tests, as in Validate
-make openproject-migrate-plan                        # dry run: counts, UNSUPPORTED, CONFLICT, manifest
+make openproject-migrate-plan                        # dry run: counts, blocking lines, decisions, manifest
 make openproject-migrate-apply OPENPROJECT_MIGRATE_APPROVED=yes [OPENPROJECT_MIGRATE_FLAGS="--limit 5"]
 make openproject-migrate-verify                      # exit 0 equal, 2 differences, 1 error
 ```
@@ -119,9 +147,11 @@ fields, labels and users are the instance's, shared with the real run; versions 
    `make openproject-structure-apply OPENPROJECT_STRUCTURE_APPROVED=yes OPENPROJECT_PREFIX=scratch-`.
 2. `make openproject-migrate-plan OPENPROJECT_PREFIX=scratch-` (with the export; `OPENPROJECT_NO_PLANE_EXPORT=yes`
    only to try the tool before an export exists). Expected: `plan: 91 record(s) (64 with a program
-   block, 27 older), 88 blocked-by relation(s), <n> comment(s), 0 attachment(s)`, the project lines
+   block, 27 older), 88 blocked-by relation(s) (88 depends_on entries in Git), <n> comment(s), 0 attachment(s)`, the project lines
    (homelab-iac 78, dokulab-program 4, doku-tofu-modules 3, doku-netbox-sdk 2, one each for the other four), the
-   status lines, `plan: 91 to create, 0 already in OpenProject`, `0 conflict(s)` or the conflicts to decide.
+   status lines, the blocking lines (at least the five losses of every run), `plan: 91 to create, 0 already in
+   OpenProject`. Decide them (section Decisions; a scratch run may use a decisions file of its own: pass
+   `OPENPROJECT_DECISIONS=<file>`) and plan again until it reports `0 undecided, 0 problem(s)`.
 3. `make openproject-migrate-apply OPENPROJECT_MIGRATE_APPROVED=yes OPENPROJECT_PREFIX=scratch- OPENPROJECT_MIGRATE_FLAGS="--limit 5"`.
    Expected: five `created` lines, `checkpoint: stopped after 5 creation(s); run again to resume`, exit 3.
 4. The same without the limit. Expected: `created` for the other 86, `relation`, `comment`, `closed version` lines,
@@ -137,11 +167,16 @@ fields, labels and users are the instance's, shared with the real run; versions 
 
 ## The real run
 
-1. Announce the freeze (below). Run `make plane-export` for the final export, commit any pending task records.
-2. `make openproject-migrate-plan`; resolve every CONFLICT (in Git, or decide to accept Git's values).
-3. `make openproject-migrate-apply OPENPROJECT_MIGRATE_APPROVED=yes` (add `OPENPROJECT_MIGRATE_FLAGS=--accept-conflicts`
-   only after that decision). An interruption (network, a 5xx, a checksum mismatch) ends with one `error:` line
-   naming the record; fix the cause and run the same command again.
+1. Preconditions: `make plane-sync-plan` shows no drift (Git and Plane agree on what the sync owns); notifications
+   are off for the migration account (My account → Notifications) and the announcement of the freeze (below) is
+   out. Commit any pending task records, then run `make plane-export` once: that file is the final export, used by
+   plan, apply and verify alike.
+2. `make openproject-migrate-plan`. Decide every line in `services/openproject/migration-decisions.yaml` (count
+   the attachments in Plane for `attachments_in_plane`), commit it, and plan again until `0 undecided, 0
+   problem(s)`. Commit `migration-manifest.json` and its `.sha256` with the approval.
+3. `make openproject-migrate-apply OPENPROJECT_MIGRATE_APPROVED=yes`: no flag accepts anything; a decision made
+   after the plan needs a new plan. An interruption (network, a 5xx, a checksum mismatch) ends with one `error:`
+   line naming the record; fix the cause and run the same command again.
 
    Why nothing is created twice: a read is looked up before every create (the task identifier, a relation's two
    ends, a note's key line, an attachment's file name), and a create (POST) is never repeated blindly. The client

@@ -26,10 +26,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(1, str(ROOT / "tests/fixtures/openproject"))
+sys.path.insert(2, str(ROOT / "tests/fixtures/fake-doku-plane"))  # doku-plane's Markdown, for the description check
 import fake_openproject  # noqa: E402
 import openproject_api as op  # noqa: E402
 import openproject_config as oc  # noqa: E402
 import plane_content  # noqa: E402
+import plane_description  # noqa: E402
+import yaml  # noqa: E402
 
 TOKEN = "PLACEHOLDER-OPENPROJECT-TOKEN-0123456789"
 MIGRATION_TOKEN = "PLACEHOLDER-MIGRATION-TOKEN-0123456789"
@@ -88,6 +91,30 @@ class World:
                         commit=COMMIT, decisions=self.decisions, out=out)
         return code, out.getvalue()
 
+    def plan(self, *argv, attachments=0, choose=None, export=True):
+        """Plan, record a decision for every line it prints (the first allowed choice, or choose[field] =
+        choice or (choice, target)), and plan again: what the lead does after reviewing the lines."""
+        scope = self.local / (self.prefix.rstrip("-") if self.prefix else "real")
+        self.decisions.write_text(yaml.safe_dump({"format": mig.DECISIONS_FORMAT, "attachments_in_plane": attachments,
+                                                  "decisions": []}))
+        todo = scope / "decisions-todo.yaml"
+        if todo.exists():
+            todo.unlink()
+        code, out = self.run("plan", *argv, export=export)
+        assert code == 0, out
+        entries = yaml.safe_load(todo.read_text()) if todo.exists() else []
+        for entry in entries:
+            pick = (choose or {}).get(entry["field"]) or entry["choose"].split(" | ")[0]
+            entry["choose"], target = (pick, None) if isinstance(pick, str) else pick
+            if target:
+                entry["target"] = target
+            entry.update(reason="test decision", date="2026-12-05", by="test")
+        self.decisions.write_text(yaml.safe_dump({"format": mig.DECISIONS_FORMAT, "attachments_in_plane": attachments,
+                                                  "decisions": entries}))
+        code, out = self.run("plan", *argv, export=export)
+        assert code == 0 and "UNDECIDED" not in out and "PROBLEM" not in out, out
+        return code, out
+
     def writes(self):
         return [(m, url) for m, url, _ in self.fake.log if m != "GET"]
 
@@ -96,6 +123,13 @@ class World:
 
     def field(self, name):
         return next(f"customField{cid}" for cid, f in self.fake.custom_fields.items() if f["name"] == name)
+
+
+def synced_html(markdown: str) -> str:
+    """A description as plane-sync writes it: the body, then the metadata with the body's digest in `content`."""
+    body = plane_description._sdk_markdown().to_html(markdown)
+    return (f"{body}{plane_description.META_SPLIT}<ul><li><p><strong>content</strong>: "
+            f"sha256:{plane_description.body_digest(markdown)}/{'0' * 16}</p></li></ul>")
 
 
 def plane_export(records=RECORDS, tmp=None) -> Path:
@@ -109,13 +143,20 @@ def plane_export(records=RECORDS, tmp=None) -> Path:
     program = [r for r in records if r["program"]]
     refs = {r["id"]: f"HOMEL-{n}" for n, r in enumerate(program, 1)}
     items = []
+    approval = oc.load()["labels"]["approval"]
     for r in program:
+        labels = [f"milestone:{r['milestone']}"] if r["milestone"] else []
+        labels += [f"workstream/{r['workstream']}"] if r["workstream"] else []
+        labels += [mig.APPROVAL_LABEL] if approval in r["labels"] else []
+        labels += ["repo:homelab-iac"]
+        relations = {"blocked_by": [refs[d] for d in r["depends_on"] if d in refs],
+                     "blocking": [refs[o["id"]] for o in program if r["id"] in o["depends_on"]]}
         items.append({"ref": refs[r["id"]], "id": f"uuid-{r['id']}", "project": "HOMEL", "title": r["title"],
-                      "state": reverse[r["status"]], "priority": priorities[r["harness_priority"]], "labels": [],
+                      "state": reverse[r["status"]], "priority": priorities[r["harness_priority"]], "labels": sorted(labels),
                       "assignees": [], "external_source": mig.TASK_SOURCE, "external_id": r["id"],
                       "created_at": "2026-12-04T10:00:00Z", "updated_at": "2026-12-05T10:00:00Z",
-                      "description_text": "x", "description_html": "<p>x</p>", "comments": [],
-                      "relations": {"blocked_by": [refs[d] for d in r["depends_on"] if d in refs]}})
+                      "description_text": f"Task {r['id']}", "description_html": synced_html(f"Task {r['id']}"),
+                      "comments": [], "relations": {k: v for k, v in relations.items() if v}})
     items[0]["comments"] = [{"author_id": "u-op", "author": "Operator", "at": "2026-12-05T10:00:00Z", "key": None,
                              "source": None, "text": "Please keep this & that\nsecond line"}]
     data = {"excluded": "Not included: archived work items …", "format": mig.EXPORT_FORMAT,
@@ -207,7 +248,10 @@ def test_plan_is_a_dry_run():
     assert len(w.writes()) == before, "plan writes nothing to OpenProject"
     assert f"plan: {len(RECORDS)} record(s) (64 with a program block, 27 older)" in out or "with a program block" in out
     assert f"plan: {len(RECORDS)} to create, 0 already in OpenProject" in out
-    assert "CONFLICT" not in out and "UNSUPPORTED" not in out, out
+    assert "88 blocked-by relation(s) (88 depends_on entries in Git)" in out, "raw and kept counts: all 88 kept"
+    assert "CONFLICT" not in out, "the fixture export agrees with Git"
+    assert out.count("UNSUPPORTED") == len(mig.RUN_LOSSES) and out.count("[UNDECIDED]") == len(mig.RUN_LOSSES)
+    assert "PROBLEM    migration-decisions.yaml: attachments_in_plane is required" in out
     manifest = json.loads((w.local / "real/manifest.json").read_text())
     assert manifest["format"] == mig.MANIFEST_FORMAT and manifest["identifiers"] == [r["id"] for r in RECORDS]
     assert manifest["source"]["export"]["comments"] == 1 and manifest["expected"][RECORDS[0]["id"]]["project"] == "homelab-iac"
@@ -220,7 +264,7 @@ def test_apply_idempotent_and_verify():
     export = plane_export(tmp=w.tmp)
     first = next(r for r in RECORDS if r["program"])
     files = attachments_manifest(first["id"], w.tmp)
-    assert w.run("plan", "--export", str(export), "--attachments", str(files))[0] == 0
+    w.plan("--export", str(export), "--attachments", str(files), attachments=1)
     code, out = w.run("apply", "--export", str(export), "--attachments", str(files))
     assert code == 0, out
     assert len(w.fake.work_packages) == len(RECORDS)
@@ -228,7 +272,7 @@ def test_apply_idempotent_and_verify():
     for record in RECORDS[:10] + RECORDS[-10:]:
         wp = w.wp(record["id"])
         assert wp["subject"] == record["title"] and wp["description"]["raw"] == mig.description_of(record, None if not record["program"] else
-                                                                                               mig.cross_check(RECORDS, json.loads(export.read_text()))[0].get(record["id"]))
+                                                                                               mig.cross_check(RECORDS, json.loads(export.read_text()), oc.load())[0].get(record["id"]))
         assert wp[w.field("Source reference")] == record["source"]
         status = next(s["name"] for s in w.fake.statuses.values() if str(s["id"]) == op.href_id(wp["_links"]["status"]))
         assert status == record["status"]
@@ -296,7 +340,7 @@ def test_apply_idempotent_and_verify():
 
 def test_resume_from_checkpoint():
     w = World()
-    assert w.run("plan")[0] == 0
+    w.plan()
     code, out = w.run("apply", "--limit", "10")
     assert code == mig.EXIT_CHECKPOINT and "checkpoint: stopped after 10 creation(s)" in out
     assert len(w.fake.work_packages) == 10
@@ -312,7 +356,7 @@ def test_resume_from_checkpoint():
 def test_duplicates_conflicts_and_refusals():
     # a duplicate identifier is an error, nothing more written
     w = World()
-    assert w.run("plan")[0] == 0
+    w.plan()
     assert w.run("apply", "--limit", "2")[0] == mig.EXIT_CHECKPOINT
     original = next(iter(w.fake.work_packages.values()))
     clone = copy.deepcopy(original)
@@ -321,33 +365,11 @@ def test_duplicates_conflicts_and_refusals():
     writes = len(w.writes())
     code, out = w.run("apply")
     assert code == 1 and "duplicate task identifiers" in out and len(w.writes()) == writes
-    # conflicts with the export: listed, apply refused until the lead accepts
-    w = World()
-    records = copy.deepcopy(RECORDS)
-    export = plane_export(records, tmp=w.tmp)
-    data = json.loads(export.read_text())
-    data["items"][1]["title"] = "Renamed in Plane"
-    data["items"][2]["priority"] = "urgent" if data["items"][2]["priority"] != "urgent" else "low"
-    data["items"][3]["relations"]["blocked_by"].append(data["items"][4]["ref"])
-    data["items"].append({**data["items"][0], "ref": "IAC-7", "id": "u7", "external_source": None, "external_id": None,
-                          "title": "Filed in Plane"})
-    export.write_text(json.dumps(data))
-    code, out = w.run("plan", "--export", str(export))
-    assert code == 0
-    assert f"CONFLICT   {data['items'][1]['external_id']}: title differs (Plane 'Renamed in Plane'" in out
-    assert f"CONFLICT   {data['items'][2]['external_id']}: priority differs" in out
-    assert f"CONFLICT   {data['items'][3]['external_id']}: blocked-by differs (only in Git: -; only in Plane: {data['items'][4]['external_id']})" in out
-    assert "UNSUPPORTED IAC-7 exists only in Plane ('Filed in Plane') → not migrated" in out
-    before = len(w.writes())
-    code, out = w.run("apply", "--export", str(export))
-    assert code == 1 and "refused: 3 conflict(s)" in out and len(w.writes()) == before
-    code, out = w.run("apply", "--export", str(export), "--accept-conflicts")
-    assert code == 0 and w.wp(data["items"][1]["external_id"])["subject"] != "Renamed in Plane", "Git's value written"
     # a checksum mismatch after upload stops the run
     w = World()
     first = next(r for r in RECORDS if r["program"])
     files = attachments_manifest(first["id"], w.tmp)
-    assert w.run("plan", "--attachments", str(files))[0] == 0
+    w.plan("--attachments", str(files), attachments=1)
     w.fake.corrupt_uploads = True
     code, out = w.run("apply", "--attachments", str(files))
     assert code == 1 and "checksum mismatch after upload" in out
@@ -358,7 +380,7 @@ def test_duplicates_conflicts_and_refusals():
     assert code == 1 and "does not match its manifest's sha256" in out
     # a persistent 5xx: the POST is never retried blindly; looked up, tried once more, then one line naming the record
     w = World()
-    assert w.run("plan")[0] == 0
+    w.plan()
     w.fake.fail("POST", "/work_packages$", 503, 99)
     code, out = w.run("apply")
     last = out.strip().splitlines()[-1]
@@ -375,6 +397,88 @@ def test_duplicates_conflicts_and_refusals():
     assert code == 1 and "make openproject-structure-apply" in out.getvalue()
 
 
+def test_decisions():
+    """Every Plane-originated difference or Plane-only object blocks until a matching decision; Git wins with the
+    Plane value kept as a note; a value that changed since voids the decision; Plane never wins by decision."""
+    w = World()
+    data = json.loads(w.export.read_text())
+    items = data["items"]
+    ids = [i["external_id"] for i in items]
+    items[1]["title"] = "Renamed in Plane"
+    items[2]["priority"] = "urgent" if items[2]["priority"] != "urgent" else "low"
+    items[3]["relations"].setdefault("blocked_by", []).append(items[4]["ref"])
+    items[4]["relations"].setdefault("blocking", []).append(items[3]["ref"])  # Plane shows both sides
+    items[5]["labels"] = sorted(items[5]["labels"] + ["agent:worker-3"])
+    items[6]["assignees"] = [{"id": "u-9", "name": "Worker Three"}]
+    items[7]["relations"]["relates_to"] = [items[8]["ref"]]
+    edited = synced_html(f"Task {ids[8]}").replace(f"Task {ids[8]}", "Edited by a person in Plane", 1)
+    items[8]["description_html"], items[8]["description_text"] = edited, "Edited by a person in Plane"
+    items.append({**items[0], "ref": "IAC-7", "id": "u7", "external_source": None, "external_id": None,
+                  "title": "Filed in Plane", "comments": [{"author_id": "u-op", "author": "Operator",
+                                                           "at": "2026-12-05T11:00:00Z", "key": None, "source": None,
+                                                           "text": "only here"}]})
+    items.append({**items[9], "ref": "HOMEL-900", "id": "u900", "external_source": f"{mig.TASK_SOURCE}:moved",
+                  "comments": [{"author_id": "u-op", "author": "Operator", "at": "2026-12-01T09:00:00Z", "key": None,
+                                "source": None, "text": "said before the move"}]})
+    items.append({**items[10], "ref": "HOMEL-901", "id": "u901", "comments": []})  # a second item for one task
+    w.export.write_text(json.dumps(data))
+    code, out = w.run("plan")
+    assert code == 0
+    for text in (f"CONFLICT    {ids[1]}: title differs (Plane 'Renamed in Plane'", f"CONFLICT    {ids[2]}: priority differs",
+                 f"CONFLICT    {ids[3]}: blocked_by differs", f"CONFLICT    {ids[4]}: blocking differs",
+                 f"CONFLICT    {ids[5]}: label agent:worker-3 differs", f"CONFLICT    {ids[6]}: assignees differs",
+                 f"CONFLICT    {ids[7]}: relation relates_to differs", f"CONFLICT    {ids[8]}: description edited in Plane",
+                 "UNSUPPORTED IAC-7: exists only in Plane ('Filed in Plane')",
+                 f"UNSUPPORTED HOMEL-900: a retired copy of {ids[9]} (moved, TASK-056) with 1 comment(s)",
+                 f"UNSUPPORTED HOMEL-901: a second Plane item for {ids[10]}"):
+        assert any(line.startswith(text) and line.endswith("[UNDECIDED]") for line in out.splitlines()), (text, out)
+    todo = yaml.safe_load((w.local / "real/decisions-todo.yaml").read_text())
+    assert {e["field"] for e in todo} >= {"title", "priority", "description", "plane-only item", "moved copy", "second item"}
+    writes = len(w.writes())
+    code, out = w.run("apply")
+    assert code == 1 and "refused:" in out and "undecided line(s)" in out and len(w.writes()) == writes
+    # decided: Git wins on the fields, the Plane-only item is kept as a note on a named work package
+    target = ids[0]
+    w.plan(choose={"plane-only item": ("note", target), "moved copy": ("note", ids[9]), "second item": "exclude"})
+    code, out = w.run("apply")
+    assert code == 0, out
+    assert w.wp(ids[1])["subject"] != "Renamed in Plane", "Git's value is written"
+
+    def notes(task_id):
+        wp = w.wp(task_id)
+        return [a["comment"]["raw"] for a in w.fake.activities.values() if a["_wp"] == wp["id"]]
+    title_note = next(n for n in notes(ids[1]) if "Plane value not migrated" in n)
+    assert "> Renamed in Plane" in title_note and "Decided 2026-12-05 by test: test decision" in title_note
+    assert title_note.rstrip().endswith("`") and "plane-decision:" + ids[1] + ":title:" in title_note
+    assert any("> Edited by a person in Plane" in n for n in notes(ids[8]))
+    assert any("> agent:worker-3" in n for n in notes(ids[5]))
+    kept = next(n for n in notes(target) if "Plane item kept as a note" in n)
+    assert "Plane item IAC-7: Filed in Plane" in kept and "> only here" in kept
+    assert any("said before the move" in n for n in notes(ids[9]))
+    writes = len(w.writes())
+    assert w.run("apply")[0] == 0 and len(w.writes()) == writes, "notes are written once"
+    # a value that changed since the decision voids it: the line blocks again, the entry is reported unused
+    items[1]["title"] = "Renamed again"
+    w.export.write_text(json.dumps(data))
+    code, out = w.run("plan")
+    assert any(line.startswith(f"CONFLICT    {ids[1]}: title differs (Plane 'Renamed again'") and "UNDECIDED" in line
+               for line in out.splitlines())
+    assert f"UNUSED     decision {ids[1]} / title" in out
+    # the decisions file is checked: no Plane-wins choice, a note needs its target, the attachment count must agree
+    decisions = yaml.safe_load(w.decisions.read_text())
+    decisions["decisions"][0]["choose"] = "plane"
+    decisions["decisions"][1]["choose"] = "note"
+    decisions["decisions"][1].pop("target", None)
+    decisions["attachments_in_plane"] = 2
+    w.decisions.write_text(yaml.safe_dump(decisions))
+    code, out = w.run("plan")
+    assert "Plane never wins by decision" in out and "note needs target" in out
+    assert "PROBLEM    the attachments manifest holds 0 file(s), Plane held 2" in out
+    assert w.run("apply")[0] == 1
+    # nothing of a Plane value or comment appears in the output
+    assert "only here" not in out and "Edited by a person" not in out
+
+
 def test_bound_manifest():
     """The export is mandatory; the manifest binds commit, export, decisions and attachments; apply and verify refuse
     when anything changed since the plan; the committed copy holds no description or withheld title."""
@@ -384,11 +488,13 @@ def test_bound_manifest():
         assert code == 1 and "--export is required" in out, out
     code, out = w.run("plan", "--no-plane-export")
     assert code == 1 and "scratch hierarchy only" in out
-    assert w.run("plan")[0] == 0
+    code, out = w.run("plan", "--decisions", str(w.decisions))
+    assert code == 1 and "the real run uses the committed" in out
+    w.plan()
     stored = (w.local / "real/manifest.json").read_text()
     manifest = json.loads(stored)
     assert manifest["inputs"] == {"commit": COMMIT, "export_sha256": hashlib.sha256(w.export.read_bytes()).hexdigest(),
-                                  "decisions_sha256": None, "attachments_sha256": None}
+                                  "decisions_sha256": hashlib.sha256(w.decisions.read_bytes()).hexdigest(), "attachments_sha256": None}
     # the committed copy: the same bytes, its hash, no description text
     copy_text = (w.tmp / "migration-manifest.json").read_text()
     assert copy_text == stored
@@ -406,10 +512,11 @@ def test_bound_manifest():
     other.write_text(json.dumps(changed))
     code, out = w.run("apply", "--export", str(other))
     assert code == 1 and "the inputs differ from the plan's manifest" in out and "inputs" in out, out
+    decided = w.decisions.read_bytes()
     w.decisions.write_text("format: x\n")
     code, out = w.run("apply")
     assert code == 1 and "inputs" in out
-    w.decisions.unlink()
+    w.decisions.write_bytes(decided)
     tampered = json.loads(stored)
     tampered["expected"][RECORDS[3]["id"]]["status"] = "Done" if RECORDS[3]["status"] != "Done" else "Ready"
     (w.local / "real/manifest.json").write_text(json.dumps(tampered, indent=1, sort_keys=True) + "\n")
@@ -425,7 +532,13 @@ def test_bound_manifest():
     # a scratch run may go without an export
     s = World(prefix="scratch-")
     code, out = s.run("plan", "--no-plane-export")
-    assert code == 0 and "UNSUPPORTED no Plane export given" in out
+    assert code == 0 and "skipped    no Plane export given" in out and "UNSUPPORTED" not in out
+    own = s.tmp / "scratch-decisions.yaml"
+    own.write_text(yaml.safe_dump({"format": mig.DECISIONS_FORMAT, "attachments_in_plane": 0, "decisions": []}))
+    code, out = s.run("plan", "--decisions", str(own))
+    assert code == 0 and "PROBLEM" not in out and out.count("[UNDECIDED]") == len(mig.RUN_LOSSES), out
+    assert json.loads((s.local / "scratch/manifest.json").read_text())["inputs"]["decisions_sha256"] == \
+        hashlib.sha256(own.read_bytes()).hexdigest()
     assert not (s.tmp / "migration-manifest.json").exists(), "a scratch plan writes no committed copy"
 
 
@@ -438,7 +551,7 @@ def test_uncertain_posts():
         w = World()
         export = plane_export(tmp=w.tmp)
         files = attachments_manifest(first["id"], w.tmp)
-        assert w.run("plan", "--export", str(export), "--attachments", str(files))[0] == 0
+        w.plan("--export", str(export), "--attachments", str(files), attachments=1)
         w.fake.fail_after_commit("POST", "/work_packages$", status, 2)
         w.fake.fail_after_commit("POST", "/relations$", status, 1)
         w.fake.fail_after_commit("POST", "/activities$", status, 1)
@@ -476,7 +589,7 @@ def test_uncertain_posts():
 def test_scratch_and_history():
     w = World(prefix="scratch-")
     assert {p["identifier"] for p in w.fake.projects.values()} >= {"scratch-dokulab-program", "scratch-homelab-iac"}
-    assert w.run("plan")[0] == 0
+    w.plan()
     code, out = w.run("apply", "--limit", "1")
     assert code == mig.EXIT_CHECKPOINT
     wp = next(iter(w.fake.work_packages.values()))
@@ -513,7 +626,7 @@ def test_wiring():
 
 def main():
     tests = (test_renderer_on_real_records, test_publication_filter, test_plan_is_a_dry_run, test_apply_idempotent_and_verify,
-             test_resume_from_checkpoint, test_duplicates_conflicts_and_refusals, test_bound_manifest, test_uncertain_posts,
+             test_resume_from_checkpoint, test_duplicates_conflicts_and_refusals, test_decisions, test_bound_manifest, test_uncertain_posts,
              test_scratch_and_history, test_wiring)
     for test in tests:
         if len(sys.argv) < 2 or test.__name__ in sys.argv[1:]:
@@ -521,7 +634,9 @@ def main():
     print("PASS: openproject-migrate (renderer on the real task records, the wiki export's publication filter; dry run "
           "and manifest; apply: work packages, relations, versions, labels, quoted comments, attachments with SHA-256, "
           "closed milestones; idempotence; resume from a checkpoint; duplicate, conflicts, Plane-only item, checksum "
-          "mismatch, 5xx refused; verify 0/2/1; scratch hierarchy and history option; Make and CI wiring)")
+          "mismatch, 5xx refused; verify 0/2/1; decisions: every Plane difference blocks until decided, Git wins "
+          "with the Plane value kept as a note, a changed value voids its decision; scratch hierarchy; Make and CI "
+          "wiring)")
 
 
 if __name__ == "__main__":

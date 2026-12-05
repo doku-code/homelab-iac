@@ -1,0 +1,19 @@
+# Decisions of the OpenProject migration (TASK-095; docs/guides/openproject-migration.md "Decisions").
+#
+# Every CONFLICT or UNSUPPORTED line of `make openproject-migrate-plan` blocks apply until an entry here matches it
+# exactly: the same subject, field, plane and git values as the plan prints them (the plan writes the undecided
+# ones, ready to complete, to .local/openproject/<real|scratch>/decisions-todo.yaml). A value that changed since the
+# decision voids the entry: the line blocks again. Reviewed and committed by the lead; the manifest records this
+# file's SHA-256, so apply and verify run only with the version the plan was made with.
+#
+# choose:
+#   git      a record's field: Git's value is written; the Plane value is kept as a note on the work package
+#   exclude  a Plane-only object (item, second item, moved copy): not migrated
+#   note     the same, kept as a note on the work package `target: TASK-NNN`
+#   accept   a loss with its fallback (what the export cannot carry, a withheld record, an unknown reference)
+# Plane never wins by a decision: to keep Plane's value, correct the task record in Git, then plan again.
+format: homelab-iac-openproject-migration-decisions/1
+# Attachments Plane holds at the final export, counted by the lead in Plane; the attachments manifest must hold as
+# many files (0 on 2026-12-05: confirm at the final export).
+attachments_in_plane: 0
+decisions: []
