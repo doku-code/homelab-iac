@@ -78,7 +78,7 @@
     # Slots per runner from its own size (ADR-024): one per vCPU at most, and 1.5 GiB of memory per slot after
     # 1.5 GiB for the system, the runner and the Podman service. Memory is counted in whole GiB as Proxmox assigns
     # it (the guest sees a little less). 4 vCPU / 6 GiB -> 3, 4 vCPU / 8 GiB -> 4, 2 vCPU / 4 GiB -> 1.
-    # A host variable ci_runner_capacity overrides it.
+    # Extra vars (-e ci_runner_capacity=N) override it; play vars outrank inventory variables.
     ci_runner_reserved_mib: 1536
     ci_runner_slot_mib: 1536
     ci_runner_memory_gib: "{{ (ansible_facts['memtotal_mb'] / 1024) | round | int }}"

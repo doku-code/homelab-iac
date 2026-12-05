@@ -9,4 +9,4 @@ runners = {
 }
 
 # The Debian 13 cloud image already on pve-lab (the one the disposable slots use): pvesm list local --content import
-image_id = "local:import/REPLACE-debian-13-genericcloud-amd64-REPLACE.qcow2"
+image_id = "local:import/<the debian-13-genericcloud-amd64 image on pve-lab>.qcow2"

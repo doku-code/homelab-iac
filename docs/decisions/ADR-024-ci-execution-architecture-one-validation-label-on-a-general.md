@@ -65,7 +65,7 @@ Measured by the lead on 2026-12-04 (read-only, Forgejo 17.0.1, forgejo-runner 13
 ### Capacity policy
 
 - **Slots from size**: `min(vCPU, floor((memory GiB × 1024 − 1536) / 1536))`, computed by the playbook from the
-  VM's facts (a host variable may override it). One vCPU per slot (Validate runs its tests one after another), 1.5 GiB
+  VM's facts (`-e ci_runner_capacity=N` overrides it). One vCPU per slot (Validate runs its tests one after another), 1.5 GiB
   per slot after 1.5 GiB for the system, the runner and Podman: about three times the measured need per job, the
   rest is page cache that keeps job images warm.
 - **Limits per job container**: `--memory 2g --memory-swap 2g --cpus 2 --pids-limit 4096` (`container.options`; a
