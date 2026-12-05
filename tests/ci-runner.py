@@ -103,6 +103,19 @@ def static_checks(play, text):
     assert read["register"] == "ci_runner_visibility" and read["loop"] == "{{ ci_runner_host_connections | dict2items }}", read
     assert read["when"] == "ci_runner_verify_visibility | bool" and read["delegate_to"] == "localhost" and read["become"] is False, read
     assert play["vars"]["ci_runner_verify_visibility"] is True and play["vars"]["ci_runner_forgejo_api"].startswith("https://"), play["vars"]
+    # Nothing around the read may add to it: the play's keys are exactly these (no play-level module_defaults, which
+    # could give uri a url_password or headers, and no environment), and no task or block of the play sets either.
+    assert set(play) == {"name", "hosts", "become", "gather_facts", "force_handlers", "vars", "pre_tasks", "roles",
+                         "tasks", "handlers"}, sorted(play)
+
+    def keywords(tasks):
+        for task in tasks or []:
+            yield task
+            for nested in ("block", "rescue", "always"):
+                yield from keywords(task.get(nested))
+    for section in ("pre_tasks", "tasks", "handlers"):
+        for task in keywords(play[section]):
+            assert not {"module_defaults", "environment"} & set(task), (section, task.get("name"))
     names = [task["name"] for task in play["pre_tasks"]]
     assert names[names.index(VISIBILITY_TASK) + 1] == "Require every registration's `public` to match what Forgejo shows an anonymous client"
     for name, task in tasks.items():
@@ -844,10 +857,27 @@ def role_defaults_unchanged():
     assert "item.enabled | default(true) | bool" in tasks and "item.state | default(forgejo_runner_service_state)" in tasks
 
 
+def static_refusals(play, text):
+    """static_checks refuses a play-level or task-level module_defaults or environment (they could add a credential
+    or a proxy to the anonymous visibility read)."""
+    for keyword in ("module_defaults", "environment"):
+        for where in ("play", "task"):
+            bad = copy.deepcopy(play)
+            target = bad if where == "play" else bad["pre_tasks"][0]
+            target[keyword] = {"ansible.builtin.uri": {"url_password": "x"}} if keyword == "module_defaults" else {"NETRC": "/x"}
+            try:
+                static_checks(bad, text)
+            except AssertionError:
+                print(f"PASS: refused, a {where}-level {keyword}")
+                continue
+            raise AssertionError(f"a {where}-level {keyword} passed the static checks")
+
+
 def main():
     text = PLAYBOOK.read_text()
     (play,) = yaml.safe_load(text)
     static_checks(play, text)
+    static_refusals(play, text)
     capacity_formula(play)
     role_defaults_unchanged()
     homepage_card()
