@@ -4,16 +4,16 @@ description: 'One command: NetBox allocation, Phase credentials, OpenTofu, Ansib
 published: true
 tags:
 - task
-- in-progress
+- completed
 - program
 editor: markdown
-date: '2026-12-04T00:00:00.000Z'
+date: '2026-12-05T00:00:00.000Z'
 dateCreated: '2026-12-04T00:00:00.000Z'
 ---
 
 # TASK-058 — First operational workflow: provision a disposable Linux VM from one CLI
 
-> **ID:** TASK-058 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-04 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-058-first-operational-workflow-provision-a-disposable-linux-vm-f.md)
+> **ID:** TASK-058 · **Type:** task · **Status:** completed · **Updated:** 2026-12-05 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-058-first-operational-workflow-provision-a-disposable-linux-vm-f.md)
 
 ## Goal
 
@@ -54,10 +54,10 @@ The first vertical capability of the program: a person or agent gets a verified,
 
 ## Acceptance criteria
 
-- [ ] Command and Make target using only published SDK versions and the module tag
-- [ ] Allocation from NetBox, credentials from Phase, apply and configure, monitoring target present, post-deployment checks pass
-- [ ] Teardown removes the VM and its NetBox records' allocation flag; run recorded twice on pve-lab
-- [ ] Windmill form calling the same versioned entry point listed as the follow-up
+- [x] Command and Make target using only published SDK versions and the module tag
+- [x] Allocation from NetBox, credentials from Phase, apply and configure, monitoring target present, post-deployment checks pass
+- [x] Teardown removes the VM and its NetBox records' allocation flag; run recorded twice on pve-lab
+- [x] Windmill form calling the same versioned entry point listed as the follow-up (TASK-084)
 
 ## Verification
 
@@ -81,4 +81,12 @@ Commands are fixed when the work is assigned; the release and consumer checks ar
 
 ## Completion summary
 
-_Not completed._
+`make disposable-vm-up` and `make disposable-vm-down` run the whole lifecycle on `pve-lab` from one entry point
+(`scripts/disposable-vm.py`): a lease on a free slot from NetBox (`doku-netbox`), the Proxmox token from Phase, the
+OpenTofu root on the published module tag, host key pinning, Ansible with monitoring enrolment, seven verification
+checks, and a teardown that removes the VM, its volumes and the lease. Two full runs passed on 2026-12-05. Two
+defects found by the first live runs are fixed: cloud-init's "done with a deprecation warning" was read as a
+failure, and the edge proxies had not yet received the rule admitting the disposable addresses to the metrics and
+logs write paths. A run takes about 17 minutes, 15 of them waiting for a guest agent that Ansible installs later:
+[TASK-083](/tasks/task-083-disposable-vm-provisioning-waits-15-minutes-for-a-guest-agen). The Windmill form is
+[TASK-084](/tasks/task-084-windmill-form-for-the-disposable-vm-workflow-same-versioned).
