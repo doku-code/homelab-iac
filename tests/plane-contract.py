@@ -476,8 +476,14 @@ def test_broker():
                 key = index["assignments"]["w1"]
                 assert key.startswith("HOMEL-"), index
                 worker = Worker("w1", mirror, spool, session="sid-w1")
+                # Round f, finding 3: the task file's program block changed (agent: w1) since the sync wrote the item:
+                # the metadata Plane holds is not what Git renders now, so not verified (fails safe).
+                stale = worker.mine()["item"]
+                assert stale["description_verified"] is False and "metadata differs" in stale["description_check"], stale
+                reconcile(server, docs=documents(root))  # the sync writes the change
+                assert broker()["failure"] is None
                 # TASK-087 finding 4: the broker marks the description verified (Plane holds what the sync wrote, and
-                # it is the rendering of the lead's task file at the stored commit).
+                # it is the rendering of the lead's task file, metadata included).
                 assert worker.mine()["item"]["description_verified"] is True, worker.mine()["item"].get("description_check")
                 # TASK-087: the assignment is complete from Plane alone, with the task file gone from the clone.
                 original = path.read_text()
@@ -509,6 +515,17 @@ def test_broker():
                 assert edited["description_check"] == "edited in Plane since the sync wrote it", edited["description_check"]
                 assert pt.unverified_notice(json.dumps(worker.mine())) and not pt.unverified_notice(
                     json.dumps({**worker.mine(), "item": {**edited, "description_verified": True}}))
+                # Round f, finding 8: the annotation failing as a whole never stops the run before the pending index
+                # (message delivery to workers): a problem is reported, the descriptions read as not verified.
+                import plane_description
+
+                pending = Path(mirror) / plane_broker.PENDING_FILE
+                pending.unlink()
+                with mock.patch.object(plane_description, "doc_index", side_effect=RuntimeError("index broken")):
+                    done = broker()
+                assert any("descriptions not checked (RuntimeError: index broken)" in p for p in done["problems"]), done
+                assert pending.exists(), "the pending index is still written"
+                assert worker.mine()["item"].get("description_verified") is not True
                 pid = program(server)
                 texts = [c["comment_html"] for c in server.store.comments.get(item(server, "TASK-901")["id"], [])]
                 assert any("step one" in t for t in texts) and not any("doku-plane:lead pretends" in t for t in texts), \

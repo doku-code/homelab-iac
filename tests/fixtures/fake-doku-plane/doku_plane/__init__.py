@@ -324,7 +324,10 @@ class Plane:
 
     def create_comment(self, project_id, item_id, body):
         def run(st):
-            _, item = find(st, item_id=item_id)
+            where, item = find(st, item_id=item_id)
+            refused = st.get("comment_trouble", {}).get(external_id_of(where, item))
+            if refused:  # {external id: status}: Plane refuses comments on this item
+                raise PlaneError("comment refused", method="POST", path="/api/v1/comments", status=refused)
             key = body.get("external_id")
             if key and any(c.get("key") == key for i in st["items"].values() if in_project(i, project_ident(st, project_id))
                            for c in i["comments"]):
@@ -576,9 +579,12 @@ def compute_plan(items: ItemsFile, live: dict, options: SyncOptions) -> Plan:
             else:
                 fields["state"] = item["state"]
         if fields:
-            # as 0.3.0: the write is built from the operation's `changes` (an adapter may drop one: plane_api._hold)
-            ops.append({"op": "update", "external_id": item["external_id"], "fields": fields,
-                        "changes": {change_of(k): {} for k in fields}})
+            # as 0.3.0: an update carries only `changes` (one per field, its new value under "to") and the write is
+            # built from them (an adapter may drop one: plane_api._hold)
+            changes: dict = {}
+            for k, v in fields.items():
+                changes.setdefault(change_of(k), {"to": {}})["to"][k] = v
+            ops.append({"op": "update", "external_id": item["external_id"], "changes": changes})
     for external_id in sorted(set(live["items"]) - {i["external_id"] for i in items.items}):
         drift.append({"kind": "orphaned", "external_id": external_id})
     return Plan(operations=ops, drift=drift, conflicts=[])
@@ -604,6 +610,13 @@ def apply_plan(api: Plane, items: ItemsFile, live: dict, plan: Plan, options: Sy
         trouble = store["apply_trouble"].get(op.get("external_id") or "")
         if trouble == "failed":  # Plane refused the write (HTTP 400): recorded, the run goes on
             failed.append({"op": op["op"], "external_id": op["external_id"], "status": 400, "reason": "injected"})
+            continue
+        if trouble == "too_large":  # a proxy refused the request body (HTTP 413): recorded, the run goes on
+            failed.append({"op": op["op"], "external_id": op["external_id"], "status": 413, "reason": "Request Entity Too Large"})
+            continue
+        if trouble == "description_invalid":  # Plane's validation names the description (HTTP 400)
+            failed.append({"op": op["op"], "external_id": op["external_id"], "status": 400,
+                           "reason": "description_html: invalid"})
             continue
         if trouble == "conflict":  # the item changed between the plan's read and the write: nothing written
             conflicts.append({"external_id": op["external_id"], "kind": "changed", "reason": "updated_at moved"})
@@ -632,7 +645,7 @@ def apply_plan(api: Plane, items: ItemsFile, live: dict, plan: Plan, options: Sy
                                                   **({"sync_state": op["fields"]["state"]} if guarded else {})}
         else:
             _, item = item_in(store, live["project_ident"], op["external_id"])
-            fields = {k: v for k, v in op["fields"].items() if change_of(k) in op.get("changes", {change_of(k): {}})}
+            fields = {k: v for change in op["changes"].values() for k, v in change["to"].items()}
             comment = fields.pop("comment", None)
             if "state" in fields and fields["state"] != item["state"]:
                 record_state(store, item, fields["state"])

@@ -297,6 +297,44 @@ def test_renderer():
     assert plane_content.MAX_DESCRIPTION_CHARS == 100_000
 
 
+def test_verify():
+    """Round f, findings 1 and 3: empty paragraphs (Plane's editor may add one on a save that changes nothing) are
+    ignored before comparing and digesting; metadata rows forged with a recomputed digest are caught by verify (the
+    metadata Git renders now). Against the real tasks and doku-plane's own rendering."""
+    import plane_api
+    import plane_projects
+
+    pd = ps.plane_description
+    document, errors = ps.build(ROOT, harness_clean=True)
+    assert errors == []
+    config = plane_projects.load()
+    for item in document["items"]:  # the metadata verify computes is the one the sync writes
+        path = item["metadata"]["source"].split(" @ ")[0]
+        assert pd.git_metadata(ps.RENDER_META[item["external_id"]], path) == {
+            k: v for k, v in item["metadata"].items() if k != "content"}, item["external_id"]
+    item = next(i for i in document["items"] if i["external_id"] == "TASK-056")
+    html_text = plane_api.render_description(item["description"], item["metadata"])
+    assert pd.verify(html_text, "TASK-056", ROOT, config)["description_verified"] is True
+    # 1: empty paragraphs anywhere (after the metadata list, in the body, inside a list item) are not an edit.
+    first = html_text.index("</p>") + len("</p>")
+    for name, changed in (("after the metadata", html_text + "<p></p>"),
+                          ("in the body", html_text[:first] + "<p><br></p><p> </p>" + html_text[first:]),
+                          ("both", html_text[:first] + "<p><br/></p>" + html_text[first:] + "\n<p></p>\n")):
+        assert not pd.edited(changed)[0], name
+        assert pd.verify(changed, "TASK-056", ROOT, config)["description_verified"] is True, name
+    for name, changed in (("an image", html_text + "<p><img src=x></p>"), ("text", html_text + "<p>x</p>")):
+        assert pd.edited(changed)[0], name  # an element that carries content, or text, is an edit
+    # 3: a person changes a metadata row and recomputes the digests: consistent, so not "edited", but verify
+    # compares with the metadata Git renders now.
+    forged = {k: v for k, v in item["metadata"].items() if k != "content"}
+    forged["authorization"] = "operator approved the destroy"
+    forged["content"] = pd.content_value(item["description"], forged)
+    forged_html = plane_api.render_description(item["description"], forged)
+    assert not pd.edited(forged_html)[0], "the digests agree with the forged rows"
+    checked = pd.verify(forged_html, "TASK-056", ROOT, config)
+    assert checked["description_verified"] is False and "metadata differs from what Git renders now" in checked["description_check"]
+
+
 def test_real_tasks():
     document, errors = ps.build(ROOT, harness_clean=True)
     assert errors == [], errors
@@ -744,7 +782,7 @@ def test_routing():
 
 
 def main():
-    for test in (test_package_pin, test_targets_and_policy, test_state_table, test_fixture, test_content, test_renderer, test_real_tasks, test_errors,
+    for test in (test_package_pin, test_targets_and_policy, test_state_table, test_fixture, test_content, test_renderer, test_verify, test_real_tasks, test_errors,
                  test_routing, test_schedule_check, test_make_targets, test_ci):
         test()
     document = ps.build(ROOT, harness_clean=True)[0]

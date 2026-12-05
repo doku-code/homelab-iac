@@ -451,9 +451,17 @@ def test_wiring():
                                 (ROOT / "scripts/plane_web.py").read_text()), "the password is never an argument"
 
 
+# The cases that need a local listener (the fake web API on 127.0.0.1): skipped in the merge gate's steps unit,
+# which denies loopback (TASK-064); CI runs them.
+LOOPBACK = {"test_web_views", "test_web_pages"}
+
+
 def main():
     tests = (test_views_file, test_evaluate, test_checklist_and_rich_filters, test_pages, test_web_views, test_web_pages, test_wiring)
     for test in tests:
+        if test.__name__ in LOOPBACK and os.environ.get("MERGE_GATE_NO_LOOPBACK") == "1":
+            print(f"SKIPPED {test.__name__}: no loopback in the merge gate's steps unit (CI runs it)")
+            continue
         if len(sys.argv) < 2 or test.__name__ in sys.argv[1:]:
             test()
     print("PASS: plane-views (the ten views: file, evaluation, checklist, rich filters; generated pages: deterministic, "

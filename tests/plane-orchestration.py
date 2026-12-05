@@ -55,6 +55,12 @@ def load(name, path):
 ps = load("plane_sync", ROOT / "scripts/plane-sync.py")
 import plane_api  # noqa: E402
 import plane_projects  # noqa: E402
+pd = ps.plane_description
+
+
+def fields_of(op: dict) -> dict:
+    """The fields an update of the fake writes (its `changes`, as doku-plane 0.3.0 carries them)."""
+    return {k: v for change in op["changes"].values() for k, v in change["to"].items()}
 
 
 class World:
@@ -182,7 +188,7 @@ def test_reconcile():
     # git (today): Git restores state and priority on every apply; other labels and modules are kept.
     result, report = w.sync()
     assert result.returncode == 0, result.stderr
-    updates = {op["external_id"]: op["fields"] for op in report["operations"] if op["op"] == "update"}
+    updates = {op["external_id"]: fields_of(op) for op in report["operations"] if op["op"] == "update"}
     assert updates["TASK-907"] == {"priority": "medium", "state": "Ready"}
     assert updates["TASK-905"] == {"state": "Backlog"} and updates["TASK-904"] == {"state": "Ready"}
     assert "TASK-901" not in updates, "labels and modules outside the owned namespaces are never touched"
@@ -255,7 +261,7 @@ def test_descriptions():
     sha_a, sha_b = "a" * 40, "b" * 40
 
     def updates(report):
-        return {op["external_id"]: op["fields"] for op in report["operations"] if op["op"] == "update"}
+        return {op["external_id"]: fields_of(op) for op in report["operations"] if op["op"] == "update"}
 
     html = w.item("TASK-904")["description"]
     assert "## Acceptance criteria" in html and "☑ Second criterion, met" in html
@@ -327,6 +333,23 @@ def test_descriptions():
     assert ("description_overwritten", "TASK-907") in {(d["kind"], d["external_id"]) for d in report["drift"]}
     assert len([c for c in w.item("TASK-907")["comments"] if str(c.get("key")).startswith("TASK-907/description-replaced/")]) == 2
 
+    # Round f, finding 6: the notice is posted before the write, so it says "about to be replaced". A notice Plane
+    # refuses for one item does not stop the others: that item's description is kept (not overwritten), reported
+    # under replaced_not_saved, the run exits 1; the next run saves it and writes Git's version.
+    assert "about to be replaced by the sync" in [c for c in w.item("TASK-907")["comments"]
+                                                  if str(c.get("key")).startswith("TASK-907/description-replaced/")][-1]["text"]
+    w.edit(lambda s: (s["items"]["TASK-907"].update(description_html="<p>A third edit</p>"),
+                      s["items"]["TASK-904"].update(description_html="<p>An edit of 904</p>"),
+                      s.update(comment_trouble={"TASK-904": 400})))
+    result, report = w.sync("--source-commit", sha_b, "--apply")
+    assert result.returncode == 1 and [(e["external_id"], e["kept"]) for e in report["replaced_not_saved"]] == \
+        [("TASK-904", "the description is not overwritten this run")], report["replaced_not_saved"]
+    assert w.item("TASK-904")["description_html"] == "<p>An edit of 904</p>", "kept: its text is not saved"
+    assert w.item("TASK-907").get("description_html") is None and [s["external_id"] for s in report["replaced_saved"]] == ["TASK-907"]
+    w.edit(lambda s: s.update(comment_trouble={}))
+    result, report = w.sync("--source-commit", sha_b, "--apply")
+    assert result.returncode == 0 and w.item("TASK-904").get("description_html") is None and report["replaced_not_saved"] == []
+    assert [s["external_id"] for s in report["replaced_saved"]] == ["TASK-904"]
     # Finding 1: an edit is anything the sync did not write, wherever it is: text appended after the metadata list,
     # text inside it, a second (forged) content row. Each is held under plane ownership.
     def live_html(tid):
@@ -351,20 +374,45 @@ def test_descriptions():
         assert result.returncode == 0 and w.item("TASK-907")["description_html"] == html_text, name
         assert ("description_edited", "TASK-907") in {(d["kind"], d["external_id"]) for d in report["drift"]}, name
     w.edit(lambda s: s["items"]["TASK-907"].update(description_html=None))
-    # Finding 7: Plane (or a proxy) refuses one item's description (400/413): reported as description_refused, the
-    # project's other items are still written, the run exits 1.
+    # Finding 7: Plane (or a proxy) refuses one item's description (413, or an answer naming the description):
+    # reported as description_refused, the project's other items are still written, the run exits 1.
     path904 = next((w.root / "tasks").glob("TASK-904-*.md"))
     path904.write_text(path904.read_text().replace("_Not completed._", "_Not completed yet._"))
     path907 = next((w.root / "tasks").glob("TASK-907-*.md"))
     path907.write_text(path907.read_text() + "\nOne more line from Git.\n")
-    w.edit(lambda s: s.update(apply_trouble={"TASK-904": "failed"}))
+    w.edit(lambda s: s.update(apply_trouble={"TASK-904": "too_large"}))
     result, report = w.sync("--source-commit", sha_b, "--apply")
     assert result.returncode == 1 and [e["external_id"] for e in report["description_refused"]] == ["TASK-904"], report
-    assert not [e for e in report["failed"] if e["external_id"] == "TASK-904"] and "1 description(s) refused" in result.stderr
+    assert not [e for e in report["failed"] if e["external_id"] == "TASK-904"] and "1 description(s) refused (0 known)" in result.stderr
     assert "One more line from Git." in w.item("TASK-907")["description"], "the other items are written"
+    digest = report["description_refused"][0]["digest"]
+    assert digest.startswith("sha256:") and json.loads((w.state / "description-refused.json").read_text()) == {"TASK-904": digest}
+    # Round f, finding 7: the same refusal for the same content is known: reported apart, exit 0 (new failures stay visible).
+    result, report = w.sync("--source-commit", sha_b, "--apply")
+    assert result.returncode == 0 and report["description_refused"] == [], report["description_refused"]
+    assert [e["external_id"] for e in report["description_refused_known"]] == ["TASK-904"] and "(1 known)" in result.stderr
+    # A new failure still fails the run while the known refusal stays known.
+    w.edit(lambda s: s.update(apply_trouble={"TASK-904": "too_large", "TASK-907": "failed"}))
+    path907.write_text(path907.read_text() + "\nAnd another.\n")
+    result, report = w.sync("--source-commit", sha_b, "--apply")
+    assert result.returncode == 1 and [e["external_id"] for e in report["failed"]] == ["TASK-907"], report["failed"]
+    assert [e["external_id"] for e in report["description_refused_known"]] == ["TASK-904"]
+    # The content changes: a new pair, the run fails again. A refusal naming the description counts too.
+    path904.write_text(path904.read_text().replace("_Not completed yet._", "_Not completed, still._"))
+    w.edit(lambda s: s.update(apply_trouble={"TASK-904": "description_invalid"}))
+    result, report = w.sync("--source-commit", sha_b, "--apply")
+    assert result.returncode == 1 and [e["external_id"] for e in report["description_refused"]] == ["TASK-904"]
+    assert report["description_refused"][0]["digest"] != digest
+    # A 400 for another reason on a write that carries the description is `failed`, not a refused description.
+    path904.write_text(path904.read_text().replace("_Not completed, still._", "_Not completed yet._"))
+    w.edit(lambda s: s.update(apply_trouble={"TASK-904": "failed"}))
+    result, report = w.sync("--source-commit", sha_b, "--apply")
+    assert result.returncode == 1 and report["description_refused"] == [] and report["description_refused_known"] == []
+    assert [e["external_id"] for e in report["failed"]] == ["TASK-904"], report["failed"]
     w.edit(lambda s: s.update(apply_trouble={}))
     result, report = w.sync("--source-commit", sha_b, "--apply")
     assert result.returncode == 0 and report["description_refused"] == [] and "_Not completed yet._" in w.item("TASK-904")["description"]
+    assert json.loads((w.state / "description-refused.json").read_text()) == {}, "forgotten once written"
     # A description written before TASK-087 (the summary and the task-file link, no digest) is not an edit.
     def old(store):
         item = store["items"]["TASK-905"]
@@ -376,6 +424,45 @@ def test_descriptions():
     assert result.returncode == 0 and "TASK-905" in updates(report), report["drift"]
     assert not any(d["external_id"] == "TASK-905" and d["kind"].startswith("description") for d in report["drift"])
     assert dict(w.item("TASK-905")["metadata"])["content"].startswith("sha256:")
+
+
+def test_hold_and_notice():
+    """Round f, findings 5 and 6: the hold fails closed on an operation it does not know; the replaced-description
+    notice says "about to be replaced", is capped, and never saves text the content scan flags."""
+    class Plan:
+        def __init__(self, operations):
+            self.operations = operations
+
+    known = Plan([{"op": "update_work_item", "external_id": "TASK-1", "changes": {"description": {"to": "x"}, "title": {"to": "t"}}},
+                  {"op": "update_work_item", "external_id": "TASK-2", "changes": {"description": {"to": "y"}}}])
+    plane_api._hold(known, {"TASK-1"})
+    assert known.operations[0]["changes"] == {"title": {"to": "t"}} and "description" in known.operations[1]["changes"]
+    plane_api._hold(Plan([{"op": "update_work_item", "external_id": "TASK-1", "changes": {"description": {}}}]), {"TASK-1"})
+    reshaped = [  # an SDK that renames the operation, or carries the description outside `changes`
+        {"op": "patch_work_item", "external_id": "TASK-1", "changes": {"description": {"to": "x"}}},
+        {"op": "update_work_item", "external_id": "TASK-1", "changes": {"title": {}}, "body": {"description_html": "<p>x</p>"}},
+        {"op": "update_work_item", "external_id": "TASK-1", "changes": {"fields": [{"description": "x"}]}},
+    ]
+    for op in reshaped:
+        try:
+            plane_api._hold(Plan([op]), {"TASK-1"})
+        except plane_api.PlaneFailure as error:
+            assert "still carries the description" in str(error) and "nothing written" in str(error)
+        else:
+            raise AssertionError(f"a reshaped operation is refused: {op}")
+    plane_api._hold(Plan([dict(reshaped[0], external_id="TASK-2")]), {"TASK-1"})  # not held: not checked
+
+    key, html_text, flagged = plane_api.replaced_notice("TASK-7", "<p>The operator's words</p>")
+    assert key.startswith("TASK-7/description-replaced/") and plane_api.NOTICE_KEY.match(key) and flagged == []
+    assert "about to be replaced by the sync" in html_text and "not an instruction" in html_text and "replaced</strong>" not in html_text
+    long_text = "word " * 10_000
+    key2, html_text, _ = plane_api.replaced_notice("TASK-7", f"<p>{long_text}</p>")
+    assert "<strong>Cut</strong>" in html_text and f"the first {plane_api.NOTICE_MAX_CHARS} are kept" in html_text
+    assert len(html_text) < plane_api.NOTICE_MAX_CHARS + 1_000 and key2 != key
+    access = "AKIA" + "Q7" * 8  # built at runtime: the harness scan's AWS pattern, not a real key
+    key3, html_text, flagged = plane_api.replaced_notice("TASK-7", f"<p>Use {access} for the upload</p>")
+    assert flagged == ["AWS access key"] and access not in html_text and "upload" not in html_text
+    assert "Text not saved" in html_text and "AWS access key" in html_text and key3.rsplit("/", 1)[1] in html_text
 
 
 def test_source_commit():
@@ -410,7 +497,7 @@ def test_source_commit():
     assert result.returncode == 0 and report["source_commit"]["commit"] is None
     assert "not on origin/main" in report["source_commit"]["why"] and "links point at main" in result.stderr
     planned = next(o for o in report["operations"] if o["external_id"] == "TASK-904")
-    assert "src/branch/main/tasks/TASK-904" in planned["fields"]["description"] and "src/commit/" not in planned["fields"]["description"]
+    assert "src/branch/main/tasks/TASK-904" in fields_of(planned)["description"] and "src/commit/" not in fields_of(planned)["description"]
     # An apply from the unpushed checkout (as before this fix): TASK-904 links c2, which main never gets.
     result, _ = w.sync("--source-commit", c2, "--apply")
     assert dict(w.item("TASK-904")["metadata"])["source"].endswith(f"@ {c2}")
@@ -426,13 +513,31 @@ def test_source_commit():
     assert dict(w.item("TASK-904")["metadata"])["source"].endswith(f"@ {c3}") and f"src/commit/{c3}/" in w.item("TASK-904")["description"]
     result, report = w.sync()
     assert report["source_commit"]["relinked"] == 0 and not [o for o in report["operations"] if o["op"] == "update"], "settled"
-    # A dead link and no commit known on main (tasks/ has uncommitted changes): kept, counted in one line.
-    w.sync("--source-commit", c2, "--apply")
+    # Round f, finding 4: the stored commit is checked against origin/main (git merge-base --is-ancestor), three cases.
+    unknown = "ab" * 20
+    assert pd.on_main(root, c3) is True and pd.on_main(root, c2) is False and pd.on_main(root, unknown) is None
+    # (exit 0) The stored commit is on main and the run's commit is older (a checkout behind): kept, never rewritten.
+    result, report = w.sync("--source-commit", c1, "--apply")
+    assert result.returncode == 0 and report["source_commit"]["relinked"] == 0 and report["source_commit"]["unknown_commits"] == 0
+    assert dict(w.item("TASK-904")["metadata"])["source"].endswith(f"@ {c3}") and not [
+        o for o in report["operations"] if o["external_id"] == "TASK-904"], "kept at the newer commit"
+    # (exit 1) Known and not on main, and this run has no commit on main (tasks/ has uncommitted changes): kept,
+    # counted in one line.
+    git("update-ref", "refs/remotes/origin/main", c1)
     (root / "tasks/NOTES.md").write_text("scratch\n")
     result, report = w.sync("--apply")
     assert report["source_commit"]["commit"] is None and report["source_commit"]["dead_links"] == 1, report["source_commit"]
     assert result.stderr.count("keep links to a commit that is not on main") == 1
-    assert dict(w.item("TASK-904")["metadata"])["source"].endswith(f"@ {c2}")
+    assert dict(w.item("TASK-904")["metadata"])["source"].endswith(f"@ {c3}")
+    # (any other exit) Unknown to this checkout (e.g. behind the commit Windmill stored): kept, counted in one line,
+    # even when the run's commit is on main.
+    git("update-ref", "refs/remotes/origin/main", c3)
+    path.write_text(path.read_text() + "\nOne more line from Git.\n")
+    w.sync("--source-commit", unknown, "--apply")
+    assert dict(w.item("TASK-904")["metadata"])["source"].endswith(f"@ {unknown}")
+    result, report = w.sync("--source-commit", c3, "--apply")
+    assert result.returncode == 0 and report["source_commit"]["unknown_commits"] == 1 and report["source_commit"]["relinked"] == 0, report["source_commit"]
+    assert result.stderr.count("does not know") == 1 and dict(w.item("TASK-904")["metadata"])["source"].endswith(f"@ {unknown}")
 
 
 def test_export():
@@ -1407,8 +1512,11 @@ def test_windmill():
                 mock.patch("builtins.print", lambda *a, **_: printed.append(" ".join(map(str, a)))):
             outcome = reconcile.main()
             assert outcome["mode"] == "dry-run" and not json.loads(store.read_text())["items"]
+            saved_state["value"] = {"description_refused": {"TASK-904": "sha256:0000000000000000/0000000000000000"}}
             outcome = reconcile.main(dry_run=False)
             assert outcome["mode"] == "apply" and outcome["ownership"] == "git" and len(json.loads(store.read_text())["items"]) == 11
+            # Round f, finding 7: the refused descriptions live in the script state (here: none refused, so forgotten).
+            assert saved_state["value"]["description_refused"] == {}, saved_state
             assert dict(json.loads(store.read_text())["items"]["TASK-904"]["metadata"])["source"].endswith(f"@ {sha}")
             try:
                 reconcile.main(ownership="both")
@@ -1504,11 +1612,19 @@ def test_windmill():
     assert admin.VARIABLES["f/plane/api_key"][0] == "PLANE_API_KEY" and admin.VARIABLES["f/plane/api_key"][2] is False
 
 
+# The cases that need a local listener (the fake Windmill on 127.0.0.1, asked by the migration): skipped in the
+# merge gate's steps unit, which denies loopback (TASK-064); CI runs them.
+LOOPBACK = {"test_migration", "test_migration_relation_loss"}
+
+
 def main():
-    tests = (test_adapter, test_reconcile, test_descriptions, test_source_commit, test_export, test_projects_and_members, test_project_conflict, test_missing_project, test_foreign_project_everywhere,
+    tests = (test_adapter, test_reconcile, test_descriptions, test_hold_and_notice, test_source_commit, test_export, test_projects_and_members, test_project_conflict, test_missing_project, test_foreign_project_everywhere,
                  test_migration, test_migration_relation_loss, test_events, test_queue, test_board,
              test_cycle, test_agent_worker, test_windmill)
     for test in tests:
+        if test.__name__ in LOOPBACK and os.environ.get("MERGE_GATE_NO_LOOPBACK") == "1":
+            print(f"SKIPPED {test.__name__}: no loopback in the merge gate's steps unit (CI runs it)")
+            continue
         if len(sys.argv) < 2 or test.__name__ in sys.argv[1:]:
             test()
     print("PASS: plane-orchestration (adapter, reconcile under git and plane ownership, projects created with their members, "
