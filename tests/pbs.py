@@ -99,6 +99,9 @@ def answer_file():
     assert len(system) == len(datastore) == 1
     assert disk["filesystem"] == "ext4" and disk["filter"] == {"ID_SERIAL": system[0]["serial"]} and "disk-list" not in disk
     assert datastore[0]["serial"] not in text and answer["first-boot"]["source"] == "from-iso"
+    # The reference's example matches the file's serial exactly, as the answer file does (no glob, no old value).
+    reference = (ROOT / "docs/reference/external/proxmox-backup-server-4-2-unattended-installation-proxmox-ba.md").read_text()
+    assert f"device-match disk ID_SERIAL='{system[0]['serial']}'`" in reference and "PBS-OS" not in reference
     template = (ROOT / "services/pbs/answer.toml.j2").read_text()
     assert 'filter.ID_SERIAL = "{{ pbs_system_serial }}"' in template and system[0]["serial"] not in template
     # Another serial in the file is what the answer file selects; a file without one, or with two system disks, or with
