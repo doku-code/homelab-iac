@@ -7177,6 +7177,10 @@
         {
           "from": "TASK-064",
           "field": "milestone"
+        },
+        {
+          "from": "TASK-085",
+          "field": "milestone"
         }
       ]
     },
@@ -13869,6 +13873,47 @@
         ]
       },
       "backrefs": []
+    },
+    {
+      "id": "TASK-085",
+      "title": "DNS: a dry run that applied; read-only plan target, unknown *_ARGS refused, one resolver at a time",
+      "summary": "make dns-configure DNS_ANSIBLE_ARGS=--check applied for real on 2026-12-04 because the target read no such variable; reconstruct and verify the change, add a genuine read-only plan and a guard against ignored pass-through variables.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "completed",
+      "path": "tasks/TASK-085-dns-a-dry-run-that-applied-read-only-plan-target-unknown-arg.md",
+      "tags": [],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M016",
+      "source": null,
+      "version": null,
+      "headings": [
+        "DNS: a dry run that applied; read-only plan target, unknown *_ARGS refused, one resolver at a time",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related_tests": [
+          "tests/dns.py"
+        ],
+        "milestone": [
+          "M016"
+        ]
+      },
+      "backrefs": []
     }
   ],
   "by_type": {
@@ -14065,7 +14110,8 @@
       "TASK-081",
       "TASK-082",
       "TASK-083",
-      "TASK-084"
+      "TASK-084",
+      "TASK-085"
     ]
   },
   "by_tag": {

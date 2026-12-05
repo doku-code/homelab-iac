@@ -1,5 +1,13 @@
 SHELL := /bin/bash
 
+# Guard: Make silently ignores a variable no recipe reads, so `make dns-configure DNS_ANSIBLE_ARGS=--check` once
+# applied for real (2026-12-04). A variable named *_ARGS given on the command line (or *_ANSIBLE_ARGS, *_PLAN_ARGS
+# in the environment; Ansible's own ANSIBLE_SSH_ARGS and the like are left alone) that this Makefile never reads
+# is refused before any recipe runs. Targets with a pass-through read their own
+# variable; where there is none, there is no dry run through this Makefile: use the target's plan, if it has one.
+KNOWN_ARGS := $(shell grep -o '[$$]([A-Z0-9_]*_ARGS)' $(firstword $(MAKEFILE_LIST)) | tr -d '$$()' | sort -u)
+$(foreach v,$(filter %_ARGS,$(.VARIABLES)),$(if $(or $(filter command%,$(origin $(v))),$(and $(filter environment%,$(origin $(v))),$(filter %_ANSIBLE_ARGS %_PLAN_ARGS,$(v)))),$(if $(filter $(v),$(KNOWN_ARGS)),,$(error $(v) is read by no target of this Makefile, so it would be ignored (a dry run that applies). Variables that are read: $(KNOWN_ARGS)))))
+
 # ─────────────────────────────────────────────
 # Controller
 # ─────────────────────────────────────────────
@@ -1526,7 +1534,12 @@ dns-configure:
 	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
 	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/dns-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
 	$(TOFU) -chdir=$(DNS_DIR) output -json ansible_inventory > "$$inventory"; \
-	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-dns.yml --diff $(if $(DNS_SERVICE_ADDRESS),-e adguard_service_address=$(DNS_SERVICE_ADDRESS))
+	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-dns.yml --diff $(if $(DNS_SERVICE_ADDRESS),-e adguard_service_address=$(DNS_SERVICE_ADDRESS)) $(DNS_ANSIBLE_ARGS)
+
+# Read-only: what dns-configure would change, in Ansible's check mode with diffs. Nothing is written and AdGuard
+# Home is not restarted. Read it before every dns-configure. DNS_PLAN_ARGS adds arguments, e.g. --limit dns-02.
+dns-configure-plan:
+	@$(MAKE) --no-print-directory dns-configure DNS_CONFIGURE_APPROVED=yes DNS_ANSIBLE_ARGS="--check $(DNS_PLAN_ARGS)"
 
 # ─────────────────────────────────────────────
 # Edge proxy pair (ADR-020, TASK-042): infra-edge-01 and infra-edge-02, two containers on two nodes with one
