@@ -24,6 +24,8 @@ tests_justification: ''
 verification_commands: []
 evidence:
 - '2026-12-04 dokulab-automation enrolled (workspace Admin, project member); Phase /plane PLANE_API_KEY is now the automation key, the operator key is kept apart; reconciliation applied with the new state model: 9 states, 25 milestone modules, 55 items'
+- '2026-12-05 the operator set dokulab-automation to Admin on Program Management; read back through the public API with the automation key: member_role 20 on HOMEL'
+- 2026-12-05 round d review fixes imported (head cdc98f79), cand/056d verified in the sandbox (gitleaks-ok); re-review by review-056d running
 program:
   repo: doku-automation/doku-plane-sdk + Homelab/homelab-iac
   stage: implementation
@@ -35,7 +37,6 @@ program:
   artifacts: []
   blockers:
   - 'round d reviewed (review-056d): ship after fixing majors: retired copies invisible to the reconciliation, lookups failing while a routed project is missing, relations and comments not mapped by the migration, narrow copy verification; with the worker (.local/reviews/056d-round1-findings.md)'
-  - 'operator action: set dokulab-automation to Admin on Program Management in the Plane UI (the public API cannot change a project role)'
   - 'after the merge: plane-sync-apply (projects), migration, broker timer, views and pages (operator approved the optional module on 2026-12-05), the eight-step demonstration; ADR-022 acceptance after validation'
   authorization: 'granted 2026-12-04: ADR-021 (new SDK repository in doku-automation)'
   workstream: Engineering Platform
