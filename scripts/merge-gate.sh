@@ -35,7 +35,7 @@
 #
 # Output: "merge-gate: candidate <sha> tree <tree>" first; last, one of
 #   merge-gate: CHECKS-PASS sha=<sha> tree=<tree> secret-scan=clean commits=<n> tools=<verified|unverified> ignore=<main|none>
-#   merge-gate: PASS sha=<sha> tree=<tree> ran=<n> skipped=<n> total=<n> tools=<verified|unverified> base=<sha|none> plan=<lead|own>
+#   merge-gate: PASS sha=<sha> tree=<tree> ran=<n> skipped=<n> cases_skipped=<n> total=<n> tools=<verified|unverified> base=<sha|none> plan=<lead|own>
 #   (ran/skipped/total count the workflows' steps; the gate's own generated-docs step is not among them)
 #   merge-gate: FAIL step <n>/<total> <workflow>: <name> ...         (exit 1, with the output tail)
 #   merge-gate: MAPS-STALE sha=<sha> tree=<tree> (exit 3; the patch as "merge-gate: maps-patch | " lines before it)
@@ -194,7 +194,7 @@ for row in "${rows[@]}"; do
   [[ $action == run || $action == skip ]] && total=$((total + 1))
   [[ $action == require ]] || steps=$((steps + 1))
 done
-ran=0 skipped=0
+ran=0 skipped=0 cases_skipped=0
 for row in "${rows[@]}"; do
   IFS=$'\t' read -r index action label detail <<<"$row"
   case $action in
@@ -220,6 +220,14 @@ sys.exit(main(["docs", "index"]))' "$harness_dir" && make -s --no-print-director
       fi
       [[ $action == maps ]] || ran=$((ran + 1))
       printf 'merge-gate: ok   %2d/%d %s (%ds)\n' "$index" "$steps" "$label" "$((SECONDS - start))"
+      # A test case that skipped itself here (no loopback in the steps unit) says so with a SKIPPED line: counted into
+      # the PASS line and named (first 20 per step, control characters out), so the stamp records what did not run.
+      n=$(grep -ac '^SKIPPED ' "$log" || true)
+      if (( n > 0 )); then
+        cases_skipped=$((cases_skipped + n))
+        grep -a '^SKIPPED ' "$log" | head -n 20 | LC_ALL=C tr -d '\000-\011\013-\037\177' | cut -c1-200 \
+          | sed "s/^/merge-gate: skipped-case $index | /"
+      fi
       if [[ $action == maps ]] && stale_patch > "$work/maps.patch"; then
         echo "merge-gate: the generated docs are stale; patch for lead-integrate.sh ($detail):"
         sed 's/^/merge-gate: maps-patch | /' "$work/maps.patch"
@@ -232,5 +240,5 @@ done
 
 [[ $ran -gt 0 ]] || fail "no step ran"
 [[ $((ran + skipped)) == "$total" ]] || fail "ran ($ran) + skipped ($skipped) != total ($total)"
-echo "merge-gate: PASS sha=$sha tree=$tree ran=$ran skipped=$skipped total=$total tools=$tools_state base=$base_sha plan=$plan_source"
+echo "merge-gate: PASS sha=$sha tree=$tree ran=$ran skipped=$skipped cases_skipped=$cases_skipped total=$total tools=$tools_state base=$base_sha plan=$plan_source"
 if [[ ${MERGE_GATE_KEEP:-} == 1 ]]; then echo "merge-gate: work directory kept: $work"; else cleanup; fi

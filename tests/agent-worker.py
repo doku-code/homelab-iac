@@ -208,11 +208,11 @@ def check_role_check_mode():
                 if key in task:
                     yield from walk(task[key], own)
     acting = {"Install the worker's missing tools", "Start a sandboxed unit as the gate",
-              "Prove the gate's network rules are enforced"}
+              "Write the steps unit's network for the proof", "Prove the gate's network rules are enforced"}
     seen = set()
     for name in ("main.yml", "merge_gate.yml", "merge_gate_tool.yml"):
         for task, guards in walk(yaml.safe_load((ROLE / "tasks" / name).read_text())):
-            module = next((k for k in task if k in ("ansible.builtin.command", "ansible.builtin.shell", "ansible.builtin.getent")), None)
+            module = next((k for k in task if k in ("ansible.builtin.command", "ansible.builtin.shell", "ansible.builtin.script", "ansible.builtin.getent")), None)
             if module is None:
                 continue
             seen.add(task["name"])

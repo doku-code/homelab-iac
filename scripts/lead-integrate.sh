@@ -209,7 +209,7 @@ workflow_changes=$(steps --workflow-changes "$private/base" "$private/cand" 2> >
   || die "cannot compare the candidate's workflows with $remote/main's"
 workflow_changes=${workflow_changes% }
 if [[ -n $workflow_changes ]]; then
-  echo "lead-integrate: !!! the candidate adds workflows or changes their triggers or runners: $workflow_changes"
+  echo "lead-integrate: !!! the candidate adds workflows or changes their triggers, runners, env or job conditions: $workflow_changes"
   changed+=${changed:+ }$workflow_changes
 fi
 # An inline `gitleaks:allow` the candidate adds silences CI's secret scan for that line from then on.
@@ -220,6 +220,16 @@ gitleaks_allow=${gitleaks_allow% }
 if [[ -n $gitleaks_allow ]]; then
   echo "lead-integrate: !!! the candidate adds gitleaks:allow in: $gitleaks_allow"
   changed+=${changed:+ }"gitleaks:allow($gitleaks_allow)"
+fi
+# MERGE_GATE_NO_LOOPBACK makes test cases skip themselves: a candidate that names it anywhere new could make CI skip
+# them after the merge (a job-level env:, say). Only the gate sets it.
+no_loopback=$(git -C "$wt" "${nohooks[@]}" -c diff.external= diff --no-ext-diff --no-textconv -U0 "$base" HEAD \
+  | LC_ALL=C awk '/^\+\+\+ / { file = substr($0, 5); sub(/^b\//, "", file); next }
+                  /^\+/ && index($0, "MERGE_GATE_NO_LOOPBACK") && !seen[file]++ { print file }' | clean | tr '\n' ' ')
+no_loopback=${no_loopback% }
+if [[ -n $no_loopback ]]; then
+  echo "lead-integrate: !!! the candidate adds MERGE_GATE_NO_LOOPBACK in: $no_loopback"
+  changed+=${changed:+ }"MERGE_GATE_NO_LOOPBACK($no_loopback)"
 fi
 if [[ -n $changed ]]; then
   echo "lead-integrate: THE GATE ITSELF CHANGED in this candidate: $changed"
@@ -237,27 +247,18 @@ clean < "$private/plan.out" | sed 's/^/  /'
 plan_notes=$(grep -aE '^merge-gate-steps: !!! (CHANGED|MOVED|REMOVED|ADDED) RUN STEP' "$private/plan.out" \
                | clean | sed 's/^merge-gate-steps: !!! //' || true)
 
-# The steps unit's network, from the same trusted parser: denied and allowed ranges, address families, and the
-# homelab hosts to allow, resolved here (trusted code, at unit start), never named by the candidate.
+# The units' network, from the same trusted parser. The checks unit takes the inaccessible paths from --gate-network;
+# the steps unit takes everything from --unit-network (in copy_gate): the denied ranges with this host's global IPv6
+# addresses and the site's public IPv4, the allowed homelab hosts resolved now, and its own resolv.conf and hosts.
 declare -A net=()
 while read -r key value; do
-  [[ $key =~ ^(deny|allow|hosts|families|inaccessible)$ && $value =~ ^[A-Za-z0-9.:/_\ -]+$ ]] \
+  [[ $key =~ ^(deny|resolvers|hosts|families|inaccessible)$ && $value =~ ^[A-Za-z0-9.:/_\ -]+$ ]] \
     || die "unexpected network configuration line from the parser: $(clean <<<"$key $value")"
   net[$key]=$value
 done < <(steps --gate-network)
-for key in deny allow families inaccessible; do [[ -n ${net[$key]:-} ]] || die "the parser's network configuration lacks $key"; done
-resolve_allowed() {  # allowed= the stub and every address of the configured hosts, as /32 and /128
-  local host addr found
-  allowed=${net[allow]}
-  for host in ${net[hosts]:-}; do
-    found=0
-    while read -r addr _; do
-      if [[ $addr =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then allowed+=" $addr/32"; found=1
-      elif [[ $addr =~ ^[0-9A-Fa-f:]+$ && $addr == *:* ]]; then allowed+=" $addr/128"; found=1; fi
-    done < <(getent ahosts "$host" | awk '{ print $1 }' | sort -u)
-    [[ $found == 1 ]] || die "cannot resolve $host, which the steps need (GATE_NETWORK hosts)"
-  done
-}
+for key in deny resolvers families inaccessible; do [[ -n ${net[$key]:-} ]] || die "the parser's network configuration lacks $key"; done
+# Stated with every steps unit and in the stamp (GATE_NETWORK hosts in merge-gate-steps.py; the guide's follow-up).
+edge_limit="every HTTPS name behind the edge is reachable from the steps unit (IPAddressAllow= names the edge pair's shared address, every port)"
 
 copy_gate() {  # copy_gate <commit>: gate_dir= a lead-owned, read-only (2550/0440) directory with that commit's gate, main's harness,
                # main's .gitleaksignore and the plan for $sha
@@ -274,6 +275,8 @@ copy_gate() {  # copy_gate <commit>: gate_dir= a lead-owned, read-only (2550/044
     install -m 0640 -T "$private/gitleaksignore" "$gate_dir/gitleaksignore"
   fi
   steps "${plan_args[@]}" --emit "$gate_dir/plan" > /dev/null 2>&1 || die "main's parser cannot write the plan"
+  steps --unit-network "$gate_dir/net" > "$private/unit-network" 2> >(clean >&2) \
+    || die "main's parser cannot write the steps unit's network (resolv.conf, hosts, properties)"
   printf '%s\n' "$sha" > "$gate_dir/plan/sha"
   # Read-only to everyone, the lead included: nothing writes the plan or the code once it is checked.
   find "$gate_dir" -type f -exec chmod 0440 {} +
@@ -329,10 +332,17 @@ run_unit() {  # run_unit <mode> <label> <code-dir>: unit_rc, unit_out (this run'
     # Nothing to reach: no network namespace of the host, so no loopback listener and no abstract socket either.
     net_props+=(-p PrivateNetwork=yes -p RestrictAddressFamilies=AF_UNIX)
   else
-    resolve_allowed
-    net_props+=(-p "IPAddressDeny=${net[deny]}" -p "IPAddressAllow=$allowed" -p "RestrictAddressFamilies=${net[families]}")
-    # Loopback is denied: tests that start a local server for one case skip that case and say so.
-    [[ " ${net[deny]} " != *" 127.0.0.0/8 "* ]] || net_props+=(-p Environment=MERGE_GATE_NO_LOOPBACK=1)
+    # Every property --unit-network wrote into the read-only code copy, checked line by line.
+    net_props=()
+    local prop
+    while IFS= read -r prop; do
+      [[ $prop =~ ^(InaccessiblePaths|IPAddressDeny|IPAddressAllow|RestrictAddressFamilies|BindReadOnlyPaths|Environment)=[A-Za-z0-9.:/_=\ -]+$ ]] \
+        || die "unexpected steps-unit property from the parser: $(clean <<<"$prop")"
+      net_props+=(-p "$prop")
+    done < "$dir/net/props"
+    [[ " ${net_props[*]} " == *" IPAddressDeny="* && " ${net_props[*]} " == *" BindReadOnlyPaths=$dir/net/hosts:/etc/hosts "* ]] \
+      || die "the steps unit's network properties are incomplete ($dir/net/props)"
+    echo "lead-integrate: NOTE $edge_limit" | tee -a "$log"
   fi
   gate_argv=(systemd-run --wait --pipe --collect --quiet --expand-environment=no --unit="$unit"
     -p User="$gate_user" -p Group="$gate_group"
@@ -419,7 +429,7 @@ apply_maps_patch() {  # the gate's generated-docs patch, only onto generated fil
 }
 
 log=$stamps/integrate.$(date +%Y%m%d%H%M%S).log
-summary="" summary_candidate="" checks_summary="" maps_stat=""
+summary="" summary_candidate="" checks_summary="" maps_stat="" skipped_cases=""
 for attempt in 1 2; do
   sha=$(git -C "$wt" rev-parse HEAD)
   tree=$(git -C "$wt" rev-parse 'HEAD^{tree}')
@@ -434,7 +444,10 @@ for attempt in 1 2; do
   run_unit steps main "$trusted_dir"
   if [[ $unit_rc == 3 ]]; then stale=1
   elif [[ $unit_rc != 0 ]]; then die "the main merge gate failed (exit $unit_rc, log $log); main unchanged, nothing pushed; worktree kept: $wt"
-  else check_pass main; summary=$gate_summary; fi
+  else check_pass main; summary=$gate_summary
+    skipped_cases=$(grep -a '^merge-gate: skipped-case ' "$unit_out" | sed 's/^merge-gate: skipped-case /skipped_case=/' | clean || true)
+    [[ -z $skipped_cases ]] || skipped_cases+=$'\n'
+  fi
   if [[ $stale == 0 && -n $changed && $bootstrap == 0 ]]; then
     has_gate "$sha" || die "the candidate removes the merge gate; main unchanged, nothing pushed"
     copy_gate "$sha"; run_unit steps candidate "$gate_dir"
@@ -463,6 +476,9 @@ stamp=$stamps/$sha.ok
                                   s/^REMOVED RUN STEP \(main runs it, the candidate does not\): /removed_step=/;
                                   s/^ADDED RUN STEP \(the candidate runs it, main does not\): /added_step=/' <<<"$plan_notes"
   [[ -z $gitleaks_allow ]] || printf 'gitleaks_allow=%s\n' "$gitleaks_allow"
+  [[ -z $no_loopback ]] || printf 'no_loopback_env=%s\n' "$no_loopback"
+  printf '%s' "$skipped_cases"
+  printf 'network_limit=%s\n' "$edge_limit"
   printf '%s' "$maps_stat"
   [[ $bootstrap == 0 ]] || printf 'gate=bootstrap (candidate gate; %s/main had none)\n' "$remote"
   [[ $gate_tools != none ]] || printf 'tools=unverified (MERGE_GATE_TOOLS=none)\n'

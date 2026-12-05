@@ -63,45 +63,155 @@ UNLISTED_TRIGGERS = ("workflow_dispatch",)
 WORKFLOW_PREFIXES = (".forgejo/workflows", ".gitea/workflows", ".github/workflows")
 WORKFLOW_ROOTS = (".forgejo", ".gitea", ".github")
 
-# The steps unit's network (scripts/lead-integrate.sh reads this from main's copy, never the candidate's). The checks
-# unit has no network at all (PrivateNetwork=yes). AF_UNIX stays: terraform and tofu `validate` talk to their provider
-# plugins over Unix sockets in $TMPDIR (go-plugin; traced on the workstation), so it cannot be dropped.
-# Only explicit prefixes: systemd 259 refuses the symbolic names (localhost, link-local, multicast) in a transient
-# unit's IPAddressDeny= ("Failed to parse IP address prefix"); gate_network() checks every entry before any unit starts.
-# ansible/roles/agent_worker proves these same lists on the workstation (--gate-network-json, one definition).
+# The steps unit's network (scripts/lead-integrate.sh and the agent_worker role's proof both take it from main's copy
+# through --unit-network, never from the candidate's). The checks unit has no network at all (PrivateNetwork=yes).
+# AF_UNIX stays: terraform and tofu `validate` talk to their provider plugins over Unix sockets in $TMPDIR (go-plugin;
+# traced on the workstation), so it cannot be dropped. Only explicit prefixes: systemd 259 refuses the names
+# localhost, link-local and multicast in a transient unit's IPAddressDeny=; gate_network() checks every entry.
+# Nothing on loopback is allowed, the resolver stub 127.0.0.53 included (a listener on 0.0.0.0 or :: answers there
+# too): the unit gets a resolv.conf naming public resolvers and a hosts file with the addresses the lead resolved for
+# `hosts`, bound over /etc/resolv.conf and /etc/hosts, and systemd-resolved's varlink sockets are inaccessible, so
+# glibc cannot ask the stub through nss-resolve either.
 GATE_NETWORK = {
     "deny": ("127.0.0.0/8", "::1/128",  # loopback: the lead's listeners, port-forwards and tunnels
              "169.254.0.0/16", "fe80::/10",  # link-local, cloud metadata addresses included
-             "224.0.0.0/4", "ff00::/8",  # multicast
-             "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7"),
-    "allow": ("127.0.0.53/32",),  # systemd-resolved's stub, for DNS
-    # Homelab hosts the steps need, resolved by the lead at unit start: the package index (requirements-doku.txt) and
-    # the doku.infra release asset (ansible/requirements.yml) are served by Forgejo.
+             "224.0.0.0/4", "ff00::/8", "255.255.255.255/32",  # multicast and broadcast
+             "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7",
+             "64:ff9b::/96", "64:ff9b:1::/48"),  # NAT64: an IPv4 address behind a translator
+    # Public resolvers for the steps' DNS (outbound UDP and TCP 53 to them is not denied).
+    "resolvers": ("1.1.1.1", "9.9.9.9"),
+    # Homelab hosts the steps need, resolved by the lead at unit start (getent: the LAN's DNS) and written into the
+    # unit's hosts file: the DokuLab package index (requirements-doku.txt, installed by `make setup-controller` with
+    # pip --isolated, so the step cannot be pointed at a pre-fetched copy) and the doku.infra release asset
+    # (ansible/requirements.yml). LIMIT: git.doku-lab.net is the edge pair's shared address, and IPAddressAllow= is
+    # per address, every port: every name and port the edge pair serves is reachable from the steps unit. Follow-up:
+    # a filtering forward proxy, or a per-uid nftables rule (needs the operator's approval).
     "hosts": ("git.doku-lab.net",),
     "families": ("AF_UNIX", "AF_INET", "AF_INET6", "AF_NETLINK"),
-    # Path sockets on this workstation the gate has no business reaching ("-": no error where absent).
+    # Path sockets and trees on this workstation the gate has no business reaching ("-": no error where absent).
     "inaccessible": ("-/run/dbus", "-/run/cups", "-/run/docker.sock", "-/run/containerd", "-/run/snapd.socket",
-                     "-/run/snapd-snap.socket", "-/run/avahi-daemon", "-/run/xrdp", "-/run/user"),
+                     "-/run/snapd-snap.socket", "-/run/avahi-daemon", "-/run/xrdp", "-/run/user",
+                     "-/run/systemd/resolve/io.systemd.Resolve", "-/run/systemd/resolve/io.systemd.Resolve.Monitor",
+                     "-/srv/agent-work", "-/srv/plane-relay", "-/srv/agent-review"),
 }
+EDGE_LIMIT = ("every HTTPS name behind the edge is reachable from the steps unit (IPAddressAllow= names the edge "
+              "pair's shared address, every port)")
 # Checks (not machine setup) in SKIPS: each is skipped only because the steps unit has no loopback.
 LOOPBACK_SKIPS = {("validate.yml", "Contract test of the Plane adapter against the pinned doku-plane release")}
-# The steps unit tells the steps it has no loopback (scripts/lead-integrate.sh sets it in the unit's environment):
-# tests that start a local server for one case skip that case, and say so, when it is set.
+# The steps unit tells the steps it has no loopback (--unit-network sets it in the unit's environment): tests that
+# start a local server for one case skip that case, and say so, when it is set.
 NO_LOOPBACK_ENV = "MERGE_GATE_NO_LOOPBACK"
 
 
 def gate_network() -> dict:
-    """GATE_NETWORK, refused unless every deny and allow entry is an explicit prefix systemd parses."""
+    """GATE_NETWORK, refused unless every deny entry is an explicit prefix and every resolver an address systemd
+    and glibc parse, and no resolver is in a denied range."""
     import ipaddress
-    for key in ("deny", "allow"):
-        for prefix in GATE_NETWORK[key]:
-            if "/" not in prefix:
-                raise PlanError(f"GATE_NETWORK {key}: {prefix!r} is not an explicit address prefix")
-            try:
-                ipaddress.ip_network(prefix, strict=True)
-            except ValueError as error:
-                raise PlanError(f"GATE_NETWORK {key}: {prefix!r}: {error}") from None
+    for prefix in GATE_NETWORK["deny"]:
+        if "/" not in prefix:
+            raise PlanError(f"GATE_NETWORK deny: {prefix!r} is not an explicit address prefix")
+        try:
+            ipaddress.ip_network(prefix, strict=True)
+        except ValueError as error:
+            raise PlanError(f"GATE_NETWORK deny: {prefix!r}: {error}") from None
+    for resolver in GATE_NETWORK["resolvers"]:
+        try:
+            address = ipaddress.ip_address(resolver)
+        except ValueError as error:
+            raise PlanError(f"GATE_NETWORK resolvers: {resolver!r}: {error}") from None
+        if any(address in ipaddress.ip_network(p) for p in GATE_NETWORK["deny"]):
+            raise PlanError(f"GATE_NETWORK resolvers: {resolver} is in a denied range")
     return GATE_NETWORK
+
+
+def _resolve(host: str) -> list[str]:
+    """The addresses the lead's resolver gives for host (getent ahosts, as before), sorted, IPv4 first."""
+    import ipaddress
+    import subprocess
+    out = subprocess.run(["getent", "ahosts", host], capture_output=True, text=True).stdout
+    found = set()
+    for line in out.splitlines():
+        try:
+            found.add(ipaddress.ip_address(line.split()[0]))
+        except (ValueError, IndexError):
+            continue
+    return [str(a) for a in sorted(found, key=lambda a: (a.version, a))]
+
+
+def _own_global_ipv6() -> list[str]:
+    """This host's global IPv6 addresses (/proc/net/if_inet6, scope 00): reached from the unit they are local."""
+    import ipaddress
+    path = Path(os.environ.get("MERGE_GATE_IF_INET6", "/proc/net/if_inet6"))
+    try:
+        lines = path.read_text().splitlines()
+    except OSError:
+        return []
+    found = set()
+    for line in lines:
+        fields = line.split()
+        if len(fields) >= 4 and fields[3] == "00" and re.fullmatch(r"[0-9a-f]{32}", fields[0]):
+            found.add(ipaddress.IPv6Address(bytes.fromhex(fields[0])))
+    return [str(a) for a in sorted(found)]
+
+
+def _public_ipv4() -> str:
+    """The site's public IPv4 (hairpin through the firewall's port forwards): MERGE_GATE_PUBLIC_IPV4 if set, else
+    what the first public resolver sees (TXT whoami.cloudflare, class CH, answered by 1.1.1.1)."""
+    import ipaddress
+    import socket
+    import struct
+    given = os.environ.get("MERGE_GATE_PUBLIC_IPV4")
+    if given:
+        return str(ipaddress.IPv4Address(given))
+    ident = os.getpid() & 0xFFFF
+    query = (struct.pack(">HHHHHH", ident, 0x0100, 1, 0, 0, 0) + b"\x06whoami\x0acloudflare\x00"
+             + struct.pack(">HH", 16, 3))
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.settimeout(5)
+        sock.sendto(query, ("1.1.1.1", 53))
+        reply = sock.recv(512)
+    if len(reply) < 12 or struct.unpack(">H", reply[:2])[0] != ident or struct.unpack(">H", reply[6:8])[0] < 1:
+        raise PlanError("cannot learn the site's public IPv4 (whoami.cloudflare); set MERGE_GATE_PUBLIC_IPV4")
+    at = 12
+    while reply[at]:  # the question's name
+        at += reply[at] + 1
+    at += 5  # its end, type, class
+    at += 2 if reply[at] & 0xC0 == 0xC0 else len(reply[at:].split(b"\x00", 1)[0]) + 1  # the answer's name
+    rtype, _cls, _ttl, length = struct.unpack(">HHIH", reply[at:at + 10])
+    data = reply[at + 10:at + 10 + length]
+    if rtype != 16 or not data:
+        raise PlanError("cannot learn the site's public IPv4 (no TXT answer); set MERGE_GATE_PUBLIC_IPV4")
+    return str(ipaddress.IPv4Address(data[1:1 + data[0]].decode("ascii", "replace")))
+
+
+def unit_network(outdir: Path) -> tuple[list[str], list[str]]:
+    """The steps unit's network properties and the addresses resolved at unit start that the role's proof checks.
+    Writes outdir/resolv.conf and outdir/hosts (bound over /etc) and outdir/props (one property per line)."""
+    import ipaddress
+    net = gate_network()
+    if not re.fullmatch(r"/[A-Za-z0-9._/-]+", str(outdir)):
+        raise PlanError(f"--unit-network: {str(outdir)!r} is not a plain absolute path")
+    hosts = {}
+    for host in net["hosts"]:
+        hosts[host] = _resolve(host)
+        if not hosts[host]:
+            raise PlanError(f"cannot resolve {host}, which the steps need (GATE_NETWORK hosts)")
+    dynamic = _own_global_ipv6() + [_public_ipv4()]
+    deny = list(net["deny"]) + [f"{a}/{ipaddress.ip_address(a).max_prefixlen}" for a in dynamic]
+    allow = sorted({f"{a}/{ipaddress.ip_address(a).max_prefixlen}" for addrs in hosts.values() for a in addrs})
+    outdir.mkdir(parents=True, exist_ok=True)
+    (outdir / "resolv.conf").write_text("# merge gate: public resolvers only (GATE_NETWORK resolvers)\n"
+                                        + "".join(f"nameserver {r}\n" for r in net["resolvers"]) + "options edns0\n")
+    (outdir / "hosts").write_text("# merge gate: the hosts the steps need, as the lead resolved them at unit start\n"
+                                  "127.0.0.1 localhost\n::1 localhost ip6-localhost ip6-loopback\n"
+                                  + "".join(f"{a} {h}\n" for h, addrs in hosts.items() for a in addrs))
+    props = [f"InaccessiblePaths={p}" for p in net["inaccessible"]] + [
+        f"IPAddressDeny={' '.join(deny)}", f"IPAddressAllow={' '.join(allow)}",
+        f"RestrictAddressFamilies={' '.join(net['families'])}",
+        f"BindReadOnlyPaths={outdir}/resolv.conf:/etc/resolv.conf", f"BindReadOnlyPaths={outdir}/hosts:/etc/hosts",
+        f"Environment={NO_LOOPBACK_ENV}=1"]
+    (outdir / "props").write_text("".join(p + "\n" for p in props))
+    return props, dynamic
 
 
 _CHECKOUT = "the gate checks out the exact candidate commit itself, full history, in a fresh directory"
@@ -448,9 +558,14 @@ def compare(base: list[dict], candidate: list[dict]) -> tuple[list[str], list[st
 
 
 def workflow_gate_changes(base_root: Path, cand_root: Path) -> list[str]:
-    """Workflow changes that count as gate changes: an added workflow, another `on:`, another `runs-on:`."""
+    """Workflow changes that count as gate changes: an added workflow, another `on:`, another `runs-on:`, and what no
+    step digest covers: the workflow's `env:`, a job's `env:` and a job's `if:` (CI skips a job whose `if:` is false
+    and gives every step the job's environment, which could make test cases skip themselves after the merge)."""
+    def jobs_key(data, key):
+        return {name: job.get(key) for name, job in (data.get("jobs") or {}).items() if isinstance(job, dict)}
+
     def jobs_runs_on(data):
-        return {name: job.get("runs-on") for name, job in (data.get("jobs") or {}).items() if isinstance(job, dict)}
+        return jobs_key(data, "runs-on")
     base_files = {p.name for p in (base_root / WORKFLOW_DIR).glob("*.y*ml")}
     changes = []
     for path in sorted((cand_root / WORKFLOW_DIR).glob("*.y*ml")):
@@ -462,6 +577,13 @@ def workflow_gate_changes(base_root: Path, cand_root: Path) -> list[str]:
             changes.append(f"{path.name}(on)")
         if jobs_runs_on(base) != jobs_runs_on(cand):
             changes.append(f"{path.name}(runs-on)")
+        if base.get("env") != cand.get("env"):
+            changes.append(f"{path.name}(env)")
+        for key in ("env", "if"):
+            before, after = jobs_key(base, key), jobs_key(cand, key)
+            for job in sorted(set(before) | set(after)):
+                if before.get(job) != after.get(job):
+                    changes.append(f"{path.name}(job {job} {key})")
     return changes
 
 
@@ -688,6 +810,9 @@ def main() -> int:
     group.add_argument("--gate-network", action="store_true", help="print the steps unit's network configuration")
     group.add_argument("--gate-network-json", action="store_true",
                        help="the same as one JSON object of space-separated strings (the agent_worker role's proof)")
+    group.add_argument("--unit-network", metavar="DIR",
+                       help="write DIR/resolv.conf, DIR/hosts and DIR/props for the steps unit; print the properties "
+                            "and, as target=ADDR, the addresses resolved now that the proof must find filtered")
     group.add_argument("--workflow-changes", nargs=2, type=Path, metavar=("BASE_ROOT", "CANDIDATE_ROOT"))
     group.add_argument("--generated-files", nargs=2, type=Path, metavar=("HARNESS_DIR", "ROOT"))
     group.add_argument("--check-maps-patch", nargs=4, type=Path, metavar=("PATCH", "HARNESS_DIR", "ROOT", "LS_FILES"))
@@ -708,6 +833,14 @@ def main() -> int:
         for problem in problems:
             print(f"merge-gate-steps: workflow tree refused: {problem!r}"[:400], file=sys.stderr)
         return 1 if problems else 0
+    if args.unit_network:
+        try:
+            props, dynamic = unit_network(Path(args.unit_network))
+        except (PlanError, OSError, ValueError) as error:
+            print(f"merge-gate-steps: {error}", file=sys.stderr)
+            return 1
+        print("\n".join(props + [f"target={a}" for a in dynamic]))
+        return 0
     if args.gate_network or args.gate_network_json:
         try:
             network = gate_network()

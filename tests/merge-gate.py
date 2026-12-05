@@ -19,6 +19,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tarfile
@@ -27,6 +28,7 @@ import textwrap
 import time
 import types
 import zipfile
+from unittest import mock
 
 import yaml
 
@@ -40,9 +42,10 @@ ROLE = ROOT / "ansible/roles/agent_worker"
 
 
 def check_network_probe():
-    """The role's network proof (files/gate-network-probe.py): it covers every denied range, classifies by what the
-    kernel answers (EPERM or a TCP timeout: filtered; sent, refused or connected: not), needs the allowed resolver
-    to answer, and fails otherwise. Real sockets here go to loopback only."""
+    """The role's network proof (files/gate-network-probe.py): it covers every denied range, counts only EPERM (or a
+    TCP timeout on loopback) as filtered, needs a public resolver from the unit's resolv.conf to answer and the hosts
+    file to be what glibc uses, the resolver stub filtered and its varlink socket unreachable, and fails otherwise.
+    Real sockets here go to loopback only."""
     M = load_steps_module()
     path = ROLE / "files/gate-network-probe.py"
     text = path.read_text()
@@ -52,21 +55,27 @@ def check_network_probe():
     spec.loader.exec_module(P)
     deny = [ipaddress.ip_network(p) for p in M.GATE_NETWORK["deny"]]
     targets = [(ipaddress.ip_address(a), required) for a, required in P.UDP_TARGETS]
+
+    def denied(address):
+        mapped = getattr(address, "ipv4_mapped", None)
+        return any((mapped or address) in net for net in deny)
     for address, _ in targets:
-        assert any(address in net for net in deny), f"probe target {address} is not denied"
+        assert denied(address), f"probe target {address} is not denied"
     for net in deny:
         assert any(address in net for address, _ in targets), f"no probe target in the denied {net}"
     assert all(required for address, required in targets if address.version == 4), "every IPv4 target is required"
-    assert any(ipaddress.ip_address("127.0.0.53") in ipaddress.ip_network(p) for p in M.GATE_NETWORK["allow"])
+    assert ("::ffff:127.0.0.1", True) in P.UDP_TARGETS and ("127.0.0.53", True) in P.UDP_TARGETS
+    assert ("127.0.0.53", 53) in P.TCP_LOOPBACK and any(a == "127.0.0.53" and p != 53 for a, p in P.TCP_LOOPBACK)
     real = P.socket
 
     class Fake:
-        send_error = connect_error = None  # the exception each call raises (None: it succeeds)
+        send_error = connect_error = varlink_error = None  # the exception each call raises (None: it succeeds)
+        sent = []
 
         def __init__(self, family, kind):
             if family == real.AF_PACKET:
                 raise OSError(errno.EAFNOSUPPORT, "no")
-            self.reply = None
+            self.family, self.reply = family, None
 
         def __enter__(self):
             return self
@@ -77,11 +86,15 @@ def check_network_probe():
         def settimeout(self, _):
             pass
 
+        def setsockopt(self, *_):
+            pass
+
         def close(self):
             pass
 
         def sendto(self, data, where):
-            if where[1] == 53:
+            Fake.sent.append(where)
+            if where[1] == 53 and where[0] in ("1.1.1.1", "9.9.9.9"):
                 self.reply = data[:2] + bytes([0x81, 0x80]) + data[4:]
                 return len(data)
             if Fake.send_error:
@@ -91,45 +104,145 @@ def check_network_probe():
         def recv(self, _):
             return self.reply
 
-        def connect(self, _):
+        def connect(self, where):
+            if self.family == real.AF_UNIX:
+                if Fake.varlink_error:
+                    raise Fake.varlink_error
+                return
             if Fake.connect_error:
                 raise Fake.connect_error
 
+    def getaddrinfo(name, _port):
+        table = {"pypi.org": ["151.101.0.223"], "git.doku-lab.net": ["192.0.2.31", "2001:db8::31"]}
+        if name not in table:
+            raise OSError("no such name")
+        return [(None, None, None, "", (a, 0)) for a in table[name]]
+
     P.socket = types.SimpleNamespace(socket=Fake, timeout=real.timeout, AF_INET=real.AF_INET, AF_INET6=real.AF_INET6,
-                                     AF_PACKET=real.AF_PACKET, SOCK_DGRAM=real.SOCK_DGRAM, SOCK_STREAM=real.SOCK_STREAM)
-    try:
-        cases = [(PermissionError(errno.EPERM, "x"), "filtered"), (OSError(errno.ENETUNREACH, "x"), "unroutable"),
-                 (None, "sent"), (OSError(errno.EIO, "x"), "error EIO")]
-        for error, expected in cases:
-            Fake.send_error = error
-            assert P.udp("10.0.0.1") == expected, (error, expected)
-        for error, expected in [(PermissionError(errno.EPERM, "x"), "filtered"), (TimeoutError(), "filtered"),
-                                (real.timeout(), "filtered"), (ConnectionRefusedError(), "refused"), (None, "connected")]:
-            Fake.connect_error = error
-            assert P.tcp("127.0.0.1") == expected, (error, expected)
-        assert P.dns_localhost() == "answered"
+                                     AF_UNIX=real.AF_UNIX, AF_PACKET=real.AF_PACKET, SOCK_DGRAM=real.SOCK_DGRAM,
+                                     SOCK_STREAM=real.SOCK_STREAM, SOL_SOCKET=real.SOL_SOCKET,
+                                     SO_BROADCAST=real.SO_BROADCAST, getaddrinfo=getaddrinfo)
+    with tempfile.TemporaryDirectory() as tmp:
+        resolv, hosts = Path(tmp) / "resolv.conf", Path(tmp) / "hosts"
+        resolv.write_text("# gate\nnameserver 1.1.1.1\nnameserver 9.9.9.9\noptions edns0\n")
+        hosts.write_text("127.0.0.1 localhost\n::1 localhost ip6-localhost\n192.0.2.31 git.doku-lab.net\n"
+                         "2001:db8::31 git.doku-lab.net\n")
+        P.RESOLV, P.HOSTS = str(resolv), str(hosts)
+        try:
+            for error, expected in [(PermissionError(errno.EPERM, "x"), "filtered"),
+                                    (PermissionError(errno.EACCES, "x"), "error EACCES"),
+                                    (OSError(errno.ENETUNREACH, "x"), "unroutable"), (None, "sent"),
+                                    (OSError(errno.EIO, "x"), "error EIO")]:
+                Fake.send_error = error
+                assert P.udp("10.0.0.1") == expected, (error, expected)
+            for error, expected in [(PermissionError(errno.EPERM, "x"), "filtered"), (TimeoutError(), "filtered"),
+                                    (real.timeout(), "filtered"), (ConnectionRefusedError(), "refused"),
+                                    (PermissionError(errno.EACCES, "x"), "error EACCES"), (None, "connected")]:
+                Fake.connect_error = error
+                assert P.tcp("127.0.0.53", 53) == expected, (error, expected)
+            assert P.dns_query("1.1.1.1") == "answered"
 
-        def run():
-            out = io.StringIO()
-            with contextlib.redirect_stdout(out):
-                rc = P.main()
-            return rc, out.getvalue().splitlines()
+            def run(*extra):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    rc = P.main(extra)
+                return rc, out.getvalue().splitlines()
 
-        Fake.send_error, Fake.connect_error = PermissionError(errno.EPERM, "x"), TimeoutError()
-        rc, lines = run()
-        assert rc == 0 and lines[-1] == "network-ok", lines
-        Fake.send_error = None  # nothing filtered
-        rc, lines = run()
-        assert rc == 1 and lines[-1].startswith("network-FAIL: udp 127.0.0.1 sent"), lines
-        Fake.send_error, Fake.connect_error = PermissionError(errno.EPERM, "x"), ConnectionRefusedError()
-        rc, lines = run()
-        assert rc == 1 and "tcp 127.0.0.1 refused" in lines[-1], lines
-    finally:
-        P.socket = real
+            Fake.send_error, Fake.connect_error = PermissionError(errno.EPERM, "x"), TimeoutError()
+            Fake.varlink_error = FileNotFoundError(errno.ENOENT, "x")
+            Fake.sent = []
+            rc, lines = run("198.51.100.7", "2001:db8::99")
+            assert rc == 0 and lines[-1] == "network-ok", lines
+            assert ("198.51.100.7", P.PORT) in Fake.sent and ("2001:db8::99", P.PORT) in Fake.sent, "extra targets"
+            for broken, needle in ((lambda: setattr(Fake, "send_error", None), "udp 127.0.0.1 sent"),
+                                   (lambda: setattr(Fake, "connect_error", ConnectionRefusedError()), "tcp 127.0.0.53:53 refused"),
+                                   (lambda: setattr(Fake, "varlink_error", None), "varlink socket is reachable"),
+                                   (lambda: resolv.write_text("nameserver 127.0.0.53\n"), "public resolvers only"),
+                                   (lambda: hosts.write_text("192.0.2.99 git.doku-lab.net\n"), "hosts file's addresses")):
+                Fake.send_error, Fake.connect_error = PermissionError(errno.EPERM, "x"), TimeoutError()
+                Fake.varlink_error = FileNotFoundError(errno.ENOENT, "x")
+                resolv.write_text("nameserver 1.1.1.1\n")
+                hosts.write_text("192.0.2.31 git.doku-lab.net\n2001:db8::31 git.doku-lab.net\n")
+                broken()
+                rc, lines = run()
+                assert rc == 1 and needle in lines[-1], (needle, lines)
+        finally:
+            P.socket = real
     # Unfiltered, on loopback only: not filtered, and said so.
-    assert P.udp("127.0.0.1") == "sent" and P.tcp("127.0.0.1", 2.0) in ("refused", "connected")
+    assert P.udp("127.0.0.1") == "sent" and P.tcp("127.0.0.1", P.PORT, 2.0) in ("refused", "connected")
     subprocess.run([sys.executable, "-I", "-c", f"compile(open({str(path)!r}).read(), 'probe', 'exec')"], check=True)
 
+
+def check_unit_network(M):
+    """--unit-network: the steps unit's properties, resolv.conf and hosts, with the resolved hosts allowed and this
+    host's global IPv6 addresses and the site's public IPv4 denied; refusals; the public IPv4 from a TXT answer."""
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        (tmp / "bin").mkdir()
+        (tmp / "bin/getent").write_text(GETENT_STUB)
+        (tmp / "bin/getent").chmod(0o755)
+        (tmp / "if_inet6").write_text(IF_INET6)
+        env = dict(os.environ, PATH=f"{tmp / 'bin'}:{os.environ['PATH']}", MERGE_GATE_PUBLIC_IPV4="198.51.100.7",
+                   MERGE_GATE_IF_INET6=str(tmp / "if_inet6"), GETENT_FAIL=str(tmp / "getent.fail"))
+        out = tmp / "net"
+        result = subprocess.run([sys.executable, "-I", str(STEPS), "--unit-network", str(out)], env=env,
+                                capture_output=True, text=True)
+        assert result.returncode == 0, result
+        lines = result.stdout.splitlines()
+        props = [line for line in lines if not line.startswith("target=")]
+        assert props == (out / "props").read_text().splitlines()
+        assert [line for line in lines if line.startswith("target=")] == ["target=2001:db8::99", "target=198.51.100.7"]
+        assert props[:len(M.GATE_NETWORK["inaccessible"])] == [f"InaccessiblePaths={p}" for p in M.GATE_NETWORK["inaccessible"]]
+        assert f"IPAddressDeny={' '.join(M.GATE_NETWORK['deny'])} 2001:db8::99/128 198.51.100.7/32" in props
+        assert "IPAddressAllow=192.0.2.31/32 2001:db8::31/128" in props
+        assert not any("127.0.0.53" in p for p in props), "nothing on loopback is allowed"
+        assert f"BindReadOnlyPaths={out}/resolv.conf:/etc/resolv.conf" in props
+        assert f"BindReadOnlyPaths={out}/hosts:/etc/hosts" in props and f"Environment={M.NO_LOOPBACK_ENV}=1" in props
+        assert [l.split()[1] for l in (out / "resolv.conf").read_text().splitlines() if l.startswith("nameserver")] \
+            == list(M.GATE_NETWORK["resolvers"])
+        hosts = (out / "hosts").read_text()
+        assert "192.0.2.31 git.doku-lab.net\n" in hosts and "2001:db8::31 git.doku-lab.net\n" in hosts
+        (tmp / "getent.fail").write_text("")
+        result = subprocess.run([sys.executable, "-I", str(STEPS), "--unit-network", str(tmp / "net2")], env=env,
+                                capture_output=True, text=True)
+        assert result.returncode == 1 and "cannot resolve git.doku-lab.net" in result.stderr, result
+        (tmp / "getent.fail").unlink()
+        for odd in ("relative/dir", "/tmp/with space", "/tmp/colon:dir"):
+            result = subprocess.run([sys.executable, "-I", str(STEPS), "--unit-network", odd], env=env,
+                                    capture_output=True, text=True)
+            assert result.returncode == 1 and "not a plain absolute path" in result.stderr, (odd, result)
+    # The site's public IPv4 from Cloudflare's whoami TXT answer (class CH), parsed without any network here.
+    question = b"\x06whoami\x0acloudflare\x00" + struct.pack(">HH", 16, 3)
+
+    class Whoami:
+        def __init__(self, *_):
+            self.query = None
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            pass
+
+        def settimeout(self, _):
+            pass
+
+        def sendto(self, data, where):
+            assert where == ("1.1.1.1", 53) and data.endswith(question)
+            self.query = data
+
+        def recv(self, _):
+            txt = b"203.0.113.9"
+            answer = b"\xc0\x0c" + struct.pack(">HHIH", 16, 3, 0, len(txt) + 1) + bytes([len(txt)]) + txt
+            return self.query[:2] + b"\x81\x80" + struct.pack(">HHHH", 1, 1, 0, 0) + question + answer
+
+    saved = os.environ.pop("MERGE_GATE_PUBLIC_IPV4", None)
+    try:
+        with mock.patch("socket.socket", Whoami):
+            assert M._public_ipv4() == "203.0.113.9"
+    finally:
+        if saved is not None:
+            os.environ["MERGE_GATE_PUBLIC_IPV4"] = saved
 
 def load_steps_module():
     spec = importlib.util.spec_from_file_location("merge_gate_steps", STEPS)
@@ -226,6 +339,13 @@ def check_real_workflows():
                 script = script.replace(old, new)
             assert entry["script"] == script, key
     assert used_skips == set(M.SKIPS), f"stale skips: {set(M.SKIPS) - used_skips}"
+    # Only the gate sets MERGE_GATE_NO_LOOPBACK, and only the two tests with a loopback case read it: a workflow or a
+    # Makefile naming it would make CI skip those cases after the merge (lead-integrate.sh also flags an added one).
+    named = set(subprocess.run(["git", "grep", "-l", "-I", "-e", M.NO_LOOPBACK_ENV, "--", ".", ":!docs/knowledge-map.*"],
+                               cwd=ROOT, capture_output=True, text=True).stdout.split())
+    assert named <= {"scripts/merge-gate-steps.py", "scripts/lead-integrate.sh", "tests/merge-gate.py",
+                     "tests/plane-sync.py", "tests/plane-broker.py", "docs/guides/engineering-orchestration.md"}, named
+    assert "tests/plane-sync.py" in named and "tests/plane-broker.py" in named, named
     # The steps unit denies loopback: a test the gate runs that listens on loopback must skip that case there.
     for entry in workflow_steps:
         for test in sorted(set(re.findall(r"tests/[\w.-]+\.py", entry.get("script") or ""))):
@@ -328,38 +448,51 @@ def check_role():
         assert [t["name"] for t in gate_tasks].index(name) > getent_at, name
         assert "getent_group[agent_gate_user] is not none" in by_name[name]["when"], name
     assert "at.allow" in text
-    probe = next(t["ansible.builtin.command"]["argv"] for t in proof_block["block"]
-                 if t.get("name") == "Prove the gate's network rules are enforced")
-    # One definition: the proof reads GATE_NETWORK through --gate-network-json, never a copy of its lists.
-    assert "IPAddressDeny={{ agent_gate_net.deny }}" in probe and "IPAddressAllow={{ agent_gate_net.allow }}" in probe
-    assert "RestrictAddressFamilies={{ agent_gate_net.families }}" in probe
-    assert "--gate-network-json" in proof_block["vars"]["agent_gate_net"]
-    assert "scripts/merge-gate-steps.py" in proof_block["vars"]["agent_gate_net"]
-    assert probe[-1] == "{{ lookup('ansible.builtin.file', 'gate-network-probe.py') }}" and probe[-3:-1] == ["-I", "-c"]
+    probe_task = next(t for t in proof_block["block"] if t.get("name") == "Prove the gate's network rules are enforced")
+    probe = probe_task["ansible.builtin.command"]["argv"]
+    # One definition: the proof's unit gets exactly the properties main's parser writes for the steps unit
+    # (--unit-network, run on the host), and the addresses it resolved then as the probe's targets.
+    writer = next(t for t in proof_block["block"] if t.get("name") == "Write the steps unit's network for the proof")
+    assert writer["ansible.builtin.script"]["cmd"] == (
+        "{{ role_path }}/../../../scripts/merge-gate-steps.py --unit-network {{ agent_gate_root }}/proof-net")
+    assert writer["register"] == "agent_gate_unit_net" and writer["changed_when"] is False
+    assert "(['-p'] | product(agent_gate_net_props) | map('list') | flatten(levels=1))" in probe
+    assert "lookup('ansible.builtin.file', 'gate-network-probe.py')" in probe and "+ agent_gate_net_targets" in probe
+    assert "reject('match', '^target=')" in probe_task["vars"]["agent_gate_net_props"]
+    assert "{{ agent_gate_root }}/proof-net" in proof_block["always"][0]["loop"]
     check_network_probe()
     # GATE_NETWORK: explicit prefixes only (systemd 259 refuses localhost, link-local and multicast as names in a
-    # transient unit); the steps unit cannot reach the workstation's loopback listeners, link-local, multicast or the
-    # private ranges; AF_UNIX stays because terraform and tofu need it (documented in the parser and the guide).
+    # transient unit); nothing on loopback is allowed, the resolver stub included; public resolvers only; AF_UNIX
+    # stays because terraform and tofu need it (documented in the parser and the guide).
     network = M.gate_network()
-    for prefix in network["deny"] + network["allow"]:
+    assert "allow" not in network, "no fixed allowance: only the resolved homelab hosts"
+    for prefix in network["deny"]:
         assert "/" in prefix and ipaddress.ip_network(prefix, strict=True), prefix
-    assert {"127.0.0.0/8", "::1/128", "169.254.0.0/16", "fe80::/10", "224.0.0.0/4", "ff00::/8", "10.0.0.0/8",
-            "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7"} <= set(network["deny"])
-    assert network["allow"] == ("127.0.0.53/32",)
+    assert {"127.0.0.0/8", "::1/128", "169.254.0.0/16", "fe80::/10", "224.0.0.0/4", "ff00::/8", "255.255.255.255/32",
+            "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7", "64:ff9b::/96",
+            "64:ff9b:1::/48"} <= set(network["deny"])
+    assert all(ipaddress.ip_address(r).is_global for r in network["resolvers"]) and network["hosts"] == ("git.doku-lab.net",)
+    for path in ("-/srv/agent-work", "-/srv/plane-relay", "-/srv/agent-review", "-/run/systemd/resolve/io.systemd.Resolve"):
+        assert path in network["inaccessible"], path
     assert json.loads(subprocess.run([sys.executable, str(STEPS), "--gate-network-json"], capture_output=True, text=True,
                                      check=True).stdout) == {k: " ".join(v) for k, v in network.items()}
-    saved = M.GATE_NETWORK["deny"]
+    saved = dict(M.GATE_NETWORK)
     try:
-        for bad in ("localhost", "link-local", "multicast", "10.0.0.1/8"):
-            M.GATE_NETWORK["deny"] = saved + (bad,)
+        for key, bad in (("deny", "localhost"), ("deny", "link-local"), ("deny", "multicast"), ("deny", "10.0.0.1/8"),
+                         ("resolvers", "127.0.0.53"), ("resolvers", "192.168.0.20"), ("resolvers", "dns.example")):
+            M.GATE_NETWORK[key] = saved[key] + (bad,)
             try:
                 M.gate_network()
             except M.PlanError:
                 pass
             else:
-                raise AssertionError(f"{bad!r} accepted in GATE_NETWORK")
+                raise AssertionError(f"{bad!r} accepted in GATE_NETWORK {key}")
+            M.GATE_NETWORK[key] = saved[key]
     finally:
-        M.GATE_NETWORK["deny"] = saved
+        M.GATE_NETWORK.update(saved)
+    check_unit_network(M)
+    integrate_text = INTEGRATE.read_text()
+    assert f'edge_limit="{M.EDGE_LIMIT}"' in integrate_text and "network_limit=%s" in integrate_text
     assert M.GATE_NETWORK["families"] == ("AF_UNIX", "AF_INET", "AF_INET6", "AF_NETLINK")
     assert "-/run/dbus" in M.GATE_NETWORK["inaccessible"] and all(p.startswith("-/") for p in M.GATE_NETWORK["inaccessible"])
 
@@ -570,6 +703,15 @@ def check_parser(tmp: Path):
     assert result.stdout.split() == ["validate.yml(runs-on)"], result.stdout
     toy_workflows(wc, [{"name": "only the body", "run": "changed"}])
     assert M.workflow_gate_changes(wb, wc) == [], "a step body is not a gate change (it is shown and stamped)"
+    # What no step digest covers: the workflow's env, a job's env and a job's if (CI would skip or reconfigure).
+    for change, expected in ((lambda d: d.update(env={"X": "1"}), "validate.yml(env)"),
+                             (lambda d: d["jobs"]["j"].update(env={M.NO_LOOPBACK_ENV: "1"}), "validate.yml(job j env)"),
+                             (lambda d: d["jobs"]["j"].update({"if": "false"}), "validate.yml(job j if)")):
+        toy_workflows(wc, [])
+        data = yaml.safe_load((wc / M.WORKFLOW_DIR / "validate.yml").read_text())
+        change(data)
+        (wc / M.WORKFLOW_DIR / "validate.yml").write_text(yaml.safe_dump(data, sort_keys=False))
+        assert M.workflow_gate_changes(wb, wc) == [expected], (expected, M.workflow_gate_changes(wb, wc))
 
     # harness.yaml: the keys that decide where the harness reads and writes.
     real = yaml.safe_load((ROOT / "harness.yaml").read_text())
@@ -806,12 +948,23 @@ def check_gate(tmp: Path):
     out = result.stdout + result.stderr
     assert result.returncode == 0, out
     assert f"merge-gate: candidate {sha} tree {tree}" in out, out
-    assert f"merge-gate: PASS sha={sha} tree={tree} ran=5 skipped=2 total=7 tools=unverified base=none" in out, out
+    assert f"merge-gate: PASS sha={sha} tree={tree} ran=5 skipped=2 cases_skipped=0 total=7 tools=unverified base=none" in out, out
     assert (marks / "order").read_text().split() == ["rebuild", "second", "third", "after", "docs"]
     assert "ok    3/8 merge-gate: generated docs are current (harness docs index, make docs-maps)" in out, out
     assert f"merge-gate: harness: the candidate's own copy" in out, out
     assert not list(tmp.glob("merge-gate.*")), "a passing gate removes its work directory"
     (repo / "untracked.txt").unlink()
+
+    # A test case that skips itself prints a SKIPPED line: counted into the PASS line and named.
+    (marks / "order").unlink()
+    write_files(repo, {".forgejo/workflows/validate.yml": TOY_VALIDATE.format(
+        marks=marks, breaks="third", body='echo third >> "$MARKS/order"; printf "SKIPPED case_x: no loopback\\033[2J\\n"')})
+    skipping = commit_all(repo, env, "toy: a case skips itself")
+    (marks / "expected").write_text(skipping + "\n")
+    result = run(["bash", str(gate), str(repo), skipping], tmp, env, check=False)
+    out = result.stdout + result.stderr
+    assert result.returncode == 0 and " cases_skipped=1 " in out, out
+    assert "merge-gate: skipped-case 5 | SKIPPED case_x: no loopback[2J" in out, out
 
     # A failing step stops the gate: its name, exit code and output tail are reported, later steps never run.
     (marks / "order").unlink()
@@ -1038,6 +1191,8 @@ case $mode in
   escape) printf 'evil \\033[2J\\033]0;owned\\007 tail\\r\\n'
           printf 'merge-gate: PASS sha=%s tree=%s ran=1 skipped=0 total=1 tools=unverified base=%s plan=lead\\033[8m\\n' "$sha" "$tree" "$MERGE_GATE_BASE"
           pass "$sha" "$tree" ;;
+  skipcase) echo "merge-gate: skipped-case 7 | SKIPPED test_metrics: no loopback in the merge gate's steps unit (CI runs it)"
+            pass "$sha" "$tree" ;;
   flood) head -c 3000000 /dev/zero | tr '\\0' x | fold -w 1000; pass "$sha" "$tree" ;;
   maps) index; [ -z "$(git -C "$w" status --porcelain)" ] && pass "$sha" "$tree" || patch ;;
   maps-mode) chmod +x "$w/docs/knowledge-map.md"; patch ;;
@@ -1102,6 +1257,10 @@ if [ "$1" = ahosts ]; then
 fi
 exec /usr/bin/getent "$@"
 """
+# A global address (scope 00), a link-local one and loopback: only the first is this host's global IPv6 address.
+IF_INET6 = ("20010db8000000000000000000000099 02 40 00 80 eth0\n"
+            "fe800000000000000000000000000001 02 40 20 80 eth0\n"
+            "00000000000000000000000000000001 01 80 10 80 lo\n")
 PGREP_STUB = """\
 #!/usr/bin/env bash
 # Stub pgrep: the gate account is idle unless the test says otherwise.
@@ -1135,7 +1294,9 @@ def setup_integration(tmp: Path, files: dict):
     env.update(PATH=f"{stubs}:{env['PATH']}", MERGE_GATE_PATH=f"{gate_bin}:/usr/bin:/bin", SUDO_LOG=str(tmp / "sudo.log"), PGREP_BUSY=str(tmp / "pgrep.busy"), GETENT_FAIL=str(tmp / "getent.fail"),
                SYSTEMD_RUN_ARGV=str(tmp / "systemd-run.argv"), MERGE_GATE_USER=getpass.getuser(),
                MERGE_GATE_GROUP=group, MERGE_GATE_ROOT=str(gate_root), MERGE_GATE_TOOLS="none",
-               MERGE_GATE_STRAY_ROOTS=str(tmp / "stray"))
+               MERGE_GATE_STRAY_ROOTS=str(tmp / "stray"), MERGE_GATE_PUBLIC_IPV4="198.51.100.7",
+               MERGE_GATE_IF_INET6=str(tmp / "if_inet6"))
+    (tmp / "if_inet6").write_text(IF_INET6)
     (tmp / "gate.calls").write_text("")
     origin = tmp / "origin.git"
     git(tmp, env, "init", "-q", "--bare", str(origin))
@@ -1203,9 +1364,11 @@ def expected_unit_argv(env, run_dir, code_dir, base, sha, mode):
             "-p", "ProtectProc=invisible", "-p", "ProcSubset=pid",
             *[a for path in M.GATE_NETWORK["inaccessible"] for a in ("-p", f"InaccessiblePaths={path}")],
             *(["-p", "PrivateNetwork=yes", "-p", "RestrictAddressFamilies=AF_UNIX"] if mode == "checks" else
-              ["-p", f"IPAddressDeny={' '.join(M.GATE_NETWORK['deny'])}",
-               "-p", "IPAddressAllow=127.0.0.53/32 192.0.2.31/32 2001:db8::31/128",
+              ["-p", f"IPAddressDeny={' '.join(M.GATE_NETWORK['deny'])} 2001:db8::99/128 198.51.100.7/32",
+               "-p", "IPAddressAllow=192.0.2.31/32 2001:db8::31/128",
                "-p", "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK",
+               "-p", f"BindReadOnlyPaths={code_dir}/net/resolv.conf:/etc/resolv.conf",
+               "-p", f"BindReadOnlyPaths={code_dir}/net/hosts:/etc/hosts",
                "-p", f"Environment={M.NO_LOOPBACK_ENV}=1"]),
             "-p", f"ReadWritePaths={run_dir}",
             "-p", "KillMode=control-group", "-p", "RuntimeMaxSec=2h", "-p", "MemoryMax=8G", "-p", "TasksMax=4096",
@@ -1516,6 +1679,10 @@ def check_integration(tmp: Path):
         "runs-on: homelab-iac", "runs-on: another-runner")
     on_change = TOY_VALIDATE.format(marks=marks, breaks="third", body="echo changed").replace(
         "branches: [main]", "branches: [main, dev]")
+    job_env = TOY_VALIDATE.format(marks=marks, breaks="third", body="echo changed").replace(
+        "      GREETING: hello\n", "      GREETING: hello\n      MERGE_GATE_NO_LOOPBACK: '1'\n")
+    job_if = TOY_VALIDATE.format(marks=marks, breaks="third", body="echo changed").replace(
+        "    runs-on: homelab-iac\n", "    runs-on: homelab-iac\n    if: false\n")
     for touched, shown in (({"scripts/install-hooks.sh": "#!/bin/sh\n"}, "scripts/install-hooks.sh"),
                            ({".githooks/pre-push": "#!/bin/sh\nexit 0\n"}, ".githooks/pre-push"),
                            ({"scripts/lead-integrate.sh": "#!/bin/sh\n"}, "scripts/lead-integrate.sh"),
@@ -1524,6 +1691,10 @@ def check_integration(tmp: Path):
                            ({".forgejo/workflows/manual.yml": "on: workflow_dispatch\njobs: {}\n"}, "manual.yml(added)"),
                            ({".forgejo/workflows/validate.yml": runs_on}, "validate.yml(runs-on)"),
                            ({".forgejo/workflows/validate.yml": on_change}, "validate.yml(on)"),
+                           ({".forgejo/workflows/validate.yml": job_env}, "validate.yml(job validate env)"),
+                           ({".forgejo/workflows/validate.yml": job_if}, "validate.yml(job validate if)"),
+                           ({"tests/new.py": "import os\nos.environ.get('MERGE_GATE_NO_LOOPBACK')\n"},
+                            "MERGE_GATE_NO_LOOPBACK(tests/new.py)"),
                            ({"harness.yaml": TOY_HARNESS["harness.yaml"] + "verification: {}\n"}, "harness.yaml")):
         name = "task/touch-" + re.sub(r"[^a-z]", "-", next(iter(touched))) + str(len(shown))
         worker_branch(lead, env, name, touched)
@@ -1557,6 +1728,17 @@ def check_integration(tmp: Path):
     assert rc == 0, out
     before = origin_main()
     assert "gitleaks_allow=notes.txt" in (stamps / f"{before}.ok").read_text().splitlines()
+    # A test case that skipped itself in the steps unit is counted by the gate and named in the stamp; the stamp
+    # also states the network limit.
+    mode.write_text("skipcase")
+    worker_branch(lead, env, "task/skipcase", {"skipcase.txt": "x\n"})
+    rc, out = integrate(lead, env, "task/skipcase")
+    assert rc == 0, out
+    stamp = (stamps / f"{origin_main()}.ok").read_text().splitlines()
+    assert "skipped_case=7 | SKIPPED test_metrics: no loopback in the merge gate's steps unit (CI runs it)" in stamp, stamp
+    assert f"network_limit={M.EDGE_LIMIT}" in stamp and f"lead-integrate: NOTE {M.EDGE_LIMIT}" in out, out
+    mode.write_text("pass")
+    before = origin_main()
     # Candidate-derived names reach the terminal and the stamp without their control characters.
     evil_name = "evil\x1b]0;owned\x07\x1b[2J.yml"
     worker_branch(lead, env, "task/evil-name", {f".forgejo/workflows/{evil_name}": "on: workflow_dispatch\njobs: {}\n"})
@@ -1793,7 +1975,8 @@ def check_default_goal_and_docs():
                    "harness docs index", "agent-worker.sh configs", "ProtectProc=invisible", "CHECKS-PASS",
                    "it does not prove a hostile candidate harmless", "MOVED RUN STEP", "at.allow", "bundle create",
                    "git apply --numstat -z", "an unlisted workflow may only have `workflow_dispatch`",
-                   "PrivateNetwork=yes", "IPAddressDeny=", "What stays reachable from the steps:", "ADDED RUN STEP",
+                   "PrivateNetwork=yes", "IPAddressDeny=", "What else stays reachable from the steps:",
+                   "edge is reachable from the steps unit", "ADDED RUN STEP",
                    "Running git interactively as the lead inside a worker clone is unsafe", "transfer.fsckObjects=true",
                    "gitleaks:allow", "**recursively**"):
         assert needle in guide, needle
