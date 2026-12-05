@@ -6,10 +6,11 @@
 - scripts/openproject_api.py against the fake API (tests/fixtures/openproject/fake_openproject.py): pagination,
   bounded retries on 429/5xx then a one-line refusal, lockVersion conflicts retried, no token anywhere but the
   Authorization header;
-- scripts/openproject-structure.py plan/apply against the fake: the seed gate, creation, idempotence (a second
+- scripts/openproject-structure.py plan/apply against the fake: the administration gate, creation, idempotence (a second
   apply has nothing to do), a foreign object refused, a 5xx retried then refused, only documented paths
   (tests/fixtures/openproject/api-v3-reduced.yml);
-- the seed (services/openproject/seed/structure.rb) reads the same file and touches nothing else; Make and CI wiring.
+- the administration checklist: generated from the same file, equal to the guide's copy, every permission of
+  OpenProject 18.0.1 by its interface label; no seed writes anything; Make and CI wiring.
 No network, no listener, no installed harness: runs with PATH=/usr/bin:/bin.
 """
 import copy
@@ -189,7 +190,21 @@ def test_worker_role_limits():
     assert {(s["from"], s["to"]) for s in cfg["workflows"]["worker"]} == {("Implementation", "Review")}
     assert cfg["workflows"]["reader"] == [] and cfg["roles"]["reader"]["permissions"] == \
         ["view_project", "view_members", "view_work_packages", "view_work_package_watchers"]
-    assert cfg["roles"]["lead"]["permissions"] == "all"
+    lead = cfg["roles"]["lead"]["permissions"]
+    catalogue = oc.permission_catalogue()
+    assert isinstance(lead, list) and set(lead) <= set(catalogue), "explicit project permissions only"
+    for permission in ("manage_members", "delete_work_packages", "import_work_packages", "select_project_modules",
+                       "edit_project", "manage_types", "view_internal_comments", "add_internal_comments"):
+        assert permission not in lead, permission
+    for role in cfg["roles"].values():
+        assert role["name"] not in oc.BUILTIN_ROLES
+    # `all`, an unknown permission or a seeded role's name is refused
+    for change in ({"permissions": "all"}, {"permissions": ["view_project", "administer_everything"]}, {"name": "Member"}):
+        broken = copy.deepcopy(cfg)
+        broken["roles"]["lead"].update(change)
+        assert oc.problems(broken), change
+    # the members of DokuLab's projects get DokuLab roles only
+    assert set(cfg["members"]) <= set(cfg["roles"])
 
 
 # -- the client ----------------------------------------------------------------------------------------------------
@@ -279,14 +294,15 @@ def test_client():
 
 
 # -- plan and apply ------------------------------------------------------------------------------------------------
-def test_seed_gate():
+def test_administration_gate():
     fake = fake_openproject.Fake(token=TOKEN)
     fake.seed_standard()
     code, out = run(fake, "plan")
     assert code == 1 and "status Backlog: BLOCKING missing" in re.sub(r"\s+", " ", out)
     code, out = run(fake, "apply")
     assert code == 1 and "refused" in out
-    assert not [m for m, *_ in fake.log if m != "GET"], "nothing written while the seed differs"
+    assert "checklist section B" in out
+    assert not [m for m, *_ in fake.log if m != "GET"], "nothing written while the administration steps are missing"
     # a status with the wrong category is a difference too
     fake = seeded_fake()
     next(s for s in fake.statuses.values() if s["name"] == "Blocked")["category"] = "in_progress"
@@ -421,20 +437,44 @@ def test_cli_without_environment():
     assert answer.returncode == 1 and "OPENPROJECT_API_TOKEN is not set" in answer.stdout
 
 
-def test_seed_script():
-    text = (ROOT / "services/openproject/seed/structure.rb").read_text()
-    assert "services/openproject/structure.yaml" in text or "STRUCTURE" in text
-    assert 'OpenProject::VERSION.to_s == "18.0.1"' in text or "18.0.1" in text, "pinned to the version it was written for"
-    for needle in ("Status", "Type", "ProjectRole", "Workflows::StatusTransition", "WorkPackageCustomField"):
-        assert needle in text, needle
-    lowered = re.sub(r"#.*", "", text)
-    for forbidden in ("execute(", "connection.", "Setting.", "Token", "User.", "update_all", "delete", "destroy", "find_by_sql"):
-        assert forbidden not in lowered, f"the seed never uses {forbidden}"
+def test_checklist():
+    """The seed is gone; the checklist is generated, the guide holds the same text, every value comes from the file."""
+    assert not (ROOT / "services/openproject/seed").exists()
+    cfg = config()
+    out = io.StringIO()
+    assert ops.main(["checklist"], out=out) == 0
+    text = out.getvalue()
+    guide = (ROOT / "docs/guides/openproject-structure.md").read_text()
+    block = re.search(r"<!-- checklist:start -->\n```text\n(.*?)```\n<!-- checklist:end -->", guide, re.S)
+    assert block and block.group(1) == text, "the guide's checklist differs: run make openproject-structure-checklist"
+    for spec in cfg["statuses"]:
+        assert f'Name "{spec["name"]}"' in text
+    for name in cfg["types"]["add"]:
+        assert f'+ Type: Name "{name}"' in text
+    catalogue = oc.permission_catalogue()
+    for role in cfg["roles"].values():
+        assert f'Name "{role["name"]}"' in text and f"these {len(role['permissions'])} permissions" in text
+        for perm in role["permissions"]:
+            assert f"     - {catalogue[perm]['label']} ({perm})" in text
+    assert cfg["custom_fields"]["task_id"]["regexp"] in text and "Maximum length 16" in text
+    assert "Implementation → Review (tab User is assignee)" in text
+    assert re.search(r"Unmark, rename or delete nothing", text)
+    # counts in the guide are derived from the files, not literals that age
+    assert not re.search(r"\b\d+ versions\b|M000 to M0", guide)
+    header = (ROOT / "services/openproject/permissions-18.0.1.yaml").read_text().splitlines()[0]
+    assert "reduce-permissions.py" in header
+    # the plan names the checklist section for each missing object, and blocks a field of the wrong length
+    fake = seeded_fake()
+    assert run(fake, "apply")[0] == 0
+    next(f for f in fake.custom_fields.values() if f["name"] == "Task identifier")["maxLength"] = 255
+    code, out = run(fake, "plan")
+    assert code == 1 and "maxLength 255 (wanted 16: checklist section D)" in out
 
 
 def test_wiring():
     makefile = (ROOT / "Makefile").read_text()
-    for target in ("openproject-structure-check", "openproject-structure-plan", "openproject-structure-apply"):
+    for target in ("openproject-structure-check", "openproject-structure-plan", "openproject-structure-apply",
+                   "openproject-structure-checklist"):
         assert re.search(rf"^{target}:", makefile, re.M), target
     assert 'test "$(OPENPROJECT_STRUCTURE_APPROVED)" = yes' in makefile
     assert "tests/openproject-structure.py" in (ROOT / ".forgejo/workflows/validate.yml").read_text()
@@ -443,23 +483,23 @@ def test_wiring():
     answer = subprocess.run(["make", "--no-print-directory", "openproject-structure-apply", "DOKU_SECRETS=/bin/false"], cwd=ROOT,
                             capture_output=True, text=True, timeout=60, env={"PATH": "/usr/bin:/bin"})
     assert answer.returncode != 0 and "OPENPROJECT_STRUCTURE_APPROVED=yes" in answer.stderr
-    for name in ("openproject_api.py", "openproject-structure.py", "openproject_config.py"):
+    for name in ("openproject_api.py", "openproject-structure.py", "openproject_config.py", "openproject_checklist.py"):
         source = (ROOT / "scripts" / name).read_text()
         assert "eval(" not in source and "exec(" not in source and "subprocess" not in source
         assert "print(" not in source or "secret" not in source
 
 
 def main():
-    tests = (test_structure_file, test_status_mapping, test_worker_role_limits, test_client, test_seed_gate,
+    tests = (test_structure_file, test_status_mapping, test_worker_role_limits, test_client, test_administration_gate,
              test_apply_and_idempotence, test_foreign_objects, test_retries_then_refusal, test_cli_without_environment,
-             test_seed_script, test_wiring)
+             test_checklist, test_wiring)
     for test in tests:
         if len(sys.argv) < 2 or test.__name__ in sys.argv[1:]:
             test()
     print("PASS: openproject-structure (structure file against the registry and every task record; status, priority and "
           "role mapping; the API client: pagination, bounded retries, lock conflicts, one-line errors, no token; plan "
-          "and apply against the fake: seed gate, creation, idempotence, foreign objects, 5xx refused, documented paths "
-          "only; the seed's limits; Make and CI wiring)")
+          "and apply against the fake: administration gate, creation, idempotence, foreign objects, 5xx refused, "
+          "documented paths only; the administration checklist equal to the guide; Make and CI wiring)")
 
 
 if __name__ == "__main__":

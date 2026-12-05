@@ -2592,8 +2592,8 @@ wiki-status:
 # OpenProject structure as code (TASK-094, docs/guides/openproject-structure.md): services/openproject/structure.yaml
 # through API v3 (projects, users, memberships, versions, labels, saved queries). The token is the lead's
 # administrator API token, OPENPROJECT_API_TOKEN in the secret store at /openproject; never an argument. Statuses,
-# types, roles, workflows and custom fields come from the seed (services/openproject/seed/structure.rb, run once
-# in the web pod); the plan verifies them and refuses to go on while they differ. Never deletes; a foreign object
+# types, roles, workflows and custom fields are entered by a person in the administration interface from
+# `make openproject-structure-checklist`; the plan verifies what the API can read and refuses to go on while it differs. Never deletes; a foreign object
 # with one of our names is reported and stops apply.
 # ─────────────────────────────────────────────
 
@@ -2601,13 +2601,17 @@ OPENPROJECT_URL ?= https://openproject.doku-lab.net
 OPENPROJECT_STRUCTURE_REPORT := .local/openproject/structure-plan.json
 OPENPROJECT_STRUCTURE = OPENPROJECT_URL=$(OPENPROJECT_URL) $(VENV)/bin/python scripts/openproject-structure.py
 
-.PHONY: openproject-structure-check openproject-structure-plan openproject-structure-apply
+.PHONY: openproject-structure-check openproject-structure-plan openproject-structure-apply openproject-structure-checklist
 
 # Offline: the structure file against the registry and tasks/, the client and plan/apply against a fake API object.
+# The administration steps (statuses, types, custom fields, roles, workflows): no connection, no credential.
+openproject-structure-checklist:
+	@$(VENV)/bin/python scripts/openproject-structure.py checklist
+
 openproject-structure-check:
 	$(VENV)/bin/python tests/openproject-structure.py
 
-# Read-only: what apply would create, the seed verification, boards and manual steps; also as JSON (the ids the
+# Read-only: what apply would create, the verification of the administration steps, boards and manual steps; also as JSON (the ids the
 # migration reuses: custom field keys, projects, versions).
 openproject-structure-plan:
 	@mkdir -p $(dir $(OPENPROJECT_STRUCTURE_REPORT))

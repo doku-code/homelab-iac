@@ -5453,7 +5453,7 @@
     {
       "id": "GUIDE-openproject-structure",
       "title": "OpenProject structure as code",
-      "summary": "The DokuLab structure in OpenProject 18.0.1 CE: structure.yaml, the seed, plan/apply through API v3, queries, boards, roles, and the live checklist with expected outputs.",
+      "summary": "The DokuLab structure in OpenProject 18.0.1 CE: structure.yaml, the administration checklist, plan/apply through API v3, queries, boards, roles, live checks.",
       "importance": 3,
       "lifecycle": "active",
       "topics": [
@@ -5464,12 +5464,13 @@
         "workflows",
         "queries",
         "boards",
-        "seed"
+        "administration"
       ],
       "applies_to": [],
       "source_paths": [
         "services/openproject/structure.yaml",
-        "services/openproject/seed/structure.rb",
+        "services/openproject/permissions-18.0.1.yaml",
+        "scripts/openproject_checklist.py",
         "scripts/openproject_api.py",
         "scripts/openproject_config.py",
         "scripts/openproject-structure.py",
@@ -5503,6 +5504,8 @@
         "Boards",
         "Live checklist (the lead)",
         "Permission checks with each role's token",
+        "Transition checks",
+        "Administration checklist",
         "Not verified against a live instance"
       ],
       "relations": {
@@ -5517,7 +5520,8 @@
         ],
         "source_paths": [
           "services/openproject/structure.yaml",
-          "services/openproject/seed/structure.rb",
+          "services/openproject/permissions-18.0.1.yaml",
+          "scripts/openproject_checklist.py",
           "scripts/openproject_api.py",
           "scripts/openproject_config.py",
           "scripts/openproject-structure.py",
@@ -9305,7 +9309,9 @@
           "scripts/openproject_config.py",
           "scripts/openproject-structure.py",
           "services/openproject/structure.yaml",
-          "services/openproject/seed/structure.rb",
+          "scripts/openproject_checklist.py",
+          "scripts/openproject-migrate.py",
+          "services/openproject/permissions-18.0.1.yaml",
           "tests/fixtures/openproject/fake_openproject.py"
         ]
       },

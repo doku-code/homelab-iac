@@ -1,15 +1,15 @@
 ---
 id: GUIDE-openproject-structure
 title: OpenProject structure as code
-summary: "The DokuLab structure in OpenProject 18.0.1 CE: structure.yaml, the seed, plan/apply through API v3, queries, boards, roles, and the live checklist with expected outputs."
+summary: "The DokuLab structure in OpenProject 18.0.1 CE: structure.yaml, the administration checklist, plan/apply through API v3, queries, boards, roles, live checks."
 type: guide
 status: current
 importance: 3
 created: 2026-12-05
 updated: 2026-12-05
 tags: [guide, openproject, program]
-topics: [openproject, project-management, structure, roles, workflows, queries, boards, seed]
-source_paths: [services/openproject/structure.yaml, services/openproject/seed/structure.rb, scripts/openproject_api.py, scripts/openproject_config.py, scripts/openproject-structure.py, tests/openproject-structure.py, tests/fixtures/openproject]
+topics: [openproject, project-management, structure, roles, workflows, queries, boards, administration]
+source_paths: [services/openproject/structure.yaml, services/openproject/permissions-18.0.1.yaml, scripts/openproject_checklist.py, scripts/openproject_api.py, scripts/openproject_config.py, scripts/openproject-structure.py, tests/openproject-structure.py, tests/fixtures/openproject]
 related: [GUIDE-openproject-migration, REF-openproject-api-v3, ADR-021, ADR-022, ARCH-dokulab-program, GUIDE-plane, GUIDE-engineering-orchestration]
 ---
 
@@ -24,8 +24,9 @@ versions and saved queries. The migration of the work itself is a separate tool 
 
 | Part | File | Writes |
 |---|---|---|
-| Desired state | `services/openproject/structure.yaml` | nothing (read by the three below) |
-| Seed | `services/openproject/seed/structure.rb` | statuses, types, project roles and their permissions, workflows, work-package custom fields (application models, in the web pod, once) |
+| Desired state | `services/openproject/structure.yaml` | nothing (read by the parts below) |
+| Administration checklist | `scripts/openproject_checklist.py` (`make openproject-structure-checklist`; the same text is in [the section below](#administration-checklist)) | nothing: a person enters statuses, types, the two custom fields, roles with their permissions and workflows in the administration interface |
+| Permission catalogue | `services/openproject/permissions-18.0.1.yaml` | nothing: the project permissions of 18.0.1 with their interface labels, generated from the sources (`tests/fixtures/openproject/reduce-permissions.py`) |
 | Plan and apply | `scripts/openproject-structure.py` (`make openproject-structure-plan`, `-apply`) | through API v3: projects, users, memberships, labels, versions, public queries |
 | Client | `scripts/openproject_api.py` | the HTTP layer: token from the environment, pagination, retries, `lockVersion` |
 | Rules | `scripts/openproject_config.py` | validation, and a task record's project, status, priority, type and labels |
@@ -37,9 +38,15 @@ Nothing deletes or changes an existing object. An object is ours only when its k
 - a query: name, author and `public`.
 
 An object that matches the key but not the owner is **foreign**: the plan reports it, nothing adopts it, and
-apply writes nothing while one exists. The plan is also the gate for the seed: it reads statuses (with their
-category), types, roles, priorities, the types enabled in each project and the custom fields in each work-package
-schema, and refuses to go on while any of them differs.
+apply writes nothing while one exists. The plan is also the acceptance check of the administration checklist: it
+reads statuses (category, default, excluded from totals), types, roles, priorities, the types enabled in each
+project and the custom fields in each work-package schema (with their maximum length), and refuses to go on while
+any of them differs. What API v3 cannot read (role permissions, workflow transitions, a custom field's regular
+expression) is checked by hand and with the permission and transition table below.
+
+Nothing writes these objects through the database or the application's internals: the operator's rule is to use
+supported, reproducible and upgrade-safe mechanisms. An earlier Rails-runner seed was removed for that reason
+(review of 2026-12-05).
 
 ## Projects and the mapping of task records
 
@@ -80,7 +87,7 @@ A status that contradicts its stage (planned with stage review, for example) is 
 
 ## Types, priorities, labels, custom fields, versions
 
-- **Types**: Task, Feature and Bug come with OpenProject's standard data and are reused. The seed adds Technical
+- **Types**: Task, Feature and Bug come with OpenProject's standard data and are reused. The checklist adds Technical
   Debt, Infrastructure Change, Security Finding, Operational Verification and Architecture Decision. A migrated
   record is a Task unless `type_overrides` names it (empty today). The other seeded types (Milestone, Epic, …) stay
   as they are; the plan reports a type of ours missing from a project, not the extra ones.
@@ -91,7 +98,7 @@ A status that contradicts its stage (planned with stage review, for example) is 
 - **Labels** (new in 18.0, global): one per workstream ("Workstream: Infrastructure", …) and "Approval: operator".
   Labels are better than a custom field here: they can be created through the API and filtered on. They have no
   owner in the API, so an existing label of the same name is shared, never foreign.
-- **Versions**: one per milestone record (M000 to M024 today), named `<id> <title>`, defined in the parent and
+- **Versions**: one per milestone record in `milestones/`, named `<id> <title>`, defined in the parent and
   shared with its descendants, with no dates. They are created open. The migration closes the versions of
   completed and cancelled milestones after it has assigned the work packages, because a closed version takes none.
   Package releases are not versions here.
@@ -100,7 +107,7 @@ A status that contradicts its stage (planned with stage review, for example) is 
 
 | Role | Can | Cannot |
 |---|---|---|
-| DokuLab Lead | every project permission (`OpenProject::AccessControl.project_permissions`), every transition among the twelve statuses on every type | instance administration (global permissions are not project permissions) |
+| DokuLab Lead | the explicit list in `structure.yaml` (work packages, relations, versions, comments, attachments, watchers, queries, boards; the comment there says why each group is in and what is left out), every transition among the DokuLab statuses on every type | instance and project administration (members, modules, types, deletion and import: the administrator's) |
 | DokuLab Worker | view, comment, create work packages (they start in Backlog: the worker has no transition out of it), attach files, be assigned, change the status of **its own assigned** work from Implementation to Review (`change_work_package_status` and one workflow transition with `assignee: true`) | edit work packages (`edit_work_packages`: subject, description, priority, version, assignee), delete, move, manage members, versions, public or private queries, boards, relations, subtasks; set Done, Cancelled or Superseded (no such transition) |
 | DokuLab Reader | view | anything else |
 
@@ -164,22 +171,20 @@ Prerequisites:
   them uses one of our names.
 
 1. **Offline check.** `make openproject-structure-check` → `PASS: openproject-structure (…)`.
-2. **Before the seed.** `make openproject-structure-plan` → exit 1, with `status Backlog: BLOCKING missing (run
-   the seed …)` and the same for the other statuses, the five new types and the three roles. Priorities show `ok`.
-3. **Seed, dry run.** Copy the two files into the web pod and run with `SEED_DRY_RUN=1` (commands at the top of
-   `structure.rb`). Expected: `status Backlog: created` … `type Task: found (seeded by OpenProject, reused)` …
-   `role DokuLab Lead: created with N permissions` … `workflow Task/DokuLab Lead: 132 transitions created` (12 × 11)
-   … `workflow Task/DokuLab Worker: 1 transitions created` … `field Task identifier: created` … `dry run: rolled
-   back`. Any `DIFFERS` line, `refused: …` or a Ruby error: stop and report.
-4. **Seed.** The same without `SEED_DRY_RUN` → `seed: done`. Run it again → only `found`, then `seed: done`.
+2. **Before the administration steps.** `make openproject-structure-plan` → exit 1, with `status Backlog: BLOCKING
+   missing (checklist section B)` and the same for the other statuses, the new types (section C) and the DokuLab
+   roles (section E). Priorities show `ok`.
+3. **Administration.** Work through [the checklist](#administration-checklist) as the administrator, in order.
+4. **Re-run the checklist output** (`make openproject-structure-checklist`) and compare it with what you entered
+   if `structure.yaml` changed since this guide was generated (a test keeps the two equal at every commit).
 5. **Plan.** `make openproject-structure-plan` → exit 0. Every status, type, role and priority shows `ok`; then
-   `project dokulab-program: create` and the subprojects `create (after project dokulab-program)`; users
-   `dokulab-worker`, `dokulab-reader`: create; `dokulab-lead: ok`; nine labels, 25 versions and the queries: create
-   or after; nine manual board lines; `plan: N to create, 0 blocking, 9 manual`.
+   `project dokulab-program: create` and the subprojects `create (after project dokulab-program)`; the users of
+   `users:` create and `dokulab-lead: ok`; one label per entry of `labels:`, one version per milestone file and the
+   queries: create or after; one manual board line per project; `plan: N to create, 0 blocking, M manual`.
 6. **Apply.** `make openproject-structure-apply OPENPROJECT_STRUCTURE_APPROVED=yes` → one `created …` line per
    object, then `applied: N created; now nothing to do`. Run it again → `applied: 0 created; nothing to do`.
 7. **Plan after apply.** Exit 0, every line `ok`, the custom fields found in every project and type, `plan: …
-   0 blocking, 9 manual` (the boards). `.local/openproject/structure-plan.json` has `facts.custom_fields.task_id`
+   0 blocking, M manual` (the boards). `.local/openproject/structure-plan.json` has `facts.custom_fields.task_id`
    = `customField<N>`: the migration reads it.
 8. **Accounts.** For `dokulab-worker` and `dokulab-reader`: Administration → Users → the user → set a password,
    activate; log in as the user, create an API token, store it in the secret store (not in `/openproject`; for
@@ -221,17 +226,138 @@ op() {  # op <TOKEN variable name> <method> <path> [json]
 | lead | `PATCH work_packages/WP` Review → Done | 200 |
 | lead | `DELETE` the scratch work packages | 204 |
 
-Any other result is a finding: record it in the task. Fix it through `structure.yaml` and the seed (the seed never
-changes an existing role: change it by hand in Administration → Roles and permissions, then see `found` in the
-next dry run), or keep the operation in the relay (TASK-096).
+Any other result is a finding: record it in the task. Fix it in `structure.yaml`, regenerate the checklist, make
+the same change by hand in the administration interface and run the table again; or keep the operation in the relay
+(TASK-096).
+
+### Transition checks
+
+The worker's workflow has exactly the transitions of `workflows.worker`, only on work assigned to it; the lead's
+role reaches every DokuLab status; the reader's none. The permission table above checks Implementation → Review
+(allowed), Review → Done (refused) and a work package not assigned to the worker (refused). Also, for each type the
+checklist copied the workflow to (section F), repeat the worker's Implementation → Review on one scratch work
+package of that type: 200 each.
+
+## Administration checklist
+
+Generated by `make openproject-structure-checklist` from `structure.yaml`; `tests/openproject-structure.py` fails
+when this text and the generated one differ.
+
+<!-- checklist:start -->
+```text
+OpenProject 18.0.1 administration checklist for the DokuLab structure (generated from services/openproject/structure.yaml by `make openproject-structure-checklist`; enter exactly these values and change nothing else)
+
+A. Before you start
+A1. Log in as the instance administrator. Keep everything OpenProject seeded as it is: its statuses, types, priorities and roles (Non member, Anonymous, Member, Reader, Project admin, Work package editor, Work package commenter, Work package viewer, Project query viewer, Project query editor). Unmark, rename or delete nothing.
+A2. The seeded roles are given to nobody in DokuLab's projects (openproject-structure apply assigns only the DokuLab roles). Their workflows do not know the DokuLab statuses: a work package created under a seeded role would start in Backlog with no way out. A person who needs access gets a DokuLab role.
+
+B. Statuses (Administration → Work packages → Status → + Status), in this order
+B1. Name "Backlog"; Category "To-do"; Default: checked; Exclude from calculation of totals in hierarchy: unchecked; Work package read-only: unchecked; % Complete and colour: leave as offered; Save.
+B2. Name "Ready"; Category "To-do"; Default: unchecked; Exclude from calculation of totals in hierarchy: unchecked; Work package read-only: unchecked; % Complete and colour: leave as offered; Save.
+B3. Name "Implementation"; Category "In progress"; Default: unchecked; Exclude from calculation of totals in hierarchy: unchecked; Work package read-only: unchecked; % Complete and colour: leave as offered; Save.
+B4. Name "Review"; Category "In progress"; Default: unchecked; Exclude from calculation of totals in hierarchy: unchecked; Work package read-only: unchecked; % Complete and colour: leave as offered; Save.
+B5. Name "Waiting for CI"; Category "In progress"; Default: unchecked; Exclude from calculation of totals in hierarchy: unchecked; Work package read-only: unchecked; % Complete and colour: leave as offered; Save.
+B6. Name "Blocked"; Category "To-do"; Default: unchecked; Exclude from calculation of totals in hierarchy: unchecked; Work package read-only: unchecked; % Complete and colour: leave as offered; Save.
+B7. Name "Waiting for Approval"; Category "To-do"; Default: unchecked; Exclude from calculation of totals in hierarchy: unchecked; Work package read-only: unchecked; % Complete and colour: leave as offered; Save.
+B8. Name "Publication"; Category "In progress"; Default: unchecked; Exclude from calculation of totals in hierarchy: unchecked; Work package read-only: unchecked; % Complete and colour: leave as offered; Save.
+B9. Name "Integration / Operational Verification"; Category "In progress"; Default: unchecked; Exclude from calculation of totals in hierarchy: unchecked; Work package read-only: unchecked; % Complete and colour: leave as offered; Save.
+B10. Name "Done"; Category "Closed"; Default: unchecked; Exclude from calculation of totals in hierarchy: unchecked; Work package read-only: unchecked; % Complete and colour: leave as offered; Save.
+B11. Name "Cancelled"; Category "Closed"; Default: unchecked; Exclude from calculation of totals in hierarchy: checked; Work package read-only: unchecked; % Complete and colour: leave as offered; Save.
+B12. Name "Superseded"; Category "Closed"; Default: unchecked; Exclude from calculation of totals in hierarchy: checked; Work package read-only: unchecked; % Complete and colour: leave as offered; Save.
+B13. Making Backlog the default unmarks the seeded default (New): that is the only change to a seeded object.
+
+C. Types (Administration → Work packages → Types)
+C1. Keep Task, Feature, Bug as seeded (name, colour, settings).
+C2. + Type: Name "Technical Debt"; leave every other field as offered; Create.
+C3. + Type: Name "Infrastructure Change"; leave every other field as offered; Create.
+C4. + Type: Name "Security Finding"; leave every other field as offered; Create.
+C5. + Type: Name "Operational Verification"; leave every other field as offered; Create.
+C6. + Type: Name "Architecture Decision"; leave every other field as offered; Create.
+
+D. Work package custom fields (Administration → Custom fields → Work packages → + Custom field)
+D1. Format "Text"; Name "Task identifier"; Maximum length 16; Regular expression ^TASK-[0-9]{3,}$; Required: unchecked; For all projects: checked; Searchable: checked; Save.
+D2. Format "Text"; Name "Source reference"; Maximum length 255; Regular expression: empty; Required: unchecked; For all projects: checked; Searchable: checked; Save.
+D3. Types → Task → Form configuration: add "Task identifier" and "Source reference" to the Details group; Save.
+D4. Types → Feature → Form configuration: add "Task identifier" and "Source reference" to the Details group; Save.
+D5. Types → Bug → Form configuration: add "Task identifier" and "Source reference" to the Details group; Save.
+D6. Types → Technical Debt → Form configuration: add "Task identifier" and "Source reference" to the Details group; Save.
+D7. Types → Infrastructure Change → Form configuration: add "Task identifier" and "Source reference" to the Details group; Save.
+D8. Types → Security Finding → Form configuration: add "Task identifier" and "Source reference" to the Details group; Save.
+D9. Types → Operational Verification → Form configuration: add "Task identifier" and "Source reference" to the Details group; Save.
+D10. Types → Architecture Decision → Form configuration: add "Task identifier" and "Source reference" to the Details group; Save.
+
+E. Roles (Administration → Users and permissions → Roles and permissions → + Role)
+E1. Name "DokuLab Lead"; Global role: unchecked; Copy workflow from: none; check exactly these 28 permissions and no other:
+     - View projects (view_project)
+     - Search project (search_project)
+     - View members (view_members)
+     - View project attributes (view_project_attributes)
+     - View project activity (view_project_activity)
+     - Manage versions (manage_versions)
+     - View work packages (view_work_packages)
+     - Add work packages (add_work_packages)
+     - Edit work packages (edit_work_packages)
+     - Move work packages (move_work_packages)
+     - Duplicate work packages (copy_work_packages)
+     - Export work packages (export_work_packages)
+     - Add comments (add_work_package_comments)
+     - Edit own comments (edit_own_work_package_comments)
+     - Moderate comments (edit_work_package_comments)
+     - Add attachments (add_work_package_attachments)
+     - Manage work package relations (manage_work_package_relations)
+     - Manage work package hierarchies (manage_subtasks)
+     - Assign versions (assign_versions)
+     - Change work package status (change_work_package_status)
+     - Become assignee/responsible (work_package_assigned)
+     - View watchers list (view_work_package_watchers)
+     - Add watchers (add_work_package_watchers)
+     - Delete watchers (delete_work_package_watchers)
+     - Save views (save_queries)
+     - Manage public views (manage_public_queries)
+     - View boards (show_board_views)
+     - Manage boards (manage_board_views)
+   Create.
+E2. Name "DokuLab Worker"; Global role: unchecked; Copy workflow from: none; check exactly these 10 permissions and no other:
+     - View projects (view_project)
+     - View members (view_members)
+     - View work packages (view_work_packages)
+     - Add work packages (add_work_packages)
+     - Add comments (add_work_package_comments)
+     - Edit own comments (edit_own_work_package_comments)
+     - Add attachments (add_work_package_attachments)
+     - Change work package status (change_work_package_status)
+     - Become assignee/responsible (work_package_assigned)
+     - View watchers list (view_work_package_watchers)
+   Create.
+E3. Name "DokuLab Reader"; Global role: unchecked; Copy workflow from: none; check exactly these 4 permissions and no other:
+     - View projects (view_project)
+     - View members (view_members)
+     - View work packages (view_work_packages)
+     - View watchers list (view_work_package_watchers)
+   Create.
+
+F. Workflows (Administration → Work packages → Workflows → Edit)
+F1. Role "DokuLab Lead", type "Task", uncheck "Only display statuses that are used by this type": check every transition between the 12 DokuLab statuses (tab Default); Save.
+F2. Role "DokuLab Worker", type "Task": check only these transitions; Save:
+     - Implementation → Review (tab User is assignee)
+F3. Role "DokuLab Reader": no transition on any type (leave every box unchecked).
+F4. Copy workflow: from type "Task" and each role above to the types "Feature", "Bug", "Technical Debt", "Infrastructure Change", "Security Finding", "Operational Verification", "Architecture Decision" (same role); Copy.
+
+G. Check
+G1. make openproject-structure-plan: no BLOCKING line for a status, type or custom field. The plan cannot read a custom field's regular expression: open each field once and compare it with step D.
+G2. Role permissions and workflow transitions: run the permission and transition table of the guide with the worker, reader and lead tokens (non-administrator accounts) and record the results in the task.
+```
+<!-- checklist:end -->
 
 ## Not verified against a live instance
 
-- The seed as a whole. No Ruby or OpenProject ran here; the model calls were read in the v18.0.1 sources:
-  `Status.create!` with `category`, `Type.create!` building its default variant, `TypeVariant#enabled_in_new_projects`,
-  `ProjectRole#permissions=`, `Workflows::StatusTransition`, `FormConfiguration#custom_field_ids=`.
-- Whether a project created after the seed has our types enabled (`enabled_in_new_projects`). The plan reports a
-  missing type as manual (Project settings → Work package types).
+- The administration menu paths and form labels of the checklist on the deployed instance (labels are those of
+  the 18.0.1 English locale; menu paths follow the administration guide).
+- That the plan's `maxLength` check sees the custom field's length in the schema (the specification documents
+  `maxLength` for text properties; the regular expression is not exposed and is compared by hand).
+- Whether a project created after the types exist has them enabled. The plan reports a missing type as manual
+  (Project settings → Work package types).
+- Whether the internal-comment permissions are an Enterprise feature (left out of the lead role either way).
 - The users payload with `status: invited` and an `.invalid` address. The invitation mail cannot be delivered, and
   the administrator activates the account by hand (step 8).
 - The saved query body: columns as `_links.columns`, the operator href `>t-`, label values as `/api/v3/labels/<id>`,

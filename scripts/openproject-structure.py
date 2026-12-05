@@ -4,14 +4,17 @@ docs/guides/openproject-structure.md).
 
     openproject-structure.py [plan] [--json FILE]
     openproject-structure.py apply            # only through `make openproject-structure-apply` (approval variable)
+    openproject-structure.py checklist        # the administration steps (no connection)
 
 Reads services/openproject/structure.yaml and milestones/. Through API v3 it creates what API v3 can create:
 projects (the parent, then each subproject with its parent link), users (invited, synthetic address), memberships,
 labels, versions (in the parent, shared with its descendants) and public saved queries. Statuses, types, roles,
-workflows and custom fields have no write API: they come from services/openproject/seed/structure.rb, and the plan
-verifies them through the read-only endpoints (statuses with their category, types, roles, priorities, the custom
-fields in each project's work package schemas, the types enabled in each project). The plan refuses to go on when
-they differ. Boards are only reported.
+workflows and custom fields have no write API: a person enters them in the administration interface from the
+checklist (`checklist`, scripts/openproject_checklist.py), and the plan verifies them through the read-only endpoints
+(statuses with category, default and totals flags, types, roles, priorities, the custom fields in each project's work
+package schemas with their maximum length, the types enabled in each project). The plan refuses to go on when they
+differ. Role permissions and workflows cannot be read through the API: the guide's permission and transition table
+verifies them. Boards are only reported.
 
 Never deletes and never changes an existing object. An object of ours exists when its key matches and its owner
 matches (a project's name and parent, a version's defining project, a query's author and public flag); one that
@@ -31,9 +34,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import openproject_api as op  # noqa: E402
+import openproject_checklist  # noqa: E402
 import openproject_config as oc  # noqa: E402
 
 ROUNDS = 6
+CHECKLIST_SECTION = {"types": "checklist section C", "roles": "checklist section E",
+                     "priorities": "seeded by OpenProject: restore the standard priorities"}
 COLUMNS = ("id", "subject", "type", "status", "priority", "assignee", "project", "version", "updatedAt")
 
 
@@ -79,19 +85,19 @@ def by_name(elements) -> dict[str, dict]:
 
 
 def verify_seed(client: op.Client, config: dict, plan: Plan) -> dict:
-    """Statuses, types, roles and priorities as the seed creates them; {kind: {name: id}}."""
+    """Statuses, types, roles and priorities as the administration checklist has them entered; {kind: {name: id}}."""
     found = {"statuses": {}, "types": {}, "roles": {}, "priorities": {}}
     statuses = by_name(client.collection("statuses"))
     for spec in config["statuses"]:
         status = statuses.get(spec["name"].lower())
         if not status:
-            plan.block("status", spec["name"], "missing (run the seed: services/openproject/seed/structure.rb)")
+            plan.block("status", spec["name"], "missing (checklist section B)")
             continue
         wrong = []
         if status.get("category") != spec["category"]:
             wrong.append(f"category {status.get('category')} (wanted {spec['category']})")
         if bool(status.get("isDefault")) != bool(spec.get("default")):
-            wrong.append(f"default {bool(status.get('isDefault'))}")
+            wrong.append(f"default {bool(status.get('isDefault'))} (checklist section B)")
         if bool(status.get("excludedFromTotals")) != bool(spec.get("excluded_from_totals")):
             wrong.append(f"excludedFromTotals {bool(status.get('excludedFromTotals'))}")
         if wrong:
@@ -105,7 +111,8 @@ def verify_seed(client: op.Client, config: dict, plan: Plan) -> dict:
         for name in names:
             element = present.get(name.lower())
             if not element:
-                plan.block(kind[:-1] if kind != "priorities" else "priority", name, "missing (run the seed)")
+                plan.block(kind[:-1] if kind != "priorities" else "priority", name,
+                           "missing (" + CHECKLIST_SECTION[kind] + ")")
             else:
                 plan.add(kind[:-1] if kind != "priorities" else "priority", name, "ok")
                 found[kind][name] = element["id"]
@@ -128,11 +135,19 @@ def verify_project_seed(client, config, plan: Plan, project: dict, seeded: dict,
         names = {v.get("name"): k for k, v in schema.items() if k.startswith("customField") and isinstance(v, dict)}
         for key, spec in config["custom_fields"].items():
             if spec["name"] not in names:
-                plan.block("field", f"{ident}/{name}/{spec['name']}", "missing in the work package schema (run the seed)")
-            else:
-                fields.setdefault(key, names[spec["name"]])
-                if fields[key] != names[spec["name"]]:
-                    plan.block("field", spec["name"], f"two fields of that name ({fields[key]}, {names[spec['name']]})")
+                plan.block("field", f"{ident}/{name}/{spec['name']}", "missing in the work package schema (checklist section D)")
+                continue
+            prop = schema[names[spec["name"]]]
+            # The 18.0.1 schema documents minLength/maxLength for text properties, nothing for a regular expression:
+            # the checklist has the regular expression checked by hand.
+            if prop.get("type") not in (None, "String"):
+                plan.block("field", f"{ident}/{name}/{spec['name']}", f"type {prop.get('type')} (wanted String: checklist section D)")
+            if spec.get("max_length") and "maxLength" in prop and prop["maxLength"] != spec["max_length"]:
+                plan.block("field", f"{ident}/{name}/{spec['name']}",
+                           f"maxLength {prop['maxLength']} (wanted {spec['max_length']}: checklist section D)")
+            fields.setdefault(key, names[spec["name"]])
+            if fields[key] != names[spec["name"]]:
+                plan.block("field", spec["name"], f"two fields of that name ({fields[key]}, {names[spec['name']]})")
 
 
 def project_payload(spec: dict, parent_id) -> dict:
@@ -448,7 +463,7 @@ def apply(client: op.Client, config: dict, root: Path, out) -> int:
 
 def main(argv=None, *, client: op.Client | None = None, root: Path = oc.ROOT, out=sys.stdout) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("command", nargs="?", choices=("plan", "apply"), default="plan")
+    parser.add_argument("command", nargs="?", choices=("plan", "apply", "checklist"), default="plan")
     parser.add_argument("--json", type=Path, help="also write the plan as JSON (plan only)")
     parser.add_argument("--config", type=Path, help="another structure file (tests)")
     parser.add_argument("--prefix", help="a scratch hierarchy: identifiers and names prefixed (guide \"Scratch run\")")
@@ -458,6 +473,9 @@ def main(argv=None, *, client: op.Client | None = None, root: Path = oc.ROOT, ou
     except oc.ConfigError as error:
         print(f"configuration error: {error}", file=out)
         return 2
+    if args.command == "checklist":
+        print(openproject_checklist.checklist(config), end="", file=out)
+        return 0
     try:
         client = client or op.from_environment()
         if args.command == "apply":

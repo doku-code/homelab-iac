@@ -16,7 +16,7 @@ tags: [reference, external, openproject, api]
 related: [GUIDE-openproject-structure, ADR-022, ARCH-dokulab-program]
 related_tasks: []
 related_milestones: []
-related_implementations: [scripts/openproject_api.py, scripts/openproject_config.py, scripts/openproject-structure.py, services/openproject/structure.yaml, services/openproject/seed/structure.rb, tests/fixtures/openproject/fake_openproject.py]
+related_implementations: [scripts/openproject_api.py, scripts/openproject_config.py, scripts/openproject-structure.py, services/openproject/structure.yaml, scripts/openproject_checklist.py, scripts/openproject-migrate.py, services/openproject/permissions-18.0.1.yaml, tests/fixtures/openproject/fake_openproject.py]
 ---
 
 # OpenProject 18.0.1 API v3 and administration for the structure and the migration
@@ -26,7 +26,9 @@ related_implementations: [scripts/openproject_api.py, scripts/openproject_config
 The program moves its project management from Plane to self-hosted OpenProject Community Edition 18.0.1 (operator's
 decision, 2026-12-05). The structure (projects, users, memberships, versions, labels, saved queries) is created
 through API v3 by `scripts/openproject-structure.py`. Statuses, types, roles, workflows and custom fields have no
-write API, so they come from a seed run with the Rails runner. The migration of the task records (TASK-095) reuses
+write API: a person enters them in the administration interface from a generated checklist, and the plan verifies
+what the API can read (the operator's rule: supported, upgrade-safe mechanisms only; no seed through the
+application's internals). The migration of the task records (TASK-095) reuses
 the same client. Guide: [structure as code](../../guides/openproject-structure.md).
 
 Read on 2026-12-05 from the tag's sources: `OP:` = `https://github.com/opf/openproject/blob/v18.0.1/`. The tests
@@ -93,14 +95,41 @@ status and this identifier.
 
 ## Known limitations
 
+- **Checked after the review of 2026-12-05** [verified: source or specification as named; not yet a live call]:
+  - Status: API v3 reads `category`, `isDefault`, `excludedFromTotals`, `isClosed`, `isReadonly`, `color`,
+    `position` (`components/schemas/status_model.yml`): the plan compares the first three with `structure.yaml`.
+  - Schema properties of a text custom field carry `minLength`/`maxLength`; no property exposes a regular expression
+    (`schema_property_model.yml`, `example_schema_model.yml`): the expression is compared by hand.
+  - Project permissions and their labels: `config/initializers/permissions.rb`, the boards module's
+    `engine.rb` (`show_board_views` "View boards", `manage_board_views` "Manage boards") and the `permission_<name>`
+    labels of the English locales: `services/openproject/permissions-18.0.1.yaml`. Seeded project roles:
+    Non member and Anonymous (built in), Member, Reader, Project admin; work-package roles Work package
+    editor/commenter/viewer; project-query roles (`app/seeders/common.yml`). Seeded default status: New.
+  - `createdAt` on create: "writable by admins with the `apiv3_write_readonly_attributes` setting enabled"
+    (`work_package_model.yml`); the locale says the same ("allow administrators to write static read-only
+    attributes during creation, such as createdAt and author"). A non-administrator cannot set it.
+  - `notify` (boolean, default true) is documented on `POST /work_packages`, `POST /projects/{id}/work_packages`,
+    `PATCH /work_packages/{id}` and `POST /work_packages/{id}/activities`; not on relations, versions or attachments.
+  - Relations of a work package are read with `GET /api/v3/relations?filters=[{"involved":…}]` (filters `from`,
+    `to`, `involved`, `type`); `/work_packages/{id}/relations` documents only POST. Whether a posted `blocked` is
+    read back as `blocked` or as `blocks` with the ends swapped is not documented (`reverseType` exists): the tools
+    accept both, the fake returns the swapped form.
+  - `GET /work_packages` without `filters` defaults to `[{"status_id":{"operator":"o"}}]` (open only). Whether the
+    open-only default also applies when other filters are given without a status filter is not documented: the
+    tools always send `status *`.
+  - Rich-text link forms (`docs/user-guide/wysiwyg/README.md`): `#12`, `##12`, `###12`, `version#3`,
+    `version:"…"`, `project#12`, `project:"…"`, `meeting#…`, `document#…`, `user#4`, `user:"login"`,
+    `message#…`, the `workPackageValue:`/`workPackageLabel:`/`projectValue:`/`projectLabel:` macros, `@` and `#`
+    mentions; "preceding them with a bang `!` … will prevent linking". The format is GitHub-flavoured CommonMark
+    "with additional HTML for e.g. mentions".
 - **No write API** for statuses, types, roles, workflows or custom fields [verified: source, the GET-only paths].
 - **The Rails console is documented as an administration interface.** `OP:docs/installation-and-operations/operation/control/README.md`
   ("Process control") says: "Launch an interactive console to directly interact with the underlying Ruby on Rails
   application". For Kubernetes it gives `kubectl exec -it {POD_ID} -- bash -c "RAILS_ENV=production bundle exec rails console"`.
   Other pages use it for administration too: the FAQ resets the admin account "through the Rails console", the
   incoming-mail page changes a setting with `bundle exec rails runner "Setting.mail_suffix_separators = ''"`, and
-  restoring a deleted project runs code in `openproject run console`. The models the seed calls are internal and
-  can change between versions: `structure.rb` refuses any version other than 18.0.1.
+  restoring a deleted project runs code in `openproject run console`. The models behind it are internal and change
+  between versions, so DokuLab does not write its structure through it (review of 2026-12-05).
 - **18.0 models** [verified: source]:
   - `Status.category` is an enum: `to_do`, `in_progress` or `closed`. API v3 shows `category` and derives
     `isClosed` from it.

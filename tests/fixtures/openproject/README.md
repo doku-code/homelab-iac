@@ -12,6 +12,9 @@
   `errorIdentifier`, forms with `validationErrors`, `lockVersion` and 409 `UpdateConflict`, labels' create-or-return)
   and injects faults (`fail`, `conflict_next`, `corrupt_uploads`).
 - `reduce-spec.py`: how the reduced file was made; never run by the tests.
+- `reduce-permissions.py`: how `services/openproject/permissions-18.0.1.yaml` was made (the project permissions of
+  `config/initializers/permissions.rb` and the boards module at `v18.0.1`, with their `permission_<name>` labels
+  from the English locales; the sources' SHA-256 are in the file); never run by the tests.
 
-What the fake cannot prove (permissions per role, workflows, the seed, the real query filter semantics) is in the
+What the fake cannot prove (permissions per role, workflows, the administration steps, the real query filter semantics) is in the
 live checklist of [the structure guide](../../../docs/guides/openproject-structure.md).

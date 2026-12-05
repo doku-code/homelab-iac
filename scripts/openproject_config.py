@@ -32,6 +32,13 @@ IDENTIFIER = re.compile(r"^[a-z][a-z0-9_-]{0,99}$")  # OpenProject project ident
 LOGIN = re.compile(r"^[a-z][a-z0-9._-]{1,63}$")
 INVALID_EMAIL = re.compile(r"^[a-z0-9._-]+@[a-z0-9.-]+\.invalid$")
 PERMISSION = re.compile(r"^[a-z][a-z_]{2,63}$")
+# OpenProject 18.0.1's project permissions with their interface labels (generated from the sources by
+# tests/fixtures/openproject/reduce-permissions.py): a role may name only these.
+PERMISSIONS_PATH = ROOT / "services/openproject/permissions-18.0.1.yaml"
+# The project roles OpenProject seeds (app/seeders/common.yml at v18.0.1: project_roles, work_package_roles,
+# project_query_roles). DokuLab's roles are separate, and no DokuLab project member gets one of these.
+BUILTIN_ROLES = ("Non member", "Anonymous", "Member", "Reader", "Project admin", "Work package editor",
+                 "Work package commenter", "Work package viewer", "Project query viewer", "Project query editor")
 TASK_ID = re.compile(r"^TASK-[0-9]{3,}$")
 MILESTONE_ID = re.compile(r"^M[0-9]{3,}$")
 QUERY_KEY = re.compile(r"^[a-z0-9][a-z0-9-]{0,47}$")
@@ -158,10 +165,14 @@ def problems(data) -> list[str]:  # noqa: C901 (one flat list of checks reads be
                 out.append(f"role {key}: name and permissions are required")
                 continue
             perms = role.get("permissions")
-            if perms != "all" and not (_list_of_str(perms) and all(PERMISSION.match(p) for p in perms)):
-                out.append(f"role {key}: permissions is `all` or a list of permission names")
-        if roles.get("worker", {}).get("permissions") == "all" or roles.get("reader", {}).get("permissions") == "all":
-            out.append("only the lead role may hold every permission")
+            if not (_list_of_str(perms) and all(PERMISSION.match(p) for p in perms)) or len(set(perms)) != len(perms):
+                out.append(f"role {key}: permissions is an explicit list of permission names, each once")
+                continue
+            catalogue = permission_catalogue()
+            out += [f"role {key}: {p} is not a project permission of OpenProject 18.0.1 ({PERMISSIONS_PATH.name})"
+                    for p in perms if p not in catalogue]
+            if role["name"].lower() in {b.lower() for b in BUILTIN_ROLES}:
+                out.append(f"role {key}: {role['name']!r} is the name of a role OpenProject seeds")
     forbidden = data["worker_forbidden_permissions"]
     if not _list_of_str(forbidden):
         out.append("worker_forbidden_permissions must be a list")
@@ -472,3 +483,14 @@ def with_prefix(config: dict, prefix: str | None) -> dict:
     for query in out["queries"]:
         query["name"] = tag + query["name"]
     return out
+
+
+_CATALOGUE: dict | None = None
+
+
+def permission_catalogue() -> dict[str, dict]:
+    """{permission: {module, label}} of OpenProject 18.0.1's project permissions."""
+    global _CATALOGUE
+    if _CATALOGUE is None:
+        _CATALOGUE = yaml.safe_load(PERMISSIONS_PATH.read_text(encoding="utf-8"))["permissions"]
+    return _CATALOGUE

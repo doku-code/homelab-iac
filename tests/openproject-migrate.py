@@ -53,7 +53,7 @@ def client(fake):
 
 
 def structured(prefix=None):
-    """A fake instance after the seed and openproject-structure.py apply."""
+    """A fake instance after the administration steps and openproject-structure.py apply."""
     fake = fake_openproject.Fake(token=TOKEN)
     fake.seed_standard()
     fake.seed_structure(oc.load())

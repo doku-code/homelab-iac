@@ -4,8 +4,8 @@
 #     TASK-095);
 #   - scripts/openproject-structure.py plan|apply: projects, users, memberships, versions, labels and saved queries
 #     through API v3, and the read-only verification of everything below that has no write API;
-#   - services/openproject/seed/structure.rb: statuses, types, workflows, roles and custom fields, through the
-#     application's models in the web pod (run once by the lead; the plan is the gate).
+#   - scripts/openproject_checklist.py (make openproject-structure-checklist): statuses, types, workflows, roles and
+#     custom fields, entered by a person in the administration interface (no write API; the plan is the gate).
 # Checked by tests/openproject-structure.py against the registry (docs/architecture/dokulab-program.md "Registry")
 # and every task record in tasks/. Nothing in this file is a secret: logins and e-mail addresses are synthetic
 # (.invalid), tokens live in the secret store only.
@@ -102,7 +102,7 @@ status_mapping:
 priorities: {critical: Immediate, high: High, medium: Normal, low: Low}
 
 # Types. reuse: seeded by OpenProject's standard basic data (app/seeders/standard.yml at v18.0.1) and kept;
-# add: created by the seed. Every type here gets the workflows below and the custom fields. A migrated record is a
+# add: created from the administration checklist. Every type here gets the workflows below and the custom fields. A migrated record is a
 # Task unless type_overrides names it (empty today: no record states another kind).
 types:
   reuse: [Task, Feature, Bug]
@@ -110,22 +110,61 @@ types:
   default: Task
 type_overrides: {}
 
-# Project roles (Community Edition: permissions per role, workflows per role and type). Permission names are those
-# of config/initializers/permissions.rb and the modules at v18.0.1.
-#   lead: every project permission (`all`), none of the global (instance administration) ones;
-#   worker: read, comment, create work packages, attach files, change the status of work assigned to it along its
-#     workflow (Implementation → Review only); no edit_work_packages (so no priority, subject, description, version
-#     or assignee change), no delete, no member, query, board or version management;
-#   reader: read only.
+# Project roles (Community Edition: permissions per role, workflows per role and type). Every permission is named
+# explicitly and must be a project permission of services/openproject/permissions-18.0.1.yaml (generated from the
+# 18.0.1 sources: the checklist prints each with the label the administration interface shows). None of them is
+# global (instance administration) or a module DokuLab does not use. The roles OpenProject seeds (Member, Reader,
+# Project admin, …) stay as they are and are given to nobody in DokuLab's projects.
 roles:
   lead:
     name: DokuLab Lead
-    permissions: all
+    permissions:
+      # project: see it, its members, attributes and activity; the milestones are versions the lead closes
+      - view_project
+      - search_project
+      - view_members
+      - view_project_attributes
+      - view_project_activity
+      - manage_versions
+      # work packages: everything coordination needs (create, edit, move between projects, relations, versions,
+      # comments, attachments, watchers)
+      - view_work_packages
+      - add_work_packages
+      - edit_work_packages
+      - move_work_packages
+      - copy_work_packages
+      - export_work_packages
+      - add_work_package_comments
+      - edit_own_work_package_comments
+      - edit_work_package_comments
+      - add_work_package_attachments
+      - manage_work_package_relations
+      - manage_subtasks
+      - assign_versions
+      - change_work_package_status
+      - work_package_assigned
+      - view_work_package_watchers
+      - add_work_package_watchers
+      - delete_work_package_watchers
+      # the shared views: saved queries and boards
+      - save_queries
+      - manage_public_queries
+      - show_board_views
+      - manage_board_views
+    # Left out on purpose: manage_members, edit_project, select_project_modules, archive_project, copy_projects,
+    # add_subprojects, manage_types, manage_categories, manage_project_variants (project administration: the
+    # instance administrator's, through openproject-structure apply); delete_work_packages, import_work_packages
+    # (irreversible or bulk: the administrator's); share_work_packages (no outside sharing); the internal-comment
+    # permissions (possibly an Enterprise feature: not verified); news, forums and repository (modules not used).
+  # worker: read, comment, create work packages, attach files, change the status of work assigned to it along its
+  # workflow (Implementation → Review only); no edit_work_packages (so no priority, subject, description, version or
+  # assignee change), no delete, no member, query, board or version management.
   worker:
     name: DokuLab Worker
     permissions: [view_project, view_members, view_work_packages, add_work_packages, add_work_package_comments,
                   edit_own_work_package_comments, add_work_package_attachments, change_work_package_status,
                   work_package_assigned, view_work_package_watchers]
+  # reader: read only.
   reader:
     name: DokuLab Reader
     permissions: [view_project, view_members, view_work_packages, view_work_package_watchers]
@@ -135,8 +174,7 @@ worker_forbidden_permissions: [edit_work_packages, delete_work_packages, move_wo
   manage_work_package_relations, manage_subtasks, edit_work_package_comments, edit_project, manage_types,
   manage_categories, share_work_packages, import_work_packages, select_project_modules, add_subprojects]
 
-# Workflows (per role and type; Workflows::StatusTransition at v18.0.1 holds role, old and new status and the
-# author/assignee flags). lead: every transition among the statuses above, on every type. worker: only these,
+# Workflows (per role and type; entered by hand: checklist section F; checked with the guide's transition table). lead: every transition among the statuses above, on every type. worker: only these,
 # and only on a work package assigned to it (assignee: true). reader: none. With no transition out of Backlog for
 # the worker, a work package it creates can only start in Backlog.
 workflows:

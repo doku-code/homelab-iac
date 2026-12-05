@@ -325,7 +325,7 @@ class Destination:
         missing += [n for n in oc.type_names(config) if n not in self.types]
         missing += [n for n in set(config["priorities"].values()) if n not in self.priorities]
         if missing:
-            raise Refused(f"missing in OpenProject: {', '.join(sorted(missing))} (run the seed, guide openproject-structure)")
+            raise Refused(f"missing in OpenProject: {', '.join(sorted(missing))} (the administration checklist: make openproject-structure-checklist)")
         parent = self.projects[oc.PARENT]
         self.versions = {}
         for version in client.collection(f"projects/{parent['id']}/versions"):
@@ -336,7 +336,7 @@ class Destination:
         self.fields = {}
         for key, spec in config["custom_fields"].items():
             if spec["name"] not in names:
-                raise Refused(f"custom field {spec['name']} is not in the work package schema (run the seed)")
+                raise Refused(f"custom field {spec['name']} is not in the work package schema (checklist section D)")
             self.fields[key] = names[spec["name"]]
         self.reload_work_packages()
 

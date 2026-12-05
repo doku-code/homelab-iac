@@ -11,7 +11,7 @@ Faults: `fake.fail(method, path_regex, status, times)` answers `status` to the n
 `fake.conflict_next(wp_id)` bumps a work package's lockVersion before the next PATCH reaches it. Every request is
 recorded in `fake.log` (method, path, headers) so tests can check the token never travels anywhere but the
 Authorization header. Seeded content: `seed_standard()` (OpenProject's standard basic data) and
-`seed_structure(config)` (what services/openproject/seed/structure.rb would create).
+`seed_structure(config)` (what the administration checklist has a person create).
 """
 from __future__ import annotations
 
@@ -100,7 +100,8 @@ class Fake:
                 self.add_role(role["name"])
         for spec in config["custom_fields"].values():
             cid = self.new_id()
-            self.custom_fields[cid] = {"id": cid, "name": spec["name"], "types": list(type_ids)}
+            self.custom_fields[cid] = {"id": cid, "name": spec["name"], "types": list(type_ids),
+                                       "maxLength": spec.get("max_length"), "regexp": spec.get("regexp")}
         self.default_types = type_ids
 
     def add_status(self, name, category, default=False, excluded=False) -> int:
@@ -299,7 +300,8 @@ class Fake:
         data = {"_type": "Schema", "subject": {"type": "String", "name": "Subject"}}
         for cid, field in self.custom_fields.items():
             if tid in field["types"]:
-                data[f"customField{cid}"] = {"type": "String", "name": field["name"], "writable": True}
+                data[f"customField{cid}"] = {"type": "String", "name": field["name"], "writable": True,
+                                             **({"maxLength": field["maxLength"]} if field.get("maxLength") else {})}
         return self.ok(data)
 
     def route_queries(self, method, parts, query, payload, flt):
