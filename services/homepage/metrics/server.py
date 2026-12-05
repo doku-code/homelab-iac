@@ -349,14 +349,15 @@ def check_cronjob(check, base, now=None):
     return cronjob_state(check, failed, phases, time.time() if now is None else now)
 
 
-# ── Headless machines: are their agents reporting ───────────────────────────────────────────────────────────
+# ── Headless machines: do they report (an agent, or a scrape) ─────────────────────────────────────────────
 
 HOST_NAME = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
 
 
 def hosts_state(check, loads):
     """A group of headless machines (kind "hosts", e.g. the CI runners): online when every listed instance has sent
-    node_load1 in the last five minutes (its Alloy agent). loads: instance -> 1-minute load average."""
+    node_load1 in the last five minutes (its Alloy agent, or the observability VM's scrape of its node exporter).
+    loads: instance -> 1-minute load average."""
     names = check["instances"]
     reporting = [name for name in names if name in loads]
     result = {"label": check["label"], "kind": "hosts", "online": len(reporting) == len(names) > 0,

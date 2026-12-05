@@ -789,7 +789,7 @@ ci-runner-hostkeys:
 # Registrations and registry login come from the environment only. Run it only while Forgejo shows the runner idle:
 # a restart gives running jobs 10 minutes (the first configure after TASK-078: none, the old unit cancels them).
 #   scripts/secrets.py run /forgejo-runner/connections /forgejo-runner/registry -- make ci-runner-configure CI_RUNNER_CONFIGURE_APPROVED=yes
-#   … /forgejo-runner/publish … -- make ci-runner-configure CI_RUNNER_CONFIGURE_APPROVED=yes CI_RUNNER_PUBLISH=enabled
+#   scripts/secrets.py run /forgejo-runner/connections /forgejo-runner/publish /forgejo-runner/registry -- make ci-runner-configure CI_RUNNER_CONFIGURE_APPROVED=yes CI_RUNNER_PUBLISH=enabled
 # CI_RUNNER_ANSIBLE_ARGS adds arguments to ansible-playbook, e.g. --check (a dry run) or --limit.
 ci-runner-configure:
 	@test "$(CI_RUNNER_CONFIGURE_APPROVED)" = yes || (echo "Approve configuration of ci-runner-01 with CI_RUNNER_CONFIGURE_APPROVED=yes" >&2; exit 1)

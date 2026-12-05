@@ -162,7 +162,7 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 | ADR-021 | accepted | [Autonomous engineering program: standing authorization, approval boundaries and repository organizations](decisions/ADR-021-autonomous-engineering-program-standing-authorization-approv.md) | program | The lead session runs the DokuLab program under a standing authorization with a short operator decision list; SDKs in doku-automation, platform in doku-platform; homelab-iac stays the consumer. |
 | ADR-022 | proposed | [Plane owns the work state of program tasks; Git keeps their definition (proposal)](decisions/ADR-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d.md) | plane | Proposal: Plane owns the work state of program tasks under a guard; tasks/ keeps definition and evidence; work may start in Plane and be promoted; workers act only through the lead's broker. |
 | ADR-023 | accepted | [Data services: PostgreSQL first on the shared cluster, Garage for S3, centralized caches and brokers, explicit exceptions](decisions/ADR-023-data-services-postgresql-first-on-the-shared-cluster-garage.md) | data-services | Applications use the shared PostgreSQL, Garage and central caches and brokers; a bundled data server needs a listed exception with reason and task; embedded engines are fine. |
-| ADR-025 | proposed | [CI execution architecture: one validation label on a general-purpose runner pool, trusted publication and deployment apart](decisions/ADR-025-ci-execution-architecture-one-validation-label-on-a-general.md) | execution | One label, validation, on every pool runner; the Podman socket only on ci-runner-01's publication process; slots from vCPU and memory; ci-runner-02 on pve-lab. |
+| ADR-025 | proposed | [CI execution architecture: one validation label on a general-purpose runner pool, trusted publication and deployment apart](decisions/ADR-025-ci-execution-architecture-one-validation-label-on-a-general.md) | execution | Fork-reachable registrations on pool runners; ci-runner-01 trusted, publication off by default; label validation; slots from size; node chosen by a memory preflight; runners scraped. |
 
 ## External references
 
@@ -202,17 +202,17 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 |----|------|--------|---------|-------|
 | REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet | api-reference | current | Windmill 1.864.1 | [Windmill 1.864 schedule failure handling and the VictoriaMetrics import API](reference/external/windmill-1-864-schedule-failure-handling-and-the-victoriamet.md) |
 
+### forgejo
+
+| ID | Type | Status | Version | Title |
+|----|------|--------|---------|-------|
+| REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr | api-reference | current | 17.0 | [Forgejo 17 Actions: workflows of fork pull requests need approval](reference/external/forgejo-17-actions-workflows-of-fork-pull-requests-need-appr.md) |
+
 ### forgejo-runner
 
 | ID | Type | Status | Version | Title |
 |----|------|--------|---------|-------|
 | REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai | cli-reference | current | 13.0.0 | [forgejo-runner 13.0.0 configuration: capacity, timeouts, container options and limits, valid volumes, cache](reference/external/forgejo-runner-13-0-0-configuration-capacity-timeouts-contai.md) |
-
-### unspecified
-
-| ID | Type | Status | Version | Title |
-|----|------|--------|---------|-------|
-| REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr | api-reference | current |  | [Forgejo 17 Actions: workflows of fork pull requests need approval](reference/external/forgejo-17-actions-workflows-of-fork-pull-requests-need-appr.md) |
 
 ## Documents by type
 
@@ -243,7 +243,7 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 - **GUIDE-adding-a-service** [Adding a service](guides/adding-a-service.md) (current) `guide, service, homepage` — Where a new service's deployment goes, and the service integration contract as the checklist its change and its task must meet
 - **GUIDE-agent-worker-rules** [Worker rules: how a delegated worker discovers work, reports and acknowledges](guides/agent-worker-rules.md) (current) `guide, agents, orchestration, plane` — The working rules every worker brief includes: no credentials, plane-task.py mine and report through the broker, inbox and ack, discoveries never pull a worker off its assignment.
 - **GUIDE-charcoal-titanium-the-shared-design-system-and-each-service** [Charcoal Titanium: the shared design system and each service's theme adapter](guides/charcoal-titanium-the-shared-design-system-and-each-service.md) (current) `guide, theme, design-system` — The design tokens, the preview, what each service takes from them and how, how to change, deploy and undo a theme.
-- **GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa** [CI runners: the pool, the publication process, rebuild and capacity expansion](guides/ci-runners.md) (current) `guide, ci, runner, forgejo` — How the validation pool and the trusted publication process work, how to deploy, rebuild or add a runner, and how to verify parallel jobs and the socket boundary.
+- **GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa** [CI runners: the pool, the publication process, rebuild and capacity expansion](guides/ci-runners.md) (current) `guide, ci, runner, forgejo` — Which runner serves whom, how to deploy, rebuild or add a runner, how to run a publication, and how to verify parallel jobs, the volume boundary and the fork pull-request gate.
 - **GUIDE-disposable-vm** [Disposable VM: one command for a verified, monitored Linux VM on pve-lab, and its removal](guides/disposable-vm.md) (current) `guide, disposable-vm, opentofu, ansible, netbox` — How make disposable-vm-up|down|list|check claim a NetBox slot, plan and guard one VM, apply, configure and verify it, and remove it again; exit codes, state, guards and recovery.
 - **GUIDE-engineering-orchestration** [Engineering orchestration: lead session, delegated agents, program backlog and recovery](guides/engineering-orchestration.md) (current) `guide, agents, orchestration, claude-code` — How the lead Claude Code session delegates, isolates and tracks work across repositories, how many agents run at once, what a worker may touch, and how a resumed session reconciles state.
 - **GUIDE-garage** [Garage](guides/garage.md) (current) `guide, garage, s3, truenas, data-services` — The central S3 service on TrueNAS: deployment checklist, adding a consumer, metadata backup, recovery, path vs virtual-host style
@@ -297,7 +297,7 @@ _No commit records. Generate with `harness history sync`._
 - **capacity**: ADR-025
 - **ceph**: ADR-012
 - **cert-manager**: TASK-022
-- **ci**: ADR-008, ADR-014, ADR-025, GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa, GUIDE-map-ci-cd, INV-ci-cd-baseline-and-runner-topology-2026-12-04, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, TASK-014, TASK-033
+- **ci**: ADR-008, ADR-014, ADR-025, GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa, GUIDE-map-ci-cd, INV-ci-cd-baseline-and-runner-topology-2026-12-04, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, TASK-014, TASK-033
 - **cilium**: ADR-019, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, TASK-041
 - **claude-code**: GUIDE-engineering-orchestration, TASK-047
 - **cli**: REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai
@@ -322,7 +322,7 @@ _No commit records. Generate with `harness history sync`._
 - **etcd**: TASK-018, TASK-021
 - **external**: REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, REF-garage-v2-admin-api, REF-helm-charts-bundled-data-services, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet
 - **flux**: ADR-006
-- **forgejo**: ADR-014, ADR-021, ARCH-dokulab-program, GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa, GUIDE-map-ci-cd, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, TASK-014
+- **forgejo**: ADR-014, ADR-021, ARCH-dokulab-program, GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa, GUIDE-map-ci-cd, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, TASK-014
 - **forward-auth**: TASK-027
 - **garage**: ADR-023, ARCH-data-services, GUIDE-garage, REF-garage-v2-admin-api
 - **gitops**: ADR-005, TASK-024
@@ -404,7 +404,7 @@ _No commit records. Generate with `harness history sync`._
 - **s3**: ADR-023, GUIDE-garage, REF-garage-v2-admin-api
 - **sdk**: ARCH-dokulab-program, M016
 - **secrets**: ADR-004, GUIDE-map-identity, TASK-011, TASK-019, TASK-043
-- **security**: ADR-008, ADR-025, TASK-048
+- **security**: ADR-008, ADR-025, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, TASK-048
 - **service**: GUIDE-adding-a-service
 - **service-catalog**: ADR-005
 - **services**: GUIDE-map-services
@@ -458,6 +458,7 @@ _No commit records. Generate with `harness history sync`._
 - **NetBox**: REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll
 - **Wiki.js**: REF-wiki-js-3-4-requirements-container-settings-and-migration-fr
 - **Windmill (Community Edition), VictoriaMetrics**: REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet
+- **forgejo**: REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr
 - **forgejo-runner**: REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai
 
 ## Broken references

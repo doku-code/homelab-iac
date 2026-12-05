@@ -17,11 +17,12 @@ source_paths: [scripts/docs-maps.py]
 # CI/CD map
 
 Runners, separated by trust ([ADR-025](../decisions/ADR-025-ci-execution-architecture-one-validation-label-on-a-general.md),
-[guide](../guides/ci-runners.md)): the validation pool `ci-runner-01` and `ci-runner-02` (label `validation`, and the
-older per-repository labels such as `homelab-iac`) holds no infrastructure credential and offers jobs no Podman socket;
-`ci-runner-01`'s second process (label `homelab-publish`, this repository only) is the one place a job may mount the
-socket; `deploy-runner-01` (label `homelab-deploy`) runs the gated deployments. No workflow of this repository is
-started by a pull request.
+[guide](../guides/ci-runners.md)): the pool runner `ci-runner-02` takes every registration a fork pull request can
+reach (homelab-iac and the organizations; label `validation`, and the older labels such as `homelab-iac`), with no
+infrastructure credential and no host path; the trusted `ci-runner-01` serves the private repositories, and its
+second process (label `homelab-publish`, this repository only, off unless the lead starts it for a dispatch) is the
+one place a job may mount the socket; `deploy-runner-01` (label `homelab-deploy`) runs the gated deployments. No
+workflow of this repository is started by a pull request.
 
 ## Workflows
 

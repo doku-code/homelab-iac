@@ -149,7 +149,8 @@ ranges:
 - start: 192.168.0.33
   end: 192.168.0.35
   role: ci-runner
-  description: 'CI runners (VMIDs 303-305): .33 ci-runner-01 (terraform/stacks/ci-runner), .34-.35 the pool (terraform/stacks/ci-runner-pool, ADR-025)'
+  description: 'CI runners (VMIDs 303-305): .33 ci-runner-01, the trusted runner (terraform/stacks/ci-runner), .34-.35 the pool for public repositories (terraform/stacks/ci-runner-pool, ADR-025); scraped
+    by the observability VM, never pushing'
 - start: 192.168.0.40
   end: 192.168.0.49
   role: k3s-server

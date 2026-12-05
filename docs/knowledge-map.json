@@ -2173,6 +2173,10 @@
           "field": "related"
         },
         {
+          "from": "ADR-025",
+          "field": "related"
+        },
+        {
           "from": "ARCH-data-services",
           "field": "related"
         },
@@ -2672,7 +2676,7 @@
     {
       "id": "ADR-025",
       "title": "CI execution architecture: one validation label on a general-purpose runner pool, trusted publication and deployment apart",
-      "summary": "One label, validation, on every pool runner; the Podman socket only on ci-runner-01's publication process; slots from vCPU and memory; ci-runner-02 on pve-lab.",
+      "summary": "Fork-reachable registrations on pool runners; ci-runner-01 trusted, publication off by default; label validation; slots from size; node chosen by a memory preflight; runners scraped.",
       "importance": 4,
       "lifecycle": "active",
       "topics": [],
@@ -2700,10 +2704,13 @@
         "ADR-025: CI execution architecture",
         "Context",
         "Decision",
-        "Labels and processes",
+        "Placement by trust",
+        "Options compared for publication",
+        "Residual risk, stated plainly",
         "Capacity policy",
         "Numbers (recommended)",
         "Pull requests, public repositories and the network",
+        "Monitoring without a write path",
         "Cache and image policy (outline; details are TASK-079)",
         "Alternatives considered",
         "Consequences"
@@ -2712,10 +2719,12 @@
         "related": [
           "ADR-008",
           "ADR-014",
+          "ADR-020",
           "ADR-021",
           "ARCH-dokulab-program",
           "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
-          "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai"
+          "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
+          "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr"
         ],
         "related_tasks": [
           "TASK-077",
@@ -2730,6 +2739,10 @@
       "backrefs": [
         {
           "from": "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
+          "field": "related"
+        },
+        {
+          "from": "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
           "field": "related"
         }
       ]
@@ -3957,7 +3970,7 @@
     {
       "id": "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
       "title": "CI runners: the pool, the publication process, rebuild and capacity expansion",
-      "summary": "How the validation pool and the trusted publication process work, how to deploy, rebuild or add a runner, and how to verify parallel jobs and the socket boundary.",
+      "summary": "Which runner serves whom, how to deploy, rebuild or add a runner, how to run a publication, and how to verify parallel jobs, the volume boundary and the fork pull-request gate.",
       "importance": 4,
       "lifecycle": "active",
       "topics": [],
@@ -3967,6 +3980,7 @@
         "ansible/roles/forgejo_runner",
         "terraform/stacks/ci-runner",
         "terraform/stacks/ci-runner-pool",
+        "scripts/ci-runner-pool-preflight.py",
         "tests/ci-runner.py"
       ],
       "last_verified": null,
@@ -3999,19 +4013,25 @@
           "ADR-025",
           "ADR-008",
           "ADR-014",
-          "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai"
+          "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
+          "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr"
         ],
         "source_paths": [
           "ansible/playbooks/configure-ci-runner.yml",
           "ansible/roles/forgejo_runner",
           "terraform/stacks/ci-runner",
           "terraform/stacks/ci-runner-pool",
+          "scripts/ci-runner-pool-preflight.py",
           "tests/ci-runner.py"
         ]
       },
       "backrefs": [
         {
           "from": "ADR-025",
+          "field": "related"
+        },
+        {
+          "from": "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
           "field": "related"
         }
       ]
@@ -7878,6 +7898,10 @@
           "field": "related_milestones"
         },
         {
+          "from": "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
+          "field": "related_milestones"
+        },
+        {
           "from": "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
           "field": "related_milestones"
         },
@@ -7911,7 +7935,7 @@
       "id": "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
       "title": "Forgejo 17 Actions: workflows of fork pull requests need approval",
       "summary": "Which pull requests need approval before their workflows run in Forgejo 17, who approves, Approve once and Approve always, the three-month expiry, pull_request_target.",
-      "importance": 3,
+      "importance": 4,
       "lifecycle": "active",
       "topics": [],
       "applies_to": [],
@@ -7923,14 +7947,17 @@
       "path": "docs/reference/external/forgejo-17-actions-workflows-of-fork-pull-requests-need-appr.md",
       "tags": [
         "reference",
-        "external"
+        "external",
+        "ci",
+        "forgejo",
+        "security"
       ],
       "component": null,
-      "technology": null,
+      "technology": "forgejo",
       "priority": null,
       "milestone": null,
-      "source": null,
-      "version": null,
+      "source": "https://forgejo.org/docs/latest/user/actions/security-pull-request/",
+      "version": "17.0",
       "headings": [
         "Forgejo 17 Actions: workflows of fork pull requests need approval",
         "Purpose",
@@ -7942,8 +7969,32 @@
         "Known limitations",
         "Verification"
       ],
-      "relations": {},
-      "backrefs": []
+      "relations": {
+        "related": [
+          "ADR-025",
+          "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa"
+        ],
+        "related_tasks": [
+          "TASK-078"
+        ],
+        "related_milestones": [
+          "M024"
+        ],
+        "related_implementations": [
+          "ansible/playbooks/configure-ci-runner.yml",
+          ".forgejo/workflows/publish-ci-base.yml"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ADR-025",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
+          "field": "related"
+        }
+      ]
     },
     {
       "id": "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
@@ -13818,6 +13869,10 @@
           "field": "related_tasks"
         },
         {
+          "from": "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
+          "field": "related_tasks"
+        },
+        {
           "from": "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
           "field": "related_tasks"
         },
@@ -14500,6 +14555,7 @@
       "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
       "GUIDE-map-ci-cd",
       "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
+      "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
       "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
       "TASK-014",
@@ -14635,6 +14691,7 @@
       "ARCH-dokulab-program",
       "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
       "GUIDE-map-ci-cd",
+      "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
       "TASK-014"
     ],
@@ -15124,6 +15181,7 @@
     "security": [
       "ADR-008",
       "ADR-025",
+      "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
       "TASK-048"
     ],
     "service": [
