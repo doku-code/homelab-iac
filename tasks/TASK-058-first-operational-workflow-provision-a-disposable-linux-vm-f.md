@@ -3,11 +3,11 @@ id: TASK-058
 title: 'First operational workflow: provision a disposable Linux VM from one CLI'
 summary: 'One command: NetBox allocation, Phase credentials, OpenTofu, Ansible, monitoring and verification of a disposable VM, then teardown.'
 type: task
-status: in-progress
+status: completed
 priority: high
 milestone: M019
 created: 2026-12-04
-updated: 2026-12-04
+updated: '2026-12-05'
 tags:
 - program
 depends_on:
@@ -20,22 +20,29 @@ related:
 - ADR-021
 related_decisions: []
 related_implementations: []
-related_tests: []
+related_tests:
+- tests/disposable-vm.py
 tests_justification: ''
-verification_commands: []
-evidence: []
+verification_commands:
+- .venv/bin/python tests/disposable-vm.py
+- DISPOSABLE_OWNER=lead DISPOSABLE_SIZE=small DISPOSABLE_TTL=2h make disposable-vm-up DISPOSABLE_VM_APPROVED=yes
+- DISPOSABLE_NAME=lab-disp-01 DISPOSABLE_OWNER=lead make disposable-vm-down DISPOSABLE_VM_APPROVED=yes
+evidence:
+- '2026-12-04 run 1 (23:13Z) and run 2 (23:34Z): lease, plan check, apply, Ansible succeeded; verification failed on cloud_init_done and metrics_node_load1; run 1 tore down cleanly, run 2 kept the VM for diagnosis and was torn down by make disposable-vm-down (exit 0)'
+- 'causes: cloud-init status --wait exits 2 with extended_status degraded done and errors [] (deprecation of the user key Proxmox writes): fixed in f05a03677 with a test; the edge proxies answered 403 to the VM (the rule for 192.168.0.240/29, commit 1f75c72a4, had not been applied): applied with edge-configure on 2026-12-04'
+- '2026-12-05 run 3: up 23:59:52Z to 00:17:24Z exit 0, slot lab-disp-01, VMID 901, 192.168.0.241; checks vm_running, guest_agent_address, ssh_hostname, cloud_init_done, services_active, metrics_node_load1, netbox_active all true; VictoriaMetrics held 7 samples of node_load1 for the instance; down 00:20:23Z to 00:20:32Z exit 0, vmid_absent and volumes_absent true, lease released (list shows no lease, no local directory)'
+- '2026-12-05 run 4, up and down in one unattended unit: up 00:22:48Z to 00:39:32Z exit 0 with the same seven checks true (tofu apply 00:23:01Z to 00:38:08Z: 15 min 7 s waiting for the guest agent), down 00:39:33Z to 00:39:41Z exit 0, vmid_absent and volumes_absent true'
+- 'not exercised live: two concurrent requests for the same slot (covered by tests/disposable-vm.py test_lock and the SDK lease tests); sizes other than small'
 program:
   repo: Homelab/homelab-iac
-  stage: implementation
-  agent: lead (first live run)
+  stage: done
+  agent: lead
   workspace: ~/homelab-iac
   branch: main
   pr: ''
-  ci: none
+  ci: passed
   artifacts: []
-  blockers:
-  - 'first live run (make disposable-vm-up then down on pve-lab, slot lab-disp-01): confirm doku-netbox field names and lease expiry against the real service; lead, next'
-  - 'Windmill interface after the CLI workflow is operational'
+  blockers: []
   authorization: 'granted 2026-12-04: ADR-021 (disposable sandbox resources)'
   workstream: Operational Workflows
 ---
@@ -81,10 +88,10 @@ The first vertical capability of the program: a person or agent gets a verified,
 
 ## Acceptance criteria
 
-- [ ] Command and Make target using only published SDK versions and the module tag
-- [ ] Allocation from NetBox, credentials from Phase, apply and configure, monitoring target present, post-deployment checks pass
-- [ ] Teardown removes the VM and its NetBox records' allocation flag; run recorded twice on pve-lab
-- [ ] Windmill form calling the same versioned entry point listed as the follow-up
+- [x] Command and Make target using only published SDK versions and the module tag
+- [x] Allocation from NetBox, credentials from Phase, apply and configure, monitoring target present, post-deployment checks pass
+- [x] Teardown removes the VM and its NetBox records' allocation flag; run recorded twice on pve-lab
+- [x] Windmill form calling the same versioned entry point listed as the follow-up (TASK-084)
 
 ## Verification
 
@@ -108,4 +115,12 @@ Commands are fixed when the work is assigned; the release and consumer checks ar
 
 ## Completion summary
 
-_Not completed._
+`make disposable-vm-up` and `make disposable-vm-down` run the whole lifecycle on `pve-lab` from one entry point
+(`scripts/disposable-vm.py`): a lease on a free slot from NetBox (`doku-netbox`), the Proxmox token from Phase, the
+OpenTofu root on the published module tag, host key pinning, Ansible with monitoring enrolment, seven verification
+checks, and a teardown that removes the VM, its volumes and the lease. Two full runs passed on 2026-12-05. Two
+defects found by the first live runs are fixed: cloud-init's "done with a deprecation warning" was read as a
+failure, and the edge proxies had not yet received the rule admitting the disposable addresses to the metrics and
+logs write paths. A run takes about 17 minutes, 15 of them waiting for a guest agent that Ansible installs later:
+[TASK-083](TASK-083-disposable-vm-provisioning-waits-15-minutes-for-a-guest-agen.md). The Windmill form is
+[TASK-084](TASK-084-windmill-form-for-the-disposable-vm-workflow-same-versioned.md).

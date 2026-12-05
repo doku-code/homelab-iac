@@ -22,7 +22,7 @@ evidence:
 - '2026-12-05 verified: claude-gate (uid 997) has no sudo and only its own group; as claude-gate /home/ubuntu, .local, /srv/agent-work, /srv/plane-relay/spool, /home/claude-worker and /root are unreadable and /srv/merge-gate is not writable; five pinned tools in /opt/merge-gate-tools/bin (root-owned); make agent-worker-probe: 0 failures'
 program:
   repo: homelab-iac
-  stage: review
+  stage: implementation
   agent: task-064-merge-gate (claude-worker, claude-opus-5-5, medium); lead integrates
   workspace: /srv/agent-work/task-064-merge-gate
   branch: task/task-064-merge-gate
@@ -30,7 +30,7 @@ program:
   ci: none
   artifacts: []
   blockers:
-  - final independent review of the merge with the Plane relay and of the network proof (review-0644), then merge to main, first gate run and hooks
+  - 'final review (review-0644): merge after fixing the brief-file write through a planted symlink; also the lead-side chmod -R and rm -rf over worker trees, the 127.0.0.53 allowance on every port, and the allowed host being the whole edge address; with the worker (.local/reviews/064-final-findings.md)'
   authorization: none
   workstream: Engineering Platform
 ---

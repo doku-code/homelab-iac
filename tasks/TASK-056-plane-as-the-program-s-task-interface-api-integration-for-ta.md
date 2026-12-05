@@ -24,6 +24,7 @@ tests_justification: ''
 verification_commands: []
 evidence:
 - '2026-12-04 dokulab-automation enrolled (workspace Admin, project member); Phase /plane PLANE_API_KEY is now the automation key, the operator key is kept apart; reconciliation applied with the new state model: 9 states, 25 milestone modules, 55 items'
+- '2026-12-05 the operator set dokulab-automation to Admin on Program Management; read back through the public API with the automation key: member_role 20 on HOMEL'
 program:
   repo: doku-automation/doku-plane-sdk + Homelab/homelab-iac
   stage: implementation
@@ -34,10 +35,8 @@ program:
   ci: none
   artifacts: []
   blockers:
-  - 'round d in progress: one project per repository created by the reconciliation, migration with a mapping, views as declared filters, generated pages, plane-cycle (brief .local/reviews/briefs/full-task-056d.md)'
-  - 'broker timer installed then disabled on 2026-12-05: its first runs failed, first on PATH (fixed, 1ece00682), then on RefError no project ASDK: the repository projects do not exist yet'
-  - 'Plane CE 1.5.1 public API has no views and no pages: operator decision on the unpublished session API'
-  - 'not deployed yet: Windmill reconcile schedule (make windmill-push), alert rules, acceptance scenarios with a worker; ADR-022 acceptance after validation'
+  - 'round d reviewed (review-056d): ship after fixing majors: retired copies invisible to the reconciliation, lookups failing while a routed project is missing, relations and comments not mapped by the migration, narrow copy verification; with the worker (.local/reviews/056d-round1-findings.md)'
+  - 'after the merge: plane-sync-apply (projects), migration, broker timer, views and pages (operator approved the optional module on 2026-12-05), the eight-step demonstration; ADR-022 acceptance after validation'
   authorization: 'granted 2026-12-04: ADR-021 (new SDK repository in doku-automation)'
   workstream: Engineering Platform
 ---
