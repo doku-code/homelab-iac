@@ -10,7 +10,7 @@ editor: markdown
 
 # DokuLab documentation
 
-> Generated from Git by `scripts/wiki-export.py`: export of Homelab/homelab-iac at [5da454524fc5](https://git.doku-lab.net/Homelab/homelab-iac/commit/5da454524fc5785d21c7a162ea22e61609b9f79e). Each repository owns its documentation: change it there, never here. Every page names its repository, commit and path.
+> Generated from Git by `scripts/wiki-export.py`: export of Homelab/homelab-iac at [2918df187e03](https://git.doku-lab.net/Homelab/homelab-iac/commit/2918df187e0305b1b1f1860193a44e78ae073925). Each repository owns its documentation: change it there, never here. Every page names its repository, commit and path.
 
 ## Domains
 
@@ -56,7 +56,7 @@ editor: markdown
 
 | Repository | Published revision | Documents |
 |------------|--------------------|-----------|
-| [Homelab/homelab-iac](/repositories/homelab-iac) | main at [5da454524fc5](https://git.doku-lab.net/Homelab/homelab-iac/commit/5da454524fc5785d21c7a162ea22e61609b9f79e) | 196 |
+| [Homelab/homelab-iac](/repositories/homelab-iac) | main at [2918df187e03](https://git.doku-lab.net/Homelab/homelab-iac/commit/2918df187e0305b1b1f1860193a44e78ae073925) | 198 |
 | [doku-automation/doku-netbox-sdk](/repositories/doku-netbox-sdk) | v0.2.1 at [9f332b17e268](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/commit/9f332b17e26884ec4400ebae2d23bf175b356bf8) | 3 |
 | [doku-platform/renovate-config](/repositories/renovate-config) | v1.0.0 at [0fc8fce241ff](https://git.doku-lab.net/doku-platform/renovate-config/commit/0fc8fce241ffefb35ae61c33b4b5372658c82616) | 1 |
 | [doku-automation/doku-tofu-modules](/repositories/doku-tofu-modules) | v1.0.0 at [a13b0a54412c](https://git.doku-lab.net/doku-automation/doku-tofu-modules/commit/a13b0a54412c07e89b2116868f01f3630098ffab) | 5 |

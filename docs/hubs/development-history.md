@@ -15,7 +15,7 @@ dateCreated: '2026-11-25T00:00:00.000Z'
 
 # Development history
 
-> **ID:** GUIDE-map-history · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [5516013fd3bf](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/5516013fd3bf9ceee166cc9e7123c7c5c04548cd/docs/hubs/development-history.md) · `docs/hubs/development-history.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/development-history.md)
+> **ID:** GUIDE-map-history · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [5d2edc25abf4](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/5d2edc25abf447ea1acba1ecb06d0010a45f7f85/docs/hubs/development-history.md) · `docs/hubs/development-history.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/development-history.md)
 >
 > **Related:** [homelab-iac — project vision and overview](/docs/project-overview) · [Current handoff and next steps](/docs/handoff)
 
@@ -80,6 +80,8 @@ Git is the history; milestones and tasks record why and with what evidence. Prog
 | TASK-087 | [Self-contained Plane work items and the documentation ownership model (Plane, Git and Forgejo, Wiki.js)](/tasks/task-087-self-contained-plane-work-items-and-the-documentation-owners) | in-progress | M017 | 2026-12-05 |
 | TASK-088 | [Wiki.js as the DokuLab documentation portal: domain navigation, provenance, several repositories, publication checks](/tasks/task-088-wiki-js-as-the-dokulab-documentation-portal-domain-navigatio) | in-progress | M017 | 2026-12-05 |
 | TASK-089 | [doku-plane: description write policy (overwrite or unless-edited) and tables and task lists in the editor's form](/tasks/task-089-doku-plane-description-write-policy-overwrite-or-unless-edit) | planned | M018 | 2026-12-05 |
+| TASK-090 | [helm in the CI base image and the merge gate's tools, so the chart-render checks run everywhere](/tasks/task-090-helm-in-the-ci-base-image-and-the-merge-gate-s-tools-so-the) | planned | M024 | 2026-12-05 |
+| TASK-091 | [Guests keep resolving internal names: no public resolver beside the internal pair, and an alert when a guest cannot resolve one](/tasks/task-091-guests-keep-resolving-internal-names-no-public-resolver-besi) | planned | M015 | 2026-12-05 |
 <!-- map:tasks:end -->
 
 ## Milestones

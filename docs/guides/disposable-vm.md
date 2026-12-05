@@ -16,7 +16,7 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # Disposable VM
 
-> **ID:** GUIDE-disposable-vm · **Type:** guide · **Status:** current · **Updated:** 2026-12-04 · **Source:** Homelab/homelab-iac · commit [e4fe141b15ad](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/e4fe141b15ad00fdfef32da022e0b919915349e0/docs/guides/disposable-vm.md) · `docs/guides/disposable-vm.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/disposable-vm.md)
+> **ID:** GUIDE-disposable-vm · **Type:** guide · **Status:** current · **Updated:** 2026-12-04 · **Source:** Homelab/homelab-iac · commit [91d875f7aac7](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/91d875f7aac7d55284b5e47d6ea8b913c4aece14/docs/guides/disposable-vm.md) · `docs/guides/disposable-vm.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/disposable-vm.md)
 >
 > **Related:** [TASK-058 — First operational workflow: provision a disposable Linux VM from one CLI](/tasks/task-058-first-operational-workflow-provision-a-disposable-linux-vm-f) · [TASK-061 — doku-netbox v0.2.0: disposable leases and plan-file allocation checks](/tasks/task-061-doku-netbox-v0-2-0-disposable-leases-and-plan-file-allocatio) · [ADR-005: Windmill over a versioned service catalog](/docs/decisions/adr-005-windmill-service-catalog) · [ADR-008: Workstation bootstrap, validation-only CI](/docs/decisions/adr-008-workstation-bootstrap-ct301-validation-only) · [ADR-016: NetBox is the inventory and IPAM source of truth, populated from Git and read-only discovery](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv)
 
@@ -80,14 +80,16 @@ and its three custom fields once and leaves a released slot's VM record alone.
 `pve-lab` only; `small` is 1 core, 1 GiB, 8 GB, `medium` 2 cores, 2 GiB, 16 GB. The VM gets the operator's public key
 (`--ssh-public-key-file`, default `~/.ssh/id_ed25519.pub`): Ed25519 only, any other key is refused (exit 2) before
 a lease is taken. The image is the Debian 13 cloud
-image already in `pve-lab` `local:import` (the newest `…debian-13-genericcloud-amd64….qcow2`, or `DISPOSABLE_IMAGE_ID`);
-nothing is downloaded. No DNS name in v1: use the address.
+image already on the shared installation media storage, `media:import` (the newest
+`…debian-13-genericcloud-amd64….qcow2`, or `DISPOSABLE_IMAGE_ID`; it is put there by `make pve-media-apply`, see the
+[installation media guide](/docs/guides/proxmox-installation-media)); nothing is downloaded. When `media` is not active and
+shared on `pve-lab`, `up` stops with exit 2: a copy in `local:import` is never used instead. No DNS name in v1: use the address.
 
 ## What `up` does
 
 1. Takes `.local/disposable/.lock` (flock; another run waits up to five minutes, then exit 3).
-2. Preflight, read-only through the Proxmox API: `pve-lab` online, enough free memory (VM plus 1 GiB), the image
-   present, at least one slot VMID free.
+2. Preflight, read-only through the Proxmox API: `pve-lab` online, enough free memory (VM plus 1 GiB), the `media` storage
+   active and shared with the `import` content type, the image present, at least one slot VMID free.
 3. `doku-netbox lease acquire --role disposable --owner … --ttl …`: the slot's address becomes `active`, its VM
    record `active` with the lease fields. Exit 3 (slot taken meanwhile) is retried twice; any other failure is not.
    The lease must match the slot table above; its VMID must not exist and no `vm-<id>-*` volume of it may be left

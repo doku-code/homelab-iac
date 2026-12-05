@@ -15,7 +15,7 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # Proxmox installation media on the shared storage `media`
 
-> **ID:** GUIDE-proxmox-installation-media · **Type:** guide · **Status:** current · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [779000c8dbbe](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/779000c8dbbe08de730f0bc3290d085f50598d4d/docs/guides/proxmox-installation-media.md) · `docs/guides/proxmox-installation-media.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/proxmox-installation-media.md)
+> **ID:** GUIDE-proxmox-installation-media · **Type:** guide · **Status:** current · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [6ef62c15a739](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/6ef62c15a739c10f51956022984dbffe9f95c2f7/docs/guides/proxmox-installation-media.md) · `docs/guides/proxmox-installation-media.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/proxmox-installation-media.md)
 >
 > **Related:** [TASK-067 — Shared Proxmox installation media on TrueNAS NFS: storage on every node, audit and consolidation, consumers](/tasks/task-067-shared-proxmox-installation-media-on-truenas-nfs-storage-on) · [TASK-065 — Storage foundation on backup-pool: datasets, zvols and quotas as code, capacity monitoring](/tasks/task-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas) · [TASK-083 — Disposable VM: provisioning waits 15 minutes for a guest agent that Ansible installs later](/tasks/task-083-disposable-vm-provisioning-waits-15-minutes-for-a-guest-agen) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [TrueNAS: metrics, alerts, apps and storage as files](/docs/guides/truenas-metrics-alerts-and-apps-as-files) · [bpg/proxmox 0.112.0: NFS storage, download_file and datastores](/docs/reference/external/bpg-proxmox-0-112-shared-nfs-storage-and-download-file)
 
@@ -397,7 +397,7 @@ recreation in that window would not find its image on `local`).
 
 14. Merge part 2 (the home-assistant root, the disposable-VM root and workflow; `scripts/haos-image.sh` is already in
     part 1: it refuses until `media` is active); `make home-assistant-check` prints
-    `Success! 6 passed` and `home-assistant: ok`; `make disposable-vm-check` prints `disposable-vm: all checks passed`.
+    `Success! 8 passed` and `home-assistant: ok`; `make disposable-vm-check` prints `disposable-vm: all checks passed`.
 15. `make home-assistant-image HOME_ASSISTANT_IMAGE_APPROVED=yes` prints
     `imported: media:import/haos_ova-18.4.qcow2 (… bytes virtual)` (or `already there: …`).
 16. Home Assistant's private `terraform.tfvars`: rename a set `image_datastore` to `media_datastore` (or drop it).
