@@ -5200,14 +5200,17 @@
     {
       "id": "GUIDE-proxmox-installation-media",
       "title": "Proxmox installation media on the shared storage media",
-      "summary": "The NFS storage media on the NAS holds every ISO, template and import image once; registration, adding images, audit and consolidation, NAS outages, the lead's checklist",
+      "summary": "The NFS storage media on the NAS holds every ISO, template and import image once; registration, privileges, adding and retiring images, audit, NAS outages, the lead's checklist",
       "importance": 3,
       "lifecycle": "active",
       "topics": [],
       "applies_to": [],
       "source_paths": [
+        "terraform/stacks/pve-media-storage",
         "terraform/stacks/pve-media",
         "terraform/modules/media-datastore",
+        "scripts/pve-media-storage.py",
+        "scripts/tofu-plan-policy.py",
         "scripts/media-audit.py",
         "scripts/haos-image.sh",
         "scripts/disposable-vm.py"
@@ -5231,28 +5234,42 @@
       "version": null,
       "headings": [
         "Proxmox installation media on the shared storage `media`",
+        "Decisions (operator, 2026-12-05)",
         "What is where",
-        "Registration",
+        "Privileges (PVE API documentation, apidoc of 2026-11-25; verify on the cluster)",
+        "Steady grant (the downloads root, the module, the audit)",
+        "Temporary grant (controlled operation: the import and a reconciliation plan of the definition)",
+        "… make pve-media-storage-import / make pve-media-storage-plan …",
+        "Registration (once, as root)",
+        "Mount options and content",
+        "Changing the definition",
         "Adding an image",
-        "Audit: where images are downloaded or referenced in the repository (2026-12-04)",
+        "Retiring an image",
+        "Audit: where images are downloaded or referenced in the repository (2026-12-04, updated 2026-12-05)",
         "Live roots: migration notes for the lead",
         "Consolidating node-local copies",
         "When the NAS is down",
         "Failure domain",
-        "Checklist for the lead (in order)"
+        "Deployment checklist for the lead (two parts)",
+        "Part 1: storage, roots, module, audit, policy, targets, docs (branch `task-067-part1`)",
+        "Part 2: consumers (branch `task-067-part2`, after part 1's step 13)"
       ],
       "relations": {
         "related": [
           "TASK-067",
           "TASK-065",
+          "TASK-083",
           "ADR-012",
           "ADR-021",
           "GUIDE-truenas-metrics-alerts-and-apps-as-files",
           "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file"
         ],
         "source_paths": [
+          "terraform/stacks/pve-media-storage",
           "terraform/stacks/pve-media",
           "terraform/modules/media-datastore",
+          "scripts/pve-media-storage.py",
+          "scripts/tofu-plan-policy.py",
           "scripts/media-audit.py",
           "scripts/haos-image.sh",
           "scripts/disposable-vm.py"
@@ -7856,7 +7873,7 @@
       "technology": "bpg/proxmox OpenTofu provider, Proxmox VE storage API",
       "priority": null,
       "milestone": null,
-      "source": "provider schema (`tofu providers schema -json` of 0.112.0), mocked tofu test runs in terraform/stacks/pve-media (2026-12-04); Proxmox privileges from the PVE API's permission rules as known to the author, not yet checked against the cluster",
+      "source": "provider schema (`tofu providers schema -json` of 0.112.0), mocked tofu test runs in terraform/stacks/pve-media and pve-media-storage (2026-12-05); Proxmox privileges read from the permission checks in the PVE API viewer's apidoc.js (pve.proxmox.com, Last-Modified 2026-11-25), not yet observed on the cluster",
       "version": "bpg/proxmox 0.112.0 (the version pinned by every root); Proxmox VE 9.2; OpenTofu 1.13.9",
       "headings": [
         "bpg/proxmox 0.112.0: NFS storage, download_file and datastores",
@@ -7867,7 +7884,7 @@
         "Response",
         "Usage example",
         "Known limitations",
-        "Proxmox privileges (to verify with `/access/permissions` before the first apply)",
+        "Proxmox privileges",
         "Verification",
         "Sources"
       ],
@@ -13981,7 +13998,12 @@
           "M019"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "GUIDE-proxmox-installation-media",
+          "field": "related"
+        }
+      ]
     },
     {
       "id": "TASK-084",
