@@ -349,7 +349,7 @@ def check_real_workflows():
                                cwd=ROOT, capture_output=True, text=True).stdout.split())
     assert named <= {"scripts/merge-gate-steps.py", "scripts/lead-integrate.sh", "tests/merge-gate.py",
                      "tests/plane-sync.py", "tests/plane-broker.py", "tests/garage.py", "tests/homepage-k3s.py",
-                     "tests/plane-orchestration.py", "tests/plane-views.py", "tests/ci-runner.py",
+                     "tests/plane-orchestration.py", "tests/plane-views.py",
                      "docs/guides/engineering-orchestration.md"}, named
     assert {"tests/plane-broker.py", "tests/garage.py"} <= named, named
     # The steps unit denies loopback: a test that listens on loopback must skip that case there. Every test file is
@@ -966,18 +966,33 @@ def check_gate(tmp: Path):
     assert result.returncode == 2 and f"longer than {limit} bytes" in result.stderr, result.stderr
     assert not list(tmp.glob("merge-gate.*")) and (marks / "order").read_text().split()[-1] == "docs"
     assert run(["bash", str(gate), ".", "main"], repo, dict(env, MERGE_GATE_TMPDIR_MAX=str(limit + 1)), check=False).returncode == 0
+    # Measured in bytes, in any locale: a parent with multibyte characters, under a UTF-8 locale, where ${#work} would
+    # count three characters fewer.
+    wide = tmp / "ééé"
+    wide.mkdir()
+    limit = len(str(wide).encode()) + len("/merge-gate.XXXXXX/tmp") - 1
+    utf8 = dict(env, MERGE_GATE_TMPDIR=str(wide), LC_ALL="C.UTF-8", MERGE_GATE_TMPDIR_MAX=str(limit))
+    result = run(["bash", str(gate), ".", "main"], repo, utf8, check=False)
+    assert result.returncode == 2 and f"longer than {limit} bytes" in result.stderr, result.stderr
+    assert run(["bash", str(gate), ".", "main"], repo, dict(utf8, MERGE_GATE_TMPDIR_MAX=str(limit + 1)), check=False).returncode == 0
+    assert not list(wide.iterdir())
     (repo / "untracked.txt").unlink()
 
-    # A test case that skips itself prints a SKIPPED line: counted into the PASS line and named.
+    # A test case that skips itself prints a line starting with SKIPPED ("SKIPPED name: why", "SKIPPED: why", indented):
+    # counted into the PASS line and named, 50 per step, the rest as one skipped-more count.
     (marks / "order").unlink()
     write_files(repo, {".forgejo/workflows/validate.yml": TOY_VALIDATE.format(
-        marks=marks, breaks="third", body='echo third >> "$MARKS/order"; printf "SKIPPED case_x: no loopback\\033[2J\\n"')})
-    skipping = commit_all(repo, env, "toy: a case skips itself")
+        marks=marks, breaks="third", body='echo third >> "$MARKS/order"; printf "SKIPPED case_x: no loopback\\033[2J\\n"; '
+        'printf "  SKIPPED: indented, no name\\nSKIPPEDNOT\\nnot SKIPPED\\n"; for i in $(seq 1 52); do echo "SKIPPED many_$i"; done')})
+    skipping = commit_all(repo, env, "toy: cases skip themselves")
     (marks / "expected").write_text(skipping + "\n")
     result = run(["bash", str(gate), str(repo), skipping], tmp, env, check=False)
     out = result.stdout + result.stderr
-    assert result.returncode == 0 and " cases_skipped=1 " in out, out
-    assert "merge-gate: skipped-case 5 | SKIPPED case_x: no loopback[2J" in out, out
+    assert result.returncode == 0 and " cases_skipped=54 " in out, out
+    named = [line for line in out.splitlines() if line.startswith("merge-gate: skipped-case ")]
+    assert len(named) == 50 and named[0] == "merge-gate: skipped-case 5 | SKIPPED case_x: no loopback[2J", named
+    assert named[1] == "merge-gate: skipped-case 5 | SKIPPED: indented, no name" and named[-1].endswith(" many_48"), named
+    assert "merge-gate: skipped-more 5 4" in out.splitlines() and "SKIPPEDNOT" not in "".join(named), out
 
     # A failing step stops the gate: its name, exit code and output tail are reported, later steps never run.
     (marks / "order").unlink()
@@ -1076,8 +1091,10 @@ def check_gate(tmp: Path):
     # nothing of the candidate runs.
     stub_bin = tmp / "checks-bin"
     stub_bin.mkdir()
-    (stub_bin / "gitleaks").write_text(f"#!/bin/sh\nprintf '%s\\n' \"$@\" > {tmp}/gitleaks.argv\n"
-                                       f"pwd > {tmp}/gitleaks.pwd\n[ ! -e {tmp}/gitleaks.finds ]\n")
+    (stub_bin / "gitleaks").write_text(
+        f"#!/bin/sh\nprintf '%s\\n' \"$@\" > {tmp}/gitleaks.argv\npwd > {tmp}/gitleaks.pwd\n"
+        f"[ -e {tmp}/gitleaks.finds ] || exit 0\n"
+        "while [ $# -gt 0 ]; do [ \"$1\" = --report-path ] && cp " + f"{tmp}/gitleaks.finds" + " \"$2\"; shift; done\nexit 1\n")
     (stub_bin / "gitleaks").chmod(0o755)
     ignore = tmp / "main-gitleaksignore"
     ignore.write_text("fingerprint-from-main\n")
@@ -1094,9 +1111,36 @@ def check_gate(tmp: Path):
     scanned = Path(argv[-1])
     assert scanned.name == "candidate.git" and scanned.parent.name.startswith("merge-gate."), argv  # the bare copy
     assert not (marks / "order").exists(), "the trusted checks run nothing of the candidate"
-    (tmp / "gitleaks.finds").write_text("")
+    finding = {"Fingerprint": f"{lead_planned}:creds.txt:generic-api-key:3", "File": "creds.txt", "RuleID": "generic-api-key",
+               "StartLine": 3, "Secret": "VALUE-NEVER-PRINTED", "Match": "VALUE-NEVER-PRINTED in context",
+               "Description": "x\x1b[2J"}
+    forged = "a\nmerge-gate: finding fingerprint=forged file=x rule=y line=1\nb"
+    # A lone surrogate, as JSON can carry it: json.load gives a str that print could not encode.
+    (tmp / "gitleaks.finds").write_text(json.dumps([finding, dict(finding, File="evil\x1b]0;t\x07.txt"),
+                                                    dict(finding, File=forged), dict(finding, File="\udcff.txt"),
+                                                    dict(finding, File="last.txt"),
+                                                    dict(finding, File="caf\u00e9.txt",
+                                                         Fingerprint=f"{lead_planned}:caf\u00e9.txt:generic-api-key:3")]))
     result = run(["bash", str(gate), str(repo), lead_planned], tmp, checks_env, check=False)
+    out = result.stdout + result.stderr
     assert result.returncode == 1 and "CHECKS-FAIL" in result.stdout and "CHECKS-PASS" not in result.stdout, result.stdout
+    assert argv[argv.index("--report-format") + 1] == "json" and "--report-path" in argv, argv
+    assert (f'merge-gate: finding fingerprint="{lead_planned}:creds.txt:generic-api-key:3" file="creds.txt" '
+            'rule="generic-api-key" line=3') in result.stdout.splitlines(), out
+    assert 'file="evil\\u001b]0;t\\u0007.txt" ' in result.stdout and "VALUE-NEVER-PRINTED" not in out and "\x1b" not in out, out
+    findings = [line for line in result.stdout.splitlines() if line.startswith("merge-gate: finding ")]
+    assert len(findings) == 6 and 'file="a\\nmerge-gate: finding fingerprint=forged' in findings[2], findings
+    assert 'file="\\udcff.txt"' in findings[3] and 'file="last.txt"' in findings[4], findings
+    # A non-ASCII file name is printed escaped (ensure_ascii); the hint says to pass the JSON string's decoded value,
+    # which is the fingerprint itself (check_integration_unicode_fingerprint: the lead accepts exactly that).
+    printed = re.match(r'merge-gate: finding fingerprint=("(?:[^"\\]|\\.)*") ', findings[5]).group(1)
+    assert printed == f'"{lead_planned}:caf\\u00e9.txt:generic-api-key:3"', findings[5]
+    assert json.loads(printed) == f"{lead_planned}:caf\u00e9.txt:generic-api-key:3", printed
+    assert ("merge-gate: each field is a JSON string (non-ASCII as \\u escapes): to accept a false positive, pass the "
+            "fingerprint's decoded value to --accept-scan-exception, exactly") in result.stdout.splitlines(), result.stdout
+    (tmp / "gitleaks.finds").write_text("not json")
+    result = run(["bash", str(gate), str(repo), lead_planned], tmp, checks_env, check=False)
+    assert result.returncode == 1 and "merge-gate: no readable findings report (JSONDecodeError)" in result.stdout, result.stdout
     (tmp / "gitleaks.finds").unlink()
     # The real scanner, when the test has one (MERGE_GATE_TEST_GITLEAKS): a key in the history fails even with the
     # candidate's own .gitleaks.toml allowing it.
@@ -1116,6 +1160,13 @@ def check_gate(tmp: Path):
         result = run(["bash", str(gate), str(repo), cleaned], tmp, real_env, check=False)
         assert result.returncode == 1 and f"CHECKS-FAIL sha={cleaned}" in result.stdout, result.stdout
         assert key not in result.stdout + result.stderr, "findings are not printed"
+        fp = f"{leaky}:creds.txt:aws-access-token:1"
+        assert f'merge-gate: finding fingerprint="{fp}" file="creds.txt" rule="aws-access-token" line=1' in result.stdout, result.stdout
+        # Its fingerprint in the ignore file the lead gives the unit (main's plus the accepted line) silences it.
+        accepted = tmp / "accepted-gitleaksignore"
+        accepted.write_text(f"fingerprint-from-main\n{fp}\n")
+        result = run(["bash", str(gate), str(repo), cleaned], tmp, dict(real_env, MERGE_GATE_GITLEAKSIGNORE=str(accepted)), check=False)
+        assert result.returncode == 0 and f"CHECKS-PASS sha={cleaned}" in result.stdout, result.stdout
         git(repo, env, "reset", "-q", "--hard", f"{leaky}~1")
     for leftover in tmp.glob("merge-gate.*"):
         shutil.rmtree(leftover)
@@ -1179,6 +1230,14 @@ if [ "$MERGE_GATE_MODE" = checks ]; then
   case $mode in
     checks-fail) echo "merge-gate: CHECKS-FAIL sha=$sha tree=$tree: the secret scan found something"; exit 1 ;;
     checks-nopass) echo "merge-gate: checks look fine"; exit 0 ;;
+    checks-twice) echo "merge-gate: CHECKS-PASS sha=$sha tree=$tree secret-scan=clean commits=1 tools=unverified ignore=main" ;;
+    checks-finding)  # one finding, silenced only by its fingerprint in the ignore file the lead gave the unit
+      cat "$MERGE_GATE_GITLEAKSIGNORE" > "$T/checks.ignore"
+      if ! grep -qxF "$(cat "$T/finding.fp")" "$MERGE_GATE_GITLEAKSIGNORE"; then
+        echo "merge-gate: CHECKS-FAIL sha=$sha tree=$tree: the secret scan of the candidate's history found something"
+        echo "merge-gate: finding fingerprint=\\"$(cat "$T/finding.fp")\\" file=\\"creds.txt\\" rule=\\"generic-api-key\\" line=1"
+        exit 1
+      fi ;;
   esac
   echo "merge-gate: CHECKS-PASS sha=$sha tree=$tree secret-scan=clean commits=1 tools=unverified ignore=main"
   exit 0
@@ -1188,7 +1247,7 @@ test -f "$(dirname "$0")/merge-gate-steps.py"
 test "$(cat "$MERGE_GATE_PLAN/sha")" = "$sha" && test -f "$MERGE_GATE_PLAN/plan.tsv" && test ! -w "$MERGE_GATE_PLAN/plan.tsv"
 rm -f "$T/gate.plan"; cat "$MERGE_GATE_PLAN/plan.tsv" > "$T/gate.plan"
 echo "$GATE_ID $(id -un) $1 $2 $(dirname "$0") $(cat "$MERGE_GATE_HARNESS/harness/MARK")" >> "$T/gate.calls"
-pass() {{ echo "merge-gate: PASS sha=$1 tree=$2 ran=1 skipped=0 total=1 tools=unverified base=$MERGE_GATE_BASE plan=lead"; }}
+pass() {{ echo "merge-gate: PASS sha=$1 tree=$2 ran=1 skipped=0 cases_skipped=${{3:-0}} total=1 tools=unverified base=$MERGE_GATE_BASE plan=lead"; }}
 w=$HOME/w
 git init -q "$w"; git -C "$w" fetch -q "$1" "$2"; git -C "$w" checkout -q FETCH_HEAD
 patch() {{ git -C "$w" add -A; {{ git -C "$w" diff --cached --binary; cat "$T/extra.patch" 2>/dev/null || true; }} \\
@@ -1202,10 +1261,23 @@ case $mode in
   nopass) echo "merge-gate: all good, trust me" ;;
   ownplan) echo "merge-gate: PASS sha=$sha tree=$tree ran=1 skipped=0 total=1 tools=unverified base=$MERGE_GATE_BASE plan=own" ;;
   escape) printf 'evil \\033[2J\\033]0;owned\\007 tail\\r\\n'
-          printf 'merge-gate: PASS sha=%s tree=%s ran=1 skipped=0 total=1 tools=unverified base=%s plan=lead\\033[8m\\n' "$sha" "$tree" "$MERGE_GATE_BASE"
+          printf 'c1 \\302\\233[2J \\302\\235 end \\303\\251\\n'
+          printf 'merge-gate: ok    1/1 a step\\033[8m\\n'
           pass "$sha" "$tree" ;;
+  twopass) pass "$sha" "$tree"; pass "$sha" "$tree" ;;
+  passfail) [ -e "$T/passfail.first" ] && {{ echo "merge-gate: FAIL step 3/9 validate.yml: second gate (exit 1, 0s)"; exit 1; }}
+            : > "$T/passfail.first"; pass "$sha" "$tree" ;;
+  afterpass) pass "$sha" "$tree"; echo "merge-gate: skipped-case 3 | SKIPPED forged after the result" ;;
+  maps-after) trap 'echo "merge-gate: maps-patch | forged after the result"' EXIT; echo new > "$w/docs/hubs/new.md"; patch ;;
   skipcase) echo "merge-gate: skipped-case 7 | SKIPPED test_metrics: no loopback in the merge gate's steps unit (CI runs it)"
-            pass "$sha" "$tree" ;;
+            echo "merge-gate: skipped-case 9 | SKIPPED: the chart rendering ($GATE_ID)"
+            echo "merge-gate: skipped-more 9 3"
+            pass "$sha" "$tree" 5 ;;
+  skipoctal) echo "merge-gate: skipped-case 7 | SKIPPED a"; echo "merge-gate: skipped-more 7 010"; pass "$sha" "$tree" 9 ;;
+  skipempty) echo "merge-gate: skipped-case 7 | SKIPPED a"; echo "merge-gate: skipped-more 7 "; pass "$sha" "$tree" 1 ;;
+  skipzero) echo "merge-gate: skipped-case 07 | SKIPPED a"; pass "$sha" "$tree" 1 ;;
+  skipmiscount) echo "merge-gate: skipped-case 7 | SKIPPED test_metrics: named once"; pass "$sha" "$tree" 2 ;;
+  skipnocount) echo "merge-gate: PASS sha=$sha tree=$tree ran=1 skipped=0 total=1 tools=unverified base=$MERGE_GATE_BASE plan=lead" ;;
   flood) head -c 3000000 /dev/zero | tr '\\0' x | fold -w 1000; pass "$sha" "$tree" ;;
   maps) index; [ -z "$(git -C "$w" status --porcelain)" ] && pass "$sha" "$tree" || patch ;;
   maps-mode) chmod +x "$w/docs/knowledge-map.md"; patch ;;
@@ -1231,13 +1303,25 @@ SUDO_STUB = """\
 # Stub sudo: records its arguments, drops its own options, runs the rest as the current user.
 echo "$*" >> "$SUDO_LOG"
 while [ $# -gt 0 ]; do case "$1" in -u|-g) shift 2 ;; -*) shift ;; *) break ;; esac; done
-exec "$@"
+[ -n "${SUDO_LOCKED:-}" ] || exec "$@"
+# The run directories as on the host: the gate account's 0700, which the lead (the caller) cannot enter. Modelled by
+# mode 000 between sudo calls: only a command run through sudo gets in (as root does).
+[ -f "$SUDO_LOCKED" ] && while read -r d; do [ -d "$d" ] && chmod 700 "$d"; done < "$SUDO_LOCKED"
+"$@"; rc=$?
+if [ "$1" = install ]; then for d in "$@"; do case $d in */runs/run.*/home) ;; */runs/run.*) echo "$d" >> "$SUDO_LOCKED" ;; esac; done; fi
+[ -f "$SUDO_LOCKED" ] && while read -r d; do [ -d "$d" ] && chmod 000 "$d"; done < "$SUDO_LOCKED"
+exit $rc
 """
 SYSTEMD_RUN_STUB = """\
 #!/usr/bin/env bash
 # Stub systemd-run: records its argv (one per line), then runs the command as a unit would: in WorkingDirectory=,
 # with nothing but the Environment= assignments (no User= switch, no sandbox).
+# A client newer than any manager here: lead-integrate.sh must ask the manager (the systemctl stub), not this.
+if [ "$1" = --version ]; then echo "systemd 999 (999.1)"; exit 0; fi
 printf '%s\\n' "$@" > "$SYSTEMD_RUN_ARGV"
+# The lead's driver rewritten in place while a unit runs (an editor, or a checkout that writes over the file): the
+# running lead-integrate.sh must not read any of it.
+if [ -n "${REWRITE_DRIVER:-}" ] && [ -e "$REWRITE_DRIVER.junk" ]; then cat "$REWRITE_DRIVER.junk" > "$REWRITE_DRIVER"; fi
 for a in "$@"; do case $a in Environment=MERGE_GATE_MODE=*) cp "$SYSTEMD_RUN_ARGV" "$SYSTEMD_RUN_ARGV.${a##*=}" ;; esac; done
 [ -t 0 ] && echo "stdin is a terminal" >> "$SYSTEMD_RUN_ARGV.stdin"
 read -r -t 0.1 line && echo "stdin had data: $line" >> "$SYSTEMD_RUN_ARGV.stdin"
@@ -1276,6 +1360,11 @@ if [ "$1" = group ] && [ $# -eq 2 ]; then
   printf '%s:\\n' "$(/usr/bin/getent group "$2" | cut -d: -f1-3)"
   exit 0
 fi
+# The gate account's own entry: none when the test says so, else its home is the one the test gives.
+if [ "$1" = passwd ] && [ $# -eq 2 ] && [ "$2" = "$(id -un)" ]; then
+  [ -e "$GETENT_NOUSER" ] && exit 2
+  [ -e "$GETENT_HOME" ] && { printf '%s:x:%s:%s::%s:/usr/sbin/nologin\n' "$2" "$(id -u)" "$(id -g)" "$(cat "$GETENT_HOME")"; exit 0; }
+fi
 if [ "$1" = passwd ] && [ $# -eq 1 ]; then
   /usr/bin/getent passwd "$(id -un)"
   [ -e "$GETENT_PASSWD" ] && cat "$GETENT_PASSWD"
@@ -1294,6 +1383,29 @@ FINDMNT_STUB = """\
 [ "$*" = "--task 1 -n -o OPTIONS --target /dev/shm" ] || { echo "findmnt stub: unexpected arguments: $*" >&2; exit 64; }
 [ -e "$FINDMNT_SUID" ] && { echo rw,nodev,relatime; exit 0; }
 echo rw,nosuid,nodev,inode64
+"""
+STAT_STUB = """\
+#!/usr/bin/env bash
+# Stub stat: with SUDO_LOCKED (see the sudo stub), a closed run directory shows the mode it has on the host (0700:
+# the gate account's alone), not the 000 that models it here; anything else as the real stat says.
+[ -n "${SUDO_LOCKED:-}" ] && [ -f "$SUDO_LOCKED" ] || exec /usr/bin/stat "$@"
+out=$(/usr/bin/stat "$@") || exit $?
+last=${!#}
+if grep -qxF -- "$last" "$SUDO_LOCKED"; then out=${out/:0:/:700:}; fi
+printf '%s\n' "$out"
+"""
+ID_STUB = """\
+#!/usr/bin/env bash
+# Stub id: uid 0 when the test says so (lead-integrate.sh must refuse to run as root); the real id otherwise.
+[ "$1" = -u ] && [ -e "$ID_ROOT" ] && { echo 0; exit 0; }
+exec /usr/bin/id "$@"
+"""
+SYSTEMCTL_STUB = """\
+#!/usr/bin/env bash
+# Stub systemctl: the service manager's version (the workstation's 259 unless the test says; "unreadable": an error).
+[ "$*" = "show -p Version --value" ] || { echo "systemctl stub: unexpected arguments: $*" >&2; exit 64; }
+[ "${SYSTEMD_VERSION:-259}" = unreadable ] && exit 1
+echo "${SYSTEMD_VERSION:-259}.9-1ubuntu1"
 """
 PGREP_STUB = """\
 #!/usr/bin/env bash
@@ -1314,7 +1426,7 @@ def setup_integration(tmp: Path, files: dict):
     stubs = tmp / "stubs"
     stubs.mkdir()
     for name, text in (("sudo", SUDO_STUB), ("pgrep", PGREP_STUB), ("systemd-run", SYSTEMD_RUN_STUB), ("getent", GETENT_STUB),
-                       ("findmnt", FINDMNT_STUB)):
+                       ("findmnt", FINDMNT_STUB), ("stat", STAT_STUB), ("id", ID_STUB), ("systemctl", SYSTEMCTL_STUB)):
         (stubs / name).write_text(text)
         (stubs / name).chmod(0o755)
     group = grp.getgrgid(os.getgid()).gr_name
@@ -1326,12 +1438,15 @@ def setup_integration(tmp: Path, files: dict):
     gate_bin.mkdir()
     (gate_bin / "gitleaks").write_text(GITLEAKS_STUB)
     (gate_bin / "gitleaks").chmod(0o755)
-    env.update(PATH=f"{stubs}:{env['PATH']}", MERGE_GATE_PATH=f"{gate_bin}:/usr/bin:/bin", SUDO_LOG=str(tmp / "sudo.log"), PGREP_BUSY=str(tmp / "pgrep.busy"), FINDMNT_SUID=str(tmp / "findmnt.suid"), GETENT_GROUP=str(tmp / "getent.group"), GETENT_PASSWD=str(tmp / "getent.passwd"), GETENT_FAIL=str(tmp / "getent.fail"),
+    env.update(PATH=f"{stubs}:{env['PATH']}", MERGE_GATE_PATH=f"{gate_bin}:/usr/bin:/bin", SUDO_LOG=str(tmp / "sudo.log"), PGREP_BUSY=str(tmp / "pgrep.busy"), FINDMNT_SUID=str(tmp / "findmnt.suid"), GETENT_GROUP=str(tmp / "getent.group"), GETENT_PASSWD=str(tmp / "getent.passwd"), GETENT_FAIL=str(tmp / "getent.fail"), GETENT_NOUSER=str(tmp / "getent.nouser"), ID_ROOT=str(tmp / "id.root"), MERGE_GATE_SYSTEMCTL=str(stubs / "systemctl"), GETENT_HOME=str(tmp / "getent.home"),
                SYSTEMD_RUN_ARGV=str(tmp / "systemd-run.argv"), MERGE_GATE_USER=getpass.getuser(),
                MERGE_GATE_GROUP=group, MERGE_GATE_ROOT=str(gate_root), MERGE_GATE_TOOLS="none",
                MERGE_GATE_STRAY_ROOTS=str(tmp / "stray"), MERGE_GATE_STRAY_PRUNE="", MERGE_GATE_PUBLIC_IPV4="198.51.100.7",
                MERGE_GATE_IF_INET6=str(tmp / "if_inet6"))
     (tmp / "if_inet6").write_text(IF_INET6)
+    # The gate account's home in the password database: a plain directory of the test's (the real one is the role's).
+    (tmp / "gate-home").mkdir()
+    (tmp / "getent.home").write_text(str(tmp / "gate-home"))
     (tmp / "gate.calls").write_text("")
     origin = tmp / "origin.git"
     git(tmp, env, "init", "-q", "--bare", str(origin))
@@ -1389,19 +1504,18 @@ def drop_runs(tmp):
         shutil.rmtree(kept)
 
 
-def expected_unit_argv(env, run_dir, code_dir, base, sha, mode):
-    """The exact systemd-run command line lead-integrate.sh must use (what sudo -n is given)."""
+def expected_unit_argv(env, run_dir, code_dir, base, sha, mode, home, no_pid_namespace=False):
+    """The exact systemd-run command line lead-integrate.sh must use (what sudo -n is given). `home`: the account's
+    home of the password database the run's home is mounted over (where `echo ~user` points), or None: no mount."""
     user, group = env["MERGE_GATE_USER"], env["MERGE_GATE_GROUP"]
-    # The run's home is mounted over the account's home of the password database (where `echo ~user` points).
-    home = pwd.getpwnam(user).pw_dir
-    home_bind = ["-p", f"BindPaths={run_dir}/home:{home}"] if os.path.isdir(home) and not os.path.islink(home) else []
+    home_bind = ["-p", f"BindPaths={run_dir}/home:{home}"] if home else []
     return ["--wait", "--pipe", "--collect", "--quiet", "--expand-environment=no", None,  # --unit=<varies>
             "-p", f"User={user}", "-p", f"Group={group}",
             "-p", "PrivateTmp=yes", "-p", "PrivateDevices=yes", "-p", "NoNewPrivileges=yes",
             # Only the checks unit refuses set-id bits: the steps build the relay's setgid directories.
             *(["-p", "RestrictSUIDSGID=yes"] if mode == "checks" else []),
             "-p", "RemoveIPC=yes", "-p", "ProtectSystem=strict", "-p", "ProtectHome=yes",
-            "-p", "ProtectProc=invisible", "-p", "ProcSubset=pid",
+            "-p", "ProtectProc=invisible", "-p", "ProcSubset=pid", *([] if no_pid_namespace else ["-p", "PrivatePIDs=yes"]),
             *[a for path in M.GATE_NETWORK["inaccessible"] for a in ("-p", f"InaccessiblePaths={path}")],
             *(["-p", "PrivateNetwork=yes", "-p", "RestrictAddressFamilies=AF_UNIX"] if mode == "checks" else
               ["-p", f"IPAddressDeny={' '.join(M.GATE_NETWORK['deny'])} 2001:db8::99/128 198.51.100.7/32",
@@ -1426,8 +1540,9 @@ def expected_unit_argv(env, run_dir, code_dir, base, sha, mode):
             str(Path(env["MERGE_GATE_ROOT"]) / "candidates.git"), sha]
 
 
-def check_unit_argv(tmp, env, base):
+def check_unit_argv(tmp, env, base, home="default", no_pid_namespace=False):
     """Both units (trusted checks, then steps): exact argv, distinct 0700 run directories, stdin not the caller's."""
+    home = tmp / "gate-home" if home == "default" else home
     run_dirs = []
     for mode in ("checks", "steps"):
         argv = (tmp / f"systemd-run.argv.{mode}").read_text().splitlines()
@@ -1435,7 +1550,7 @@ def check_unit_argv(tmp, env, base):
         code_dir = str(Path(argv[-3]).parent)
         assert Path(run_dir).parent == tmp / "merge-gate/runs" and Path(code_dir).parent == tmp / "merge-gate", argv
         assert re.fullmatch(rf"run\.[0-9a-f]{{12}}\.{mode[0]}[tmc]\.[0-9]{{6}}\.[0-9]+", Path(run_dir).name), run_dir
-        expected = expected_unit_argv(env, run_dir, code_dir, base, argv[-1], mode)
+        expected = expected_unit_argv(env, run_dir, code_dir, base, argv[-1], mode, home, no_pid_namespace)
         assert argv[5].startswith("--unit=merge-gate-") and f"-{mode}-" in argv[5], argv[5]
         assert argv[:5] + argv[6:] == expected[:5] + expected[6:], \
             "\n".join(f"{a!r} != {b!r}" for a, b in zip(argv, expected) if a != b) or (argv, expected)
@@ -1514,6 +1629,9 @@ def check_integration(tmp: Path):
             "MERGE_GATE_BASE", "MERGE_GATE_TAIL"} | ({M.NO_LOOPBACK_ENV} if unit_mode == "steps" else set()), gate_env
         assert gate_env["PATH"] == env["MERGE_GATE_PATH"] and gate_env["HOME"].startswith(str(runs)), gate_env
         assert gate_env["MERGE_GATE_MODE"] == unit_mode
+        # The raised socket-path limit is the stub unit's own (the toy paths are long); the real unit never sets it.
+        assert gate_env["MERGE_GATE_TMPDIR_MAX"] == "4096", gate_env
+        assert not any("MERGE_GATE_TMPDIR_MAX" in a for a in (tmp / f"systemd-run.argv.{unit_mode}").read_text().splitlines())
     drop_worktrees(lead, env)
 
     # Exit 0 is not enough: the PASS line must name the candidate's sha, tree and the lead's plan.
@@ -1535,9 +1653,10 @@ def check_integration(tmp: Path):
     rc, out = integrate(lead, env, "task/one", "--no-push")
     assert rc == 0, out
     assert "\x1b" not in out and "\x07" not in out and "\r" not in out and "evil [2J]0;owned tail" in out, repr(out)
+    assert not re.search("[\x80-\x9f]", out) and "c1 [2J  end é" in out, repr(out)  # C1 controls in UTF-8 too, é kept
     sha = git(lead, env, "rev-parse", "main")
     stamp_text = (stamps / f"{sha}.ok").read_text()
-    assert not re.search(r"[\x00-\x08\x0b-\x1f\x7f]", stamp_text) and "plan=lead[8m" not in stamp_text, repr(stamp_text)
+    assert not re.search(r"[\x00-\x08\x0b-\x1f\x7f]", stamp_text), repr(stamp_text)
     log_text = "".join(p.read_text() for p in stamps.glob("integrate.*.log"))
     assert "\x1b" not in log_text, "the log holds the filtered output only"
     # Undo it for the rest of the test: main back to the start, the stamp gone.
@@ -1761,6 +1880,18 @@ def check_integration(tmp: Path):
         for wt in (lead / ".local/integrate").iterdir():
             assert not (wt / ".venv/evil.pth").exists() and "smuggled" not in (wt / "shared.txt").read_text(), wt
     mode.write_text("pass")
+    # A step can write to the unit's output as the gate does: a second result line, or a gate line after the result,
+    # refuses the run (the exit code alone decides pass or fail; this keeps forged lines out of the record).
+    for kind, needle in (("twopass", "the main gate printed 2 'PASS' lines"),
+                         ("afterpass", "the main gate printed 1 gate line(s) after its 'PASS' line"),
+                         ("maps-after", "the gate printed 1 gate line(s) after its 'MAPS-STALE' line"),
+                         ("checks-twice", "the trusted checks printed 2 'CHECKS-PASS' lines")):
+        name = f"task/forged-{kind}"
+        worker_branch(lead, env, name, {f"forged-{kind}.txt": "x\n"})
+        mode.write_text(kind)
+        rc, out = integrate(lead, env, name)
+        nothing_moved(rc, out, needle)
+    mode.write_text("pass")
 
     # The candidate touches the gate: refused without --accept-gate-change.
     worker_branch(lead, env, "task/gate", {"scripts/merge-gate.sh": FAKE_GATE.format(gate_id="candidate")})
@@ -1820,6 +1951,127 @@ def check_integration(tmp: Path):
     assert rc == 0, out
     before = origin_main()
     assert "gitleaks_allow=notes.txt" in (stamps / f"{before}.ok").read_text().splitlines()
+    # A false positive of the secret scan: the refusal names the finding by fingerprint; the lead accepts it in the same
+    # run only when the candidate's own .gitleaksignore is main's plus exactly the accepted lines.
+    mode.write_text("checks-finding")
+    git(lead, env, "checkout", "-q", "-b", "task/fp", "origin/main")
+    write_files(lead, {"creds.txt": "a line the fake scanner reports\n"})
+    finding_commit = commit_all(lead, env, "feat: a false positive")
+    fp = f"{finding_commit}:creds.txt:generic-api-key:1"
+    (tmp / "finding.fp").write_text(fp)
+    git(lead, env, "checkout", "-q", "main")
+    rc, out = integrate(lead, env, "task/fp")
+    nothing_moved(rc, out, "the trusted checks failed")
+    assert f'  fingerprint="{fp}" file="creds.txt" rule="generic-api-key" line=1' in out, out
+    assert "re-run with --accept-scan-exception <fingerprint>" in out, out
+    git(lead, env, "branch", "-q", "-f", "task/fp-extra", "task/fp")
+    for branch, lines in (("task/fp", f"main-ignore-entry\n# 2026-12-05 false positive: a test fixture, reviewed\n{fp}\n"),
+                          ("task/fp-extra", f"main-ignore-entry\n{fp}\nsomething-else\n")):
+        git(lead, env, "checkout", "-q", branch)
+        write_files(lead, {".gitleaksignore": lines})
+        commit_all(lead, env, "chore: accept the false positive")
+    git(lead, env, "checkout", "-q", "main")
+    main_commit = git(lead, env, "rev-parse", "origin/main")
+    refusals = [
+        (("task/fp", "--accept-scan-exception", "not-a-fingerprint"), "is not a gitleaks fingerprint"),
+        (("task/fp", "--accept-scan-exception", fp + "\x1b[2J"), "is not a gitleaks fingerprint"),
+        (("task/fp-extra", "--accept-scan-exception", fp), "adds a line that is not an accepted fingerprint: something-else"),
+        (("task/fp", "--accept-scan-exception", fp, "--accept-scan-exception", fp.replace(":1", ":2")),
+         f"does not add: {fp.replace(':1', ':2')}"),
+        (("task/fp", "--accept-scan-exception", "main-ignore-entry"), "is not a gitleaks fingerprint"),
+        (("task/fp", f"--accept-scan-exception={main_commit}:x:generic-api-key:1"), f"does not add: {main_commit}:x"),
+    ]
+    # .gitleaksignore is a regular, non-executable file or nothing, in every run: a link (git shows its target string
+    # as its text; it may hold newlines), an executable or a directory is refused, with or without the option. And the
+    # exception only adds lines: a changed line of main's is refused.
+    def ignore_branch(name, build):
+        git(lead, env, "checkout", "-q", "-b", name, finding_commit)
+        build(lead / ".gitleaksignore")
+        git(lead, env, "add", "-A")
+        git(lead, env, "commit", "-q", "-m", f"chore: {name}")
+        git(lead, env, "checkout", "-q", "main")
+
+    def link(path):
+        path.unlink()
+        target = f"main-ignore-entry\n{fp}"
+        path.symlink_to(target)
+        (lead / target).write_text("main-ignore-entry\ncreds.txt:generic-api-key:1\n")
+
+    def executable(path):
+        path.write_text(f"main-ignore-entry\n{fp}\n")
+        path.chmod(0o755)
+
+    def directory(path):
+        path.unlink()
+        path.mkdir()
+        (path / "x").write_text(f"main-ignore-entry\n{fp}\n")
+
+    def changed_line(path):
+        path.write_text(f"main-ignore-entry-changed\n{fp}\n")
+    for name, build in (("task/fp-link", link), ("task/fp-exec", executable), ("task/fp-dir", directory)):
+        ignore_branch(name, build)
+        for args in (("--accept-scan-exception", fp), ("--accept-gate-change",)):
+            calls = units()
+            rc, out = integrate(lead, env, name, *args)
+            nothing_moved(rc, out, "refused: .gitleaksignore in the candidate is not a regular file (mode 100644)")
+            assert units() == calls, "refused before any unit"
+    # Comments beside an exception (the repository's convention): `#` in column 1, short, no control character.
+    # (A comment accepted: task/fp carries one, see its successful run below.)
+    for name, comment, ok in (("task/fp-indented", "  # indented: not a comment by this rule", False),
+                              ("task/fp-cr", "# with a carriage return\r", False),
+                              ("task/fp-ctrl", "# with an escape \x1b[2J", False),
+                              ("task/fp-tab", "# with a\ttab", False),
+                              ("task/fp-long", "# " + "x" * 399, False),
+                              ("task/fp-fp-cr", fp + "\r", False)):
+        ignore_branch(name, lambda path, comment=comment: path.write_bytes(
+            f"main-ignore-entry\n{comment}\n{fp}\n".encode("utf-8", "surrogateescape")))
+        rc, out = integrate(lead, env, name, "--accept-scan-exception", fp)
+        assert not ok
+        nothing_moved(rc, out, "refused: --accept-scan-exception needs the candidate's own .gitleaksignore")
+    ignore_branch("task/fp-changed", changed_line)
+    rc, out = integrate(lead, env, "task/fp-changed", "--accept-scan-exception", fp)
+    nothing_moved(rc, out, "the candidate removes or changes lines of main's .gitleaksignore")
+    for args, needle in refusals:
+        calls = units()
+        rc, out = integrate(lead, env, *args)
+        nothing_moved(rc, out, needle)
+        assert units() == calls, "refused before any unit"
+    # The accepted line must name a commit of the candidate, not one of main.
+    git(lead, env, "checkout", "-q", "-b", "task/fp-main", "task/fp")
+    bad = f"{main_commit}:creds.txt:generic-api-key:1"
+    write_files(lead, {".gitleaksignore": f"main-ignore-entry\n{fp}\n{bad}\n"})
+    commit_all(lead, env, "chore: and one of main")
+    git(lead, env, "checkout", "-q", "main")
+    rc, out = integrate(lead, env, "task/fp-main", "--accept-scan-exception", fp, "--accept-scan-exception", bad)
+    nothing_moved(rc, out, f"{main_commit} is not a commit of the candidate")
+    # The exception exempts only its own lines of .gitleaksignore: with a .gitleaks.toml change, another gate path or an
+    # inline gitleaks:allow the candidate still touches the gate: refused without --accept-gate-change, and with it the
+    # candidate's gate runs after main's (here it fails, so nothing merges).
+    for name, files, named in (("task/fp-toml", {".gitleaks.toml": "[allowlist]\npaths = ['x']\n"}, ".gitleaks.toml"),
+                               ("task/fp-hooks", {".githooks/extra": "x\n"}, ".githooks/extra"),
+                               ("task/fp-allow", {"notes2.txt": "token # gitleaks:allow\n"}, "gitleaks:allow(notes2.txt)")):
+        ignore_branch(name, lambda path, files=files: (path.write_text(f"main-ignore-entry\n{fp}\n"), write_files(lead, files)))
+        rc, out = integrate(lead, env, name, "--accept-scan-exception", fp)
+        nothing_moved(rc, out, "refused: the candidate touches the gate")
+        assert f"THE GATE ITSELF CHANGED in this candidate: {named}" in out and ".gitleaksignore" not in out.split("THE GATE ITSELF CHANGED")[1].splitlines()[0], out
+        mode.write_text("passfail")
+        (tmp / "passfail.first").unlink(missing_ok=True)
+        calls = units()
+        rc, out = integrate(lead, env, name, "--accept-scan-exception", fp, "--accept-gate-change")
+        nothing_moved(rc, out, "the candidate merge gate failed")
+        assert units()[0] == calls[0] + 2, "main's gate, then the candidate's"
+        mode.write_text("checks-finding")
+    calls = units()
+    rc, out = integrate(lead, env, "task/fp", "--accept-scan-exception", fp)
+    assert rc == 0, out
+    assert f"!!! secret-scan exception accepted for this run and recorded in the stamp: {fp}" in out, out
+    assert "THE GATE ITSELF CHANGED" not in out, "the exception alone is not a gate change: no candidate gate run"
+    assert units() == (calls[0] + 1, calls[1] + 1), (units(), calls)
+    assert (tmp / "checks.ignore").read_text() == f"main-ignore-entry\n{fp}\n", "main's list plus the accepted line"
+    stamp = (stamps / f"{origin_main()}.ok").read_text().splitlines()
+    assert f"scan_exception={fp}" in stamp and not any(line.startswith("gate_change=") for line in stamp), stamp
+    mode.write_text("pass")
+    before = origin_main()
     # A test case that skipped itself in the steps unit is counted by the gate and named in the stamp; the stamp
     # also states the network limit.
     mode.write_text("skipcase")
@@ -1828,7 +2080,31 @@ def check_integration(tmp: Path):
     assert rc == 0, out
     stamp = (stamps / f"{origin_main()}.ok").read_text().splitlines()
     assert "skipped_case=7 | SKIPPED test_metrics: no loopback in the merge gate's steps unit (CI runs it)" in stamp, stamp
+    assert "skipped_case=9 | SKIPPED: the chart rendering (main)" in stamp, stamp
+    assert any(line.startswith("skipped_case=and 3 more (in the gate's output, ") for line in stamp), stamp
+    assert "lead-integrate: 5 test case(s) skipped themselves in the gate and did not run there" in out, out
+    assert "  skipped_case=9 | SKIPPED: the chart rendering (main)" in out, out
     assert f"network_limit={M.EDGE_LIMIT}" in stamp and f"lead-integrate: NOTE {M.EDGE_LIMIT}" in out, out
+    # With a gate change, the candidate's gate's skipped cases are recorded too, under their own key.
+    worker_branch(lead, env, "task/skipcase-gate", {".githooks/skip-note": "x\n"})
+    rc, out = integrate(lead, env, "task/skipcase-gate", "--accept-gate-change")
+    assert rc == 0, out
+    stamp = (stamps / f"{origin_main()}.ok").read_text().splitlines()
+    assert "skipped_case=9 | SKIPPED: the chart rendering (main)" in stamp, stamp
+    assert "skipped_case_candidate=9 | SKIPPED: the chart rendering (main)" in stamp, stamp
+    assert len([line for line in stamp if line.startswith("skipped_case_candidate=")]) == 3, stamp
+    assert "lead-integrate: 10 test case(s) skipped themselves" in out, out
+    # The names and the count must agree, and the count must be there: otherwise the record could hide what did not run.
+    before = origin_main()
+    for broken, needle in (("skipoctal", "printed a malformed skipped-more line"),
+                           ("skipempty", "printed a malformed skipped-more line"),
+                           ("skipzero", "the gate counted 1 skipped test cases but named 0"),
+                           ("skipmiscount", "the gate counted 2 skipped test cases but named 1"),
+                           ("skipnocount", "has no cases_skipped=")):
+        mode.write_text(broken)
+        worker_branch(lead, env, f"task/{broken}", {f"{broken}.txt": "x\n"})
+        rc, out = integrate(lead, env, f"task/{broken}")
+        nothing_moved(rc, out, needle)
     mode.write_text("pass")
     before = origin_main()
     # Candidate-derived names reach the terminal and the stamp without their control characters.
@@ -1904,6 +2180,487 @@ def check_integration_bootstrap(tmp: Path):
     assert [c[0] for c in gate_calls(tmp)] == ["introduced"], gate_calls(tmp)
     sha = git(lead, env, "--git-dir", str(origin), "rev-parse", "main")
     assert "gate=bootstrap" in (lead / f".local/merge-gate/{sha}.ok").read_text()
+
+
+def check_integration_self_rewrite(tmp: Path):
+    """lead-integrate.sh fast-forwards the checkout it is read from: a rewrite of the running script, in place and
+    longer than the original, while its units run, changes nothing about the integration in progress."""
+    env, origin, lead = setup_integration(tmp, fake_gate_files("main"))
+    driver = tmp / "driver/lead-integrate.sh"
+    driver.parent.mkdir()
+    shutil.copy(INTEGRATE, driver)
+    junk = Path(f"{driver}.junk")
+    junk.write_text("echo REWRITTEN-DRIVER-RAN >&2; exit 7\n" * 4000)
+    assert junk.stat().st_size > driver.stat().st_size
+    env["REWRITE_DRIVER"] = str(driver)
+    worker_branch(lead, env, "task/rewrite", {"feature-r.txt": "r\n"})
+    result = run(["bash", str(driver), "task/rewrite"], lead, env, check=False, stdin="")
+    out = result.stdout + result.stderr
+    assert driver.read_text() == junk.read_text(), "the stub rewrote the running driver"
+    assert result.returncode == 0 and "REWRITTEN-DRIVER-RAN" not in out, out
+    sha = git(lead, env, "--git-dir", str(origin), "rev-parse", "main")
+    assert (lead / f".local/merge-gate/{sha}.ok").is_file() and "pushed main" in out, out
+    # The structure that makes it so: one function, called with the exit on the last line.
+    lines = INTEGRATE.read_text().rstrip("\n").splitlines()
+    assert lines[-1] == 'main "$@"; exit $?' and lines[-2] == "}" and "\nmain() {\n" in INTEGRATE.read_text(), lines[-3:]
+
+
+def check_integration_gate_account(tmp: Path):
+    """The gate account as on the host, where the tests' account stands in for it: its run directories are closed to
+    the lead (only sudo gets in), its home is mounted over only when it is a plain directory (a NOTE otherwise), and
+    without a passwd entry the run stops with a message before anything happens."""
+    env, origin, lead = setup_integration(tmp, fake_gate_files("main"))
+    stamps = lead / ".local/merge-gate"
+
+    def origin_main():
+        return git(lead, env, "--git-dir", str(origin), "rev-parse", "main")
+
+    # Run directories the caller cannot enter: everything the lead does inside one goes through sudo.
+    locked = tmp / "sudo.locked"
+    worker_branch(lead, env, "task/locked", {"locked.txt": "x\n"})
+    rc, out = integrate(lead, env | {"SUDO_LOCKED": str(locked)}, "task/locked")
+    assert rc == 0, out
+    assert len(locked.read_text().split()) == 2, "both units' run directories were closed to the caller"
+    check_unit_argv(tmp, env, git(lead, env, "rev-parse", "main~1"))
+    # A home that is not an existing plain directory: no mount, and a NOTE in the output and the log.
+    (tmp / "home-file").write_text("")
+    (tmp / "home-link").symlink_to(tmp / "gate-home")
+    for home in (tmp / "home-file", tmp / "home-link", tmp / "no-such-home", "/home/with space", "relative/home"):
+        (tmp / "getent.home").write_text(str(home))
+        start = origin_main()
+        worker_branch(lead, env, f"task/home-{len(str(home))}-{Path(str(home)).name.replace(' ', '-')}", {"home.txt": f"{home}\n"})
+        rc, out = integrate(lead, env, f"task/home-{len(str(home))}-{Path(str(home)).name.replace(' ', '-')}")
+        assert rc == 0, out
+        note = f"lead-integrate: NOTE the home of {env['MERGE_GATE_USER']} ('{home}') is not an existing plain directory: nothing is mounted over it"
+        assert out.count(note) == 2 and note in (stamps / f"{origin_main()}.log").read_text(), out
+        check_unit_argv(tmp, env, start, home=None)
+    # PrivatePIDs= from the service manager's version (the client's, 999 here, is not asked): below 257 or unreadable
+    # the run is refused, unless the lead allows it, and then the output and the stamp say so.
+    (tmp / "getent.home").write_text(str(tmp / "gate-home"))
+    for version, allow, outcome in (("259", False, "pids"), ("257", False, "pids"), ("256", False, "refused"),
+                                    ("unreadable", False, "refused"), ("garbage", False, "refused"),
+                                    ("256", True, "without"), ("unreadable", True, "without")):
+        start = origin_main()
+        name = f"task/systemd-{version}-{int(allow)}"
+        worker_branch(lead, env, name, {"systemd.txt": f"{version} {allow}\n"})
+        run_env = env | {"SYSTEMD_VERSION": version} | ({"MERGE_GATE_ALLOW_NO_PRIVATE_PIDS": "1"} if allow else {})
+        rc, out = integrate(lead, run_env, name)
+        shown = "unreadable" if version in ("unreadable", "garbage") else version
+        if outcome == "refused":
+            assert rc != 0 and f"the service manager reports version '{shown}': the units run without PrivatePIDs=" in out, out
+            assert "refusing to gate (MERGE_GATE_ALLOW_NO_PRIVATE_PIDS=1" in out and origin_main() == start, out
+            drop_worktrees(lead, env)
+            continue
+        assert rc == 0, out
+        stamp = (stamps / f"{origin_main()}.ok").read_text()
+        without = outcome == "without"
+        assert ("without PrivatePIDs=" in out) == without and ("private_pids=no" in stamp) == without, out
+        check_unit_argv(tmp, env, start, no_pid_namespace=without)
+    # Never as root.
+    (tmp / "id.root").write_text("")
+    rc, out = integrate(lead, env, "task/nouser")
+    assert rc != 0 and "refusing to run as root" in out, out
+    (tmp / "id.root").unlink()
+    # core.hooksPath in any scope refuses the run (the push would run hooks from elsewhere than .git/hooks).
+    for scope in ([], ["--global"]):
+        git(lead, env, "config", *scope, "core.hooksPath", ".githooks")
+        start = origin_main()
+        rc, out = integrate(lead, env, "task/nouser")
+        assert rc != 0 and "core.hooksPath is set for the lead (.githooks)" in out and origin_main() == start, out
+        git(lead, env, "config", *scope, "--unset", "core.hooksPath")
+    # No passwd entry: a message, not a silent end under set -e.
+    (tmp / "getent.nouser").write_text("")
+    worker_branch(lead, env, "task/nouser", {"nouser.txt": "x\n"})
+    start = origin_main()
+    rc, out = integrate(lead, env, "task/nouser")
+    assert rc != 0 and f"the gate account {env['MERGE_GATE_USER']} has no passwd entry" in out, out
+    assert origin_main() == start
+
+
+def configure_marker_drivers(tmp, env, lead):
+    """Drivers that leave a marker file when run: `mark` in the global config (as git-lfs is in /etc/gitconfig on the
+    workstation), `mark2` only in the lead checkout's own .git/config."""
+    def marker(kind):
+        return f"touch {tmp}/marker.{kind}; cat"
+    for scope, name in ((["--global"], "mark"), ([], "mark2")):
+        for key, kind in (("filter.{}.clean", "clean"), ("filter.{}.smudge", "smudge"), ("diff.{}.textconv", "textconv"),
+                          ("diff.{}.command", "extdiff"), ("merge.{}.driver", "merge")):
+            git(lead, env, "config", *scope, key.format(name), marker(f"{name}.{kind}"))
+        git(lead, env, "config", *scope, f"filter.{name}.process", f"touch {tmp}/marker.{name}.process; false")
+        git(lead, env, "config", *scope, f"filter.{name}.required", "true")
+
+
+def check_integration_drivers(tmp: Path):
+    """No configured filter, textconv, external diff or merge driver runs as the lead on the candidate's content: with
+    the attributes naming them already on main (so the refusal of new ones does not apply), the worktree merge (a real
+    three-way content merge) and the fast-forward run, and no driver's marker is ever written."""
+    attributes = "* filter=mark diff=mark merge=mark\n*.md filter=mark2 diff=mark2 merge=mark2\n"
+    env, origin, lead = setup_integration(tmp, fake_gate_files("main") | {".gitattributes": attributes,
+                                                                         "merge.txt": "a\nb\nc\nd\ne\n",
+                                                                         "merge.md": "a\nb\nc\nd\ne\n"})
+
+    def origin_main():
+        return git(lead, env, "--git-dir", str(origin), "rev-parse", "main")
+    worker_branch(lead, env, "task/drivers", {"merge.txt": "a\nb\nc\nd\nE\n", "merge.md": "a\nb\nc\nd\nE\n"})
+    # main moves on in another clone: the worktree merge is a content merge of both files.
+    other = tmp / "other"
+    git(tmp, env, "clone", "-q", str(origin), str(other))
+    write_files(other, {"merge.txt": "A\nb\nc\nd\ne\n", "merge.md": "A\nb\nc\nd\ne\n"})
+    commit_all(other, env, "toy: main moves on")
+    git(other, env, "push", "-q", "origin", "main")
+    git(lead, env, "fetch", "-q", "origin")
+    git(lead, env, "merge", "-q", "--ff-only", "origin/main")
+    # The branches of the refusals below, made before any driver is configured (the test's own checkouts would run them).
+    refused = []
+    for name, files, shown in (
+            ("task/attr-filter", {".gitattributes": attributes + "* filter=lfs\n"}, ".gitattributes: * filter=lfs"),
+            ("task/attr-nested", {"sub/dir/.gitattributes": "*.x diff=mark\n"}, "sub/dir/.gitattributes: *.x diff=mark"),
+            ("task/attr-cr", {"sub/.gitattributes": "a.txt\rfilter=lfs\n"}, "sub/.gitattributes: a.txtfilter=lfs"),
+            ("task/attr-ident", {"sub/.gitattributes": "*.c ident export-subst\n"}, "sub/.gitattributes: *.c ident export-subst"),
+            ("task/attr-macro", {"sub/.gitattributes": "[attr]mine merge=mark\n"}, "sub/.gitattributes: [attr]mine merge=mark"),
+            ("task/attr-lfsconfig", {"deep/.lfsconfig": "[lfs]\nurl = https://lfs.invalid/\n"}, "deep/.lfsconfig: a .lfsconfig"),
+            # git reads the attributes right after a quoted pattern's closing quote.
+            ("task/attr-quoted", {"q/.gitattributes": '"*"filter=lfs\n'}, 'q/.gitattributes: "*"filter=lfs'),
+            ("task/attr-quoted-subst", {"q/.gitattributes": '".forgejo/workflows/*.yml"export-subst\n'},
+             'q/.gitattributes: ".forgejo/workflows/*.yml"export-subst'),
+            # Not comments for git (its blanks are space, tab, CR, LF): a pattern starting with a vertical tab or a
+            # Unicode space, then #.
+            ("task/attr-vtab", {"v/.gitattributes": "\v#x filter=lfs\n"}, "v/.gitattributes: #x filter=lfs"),
+            ("task/attr-nbsp", {"v/.gitattributes": "\u00a0#x filter=lfs\n"}, "v/.gitattributes: \u00a0#x filter=lfs"),
+            # An unset with a value is not one of the plain forms: refused (fail closed).
+            ("task/attr-unset-value", {"u/.gitattributes": "* -diff=v\n"}, "u/.gitattributes: * -diff=v")):
+        worker_branch(lead, env, name, files)
+        refused.append((name, shown))
+    worker_branch(lead, env, "task/attr-harmless", {"sub/.gitattributes": "*.sh -whitespace\n* text=auto eol=lf\n"
+                                                    "vendor/** linguist-vendored\n*.png -diff binary\n*.y !merge\n"})
+    worker_branch(lead, env, "task/attr-removed", {}, remove=(".gitattributes",))
+    git(lead, env, "checkout", "-q", "-b", "task/attr-link", "origin/main")
+    (lead / "lnk").mkdir(exist_ok=True)
+    (lead / "lnk/.gitattributes").symlink_to("../.gitattributes")
+    commit_all(lead, env, "feat: a linked .gitattributes")
+    git(lead, env, "checkout", "-q", "main")
+    configure_marker_drivers(tmp, env, lead)
+    # Hooks of the lead's own: none runs on a checkout or a merge of this script; the pre-push hook still guards the push.
+    hooks = Path(git(lead, env, "rev-parse", "--path-format=absolute", "--git-path", "hooks"))
+    for hook in ("post-checkout", "post-merge", "post-rewrite", "post-commit", "pre-commit", "reference-transaction"):
+        (hooks / hook).write_text(f"#!/bin/sh\nps -o args= $PPID >> {tmp}/marker.hook-{hook}\n")
+        (hooks / hook).chmod(0o755)
+    rc, out = integrate(lead, env, "task/drivers")
+    assert rc == 0, out
+    # Only the final push runs the lead's hooks (pre-push requires the stamp; reference-transaction fires as it updates
+    # the remote-tracking ref): no checkout, merge or fetch of the script does.
+    ran = {p.name: p.read_text().split("\n") for p in tmp.glob("marker.*")}
+    assert set(ran) <= {"marker.hook-reference-transaction"}, ran
+    assert all(line.startswith("git push origin main") for line in ran.get("marker.hook-reference-transaction", []) if line), ran
+    for p in tmp.glob("marker.hook-*"):
+        p.unlink()
+    (hooks / "reference-transaction").unlink()  # the pushes below would fire it again
+    assert "pushed main" in out and (hooks / "pre-push").is_file(), out
+    for name in ("merge.txt", "merge.md"):  # git's own text merge, not the driver: both sides' lines
+        assert git(lead, env, "show", f"origin/main:{name}") == "A\nb\nc\nd\nE", name
+    # A candidate may not add such attributes or a .lfsconfig, at any depth, flag or not; harmless ones pass.
+    for name, shown in refused:
+        for flags in ((), ("--accept-gate-change",)):
+            start = origin_main()
+            rc, out = integrate(lead, env, name, *flags)
+            assert rc != 0 and f"  {shown}" in out and "--accept-gate-change does not waive this" in out, out
+            assert origin_main() == start
+            drop_worktrees(lead, env)
+    # Attributes that select nothing pass the refusal, but every change of a .gitattributes is a gate change: shown
+    # line by line and refused without --accept-gate-change; with it, both gates run.
+    start = origin_main()
+    rc, out = integrate(lead, env, "task/attr-harmless")
+    assert rc != 0 and "!!! the candidate changes .gitattributes:\n  +*.sh -whitespace\n" in out, out
+    assert "  +*.png -diff binary\n  +*.y !merge\n" in out and ".gitattributes(sub/.gitattributes)" in out, out
+    assert "refused: the candidate touches the gate" in out and origin_main() == start, out
+    drop_worktrees(lead, env)
+    rc, out = integrate(lead, env, "task/attr-harmless", "--accept-gate-change")
+    assert rc == 0 and "main's gate runs first, then the candidate's" in out and not list(tmp.glob("marker.*")), out
+    # Removing one is a gate change too.
+    rc, out = integrate(lead, env, "task/attr-removed")
+    assert rc != 0 and "  -* filter=mark diff=mark merge=mark\n" in out and ".gitattributes(.gitattributes)" in out, out
+    assert "refused: the candidate touches the gate" in out, out
+    drop_worktrees(lead, env)
+    # A .gitattributes that is not a regular file (a link) is refused too.
+    rc, out = integrate(lead, env, "task/attr-link")
+    assert rc != 0 and "  lnk/.gitattributes: not a regular file (120000)" in out, out
+    assert not list(tmp.glob("marker.*")), [p.name for p in tmp.glob("marker.*")]
+
+
+HIDDEN_WORKFLOW = """\
+name: Hidden
+on:
+  push:
+    branches: [main]
+jobs:
+  run:
+    runs-on: homelab-iac
+    steps:
+      - run: echo credentialed
+"""
+EXPORT_TEXT = "$Id$ $Format:%H$"
+
+
+def check_integration_worktree_config(tmp: Path):
+    """Configuration that loads only in the integration worktree (an includeIf on its gitdir) is seen before anything
+    is checked out or merged there: its drivers are overridden too (none runs on the checkout of main, the content
+    merge or the fast-forward), and a core.hooksPath from it refuses the run."""
+    env, origin, lead = setup_integration(tmp, fake_gate_files("main") | {
+        ".gitattributes": "* filter=mark3 diff=mark3 merge=mark3\n", "merge.txt": "a\nb\nc\nd\ne\n"})
+    worker_branch(lead, env, "task/wt-drivers", {"merge.txt": "a\nb\nc\nd\nE\n"})
+    worker_branch(lead, env, "task/wt-hooks", {"other.txt": "x\n"})
+    other = tmp / "other"
+    git(tmp, env, "clone", "-q", str(origin), str(other))
+    write_files(other, {"merge.txt": "A\nb\nc\nd\ne\n"})
+    commit_all(other, env, "toy: main moves on")
+    git(other, env, "push", "-q", "origin", "main")
+    git(lead, env, "fetch", "-q", "origin")
+    git(lead, env, "merge", "-q", "--ff-only", "origin/main")
+    include = tmp / "worktree.inc"
+    for key, kind in (("filter.mark3.clean", "clean"), ("filter.mark3.smudge", "smudge"), ("diff.mark3.textconv", "textconv"),
+                      ("diff.mark3.command", "extdiff"), ("merge.mark3.driver", "merge")):
+        git(lead, env, "config", "--file", str(include), key, f"touch {tmp}/marker.{kind}; cat")
+    git(lead, env, "config", "--file", str(include), "filter.mark3.process", f"touch {tmp}/marker.process; false")
+    git(lead, env, "config", "--file", str(include), "filter.mark3.required", "true")
+    git(lead, env, "config", f"includeIf.gitdir:{lead}/.git/worktrees/.path", str(include))
+    # Not seen in the main checkout, only in a worktree.
+    assert run(["git", "config", "--get", "filter.mark3.process"], lead, env, check=False).returncode == 1
+    rc, out = integrate(lead, env, "task/wt-drivers")
+    assert rc == 0 and not list(tmp.glob("marker.*")), (out, [p.name for p in tmp.glob("marker.*")])
+    assert git(lead, env, "show", "origin/main:merge.txt") == "A\nb\nc\nd\nE"
+    git(lead, env, "config", "--file", str(include), "core.hooksPath", str(tmp / "hooks"))
+    start = git(lead, env, "--git-dir", str(origin), "rev-parse", "main")
+    rc, out = integrate(lead, env, "task/wt-hooks")
+    assert rc != 0 and f"core.hooksPath is set for the lead in the integration worktree ({tmp / 'hooks'})" in out, out
+    assert git(lead, env, "--git-dir", str(origin), "rev-parse", "main") == start
+    assert not list(tmp.glob("marker.*")), [p.name for p in tmp.glob("marker.*")]
+
+
+def check_integration_env_overrides(tmp: Path):
+    """Every MERGE_GATE_* and LEAD_INTEGRATE_* variable set for a run is named in a NOTE and in the stamp
+    (env_override=<name>), never with its value; the pre-push hook still accepts the stamp (the push succeeds)."""
+    env, origin, lead = setup_integration(tmp, fake_gate_files("main"))
+    env.update(LEAD_INTEGRATE_REMOTE="origin", MERGE_GATE_UNKNOWN_KNOB="knob-value-17")
+    worker_branch(lead, env, "task/env", {"feature-1.txt": "one\n"})
+    rc, out = integrate(lead, env, "task/env")
+    assert rc == 0 and "pushed main" in out, out
+    names = sorted(n for n in env if n.startswith(("MERGE_GATE_", "LEAD_INTEGRATE_")))
+    assert {"MERGE_GATE_PATH", "MERGE_GATE_PUBLIC_IPV4", "MERGE_GATE_IF_INET6", "MERGE_GATE_STRAY_ROOTS"} <= set(names), names
+    assert f"lead-integrate: NOTE environment overrides for this run (names only, recorded in the stamp): {' '.join(names)}\n" in out, out
+    stamp = (lead / f".local/merge-gate/{git(lead, env, 'rev-parse', 'main')}.ok").read_text()
+    assert [line[len("env_override="):] for line in stamp.splitlines() if line.startswith("env_override=")] == names, stamp
+    for name in ("MERGE_GATE_PUBLIC_IPV4", "MERGE_GATE_UNKNOWN_KNOB", "MERGE_GATE_IF_INET6", "MERGE_GATE_STRAY_ROOTS"):
+        assert env[name] not in stamp, (name, stamp)
+    for value in (env["MERGE_GATE_PUBLIC_IPV4"], "knob-value-17"):
+        assert value not in out, (value, out)
+        for log in (lead / ".local/merge-gate").glob("integrate.*.log"):
+            assert value not in log.read_text(), (value, log)
+
+
+def check_clean_nested_c1(tmp: Path):
+    """clean() removes C1 controls until nothing changes: C2 C2 9B 9B does not rebuild C2 9B."""
+    function = next(line for line in INTEGRATE.read_text().splitlines() if line.startswith("clean() "))
+    out = subprocess.run(["bash", "-c", function + "; clean"], input=b"a\xc2\xc2\x9b\x9bb\xc2\xc2\xc2\x85\x85\x85c\n",
+                         capture_output=True, check=True).stdout
+    assert out == b"abc\n", out
+
+
+def check_integration_unicode_fingerprint(tmp: Path):
+    """A finding in a file with a non-ASCII name: the fingerprint to pass to --accept-scan-exception is the decoded value
+    of the JSON string the gate prints (the name as it is), and exactly that is accepted; the escaped text as printed
+    (é) is not the line the candidate's .gitleaksignore adds and is refused."""
+    env, origin, lead = setup_integration(tmp, fake_gate_files("main"))
+    (tmp / "fake-gate.mode").write_text("checks-finding")
+    git(lead, env, "checkout", "-q", "-b", "task/fp-unicode", "origin/main")
+    write_files(lead, {"café.txt": "a line the fake scanner reports\n"})
+    finding_commit = commit_all(lead, env, "feat: a false positive in a non-ASCII name")
+    fp = f"{finding_commit}:café.txt:generic-api-key:1"
+    (tmp / "finding.fp").write_text(fp)
+    write_files(lead, {".gitleaksignore": f"main-ignore-entry\n{fp}\n"})
+    commit_all(lead, env, "chore: accept the false positive")
+    git(lead, env, "checkout", "-q", "main")
+    start = git(lead, env, "--git-dir", str(origin), "rev-parse", "main")
+    escaped = json.dumps(fp)[1:-1]
+    assert escaped != fp and "\\u00e9" in escaped
+    rc, out = integrate(lead, env, "task/fp-unicode", "--accept-scan-exception", escaped)
+    assert rc != 0 and f"the candidate's .gitleaksignore does not add: {escaped}" in out, out
+    assert git(lead, env, "--git-dir", str(origin), "rev-parse", "main") == start
+    drop_worktrees(lead, env)
+    rc, out = integrate(lead, env, "task/fp-unicode", "--accept-scan-exception", fp)
+    assert rc == 0 and f"secret-scan exception accepted for this run and recorded in the stamp: {fp}" in out, out
+    stamp = (lead / f".local/merge-gate/{git(lead, env, 'rev-parse', 'main')}.ok").read_text()
+    assert f"scan_exception={fp}" in stamp.splitlines(), stamp
+    assert (tmp / "checks.ignore").read_text() == f"main-ignore-entry\n{fp}\n"
+
+
+def check_integration_attribute_reads(tmp: Path):
+    """lead-integrate.sh reads candidate content as its blobs say, never through git archive: an export-ignored
+    workflow the candidate adds is still an added workflow (a gate change), and a workflow under export-subst and ident
+    reaches main's parser as the blob has it. The attribute lines are on main first, so the refusal of new ones does
+    not apply; added by the candidate itself, the same line is refused."""
+    docs = TOY_DOCS.format(marks=tmp / "marks").replace("- name: docs", f"- name: docs {EXPORT_TEXT}")
+    attributes = (".forgejo/workflows/hidden.yml export-ignore\n"
+                  ".forgejo/workflows/harness-docs-validate.yml export-subst ident\n")
+    env, origin, lead = setup_integration(tmp, fake_gate_files("main") | {
+        ".gitattributes": attributes, ".forgejo/workflows/harness-docs-validate.yml": docs})
+    start = git(lead, env, "--git-dir", str(origin), "rev-parse", "main")
+    worker_branch(lead, env, "task/hidden", {".forgejo/workflows/hidden.yml": HIDDEN_WORKFLOW})
+    worker_branch(lead, env, "task/hidden-own", {".forgejo/workflows/other.yml": HIDDEN_WORKFLOW,
+                                                 ".gitattributes": attributes + ".forgejo/workflows/other.yml export-ignore\n"})
+    worker_branch(lead, env, "task/plain", {"feature-1.txt": "one\n"})
+    rc, out = integrate(lead, env, "task/hidden")
+    assert rc != 0 and "the candidate adds workflows or changes their triggers" in out and "hidden.yml(added)" in out, out
+    assert "refused: the candidate touches the gate" in out, out
+    drop_worktrees(lead, env)
+    # Accepted, the workflow reaches main's parser, which refuses a push workflow that is neither gated nor listed.
+    rc, out = integrate(lead, env, "task/hidden", "--accept-gate-change")
+    assert rc != 0 and "hidden.yml: runs on push but is neither gated nor listed" in out, out
+    drop_worktrees(lead, env)
+    for flags in ((), ("--accept-gate-change",)):
+        rc, out = integrate(lead, env, "task/hidden-own", *flags)
+        assert rc != 0 and "  .gitattributes: .forgejo/workflows/other.yml export-ignore" in out, out
+        assert "--accept-gate-change does not waive this" in out, out
+        drop_worktrees(lead, env)
+    assert git(lead, env, "--git-dir", str(origin), "rev-parse", "main") == start
+    # The step's name as the blob has it: no $Id$ or $Format$ expansion, and so no CHANGED RUN STEP either.
+    rc, out = integrate(lead, env, "task/plain")
+    assert rc == 0 and f"harness-docs-validate.yml: docs {EXPORT_TEXT}\n" in out, out
+    assert "CHANGED RUN STEP" not in out, out
+
+
+def check_integration_binary_tripwires(tmp: Path):
+    """The gitleaks:allow and MERGE_GATE_NO_LOOPBACK tripwires read every file as text: under -diff or binary (on main
+    first, so the attribute rule does not apply) and on an added line that starts with "++" (shown as "+++" inside the
+    hunk), each is still a gate change, refused without --accept-gate-change."""
+    attributes = "hidden.txt -diff\nbinary.txt binary\nloop.txt -diff\n"
+    env, origin, lead = setup_integration(tmp, fake_gate_files("main") | {".gitattributes": attributes})
+    start = git(lead, env, "--git-dir", str(origin), "rev-parse", "main")
+    for name, files, shown in (
+            ("task/allow-nodiff", {"hidden.txt": "token = abc  # gitleaks:allow\n"}, "gitleaks:allow in: hidden.txt"),
+            ("task/allow-binary", {"binary.txt": "token = abc  # gitleaks:allow\n"}, "gitleaks:allow in: binary.txt"),
+            ("task/loop-nodiff", {"loop.txt": "MERGE_GATE_NO_LOOPBACK=1\n"}, "MERGE_GATE_NO_LOOPBACK in: loop.txt"),
+            ("task/allow-plusplus", {"plus.txt": "one\n++ token = abc  # gitleaks:allow\n"}, "gitleaks:allow in: plus.txt")):
+        worker_branch(lead, env, name, files)
+        rc, out = integrate(lead, env, name)
+        assert rc != 0 and f"!!! the candidate adds {shown}" in out, (name, out)
+        assert "refused: the candidate touches the gate" in out, (name, out)
+        drop_worktrees(lead, env)
+    assert git(lead, env, "--git-dir", str(origin), "rev-parse", "main") == start
+
+
+def check_integration_tripwires_diff_config(tmp: Path):
+    """The tripwires parse a diff of their own shape whatever the lead's config says: with color.ui=always,
+    diff.renames=copies, diff.noprefix and diff.mnemonicPrefix in the global config, each case is still a gate change,
+    and so is a line copied with its whole file (copy detection would show no added line)."""
+    attributes = "hidden.txt -diff\nbinary.txt binary\nloop.txt -diff\n"
+    allowed = "token = abc  # gitleaks:allow\nmore\n"
+    env, origin, lead = setup_integration(tmp, fake_gate_files("main") | {".gitattributes": attributes, "allowed.txt": allowed})
+    for key, value in (("color.ui", "always"), ("color.diff", "always"), ("diff.renames", "copies"),
+                       ("diff.noprefix", "true"), ("diff.mnemonicPrefix", "true")):
+        git(lead, env, "config", "--global", key, value)
+    start = git(lead, env, "--git-dir", str(origin), "rev-parse", "main")
+    for name, files, shown in (
+            ("task/allow-nodiff", {"hidden.txt": "token = abc  # gitleaks:allow\n"}, "gitleaks:allow in: hidden.txt"),
+            ("task/allow-binary", {"binary.txt": "token = abc  # gitleaks:allow\n"}, "gitleaks:allow in: binary.txt"),
+            ("task/loop-nodiff", {"loop.txt": "MERGE_GATE_NO_LOOPBACK=1\n"}, "MERGE_GATE_NO_LOOPBACK in: loop.txt"),
+            ("task/allow-plusplus", {"plus.txt": "one\n++ token = abc  # gitleaks:allow\n"}, "gitleaks:allow in: plus.txt"),
+            ("task/allow-copied", {"copy.txt": allowed, "allowed.txt": allowed + "changed\n"}, "gitleaks:allow in: copy.txt")):
+        worker_branch(lead, env, name, files)
+        rc, out = integrate(lead, env, name)
+        assert rc != 0 and f"!!! the candidate adds {shown}" in out, (name, out)
+        assert "refused: the candidate touches the gate" in out, (name, out)
+        drop_worktrees(lead, env)
+    assert git(lead, env, "--git-dir", str(origin), "rev-parse", "main") == start
+    # The copy is what copy detection sees, under this config (the test's premise).
+    assert "copy from allowed.txt" in git(lead, env, "diff", "--no-color", "origin/main", "task/allow-copied")
+
+
+def check_integration_git_env(tmp: Path):
+    """A GIT_* variable outside the allow-list refuses the run, named, never with its value; GIT_LITERAL_PATHSPECS
+    (which would keep the pathspec magic from being parsed) is one of them. An allowed one runs, and the caller's
+    editor and pager are never used (both false here: either would fail the run)."""
+    env, origin, lead = setup_integration(tmp, fake_gate_files("main"))
+    worker_branch(lead, env, "task/attrs", {"sub/.gitattributes": "*.sh -whitespace\n"})
+    worker_branch(lead, env, "task/plain", {"feature-1.txt": "one\n"})
+    start = git(lead, env, "--git-dir", str(origin), "rev-parse", "main")
+    for name, value in (("GIT_LITERAL_PATHSPECS", "1"), ("GIT_INDEX_FILE", str(tmp / "secret-index-path"))):
+        rc, out = integrate(lead, dict(env, **{name: value}), "task/attrs")
+        assert rc != 0 and f"refusing to run with git's environment set: {name} (unset it;" in out, out
+        assert str(tmp / "secret-index-path") not in out, out
+        assert "worktree" not in out, "refused before any git call"
+    assert git(lead, env, "--git-dir", str(origin), "rev-parse", "main") == start
+    rc, out = integrate(lead, dict(env, GIT_EDITOR="false", GIT_PAGER="false", GIT_TERMINAL_PROMPT="0"), "task/plain")
+    assert rc == 0 and "pushed main" in out, out
+    # Without the variable, the .gitattributes change is a gate change, found without any pathspec.
+    rc, out = integrate(lead, env, "task/attrs")
+    assert rc != 0 and ".gitattributes(sub/.gitattributes)" in out and "touches the gate" in out, out
+
+
+def check_integration_regular_reads(tmp: Path):
+    """The single files read by path (the Makefile's install-hooks target, harness.yaml, the parser, the gate files)
+    must be regular blobs: a link (whose target string git would show as its text) is refused, flag or not."""
+    env, origin, lead = setup_integration(tmp, fake_gate_files("main") | {"Makefile": "install-hooks:\n\t@true\n"})
+    start = git(lead, env, "--git-dir", str(origin), "rev-parse", "main")
+    for name, path in (("task/link-makefile", "Makefile"), ("task/link-harness", "harness.yaml"),
+                       ("task/link-parser", "scripts/merge-gate-steps.py")):
+        git(lead, env, "checkout", "-q", "-b", name, "origin/main")
+        target = lead / path
+        target.unlink(missing_ok=True)
+        target.symlink_to("shared.txt" if "/" not in path else "../shared.txt")
+        commit_all(lead, env, f"feat: {path} as a link")
+        git(lead, env, "checkout", "-q", "main")
+        for flags in ((), ("--accept-gate-change",)):
+            rc, out = integrate(lead, env, name, *flags)
+            if path.startswith("scripts/") and not flags:  # a gate file: the gate change stops it first
+                assert rc != 0 and "refused: the candidate touches the gate" in out, (name, out)
+            else:  # the gate file when the candidate's gate is copied, after main's gate passed
+                assert rc != 0 and f"refused: {path} in the candidate is not a regular file (mode 120000)" in out, (name, out)
+            assert git(lead, env, "--git-dir", str(origin), "rev-parse", "main") == start
+            drop_worktrees(lead, env)
+
+
+def check_integration_public_ipv4_errors(tmp: Path):
+    """The site's public IPv4 is not printed on the error paths either: a malformed MERGE_GATE_PUBLIC_IPV4 is named, not
+    quoted, and a steps-unit property main's parser writes that the lead refuses is named by its key only."""
+    env, origin, lead = setup_integration(tmp, fake_gate_files("main"))
+    worker_branch(lead, env, "task/plain", {"feature-1.txt": "one\n"})
+    start = git(lead, env, "--git-dir", str(origin), "rev-parse", "main")
+    malformed = "198.51.100.777"
+    rc, out = integrate(lead, dict(env, MERGE_GATE_PUBLIC_IPV4=malformed), "task/plain")
+    assert rc != 0 and "MERGE_GATE_PUBLIC_IPV4 is not an IPv4 address" in out and malformed not in out, out
+    assert git(lead, env, "--git-dir", str(origin), "rev-parse", "main") == start
+    drop_worktrees(lead, env)
+    # A main parser whose IPAddressDeny line the lead refuses (a character outside the allowed set at its end).
+    marker = "f\"IPAddressDeny={' '.join(deny)}\","
+    parser = STEPS.read_text().replace(marker, marker[:-2] + ";\",")
+    assert parser != STEPS.read_text()
+    other = tmp / "other"
+    git(tmp, env, "clone", "-q", str(origin), str(other))
+    write_files(other, {"scripts/merge-gate-steps.py": parser})
+    commit_all(other, env, "toy: main's parser writes a property the lead refuses")
+    git(other, env, "push", "-q", "origin", "main")
+    rc, out = integrate(lead, env, "task/plain")
+    assert rc != 0 and "unexpected steps-unit property from the parser: IPAddressDeny (only the leading letters" in out, out
+    assert env["MERGE_GATE_PUBLIC_IPV4"] not in out and "2001:db8::99" not in out, out
+
+
+def check_gate_attribute_reads(tmp: Path):
+    """merge-gate.sh's own plan reads the workflows as their blobs say, not from the checkout (ident) or through git
+    archive (export-subst): the step runs the blob's text, and main's copy compares equal to the candidate's."""
+    env = toy_env(tmp)
+    marks = tmp / "marks"
+    marks.mkdir()
+    repo = tmp / "toy-gate"
+    body = f"printf '%s\\n' '{EXPORT_TEXT}' >> \"$MARKS/export\""
+    write_files(repo, toy_gate_files(marks, body=body) | {".gitattributes": ".forgejo/workflows/*.yml export-subst ident\n"})
+    git(repo, env, "init", "-q")
+    base = commit_all(repo, env, "toy: base")
+    write_files(repo, {"unrelated.txt": "one\n"})
+    commit_all(repo, env, "toy: candidate")
+    result = run(["bash", str(GATE), ".", "main"], repo, dict(env, MERGE_GATE_BASE=base), check=False)
+    out = result.stdout + result.stderr
+    assert result.returncode == 0 and "CHANGED RUN STEP" not in out, out
+    assert (marks / "export").read_text() == EXPORT_TEXT + "\n", (marks / "export").read_text()
 
 
 def check_weakened_gate(tmp: Path):
@@ -2048,6 +2805,21 @@ def check_hook(tmp: Path):
 
 
 # ── 6. Make's default goal and the documentation ──────────────────────────────────────────────────────────────
+def check_tmpdir_worst_case():
+    """The longest TMPDIR a real steps unit gives its steps fits merge-gate.sh's default limit, from the texts that
+    make it: lead-integrate.sh's gate root and run name, merge-gate.sh's work directory template and limit."""
+    integrate, gate = INTEGRATE.read_text(), GATE.read_text()
+    assert "gate_root=${MERGE_GATE_ROOT:-/srv/merge-gate}" in integrate and "gate_runs=$gate_root/runs" in integrate
+    assert "  run=$gate_runs/run.${sha:0:12}.${mode:0:1}${label:0:1}.$(date +%H%M%S).$$\n" in integrate
+    assert "-p Environment=MERGE_GATE_TMPDIR=\"$run\"" in integrate
+    assert 'work=$(mktemp -d "$parent/merge-gate.XXXXXX")' in gate and gate.count("${MERGE_GATE_TMPDIR_MAX:-80}") == 2
+    pid = len(str(2 ** 22))  # PID_MAX_LIMIT on 64-bit Linux: pid_max never exceeds 4194304, seven digits
+    worst = len("/srv/merge-gate/runs/run.") + 12 + 1 + 2 + 1 + 6 + 1 + pid + len("/merge-gate.XXXXXX") + len("/tmp")
+    assert worst == 77, worst
+    # terraform's and tofu's plugin sockets need about 17 bytes more (observed limit 88), forkserver's 28 (107 at most).
+    assert worst <= 80 and 80 + 17 <= 107 and worst + 28 <= 107
+
+
 def check_default_goal_and_docs():
     makefile = (ROOT / "Makefile").read_text()
     assert ".DEFAULT_GOAL := help" in makefile
@@ -2099,11 +2871,12 @@ def main():
     drop_root()
     check_real_workflows()
     check_role()
-    for check in (check_parser, check_tools, check_gate, check_integration, check_integration_bootstrap,
+    for check in (check_parser, check_tools, check_gate, check_integration, check_integration_bootstrap, check_integration_self_rewrite, check_integration_gate_account, check_integration_drivers, check_integration_attribute_reads, check_gate_attribute_reads, check_integration_binary_tripwires, check_integration_tripwires_diff_config, check_integration_git_env, check_integration_regular_reads, check_integration_public_ipv4_errors, check_integration_worktree_config, check_integration_env_overrides, check_clean_nested_c1, check_integration_unicode_fingerprint,
                   check_weakened_gate, check_tool_verification, check_hook):
         with tempfile.TemporaryDirectory(prefix="merge-gate-test.") as tmp:
             check(Path(tmp))
     check_default_goal_and_docs()
+    check_tmpdir_worst_case()
     print("merge gate: parser, tools, gate, integration, pre-push hook, role and default goal ok")
 
 

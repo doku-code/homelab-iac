@@ -130,6 +130,19 @@ def check_fetch():
         git("update-ref", "refs/heads/task/one", bad, cwd=clone)
         result = helper("fetch", "one", str(lead))
         assert result.returncode != 0 and "fails the object check" in result.stderr, result
+        # The filter on its own: C0 and C1 controls out (UTF-8 kept), the last 5 lines, each at most 300 bytes.
+        function = re.search(r"^git_said\(\) \{\n.*?^\}\n", script.read_text(), re.M | re.S).group(0)
+        said = subprocess.run(["bash", "-c", function + 'git_said "$1"', "x",
+                               "\n".join(["one", "two", "three", "four \x1b[2J five", "c1 \u009b[2J é", "y" * 400])],
+                              capture_output=True, text=True, check=True).stderr.splitlines()
+        assert said[:4] == ["agent-worker:   git: two", "agent-worker:   git: three", "agent-worker:   git: four [2J five",
+                            "agent-worker:   git: c1 [2J é"] and said[4] == "agent-worker:   git: " + "y" * 300, said
+        # Nested C1 bytes (C2 C2 9B 9B) do not rebuild one: removed until nothing changes.
+        nested = subprocess.run(["bash", "-c", function + 'git_said "$1"', "x", b"a\xc2\xc2\x9b\x9bb"],
+                                capture_output=True, check=True, env=dict(os.environ, LC_ALL="C")).stderr
+        assert nested == b"agent-worker:   git: ab\n", nested
+        # git's own reason is kept for diagnosis (the malformed author line), prefixed and without control characters.
+        assert re.search(r"^agent-worker:   git: .*(badDate|bad date|missingEmail|author)", result.stderr, re.M | re.I), result.stderr
         assert git("rev-parse", "refs/remotes/worker/one", cwd=lead) == worker_head
         present = subprocess.run(["git", "cat-file", "-e", bad], cwd=lead, env=env, capture_output=True)
         assert present.returncode != 0, "the malformed object is not in the lead's repository"
@@ -141,6 +154,7 @@ def check_fetch():
         (tmp / "junk").write_text("")
         result = helper("fetch", "one", str(lead))
         assert result.returncode != 0 and "does not verify" in result.stderr, result
+        assert "agent-worker:   git: " in result.stderr, result.stderr
         assert git("rev-parse", "refs/remotes/worker/one", cwd=lead) == worker_head
         (tmp / "junk").unlink()
         check_lead_writes(script, env, area, lead, tmp)
@@ -327,7 +341,8 @@ def main():
         assert configs().returncode == 0
         for key, value in (("core.fsmonitor", "touch /tmp/owned"), ("core.hooksPath", "/tmp"), ("core.pager", "sh"),
                            ("filter.x.clean", "sh"), ("diff.x.command", "sh"), ("credential.helper", "!sh"),
-                           ("include.path", "/tmp/x"), ("includeIf.gitdir:/.path", "/tmp/x"),
+                           # A name that does not exist: a shared /tmp/x would be read by git config itself.
+                           ("include.path", f"{tmp}/no-such-include"), ("includeIf.gitdir:/.path", f"{tmp}/no-such-include"),
                            ("uploadpack.packObjectsHook", "sh"), ("core.sshCommand", "sh")):
             subprocess.run(["git", "-C", f"{tmp}/hooked", "config", key, value], check=True, env=env)
             result = configs()

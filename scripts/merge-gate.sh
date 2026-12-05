@@ -67,7 +67,9 @@ mkdir -p "$work/tmp" "$work/logs"
 # The steps' TMPDIR is $work/tmp. A Unix socket's path is limited to 107 bytes and tools create sockets in TMPDIR
 # (terraform and tofu: one per provider plugin, about 17 more bytes; observed limit for TMPDIR: 88): a longer parent
 # would fail a step with an error that names no cause.
-if (( ${#work} + 4 > ${MERGE_GATE_TMPDIR_MAX:-80} )); then
+# Bytes, not characters: ${#work} counts characters in a UTF-8 locale, and the kernel's limit is in bytes.
+# The worst real case is 77 bytes (tests/merge-gate.py derives it from lead-integrate.sh's run name and this template).
+if (( $(printf '%s/tmp' "$work" | LC_ALL=C wc -c) > ${MERGE_GATE_TMPDIR_MAX:-80} )); then
   rm -rf "$work"
   die "the work directory $work/tmp is longer than ${MERGE_GATE_TMPDIR_MAX:-80} bytes: steps that open a Unix socket in TMPDIR would fail; use a shorter MERGE_GATE_TMPDIR"
 fi
@@ -103,10 +105,29 @@ if [[ $mode == checks ]]; then
   if [[ -n $ignore ]]; then ignore_state=main; else ignore=$work/no-ignore; mkdir -p "$ignore"; ignore_state=none; fi
   # No .gitleaks.toml of the candidate can apply: the scanned path is a bare repository without a working tree, and
   # no GITLEAKS_CONFIG reaches it. Findings stay in the log (CI does not publish them either).
+  # The report is redacted (--redact=100); of each finding only the fingerprint, file, rule and line are printed, never
+  # its match or secret: what the lead needs to review it and, for a false positive, to accept it by fingerprint.
+  report=$work/logs/findings.json
   if ! (cd "$work" && env -u GITLEAKS_CONFIG -u GITLEAKS_CONFIG_TOML gitleaks git --log-opts="$sha" --redact=100 \
-          --no-banner --log-level error -i "$ignore" "$bare") > "$work/logs/secret-scan.log" 2>&1; then
+          --no-banner --log-level error --report-format json --report-path "$report" -i "$ignore" "$bare") \
+          > "$work/logs/secret-scan.log" 2>&1; then
     echo "merge-gate: CHECKS-FAIL sha=$sha tree=$tree: the secret scan of the candidate's history found something"
-    echo "merge-gate: review it locally with redaction (gitleaks git --redact); do not upload findings"
+    "$plan_python" -I -B -c 'import json, sys
+try:
+    findings = json.load(open(sys.argv[1]))
+except (OSError, ValueError) as error:
+    sys.exit(f"merge-gate: no readable findings report ({type(error).__name__})")
+for f in findings[:100] if isinstance(findings, list) else []:
+    if isinstance(f, dict):
+        # Each field as JSON (ensure_ascii): a newline, an escape or a lone surrogate in a file name of the candidate
+        # can neither start a line of its own nor stop the printing.
+        fingerprint, path, rule, line = (json.dumps(f.get(key, "")) for key in ("Fingerprint", "File", "RuleID", "StartLine"))
+        print(f"merge-gate: finding fingerprint={fingerprint} file={path} rule={rule} line={line}")
+if isinstance(findings, list) and len(findings) > 100:
+    print(f"merge-gate: finding ... and {len(findings) - 100} more")' "$report" 2>&1 \
+      | LC_ALL=C tr -d '\000-\011\013-\037\177' | cut -c1-500 || true
+    echo "merge-gate: review them locally with redaction (gitleaks git --redact); do not upload findings"
+    echo "merge-gate: each field is a JSON string (non-ASCII as \\u escapes): to accept a false positive, pass the fingerprint's decoded value to --accept-scan-exception, exactly"
     cleanup
     exit 1
   fi
@@ -151,11 +172,28 @@ if [[ $mode == steps ]]; then
   [[ ! -w $plan && ! -w $plan/plan.tsv ]] || fail "the plan in $plan is writable by the gate"
   plan_source=lead
 else
+  # The workflows as their blobs say, as Forgejo reads them: not the checkout (ident, eol and working-tree-encoding
+  # rewrite it) and not git archive (export-ignore, export-subst); the tree's rules are checked on the commit itself.
+  blobs_to() {  # blobs_to <rev> <dir>: the regular files of .forgejo/workflows, no attribute applied
+    local entry meta path mode
+    while IFS= read -r -d '' entry; do
+      meta=${entry%%$'\t'*} path=${entry#*$'\t'} mode=${entry%% *}
+      [[ ($mode == 100644 || $mode == 100755) && /$path/ != *//* && /$path/ != */./* && /$path/ != */../* ]] \
+        || fail "$(printf '%s' "$path" | tr -d '\000-\037\177') (mode $mode) in $1's workflows: not a regular file"
+      mkdir -p "$2/$(dirname -- "$path")"
+      git -C "$co" cat-file blob "${meta##* }" > "$2/$path"
+    done < <(git -C "$co" ls-tree -r -z --full-tree "$1" -- .forgejo/workflows)
+  }
+  git -C "$co" ls-tree -r -z --full-tree "$sha" > "$work/tree"
+  "$plan_python" -I -B "$steps_parser" --check-workflow-tree "$work/tree" \
+    || fail "the candidate has workflow files Forgejo may read that the gate cannot check (above)"
+  mkdir -p "$work/cand"
+  blobs_to "$sha" "$work/cand"
   plan=$work/plan
-  plan_args=(--root "$co" --emit "$plan")
+  plan_args=(--root "$work/cand" --emit "$plan")
   if [[ $base_sha != none ]]; then
     mkdir -p "$work/base"
-    git -C "$co" archive "$base_sha" .forgejo/workflows | tar -x -C "$work/base"
+    blobs_to "$base_sha" "$work/base"
     plan_args+=(--base-root "$work/base")
     [[ ${MERGE_GATE_ACCEPT_REMOVED:-0} == 1 ]] && plan_args+=(--accept-removed)
   fi
@@ -202,6 +240,7 @@ for row in "${rows[@]}"; do
   [[ $action == require ]] || steps=$((steps + 1))
 done
 ran=0 skipped=0 cases_skipped=0
+skip_re='^[[:space:]]*SKIPPED([[:space:]:]|$)' skip_names=50
 for row in "${rows[@]}"; do
   IFS=$'\t' read -r index action label detail <<<"$row"
   case $action in
@@ -227,13 +266,16 @@ sys.exit(main(["docs", "index"]))' "$harness_dir" && make -s --no-print-director
       fi
       [[ $action == maps ]] || ran=$((ran + 1))
       printf 'merge-gate: ok   %2d/%d %s (%ds)\n' "$index" "$steps" "$label" "$((SECONDS - start))"
-      # A test case that skipped itself here (no loopback in the steps unit) says so with a SKIPPED line: counted into
-      # the PASS line and named (first 20 per step, control characters out), so the stamp records what did not run.
-      n=$(grep -ac '^SKIPPED ' "$log" || true)
+      # A test case that skipped itself here (no loopback in the steps unit, a missing tool) says so with a line that
+      # starts with SKIPPED ("SKIPPED name: why", "SKIPPED: why", indented or not): counted into the PASS line and named,
+      # control characters out, the first $skip_names of a step each, then one skipped-more line with the rest's count.
+      # lead-integrate.sh checks that the names and the counts add up to cases_skipped and records them in the stamp.
+      n=$(grep -acE "$skip_re" "$log" || true)
       if (( n > 0 )); then
         cases_skipped=$((cases_skipped + n))
-        grep -a '^SKIPPED ' "$log" | head -n 20 | LC_ALL=C tr -d '\000-\011\013-\037\177' | cut -c1-200 \
-          | sed "s/^/merge-gate: skipped-case $index | /"
+        grep -aE "$skip_re" "$log" | head -n "$skip_names" | LC_ALL=C tr -d '\000-\011\013-\037\177' \
+          | sed 's/^[[:space:]]*//' | cut -c1-200 | sed "s/^/merge-gate: skipped-case $index | /"
+        (( n <= skip_names )) || echo "merge-gate: skipped-more $index $((n - skip_names))"
       fi
       if [[ $action == maps ]] && stale_patch > "$work/maps.patch"; then
         echo "merge-gate: the generated docs are stale; patch for lead-integrate.sh ($detail):"

@@ -53,6 +53,13 @@ as_worker() { sudo -n -u "$WORKER" -H bash -lc "$1"; }
 # itself) to the lead's own file. `configs` reports clones whose config sets an executable option at all.
 lead_git() { git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c protocol.file.allow=always "$@"; }
 # git as the worker, in its own clone (its config can only run programs as the worker); stdout comes back.
+# A refusal keeps git's own words: its last 5 lines, each cut at 300 bytes, without C0 controls and DEL (tr) and
+# without C1 controls in UTF-8 (U+0080 to U+009F, the bytes C2 80 to C2 9F; GNU sed with LC_ALL=C matches bytes, so no
+# locale decides it): the bundle is the worker's data.
+git_said() {
+  [[ -z $1 ]] || LC_ALL=C tr -d '\000-\011\013-\037\177' <<<"$1" | LC_ALL=C sed ':a; s/\xc2[\x80-\x9f]//g; ta' | tail -n 5 \
+    | LC_ALL=C cut -b1-300 | sed 's/^/agent-worker:   git: /' >&2
+}
 worker_git() { sudo -n -u "$WORKER" -H -- git -c core.fsmonitor=false "$@"; }
 EXEC_CONFIG='^(core\.(fsmonitor|hookspath|sshcommand|pager|editor|askpass|gitproxy|alternaterefscommand)|sequence\.editor|diff\.external|diff\..*\.(command|textconv)|merge\..*\.driver|filter\..*|uploadpack\..*|include\..*|includeif\..*|credential\..*|gpg\..*program|protocol\..*|url\..*|remote\..*\.(uploadpack|receivepack|vcs)|alias\..*)$'
 read_regular() {  # read_regular <path>: its content, if it is a regular file (no link followed) of at most 1 MiB
@@ -242,7 +249,8 @@ PY"
     fi
     IFS= read -r header < "$bundle" || true
     [[ $header == "# v2 git bundle" || $header == "# v3 git bundle" ]] || die "what the worker wrote is not a git bundle"
-    lead_git -C "$repo" bundle verify --quiet "$bundle" >/dev/null 2>&1 || die "the worker's bundle does not verify against $repo"
+    err=$(lead_git -C "$repo" bundle verify --quiet "$bundle" 2>&1 >/dev/null) \
+      || { git_said "$err"; die "the worker's bundle does not verify against $repo"; }
     # The objects are checked here, before the lead's repository takes them, whatever the installed git does with
     # transfer.fsckObjects for a bundle (2.39 fetches a malformed object from one, 2.53 refuses it): the bundle is
     # unpacked into a throwaway repository that borrows the lead's objects, and its pack is indexed again strictly.
@@ -250,12 +258,13 @@ PY"
     trap 'rm -f -- "$bundle"; rm -rf -- "$check"' EXIT
     lead_git init --quiet --bare "$check"
     lead_git -C "$repo" rev-parse --path-format=absolute --git-path objects > "$check/objects/info/alternates"
-    lead_git -C "$check" bundle unbundle "$bundle" >/dev/null 2>&1 || die "the worker's bundle does not unpack: refused"
+    err=$(lead_git -C "$check" bundle unbundle "$bundle" 2>&1 >/dev/null) \
+      || { git_said "$err"; die "the worker's bundle does not unpack: refused"; }
     packs=("$check"/objects/pack/*.pack)
     [[ -f ${packs[0]} ]] || die "the worker's bundle holds no pack: refused"
     for pack in "${packs[@]}"; do
-      lead_git -C "$check" index-pack --strict -o "$check/strict.idx" "$pack" >/dev/null 2>&1 \
-        || die "the worker's bundle fails the object check (index-pack --strict): refused"
+      err=$(lead_git -C "$check" index-pack --strict -o "$check/strict.idx" "$pack" 2>&1 >/dev/null) \
+        || { git_said "$err"; die "the worker's bundle fails the object check (index-pack --strict): refused"; }
     done
     lead_git -c transfer.fsckObjects=true -C "$repo" fetch --quiet "$bundle" "+refs/heads/$branch:refs/remotes/worker/$slug" \
       || die "the worker's bundle fails the object check (transfer.fsckObjects): refused"

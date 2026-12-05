@@ -9,11 +9,10 @@ plan, guarded Make targets, the Homepage card.
 
 The playbook's own pre_tasks run on localhost for ci-runner-01 and ci-runner-02 with synthetic secrets, the role's
 own templates render their result and the role's own loop expressions select what it would write, start, stop or
-remove; the clean-up script runs against a fake podman, the preflight against a fake Proxmox API. No credentials,
-no network, nothing is installed."""
+remove; the clean-up script runs against a fake podman, the preflight against a fake Proxmox API, and the anonymous
+visibility read from Forgejo is replaced in the fixture by a task that registers the same shape from a file (the
+production task is checked statically). No credentials, no network, no socket, nothing is installed."""
 import contextlib
-import http.server
-import threading
 import copy
 import importlib.util
 import io
@@ -93,6 +92,32 @@ def static_checks(play, text):
         assert word not in text, f"{word} must never reach a CI runner"
     assert not re.search(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", text), "no registration identity in Git"
     tasks = {task["name"]: task for task in play["pre_tasks"]}
+    # The executed plays replace the visibility read (visibility_seam): the production task itself is held here. It is
+    # the uri module, an anonymous GET of the API for each of the host's registrations, accepting only 200 and 404,
+    # with the certificate checked, no .netrc and no credentials of any kind, registered for the next task.
+    read = tasks[VISIBILITY_TASK]
+    assert set(read) == {"name", "ansible.builtin.uri", "register", "loop", "loop_control", "delegate_to", "become", "when"}, read
+    assert read["ansible.builtin.uri"] == {"url": "{{ ci_runner_forgejo_api }}/{{ item.value.scope }}", "method": "GET",
+                                           "status_code": [200, 404], "validate_certs": True, "use_netrc": False,
+                                           "force_basic_auth": False}, read
+    assert read["register"] == "ci_runner_visibility" and read["loop"] == "{{ ci_runner_host_connections | dict2items }}", read
+    assert read["when"] == "ci_runner_verify_visibility | bool" and read["delegate_to"] == "localhost" and read["become"] is False, read
+    assert play["vars"]["ci_runner_verify_visibility"] is True and play["vars"]["ci_runner_forgejo_api"].startswith("https://"), play["vars"]
+    # Nothing around the read may add to it: the play's keys are exactly these (no play-level module_defaults, which
+    # could give uri a url_password or headers, and no environment), and no task or block of the play sets either.
+    assert set(play) == {"name", "hosts", "become", "gather_facts", "force_handlers", "vars", "pre_tasks", "roles",
+                         "tasks", "handlers"}, sorted(play)
+
+    def keywords(tasks):
+        for task in tasks or []:
+            yield task
+            for nested in ("block", "rescue", "always"):
+                yield from keywords(task.get(nested))
+    for section in ("pre_tasks", "tasks", "handlers"):
+        for task in keywords(play[section]):
+            assert not {"module_defaults", "environment"} & set(task), (section, task.get("name"))
+    names = [task["name"] for task in play["pre_tasks"]]
+    assert names[names.index(VISIBILITY_TASK) + 1] == "Require every registration's `public` to match what Forgejo shows an anonymous client"
     for name, task in tasks.items():
         if "lookup('ansible.builtin.env'" in json.dumps(task) and "REGISTRY_USERNAME" not in name:
             assert task.get("no_log") is True, name
@@ -192,8 +217,17 @@ def fixture(play, directory):
     variables = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
     variables.update(copy.deepcopy(play["vars"]))
     variables["outdir"] = str(directory)
-    variables["ci_runner_forgejo_api"] = FORGEJO.url
-    pre_tasks = copy.deepcopy(play["pre_tasks"])
+    variables["ci_runner_forgejo_api"] = "https://forgejo.invalid/api/v1"
+    FORGEJO.write(Path(directory) / "forgejo-visibility.json",
+                  {c["scope"] for c in variables["ci_runner_connections"].values()})
+    pre_tasks = []
+    for task in copy.deepcopy(play["pre_tasks"]):
+        pre_tasks += visibility_seam(task, directory) if task["name"] == VISIBILITY_TASK else [task]
+    # Which registrations were read: every one of the host's (the production loop, unchanged).
+    pre_tasks.append({"name": "Record the scopes read", "when": "ci_runner_verify_visibility | bool",
+                      "ansible.builtin.copy": {"dest": "{{ outdir }}/{{ inventory_hostname }}-visibility.read",
+                                               "content": "{{ ci_runner_visibility.results | map(attribute='item.value.scope') | list | to_json }}",
+                                               "mode": "0600"}})
     for task in pre_tasks:
         if task["name"] == "Cap the memory of every job container together":
             task["ansible.builtin.copy"].update(dest="{{ outdir }}/{{ inventory_hostname }}-{{ ci_runner_jobs_slice }}")
@@ -249,47 +283,51 @@ def fixture(play, directory):
              "pre_tasks": pre_tasks, "tasks": [write, decide, prune]}]
 
 
-# The merge gate's steps unit denies localhost (TASK-064): the cases that need a local server say so and skip.
-NO_LOOPBACK = os.environ.get("MERGE_GATE_NO_LOOPBACK") == "1"
+VISIBILITY_TASK = "Read each registration's visibility from Forgejo, anonymously"
 
 
 class FakeForgejo:
-    """Anonymous Forgejo API: 200 for what is public, 404 for what is hidden (the private repositories)."""
+    """What Forgejo shows an anonymous client: 200 for what is public, 404 for what is hidden (the private
+    repositories); `status` forces one answer for every scope (the failure path). The fixture writes it to a file and
+    reads it there in place of the production HTTP read (`fixture`), so no test case needs a socket."""
 
     def __init__(self):
         self.public = {"repos/Homelab/homelab-iac", "orgs/doku-automation", "orgs/doku-platform"}
-        self.seen = []
-        self.status = None  # forced answer for every request (the failure path)
-        fake = self
+        self.status = None
 
-        class Handler(http.server.BaseHTTPRequestHandler):
-            def do_GET(self):
-                scope = self.path.removeprefix("/api/v1/")
-                fake.seen.append((scope, self.headers.get("Authorization")))
-                self.send_response(fake.status or (200 if scope in fake.public else 404))
-                self.send_header("Content-Type", "application/json")
-                self.end_headers()
-                self.wfile.write(b"{}")
+    def write(self, path, scopes):
+        path.write_text(json.dumps({s: self.status or (200 if s in self.public else 404) for s in sorted(scopes)}))
 
-            def log_message(self, *_args):
-                pass
 
-        if NO_LOOPBACK:  # nothing listens; the executed plays, which all read it, are skipped (see main)
-            self.server, self.url = None, "http://127.0.0.1:9/api/v1"
-            return
-        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.url = f"http://127.0.0.1:{self.server.server_address[1]}/api/v1"
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+def visibility_seam(task, directory):
+    """The production read (ansible.builtin.uri per registration, registered as ci_runner_visibility) replaced by a
+    task of the same name, loop and condition that registers the same shape, {results: [{item, status}]}, from the
+    file FakeForgejo wrote; a status other than 200 or 404 fails it, as uri's status_code does."""
+    answers = f"(lookup('ansible.builtin.file', '{directory}/forgejo-visibility.json') | from_json)"
+    seam = {key: task[key] for key in ("name", "loop", "loop_control", "when")}
+    seam["ansible.builtin.set_fact"] = {"ci_runner_visibility_answer": {
+        "item": "{{ item }}", "status": "{{ " + answers + "[item.value.scope] | int }}",
+        "url": "{{ ci_runner_forgejo_api }}/{{ item.value.scope }}"}}
+    seam["register"] = task["register"]
+    seam["failed_when"] = "(" + answers + "[item.value.scope] | int) not in " + json.dumps(task["ansible.builtin.uri"]["status_code"])
+    # set_fact registers {ansible_facts: {...}} per item: the next task reads .status, so lift it to the result's top.
+    lift = {"name": "Shape the seam's results as uri registers them", "when": task["when"],
+            "ansible.builtin.set_fact": {task["register"]: "{{ {'results': " + task["register"] + ".results"
+                                         " | map(attribute='ansible_facts.ci_runner_visibility_answer') | list} }}"}}
+    return [seam, lift]
 
 
 FORGEJO = FakeForgejo()
 
 
 def run_play(play, directory, env, hosts="ci-runner-01,ci-runner-02,", extra=()):
+    # TMPDIR stays the caller's: Python 3.14's forkserver opens a Unix socket at $TMPDIR/pymp-*/sock-* (28 bytes more),
+    # and a path below the checkout is longer than a socket path may be in the merge gate (107 bytes; its TMPDIR is
+    # at most 77).
     path = Path(directory) / "play.yml"
     path.write_text(yaml.safe_dump(fixture(play, directory), sort_keys=False))
     return subprocess.run([str(ROOT / ".venv/bin/ansible-playbook"), "-i", hosts, str(path), *extra], cwd=ROOT, text=True,
-                          capture_output=True, env={**env, "ANSIBLE_LOCAL_TEMP": str(directory), "TMPDIR": str(directory),
+                          capture_output=True, env={**env, "ANSIBLE_LOCAL_TEMP": str(directory),
                                                     "ANSIBLE_PYTHON_INTERPRETER": sys.executable})
 
 
@@ -407,10 +445,9 @@ def executed_checks(play):
         filter_missing["vars"]["ci_runner_pool_hosts"] = []
         enabled = ("-e", "ci_runner_publish_enabled=true")
         visibility = "Require every registration's `public` to match what Forgejo shows an anonymous client"
-        # Every registration of both runners was read anonymously: no credential reaches the API.
-        scopes = {scope for scope, _auth in FORGEJO.seen}
+        # Every registration of both runners was read (anonymously: the production task, checked in static_checks).
+        scopes = {s for path in Path(directory).glob("ci-runner-0*-visibility.read") for s in json.loads(path.read_text())}
         assert scopes == {c["scope"] for c in play["vars"]["ci_runner_connections"].values()}, scopes
-        assert all(auth is None for _scope, auth in FORGEJO.seen), "anonymous GET only"
         for label, variant, env, hosts, extra, task in (
             ("missing publication token when publication is on", play,
              {k: v for k, v in secrets.items() if k != "PUBLISH_HOMELAB_IAC_CONNECTION_TOKEN"}, "ci-runner-01,", enabled, environment),
@@ -428,7 +465,7 @@ def executed_checks(play):
             ("a pool host missing from the egress filter's hosts", filter_missing, secrets, "ci-runner-02,", (), placement),
             ("a private repository Forgejo shows publicly", "cem-public", secrets, "ci-runner-01,", (), visibility),
             ("a public organization Forgejo hides (typo or stale scope)", "platform-hidden", secrets, "ci-runner-02,", (), visibility),
-            ("Forgejo answers with an error", "forgejo-error", secrets, "ci-runner-02,", (), "Read each registration's visibility from Forgejo, anonymously"),
+            ("Forgejo answers with an error", "forgejo-error", secrets, "ci-runner-02,", (), VISIBILITY_TASK),
         ):
             if variant == "cem-public":
                 FORGEJO.public.add("repos/Homelab/cem")
@@ -820,10 +857,27 @@ def role_defaults_unchanged():
     assert "item.enabled | default(true) | bool" in tasks and "item.state | default(forgejo_runner_service_state)" in tasks
 
 
+def static_refusals(play, text):
+    """static_checks refuses a play-level or task-level module_defaults or environment (they could add a credential
+    or a proxy to the anonymous visibility read)."""
+    for keyword in ("module_defaults", "environment"):
+        for where in ("play", "task"):
+            bad = copy.deepcopy(play)
+            target = bad if where == "play" else bad["pre_tasks"][0]
+            target[keyword] = {"ansible.builtin.uri": {"url_password": "x"}} if keyword == "module_defaults" else {"NETRC": "/x"}
+            try:
+                static_checks(bad, text)
+            except AssertionError:
+                print(f"PASS: refused, a {where}-level {keyword}")
+                continue
+            raise AssertionError(f"a {where}-level {keyword} passed the static checks")
+
+
 def main():
     text = PLAYBOOK.read_text()
     (play,) = yaml.safe_load(text)
     static_checks(play, text)
+    static_refusals(play, text)
     capacity_formula(play)
     role_defaults_unchanged()
     homepage_card()
@@ -832,10 +886,7 @@ def main():
     make_guards()
     egress_filter(play)
     restart_selection()
-    if NO_LOOPBACK:  # every executed play reads the registrations' visibility from the fake Forgejo over HTTP
-        print("SKIPPED executed_checks: no loopback in the merge gate's steps unit (CI runs it)")
-    else:
-        executed_checks(play)
+    executed_checks(play)
     print("PASS: trusted placement (public registrations on the pool, publication on ci-runner-01 only and off by "
           "default), registrations from the environment only, no infrastructure credential, validation label beside "
           "the old ones, the socket only on the publication process, capacity from size, job limits in one slice, "

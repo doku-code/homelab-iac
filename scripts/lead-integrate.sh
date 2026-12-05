@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# lead-integrate.sh <worker-ref|branch> [--message M] [--no-push] [--accept-gate-change] [--accept-removed-steps]:
+# lead-integrate.sh <worker-ref|branch> [--message M] [--no-push] [--accept-gate-change] [--accept-removed-steps]
+#                   [--accept-scan-exception <fingerprint>]...:
 # the lead's only path from a worker branch to main (TASK-064, docs/guides/engineering-orchestration.md
 # "Integrating a change"). Run it from the lead's main checkout, on main.
 #
@@ -24,15 +25,55 @@
 #     returns a patch, applied only when it modifies generated files or creates exactly the harness's generated
 #     names (all 100644, no rename, deletion or link; git apply's own reading must agree), committed into the merge,
 #     and the candidate is gated again.
+#     A secret-scan false positive is accepted in the same run with --accept-scan-exception <fingerprint> (repeatable;
+#     the refusal prints each finding's fingerprint, file, rule and line, never its value): only when the candidate's
+#     own .gitleaksignore is main's plus exactly those lines, each naming a commit of the candidate. The trusted checks
+#     then use main's list plus those lines (no file of the candidate configures the scanner), and the stamp names them.
 #  6. only on PASS: the stamp .local/merge-gate/<sha>.ok, a fast-forward of main and, unless --no-push,
 #     `git push origin main` (which the installed pre-push hook checks against the stamp).
 # Any failure stops the chain before main moves or anything is pushed.
 set -euo pipefail
+# bash reads a script while it runs it, and this one fast-forwards the checkout it is read from (and a lead may edit
+# it during a two-hour run): everything below is one function, parsed whole before anything runs, called on the last
+# line together with the exit, so no later change to this file reaches the running integration.
+main() {
 
 die() { echo "lead-integrate: $*" >&2; exit 1; }
 # Everything derived from the candidate (names, paths, unit output) passes through this before a terminal or a stamp.
-clean() { LC_ALL=C tr -d '\000-\010\013-\037\177'; }
-ref="" message="" push=1 accept_gate=0 accept_removed=0
+# C0 controls and DEL (tr), and C1 controls in UTF-8 (U+0080 to U+009F: the bytes C2 80 to C2 9F; GNU sed under LC_ALL=C
+# matches bytes, so no locale decides it; -u: unit output passes through line by line).
+# Repeated until nothing changes: C2 C2 9B 9B would otherwise leave C2 9B.
+clean() { LC_ALL=C tr -d '\000-\010\013-\037\177' | LC_ALL=C sed -u ':a; s/\xc2[\x80-\x9f]//g; ta'; }
+# The lead runs it, never root: as root every check of an owner below would hold trivially and sudo would add nothing.
+(( EUID != 0 )) && [[ $(id -u) != 0 ]] || die "refusing to run as root: run it as the lead (it uses sudo -n itself for the units and the run directories)"
+# Every MERGE_GATE_* and LEAD_INTEGRATE_* variable set for this run changes what it checks or where (the gate's PATH
+# and interpreter, the roots searched for strays, the addresses the steps unit may not reach, ...): named in a NOTE
+# and in the stamp (env_override=<name>), never with its value (MERGE_GATE_PUBLIC_IPV4 is the site's address).
+env_overrides=()
+mapfile -t env_overrides < <(compgen -e | LC_ALL=C grep -E '^(MERGE_GATE|LEAD_INTEGRATE)_[A-Za-z0-9_]*$' | LC_ALL=C sort || true)
+[[ ${#env_overrides[@]} == 0 ]] \
+  || echo "lead-integrate: NOTE environment overrides for this run (names only, recorded in the stamp): ${env_overrides[*]}"
+# Git's own environment changes what every git call below sees (GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE, GIT_NAMESPACE,
+# the object directories, GIT_*_PATHSPECS, GIT_CONFIG_GLOBAL/SYSTEM/COUNT, GIT_EXEC_PATH, GIT_EXTERNAL_DIFF,
+# GIT_DIFF_OPTS, GIT_ATTR_SOURCE, ...): a run is refused while any GIT_* variable is set, named, never its value, except
+# these, none of which can change a read that decides something:
+#   GIT_EDITOR, GIT_PAGER: replaced below (GIT_EDITOR=true, GIT_MERGE_AUTOEDIT=no, GIT_PAGER=cat) before any git call;
+#     every merge and amend is --no-edit, and the output the script reads is never a terminal anyway.
+#   GIT_TERMINAL_PROMPT, GIT_ASKPASS: only whether and how git asks the lead for a credential (the fetch and the final
+#     push to origin); the program is the lead's own, and what is fetched is checked by sha.
+#   GIT_CONFIG_NOSYSTEM: drops the system scope for every git call alike; the core.hooksPath and driver checks below read
+#     the same scopes git then uses, and it adds no setting (the offline tests set it).
+# The script's own exports (GIT_CONFIG_COUNT/KEY/VALUE, GIT_LFS_SKIP_SMUDGE, GIT_ATTR_NOSYSTEM, and those three) come
+# after this check.
+git_env_allowed=" GIT_EDITOR GIT_PAGER GIT_TERMINAL_PROMPT GIT_ASKPASS GIT_CONFIG_NOSYSTEM "
+git_env_refused=()
+while IFS= read -r name; do
+  [[ $git_env_allowed == *" $name "* ]] || git_env_refused+=("$name")
+done < <(compgen -e | LC_ALL=C grep -E '^GIT_' | LC_ALL=C sort || true)
+[[ ${#git_env_refused[@]} == 0 ]] \
+  || die "refusing to run with git's environment set: ${git_env_refused[*]} (unset it; allowed:${git_env_allowed% })"
+export GIT_EDITOR=true GIT_MERGE_AUTOEDIT=no GIT_PAGER=cat
+ref="" message="" push=1 accept_gate=0 accept_removed=0 scan_exceptions=()
 while [[ $# -gt 0 ]]; do
   case $1 in
     --message) [[ $# -ge 2 ]] || die "--message needs a value"; message=$2; shift 2 ;;
@@ -40,12 +81,19 @@ while [[ $# -gt 0 ]]; do
     --no-push) push=0; shift ;;
     --accept-gate-change) accept_gate=1; shift ;;
     --accept-removed-steps) accept_removed=1; shift ;;
-    -h|--help) sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --accept-scan-exception) [[ $# -ge 2 ]] || die "--accept-scan-exception needs a fingerprint"; scan_exceptions+=("$2"); shift 2 ;;
+    --accept-scan-exception=*) scan_exceptions+=("${1#--accept-scan-exception=}"); shift ;;
+    -h|--help) sed -n '2,/^set -euo pipefail$/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
     -*) die "unknown option $1" ;;
     *) [[ -z $ref ]] || die "one ref only"; ref=$1; shift ;;
   esac
 done
-[[ -n $ref ]] || die "usage: lead-integrate.sh <worker-ref|branch> [--message M] [--no-push] [--accept-gate-change] [--accept-removed-steps]"
+[[ -n $ref ]] || die "usage: lead-integrate.sh <worker-ref|branch> [--message M] [--no-push] [--accept-gate-change] [--accept-removed-steps] [--accept-scan-exception <fingerprint>]..."
+# A gitleaks fingerprint of a history scan: <commit>:<file>:<rule>:<line>, one line of .gitleaksignore.
+for fp in "${scan_exceptions[@]}"; do
+  [[ $fp =~ ^[0-9a-f]{40}:[^[:cntrl:]]+:[A-Za-z0-9_.-]+:[0-9]+$ ]] \
+    || die "--accept-scan-exception: '$(clean <<<"$fp")' is not a gitleaks fingerprint (<commit>:<file>:<rule>:<line>)"
+done
 
 # Fixed configuration (environment overrides exist for the offline tests and for a relocated install).
 gate_user=${MERGE_GATE_USER:-claude-gate}
@@ -55,7 +103,8 @@ gate_runs=$gate_root/runs
 # The gate account's home in the password database. Tools that ask the database rather than $HOME (Ansible's
 # `echo ~user` for its temporary directory over the local connection) would write there, and it is read-only in the
 # unit: each run's own home directory is mounted over it for that unit.
-gate_home=$(getent passwd "$gate_user" | cut -d: -f6)
+gate_entry=$(getent passwd "$gate_user") || die "the gate account $gate_user has no passwd entry (the role creates it): refusing to gate"
+gate_home=$(cut -d: -f6 <<<"$gate_entry")
 gate_tools=${MERGE_GATE_TOOLS:-/opt/merge-gate-tools}
 gate_path=${MERGE_GATE_PATH:-/usr/bin:/bin}
 gate_python=${MERGE_GATE_PYTHON:-/usr/bin/python3}
@@ -82,14 +131,82 @@ for value in "$gate_root" "$gate_tools" "$gate_path" "$gate_python"; do
   [[ $value =~ ^[A-Za-z0-9/._:-]+$ ]] || die "unexpected characters in '$value' (it becomes a systemd property)"
 done
 [[ -x $gate_python ]] || die "$gate_python missing (the role installs python3-yaml)"
+# PrivatePIDs= (systemd 257 and later): each unit's processes in a PID namespace of their own. The service manager
+# (PID 1), not the systemd-run client on PATH, decides whether it applies: its version is read from the manager, and
+# below 257 or unreadable the run is refused, unless the lead sets MERGE_GATE_ALLOW_NO_PRIVATE_PIDS=1 (then a NOTE
+# and the stamp's private_pids=no say so).
+systemctl_bin=${MERGE_GATE_SYSTEMCTL:-/usr/bin/systemctl}  # an override for the offline tests
+[[ $systemctl_bin =~ ^/[A-Za-z0-9/._-]+$ ]] || die "unexpected characters in '$systemctl_bin'"
+manager_version=$("$systemctl_bin" show -p Version --value 2>/dev/null | sed -n '1s/^\([0-9][0-9]*\).*/\1/p' || true)
+pid_props=() pid_note=""
+if [[ $manager_version =~ ^[0-9]{1,6}$ ]] && (( 10#$manager_version >= 257 )); then pid_props=(-p PrivatePIDs=yes)
+else
+  pid_note="the service manager reports version '${manager_version:-unreadable}': the units run without PrivatePIDs= (systemd 257 or later)"
+  [[ ${MERGE_GATE_ALLOW_NO_PRIVATE_PIDS:-0} == 1 ]] \
+    || die "$pid_note: refusing to gate (MERGE_GATE_ALLOW_NO_PRIVATE_PIDS=1 runs without it, recorded in the stamp)"
+fi
 
 repo=$(git rev-parse --show-toplevel)
 cd "$repo"
+# Drivers off for every git call of this script (exported once: helper functions and the worktree's git inherit it).
+# The worktree merge, the fast-forward and any diff of this script handle the candidate's content as the lead, and a
+# .gitattributes can name any driver that some scope configures (on the workstation /etc/gitconfig configures git-lfs
+# for every repository): each configured filter, textconv, external diff and merge driver, from every scope this
+# repository sees (system, global, local, worktree, includes, the environment), is overridden for these calls:
+# clean, smudge and process empty (git then runs no filter), required false, textconv and command empty (a diff that
+# would need one fails, nothing runs), a merge driver replaced by git's own text merge (git merge-file). The refusal of
+# such attributes in the candidate (below) is the main line; this is the second. GIT_LFS_SKIP_SMUDGE, GIT_ATTR_NOSYSTEM
+# and core.attributesFile=/dev/null are belt and braces: no filter of git-lfs runs once its filter config is empty,
+# and the attributes of /etc/gitattributes or the lead's own attributes file name no driver the candidate chose.
+# core.hooksPath set in any scope (or the environment) would make the push, the one call that runs hooks, use a hooks
+# directory other than .git/hooks, possibly one inside a working tree the candidate's files reach: refused. (The
+# script's own -c core.hooksPath=/dev/null per call is not config and is not seen here.)
+# Both run here and again in the integration worktree before anything is checked out or merged there (a conditional
+# include on the worktree's gitdir loads only for git calls there): a driver first seen there is overridden too, like
+# any other (refusing it would stop runs on a workstation whose includes are legitimate, and the override is the same
+# protection), a core.hooksPath first seen there refuses the run.
+refuse_hooks_path() {  # refuse_hooks_path <git dir option...>
+  local hooks_path
+  hooks_path=$(git "$@" config --get-all core.hooksPath 2>/dev/null | clean | tr '\n' ' ' || true)
+  [[ -z $hooks_path ]] || die "core.hooksPath is set for the lead${1:+ in the integration worktree} (${hooks_path% }): unset it in every scope (git config --show-origin --get-all core.hooksPath) before integrating; the pre-push hook lives in .git/hooks (make install-hooks)"
+}
+declare -A neutralized=()
+neutralize() {  # neutralize <git dir option...>: override every driver that git sees there and is not overridden yet
+  local record key value neutral=() config_count i
+  while IFS= read -r -d '' record; do
+    key=${record%%$'\n'*}
+    [[ -z ${neutralized[$key]:-} ]] || continue
+    case $key in
+      filter.*.clean|filter.*.smudge|filter.*.process|diff.*.textconv|diff.*.command) value="" ;;
+      filter.*.required) value=false ;;
+      merge.*.driver) value="git merge-file %A %O %B" ;;
+      *) continue ;;
+    esac
+    neutralized[$key]=1
+    neutral+=("$key" "$value")
+  done < <(git "$@" config -z --get-regexp '^(filter\..*\.(clean|smudge|process|required)|diff\..*\.(textconv|command)|merge\..*\.driver)$' || true)
+  if [[ -z ${neutralized[core.attributesfile]:-} ]]; then
+    neutralized[core.attributesfile]=1
+    # And how a diff prints, for every diff whose output this script parses (each also pins these on its command
+    # line): no colour (an escape before "diff --git" or "+" hides the line from the parser), no rename or copy
+    # detection (a line copied into a new file would not show as added), the a/ and b/ prefixes.
+    neutral+=(core.attributesFile /dev/null color.ui never color.diff never diff.renames false diff.noprefix false
+              diff.mnemonicPrefix false diff.relative false)
+  fi
+  config_count=${GIT_CONFIG_COUNT:-0}
+  [[ $config_count =~ ^[0-9]{1,4}$ ]] || die "GIT_CONFIG_COUNT='$(clean <<<"$config_count")' is not a count"
+  for ((i = 0; i < ${#neutral[@]}; i += 2)); do
+    export "GIT_CONFIG_KEY_$config_count=${neutral[i]}" "GIT_CONFIG_VALUE_$config_count=${neutral[i + 1]}"
+    config_count=$((config_count + 1))
+  done
+  export GIT_CONFIG_COUNT=$config_count GIT_LFS_SKIP_SMUDGE=1 GIT_ATTR_NOSYSTEM=1
+}
+refuse_hooks_path
+neutralize
 [[ $(git rev-parse --path-format=absolute --git-dir) == "$(git rev-parse --path-format=absolute --git-common-dir)" ]] \
   || die "run it from the main checkout, not from a worktree"
 [[ $(git symbolic-ref -q --short HEAD || true) == main ]] || die "the checkout is not on main"
 git diff --quiet HEAD -- || die "the main checkout has uncommitted changes to tracked files"
-
 stamps=$repo/.local/merge-gate
 mkdir -p "$stamps" "$repo/.local/integrate"
 # One integration at a time: runs are cleaned up between them.
@@ -129,7 +246,7 @@ while IFS=$'\t' read -r when name; do
 done < "$refs_record"
 mv -- "$refs_record.new" "$refs_record"
 
-git fetch -q "$remote" main
+git "${nohooks[@]}" fetch -q "$remote" main
 base=$(git rev-parse "refs/remotes/$remote/main")
 git merge-base --is-ancestor main "$base" || die "local main has commits that $remote/main does not; reconcile first"
 source_sha=$(git rev-parse --verify --quiet "$ref^{commit}") || die "unknown ref '$ref'"
@@ -151,11 +268,48 @@ has_gate() { local f; for f in "${gate_files[@]}"; do git cat-file -e "$1:$f" 2>
 bootstrap=0
 has_gate "$base" || bootstrap=1
 
-# main's trusted files: extracted from the commit, never from a working tree.
+# Files of a commit as their blobs say, for every read that decides something: ls-tree and cat-file blob, which apply
+# no attribute (git archive takes export-ignore, export-subst, ident, eol and working-tree-encoding from the commit's
+# own .gitattributes, so a candidate could hide a workflow from the check or show main's parser other text than the
+# blob Forgejo runs). Regular files only: a link or a submodule is printed and refused by the caller.
+blobs_to() {  # blobs_to <rev> <dir> <path>...
+  local rev=$1 dir=$2 entry meta path mode oid
+  shift 2
+  while IFS= read -r -d '' entry; do
+    meta=${entry%%$'\t'*} path=${entry#*$'\t'}
+    mode=${meta%% *} oid=${meta##* }
+    if [[ $mode != 100644 && $mode != 100755 ]] || [[ /$path/ == *//* || /$path/ == */./* || /$path/ == */../* ]]; then
+      printf '%s (mode %s)\n' "$path" "$mode" | clean >&2
+      return 1
+    fi
+    mkdir -p -- "$dir/$(dirname -- "$path")"
+    git cat-file blob "$oid" > "$dir/$path" || return 1
+    if [[ $mode == 100755 ]]; then chmod +x -- "$dir/$path"; fi
+  done < <(git ls-tree -r -z --full-tree "$rev" -- "$@")
+}
+
+# One file of a commit, the same way: regular_blob <rev> <path> prints the blob of a 100644 or 100755 entry and returns
+# 0, returns 1 when the path is absent, and refuses anything else (a link would yield its target string, a submodule
+# or a tree nothing usable). The refusal exits the run only when called outside a command substitution: callers that
+# capture the output check the entry first (check_regular).
+regular_blob() {
+  local entry oid
+  entry=$(git ls-tree "$1" -- "$2")
+  [[ -n $entry ]] || return 1
+  [[ $entry =~ ^100(644|755)\ blob\ ([0-9a-f]{40,64})$'\t' ]] \
+    || die "refused: $(clean <<<"$2") in $( [[ $1 == "$base" ]] && echo "$remote/main" || echo "the candidate" ) is not a regular file (mode ${entry%% *}); main unchanged, nothing pushed"
+  oid=${BASH_REMATCH[2]}
+  git cat-file blob "$oid"
+}
+check_regular() { regular_blob "$1" "$2" > /dev/null || true; }  # check_regular <rev> <path>: refuses as above
+
+# main's trusted files: from the commit's blobs, never from a working tree.
 mkdir -p "$private/base" "$private/cand"
-git archive "$base" -- "${trusted_paths[@]}" | tar -x -C "$private/base" \
-  || die "$remote/main lacks one of ${trusted_paths[*]}"
-[[ -z $(find "$private/base" -type l -print -quit) ]] || die "$remote/main's trusted files contain a symbolic link"
+for path in "${trusted_paths[@]}"; do
+  git cat-file -e "$base:$path" 2>/dev/null || die "$remote/main lacks $path"
+done
+blobs_to "$base" "$private/base" "${trusted_paths[@]}" \
+  || die "$remote/main's trusted files contain a symbolic link or a submodule (above)"
 # The trusted harness must import under the gate's interpreter (the role's python3 with PyYAML).
 "$gate_python" -I -B - "$private/base/tools/agent-harness" <<'PY' || die "main's harness does not import under $gate_python"
 import importlib, pkgutil, sys
@@ -166,13 +320,56 @@ for module in pkgutil.walk_packages(harness.__path__, "harness."):
 PY
 
 wt=$repo/.local/integrate/$(printf '%s' "$ref" | tr -c 'A-Za-z0-9._-' '-')-$(date +%Y%m%d%H%M%S)
-git worktree add -q --detach "$wt" "$base"
+# Hooks: every git call that checks out or merges (this one's post-checkout, the merge, the amend, the fast-forward's
+# post-merge) runs with core.hooksPath=/dev/null; only the final push runs the installed pre-push hook, which requires
+# the stamp.
+# Added without a checkout: git sees the worktree's own configuration only once it exists, and its first checkout
+# (main's files) already runs with it; checked out after the hooks check and the drivers' override for it.
+git "${nohooks[@]}" worktree add -q --no-checkout --detach "$wt" "$base"
+refuse_hooks_path -C "$wt"
+neutralize -C "$wt"
+git -C "$wt" "${nohooks[@]}" reset -q --hard "$base"
 echo "lead-integrate: worktree $wt from $remote/main $(git rev-parse --short "$base")"
 if ! git -C "$wt" "${nohooks[@]}" merge -q --no-ff --no-edit -m "${message:-merge: $ref}" "$source_sha"; then
   git -C "$wt" status --short >&2 || true
   die "merge conflict: resolve it in $wt (left in place); nothing was committed to main or pushed"
 fi
 merge=$(git -C "$wt" rev-parse HEAD)
+
+# Attributes that select a program (filter, diff, merge), rewrite content on export or checkout (ident, export-subst)
+# or hide a file from an export (export-ignore), and .lfsconfig, which points git-lfs at a server of its own: the
+# repository uses none of them, so a merge result that adds one is refused outright, --accept-gate-change or not (a
+# line already at the same path on main, exactly, stays). Read from the tree, every depth; a .gitattributes that is not
+# a regular file is refused too. Matched on the raw line, never split into tokens (git reads attributes right after a
+# quoted pattern's closing quote, "*"filter=lfs, which a shell split keeps as one word), under LC_ALL=C: a comment is
+# git's (# after spaces, tabs, CRs only; a vertical tab or a Unicode space before it makes it a pattern); the plain
+# unsets (-name or !name, no value) select nothing and are dropped first; anything else that names one of these
+# attributes after the start, a blank, a quote or [attr] is refused, a pattern that only looks like one included (fail
+# closed). Every other change of a .gitattributes is a gate change (below).
+attr_drivers() {  # attr_drivers: the lines of stdin that set, or might set, one of those attributes
+  LC_ALL=C awk '/^[ \t\r]*#/ { next }
+    { rest = $0
+      while (match(rest, /(^|[ \t\r"]|\[attr\])[-!](filter|diff|merge|ident|export-subst|export-ignore)([ \t\r]|$)/))
+        rest = substr(rest, 1, RSTART - 1) " " substr(rest, RSTART + RLENGTH)
+      if (rest ~ /(^|[ \t\r"]|\[attr\])[-!]?(filter|diff|merge|ident|export-subst|export-ignore)(=|[ \t\r]|$)/) print }'
+}
+attr_refusals=()
+while IFS= read -r -d '' entry; do
+  path=${entry#*$'\t'} meta=${entry%%$'\t'*}
+  case /$path in
+    */.lfsconfig) attr_refusals+=("$path: a .lfsconfig (git-lfs's own server and settings)") ;;
+    */.gitattributes)
+      if [[ $meta != "100644 blob "* ]]; then attr_refusals+=("$path: not a regular file (${meta%% *})"); continue; fi
+      while IFS= read -r line || [[ -n $line ]]; do
+        git cat-file blob "$base:$path" 2>/dev/null | grep -qxF -- "$line" && continue
+        attr_refusals+=("$path: $line")
+      done < <(git cat-file blob "$merge:$path" | attr_drivers) ;;
+  esac
+done < <(git ls-tree -r -z --full-tree "$merge")
+if [[ ${#attr_refusals[@]} -gt 0 ]]; then
+  printf '%s\n' "${attr_refusals[@]}" | clean | cut -c1-300 | sed 's/^/  /' >&2
+  die "refused: the candidate adds .lfsconfig or attributes that select a filter, diff or merge driver or rewrite or hide content (ident, export-subst, export-ignore) (above); --accept-gate-change does not waive this; main unchanged, nothing pushed"
+fi
 
 if [[ $bootstrap == 1 ]]; then
   # The only parser is the candidate's: nothing of it is read or run before the lead has reviewed and accepted it.
@@ -182,7 +379,7 @@ if [[ $bootstrap == 1 ]]; then
 else
   parser_rev=$base
 fi
-git show "$parser_rev:scripts/merge-gate-steps.py" > "$private/merge-gate-steps.py" \
+regular_blob "$parser_rev" scripts/merge-gate-steps.py > "$private/merge-gate-steps.py" \
   || die "no merge-gate-steps.py in $parser_rev"
 steps() { "$gate_python" -I -B "$private/merge-gate-steps.py" "$@"; }
 
@@ -193,13 +390,15 @@ steps --check-workflow-tree "$private/tree" 2> >(clean >&2) \
   || die "the candidate has workflow files Forgejo may read that the gate cannot check (above); main unchanged, nothing pushed"
 
 # The candidate's workflows and harness.yaml, as data for main's parser.
-git archive "$merge" -- .forgejo/workflows | tar -x -C "$private/cand" || die "the candidate has no .forgejo/workflows"
-git show "$merge:harness.yaml" > "$private/candidate-harness.yaml" 2>/dev/null || rm -f -- "$private/candidate-harness.yaml"
-[[ -z $(find "$private/cand" -type l -print -quit) ]] || die "the candidate's workflows contain a symbolic link"
+blobs_to "$merge" "$private/cand" .forgejo/workflows || die "the candidate's workflows contain a symbolic link (above)"
+[[ -d $private/cand/.forgejo/workflows ]] || die "the candidate has no .forgejo/workflows"
+regular_blob "$merge" harness.yaml > "$private/candidate-harness.yaml" || rm -f -- "$private/candidate-harness.yaml"
 
 # Does the candidate touch the gate?
-install_hooks_target() { git show "$1:Makefile" 2>/dev/null | sed -n '/^install-hooks:/,/^$/p'; }
-changed=$(git -C "$wt" diff --name-only "$base" HEAD -- "${gate_paths[@]}" | clean | tr '\n' ' ')
+install_hooks_target() { { regular_blob "$1" Makefile || true; } | sed -n '/^install-hooks:/,/^$/p'; }
+check_regular "$base" Makefile
+check_regular "$merge" Makefile
+changed=$(git -C "$wt" diff --no-renames --no-color --name-only "$base" HEAD -- "${gate_paths[@]}" | clean | tr '\n' ' ')
 changed=${changed% }
 [[ $(install_hooks_target "$base") == "$(install_hooks_target "$merge")" ]] \
   || changed+=${changed:+ }"Makefile(install-hooks)"
@@ -217,10 +416,84 @@ if [[ -n $workflow_changes ]]; then
   echo "lead-integrate: !!! the candidate adds workflows or changes their triggers, runners, env or job conditions: $workflow_changes"
   changed+=${changed:+ }$workflow_changes
 fi
+# .gitleaksignore is what CI's own scan reads: on main and in the candidate it is a regular, non-executable file or
+# absent, never a link (whose target string git shows as its text), an executable or a directory. Checked in every run.
+ignore_re=$'^100644 blob [0-9a-f]{40,64}\t\\.gitleaksignore$'
+for rev in "$base" "$merge"; do
+  entry=$(git ls-tree "$rev" -- .gitleaksignore)
+  [[ -z $entry || $entry =~ $ignore_re ]] \
+    || die "refused: .gitleaksignore in $( [[ $rev == "$base" ]] && echo "$remote/main" || echo "the candidate" ) is not a regular file (mode 100644): $(clean <<<"$entry"); main unchanged, nothing pushed"
+done
+# Accepted secret-scan exceptions: the candidate's .gitleaksignore must be main's with exactly the accepted lines
+# added, besides comment lines (no line removed or changed, no mode or type change), each naming a commit of the
+# candidate. The trusted copy for the run is main's text plus the accepted lines, without the candidate's comments. Then that change
+# of .gitleaksignore is the exception, reviewed by fingerprint, and not a gate change; any other change of it still is.
+if [[ ${#scan_exceptions[@]} -gt 0 ]]; then
+  ignore_diff() { git "${nohooks[@]}" -c diff.external= -c core.attributesFile=/dev/null diff --no-ext-diff --no-textconv \
+                    --no-renames --no-color --src-prefix=a/ --dst-prefix=b/ "$@" "$base" "$merge" -- .gitleaksignore; }
+  raw=$(ignore_diff --raw)
+  [[ $raw =~ ^:(100644|000000)\ 100644\ [0-9a-f]+\ [0-9a-f]+\ [AM]$'\t'\.gitleaksignore$ ]] \
+    || die "refused: --accept-scan-exception needs the candidate to change .gitleaksignore as a regular file, content only ($(clean <<<"${raw:-no change}")); main unchanged, nothing pushed"
+  [[ $(ignore_diff --numstat -a) =~ ^[0-9]+$'\t'0$'\t' ]] \
+    || die "refused: --accept-scan-exception: the candidate removes or changes lines of main's .gitleaksignore; main unchanged, nothing pushed"
+  [[ $(git cat-file blob "$merge:.gitleaksignore" | LC_ALL=C tr -d '\000' | wc -c) == $(git cat-file -s "$merge:.gitleaksignore") ]] \
+    || die "refused: --accept-scan-exception: the candidate's .gitleaksignore holds a NUL byte; main unchanged, nothing pushed"
+  git cat-file blob "$base:.gitleaksignore" > "$private/ignore.main" 2>/dev/null || : > "$private/ignore.main"
+  # The added lines, from the hunks only (a line of the file may itself start with "+++").
+  ignore_diff -a -U0 | LC_ALL=C awk '/^@@/ { hunk = 1; next } hunk && /^\+/ { print substr($0, 2) }' > "$private/ignore.added"
+  added_ok=1
+  declare -A accepted_seen=()
+  while IFS= read -r line; do
+    if [[ -z $line ]]; then continue; fi
+    # A comment (gitleaks skips a line that starts with # after trimming; a fingerprint starts with 40 hex digits): at
+    # column 1 only, at most 400 bytes, no control character. A carriage return anywhere refuses the line.
+    if [[ $line == *$'\r'* ]]; then
+      echo "lead-integrate: the candidate's .gitleaksignore adds a line with a carriage return: $(clean <<<"$line" | cut -c1-200)" >&2
+      added_ok=0; continue
+    fi
+    if [[ $line == '#'* ]]; then
+      if (( $(printf '%s' "$line" | LC_ALL=C wc -c) > 400 )) || LC_ALL=C grep -q '[[:cntrl:]]' <<<"$line"; then
+        echo "lead-integrate: the candidate's .gitleaksignore adds a comment longer than 400 bytes or with a control character: $(clean <<<"$line" | cut -c1-200)" >&2
+        added_ok=0
+      fi
+      continue
+    fi
+    is_accepted=0
+    for fp in "${scan_exceptions[@]}"; do [[ $line == "$fp" ]] && { is_accepted=1; accepted_seen[$fp]=1; }; done
+    if [[ $is_accepted == 0 ]]; then
+      echo "lead-integrate: the candidate's .gitleaksignore adds a line that is not an accepted fingerprint: $(clean <<<"$line" | cut -c1-200)" >&2
+      added_ok=0
+    elif grep -qxF -- "$line" "$private/ignore.main"; then
+      echo "lead-integrate: already on main: $(clean <<<"$line")" >&2
+      added_ok=0
+    fi
+  done < "$private/ignore.added"
+  for fp in "${scan_exceptions[@]}"; do
+    [[ -n ${accepted_seen[$fp]:-} ]] || { echo "lead-integrate: the candidate's .gitleaksignore does not add: $(clean <<<"$fp")" >&2; added_ok=0; }
+  done
+  [[ $added_ok == 1 ]] \
+    || die "refused: --accept-scan-exception needs the candidate's own .gitleaksignore to be main's plus exactly the accepted lines (above); main unchanged, nothing pushed"
+  for fp in "${scan_exceptions[@]}"; do
+    git merge-base --is-ancestor "${fp%%:*}" "$merge" 2>/dev/null && ! git merge-base --is-ancestor "${fp%%:*}" "$base" \
+      || die "--accept-scan-exception: ${fp%%:*} is not a commit of the candidate; main unchanged, nothing pushed"
+    echo "lead-integrate: !!! secret-scan exception accepted for this run and recorded in the stamp: $(clean <<<"$fp")"
+  done
+  changed=$(tr ' ' '\n' <<<"$changed" | grep -vx '\.gitleaksignore' | tr '\n' ' ' || true)
+  changed=${changed% }
+fi
+# Files whose added lines contain a word: every file read as text (--text: an attribute such as -diff or binary would
+# otherwise print "Binary files differ"), and a "+++ " line counts as a file header only before the file's first hunk
+# (an added line "++ x" shows as "+++ x" inside one).
+added_in() {  # added_in <word>
+  git -C "$wt" "${nohooks[@]}" -c diff.external= diff --no-ext-diff --no-textconv --text --no-color --no-renames \
+      --src-prefix=a/ --dst-prefix=b/ -U0 "$base" HEAD \
+    | LC_ALL=C awk -v word="$1" '/^diff --git / { header = 1; next }
+                                 header && /^\+\+\+ / { file = substr($0, 5); sub(/^b\//, "", file); next }
+                                 /^@@/ { header = 0; next }
+                                 !header && /^\+/ && index($0, word) && !seen[file]++ { print file }' | clean | tr '\n' ' '
+}
 # An inline `gitleaks:allow` the candidate adds silences CI's secret scan for that line from then on.
-gitleaks_allow=$(git -C "$wt" "${nohooks[@]}" -c diff.external= diff --no-ext-diff --no-textconv -U0 "$base" HEAD \
-  | LC_ALL=C awk '/^\+\+\+ / { file = substr($0, 5); sub(/^b\//, "", file); next }
-                  /^\+/ && index($0, "gitleaks:allow") && !seen[file]++ { print file }' | clean | tr '\n' ' ')
+gitleaks_allow=$(added_in gitleaks:allow)
 gitleaks_allow=${gitleaks_allow% }
 if [[ -n $gitleaks_allow ]]; then
   echo "lead-integrate: !!! the candidate adds gitleaks:allow in: $gitleaks_allow"
@@ -228,13 +501,28 @@ if [[ -n $gitleaks_allow ]]; then
 fi
 # MERGE_GATE_NO_LOOPBACK makes test cases skip themselves: a candidate that names it anywhere new could make CI skip
 # them after the merge (a job-level env:, say). Only the gate sets it.
-no_loopback=$(git -C "$wt" "${nohooks[@]}" -c diff.external= diff --no-ext-diff --no-textconv -U0 "$base" HEAD \
-  | LC_ALL=C awk '/^\+\+\+ / { file = substr($0, 5); sub(/^b\//, "", file); next }
-                  /^\+/ && index($0, "MERGE_GATE_NO_LOOPBACK") && !seen[file]++ { print file }' | clean | tr '\n' ' ')
+no_loopback=$(added_in MERGE_GATE_NO_LOOPBACK)
 no_loopback=${no_loopback% }
 if [[ -n $no_loopback ]]; then
   echo "lead-integrate: !!! the candidate adds MERGE_GATE_NO_LOOPBACK in: $no_loopback"
   changed+=${changed:+ }"MERGE_GATE_NO_LOOPBACK($no_loopback)"
+fi
+# Every change of a .gitattributes (added, changed, removed, any depth) is a gate change: attributes change what git
+# does with the files on every later checkout and diff. Its changed lines are shown, cleaned.
+# The names from an unfiltered list, kept here (a pathspec's magic is not parsed under GIT_LITERAL_PATHSPECS, refused
+# above anyway); each then shown through a literal pathspec.
+attributes=() attribute_specs=()
+while IFS= read -r -d '' path; do
+  [[ $path == .gitattributes || $path == */.gitattributes ]] || continue
+  attributes+=("$path") attribute_specs+=(":(literal)$path")
+done < <(git -C "$wt" diff --no-renames --no-color --name-only -z "$base" HEAD)
+if [[ ${#attributes[@]} -gt 0 ]]; then
+  echo "lead-integrate: !!! the candidate changes .gitattributes:"
+  git -C "$wt" "${nohooks[@]}" -c diff.external= diff --no-ext-diff --no-textconv --text --no-renames --no-color \
+      --src-prefix=a/ --dst-prefix=b/ -U0 "$base" HEAD -- "${attribute_specs[@]}" \
+    | LC_ALL=C awk '/^diff --git / { header = 1; next } /^@@/ { header = 0; next } !header && /^[-+]/' \
+    | clean | cut -c1-300 | sed 's/^/  /'
+  changed+=${changed:+ }".gitattributes($(printf '%s ' "${attributes[@]}" | clean | sed 's/ $//'))"
 fi
 if [[ -n $changed ]]; then
   echo "lead-integrate: THE GATE ITSELF CHANGED in this candidate: $changed"
@@ -255,7 +543,7 @@ plan_notes=$(grep -aE '^merge-gate-steps: !!! (CHANGED|MOVED|REMOVED|ADDED) RUN 
 # The units' network, from the same trusted parser. The checks unit takes the inaccessible paths from --gate-network;
 # the steps unit takes everything from --unit-network (in copy_gate): the denied ranges with this host's global IPv6
 # addresses and the site's public IPv4, the allowed homelab hosts resolved now, and its own resolv.conf and hosts.
-declare -A net=()
+declare -gA net=()
 while read -r key value; do
   [[ $key =~ ^(deny|resolvers|hosts|families|inaccessible)$ && $value =~ ^[A-Za-z0-9.:/_\ -]+$ ]] \
     || die "unexpected network configuration line from the parser: $(clean <<<"$key $value")"
@@ -272,11 +560,17 @@ copy_gate() {  # copy_gate <commit>: gate_dir= a lead-owned, read-only (2550/044
   copies+=("$gate_dir")
   for f in "${gate_files[@]}"; do
     name=$(basename "$f")
-    git show "$1:$f" > "$private/$name"
+    regular_blob "$1" "$f" > "$private/$name" || die "no $f in $1"
     install -m 0640 -T "$private/$name" "$gate_dir/$name"
   done
   cp -R --no-dereference --no-preserve=all -- "$private/base/tools/agent-harness" "$gate_dir/agent-harness"
-  if git show "$base:.gitleaksignore" > "$private/gitleaksignore" 2>/dev/null; then
+  git cat-file blob "$base:.gitleaksignore" > "$private/gitleaksignore" 2>/dev/null || rm -f -- "$private/gitleaksignore"
+  # The accepted exceptions, for this run only: appended to the trusted copy of main's list (checked above).
+  if [[ ${#scan_exceptions[@]} -gt 0 ]]; then
+    [[ ! -s $private/gitleaksignore || -z $(tail -c1 "$private/gitleaksignore") ]] || echo >> "$private/gitleaksignore"
+    printf '%s\n' "${scan_exceptions[@]}" >> "$private/gitleaksignore"
+  fi
+  if [[ -f $private/gitleaksignore ]]; then
     install -m 0640 -T "$private/gitleaksignore" "$gate_dir/gitleaksignore"
   fi
   steps "${plan_args[@]}" --emit "$gate_dir/plan" > /dev/null 2>&1 || die "main's parser cannot write the plan"
@@ -372,7 +666,7 @@ run_unit() {  # run_unit <mode> <label> <code-dir>: unit_rc, unit_out (this run'
     local prop
     while IFS= read -r prop; do
       [[ $prop =~ ^(InaccessiblePaths|IPAddressDeny|IPAddressAllow|RestrictAddressFamilies|BindReadOnlyPaths|Environment)=[A-Za-z0-9.:/_=\ -]+$ ]] \
-        || die "unexpected steps-unit property from the parser: $(clean <<<"$prop")"
+        || die "unexpected steps-unit property from the parser: ${prop%%[^A-Za-z]*} (only the leading letters of the line; its value is not shown: the address properties hold this host's and the site's addresses; $dir/net/props)"
       net_props+=(-p "$prop")
     done < "$dir/net/props"
     [[ " ${net_props[*]} " == *" IPAddressDeny="* && " ${net_props[*]} " == *" BindReadOnlyPaths=$dir/net/hosts:/etc/hosts "* ]] \
@@ -411,7 +705,7 @@ run_unit() {  # run_unit <mode> <label> <code-dir>: unit_rc, unit_out (this run'
   gate_argv=(systemd-run --wait --pipe --collect --quiet --expand-environment=no --unit="$unit"
     -p User="$gate_user" -p Group="$gate_group"
     -p PrivateTmp=yes -p PrivateDevices=yes -p NoNewPrivileges=yes "${setid_props[@]}" -p RemoveIPC=yes
-    -p ProtectSystem=strict -p ProtectHome=yes -p ProtectProc=invisible -p ProcSubset=pid
+    -p ProtectSystem=strict -p ProtectHome=yes -p ProtectProc=invisible -p ProcSubset=pid "${pid_props[@]}"
     "${net_props[@]}" -p ReadWritePaths="$run" "${home_props[@]}"
     -p KillMode=control-group -p RuntimeMaxSec="$runtime_max" -p MemoryMax="$memory_max" -p TasksMax="$tasks_max"
     -p UMask=0077 -p WorkingDirectory="$run"
@@ -422,8 +716,22 @@ run_unit() {  # run_unit <mode> <label> <code-dir>: unit_rc, unit_out (this run'
     -p Environment=MERGE_GATE_GITLEAKSIGNORE="$( [[ -f $dir/gitleaksignore ]] && echo "$dir/gitleaksignore" )"
     -p Environment=MERGE_GATE_BASE="$base" -p Environment=MERGE_GATE_TAIL=200
     /bin/bash --noprofile --norc "$dir/merge-gate.sh" "$gate_root/candidates.git" "$sha")
+  [[ -z $pid_note ]] || echo "lead-integrate: NOTE $pid_note" | tee -a "$log"
+  # Shown and logged as run, except the addresses that are this host's and the site's (its global IPv6 addresses and the
+  # public IPv4, from MERGE_GATE_PUBLIC_IPV4 or learned by DNS): counted, never printed.
+  local shown_argv=() arg a kept extra
+  for arg in "${gate_argv[@]}"; do
+    if [[ $arg == IPAddressDeny=* ]]; then
+      kept="" extra=0
+      for a in ${arg#IPAddressDeny=}; do
+        if [[ " ${net[deny]} " == *" $a "* ]]; then kept+=${kept:+ }$a; else extra=$((extra + 1)); fi
+      done
+      arg="IPAddressDeny=$kept (+$extra of this host and the site, not shown)"
+    fi
+    shown_argv+=("$arg")
+  done
   { echo "lead-integrate: running the $label gate ($mode) from $dir as $gate_user in unit $unit"
-    printf 'lead-integrate: sudo -n'; printf ' %q' "${gate_argv[@]}"; echo; } | tee -a "$log"
+    printf 'lead-integrate: sudo -n'; printf ' %q' "${shown_argv[@]}"; echo; } | tee -a "$log"
   current_unit=$unit
   set +e
   # Control characters out, long lines folded, and nothing kept past output_max (a marker says so; a cut PASS line
@@ -440,9 +748,28 @@ run_unit() {  # run_unit <mode> <label> <code-dir>: unit_rc, unit_out (this run'
   current_run=""
   gate_idle
 }
+only_result() {  # only_result <result word> <what>: exactly one "merge-gate: <word> " line, and no gate line after it
+  # A step runs as the same account as the gate's bash and can write to the unit's output (/proc/<pid>/fd/1), also
+  # after the real result line, from a process left in the background: lines are told apart only by their prefix. The
+  # exit code alone decides pass or fail; a forged second result, or a gate line after the result, refuses the run.
+  local n after
+  n=$(grep -ac "^merge-gate: $1 " "$unit_out" || true)
+  [[ $n == 0 ]] && return 0  # none: the caller's own check refuses it, with its own message
+  [[ $n == 1 ]] || die "the $2 printed $n '$1' lines ($log): its output is forged or garbled; main unchanged, nothing pushed"
+  after=$(LC_ALL=C awk -v p="merge-gate: $1 " 'seen && /^merge-gate: / { c++ } index($0, p) == 1 { seen = 1 } END { print c + 0 }' "$unit_out")
+  [[ $after == 0 ]] || die "the $2 printed $after gate line(s) after its '$1' line ($log): its output is forged; main unchanged, nothing pushed"
+}
 check_checks() {  # the trusted checks' result line for this sha and tree
   local line
-  [[ $unit_rc == 0 ]] || die "the trusted checks failed (exit $unit_rc, log $log); main unchanged, nothing pushed; worktree kept: $wt"
+  if [[ $unit_rc != 0 ]]; then
+    if grep -aq '^merge-gate: finding ' "$unit_out"; then
+      echo "lead-integrate: the secret scan's findings (fingerprint, file, rule, line; never the value):" >&2
+      grep -a '^merge-gate: finding ' "$unit_out" | sed 's/^merge-gate: finding /  /' >&2
+      echo "lead-integrate: a false positive: add its fingerprint line to the candidate's .gitleaksignore (in a later commit than the finding) and re-run with --accept-scan-exception <fingerprint> (the fingerprint is printed as a JSON string: give it without the quotes)" >&2
+    fi
+    die "the trusted checks failed (exit $unit_rc, log $log); main unchanged, nothing pushed; worktree kept: $wt"
+  fi
+  only_result CHECKS-PASS "trusted checks"
   line=$(grep -a '^merge-gate: CHECKS-PASS ' "$unit_out" | tail -n 1 || true)
   [[ $line == *" sha=$sha "* && $line == *" tree=$tree "* && $line == *" secret-scan=clean "* ]] \
     || die "the trusted checks exited 0 without a CHECKS-PASS line naming $sha / $tree ($log); main unchanged, nothing pushed"
@@ -452,6 +779,7 @@ check_checks() {  # the trusted checks' result line for this sha and tree
 }
 check_pass() {  # check_pass <label>: gate_summary= the PASS line of the last steps unit for this sha, tree and base
   local line
+  only_result PASS "$1 gate"
   line=$(grep -a '^merge-gate: PASS ' "$unit_out" | tail -n 1 || true)
   [[ $line == *" sha=$sha "* && $line == *" tree=$tree "* && $line == *" base=$base "* && $line == *" plan=lead" ]] \
     || die "the $1 gate exited 0 without a PASS line naming $sha / $tree / base $base / plan=lead ($log); main unchanged, nothing pushed"
@@ -459,8 +787,27 @@ check_pass() {  # check_pass <label>: gate_summary= the PASS line of the last st
     || die "the $1 gate did not verify its tools ($log); main unchanged, nothing pushed"
   gate_summary=$line
 }
+collect_skipped() {  # collect_skipped <stamp key>: the test cases that skipped themselves in the last steps unit, named
+  # in the stamp under <stamp key> and counted: the names plus the skipped-more counts must add up to cases_skipped.
+  local key=$1 names more=0 n counted
+  # Numbers as merge-gate.sh prints them: a step index and a count from 1, no leading zero (010 would be octal to
+  # bash), at most nine digits; a skipped-more line of any other shape refuses the run.
+  names=$(grep -aE '^merge-gate: skipped-case [1-9][0-9]{0,8} \| ' "$unit_out" | sed "s/^merge-gate: skipped-case /$key=/" | clean || true)
+  ! grep -a '^merge-gate: skipped-more' "$unit_out" | grep -qavE '^merge-gate: skipped-more [1-9][0-9]{0,8} [1-9][0-9]{0,8}$' \
+    || die "the $key run printed a malformed skipped-more line ($log); main unchanged, nothing pushed"
+  while read -r n; do more=$((more + 10#$n)); done < <(grep -aE '^merge-gate: skipped-more [1-9][0-9]{0,8} [1-9][0-9]{0,8}$' "$unit_out" | cut -d' ' -f4)
+  counted=$(sed -nE 's/.* cases_skipped=(0|[1-9][0-9]{0,8}) .*/\1/p' <<<"$gate_summary")
+  [[ -n $counted ]] || die "the PASS line of the $key run has no cases_skipped= ($log); main unchanged, nothing pushed"
+  n=$(( $(grep -c . <<<"$names" || true) + more ))
+  [[ $n == "$counted" ]] \
+    || die "the gate counted $counted skipped test cases but named $n ($log): the record would not say what did not run; main unchanged, nothing pushed"
+  [[ -z $names ]] || skipped_cases+=$names$'\n'
+  (( more == 0 )) || skipped_cases+="$key=and $more more (in the gate's output, $log)"$'\n'
+  skipped_total=$((skipped_total + counted))
+}
 apply_maps_patch() {  # the gate's generated-docs patch, only onto generated files, as plain 100644 text
   local patch=$stamps/$sha.maps.patch p mode touched=() applied=() line
+  only_result MAPS-STALE "gate"
   grep -a '^merge-gate: maps-patch | ' "$unit_out" | sed 's/^merge-gate: maps-patch | //' > "$patch" || true
   grep -aq "^merge-gate: MAPS-STALE sha=$sha tree=$tree" "$unit_out" && [[ -s $patch ]] \
     || die "the gate reported stale generated docs without a usable patch ($patch)"
@@ -493,7 +840,7 @@ apply_maps_patch() {  # the gate's generated-docs patch, only onto generated fil
 }
 
 log=$stamps/integrate.$(date +%Y%m%d%H%M%S).log
-summary="" summary_candidate="" checks_summary="" maps_stat="" skipped_cases=""
+summary="" summary_candidate="" checks_summary="" maps_stat="" skipped_cases="" skipped_total=0
 for attempt in 1 2; do
   sha=$(git -C "$wt" rev-parse HEAD)
   tree=$(git -C "$wt" rev-parse 'HEAD^{tree}')
@@ -508,16 +855,14 @@ for attempt in 1 2; do
   run_unit steps main "$trusted_dir"
   if [[ $unit_rc == 3 ]]; then stale=1
   elif [[ $unit_rc != 0 ]]; then die "the main merge gate failed (exit $unit_rc, log $log); main unchanged, nothing pushed; worktree kept: $wt"
-  else check_pass main; summary=$gate_summary
-    skipped_cases=$(grep -a '^merge-gate: skipped-case ' "$unit_out" | sed 's/^merge-gate: skipped-case /skipped_case=/' | clean || true)
-    [[ -z $skipped_cases ]] || skipped_cases+=$'\n'
+  else check_pass main; summary=$gate_summary; skipped_cases="" skipped_total=0; collect_skipped skipped_case
   fi
   if [[ $stale == 0 && -n $changed && $bootstrap == 0 ]]; then
     has_gate "$sha" || die "the candidate removes the merge gate; main unchanged, nothing pushed"
     copy_gate "$sha"; run_unit steps candidate "$gate_dir"
     [[ $unit_rc == 3 ]] && stale=1
     [[ $unit_rc == 0 || $unit_rc == 3 ]] || die "the candidate merge gate failed (exit $unit_rc, log $log); main unchanged, nothing pushed; worktree kept: $wt"
-    if [[ $unit_rc == 0 ]]; then check_pass candidate; summary_candidate=$gate_summary; fi
+    if [[ $unit_rc == 0 ]]; then check_pass candidate; summary_candidate=$gate_summary; collect_skipped skipped_case_candidate; fi
   fi
   [[ $stale == 1 ]] || break
   [[ $attempt == 1 ]] || die "the generated docs are still stale after applying the gate's patch; worktree kept: $wt"
@@ -527,6 +872,11 @@ cp -- "$log" "$stamps/$sha.log"
 if [[ -n $plan_notes ]]; then
   echo "lead-integrate: !!! this candidate changes main's CI steps (the gate ran the candidate's version):"
   sed 's/^/  !!! /' <<<"$plan_notes"
+fi
+
+if [[ -n $skipped_cases ]]; then
+  echo "lead-integrate: $skipped_total test case(s) skipped themselves in the gate and did not run there (CI runs them; recorded in the stamp):"
+  sed 's/^/  /' <<<"${skipped_cases%$'\n'}"
 fi
 
 stamp=$stamps/$sha.ok
@@ -540,9 +890,12 @@ stamp=$stamps/$sha.ok
                                   s/^REMOVED RUN STEP \(main runs it, the candidate does not\): /removed_step=/;
                                   s/^ADDED RUN STEP \(the candidate runs it, main does not\): /added_step=/' <<<"$plan_notes"
   [[ -z $gitleaks_allow ]] || printf 'gitleaks_allow=%s\n' "$gitleaks_allow"
+  [[ ${#scan_exceptions[@]} == 0 ]] || printf 'scan_exception=%s\n' "${scan_exceptions[@]}" | clean
   [[ -z $no_loopback ]] || printf 'no_loopback_env=%s\n' "$no_loopback"
   printf '%s' "$skipped_cases"
   printf 'network_limit=%s\n' "$edge_limit"
+  [[ -z $pid_note ]] || printf 'private_pids=no (%s)\n' "$pid_note"
+  [[ ${#env_overrides[@]} == 0 ]] || printf 'env_override=%s\n' "${env_overrides[@]}"
   printf '%s' "$maps_stat"
   [[ $bootstrap == 0 ]] || printf 'gate=bootstrap (candidate gate; %s/main had none)\n' "$remote"
   [[ $gate_tools != none ]] || printf 'tools=unverified (MERGE_GATE_TOOLS=none)\n'
@@ -550,7 +903,7 @@ stamp=$stamps/$sha.ok
 mv -- "$stamp.tmp" "$stamp"
 echo "lead-integrate: stamp $stamp"
 
-git merge -q --ff-only "$sha"
+git "${nohooks[@]}" merge -q --ff-only "$sha"
 echo "lead-integrate: main fast-forwarded to $(git rev-parse --short HEAD)"
 git worktree remove --force "$wt"
 cgit update-ref -d "refs/heads/gate/$sha" || true
@@ -560,3 +913,6 @@ if [[ $push == 1 ]]; then
 else
   echo "lead-integrate: --no-push: main is at $sha locally; 'git push $remote main' when ready (the stamp covers it)"
 fi
+
+}
+main "$@"; exit $?
