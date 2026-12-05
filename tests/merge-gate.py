@@ -2392,6 +2392,41 @@ jobs:
 EXPORT_TEXT = "$Id$ $Format:%H$"
 
 
+def check_integration_worktree_config(tmp: Path):
+    """Configuration that loads only in the integration worktree (an includeIf on its gitdir) is seen before anything
+    is checked out or merged there: its drivers are overridden too (none runs on the checkout of main, the content
+    merge or the fast-forward), and a core.hooksPath from it refuses the run."""
+    env, origin, lead = setup_integration(tmp, fake_gate_files("main") | {
+        ".gitattributes": "* filter=mark3 diff=mark3 merge=mark3\n", "merge.txt": "a\nb\nc\nd\ne\n"})
+    worker_branch(lead, env, "task/wt-drivers", {"merge.txt": "a\nb\nc\nd\nE\n"})
+    worker_branch(lead, env, "task/wt-hooks", {"other.txt": "x\n"})
+    other = tmp / "other"
+    git(tmp, env, "clone", "-q", str(origin), str(other))
+    write_files(other, {"merge.txt": "A\nb\nc\nd\ne\n"})
+    commit_all(other, env, "toy: main moves on")
+    git(other, env, "push", "-q", "origin", "main")
+    git(lead, env, "fetch", "-q", "origin")
+    git(lead, env, "merge", "-q", "--ff-only", "origin/main")
+    include = tmp / "worktree.inc"
+    for key, kind in (("filter.mark3.clean", "clean"), ("filter.mark3.smudge", "smudge"), ("diff.mark3.textconv", "textconv"),
+                      ("diff.mark3.command", "extdiff"), ("merge.mark3.driver", "merge")):
+        git(lead, env, "config", "--file", str(include), key, f"touch {tmp}/marker.{kind}; cat")
+    git(lead, env, "config", "--file", str(include), "filter.mark3.process", f"touch {tmp}/marker.process; false")
+    git(lead, env, "config", "--file", str(include), "filter.mark3.required", "true")
+    git(lead, env, "config", f"includeIf.gitdir:{lead}/.git/worktrees/.path", str(include))
+    # Not seen in the main checkout, only in a worktree.
+    assert run(["git", "config", "--get", "filter.mark3.process"], lead, env, check=False).returncode == 1
+    rc, out = integrate(lead, env, "task/wt-drivers")
+    assert rc == 0 and not list(tmp.glob("marker.*")), (out, [p.name for p in tmp.glob("marker.*")])
+    assert git(lead, env, "show", "origin/main:merge.txt") == "A\nb\nc\nd\nE"
+    git(lead, env, "config", "--file", str(include), "core.hooksPath", str(tmp / "hooks"))
+    start = git(lead, env, "--git-dir", str(origin), "rev-parse", "main")
+    rc, out = integrate(lead, env, "task/wt-hooks")
+    assert rc != 0 and f"core.hooksPath is set for the lead in the integration worktree ({tmp / 'hooks'})" in out, out
+    assert git(lead, env, "--git-dir", str(origin), "rev-parse", "main") == start
+    assert not list(tmp.glob("marker.*")), [p.name for p in tmp.glob("marker.*")]
+
+
 def check_integration_attribute_reads(tmp: Path):
     """lead-integrate.sh reads candidate content as its blobs say, never through git archive: an export-ignored
     workflow the candidate adds is still an added workflow (a gate change), and a workflow under export-subst and ident
@@ -2674,7 +2709,7 @@ def main():
     drop_root()
     check_real_workflows()
     check_role()
-    for check in (check_parser, check_tools, check_gate, check_integration, check_integration_bootstrap, check_integration_self_rewrite, check_integration_gate_account, check_integration_drivers, check_integration_attribute_reads, check_gate_attribute_reads, check_integration_binary_tripwires,
+    for check in (check_parser, check_tools, check_gate, check_integration, check_integration_bootstrap, check_integration_self_rewrite, check_integration_gate_account, check_integration_drivers, check_integration_attribute_reads, check_gate_attribute_reads, check_integration_binary_tripwires, check_integration_worktree_config,
                   check_weakened_gate, check_tool_verification, check_hook):
         with tempfile.TemporaryDirectory(prefix="merge-gate-test.") as tmp:
             check(Path(tmp))

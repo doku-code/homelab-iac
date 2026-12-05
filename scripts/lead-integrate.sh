@@ -133,25 +133,41 @@ cd "$repo"
 # core.hooksPath set in any scope (or the environment) would make the push, the one call that runs hooks, use a hooks
 # directory other than .git/hooks, possibly one inside a working tree the candidate's files reach: refused. (The
 # script's own -c core.hooksPath=/dev/null per call is not config and is not seen here.)
-hooks_path=$(git config --get-all core.hooksPath 2>/dev/null | clean | tr '\n' ' ' || true)
-[[ -z $hooks_path ]] || die "core.hooksPath is set for the lead (${hooks_path% }): unset it in every scope (git config --show-origin --get-all core.hooksPath) before integrating; the pre-push hook lives in .git/hooks (make install-hooks)"
-neutral=()
-while IFS= read -r -d '' record; do
-  key=${record%%$'\n'*}
-  case $key in
-    filter.*.clean|filter.*.smudge|filter.*.process|diff.*.textconv|diff.*.command) neutral+=("$key" "") ;;
-    filter.*.required) neutral+=("$key" false) ;;
-    merge.*.driver) neutral+=("$key" "git merge-file %A %O %B") ;;
-  esac
-done < <(git config -z --get-regexp '^(filter\..*\.(clean|smudge|process|required)|diff\..*\.(textconv|command)|merge\..*\.driver)$' || true)
-neutral+=(core.attributesFile /dev/null)
-config_count=${GIT_CONFIG_COUNT:-0}
-[[ $config_count =~ ^[0-9]{1,4}$ ]] || die "GIT_CONFIG_COUNT='$(clean <<<"$config_count")' is not a count"
-for ((i = 0; i < ${#neutral[@]}; i += 2)); do
-  export "GIT_CONFIG_KEY_$config_count=${neutral[i]}" "GIT_CONFIG_VALUE_$config_count=${neutral[i + 1]}"
-  config_count=$((config_count + 1))
-done
-export GIT_CONFIG_COUNT=$config_count GIT_LFS_SKIP_SMUDGE=1 GIT_ATTR_NOSYSTEM=1
+# Both run here and again in the integration worktree before anything is checked out or merged there (a conditional
+# include on the worktree's gitdir loads only for git calls there): a driver first seen there is overridden too, like
+# any other (refusing it would stop runs on a workstation whose includes are legitimate, and the override is the same
+# protection), a core.hooksPath first seen there refuses the run.
+refuse_hooks_path() {  # refuse_hooks_path <git dir option...>
+  local hooks_path
+  hooks_path=$(git "$@" config --get-all core.hooksPath 2>/dev/null | clean | tr '\n' ' ' || true)
+  [[ -z $hooks_path ]] || die "core.hooksPath is set for the lead${1:+ in the integration worktree} (${hooks_path% }): unset it in every scope (git config --show-origin --get-all core.hooksPath) before integrating; the pre-push hook lives in .git/hooks (make install-hooks)"
+}
+declare -A neutralized=()
+neutralize() {  # neutralize <git dir option...>: override every driver that git sees there and is not overridden yet
+  local record key value neutral=() config_count i
+  while IFS= read -r -d '' record; do
+    key=${record%%$'\n'*}
+    [[ -z ${neutralized[$key]:-} ]] || continue
+    case $key in
+      filter.*.clean|filter.*.smudge|filter.*.process|diff.*.textconv|diff.*.command) value="" ;;
+      filter.*.required) value=false ;;
+      merge.*.driver) value="git merge-file %A %O %B" ;;
+      *) continue ;;
+    esac
+    neutralized[$key]=1
+    neutral+=("$key" "$value")
+  done < <(git "$@" config -z --get-regexp '^(filter\..*\.(clean|smudge|process|required)|diff\..*\.(textconv|command)|merge\..*\.driver)$' || true)
+  if [[ -z ${neutralized[core.attributesfile]:-} ]]; then neutralized[core.attributesfile]=1; neutral+=(core.attributesFile /dev/null); fi
+  config_count=${GIT_CONFIG_COUNT:-0}
+  [[ $config_count =~ ^[0-9]{1,4}$ ]] || die "GIT_CONFIG_COUNT='$(clean <<<"$config_count")' is not a count"
+  for ((i = 0; i < ${#neutral[@]}; i += 2)); do
+    export "GIT_CONFIG_KEY_$config_count=${neutral[i]}" "GIT_CONFIG_VALUE_$config_count=${neutral[i + 1]}"
+    config_count=$((config_count + 1))
+  done
+  export GIT_CONFIG_COUNT=$config_count GIT_LFS_SKIP_SMUDGE=1 GIT_ATTR_NOSYSTEM=1
+}
+refuse_hooks_path
+neutralize
 [[ $(git rev-parse --path-format=absolute --git-dir) == "$(git rev-parse --path-format=absolute --git-common-dir)" ]] \
   || die "run it from the main checkout, not from a worktree"
 [[ $(git symbolic-ref -q --short HEAD || true) == main ]] || die "the checkout is not on main"
@@ -257,7 +273,12 @@ wt=$repo/.local/integrate/$(printf '%s' "$ref" | tr -c 'A-Za-z0-9._-' '-')-$(dat
 # Hooks: every git call that checks out or merges (this one's post-checkout, the merge, the amend, the fast-forward's
 # post-merge) runs with core.hooksPath=/dev/null; only the final push runs the installed pre-push hook, which requires
 # the stamp.
-git "${nohooks[@]}" worktree add -q --detach "$wt" "$base"
+# Added without a checkout: git sees the worktree's own configuration only once it exists, and its first checkout
+# (main's files) already runs with it; checked out after the hooks check and the drivers' override for it.
+git "${nohooks[@]}" worktree add -q --no-checkout --detach "$wt" "$base"
+refuse_hooks_path -C "$wt"
+neutralize -C "$wt"
+git -C "$wt" "${nohooks[@]}" reset -q --hard "$base"
 echo "lead-integrate: worktree $wt from $remote/main $(git rev-parse --short "$base")"
 if ! git -C "$wt" "${nohooks[@]}" merge -q --no-ff --no-edit -m "${message:-merge: $ref}" "$source_sha"; then
   git -C "$wt" status --short >&2 || true
