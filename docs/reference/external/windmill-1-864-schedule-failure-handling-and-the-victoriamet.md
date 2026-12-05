@@ -75,7 +75,9 @@ A 2xx status with no body on success (the documentation names no code); parse er
 operation `listQueue`) answers a JSON array of `QueuedJob` objects: the jobs of that script that are queued or
 running (`running: true` once a worker took it); an empty array when none. `scripts/plane-sync.py migrate --apply`
 refuses unless this array is empty and `schedules/get` for `f/plane/reconcile_every_15min` answers disabled or 404
-(`migrate_refusal`; `tests/plane-sync.py` against a fake). Not yet exercised against the live instance.
+(`migrate_refusal`, asked once at the start of the apply, no override; `tests/plane-sync.py` and
+`tests/plane-orchestration.py` against a fake). Not yet exercised against the live instance: before the first live
+migration the lead starts `f/plane/reconcile` by hand and checks that this call lists it with the lead's token.
 
 ## VictoriaMetrics: import API
 

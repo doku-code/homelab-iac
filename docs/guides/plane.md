@@ -186,9 +186,10 @@ member must already be in the workspace. In a project the automation account cre
 Member, so there the report says `manual` and the lead adds the member in the UI (project settings → Members). A
 project's identifier never changes.
 
-**Only explicitly owned projects are managed.** A repository project is managed only when the automation account
-created it (`created_by`), or it is listed under `adopt` in `projects.yaml`, and then only under its configured
-name. Any other project with a configured identifier (a person's, a demo project such as SYNCTEST's neighbours) is
+**Only explicitly owned projects are managed.** One rule (`plane_projects.owned`), used by every reader and
+writer (the reconciliation, the migration, the events, the board and cycle, the broker's policy, the saved views and
+pages): a repository project is ours only when the automation account created it (`created_by`), or it is listed
+under `adopt` in `projects.yaml`, and then only under its configured name. Any other project with a configured identifier (a person's, a demo project) is
 a `conflict` (exit 1): no rename, no members, no items; its tasks wait under `waiting_for_project`. Only the program
 project (HOMEL) is renamed. SYNCTEST and any project, module, view or page not in the configuration are never read
 for writing. Until a project exists (a dry run, or an apply Plane refused) its items are
@@ -669,53 +670,74 @@ make plane-migrate-plan                                  # read-only: moves, hel
 make plane-migrate-apply PLANE_MIGRATE_APPROVED=yes      # writes; then commit services/plane/migration.yaml
 ```
 
-**Before the apply.** The apply asks Windmill: the schedule `f/plane/reconcile_every_15min` disabled or absent and
-no queued or running job of `f/plane/reconcile` (`GET /api/w/homelab/jobs/queue/list?script_path_exact=…`); it
-refuses otherwise, when Windmill cannot be asked, and as the scheduled job itself. `PLANE_SYNC_LOCAL=1` does not
-apply to the migration. `PLANE_MIGRATE_NO_SCHEDULE=1` skips the Windmill check and is valid only while the schedule
-is not deployed; the writer lock (`.local/plane-sync/writer.lock`) serialises it with local reconciliations.
+**Before the apply.** The apply asks Windmill **once, at its start**: the schedule `f/plane/reconcile_every_15min`
+disabled or absent (404: not deployed yet) and no queued or running job of `f/plane/reconcile`
+(`GET /api/w/homelab/jobs/queue/list?script_path_exact=f/plane/reconcile`). It refuses otherwise, when Windmill
+cannot be asked (no token, unreachable, an answer that is not a list), and as the scheduled job itself. There is no
+override: `PLANE_SYNC_LOCAL=1` does not apply, and the Make target always provides the Windmill token. A job started
+by hand while the migration runs is not seen, so the schedule stays disabled and nobody runs the reconciliation in
+Windmill until the apply has finished. Local writers are serialised by the writer lock `.local/plane-sync.lock`
+(plane_lock), held for the whole migration.
 
 **Held, never moved:** an item with an `agent:` label (an assignment in flight: release it first) and an item with a
 lead message the broker has not delivered or a worker has not acknowledged (`--ledger`, default
-`.local/plane-sync/broker`; `--allow-undelivered TASK-x` after checking). Finished items stay where they are.
+`.local/plane-sync/broker`). A lead message on an item that was never assigned is never delivered (no worker reads
+it), so it holds the item until `--allow-undelivered TASK-x` (after checking; send the message again on the new item
+if it still matters). The migration's own comments never hold an item. Finished items stay where they are.
 
 For each item that moves, `scripts/plane-sync.py migrate --apply`:
 
 1. **re-enters** a retired copy when the target project holds one (the task was there before): it is reactivated,
-   never a third item;
+   never a third item, and its labels and assignees are set to exactly the leaving copy's (the sync's own labels,
+   plus the leaving copy's others): its old ones never come back;
 2. creates the item in the target project through the normal reconciliation (Git's fields, module, labels);
 3. copies what is Plane's: labels outside the sync's prefixes, assignees, and under `plane` ownership the planning
    state and priority people set; **verifies** the new item read back from Plane (title, state, priority, labels,
-   assignees, modules, the description's link to the task file) before touching the old one: a mismatch stops that
-   item (`failed: verification: …`), the old copy untouched;
+   assignees, modules, the description's link to the task file; exact labels and assignees on a re-entry) before
+   touching the old one: a mismatch stops that item (`failed: verification: …`), the old copy untouched;
 4. **appends** a move `{from, from_id, to, to_id, at, retired, relations_copied, relations_left_on_old,
-   comments_kept_on_old}` to the task's list in **`services/plane/migration.yaml`** (format
-   `homelab-iac-plane-migration/1`, committed): append-only, every move a task ever made;
+   relations_pointing_to_old, comments_kept_on_old, history_notice}` to the task's list in
+   **`services/plane/migration.yaml`** (format `homelab-iac-plane-migration/1`, committed): append-only, every move a
+   task ever made. A task's live item is the target of its last retired move (`id_map`), also after a round trip;
 5. **relations**: every relation of the old copy, in both directions (blocked by, blocking, relates to, duplicate,
-   start/finish), is recreated on the new copy, the related item mapped to its new copy when it moved too; the
-   old copy keeps its relations (Plane v1.5.1's public API cannot delete one), listed in the report and the mapping;
+   start/finish), is recreated on the new copy, the related item mapped to its live copy when it moved too. A
+   relation Plane refuses stops that item: the move is recorded with `retired: false` and the relation under
+   `relations_left_on_old`, the old copy stays live, and a rerun copies it; `--allow-relation-loss TASK-x` retires it
+   all the same, the lost relations listed. Plane v1.5.1's public API cannot remove a relation, so the live items
+   whose relations still name the old copy are listed under **`relations_pointing_to_old`** (report and mapping):
+   the lead removes those relations in the UI (the new copy has its own);
 6. **block evidence**: a Blocked item a trusted author had answered gets a carried answer on the new copy (external
-   id `TASK-x/answer-carried`, by the automation account), so the board still shows it unblocked;
-7. **comments are not copied**. The broker delivers every comment of an item to the worker assigned to it, and a
-   copy would be written by the automation account, a trusted author: a person's or a worker's text would become
-   trusted instructions. They stay on the old item, which is never deleted; the new item's `Moved from HOMEL-n`
-   comment links it (with the comment count), and the old item's `Moved to IAC-n` comment links back (both
-   external source `homelab-iac/migration`, written once). Activity history and the sequence number stay with the
+   id `TASK-x/answer-carried`), so the board still shows it unblocked;
+7. **comments stay on the old item**, which is kept, linked, and **never deleted or archived** (archiving would
+   take its comments and history out of view). They are not copied as comments: the broker delivers every comment
+   of an item to the worker assigned to it, and a copy by the automation account, a trusted author, would turn a
+   person's or a worker's text into trusted instructions. Instead the new item gets **one history notice**
+   (`TASK-x/history/<digest>`): the old item's comments quoted as plain text, HTML-escaped, each attributed by user
+   id and date (and marked as relayed worker text or an event where it was one), written once;
+8. links both ways: `Moved to IAC-n` on the old item (`TASK-x/moved-to/IAC-n`) and `Moved from HOMEL-n` on the new
+   one (`TASK-x/moved-from/HOMEL-n`), with the comment count. Activity history and the sequence number stay with the
    old item; a reference to `HOMEL-n` still resolves;
-8. **retires** the old item: external source `homelab-iac/tasks:moved` (the sync no longer sees it), state
+9. **retires** the old item: external source `homelab-iac/tasks:moved` (the sync no longer sees it), state
    Cancelled. Then `retired: true` in the mapping.
 
-Idempotent and resumable after a failure at any step: a failed create or verification leaves the old copy as it
-was; a move recorded `retired: false` is read back from `from_id` on the next run (`retirements`: recorded now, or
-resumes); a rerun with nothing to do writes nothing. Exit 1 when anything failed or was held back by a conflict.
+Every comment the migration writes (moved-to, moved-from, answer-carried, history) is a lead event notice: external
+source `doku-plane:event` with a key that is never a `message` (`plane_api.NOTICE_KEY`). `plane_broker.is_instruction`
+reads it as a notice for the assigned worker, `plane_api.is_answer` counts only the carried answer, `hold_reason`
+ignores them, and the cycle's decisions skip them (`tests/plane-orchestration.py`).
+
+Idempotent and resumable after a failure at any step: a failed create, verification or relation copy leaves the old
+copy as it was; a move recorded `retired: false` is read back from `from_id` on the next run (`retirements`: recorded
+now, resumes, or an old copy that is no longer readable, deleted in Plane: reported, the run goes on); a rerun with
+nothing to do writes nothing. Exit 1 when anything failed or was held back by a conflict.
 
 ### Rollback
 
 Never revert the repository below the migration: an older `plane-sync.py` does not know retired copies and would
 create a second item next to each. To undo the routing, set `routing: program` in `services/plane/projects.yaml`
 (every task routes to HOMEL), run `make plane-sync-plan` (the moved items appear under `awaiting_migration`), then
-`make plane-migrate-plan` and `-apply`: each task's retired HOMEL copy is reactivated, the repository copy retired,
-and the mapping gains a second move per task. The scheduled reconciliation stays disabled until that is done.
+`make plane-migrate-plan` and `-apply`: each task's retired HOMEL copy is reactivated with the leaving copy's labels
+and assignees, the repository copy retired, and the mapping gains a second move per task. The scheduled
+reconciliation stays disabled until that is done.
 
 ### Views
 
@@ -806,7 +828,7 @@ credential or approves an infrastructure operation, and workers keep having no k
 
 - members Plane refuses (`manual` in the report): project settings → Members;
 - saved views and pages if the optional module is not used: `make plane-views-checklist`, `make plane-pages --list`;
-- archiving retired items (optional); renaming or deleting a project; workspace membership of a new person;
+- renaming or deleting a project (retired items are never archived or deleted: their comments stay reachable); workspace membership of a new person;
 - every decision the cycle lists.
 
 ### Outage and recovery
