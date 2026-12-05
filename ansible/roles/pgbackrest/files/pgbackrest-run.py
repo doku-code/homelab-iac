@@ -350,13 +350,15 @@ def segments_behind(info, archiver):
     return max(pushed - held, 0)
 
 
-def update_gap(path, info, archiver, now, dropped=(), previous_wal=None):
+def update_gap(path, info, archiver, now, dropped=(), previous=None):
     """Dropped WAL, recorded on this member until a backup that started after the last drop completes: point-in-time
     recovery across it is impossible until then. Three signs, each enough:
       - pgBackRest's own drop warning in its archive-push log (`dropped`), the case of a Garage outage: pushes fail,
         info fails, the queue is dropped, and the repository catches up within seconds once Garage is back;
-      - PostgreSQL's last archived segment advanced while `pgbackrest info` could not read the repository
-        (`previous_wal`, the segment of the last run): an advance is reported only for pushed or dropped segments;
+      - PostgreSQL's last archived segment advanced while `pgbackrest info` could not read the repository, and a push
+        failed since the last run (`previous`: last_wal, failed_count and failed of the last run). A real drop always
+        follows failing pushes; an advance without a new failure is pushes that worked while info alone did not
+        (Garage restarting, the edge pair reloading, a slow answer while PBS loads the same disk);
       - the repository's newest segment behind PostgreSQL's last archived one (segments_behind).
     Kept in a small file next to the metrics."""
     try:
@@ -368,10 +370,13 @@ def update_gap(path, info, archiver, now, dropped=(), previous_wal=None):
     reasons = []
     if dropped:
         reasons.append("dropped")
-    if info is None and archiver is not None and previous_wal:
+    if info is None and archiver is not None and previous and "failed_count" in previous:
         size = archiver.get("segment_size")
-        before, after = segment_number(previous_wal, size), segment_number(archiver.get("last_wal"), size)
-        if before is not None and after is not None and after > before:
+        before, after = segment_number(previous.get("last_wal"), size), segment_number(archiver.get("last_wal"), size)
+        # failed_count alone misses a statistics reset; last_failed_time alone misses failures within one second.
+        failed_since = (archiver["failed_count"] > previous["failed_count"]
+                        or (archiver.get("failed") or 0) > (previous.get("failed") or 0))
+        if before is not None and after is not None and after > before and failed_since:
             reasons.append("advanced-unreadable")
     if behind:
         reasons.append("behind")
@@ -511,12 +516,13 @@ def metrics(config, runner=run, now=None):
     state_path = os.path.join(directory, "archiver.json")
     try:
         with open(state_path) as handle:
-            previous_wal = json.load(handle).get("last_wal")
+            previous = json.load(handle)
     except (OSError, ValueError):
-        previous_wal = None
-    gap = update_gap(os.path.join(directory, "wal-gap.json"), info, archiver, now, dropped, previous_wal)
+        previous = None
+    gap = update_gap(os.path.join(directory, "wal-gap.json"), info, archiver, now, dropped, previous)
     if archiver is not None:
-        write_json(state_path, {"last_wal": archiver["last_wal"]})
+        write_json(state_path, {"last_wal": archiver["last_wal"], "failed_count": archiver["failed_count"],
+                                "failed": archiver["failed"]})
     if dropped:
         print(f"pgbackrest-run: pgBackRest dropped {len(dropped)} WAL segment(s), {dropped[0]} to {dropped[-1]}: "
               "no point-in-time recovery across them until the next backup")

@@ -164,10 +164,11 @@ the repository:
    `archive-push-log.json` beside the metrics: a line is counted once, a rotated log is read to its end under its `.1`
    name, a truncated one from the start; a log seen for the first time is read from its end. A log rotated twice
    between two runs loses its tail (rotation is daily or weekly, the run every few minutes).
-2. **An advance it cannot see in the repository.** `pg_stat_archiver.last_archived_wal` moved since the last run
-   (`archiver.json`) while `info` could not read the repository: PostgreSQL counts segments as archived that cannot
-   have reached it, so they were dropped. Rarely, a repository unreadable only for `info` while pushes work gives the
-   same sign: a gap reported for nothing, cleared by the next backup.
+2. **An advance after failing pushes it cannot check.** `pg_stat_archiver.last_archived_wal` moved since the last run
+   while `info` could not read the repository **and** a push failed meanwhile (`failed_count` grew or
+   `last_failed_time` is newer; `archiver.json` keeps the last run's values): a drop always follows failing pushes.
+   An advance without a new failure is pushes that worked while `info` alone did not (Garage restarting, the edge pair
+   reloading, a slow answer while PBS loads the same disk): nothing is recorded.
 3. **The repository behind.** `pg_stat_archiver.last_archived_wal` (read first) ahead of `info`'s `archive[].max`
    (read second), for the case where `info` works.
 

@@ -577,7 +577,7 @@ def test_garage_outage():
         drops(async_log, 0, 257)
         drops(sync_log, 0, 257)
         ready(0)
-        fake.last_wal = "000000010000000B00000100"
+        fake.last_wal, fake.failed_count = "000000010000000B00000100", 55  # pushes failed until the drop
         code, prom, out = run(1765107200)
         gap = json.loads((metrics_dir / "wal-gap.json").read_text())
         assert gap["detected"] == 1765107200 and gap["dropped"] == 257 and gap["reasons"] == ["advanced-unreadable", "dropped"]
@@ -616,13 +616,29 @@ def test_garage_outage():
         assert "gap" not in prom and not (metrics_dir / "wal-gap.json").exists()
 
         # (b) alone: the archived segment advanced while info could not read the repository, no log line (a log
-        # unreadable or elsewhere): a gap all the same; no advance, no gap.
+        # unreadable or elsewhere). Without a failed push since the last run it is pushes that worked while info alone
+        # did not (Garage restarting, an edge reload, PBS loading the disk): nothing recorded.
         fake.info = None
         code, prom, _ = run(1765116000)
         assert "gap" not in prom
         fake.last_wal = "000000010000000B00000110"
         code, prom, _ = run(1765117000)
+        assert "gap" not in prom and not (metrics_dir / "wal-gap.json").exists(), "an advance without failures is no drop"
+        # With failures since the last run (failed_count grew): a gap.
+        fake.last_wal, fake.failed_count = "000000010000000B00000120", 60
+        code, prom, _ = run(1765118000)
         assert json.loads((metrics_dir / "wal-gap.json").read_text())["reasons"] == ["advanced-unreadable"]
+        state = json.loads((metrics_dir / "archiver.json").read_text())
+        assert state == {"last_wal": "000000010000000B00000120", "failed_count": 60, "failed": 1764990000}, state
+    # The rule alone: after a statistics reset failed_count is lower, a newer last_failed_time still counts; an old
+    # state file without the counts records nothing.
+    gap_path = os.path.join(tempfile.mkdtemp(prefix="gap-"), "wal-gap.json")
+    now_archiver = {"last_wal": "000000010000000B00000020", "segment_size": segment, "failed_count": 0, "failed": 1765200000}
+    before = {"last_wal": "000000010000000B00000010", "failed_count": 70, "failed": 1765100000}
+    assert run_module.update_gap(gap_path, None, now_archiver, 1765200100, previous=before)["reasons"] == ["advanced-unreadable"]
+    os.remove(gap_path)
+    assert run_module.update_gap(gap_path, None, now_archiver, 1765200100, previous={**before, "failed": 1765200000}) is None
+    assert run_module.update_gap(gap_path, None, now_archiver, 1765200100, previous={"last_wal": before["last_wal"]}) is None
 
     # The warning text is the one pgBackRest 2.60.1 writes (push.c archivePushDropWarning, recorded in the reference).
     assert run_module.DROP_LINE.search(old_drop) and "because archive queue exceeded" in run_module.DROP_LINE.pattern
