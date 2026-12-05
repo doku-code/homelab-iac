@@ -587,9 +587,13 @@ check_pass() {  # check_pass <label>: gate_summary= the PASS line of the last st
 collect_skipped() {  # collect_skipped <stamp key>: the test cases that skipped themselves in the last steps unit, named
   # in the stamp under <stamp key> and counted: the names plus the skipped-more counts must add up to cases_skipped.
   local key=$1 names more=0 n counted
-  names=$(grep -a '^merge-gate: skipped-case [0-9]* | ' "$unit_out" | sed "s/^merge-gate: skipped-case /$key=/" | clean || true)
-  while read -r n; do more=$((more + n)); done < <(grep -a '^merge-gate: skipped-more [0-9]* [0-9]*$' "$unit_out" | cut -d' ' -f4)
-  counted=$(sed -n 's/.* cases_skipped=\([0-9]*\) .*/\1/p' <<<"$gate_summary")
+  # Numbers as merge-gate.sh prints them: a step index and a count from 1, no leading zero (010 would be octal to
+  # bash), at most nine digits; a skipped-more line of any other shape refuses the run.
+  names=$(grep -aE '^merge-gate: skipped-case [1-9][0-9]{0,8} \| ' "$unit_out" | sed "s/^merge-gate: skipped-case /$key=/" | clean || true)
+  ! grep -a '^merge-gate: skipped-more' "$unit_out" | grep -qavE '^merge-gate: skipped-more [1-9][0-9]{0,8} [1-9][0-9]{0,8}$' \
+    || die "the $key run printed a malformed skipped-more line ($log); main unchanged, nothing pushed"
+  while read -r n; do more=$((more + 10#$n)); done < <(grep -aE '^merge-gate: skipped-more [1-9][0-9]{0,8} [1-9][0-9]{0,8}$' "$unit_out" | cut -d' ' -f4)
+  counted=$(sed -nE 's/.* cases_skipped=(0|[1-9][0-9]{0,8}) .*/\1/p' <<<"$gate_summary")
   [[ -n $counted ]] || die "the PASS line of the $key run has no cases_skipped= ($log); main unchanged, nothing pushed"
   n=$(( $(grep -c . <<<"$names" || true) + more ))
   [[ $n == "$counted" ]] \

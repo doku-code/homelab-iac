@@ -1263,6 +1263,9 @@ case $mode in
             echo "merge-gate: skipped-case 9 | SKIPPED: the chart rendering ($GATE_ID)"
             echo "merge-gate: skipped-more 9 3"
             pass "$sha" "$tree" 5 ;;
+  skipoctal) echo "merge-gate: skipped-case 7 | SKIPPED a"; echo "merge-gate: skipped-more 7 010"; pass "$sha" "$tree" 9 ;;
+  skipempty) echo "merge-gate: skipped-case 7 | SKIPPED a"; echo "merge-gate: skipped-more 7 "; pass "$sha" "$tree" 1 ;;
+  skipzero) echo "merge-gate: skipped-case 07 | SKIPPED a"; pass "$sha" "$tree" 1 ;;
   skipmiscount) echo "merge-gate: skipped-case 7 | SKIPPED test_metrics: named once"; pass "$sha" "$tree" 2 ;;
   skipnocount) echo "merge-gate: PASS sha=$sha tree=$tree ran=1 skipped=0 total=1 tools=unverified base=$MERGE_GATE_BASE plan=lead" ;;
   flood) head -c 3000000 /dev/zero | tr '\\0' x | fold -w 1000; pass "$sha" "$tree" ;;
@@ -2082,7 +2085,10 @@ def check_integration(tmp: Path):
     assert "lead-integrate: 10 test case(s) skipped themselves" in out, out
     # The names and the count must agree, and the count must be there: otherwise the record could hide what did not run.
     before = origin_main()
-    for broken, needle in (("skipmiscount", "the gate counted 2 skipped test cases but named 1"),
+    for broken, needle in (("skipoctal", "printed a malformed skipped-more line"),
+                           ("skipempty", "printed a malformed skipped-more line"),
+                           ("skipzero", "the gate counted 1 skipped test cases but named 0"),
+                           ("skipmiscount", "the gate counted 2 skipped test cases but named 1"),
                            ("skipnocount", "has no cases_skipped=")):
         mode.write_text(broken)
         worker_branch(lead, env, f"task/{broken}", {f"{broken}.txt": "x\n"})
