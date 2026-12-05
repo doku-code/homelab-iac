@@ -5,7 +5,9 @@
                  that this tool cannot change (it says what to do instead)
   apply [vm…]    create the VMs and devices that are missing and update VM settings (TRUENAS_VMS_APPROVED=yes);
                  refused while the plan lists a manual difference
-  start <vm>     start a VM that has a file (TRUENAS_VMS_APPROVED=yes); its autostart covers every later boot
+  start <vm>     start a VM that has a file (TRUENAS_VMS_APPROVED=yes); its autostart covers every later boot.
+                 Refused, with the plan's lines, while that VM's plan has anything to create or update (a disk's
+                 serial to set: the installer would find no disk), a manual line, or the VM is not ready
 
 A device marked `attach: after-install` (a disk the installer must never see) is attached only when the run says
 the installation is over: --installed (make … TRUENAS_VMS_INSTALLED=yes).
@@ -433,6 +435,13 @@ def main(argv=None):
         (vm,) = [vm for vm in session.call("vm.query") if vm["name"] == name] or die(f"{name}: not on TrueNAS; apply first")
         if not managed(vm):
             die(f"{name}: the VM of this name is not managed here (no {MARKER!r}); not started")
+        # The VM starts only as its file says: nothing to create or update (a serial to set above all: the answer
+        # file installs only on the disk with the file's serial), no manual line, not in ERROR. A device that waits
+        # for --installed is not a reason to refuse.
+        plan = compare(session, documents, args.installed)
+        if plan.changes() or plan.manual or plan.not_ready or plan.foreign:
+            print("\n".join(plan.lines))
+            die(f"{name}: not started: the plan above is not clean (apply, or resolve its manual lines, first)")
         try:
             long_call(session, "vm.start", vm["id"])
         except (RuntimeError, TimeoutError) as error:

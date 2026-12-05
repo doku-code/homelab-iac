@@ -677,8 +677,9 @@ scripts/secrets.py run /truenas /pbs -- make truenas-vms-apply TRUENAS_VMS=pbs T
 #    "… NIC …", "… DISPLAY", and "pbs: set the serial of DISK /dev/zvol/apps-pool/vms/pbs-os to 'PBS-OS'" when TrueNAS
 #    stored another serial (as it did live); exit 0. For the VM of the first run: "pbs: set the serial of DISK
 #    /dev/zvol/apps-pool/vms/pbs-os to 'PBS-OS'", "pbs: attached DISPLAY"; exit 0. "TrueNAS did not keep serial …"
-#    (exit 1): set it in the TrueNAS interface as the line says. Never start the VM before the plan shows no
-#    "serial to set": the answer file installs only on the disk with serial PBS-OS.
+#    (exit 1): set it in the TrueNAS interface as the line says. The start below refuses, printing the plan, while
+#    the plan shows "serial to set" (the answer file installs only on the disk with serial PBS-OS), anything else to
+#    create or update, a manual line or a VM not ready.
 scripts/secrets.py run /truenas /pbs -- make truenas-vms-plan TRUENAS_VMS=pbs
 #    prints: "pbs: exists (id N, STOPPED)" and only the datastore disk "attached after the installation …"; exit 0
 scripts/secrets.py run /truenas /pbs -- make truenas-vms-start TRUENAS_VMS=pbs TRUENAS_VMS_APPROVED=yes

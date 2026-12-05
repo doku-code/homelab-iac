@@ -472,6 +472,50 @@ def libvirt_first_use(documents):
     assert "def __init__(self, url, verify=True, timeout=30):" in exporter and "session = Session(URL, VERIFY)" in exporter
 
 
+def start_refusals(documents):
+    """start runs the VM's plan first: refused, with the plan's lines, while anything is to create or update, a manual
+    line exists or the VM is not ready; a clean plan (the datastore disk still waiting) starts."""
+    fake = FakeTrueNAS()
+    quiet(vms.apply, fake, documents)
+    (vm,) = fake.vms
+    disk = vm["devices"][0]
+    original = vms.connect
+    vms.connect = lambda: fake
+    os.environ["TRUENAS_VMS_APPROVED"] = "yes"
+
+    def start():
+        fake.calls.clear()
+        code, text = quiet(vms.main, ["start", "pbs"])
+        return code, text, "vm.start" in fake.methods()
+
+    try:
+        disk["attributes"]["serial"] = "LvZQ5aZp"
+        code, text, started = start()
+        assert code == 1 and not started and "serial to set ('LvZQ5aZp' -> 'PBS-OS')" in text and "not started: the plan above" in text
+        disk["attributes"]["serial"] = "PBS-OS"
+        removed = vm["devices"].pop()  # the display: to create
+        code, text, started = start()
+        assert code == 1 and not started and "device DISPLAY: to attach" in text
+        vm["devices"].append(removed)
+        vm["memory"] = 1024  # a setting to update
+        code, text, started = start()
+        assert code == 1 and not started and "memory: 1024 -> 4096" in text
+        vm["memory"] = 4096
+        vm["devices"][1]["attributes"]["path"] = "/mnt/backup-pool/media/template/iso/other.iso"  # manual
+        code, text, started = start()
+        assert code == 1 and not started and "manual:" in text
+        vm["devices"][1]["attributes"]["path"] = ISO
+        vm["status"] = {"state": "ERROR"}
+        code, text, started = start()
+        assert code == 1 and not started and "libvirt not ready yet" in text
+        vm["status"] = {"state": "STOPPED"}
+        code, text, started = start()
+        assert code == 0 and started and vm["status"]["state"] == "RUNNING", text
+    finally:
+        vms.connect = original
+        del os.environ["TRUENAS_VMS_APPROVED"]
+
+
 def foreign(documents):
     """A VM of the same name that this tool did not create (NetBox still records an old "pbs" on TrueNAS)."""
     old = {"id": 5, "name": "pbs", "description": "the old backup server", "memory": 2048, "status": {"state": "STOPPED"},
@@ -565,6 +609,7 @@ def main():
     serials(documents)
     display_password(documents)
     libvirt_first_use(documents)
+    start_refusals(documents)
     foreign(documents)
     refusals(documents)
     gates()
