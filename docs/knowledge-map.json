@@ -4129,7 +4129,8 @@
         "session-recovery",
         "intake",
         "worker-broker",
-        "messages"
+        "messages",
+        "merge-gate"
       ],
       "applies_to": [],
       "source_paths": [
@@ -4141,7 +4142,12 @@
         "scripts/program-board.py",
         "scripts/plane-board.py",
         "scripts/plane-task.py",
-        "scripts/plane_broker.py"
+        "scripts/plane_broker.py",
+        "scripts/lead-integrate.sh",
+        "scripts/merge-gate.sh",
+        "scripts/merge-gate-steps.py",
+        "scripts/install-hooks.sh",
+        ".githooks/pre-push"
       ],
       "last_verified": "2026-12-04",
       "review_after": null,
@@ -4168,6 +4174,7 @@
         "Program backlog",
         "Assigning work",
         "Message loop",
+        "Integrating a change",
         "Session recovery",
         "Security boundaries",
         "Harness compatibility"
@@ -4178,6 +4185,7 @@
           "TASK-047",
           "TASK-048",
           "TASK-056",
+          "TASK-064",
           "GUIDE-handoff",
           "GUIDE-plane",
           "GUIDE-agent-worker-rules",
@@ -4194,7 +4202,12 @@
           "scripts/program-board.py",
           "scripts/plane-board.py",
           "scripts/plane-task.py",
-          "scripts/plane_broker.py"
+          "scripts/plane_broker.py",
+          "scripts/lead-integrate.sh",
+          "scripts/merge-gate.sh",
+          "scripts/merge-gate-steps.py",
+          "scripts/install-hooks.sh",
+          ".githooks/pre-push"
         ]
       },
       "backrefs": [
@@ -7947,6 +7960,50 @@
           "field": "milestone"
         }
       ]
+    },
+    {
+      "id": "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
+      "title": "Forgejo 17.0.1: which workflow files Actions reads",
+      "summary": "Forgejo runs every *.yml/*.yaml found recursively in the first existing of .forgejo/workflows, .gitea/workflows, .github/workflows; IsWorkflow matches by plain path prefix",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "api-reference",
+      "status": "current",
+      "path": "docs/reference/external/forgejo-17-0-1-which-workflow-files-actions-reads.md",
+      "tags": [
+        "reference",
+        "external",
+        "forgejo",
+        "ci"
+      ],
+      "component": null,
+      "technology": "Forgejo Actions (workflow discovery)",
+      "priority": null,
+      "milestone": null,
+      "source": "https://codeberg.org/forgejo/forgejo/src/tag/v17.0.1/modules/actions/workflows.go",
+      "version": "Forgejo 17.0.1+gitea-1.22.0",
+      "headings": [
+        "Forgejo 17.0.1: which workflow files Actions reads",
+        "Purpose",
+        "Endpoint or function",
+        "Parameters",
+        "Request",
+        "Response",
+        "Usage example",
+        "Known limitations",
+        "Verification"
+      ],
+      "relations": {
+        "related_tasks": [
+          "TASK-064"
+        ]
+      },
+      "backrefs": []
     },
     {
       "id": "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
@@ -12988,7 +13045,15 @@
       },
       "backrefs": [
         {
+          "from": "GUIDE-engineering-orchestration",
+          "field": "related"
+        },
+        {
           "from": "M016",
+          "field": "related_tasks"
+        },
+        {
+          "from": "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
           "field": "related_tasks"
         }
       ]
@@ -14420,6 +14485,7 @@
   ],
   "by_type": {
     "api-reference": [
+      "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
       "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
       "REF-garage-v2-admin-api",
@@ -14730,6 +14796,7 @@
       "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
       "GUIDE-map-ci-cd",
       "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
+      "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
       "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
       "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
@@ -14848,6 +14915,7 @@
       "TASK-021"
     ],
     "external": [
+      "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
       "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
       "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
@@ -14866,6 +14934,7 @@
       "ARCH-dokulab-program",
       "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
       "GUIDE-map-ci-cd",
+      "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
       "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
       "TASK-014"
@@ -15290,6 +15359,7 @@
     ],
     "reference": [
       "DOC-infrastructure-inventory",
+      "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
       "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
       "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",

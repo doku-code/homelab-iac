@@ -332,6 +332,13 @@ jobs:
       - name: Test the program tasks' Plane document and its Make targets offline
         run: .venv/bin/python tests/plane-sync.py
 
+      # Offline only: toy repositories, stubs for sudo, the gate and the remote; parses the real workflows.
+      - name: Test the merge gate, the lead's integration path, the pre-push hook and Make's default goal offline
+        run: .venv/bin/python tests/merge-gate.py
+
+      - name: Test the worker helper (clone preparation, bundle fetch, clone configs) offline
+        run: .venv/bin/python tests/agent-worker.py
+
       # Reconcile, events, board and the Windmill schedule against the fake doku-plane SDK (no release needed); offline.
       - name: Test the Plane orchestration (reconcile, events, board, Windmill) offline
         run: .venv/bin/python tests/plane-orchestration.py

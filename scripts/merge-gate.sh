@@ -1,0 +1,244 @@
+#!/usr/bin/env bash
+# merge-gate.sh <git-dir> <ref>: validate one merge candidate with the complete CI suite (TASK-064).
+#
+# Three modes (MERGE_GATE_MODE):
+#   checks  the trusted checks, before any candidate code runs: fetch exactly <ref> into a fresh bare repository
+#           (no checkout, so no file of the candidate can configure the scanner) and run the verified gitleaks over
+#           its whole history with main's .gitleaksignore. Nothing of the candidate is executed.
+#   steps   run the plan lead-integrate.sh derived with main's parser (MERGE_GATE_PLAN: a lead-owned directory,
+#           read-only to the gate, bound to <ref> by its `sha` file): every `run:` step of validate.yml, then
+#           harness-docs-validate.yml, in order, plus the generated-docs step. The plan is read once, before any step.
+#   local   (default, `scripts/merge-gate.sh . HEAD`) as steps, with the plan derived by the parser beside this script.
+# Steps that only set up the CI machine are skipped (SKIPS in the parser, keyed on the step's sha256); the tools they
+# would install must be on PATH and, with MERGE_GATE_TOOLS, match the CI pins byte for byte. The first failing step
+# stops the gate with its name and the tail of its output.
+#
+# The candidate's own steps run candidate code: what they check binds only as far as the candidate's tests do. The
+# gate guarantees the trusted checks and that the published steps ran in order; it does not prove a hostile candidate
+# harmless.
+#
+# lead-integrate.sh runs main's trusted copy of this script as the account claude-gate in a transient systemd unit;
+# every option arrives as an Environment=:
+#   MERGE_GATE_MODE              checks | steps | local (above)
+#   MERGE_GATE_PLAN              steps: the plan directory (plan.tsv, the rendered step scripts, sha)
+#   MERGE_GATE_GITLEAKSIGNORE    checks: main's .gitleaksignore (absent: none)
+#   MERGE_GATE_BASE              base commit (local: planned too, removed run steps refused; always named in PASS)
+#   MERGE_GATE_ACCEPT_REMOVED=1  local: accept removed run steps
+#   MERGE_GATE_TOOLS             root-owned tool directory to verify (ansible/roles/agent_worker); "none": skip
+#                                the verification, the result line then says tools=unverified
+#   MERGE_GATE_PYTHON            interpreter with PyYAML for the parser and the harness (default /usr/bin/python3)
+#   MERGE_GATE_CONTROLLER_PYTHON Python 3.14 for the controller venv (default <tools>/python/bin/python3.14)
+#   MERGE_GATE_HARNESS           the trusted agent harness (main's tools/agent-harness) for `harness docs index`;
+#                                default: the candidate's own copy (local use only)
+#   MERGE_GATE_TMPDIR            parent of the work directory; MERGE_GATE_TAIL lines of output on failure (40);
+#   MERGE_GATE_KEEP=1            keep the work directory after a pass (always kept after a failure)
+#
+# Output: "merge-gate: candidate <sha> tree <tree>" first; last, one of
+#   merge-gate: CHECKS-PASS sha=<sha> tree=<tree> secret-scan=clean commits=<n> tools=<verified|unverified> ignore=<main|none>
+#   merge-gate: PASS sha=<sha> tree=<tree> ran=<n> skipped=<n> cases_skipped=<n> total=<n> tools=<verified|unverified> base=<sha|none> plan=<lead|own>
+#   (ran/skipped/total count the workflows' steps; the gate's own generated-docs step is not among them)
+#   merge-gate: FAIL step <n>/<total> <workflow>: <name> ...         (exit 1, with the output tail)
+#   merge-gate: MAPS-STALE sha=<sha> tree=<tree> (exit 3; the patch as "merge-gate: maps-patch | " lines before it)
+set -euo pipefail
+[[ -z ${HOME:-} || -d $HOME ]] || mkdir -p -- "$HOME"
+
+die() { echo "merge-gate: $*" >&2; exit 2; }
+[[ $# -eq 2 ]] || die "usage: merge-gate.sh <git-dir> <ref>"
+src=$1 ref=$2
+[[ -d $src ]] || die "$src is not a directory"
+src=$(cd "$src" && pwd)  # the fetches run inside the gate's own directories
+mode=${MERGE_GATE_MODE:-local}
+[[ $mode == checks || $mode == steps || $mode == local ]] || die "MERGE_GATE_MODE must be checks, steps or local"
+plan_python=${MERGE_GATE_PYTHON:-/usr/bin/python3}
+tail_lines=${MERGE_GATE_TAIL:-40}
+tools_dir=${MERGE_GATE_TOOLS:-none}
+base_ref=${MERGE_GATE_BASE:-}
+steps_parser=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/merge-gate-steps.py
+[[ -f $steps_parser ]] || die "$steps_parser missing: the gate needs its own step parser beside it"
+harness_dir=${MERGE_GATE_HARNESS:-}
+# The gate's own git: no configuration but its own, no hook, no external diff, no LFS filter.
+# (Only for the gate's own commands: the steps get the environment CI gives them.)
+safe=(-c "safe.directory=$src" -c core.hooksPath=/dev/null -c core.fsmonitor=false)
+ggit() { GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git "${safe[@]}" "$@"; }
+
+parent=${MERGE_GATE_TMPDIR:-${TMPDIR:-/tmp}}
+work=$(mktemp -d "$parent/merge-gate.XXXXXX")
+mkdir -p "$work/tmp" "$work/logs"
+cleanup() { chmod -R u+w "$work" 2>/dev/null || true; rm -rf "$work"; }
+fail() { echo "merge-gate: FAIL: $*"; echo "merge-gate: work directory kept: $work"; exit 1; }
+
+verify_tools() {  # PATH: the role's verified copies first, its Python last (`python3` stays the distribution's)
+  if [[ $tools_dir != none ]]; then
+    "$plan_python" -I -B "$steps_parser" --check-tools "$tools_dir" > "$work/logs/tools.log" 2>&1 \
+      || { cat "$work/logs/tools.log"; fail "the gate's tools do not match the CI pins; nothing was run"; }
+    cat "$work/logs/tools.log"
+    PATH="$tools_dir/bin:$PATH:$tools_dir/python/bin"
+    MERGE_GATE_CONTROLLER_PYTHON=${MERGE_GATE_CONTROLLER_PYTHON:-$tools_dir/python/bin/python3.14}
+    tools_state=verified
+  else
+    echo "merge-gate: tools not verified (MERGE_GATE_TOOLS=none): using whatever PATH provides"
+    MERGE_GATE_CONTROLLER_PYTHON=${MERGE_GATE_CONTROLLER_PYTHON:-$(command -v python3.14 || true)}
+    tools_state=unverified
+  fi
+}
+
+# ── checks: the trusted checks on a pristine bare repository ─────────────────────────────────────────────────────
+if [[ $mode == checks ]]; then
+  bare=$work/candidate.git
+  ggit init -q --bare "$bare"
+  ggit --git-dir="$bare" fetch -q --no-tags "$src" "$ref" || { cleanup; die "cannot fetch '$ref' from $src"; }
+  sha=$(git --git-dir="$bare" rev-parse FETCH_HEAD)
+  tree=$(git --git-dir="$bare" rev-parse 'FETCH_HEAD^{tree}')
+  echo "merge-gate: candidate $sha tree $tree (trusted checks: nothing of the candidate runs)"
+  verify_tools
+  command -v gitleaks >/dev/null || fail "gitleaks missing; nothing was checked"
+  ignore=${MERGE_GATE_GITLEAKSIGNORE:-}
+  if [[ -n $ignore ]]; then ignore_state=main; else ignore=$work/no-ignore; mkdir -p "$ignore"; ignore_state=none; fi
+  # No .gitleaks.toml of the candidate can apply: the scanned path is a bare repository without a working tree, and
+  # no GITLEAKS_CONFIG reaches it. Findings stay in the log (CI does not publish them either).
+  if ! (cd "$work" && env -u GITLEAKS_CONFIG -u GITLEAKS_CONFIG_TOML gitleaks git --log-opts="$sha" --redact=100 \
+          --no-banner --log-level error -i "$ignore" "$bare") > "$work/logs/secret-scan.log" 2>&1; then
+    echo "merge-gate: CHECKS-FAIL sha=$sha tree=$tree: the secret scan of the candidate's history found something"
+    echo "merge-gate: review it locally with redaction (gitleaks git --redact); do not upload findings"
+    cleanup
+    exit 1
+  fi
+  echo "merge-gate: CHECKS-PASS sha=$sha tree=$tree secret-scan=clean commits=$(git --git-dir="$bare" rev-list --count "$sha") tools=$tools_state ignore=$ignore_state"
+  cleanup
+  exit 0
+fi
+
+# ── steps / local ────────────────────────────────────────────────────────────────────────────────────────────────
+co=$work/checkout
+# A fresh repository and a fetch of exactly <ref>: no state from an earlier run, full history for the secret scan.
+ggit init -q "$co"
+ggit -C "$co" fetch -q --no-tags "$src" "$ref" || { cleanup; die "cannot fetch '$ref' from $src"; }
+ggit -C "$co" checkout -q --detach FETCH_HEAD
+sha=$(git -C "$co" rev-parse HEAD)
+tree=$(git -C "$co" rev-parse 'HEAD^{tree}')
+echo "merge-gate: candidate $sha tree $tree"
+git -C "$co" log -1 --format='merge-gate: %s' HEAD
+echo "merge-gate: gate code $(dirname "$steps_parser")"
+if [[ -z $harness_dir ]]; then
+  harness_dir=$co/tools/agent-harness
+  echo "merge-gate: harness: the candidate's own copy (MERGE_GATE_HARNESS unset; lead-integrate.sh passes main's)"
+else
+  echo "merge-gate: harness: $harness_dir"
+fi
+verify_tools
+# Steps' mktemp and the docs workflow's harness venv stay in the gate's directory, not the shared /tmp.
+MERGE_GATE_TMP=$work/tmp TMPDIR=$work/tmp
+export PATH MERGE_GATE_CONTROLLER_PYTHON MERGE_GATE_TMP TMPDIR
+
+base_sha=none
+if [[ -n $base_ref ]]; then
+  ggit -C "$co" fetch -q --no-tags "$src" "$base_ref" || fail "cannot fetch the base '$base_ref'"
+  base_sha=$(git -C "$co" rev-parse FETCH_HEAD)
+  echo "merge-gate: base $base_sha"
+fi
+if [[ $mode == steps ]]; then
+  # The lead's plan: derived with main's parser, in a directory the gate cannot write, for exactly this commit.
+  plan=${MERGE_GATE_PLAN:?MERGE_GATE_PLAN is required in steps mode}
+  [[ -f $plan/plan.tsv && -f $plan/sha ]] || fail "$plan has no plan.tsv or sha"
+  [[ $(< "$plan/sha") == "$sha" ]] || fail "the plan in $plan is for $(< "$plan/sha"), not $sha"
+  [[ ! -w $plan && ! -w $plan/plan.tsv ]] || fail "the plan in $plan is writable by the gate"
+  plan_source=lead
+else
+  plan=$work/plan
+  plan_args=(--root "$co" --emit "$plan")
+  if [[ $base_sha != none ]]; then
+    mkdir -p "$work/base"
+    git -C "$co" archive "$base_sha" .forgejo/workflows | tar -x -C "$work/base"
+    plan_args+=(--base-root "$work/base")
+    [[ ${MERGE_GATE_ACCEPT_REMOVED:-0} == 1 ]] && plan_args+=(--accept-removed)
+  fi
+  if ! "$plan_python" -I -B "$steps_parser" "${plan_args[@]}" >"$work/logs/plan.log" 2>&1; then
+    cat "$work/logs/plan.log"
+    fail "cannot derive an acceptable plan from the workflows"
+  fi
+  cat "$work/logs/plan.log"
+  plan_source=own
+fi
+# Read once, before any step runs: nothing a step writes changes what runs after it.
+mapfile -t rows < "$plan/plan.tsv"
+
+# Every tool a skipped step stands for must be there before anything runs.
+missing=0
+for row in "${rows[@]}"; do
+  IFS=$'\t' read -r _ action label tool <<<"$row"
+  [[ $action == require ]] || continue
+  if [[ $tool == \$* ]]; then var=${tool#\$}; found=${!var:-}; [[ -n $found && -x $found ]] || found=""
+  else found=$(command -v "$tool" || true); fi
+  [[ -n $found ]] || { echo "merge-gate: missing tool '$tool' (stands in for the skipped step $label)"; missing=1; }
+done
+[[ $missing == 0 ]] || fail "tools missing; nothing was run"
+
+# The generated-docs patch comes from a repository of the gate's own (not the checkout's .git, which steps can
+# configure): no external diff, no textconv, no filter, no configuration but this.
+stale_patch() {  # stale_patch: 0 and the patch on stdout when the checkout differs from <sha>
+  local pd
+  pd=$(mktemp -d "$work/patch.XXXXXX")
+  ggit init -q --bare "$pd"
+  ggit --git-dir="$pd" fetch -q --no-tags "$src" "$sha"
+  pg() { GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git -c core.bare=false -c core.hooksPath=/dev/null -c core.fsmonitor=false -c diff.external= \
+           -c core.attributesFile=/dev/null --git-dir="$pd" --work-tree="$co" "$@"; }
+  pg read-tree "$sha"
+  pg add -A
+  if pg diff --cached --quiet --no-ext-diff --no-textconv "$sha"; then return 1; fi
+  pg diff --cached --binary --no-ext-diff --no-textconv "$sha"
+}
+
+total=0 steps=0
+for row in "${rows[@]}"; do
+  IFS=$'\t' read -r index action _ <<<"$row"
+  [[ $action == run || $action == skip ]] && total=$((total + 1))
+  [[ $action == require ]] || steps=$((steps + 1))
+done
+ran=0 skipped=0 cases_skipped=0
+for row in "${rows[@]}"; do
+  IFS=$'\t' read -r index action label detail <<<"$row"
+  case $action in
+    skip) skipped=$((skipped + 1)); printf 'merge-gate: skip %2d/%d %s (%s)\n' "$index" "$steps" "$label" "$detail" ;;
+    run|maps)
+      log=$work/logs/$(printf '%03d' "$index").log
+      start=$SECONDS
+      if [[ $action == run ]]; then
+        # The shell CI uses for `run:` with bash: bash --noprofile --norc -eo pipefail {0}.
+        (cd "$co" && bash --noprofile --norc -eo pipefail "$detail") >"$log" 2>&1 </dev/null && rc=0 || rc=$?
+      else
+        # The trusted harness indexes, then the candidate's docs-maps rewrites its blocks; the result is a patch.
+        (cd "$co" && "$plan_python" -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); from harness.cli import main
+sys.exit(main(["docs", "index"]))' "$harness_dir" && make -s --no-print-directory docs-maps) >"$log" 2>&1 </dev/null && rc=0 || rc=$?
+      fi
+      if [[ $rc != 0 ]]; then
+        printf 'merge-gate: FAIL step %d/%d %s (exit %d, %ds)\n' "$index" "$steps" "$label" "$rc" "$((SECONDS - start))"
+        echo "merge-gate: --- last $tail_lines lines of its output ---"
+        tail -n "$tail_lines" "$log" | sed 's/^/  | /'
+        echo "merge-gate: --- end of output; full log: $log ---"
+        echo "merge-gate: candidate $sha tree $tree NOT validated; work directory kept: $work"
+        exit 1
+      fi
+      [[ $action == maps ]] || ran=$((ran + 1))
+      printf 'merge-gate: ok   %2d/%d %s (%ds)\n' "$index" "$steps" "$label" "$((SECONDS - start))"
+      # A test case that skipped itself here (no loopback in the steps unit) says so with a SKIPPED line: counted into
+      # the PASS line and named (first 20 per step, control characters out), so the stamp records what did not run.
+      n=$(grep -ac '^SKIPPED ' "$log" || true)
+      if (( n > 0 )); then
+        cases_skipped=$((cases_skipped + n))
+        grep -a '^SKIPPED ' "$log" | head -n 20 | LC_ALL=C tr -d '\000-\011\013-\037\177' | cut -c1-200 \
+          | sed "s/^/merge-gate: skipped-case $index | /"
+      fi
+      if [[ $action == maps ]] && stale_patch > "$work/maps.patch"; then
+        echo "merge-gate: the generated docs are stale; patch for lead-integrate.sh ($detail):"
+        sed 's/^/merge-gate: maps-patch | /' "$work/maps.patch"
+        echo "merge-gate: MAPS-STALE sha=$sha tree=$tree"
+        cleanup
+        exit 3
+      fi ;;
+  esac
+done
+
+[[ $ran -gt 0 ]] || fail "no step ran"
+[[ $((ran + skipped)) == "$total" ]] || fail "ran ($ran) + skipped ($skipped) != total ($total)"
+echo "merge-gate: PASS sha=$sha tree=$tree ran=$ran skipped=$skipped cases_skipped=$cases_skipped total=$total tools=$tools_state base=$base_sha plan=$plan_source"
+if [[ ${MERGE_GATE_KEEP:-} == 1 ]]; then echo "merge-gate: work directory kept: $work"; else cleanup; fi

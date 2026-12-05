@@ -175,6 +175,7 @@ gantt
 ## Verification
 
 - `git diff --check` — whitespace
+- `scripts/merge-gate.sh . HEAD` — merge-gate (not yet verified)
 - `.venv/bin/harness check` — harness-check
 - `.venv/bin/python scripts/check-quality.py` — quality
 - `terraform fmt -check -recursive terraform` — terraform-fmt

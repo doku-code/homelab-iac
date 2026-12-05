@@ -1,4 +1,6 @@
 SHELL := /bin/bash
+# `make` without a target only lists the entrypoints: setup-controller recreates .venv (--clear) and must be asked for.
+.DEFAULT_GOAL := help
 
 # Guard: Make silently ignores a variable no recipe reads, so `make dns-configure DNS_ANSIBLE_ARGS=--check` once
 # applied for real (2026-12-04). A variable named *_ARGS given on the command line (or *_ANSIBLE_ARGS, *_PLAN_ARGS
@@ -69,6 +71,22 @@ endef
 	runner-migration-bootstrap \
 	runner-migration-configure \
 	deploy-monitoring
+
+.PHONY: help install-hooks
+help:
+	@echo 'homelab-iac: name a target; `make` alone only prints this list. Common entrypoints:'
+	@echo '  setup-controller   recreate .venv from scratch (--clear drops the agent tools; reinstall them with'
+	@echo '                     .venv/bin/python -m pip install -r requirements-agents.txt), packages, collections'
+	@echo '  collections        install the pinned, checksum-verified doku.infra collection'
+	@echo '  install-hooks      install .githooks/pre-push: a push to main needs a merge-gate stamp'
+	@echo '  docs-maps          regenerate the maps in docs/home.md and docs/hubs/ (docs-maps-check: verify)'
+	@echo '  program-board      show the program board of tasks/'
+	@echo '  <name>-check       offline validation of a root, its role and Make guards (e.g. mgmt-check)'
+	@echo 'Integrating a worker branch (lead only): scripts/lead-integrate.sh <ref> (runs scripts/merge-gate.sh).'
+	@echo 'Every target: grep -E "^[a-z0-9-]+:" Makefile'
+
+install-hooks:
+	scripts/install-hooks.sh
 
 setup-controller:
 	"$(CONTROLLER_PYTHON)" -m venv --clear $(VENV)
