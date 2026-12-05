@@ -5266,6 +5266,7 @@
         "Live roots: migration notes for the lead",
         "Consolidating node-local copies",
         "When the NAS is down",
+        "Recovery (stalled NAS)",
         "Failure domain",
         "Deployment checklist for the lead (two parts)",
         "Part 1: storage, roots, module, audit, policy, targets, docs (branch `task-067-part1`)",
@@ -7910,6 +7911,7 @@
         "Usage example",
         "Known limitations",
         "Proxmox privileges",
+        "Unverified until the live run (record the outcome here)",
         "Verification",
         "Sources"
       ],
