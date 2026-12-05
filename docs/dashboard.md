@@ -110,6 +110,7 @@ gantt
 | TASK-062 | medium | M017 | [Service integration contract: Homepage, catalog and platform integration for every deployed service](/tasks/task-062-service-integration-contract-homepage-catalog-and-platform-i) |
 | TASK-063 | medium | M018 | [doku-plane 0.2.0: orchestration capabilities of the Plane SDK](/tasks/task-063-doku-plane-0-2-0-orchestration-capabilities-of-the-plane-sdk) |
 | TASK-064 | medium | M016 | [Enforced pre-merge validation of homelab-iac merge candidates](/tasks/task-064-enforced-pre-merge-validation-of-homelab-iac-merge-candidate) |
+| TASK-083 | medium | M019 | [Disposable VM: provisioning waits 15 minutes for a guest agent that Ansible installs later](/tasks/task-083-disposable-vm-provisioning-waits-15-minutes-for-a-guest-agen) |
 
 ### blocked
 
@@ -138,7 +139,6 @@ gantt
 | TASK-080 | medium | M024 | [Workflow architecture: parallel jobs, superseded runs, merge-gate evidence reuse, reusable conventions for repositories](/tasks/task-080-workflow-architecture-parallel-jobs-superseded-runs-merge-ga) |
 | TASK-081 | medium | M024 | [Runner observability: host metrics, Forgejo Actions queue and duration metrics, dashboard and alerts](/tasks/task-081-runner-observability-host-metrics-forgejo-actions-queue-and) |
 | TASK-082 | medium | M024 | [CI throughput verification: representative concurrent workloads against the baseline](/tasks/task-082-ci-throughput-verification-representative-concurrent-workloa) |
-| TASK-083 | medium | M019 | [Disposable VM: provisioning waits 15 minutes for a guest agent that Ansible installs later](/tasks/task-083-disposable-vm-provisioning-waits-15-minutes-for-a-guest-agen) |
 | TASK-084 | medium | M019 | [Windmill form for the disposable VM workflow (same versioned entry point)](/tasks/task-084-windmill-form-for-the-disposable-vm-workflow-same-versioned) |
 | TASK-072 | low | M023 | [Central Valkey for k3s applications: NetBox and Plane leave their own instances](/tasks/task-072-central-valkey-for-k3s-applications-netbox-and-plane-leave-t) |
 | TASK-075 | low | M023 | [Retire legacy definitions of deleted data servers: Windmill Compose, tfstate and Garage roles](/tasks/task-075-retire-legacy-definitions-of-deleted-data-servers-windmill-c) |

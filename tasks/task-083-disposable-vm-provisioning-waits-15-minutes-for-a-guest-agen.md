@@ -4,7 +4,7 @@ description: OpenTofu waits the provider's full agent timeout because the image 
 published: true
 tags:
 - task
-- planned
+- in-progress
 editor: markdown
 date: '2026-12-05T00:00:00.000Z'
 dateCreated: '2026-12-05T00:00:00.000Z'
@@ -12,7 +12,7 @@ dateCreated: '2026-12-05T00:00:00.000Z'
 
 # TASK-083 — Disposable VM: provisioning waits 15 minutes for a guest agent that Ansible installs later
 
-> **ID:** TASK-083 · **Type:** task · **Status:** planned · **Updated:** 2026-12-05 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-083-disposable-vm-provisioning-waits-15-minutes-for-a-guest-agen.md)
+> **ID:** TASK-083 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-05 · [Source](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-083-disposable-vm-provisioning-waits-15-minutes-for-a-guest-agen.md)
 
 ## Goal
 
