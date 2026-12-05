@@ -1202,6 +1202,27 @@ def test_restart_pending():
     assert rc != 0 and state["calls"] == ["restart doku-pg pg-02 --pending --force"], state["calls"]
     assert ("pg-02 was restarted but did not settle within five minutes: pg-02 is not yet a streaming replica (replica, "
             "running); pg-02 lag 3145728, bound 1048576 bytes") in out, out[-2000:]
+    # The demoted primary keeps the old timeline for a few reads (above, the default); one that never follows the new
+    # timeline stops in its own settle wait, which only its timeline clause keeps waiting.
+    rc, out, state = restart_play(cluster(), after_switchover=AFTER_SWITCHOVER[:3])
+    assert rc != 0 and "pg-01 did not settle as a replica within five minutes: pg-01 is on timeline 3, the leader on 4" in out, out[-2000:]
+    # Waits that no later retrying read can stand in for: the last standby settling after 25 reads (more than "Read the
+    # cluster again" retries), and the old primary restarted after the switchover (keeps-pending) settling after 25
+    # reads (more than the final read retries). Each passes with its wait and fails without it.
+    fast = [[0, {"state": "streaming", "lag": 0}]]
+    slow = [[0, {"state": "running", "lag": 3 * 1048576}], [25, {"state": "streaming", "lag": 0}]]
+    standby_wait = ["Wait until /cluster shows this member streaming again", "Stop unless this member streams again"]
+    late_standby = {"pg-01": fast, "pg-02": fast, "pg-03": slow}
+    rc, out, state = restart_play(cluster(), after_restart=late_standby)
+    assert rc == 0 and state["calls"][-1].startswith("switchover"), (state["calls"], out[-2000:])
+    rc, out, state = restart_play(cluster(), after_restart=late_standby, drop=standby_wait)
+    assert rc != 0 and "The primary was not touched: pg-03 is not streaming from the leader" in out, out[-2000:]
+    primary_wait = ["Wait until /cluster shows the old primary streaming as a replica", "Stop unless the old primary streams as a replica"]
+    late_primary = {"pg-01": slow, "pg-02": fast, "pg-03": fast}
+    rc, out, state = restart_play(cluster(), switchover="keeps-pending", after_restart=late_primary)
+    assert rc == 0 and state["calls"][-1] == "restart doku-pg pg-01 --pending --force", (state["calls"], out[-2000:])
+    rc, out, state = restart_play(cluster(), switchover="keeps-pending", after_restart=late_primary, drop=primary_wait)
+    assert rc != 0 and "After the restart: pg-01 is not streaming from the leader" in out, out[-2000:]
     # Nothing pending: nothing called, the final check passes.
     rc, out, state = restart_play({"members": [{**m, "pending_restart": False} for m in cluster()["members"]]})
     assert rc == 0 and state["calls"] == [], (state["calls"], out[-2000:])
@@ -1252,8 +1273,10 @@ module.exit_json(changed=False, status=status, json=state["cluster"])
 # Patroni publishes a member's state once per HA loop: a restarted standby reads "running" with its old lag until the
 # loop after its WAL receiver streams; lag then shrinks (patroni/ha.py touch_member, patroni/utils.py cluster_as_json).
 AFTER_RESTART = [[0, {"state": "running", "lag": 3 * 1048576}], [2, {"state": "streaming", "lag": 4096}], [3, {"lag": 0}]]
+# The demoted primary keeps the old timeline in its key until a loop after it follows the new one ("next": the new
+# leader's timeline).
 AFTER_SWITCHOVER = [[0, {"role": "replica", "state": "running", "lag": "unknown"}], [2, {"state": "streaming", "lag": 8192}],
-                    [3, {"lag": 0}]]
+                    [3, {"lag": 0}], [5, {"timeline": "next"}]]
 
 STANDIN_PATRONICTL = """#!/usr/bin/python
 import json, os
@@ -1269,8 +1292,11 @@ state["calls"].append(" ".join(argv[3:]))
 members = {m["name"]: m for m in state["cluster"]["members"]}
 
 
-def settle(name, sequence):
+def settle(name, sequence, timeline=None):
+    if isinstance(sequence, dict):  # per member
+        sequence = sequence[name]
     for reads, fields in sequence:
+        fields = {k: (timeline if v == "next" else v) for k, v in fields.items()}
         if reads == 0:
             members[name].update(fields)
         else:
@@ -1294,9 +1320,10 @@ elif argv[3] == "switchover":
         timeline = members[old]["timeline"] + 1
         members[new].update(role="leader", state="running")
         members[new].pop("lag", None)
-        for item in members.values():
-            item["timeline"] = timeline
-        settle(old, state["after_switchover"])
+        for name, item in members.items():
+            if name != old:
+                item["timeline"] = timeline
+        settle(old, state["after_switchover"], timeline)
         if mode != "keeps-pending":
             members[old].pop("pending_restart", None)
         stdout = 'Successfully switched over to "%s"' % new
@@ -1315,10 +1342,17 @@ def ansible_env(base, **values):
     return {**clean, "ANSIBLE_CONFIG": str(base / "ansible.cfg"), "ANSIBLE_STRATEGY": "linear", "ANSIBLE_NOCOLOR": "1", **values}
 
 
-def restart_play(cluster, switchover="ok", in_place=False, **extra):
+def restart_play(cluster, switchover="ok", in_place=False, drop=(), **extra):
     """restart-postgresql-pending.yml run by ansible-playbook against three local hosts, with /cluster (and /primary,
-    /replica) and patronictl replaced by stand-ins over one scripted cluster: (exit code, output, final state)."""
+    /replica) and patronictl replaced by stand-ins over one scripted cluster: (exit code, output, final state). drop:
+    names of tasks removed, to show that a scenario depends on them."""
     plays = load_yaml("ansible/playbooks/restart-postgresql-pending.yml")
+    for play in plays:
+        kept = [task for task in play["tasks"] if task["name"] not in drop]
+        assert len(play["tasks"]) - len(kept) == len([n for n in drop if n in {task["name"] for task in play["tasks"]}])
+        play["tasks"] = kept
+    assert all(any(task["name"] == n for play in load_yaml("ansible/playbooks/restart-postgresql-pending.yml") for task in play["tasks"])
+               for n in drop), drop
 
     def stand_in(tasks):
         for task in tasks:
