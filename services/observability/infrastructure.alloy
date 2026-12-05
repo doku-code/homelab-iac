@@ -217,6 +217,12 @@ prometheus.exporter.blackbox "web" {
 	}
 
 	target {
+		name    = "garage"
+		address = "http://192.168.0.13:30190/health"
+		module  = "http"
+	}
+
+	target {
 		name    = "home-assistant"
 		address = "http://192.168.0.91/manifest.json"
 		module  = "http"
@@ -254,25 +260,6 @@ prometheus.relabel "probes" {
 	}
 }
 
-// Proxmox Backup Server (TASK-066), a VM on TrueNAS: its exporter (pbs-exporter, ansible/roles/pbs) answers this VM
-// only. Datastore size and use, the last backup and verification of each guest, the last result of each job.
-prometheus.scrape "pbs" {
-	targets = [
-		{"__address__" = "192.168.0.15:10019", "instance" = "pbs"},
-	]
-	job_name        = "pbs"
-	scrape_interval = "60s"
-	forward_to      = [prometheus.relabel.pbs.receiver]
-}
-
-prometheus.relabel "pbs" {
-	forward_to = [prometheus.remote_write.default.receiver]
-
-	rule {
-		source_labels = ["__name__"]
-		regex         = "up|pbs_(up|version|size|used|available|snapshot_count|snapshot_vm_count|snapshot_vm_last_timestamp|snapshot_vm_last_verify|job_last_run_success|job_last_run_end_timestamp_seconds|host_disk_used|host_disk_total)"
-		action        = "keep"
-	}
 }
 
 // The edge proxy pair (ADR-020, terraform/stacks/edge): Traefik on two containers outside k3s, on their health
@@ -296,3 +283,48 @@ prometheus.relabel "edge" {
 		action        = "keep"
 	}
 }
+
+// Garage, the central S3 service (TrueNAS app, TASK-068): its own metrics on the admin port (LAN only, not routed),
+// with the metrics token the role writes from the store path /garage. Cluster health, the free space of the data and
+// metadata datasets (their quotas), S3 requests and errors per endpoint, blocks it cannot read; no histogram.
+prometheus.scrape "garage" {
+	targets         = [{"__address__" = "192.168.0.13:30190", "instance" = "garage"}]
+	job_name        = "garage"
+	scrape_interval = "60s"
+	forward_to      = [prometheus.relabel.garage.receiver]
+
+	authorization {
+		type             = "Bearer"
+		credentials_file = "/etc/alloy-garage/metrics-token"
+	}
+}
+
+prometheus.relabel "garage" {
+	forward_to = [prometheus.remote_write.default.receiver]
+
+	rule {
+		source_labels = ["__name__"]
+		regex         = "up|garage_build_info|cluster_(healthy|available|storage_nodes|storage_nodes_ok|partitions_quorum)|garage_local_disk_(avail|total)|api_s3_(request|error)_counter|block_resync_errored_blocks"
+		action        = "keep"
+	}
+}
+
+// Proxmox Backup Server (TASK-066), a VM on TrueNAS: its exporter (pbs-exporter, ansible/roles/pbs) answers this VM
+// only. Datastore size and use, the last backup and verification of each guest, the last result of each job.
+prometheus.scrape "pbs" {
+	targets = [
+		{"__address__" = "192.168.0.15:10019", "instance" = "pbs"},
+	]
+	job_name        = "pbs"
+	scrape_interval = "60s"
+	forward_to      = [prometheus.relabel.pbs.receiver]
+}
+
+prometheus.relabel "pbs" {
+	forward_to = [prometheus.remote_write.default.receiver]
+
+	rule {
+		source_labels = ["__name__"]
+		regex         = "up|pbs_(up|version|size|used|available|snapshot_count|snapshot_vm_count|snapshot_vm_last_timestamp|snapshot_vm_last_verify|job_last_run_success|job_last_run_end_timestamp_seconds|host_disk_used|host_disk_total)"
+		action        = "keep"
+	}

@@ -3,7 +3,7 @@ id: TASK-066
 title: 'Proxmox Backup Server on TrueNAS through IaC: datastore, retention, verification, Proxmox registration, restore test'
 summary: A PBS VM on TrueNAS from code, its datastore on a backup-pool zvol, schedules and retention for every recovery-critical guest, registered on the cluster, proven by a real restore.
 type: task
-status: planned
+status: in-progress
 priority: critical
 milestone: M023
 created: 2026-12-04
@@ -24,10 +24,10 @@ verification_commands: []
 evidence: []
 program:
   repo: homelab-iac
-  stage: planned
-  agent: none
-  workspace: ''
-  branch: ''
+  stage: review
+  agent: task-066-pbs (claude-worker, claude-opus-5-5, medium)
+  workspace: /srv/agent-work/task-066-pbs
+  branch: task/task-066-pbs
   pr: ''
   ci: none
   artifacts: []

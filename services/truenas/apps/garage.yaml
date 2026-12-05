@@ -1,0 +1,89 @@
+# Garage, the central S3 service (ADR-023, TASK-068): the TrueNAS community catalog app, installed and managed by
+# scripts/truenas-apps.py (TRUENAS_APPS_INSTALL=garage beside the approval for the first installation). The values
+# follow the form schema of catalog version 1.3.0 (Garage v2.6.0), checked by tests/truenas.py against its copy in
+# services/truenas/schemas/garage-1.3.0.json. Single node, replication factor 1: one copy of every object on
+# one disk (backup-pool, a USB disk), not resilient. Runbook: docs/guides/garage.md.
+#   ports      S3 API 30188 (s3.doku-lab.net through the edge pair), admin API 30190 (LAN only, not routed:
+#              /health, /metrics, and scripts/garage-buckets.py), both bound to the NAS's LAN address 192.168.0.13
+#              only. RPC and the website endpoint are not published: a single node talks to no other, and no
+#              bucket is served anonymously. /metrics needs GARAGE_METRICS_TOKEN (an environment variable Garage
+#              reads; the form has no field for it), scraped with it by the observability VM.
+#   storage    data and metadata on the datasets of TASK-065 (quotas 120 GiB and 10 GiB); the configuration file
+#              and the metadata snapshots in TrueNAS's own volumes on apps-pool (another disk than the metadata).
+#   options    a metadata snapshot every 6 hours (Garage keeps the last two), fsync of the metadata database
+#              (a single node has no other copy to resync from after a power cut).
+# Secrets (admin token, RPC secret, metrics token) come from the store path /garage: scripts/secrets.py run /truenas /garage -- make truenas-plan
+name: garage
+kind: catalog
+train: community
+version: 1.3.0
+secrets: /garage
+values:
+  TZ: America/Montreal
+  garage:
+    admin_token: ${GARAGE_ADMIN_TOKEN}
+    region: garage
+    rpc_secret: ${GARAGE_RPC_SECRET}
+    replication_factor: 1
+    additional_options:
+    - type: string
+      path: .s3_web.root_domain
+      value: ''
+    - type: string
+      path: .metadata_auto_snapshot_interval
+      value: 6h
+    - type: bool
+      path: .metadata_fsync
+      value: 'true'
+    additional_envs:
+    - name: GARAGE_METRICS_TOKEN
+      value: ${GARAGE_METRICS_TOKEN}
+  run_as:
+    user: 568
+    group: 568
+  network:
+    rpc_port:
+      bind_mode: exposed
+      port_number: 30187
+    s3_port:
+      bind_mode: published
+      port_number: 30188
+      host_ips:
+      - 192.168.0.13
+    s3_web_port:
+      bind_mode: exposed
+      port_number: 30189
+    admin_port:
+      bind_mode: published
+      port_number: 30190
+      host_ips:
+      - 192.168.0.13
+    networks: []
+    host_network: false
+  storage:
+    config:
+      type: ix_volume
+      ix_volume_config:
+        acl_enable: false
+        dataset_name: config
+    metadata:
+      type: host_path
+      host_path_config:
+        acl_enable: false
+        path: /mnt/backup-pool/garage/meta
+    data:
+      type: host_path
+      host_path_config:
+        acl_enable: false
+        path: /mnt/backup-pool/garage/data
+    metadata_snapshots:
+      type: ix_volume
+      ix_volume_config:
+        acl_enable: false
+        dataset_name: metadata_snapshots
+    additional_storage: []
+  labels: []
+  resources:
+    limits:
+      cpus: 2
+      memory: 2048

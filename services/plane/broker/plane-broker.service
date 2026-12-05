@@ -1,0 +1,19 @@
+# The Plane worker broker (TASK-056, docs/guides/plane.md "Worker operations"): a systemd user service on the
+# lead's account (never the worker's). Installed by `make plane-broker-install`, which replaces @REPO@ and
+# @DOKU_SECRETS@. The Plane key comes from Phase /plane through doku-secrets, in the process environment only.
+[Unit]
+Description=Plane worker broker: relay worker outboxes, deliver messages, export the mirror (homelab-iac)
+Documentation=file://@REPO@/docs/guides/plane.md
+
+[Service]
+# exec, not oneshot: RuntimeMaxSec has no effect on a oneshot unit. The runtime limit is the backstop the SDK's
+# README requires for a hung filesystem call or a slow Plane; the lock keeps the next run out while one runs.
+Type=exec
+WorkingDirectory=@REPO@
+UMask=0027
+# The relay is fixed in scripts/plane_broker.py (/srv/plane-relay, root's); nothing here may move it.
+ExecStart=@REPO@/.venv/bin/python @REPO@/scripts/plane-task.py --secrets "@DOKU_SECRETS@" broker
+# Exit 5: another broker run (an event, make plane-board) holds the lock and does the work; not a failure.
+SuccessExitStatus=5
+RuntimeMaxSec=10min
+Nice=10

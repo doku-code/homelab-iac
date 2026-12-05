@@ -139,11 +139,29 @@ groups:
         for: 5m
         labels: {severity: critical}
         annotations: {summary: "Pool {{ $labels.pool }} on TrueNAS is not healthy"}
-      - alert: TrueNASPoolAlmostFull
-        expr: 'truenas_pool_allocated_bytes{job="truenas"} / truenas_pool_size_bytes{job="truenas"} > 0.85'
+      # A pool's fill is read from its root dataset: used counts reservations (the PBS zvol's 500 GiB), which the raw
+      # space written does not. TASK-065: 80 % warns, 90 % is critical, per pool and per dataset with a quota.
+      # The filesystem inside a zvol (the PBS datastore) is watched by what runs in it (PBS, TASK-066), not here.
+      - alert: TrueNASPoolFilling
+        expr: 'truenas_dataset_used_bytes{job="truenas",dataset!~".+/.+",dataset!="pve-pool"} / (truenas_dataset_used_bytes{job="truenas",dataset!~".+/.+",dataset!="pve-pool"} + truenas_dataset_available_bytes{job="truenas",dataset!~".+/.+",dataset!="pve-pool"}) > 0.8'
         for: 30m
         labels: {severity: warning}
-        annotations: {summary: "Pool {{ $labels.pool }} on TrueNAS is over 85% full"}
+        annotations: {summary: "Pool {{ $labels.dataset }} on TrueNAS is {{ $value | humanizePercentage }} full, reservations included"}
+      - alert: TrueNASPoolNearlyFull
+        expr: 'truenas_dataset_used_bytes{job="truenas",dataset!~".+/.+",dataset!="pve-pool"} / (truenas_dataset_used_bytes{job="truenas",dataset!~".+/.+",dataset!="pve-pool"} + truenas_dataset_available_bytes{job="truenas",dataset!~".+/.+",dataset!="pve-pool"}) > 0.9'
+        for: 15m
+        labels: {severity: critical}
+        annotations: {summary: "Pool {{ $labels.dataset }} on TrueNAS is {{ $value | humanizePercentage }} full, reservations included"}
+      - alert: TrueNASQuotaFilling
+        expr: 'truenas_dataset_used_bytes{job="truenas"} / truenas_dataset_quota_bytes{job="truenas"} > 0.8'
+        for: 30m
+        labels: {severity: warning}
+        annotations: {summary: "Dataset {{ $labels.dataset }} on TrueNAS has used {{ $value | humanizePercentage }} of its quota"}
+      - alert: TrueNASQuotaNearlyFull
+        expr: 'truenas_dataset_used_bytes{job="truenas"} / truenas_dataset_quota_bytes{job="truenas"} > 0.9'
+        for: 15m
+        labels: {severity: critical}
+        annotations: {summary: "Dataset {{ $labels.dataset }} on TrueNAS has used {{ $value | humanizePercentage }} of its quota"}
       - alert: TrueNASDiskHot
         expr: 'truenas_disk_temperature_celsius{job="truenas"} > 50'
         for: 15m
@@ -160,6 +178,29 @@ groups:
         for: 1m
         labels: {severity: warning}
         annotations: {summary: "TrueNAS shows a new critical alert in its interface"}
+  # Garage, the central S3 service (TASK-068): one node, one copy; its outage is every consumer's (docs/guides/garage.md).
+  - name: garage
+    rules:
+      - alert: GarageDown
+        expr: 'absent(up{job="garage"}) or up{job="garage"} == 0 or cluster_available{job="garage"} == 0'
+        for: 5m
+        labels: {severity: critical}
+        annotations: {summary: "Garage (S3 on TrueNAS) has not answered or not served requests for 5 minutes"}
+      - alert: GarageUnhealthy
+        expr: 'cluster_healthy{job="garage"} == 0 or cluster_storage_nodes_ok{job="garage"} < cluster_storage_nodes{job="garage"}'
+        for: 10m
+        labels: {severity: warning}
+        annotations: {summary: "Garage reports its storage node as not healthy for 10 minutes"}
+      - alert: GarageAlmostFull
+        expr: 'garage_local_disk_avail{job="garage"} / garage_local_disk_total{job="garage"} < 0.15'
+        for: 30m
+        labels: {severity: warning}
+        annotations: {summary: "Garage's {{ $labels.volume }} dataset has under 15% free ({{ $value | humanizePercentage }})"}
+      - alert: GarageBlockErrors
+        expr: 'block_resync_errored_blocks{job="garage"} > 0'
+        for: 30m
+        labels: {severity: warning}
+        annotations: {summary: "Garage has {{ $value | humanize }} data blocks it cannot read or resync: with one copy, objects are damaged"}
   - name: kubernetes
     rules:
       - alert: PodRestarting
@@ -234,3 +275,19 @@ groups:
         for: 5m
         labels: {severity: warning}
         annotations: {summary: "The {{ $labels.type }} job {{ $labels.id }} of Proxmox Backup Server failed its last run"}
+  # Scheduled automation outside Prometheus' reach: the Plane worker broker (systemd user timer on mgmt-control-01,
+  # every 2 minutes) and the Windmill reconciliation f/plane/reconcile (every 15 minutes) push their status to
+  # VictoriaMetrics after each run (homelab_job_*, docs/guides/plane.md "Failure visibility"). last_over_time keeps a
+  # job that stopped pushing visible for a week; a job that never succeeded is caught by the failure count.
+  - name: automation
+    rules:
+      - alert: AutomationJobFailing
+        expr: 'max by (job) (last_over_time(homelab_job_consecutive_failures[1h])) >= 3'
+        for: 1m
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.job }} failed {{ $value }} runs in a row"}
+      - alert: AutomationJobStale
+        expr: 'time() - max by (job) (last_over_time(homelab_job_last_success_timestamp_seconds[7d])) > 1800'
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.job }} has not succeeded for {{ $value | humanizeDuration }}"}

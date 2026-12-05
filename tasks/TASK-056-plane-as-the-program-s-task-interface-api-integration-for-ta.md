@@ -25,8 +25,8 @@ verification_commands: []
 evidence: []
 program:
   repo: doku-automation/doku-plane-sdk + Homelab/homelab-iac
-  stage: implementation
-  agent: task-056c-orch (claude-worker)
+  stage: operational-verification
+  agent: lead
   workspace: /srv/agent-work/task-056c-orch
   branch: task/task-056c-orch
   pr: ''
@@ -34,8 +34,8 @@ program:
   artifacts: []
   blockers:
   - 'ADR-022 (ownership switch) awaits the operator''s decision'
-  - 'doku-plane: assignees and comments not implemented (0.1.0)'
-  - 'schedule: plane-sync-apply runs by hand; a Windmill schedule calling it is later work'
+  - 'the Plane relay (/srv/plane-relay, worker write path) is created by the agent_worker role: same approval as TASK-064'
+  - 'not deployed yet: the broker timer (make plane-broker-install), the Windmill reconcile script and schedule (make windmill-push), the alert rules; then the acceptance scenarios with a worker'
   authorization: 'granted 2026-12-04: ADR-021 (new SDK repository in doku-automation)'
   workstream: Engineering Platform
 ---
@@ -90,6 +90,16 @@ Commands are fixed when the work is assigned; the release and consumer checks ar
 | Live double-apply | plane.doku-lab.net, workspace homelab-iac, throw-away project SYNCTEST, external source `verify`, the SDK's examples/items.json: plan 8 operations, apply 8 applied 0 failed, **second apply 0 operations (unchanged 2)**, plan after it empty; the blocked-by relation stored; a description edited through the API → plan shows exactly one update of `description`, apply, plan empty again; a third item with three links (one with a code span), code and bold: stored as `<a>`, `<code>`, `<strong>`, no NUL, second apply 0 operations | live API; the web UI view of SYNCTEST is the operator's | 2026-12-04 |
 | Part 2: adapter | scripts/plane-sync.py turns the program blocks into the items file (status/stage table, fail-closed contradictions, priorities, repo:/stage:/milestone: labels, blocked_by from depends_on), Make targets plane-sync-plan and plane-sync-apply (PLANE_SYNC_APPROVED=yes, flock, fixed targets with :=, external source homelab-iac/tasks), tests/plane-sync.py in CI; review (review-056b) 2 should-fix + 6 nits fixed; a '/' in the external source probed on SYNCTEST (stored unchanged, second apply 0); verified as claude-worker, main 2378b9b, CI green | 2378b9b | 2026-12-04 |
 | Live: HOMEL | plan 47 operations, 0 problems; apply: 16 work items, 21 labels, 10 relation sets created, 0 failed; second apply: **0 operations (16 unchanged)**; plan after it empty, so the real task descriptions round-trip through Plane's sanitiser | make plane-sync-plan / plane-sync-apply | 2026-12-04 |
+
+## Open items
+
+- **Alerting: implemented, not deployed** (review of a202321, item 4). The route is the platform's (vmalert →
+  Alertmanager → Discord). The broker and the scheduled reconciliation push their status to VictoriaMetrics' import
+  API after each run (`homelab_job_*`), and vmalert's group `automation` (`services/observability/alerts.yml`)
+  alerts on 3 failures in a row or 30 minutes without a success (docs/guides/plane.md "Failure visibility and
+  alerting"). Missing: applying the rules (`make observability-configure`), publishing the script
+  (`make windmill-push`), installing the broker unit, and one live proof that an induced failure reaches Discord.
+  The NetBox autosync timer still has no alert.
 
 ## Completion summary
 

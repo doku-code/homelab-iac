@@ -1,0 +1,84 @@
+# The NAS's storage objects as code (TASK-065): the datasets, zvols and NFS shares TrueNAS should hold.
+# Compared and applied by scripts/truenas-storage.py (make truenas-storage-plan, truenas-storage-apply).
+#
+# Only what is listed here is touched: a dataset or share on TrueNAS that is not in this file is reported and left
+# alone (apps-pool/pbs_os, apps-pool/apps, the NFS shares on tank and fastpool). Nothing is ever deleted, a zvol is
+# never shrunk, a quota is never set below what is already used, and a pool not named under `pools` is refused.
+#
+# backup-pool is one 1 TB USB disk: a temporary, single-disk location with no redundancy. PBS and Garage share it,
+# so a copy kept here is not a second copy of anything else kept here. Expansion path and failure domain:
+# docs/guides/truenas-metrics-alerts-and-apps-as-files.md.
+#
+# Sizes: a number of bytes or a string with a binary unit (KiB, MiB, GiB, TiB); block sizes as TrueNAS writes them
+# (16K, 64K, 1M). Datasets are created parents first; a parent that is neither here nor on TrueNAS is refused.
+#
+# owner (filesystem only): {user, group, mode} of the dataset's own directory, set with filesystem.setperm, not
+# recursively. Set where an app writes as a non-root user (Garage runs as 568:568, TrueNAS's apps user). Refused on
+# a dataset that already holds files under another owner; a dataset without owner is never touched.
+
+pools: [backup-pool, apps-pool]
+
+datasets:
+  # backup-pool (899 GiB usable): 500 + 100 + 120 + 10 = 730 GiB promised, about 170 GiB (19 %) kept free.
+  - name: backup-pool/pbs-datastore
+    type: volume
+    volsize: 500GiB
+    sparse: false              # fully reserved: PBS can never be starved by media or Garage
+    # PBS formats it (ext4 or xfs) and writes chunks of up to 4 MiB as whole files: 64K blocks keep ZFS's metadata
+    # small on this single USB disk and compress better than the 16K default, at no cost for these large writes.
+    # Fixed at creation: TrueNAS cannot change a zvol's block size afterwards.
+    volblocksize: 64K
+    compression: LZ4           # PBS chunks are already zstd-compressed; LZ4 gives up early on them
+    comments: Proxmox Backup Server datastore (TASK-066); the fill of its filesystem is watched by PBS
+
+  - name: backup-pool/media
+    type: filesystem
+    quota: 100GiB
+    recordsize: 1M             # installation images and templates: large files read sequentially
+    compression: LZ4
+    comments: Shared Proxmox installation media over NFS (TASK-067)
+
+  - name: backup-pool/garage
+    type: filesystem
+    compression: LZ4
+    comments: Garage S3 (TASK-068); its data and metadata are separate datasets
+
+  - name: backup-pool/garage/data
+    type: filesystem
+    quota: 120GiB
+    recordsize: 1M             # Garage stores objects in blocks of 1 MiB
+    compression: LZ4
+    comments: Garage data blocks (TASK-068)
+    owner: {user: 568, group: 568, mode: "0750"}   # the app's run_as (apps:apps), nobody else
+
+  - name: backup-pool/garage/meta
+    type: filesystem
+    quota: 10GiB
+    recordsize: 16K            # the metadata database writes small pages at random
+    compression: LZ4
+    comments: Garage metadata database (TASK-068)
+    owner: {user: 568, group: 568, mode: "0750"}   # the app's run_as (apps:apps), nobody else
+
+  # apps-pool (SSD): the PBS system disk lives on fast storage, apart from the datastore it serves.
+  - name: apps-pool/vms
+    type: filesystem
+    comments: Disks of the virtual machines TrueNAS runs
+
+  - name: apps-pool/vms/pbs-os
+    type: volume
+    volsize: 32GiB
+    sparse: false
+    volblocksize: 16K          # a VM's system disk: TrueNAS's default, suited to small random writes
+    compression: LZ4
+    comments: Proxmox Backup Server system disk (TASK-066)
+
+nfs:
+  # The five Proxmox hosts mount it as an NFS storage. Proxmox writes as root, so root stays root (maproot);
+  # mapall would squash every user and break the ownership of uploaded images.
+  - path: /mnt/backup-pool/media
+    hosts: [192.168.0.10, 192.168.0.11, 192.168.0.12, 192.168.0.14, 192.168.0.16]
+    maproot_user: root
+    maproot_group: root
+    ro: false
+    enabled: true
+    comment: Proxmox installation media (TASK-067)

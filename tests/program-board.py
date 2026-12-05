@@ -50,12 +50,17 @@ def main():
             ({"repo": "x", "blockers": "one"}, "must be a list"),
             ({"repo": "x", "agent": "worker-1"}, "needs program.workspace"),
             ({"repo": "x", "owner": "me"}, "unknown program key"),
-            ({"repo": "x", "workstream": "SDK"}, "program.workstream"),
+            ({"repo": "x", "workstream": "automation-sdk"}, "program.workstream"),
             ({"repo": "x", "workstream": None}, "program.workstream"),
+            ({"repo": "x", "workstream": ["Experiments"]}, "program.workstream"),
+            ({"repo": "x", "workstream": "SDK"}, "program.workstream"),
         ]
         for program, expected in bad:
             found = pb.problems({"id": "TASK-999", "status": "in-progress", "program": program})
             assert any(expected in e for e in found), (program, found)
+        for name in pb.WORKSTREAMS:
+            assert pb.problems({"id": "T", "status": "planned", "program": {"repo": "x", "workstream": name}}) == [], name
+        assert len(pb.WORKSTREAMS) == 8 and "Security and Recovery" in pb.WORKSTREAMS
         assert pb.problems({"id": "T", "status": "planned", "program": {"repo": "x", "agent": "none"}}) == []
         assert pb.problems({"id": "T", "status": "completed", "program": {"repo": "x", "stage": "ci"}})
         assert pb.problems({"id": "T", "status": "in-progress", "program": {"repo": "x", "stage": "done"}})
