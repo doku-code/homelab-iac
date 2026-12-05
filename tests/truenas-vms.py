@@ -489,7 +489,7 @@ def libvirt_first_use(documents):
         assert code == 2 and "pbs: libvirt not ready yet: run the plan again" in text and fake.vms[0]["devices"] == []
         assert fake.sock.waited == [("vm.create", 300), ("vm.create", 300)] and fake.sock.timeout == 30, "30 s again after"
         plan = vms.compare(fake, documents)
-        assert plan.not_ready == ["pbs"] and "pbs: exists (id 101, ERROR): libvirt not ready yet: run the plan again" in plan.lines
+        assert plan.not_ready == ["pbs"] and "pbs: exists (id 101, ERROR): libvirt not ready yet: run the plan again (if it still says so after ten minutes, look at the VM in the TrueNAS interface: Virtualization → pbs)" in plan.lines
         assert not plan.manual and not plan.create_devices
         # Minutes later: STOPPED, the devices are attached.
         while fake.vms[0].get("_error_reads"):
@@ -543,6 +543,24 @@ def libvirt_first_use(documents):
     # The exporter keeps its 30 s for its own use.
     exporter = (ROOT / "services/observability/truenas-exporter.py").read_text()
     assert "def __init__(self, url, verify=True, timeout=30):" in exporter and "session = Session(URL, VERIFY)" in exporter
+
+
+def plan_target_exit():
+    """make truenas-vms-plan passes the script's exit on: 2 (to apply, or not ready) fails the target as 1 does."""
+    recipe = re.search(r"^truenas-vms-plan:.*?(?=^\S|\Z)", (ROOT / "Makefile").read_text(), re.M | re.S).group(0)
+    assert "rc -eq 2" not in recipe and "|| true" not in recipe and "; rc=" not in recipe, recipe
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        fake = Path(tmp) / "bin/python"
+        fake.parent.mkdir()
+        for code in (0, 1, 2):
+            fake.write_text(f"#!/bin/sh\nexit {code}\n")
+            fake.chmod(0o755)
+            result = subprocess.run(["make", "--no-print-directory", "truenas-vms-plan", f"VENV={tmp}"], cwd=ROOT,
+                                    capture_output=True, text=True)
+            assert (result.returncode == 0) == (code == 0), (code, result.returncode)
+            if code:
+                assert f"Error {code}" in result.stderr, result.stderr
 
 
 def reconnects(documents):
@@ -748,6 +766,7 @@ def main():
     libvirt_first_use(documents)
     start_refusals(documents)
     reconnects(documents)
+    plan_target_exit()
     guide_iso_steps()
     foreign(documents)
     refusals(documents)

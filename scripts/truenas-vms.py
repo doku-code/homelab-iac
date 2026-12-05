@@ -75,7 +75,8 @@ LIBVIRT_DOWN = "Failed to connect to libvirt"
 # vm.create refusals worth another look at vm.query: libvirt starting, or a VM made by an earlier, unanswered call.
 RETRY_AFTER = (LIBVIRT_DOWN, "already exists", "Libvirt Domain")
 DISPLAY_PASSWORD_LENGTH = (16, 60)
-NOT_READY = "libvirt not ready yet: run the plan again"
+NOT_READY = ("libvirt not ready yet: run the plan again (if it still says so after ten minutes, look at the VM in "
+             "the TrueNAS interface: Virtualization → pbs)")
 
 
 def pause(seconds):
