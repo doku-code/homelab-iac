@@ -1295,11 +1295,106 @@ def gates():
     assert "scripts/secrets.py set /pbs < .local/pbs/new-keys.env" in keys_recipe and "rm -f .local/pbs/new-keys.env" in keys_recipe
     export = recipe("pbs-recovery-export")
     assert 'age -R "$(AGE_RECIPIENTS_FILE)"' in export and "keys/master-private.pem" in export and "config-*.tar.gz" in export
-    alert = recipe("pbs-alert-check")
-    assert "--lock backup" in alert and "trap" in alert and "qm unlock" in alert and "/api/v2/alerts" in alert
-    assert alert.index("trap") < alert.index("vzdump"), "the lock is removed whatever happens"
+    assert "scripts/pbs-alert-check.py --source" in recipe("pbs-alert-check")
+    export = recipe("pbs-recovery-export")
+    assert export.index("age -R") < export.index("rm -f .local/pbs/config-*.tar.gz"), "the archives go once encrypted"
+    assert 'for old in .local/pbs/config-*.tar.gz; do [ "$$old" = "$$out" ] || rm -f "$$old"; done' in recipe("pbs-config-backup")
+    assert "PBS_MASTER_SHELL" in recipe("pbs-restore-test") and """ "$${key:-}"' EXIT;""" in (ROOT / "Makefile").read_text(), \
+        "the wrapper's trap keeps removing PBS_WITH_KEY's root key file"
+    master_wrapper(env)
     # The recovery bundle holds /pbs (ADR-024 item 4).
     assert "/pbs" in tomllib.loads((ROOT / "doku-secrets.toml").read_text())["recovery"]["bootstrap_paths"]
+
+
+def master_wrapper(env):
+    """PBS_MASTER_SHELL, run for real with fake age and a fake interpreter that fails: the companion's master key is
+    decrypted into a directory in memory, given to the script with its source, and removed although the step failed."""
+    import shutil
+    import tarfile
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        (tmp / "bin").mkdir()
+        (tmp / "venv/bin").mkdir(parents=True)
+        (tmp / "run").mkdir()
+        payload = tmp / "companion.tar"
+        (tmp / "keys").mkdir()
+        (tmp / "keys/master-private.pem").write_text("synthetic master key\n")
+        with tarfile.open(payload, "w") as archive:
+            archive.add(tmp / "keys/master-private.pem", arcname="keys/master-private.pem")
+        (tmp / "bin/age").write_text(f"#!/bin/sh\nexec cat {payload}\n")
+        (tmp / "venv/bin/python").write_text("#!/bin/sh\n"
+                                              f'echo "$@ $PBS_MASTER_SOURCE" > {tmp}/seen; cat "$PBS_MASTER_KEY_FILE" >> {tmp}/seen; '
+                                              f'dirname "$PBS_MASTER_KEY_FILE" >> {tmp}/seen; exit 7\n')
+        for name in ("bin/age", "venv/bin/python"):
+            (tmp / name).chmod(0o755)
+        identity = tmp / "identity.txt"
+        identity.write_text("synthetic")
+        result = subprocess.run(["make", "--no-print-directory", "pbs-key-check", "PBS_KEY_COPY=bundle", f"PBS_RECOVERY_FILE={payload}",
+                                 f"VENV={tmp / 'venv'}"], cwd=ROOT, capture_output=True, text=True,
+                                env={**env, "PATH": f"{tmp / 'bin'}:{env['PATH']}", "XDG_RUNTIME_DIR": str(tmp / "run"),
+                                     "DOKU_SECRETS_AGE_IDENTITY": str(identity)})
+        assert result.returncode != 0, result
+        seen = (tmp / "seen").read_text().splitlines()
+        assert "--copy bundle" in seen[0] and seen[0].endswith("--master-source companion companion") and seen[1] == "synthetic master key"
+        assert seen[2].startswith(str(tmp / "run" / "pbs-master-")), "decrypted into memory ($XDG_RUNTIME_DIR)"
+        assert not list((tmp / "run").iterdir()), "the decrypted master key is removed although the step failed"
+        # A copy rebuilt from the paper: given as it is, source paper.
+        result = subprocess.run(["make", "--no-print-directory", "pbs-key-check", "PBS_KEY_COPY=phase", f"PBS_MASTER_KEY_FILE={tmp / 'keys/master-private.pem'}",
+                                 f"VENV={tmp / 'venv'}"], cwd=ROOT, capture_output=True, text=True, env=env)
+        assert (tmp / "seen").read_text().splitlines()[0].endswith("--master-source paper paper")
+        shutil.rmtree(tmp / "run", ignore_errors=True)
+
+
+def alert_check():
+    """scripts/pbs-alert-check.py on a fake pve-lab: only the disposable slot without a lock; the unlock is checked."""
+    module = load("pbs_alert_check", "scripts/pbs-alert-check.py")
+
+    class Lab:
+        def __init__(self, config, unlock_code=0, unlock_clears=True, vzdump_code=255):
+            self.config, self.calls, self.unlock_code, self.unlock_clears, self.vzdump_code = config, [], unlock_code, unlock_clears, vzdump_code
+
+        def __call__(self, command):
+            self.calls.append(command)
+            if command[:2] == ["pvesh", "get"]:
+                assert command[2] == "/nodes/pve-lab/qemu/901/config"
+                return 0, json.dumps(self.config)
+            if command == ["qm", "set", "901", "--lock", "backup"]:
+                self.config["lock"] = "backup"
+                return 0, ""
+            if command[0] == "vzdump":
+                assert command[1:] == ["901", "--storage", "pbs-restore-test", "--mode", "snapshot"]
+                return self.vzdump_code, ""
+            if command == ["qm", "unlock", "901"]:
+                if self.unlock_clears and self.unlock_code == 0:
+                    self.config.pop("lock", None)
+                return self.unlock_code, ""
+            raise AssertionError(f"unexpected command {command}")
+
+    posted = []
+    run = lambda lab: module.AlertCheck(901, "http://alertmanager", runner=lab, poster=lambda url, body: posted.append(body), out=lambda m: None)
+    disposable = {"name": "lab-disp-01", "tags": "disposable"}
+    lab = Lab(dict(disposable))
+    check = run(lab)
+    assert check.failed_backup() == 0 and check.datastore_alert() == 0 and "lock" not in lab.config
+    assert [c[:2] for c in lab.calls] == [["pvesh", "get"], ["qm", "set"], ["vzdump", "901"], ["qm", "unlock"], ["pvesh", "get"]]
+    assert posted[0][0]["labels"]["alertname"] == "PBSDatastoreAbove80" and posted[0][0]["labels"]["induced"] == "pbs-alert-check"
+    # Refused before anything changes: a lock already there (qm set --lock would overwrite it), not the slot's name or tag.
+    for config in (dict(disposable, lock="migrate"), {"name": "pg-01", "tags": "disposable"}, {"name": "lab-disp-01", "tags": "keep"}):
+        lab = Lab(dict(config))
+        assert run(lab).failed_backup() == 2 and len(lab.calls) == 1, config
+    never = Lab({})
+    assert module.AlertCheck(100, "x", runner=never, poster=None, out=print).failed_backup() == 2 and not never.calls
+    # A failed unlock, or one that leaves the lock: exit 3, the manual command printed; a backup that did not fail: 1.
+    import contextlib
+    for lab in (Lab(dict(disposable), unlock_code=2), Lab(dict(disposable), unlock_clears=False)):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            assert run(lab).failed_backup() == 3
+        assert "IS STILL LOCKED" in err.getvalue() and "ssh root@192.168.0.16 qm unlock 901" in err.getvalue()
+    lab = Lab(dict(disposable), vzdump_code=0)
+    with contextlib.redirect_stderr(io.StringIO()):
+        assert run(lab).failed_backup() == 1 and "lock" not in lab.config, "unlocked whatever the backup did"
 
 
 def main():
@@ -1315,6 +1410,7 @@ def main():
         keys(Path(tmp))
     result, text = capacity()
     restore_test()
+    alert_check()
     gates()
     if "-v" in sys.argv:
         print(text)
@@ -1322,7 +1418,7 @@ def main():
           "and formatted only when both probes find nothing, configuration helper (tokens last, secrets kept on failure, "
           "replaced only when said lost, namespaces per client), cluster registration (encrypted, jobs held until the key's "
           "recovery is recorded, pvesm/pvesh only, read-only API plan, no repointing, secrets on stdin), keys (created, "
-          "recovered with the master key, copies compared by their bytes), restore test with the key drill on fakes, "
+          "recovered with the master key, copies compared by their bytes), restore test with the key drill on fakes, alert check (no existing lock, unlock checked), master key decrypted in memory and removed on failure, "
           "capacity (PBS's prune selection, disks from the configuration, no verdict without every guest's use), coverage of the 30 guests, Make gates")
 
 
