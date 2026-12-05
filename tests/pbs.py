@@ -92,8 +92,26 @@ def answer_file():
     assert g["reboot-mode"] == "power-off", "the datastore disk is attached to a stopped VM"
     assert net == {"source": "from-answer", "cidr": "192.168.0.15/24", "gateway": "192.168.0.1", "dns": "192.168.0.20",
                    "filter": {"ID_NET_NAME_MAC": "enx00a098660015"}}
-    assert disk["filesystem"] == "ext4" and disk["filter"] == {"ID_SERIAL": "PBS-OS"} and "disk-list" not in disk
-    assert "PBS-DATASTORE" not in text and answer["first-boot"]["source"] == "from-iso"
+    # One source for the serial: the VM file's system disk (never the datastore's), no literal in the template.
+    vm = yaml.safe_load((ROOT / "services/truenas/vms/pbs.yaml").read_text())
+    system = [d for d in vm["devices"] if d["dtype"] == "DISK" and d.get("attach", "always") != "after-install"]
+    datastore = [d for d in vm["devices"] if d["dtype"] == "DISK" and d.get("attach") == "after-install"]
+    assert len(system) == len(datastore) == 1
+    assert disk["filesystem"] == "ext4" and disk["filter"] == {"ID_SERIAL": system[0]["serial"]} and "disk-list" not in disk
+    assert datastore[0]["serial"] not in text and answer["first-boot"]["source"] == "from-iso"
+    template = (ROOT / "services/pbs/answer.toml.j2").read_text()
+    assert 'filter.ID_SERIAL = "{{ pbs_system_serial }}"' in template and system[0]["serial"] not in template
+    # Another serial in the file is what the answer file selects; a file without one, or with two system disks, or with
+    # a serial udev would not keep as is, is refused.
+    other = {**vm, "devices": [dict(system[0], serial="Ab3dE6gH")] + datastore}
+    assert tomllib.loads(iso.render_answer(SETTINGS, HASH, KEY, other))["disk-setup"]["filter"] == {"ID_SERIAL": "Ab3dE6gH"}
+    for devices in ([{k: v for k, v in system[0].items() if k != "serial"}] + datastore, system * 2 + datastore,
+                    [dict(system[0], serial="A" * 21)], [dict(system[0], serial='x" y')], datastore):
+        try:
+            iso.render_answer(SETTINGS, HASH, KEY, {**vm, "devices": devices})
+            raise AssertionError(f"accepted {devices}")
+        except SystemExit as stop:
+            assert stop.code == 1
     assert not [k for section in answer.values() for k in section if "_" in k], "kebab-case keys (snake_case is deprecated)"
     # Refusals: a clear password or a broken key line never reaches the file.
     for password_hash, key in (("clear-text-password", KEY), (HASH, 'ssh-ed25519 AAAA"; injected = "x'), (HASH, "not a key")):

@@ -27,6 +27,8 @@ spec.loader.exec_module(vms)
 ISO = "/mnt/backup-pool/media/template/iso/pbs-installer.iso"
 DISPLAY_SECRET = "synthetic-display-secret-0123456789"
 API = json.loads((ROOT / "tests/fixtures/truenas-api/truenas-api-25.10.7-vm.json").read_text())
+# TrueNAS 25.10.7's answer to a serial change, as the lead saw it live (2026-12-05).
+READ_ONLY = "vm.device.update: [EINVAL] attributes.serial: This field is read-only."
 
 
 class FakeTrueNAS:
@@ -34,14 +36,15 @@ class FakeTrueNAS:
 
     As TrueNAS 25.10.7 was seen to behave (2026-12-05): a disk created without a serial gets a generated one of 8
     characters; with generated_serial=True every disk created gets one, whatever was sent (the first live run stored
-    'LvZQ5aZp' for PBS-OS), and only vm.device.update sets the file's."""
+    'LvZQ5aZp' for the system disk), and vm.device.update refuses a serial ("attributes.serial: This field is
+    read-only.", seen live)."""
 
     def __init__(self, vms=None, zvols=("apps-pool/vms/pbs-os", "backup-pool/pbs-datastore"), files=(ISO,),
-                 generated_serial=False, keep_update=True, creates=(), error_reads=0, reject_update=None):
+                 generated_serial=False, creates=(), error_reads=0):
         self.vms = copy.deepcopy(vms or [])
         self.zvols, self.files, self.calls = set(zvols), set(files), []
         self.next_id = 100
-        self.generated_serial, self.keep_update, self.reject_update = generated_serial, keep_update, reject_update
+        self.generated_serial = generated_serial
         # vm.create's answers in turn, as seen live: "libvirt" (refused, nothing made), "timeout" (made, no answer in
         # time); then "ok". A VM made reads ERROR for error_reads vm.query calls, then STOPPED.
         self.creates, self.error_reads, self.hidden, self.query_timeouts = list(creates), error_reads, [], 0
@@ -106,7 +109,7 @@ class FakeTrueNAS:
             if attrs["dtype"] == "DISPLAY" and not attrs.get("password"):
                 raise RuntimeError("vm.device.create: [EINVAL] attributes.password" + ": Password is required for display devices")
             if attrs["dtype"] == "DISK" and (self.generated_serial or not attrs.get("serial")):
-                attrs["serial"] = "LvZQ5aZp"
+                attrs["serial"] = f"Gq{self.next_id:06d}"  # generated: 8 characters, never the one sent
             vm["devices"].append({"id": self.next_id, "vm": vm["id"], "order": params[0].get("order", 1000 + self.next_id),
                                   "attributes": attrs})
             return vm["devices"][-1]
@@ -119,12 +122,9 @@ class FakeTrueNAS:
             if extra and body["additionalProperties"] is False:
                 raise RuntimeError(f"vm.device.update: [EINVAL] vm_device_update.{sorted(extra)[0]}: Extra inputs are not permitted")
             assert body["properties"]["attributes"]["type"] == "object" and isinstance(params[1].get("attributes", {}), dict)
-            if self.reject_update:
-                raise RuntimeError(self.reject_update)
-            (device,) = [d for v in self.vms for d in v["devices"] if d["id"] == params[0]]
-            if self.keep_update:
-                device["attributes"] = dict(params[1]["attributes"])
-            return device
+            if "serial" in params[1].get("attributes", {}):
+                raise RuntimeError(READ_ONLY)
+            raise AssertionError("the tool calls vm.device.update for nothing but a serial, which it must not")
         if method == "vm.start":
             self.sock.waited.append(("vm.start", self.sock.timeout))
             (vm,) = [v for v in self.vms if v["id"] == params[0]]
@@ -187,7 +187,8 @@ def committed():
     assert [(d["path"], d["type"], d.get("attach", "always")) for d in disks] == [
         ("/dev/zvol/apps-pool/vms/pbs-os", "VIRTIO", "always"),
         ("/dev/zvol/backup-pool/pbs-datastore", "VIRTIO", "after-install")], "the installer never sees the datastore disk"
-    assert [d["serial"] for d in disks] == ["PBS-OS", "PBS-DATASTORE"] and all(len(d["serial"]) <= 20 for d in disks)
+    assert [d["serial"] for d in disks] == ["LvZQ5aZp", "PBS-DATASTORE"]
+    assert all(re.fullmatch(vms.SERIAL_PATTERN, d["serial"]) for d in disks), "what udev keeps of a virtio serial"
     (cdrom,) = [d for d in pbs["devices"] if d["dtype"] == "CDROM"]
     (nic,) = [d for d in pbs["devices"] if d["dtype"] == "NIC"]
     assert disks[0]["order"] < cdrom["order"], "an installed system boots from its disk, not again from the installer"
@@ -196,9 +197,10 @@ def committed():
     (display,) = [d for d in pbs["devices"] if d["dtype"] == "DISPLAY"]
     assert (display["type"], display["bind"], display["web"]) == ("SPICE", "127.0.0.1", True) and "password" not in display
     assert pbs["description"].endswith(vms.MARKER), "the tool knows its own VMs by the marker"
-    # The answer file selects exactly these: the system disk's serial and this card's name.
+    # The answer file selects exactly these: the system disk's serial (rendered from this file by scripts/pbs-iso.py,
+    # no literal in the template: tests/pbs.py) and this card's name.
     answer = (ROOT / "services/pbs/answer.toml.j2").read_text()
-    assert 'filter.ID_SERIAL = "PBS-OS"' in answer and "PBS-DATASTORE" not in answer
+    assert 'filter.ID_SERIAL = "{{ pbs_system_serial }}"' in answer and "LvZQ5aZp" not in answer and "PBS-DATASTORE" not in answer
     assert "filter.ID_NET_NAME_MAC = \"enx{{ pbs_mac | replace(':', '') }}\"" in answer  # the address: tests/pbs.py
     # Only settings the installed API knows (vm.create's properties), and only its device types: always checked,
     # against the committed fixture.
@@ -239,7 +241,7 @@ def lifecycle(documents):
     assert created["memory"] == 4096 and created["cpu_mode"] == "HOST-PASSTHROUGH" and "devices" not in fake.calls[[m for m, _ in fake.calls].index("vm.create")][1][0]
     assert [(d["attributes"]["dtype"], d["order"]) for d in created["devices"]] == [("DISK", 1000), ("CDROM", 1001), ("NIC", 1002), ("DISPLAY", 1004)]
     assert created["description"].endswith(vms.MARKER)
-    assert "attach" not in created["devices"][0]["attributes"] and created["devices"][0]["attributes"]["serial"] == "PBS-OS"
+    assert "attach" not in created["devices"][0]["attributes"] and created["devices"][0]["attributes"]["serial"] == "LvZQ5aZp"
     assert next(vm for vm in fake.vms if vm["name"] == "windows")["devices"] == []
     # A second plan is empty but for the waiting disk.
     again = vms.compare(fake, documents)
@@ -276,7 +278,7 @@ def lifecycle(documents):
     created["devices"][1]["attributes"]["path"] = "/mnt/backup-pool/media/template/iso/other.iso"
     fake.calls.clear()
     code, text = quiet(vms.apply, fake, documents, True)
-    assert code == 1 and "this tool changes no device setting but a disk's serial: edit it in the TrueNAS interface" in text
+    assert code == 1 and "this tool changes no device setting: edit it in the TrueNAS interface" in text
     assert fake.methods() <= {"vm.query", "vm.device.disk_choices", "filesystem.stat", "vm.device.nic_attach_choices"}
     assert len(created["devices"]) == 5
     # A manual difference blocks the whole apply, even what could be changed (a setting): nothing half-done.
@@ -299,57 +301,97 @@ def lifecycle(documents):
 
 
 def serials(documents):
-    """The disk's serial: sent on creation; when TrueNAS stores another (as on the first live run), set through
-    vm.device.update while the VM is stopped, refused (manual) while it runs."""
-    fake = FakeTrueNAS(generated_serial=True)
+    """A disk's serial is fixed at creation (TrueNAS 25.10.7: read-only in vm.device.update): sent at creation, read
+    back at once, and a difference is a manual line with the remedy (the file follows TrueNAS); never an update."""
+    system = documents["pbs"]["devices"][0]
+    assert system["serial"] == "LvZQ5aZp", "the file records the serial TrueNAS generated on the first live run"
+    # A fresh NAS that keeps the serial sent: created with it, exit 0.
+    fake = FakeTrueNAS()
     code, text = quiet(vms.apply, fake, documents)
     sent = [p[0]["attributes"] for m, p in fake.calls if m == "vm.device.create" and p[0]["attributes"]["dtype"] == "DISK"]
-    assert sent == [{"dtype": "DISK", "path": "/dev/zvol/apps-pool/vms/pbs-os", "type": "VIRTIO", "serial": "PBS-OS"}], sent
-    (created,) = fake.vms
-    disk = created["devices"][0]
-    # The same run reads the generated serial back and sets the file's while the new VM is still stopped.
-    assert code == 0 and disk["attributes"]["serial"] == "PBS-OS", text
-    assert "pbs: set the serial of DISK /dev/zvol/apps-pool/vms/pbs-os to 'PBS-OS'" in text
-    # The VM of the first live run (serial already generated, stopped): the plan says what the apply will do.
-    disk["attributes"]["serial"] = "LvZQ5aZp"
-    plan = vms.compare(fake, documents)
-    assert plan.update_devices["pbs"] == [(disk["id"], dict(disk["attributes"], serial="PBS-OS"), documents["pbs"]["devices"][0])]
-    assert f"  device DISK /dev/zvol/apps-pool/vms/pbs-os (id {disk['id']}): serial to set ('LvZQ5aZp' -> 'PBS-OS')" in plan.lines
-    assert not plan.manual and not plan.create_devices
-    fake.calls.clear()
+    assert sent == [{"dtype": "DISK", "path": "/dev/zvol/apps-pool/vms/pbs-os", "type": "VIRTIO", "serial": "LvZQ5aZp"}], sent
+    assert code == 0 and fake.vms[0]["devices"][0]["attributes"]["serial"] == "LvZQ5aZp", text
+    # A fresh NAS that stores another serial: said at once with the remedy, the other devices still attached, exit 1;
+    # the plan then shows the manual line (and running it is safe); no update is ever tried.
+    fake = FakeTrueNAS(generated_serial=True)
     code, text = quiet(vms.apply, fake, documents)
-    assert code == 0 and disk["attributes"]["serial"] == "PBS-OS", text
-    assert [p for m, p in fake.calls if m == "vm.device.update"] == [(disk["id"], {"attributes": {
-        "dtype": "DISK", "path": "/dev/zvol/apps-pool/vms/pbs-os", "type": "VIRTIO", "serial": "PBS-OS"}})]
-    assert "pbs: set the serial of DISK /dev/zvol/apps-pool/vms/pbs-os to 'PBS-OS'" in text
-    assert not vms.compare(fake, documents).changes()
-    # As stored live (id 6, order 1000, the API's other keys): only the serial changes, the rest is sent as read.
+    (created,) = fake.vms
+    stored = created["devices"][0]["attributes"]["serial"]
+    assert code == 1 and stored != "LvZQ5aZp" and len(created["devices"]) == 4, text
+    assert (f"pbs: TrueNAS stored serial {stored!r} for DISK /dev/zvol/apps-pool/vms/pbs-os, not the 'LvZQ5aZp' sent; "
+            "TrueNAS 25.10.7 does not change a disk's serial after creation") in text
+    assert f"record the live serial in services/truenas/vms/pbs.yaml (serial: '{stored}'), then rebuild" in text
+    assert "make pbs-iso" in text and "every device of this run is attached" in text and "running the plan again is safe" in text
+    plan = vms.compare(fake, documents)
+    assert not plan.changes() and len(plan.manual) == 1 and f"serial is {stored!r}, the file says 'LvZQ5aZp'" in plan.manual[0]
+    assert "vm.device.update" not in fake.methods()
+    # The VM as it is live today (id 2, stopped, the generated serial now in the file, no display yet): the plan shows
+    # only the display to attach and the datastore disk waiting (exit 2); apply attaches the display (exit 0); the plan
+    # is clean (exit 0); start is allowed.
     live = {"dtype": "DISK", "path": "/dev/zvol/apps-pool/vms/pbs-os", "type": "VIRTIO", "create_zvol": False,
             "zvol_name": None, "zvol_volsize": None, "logical_sectorsize": None, "physical_sectorsize": None,
             "iotype": "THREADS", "serial": "LvZQ5aZp"}
-    disk["attributes"] = dict(live)
-    fake.calls.clear()
-    code, text = quiet(vms.apply, fake, documents)
-    assert code == 0 and [p[1]["attributes"] for m, p in fake.calls if m == "vm.device.update"] == [dict(live, serial="PBS-OS")]
-    # Not stopped: no update, a manual line saying why; the apply changes nothing.
-    disk["attributes"]["serial"] = "LvZQ5aZp"
-    created["status"] = {"state": "RUNNING"}
-    fake.calls.clear()
-    code, text = quiet(vms.apply, fake, documents)
-    assert code == 1 and "serial is 'LvZQ5aZp', the file says 'PBS-OS'; this tool sets it only while the VM is stopped (it is RUNNING)" in text
-    assert not fake.methods() & {"vm.device.update", "vm.update", "vm.device.create"}
-    # TrueNAS does not keep it: said, with the manual way, exit 1.
-    created["status"] = {"state": "STOPPED"}
-    fake.keep_update = False
-    code, text = quiet(vms.apply, fake, documents)
-    assert code == 1 and "TrueNAS did not keep serial 'PBS-OS'" in text and "Serial" in text
-    # Any other difference of a device stays manual, never changed.
-    fake.keep_update = True
-    disk["attributes"].update(serial="PBS-OS", type="AHCI")
-    fake.calls.clear()
-    code, text = quiet(vms.apply, fake, documents)
-    assert code == 1 and "type is 'AHCI', the file says 'VIRTIO'; this tool changes no device setting but a disk's serial" in text
-    assert "vm.device.update" not in fake.methods()
+    today = [{"id": 2, "name": "pbs", "status": {"state": "STOPPED"}, **{k: v for k, v in documents["pbs"].items() if k != "devices"},
+              "devices": [{"id": 6, "order": 1000, "attributes": live},
+                          {"id": 7, "order": 1001, "attributes": {"dtype": "CDROM", "path": ISO}},
+                          {"id": 8, "order": 1002, "attributes": {"dtype": "NIC", "type": "VIRTIO", "nic_attach": "bond0",
+                                                                  "mac": "00:a0:98:66:00:15", "trust_guest_rx_filters": False}}]}]
+    fake = FakeTrueNAS(vms=today)
+    vm = fake.vms[0]
+    original = vms.connect
+    vms.connect = lambda: fake
+    os.environ["TRUENAS_VMS_APPROVED"] = "yes"
+    try:
+        code, text = quiet(vms.main, ["plan", "pbs"])
+        assert code == 2 and text.splitlines() == [
+            "pbs: exists (id 2, STOPPED)",
+            "  device DISK /dev/zvol/backup-pool/pbs-datastore: attached after the installation (run again with --installed)",
+            "  device DISPLAY: to attach (order 1004); password: set from the environment"], text
+        code, text = quiet(vms.main, ["apply", "pbs"])
+        assert code == 0 and "pbs: attached DISPLAY" in text and [d["attributes"]["dtype"] for d in vm["devices"]][-1] == "DISPLAY"
+        code, text = quiet(vms.main, ["plan", "pbs"])
+        assert code == 0, text
+        code, text = quiet(vms.main, ["start", "pbs"])
+        assert code == 0 and vm["status"]["state"] == "RUNNING", text
+        # A serial that differs (whatever the VM's state): the manual line with the error and the remedy, exit 1, start
+        # refused, nothing changed.
+        for state in ("RUNNING", "STOPPED"):
+            vm["status"] = {"state": state}
+            vm["devices"][0]["attributes"]["serial"] = "PBS-OS"
+            fake.calls.clear()
+            code, text = quiet(vms.main, ["plan", "pbs"])
+            assert code == 1 and ("manual: pbs: device DISK /dev/zvol/apps-pool/vms/pbs-os serial is 'PBS-OS', the file says "
+                                  f"'LvZQ5aZp'; TrueNAS 25.10.7 does not change a disk's serial after creation ({READ_ONLY})") in text
+            assert "record the live serial in services/truenas/vms/pbs.yaml (serial: 'PBS-OS'), then rebuild" in text
+            code, text = quiet(vms.main, ["apply", "pbs"])
+            assert code == 1 and "nothing applied" in text
+            vm["status"] = {"state": "STOPPED"}
+            code, text = quiet(vms.main, ["start", "pbs"])
+            assert code == 1 and "not started: the plan above" in text
+            assert not fake.methods() & {"vm.device.update", "vm.update", "vm.device.create", "vm.start"}
+        vm["devices"][0]["attributes"]["serial"] = "LvZQ5aZp"
+        # Any other difference of a device stays manual, never changed.
+        vm["devices"][0]["attributes"]["type"] = "AHCI"
+        fake.calls.clear()
+        code, text = quiet(vms.apply, fake, documents)
+        assert code == 1 and "type is 'AHCI', the file says 'VIRTIO'; this tool changes no device setting" in text
+        assert "vm.device.update" not in fake.methods()
+    finally:
+        vms.connect = original
+        del os.environ["TRUENAS_VMS_APPROVED"]
+    # The fake refuses a serial change as TrueNAS does; the tool's source never calls vm.device.update.
+    try:
+        fake.call("vm.device.update", 6, {"attributes": dict(live, serial="PBS-OS")})
+        raise AssertionError("a serial change was accepted")
+    except RuntimeError as error:
+        assert str(error) == READ_ONLY
+    # Each serial meets what udev keeps (20 bytes of a virtio serial, characters a by-id name keeps as is).
+    for bad in ("A" * 21, "PBS OS", "PBS/OS", "", "é"):
+        broken = copy.deepcopy(documents["pbs"])
+        broken["devices"][0]["serial"] = bad
+        code, text = quiet(vms.validate, "pbs", broken)
+        assert code == 1 and "a disk's serial is 1 to 20 characters" in text, bad
+    assert vms.validate("pbs", copy.deepcopy(documents["pbs"]))
 
 
 def ensure_lengths():
@@ -619,35 +661,17 @@ def more_paths(documents):
         code, text = quiet(vms.main, ["start", "pbs"])
         assert code == 1 and "pbs: vm.start gave no answer within 300 s (The read operation timed out)" in text
         assert "may have started all the same; run the plan" in text and "Traceback" not in text
-        # The datastore disk, attached after the installation, gets a generated serial: set in the same run.
-        fake = FakeTrueNAS(generated_serial=True)
+        # The datastore disk, attached after the installation, gets a serial of TrueNAS's own: said at once with the
+        # remedy (the file records it; configure-pbs.yml derives its path from the file), exit 1, never an update.
+        fake = FakeTrueNAS()
         quiet(vms.apply, fake, documents)
+        fake.generated_serial = True
         code, text = quiet(vms.apply, fake, documents, True)
         datastore = [d for d in fake.vms[0]["devices"] if d["attributes"].get("path") == "/dev/zvol/backup-pool/pbs-datastore"]
-        assert code == 0 and datastore[0]["attributes"]["serial"] == "PBS-DATASTORE", text
-        assert "pbs: set the serial of DISK /dev/zvol/backup-pool/pbs-datastore to 'PBS-DATASTORE'" in text
-        # A serial to set on a VM neither stopped nor in ERROR: manual, nothing updated.
-        for status in ({"state": "SUSPENDED"}, {}):
-            fake.vms[0]["devices"][0]["attributes"]["serial"] = "LvZQ5aZp"
-            fake.vms[0]["status"] = status
-            fake.calls.clear()
-            code, text = quiet(vms.apply, fake, documents, True)
-            state = status.get("state", "in an unknown state")
-            assert code == 1 and f"sets it only while the VM is stopped (it is {state})" in text, text
-            assert "vm.device.update" not in fake.methods()
-        fake.vms[0]["status"] = {"state": "STOPPED"}
-        # The server refuses the update (its own validation of the attributes): reported, the run stops.
-        fake.reject_update = "vm.device.update: [EINVAL] vm_device_update.attributes.serial: Not a valid serial"
-        code, text = quiet(vms.apply, fake, documents, True)
-        assert code == 1 and "TrueNAS refused the serial update of DISK /dev/zvol/apps-pool/vms/pbs-os" in text
-        assert "Not a valid serial" in text and fake.vms[0]["devices"][0]["attributes"]["serial"] == "LvZQ5aZp"
-        fake.reject_update = None
-        # A payload outside the accepts (a key besides attributes, vm and order) is refused as the schema says.
-        try:
-            fake.call("vm.device.update", fake.vms[0]["devices"][0]["id"], {"attributes": {}, "size": 1})
-            raise AssertionError("an extra key was accepted")
-        except RuntimeError as error:
-            assert "vm_device_update.size: Extra inputs are not permitted" in str(error)
+        stored = datastore[0]["attributes"]["serial"]
+        assert code == 1 and stored != "PBS-DATASTORE", text
+        assert f"TrueNAS stored serial {stored!r} for DISK /dev/zvol/backup-pool/pbs-datastore, not the 'PBS-DATASTORE' sent" in text
+        assert "vm.device.update" not in fake.methods()
         # A failing vm.query: one line from main, no traceback; a vm.query without answer: not ready, exit 3.
         class Failing(FakeTrueNAS):
             def call(self, method, *params):
@@ -799,10 +823,10 @@ def start_refusals(documents):
         return code, text, "vm.start" in fake.methods()
 
     try:
-        disk["attributes"]["serial"] = "LvZQ5aZp"
-        code, text, started = start()
-        assert code == 1 and not started and "serial to set ('LvZQ5aZp' -> 'PBS-OS')" in text and "not started: the plan above" in text
         disk["attributes"]["serial"] = "PBS-OS"
+        code, text, started = start()
+        assert code == 1 and not started and "serial is 'PBS-OS', the file says 'LvZQ5aZp'" in text and "not started: the plan above" in text
+        disk["attributes"]["serial"] = "LvZQ5aZp"
         removed = vm["devices"].pop()  # the display: to create
         code, text, started = start()
         assert code == 1 and not started and "device DISPLAY: to attach" in text
@@ -949,12 +973,15 @@ def gates():
     assert no_key.returncode == 1 and "TRUENAS_API_KEY" in no_key.stderr
     source = (ROOT / "scripts/truenas-vms.py").read_text()
     called = set(re.findall(r'(?:session\.call|long_call)\((?:session, )?"([a-z_.]+)"', source))
-    assert called == {"vm.query", "vm.create", "vm.update", "vm.device.create", "vm.device.update", "vm.device.disk_choices",
+    assert called == {"vm.query", "vm.create", "vm.update", "vm.device.create", "vm.device.disk_choices",
                       "vm.device.nic_attach_choices", "filesystem.stat", "vm.start"}, called
+    # A disk's serial is read-only after creation (25.10.7): the tool never calls vm.device.update, in any form.
+    assert "vm.device.update" not in called and not re.search(r'call\([^)]*"vm\.device\.update"', source)
     assert not re.search(r"\.delete|\.stop|poweroff", source), "never deletes or stops"
     # Every method called is one of the installed API's, and each vm.* one has its schema in the fixture.
     assert called <= set(API["method_names"]), called - set(API["method_names"])
-    assert {m for m in called if m.startswith("vm.")} == set(API["methods"]), "the fixture holds what the tool calls"
+    # The fixture holds what the tool calls, and vm.device.update for the fake's refusal of a serial.
+    assert {m for m in called if m.startswith("vm.")} | {"vm.device.update"} == set(API["methods"])
     makefile = (ROOT / "Makefile").read_text()
     for target in ("truenas-vms-apply", "truenas-vms-start"):
         recipe = re.search(rf"^{target}:.*?(?=^\S)", makefile, re.M | re.S).group(0)

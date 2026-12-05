@@ -1,9 +1,9 @@
 # Answer file of the unattended installation of Proxmox Backup Server (TASK-066), rendered by scripts/pbs-iso.py into
 # .local/pbs/answer.toml (never committed) and embedded in the prepared ISO. Keys in kebab-case (the snake_case ones
 # are deprecated since PBS 4.0). Reference: docs/reference/external/proxmox-backup-server-4-2-unattended-installation-proxmox-ba.md.
-# The installer sees one disk: the system zvol (serial PBS-OS). The datastore disk is attached by
-# scripts/truenas-vms.py only after the installation (attach: after-install); the filter below would not select it
-# anyway, it has another serial.
+# The installer sees one disk: the system zvol (its serial from services/truenas/vms/pbs.yaml, the one source). The
+# datastore disk is attached by scripts/truenas-vms.py only after the installation (attach: after-install); the filter
+# below would not select it anyway, it has another serial.
 [global]
 keyboard = "en-us"
 country = "ca"
@@ -27,8 +27,9 @@ filter.ID_NET_NAME_MAC = "enx{{ pbs_mac | replace(':', '') }}"
 
 [disk-setup]
 filesystem = "ext4"
-# The system zvol only, by the serial TrueNAS gives the virtual disk (udev ID_SERIAL of a virtio disk).
-filter.ID_SERIAL = "PBS-OS"
+# The system zvol only, by the serial TrueNAS holds for the virtual disk (udev ID_SERIAL of a virtio disk), as
+# services/truenas/vms/pbs.yaml records it.
+filter.ID_SERIAL = "{{ pbs_system_serial }}"
 lvm.swapsize = 2
 
 [first-boot]

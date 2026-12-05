@@ -17,11 +17,17 @@ shutdown_timeout: 120
 ensure_display_device: true
 
 devices:
-  # The system disk. Serial PBS-OS is what the answer file selects (filter.ID_SERIAL): nothing else is installed on.
+  # The system disk. Its serial is what the answer file selects (filter.ID_SERIAL, rendered from this line by
+  # scripts/pbs-iso.py): nothing else is installed on. Not a chosen name: TrueNAS generated LvZQ5aZp when the first
+  # live run created the disk (2026-12-05), and TrueNAS 25.10.7 never changes a disk's serial afterwards (read-only
+  # in vm.device.update), so this file records the value TrueNAS holds. A disk label, not a secret. On a fresh NAS the
+  # tool sends this value at creation; if TrueNAS stores another, the apply says so: record that one here, then
+  # rebuild the ISO (make pbs-iso) and copy it again. A serial is at most 20 characters of A-Z a-z 0-9 . _ - (the
+  # kernel keeps 20 bytes of a virtio disk's serial; udev names the disk by it: tests/truenas-vms.py).
   - dtype: DISK
     path: /dev/zvol/apps-pool/vms/pbs-os
     type: VIRTIO
-    serial: PBS-OS
+    serial: LvZQ5aZp
     order: 1000
   # The installation media dataset backup-pool/media (TASK-065/067; a Proxmox NFS storage, hence template/iso/). The
   # prepared, unattended ISO (scripts/pbs-iso.py) lies here only during the installation: once the installer has
@@ -38,7 +44,9 @@ devices:
     mac: "00:a0:98:66:00:15"
     order: 1002
   # The datastore disk. Attached only after the installation (attach: after-install): the installer never sees it.
-  # Its serial is what configure-pbs.yml looks for before it formats anything.
+  # Its serial is what configure-pbs.yml looks for before it formats anything (/dev/disk/by-id/virtio-<serial>, derived
+  # from this line). PBS-DATASTORE is the value sent at creation; the guide's step 5 reads what TrueNAS stored before
+  # make pbs-configure, and this line records it if it differs.
   - dtype: DISK
     path: /dev/zvol/backup-pool/pbs-datastore
     type: VIRTIO
