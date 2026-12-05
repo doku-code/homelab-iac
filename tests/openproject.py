@@ -511,6 +511,9 @@ def workloads_and_volumes(docs):
     assert not [d for d in docs if d["kind"] in ("ServiceAccount", "Role", "RoleBinding", "ClusterRoleBinding")]
     for name, workload in workloads.items():
         pod = workload["spec"]["template"]["spec"]
+        if name == "openproject-cache":  # the chart gives the cache no account of its own and turns the token off itself
+            assert pod.get("serviceAccountName", "default") == "default" and pod.get("automountServiceAccountToken") is False, name
+            continue
         assert pod.get("serviceAccountName", "default") == "openproject" and pod.get("automountServiceAccountToken") in (None, False), name
     web = workloads["openproject-web"]["spec"]["template"]["spec"]["containers"][0]
     assert {e["name"] for e in web.get("env", [])} >= {"SECRET_KEY_BASE", "OPENPROJECT_DB_PASSWORD"}, "the two secrets of the web"

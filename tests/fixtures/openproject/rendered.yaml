@@ -1,23 +1,10 @@
 # Chart openproject as `make openproject-render` renders it with services/openproject/values.yaml (TASK-092).
 # Generated, never edited by hand. Values of the chart's Secrets left out (key names kept).
 # chart: openproject 15.0.0 https://charts.openproject.org
-# values.yaml sha256: 44be0a1cbbfcff6574a3ed451acc496a889531284335990eb79dcfbd6e20f968
+# values.yaml sha256: 8d78f147e5d037d27d97b00768e1c5a48370f21502fc2d9765bb3558efd9bbe3
 # image: docker.io/openproject/openproject:18.0.1-slim@sha256:8dc8ce665d08be13f30b9949aba683773941cffc3740e6edbd2da03252e3f3b3
 # image: docker.io/postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
 # image: docker.io/memcached:1.6.45-alpine@sha256:084fb554292d1447bc2c68b80c2331b98834514f56c866bc21a61be3c2ee376d
----
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  labels:
-    app.kubernetes.io/component: openproject
-    app.kubernetes.io/instance: openproject
-    app.kubernetes.io/managed-by: Helm
-    app.kubernetes.io/name: openproject
-    app.kubernetes.io/version: 18.0.0
-    helm.sh/chart: openproject-15.0.0
-  name: openproject
-  namespace: openproject
 ---
 apiVersion: v1
 data: null
@@ -226,7 +213,7 @@ spec:
         - secretRef:
             name: openproject-s3
         - secretRef:
-            name: openproject-s3
+            name: openproject-s3-credentials
         - secretRef:
             name: openproject-memcached
         - secretRef:
@@ -340,7 +327,7 @@ spec:
         - secretRef:
             name: openproject-s3
         - secretRef:
-            name: openproject-s3
+            name: openproject-s3-credentials
         - secretRef:
             name: openproject-memcached
         - secretRef:
@@ -483,7 +470,7 @@ spec:
             type: RuntimeDefault
       securityContext:
         fsGroup: 1000
-      serviceAccountName: openproject
+      serviceAccountName: default
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -551,7 +538,7 @@ spec:
         - secretRef:
             name: openproject-s3
         - secretRef:
-            name: openproject-s3
+            name: openproject-s3-credentials
         - secretRef:
             name: openproject-memcached
         - secretRef:
@@ -680,7 +667,7 @@ spec:
         - secretRef:
             name: openproject-s3
         - secretRef:
-            name: openproject-s3
+            name: openproject-s3-credentials
         - secretRef:
             name: openproject-memcached
         - secretRef:
@@ -818,7 +805,7 @@ spec:
         - secretRef:
             name: openproject-s3
         - secretRef:
-            name: openproject-s3
+            name: openproject-s3-credentials
         - secretRef:
             name: openproject-memcached
         - secretRef:
@@ -926,7 +913,7 @@ spec:
         - secretRef:
             name: openproject-s3
         - secretRef:
-            name: openproject-s3
+            name: openproject-s3-credentials
         - secretRef:
             name: openproject-memcached
         - secretRef:
@@ -1047,7 +1034,7 @@ spec:
         - secretRef:
             name: openproject-s3
         - secretRef:
-            name: openproject-s3
+            name: openproject-s3-credentials
         - secretRef:
             name: openproject-memcached
         - secretRef:
@@ -1138,7 +1125,7 @@ spec:
         - secretRef:
             name: openproject-s3
         - secretRef:
-            name: openproject-s3
+            name: openproject-s3-credentials
         - secretRef:
             name: openproject-memcached
         - secretRef:
@@ -1197,7 +1184,7 @@ spec:
         - secretRef:
             name: openproject-s3
         - secretRef:
-            name: openproject-s3
+            name: openproject-s3-credentials
         - secretRef:
             name: openproject-memcached
         - secretRef:
