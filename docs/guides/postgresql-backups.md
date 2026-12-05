@@ -279,6 +279,16 @@ A whole new cluster takes step 2 once more after step 3, so that the primary cre
 - **Garage down** stops backups and WAL archiving; PostgreSQL keeps running. WAL waits in `pg_wal` up to 4 GiB, then
   is dropped (the point-in-time chain has a gap until the next backup); `PostgreSQLWALArchiveFailing` fires within
   15 minutes, `PostgreSQLWALDropped` when the drop happens ("Dropped WAL" above).
+- **An unplanned failover leaves a gap.** Only the primary archives (`archive_mode=on`). A standby promoted by Patroni
+  archives what it writes from then on, never the WAL it received by streaming (PostgreSQL 18, section 26.2.9: it "will
+  not archive any WAL or timeline history files that it did not generate itself"). Segments the old primary had not
+  archived when it went down (normally the current one, up to 15 minutes; more if Garage was slow) are missing from the
+  repository. A point-in-time restore into that window fails ("recovery ended before the target"); one before it or after
+  the next backup works. No alert sees it: the archive is not behind, it has a hole in the old timeline. After an
+  unplanned failover, take a backup at once: `make postgresql-backup-now POSTGRESQL_BACKUP_NOW_APPROVED=yes
+  POSTGRESQL_BACKUP_TYPE=diff`. A switchover (`patronictl switchover`) has no gap: the old primary archives its last
+  segment before it stops. `archive_mode=always` would close it and is a considered follow-up only
+  ([design notes](../architecture/backup-and-recovery.md#design-notes-for-the-rest-of-task-070)).
 
 ## Live checklist (the lead)
 

@@ -153,6 +153,14 @@ The first live rollout still goes to one member first (the guide's step 6).
 - `repo1-cipher-pass` cannot be changed for an existing repository: a new passphrase means a new repository (stanza in
   a new path) and a new full backup. [inferred: the passphrase encrypts the repository's info files]
 - A restore needs the pgBackRest version that wrote the repository or a newer one. [inferred]
+- With `archive_mode=on` a promoted standby does not archive WAL it received by streaming, only what it writes after
+  promotion: an unplanned failover can leave the old primary's last unarchived segments out of the repository.
+  [verified: PostgreSQL 18 documentation, warm-standby.html section 26.2.9]
+- `archive_mode=always` is refused unless `archive-mode-check=n`; the option's text says it is "critical to ensure that
+  only one archiver is writing to the repository". [verified: pgBackRest 2.60.1 `doc/xml/reference.xml`,
+  `archive-mode-check`]
+- `verify` "determines if the backups and archives in a repository are valid", optionally for one `--set`.
+  [verified: pgBackRest 2.60.1 `doc/xml/reference.xml`, command `verify`] Not scheduled here (design notes).
 
 ## Verification
 

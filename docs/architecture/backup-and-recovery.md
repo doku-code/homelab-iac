@@ -120,6 +120,14 @@ source; that Garage accepts the requests that way is *unverified* until it is fi
 
 The smallest mechanism per service, its blocker, the follow-up. PostgreSQL itself is built ([guide](../guides/postgresql-backups.md)).
 
+- **PostgreSQL, considered and not built.** (1) `archive_mode=always` on every member would close the unplanned-failover
+  gap the guide's limits describe (a standby archives what it streamed too). pgBackRest refuses it unless
+  `archive-mode-check=n`, and its reference warns that this is "critical to ensure that only one archiver is writing to
+  the repository": three members pushing the same segments to one repository is the case that warning is about. Weigh it
+  only with a second repository or after a failover drill shows the gap matters. (2) A weekly `pgbackrest verify` (it
+  checks that the backups' and archive's files in the repository are valid, reading them back from Garage), as a timer on
+  the primary with its result in the metrics: the restore drill covers the newest backup only. Neither is built.
+
 - **Plane.** The database is covered by PostgreSQL's backups. Attachments: until TASK-071 switches Plane to Garage the
   MinIO volume on storage-01 is the only copy, covered by nothing until PBS runs (then by storage-01's crash-consistent
   image). After TASK-071: Garage `plane-uploads` with the hourly mirror to MinIO and the weekly verify; what still has

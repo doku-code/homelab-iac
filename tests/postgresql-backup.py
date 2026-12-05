@@ -881,6 +881,13 @@ def test_keys_and_gates():
     recipe = subprocess.run(["make", "-n", "--no-print-directory", "postgresql-restore-drill", "POSTGRESQL_RESTORE_DRILL_APPROVED=yes",
                              "DISPOSABLE_NAME=lab-disp-01"], cwd=ROOT, capture_output=True, text=True, env=env).stdout
     assert recipe.index("compgen -e") < recipe.index("restore-drill-postgresql.yml"), "filtered before ansible-playbook starts"
+    # The limits name the unplanned-failover gap and what to do; the follow-ups are listed, not built.
+    limits = (ROOT / "docs/guides/postgresql-backups.md").read_text().split("## Limits", 1)[1].split("\n## ", 1)[0]
+    assert "An unplanned failover leaves a gap" in limits and "POSTGRESQL_BACKUP_TYPE=diff" in limits and "26.2.9" in limits
+    notes = (ROOT / "docs/architecture/backup-and-recovery.md").read_text().split("## Design notes for the rest of TASK-070", 1)[1]
+    assert "archive-mode-check=n" in notes and "pgbackrest verify" in notes and "Neither is built" in notes
+    assert "archive-mode-check" not in (ROLE / "templates/pgbackrest.conf.j2").read_text()
+    assert "verify" not in (ROLE / "files/pgbackrest-run.py").read_text().split("def main", 1)[1]
     # The guide does not call the bundle's copy independent while its copy outside the homelab is the open blocker.
     custody = (ROOT / "docs/guides/postgresql-backups.md").read_text()
     row = next(line for line in custody.splitlines() if line.startswith("| Bundle copy |"))
