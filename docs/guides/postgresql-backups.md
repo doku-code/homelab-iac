@@ -331,6 +331,8 @@ first live run confirms it or corrects this guide and the reference:
 | `stanza-create`'s text, and `archive_mode` | "already exists on repo1 and is valid" on a rerun; `archive_mode` not checked by `stanza-create` | step 5, and any later `make postgresql-backup-configure` |
 | The queue-max drop | past 4 GiB: WAL reported archived to PostgreSQL and dropped, an `.ok` file, the warning `… P00   WARN: dropped WAL file '<segment>' because archive queue exceeded 4GB` in both archive-push logs and the PostgreSQL log | only if Garage is down that long ("Dropped WAL"); meanwhile how `/var/log/pgbackrest/*.log` is rotated on a member (`ls /etc/logrotate.d/`: renamed to `.1` or truncated, both handled) |
 | The set a point-in-time restore selects | the newest backup stopped before the target, an `error` one included (so the drill passes `--set`) | step 12 |
+| `annotation` in `info` | an object of strings, `{"marker": "42"}`, present only on a backup that has one (the script reads `.get("annotation")`) | step 11 |
+| `archive[].max` in `info` | a 24-character segment name, `"000000010000000A000000F0"`, or `null` while nothing is archived for that database (the script skips null) | step 10, then 11 |
 | Secure options redacted | `repo1-cipher-pass` and the S3 keys appear as `<redacted>` in the command-begin log line; error messages not checked | the output of steps 5 and 11 |
 | Alloy 1.22's textfile block | `prometheus.exporter.unix` with `set_collectors` including `textfile` and `textfile { directory = … }` | step 6, on one member first |
 

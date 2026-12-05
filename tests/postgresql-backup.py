@@ -1198,7 +1198,10 @@ def test_keys_and_gates():
     # The drill's Ansible sees only its three secrets: the rest of /postgresql is unset before it starts. The recipe's
     # filter, run with a synthetic /postgresql environment (no tofu, no ansible: compgen lists what stays exported).
     synthetic = {**env, **SYNTHETIC, "DOKU_PG_BACKUP_READ_ACCESS_KEY_ID": "GKread", "DOKU_PG_BACKUP_READ_SECRET_ACCESS_KEY": "r" * 40,
-                 "PG_APP_PLANE_PASSWORD": "p" * 40, "ANSIBLE_CONFIG": "/nonexistent.cfg"}
+                 "PG_APP_PLANE_PASSWORD": "p" * 40, "ANSIBLE_CONFIG": "/nonexistent.cfg",
+                 # Look-alikes: names that contain, start or end like one of the three are not the three.
+                 "OLD_PG_BACKUP_CIPHER_PASS": "o" * 40, "PG_BACKUP_CIPHER_PASS_PREVIOUS": "q" * 40,
+                 "DOKU_PG_BACKUP_READ_SECRET_ACCESS_KEY2": "s" * 40, "PG_BACKUP_CIPHER": "c" * 40}
     probe = ('drill-env-names: ; @set -euo pipefail; $(POSTGRESQL_DRILL_ENV_FILTER); compgen -e | sort | tr "\\n" " "')
     result = subprocess.run(["make", "--no-print-directory", "--eval", probe, "drill-env-names"], cwd=ROOT, capture_output=True,
                             text=True, env=synthetic)
@@ -1206,7 +1209,9 @@ def test_keys_and_gates():
     assert result.returncode == 0 and {"DOKU_PG_BACKUP_READ_ACCESS_KEY_ID", "DOKU_PG_BACKUP_READ_SECRET_ACCESS_KEY",
                                        "PG_BACKUP_CIPHER_PASS", "ANSIBLE_CONFIG", "PATH"} <= kept, (result.stdout, result.stderr)
     for gone in ("PG_SUPERUSER_PASSWORD", "PG_REPLICATION_PASSWORD", "PG_REWIND_PASSWORD", "PG_RESTAPI_PASSWORD",
-                 "DOKU_PG_BACKUP_ACCESS_KEY_ID", "DOKU_PG_BACKUP_SECRET_ACCESS_KEY", "PG_APP_PLANE_PASSWORD"):
+                 "DOKU_PG_BACKUP_ACCESS_KEY_ID", "DOKU_PG_BACKUP_SECRET_ACCESS_KEY", "PG_APP_PLANE_PASSWORD",
+                 "OLD_PG_BACKUP_CIPHER_PASS", "PG_BACKUP_CIPHER_PASS_PREVIOUS", "DOKU_PG_BACKUP_READ_SECRET_ACCESS_KEY2",
+                 "PG_BACKUP_CIPHER"):
         assert gone not in kept, gone
     recipe = subprocess.run(["make", "-n", "--no-print-directory", "postgresql-restore-drill", "POSTGRESQL_RESTORE_DRILL_APPROVED=yes",
                              "DISPOSABLE_NAME=lab-disp-01"], cwd=ROOT, capture_output=True, text=True, env=env).stdout
@@ -1221,7 +1226,7 @@ def test_keys_and_gates():
     # The lead's live list stays in the guide until the first run reads each item.
     unverified = (ROOT / "docs/guides/postgresql-backups.md").read_text().split("**Unverified until read live.**", 1)[1].split("```sh", 1)[0]
     for item in ("`/cluster` fields", "`stanza-create`", "queue-max drop", "point-in-time restore selects", "redacted",
-                 "Alloy 1.22's textfile block"):
+                 "Alloy 1.22's textfile block", "`annotation` in `info`", "`archive[].max` in `info`"):
         assert item in unverified, item
     # The guide does not call the bundle's copy independent while its copy outside the homelab is the open blocker.
     custody = (ROOT / "docs/guides/postgresql-backups.md").read_text()
