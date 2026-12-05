@@ -145,7 +145,7 @@
     - PostgreSQL:
         id: postgres-service
         icon: postgres.png
-        href: https://grafana.doku-lab.net
+        href: https://grafana.doku-lab.net/d/postgresql
         description: Shared database · Patroni · three members
     # Garage's S3 API (s3.doku-lab.net) has no page: until its administration interface and the object browser are
     # routed (TASK-101) the card opens the guide. Its status line is Garage's own health endpoint.
