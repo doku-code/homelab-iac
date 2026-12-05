@@ -19,7 +19,6 @@ import tomllib
 from contextlib import redirect_stdout
 from pathlib import Path
 
-import jinja2
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -96,9 +95,9 @@ def test_archive_switch():
     refusal = tasks['Refuse "off" while archive_mode is still on']
     assert refusal["when"] == "postgresql_wal_archive == 'off'" and '"retiring"' in refusal["ansible.builtin.assert"]["fail_msg"]
     condition = refusal["ansible.builtin.assert"]["that"]
-    for rc, out, refused in ((0, "on", True), (0, "off", False), (2, "", False)):
-        value = jinja2.Environment().compile_expression(condition)(patroni_live_archive_mode={"rc": rc, "stdout": out})
-        assert value is (not refused), (rc, out)
+    scenarios = ((0, "on", True), (0, "off", False), (2, "", False))
+    values = ansible_values([(condition, {"patroni_live_archive_mode": {"rc": rc, "stdout": out}}) for rc, out, _ in scenarios])
+    assert values == [not refused for _, _, refused in scenarios], values
     assert names.index('Refuse "off" while archive_mode is still on') < names.index("Write the cluster-wide Patroni settings")
     # Every play that applies the Patroni role reads the switch; one that did not would drop the archive parameters.
     for playbook in ("configure-postgresql.yml", "upgrade-postgresql.yml"):
@@ -158,14 +157,17 @@ def test_role():
     names = list(tasks)
     assert names.index("Create or check the stanza (on the primary)") < names.index(upgrade["name"]) < names.index(generic["name"])
     mismatch = "ERROR: [028]: backup and archive info files exist but do not match the database\nHINT: is this the correct stanza?"
-    env = jinja2.Environment()
-    for stanza_result, stops_upgrade, stops_generic in (({"rc": 28, "stderr": mismatch, "stdout": ""}, True, True),
-                                                       ({"rc": 0, "stderr": "", "stdout": "already exists"}, False, False),
-                                                       ({"rc": 82, "stderr": "ERROR: [082]: other", "stdout": ""}, False, True),
-                                                       ({"skipped": True}, False, False)):
-        values = {"inventory_hostname": "pg-01", "pgbackrest_leader": "pg-01", "pgbackrest_stanza_create": stanza_result}
-        assert all(env.compile_expression(c)(**values) for c in upgrade["when"]) is stops_upgrade, stanza_result
-        assert all(env.compile_expression(c)(**values) for c in generic["when"]) is stops_generic, stanza_result
+    scenarios = (({"rc": 28, "stderr": mismatch, "stdout": ""}, True, True),
+                 ({"rc": 0, "stderr": "", "stdout": "already exists"}, False, False),
+                 ({"rc": 82, "stderr": "ERROR: [082]: other", "stdout": ""}, False, True),
+                 ({"skipped": True}, False, False))
+    cases = []
+    for stanza_result, _, _ in scenarios:
+        values = {"pgbackrest_leader": "localhost", "pgbackrest_stanza_create": stanza_result}
+        cases.append((" and ".join(f"({c})" for c in upgrade["when"]), values))
+        cases.append((" and ".join(f"({c})" for c in generic["when"]), values))
+    values = ansible_values(cases)
+    assert values == [v for _, up, gen in scenarios for v in (up, gen)], values
     guide = (ROOT / "docs/guides/postgresql-backups.md").read_text()
     section = guide[guide.index("## After a major-version upgrade"):guide.index("## Limits")]
     assert section.index("make postgresql-backup-configure") < section.index("stanza-upgrade\"") < section.index("POSTGRESQL_BACKUP_TYPE=full")
@@ -634,21 +636,66 @@ def test_drill():
     assert 'MARKER_DATABASE = "backup_marker"' in source and "-d, backup_marker" in (ROOT / "ansible/playbooks/restore-drill-postgresql.yml").read_text()
 
 
-def expression(text, **values):
-    """A Jinja expression of a playbook, evaluated as Ansible would (ansible_env's filters)."""
-    inner = text.strip()
-    assert inner.startswith("{{") and inner.endswith("}}"), text
-    return ansible_env().compile_expression(inner[2:-2])(**values)
+def ansible_eval(cases, hosts="localhost", host_vars=None):
+    """Jinja expressions of the roles and playbooks evaluated by ansible-playbook itself (plain Jinja differs: this
+    Ansible passes backslashes in string literals through unchanged). cases: [(expression, task variables)], an expression
+    in braces or a bare condition. Inventory: localhost, and the group postgresql (pg-01..03, local connection, with
+    host_vars). Returns, per case, {host: value} for every host of `hosts`."""
+    members = {name: {"ansible_connection": "local", **(host_vars or {}).get(name, {})} for name in MEMBERS}
+    inventory = {"all": {"hosts": {"localhost": {"ansible_connection": "local"}},
+                         "children": {"postgresql": {"hosts": members}}}}
+    with tempfile.TemporaryDirectory() as directory:
+        base = Path(directory)
+        tasks = []
+        for index, (text, values) in enumerate(cases):
+            text = text.strip()
+            expression_text = text if text.startswith("{{") else "{{ " + text + " }}"
+            tasks.append({"name": f"case {index}", "ansible.builtin.copy": {
+                "content": "{{ __value | to_json }}", "dest": f"{base}/{{{{ inventory_hostname }}}}-{index}.json", "mode": "0600"},
+                "vars": {**values, "__value": expression_text}})
+        (base / "inventory.json").write_text(json.dumps(inventory))
+        (base / "eval.yml").write_text(yaml.safe_dump([{"hosts": hosts, "gather_facts": False, "tasks": tasks}]))
+        result = subprocess.run([str(ROOT / ".venv/bin/ansible-playbook"), "-i", str(base / "inventory.json"), str(base / "eval.yml")],
+                                capture_output=True, text=True, env={**os.environ, "ANSIBLE_NOCOLOR": "1"})
+        assert result.returncode == 0, result.stdout[-3000:] + result.stderr[-2000:]
+        found = {}
+        for item in base.glob("*-*.json"):
+            host, index = item.stem.rsplit("-", 1)
+            found.setdefault(int(index), {})[host] = json.loads(item.read_text())
+        return [found.get(index, {}) for index in range(len(cases))]
 
 
-def ansible_env():
-    """Jinja with the Ansible filters the roles' expressions use."""
-    env = jinja2.Environment()
-    env.filters["regex_replace"] = lambda value, pattern, replacement: re.sub(pattern, replacement.replace("\\\\", "\\"), value)
-    env.filters["from_json"] = json.loads
-    env.filters["extract"] = lambda item, container, key=None: container[item][key] if key is not None else container[item]
-    env.filters["flatten"] = lambda items: [x for item in items for x in (item if isinstance(item, list) else [item])]
-    return env
+def ansible_values(cases):
+    """ansible_eval on localhost: one value per case."""
+    return [result["localhost"] for result in ansible_eval(cases)]
+
+
+def test_package_simulation():
+    """The role installs pgBackRest only: a simulation that would upgrade or remove PostgreSQL, Patroni or libpq refuses."""
+    tasks = yaml.safe_load((ROLE / "tasks/main.yml").read_text())
+    names = [t["name"] for t in tasks]
+    simulate = names.index("Simulate the installation")
+    refuse = names.index("Refuse an installation that would upgrade or remove PostgreSQL, Patroni or libpq")
+    assert names.index("Refresh the package lists") < simulate < refuse < names.index("Install pgBackRest {{ pgbackrest_version }}")
+    by_name = {t["name"]: t for t in tasks}
+    argv = by_name["Simulate the installation"]["ansible.builtin.command"]["argv"]
+    assert argv[:3] == ["apt-get", "-s", "install"] and argv[-1] == "pgbackrest={{ pgbackrest_version }}"
+    assert by_name["Simulate the installation"]["check_mode"] is False
+    side_effects = by_name[names[refuse]]["vars"]["pgbackrest_side_effects"]
+    clean = ["Reading package lists...", "The following NEW packages will be installed:", "  pgbackrest",
+             "Inst libssh2-1t64 (1.11.1-1 Debian:13.8/stable [amd64])", "Inst pgbackrest (2.60.1-1.pgdg13+1 apt.postgresql.org [amd64])",
+             "Conf libssh2-1t64 (1.11.1-1 Debian:13.8/stable [amd64])", "Conf pgbackrest (2.60.1-1.pgdg13+1 apt.postgresql.org [amd64])"]
+    simulations = (
+        (clean, []),
+        (clean + ["Inst libpq5 [18.0-1.pgdg13+3] (18.1-1.pgdg13+1 apt.postgresql.org [amd64])"], ["libpq5"]),
+        (clean + ["Inst postgresql-18 [18.0-1.pgdg13+3] (18.1-1.pgdg13+1 apt.postgresql.org [amd64])",
+                  "Remv patroni [4.0.7-3~deb13u1]"], ["postgresql-18", "patroni"]),
+        # A new package of that family (not an upgrade) is not a change of the running server.
+        (clean + ["Inst postgresql-client-common (283.pgdg13+1 apt.postgresql.org [all])"], []))
+    found = ansible_values([(side_effects, {"pgbackrest_simulation": {"stdout_lines": lines}}) for lines, _ in simulations])
+    assert found == [expected for _, expected in simulations], found
+    guide = (ROOT / "docs/guides/postgresql-backups.md").read_text()
+    assert "apt-get -s install --no-install-recommends pgbackrest=" + load_yaml("ansible/roles/pgbackrest/defaults/main.yml")["pgbackrest_version"] in guide
 
 
 def test_rebuilt_member():
@@ -666,18 +713,15 @@ def test_rebuilt_member():
     assert by_name["Ask this member's Patroni for the cluster"]["failed_when"] is False
     leader_expr = by_name["Name the primary from any member that answers"]["vars"]["pgbackrest_leader_expr"]
     answers_expr = by_name["Name the primary from any member that answers"]["vars"]["pgbackrest_answers_expr"]
-    env = ansible_env()
-
-    def evaluate(text, hostvars, hosts):
-        return env.compile_expression(text.strip()[2:-2])(hostvars=hostvars, ansible_play_hosts=hosts)
     silent = {"msg": "Status code was -1: Connection refused", "status": -1}
     cluster = {"json": {"members": [{"name": "pg-01", "role": "leader"}, {"name": "pg-02", "role": "replica"}]}}
+    answers = {"pg-01": {"pgbackrest_cluster": cluster}, "pg-02": {"pgbackrest_cluster": cluster}, "pg-03": {"pgbackrest_cluster": silent}}
     # The rebuilt member alone (--limit), Patroni not running there: no answer, no leader, the stanza skipped.
-    alone = {"pg-03": {"pgbackrest_cluster": silent}}
-    assert evaluate(answers_expr, alone, ["pg-03"]) == [] and evaluate(leader_expr, alone, ["pg-03"]) == ""
-    # The whole cluster, the rebuilt member silent: the leader from the others.
-    all_three = {"pg-01": {"pgbackrest_cluster": cluster}, "pg-02": {"pgbackrest_cluster": cluster}, "pg-03": {"pgbackrest_cluster": silent}}
-    assert evaluate(leader_expr, all_three, ["pg-01", "pg-02", "pg-03"]) == "pg-01"
+    alone = ansible_eval([(answers_expr, {}), (leader_expr, {})], hosts="pg-03", host_vars=answers)
+    assert alone == [{"pg-03": []}, {"pg-03": ""}], alone
+    # The whole cluster, the rebuilt member silent: the leader from the others, on every member.
+    whole = ansible_eval([(leader_expr, {})], hosts="postgresql", host_vars=answers)
+    assert whole == [{"pg-01": "pg-01", "pg-02": "pg-01", "pg-03": "pg-01"}], whole
     skipped = by_name["Say why the stanza step is skipped"]
     assert skipped["when"] == "pgbackrest_answers | length == 0" and "A rebuilt member needs nothing more" in skipped["ansible.builtin.debug"]["msg"]
     assert by_name["Require one running primary where Patroni answers"]["when"] == "pgbackrest_answers | length > 0"
@@ -690,9 +734,10 @@ def test_rebuilt_member():
     assert read["ansible.builtin.command"]["argv"][-2:] == ["--output=json", "info"] and read["failed_when"] is False
     refuse = patroni["Refuse WAL archiving into a repository without the stanza"]
     condition = refuse["ansible.builtin.assert"]["that"]
-    for rc, code, allowed in ((0, 0, True), (0, 2, True), (0, 1, False), (0, 3, False), (1, None, True)):
-        stdout = json.dumps([{"name": "doku-pg", "status": {"code": code}}]) if code is not None else ""
-        assert env.compile_expression(condition)(patroni_pgbackrest_info={"rc": rc, "stdout": stdout}) is allowed, (rc, code)
+    scenarios = ((0, 0, True), (0, 2, True), (0, 1, False), (0, 3, False), (1, None, True))
+    cases = [(condition, {"patroni_pgbackrest_info": {"rc": rc, "stdout": json.dumps([{"name": "doku-pg", "status": {"code": code}}])
+                                                      if code is not None else ""}}) for rc, code, _ in scenarios]
+    assert ansible_values(cases) == [allowed for _, _, allowed in scenarios]
     order = list(patroni)
     assert order.index("Refuse WAL archiving before pgBackRest is configured on this member") < order.index(refuse["name"]) \
         < order.index("Write the cluster-wide Patroni settings")
@@ -712,7 +757,6 @@ def test_restart_pending():
     assert last["vars"]["pg_cluster_problems"] == problems
     assert last["tasks"][1]["name"] == "Refuse the primary's restart unless every standby streams again"
     assert [t["name"] for t in last["tasks"]].index("Restart PostgreSQL on the primary") > 1
-    groups = {"postgresql": ["pg-01", "pg-02", "pg-03"]}
 
     def member(name, role="replica", state="streaming", lag=0, pending=None):
         item = {"name": name, "role": role, "state": state, "api_url": f"http://{name}:8008/patroni"}
@@ -723,34 +767,36 @@ def test_restart_pending():
         return item
 
     healthy = [member("pg-01", "leader", "running", pending=True), member("pg-02", pending=True), member("pg-03", pending=True)]
-    assert expression(problems, pg_cluster={"json": {"members": healthy}}, groups=groups) == []
-    for members, extra, expected in (
+    refusals = (
             (healthy, {"pause": True}, "Patroni is paused"),
             ([member("pg-01"), member("pg-02"), member("pg-03")], {}, "the cluster has 0 leaders, not one"),
             (healthy[:2], {}, "pg-03 is not a member of the cluster"),
             ([member("pg-01", "leader", "stopped")] + healthy[1:], {}, "pg-01, the leader, is not running"),
             (healthy[:2] + [member("pg-03", state="running")], {}, "pg-03 is not streaming from the leader"),
             (healthy[:2] + [member("pg-03", "sync_standby", state="starting")], {}, "pg-03 is not streaming from the leader"),
-            (healthy[:2] + [member("pg-03", lag="unknown")], {}, "pg-03 has an unknown replication lag")):
-        found = expression(problems, pg_cluster={"json": {"members": members, **extra}}, groups=groups)
-        assert expected in "; ".join(found), (expected, found)
+            (healthy[:2] + [member("pg-03", lag="unknown")], {}, "pg-03 has an unknown replication lag"))
+    found = ansible_values([(problems, {"pg_cluster": {"json": {"members": healthy}}})]
+                           + [(problems, {"pg_cluster": {"json": {"members": members, **extra}}}) for members, extra, _ in refusals])
+    assert found[0] == [], found[0]
+    for (_, _, expected), problems_found in zip(refusals, found[1:]):
+        assert any(expected in p for p in problems_found), (expected, problems_found)
+        assert not any("\\" in p or "\x01" in p for p in problems_found), problems_found
 
     # The order: standbys first; the primary only once no standby is pending (its turn in the last play otherwise).
     facts = {t["name"]: t for t in rolling["tasks"]}
     describe = facts["Describe this member"]["ansible.builtin.set_fact"]
     now_expr = facts["Leave the primary for last"]["ansible.builtin.set_fact"]["pg_restart_now"]
 
-    def restart_now(name, members):
-        cluster = {"json": {"members": members}}
-        me = expression(describe["pg_member"], pg_cluster=cluster, inventory_hostname=name)
-        standbys = expression(describe["pg_pending_standbys"], pg_cluster=cluster)
-        return expression(now_expr, pg_member=me, pg_pending_standbys=standbys)
-    assert [restart_now(n, healthy) for n in ("pg-01", "pg-02", "pg-03")] == [False, True, True]
     only_leader = [member("pg-01", "leader", "running", pending=True), member("pg-02", pending=False), member("pg-03")]
-    assert [restart_now(n, only_leader) for n in ("pg-01", "pg-02", "pg-03")] == [True, False, False]
     leader_expr = last["tasks"][2]["ansible.builtin.set_fact"]["pg_pending_leader"]
-    assert expression(leader_expr, pg_cluster={"json": {"members": only_leader}}) == "pg-01"
-    assert expression(leader_expr, pg_cluster={"json": {"members": [member("pg-01", "leader", "running")]}}) == ""
+    turn = [(now_expr, {"pg_cluster": {"json": {"members": members}}, "pg_member": describe["pg_member"],
+                        "pg_pending_standbys": describe["pg_pending_standbys"]}) for members in (healthy, only_leader)]
+    turn += [(leader_expr, {"pg_cluster": {"json": {"members": members}}})
+             for members in (only_leader, [member("pg-01", "leader", "running")])]
+    now_healthy, now_only_leader, pending_leader, none_pending = ansible_eval(turn, hosts="postgresql")
+    assert now_healthy == {"pg-01": False, "pg-02": True, "pg-03": True}, now_healthy
+    assert now_only_leader == {"pg-01": True, "pg-02": False, "pg-03": False}, now_only_leader
+    assert set(pending_leader.values()) == {"pg-01"} and set(none_pending.values()) == {""}
     # patronictl's restart: the role's scope (no scope field in /cluster), the pending flag, no prompt.
     argv = facts["Restart PostgreSQL on this member"]["ansible.builtin.command"]["argv"]
     assert "'restart', pg_scope, inventory_hostname, '--pending', '--force'" in argv
@@ -826,6 +872,7 @@ def main():
     test_drill()
     test_restart_pending()
     test_rebuilt_member()
+    test_package_simulation()
     test_keys_and_gates()
     print("PASS: WAL-archiving switch (off, pgbackrest, retiring) in the Patroni settings with its guard; pgBackRest role "
           "(encrypted S3 repository in Garage, secrets apart and unlogged, nothing of PostgreSQL restarted or opened); "

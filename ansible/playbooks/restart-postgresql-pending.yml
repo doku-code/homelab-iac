@@ -23,13 +23,13 @@
          + (['the cluster has ' ~ (pg_cluster.json.members | selectattr('role', 'equalto', 'leader') | list | length)
              ~ ' leaders, not one'] if (pg_cluster.json.members | selectattr('role', 'equalto', 'leader') | list | length) != 1 else [])
          + (groups['postgresql'] | reject('in', pg_cluster.json.members | map(attribute='name') | list)
-            | map('regex_replace', '^(.*)$', '\\1 is not a member of the cluster') | list)
+            | map('regex_replace', '^(.*)$', '\1 is not a member of the cluster') | list)
          + (pg_cluster.json.members | selectattr('role', 'equalto', 'leader') | rejectattr('state', 'equalto', 'running')
-            | map(attribute='name') | map('regex_replace', '^(.*)$', '\\1, the leader, is not running') | list)
+            | map(attribute='name') | map('regex_replace', '^(.*)$', '\1, the leader, is not running') | list)
          + (pg_cluster.json.members | rejectattr('role', 'equalto', 'leader') | rejectattr('state', 'equalto', 'streaming')
-            | map(attribute='name') | map('regex_replace', '^(.*)$', '\\1 is not streaming from the leader') | list)
+            | map(attribute='name') | map('regex_replace', '^(.*)$', '\1 is not streaming from the leader') | list)
          + (pg_cluster.json.members | rejectattr('role', 'equalto', 'leader') | selectattr('lag', 'equalto', 'unknown')
-            | map(attribute='name') | map('regex_replace', '^(.*)$', '\\1 has an unknown replication lag') | list) }}
+            | map(attribute='name') | map('regex_replace', '^(.*)$', '\1 has an unknown replication lag') | list) }}
   tasks:
     - name: Require the approval
       ansible.builtin.assert:

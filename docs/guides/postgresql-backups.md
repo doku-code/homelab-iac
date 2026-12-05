@@ -305,7 +305,12 @@ make postgresql-backup-secrets POSTGRESQL_BACKUP_SECRETS_APPROVED=yes
 #    and the paper copy of the passphrase if wanted).
 scripts/secrets.py recovery-export
 
-# 5. pgBackRest on the members, check mode first: package, files, units "changed"; stanza-create skipped; no failure.
+# 5. First the package, simulated on one member (read only; apt-get -s takes no lock):
+.venv/bin/ansible pg-01 -i .local/postgresql-inventory.json -b -m ansible.builtin.command -a "apt-get -s install --no-install-recommends pgbackrest=2.60.1-1.pgdg13+1"
+#    "Inst pgbackrest (2.60.1-1.pgdg13+1 …)" and perhaps new libraries; STOP if any line is "Inst postgresql…[", "Inst
+#    libpq…[", "Inst patroni…[" (an upgrade: the bracket holds the installed version) or "Remv" of one of them. The role
+#    refuses that case by itself too ("Refuse an installation that would upgrade or remove …").
+#    Then pgBackRest on the members, check mode first: package, files, units "changed"; stanza-create skipped; no failure.
 scripts/secrets.py run /postgresql -- make postgresql-backup-configure POSTGRESQL_BACKUP_CONFIGURE_APPROVED=yes POSTGRESQL_BACKUP_CONFIGURE_ARGS=--check
 scripts/secrets.py run /postgresql -- make postgresql-backup-configure POSTGRESQL_BACKUP_CONFIGURE_APPROVED=yes
 #    recap failed=0 on pg-01..03; "Create or check the stanza" changed on the primary only

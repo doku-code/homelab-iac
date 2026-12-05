@@ -33,13 +33,36 @@
     that: pgbackrest_pgdg.stat.exists
     fail_msg: /etc/apt/sources.list.d/pgdg.sources is missing; run make postgresql-configure first.
 
+- name: Refresh the package lists
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600
+
+# pgBackRest only: never an upgrade or a removal of PostgreSQL, Patroni or libpq as a side effect (a new libpq5 would
+# reach the running server's processes at their next start). apt-get -s simulates without taking the lock.
+- name: Simulate the installation
+  ansible.builtin.command:
+    argv: [apt-get, -s, install, --no-install-recommends, "pgbackrest={{ pgbackrest_version }}"]
+  register: pgbackrest_simulation
+  changed_when: false
+  check_mode: false
+
+- name: Refuse an installation that would upgrade or remove PostgreSQL, Patroni or libpq
+  ansible.builtin.assert:
+    that: pgbackrest_side_effects | length == 0
+    fail_msg: >-
+      Installing pgbackrest={{ pgbackrest_version }} would also upgrade or remove {{ pgbackrest_side_effects | join(', ') }}
+      on {{ inventory_hostname }}: nothing installed. That is a PostgreSQL change of its own (docs/guides/postgresql-backups.md).
+  vars:
+    pgbackrest_side_effects: >-
+      {{ pgbackrest_simulation.stdout_lines | select('match', '^(Inst \S+ \[|Remv )')
+         | map('regex_replace', '^(?:Inst|Remv) (\S+).*$', '\1') | select('match', '^(postgresql|libpq|patroni)') | list }}
+
 - name: Install pgBackRest {{ pgbackrest_version }}
   ansible.builtin.apt:
     name: "pgbackrest={{ pgbackrest_version }}"
     state: present
     install_recommends: false
-    update_cache: true
-    cache_valid_time: 3600
 
 - name: Resolve Garage's S3 name without DNS
   ansible.builtin.lineinfile:
