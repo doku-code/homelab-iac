@@ -2313,9 +2313,22 @@ def check_integration_drivers(tmp: Path):
     commit_all(lead, env, "feat: a linked .gitattributes")
     git(lead, env, "checkout", "-q", "main")
     configure_marker_drivers(tmp, env, lead)
+    # Hooks of the lead's own: none runs on a checkout or a merge of this script; the pre-push hook still guards the push.
+    hooks = Path(git(lead, env, "rev-parse", "--path-format=absolute", "--git-path", "hooks"))
+    for hook in ("post-checkout", "post-merge", "post-rewrite", "post-commit", "pre-commit", "reference-transaction"):
+        (hooks / hook).write_text(f"#!/bin/sh\nps -o args= $PPID >> {tmp}/marker.hook-{hook}\n")
+        (hooks / hook).chmod(0o755)
     rc, out = integrate(lead, env, "task/drivers")
     assert rc == 0, out
-    assert not list(tmp.glob("marker.*")), [p.name for p in tmp.glob("marker.*")]
+    # Only the final push runs the lead's hooks (pre-push requires the stamp; reference-transaction fires as it updates
+    # the remote-tracking ref): no checkout, merge or fetch of the script does.
+    ran = {p.name: p.read_text().split("\n") for p in tmp.glob("marker.*")}
+    assert set(ran) <= {"marker.hook-reference-transaction"}, ran
+    assert all(line.startswith("git push origin main") for line in ran.get("marker.hook-reference-transaction", []) if line), ran
+    for p in tmp.glob("marker.hook-*"):
+        p.unlink()
+    (hooks / "reference-transaction").unlink()  # the pushes below would fire it again
+    assert "pushed main" in out and (hooks / "pre-push").is_file(), out
     for name in ("merge.txt", "merge.md"):  # git's own text merge, not the driver: both sides' lines
         assert git(lead, env, "show", f"origin/main:{name}") == "A\nb\nc\nd\nE", name
     # A candidate may not add such attributes or a .lfsconfig, at any depth, flag or not; harmless ones pass.

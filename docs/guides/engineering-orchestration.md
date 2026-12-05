@@ -185,12 +185,30 @@ approves a credentialed, privileged or infrastructure operation (ADR-021).
 [--accept-removed-steps] [--accept-scan-exception <fingerprint>]...`, run in `~/homelab-iac` on `main`, is the lead's only path to `main` in homelab-iac
 ([TASK-064](../../tasks/TASK-064-enforced-pre-merge-validation-of-homelab-iac-merge-candidate.md)). It stops at the
 first failure, before `main` moves, and runs one integration at a time (a lock in `.local/merge-gate/`). It refuses
-to run as root (it is the lead's, and uses `sudo -n` itself) and while any git scope of the lead configures a filter
-driver (`filter.*.smudge`, `.clean`, `.process`; git-lfs installs one): the merge and the fast-forward check out the
-candidate's files, whose `.gitattributes` could name it, and it is one function called on its last line, so
+to run as root (it is the lead's, and uses `sudo -n` itself), and it is one function called on its last line, so
 rewriting the checkout it is read from (its own fast-forward, an editor) cannot change a running integration. **Nothing of
 the candidate runs as the lead**: no hook, no generator, no script; its workflows and `harness.yaml` are read as data
-by main's parser.
+by main's parser. What that rests on, for the git calls that handle the candidate's content as the lead (the worktree
+merge, the amend after a generated-docs patch, the fast-forward of the main checkout, and its diffs, `ls-tree`,
+`cat-file` and `show`):
+
+- **Drivers.** Git runs a filter, textconv, external diff or merge driver that some config scope defines whenever a
+  `.gitattributes` names it; on the workstation `/etc/gitconfig` defines git-lfs's filter for every repository.
+  So (1) a merge result that adds a `.lfsconfig` anywhere, a `.gitattributes` that is not a regular file, or a
+  `.gitattributes` line (any depth) setting `filter`, `diff`, `merge`, `ident` or `export-subst` that main does not
+  have at the same path is refused outright, `--accept-gate-change` or not (the repository uses none of them; unsets
+  such as `-diff` pass); and (2) every driver configured in any scope the checkout sees (system, global, local,
+  worktree, includes, environment) is turned off for all of the script's git calls (exported `GIT_CONFIG_COUNT`
+  entries: clean, smudge and process empty, required false, textconv and command empty, a merge driver replaced by
+  `git merge-file`), with `GIT_LFS_SKIP_SMUDGE=1`, `GIT_ATTR_NOSYSTEM=1` and `core.attributesFile=/dev/null` as belt
+  and braces. The candidate's attributes still apply where they select nothing (text, eol, whitespace).
+- **Hooks.** The checkout of main into the worktree, the fetch, the merge, the amend and the fast-forward run with
+  `core.hooksPath=/dev/null`; only the final `git push` runs the lead's hooks directory (`.git/hooks`, where
+  `install-hooks.sh` copies the pre-push hook, which requires the stamp; `reference-transaction`, if installed, fires
+  there too). The run is refused while any scope sets `core.hooksPath`, so no hooks directory a checkout could
+  change is ever used. No file of the candidate can reach `.git/hooks`.
+- **Steps.** The workflow steps and the generated-docs step run in the gate's units as `claude-gate`, never as the
+  lead; the lead's process only reads their output.
 
 **What the gate guarantees, and what it does not.** The trusted checks (the secret scan of the candidate's history,
 the workflow and trigger rules, the gate-path checks) run from main's code on data no candidate code has touched. The

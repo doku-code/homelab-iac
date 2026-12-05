@@ -190,7 +190,7 @@ while IFS=$'\t' read -r when name; do
 done < "$refs_record"
 mv -- "$refs_record.new" "$refs_record"
 
-git fetch -q "$remote" main
+git "${nohooks[@]}" fetch -q "$remote" main
 base=$(git rev-parse "refs/remotes/$remote/main")
 git merge-base --is-ancestor main "$base" || die "local main has commits that $remote/main does not; reconcile first"
 source_sha=$(git rev-parse --verify --quiet "$ref^{commit}") || die "unknown ref '$ref'"
@@ -227,7 +227,10 @@ for module in pkgutil.walk_packages(harness.__path__, "harness."):
 PY
 
 wt=$repo/.local/integrate/$(printf '%s' "$ref" | tr -c 'A-Za-z0-9._-' '-')-$(date +%Y%m%d%H%M%S)
-git worktree add -q --detach "$wt" "$base"
+# Hooks: every git call that checks out or merges (this one's post-checkout, the merge, the amend, the fast-forward's
+# post-merge) runs with core.hooksPath=/dev/null; only the final push runs the installed pre-push hook, which requires
+# the stamp.
+git "${nohooks[@]}" worktree add -q --detach "$wt" "$base"
 echo "lead-integrate: worktree $wt from $remote/main $(git rev-parse --short "$base")"
 if ! git -C "$wt" "${nohooks[@]}" merge -q --no-ff --no-edit -m "${message:-merge: $ref}" "$source_sha"; then
   git -C "$wt" status --short >&2 || true
@@ -762,7 +765,7 @@ stamp=$stamps/$sha.ok
 mv -- "$stamp.tmp" "$stamp"
 echo "lead-integrate: stamp $stamp"
 
-git merge -q --ff-only "$sha"
+git "${nohooks[@]}" merge -q --ff-only "$sha"
 echo "lead-integrate: main fast-forwarded to $(git rev-parse --short HEAD)"
 git worktree remove --force "$wt"
 cgit update-ref -d "refs/heads/gate/$sha" || true
