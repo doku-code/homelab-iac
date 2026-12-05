@@ -1,0 +1,428 @@
+"""A fake OpenProject 18.0.1 API v3, server side, as a Python object (no listener, no socket).
+
+An instance is the transport of scripts/openproject_api.py's Client: `fake(method, url, headers, body, timeout)`
+returns (status, headers, body). It implements the subset of API v3 the tools use, shaped as the specification
+of tag v18.0.1 documents it (tests/fixtures/openproject/api-v3-reduced.yml lists the paths and fields relied on):
+HAL collections with `pageSize`/`offset` (offset = page number, from 1), `errorIdentifier` on errors, forms,
+`lockVersion` on work packages (409 UpdateConflict), labels' create-or-return, memberships, versions with sharing,
+queries, grids (read), work package schemas with custom fields, relations, activities, attachments with a digest.
+
+Faults: `fake.fail(method, path_regex, status, times)` answers `status` to the next `times` matching requests;
+`fake.conflict_next(wp_id)` bumps a work package's lockVersion before the next PATCH reaches it. Every request is
+recorded in `fake.log` (method, path, headers) so tests can check the token never travels anywhere but the
+Authorization header. Seeded content: `seed_standard()` (OpenProject's standard basic data) and
+`seed_structure(config)` (what services/openproject/seed/structure.rb would create).
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import re
+import urllib.parse
+
+API = "/api/v3"
+E = "urn:openproject-org:api:v3:errors:"
+
+
+def _href(kind: str, ident) -> dict:
+    return {"href": f"{API}/{kind}/{ident}"}
+
+
+def _id(link) -> str | None:
+    href = (link or {}).get("href") if isinstance(link, dict) else link
+    return str(href).rstrip("/").rsplit("/", 1)[-1] if href else None
+
+
+class Fake:
+    def __init__(self, token: str = "fake-token", admin_login: str = "dokulab-lead"):
+        self.token = token
+        self.log: list[tuple[str, str, dict]] = []
+        self.faults: list[list] = []
+        self.next_id = 100
+        self.users = {1: {"id": 1, "login": admin_login, "name": "DokuLab Lead", "admin": True, "status": "active"}}
+        self.me = 1
+        self.statuses: dict[int, dict] = {}
+        self.types: dict[int, dict] = {}
+        self.roles: dict[int, dict] = {}
+        self.priorities: dict[int, dict] = {}
+        self.custom_fields: dict[int, dict] = {}  # id → {name, types: [type ids]}
+        self.projects: dict[int, dict] = {}
+        self.project_types: dict[int, set] = {}
+        self.memberships: dict[int, dict] = {}
+        self.versions: dict[int, dict] = {}
+        self.labels: dict[int, dict] = {}
+        self.queries: dict[int, dict] = {}
+        self.grids: dict[int, dict] = {}
+        self.work_packages: dict[int, dict] = {}
+        self.relations: dict[int, dict] = {}
+        self.activities: dict[int, dict] = {}
+        self.attachments: dict[int, dict] = {}
+        self.conflicts: dict[int, int] = {}
+        self.corrupt_uploads = False
+        self.filter_names = {"status", "assignee", "label", "priority", "updatedAt", "project", "type", "blocked",
+                             "version", "id", "subject"}
+
+    # -- helpers ------------------------------------------------------------------------------------------------
+    def new_id(self) -> int:
+        self.next_id += 1
+        return self.next_id
+
+    def fail(self, method: str, path: str, status: int, times: int = 1):
+        self.faults.append([method, re.compile(path), status, times])
+
+    def conflict_next(self, wp_id: int, times: int = 1):
+        self.conflicts[wp_id] = times
+
+    def seed_standard(self):
+        for name, category in (("New", "to_do"), ("In progress", "in_progress"), ("Closed", "closed"),
+                               ("Rejected", "closed")):
+            self.add_status(name, category, default=(name == "New"))
+        for name in ("Task", "Milestone", "Summary task", "Feature", "Epic", "User story", "Bug"):
+            self.add_type(name)
+        for name in ("Member", "Project admin", "Reader"):
+            self.add_role(name)
+        for pos, name in enumerate(("Low", "Normal", "High", "Immediate"), 1):
+            pid = self.new_id()
+            self.priorities[pid] = {"_type": "Priority", "id": pid, "name": name, "position": pos, "isDefault": name == "Normal"}
+
+    def seed_structure(self, config: dict):
+        for status in config["statuses"]:
+            if not self.find(self.statuses, status["name"]):
+                self.add_status(status["name"], status["category"], default=bool(status.get("default")),
+                                excluded=bool(status.get("excluded_from_totals")))
+        type_ids = []
+        for name in config["types"]["reuse"] + config["types"]["add"]:
+            found = self.find(self.types, name)
+            type_ids.append(found["id"] if found else self.add_type(name))
+        for role in config["roles"].values():
+            if not self.find(self.roles, role["name"]):
+                self.add_role(role["name"])
+        for spec in config["custom_fields"].values():
+            cid = self.new_id()
+            self.custom_fields[cid] = {"id": cid, "name": spec["name"], "types": list(type_ids)}
+        self.default_types = type_ids
+
+    def add_status(self, name, category, default=False, excluded=False) -> int:
+        sid = self.new_id()
+        if default:
+            for status in self.statuses.values():
+                status["isDefault"] = False
+        self.statuses[sid] = {"_type": "Status", "id": sid, "name": name, "category": category,
+                              "isClosed": category == "closed", "isDefault": default, "excludedFromTotals": excluded,
+                              "_links": {"self": _href("statuses", sid)}}
+        return sid
+
+    def add_type(self, name) -> int:
+        tid = self.new_id()
+        self.types[tid] = {"_type": "Type", "id": tid, "name": name, "_links": {"self": _href("types", tid)}}
+        return tid
+
+    def add_role(self, name) -> int:
+        rid = self.new_id()
+        self.roles[rid] = {"_type": "Role", "id": rid, "name": name, "_links": {"self": _href("roles", rid)}}
+        return rid
+
+    def add_project(self, identifier, name, parent=None) -> int:
+        pid = self.new_id()
+        self.projects[pid] = {"_type": "Project", "id": pid, "identifier": identifier, "name": name, "active": True,
+                              "public": False,
+                              "_links": {"self": _href("projects", pid),
+                                         "parent": _href("projects", parent) if parent else {"href": None}}}
+        self.project_types[pid] = set(getattr(self, "default_types", [t for t in self.types]))
+        return pid
+
+    @staticmethod
+    def find(store: dict, name: str):
+        return next((v for v in store.values() if str(v.get("name", "")).lower() == name.lower()), None)
+
+    # -- transport ----------------------------------------------------------------------------------------------
+    def __call__(self, method, url, headers, body, timeout):
+        parsed = urllib.parse.urlsplit(url)
+        path = parsed.path
+        query = dict(urllib.parse.parse_qsl(parsed.query))
+        self.log.append((method, url, dict(headers)))
+        assert timeout and timeout > 0, "every call has a timeout"
+        expected = "Basic " + base64.b64encode(f"apikey:{self.token}".encode()).decode()
+        if headers.get("Authorization") != expected:
+            return self.error(401, "Unauthenticated")
+        for fault in self.faults:
+            if fault[0] == method and fault[1].search(path) and fault[3] > 0:
+                fault[3] -= 1
+                return self.error(fault[2], "InternalError" if fault[2] >= 500 else "TooManyRequests")
+        if not path.startswith(API + "/"):
+            return self.error(404, "NotFound")
+        payload = None
+        if body and headers.get("Content-Type") == "application/json":
+            payload = json.loads(body.decode("utf-8"))
+        try:
+            return self.route(method, path[len(API):], query, payload, body, headers)
+        except KeyError:
+            return self.error(404, "NotFound")
+
+    def error(self, status, ident, message="error"):
+        return status, {}, json.dumps({"_type": "Error", "errorIdentifier": E + ident, "message": message}).encode()
+
+    def ok(self, data, status=200):
+        return status, {"Content-Type": "application/hal+json"}, json.dumps(data).encode()
+
+    def collection(self, elements, query):
+        size = int(query.get("pageSize", 20))
+        offset = int(query.get("offset", 1))
+        page = elements[(offset - 1) * size: offset * size]
+        return self.ok({"_type": "Collection", "total": len(elements), "count": len(page), "pageSize": size,
+                        "offset": offset, "_embedded": {"elements": page}})
+
+    @staticmethod
+    def filters(query) -> dict:
+        out = {}
+        for item in json.loads(query.get("filters", "[]")):
+            for key, value in item.items():
+                out[key] = value
+        return out
+
+    def route(self, method, path, query, payload, raw, headers):  # noqa: C901 (a router)
+        parts = path.strip("/").split("/")
+        flt = self.filters(query)
+        head = parts[0]
+        if head == "users" and parts[1:] == ["me"]:
+            return self.ok(self.user_repr(self.users[self.me]))
+        if method == "GET" and head in ("statuses", "types", "roles", "priorities") and len(parts) == 1:
+            store = getattr(self, head)
+            return self.collection(list(store.values()), query)
+        if head == "projects":
+            return self.route_projects(method, parts, query, payload, flt)
+        if head == "work_packages" and len(parts) >= 2 and parts[1] == "schemas":
+            pid, tid = (int(x) for x in parts[2].split("-"))
+            return self.schema(pid, tid)
+        if head == "users":
+            if method == "GET":
+                login = (flt.get("login") or {}).get("values", [None])[0]
+                users = [self.user_repr(u) for u in self.users.values() if login is None or u["login"] == login]
+                return self.collection(users, query)
+            if method == "POST":
+                if any(u["login"] == payload["login"] for u in self.users.values()):
+                    return self.error(422, "PropertyConstraintViolation")
+                uid = self.new_id()
+                self.users[uid] = {"id": uid, "login": payload["login"], "name": f"{payload['firstName']} {payload['lastName']}",
+                                   "admin": False, "status": payload.get("status", "invited")}
+                return self.ok(self.user_repr(self.users[uid]), 201)
+        if head == "memberships":
+            if method == "GET":
+                project = (flt.get("project") or {}).get("values", [None])[0]
+                items = [m for m in self.memberships.values() if project is None or _id(m["_links"]["project"]) == str(project)]
+                return self.collection(items, query)
+            if method == "POST":
+                project, principal = _id(payload["_links"]["project"]), _id(payload["_links"]["principal"])
+                if any(_id(m["_links"]["project"]) == project and _id(m["_links"]["principal"]) == principal
+                       for m in self.memberships.values()):
+                    return self.error(422, "PropertyConstraintViolation")
+                mid = self.new_id()
+                self.memberships[mid] = {"_type": "Membership", "id": mid, "_links": {
+                    "self": _href("memberships", mid), "project": _href("projects", project),
+                    "principal": _href("users", principal), "roles": list(payload["_links"]["roles"])}}
+                return self.ok(self.memberships[mid], 201)
+        if head == "labels":
+            if method == "GET":
+                return self.collection(sorted(self.labels.values(), key=lambda v: v["name"].lower()), query)
+            if method == "POST":
+                found = self.find(self.labels, payload["name"])
+                if found:
+                    return self.ok(found, 200)
+                lid = self.new_id()
+                self.labels[lid] = {"_type": "Label", "id": lid, "name": payload["name"], "_links": {"self": _href("labels", lid)}}
+                return self.ok(self.labels[lid], 201)
+        if head == "versions":
+            if method == "POST" and len(parts) == 1:
+                project = _id(payload["_links"]["definingProject"])
+                if any(v["name"].lower() == payload["name"].lower() and _id(v["_links"]["definingProject"]) == project
+                       for v in self.versions.values()):
+                    return self.error(422, "PropertyConstraintViolation")
+                vid = self.new_id()
+                self.versions[vid] = {"_type": "Version", "id": vid, "name": payload["name"],
+                                      "sharing": payload.get("sharing", "none"), "status": payload.get("status", "open"),
+                                      "_links": {"self": _href("versions", vid), "definingProject": _href("projects", project)}}
+                return self.ok(self.versions[vid], 201)
+            if method == "PATCH" and len(parts) == 2:
+                version = self.versions[int(parts[1])]
+                version.update({k: v for k, v in payload.items() if k in ("status", "sharing", "name")})
+                return self.ok(version)
+        if head == "queries":
+            return self.route_queries(method, parts, query, payload, flt)
+        if head == "grids" and method == "GET":
+            return self.collection(list(self.grids.values()), query)
+        return self.route_work(method, parts, query, payload, raw, headers, flt)
+
+    def user_repr(self, user):
+        return {"_type": "User", "id": user["id"], "login": user["login"], "name": user["name"],
+                "admin": user["admin"], "status": user["status"], "_links": {"self": _href("users", user["id"])}}
+
+    def route_projects(self, method, parts, query, payload, flt):
+        if len(parts) == 1:
+            if method == "GET":
+                return self.collection(list(self.projects.values()), query)
+            if method == "POST":
+                if any(p["identifier"] == payload["identifier"] for p in self.projects.values()):
+                    return self.error(422, "PropertyConstraintViolation")
+                parent = _id((payload.get("_links") or {}).get("parent"))
+                pid = self.add_project(payload["identifier"], payload["name"], int(parent) if parent else None)
+                return self.ok(self.projects[pid], 201)
+        pid = int(parts[1]) if parts[1].isdigit() else next(p["id"] for p in self.projects.values() if p["identifier"] == parts[1])
+        if len(parts) == 2 and method == "GET":
+            return self.ok(self.projects[pid])
+        if parts[2] == "types" and method == "GET":
+            return self.collection([self.types[t] for t in sorted(self.project_types[pid]) if t in self.types], query)
+        if parts[2] == "versions" and method == "GET":
+            visible = []
+            chain = self.ancestors(pid)
+            for version in self.versions.values():
+                defining = int(_id(version["_links"]["definingProject"]))
+                if defining == pid or version["sharing"] == "system" or (
+                        defining in chain and version["sharing"] in ("descendants", "hierarchy", "tree")):
+                    visible.append(version)
+            return self.collection(visible, query)
+        if parts[2] == "work_packages":
+            return self.route_work(method, ["work_packages"], query, dict(payload or {}, _project=pid), None, {}, self.filters(query))
+        raise KeyError(parts)
+
+    def ancestors(self, pid) -> list[int]:
+        out = []
+        parent = _id(self.projects[pid]["_links"]["parent"])
+        while parent:
+            out.append(int(parent))
+            parent = _id(self.projects[int(parent)]["_links"]["parent"])
+        return out
+
+    def schema(self, pid, tid):
+        if tid not in self.project_types.get(pid, set()):
+            return self.error(404, "NotFound")
+        data = {"_type": "Schema", "subject": {"type": "String", "name": "Subject"}}
+        for cid, field in self.custom_fields.items():
+            if tid in field["types"]:
+                data[f"customField{cid}"] = {"type": "String", "name": field["name"], "writable": True}
+        return self.ok(data)
+
+    def route_queries(self, method, parts, query, payload, flt):
+        if len(parts) == 3 and parts[1] == "filters" and method == "GET":
+            if parts[2] in self.filter_names or re.fullmatch(r"customField\d+", parts[2]):
+                return self.ok({"_type": "QueryFilter", "id": parts[2]})
+            return self.error(404, "NotFound")
+        if len(parts) == 2 and parts[1] == "form" and method == "POST":
+            errors = {}
+            for item in payload.get("filters", []):
+                name = _id(item["_links"]["filter"])
+                if name not in self.filter_names and not re.fullmatch(r"customField\d+", name or ""):
+                    errors["filters"] = {"errorIdentifier": E + "PropertyConstraintViolation"}
+            return self.ok({"_type": "Form", "_embedded": {"payload": payload, "validationErrors": errors}})
+        if len(parts) == 1 and method == "GET":
+            project = flt.get("project") or flt.get("project_id")
+            items = list(self.queries.values())
+            if project and project["operator"] == "!*":
+                items = [q for q in items if not q["_links"]["project"].get("href")]
+            elif project:
+                items = [q for q in items if _id(q["_links"]["project"]) == str(project["values"][0])]
+            return self.collection(items, query)
+        if len(parts) == 1 and method == "POST":
+            qid = self.new_id()
+            links = payload.get("_links") or {}
+            self.queries[qid] = {"_type": "Query", "id": qid, "name": payload["name"], "public": bool(payload.get("public")),
+                                 "filters": payload.get("filters", []),
+                                 "_links": {"self": _href("queries", qid), "user": _href("users", self.me),
+                                            "project": links.get("project") or {"href": None},
+                                            "sortBy": links.get("sortBy", []), "columns": links.get("columns", [])}}
+            return self.ok(self.queries[qid], 201)
+        raise KeyError(parts)
+
+    # -- work packages (TASK-095) -------------------------------------------------------------------------------
+    def wp_repr(self, wp):
+        return wp
+
+    def route_work(self, method, parts, query, payload, raw, headers, flt):  # noqa: C901
+        head = parts[0]
+        if head == "work_packages" and len(parts) == 1:
+            if method == "GET":
+                items = list(self.work_packages.values())
+                for key, spec in flt.items():
+                    if key.startswith("customField"):
+                        items = [w for w in items if w.get(key) in spec["values"]]
+                    elif key == "project":
+                        items = [w for w in items if _id(w["_links"]["project"]) in [str(v) for v in spec["values"]]]
+                return self.collection(items, query)
+            if method == "POST":
+                payload = dict(payload)
+                pid = payload.pop("_project", None) or _id(payload["_links"]["project"])
+                wid = self.new_id()
+                links = dict(payload.get("_links") or {})
+                wp = {"_type": "WorkPackage", "id": wid, "lockVersion": 0, **{k: v for k, v in payload.items() if k != "_links"},
+                      "_links": {**links, "self": _href("work_packages", wid), "project": _href("projects", pid)}}
+                self.work_packages[wid] = wp
+                return self.ok(wp, 201)
+        if head == "work_packages" and len(parts) == 2:
+            wid = int(parts[1])
+            wp = self.work_packages[wid]
+            if method == "GET":
+                return self.ok(wp)
+            if method == "PATCH":
+                if self.conflicts.get(wid):
+                    self.conflicts[wid] -= 1
+                    wp["lockVersion"] += 1
+                if payload.get("lockVersion") != wp["lockVersion"]:
+                    return self.error(409, "UpdateConflict")
+                for key, value in payload.items():
+                    if key == "_links":
+                        wp["_links"].update(value)
+                    elif key != "lockVersion":
+                        wp[key] = value
+                wp["lockVersion"] += 1
+                return self.ok(wp)
+        if head == "work_packages" and len(parts) == 3 and parts[2] == "relations":
+            wid = int(parts[1])
+            if method == "GET":
+                items = [r for r in self.relations.values() if wid in (int(_id(r["_links"]["from"])), int(_id(r["_links"]["to"])))]
+                return self.collection(items, query)
+            if method == "POST":
+                rid = self.new_id()
+                self.relations[rid] = {"_type": "Relation", "id": rid, "type": payload["type"],
+                                       "_links": {"self": _href("relations", rid), "from": _href("work_packages", wid),
+                                                  "to": payload["_links"]["to"]}}
+                return self.ok(self.relations[rid], 201)
+        if head == "work_packages" and len(parts) == 3 and parts[2] == "activities":
+            wid = int(parts[1])
+            if method == "GET":
+                return self.collection([a for a in self.activities.values() if a["_wp"] == wid], query)
+            if method == "POST":
+                aid = self.new_id()
+                self.activities[aid] = {"_type": "Activity::Comment", "id": aid, "_wp": wid, "comment": payload["comment"]}
+                return self.ok(self.activities[aid], 201)
+        if head == "work_packages" and len(parts) == 3 and parts[2] == "attachments":
+            wid = int(parts[1])
+            if method == "GET":
+                return self.collection([a for a in self.attachments.values() if a["_wp"] == wid], query)
+            if method == "POST":
+                meta, content = self.multipart(raw, headers)
+                stored = content + (b"x" if self.corrupt_uploads else b"")
+                aid = self.new_id()
+                self.attachments[aid] = {"_type": "Attachment", "id": aid, "_wp": wid, "fileName": meta.get("fileName"),
+                                         "fileSize": len(stored), "_content": stored,
+                                         "digest": {"algorithm": "md5", "hash": hashlib.md5(stored).hexdigest()},  # noqa: S324
+                                         "_links": {"self": _href("attachments", aid),
+                                                    "downloadLocation": {"href": f"{API}/attachments/{aid}/content"}}}
+                return self.ok({k: v for k, v in self.attachments[aid].items() if k != "_content"}, 201)
+        if head == "attachments" and len(parts) == 3 and parts[2] == "content" and method == "GET":
+            return 200, {"Content-Type": "application/octet-stream"}, self.attachments[int(parts[1])]["_content"]
+        raise KeyError(parts)
+
+    @staticmethod
+    def multipart(raw: bytes, headers: dict):
+        boundary = headers["Content-Type"].split("boundary=", 1)[1].encode()
+        meta, content = {}, b""
+        for part in raw.split(b"--" + boundary):
+            if b"\r\n\r\n" not in part:
+                continue
+            head, data = part.split(b"\r\n\r\n", 1)
+            data = data[:-2] if data.endswith(b"\r\n") else data
+            if b'name="metadata"' in head:
+                meta = json.loads(data.decode())
+            elif b'name="file"' in head:
+                content = data
+        return meta, content

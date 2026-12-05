@@ -1,0 +1,242 @@
+"""A thin client for OpenProject's API v3 (TASK-094, docs/guides/openproject-structure.md).
+
+Written against the API v3 specification of OpenProject 18.0.1 (opf/openproject, tag v18.0.1,
+docs/api/apiv3/openapi-spec.yml and paths/*.yml; the parts the tests rely on are reduced into
+tests/fixtures/openproject/api-v3-reduced.yml). Standard library only: `requests` is not a declared dependency of
+this repository (only a transitive one of the controller's packages), and urllib is enough for JSON over HTTPS.
+
+- Token: read from OPENPROJECT_API_TOKEN (environment only; never an argument, never printed, never in an error),
+  sent as HTTP basic authentication with the literal user `apikey` (the documented form, `UserBasicAuth`).
+  OPENPROJECT_URL names the instance (https://host, no path).
+- Collections (HAL `_embedded.elements`): `pages()` follows `pageSize` and `offset` (OpenProject's offset is the
+  1-based page number, not an element index) until `total` elements were read; `filters` are sent as the JSON the
+  API documents (`[{"status": {"operator": "o", "values": []}}]`).
+- Forms: `form(path, payload)` posts to `<path>/form` and returns the validated payload and its validation errors.
+- `update(path, change)`: PATCH with the current `lockVersion`; on 409 UpdateConflict it reads the resource again and
+  retries at most LOCK_RETRIES times, then raises.
+- Bounded retries (RETRIES) with exponential backoff on 429 and 5xx and on connection failures; a `Retry-After`
+  is honoured up to MAX_BACKOFF seconds. Every call has a timeout.
+- Errors are one line: method, path, status and OpenProject's `errorIdentifier` (never a request or response body:
+  a body may hold a description). `Unreachable` is a connection failure or a 429/5xx after the retries;
+  `OpenProjectError` is any other refusal.
+
+The transport is a callable `(method, url, headers, body: bytes | None, timeout) -> (status, headers, body: bytes)`:
+`urllib_transport` by default, a fake object in the tests (tests/fixtures/openproject/fake_openproject.py), so no
+test opens a socket.
+"""
+from __future__ import annotations
+
+import base64
+import json
+import os
+import re
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from typing import Any, Callable, Iterator
+
+API = "/api/v3"
+TOKEN_ENV = "OPENPROJECT_API_TOKEN"
+URL_ENV = "OPENPROJECT_URL"
+TIMEOUT = 30
+RETRIES = 4
+LOCK_RETRIES = 3
+BACKOFF = 1.0
+MAX_BACKOFF = 30.0
+PAGE_SIZE = 100
+CONFLICT = "urn:openproject-org:api:v3:errors:UpdateConflict"
+_URL = re.compile(r"^https?://[A-Za-z0-9.-]+(:[0-9]+)?$")
+
+Transport = Callable[[str, str, dict, "bytes | None", float], "tuple[int, dict, bytes]"]
+
+
+class OpenProjectError(RuntimeError):
+    """OpenProject answered and refused (or answered something that is not the API's JSON)."""
+
+    def __init__(self, method: str, path: str, status: int | None, identifier: str | None = None, detail: str = ""):
+        self.method, self.path, self.status, self.identifier = method, path, status, identifier
+        line = f"{method} {path}: {status if status is not None else 'no answer'}"
+        if identifier:
+            line += f" {identifier}"
+        if detail:
+            line += f" ({detail})"
+        super().__init__(line)
+
+
+class Unreachable(OpenProjectError):
+    """No connection, a timeout, or 429/5xx after the bounded retries: may be retried later."""
+
+
+class NoToken(RuntimeError):
+    pass
+
+
+def urllib_transport(method: str, url: str, headers: dict, body: bytes | None, timeout: float):
+    request = urllib.request.Request(url, data=body, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as answer:  # noqa: S310 (https URL from configuration)
+            return answer.status, dict(answer.headers), answer.read()
+    except urllib.error.HTTPError as error:
+        return error.code, dict(error.headers or {}), error.read() or b""
+
+
+def _identifier(body: bytes) -> str | None:
+    try:
+        data = json.loads(body.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return None
+    if isinstance(data, dict):
+        ident = data.get("errorIdentifier")
+        if isinstance(ident, str) and len(ident) < 200:
+            return ident
+    return None
+
+
+def _query(params: dict | None) -> str:
+    if not params:
+        return ""
+    out = {}
+    for key, value in params.items():
+        if value is None:
+            continue
+        out[key] = json.dumps(value, separators=(",", ":")) if isinstance(value, (list, dict)) else str(value)
+    return "?" + urllib.parse.urlencode(out) if out else ""
+
+
+def href_id(link: dict | str | None) -> str | None:
+    """The trailing id of a HAL link (`{"href": "/api/v3/projects/3"}` → "3")."""
+    href = link.get("href") if isinstance(link, dict) else link
+    if not href:
+        return None
+    return str(href).rstrip("/").rsplit("/", 1)[-1]
+
+
+class Client:
+    def __init__(self, base_url: str | None = None, *, transport: Transport | None = None, token: str | None = None,
+                 timeout: float = TIMEOUT, retries: int = RETRIES, sleep: Callable[[float], None] = time.sleep):
+        base = (base_url or os.environ.get(URL_ENV) or "").rstrip("/")
+        if not _URL.match(base):
+            raise OpenProjectError("CONFIG", URL_ENV, None, detail="OPENPROJECT_URL must be https://host[:port]")
+        self.base = base
+        # `token` is for the tests' fake only; scripts never pass one (the environment is the only source).
+        secret = token if token is not None else os.environ.get(TOKEN_ENV)
+        if not secret:
+            raise NoToken(f"{TOKEN_ENV} is not set")
+        self._auth = "Basic " + base64.b64encode(f"apikey:{secret}".encode()).decode()
+        self.transport = transport or urllib_transport
+        self.timeout, self.retries, self.sleep = timeout, retries, sleep
+        self.calls = 0
+
+    def __repr__(self) -> str:  # never shows the token
+        return f"Client({self.base!r})"
+
+    # -- one request --------------------------------------------------------------------------------------------
+    def request(self, method: str, path: str, payload: Any = None, params: dict | None = None,
+                raw: bytes | None = None, content_type: str | None = None, accept_json: bool = True):
+        path = path if path.startswith("/") else f"{API}/{path}"
+        url = self.base + path + _query(params)
+        headers = {"Authorization": self._auth, "Accept": "application/hal+json"}
+        body = raw
+        if payload is not None:
+            body = json.dumps(payload).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+        elif content_type:
+            headers["Content-Type"] = content_type
+        attempt = 0
+        while True:
+            attempt += 1
+            self.calls += 1
+            try:
+                status, answer_headers, answer = self.transport(method, url, headers, body, self.timeout)
+            except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as error:
+                if attempt > self.retries:
+                    raise Unreachable(method, path, None, detail=type(error).__name__) from None
+                self.sleep(self._backoff(attempt, None))
+                continue
+            if status == 429 or status >= 500:
+                if attempt > self.retries:
+                    raise Unreachable(method, path, status, _identifier(answer), detail=f"after {attempt} attempts")
+                self.sleep(self._backoff(attempt, answer_headers))
+                continue
+            if status >= 400:
+                raise OpenProjectError(method, path, status, _identifier(answer))
+            if not accept_json:
+                return answer
+            if status == 204 or not answer:
+                return None
+            try:
+                return json.loads(answer.decode("utf-8"))
+            except (ValueError, UnicodeDecodeError):
+                raise OpenProjectError(method, path, status, detail="the answer is not JSON") from None
+
+    def _backoff(self, attempt: int, headers: dict | None) -> float:
+        after = None
+        for key, value in (headers or {}).items():
+            if key.lower() == "retry-after":
+                try:
+                    after = float(value)
+                except (TypeError, ValueError):
+                    after = None
+        wait = after if after is not None else BACKOFF * 2 ** (attempt - 1)
+        return max(0.0, min(wait, MAX_BACKOFF))
+
+    def get(self, path: str, params: dict | None = None):
+        return self.request("GET", path, params=params)
+
+    def post(self, path: str, payload: Any):
+        return self.request("POST", path, payload)
+
+    # -- collections and forms ----------------------------------------------------------------------------------
+    def pages(self, path: str, filters: list | None = None, page_size: int = PAGE_SIZE,
+              params: dict | None = None) -> Iterator[dict]:
+        """Every element of a HAL collection, page by page (offset = page number, from 1)."""
+        offset, seen = 1, 0
+        while True:
+            query = dict(params or {}, pageSize=page_size, offset=offset)
+            if filters is not None:
+                query["filters"] = filters
+            page = self.get(path, query) or {}
+            elements = (page.get("_embedded") or {}).get("elements") or []
+            yield from elements
+            seen += len(elements)
+            total = page.get("total")
+            if not elements or (isinstance(total, int) and seen >= total) or len(elements) < page_size:
+                return
+            offset += 1
+            if offset > 10_000:  # a server that never ends a collection
+                raise OpenProjectError("GET", path, None, detail="more than 10000 pages")
+
+    def collection(self, path: str, filters: list | None = None, page_size: int = PAGE_SIZE,
+                   params: dict | None = None) -> list[dict]:
+        return list(self.pages(path, filters, page_size, params))
+
+    def form(self, path: str, payload: dict) -> tuple[dict, dict]:
+        """POST <path>/form: (the validated payload, {attribute: error message identifier})."""
+        answer = self.post(path.rstrip("/") + "/form", payload) or {}
+        embedded = answer.get("_embedded") or {}
+        errors = {}
+        for attribute, error in (embedded.get("validationErrors") or {}).items():
+            errors[attribute] = (error or {}).get("errorIdentifier") or "invalid"
+        return embedded.get("payload") or {}, errors
+
+    def update(self, path: str, change: dict | Callable[[dict], dict | None]) -> dict | None:
+        """PATCH with the resource's lockVersion; a 409 UpdateConflict re-reads and retries (LOCK_RETRIES).
+        `change` is the payload or a function of the current resource (None: nothing to change)."""
+        for attempt in range(LOCK_RETRIES + 1):
+            current = self.get(path) or {}
+            payload = change(current) if callable(change) else dict(change)
+            if payload is None:
+                return current
+            payload = dict(payload, lockVersion=current.get("lockVersion"))
+            try:
+                return self.request("PATCH", path, payload)
+            except OpenProjectError as error:
+                if error.status == 409 and error.identifier in (CONFLICT, None) and attempt < LOCK_RETRIES:
+                    continue
+                raise
+        raise OpenProjectError("PATCH", path, 409, CONFLICT, detail="lock retries exhausted")  # pragma: no cover
+
+
+def from_environment(**kwargs) -> Client:
+    return Client(**kwargs)
