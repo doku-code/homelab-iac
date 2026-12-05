@@ -108,17 +108,27 @@ def test_archive_switch():
     order = list(tasks)
     assert order.index("Find whether this member holds a database") < order.index("Read whether WAL archiving is in effect on this member") \
         < order.index(refusal["name"]) < order.index("Write the cluster-wide Patroni settings")
-    # The cluster-wide write only from a play that reached the leader (its checks ran there); otherwise a message.
+    # The cluster-wide write only from a play that reached the leader (its checks ran there); "off" also needs every
+    # member of the group, each having read off. Otherwise a message.
+    names = list(tasks)
+    missing = tasks["Name what the cluster-wide write lacks"]
     apply = tasks["Apply the cluster-wide Patroni settings"]
     skipped = tasks["Say why the cluster-wide settings are not applied"]
+    assert names.index(refusal["name"]) < names.index(missing["name"]) < names.index(skipped["name"]) < names.index(apply["name"])
+    assert apply["when"] == "patroni_cluster_write_missing | length == 0" and skipped["when"] == "patroni_cluster_write_missing | length > 0"
+    expression_text = missing["ansible.builtin.set_fact"]["patroni_cluster_write_missing"]
     cluster = {"json": {"members": [{"name": "pg-01", "role": "leader"}, {"name": "pg-02", "role": "replica"}]}}
-    limited = ansible_eval([(apply["when"], {"patroni_cluster": cluster}), (skipped["when"], {"patroni_cluster": cluster})],
-                           hosts="pg-03")
-    whole = ansible_eval([(apply["when"], {"patroni_cluster": cluster}), (skipped["when"], {"patroni_cluster": cluster})],
-                         hosts="postgresql")
-    assert limited == [{"pg-03": False}, {"pg-03": True}], limited
-    assert set(whole[0].values()) == {True} and set(whole[1].values()) == {False}, whole
-    assert ansible_eval([(apply["when"], {"patroni_cluster": cluster})], hosts="pg-01")[0] == {"pg-01": True}
+
+    def lacks(hosts, switch):
+        values = {"patroni_cluster": cluster, "postgresql_wal_archive": switch,
+                  "patroni_leader_name": missing["vars"]["patroni_leader_name"]}
+        return ansible_eval([(expression_text, values)], hosts=hosts)[0]
+    assert set(map(tuple, lacks("postgresql", "off").values())) == {()}, "every member reached: the write"
+    assert set(map(tuple, lacks("postgresql", "pgbackrest").values())) == {()}
+    assert lacks("pg-01", "pgbackrest") == {"pg-01": []}, "the leader alone suffices for other switches"
+    assert lacks("pg-01", "off") == {"pg-01": ["pg-02", "pg-03"]}, "--limit <leader> with off: skipped"
+    assert lacks("pg-03", "pgbackrest") == {"pg-03": ["the leader pg-01"]}
+    assert lacks("pg-03", "off") == {"pg-03": ["the leader pg-01", "pg-01", "pg-02"]}
     # Every play that applies the Patroni role reads the switch; one that did not would drop the archive parameters.
     for playbook in ("configure-postgresql.yml", "upgrade-postgresql.yml"):
         for play in load_yaml(f"ansible/playbooks/{playbook}"):

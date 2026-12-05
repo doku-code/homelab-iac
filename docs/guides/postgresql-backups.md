@@ -490,8 +490,8 @@ Record each step's output in TASK-070 (evidence), with the sizes of step 11 and 
   gave up or kept the old leader; `make postgresql-status` says which. Neither needs a rollback; run step 9 again. Never straight from "pgbackrest" to "off": the Patroni role accepts "off" only on members whose live
   `archive_mode` reads off (a member whose PostgreSQL does not answer refuses too; one being built, without a database,
   does not), since archive_command would be empty and the primary would keep every segment, unbounded. The cluster-wide
-  settings are written only by a run that reaches the leader: with `--limit` on other members the role says it left
-  them as they were.
+  settings are written only by a run that reaches the leader, and "off" only by one that reaches every member, each
+  reading off: otherwise (`--limit`, a member that failed) the role says what it lacked and leaves them as they were.
 - **Garage**: the bucket and keys stay (`garage-buckets.py` never deletes); removing them is a manual step in the
   [Garage guide](garage.md).
 - **The marker database** stays (a few kB); `DROP DATABASE backup_marker` by hand if the backups are retired for good.

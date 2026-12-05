@@ -320,15 +320,26 @@
   until: patroni_cluster.json.members | selectattr('role', 'equalto', 'leader') | selectattr('state', 'equalto', 'running') | list | length == 1
 
 # The cluster-wide settings are written only by a play that reached the leader: its checks (archive_mode, pgBackRest,
-# the stanza) ran there. A play limited to other members (a rebuilt member) leaves them as they are and says so.
+# the stanza) ran there. "off" needs more: every member of the group in the play, each having read off (or holding no
+# database yet), since a standby still running archive_mode on would, after a failover, keep every segment with no
+# bound. A play missing what it needs leaves the settings as they are and says so.
+- name: Name what the cluster-wide write lacks
+  ansible.builtin.set_fact:
+    patroni_cluster_write_missing: >-
+      {{ ([] if patroni_leader_name in ansible_play_hosts else ['the leader ' ~ patroni_leader_name])
+         + ((groups['postgresql'] | difference(ansible_play_hosts) | sort) if postgresql_wal_archive == 'off' else []) }}
+  vars:
+    patroni_leader_name: "{{ (patroni_cluster.json.members | selectattr('role', 'equalto', 'leader') | first).name }}"
+  run_once: true
+
 - name: Say why the cluster-wide settings are not applied
   ansible.builtin.debug:
     msg: >-
-      The cluster-wide Patroni settings were not applied: this play did not reach the leader
-      {{ (patroni_cluster.json.members | selectattr('role', 'equalto', 'leader') | first).name }} (--limit). Run
-      make postgresql-configure without --limit to apply them.
+      The cluster-wide Patroni settings were not applied: this play did not reach {{ patroni_cluster_write_missing | join(', ') }}
+      ({{ '"off" needs every member, each read off' if postgresql_wal_archive == 'off' else 'the leader' }}; --limit, or a
+      member that failed). Run make postgresql-configure without --limit to apply them.
   run_once: true
-  when: (patroni_cluster.json.members | selectattr('role', 'equalto', 'leader') | first).name not in ansible_play_hosts
+  when: patroni_cluster_write_missing | length > 0
 
 - name: Apply the cluster-wide Patroni settings
   ansible.builtin.command:
@@ -338,7 +349,7 @@
   register: patroni_edit_config
   changed_when: "'Not changed' not in patroni_edit_config.stdout"
   run_once: true
-  when: (patroni_cluster.json.members | selectattr('role', 'equalto', 'leader') | first).name in ansible_play_hosts
+  when: patroni_cluster_write_missing | length == 0
 
 - name: Create application roles and databases on the primary
   ansible.builtin.include_tasks: apps.yml
