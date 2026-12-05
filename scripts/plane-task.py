@@ -188,7 +188,10 @@ def run_spec(session, spec: dict, *, dry_run: bool, board: list | None = None) -
     else:
         config = plane_projects.load()
         candidates = [config["program"]] + sorted(p for p in config["projects"] if p != config["program"])
-    session = plane_api.locate(session, ps.SOURCE, spec["task"], candidates) or plane_api.project(session, candidates[0])
+    # A configured project that does not exist yet (before the first apply) is skipped: the item is still in the
+    # program project. With no candidate in the workspace, the first one is named (and refused: rejected.jsonl).
+    found = plane_api.locate(session, ps.SOURCE, spec["task"], candidates)
+    session = found or plane_api.project(session, (plane_api.existing(session, candidates) or candidates)[0])
     remove = list(spec["remove_labels"])
     if spec.get("remove_label_prefix"):
         board = board if board is not None else plane_api.read_board(session, ps.SOURCE, ready_state=ps.READY)

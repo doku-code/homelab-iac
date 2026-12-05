@@ -638,16 +638,22 @@ def run(root: Path, tasks: list[dict], rows: list[dict], *, state: Path, connect
     return report
 
 
-def locate_assignments(base, policy: dict, current: dict[str, dict]) -> None:
+def locate_assignments(base, policy: dict, current: dict[str, dict], program: str | None = None) -> None:
     """Each assignment names the project its item is in now: the routed project, or the program project while the
-    item is not migrated yet (plane_projects.task_projects). Unchanged when the item is in neither."""
+    item is not migrated yet (plane_projects.task_projects). A project that does not exist yet is skipped; when the
+    item is found nowhere and its routed project does not exist, the assignment names the program project (the SDK
+    refuses a policy naming a missing project)."""
+    there = plane_api.project_identifiers(base)
     for slug, assigned in current.items():
-        if len(assigned.get("projects") or ()) < 2:
+        target = (policy["workers"].get(slug) or {}).get("assignment")
+        if not target:
             continue
-        target = policy["workers"][slug]["assignment"]
-        found = plane_api.locate(base, target["external_source"], target["external_id"], assigned["projects"])
+        candidates = [p for p in (assigned.get("projects") or [target["project"]]) if p in there]
+        found = plane_api.locate(base, target["external_source"], target["external_id"], candidates) if candidates else None
         if found is not None:
             target["project"] = found.project
+        elif target["project"] not in there and program in there:
+            target["project"] = program
 
 
 def restrict_projects(base, policy: dict) -> list[str]:
@@ -677,7 +683,7 @@ def _apply(report: dict, policy: dict, config: dict, relay: Path, ledger: Path, 
         missing = restrict_projects(base, policy)
         if missing:
             report["warnings"].append(f"projects not in Plane yet (run the reconciliation): {', '.join(missing)}")
-        locate_assignments(base, policy, current or {})
+        locate_assignments(base, policy, current or {}, config["program"])
         write_private(state / "broker-policy.json", json.dumps(policy, indent=1, sort_keys=True) + "\n")
         trusted = sorted(plane_projects.trusted_ids(config))
         if policy["workers"]:

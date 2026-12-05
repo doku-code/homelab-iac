@@ -6,6 +6,11 @@ trusted_authors maps a role (operator, automation) to a Plane user id; trusted_i
 are set (an UNSET… placeholder is ignored, so an unconfigured file trusts nobody). `members` names the roles every
 project gets as members (member_ids). route(...) is the routing rule: which project a program task's item lives in
 (docs/guides/plane.md "Routing"). PLANE_PROJECTS_CONFIG names another file (the offline tests).
+
+Optional keys: `routing` (repository, the default; program routes every task to the program project: the rollback
+of the migration, docs/guides/plane.md "Rollback") and `adopt` (repository projects that exist in Plane, were not
+created by the automation account and may be managed all the same; any other such project is a conflict, left
+untouched).
 """
 from __future__ import annotations
 
@@ -18,6 +23,8 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent
 PATH = ROOT / "services/plane/projects.yaml"
 KEYS = ("program", "projects", "repositories", "worker_projects", "members", "trusted_authors")
+OPTIONAL = ("routing", "adopt")
+ROUTINGS = ("repository", "program")
 KINDS = ("program", "repository", "sandbox")
 IDENTIFIER = re.compile(r"^[A-Z][A-Z0-9]{1,11}$")
 REF = re.compile(r"^([A-Z][A-Z0-9]{1,11})-([1-9][0-9]{0,8})$")
@@ -35,7 +42,15 @@ class ConfigError(ValueError):
 def problems(data) -> list[str]:
     if not isinstance(data, dict):
         return ["the configuration must be a mapping"]
-    out = [f"unknown key {k!r}" for k in data if k not in KEYS]
+    out = [f"unknown key {k!r}" for k in data if k not in KEYS + OPTIONAL]
+    if data.get("routing", "repository") not in ROUTINGS:
+        out.append(f"routing {data.get('routing')!r} not in {list(ROUTINGS)}")
+    adopt = data.get("adopt", [])
+    if not isinstance(adopt, list) or not all(isinstance(a, str) for a in adopt):
+        out.append("adopt must be a list of project identifiers")
+    elif isinstance(data.get("projects"), dict):
+        out += [f"adopt: {a!r} is not a configured repository project" for a in adopt
+                if (data["projects"].get(a) or {}).get("kind") != "repository"]
     out += [f"{k} is required" for k in KEYS if k not in data]
     if out:
         return out
@@ -183,12 +198,30 @@ def repo_names(repo: str) -> list[str]:
     return sorted(names)
 
 
+def routed(task: dict, config: dict) -> tuple[str, str]:
+    """(project, reason) of a program task under the configuration's routing (`routing: program` sends every task
+    to the program project)."""
+    prog = task.get("program") if isinstance(task.get("program"), dict) else {}
+    project, reason = route(repo_names(prog.get("repo") or ""), prog.get("level"), config)
+    if config.get("routing", "repository") == "program" and project != config["program"]:
+        return config["program"], "routing: program"
+    return project, reason
+
+
 def task_projects(task: dict, config: dict) -> list[str]:
     """The projects a program task's item may be in, the authoritative one first: a promoted task's (`plane:`)
-    project only; otherwise the routed project and, when that is a repository project, the program project after it
-    (an item created there before the routing stays there until `plane-sync.py migrate` moves it)."""
+    project only; otherwise the routed project, then the other place it may still be until `plane-sync.py migrate`
+    moves it (the program project; under `routing: program`, the repository project)."""
     if task.get("plane"):
         return [parse_ref(task["plane"], config)[0]]
     prog = task.get("program") if isinstance(task.get("program"), dict) else {}
-    project, _ = route(repo_names(prog.get("repo") or ""), prog.get("level"), config)
-    return [project] if project == config["program"] else [project, config["program"]]
+    by_repository, _ = route(repo_names(prog.get("repo") or ""), prog.get("level"), config)
+    out = []
+    for project in (routed(task, config)[0], by_repository, config["program"]):
+        if project not in out:
+            out.append(project)
+    return out
+
+
+def adoptable(ident: str, config: dict) -> bool:
+    return ident == config["program"] or ident in config.get("adopt", [])

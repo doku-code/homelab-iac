@@ -373,6 +373,8 @@ def _when(value) -> datetime.datetime | None:
 EVENT_SOURCE = "doku-plane:event"  # doku_plane.events: the external_source of every event comment, the lead's and relays
 RELAY_PREFIX = "relay:"            # doku_plane.broker: a relayed worker comment's external_id is relay:<worker>:<request id>
 MESSAGE_KEY = re.compile(r"^(TASK-[0-9]+)/message/[0-9a-f]{6,64}$")
+MIGRATION_SOURCE = "homelab-iac/migration"  # plane-sync.py migrate: link comments and carried answers
+CARRIED_ANSWER = "{task}/answer-carried"    # the block of the old copy was answered before the move
 
 
 def is_answer(row: dict, external_id: str, trusted: set[str]) -> bool:
@@ -387,6 +389,8 @@ def is_answer(row: dict, external_id: str, trusted: set[str]) -> bool:
     source, ext = row.get("external_source"), row.get("external_id")
     if not source and not ext:
         return True
+    if source == MIGRATION_SOURCE:  # written by the migration (our own text) when the old copy's block was answered
+        return ext == CARRIED_ANSWER.format(task=external_id)
     if source != EVENT_SOURCE or not isinstance(ext, str) or ext.startswith(RELAY_PREFIX):
         return False
     match = MESSAGE_KEY.match(ext)
@@ -492,13 +496,26 @@ ADMIN = 20  # Plane's project role: 20 admin, 15 member, 5 guest
 
 
 def ensure_project(session: Session, identifier: str, name: str, *, lead: str | None, description: str,
-                   apply: bool) -> dict:
+                   apply: bool, program: bool = False, adopt: bool = False, me: str | None = None) -> dict:
     """The project with this identifier exists with this name: {status unchanged|renamed|would rename|created|would
-    create, id (None until it exists), name}. Created with `lead` as project lead (a project admin besides the
-    creator); an existing project is only renamed, never re-created."""
+    create|conflict, id (None until it exists, and for a conflict), name}. Created with `lead` as project lead (a
+    project admin besides the creator). An existing project is never re-created. Only the program project is renamed.
+    A repository project is managed only when the automation account (`me`) created it or it is in `adopt`, and only
+    under its configured name: anything else (a person's or a demo project with the same identifier) is a
+    `conflict`, left untouched (no rename, no members, no items)."""
     found = [p for p in _call(session.api.list_projects) or [] if p.get("identifier") == identifier]
     if found:
         record = found[0]
+        if not program:
+            creator = str(record.get("created_by") or "")
+            if not adopt and (not me or creator != me):
+                return {"status": "conflict", "id": None, "name": record.get("name"),
+                        "detail": f"{identifier} exists and was not created by the automation account (created by "
+                                  f"{creator or 'unknown'}): left untouched; list it under adopt in "
+                                  "services/plane/projects.yaml to manage it"}
+            if record.get("name") != name:
+                return {"status": "conflict", "id": None, "name": record.get("name"),
+                        "detail": f"{identifier} is named {record.get('name')!r}, not {name!r}: left untouched"}
         if record.get("name") == name:
             return {"status": "unchanged", "id": str(record["id"]), "name": name}
         if apply:
@@ -545,13 +562,35 @@ def project_identifiers(session: Session) -> set[str]:
     return {str(p.get("identifier")) for p in _call(session.api.list_projects) or []}
 
 
+def existing(session: Session, projects: list[str]) -> list[str]:
+    """The identifiers of `projects` that exist in the workspace, in order."""
+    there = project_identifiers(session)
+    return [p for p in projects if p in there]
+
+
 def locate(session: Session, external_source: str, external_id: str, projects: list[str]) -> Session | None:
-    """The session of the first project in `projects` that holds the item (external source and id), or None."""
-    for identifier in projects:
+    """The session of the first project in `projects` that holds the item (external source and id), or None. A
+    project that does not exist yet (a configured repository project before the first apply) is skipped."""
+    for identifier in existing(session, projects):
         here = project(session, identifier)
         if item_by_external_id(here, external_source, external_id):
             return here
     return None
+
+
+def item_detail(session: Session, item_id: str) -> dict:
+    """One item as Plane returns it now: {id, title, description (text), state, priority, labels, assignees,
+    external_source, external_id}; state by name."""
+    record = _call(session.api.get_work_item, session.project_id, item_id) or {}
+    states = {str(s.get("id")): s.get("name") for s in _call(session.api.list_states, session.project_id) or []}
+    state = record.get("state")
+    name = state.get("name") if isinstance(state, dict) else states.get(str(state), state)
+    return {"id": str(record.get("id")), "title": record.get("name") or "",
+            "description": record.get("description_stripped") or re.sub(r"<[^>]+>", " ", record.get("description_html") or ""),
+            "state": name,
+            "priority": record.get("priority") or "none", "labels": [str(x) for x in record.get("labels") or []],
+            "assignees": sorted(str(x) for x in record.get("assignees") or []),
+            "external_source": record.get("external_source"), "external_id": record.get("external_id")}
 
 
 def item_url(session: Session, ref: str) -> str:
@@ -680,6 +719,11 @@ def delivery_state(ledger: Path) -> dict:
         return _plain(broker.load_delivery_state(str(ledger)))
     except ValueError as error:
         raise PlaneFailure(str(error)) from error
+
+
+def me(session: Session) -> str:
+    """The key's own user id (the automation account)."""
+    return str(_call(session.api.me_id))
 
 
 def whoami(session: Session) -> dict:
