@@ -3,7 +3,7 @@ id: TASK-070
 title: 'Backup and recovery integration: PostgreSQL, Plane, Forgejo, Phase, Authentik, Vaultwarden, NetBox, state'
 summary: Native, application-consistent backups of the critical services into Garage or PBS, each with a verified restore, an independent recovery path for keys, and the shared failure domain documented.
 type: task
-status: planned
+status: in-progress
 priority: high
 milestone: M023
 created: 2026-12-04
@@ -22,17 +22,21 @@ related_implementations: []
 related_tests: []
 tests_justification: ''
 verification_commands: []
-evidence: []
+evidence:
+- '2026-12-05 first part delivered by the worker (branch worktree-task-070-backups, head 755df1fe4, five commits; report .local/reviews/report-070-backups.md, not in Git): the coverage matrix docs/architecture/backup-and-recovery.md with tests/backup-coverage.py; pgBackRest 2.60.1 backups of the shared PostgreSQL into the Garage bucket doku-pg-backup (role pgbackrest, the WAL-archiving switch in the Patroni settings, a separate approval-gated restart target, bucket quotas in garage-buckets.py, six metric alerts and one log alert, a restore drill into a disposable VM with the read-only key, the guide docs/guides/postgresql-backups.md with a 14-step live checklist); design notes and seven proposed follow-ups. Nothing was run against infrastructure. Not merged: review by review-070 (opus, high: credentials and recovery) running.'
+- 'Open for the operator from that delivery: the restart of the shared PostgreSQL that turns WAL archiving on (every application loses its connections for a few seconds); the recovery bundle has no copy outside the homelab yet, so the key-recovery run cannot prove an independent path (blocker of the third acceptance criterion); the members'' Garage key can delete backups (Garage has no object lock).'
 program:
   repo: homelab-iac
-  stage: planned
-  agent: none
-  workspace: ''
-  branch: ''
+  stage: review
+  agent: task-070-backups (claude-worker, claude-opus-5-5, medium), idle after its report; reviewer review-070 (in-process, opus, high)
+  workspace: /srv/agent-work/task-070-backups
+  branch: worktree-task-070-backups
   pr: ''
   ci: none
   artifacts: []
-  blockers: []
+  blockers:
+  - 'Operator: approval for the restart of the shared PostgreSQL (guide step 9).'
+  - 'Operator: a copy of the recovery bundle and of the age identity outside the homelab, before independent key recovery can be claimed.'
   authorization: granted 2026-12-04 for backups and restores into disposable targets; no broadening of PostgreSQL access
   workstream: Security and Recovery
 ---

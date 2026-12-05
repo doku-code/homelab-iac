@@ -42,6 +42,12 @@ services:
       - --config.file=/etc/alertmanager/alertmanager.yml
       - --storage.path=/alertmanager
       - --data.retention=120h
+    # Its own resolvers (TASK-091, ADR-026): the VM's link lists the internal DNS pair only, so with both DNS guests
+    # down this is what still resolves Discord's webhook host, exactly when LanDnsDown fires. Docker's embedded resolver asks them in
+    # order on every query, 4 s each, and keeps no current server; timeout:10 lets the Go resolver in the container
+    # wait for the third answer instead of giving up after its default 5 s.
+    dns: [{{ observability_alertmanager_dns | join(", ") }}]
+    dns_opt: ["timeout:10"]
     volumes:
       - ./alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
       - ./discord-url:/etc/alertmanager/discord-url:ro

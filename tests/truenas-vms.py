@@ -3,7 +3,8 @@
 
 A fake session stands for TrueNAS: it answers the query and choice methods from memory and records every call, so
 plan, creation, update, the late attachment of the datastore disk and every refusal are exercised without a
-network. The committed files are checked against the installed API's methods (.reference is not needed).
+network. The committed files and the methods called are checked against the installed API's schema: a committed,
+reduced copy of core.get_methods (tests/fixtures/truenas-api/, public schema only, read live on TrueNAS 25.10.7).
 """
 import contextlib
 import copy
@@ -24,20 +25,39 @@ vms = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(vms)
 
 ISO = "/mnt/backup-pool/media/template/iso/pbs-installer.iso"
+DISPLAY_SECRET = "synthetic-display-secret-0123456789"
+API = json.loads((ROOT / "tests/fixtures/truenas-api/truenas-api-25.10.7-vm.json").read_text())
 
 
 class FakeTrueNAS:
-    """vm.query, vm.create, vm.update, vm.device.create, the choice methods, filesystem.stat and vm.start."""
+    """vm.query, vm.create, vm.update, vm.device.create and update, the choice methods, filesystem.stat and vm.start.
 
-    def __init__(self, vms=None, zvols=("apps-pool/vms/pbs-os", "backup-pool/pbs-datastore"), files=(ISO,)):
+    As TrueNAS 25.10.7 was seen to behave (2026-12-05): a disk created without a serial gets a generated one of 8
+    characters; with generated_serial=True every disk created gets one, whatever was sent (the first live run stored
+    'LvZQ5aZp' for PBS-OS), and only vm.device.update sets the file's."""
+
+    def __init__(self, vms=None, zvols=("apps-pool/vms/pbs-os", "backup-pool/pbs-datastore"), files=(ISO,),
+                 generated_serial=False, keep_update=True, creates=(), error_reads=0, reject_update=None):
         self.vms = copy.deepcopy(vms or [])
         self.zvols, self.files, self.calls = set(zvols), set(files), []
         self.next_id = 100
+        self.generated_serial, self.keep_update, self.reject_update = generated_serial, keep_update, reject_update
+        # vm.create's answers in turn, as seen live: "libvirt" (refused, nothing made), "timeout" (made, no answer in
+        # time); then "ok". A VM made reads ERROR for error_reads vm.query calls, then STOPPED.
+        self.creates, self.error_reads, self.hidden, self.query_timeouts = list(creates), error_reads, [], 0
+        self.sock = FakeSocket(self)
 
     def call(self, method, *params):
         self.calls.append((method, copy.deepcopy(params)))
         if method == "vm.query":
-            return copy.deepcopy(self.vms)
+            if self.query_timeouts:
+                self.query_timeouts -= 1
+                raise TimeoutError("The read operation timed out")
+            for vm in self.vms:
+                if vm.get("_error_reads"):
+                    vm["_error_reads"] -= 1
+                    vm["status"] = {"state": "ERROR"} if vm["_error_reads"] else {"state": "STOPPED"}
+            return [{k: v for k, v in vm.items() if k != "_error_reads"} for vm in copy.deepcopy(self.vms)]
         if method == "vm.device.disk_choices":
             used = {d["attributes"]["path"] for vm in self.vms for d in vm["devices"] if d["attributes"]["dtype"] == "DISK"}
             return {f"/dev/zvol/{z}": z for z in self.zvols if f"/dev/zvol/{z}" not in used}
@@ -48,9 +68,32 @@ class FakeTrueNAS:
                 raise RuntimeError(f"filesystem.stat: {params[0]} not found")
             return {"type": "FILE"}
         if method == "vm.create":
+            self.sock.waited.append(("vm.create", self.sock.timeout))
+            outcome = self.creates.pop(0) if self.creates else "ok"
+            if outcome == "libvirt":
+                raise RuntimeError("vm.create: [EFAULT] Failed to connect to libvirt")
+            if outcome == "domain":
+                raise RuntimeError("vm.create: [EFAULT] Libvirt Domain for pbs does not exist")
+            if outcome == "exists":  # an earlier, unanswered create became visible just now
+                self.vms.extend(self.hidden)
+                self.hidden.clear()
+                raise RuntimeError("vm.create: [EINVAL] vm_create.name: Virtual machine with this name already exists")
+            if outcome == "foreign":  # someone else's VM of that name appears while this run creates
+                self.next_id += 1
+                self.vms.append({"id": self.next_id, "name": params[0]["name"], "description": "not ours",
+                                 "devices": [], "status": {"state": "STOPPED"}})
+                raise TimeoutError("The read operation timed out")
             self.next_id += 1
-            vm = dict(params[0], id=self.next_id, devices=[], status={"state": "STOPPED"})
+            vm = dict(params[0], id=self.next_id, devices=[], status={"state": "ERROR" if self.error_reads else "STOPPED"})
+            if self.error_reads:
+                vm["_error_reads"] = self.error_reads + 1
             self.vms.append(vm)
+            if outcome == "timeout":
+                raise TimeoutError("The read operation timed out")
+            if outcome == "late":  # made, no answer, and not visible to the next vm.query yet
+                self.vms.remove(vm)
+                self.hidden.append(vm)
+                raise TimeoutError("The read operation timed out")
             return {"id": vm["id"]}
         if method == "vm.update":
             (vm,) = [v for v in self.vms if v["id"] == params[0]]
@@ -59,10 +102,31 @@ class FakeTrueNAS:
         if method == "vm.device.create":
             (vm,) = [v for v in self.vms if v["id"] == params[0]["vm"]]
             self.next_id += 1
+            attrs = dict(params[0]["attributes"])
+            if attrs["dtype"] == "DISPLAY" and not attrs.get("password"):
+                raise RuntimeError("vm.device.create: [EINVAL] attributes.password" + ": Password is required for display devices")
+            if attrs["dtype"] == "DISK" and (self.generated_serial or not attrs.get("serial")):
+                attrs["serial"] = "LvZQ5aZp"
             vm["devices"].append({"id": self.next_id, "vm": vm["id"], "order": params[0].get("order", 1000 + self.next_id),
-                                  "attributes": dict(params[0]["attributes"])})
+                                  "attributes": attrs})
             return vm["devices"][-1]
+        if method == "vm.device.update":
+            # As the installed API's accepts: (id: integer, vm_device_update: {attributes: object, vm, order}, no
+            # other key). The schema leaves attributes an open object: what the server does with them is checked live.
+            id_schema, body = API["methods"]["vm.device.update"]["accepts"]
+            assert id_schema["type"] == "integer" and isinstance(params[0], int) and len(params) == 2, params
+            extra = set(params[1]) - set(body["properties"])
+            if extra and body["additionalProperties"] is False:
+                raise RuntimeError(f"vm.device.update: [EINVAL] vm_device_update.{sorted(extra)[0]}: Extra inputs are not permitted")
+            assert body["properties"]["attributes"]["type"] == "object" and isinstance(params[1].get("attributes", {}), dict)
+            if self.reject_update:
+                raise RuntimeError(self.reject_update)
+            (device,) = [d for v in self.vms for d in v["devices"] if d["id"] == params[0]]
+            if self.keep_update:
+                device["attributes"] = dict(params[1]["attributes"])
+            return device
         if method == "vm.start":
+            self.sock.waited.append(("vm.start", self.sock.timeout))
             (vm,) = [v for v in self.vms if v["id"] == params[0]]
             vm["status"] = {"state": "RUNNING"}
             return None
@@ -73,6 +137,32 @@ class FakeTrueNAS:
 
     def methods(self):
         return {method for method, _ in self.calls}
+
+
+class FakeSocket:
+    """The session's socket: its timeout, 30 s as the exporter's Session sets it, and what each long call waited."""
+
+    def __init__(self, owner):
+        self.timeout, self.waited = 30, []
+
+    def gettimeout(self):
+        return self.timeout
+
+    def settimeout(self, value):
+        self.timeout = value
+
+
+def not_ready_names():
+    """The not-ready line names the VM it is about, never a fixed one."""
+    assert "Virtualization → pbs" not in (ROOT / "scripts/truenas-vms.py").read_text()
+    assert vms.not_ready("lab-vm").endswith("Virtualization → lab-vm)") and vms.not_ready().endswith("Virtualization → the VM)")
+    fake = FakeTrueNAS(vms=[{"id": 9, "name": "pbs", "description": vms.MARKER, "devices": [], "status": {"state": "ERROR"}}])
+    plan = vms.compare(fake, {"pbs": vms.load(["pbs"])["pbs"]})
+    assert "pbs: exists (id 9, ERROR): " + vms.not_ready("pbs") in plan.lines
+
+
+def flat_text(text):
+    return " ".join(text.split())
 
 
 def quiet(function, *args, **kwargs):
@@ -110,23 +200,23 @@ def committed():
     answer = (ROOT / "services/pbs/answer.toml.j2").read_text()
     assert 'filter.ID_SERIAL = "PBS-OS"' in answer and "PBS-DATASTORE" not in answer
     assert "filter.ID_NET_NAME_MAC = \"enx{{ pbs_mac | replace(':', '') }}\"" in answer  # the address: tests/pbs.py
-    # Only settings the installed API knows (vm.create's properties), and only its device types.
-    api = ROOT / ".reference/truenas-api-25.10.7.json"
-    if api.exists():
-        methods = json.loads(api.read_text())["methods"]
-        accepted = set(methods["vm.create"]["accepts"][0]["properties"])
-        assert set(pbs) - {"devices"} <= accepted and vms.UPDATABLE == set(methods["vm.update"]["accepts"][1]["properties"])
-        assert vms.CREATE_ONLY <= accepted
-        # Each device's keys are attributes of its type in vm.device.create (VMDiskDevice, VMDisplayDevice, …).
-        schemas = {}
-        for variant in methods["vm.device.create"]["accepts"][0]["properties"]["attributes"]["oneOf"]:
-            schemas[variant["properties"]["dtype"]["const"]] = variant
-        for device in pbs["devices"]:
-            schema = schemas[device["dtype"]]
-            assert set(device) - vms.OWN_KEYS <= set(schema["properties"]) | {"dtype"}, device
-            for key, value in device.items():
-                allowed = schema["properties"].get(key, {}).get("enum")
-                assert key in vms.OWN_KEYS or allowed is None or value in allowed, (key, value)
+    # Only settings the installed API knows (vm.create's properties), and only its device types: always checked,
+    # against the committed fixture.
+    assert API["version"] == "TrueNAS-25.10.7" and "Reduced for tests/truenas-vms.py" in API["source"]
+    methods = API["methods"]
+    accepted = set(methods["vm.create"]["accepts"][0]["properties"])
+    assert set(pbs) - {"devices"} <= accepted and vms.UPDATABLE == set(methods["vm.update"]["accepts"][1]["properties"])
+    assert vms.CREATE_ONLY <= accepted
+    # Each device's keys are attributes of its type in vm.device.create (VMDiskDevice, VMDisplayDevice, …).
+    schemas = {}
+    for variant in methods["vm.device.create"]["accepts"][0]["properties"]["attributes"]["oneOf"]:
+        schemas[variant["properties"]["dtype"]["const"]] = variant
+    for device in pbs["devices"]:
+        schema = schemas[device["dtype"]]
+        assert set(device) - vms.OWN_KEYS <= set(schema["properties"]) | {"dtype"}, device
+        for key, value in device.items():
+            allowed = schema["properties"].get(key, {}).get("enum")
+            assert key in vms.OWN_KEYS or allowed is None or value in allowed, (key, value)
     return documents
 
 
@@ -186,7 +276,7 @@ def lifecycle(documents):
     created["devices"][1]["attributes"]["path"] = "/mnt/backup-pool/media/template/iso/other.iso"
     fake.calls.clear()
     code, text = quiet(vms.apply, fake, documents, True)
-    assert code == 1 and "no API method changes a device" in text
+    assert code == 1 and "this tool changes no device setting but a disk's serial: edit it in the TrueNAS interface" in text
     assert fake.methods() <= {"vm.query", "vm.device.disk_choices", "filesystem.stat", "vm.device.nic_attach_choices"}
     assert len(created["devices"]) == 5
     # A manual difference blocks the whole apply, even what could be changed (a setting): nothing half-done.
@@ -206,6 +296,586 @@ def lifecycle(documents):
     variant["pbs"]["enable_secure_boot"] = False
     plan = vms.compare(fake, variant, True)
     assert not plan.update_vm and any("fixed at creation" in line for line in plan.manual)
+
+
+def serials(documents):
+    """The disk's serial: sent on creation; when TrueNAS stores another (as on the first live run), set through
+    vm.device.update while the VM is stopped, refused (manual) while it runs."""
+    fake = FakeTrueNAS(generated_serial=True)
+    code, text = quiet(vms.apply, fake, documents)
+    sent = [p[0]["attributes"] for m, p in fake.calls if m == "vm.device.create" and p[0]["attributes"]["dtype"] == "DISK"]
+    assert sent == [{"dtype": "DISK", "path": "/dev/zvol/apps-pool/vms/pbs-os", "type": "VIRTIO", "serial": "PBS-OS"}], sent
+    (created,) = fake.vms
+    disk = created["devices"][0]
+    # The same run reads the generated serial back and sets the file's while the new VM is still stopped.
+    assert code == 0 and disk["attributes"]["serial"] == "PBS-OS", text
+    assert "pbs: set the serial of DISK /dev/zvol/apps-pool/vms/pbs-os to 'PBS-OS'" in text
+    # The VM of the first live run (serial already generated, stopped): the plan says what the apply will do.
+    disk["attributes"]["serial"] = "LvZQ5aZp"
+    plan = vms.compare(fake, documents)
+    assert plan.update_devices["pbs"] == [(disk["id"], dict(disk["attributes"], serial="PBS-OS"), documents["pbs"]["devices"][0])]
+    assert f"  device DISK /dev/zvol/apps-pool/vms/pbs-os (id {disk['id']}): serial to set ('LvZQ5aZp' -> 'PBS-OS')" in plan.lines
+    assert not plan.manual and not plan.create_devices
+    fake.calls.clear()
+    code, text = quiet(vms.apply, fake, documents)
+    assert code == 0 and disk["attributes"]["serial"] == "PBS-OS", text
+    assert [p for m, p in fake.calls if m == "vm.device.update"] == [(disk["id"], {"attributes": {
+        "dtype": "DISK", "path": "/dev/zvol/apps-pool/vms/pbs-os", "type": "VIRTIO", "serial": "PBS-OS"}})]
+    assert "pbs: set the serial of DISK /dev/zvol/apps-pool/vms/pbs-os to 'PBS-OS'" in text
+    assert not vms.compare(fake, documents).changes()
+    # As stored live (id 6, order 1000, the API's other keys): only the serial changes, the rest is sent as read.
+    live = {"dtype": "DISK", "path": "/dev/zvol/apps-pool/vms/pbs-os", "type": "VIRTIO", "create_zvol": False,
+            "zvol_name": None, "zvol_volsize": None, "logical_sectorsize": None, "physical_sectorsize": None,
+            "iotype": "THREADS", "serial": "LvZQ5aZp"}
+    disk["attributes"] = dict(live)
+    fake.calls.clear()
+    code, text = quiet(vms.apply, fake, documents)
+    assert code == 0 and [p[1]["attributes"] for m, p in fake.calls if m == "vm.device.update"] == [dict(live, serial="PBS-OS")]
+    # Not stopped: no update, a manual line saying why; the apply changes nothing.
+    disk["attributes"]["serial"] = "LvZQ5aZp"
+    created["status"] = {"state": "RUNNING"}
+    fake.calls.clear()
+    code, text = quiet(vms.apply, fake, documents)
+    assert code == 1 and "serial is 'LvZQ5aZp', the file says 'PBS-OS'; this tool sets it only while the VM is stopped (it is RUNNING)" in text
+    assert not fake.methods() & {"vm.device.update", "vm.update", "vm.device.create"}
+    # TrueNAS does not keep it: said, with the manual way, exit 1.
+    created["status"] = {"state": "STOPPED"}
+    fake.keep_update = False
+    code, text = quiet(vms.apply, fake, documents)
+    assert code == 1 and "TrueNAS did not keep serial 'PBS-OS'" in text and "Serial" in text
+    # Any other difference of a device stays manual, never changed.
+    fake.keep_update = True
+    disk["attributes"].update(serial="PBS-OS", type="AHCI")
+    fake.calls.clear()
+    code, text = quiet(vms.apply, fake, documents)
+    assert code == 1 and "type is 'AHCI', the file says 'VIRTIO'; this tool changes no device setting but a disk's serial" in text
+    assert "vm.device.update" not in fake.methods()
+
+
+def ensure_lengths():
+    """ensure-secrets --hex-chars N: N hexadecimal characters (the display password: 32); the default stays 64."""
+    spec = importlib.util.spec_from_file_location("ensure_secrets", ROOT / "scripts/ensure-secrets.py")
+    ensure = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ensure)
+    stored = []
+
+    class Result:
+        returncode, stdout, stderr = 0, "", ""
+
+    def fake_run(argv, **kwargs):
+        if "set" in argv:
+            stored.append(kwargs["input"])
+        return Result()
+
+    real_run = subprocess.run  # the module's subprocess is this process's: put it back afterwards
+    ensure.subprocess.run = fake_run
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            ensure.main(["--hex-chars", "32", "/truenas", "TRUENAS_VM_DISPLAY_PASSWORD_PBS"])
+            ensure.main(["/demo", "OTHER"])
+        refusals = [quiet(ensure.main, bad) for bad in (["--hex-chars", "70", "/x", "K"], ["--hex-chars", "31", "/x", "K"],
+                                                         ["--hex-chars", "8", "/x", "K"], ["--hex-chars"])]
+    finally:
+        subprocess.run = real_run
+    assert re.fullmatch(r"TRUENAS_VM_DISPLAY_PASSWORD_PBS=[0-9a-f]{32}\n", stored[0]), "32 characters, under SPICE's 60"
+    assert re.fullmatch(r"OTHER=[0-9a-f]{64}\n", stored[1]), "the default is unchanged"
+    for code, text in refusals:
+        assert code == 2 and "--hex-chars takes an even number from 16 to 64" in text, text
+    assert len(stored) == 2
+
+
+def display_password(documents):
+    """TrueNAS 25.10.7 requires a display password: from the environment only, never printed, never in Git."""
+    assert vms.display_variable("pbs") == "TRUENAS_VM_DISPLAY_PASSWORD_PBS" and vms.display_variable("a-b.c") == "TRUENAS_VM_DISPLAY_PASSWORD_A_B_C"
+    saved = os.environ.pop("TRUENAS_VM_DISPLAY_PASSWORD_PBS")
+    try:
+        # Without it: the display is not attached (manual, naming the variable), nothing at all applied.
+        fake = FakeTrueNAS()
+        plan = vms.compare(fake, documents)
+        assert [d["dtype"] for d in plan.create_devices["pbs"]] == ["DISK", "CDROM", "NIC"]
+        assert any("TRUENAS_VM_DISPLAY_PASSWORD_PBS is not set" in line and "make truenas-vms-secrets" in line
+                   and "run /truenas --" in line for line in plan.manual)
+        code, text = quiet(vms.apply, fake, documents)
+        assert code == 1 and "nothing applied" in text and not fake.methods() & {"vm.create", "vm.device.create"}
+    finally:
+        os.environ["TRUENAS_VM_DISPLAY_PASSWORD_PBS"] = saved
+    # With it: sent as the display's password, said only as "set from the environment".
+    fake = FakeTrueNAS()
+    plan = vms.compare(fake, documents)
+    assert "  device DISPLAY: to attach (order 1004); password: set from the environment" in plan.lines
+    code, text = quiet(vms.apply, fake, documents)
+    assert code == 0 and DISPLAY_SECRET not in text and DISPLAY_SECRET not in "\n".join(plan.lines)
+    (display,) = [p[0]["attributes"] for m, p in fake.calls if m == "vm.device.create" and p[0]["attributes"]["dtype"] == "DISPLAY"]
+    assert display["password"] == DISPLAY_SECRET and display["bind"] == "127.0.0.1"
+    assert all("password" not in p[0]["attributes"] for m, p in fake.calls if m == "vm.device.create" and p[0]["attributes"]["dtype"] != "DISPLAY")
+    # An error from TrueNAS that repeats the value: redacted.
+    class Echo(FakeTrueNAS):
+        def call(self, method, *params):
+            if method == "vm.device.create" and params[0]["attributes"]["dtype"] == "DISPLAY":
+                raise RuntimeError("vm.device.create: [EINVAL] attributes.password" + f": {params[0]['attributes']['password']} is too short")
+            return super().call(method, *params)
+    code, text = quiet(vms.apply, Echo(), documents)
+    assert code == 1 and DISPLAY_SECRET not in text and "is too short" not in text, text
+    assert "DISPLAY could not be attached: vm.device.create refused it (EINVAL; fields: attributes.password); TrueNAS's text is not shown" in text
+    # Part of the value echoed (a prefix, a suffix): nothing of the server's text is printed, so none of it either.
+    for part in (DISPLAY_SECRET[:12], DISPLAY_SECRET[-10:], DISPLAY_SECRET[5:20]):
+        class Partial(FakeTrueNAS):
+            def call(self, method, *params, part=part):
+                if method == "vm.device.create" and params[0]["attributes"]["dtype"] == "DISPLAY":
+                    raise RuntimeError(f"vm.device.create: [EINVAL] attributes.password: starts with {part}")
+                return super().call(method, *params)
+        code, text = quiet(vms.apply, Partial(), documents)
+        assert code == 1 and part not in text and "fields: attributes.password" in text, text
+    # Another device's refusal keeps TrueNAS's text (no password is in it).
+    class NicRefused(FakeTrueNAS):
+        def call(self, method, *params):
+            if method == "vm.device.create" and params[0]["attributes"]["dtype"] == "NIC":
+                raise RuntimeError("vm.device.create: [EINVAL] attributes.mac: MAC in use")
+            return super().call(method, *params)
+    code, text = quiet(vms.apply, NicRefused(), documents)
+    assert code == 1 and "NIC bond0 could not be attached: vm.device.create: [EINVAL] attributes.mac: MAC in use" in text
+    # Never in a file: a password key in a VM file is refused.
+    document = copy.deepcopy(documents["pbs"])
+    next(d for d in document["devices"] if d["dtype"] == "DISPLAY")["password"] = "x"
+    code, text = quiet(vms.validate, "pbs", document)
+    assert code == 1 and "unknown keys for DISPLAY: password" in text
+    # SPICE caps a ticket at 60 characters: a value outside 16 to 60 is refused, naming the variable, never the value.
+    for bad in ("x" * 61, "y" * 64, "z" * 15):
+        os.environ["TRUENAS_VM_DISPLAY_PASSWORD_PBS"] = bad
+        fake = FakeTrueNAS()
+        code, text = quiet(vms.apply, fake, documents)
+        assert code == 1 and "TRUENAS_VM_DISPLAY_PASSWORD_PBS must have 16 to 60 characters" in text and bad not in text
+        assert not fake.methods() & {"vm.create", "vm.device.create"}
+    for good in ("a" * 16, "b" * 32, "c" * 60):
+        os.environ["TRUENAS_VM_DISPLAY_PASSWORD_PBS"] = good
+        assert vms.display_password("pbs") == (good, None)
+    os.environ["TRUENAS_VM_DISPLAY_PASSWORD_PBS"] = DISPLAY_SECRET
+    # In the tool's own path /truenas (the VM targets never get /pbs: root password, SSH key): make truenas-vms-secrets
+    # creates it when missing and keeps an existing one (ensure-secrets), 32 characters, one per VM with a display.
+    makefile = (ROOT / "Makefile").read_text()
+    recipe = re.search(r"^truenas-vms-secrets:.*?(?=^\S)", makefile, re.M | re.S).group(0)
+    assert 'test "$(TRUENAS_VMS_SECRETS_APPROVED)" = yes' in recipe
+    assert "scripts/ensure-secrets.py --hex-chars 32 /truenas $(TRUENAS_VM_DISPLAY_PASSWORDS)" in recipe
+    with_display = {vms.display_variable(n) for n, d in documents.items() if any(x["dtype"] == "DISPLAY" for x in d["devices"])}
+    assert set(re.search(r"^TRUENAS_VM_DISPLAY_PASSWORDS = (.+)$", makefile, re.M).group(1).split()) == with_display
+    assert "TRUENAS_VM_DISPLAY_PASSWORD" not in re.search(r"^pbs-secrets:.*?(?=^\S)", makefile, re.M | re.S).group(0)
+    guide = (ROOT / "docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md").read_text()
+    assert "run /truenas /pbs --" not in guide and "run /truenas /pbs --" not in makefile
+    # An existing display: its password compared for equality only, neither value printed.
+    fake = FakeTrueNAS()
+    quiet(vms.apply, fake, documents)
+    (display_device,) = [d for d in fake.vms[0]["devices"] if d["attributes"]["dtype"] == "DISPLAY"]
+    assert display_device["attributes"]["password"] == DISPLAY_SECRET
+    plan = vms.compare(fake, documents)
+    assert not plan.manual and DISPLAY_SECRET not in "\n".join(plan.lines)
+    live_value = "live-display-value-0123456789abcdef"
+    display_device["attributes"]["password"] = live_value
+    plan = vms.compare(fake, documents)
+    assert any("device DISPLAY password: differs from the store" in line for line in plan.manual)
+    code, text = quiet(vms.apply, fake, documents)
+    assert code == 1 and live_value not in text and DISPLAY_SECRET not in text and "differs from the store" in text
+    os.environ.pop("TRUENAS_VM_DISPLAY_PASSWORD_PBS")
+    try:
+        code, text = quiet(vms.apply, fake, documents)
+        assert code == 1 and "device DISPLAY password: not compared" in text and live_value not in text
+    finally:
+        os.environ["TRUENAS_VM_DISPLAY_PASSWORD_PBS"] = DISPLAY_SECRET
+    # vm.query without the password itself (null, empty, a mask): "not comparable", a plan line; no manual line, the
+    # plan is clean, start is not refused. A value that only looks like a mask in part is compared.
+    for hidden in (None, "", "********", "••••••••", "*"):
+        display_device["attributes"]["password"] = hidden
+        plan = vms.compare(fake, documents)
+        assert not plan.manual and not plan.changes(), (hidden, plan.manual)
+        assert any(line.endswith("password: not comparable (TrueNAS does not return it)") for line in plan.lines)
+    for partial in ("*•*•*•*•", "****a***"):
+        display_device["attributes"]["password"] = partial
+        plan = vms.compare(fake, documents)
+        assert any("differs from the store" in line for line in plan.manual), partial
+    display_device["attributes"]["password"] = None
+    original_connect = vms.connect
+    vms.connect = lambda: fake
+    os.environ["TRUENAS_VMS_APPROVED"] = "yes"
+    try:
+        fake.calls.clear()
+        code, text = quiet(vms.main, ["start", "pbs"])
+        assert code == 0 and "vm.start" in fake.methods(), text
+        fake.vms[0]["status"] = {"state": "STOPPED"}
+    finally:
+        vms.connect = original_connect
+        del os.environ["TRUENAS_VMS_APPROVED"]
+    display_device["attributes"]["password"] = DISPLAY_SECRET
+    # Every place that prints a live device prints only its type and path: an extra display left alone too.
+    fake.vms[0]["devices"].append({"id": 990, "order": 1010, "attributes": {"dtype": "DISPLAY", "type": "SPICE", "password": live_value}})
+    plan = vms.compare(fake, documents)
+    assert any("DISPLAY (id 990): not in the file (left alone)" in line for line in plan.lines)
+    assert live_value not in "\n".join(plan.lines + plan.manual)
+    ensure_lengths()
+
+
+def libvirt_first_use(documents):
+    """The first apply on a NAS that never ran a VM, as seen live on 25.10.7: "Failed to connect to libvirt" (nothing
+    made), then a vm.create that made the VM but gave no answer in time, then the VM in ERROR for a while."""
+    paused = []
+    original = vms.pause
+    vms.pause = paused.append
+    try:
+        fake = FakeTrueNAS(creates=("libvirt", "timeout"), error_reads=3)
+        code, text = quiet(vms.apply, fake, documents)
+        creates = [p for m, p in fake.calls if m == "vm.create"]
+        assert len(creates) == 2 and len(fake.vms) == 1, "one VM, never created twice"
+        assert paused == [vms.CREATE_PAUSE_SECONDS] * 2
+        assert "try 1 of 4: libvirt is not running yet" in text and "try 2 of 4: no answer within 300 s" in text
+        assert f"pbs: found (id {fake.vms[0]['id']}): created by an earlier vm.create that gave no answer" in text
+        # vm.query before every try: after the refusal (nothing there) and after the timeout (found, not created again).
+        methods = [m for m, _ in fake.calls]
+        first, second = [i for i, m in enumerate(methods) if m == "vm.create"]
+        assert "vm.query" in methods[first + 1:second] and methods[second + 1] == "vm.query"
+        # ERROR right after the creation: no device yet, exit 3 (not ready) and the line to run the plan again.
+        assert code == 3 and "pbs: libvirt not ready yet: run the plan again" in text and fake.vms[0]["devices"] == []
+        assert fake.sock.waited == [("vm.create", 300), ("vm.create", 300)] and fake.sock.timeout == 30, "30 s again after"
+        plan = vms.compare(fake, documents)
+        assert plan.not_ready == ["pbs"] and "pbs: exists (id 101, ERROR): libvirt not ready yet: run the plan again (if it still says so after ten minutes, look at the VM in the TrueNAS interface: Virtualization → pbs)" in plan.lines
+        assert not plan.manual and not plan.create_devices
+        # Minutes later: STOPPED, the devices are attached.
+        while fake.vms[0].get("_error_reads"):
+            fake.call("vm.query")
+        code, text = quiet(vms.apply, fake, documents)
+        assert code == 0 and len(fake.vms) == 1 and [d["attributes"]["dtype"] for d in fake.vms[0]["devices"]] == ["DISK", "CDROM", "NIC", "DISPLAY"], text
+        # libvirt never comes up: CREATE_ATTEMPTS tries, nothing made, exit 3 with the same advice.
+        paused.clear()
+        fake = FakeTrueNAS(creates=("libvirt",) * vms.CREATE_ATTEMPTS)
+        code, text = quiet(vms.apply, fake, documents)
+        assert code == 3 and fake.vms == [] and len(paused) == vms.CREATE_ATTEMPTS - 1
+        assert f"not created after {vms.CREATE_ATTEMPTS} tries" in text and "libvirt not ready yet: run the plan again" in text
+        # Any other refusal is not retried.
+        class Refusing(FakeTrueNAS):
+            def call(self, method, *params):
+                if method == "vm.create":
+                    raise RuntimeError("vm.create: [EINVAL] memory: too much")
+                return super().call(method, *params)
+        code, text = quiet(vms.apply, Refusing(), documents)
+        assert code == 1 and "not created: vm.create: [EINVAL] memory: too much" in text
+        # vm.start waits as long, then the socket is back at 30 s.
+        os.environ["TRUENAS_VMS_APPROVED"] = "yes"
+        start_fake = FakeTrueNAS()
+        quiet(vms.apply, start_fake, documents)
+        saved_connect = vms.connect
+        vms.connect = lambda: start_fake
+        try:
+            code, text = quiet(vms.main, ["start", "pbs"])
+        finally:
+            vms.connect = saved_connect
+            del os.environ["TRUENAS_VMS_APPROVED"]
+        assert code == 0 and start_fake.sock.waited[-1] == ("vm.start", 300) and start_fake.sock.timeout == 30
+        # A start TrueNAS refuses (a root-only ISO, say) is said in one line, not a traceback.
+        class NoStart(FakeTrueNAS):
+            def call(self, method, *params):
+                if method == "vm.start":
+                    raise RuntimeError(f"vm.start: [EFAULT] Could not open '{ISO}': Permission denied")
+                return super().call(method, *params)
+        refusing = NoStart()
+        quiet(vms.apply, refusing, documents)
+        os.environ["TRUENAS_VMS_APPROVED"] = "yes"
+        vms.connect = lambda: refusing
+        try:
+            code, text = quiet(vms.main, ["start", "pbs"])
+        finally:
+            vms.connect = saved_connect
+            del os.environ["TRUENAS_VMS_APPROVED"]
+        assert code == 1 and f"pbs: not started: vm.start: [EFAULT] Could not open '{ISO}': Permission denied" in text
+    finally:
+        vms.pause = original
+    # The exporter keeps its 30 s for its own use.
+    exporter = (ROOT / "services/observability/truenas-exporter.py").read_text()
+    assert "def __init__(self, url, verify=True, timeout=30):" in exporter and "session = Session(URL, VERIFY)" in exporter
+
+
+def more_paths(documents):
+    """The paths the review listed: the last try's timeout (then found, then not), vm.start's timeout, the datastore
+    disk's serial after --installed, the serial on a VM in an unknown or SUSPENDED state, a failing vm.query, and a
+    serial update the server rejects."""
+    paused = []
+    original_pause, original_connect = vms.pause, vms.connect
+    vms.pause = paused.append
+    try:
+        last = ("libvirt",) * (vms.CREATE_ATTEMPTS - 1)
+        fake = FakeTrueNAS(creates=last + ("timeout",))
+        code, text = quiet(vms.apply, fake, documents)
+        assert code == 0 and len(fake.vms) == 1 and "pbs: found (id" in text, text
+        fake = FakeTrueNAS(creates=last + ("late",))
+        code, text = quiet(vms.apply, fake, documents)
+        assert code == 3 and fake.vms == [] and f"not created after {vms.CREATE_ATTEMPTS} tries (no answer within 300 s" in text
+        # vm.start gives no answer: said in one line, exit 1, the session opened again.
+        os.environ["TRUENAS_VMS_APPROVED"] = "yes"
+
+        class SlowStart(FakeTrueNAS):
+            def call(self, method, *params):
+                if method == "vm.start":
+                    raise TimeoutError("The read operation timed out")
+                return super().call(method, *params)
+        slow = SlowStart()
+        quiet(vms.apply, slow, documents)
+        vms.connect = lambda: slow
+        code, text = quiet(vms.main, ["start", "pbs"])
+        assert code == 1 and "pbs: vm.start gave no answer within 300 s (The read operation timed out)" in text
+        assert "may have started all the same; run the plan" in text and "Traceback" not in text
+        # The datastore disk, attached after the installation, gets a generated serial: set in the same run.
+        fake = FakeTrueNAS(generated_serial=True)
+        quiet(vms.apply, fake, documents)
+        code, text = quiet(vms.apply, fake, documents, True)
+        datastore = [d for d in fake.vms[0]["devices"] if d["attributes"].get("path") == "/dev/zvol/backup-pool/pbs-datastore"]
+        assert code == 0 and datastore[0]["attributes"]["serial"] == "PBS-DATASTORE", text
+        assert "pbs: set the serial of DISK /dev/zvol/backup-pool/pbs-datastore to 'PBS-DATASTORE'" in text
+        # A serial to set on a VM neither stopped nor in ERROR: manual, nothing updated.
+        for status in ({"state": "SUSPENDED"}, {}):
+            fake.vms[0]["devices"][0]["attributes"]["serial"] = "LvZQ5aZp"
+            fake.vms[0]["status"] = status
+            fake.calls.clear()
+            code, text = quiet(vms.apply, fake, documents, True)
+            state = status.get("state", "in an unknown state")
+            assert code == 1 and f"sets it only while the VM is stopped (it is {state})" in text, text
+            assert "vm.device.update" not in fake.methods()
+        fake.vms[0]["status"] = {"state": "STOPPED"}
+        # The server refuses the update (its own validation of the attributes): reported, the run stops.
+        fake.reject_update = "vm.device.update: [EINVAL] vm_device_update.attributes.serial: Not a valid serial"
+        code, text = quiet(vms.apply, fake, documents, True)
+        assert code == 1 and "TrueNAS refused the serial update of DISK /dev/zvol/apps-pool/vms/pbs-os" in text
+        assert "Not a valid serial" in text and fake.vms[0]["devices"][0]["attributes"]["serial"] == "LvZQ5aZp"
+        fake.reject_update = None
+        # A payload outside the accepts (a key besides attributes, vm and order) is refused as the schema says.
+        try:
+            fake.call("vm.device.update", fake.vms[0]["devices"][0]["id"], {"attributes": {}, "size": 1})
+            raise AssertionError("an extra key was accepted")
+        except RuntimeError as error:
+            assert "vm_device_update.size: Extra inputs are not permitted" in str(error)
+        # A failing vm.query: one line from main, no traceback; a vm.query without answer: not ready, exit 3.
+        class Failing(FakeTrueNAS):
+            def call(self, method, *params):
+                if method == "vm.query":
+                    raise RuntimeError("vm.query: [ENOTAUTHENTICATED] Not authenticated")
+                return super().call(method, *params)
+        vms.connect = lambda: Failing()
+        code, text = quiet(vms.main, ["plan", "pbs"])
+        assert code == 1 and "truenas-vms: TrueNAS: vm.query: [ENOTAUTHENTICATED] Not authenticated" in text and "Traceback" not in text
+        silent = FakeTrueNAS()
+        silent.query_timeouts = 1
+        vms.connect = lambda: silent
+        code, text = quiet(vms.main, ["plan", "pbs"])
+        assert code == 3 and "TrueNAS gave no answer" in text and "not ready" in text
+    finally:
+        vms.pause, vms.connect = original_pause, original_connect
+        os.environ.pop("TRUENAS_VMS_APPROVED", None)
+
+
+def plan_target_exit():
+    """make truenas-vms-plan: 0 (nothing to do) and 2 (changes to apply) succeed; 1 (an error, a manual difference)
+    and 3 (a VM not ready yet) fail the target with the script's code."""
+    recipe = re.search(r"^truenas-vms-plan:.*?(?=^\S|\Z)", (ROOT / "Makefile").read_text(), re.M | re.S).group(0)
+    assert "|| true" not in recipe, recipe
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        fake = Path(tmp) / "bin/python"
+        fake.parent.mkdir()
+        for code in (0, 1, 2, 3):
+            fake.write_text(f"#!/bin/sh\nexit {code}\n")
+            fake.chmod(0o755)
+            result = subprocess.run(["make", "--no-print-directory", "truenas-vms-plan", f"VENV={tmp}"], cwd=ROOT,
+                                    capture_output=True, text=True)
+            assert (result.returncode == 0) == (code in (0, 2)), (code, result.returncode)
+            if code in (1, 3):
+                assert f"Error {code}" in result.stderr, result.stderr
+    # The script's plan: 3 for a VM not ready, before 2 (changes) and after 1 (manual); 2 for changes alone.
+    os.environ["TRUENAS_VM_DISPLAY_PASSWORD_PBS"] = DISPLAY_SECRET
+    original = vms.connect
+    try:
+        for state_vms, expected in (([], 2), ([{"id": 9, "name": "pbs", "description": vms.MARKER, "devices": [],
+                                                 "status": {"state": "ERROR"}}], 3)):
+            fake = FakeTrueNAS(vms=state_vms)
+            vms.connect = lambda: fake
+            code, text = quiet(vms.main, ["plan", "pbs"])
+            assert code == expected, (expected, code, text)
+        assert "if it still says so after ten minutes" in text
+    finally:
+        vms.connect = original
+
+
+def reconnects(documents):
+    """After a timeout the session is opened again; vm.query waits as long and its timeout is "not ready"; a create
+    refused as already existing or for a missing libvirt domain is followed by a re-read; a VM that appears without
+    the marker is named as such."""
+    paused = []
+    original = vms.pause
+    vms.pause = paused.append
+    try:
+        fake = FakeTrueNAS(creates=("timeout",))
+        session = vms.Reconnecting(lambda: fake)
+        code, text = quiet(vms.apply, session, documents)
+        assert code == 0 and session.reconnects == 1 and len(fake.vms) == 1, text
+        assert ("vm.query", ()) in fake.calls and fake.sock.timeout == 30
+        # vm.query under load: 300 s too, and its timeout ends the run as "not ready" (exit 3), not a traceback.
+
+        class SlowQuery(FakeTrueNAS):
+            def call(self, method, *params):
+                if method == "vm.query" and any(m == "vm.create" for m, _ in self.calls):
+                    self.calls.append((method, params))
+                    raise TimeoutError("The read operation timed out")
+                return super().call(method, *params)
+        slow = SlowQuery(creates=("libvirt",))
+        session = vms.Reconnecting(lambda: slow)
+        code, text = quiet(vms.apply, session, documents)
+        assert code == 3 and "vm.query gave no answer within 300 s: libvirt not ready yet: run the plan again" in text
+        assert session.reconnects == 1 and "Traceback" not in text
+        # A create that became visible late: refused as existing, re-read, taken; one VM.
+        paused.clear()
+        fake = FakeTrueNAS(creates=("late", "exists"))
+        code, text = quiet(vms.apply, fake, documents)
+        assert code == 0 and len(fake.vms) == 1 and "already exists" in text and "pbs: found (id" in text, text
+        # "Libvirt Domain … does not exist" on create: another look, then created.
+        fake = FakeTrueNAS(creates=("domain",))
+        code, text = quiet(vms.apply, fake, documents)
+        assert code == 0 and len(fake.vms) == 1 and "Libvirt Domain for pbs does not exist" in text
+        # A VM of that name without the marker appears during the create: said so, never "libvirt not ready".
+        fake = FakeTrueNAS(creates=("foreign",))
+        code, text = quiet(vms.apply, fake, documents)
+        assert code == 1 and "appeared without 'Managed by scripts/truenas-vms.py'" in text and "not ready" not in text
+        assert fake.vms[0]["devices"] == [] and fake.vms[0]["description"] == "not ours"
+        # The reconnect itself fails (the factory's second call): one line, exit 3, the old session still the one held
+        # and closed only by main; no call on a closed session, nothing created.
+        class Closable(FakeTrueNAS):
+            closed = False
+
+            def call(self, method, *params):
+                assert not self.closed, f"{method} on a closed session"
+                return super().call(method, *params)
+
+            def close(self):
+                self.closed = True
+        first = Closable(creates=("timeout",))
+        opened = []
+
+        def factory():
+            opened.append(1)
+            if len(opened) > 1:
+                raise TimeoutError("timed out")
+            return first
+        original_connect = vms.connect
+        vms.connect = factory
+        os.environ["TRUENAS_VMS_APPROVED"] = "yes"
+        try:
+            code, text = quiet(vms.main, ["apply", "pbs"])
+        finally:
+            vms.connect = original_connect
+            del os.environ["TRUENAS_VMS_APPROVED"]
+        assert code == 3 and "the session could not be opened again after a timeout (timed out)" in text, text
+        assert "Traceback" not in text and first.closed and len(opened) == 2
+        # A socket error in a call: main says it in one line (exit 1), no traceback.
+        class Broken(FakeTrueNAS):
+            def call(self, method, *params):
+                raise OSError(9, "Bad file descriptor")  # a closed socket, not a ConnectionError
+        vms.connect = lambda: Broken()
+        try:
+            code, text = quiet(vms.main, ["plan", "pbs"])
+        finally:
+            vms.connect = original_connect
+        assert code == 1 and "TrueNAS: the connection failed ([Errno 9] Bad file descriptor)" in text and "Traceback" not in text
+    finally:
+        vms.pause = original
+
+
+def start_refusals(documents):
+    """start runs the VM's plan first: refused, with the plan's lines, while anything is to create or update, a manual
+    line exists or the VM is not ready; a clean plan (the datastore disk still waiting) starts."""
+    fake = FakeTrueNAS()
+    quiet(vms.apply, fake, documents)
+    (vm,) = fake.vms
+    disk = vm["devices"][0]
+    original = vms.connect
+    vms.connect = lambda: fake
+    os.environ["TRUENAS_VMS_APPROVED"] = "yes"
+
+    def start():
+        fake.calls.clear()
+        code, text = quiet(vms.main, ["start", "pbs"])
+        return code, text, "vm.start" in fake.methods()
+
+    try:
+        disk["attributes"]["serial"] = "LvZQ5aZp"
+        code, text, started = start()
+        assert code == 1 and not started and "serial to set ('LvZQ5aZp' -> 'PBS-OS')" in text and "not started: the plan above" in text
+        disk["attributes"]["serial"] = "PBS-OS"
+        removed = vm["devices"].pop()  # the display: to create
+        code, text, started = start()
+        assert code == 1 and not started and "device DISPLAY: to attach" in text
+        vm["devices"].append(removed)
+        vm["memory"] = 1024  # a setting to update
+        code, text, started = start()
+        assert code == 1 and not started and "memory: 1024 -> 4096" in text
+        vm["memory"] = 4096
+        vm["devices"][1]["attributes"]["path"] = "/mnt/backup-pool/media/template/iso/other.iso"  # manual
+        code, text, started = start()
+        assert code == 1 and not started and "manual:" in text
+        vm["devices"][1]["attributes"]["path"] = ISO
+        vm["status"] = {"state": "ERROR"}
+        code, text, started = start()
+        # Not ready (a VM in ERROR: its plan reads nothing else) refuses with 3; every other refusal above is 1.
+        assert code == 3 and not started and "pbs: not started: libvirt not ready yet" in text
+        vm["status"] = {"state": "STOPPED"}
+        # A DISK or RAW device not in the file: start refuses, naming its path and order; apply leaves it alone.
+        for extra in ({"id": 801, "order": 1020, "attributes": {"dtype": "DISK", "path": "/dev/zvol/apps-pool/other",
+                                                               "serial": "X"}},
+                      {"id": 802, "order": 1021, "attributes": {"dtype": "RAW", "path": "/mnt/apps-pool/raw.img"}}):
+            vm["devices"].append(extra)
+            code, text, started = start()
+            path = extra["attributes"]["path"]
+            assert code == 1 and not started, text
+            assert f"a disk not in the file is attached ({extra['attributes']['dtype']} {path} (order {extra['order']}))" in text
+            code, text = quiet(vms.apply, fake, documents)
+            assert code == 0 and extra in vm["devices"] and "not in the file (left alone)" in text
+            vm["devices"].remove(extra)
+        # Other extra device types (a second NIC, a display) stay "left alone" and do not stop the start; a display's
+        # attributes are never printed.
+        vm["devices"].append({"id": 803, "order": 1022, "attributes": {"dtype": "NIC", "type": "VIRTIO", "nic_attach": "br1"}})
+        vm["devices"].append({"id": 804, "order": 1023, "attributes": {"dtype": "DISPLAY", "type": "SPICE", "password": "x" * 20}})
+        code, text, started = start()
+        assert code == 0 and started and vm["status"]["state"] == "RUNNING", text
+        assert "x" * 20 not in text
+    finally:
+        vms.connect = original
+        del os.environ["TRUENAS_VMS_APPROVED"]
+
+
+def guide_iso_steps():
+    """The guide's ISO copies: the prepared ISO (root's password hash) never ends up readable by others: our own file at
+    that name removed first (scp keeps an existing file's mode), 0600 after the copy, "600 0" a stop condition, and the
+    only 0644 is the official ISO's (step 4); the fallback is chown and 0400."""
+    text = (ROOT / "docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md").read_text()
+    step2 = text[text.index("# 2. The prepared ISO"):text.index("# 3. The VM without its datastore disk")]
+    remove = step2.index("ssh root@192.168.0.10 rm -f /mnt/pve/media/template/iso/pbs-installer.iso")
+    copy_at = step2.index("scp .local/pbs/pbs-installer.iso root@192.168.0.10:/mnt/pve/media/template/iso/pbs-installer.iso")
+    restrict = step2.index("chmod 0600 /mnt/pve/media/template/iso/pbs-installer.iso")
+    assert remove < copy_at < restrict and '"600 0" is a stop' in step2.replace("\n#    ", " ")
+    assert "chmod 0644" not in step2
+    step3 = text[text.index("# 3. The VM without its datastore disk"):text.index("# 4. Installed and powered off")]
+    assert "chmod 0400" in step3 and "chown <uid>:<gid>" in step3 and "chmod 0644" not in step3
+    step4 = text[text.index("# 4. Installed and powered off"):text.index("# 5. Attach the datastore disk")]
+    assert "scp .local/pbs/proxmox-backup-server_4.2-1.iso" in step4 and "chmod 0644" in step4
+    assert "never widened to 0644" in text
+    # The guide reads make's lines right (1 and 3 are make's "Error 1"/"Error 3"; 2 is a plan's success), states the
+    # call shape read live, and step 5 names the datastore disk's serial line.
+    assert "Error 3" in text and "Error 1" in text and "(id, {attributes, vm, order})" in text
+    assert "exits 0 (nothing to do), 2 (changes to apply: the plan's other success), 3 (a VM not ready" in text.replace("\n", " ")
+    assert "`make truenas-vms-plan` succeeds on 0 and 2" in text
+    # Step 3's live check of the display password's comparison, and its place in the evidence list.
+    assert "neither `differs from the store` nor `not comparable`" in flat_text(text)
+    assert "what the plan said of the display password in step 3" in flat_text(text)
+    # Apply's exit 1 for changes left, start's 3 only for "not ready" alone; no "Error 2 for an apply".
+    flat = " ".join(text.split())
+    assert "apply uses 3 for \"not ready\" too, and 1 when changes are left after it" in flat
+    assert "start uses 3 when \"not ready\" is its only reason to refuse" in flat
+    assert "for an apply that left changes" not in flat and "apply and start use 3" not in flat
+    assert "the shape `vm.device.update` accepts (its `accepts` was" not in text
+    step5 = text[text.index("# 5. Attach the datastore disk"):text.index("# 6. Pin the host key")]
+    assert "set the serial of DISK /dev/zvol/backup-pool/pbs-datastore to" in step5
 
 
 def foreign(documents):
@@ -278,13 +948,13 @@ def gates():
     no_key = subprocess.run(script + ["plan"], capture_output=True, text=True, env=env)
     assert no_key.returncode == 1 and "TRUENAS_API_KEY" in no_key.stderr
     source = (ROOT / "scripts/truenas-vms.py").read_text()
-    called = set(re.findall(r'session\.call\("([a-z_.]+)"', source))
-    assert called == {"vm.query", "vm.create", "vm.update", "vm.device.create", "vm.device.disk_choices",
+    called = set(re.findall(r'(?:session\.call|long_call)\((?:session, )?"([a-z_.]+)"', source))
+    assert called == {"vm.query", "vm.create", "vm.update", "vm.device.create", "vm.device.update", "vm.device.disk_choices",
                       "vm.device.nic_attach_choices", "filesystem.stat", "vm.start"}, called
     assert not re.search(r"\.delete|\.stop|poweroff", source), "never deletes or stops"
-    api = ROOT / ".reference/truenas-api-25.10.7.json"
-    if api.exists():
-        assert called <= set(json.loads(api.read_text())["methods"]), "only methods of the installed API"
+    # Every method called is one of the installed API's, and each vm.* one has its schema in the fixture.
+    assert called <= set(API["method_names"]), called - set(API["method_names"])
+    assert {m for m in called if m.startswith("vm.")} == set(API["methods"]), "the fixture holds what the tool calls"
     makefile = (ROOT / "Makefile").read_text()
     for target in ("truenas-vms-apply", "truenas-vms-start"):
         recipe = re.search(rf"^{target}:.*?(?=^\S)", makefile, re.M | re.S).group(0)
@@ -294,8 +964,18 @@ def gates():
 
 
 def main():
+    os.environ["TRUENAS_VM_DISPLAY_PASSWORD_PBS"] = DISPLAY_SECRET
     documents = committed()
     lifecycle(documents)
+    serials(documents)
+    display_password(documents)
+    libvirt_first_use(documents)
+    start_refusals(documents)
+    reconnects(documents)
+    plan_target_exit()
+    not_ready_names()
+    more_paths(documents)
+    guide_iso_steps()
     foreign(documents)
     refusals(documents)
     gates()

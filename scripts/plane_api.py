@@ -537,11 +537,17 @@ def relate(session: Session, item_id: str, relation: str, other_ids: list[str]) 
 ADMIN = 20  # Plane's project role: 20 admin, 15 member, 5 guest
 
 
+# Plane creates a project with modules and saved views switched off (Project.module_view, issue_views_view: default
+# False in 1.5.1; the public API then answers 400 "Modules are not enabled for this project", found at the first
+# live apply, 2026-12-05). The reconciliation needs modules (the milestones); the optional views need the second.
+PROJECT_FEATURES = {"module_view": True, "issue_views_view": True}
+
+
 def ensure_project(session: Session, identifier: str, name: str, *, lead: str | None, description: str,
                    apply: bool, program: bool = False, adopt: bool = False, me: str | None = None) -> dict:
     """The project with this identifier exists with this name: {status unchanged|renamed|would rename|created|would
-    create|conflict, id (None until it exists, and for a conflict), name}. Created with `lead` as project lead (a
-    project admin besides the creator). An existing project is never re-created. Only the program project is renamed.
+    create|conflict, id (None until it exists, and for a conflict), name, features (only when one was off)}. Created
+    with modules and views on (PROJECT_FEATURES) and with `lead` as project lead (a project admin besides the creator). An existing project is never re-created. Only the program project is renamed.
     A repository project is managed only when the automation account (`me`) created it or it is in `adopt`, and only
     under its configured name: anything else (a person's or a demo project with the same identifier) is a
     `conflict`, left untouched (no rename, no members, no items)."""
@@ -553,15 +559,20 @@ def ensure_project(session: Session, identifier: str, name: str, *, lead: str | 
             problem = plane_projects.ownership_problem(identifier, record, config, me)
             if problem:
                 return {"status": "conflict", "id": None, "name": record.get("name"), "detail": problem}
+        # A feature Plane reports as off is switched on (never off; an absent field is left alone: fails safe).
+        off = {key: value for key, value in PROJECT_FEATURES.items() if record.get(key) is False}
+        if off and apply:
+            _call(session.api.update_project, str(record["id"]), off)
+        features = {"features": ("enabled " if apply else "would enable ") + ", ".join(sorted(off))} if off else {}
         if record.get("name") == name:
-            return {"status": "unchanged", "id": str(record["id"]), "name": name}
+            return {"status": "unchanged", "id": str(record["id"]), "name": name, **features}
         if apply:
             _call(session.api.update_project, str(record["id"]), {"name": name})
         return {"status": "renamed" if apply else "would rename", "from": record.get("name"), "name": name,
-                "id": str(record["id"])}
+                "id": str(record["id"]), **features}
     if not apply:
         return {"status": "would create", "id": None, "name": name}
-    body = {"name": name, "identifier": identifier, "description": description}
+    body = {"name": name, "identifier": identifier, "description": description, **PROJECT_FEATURES}
     if lead:
         body["project_lead"] = lead
     record = _call(session.api.create_project, body)

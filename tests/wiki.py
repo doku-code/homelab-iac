@@ -411,7 +411,12 @@ def bounded_timeout():
                 os.kill(helper, 0)
             except ProcessLookupError:
                 break
-            if Path(f"/proc/{helper}/stat").exists() and Path(f"/proc/{helper}/stat").read_text().split()[2] == "Z":
+            try:  # the helper may end between the signal above and this read: gone is what the check waits for
+                if Path(f"/proc/{helper}/stat").read_text().split()[2] == "Z":
+                    break
+            except FileNotFoundError:
+                pass  # no /proc entry to read here: the signal check alone decides
+            except ProcessLookupError:
                 break
             time.sleep(0.1)
         else:
@@ -676,7 +681,7 @@ def windmill_freshness():
     assert 'absent(up{job="wiki"})' in rules["WikiMetricsMissing"]["expr"] and 'up{job="wiki"}) == 0' in rules["WikiMetricsMissing"]["expr"]
     assert "1800" in rules["AutomationJobStale"]["expr"] and "homelab_job_last_success_timestamp_seconds" in rules["AutomationJobStale"]["expr"]
     schedule = yaml.safe_load((ROOT / "windmill/f/wiki/freshness_every_15min.schedule.yaml").read_text())
-    assert schedule["enabled"] is False and schedule["script_path"] == "f/wiki/freshness"
+    assert schedule["enabled"] is True and schedule["script_path"] == "f/wiki/freshness"  # on since the verified manual run
 
 
 class FakeWiki(admin.Wiki):

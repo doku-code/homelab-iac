@@ -29,6 +29,12 @@ restore_test_storage:
   id: pbs-restore-test
   namespace: doku-lab/restore-test
   nodes: pve-lab
+# Storages of namespaces below the client's with a retention of their own (the server's prune job per namespace, role
+# pbs `pbs_namespace_prune`, which names the same namespaces): same server, datastore, identity and key as `storage`.
+# A job names its storage with `storage:`; without it, `storage` above.
+storages:
+  - id: pbs-k3s
+    namespace: doku-lab/k3s
 
 # Failed backup jobs are not sent from the cluster: vzdump writes "ERROR: Backup of VM <id> failed" to each node's
 # journal, which Alloy already ships to Loki; Loki's ruler alerts (services/observability/log-alerts.yml). No port is
@@ -70,10 +76,12 @@ jobs:
       - {vmid: 384, name: sonarr, node: pve-infra, kind: lxc, gib: 7.8, used: 1.1, why: "series"}
       - {vmid: 385, name: prowlarr, node: pve-infra, kind: lxc, gib: 5.8, used: 1.1, why: "indexers"}
   # The k3s servers: their data is rebuilt from Git and the shared PostgreSQL, but a weekly image shortens a
-  # full-cluster recovery (etcd included). Sunday, before the server's garbage collection.
+  # full-cluster recovery (etcd included). Sunday, before the server's garbage collection. Their own namespace
+  # (doku-lab/k3s), whose prune job keeps the last two (guide, "Datastore estimate").
   - id: pbs-k3s-weekly
     schedule: "sun 02:30"
     mode: snapshot
+    storage: pbs-k3s
     comment: k3s servers, weekly (TASK-066)
     guests:
       - {vmid: 310, name: k3s-server-01, node: pve-compute, kind: qemu, gib: 64, why: "k3s server, etcd member"}

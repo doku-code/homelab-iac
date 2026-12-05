@@ -30,6 +30,7 @@ evidence:
 - '2026-12-05 14:00:46 to 14:01:02 UTC temporary grant PVEDatastoreAdmin on /storage/media: pve-media-storage-import ''Import successful!'', pve-media-storage-plan ''No changes. Your infrastructure matches the configuration.'' and ''plan policy: ok''; grant removed, permissions afterwards Datastore.AllocateTemplate and Datastore.Audit only (no Datastore.Allocate); nothing else ran with the token in the window'
 - '2026-12-05 pve-media: plan ''2 to add, 0 to change, 0 to destroy'', ''plan policy: ok''; apply of that saved plan ''Apply complete! Resources: 2 added, 0 changed, 0 destroyed.'' (the cloud image in 2 min 56 s, the container template in 12 min 39 s from a slow mirror); pvesm list media on pve-management and pve-lab shows both volumes with the same sizes'
 - '2026-12-05 media-audit with checksums (saved privately): five nodes active, ''Definition (media-storage.json): matches'', ''Summary: 23 to copy, 4 duplicated, 0 in conflict, 26 local unreferenced, 2 on media unreferenced.'', ''Nothing was copied, moved or deleted.'''
+- '2026-12-05 part 2 live: step 14 offline checks of both consumer roots pass; step 15 home-assistant-image placed media:import/haos_ova-18.4.qcow2 (checksum verified by the script); step 16 home-assistant plan: No changes; step 17: a disposable VM was created twice on pve-lab from the Debian image on media (apply 39 s each, disk on local NVMe storage as planned) and removed cleanly; the run stopped at the cloud-init gate for a reason unrelated to media (TASK-083), so the full up to verification is still to repeat'
 program:
   repo: homelab-iac
   stage: consumer-integration
@@ -40,7 +41,7 @@ program:
   ci: none
   artifacts: []
   blockers:
-  - part 2 (consumers) through the gate, then live steps 14 to 17 (home-assistant image and no-change plan, one disposable VM up and down from media)
+  - 'live: one complete disposable VM up and down from media after the TASK-083 fix; regenerate the root-plan fixture if the live plan differs'
   - 'operator: a go per file before any node-local copy is removed (step 18)'
   authorization: 'granted 2026-12-04: the operator''s P0 storage directive; removing a node-local copy needs it verified unused'
   workstream: Infrastructure

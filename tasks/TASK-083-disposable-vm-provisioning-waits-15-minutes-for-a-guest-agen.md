@@ -21,6 +21,7 @@ evidence:
 - '2026-12-05 worker delivered agent_timeout (default null: the mocked default plan is byte-identical to v1.1.0), provider behaviour recorded from the bpg/proxmox 0.112.0 source; PR doku-tofu-modules#3, CI success at a3c4dcc; consumer change prepared on cand/083 (module v1.2.0, agent_timeout 30s, cloud-init awaited before Ansible, tests for the gate); awaiting an independent review, the tag and a measured run'
 - 'baseline: up 16 min 44 s and 17 min 32 s, of which tofu apply 15 min 7 s and 15 min 47 s'
 - 2026-12-05 merged to main through the merge gate; module release v1.2.0 published earlier; end-to-end time after the change not measured yet
+- '2026-12-05 two live runs from main 2918df187e03 with module v1.2.0 and the image on the shared media storage: tofu apply 39 s (baseline 15 min 7 s: it no longer waits for a guest agent that Ansible installs), host key pinned 12 s later; both runs were then refused at the new ordering gate after 14 s and 21 s although cloud-init had finished: cloud-init 25.1.4 with --wait writes one dot per poll and the status on the same line (.....status: done; read in its cmd/status.py on the guest), which the check did not accept. Teardown clean both times (all six checks true; the second VM kept for the diagnosis and removed with disposable-vm-down). Fixed here: leading dots dropped, cloud-init status printed on refusal, test cases with dots. End-to-end time not measured yet'
 program:
   repo: doku-tofu-modules
   stage: operational-verification
@@ -31,7 +32,7 @@ program:
   ci: passed
   artifacts: []
   blockers:
-  - 'live: tofu init -upgrade of the disposable-vm root and one measured up/down against the baseline (16 min 44 s up, 17 min 32 s with teardown)'
+  - 'live after this fix is on main: one measured up and down against the baseline (16 min 44 s up, 17 min 32 s with teardown)'
   authorization: 'granted 2026-12-04: ADR-021 standing authorization (module release, reversible)'
   workstream: Automation SDK
 ---

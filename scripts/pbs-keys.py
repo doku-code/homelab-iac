@@ -43,6 +43,7 @@ import base64
 import datetime
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -242,16 +243,16 @@ class Keys:
         volid = max(backups, key=lambda s: s.get("ctime", 0))["volid"]
         return volid.split(":", 1)[1].removeprefix("backup/")
 
-    def forget_check(self, cluster):
-        """The cluster's token asks PBS to forget the restore test's newest snapshot: passes only on PBS's 403."""
-        client, test = cluster.document["_client"], cluster.document["restore_test_storage"]
-        secret = self.environ.get(client["store_as"])
-        if not secret:
-            raise Failure(f"{client['store_as']} is not set (store path /pbs)")
-        storage = {s["storage"]: s for s in cluster.get("/storage")}.get(test["id"])
-        if not storage:
-            raise Failure(f"storage {test['id']} is not on the cluster: make pbs-proxmox-apply first")
-        snapshot = self.newest_test_snapshot(cluster)
+    # A snapshot that cannot exist (backup id 0, a date before the datastore): what the probes of the other namespaces
+    # ask PBS to forget. PBS checks the namespace's privileges (Datastore.Modify or Datastore.Prune) before it looks the
+    # snapshot up (proxmox-backup src/api2/admin/datastore.rs, delete_snapshot: check_privs_and_load_store first), so a
+    # client with DatastoreBackup only gets 403, and one with more gets "not found": nothing real is at risk there.
+    PROBE_SNAPSHOT = "ct/0/2000-01-01T00:00:00Z"
+    # PBS's own refusal only: its message ("permission check failed") or the HTTP status 403. A local "Permission
+    # denied (os error 13)" (a key file, the working directory) is not PBS refusing anything and fails the check.
+    PBS_REFUSAL = re.compile(r"permission check failed|\(403\)|\b403 Forbidden\b|status(?: code)?:? 403\b")
+
+    def forget(self, storage, secret, snapshot):
         work = self.workdir()
         try:
             lines = ['if proxmox-backup-client snapshot forget "$PBS_SNAPSHOT" --ns "$PBS_NS" 2> /work/forget.err; '
@@ -263,13 +264,61 @@ class Keys:
             shutil.rmtree(work, ignore_errors=True)
         if code != 0 or not result:
             raise Failure(f"the forget check did not run (container exit {code})")
+        return result, error, bool(self.PBS_REFUSAL.search(error))
+
+    def forget_check(self, cluster):
+        """The cluster's token asks PBS to forget the restore test's newest snapshot, then a snapshot that cannot exist
+        in each other namespace the declaration writes to (the client's, and those of `storages` such as doku-lab/k3s):
+        passes only on PBS's 403 for every one. Server, datastore, identity and namespace are the declaration's
+        (storage_identity); a live storage that differs in any of them is refused before anything is asked, so the
+        token goes only to the declared server and every declared namespace is the one tested. Only the server's
+        certificate fingerprint is read from the live storage."""
+        document = cluster.document
+        client, test = document["_client"], document["restore_test_storage"]
+        secret = self.environ.get(client["store_as"])
+        if not secret:
+            raise Failure(f"{client['store_as']} is not set (store path /pbs)")
+        live = {s["storage"]: s for s in cluster.get("/storage")}
+        wanted = PROXMOX.all_storages(document)
+        missing = [entry["id"] for entry in wanted if entry["id"] not in live]
+        if missing:
+            raise Failure(f"storage {', '.join(missing)} is not on the cluster: make pbs-proxmox-apply first")
+        declared = {}
+        for entry in wanted:
+            identity = PROXMOX.storage_identity(document, entry)
+            elsewhere = PROXMOX.points_elsewhere(identity, live[entry["id"]])
+            if elsewhere:
+                raise Failure(f"{PROXMOX.elsewhere_message(entry['id'], elsewhere)}: not the declared storage; nothing "
+                              "was asked (make pbs-proxmox-plan says what differs)")
+            fingerprint = live[entry["id"]].get("fingerprint")
+            if not fingerprint:
+                raise Failure(f"storage {entry['id']} has no fingerprint on the cluster: nothing was asked "
+                              "(make pbs-proxmox-plan, then make pbs-proxmox-apply writes it)")
+            declared[entry["id"]] = dict(identity, fingerprint=fingerprint)
+        storage = declared[test["id"]]
+        snapshot = self.newest_test_snapshot(cluster)
+        result, error, permission = self.forget(storage, secret, snapshot)
         if result == "removed":
             raise Failure(f"PBS REMOVED {snapshot} for {storage['username']}: the client has prune or removal rights; "
                           "fix its ACL (role pbs) before any job")
-        if "403" not in error and "permission" not in error.lower():
+        if not permission:
             raise Failure(f"forget was refused, but not for permissions ({error[:200]!r}): not verified")
         print(f"forget {snapshot} as {storage['username']}: refused by PBS ({error.splitlines()[-1][:160] if error else '403'}); "
               "the client cannot remove backups")
+        for entry in wanted:
+            if entry["id"] == test["id"]:
+                continue
+            probe = declared[entry["id"]]
+            result, error, permission = self.forget(probe, secret, self.PROBE_SNAPSHOT)
+            if result == "removed":
+                raise Failure(f"PBS ACCEPTED the forget of {self.PROBE_SNAPSHOT} in namespace {probe['namespace']!r} (storage "
+                              f"{entry['id']}) for {probe['username']}: the client holds Modify or Prune there and could remove "
+                              "every backup of it; fix its ACL (role pbs) before any job")
+            if not permission:
+                raise Failure(f"namespace {probe.get('namespace')!r} (storage {entry['id']}): PBS did not refuse the forget for "
+                              f"permissions ({error[:200]!r}): the client may hold Modify or Prune there; fix its ACL (role pbs)")
+            print(f"forget in namespace {probe.get('namespace')} ({entry['id']}) as {probe['username']}: refused by PBS "
+                  "(403) before the snapshot was looked up")
         return 0
 
     def recover(self, storage, snapshot, master_key, client):
@@ -333,20 +382,21 @@ class Keys:
         storage = storages.get(test["id"])
         if not storage or not storage.get("encryption-key"):
             raise Failure(f"storage {test['id']} is not on the cluster or not encrypted: make pbs-proxmox-apply first")
-        storage_fp = str(storage["encryption-key"]).lower()
-        main_fp = str((storages.get(document["storage"]["id"]) or {}).get("encryption-key", "")).lower()
+        # Every storage of the declaration (the client's, the restore test's, those of `storages` such as pbs-k3s)
+        # must hold the recovered key; a missing or unencrypted one shows as null and fails the comparison.
+        choices = [entry["id"] for entry in PROXMOX.all_storages(document)]
+        storage_fps = {sid: str((storages.get(sid) or {}).get("encryption-key") or "").lower() or None for sid in choices}
         source = from_storage or test["id"]
-        if source not in (test["id"], document["storage"]["id"]):
-            raise Failure(f"--from-storage is {test['id']} or {document['storage']['id']}, not {source}")
+        if source not in choices:
+            raise Failure(f"--from-storage is one of {', '.join(choices)}, not {source}")
         snapshot = self.newest_test_snapshot(cluster, source)
         recovered, recovered_data = PROXMOX.key_material(self.recover(storages.get(source) or storage, snapshot, master_key, client),
                                                          "the recovered key")
         data_match = recovered_data == copy_data
-        result = {"storage": source, "snapshot": snapshot, "recovered": recovered, test["id"]: storage_fp,
-                  document["storage"]["id"]: main_fp or None, copy: copy_fp, "key_data_equal": data_match,
-                  "master_key": master_source}
+        result = {"storage": source, "snapshot": snapshot, "recovered": recovered, **storage_fps, copy: copy_fp,
+                  "key_data_equal": data_match, "master_key": master_source}
         print(json.dumps(result, indent=2))
-        if not recovered == storage_fp == main_fp == copy_fp:
+        if not (recovered == copy_fp and all(fp == recovered for fp in storage_fps.values())):
             raise Failure("the fingerprints differ: the key copies are not verified; no job may be created")
         if not data_match:
             raise Failure(f"the {copy} copy carries the right fingerprint but not the same key data: it is damaged; "

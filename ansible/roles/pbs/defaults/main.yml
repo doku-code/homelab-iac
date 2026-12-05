@@ -18,12 +18,16 @@ pbs_datastore_mount: "/mnt/datastore/{{ pbs_datastore }}"
 # prune after them, garbage collection once a week after the prune, verification of what is new every morning and
 # of everything older than 30 days again (the USB disk reads about 100 MiB/s: 30 days spreads the full pass).
 pbs_gc_schedule: "sun 05:30"
+# Retention of each client's namespace (its daily jobs). Chosen by the rule of the guide's "Datastore estimate": the
+# longest history whose modelled worst day at 2%/day stays under the 80% alert for the measured use of 2026-12-05
+# (202.9 GiB), with at least keep-daily 7 and keep-weekly 2; at equal modelled size and history, the fewest daily-spaced
+# snapshots (the lead's decision, 2026-12-05): 14 snapshots (10 daily-spaced), the oldest about 61 days old, 398.9 GiB.
 pbs_prune:
   schedule: "daily 04:30"
   keep-last: 3
   keep-daily: 7
-  keep-weekly: 4
-  keep-monthly: 3
+  keep-weekly: 3
+  keep-monthly: 1
 pbs_verify:
   schedule: "daily 06:00"
   ignore-verified: true
@@ -31,6 +35,12 @@ pbs_verify:
 # The restore test's backups (scripts/pbs-restore-test.py): a namespace below the cluster's (its identity's rights
 # cover it), only the last one kept. services/pbs/backup-jobs.yaml restore_test_storage names the same (tests/pbs.py).
 pbs_restore_test_namespace: doku-lab/restore-test
+# Namespaces below a client's with a retention of their own (a prune job each, max-depth 0; the client's own prune job
+# stops at its namespace). services/pbs/backup-jobs.yaml `storages` names the same namespaces (tests/pbs.py). Their
+# backups are the client's: its DatastoreBackup on its namespace propagates to them, no ACL entry of their own.
+#   k3s: the k3s servers' weekly images, rebuilt from Git and PostgreSQL: the last two only.
+pbs_namespace_prune:
+  - {id: k3s, namespace: doku-lab/k3s, prune: {keep-last: 2}}
 
 # The backup clients (services/pbs/pbs.yaml `clients`, ADR-024): per client a user <name>@pbs with the token <token>,
 # a namespace of the datastore and DatastoreBackup on that namespace only (back up, read back its own backups; no
@@ -38,7 +48,10 @@ pbs_restore_test_namespace: doku-lab/restore-test
 # and written to the secret store by `make pbs-configure` (path /pbs, under the name `store_as`). A run without that
 # name in its environment (the store lost it) replaces the token: say so in the plan.
 pbs_clients: "{{ pbs_settings.clients }}"
-pbs_namespaces: "{{ pbs_clients | map(attribute='namespace') | list + [pbs_restore_test_namespace] }}"
+# The prune jobs' ids (main-<id>): a client named like a pbs_namespace_prune entry or "restore-test" would make two jobs
+# with one id; the role refuses that, and a namespace listed twice, before it changes anything.
+pbs_prune_job_ids: "{{ pbs_clients | map(attribute='name') | list + ['restore-test'] + pbs_namespace_prune | map(attribute='id') | list }}"
+pbs_namespaces: "{{ pbs_clients | map(attribute='namespace') | list + [pbs_restore_test_namespace] + pbs_namespace_prune | map(attribute='namespace') | list }}"
 
 # Read-only identity of the exporter (Audit on /). Its token never leaves the server: it is written to the exporter's
 # environment file, and replaced if that file is lost.

@@ -121,6 +121,14 @@ groups:
         for: 5m
         labels: {severity: warning}
         annotations: {summary: "{{ $labels.job }} has not answered for 5 minutes"}
+      # Every host's own resolver (alloy_agent, TASK-091): an internal name asked the way the host's programs ask it.
+      # The services that host probes or pulls by name fail with it; when it is infra-observability-01, every web probe
+      # by name (ServiceNotAnswering for many services at once) follows. docs/guides/name-resolution-on-guests.md.
+      - alert: InternalNamesNotResolving
+        expr: 'probe_success{job="integrations/blackbox/internal-name"} == 0'
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.instance }} has not resolved git.doku-lab.net to a LAN address for 5 minutes (no answer, no such name, or a public address): what it reaches by name fails, its services may still be up (resolvectl status on it; docs/guides/name-resolution-on-guests.md)"}
   - name: truenas
     rules:
       - alert: TrueNASSilent
@@ -306,17 +314,27 @@ groups:
         for: 15m
         labels: {severity: critical}
         annotations: {summary: "Datastore {{ $labels.datastore }} of Proxmox Backup Server is over 90% full"}
-      # Daily jobs: late after 36 hours. The k3s servers (weekly job) and the restore test's namespace are apart.
+      # Daily jobs: late after 36 hours. The k3s servers (weekly job, their own namespace .../k3s) and the restore
+      # test's namespace are apart (services/pbs/backup-jobs.yaml `storages`, restore_test_storage).
       - alert: PBSBackupMissing
-        expr: 'time() - pbs_snapshot_vm_last_timestamp{job="pbs",namespace!~"(.*/)?restore-test",vm_id!~"31[0-2]"} > 129600'
+        expr: 'time() - pbs_snapshot_vm_last_timestamp{job="pbs",namespace!~"doku-lab/(restore-test|k3s)"} > 129600'
         for: 1h
         labels: {severity: warning}
         annotations: {summary: "No backup of {{ $labels.vm_name }} ({{ $labels.vm_id }}) for over 36 hours"}
       - alert: PBSWeeklyBackupMissing
-        expr: 'time() - pbs_snapshot_vm_last_timestamp{job="pbs",vm_id=~"31[0-2]"} > 691200'
+        expr: 'time() - pbs_snapshot_vm_last_timestamp{job="pbs",namespace="doku-lab/k3s"} > 691200'
         for: 1h
         labels: {severity: warning}
         annotations: {summary: "No backup of {{ $labels.vm_name }} ({{ $labels.vm_id }}) for over 8 days"}
+      # The rule above needs a series: none when the exporter labels the namespace otherwise, or when the k3s job is
+      # deleted, disabled or never succeeds. Three k3s servers are declared (services/pbs/backup-jobs.yaml, tests/pbs.py).
+      # One expression with one label set ({}) whether no series or too few exist: vmalert keeps one `for` timer per
+      # label set, so going from none to one of three does not restart the 8 days.
+      - alert: PBSWeeklyBackupSeriesMissing
+        expr: '(count(pbs_snapshot_vm_last_timestamp{job="pbs",namespace="doku-lab/k3s"}) or vector(0)) < 3'
+        for: 8d
+        labels: {severity: warning}
+        annotations: {summary: "Fewer than the 3 k3s servers have a backup in namespace doku-lab/k3s of Proxmox Backup Server"}
       - alert: PBSJobFailed
         expr: 'pbs_job_last_run_success{job="pbs"} == 0'
         for: 5m

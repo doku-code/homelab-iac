@@ -1637,6 +1637,25 @@ observability-hosts:
 	@test "$(OBSERVABILITY_HOSTS_APPROVED)" = yes || (echo "Approve the agent on the Proxmox hosts with OBSERVABILITY_HOSTS_APPROVED=yes" >&2; exit 1)
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i ansible/inventories/proxmox-hosts.yml ansible/playbooks/configure-observability-agents.yml --limit "$(OBS_HOSTS_LIMIT)" --diff $(OBS_ANSIBLE_ARGS)
 
+# The internal DNS pair as the only resolvers (TASK-091, ADR-026) of the VMs whose root lists a public resolver beside
+# it: one drop-in for the link's netplan-generated .network unit and `networkctl reload`, nothing else.
+# Check mode first (RESOLVER_ANSIBLE_ARGS=--check), one guest first (RESOLVER_LIMIT=mgmt-secrets-01). Live
+# checklist: docs/guides/name-resolution-on-guests.md.
+RESOLVER_ROOTS := observability phase authentik
+RESOLVER_LIMIT ?= all
+RESOLVER_ANSIBLE_ARGS ?=
+.PHONY: resolver-check resolver-configure
+resolver-check:
+	$(VENV)/bin/python tests/resolver.py
+
+resolver-configure:
+	@test "$(RESOLVER_CONFIGURE_APPROVED)" = yes || (echo "Approve the resolver routing with RESOLVER_CONFIGURE_APPROVED=yes" >&2; exit 1)
+	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
+	@set -euo pipefail; umask 077; mkdir -p "$(CURDIR)/.local"; args=(); \
+	for root in $(RESOLVER_ROOTS); do inventory="$(CURDIR)/.local/$$root-inventory.json"; \
+	  $(TOFU) -chdir=terraform/stacks/$$root output -json ansible_inventory > "$$inventory"; args+=(-i "$$inventory"); done; \
+	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) "$${args[@]}" ansible/playbooks/configure-resolver.yml --limit "$(RESOLVER_LIMIT)" --diff $(RESOLVER_ANSIBLE_ARGS)
+
 # Read-only: members, roles, replication lag, and which member holds the virtual IP.
 postgresql-status:
 	@set -euo pipefail; \
@@ -2041,15 +2060,25 @@ truenas-storage-apply:
 # The NAS's virtual machines as files (TASK-066): services/truenas/vms/<name>.yaml. Creates and updates, never
 # deletes; a device marked attach: after-install (the PBS datastore disk) waits for TRUENAS_VMS_INSTALLED=yes.
 #   scripts/secrets.py run /truenas -- make truenas-vms-plan [TRUENAS_VMS=pbs] [TRUENAS_VMS_INSTALLED=yes]
-.PHONY: truenas-vms-check truenas-vms-plan truenas-vms-apply truenas-vms-start
+#   (/truenas also holds TRUENAS_VM_DISPLAY_PASSWORD_<VM>, the display password TrueNAS requires: make truenas-vms-secrets)
+.PHONY: truenas-vms-check truenas-vms-secrets truenas-vms-plan truenas-vms-apply truenas-vms-start
+# One display password per VM file with a display device: 32 hexadecimal characters (SPICE refuses over 60).
+TRUENAS_VM_DISPLAY_PASSWORDS = TRUENAS_VM_DISPLAY_PASSWORD_PBS
 # TRUENAS_VMS_ADOPT=yes takes over a VM of the same name that lacks the "Managed by scripts/truenas-vms.py" marker.
 TRUENAS_VMS_FLAGS = $(if $(filter yes,$(TRUENAS_VMS_INSTALLED)),--installed) $(if $(filter yes,$(TRUENAS_VMS_ADOPT)),--adopt)
 
 truenas-vms-check:
 	$(VENV)/bin/python tests/truenas-vms.py
 
+# Creates the display passwords /truenas does not hold yet; never replaces one, prints names only.
+truenas-vms-secrets:
+	@test "$(TRUENAS_VMS_SECRETS_APPROVED)" = yes || (echo "Approve the creation of the missing VM display passwords with TRUENAS_VMS_SECRETS_APPROVED=yes" >&2; exit 1)
+	scripts/ensure-secrets.py --hex-chars 32 /truenas $(TRUENAS_VM_DISPLAY_PASSWORDS)
+
+# Exit 0 nothing to do and 2 changes to apply are the plan's success; 1 (an error, a manual difference) and 3 (a VM
+# not ready yet: libvirt) fail the target (make: "Error 1" / "Error 3").
 truenas-vms-plan:
-	@$(VENV)/bin/python scripts/truenas-vms.py plan $(TRUENAS_VMS) $(TRUENAS_VMS_FLAGS); rc=$$?; test $$rc -eq 0 -o $$rc -eq 2
+	@$(VENV)/bin/python scripts/truenas-vms.py plan $(TRUENAS_VMS) $(TRUENAS_VMS_FLAGS); rc=$$?; test $$rc -eq 0 -o $$rc -eq 2 || exit $$rc
 
 truenas-vms-apply:
 	@test "$(TRUENAS_VMS_APPROVED)" = yes || (echo "Read 'make truenas-vms-plan' first, then approve with TRUENAS_VMS_APPROVED=yes" >&2; exit 1)
@@ -2191,11 +2220,19 @@ pbs-recovery-export:
 	echo "configuration archives removed from .local/pbs (they are in the companion now)"; \
 	echo "copy it off this machine with the bundle; print .local/pbs/keys/master-paperkey.txt (guide step 8), then delete it"
 
-# Read-only: the guests' allocated and used disk per node, a first-backup estimate and the retention arithmetic
-# against the datastore (automation token, VM.Audit; PBS_CAPACITY_SSH=<node> reads with pvesh as root instead).
-#   scripts/secrets.py run /pve-management -- make pbs-capacity
+# The API endpoint of the read-only targets: store path /pve-management holds PROXMOX_VE_API_TOKEN but no endpoint, so
+# pve-management's (MGMT_ENDPOINT) unless PROXMOX_VE_ENDPOINT is in the environment.
+PBS_API_ENV = PROXMOX_VE_ENDPOINT="$${PROXMOX_VE_ENDPOINT:-$(MGMT_ENDPOINT)}"
+
+# Read-only: the guests' allocated and used disk per node and per job, a first-backup estimate and the retention
+# arithmetic against the datastore (automation token, VM.Audit; PBS_CAPACITY_SSH=<node> reads with pvesh as root
+# instead). PBS_CAPACITY_JSON=<file> recomputes from a saved `--json` measurement without reading the cluster (keep it
+# in .local/: it names guests and the sizes of some); PBS_CAPACITY_ARGS for the rest (--prune keep-daily=7,keep-weekly=3, --json, …).
+#   scripts/secrets.py run /pve-management -- make pbs-capacity PBS_CAPACITY_ARGS=--json > .local/pbs/capacity.json
+#   make pbs-capacity PBS_CAPACITY_JSON=.local/pbs/capacity.json PBS_CAPACITY_ARGS="--prune keep-daily=7,keep-weekly=2"
 pbs-capacity:
-	$(VENV)/bin/python scripts/pbs-capacity.py $(if $(PBS_CAPACITY_SSH),--ssh "$(PBS_CAPACITY_SSH)")
+	@$(PBS_API_ENV) $(VENV)/bin/python scripts/pbs-capacity.py $(if $(PBS_CAPACITY_SSH),--ssh "$(PBS_CAPACITY_SSH)") \
+	  $(if $(PBS_CAPACITY_JSON),--from-json "$(PBS_CAPACITY_JSON)") $(PBS_CAPACITY_ARGS)
 
 #   scripts/secrets.py run /pbs -- make pbs-proxmox-plan
 pbs-proxmox-plan:
@@ -2205,7 +2242,7 @@ pbs-proxmox-plan:
 # /storage/pbs and /storage/pbs-restore-test (it says which are missing).
 #   scripts/secrets.py run /pve-management /pbs -- make pbs-proxmox-plan-api
 pbs-proxmox-plan-api:
-	@rc=0; $(VENV)/bin/python scripts/pbs-proxmox.py plan --api || rc=$$?; test $$rc -eq 0 -o $$rc -eq 2
+	@rc=0; $(PBS_API_ENV) $(VENV)/bin/python scripts/pbs-proxmox.py plan --api || rc=$$?; test $$rc -eq 0 -o $$rc -eq 2
 
 # The lead's controlled operation (ADR-024): as root on pve-management over the existing SSH access, pvesm add/set
 # (storages) and pvesh create/set /cluster/backup (jobs), nothing else. Jobs wait for the key's recovery record.

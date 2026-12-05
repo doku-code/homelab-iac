@@ -20,6 +20,8 @@ tests_justification: ''
 verification_commands: []
 evidence:
 - '2026-12-05 round e parts 1 and 2 merged to main through the merge gate after three review rounds (review-056d: merge now while ownership stays git): self-contained descriptions with digests and held edits, ADR-022 revision 3, exports; findings and reports in .local/reviews/056e-*'
+- '2026-12-05 live: first apply wrote 61 self-contained descriptions; the second plan right after shows 0 description writes, 0 drift, 64 unchanged (the render is stable against what Plane stores); TASK-089, TASK-090 and TASK-091 created in Plane by the same run'
+- '2026-12-05 (read-only through the API, not the web interface): TASK-066, TASK-071 and TASK-087 as Plane stores them: 7.3 to 7.6 kB each, headings Task record, Evidence, Goal, Context or Scope, Acceptance criteria, Completion summary, Metadata; lists and inline code kept; links to the Forgejo repository (3 to 11 of them pinned to a full commit) and to the wiki; no raw Markdown left outside code. Acceptance criteria are plain list items, not Plane task-list items, and there is no table (TASK-089). The Verification and Tests sections are absent where the task record''s are empty.'
 program:
   repo: homelab-iac
   stage: operational-verification
@@ -30,8 +32,8 @@ program:
   ci: none
   artifacts: []
   blockers:
-  - 'live: apply from origin/main, second plan and one Windmill dry run with zero description writes, three items checked in the UI, plane-export, editor no-op-save check before any ownership switch'
-  - 'decision taken by the lead, the operator may overrule: an assignment changes through a trusted comment or the brief, never by editing the description (trusted-author edits need a confirmed Plane 1.5.1 activity endpoint)'
+  - 'live: one Windmill dry run of f/plane/reconcile with zero description writes, three items checked in the UI, plane-export, editor no-op-save check before any ownership switch'
+  - 'decision taken by the lead, the operator may overrule: an assignment changes through a trusted comment or the brief, never by editing the description (trusted-author edits need a confirmed Plane 1.5.1 behaviour first)'
   authorization: 'granted 2026-12-04: ADR-021 standing authorization; operator directive of 2026-12-05'
   workstream: Engineering Platform
 ---

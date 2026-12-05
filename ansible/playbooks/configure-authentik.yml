@@ -12,6 +12,7 @@
     headless_baseline_hostname: "{{ stage_a_hostname }}"
   roles:
     - doku.infra.headless_baseline
+    - internal_resolvers   # the internal DNS pair as the link's only resolvers (TASK-091)
     - authentik
   tasks:
     - name: Keep SSH key-only and without root login

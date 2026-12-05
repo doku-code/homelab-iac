@@ -8,6 +8,8 @@ import configparser
 import json
 import os
 import re
+import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -29,11 +31,34 @@ def make_var(name):
     return match.group(1).strip()
 
 
+# Download failures only (no network, as in the merge gate's steps unit); any other helm error fails the test.
+UNREACHABLE = re.compile(r"no such host|dial tcp|connection refused|i/o timeout|network is unreachable|failed to do request|"
+                         r"temporary failure in name resolution|TLS handshake timeout|could not find protocol handler", re.I)
+
+
+def internet_reachable():
+    """Whether this machine reaches the Internet at all. A download error where it does (a wrong repository name, say)
+    is a real failure, not a SKIPPED: only an environment without a way out (the merge gate's steps unit) skips."""
+    try:
+        socket.create_connection(("github.com", 443), timeout=5).close()
+        return True
+    except OSError:
+        return False
+
+
+class ChartsUnavailable(Exception):
+    """helm is not installed, or the pinned chart cannot be downloaded: the checks from the first rendering on are skipped."""
+
+
 def render(release, chart, repo_var, version_var, values):
     version = make_var(version_var)
     assert re.fullmatch(r"\d+\.\d+\.\d+", version), f"{chart} chart is pinned"
+    if not shutil.which("helm"):
+        raise ChartsUnavailable("helm is not installed")
     result = subprocess.run(["helm", "template", release, chart, "--repo", make_var(repo_var), "--version", version,
                              "--namespace", "monitoring", "-f", str(OBS / values)], capture_output=True, text=True)
+    if result.returncode != 0 and UNREACHABLE.search(result.stderr) and not internet_reachable():
+        raise ChartsUnavailable(f"the chart could not be downloaded: {result.stderr.strip()[-160:]}")
     assert result.returncode == 0, result.stderr
     return [d for d in yaml.safe_load_all(result.stdout) if d], result.stdout
 
@@ -133,35 +158,6 @@ def truenas(cluster, rules):
     assert (OBS / "dashboards/truenas.json").is_file()
 
 
-def backups(infra, rules):
-    """Proxmox Backup Server (TASK-066): its exporter scraped from this VM, and every backup alert asks only for what is kept."""
-    assert '{"__address__" = "192.168.0.15:10019", "instance" = "pbs"}' in infra and 'job_name        = "pbs"' in infra
-    keep = re.search(r'prometheus.relabel "pbs".*?regex\s*=\s*"([^"]+)"', infra, re.S).group(1)
-    backup_rules = {r["alert"]: r for r in rules if r["alert"].startswith("PBS")}
-    assert set(backup_rules) == {"PBSDown", "PBSDatastoreAbove80", "PBSDatastoreAbove90", "PBSBackupMissing",
-                                 "PBSWeeklyBackupMissing", "PBSJobFailed"}, sorted(backup_rules)
-    for rule in backup_rules.values():
-        for metric in re.findall(r"\bpbs_[a-z_]+", rule["expr"]):
-            assert re.fullmatch(keep, metric), f"{rule['alert']}: {metric} is dropped by the PBS allow-list"
-        assert 'job="pbs"' in rule["expr"], rule["alert"]
-    assert "> 0.8" in backup_rules["PBSDatastoreAbove80"]["expr"] and "> 0.9" in backup_rules["PBSDatastoreAbove90"]["expr"]
-    assert backup_rules["PBSDatastoreAbove90"]["labels"]["severity"] == "critical"
-    # The weekly k3s job is not late after a day; the restore test's namespace is never late.
-    weekly = {g["vmid"] for job in yaml.safe_load((ROOT / "services/pbs/backup-jobs.yaml").read_text())["jobs"]
-              if not job["schedule"][0].isdigit() for g in job["guests"]}
-    assert weekly == {310, 311, 312} and 'vm_id!~"31[0-2]"' in backup_rules["PBSBackupMissing"]["expr"]
-    assert 'namespace!~"(.*/)?restore-test"' in backup_rules["PBSBackupMissing"]["expr"]
-    restore_ns = yaml.safe_load((ROOT / "services/pbs/backup-jobs.yaml").read_text())["restore_test_storage"]["namespace"]
-    assert re.fullmatch("(.*/)?restore-test", restore_ns), restore_ns
-    # Failed vzdump runs: Loki's ruler on the journal the Proxmox hosts already ship; no host posts to Alertmanager.
-    log_rules = {r["alert"]: r for g in yaml.safe_load((ROOT / "services/observability/log-alerts.yml").read_text())["groups"] for r in g["rules"]}
-    failed = log_rules["ProxmoxBackupFailed"]["expr"]
-    assert '{job="journal"}' in failed and "count_over_time" in failed
-    pattern = re.search(r'\|~ "([^"]+)"', failed).group(1)
-    for line in ("ERROR: Backup of VM 100 failed - VM is locked (backup)", "ERROR: Backup job failed - storage 'pbs' is not online"):
-        assert re.search(pattern, line), line
-    for line in ("INFO: Backup of VM 100 finished", "INFO: Backup job finished successfully", "INFO: Backup job finished with errors"):
-        assert not re.search(pattern, line), line
 def garage(infra, rules):
     """Garage (TASK-068), outside k3s: scraped on its admin port from the observability VM, probed on /health, and the
     alerts ask only for what the keep-list lets through."""
@@ -190,7 +186,57 @@ def garage(infra, rules):
     assert {"name": "GARAGE_METRICS_TOKEN", "value": "${GARAGE_METRICS_TOKEN}"} in app, "the same token, set on Garage"
 
 
+def resolver_probe():
+    """TASK-091: every agent asks its own host's resolver for an internal name that also has a public address, and an
+    alert distinct from ServiceNotAnswering names the host when the answer is missing or not a LAN address."""
+    defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
+    assert defaults["alloy_agent_resolver_probe"] is True and defaults["alloy_agent_resolver_probe_name"] == "git.doku-lab.net"
+    rewrites = yaml.safe_load((ROOT / "ansible/vars/dns.yml").read_text())["adguard_rewrites"]
+    answer = next(r["answer"] for r in rewrites if r["domain"] == defaults["alloy_agent_resolver_probe_name"])
+    plain = render_agent("storage-01")
+    block = plain.split('prometheus.exporter.blackbox "resolver" {')[1].split("\n}\n")[0]
+    # Without facts (this render) the stub of systemd-resolved; with facts the first nameserver of /etc/resolv.conf.
+    assert 'address = "127.0.0.53:53"' in block and 'name    = "internal-name"' in block
+    assert 'address = "[fd00::53]:53"' in render_agent("storage-01", alloy_agent_resolver_address="fd00::53")
+    module = yaml.safe_load(re.search(r'config = "([^"\n]+)"', block).group(1))["modules"]["internal_name"]
+    assert module["prober"] == "dns" and module["dns"]["query_name"] == "git.doku-lab.net" and module["dns"]["query_type"] == "A"
+    (regex,) = module["dns"]["validate_answer_rrs"]["fail_if_none_matches_regexp"]
+    python_regex = regex.replace("[[:space:]]", r"\s")  # Go's POSIX class, as the exporter reads it
+    assert re.search(python_regex, f"git.doku-lab.net.\t60\tIN\tA\t{answer}"), "the LAN answer passes"
+    assert not re.search(python_regex, "git.doku-lab.net.\t300\tIN\tA\t104.21.80.1"), "a public answer fails"
+    relabel = plain.split('prometheus.relabel "resolver" {')[1].split("\n}\n")[0]
+    assert "forward_to = [prometheus.relabel.host.receiver]" in relabel, "the series carries the host's name as instance"
+    (keep,) = keep_regexes(relabel)
+    assert "_bucket" not in keep and all(re.fullmatch(keep, m) for m in ("probe_success", "probe_dns_query_succeeded", "probe_dns_answer_rrs"))
+    assert "blackbox" not in render_agent("storage-01", alloy_agent_resolver_probe=False)
+    infra = (OBS / "infrastructure.alloy").read_text()
+    assert '"resolver"' not in infra, "no component name shared with the observability VM's own collector"
+    rules = {r["alert"]: r for group in yaml.safe_load((OBS / "alerts.yml").read_text())["groups"] for r in group["rules"]}
+    alert, services = rules["InternalNamesNotResolving"], rules["ServiceNotAnswering"]
+    assert alert["expr"] == 'probe_success{job="integrations/blackbox/internal-name"} == 0' and alert["for"] == "5m"
+    assert "{{ $labels.instance }}" in alert["annotations"]["summary"] and "name-resolution-on-guests" in alert["annotations"]["summary"]
+    assert all(re.fullmatch(keep, m) for m in re.findall(r"\bprobe_[a-z_]+", alert["expr"]))
+    # Distinct series: the web probes carry instance="prometheus.exporter.blackbox.web", the resolver probe the host's name.
+    assert 'instance="prometheus.exporter.blackbox.web"' in services["expr"] and "internal-name" not in services["expr"]
+    assert (ROOT / "docs/guides/name-resolution-on-guests.md").is_file()
+    # Alertmanager keeps reaching Discord with both DNS guests down (ADR-026): its own list, public entry last, and a
+    # resolver timeout above Docker's 4 s per upstream times the two internal ones.
+    alertmanager = yaml.safe_load(render_vm("compose.yml.j2"))["services"]["alertmanager"]
+    assert alertmanager["dns"] == ["192.168.0.70", "192.168.0.71", "9.9.9.9"] and alertmanager["dns_opt"] == ["timeout:10"]
+    others = yaml.safe_load(render_vm("compose.yml.j2"))["services"]
+    assert [name for name, service in others.items() if "dns" in service] == ["alertmanager"], "nothing else gets a public resolver"
+
+
 def main():
+    resolver_probe()
+    try:
+        charts_and_collectors()
+    except ChartsUnavailable as reason:
+        print(f"SKIPPED: the chart renderings and the checks after the first one ({reason}); run tests/observability.py where helm and the chart downloads are")
+        print("PASS: the resolver probe and its alert (TASK-091), the observability VM's releases, rules and Alertmanager")
+
+
+def charts_and_collectors():
     # On the VM (ADR-020): the releases are pinned, the five services are one Compose project, nothing scrapes.
     vm_defaults = yaml.safe_load((VM_ROLE / "defaults/main.yml").read_text())
     assert set(vm_defaults["observability_images"]) == {"victoria-metrics", "vmalert", "alertmanager", "loki", "grafana"}
@@ -304,7 +350,6 @@ def main():
     truenas(cluster, rules)
     pfsense(infra)
     ci_runners(infra)
-    backups(infra, rules)
     garage(infra, rules)
     assert set(re.findall(r'scrape_interval\s*=\s*"(\w+)"', cluster)) == {"60s"}
     assert set(re.findall(r'scrape_interval\s*=\s*"(\w+)"', infra)) == {"60s", "15s"}, "the switch is read more often: its byte counters are 32-bit"
@@ -373,7 +418,8 @@ def main():
     plain, member = render_agent("storage-01"), render_agent("pg-01")
     assert "prometheus.exporter.postgres" not in plain and "patroni" not in plain
     assert 'replacement  = "storage-01"' in plain and "https://metrics.doku-lab.net/api/v1/write" in plain and "insecure_skip_verify = false" in plain
-    assert "https://logs.doku-lab.net/loki/api/v1/push" in plain and "exporter.snmp" not in plain and "blackbox" not in plain
+    assert "https://logs.doku-lab.net/loki/api/v1/push" in plain and "exporter.snmp" not in plain
+    assert [m for m in re.findall(r'prometheus.exporter.blackbox "(\w+)"', plain)] == ["resolver"], "only the host's resolver probe"
     # Extra labels (a disposable VM of TASK-058): added after cluster on both write paths; without them the
     # configuration is the one every host had before the variable existed.
     assert defaults["alloy_agent_external_labels"] == {}
@@ -390,7 +436,7 @@ def main():
     assert "host=/var/run/postgresql&user=alloy" in member and '"__address__" = "192.168.0.61:8008"' in member
     dsn = re.search(r'data_source_names = \["([^"]+)"\]', member).group(1)
     assert dsn.startswith("postgresql:///postgres?") and "password" not in dsn and "@" not in dsn, "local socket, no password"
-    postgres_keep = keep_regexes(member)
+    postgres_keep = keep_regexes(member.split('prometheus.relabel "postgres"')[1].split("\n}\n")[0])
     assert len(postgres_keep) == 1 and postgres_keep[0] == "|".join(defaults["alloy_agent_postgresql_metrics"])
 
     # Every metric a dashboard panel or an alert asks for is one we collect.

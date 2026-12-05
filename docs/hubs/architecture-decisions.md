@@ -47,6 +47,7 @@ replaces it, it is not rewritten. New one: `.venv/bin/harness new decision "<tit
 | ADR-023 | [Data services: PostgreSQL first on the shared cluster, Garage for S3, centralized caches and brokers, explicit exceptions](../decisions/ADR-023-data-services-postgresql-first-on-the-shared-cluster-garage.md) | accepted | 2026-12-04 |  |
 | ADR-024 | [Backups go to Proxmox Backup Server on TrueNAS, encrypted by the clients from the first backup; the cluster side is a declared file applied as a controlled operation](../decisions/ADR-024-backups-go-to-proxmox-backup-server-on-truenas-without-clien.md) | accepted | 2026-12-04 |  |
 | ADR-025 | [CI execution architecture: one validation label on a general-purpose runner pool, trusted publication and deployment apart](../decisions/ADR-025-ci-execution-architecture-one-validation-label-on-a-general.md) | proposed | 2026-12-05 |  |
+| ADR-026 | [Guests route internal names to the internal DNS servers only; the VMs outside k3s list the internal pair alone](../decisions/ADR-026-guests-route-internal-names-to-the-internal-dns-servers-only.md) | proposed | 2026-12-05 |  |
 <!-- map:decisions:end -->
 
 Which decision governs which concern: [architecture map](architecture-map.md), "Responsibilities".

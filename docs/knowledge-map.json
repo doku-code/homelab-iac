@@ -2217,6 +2217,10 @@
           "field": "related"
         },
         {
+          "from": "ADR-026",
+          "field": "related"
+        },
+        {
           "from": "ARCH-data-services",
           "field": "related"
         },
@@ -2234,6 +2238,10 @@
         },
         {
           "from": "GUIDE-garage",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-name-resolution-on-guests",
           "field": "related"
         },
         {
@@ -2891,6 +2899,72 @@
         {
           "from": "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
           "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "ADR-026",
+      "title": "Guests route internal names to the internal DNS servers only; the VMs outside k3s list the internal pair alone",
+      "summary": "Proposed: the VMs outside k3s list the internal DNS pair alone on their link (networkd drop-in); Alertmanager keeps a public entry last. Both DNS guests down: they resolve nothing.",
+      "importance": 4,
+      "lifecycle": "active",
+      "topics": [
+        "dns",
+        "systemd-resolved",
+        "resolver",
+        "guests"
+      ],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "decision",
+      "status": "proposed",
+      "path": "docs/decisions/ADR-026-guests-route-internal-names-to-the-internal-dns-servers-only.md",
+      "tags": [
+        "decision",
+        "dns",
+        "reliability",
+        "observability"
+      ],
+      "component": "platform",
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "ADR-026: the VMs outside k3s list the internal DNS pair alone",
+        "Context",
+        "Options",
+        "Decision",
+        "Consequences"
+      ],
+      "relations": {
+        "related": [
+          "ADR-020",
+          "REF-systemd-resolved-257-server-switching-and-routing-domains",
+          "GUIDE-name-resolution-on-guests"
+        ],
+        "related_tasks": [
+          "TASK-091"
+        ],
+        "related_milestones": [
+          "M015"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-name-resolution-on-guests",
+          "field": "related"
+        },
+        {
+          "from": "REF-systemd-resolved-257-server-switching-and-routing-domains",
+          "field": "related"
+        },
+        {
+          "from": "TASK-091",
+          "field": "related_decisions"
         }
       ]
     },
@@ -5334,6 +5408,84 @@
       ]
     },
     {
+      "id": "GUIDE-name-resolution-on-guests",
+      "title": "Name resolution on guests",
+      "summary": "Which resolver list each guest gets, why systemd-resolved stuck on a public resolver, the internal pair as the VMs' only resolvers, the alert, the runbook and the live checklist.",
+      "importance": 4,
+      "lifecycle": "active",
+      "topics": [
+        "dns",
+        "systemd-resolved",
+        "systemd-networkd",
+        "resolver",
+        "probes"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "ansible/roles/internal_resolvers",
+        "ansible/playbooks/configure-resolver.yml",
+        "ansible/roles/alloy_agent",
+        "ansible/roles/observability",
+        "services/observability/alerts.yml"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/name-resolution-on-guests.md",
+      "tags": [
+        "guide",
+        "dns",
+        "observability",
+        "reliability"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Name resolution on guests",
+        "Findings",
+        "Which guest gets which list, and from where",
+        "How systemd-resolved chooses, and when it switches",
+        "Why the first design (a global route-only domain) does not work",
+        "Why resolved left a server that was answering",
+        "What changes (ADR-026, option (a))",
+        "The VMs' link lists the internal pair alone",
+        "What containers get, and alert delivery",
+        "What a guest loses when the internal pair is unreachable",
+        "Telling \"this guest cannot resolve\" from \"the services are down\"",
+        "Live checklist (lead)"
+      ],
+      "relations": {
+        "related": [
+          "ADR-026",
+          "ADR-020",
+          "REF-systemd-resolved-257-server-switching-and-routing-domains",
+          "TASK-091"
+        ],
+        "source_paths": [
+          "ansible/roles/internal_resolvers",
+          "ansible/playbooks/configure-resolver.yml",
+          "ansible/roles/alloy_agent",
+          "ansible/roles/observability",
+          "services/observability/alerts.yml"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ADR-026",
+          "field": "related"
+        },
+        {
+          "from": "REF-systemd-resolved-257-server-switching-and-routing-domains",
+          "field": "related"
+        }
+      ]
+    },
+    {
       "id": "GUIDE-plane",
       "title": "Plane Community Edition on k3s: deployment, sign-in, backups and operation",
       "summary": "Plane CE in k3s: deployment, sign-in, backups, and the program in Plane: projects, states, ownership, reconciliation, events, the worker broker, messages, promotion, recovery.",
@@ -5666,34 +5818,83 @@
         "Service integration",
         "Runbook",
         "Deployment checklist (the lead, in order)",
-        "0. Capacity, read-only (record the numbers in TASK-066; see \"Datastore estimate\").",
-        "prints: a table per node (guests, allocated GiB from each guest's disks, used GiB known, use unknown counted at its",
+        "0. Capacity, read-only (record the numbers in TASK-066; see \"Datastore estimate\"). The endpoint defaults to",
+        "pve-management's (MGMT_ENDPOINT); /pve-management holds only the token. Keep the --json result in .local/.",
+        "prints: a table per node, one line per job (\"pbs-recovery-daily (daily, keep-last 3, keep-daily 7, …): 17 guests,",
+        "N GiB used; up to 14 snapshots, the oldest 61 days; stored … at 1%/day, …\"), then (guests, allocated GiB from each guest's disks, used GiB known, use unknown counted at its",
         "allocation), \"first backup: L to H GiB … of a 500 GiB datastore (N% at most)\", one \"with retention, R%/day changed\"",
         "line per rate, then \"assumptions:\" (retention, factors per job, garbage collection, disks left out) and any guest",
         "not declared. The verdict (\"fits under the 80% alert\" / \"fits, above the 80% alert\" / \"does NOT fit\") appears only",
         "when every guest's use and disks are known; otherwise \"no verdict: the use or the disks of some guests are",
         "unknown\", one \"VM N: use unknown, <reason>\" line each (not running, no agent answer, no file system on scsi1,",
-        "the file systems on scsi1 cover 40 of 100 GiB, virtio1 has no serial, no discard=on on scsi0). Without discard=on on the data disks there is no verdict: decide on the bounds. Above 400 GiB at 2%/day: the adjustments of \"Datastore estimate\" first.",
-        "1. Secrets: root password and SSH key (/pbs), the Authentik client (/authentik), then the blueprint.",
+        "the file systems on scsi1 cover 40 of 100 GiB, virtio1 has no serial, no discard=on on scsi0). Without discard=on on the data disks there is no verdict: decide on the bounds. Above 400 GiB at 2%/day: the options of \"Datastore estimate\" (what-if with PBS_CAPACITY_JSON and --prune).",
+        "1. Secrets: root password and SSH key (/pbs), the VM display's password (/truenas), the Authentik client",
+        "(/authentik), then the blueprint.",
         "prints: what ensure-secrets created or kept for PBS_ROOT_PASSWORD, then \"/pbs: SSH key pair created\" (or",
         "\"…exists, kept\"); \"/pbs could not be read (exit N): nothing created\" means the store failed: fix that first.",
+        "prints: \"/truenas: generated TRUENAS_VM_DISPLAY_PASSWORD_PBS; 0 already present\" (or \"… present, nothing",
+        "generated\"): the VM display's password (step 3), names only",
         "2. The prepared ISO, in .local/pbs/ (official ISO checked against its SHA-256, answer file 0600, assistant in a",
         "pinned container), then onto the media dataset as the VM's CD-ROM.",
         "prints: \".local/pbs/pbs-installer.iso: sha256 <hex>\" and \"next: copy it to the NAS as /mnt/backup-pool/media/…\"",
+        "The copy goes through a Proxmox node's mount of the media dataset (no SSH to TrueNAS); same checksum on both sides.",
+        "First remove our own installer file of an earlier installation, if there is one: scp over an existing file keeps",
+        "that file's mode, and step 4 leaves this name at 0644 (\"File mode\"). Only this installer file is removed.",
+        "prints: the same hex twice (the node's line and the workstation's) and \"600 0\". Anything but \"600 0\" is a stop:",
+        "remove the file on the node (the rm -f above), repeat step 2, and never start the VM while it reads otherwise.",
         "3. The VM without its datastore disk: plan, apply, start. The installer runs unattended (~10 min; watch it on the",
         "VM's display: TrueNAS → Virtualization → pbs → Display) and powers the VM off when done.",
-        "prints: \"pbs: to create (2 vCPU, 4096 MiB)\", four devices \"to attach (order 1000…1004)\", the datastore disk",
-        "\"attached after the installation (run again with --installed)\". \"exists … and is not managed here\" means another",
-        "VM has the name: check it, then rename it in TrueNAS or add TRUENAS_VMS_ADOPT=yes to plan and apply.",
-        "prints: the plan, \"pbs: created (id N)\", \"pbs: attached …\" for each device; exit 0",
+        "prints (the script's exit 2, changes to apply: the target succeeds), for a NAS without the VM: \"pbs: to create (2 vCPU, 4096 MiB)\", \"device DISK /dev/zvol/apps-pool/vms/pbs-os:",
+        "to attach (order 1000)\", the CD-ROM (1001), the NIC (1002), \"device DISPLAY: to attach (order 1004); password: set",
+        "from the environment\", and the datastore disk \"attached after the installation (run again with --installed)\".",
+        "For the VM the first live run left (id 2, STOPPED, its disk with serial 'LvZQ5aZp', no display):",
+        "pbs: exists (id 2, STOPPED)",
+        "device DISK /dev/zvol/apps-pool/vms/pbs-os (id 6): serial to set ('LvZQ5aZp' -> 'PBS-OS')",
+        "device DISK /dev/zvol/backup-pool/pbs-datastore: attached after the installation (run again with --installed)",
+        "device DISPLAY: to attach (order 1004); password: set from the environment",
+        "\"manual: … TRUENAS_VM_DISPLAY_PASSWORD_PBS is not set\" means make truenas-vms-secrets has not run.",
+        "\"exists … and is not managed here\" means another VM has the name: check it, then rename it in TrueNAS or add",
+        "TRUENAS_VMS_ADOPT=yes to plan and apply.",
+        "prints the plan, then, on a NAS where libvirt has never run (it starts on first use):",
+        "pbs: vm.create, try 1 of 4: libvirt is not running yet (TrueNAS starts it on first use); reading vm.query again in 30 s",
+        "pbs: vm.create, try 2 of 4: no answer within 300 s (the VM may exist all the same); reading vm.query again in 30 s",
+        "pbs: found (id N): created by an earlier vm.create that gave no answer",
+        "pbs: created (id N, ERROR)",
+        "pbs: libvirt not ready yet: run the plan again (if it still says so after ten minutes, look at the VM in",
+        "the TrueNAS interface: Virtualization → pbs) (its devices are attached then)",
+        "(exit 3, make: \"Error 3\": the run stops there; either try may also just succeed). A few minutes later the plan shows",
+        "\"pbs: exists (id N, STOPPED)\" and the devices to attach; apply again: \"pbs: attached DISK …\", \"… CDROM …\",",
+        "\"… NIC …\", \"… DISPLAY\", and \"pbs: set the serial of DISK /dev/zvol/apps-pool/vms/pbs-os to 'PBS-OS'\" when TrueNAS",
+        "stored another serial (as it did live); exit 0. For the VM of the first run: \"pbs: set the serial of DISK",
+        "/dev/zvol/apps-pool/vms/pbs-os to 'PBS-OS'\", \"pbs: attached DISPLAY\"; exit 0. \"TrueNAS did not keep serial …\"",
+        "(exit 1): set it in the TrueNAS interface as the line says. Live check: the plan right after the display is",
+        "attached shows neither `differs from the store` nor `not comparable` for the display's password; record in",
+        "TASK-066 what it showed (no line: compared and equal; \"not comparable\": vm.query does not return it).",
+        "The start below refuses, printing the plan, while",
+        "the plan shows \"serial to set\" (the answer file installs only on the disk with serial PBS-OS), anything else to",
+        "create or update, a manual line or a VM not ready, and while a DISK or RAW device not in the file is attached",
+        "(\"a disk not in the file is attached (… (order N))\": the installer could take it; detach it in TrueNAS).",
+        "prints: \"pbs: exists (id N, STOPPED)\" and only the datastore disk \"attached after the installation …\"; exit 0",
         "prints: \"pbs: started (console: the VM's display in the TrueNAS interface)\". Wait until TrueNAS shows it stopped.",
+        "\"pbs: not started: … pbs-installer.iso … Permission denied\" (or similar): the root-only ISO (\"File mode\"). Never",
+        "0644 for this file: read the VM process's user from that error or from TrueNAS, then",
+        "ssh root@192.168.0.10 'chown <uid>:<gid> /mnt/pve/media/template/iso/pbs-installer.iso; chmod 0400 /mnt/pve/media/template/iso/pbs-installer.iso'",
+        "start again, and record it in TASK-066.",
         "4. Installed and powered off: the official ISO replaces the prepared one under the same name before anything starts",
         "the VM again (the CD-ROM must point at an existing file; the hash and key leave the shared dataset), and the",
         "local prepared ISO and answer file go.",
+        "Through the node again; the official ISO holds nothing private and is opened at every start: 0644.",
         "prints: 2fb299deac3929253712c9c3dfc9237edbe70af83c8848467616b771a1d5453e (the official ISO, services/pbs/pbs.yaml)",
         "5. Attach the datastore disk to the stopped VM, start it again.",
         "prints: \"pbs: exists (id N, STOPPED)\" and \"device DISK /dev/zvol/backup-pool/pbs-datastore: to attach (order 1003)\"",
+        "(exit 2, changes to apply: the target succeeds)",
+        "prints: \"pbs: attached DISK /dev/zvol/backup-pool/pbs-datastore\", and, when TrueNAS stored a serial of its own",
+        "for it (as it did for pbs-os), \"pbs: set the serial of DISK /dev/zvol/backup-pool/pbs-datastore to",
+        "'PBS-DATASTORE'\" (configure-pbs.yml formats the datastore disk only by that serial); exit 0",
         "6. Pin the host key: compare with the fingerprints the first boot wrote on the VM's login screen (its display).",
+        "First, a live check (not verifiable offline): the display opens with the stored password (32 hexadecimal",
+        "characters; SPICE refuses a ticket over 60, which the API does not check). If it rejects the stored value, the",
+        "installer's result and the fingerprints are not trusted: stop and record what the display said in TASK-066.",
         "prints: the ED25519 fingerprint, asks \"Type yes to pin it\", then \"pinned\"",
         "7. Record the installed version (evidence), then configure: check mode first, then for real; then the configuration",
         "archive for the bundle's companion.",
@@ -5715,13 +5916,16 @@
         "be what was lost), and not on TrueNAS. Without that identity the companion and the bundle are unreadable.",
         "9. Observability: the Loki ruler and its log alert, the PBS scrape and rules (review the diff first). No new port.",
         "prints: loki.yml with the ruler block, \"Copy the log alerts\" changed, nothing in firewall.nft",
-        "10. The cluster, first pass: the storages (encrypted from the start); the jobs are held.",
+        "10. The cluster, first pass: the storages (encrypted from the start); the jobs are held. Only after step 7 (role pbs):",
+        "the namespaces, doku-lab/k3s included, exist on PBS before a storage points at them.",
         "prints today: \"the API token lacks Datastore.Audit on /storage/pbs; Datastore.Audit on /storage/pbs-restore-test;",
-        "Sys.Audit on / …\" (exit 1) until the operator grants those read-only rights; then the same lines as below.",
+        "Datastore.Audit on /storage/pbs-k3s; Sys.Audit on / …\" (exit 1) until the operator grants those read-only rights; then the same lines as below.",
         "prints: \"storage pbs: to create on 192.168.0.15 (main, namespace doku-lab), to encrypt with <fingerprint>, master",
-        "public key to write\", the same for pbs-restore-test (namespace doku-lab/restore-test), and three",
+        "public key to write\", the same for pbs-restore-test (namespace doku-lab/restore-test) and pbs-k3s (namespace",
+        "doku-lab/k3s), and three",
         "\"job …: to create (…): held until the key's recovery is verified (no record of the key's recovery)\"",
-        "prints: the plan, \"storage-create pbs: done\", \"storage-create pbs-restore-test: done\", then \"3 job change(s) held",
+        "prints: the plan, \"storage-create pbs: done\", \"storage-create pbs-restore-test: done\", \"storage-create pbs-k3s:",
+        "done\", then \"3 job change(s) held",
         "until the key's recovery is verified: …\"; exit 0",
         "Not verified live: pvesm reads a bare `--password` from standard input when that is not a terminal (PVE::PTY",
         "read_password); the command pipes it there. If pvesm prompted instead, the add fails and writes nothing: check",
@@ -5733,21 +5937,30 @@
         ".local/secret-store for scripts/secrets.py, and the key check takes the store from it the same way.",
         "prints one JSON result: checks backup, verify, key_recovered, restore, boot, marker \"ok\", cleanup and",
         "drill_storage \"removed\", \"restore test passed with the key recovered by the master key\", exit 0",
-        "prints: the snapshot, the fingerprints (recovered, pbs-restore-test, pbs, phase: all equal), \"key_data_equal\": true,",
+        "prints: the snapshot, the fingerprints (recovered, pbs, pbs-restore-test, pbs-k3s, phase: all equal), \"key_data_equal\": true,",
         "\"master_key\": \"companion\", then \"phase copy of the encryption key verified with the companion master key; recorded in …\"",
         "a refusal \"the active store is …\" means .local/secret-store (or SECRET_STORE) is not phase",
         "then select the recovery bundle as the store (.local/secret-store = recovery, the handoff's procedure):",
         "prints: the same with \"bundle\"; select phase again as the store afterwards",
-        "prints: \"forget vm/901/<time> as doku-lab@pbs!pve: refused by PBS (… 403 …); the client cannot remove backups\"",
-        "\"PBS REMOVED …\" (exit 1) means the token's rights are too broad: stop, fix the role, nothing else proceeds",
+        "prints: \"forget vm/901/<time> as doku-lab@pbs!pve: refused by PBS (… 403 …); the client cannot remove backups\",",
+        "then \"forget in namespace doku-lab (pbs) …: refused by PBS (403) …\" and the same for doku-lab/k3s (pbs-k3s)",
+        "\"PBS REMOVED …\", \"PBS ACCEPTED the forget …\" or \"PBS did not refuse the forget for permissions\" (exit 1) means",
+        "the token's rights are too broad: stop, fix the role, nothing else proceeds. \"… points elsewhere …: not the",
+        "declared storage; nothing was asked\" means a storage differs from backup-jobs.yaml: make pbs-proxmox-plan says how.",
+        "Record the exact refusal text in TASK-066: the probes rely on PBS 4.2's delete_snapshot checking the privileges",
+        "before it looks the snapshot up (read in the source, not yet seen live); an answer other than the permission",
+        "refusal for a probe is not a pass. The 403 says only that the client cannot remove: that it can write into",
+        "doku-lab/k3s is shown by step 15.",
         "the token doku-lab@pbs!pve: one entry, path /datastore/main/doku-lab, DatastoreBackup, propagate 1; nothing on a",
-        "child namespace (the forget check proves the restore-test namespace only)",
+        "child namespace (doku-lab/restore-test and doku-lab/k3s are covered by the propagation only)",
         "prints: \"storage …: no change\", \"paper copy of the master key: NOT verified yet; job changes are held 7 days after",
         "the first job (…)\" and three \"job …: to create (…)\"",
         "(no longer held). Still held? The line says why: no record for the storages' key, the storages hold different",
         "keys, copies not verified, or master-private.pem still in .local/pbs/keys.",
         "prints: \"job-create pbs-recovery-daily: done\" … ; then pbs-proxmox-plan prints \"no change\" for every line and",
-        "\"job changes are held from <date>\": record that date (jobs_created_at) in TASK-066",
+        "\"job changes are held from <date>\": record that date (jobs_created_at) in TASK-066. The k3s servers' first",
+        "backup is the next Sunday 02:30: PBSWeeklyBackupSeriesMissing fires if that is more than 8 days after step 9",
+        "(the rules are loaded there), which is correct (no k3s backup for 8 days), not a label problem (step 15).",
         "11b. Within the first week, the paper path (guide, \"Key custody\"): the PEM rebuilt from the printout on another",
         "machine, on a USB stick; the record gets master_key_checks.paper and the plan stops printing \"NOT verified\".",
         "Not done 7 days after the first job: \"HOLD: …\", job changes held, plan and apply exit 3 (PBS_PAPER_GATE=yes: from",
@@ -5765,7 +5978,16 @@
         "prints: \"storage\": \"pbs\", the snapshot of VM 309, the same fingerprints, \"key_data_equal\": true",
         "14. NetBox: in services/netbox/inventory.yaml set the VM pbs to status active, address_status active and a new",
         "description; run `.venv/bin/python scripts/netbox-sync.py doku-config`, update the two lines of tests/netbox.py",
-        "that expect \"offline\"/\"reserved\"; then plan and apply."
+        "that expect \"offline\"/\"reserved\"; then plan and apply.",
+        "15. After the first Sunday (02:30): the weekly job's backups are in doku-lab/k3s, and the exporter labels them so.",
+        "the first lists vm/310, vm/311 and vm/312 from that night; the second prints \"none in doku-lab\" (the k3s images are",
+        "not under the daily retention). Then in Grafana (Explore, VictoriaMetrics):",
+        "pbs_snapshot_vm_last_timestamp{job=\"pbs\",vm_id=~\"31[012]\"}",
+        "three series with namespace=\"doku-lab/k3s\" exactly. Another label (only \"k3s\", or none) means the daily",
+        "rule PBSBackupMissing takes them (it fires 36 h after each Sunday) and PBSWeeklyBackupSeriesMissing fires after",
+        "8 days: correct services/observability/alerts.yml and tests/pbs.py to the label seen, and record it in TASK-066.",
+        "PBSWeeklyBackupSeriesMissing firing while these three series exist with namespace=\"doku-lab/k3s\" is not a label",
+        "problem: more than 8 days passed between step 9 and the first Sunday backup (step 11), and it clears by itself."
       ],
       "relations": {
         "related": [
@@ -7869,6 +8091,14 @@
           "field": "related_milestones"
         },
         {
+          "from": "ADR-026",
+          "field": "related_milestones"
+        },
+        {
+          "from": "REF-systemd-resolved-257-server-switching-and-routing-domains",
+          "field": "related_milestones"
+        },
+        {
           "from": "TASK-042",
           "field": "milestone"
         },
@@ -9173,6 +9403,71 @@
       "backrefs": [
         {
           "from": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "REF-systemd-resolved-257-server-switching-and-routing-domains",
+      "title": "systemd-resolved 257 - server switching and routing domains",
+      "summary": "How systemd-resolved 257 (Debian 13) picks and switches DNS servers and routes a name to scopes: from the v257.13 man pages and source.",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "cli-reference",
+      "status": "current",
+      "path": "docs/reference/external/systemd-resolved-257-server-switching-and-routing-domains.md",
+      "tags": [
+        "reference",
+        "external",
+        "cli",
+        "dns"
+      ],
+      "component": null,
+      "technology": "systemd-resolved",
+      "priority": null,
+      "milestone": null,
+      "source": "https://github.com/systemd/systemd/tree/v257.13/src/resolve and man/resolved.conf.xml, man/systemd-resolved.service.xml, man/systemd.network.xml at the same tag",
+      "version": "257.13 (Debian 13 package 257.13-1~deb13u1)",
+      "headings": [
+        "systemd-resolved 257 - server switching and routing domains",
+        "Purpose",
+        "Server selection and switching",
+        "Routing a name to scopes",
+        "systemd-networkd: the link's list",
+        "Docker 26.1.5 embedded resolver (containers on these VMs)",
+        "Commands",
+        "Usage example",
+        "Known limitations",
+        "Verification"
+      ],
+      "relations": {
+        "related": [
+          "ADR-026",
+          "GUIDE-name-resolution-on-guests"
+        ],
+        "related_tasks": [
+          "TASK-091"
+        ],
+        "related_milestones": [
+          "M015"
+        ],
+        "related_implementations": [
+          "ansible/roles/internal_resolvers",
+          "ansible/roles/observability"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ADR-026",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-name-resolution-on-guests",
           "field": "related"
         }
       ]
@@ -14390,7 +14685,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha.md",
       "tags": [
         "program"
@@ -15636,7 +15931,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-091-guests-keep-resolving-internal-names-no-public-resolver-besi.md",
       "tags": [
         "dns",
@@ -15664,11 +15959,32 @@
           "ADR-020",
           "TASK-088"
         ],
+        "related_decisions": [
+          "ADR-026"
+        ],
+        "related_tests": [
+          "tests/resolver.py",
+          "tests/observability.py",
+          "tests/disposable-vm.py"
+        ],
         "milestone": [
           "M015"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "ADR-026",
+          "field": "related_tasks"
+        },
+        {
+          "from": "GUIDE-name-resolution-on-guests",
+          "field": "related"
+        },
+        {
+          "from": "REF-systemd-resolved-257-server-switching-and-routing-domains",
+          "field": "related_tasks"
+        }
+      ]
     }
   ],
   "by_type": {
@@ -15688,7 +16004,8 @@
     ],
     "cli-reference": [
       "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
-      "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba"
+      "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
+      "REF-systemd-resolved-257-server-switching-and-routing-domains"
     ],
     "decision": [
       "ADR-001",
@@ -15715,7 +16032,8 @@
       "ADR-022",
       "ADR-023",
       "ADR-024",
-      "ADR-025"
+      "ADR-025",
+      "ADR-026"
     ],
     "guide": [
       "GUIDE-adding-a-service",
@@ -15740,6 +16058,7 @@
       "GUIDE-map-operations",
       "GUIDE-map-services",
       "GUIDE-media-stack",
+      "GUIDE-name-resolution-on-guests",
       "GUIDE-plane",
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
@@ -16018,7 +16337,8 @@
     ],
     "cli": [
       "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
-      "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba"
+      "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
+      "REF-systemd-resolved-257-server-switching-and-routing-domains"
     ],
     "cluster": [
       "ADR-010",
@@ -16069,7 +16389,8 @@
       "ADR-021",
       "ADR-023",
       "ADR-024",
-      "ADR-025"
+      "ADR-025",
+      "ADR-026"
     ],
     "decisions": [
       "GUIDE-map-decisions"
@@ -16093,7 +16414,10 @@
       "GUIDE-disposable-vm"
     ],
     "dns": [
+      "ADR-026",
       "GUIDE-map-network",
+      "GUIDE-name-resolution-on-guests",
+      "REF-systemd-resolved-257-server-switching-and-routing-domains",
       "TASK-022",
       "TASK-042",
       "TASK-091"
@@ -16136,6 +16460,7 @@
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
       "REF-plane-external-s3-garage",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
+      "REF-systemd-resolved-257-server-switching-and-routing-domains",
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
       "REF-wiki-js-3-5-git-storage-navigation-and-metrics",
       "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet"
@@ -16187,6 +16512,7 @@
       "GUIDE-handoff",
       "GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest",
       "GUIDE-media-stack",
+      "GUIDE-name-resolution-on-guests",
       "GUIDE-plane",
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
@@ -16396,6 +16722,8 @@
       "ADR-012"
     ],
     "observability": [
+      "ADR-026",
+      "GUIDE-name-resolution-on-guests",
       "TASK-020",
       "TASK-031",
       "TASK-034",
@@ -16607,11 +16935,14 @@
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
       "REF-plane-external-s3-garage",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
+      "REF-systemd-resolved-257-server-switching-and-routing-domains",
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
       "REF-wiki-js-3-5-git-storage-navigation-and-metrics",
       "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet"
     ],
     "reliability": [
+      "ADR-026",
+      "GUIDE-name-resolution-on-guests",
       "TASK-091"
     ],
     "renovate": [

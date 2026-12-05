@@ -1218,9 +1218,21 @@ def test_projects_and_members():
     assert members[("HOMEL", "operator")] == "manual", "Plane refuses (not a project admin there): the lead adds it"
     assert "SYNCTEST" not in {m["project"] for m in report["members"]}, "a project that is not configured is not touched"
     assert "1 member(s)" not in result.stderr and "member(s) to add by hand" in result.stderr
+    assert all(plane["projects"][p]["module_view"] and plane["projects"][p]["issue_views_view"]
+               for p in ("IAC", "SSDK", "NSDK", "PSDK", "TOFU", "ANSB", "RENO")), "created with modules and views on"
+    assert not report["failed"], report["failed"]
     result, report = w.sync("--apply")
     assert all(s["status"] == "unchanged" for s in report["projects"].values()), report["projects"]
+    assert not any("features" in s for s in report["projects"].values()), "nothing to enable"
     assert [m for m in report["members"] if m["status"] == "added"] == [], "idempotent"
+    # A project of ours on which Plane reports modules off (created by an earlier version, or switched off by hand):
+    # a dry run says so and writes nothing, an apply switches it on; a feature is never switched off.
+    w.edit(lambda s: s["projects"]["RENO"].update(module_view=False))
+    result, report = w.sync()
+    assert report["projects"]["RENO"]["features"] == "would enable module_view" and w.plane()["projects"]["RENO"]["module_view"] is False
+    result, report = w.sync("--apply")
+    assert report["projects"]["RENO"] == {"status": "unchanged", "id": report["projects"]["RENO"]["id"], "name": "renovate config",
+                                          "features": "enabled module_view"} and w.plane()["projects"]["RENO"]["module_view"] is True
     w.keep = directory
 
 

@@ -219,6 +219,10 @@ jobs:
       - name: Validate the NAS's storage objects as code and their gated apply offline
         run: make truenas-storage-check
 
+      # Offline only: a fake TrueNAS API behaving as 25.10.7 was seen to, no call to the NAS, no listener.
+      - name: Validate the NAS's virtual machines as files, their refusals and gated apply offline
+        run: make truenas-vms-check
+
       # Offline only: the design tokens, their generated copies and the theme adapters.
       - name: Validate the shared design tokens and the theme adapters
         run: make theme-check
@@ -234,6 +238,10 @@ jobs:
       # Offline only: mocked provider and playbook syntax; the role's templates are checked on the workstation with the charts.
       - name: Validate OpenTofu root terraform/stacks/observability and its playbook offline
         run: make observability-vm-check
+
+      # Offline only: fakes for pvesm, pvesh, ssh and proxmox-backup-client; no helm, no harness, no listener.
+      - name: Test Proxmox Backup Server's role, declaration, scripts, retention, capacity model and backup alerts offline
+        run: .venv/bin/python tests/pbs.py
 
       # Offline only: mocked provider, rendered templates, blueprints; synthetic values
       - name: Validate OpenTofu root terraform/stacks/authentik, the single sign-on role, blueprints, client wiring and Make guards offline
@@ -277,6 +285,14 @@ jobs:
 
       - name: Test the disposable-VM orchestrator, its plan guard and Make guards offline
         run: .venv/bin/python tests/disposable-vm.py
+
+      # TASK-091: the resolver routing role, its guards and playbooks; the per-host resolver probe and its alert. The
+      # chart part of tests/observability.py prints SKIPPED where helm or the chart download is unavailable.
+      - name: Test the guests' internal-name routing and the resolver probe offline
+        run: |
+          set -euo pipefail
+          .venv/bin/python tests/resolver.py
+          .venv/bin/python tests/observability.py
 
       - name: Test Recovery Kit verifier with synthetic fixtures
         run: make recovery-check
