@@ -120,9 +120,12 @@ never removed; `PBS_ANSIBLE_ARGS=--check` lists the actions without changing any
 
 ## The cluster side
 
-`services/pbs/backup-jobs.yaml` declares what the cluster has: storage `pbs` (all nodes) and `pbs-restore-test`
-(namespace `doku-lab/restore-test`, pve-lab only), both `keep-all=1` (retention is the server's), encrypted, and the three
-jobs. `scripts/pbs-proxmox.py` compares the cluster with it and reconciles (ADR-024 item 2):
+`services/pbs/backup-jobs.yaml` declares what the cluster has: storage `pbs` (namespace `doku-lab`, all nodes),
+`pbs-restore-test` (namespace `doku-lab/restore-test`, pve-lab only) and `pbs-k3s` (namespace `doku-lab/k3s`, all
+nodes; under `storages`), all `keep-all=1` (retention is the server's prune job per namespace), encrypted with the same
+key, with the same identity, and the three jobs (`pbs-k3s-weekly` writes to `pbs-k3s`, the others to `pbs`). A storage
+of `storages` must be below the client's namespace, and the role's `pbs_namespace_prune` must name the same namespace
+(`tests/pbs.py`). `scripts/pbs-proxmox.py` compares the cluster with it and reconciles (ADR-024 item 2):
 
 | Command | Identity | What runs | Writes |
 |---|---|---|---|
@@ -136,11 +139,11 @@ runs anything else as root on the cluster.
 
 **What the read-only plan needs** (read in the PVE 9 source, [reference](../reference/external/proxmox-backup-server-4-2-unattended-installation-proxmox-ba.md)):
 `Sys.Audit` on `/` (`GET /cluster/backup`, pve-manager `PVE/API2/Backup.pm`) and `Datastore.Audit` (or
-`Datastore.AllocateSpace`) on `/storage/pbs` and `/storage/pbs-restore-test` (`GET /storage` lists only the storages
+`Datastore.AllocateSpace`) on `/storage/pbs`, `/storage/pbs-restore-test` and `/storage/pbs-k3s` (`GET /storage` lists only the storages
 the caller may audit, pve-storage `PVE/API2/Storage/Config.pm`). The automation token `tofu@pve!mgmt` holds
 `Sys.Audit` on `/nodes/pve-management` and `Datastore.Audit` on its image and disk storages only
 ([pve-management bootstrap](../investigations/pve-management-bootstrap.md)), so today `make pbs-proxmox-plan-api`
-stops and names the three missing grants; `make pbs-proxmox-plan` over SSH is the plan until the operator grants them
+stops and names the missing grants; `make pbs-proxmox-plan` over SSH is the plan until the operator grants them
 (the role `PVEAuditor` on `/` would, read-only) or not. Writing jobs needs `Sys.Modify` on `/` (create and update),
 which is why no token gets it.
 
@@ -151,7 +154,7 @@ another key is refused (its backups would lose their key on the cluster). Every 
 the token secret too (it cannot be read back); `PBS_PROXMOX_SET_PASSWORD=yes` writes it when nothing else differs.
 
 **The jobs wait for the key.** Every job is listed as *held*, and nothing creates it, until all three hold:
-1. both storages show the same key;
+1. every storage of the file (`pbs`, `pbs-restore-test`, `pbs-k3s`) shows the same key;
 2. `.local/pbs/key-copies-verified.json` has, under that key's fingerprint:
    - a restore with the key recovered from a backup by a recovery copy of the master key (`make pbs-restore-test`);
    - the store's and the bundle's copies, whose key bytes equal the recovered key's (`make pbs-key-check`, `phase`
@@ -288,9 +291,13 @@ Do it within the first week and record it in TASK-066 (with the date of the firs
 
 **What the client cannot do, and can.** The cluster's token has `DatastoreBackup` on its namespace: back up, and read
 its own backups; no prune and no removal. `make pbs-forget-check` asks PBS, as that token, to forget the restore test's
-newest snapshot, and passes only on PBS's 403. That proves the token's rights on the restore test's namespace
-only: check once, as root on PBS, that `proxmox-backup-manager acl list` shows the token's ACL at
-`/datastore/main/doku-lab` with propagate, and nothing more for it on a child namespace or elsewhere. It can still fill the datastore, or back up often enough to push older
+newest snapshot, then a snapshot that cannot exist (`ct/0/2000-01-01T00:00:00Z`) in each other namespace the cluster
+writes to (`doku-lab`, `doku-lab/k3s`), and passes only on PBS's 403 for every one. PBS checks the namespace's
+`Datastore.Modify` or `Datastore.Prune` before it looks the snapshot up (proxmox-backup `delete_snapshot`, read in the
+source, not verified live), so a token with too many rights gets "not found" there and nothing real is at risk. The
+k3s namespace has no ACL entry of its own: the client's `DatastoreBackup` on `/datastore/main/doku-lab` propagates to
+it, as to the restore test's. Check once, as root on PBS, that `proxmox-backup-manager acl list` shows the token's ACL
+at `/datastore/main/doku-lab` with propagate, and nothing more for it on a child namespace or elsewhere. It can still fill the datastore, or back up often enough to push older
 snapshots out of the keep-last and daily windows; server-side retention does not stop a compromised client from that.
 The real defence is the second copy (follow-up, *Recovery*).
 
@@ -322,10 +329,12 @@ Without the token secret (Phase and the bundle both lost), root@pam on PBS can r
 ### Datastore estimate
 
 `make pbs-capacity` (`scripts/pbs-capacity.py`, read-only, with the automation token, which holds `VM.Audit` and
-`VM.GuestAgent.Audit` on `/vms`) reads every guest from `/cluster/resources`, each listed guest's configuration
+`VM.GuestAgent.Audit` on `/vms`; store path `/pve-management` holds the token, and the target defaults the endpoint to
+pve-management's, `MGMT_ENDPOINT`, unless `PROXMOX_VE_ENDPOINT` is set) reads every guest from `/cluster/resources`, each listed guest's configuration
 (`/nodes/<node>/<qemu|lxc>/<vmid>/config`), a running VM's file-system use from its guest agent (`agent/get-fsinfo`),
-joins them with `services/pbs/backup-jobs.yaml`, and prints per node and in total the allocated and used disk, a
-first-backup estimate, the retention arithmetic, its assumptions, and any guest the file does not list.
+joins them with `services/pbs/backup-jobs.yaml`, and prints per node and in total the allocated and used disk, per job
+the guests, used GiB, retention, snapshots kept and stored GiB at each rate, a first-backup estimate, the retention
+arithmetic, its assumptions, and any guest the file does not list.
 
 The model, so the numbers can be checked (the script prints it too):
 - **Allocation** is every disk a backup includes, from the configuration: `/cluster/resources` `maxdisk` is a VM's boot
@@ -344,32 +353,83 @@ The model, so the numbers can be checked (the script prints it too):
 - **Retention stacks.** PBS applies keep-last, -hourly, -daily, -weekly, -monthly, -yearly in that order, and "the next
   option does not take care of already covered backups. It will only consider older backups" (PBS documentation,
   *Prune*; the prune simulator shows the same). With keep-last 3, daily 7, weekly 4, monthly 3 a daily job keeps about
-  **17 snapshots**, the oldest about four months old. A weekly job keeps as many: keep-daily keeps seven more weekly
-  snapshots, one per day it ran. The script reproduces PBS's selection (`prune_keep`, tested against those rules) on a
+  17 snapshots, the oldest about four months old; a weekly job as many (keep-daily keeps seven more weekly snapshots,
+  one per day it ran). With the chosen keep-last 3, daily 14, weekly 2, monthly 1: **20 snapshots, the oldest about
+  61 days old**. Each job's retention is its namespace's prune job (`--prune` overrides it for a what-if). The script reproduces PBS's selection (`prune_keep`, tested against those rules) on a
   simulated year of each schedule and takes the worst day.
 - Each kept snapshot adds the chunks changed since the next older kept one, `min(1, rate × days)` of the guest, and
   garbage collection (weekly, with a one-day grace) leaves up to 8 more days of changes stored.
 
-Stored size over first backup, worst day: **daily job 2.37 at 1 %/day, 3.74 at 2 %, 6.25 at 5 %; weekly job 2.97,
-4.94, 8.95**. The review's figures (3.56 daily, about 4.6 weekly) count one day before garbage collection on an
-average day. The model is pessimistic where a guest rewrites the same blocks (metrics, logs, databases).
+**Measured (checklist step 0, 2026-12-05).** Every guest's use was known, so the script gave verdicts:
 
-Offline preview from the declaration's own inventory (2026-12-04, with the second disks, no agent data), as
-`tests/pbs.py -v` prints it: 25 guests, 1,097.5 GiB allocated, 15.9 GiB known use (the containers); first backup 15.9
-to 1,020 GiB; with retention at 2 %/day, 60 to 4,045 GiB. **No verdict**: 15 VMs have unknown use, so the script prints
-bounds only and never "fits". The real figure needs the VMs' use, which `make pbs-capacity` reads on the cluster
-(checklist step 0). Run it with every VM running and its agent answering until it prints a verdict.
+| Node | Guests | Allocated GiB | Used GiB |
+|---|---:|---:|---:|
+| pve-compute | 6 | 486.0 | 46.2 |
+| pve-core | 5 | 148.0 | 36.7 |
+| pve-infra | 6 | 70.0 | 11.7 |
+| pve-lab | 4 | 156.0 | 33.4 |
+| pve-management | 4 | 240.0 | 74.9 |
+| **total** | **25** | **1,100.0** | **202.9** |
 
-If the measured estimate at 2 %/day is above 400 GiB (the 80 % alert), adjust before the first job, in this order:
-1. **keep-monthly 3 → 1** (`pbs_prune` in the role): 15 snapshots instead of 17, the oldest about two months old;
-   stored size −33 % (daily 3.74 → 2.52 at 2 %/day);
-2. **the k3s servers in a retention of their own** (they are rebuilt from Git and PostgreSQL; 192 GiB allocated). The
-   prune job is per namespace, so `pbs-k3s-weekly` writing to the cluster's namespace gets keep-daily applied to its
-   weekly snapshots (17 of them, about six months). The right shape is a separate namespace for that job with its own
-   prune job (for example keep-last 2): a namespace `doku-lab/k3s` in the role's prune jobs, a third storage (a storage
-   has one namespace) and the job pointed at it. Or exclude them;
-3. **grow the zvol**: `backup-pool` has 899 GiB, 730 already reserved or capped (TASK-065), so at most ~169 GiB more,
-   which leaves the pool without headroom; not before 1 and 2.
+First backup 202.9 GiB (41 % of 500). With the first retention (keep-last 3, daily 7, weekly 4, monthly 3, the k3s
+servers in the cluster's namespace): 527.5 GiB at 1 %/day, 852.2 at 2 %, 1,478.3 at 5 %: **does not fit at any rate**.
+
+**The split by job was derived, not measured.** That measurement printed totals only. With the model's factors (daily
+job 2.37, 3.74, 6.25 at 1, 2 and 5 %/day; weekly job 2.97, 4.94, 8.95), the three totals give the same split to
+±0.1 GiB: about **77.8 GiB in the weekly k3s job and 125.1 GiB in the daily jobs**. `make pbs-capacity` now prints and
+writes (`--json`) the used GiB per job, so the next measurement states it.
+
+**Rule for the default retention.** The longest history whose modelled worst day at 2 %/day stays under the 80 % alert
+(400 GiB) for the measured 202.9 GiB, with at least keep-daily 7 and keep-weekly 2; at equal history, the most
+snapshots. Both adjustments below apply first (keep-monthly 1; the k3s servers in `doku-lab/k3s` with keep-last 2: 2
+snapshots, the oldest 7 days, factors 1.15, 1.30, 1.75). Stored size depends almost only on the oldest snapshot's age:
+`125.1 × (1 + 0.02 × (age + 8)) + 77.8 × 1.30 ≤ 400` gives an age of about 61 days. Candidates (daily jobs' retention;
+the k3s job keep-last 2 unless said; GiB on the worst day):
+
+| Retention of the daily jobs (last/daily/weekly/monthly) | Snapshots | Oldest | 1 %/day | 2 %/day | 5 %/day |
+|---|---:|---:|---:|---:|---:|
+| 3/7/4/3, k3s in the same namespace (the first) | 17 | 129 d | 527.6 | 852.2 | 1,478.2 |
+| 3/7/4/1, k3s in the same namespace (adjustment 1 only) | 15 | 68 d | 402.2 | 601.6 | 1,072.4 |
+| 3/7/4/1 (adjustments 1 and 2) | 15 | 68 d | 309.6 | 416.4 | 667.8 |
+| 3/14/3/1 | 21 | 68 d | 309.6 | 416.4 | 667.8 |
+| **3/14/2/1 (chosen)** | **20** | **61 d** | **300.9** | **398.9** | **624.0** |
+| 3/7/3/1 | 14 | 61 d | 300.9 | 398.9 | 624.0 |
+| 0/7/3/1 | 11 | 58 d | 297.1 | 391.4 | 605.3 |
+| 3/7/2/1 | 13 | 54 d | 292.1 | 381.4 | 580.3 |
+| 0/7/2/0 (the floor of the rule) | 9 | 20 d | 249.6 | 296.3 | 436.4 |
+
+Searched: keep-last 0 to 3, keep-daily 7, 10 and 14, keep-weekly 2 to 8, keep-monthly 0 to 3; no candidate of that grid
+under 400 GiB keeps more than 61 days. A longer keep-daily (21 or more) at the same 61 days was not searched; it would
+only add snapshots inside the same history. The role sets **keep-last 3, keep-daily 14, keep-weekly 2, keep-monthly 1**
+(`pbs_prune`) and **keep-last 2** for `doku-lab/k3s` (`pbs_namespace_prune`); `tests/pbs.py` recomputes 398.9 GiB.
+
+**The margin is 1.1 GiB under the 80 % alert**, in a model that takes no credit for compression nor for deduplication
+across guests (the 25 guests share many identical blocks: the same Debian images, the three k3s servers, the three
+PostgreSQL VMs). At 1 %/day it is 300.9 GiB (60 %); at 5 %/day nothing with keep-daily 7 and keep-weekly 2 fits (the
+floor is 436.4 GiB). So the 80 % alert is expected to be the first signal if the guests change more than modelled. The
+real ratio is measured after two weeks: `pbs_used / pbs_size` in Grafana, and the datastore's deduplication factor
+in PBS's summary; with it, rerun the what-if (below) and lengthen or shorten the history.
+
+**What-if without the cluster.** Save a measurement once (`scripts/secrets.py run /pve-management -- make pbs-capacity
+PBS_CAPACITY_ARGS=--json > .local/pbs/capacity.json`: per node and per job, no per-guest figures, but keep it in
+`.local/`), then `make pbs-capacity PBS_CAPACITY_JSON=.local/pbs/capacity.json PBS_CAPACITY_ARGS="--prune
+keep-last=3,keep-daily=14,keep-weekly=2,keep-monthly=1 --prune pbs-k3s-weekly:keep-last=2"`: `--prune` sets every job's
+retention, `<job>:` one job's, `--datastore-gib` the size.
+
+**If it stops fitting** (the 80 % alert, or a remeasured ratio worse than modelled), the remaining options, for the
+operator to choose:
+1. **a shorter history**: the candidates above (keep-weekly 2 and keep-monthly 0: 20 days, 296.3 GiB at 2 %/day);
+2. **exclude named guests** (`excluded` in `services/pbs/backup-jobs.yaml`, with the reason): the largest used share is
+   pve-management's (74.9 GiB, VM 100 and VM 390 among them);
+3. **grow the zvol**: `backup-pool` has 899 GiB, 730 already reserved or capped (TASK-065), so at most about 169 GiB
+   more, which leaves the pool without headroom.
+
+The adjustments applied (2026-12-05):
+1. **keep-monthly 3 → 1** (`pbs_prune` in the role): about a third less stored (daily job 3.74 → 2.52 at 2 %/day);
+2. **the k3s servers in a namespace of their own** (they are rebuilt from Git and PostgreSQL). A prune job is per
+   namespace, so `pbs-k3s-weekly` writing to the cluster's namespace got keep-daily applied to its weekly snapshots (17
+   of them, about six months). Now: namespace `doku-lab/k3s` with its own prune job (keep-last 2, `main-k3s`), storage
+   `pbs-k3s` and the job pointed at it; the alerts select the k3s servers by that namespace.
 
 The Windows VMs stay excluded whatever the numbers. After two weeks, measure instead of estimating: `pbs_used /
 pbs_size` in Grafana, and the deduplication factor PBS shows for the datastore.
@@ -509,15 +569,18 @@ step 4, on the workstation and on the NAS, and nowhere afterwards. Steps 1 to 7 
 backup jobs (step 11) do.
 
 ```sh
-# 0. Capacity, read-only (record the numbers in TASK-066; see "Datastore estimate").
+# 0. Capacity, read-only (record the numbers in TASK-066; see "Datastore estimate"). The endpoint defaults to
+#    pve-management's (MGMT_ENDPOINT); /pve-management holds only the token. Keep the --json result in .local/.
 scripts/secrets.py run /pve-management -- make pbs-capacity
-#    prints: a table per node (guests, allocated GiB from each guest's disks, used GiB known, use unknown counted at its
+scripts/secrets.py run /pve-management -- make pbs-capacity PBS_CAPACITY_ARGS=--json > .local/pbs/capacity.json
+#    prints: a table per node, one line per job ("pbs-recovery-daily (daily, keep-last 3, keep-daily 14, …): 17 guests,
+#    N GiB used; up to 20 snapshots, the oldest 61 days; stored … at 1%/day, …"), then (guests, allocated GiB from each guest's disks, used GiB known, use unknown counted at its
 #    allocation), "first backup: L to H GiB … of a 500 GiB datastore (N% at most)", one "with retention, R%/day changed"
 #    line per rate, then "assumptions:" (retention, factors per job, garbage collection, disks left out) and any guest
 #    not declared. The verdict ("fits under the 80% alert" / "fits, above the 80% alert" / "does NOT fit") appears only
 #    when every guest's use and disks are known; otherwise "no verdict: the use or the disks of some guests are
 #    unknown", one "VM N: use unknown, <reason>" line each (not running, no agent answer, no file system on scsi1,
-#    the file systems on scsi1 cover 40 of 100 GiB, virtio1 has no serial, no discard=on on scsi0). Without discard=on on the data disks there is no verdict: decide on the bounds. Above 400 GiB at 2%/day: the adjustments of "Datastore estimate" first.
+#    the file systems on scsi1 cover 40 of 100 GiB, virtio1 has no serial, no discard=on on scsi0). Without discard=on on the data disks there is no verdict: decide on the bounds. Above 400 GiB at 2%/day: the options of "Datastore estimate" (what-if with PBS_CAPACITY_JSON and --prune).
 
 # 1. Secrets: root password and SSH key (/pbs), the Authentik client (/authentik), then the blueprint.
 make pbs-secrets PBS_SECRETS_APPROVED=yes
@@ -595,15 +658,17 @@ scripts/secrets.py run / /monitoring /postgresql /authentik -- make observabilit
 scripts/secrets.py run / /monitoring /postgresql /authentik -- make observability-configure OBSERVABILITY_CONFIGURE_APPROVED=yes
 
 # 10. The cluster, first pass: the storages (encrypted from the start); the jobs are held.
-scripts/secrets.py run /pve-management /pbs -- make pbs-proxmox-plan-api
+scripts/secrets.py run /pve-management /pbs -- make pbs-proxmox-plan-api   # endpoint: MGMT_ENDPOINT unless set
 #    prints today: "the API token lacks Datastore.Audit on /storage/pbs; Datastore.Audit on /storage/pbs-restore-test;
-#    Sys.Audit on / …" (exit 1) until the operator grants those read-only rights; then the same lines as below.
+#    Datastore.Audit on /storage/pbs-k3s; Sys.Audit on / …" (exit 1) until the operator grants those read-only rights; then the same lines as below.
 scripts/secrets.py run /pbs -- make pbs-proxmox-plan
 #    prints: "storage pbs: to create on 192.168.0.15 (main, namespace doku-lab), to encrypt with <fingerprint>, master
-#    public key to write", the same for pbs-restore-test (namespace doku-lab/restore-test), and three
+#    public key to write", the same for pbs-restore-test (namespace doku-lab/restore-test) and pbs-k3s (namespace
+#    doku-lab/k3s), and three
 #    "job …: to create (…): held until the key's recovery is verified (no record of the key's recovery)"
 scripts/secrets.py run /pbs -- make pbs-proxmox-apply PBS_PROXMOX_APPROVED=yes
-#    prints: the plan, "storage-create pbs: done", "storage-create pbs-restore-test: done", then "3 job change(s) held
+#    prints: the plan, "storage-create pbs: done", "storage-create pbs-restore-test: done", "storage-create pbs-k3s:
+#    done", then "3 job change(s) held
 #    until the key's recovery is verified: …"; exit 0
 #    Not verified live: pvesm reads a bare `--password` from standard input when that is not a terminal (PVE::PTY
 #    read_password); the command pipes it there. If pvesm prompted instead, the add fails and writes nothing: check
@@ -627,11 +692,13 @@ scripts/secrets.py run /pbs -- make pbs-key-check PBS_KEY_COPY=phase PBS_RECOVER
 scripts/secrets.py run /pbs -- make pbs-key-check PBS_KEY_COPY=bundle PBS_RECOVERY_FILE="$C"    # store: recovery
 #    prints: the same with "bundle"; select phase again as the store afterwards
 scripts/secrets.py run /pbs -- make pbs-forget-check
-#    prints: "forget vm/901/<time> as doku-lab@pbs!pve: refused by PBS (… 403 …); the client cannot remove backups"
-#    "PBS REMOVED …" (exit 1) means the token's rights are too broad: stop, fix the role, nothing else proceeds
+#    prints: "forget vm/901/<time> as doku-lab@pbs!pve: refused by PBS (… 403 …); the client cannot remove backups",
+#    then "forget in namespace doku-lab (pbs) …: refused by PBS (403) …" and the same for doku-lab/k3s (pbs-k3s)
+#    "PBS REMOVED …" or "PBS did not refuse the forget for permissions" (exit 1) means the token's rights are too
+#    broad: stop, fix the role, nothing else proceeds
 ssh root@192.168.0.15 proxmox-backup-manager acl list --output-format json-pretty
 #    the token doku-lab@pbs!pve: one entry, path /datastore/main/doku-lab, DatastoreBackup, propagate 1; nothing on a
-#    child namespace (the forget check proves the restore-test namespace only)
+#    child namespace (doku-lab/restore-test and doku-lab/k3s are covered by the propagation only)
 rm -r .local/pbs/keys                           # the master key's copies are the companion file and the paper
 scripts/secrets.py run /pbs -- make pbs-proxmox-plan
 #    prints: "storage …: no change", "paper copy of the master key: NOT verified yet; job changes are held 7 days after
