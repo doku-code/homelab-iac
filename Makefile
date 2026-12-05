@@ -2633,7 +2633,9 @@ OPENPROJECT_ATTACHMENTS ?=
 OPENPROJECT_PREFIX ?=
 OPENPROJECT_MIGRATE_FLAGS ?=
 OPENPROJECT_MIGRATE = OPENPROJECT_URL=$(OPENPROJECT_URL) $(VENV)/bin/python scripts/openproject-migrate.py
-OPENPROJECT_MIGRATE_SOURCES = $(if $(OPENPROJECT_EXPORT),--export $(OPENPROJECT_EXPORT)) \
+# The export is required (the same file for plan, apply and verify); OPENPROJECT_NO_PLANE_EXPORT=yes only for a scratch run.
+OPENPROJECT_NO_PLANE_EXPORT ?=
+OPENPROJECT_MIGRATE_SOURCES = $(if $(OPENPROJECT_NO_PLANE_EXPORT),--no-plane-export,$(if $(OPENPROJECT_EXPORT),--export $(OPENPROJECT_EXPORT))) \
   $(if $(OPENPROJECT_ATTACHMENTS),--attachments $(OPENPROJECT_ATTACHMENTS)) $(if $(OPENPROJECT_PREFIX),--prefix $(OPENPROJECT_PREFIX))
 
 .PHONY: openproject-migrate-check openproject-migrate-plan openproject-migrate-apply openproject-migrate-verify
@@ -2651,7 +2653,7 @@ openproject-migrate-apply:
 	$(DOKU_SECRETS) run /openproject-migration -- $(OPENPROJECT_MIGRATE) apply $(OPENPROJECT_MIGRATE_SOURCES) $(OPENPROJECT_MIGRATE_FLAGS)
 
 openproject-migrate-verify:
-	$(DOKU_SECRETS) run /openproject-migration -- $(OPENPROJECT_MIGRATE) verify $(if $(OPENPROJECT_PREFIX),--prefix $(OPENPROJECT_PREFIX))
+	$(DOKU_SECRETS) run /openproject-migration -- $(OPENPROJECT_MIGRATE) verify $(OPENPROJECT_MIGRATE_SOURCES)
 
 # ─────────────────────────────────────────────
 # Plane Community Edition (TASK-055): project and work tracking on k3s (services/plane), official chart plane-ce

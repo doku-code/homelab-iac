@@ -74,13 +74,18 @@ class World:
         self.tmp = Path(tempfile.mkdtemp())
         self.local = self.tmp / "local"
         self.git_copy = self.tmp / "mapping.yaml"
+        self.decisions = self.tmp / "migration-decisions.yaml"   # absent unless a test writes it
         self.prefix = prefix
+        self.export = plane_export(tmp=self.tmp)
 
-    def run(self, *argv):
+    def run(self, *argv, export=True):
+        """The tool as `make` runs it: the export is given unless the test says otherwise."""
         out = io.StringIO()
         argv = list(argv) + (["--prefix", self.prefix] if self.prefix else [])
+        if export and "--export" not in argv and "--no-plane-export" not in argv:
+            argv += ["--export", str(self.export)]
         code = mig.main(argv, client=client(self.fake), root=ROOT, local=self.local, git_copy=self.git_copy,
-                        commit=COMMIT, out=out)
+                        commit=COMMIT, decisions=self.decisions, out=out)
         return code, out.getvalue()
 
     def writes(self):
@@ -267,14 +272,14 @@ def test_apply_idempotent_and_verify():
     assert code == 0 and "applied: 0 work package(s) created" in out2, out2
     assert len(w.writes()) == writes, w.writes()[writes:]
     # verify: equal, then differences, then an error
-    code, out3 = w.run("verify")
+    code, out3 = w.run("verify", "--export", str(export), "--attachments", str(files))
     assert code == 0 and "verify: equal" in out3, out3
     wp = w.wp(RECORDS[5]["id"])
     wp["_links"]["status"] = {"href": f"/api/v3/statuses/{next(s['id'] for s in w.fake.statuses.values() if s['name'] == 'Cancelled')}"}
     wp["description"]["raw"] = "edited"
     removed = w.wp(RECORDS[6]["id"])
     del w.fake.work_packages[removed["id"]]
-    code, out4 = w.run("verify")
+    code, out4 = w.run("verify", "--export", str(export), "--attachments", str(files))
     assert code == 2, out4
     assert f"DIFF       {RECORDS[6]['id']}: missing in OpenProject" in out4
     assert f"DIFF       {RECORDS[5]['id']}: status Cancelled (expected {RECORDS[5]['status']})" in out4
@@ -365,8 +370,63 @@ def test_duplicates_conflicts_and_refusals():
     bare.seed_standard()
     bare.token_for(MIGRATION_TOKEN, "dokulab-migration")
     out = io.StringIO()
-    code = mig.main(["apply"], client=client(bare), root=ROOT, local=w.local, git_copy=None, commit=COMMIT, out=out)
+    code = mig.main(["apply", "--export", str(w.export)], client=client(bare), root=ROOT, local=w.local, git_copy=None,
+                    commit=COMMIT, decisions=w.decisions, out=out)
     assert code == 1 and "make openproject-structure-apply" in out.getvalue()
+
+
+def test_bound_manifest():
+    """The export is mandatory; the manifest binds commit, export, decisions and attachments; apply and verify refuse
+    when anything changed since the plan; the committed copy holds no description or withheld title."""
+    w = World()
+    for command in ("plan", "apply", "verify"):
+        code, out = w.run(command, export=False)
+        assert code == 1 and "--export is required" in out, out
+    code, out = w.run("plan", "--no-plane-export")
+    assert code == 1 and "scratch hierarchy only" in out
+    assert w.run("plan")[0] == 0
+    stored = (w.local / "real/manifest.json").read_text()
+    manifest = json.loads(stored)
+    assert manifest["inputs"] == {"commit": COMMIT, "export_sha256": hashlib.sha256(w.export.read_bytes()).hexdigest(),
+                                  "decisions_sha256": None, "attachments_sha256": None}
+    # the committed copy: the same bytes, its hash, no description text
+    copy_text = (w.tmp / "migration-manifest.json").read_text()
+    assert copy_text == stored
+    assert (w.tmp / "migration-manifest.sha256").read_text().split()[0] == hashlib.sha256(stored.encode()).hexdigest()
+    for record in RECORDS[:20]:
+        body = record["description"].split("\n## ", 1)[-1][:80]
+        assert len(body) < 20 or body not in copy_text
+    assert all(e["description_sha256"] and e["title_sha256"] for e in manifest["expected"].values())
+    writes = len(w.writes())
+    # a changed export, a decisions file written after the plan, a hand-edited manifest: refused, nothing written
+    changed = json.loads(w.export.read_text())
+    changed["items"][0]["comments"].append({"author_id": "u", "author": "X", "at": "2026-12-06T00:00:00Z", "key": None,
+                                            "source": None, "text": "late"})
+    other = w.tmp / "plane-export-later.json"
+    other.write_text(json.dumps(changed))
+    code, out = w.run("apply", "--export", str(other))
+    assert code == 1 and "the inputs differ from the plan's manifest" in out and "inputs" in out, out
+    w.decisions.write_text("format: x\n")
+    code, out = w.run("apply")
+    assert code == 1 and "inputs" in out
+    w.decisions.unlink()
+    tampered = json.loads(stored)
+    tampered["expected"][RECORDS[3]["id"]]["status"] = "Done" if RECORDS[3]["status"] != "Done" else "Ready"
+    (w.local / "real/manifest.json").write_text(json.dumps(tampered, indent=1, sort_keys=True) + "\n")
+    for command in ("apply", "verify"):
+        code, out = w.run(command)
+        assert code == 1 and f"expected.{RECORDS[3]['id']}" in out, out
+    assert len(w.writes()) == writes
+    # unchanged inputs: apply goes ahead; the stored manifest renders at the plan's commit, whatever HEAD is now
+    (w.local / "real/manifest.json").write_text(stored)
+    code = mig.main(["apply", "--export", str(w.export)], client=client(w.fake), root=ROOT, local=w.local,
+                         git_copy=w.git_copy, commit="f" * 40, decisions=w.decisions, out=io.StringIO())
+    assert code == 0
+    # a scratch run may go without an export
+    s = World(prefix="scratch-")
+    code, out = s.run("plan", "--no-plane-export")
+    assert code == 0 and "UNSUPPORTED no Plane export given" in out
+    assert not (s.tmp / "migration-manifest.json").exists(), "a scratch plan writes no committed copy"
 
 
 def test_uncertain_posts():
@@ -424,7 +484,8 @@ def test_scratch_and_history():
     assert re.search(r"\*Migrated from Git \(TASK-095\): task record created \d{4}-\d\d-\d\d", wp["description"]["raw"])
     # the migration runs as the service account, never as an administrator
     out = io.StringIO()
-    code = mig.main(["apply", "--prefix", "scratch-"], client=admin_client(w.fake), root=ROOT, local=w.local, git_copy=None, commit=COMMIT, out=out)
+    code = mig.main(["apply", "--prefix", "scratch-", "--export", str(w.export)], client=admin_client(w.fake), root=ROOT,
+                    local=w.local, git_copy=None, commit=COMMIT, decisions=w.decisions, out=out)
     assert code == 1 and "a non-administrator service account (OPENPROJECT_MIGRATION_TOKEN" in out.getvalue()
     migration_user = next(u["id"] for u in w.fake.users.values() if u["login"] == "dokulab-migration")
     assert op.href_id(wp["_links"]["author"]) == str(migration_user) and not w.fake.users[migration_user]["admin"]
@@ -452,7 +513,7 @@ def test_wiring():
 
 def main():
     tests = (test_renderer_on_real_records, test_publication_filter, test_plan_is_a_dry_run, test_apply_idempotent_and_verify,
-             test_resume_from_checkpoint, test_duplicates_conflicts_and_refusals, test_uncertain_posts,
+             test_resume_from_checkpoint, test_duplicates_conflicts_and_refusals, test_bound_manifest, test_uncertain_posts,
              test_scratch_and_history, test_wiring)
     for test in tests:
         if len(sys.argv) < 2 or test.__name__ in sys.argv[1:]:

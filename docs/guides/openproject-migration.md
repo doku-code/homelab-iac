@@ -73,7 +73,8 @@ specification does not name the algorithm; the source suggests MD5, so expect a 
 
 | File | Content | In Git |
 |---|---|---|
-| `.local/openproject/<real\|scratch>/manifest.json` | written by `plan`: source counts (records, by project, by status, relations, the export's checksum and counts), the identifiers, the expected destination of each record, UNSUPPORTED entries with their fallback, conflicts | no |
+| `.local/openproject/<real\|scratch>/manifest.json` | written by `plan`: its inputs (the commit, and the SHA-256 of the export, the decisions file and the attachments manifest), source counts (records, by project, by status, relations, the export's counts), the identifiers, the expected destination of each record (titles, and the SHA-256 of each description and title), UNSUPPORTED entries with their fallback, conflicts. `apply` and `verify` compute it again from the same inputs and refuse unless it is the same, byte for byte ("plan again and review") | no |
+| `services/openproject/migration-manifest.json` and `.sha256` | the same bytes and their hash, written by a real `plan`: the audit trail of what was approved. No description, comment or withheld title is in it (their SHA-256 stand in) | the lead commits it with the approval of the plan |
 | `.local/openproject/<real\|scratch>/mapping.json` | TASK id → Plane item, project, work package, source, status, last run; the runs with `stopped`/`finished`. Written atomically (0600) after every change: the checkpoint | no |
 | `services/openproject/mapping.yaml` | the mapping without the run evidence (TASK → Plane ref, project, work package id, source, status); written by a real `apply` only | the lead commits it after the real run |
 
@@ -94,7 +95,12 @@ administrator), with its token `OPENPROJECT_MIGRATION_TOKEN` from the secret sto
 (structure guide, live checklist step 8). The tool refuses an administrator's token; the administrator token at
 `/openproject` serves only `openproject-structure`. Every work package, relation, note and attachment is therefore
 authored by `dokulab-migration`. The URL must be https.
-`OPENPROJECT_EXPORT` defaults to the newest `.local/plane-export/plane-export-*.json`.
+`OPENPROJECT_EXPORT` defaults to the newest `.local/plane-export/plane-export-*.json`. The export is required for
+`plan`, `apply` and `verify`, and must be the same file for all three: the manifest records its SHA-256. Apply and
+verify render the records at the commit the plan recorded, so later commits (the manifest's and the mapping's)
+change nothing; a change to a task record, the export, the decisions file or the attachments manifest after the
+plan stops apply until a new plan was made and reviewed. Only a scratch run may go without an export
+(`OPENPROJECT_NO_PLANE_EXPORT=yes`).
 
 ```sh
 make openproject-migrate-check                       # offline tests, as in Validate
@@ -111,7 +117,8 @@ fields, labels and users are the instance's, shared with the real run; versions 
 
 1. `make openproject-structure-plan OPENPROJECT_PREFIX=scratch-`, then
    `make openproject-structure-apply OPENPROJECT_STRUCTURE_APPROVED=yes OPENPROJECT_PREFIX=scratch-`.
-2. `make openproject-migrate-plan OPENPROJECT_PREFIX=scratch-`. Expected: `plan: 91 record(s) (64 with a program
+2. `make openproject-migrate-plan OPENPROJECT_PREFIX=scratch-` (with the export; `OPENPROJECT_NO_PLANE_EXPORT=yes`
+   only to try the tool before an export exists). Expected: `plan: 91 record(s) (64 with a program
    block, 27 older), 88 blocked-by relation(s), <n> comment(s), 0 attachment(s)`, the project lines
    (homelab-iac 78, dokulab-program 4, doku-tofu-modules 3, doku-netbox-sdk 2, one each for the other four), the
    status lines, `plan: 91 to create, 0 already in OpenProject`, `0 conflict(s)` or the conflicts to decide.
@@ -146,7 +153,8 @@ fields, labels and users are the instance's, shared with the real run; versions 
 5. `make openproject-migrate-verify`: `verify: equal`. Exit 2 lists `DIFF` lines (missing, status, priority,
    version, labels, acceptance criteria, source link, relations, comment and attachment counts, counts by project
    and status); exit 1 is an error (no manifest, no token, unreachable).
-6. Commit `services/openproject/mapping.yaml` (identifiers and numbers only).
+6. Commit `services/openproject/mapping.yaml` (identifiers and numbers only) with `migration-manifest.json` and its
+   `.sha256` from the plan that was approved.
 
 A work package changed by a person after the run is reported by `verify` as a difference, never overwritten by a
 rerun: `apply` only creates what is missing and adds missing relations, versions, labels and comments.

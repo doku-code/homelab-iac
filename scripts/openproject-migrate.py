@@ -58,6 +58,7 @@ import plane_description  # noqa: E402
 ROOT = HERE.parent
 LOCAL = ROOT / ".local/openproject"
 GIT_COPY = ROOT / "services/openproject/mapping.yaml"
+DECISIONS = ROOT / "services/openproject/migration-decisions.yaml"
 EXPORT_FORMAT = "homelab-iac-plane-export/2"
 ATTACHMENTS_FORMAT = "homelab-iac-plane-attachments/1"
 MANIFEST_FORMAT = "homelab-iac-openproject-manifest/1"
@@ -265,13 +266,19 @@ def cross_check(records: list[dict], export: dict | None) -> tuple[dict[str, dic
     return by_task, conflicts, unsupported
 
 
-def manifest_of(records, by_task, conflicts, unsupported, attachments, config, commit, export, prefix) -> dict:
+def manifest_of(records, by_task, conflicts, unsupported, attachments, config, commit, export, prefix, inputs) -> dict:
+    """The plan's record of what it will write, bound to its inputs (commit, export, decisions file and attachments
+    manifest by SHA-256). No description, comment or withheld title is in it: their SHA-256 stand in (it is
+    committed as services/openproject/migration-manifest.json)."""
     count = lambda key: {k: sum(1 for r in records if r[key] == k) for k in sorted({r[key] for r in records})}  # noqa: E731
     expected = {}
     for record in records:
         item = by_task.get(record["id"]) or {}
         expected[record["id"]] = {
-            "title": record["title"], "project": oc.project_spec(record["project"], config)["identifier"],
+            "title": None if record["withheld"] else record["title"],
+            "title_sha256": hashlib.sha256(record["title"].encode()).hexdigest(),
+            "description_sha256": hashlib.sha256(description_of(record, by_task.get(record["id"])).encode()).hexdigest(),
+            "project": oc.project_spec(record["project"], config)["identifier"],
             "type": record["type"], "status": record["status"], "priority": record["priority"],
             "version": record["milestone"], "labels": record["labels"], "blocked_by": record["depends_on"],
             "comments": len(item.get("comments") or []), "attachments": len(attachments.get(record["id"], [])),
@@ -283,7 +290,7 @@ def manifest_of(records, by_task, conflicts, unsupported, attachments, config, c
             unsupported.append({"what": f"{record['id']}: content withheld ({record['withheld']})",
                                 "fallback": "the work package holds the title, fields and a link to the source only"})
     return {
-        "format": MANIFEST_FORMAT, "commit": commit, "prefix": prefix or "",
+        "format": MANIFEST_FORMAT, "commit": commit, "prefix": prefix or "", "inputs": inputs,
         "source": {"records": len(records), "with_program": sum(1 for r in records if r["program"]),
                    "without_program": sum(1 for r in records if not r["program"]),
                    "by_project": {oc.project_spec(k, config)["identifier"]: v for k, v in count("project").items()},
@@ -686,17 +693,48 @@ def verify(client, config, manifest: dict, out) -> int:  # noqa: C901
 
 
 # -- main ----------------------------------------------------------------------------------------------------------
-def main(argv=None, *, client: op.Client | None = None, root: Path = ROOT, local: Path = LOCAL,
-         git_copy: Path | None = GIT_COPY, commit: str | None = None, out=sys.stdout) -> int:
+def manifest_text(manifest: dict) -> str:
+    return json.dumps(manifest, indent=1, sort_keys=True) + "\n"
+
+
+def manifest_differences(stored: dict, fresh: dict, limit: int = 8) -> list[str]:
+    out = []
+    for key in sorted(set(stored) | set(fresh)):
+        if key == "expected":
+            for task in sorted(set(stored.get(key) or {}) | set(fresh.get(key) or {})):
+                if (stored.get(key) or {}).get(task) != (fresh.get(key) or {}).get(task):
+                    out.append(f"expected.{task}")
+        elif stored.get(key) != fresh.get(key):
+            out.append(key)
+    return out[:limit] + ([f"… {len(out) - limit} more"] if len(out) > limit else [])
+
+
+def build(args, root: Path, config: dict, commit: str | None, decisions_path: Path):
+    """Everything the manifest is computed from, and the manifest: the same inputs give the same bytes."""
+    records = render_records(root, config, commit)
+    export = None if args.no_plane_export else load_export(args.export)
+    attachments = load_attachments(args.attachments)
+    by_task, conflicts, unsupported = cross_check(records, export)
+    inputs = {"commit": commit, "export_sha256": export["_sha256"] if export else None,
+              "decisions_sha256": sha256_file(decisions_path) if decisions_path.exists() else None,
+              "attachments_sha256": sha256_file(Path(args.attachments)) if args.attachments else None}
+    manifest = manifest_of(records, by_task, conflicts, unsupported, attachments, config, commit, export, args.prefix, inputs)
+    return records, by_task, attachments, manifest
+
+
+def main(argv=None, *, client: op.Client | None = None, root: Path = ROOT, local: Path = LOCAL,  # noqa: C901
+         git_copy: Path | None = GIT_COPY, commit: str | None = None, decisions: Path | None = None, out=sys.stdout) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("command", nargs="?", choices=("plan", "apply", "verify"), default="plan")
-    parser.add_argument("--export", type=Path, help="the newest plane-export-*.json")
+    parser.add_argument("--export", type=Path, help="the final plane-export-*.json (required)")
+    parser.add_argument("--no-plane-export", action="store_true", help="a scratch run without an export (--prefix only)")
     parser.add_argument("--attachments", type=Path, help="an attachments manifest (homelab-iac-plane-attachments/1)")
     parser.add_argument("--prefix", help="a scratch hierarchy made by openproject-structure.py --prefix")
     parser.add_argument("--limit", type=int, help="stop after N creations (a checkpoint)")
     parser.add_argument("--accept-conflicts", action="store_true", help="write Git's values despite listed conflicts")
     args = parser.parse_args(argv)
     args.root = root
+    decisions_path = decisions or DECISIONS
     try:
         config = oc.with_prefix(oc.load(), args.prefix)
     except oc.ConfigError as error:
@@ -705,19 +743,34 @@ def main(argv=None, *, client: op.Client | None = None, root: Path = ROOT, local
     scope = local / (args.prefix.rstrip("-") if args.prefix else "real")
     manifest_path = scope / "manifest.json"
     try:
-        if args.command == "verify":
+        if args.no_plane_export and (not args.prefix or args.export):
+            raise Refused("--no-plane-export is for a scratch hierarchy only (--prefix), and never with --export")
+        if not args.export and not args.no_plane_export:
+            raise Refused("--export is required: the final plane-export-*.json (make plane-export), the same file "
+                          "for plan, apply and verify")
+        if args.command == "plan":
+            commit = commit or head_commit(root)
+            stored_text = None
+        else:
             if not manifest_path.exists():
                 raise Refused(f"no manifest at {manifest_path}: run plan first")
-            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            stored_text = manifest_path.read_text(encoding="utf-8")
+            commit = json.loads(stored_text)["commit"]  # render at the commit the plan was made from
+        records, by_task, attachments, manifest = build(args, root, config, commit, decisions_path)
+        text = manifest_text(manifest)
+        if stored_text is not None and text != stored_text:
+            changed = manifest_differences(json.loads(stored_text), manifest)
+            raise Refused("the inputs differ from the plan's manifest (" + ", ".join(changed) + "): plan again and "
+                          "review the plan before apply or verify")
+        if args.command == "verify":
             return verify(client or op.from_environment(op.MIGRATION_TOKEN_ENV), config, manifest, out)
-        commit = commit or head_commit(root)
-        records = render_records(root, config, commit)
-        export = load_export(args.export)
-        attachments = load_attachments(args.attachments)
-        by_task, conflicts, unsupported = cross_check(records, export)
-        manifest = manifest_of(records, by_task, conflicts, unsupported, attachments, config, commit, export, args.prefix)
         if args.command == "plan":
-            write_atomic(manifest_path, json.dumps(manifest, indent=1, sort_keys=True) + "\n")
+            write_atomic(manifest_path, text)
+            if git_copy and not args.prefix:
+                # the audit trail the lead commits beside the mapping: no withheld content (see manifest_of)
+                write_atomic(git_copy.parent / "migration-manifest.json", text, 0o644)
+                write_atomic(git_copy.parent / "migration-manifest.sha256",
+                             f"{hashlib.sha256(text.encode()).hexdigest()}  migration-manifest.json\n", 0o644)
             src = manifest["source"]
             print(f"plan: {src['records']} record(s) ({src['with_program']} with a program block, "
                   f"{src['without_program']} older), {src['relations']} blocked-by relation(s), "
@@ -728,30 +781,29 @@ def main(argv=None, *, client: op.Client | None = None, root: Path = ROOT, local
                 print(f"status     {status}: {n}", file=out)
             for entry in manifest["unsupported"]:
                 print(f"UNSUPPORTED {entry['what']} → {entry['fallback']}", file=out)
-            for line in conflicts:
+            for line in manifest["conflicts"]:
                 print(f"CONFLICT   {line}", file=out)
             if client is not None or os.environ.get(op.MIGRATION_TOKEN_ENV):
                 dest = Destination(client or op.from_environment(op.MIGRATION_TOKEN_ENV), config)
                 todo = [r["id"] for r in records if r["id"] not in dest.work_packages]
                 print(f"plan: {len(todo)} to create, {len(records) - len(todo)} already in OpenProject", file=out)
             print(f"plan: manifest {manifest_path.relative_to(root) if manifest_path.is_relative_to(root) else manifest_path}"
-                  f"; {len(conflicts)} conflict(s)", file=out)
+                  f" sha256 {hashlib.sha256(text.encode()).hexdigest()[:16]}; {len(manifest['conflicts'])} conflict(s)", file=out)
             return 0
+        conflicts = manifest["conflicts"]
         if conflicts and not args.accept_conflicts:
             for line in conflicts:
                 print(f"CONFLICT   {line}", file=out)
             print(f"refused: {len(conflicts)} conflict(s) between Git and the Plane export; decide, then rerun with "
                   "--accept-conflicts (Git's values are written)", file=out)
             return 1
-        if not manifest_path.exists():
-            raise Refused(f"no manifest at {manifest_path}: run plan first")
         mapping = Mapping(scope / "mapping.json", None if args.prefix else git_copy)
         return apply(client or op.from_environment(op.MIGRATION_TOKEN_ENV), config, records, by_task, attachments, mapping, args, out)
     except (op.OpenProjectError, op.NoToken, oc.MappingError, Refused) as error:
         print(f"error: {error}", file=out)
         return 1
-    except (OSError, ValueError) as error:
-        print(f"error: {type(error).__name__}: {str(error).splitlines()[0][:200]}", file=out)
+    except (OSError, ValueError, KeyError) as error:
+        print(f"error: {type(error).__name__}: {str(error).splitlines()[0][:200] if str(error) else ''}", file=out)
         return 1
 
 
