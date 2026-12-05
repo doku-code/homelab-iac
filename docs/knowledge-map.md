@@ -203,6 +203,12 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 |----|------|--------|---------|-------|
 | REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll | api-reference | current | NetBox 4.7.5, chart netbox 8.3.107, netbox.netbox 3.24.0 | [NetBox 4.7 REST API, chart 8.3.107 and the netbox.netbox collection](reference/external/netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll.md) |
 
+### OpenProject Community Edition (Rails), API v3
+
+| ID | Type | Status | Version | Title |
+|----|------|--------|---------|-------|
+| REF-openproject-api-v3 | api-reference | current | OpenProject 18.0.1 (tag v18.0.1) | [OpenProject 18.0.1 API v3 and administration for the structure and the migration](reference/external/openproject-18-0-1-api-v3-and-administration.md) |
+
 ### Plane Community Edition (Django, boto3), Helm chart plane-ce, Garage S3 API
 
 | ID | Type | Status | Version | Title |
@@ -294,6 +300,7 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 - **GUIDE-map-operations** [Operations](hubs/operations.md) (current) `map, operations` — Day-to-day procedures: where the commands are, how to take a host down, what is known to be broken.
 - **GUIDE-map-services** [Service catalog](hubs/service-catalog.md) (current) `map, services, k3s` — Every service of the platform: its site, where it runs, what signs people in and where its data lives.
 - **GUIDE-media-stack** [Media services: Jellyfin, Seerr, Radarr, Sonarr and Prowlarr, one container each on pve-infra](guides/media-stack.md) (current) `guide, media, jellyfin, lxc` — What runs where, how a request travels, how the NAS is protected, and how to operate, test, back up and restore the media services.
+- **GUIDE-openproject-structure** [OpenProject structure as code](guides/openproject-structure.md) (current) `guide, openproject, program` — The DokuLab structure in OpenProject 18.0.1 CE: structure.yaml, the seed, plan/apply through API v3, queries, boards, roles, and the live checklist with expected outputs.
 - **GUIDE-plane** [Plane Community Edition on k3s: deployment, sign-in, backups and operation](guides/plane.md) (current) `guide, plane, k3s, argocd` — Plane CE in k3s: deployment, sign-in, backups, and the program in Plane: projects, states, ownership, reconciliation, events, the worker broker, messages, promotion, recovery.
 - **GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move** [PostgreSQL major-version upgrade: how the shared cluster moves to a new version and back](guides/postgresql-major-version-upgrade-how-the-shared-cluster-move.md) (current) `guide, postgresql, patroni, upgrade` — What make postgresql-upgrade does, what it leaves behind, how to go back, and what the move from 17 to 18 on 2026-11-27 showed.
 - **GUIDE-proxmox-backup-server-on-truenas-install-configure-register** [Proxmox Backup Server on TrueNAS: install, configure, register, restore test and recover](guides/proxmox-backup-server-on-truenas-install-configure-register.md) (current) `guide, pbs, backup, truenas, proxmox, recovery` — How the PBS VM on TrueNAS is built from the repository (VM file, unattended ISO, role pbs), its clients and their encryption keys, registered on doku-lab as a controlled operation, monitored, capacity-checked, restore-tested with a key-recovery drill and recovered; the lead's deployment checklist
@@ -317,6 +324,7 @@ _No commit records. Generate with `harness history sync`._
 - **agents**: ADR-021, GUIDE-agent-worker-rules, GUIDE-engineering-orchestration, M016, TASK-047, TASK-048
 - **alloy**: TASK-020
 - **ansible**: GUIDE-disposable-vm, GUIDE-map-deployment, TASK-009, TASK-014, TASK-015, TASK-017, TASK-018
+- **api**: REF-openproject-api-v3
 - **architecture**: ARCH-data-services, ARCH-dokulab-program, ARCH-platform, GUIDE-map-architecture
 - **archive**: ADR-007
 - **argocd**: ADR-006, ADR-011, GUIDE-map-deployment, GUIDE-plane, TASK-024, TASK-026
@@ -356,7 +364,7 @@ _No commit records. Generate with `harness history sync`._
 - **edge**: ADR-020, M015, TASK-042, TASK-043, TASK-044, TASK-045, TASK-046
 - **encryption**: ADR-024
 - **etcd**: TASK-018, TASK-021
-- **external**: REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, REF-forgejo-17-0-1-which-workflow-files-actions-reads, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, REF-garage-v2-admin-api, REF-helm-charts-bundled-data-services, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, REF-plane-external-s3-garage, REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, REF-wiki-js-3-5-git-storage-navigation-and-metrics, REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet
+- **external**: REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, REF-forgejo-17-0-1-which-workflow-files-actions-reads, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, REF-garage-v2-admin-api, REF-helm-charts-bundled-data-services, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, REF-openproject-api-v3, REF-plane-external-s3-garage, REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, REF-wiki-js-3-5-git-storage-navigation-and-metrics, REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet
 - **flux**: ADR-006
 - **forgejo**: ADR-014, ADR-021, ARCH-dokulab-program, GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa, GUIDE-map-ci-cd, REF-forgejo-17-0-1-which-workflow-files-actions-reads, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, TASK-014
 - **forward-auth**: TASK-027
@@ -364,7 +372,7 @@ _No commit records. Generate with `harness history sync`._
 - **gitops**: ADR-005, TASK-024
 - **gpu**: TASK-028
 - **grafana**: TASK-020, TASK-026, TASK-046
-- **guide**: GUIDE-adding-a-service, GUIDE-agent-worker-rules, GUIDE-charcoal-titanium-the-shared-design-system-and-each-service, GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa, GUIDE-disposable-vm, GUIDE-engineering-orchestration, GUIDE-garage, GUIDE-handoff, GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest, GUIDE-media-stack, GUIDE-plane, GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move, GUIDE-proxmox-backup-server-on-truenas-install-configure-register, GUIDE-proxmox-installation-media, GUIDE-truenas-metrics-alerts-and-apps-as-files, GUIDE-wiki
+- **guide**: GUIDE-adding-a-service, GUIDE-agent-worker-rules, GUIDE-charcoal-titanium-the-shared-design-system-and-each-service, GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa, GUIDE-disposable-vm, GUIDE-engineering-orchestration, GUIDE-garage, GUIDE-handoff, GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest, GUIDE-media-stack, GUIDE-openproject-structure, GUIDE-plane, GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move, GUIDE-proxmox-backup-server-on-truenas-install-configure-register, GUIDE-proxmox-installation-media, GUIDE-truenas-metrics-alerts-and-apps-as-files, GUIDE-wiki
 - **handoff**: GUIDE-handoff
 - **hardware**: ADR-018, DOC-infrastructure-inventory, INV-new-proxmox-cluster-inventory, TASK-030
 - **harness**: TASK-001
@@ -406,6 +414,7 @@ _No commit records. Generate with `harness history sync`._
 - **nfs**: TASK-017
 - **nvme**: ADR-012
 - **observability**: TASK-020, TASK-031, TASK-034, TASK-046, TASK-091
+- **openproject**: GUIDE-openproject-structure, REF-openproject-api-v3
 - **opentofu**: ADR-003, GUIDE-disposable-vm, GUIDE-map-deployment, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, TASK-006, TASK-008, TASK-014, TASK-015, TASK-017, TASK-018
 - **operations**: GUIDE-map-operations
 - **orchestration**: ADR-021, GUIDE-agent-worker-rules, GUIDE-engineering-orchestration, M016, TASK-047
@@ -422,7 +431,7 @@ _No commit records. Generate with `harness history sync`._
 - **platform**: ARCH-platform
 - **podman**: TASK-044
 - **postgresql**: ADR-013, ADR-015, ADR-023, ARCH-data-services, GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, TASK-018, TASK-038
-- **program**: ADR-022, ARCH-dokulab-program, M017, M018, M019, M020, M021, M022, M023, TASK-049, TASK-050, TASK-051, TASK-052, TASK-053, TASK-054, TASK-055, TASK-056, TASK-057, TASK-058, TASK-059, TASK-060, TASK-061, TASK-062, TASK-065, TASK-066, TASK-067, TASK-068, TASK-069, TASK-070, TASK-071, TASK-072, TASK-073, TASK-074, TASK-075, TASK-076, TASK-077, TASK-078, TASK-079, TASK-080, TASK-081, TASK-082
+- **program**: ADR-022, ARCH-dokulab-program, GUIDE-openproject-structure, M017, M018, M019, M020, M021, M022, M023, TASK-049, TASK-050, TASK-051, TASK-052, TASK-053, TASK-054, TASK-055, TASK-056, TASK-057, TASK-058, TASK-059, TASK-060, TASK-061, TASK-062, TASK-065, TASK-066, TASK-067, TASK-068, TASK-069, TASK-070, TASK-071, TASK-072, TASK-073, TASK-074, TASK-075, TASK-076, TASK-077, TASK-078, TASK-079, TASK-080, TASK-081, TASK-082
 - **prometheus**: TASK-020
 - **proxmox**: ADR-002, ADR-010, ADR-020, ADR-024, GUIDE-map-infrastructure, GUIDE-proxmox-backup-server-on-truenas-install-configure-register, GUIDE-proxmox-installation-media, INV-new-proxmox-cluster-inventory, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte, M015, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, TASK-002, TASK-013, TASK-021, TASK-028
 - **pve-core**: ADR-010, TASK-013
@@ -431,7 +440,7 @@ _No commit records. Generate with `harness history sync`._
 - **rebuild**: ARCH-platform, DOC-project-overview
 - **recovery**: ADR-020, ADR-024, GUIDE-proxmox-backup-server-on-truenas-install-configure-register, M015, M023, TASK-004, TASK-012, TASK-042, TASK-043, TASK-044, TASK-045, TASK-046
 - **redis**: ADR-023, ARCH-data-services
-- **reference**: DOC-infrastructure-inventory, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, REF-forgejo-17-0-1-which-workflow-files-actions-reads, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, REF-garage-v2-admin-api, REF-helm-charts-bundled-data-services, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, REF-plane-external-s3-garage, REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, REF-wiki-js-3-5-git-storage-navigation-and-metrics, REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet
+- **reference**: DOC-infrastructure-inventory, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, REF-forgejo-17-0-1-which-workflow-files-actions-reads, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, REF-garage-v2-admin-api, REF-helm-charts-bundled-data-services, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, REF-openproject-api-v3, REF-plane-external-s3-garage, REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, REF-wiki-js-3-5-git-storage-navigation-and-metrics, REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet
 - **reliability**: TASK-091
 - **renovate**: ARCH-dokulab-program
 - **repository**: TASK-001
@@ -496,6 +505,7 @@ _No commit records. Generate with `harness history sync`._
 - **Garage (S3-compatible object store), TrueNAS community catalog app garage**: REF-garage-v2-admin-api
 - **Helm charts, TrueNAS apps, Phase**: REF-helm-charts-bundled-data-services
 - **NetBox**: REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll
+- **OpenProject Community Edition (Rails), API v3**: REF-openproject-api-v3
 - **Plane Community Edition (Django, boto3), Helm chart plane-ce, Garage S3 API**: REF-plane-external-s3-garage
 - **Proxmox Backup Server**: REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba
 - **Wiki.js**: REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, REF-wiki-js-3-5-git-storage-navigation-and-metrics

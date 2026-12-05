@@ -1,0 +1,457 @@
+#!/usr/bin/env python3
+"""Offline: the OpenProject structure as code (TASK-094, docs/guides/openproject-structure.md).
+
+- services/openproject/structure.yaml against the registry and every task record (every repository spelling and
+  stage mapped, an unknown spelling refused, the status table), and the worker role's limits as data;
+- scripts/openproject_api.py against the fake API (tests/fixtures/openproject/fake_openproject.py): pagination,
+  bounded retries on 429/5xx then a one-line refusal, lockVersion conflicts retried, no token anywhere but the
+  Authorization header;
+- scripts/openproject-structure.py plan/apply against the fake: the seed gate, creation, idempotence (a second
+  apply has nothing to do), a foreign object refused, a 5xx retried then refused, only documented paths
+  (tests/fixtures/openproject/api-v3-reduced.yml);
+- the seed (services/openproject/seed/structure.rb) reads the same file and touches nothing else; Make and CI wiring.
+No network, no listener, no installed harness: runs with PATH=/usr/bin:/bin.
+"""
+import copy
+import importlib.util
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(1, str(ROOT / "tests/fixtures/openproject"))
+import fake_openproject  # noqa: E402
+import openproject_api as op  # noqa: E402
+import openproject_config as oc  # noqa: E402
+
+TOKEN = "PLACEHOLDER-OPENPROJECT-TOKEN-0123456789"
+URL = "https://openproject.example.invalid"
+REDUCED = yaml.safe_load((ROOT / "tests/fixtures/openproject/api-v3-reduced.yml").read_text())
+
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+ops = load("openproject_structure", ROOT / "scripts/openproject-structure.py")
+
+
+def client(fake, **kwargs):
+    kwargs.setdefault("sleep", lambda s: None)
+    return op.Client(URL, transport=fake, token=TOKEN, **kwargs)
+
+
+def run(fake, *argv):
+    out = io.StringIO()
+    code = ops.main(list(argv), client=client(fake), out=out)
+    return code, out.getvalue()
+
+
+def documented(method: str, path: str) -> bool:
+    path = path.split("?", 1)[0]
+    for template, methods in REDUCED["paths"].items():
+        pattern = "^" + re.sub(r"\\\{[a-z_]+\\\}", r"[^/]+", re.escape(template)) + "$"
+        if re.match(pattern, path) and method.lower() in methods:
+            return True
+    return False
+
+
+def assert_documented(fake):
+    for method, url, _ in fake.log:
+        path = url.split(URL, 1)[1]
+        assert documented(method, path), f"{method} {path} is not in the reduced API v3 specification"
+
+
+def assert_no_token(fake, *texts):
+    for text in texts:
+        assert TOKEN not in text, "the token appears in output"
+    for _, url, headers in fake.log:
+        assert TOKEN not in url
+        assert all(TOKEN not in str(v) for k, v in headers.items() if k != "Authorization")
+
+
+def config():
+    return oc.load()
+
+
+def seeded_fake():
+    fake = fake_openproject.Fake(token=TOKEN)
+    fake.seed_standard()
+    fake.seed_structure(config())
+    return fake
+
+
+# -- the configuration ---------------------------------------------------------------------------------------------
+def test_structure_file():
+    cfg = config()
+    tasks = oc.task_records(ROOT)
+    assert len(tasks) >= 91, "every task record is read"
+    assert oc.record_problems(cfg, tasks) == []
+    assert oc.registry_problems(cfg, ROOT) == [], "one subproject per registry repository, no other"
+    spellings = {t["program"]["repo"] for t in tasks if isinstance(t.get("program"), dict)}
+    assert spellings <= set(cfg["repository_spellings"]), f"unmapped: {spellings - set(cfg['repository_spellings'])}"
+    stages = {t["program"].get("stage", "planned") for t in tasks if isinstance(t.get("program"), dict)}
+    assert stages <= set(oc.STAGES)
+    # an unknown spelling is refused, never guessed
+    bad = {"id": "TASK-999", "status": "planned", "priority": "low", "program": {"repo": "Homelab/homelab-IAC", "stage": "planned"}}
+    try:
+        oc.project_of(bad, cfg)
+        raise AssertionError("an unknown spelling must be refused")
+    except oc.MappingError as error:
+        assert "repository_spellings" in str(error)
+    # several repositories go to the parent, a record without a program block to homelab-iac
+    assert oc.project_of({"id": "TASK-1", "program": {"repo": "Homelab/homelab-iac + doku-platform/renovate-config"}}, cfg) == "parent"
+    assert oc.project_of({"id": "TASK-1"}, cfg) == "homelab-iac"
+    # no empty domain project
+    broken = copy.deepcopy(cfg)
+    broken["projects"]["domains"]["observability"] = {"identifier": "observability", "name": "Observability"}
+    assert any("empty project" in p for p in oc.record_problems(broken, tasks))
+    # categories are the three of 18.0.1 and every status has one
+    assert {s["category"] for s in cfg["statuses"]} == set(oc.CATEGORIES)
+    assert [s["name"] for s in cfg["statuses"] if s.get("default")] == ["Backlog"]
+    assert len(oc.milestone_records(ROOT)) >= 25
+    assert oc.version_name({"id": "M023", "title": "P0 storage"}) == "M023 P0 storage"
+    # the validation catches what matters
+    for mutate, needle in (
+            (lambda c: c["roles"]["worker"]["permissions"].append("edit_work_packages"), "forbidden permission"),
+            (lambda c: c["workflows"]["worker"].append({"from": "Review", "to": "Done", "assignee": True}), "closes work"),
+            (lambda c: c["workflows"]["worker"].append({"from": "Ready", "to": "Implementation"}), "assignee: true"),
+            (lambda c: c["repository_spellings"].update({"x": "nowhere"}), "unknown project"),
+            (lambda c: c["statuses"].append({"name": "Odd", "category": "open"}), "category"),
+            (lambda c: c["queries"][0]["filters"].append({"filter": "status", "operator": "=", "statuses": ["Nope"]}), "not defined"),
+            (lambda c: c["users"]["worker"].update({"email": "someone@example.com"}), ".invalid"),
+    ):
+        data = copy.deepcopy(cfg)
+        mutate(data)
+        assert any(needle in p for p in oc.problems(data)), needle
+
+
+def test_status_mapping():
+    cfg = config()
+    done = {"TASK-1": "completed", "TASK-2": "planned"}
+
+    def task(**kw):
+        prog = {"repo": "homelab-iac", "stage": kw.pop("stage", "planned"), "workstream": kw.pop("workstream", "Infrastructure")}
+        prog.update(kw.pop("prog", {}))
+        return {"id": "TASK-9", "status": kw.pop("status", "planned"), "priority": "high", "program": prog, **kw}
+
+    assert oc.status_of(task(status="completed", stage="done"), done, cfg) == "Done"
+    assert oc.status_of(task(status="cancelled"), done, cfg) == "Cancelled"
+    assert oc.status_of(task(status="cancelled", superseded_by=["TASK-1"]), done, cfg) == "Superseded"
+    assert oc.status_of(task(status="blocked"), done, cfg) == "Blocked"
+    assert oc.status_of(task(status="blocked", prog={"authorization": "needs the operator: x"}), done, cfg) == "Waiting for Approval"
+    assert oc.status_of(task(status="in-progress", stage="review", prog={"blockers": "x"}), done, cfg) == "Blocked", \
+        "blockers and no agent working"
+    for stage, status in (("implementation", "Implementation"), ("review", "Review"), ("ci", "Waiting for CI"),
+                          ("publication", "Publication"), ("operational-verification", "Integration / Operational Verification"),
+                          ("consumer-integration", "Integration / Operational Verification")):
+        assert oc.status_of(task(status="in-progress", stage=stage, prog={"agent": "w1"}), done, cfg) == status
+    assert oc.status_of(task(depends_on=["TASK-1"]), done, cfg) == "Ready"
+    assert oc.status_of(task(depends_on=["TASK-2"]), done, cfg) == "Backlog", "an open dependency"
+    assert oc.status_of(task(workstream=None), done, cfg) == "Backlog", "not triaged"
+    try:
+        oc.status_of(task(status="planned", stage="review"), done, cfg)
+        raise AssertionError("a status that contradicts its stage is refused")
+    except oc.MappingError:
+        pass
+    legacy = {"id": "TASK-5", "status": "completed", "priority": "low"}
+    assert oc.status_of(legacy, done, cfg) == "Done"
+    assert oc.status_of(dict(legacy, status="in-progress"), done, cfg) == "Implementation"
+    # the real records: never a blanket Backlog
+    tasks = oc.task_records(ROOT)
+    statuses = {t["id"]: t["status"] for t in tasks}
+    mapped = {oc.status_of(t, statuses, cfg) for t in tasks}
+    assert {"Done", "Ready", "Backlog"} <= mapped and len(mapped) >= 5
+    assert oc.priority_of({"priority": "critical"}, cfg) == "Immediate"
+
+
+def test_worker_role_limits():
+    cfg = config()
+    worker = cfg["roles"]["worker"]["permissions"]
+    for permission in ("edit_work_packages", "delete_work_packages", "manage_members", "manage_public_queries",
+                       "save_queries", "manage_board_views", "manage_versions", "assign_versions"):
+        assert permission in cfg["worker_forbidden_permissions"] and permission not in worker, permission
+    for permission in ("view_work_packages", "add_work_packages", "add_work_package_comments", "change_work_package_status"):
+        assert permission in worker, permission
+    closed = {s["name"] for s in cfg["statuses"] if s["category"] == "closed"}
+    assert all(step["to"] not in closed and step["assignee"] is True for step in cfg["workflows"]["worker"])
+    assert {(s["from"], s["to"]) for s in cfg["workflows"]["worker"]} == {("Implementation", "Review")}
+    assert cfg["workflows"]["reader"] == [] and cfg["roles"]["reader"]["permissions"] == \
+        ["view_project", "view_members", "view_work_packages", "view_work_package_watchers"]
+    assert cfg["roles"]["lead"]["permissions"] == "all"
+
+
+# -- the client ----------------------------------------------------------------------------------------------------
+def test_client():
+    fake = fake_openproject.Fake(token=TOKEN)
+    for i in range(7):
+        fake.labels[i + 1] = {"_type": "Label", "id": i + 1, "name": f"L{i}"}
+    c = client(fake)
+    assert [x["name"] for x in c.collection("labels", page_size=3)] == [f"L{i}" for i in range(7)]
+    offsets = [re.search(r"offset=(\d+)", url).group(1) for m, url, _ in fake.log]
+    assert offsets == ["1", "2", "3"], "offset is the page number"
+    # 503 twice then success; the waits grow and are bounded
+    waits = []
+    fake.fail("GET", "/statuses$", 503, 2)
+    c = op.Client(URL, transport=fake, token=TOKEN, sleep=waits.append)
+    assert c.collection("statuses") == []
+    assert waits == [1.0, 2.0]
+    # 429 with Retry-After honoured up to the cap
+    calls = []
+
+    def limited(method, url, headers, body, timeout):
+        calls.append(timeout)
+        if len(calls) == 1:
+            return 429, {"Retry-After": "999"}, b""
+        return fake(method, url, headers, body, timeout)
+    waits.clear()
+    assert op.Client(URL, transport=limited, token=TOKEN, sleep=waits.append, timeout=7).collection("types") == []
+    assert waits == [op.MAX_BACKOFF] and calls[0] == 7
+    # persistent 5xx: refused after the bounded retries, one line, no body
+    fake.fail("POST", "/labels$", 502, 99)
+    try:
+        client(fake).post("labels", {"name": "secret description text"})
+        raise AssertionError("must refuse")
+    except op.Unreachable as error:
+        line = str(error)
+        assert line.startswith("POST /api/v3/labels: 502 urn:openproject-org:api:v3:errors:InternalError")
+        assert "\n" not in line and "secret description" not in line and TOKEN not in line
+    # a 4xx is not retried
+    fake.faults.clear()
+    before = len(fake.log)
+    try:
+        client(fake).get("projects/12345")
+    except op.OpenProjectError as error:
+        assert error.status == 404 and "NotFound" in str(error)
+    assert len(fake.log) - before == 1
+    # lockVersion conflict: retried, then refused when it keeps happening
+    pid = fake.add_project("p", "P")
+    wp = fake.route_work("POST", ["work_packages"], {}, {"subject": "x", "_project": pid}, None, {}, {})
+    wid = json.loads(wp[2])["id"]
+    fake.conflict_next(wid, 2)
+    c.update(f"work_packages/{wid}", {"subject": "y"})
+    assert fake.work_packages[wid]["subject"] == "y"
+    fake.conflict_next(wid, 99)
+    try:
+        c.update(f"work_packages/{wid}", {"subject": "z"})
+        raise AssertionError("must refuse after the lock retries")
+    except op.OpenProjectError as error:
+        assert error.status == 409 and "UpdateConflict" in str(error)
+    # the token: environment only, never shown
+    assert TOKEN not in repr(c)
+    env = dict(os.environ)
+    env.pop(op.TOKEN_ENV, None)
+    try:
+        os.environ.pop(op.TOKEN_ENV, None)
+        op.Client(URL, transport=fake)
+        raise AssertionError("no token, no client")
+    except op.NoToken as error:
+        assert "OPENPROJECT_API_TOKEN" in str(error)
+    finally:
+        os.environ.clear()
+        os.environ.update(env)
+    try:
+        op.Client("http://x y", transport=fake, token=TOKEN)
+        raise AssertionError("a bad URL is refused")
+    except op.OpenProjectError:
+        pass
+    assert_no_token(fake)
+
+
+# -- plan and apply ------------------------------------------------------------------------------------------------
+def test_seed_gate():
+    fake = fake_openproject.Fake(token=TOKEN)
+    fake.seed_standard()
+    code, out = run(fake, "plan")
+    assert code == 1 and "status Backlog: BLOCKING missing" in re.sub(r"\s+", " ", out)
+    code, out = run(fake, "apply")
+    assert code == 1 and "refused" in out
+    assert not [m for m, *_ in fake.log if m != "GET"], "nothing written while the seed differs"
+    # a status with the wrong category is a difference too
+    fake = seeded_fake()
+    next(s for s in fake.statuses.values() if s["name"] == "Blocked")["category"] = "in_progress"
+    code, out = run(fake, "plan")
+    assert code == 1 and "category in_progress (wanted to_do)" in out
+    # a custom field missing from a type's schema blocks once the projects exist
+    fake = seeded_fake()
+    assert run(fake, "apply")[0] == 0
+    for field in fake.custom_fields.values():
+        field["types"] = field["types"][1:]
+    code, out = run(fake, "plan")
+    assert code == 1 and "missing in the work package schema" in out
+
+
+def test_apply_and_idempotence():
+    fake = seeded_fake()
+    code, out = run(fake, "plan")
+    assert code == 0 and "project    dokulab-program: create" in out
+    assert "doku-secrets-sdk: create (after project dokulab-program)" in out
+    code, out = run(fake, "apply")
+    assert code == 0, out
+    cfg = config()
+    projects = {p["identifier"]: p for p in fake.projects.values()}
+    parent = projects["dokulab-program"]
+    assert parent["name"] == "DokuLab Engineering — Program Management"
+    for repo, spec in cfg["projects"]["repositories"].items():
+        assert projects[spec["identifier"]]["_links"]["parent"]["href"] == f"/api/v3/projects/{parent['id']}"
+    assert len(fake.projects) == 1 + len(cfg["projects"]["repositories"])
+    assert len(fake.versions) == len(oc.milestone_records(ROOT))
+    assert all(v["sharing"] == "descendants" and v["status"] == "open" for v in fake.versions.values())
+    assert {v["name"] for v in fake.versions.values()} >= {"M023 " + next(m["title"] for m in oc.milestone_records(ROOT) if m["id"] == "M023")}
+    assert len(fake.labels) == len(cfg["labels"]["workstreams"]) + 1
+    assert {u["login"] for u in fake.users.values()} == {"dokulab-lead", "dokulab-worker", "dokulab-reader"}
+    assert all(u["status"] == "invited" for u in fake.users.values() if u["login"] != "dokulab-lead")
+    assert len(fake.memberships) == len(fake.projects) * 3
+    global_queries = [q for q in fake.queries.values() if not q["_links"]["project"]["href"]]
+    assert len(global_queries) == sum(1 for q in cfg["queries"] if q["scope"] == "global")
+    assert len(fake.queries) == len(global_queries) + len(fake.projects)
+    assert all(q["public"] for q in fake.queries.values())
+    ready = next(q for q in fake.queries.values() if q["name"] == "Dependency-ready work")
+    hrefs = [f["_links"]["filter"]["href"] for f in ready["filters"]]
+    assert hrefs == ["/api/v3/queries/filters/status", "/api/v3/queries/filters/assignee"]
+    ready_id = next(s["id"] for s in fake.statuses.values() if s["name"] == "Ready")
+    assert ready["filters"][0]["_links"]["values"] == [{"href": f"/api/v3/statuses/{ready_id}"}]
+    recent = next(q for q in fake.queries.values() if q["name"] == "Recently completed")
+    assert recent["filters"][1]["values"] == ["14"]
+    task_field = next(cid for cid, f in fake.custom_fields.items() if f["name"] == "Task identifier")
+    assert {"href": f"/api/v3/queries/columns/customField{task_field}"} in ready["_links"]["columns"]
+    assert "manual     board dokulab-program" in out
+    # second apply: nothing to do, nothing written
+    writes = sum(1 for m, *_ in fake.log if m != "GET")
+    code, out2 = run(fake, "apply")
+    assert code == 0 and "applied: 0 created; nothing to do" in out2
+    assert sum(1 for m, *_ in fake.log if m != "GET") == writes
+    with tempfile.TemporaryDirectory() as tmp:
+        code, out3 = run(fake, "plan", "--json", f"{tmp}/plan.json")
+        assert code == 0 and out3.rstrip().endswith("plan: nothing to do"), out3[-300:]
+        facts = json.loads(Path(f"{tmp}/plan.json").read_text())["facts"]
+    assert facts["custom_fields"]["task_id"] == f"customField{task_field}"
+    assert set(facts["projects"]) == set(oc.project_keys(cfg))
+    assert "M000" in facts["versions"]
+    # a board created by hand is reported present
+    fake.grids[1] = {"_type": "Grid", "id": 1, "name": "Status board",
+                     "_links": {"scope": {"href": "/projects/homelab-iac/boards"}}}
+    assert "board      homelab-iac/Status board: present" in run(fake, "plan")[1]
+    assert_documented(fake)
+    assert_no_token(fake, out, out2, out3)
+
+
+def test_foreign_objects():
+    # a project with our identifier but another name: reported, not adopted, nothing written
+    fake = seeded_fake()
+    fake.add_project("homelab-iac", "Someone's homelab")
+    code, out = run(fake, "apply")
+    assert code == 1 and "homelab-iac: BLOCKING foreign" in out
+    assert not [m for m, *_ in fake.log if m != "GET"]
+    # our name under another identifier
+    fake = seeded_fake()
+    fake.add_project("dokulab", "DokuLab Engineering — Program Management")
+    code, out = run(fake, "plan")
+    assert code == 1 and "the name 'DokuLab Engineering — Program Management' is taken by dokulab" in out
+    # a public query of the same name by someone else
+    fake = seeded_fake()
+    assert run(fake, "apply")[0] == 0
+    query = next(q for q in fake.queries.values() if q["name"] == "Review queue")
+    query["_links"]["user"] = {"href": "/api/v3/users/77"}
+    code, out = run(fake, "plan")
+    assert code == 1 and "global/Review queue: BLOCKING foreign" in out
+    # a version of that name defined elsewhere and shared into the parent
+    fake = seeded_fake()
+    assert run(fake, "apply")[0] == 0
+    version = next(iter(fake.versions.values()))
+    other = fake.add_project("other", "Other")
+    version["_links"]["definingProject"] = {"href": f"/api/v3/projects/{other}"}
+    version["sharing"] = "system"
+    code, out = run(fake, "plan")
+    assert code == 1 and "BLOCKING foreign: a version of that name is shared from another project" in out
+    # a filter the instance does not know
+    fake = seeded_fake()
+    fake.filter_names.discard("label")
+    code, out = run(fake, "plan")
+    assert code == 1 and "filter     label: BLOCKING" in out
+
+
+def test_retries_then_refusal():
+    fake = seeded_fake()
+    fake.fail("POST", "/projects$", 503, 2)
+    code, out = run(fake, "apply")
+    assert code == 0, "two 503s are retried"
+    fake = seeded_fake()
+    fake.fail("POST", "/projects$", 503, 99)
+    code, out = run(fake, "apply")
+    assert code == 1 and out.strip().splitlines()[-1].startswith("error: POST /api/v3/projects: 503")
+    assert sum(1 for m, url, _ in fake.log if m == "POST") == op.RETRIES + 1
+    # a refusal of the queries form writes no query
+    fake = seeded_fake()
+    fake.filter_names.discard("updatedAt")
+    code, out = run(fake, "apply")
+    assert code == 1 and not fake.queries
+    assert_no_token(fake, out)
+
+
+def test_cli_without_environment():
+    env = {"PATH": "/usr/bin:/bin", "HOME": os.environ.get("HOME", "/tmp")}
+    answer = subprocess.run([sys.executable, str(ROOT / "scripts/openproject-structure.py"), "plan"], env=env,
+                            capture_output=True, text=True, timeout=60)
+    assert answer.returncode == 1 and "Traceback" not in answer.stderr + answer.stdout
+    assert "OPENPROJECT_URL" in answer.stdout
+    env[op.URL_ENV] = URL
+    answer = subprocess.run([sys.executable, str(ROOT / "scripts/openproject-structure.py"), "plan"], env=env,
+                            capture_output=True, text=True, timeout=60)
+    assert answer.returncode == 1 and "OPENPROJECT_API_TOKEN is not set" in answer.stdout
+
+
+def test_seed_script():
+    text = (ROOT / "services/openproject/seed/structure.rb").read_text()
+    assert "services/openproject/structure.yaml" in text or "STRUCTURE" in text
+    assert 'OpenProject::VERSION.to_s == "18.0.1"' in text or "18.0.1" in text, "pinned to the version it was written for"
+    for needle in ("Status", "Type", "ProjectRole", "Workflows::StatusTransition", "WorkPackageCustomField"):
+        assert needle in text, needle
+    lowered = re.sub(r"#.*", "", text)
+    for forbidden in ("execute(", "connection.", "Setting.", "Token", "User.", "update_all", "delete", "destroy", "find_by_sql"):
+        assert forbidden not in lowered, f"the seed never uses {forbidden}"
+
+
+def test_wiring():
+    makefile = (ROOT / "Makefile").read_text()
+    for target in ("openproject-structure-check", "openproject-structure-plan", "openproject-structure-apply"):
+        assert re.search(rf"^{target}:", makefile, re.M), target
+    assert 'test "$(OPENPROJECT_STRUCTURE_APPROVED)" = yes' in makefile
+    assert "tests/openproject-structure.py" in (ROOT / ".forgejo/workflows/validate.yml").read_text()
+    assert "openproject-structure" in (ROOT / "harness.yaml").read_text()
+    assert "openproject-structure" in (ROOT / "AGENTS.md").read_text()
+    answer = subprocess.run(["make", "--no-print-directory", "openproject-structure-apply", "DOKU_SECRETS=/bin/false"], cwd=ROOT,
+                            capture_output=True, text=True, timeout=60, env={"PATH": "/usr/bin:/bin"})
+    assert answer.returncode != 0 and "OPENPROJECT_STRUCTURE_APPROVED=yes" in answer.stderr
+    for name in ("openproject_api.py", "openproject-structure.py", "openproject_config.py"):
+        source = (ROOT / "scripts" / name).read_text()
+        assert "eval(" not in source and "exec(" not in source and "subprocess" not in source
+        assert "print(" not in source or "secret" not in source
+
+
+def main():
+    tests = (test_structure_file, test_status_mapping, test_worker_role_limits, test_client, test_seed_gate,
+             test_apply_and_idempotence, test_foreign_objects, test_retries_then_refusal, test_cli_without_environment,
+             test_seed_script, test_wiring)
+    for test in tests:
+        if len(sys.argv) < 2 or test.__name__ in sys.argv[1:]:
+            test()
+    print("PASS: openproject-structure (structure file against the registry and every task record; status, priority and "
+          "role mapping; the API client: pagination, bounded retries, lock conflicts, one-line errors, no token; plan "
+          "and apply against the fake: seed gate, creation, idempotence, foreign objects, 5xx refused, documented paths "
+          "only; the seed's limits; Make and CI wiring)")
+
+
+if __name__ == "__main__":
+    main()
