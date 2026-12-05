@@ -182,7 +182,7 @@ approves a credentialed, privileged or infrastructure operation (ADR-021).
 ## Integrating a change
 
 `scripts/lead-integrate.sh <worker-ref|branch> [--message M] [--no-push] [--accept-gate-change]
-[--accept-removed-steps]`, run in `~/homelab-iac` on `main`, is the lead's only path to `main` in homelab-iac
+[--accept-removed-steps] [--accept-scan-exception <fingerprint>]...`, run in `~/homelab-iac` on `main`, is the lead's only path to `main` in homelab-iac
 ([TASK-064](../../tasks/TASK-064-enforced-pre-merge-validation-of-homelab-iac-merge-candidate.md)). It stops at the
 first failure, before `main` moves, and runs one integration at a time (a lock in `.local/merge-gate/`). **Nothing of
 the candidate runs as the lead**: no hook, no generator, no script; its workflows and `harness.yaml` are read as data
@@ -233,7 +233,16 @@ that the trusted checks passed; it does not prove a hostile candidate harmless. 
    **`claude-gate`**: first the **trusted checks** (`MERGE_GATE_MODE=checks`: a fetch of exactly that commit into a
    fresh bare repository, no checkout, and the verified gitleaks over its whole history with main's
    `.gitleaksignore`; no file of the candidate configures the scanner and nothing of it runs; the result line is
-   `CHECKS-PASS`), then the **steps** (`MERGE_GATE_MODE=steps`). Each unit:
+   `CHECKS-PASS`), then the **steps** (`MERGE_GATE_MODE=steps`). A failed scan prints each finding as
+   `fingerprint=<commit>:<file>:<rule>:<line> file= rule= line=` (from gitleaks' redacted JSON report; never the match or
+   the secret), and the lead's run repeats them in its refusal. **A false positive in the same run**: the worker adds
+   the fingerprint line to the candidate's `.gitleaksignore` in a later commit than the finding (CI's own scan reads that
+   file after the merge), and the lead, having reviewed the finding, re-runs with `--accept-scan-exception <fingerprint>`
+   (repeatable). It is refused unless the candidate's `.gitleaksignore` is main's plus exactly the accepted lines, none
+   already on main, each naming a commit of the candidate (not of main); then the trusted checks use main's list plus
+   those lines for this run only, that change of `.gitleaksignore` is not a gate change (no second gate run), and the
+   stamp records each line as `scan_exception=`. Any other change of `.gitleaksignore` or `.gitleaks.toml` stays a gate
+   change. Each unit:
 
    ```text
    sudo -n systemd-run --wait --pipe --collect --quiet --expand-environment=no --unit=merge-gate-<sha>-<label>-<mode>-...

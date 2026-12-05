@@ -103,10 +103,26 @@ if [[ $mode == checks ]]; then
   if [[ -n $ignore ]]; then ignore_state=main; else ignore=$work/no-ignore; mkdir -p "$ignore"; ignore_state=none; fi
   # No .gitleaks.toml of the candidate can apply: the scanned path is a bare repository without a working tree, and
   # no GITLEAKS_CONFIG reaches it. Findings stay in the log (CI does not publish them either).
+  # The report is redacted (--redact=100); of each finding only the fingerprint, file, rule and line are printed, never
+  # its match or secret: what the lead needs to review it and, for a false positive, to accept it by fingerprint.
+  report=$work/logs/findings.json
   if ! (cd "$work" && env -u GITLEAKS_CONFIG -u GITLEAKS_CONFIG_TOML gitleaks git --log-opts="$sha" --redact=100 \
-          --no-banner --log-level error -i "$ignore" "$bare") > "$work/logs/secret-scan.log" 2>&1; then
+          --no-banner --log-level error --report-format json --report-path "$report" -i "$ignore" "$bare") \
+          > "$work/logs/secret-scan.log" 2>&1; then
     echo "merge-gate: CHECKS-FAIL sha=$sha tree=$tree: the secret scan of the candidate's history found something"
-    echo "merge-gate: review it locally with redaction (gitleaks git --redact); do not upload findings"
+    "$plan_python" -I -B -c 'import json, sys
+try:
+    findings = json.load(open(sys.argv[1]))
+except (OSError, ValueError) as error:
+    sys.exit(f"merge-gate: no readable findings report ({type(error).__name__})")
+for f in findings[:100] if isinstance(findings, list) else []:
+    if isinstance(f, dict):
+        fingerprint, path, rule, line = (f.get(key, "") for key in ("Fingerprint", "File", "RuleID", "StartLine"))
+        print(f"merge-gate: finding fingerprint={fingerprint} file={path} rule={rule} line={line}")
+if isinstance(findings, list) and len(findings) > 100:
+    print(f"merge-gate: finding ... and {len(findings) - 100} more")' "$report" 2>&1 \
+      | LC_ALL=C tr -d '\000-\011\013-\037\177' | cut -c1-500 || true
+    echo "merge-gate: review them locally with redaction (gitleaks git --redact); do not upload findings"
     cleanup
     exit 1
   fi

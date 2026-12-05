@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# lead-integrate.sh <worker-ref|branch> [--message M] [--no-push] [--accept-gate-change] [--accept-removed-steps]:
+# lead-integrate.sh <worker-ref|branch> [--message M] [--no-push] [--accept-gate-change] [--accept-removed-steps]
+#                   [--accept-scan-exception <fingerprint>]...:
 # the lead's only path from a worker branch to main (TASK-064, docs/guides/engineering-orchestration.md
 # "Integrating a change"). Run it from the lead's main checkout, on main.
 #
@@ -24,6 +25,10 @@
 #     returns a patch, applied only when it modifies generated files or creates exactly the harness's generated
 #     names (all 100644, no rename, deletion or link; git apply's own reading must agree), committed into the merge,
 #     and the candidate is gated again.
+#     A secret-scan false positive is accepted in the same run with --accept-scan-exception <fingerprint> (repeatable;
+#     the refusal prints each finding's fingerprint, file, rule and line, never its value): only when the candidate's
+#     own .gitleaksignore is main's plus exactly those lines, each naming a commit of the candidate. The trusted checks
+#     then use main's list plus those lines (no file of the candidate configures the scanner), and the stamp names them.
 #  6. only on PASS: the stamp .local/merge-gate/<sha>.ok, a fast-forward of main and, unless --no-push,
 #     `git push origin main` (which the installed pre-push hook checks against the stamp).
 # Any failure stops the chain before main moves or anything is pushed.
@@ -36,7 +41,7 @@ main() {
 die() { echo "lead-integrate: $*" >&2; exit 1; }
 # Everything derived from the candidate (names, paths, unit output) passes through this before a terminal or a stamp.
 clean() { LC_ALL=C tr -d '\000-\010\013-\037\177'; }
-ref="" message="" push=1 accept_gate=0 accept_removed=0
+ref="" message="" push=1 accept_gate=0 accept_removed=0 scan_exceptions=()
 while [[ $# -gt 0 ]]; do
   case $1 in
     --message) [[ $# -ge 2 ]] || die "--message needs a value"; message=$2; shift 2 ;;
@@ -44,12 +49,19 @@ while [[ $# -gt 0 ]]; do
     --no-push) push=0; shift ;;
     --accept-gate-change) accept_gate=1; shift ;;
     --accept-removed-steps) accept_removed=1; shift ;;
-    -h|--help) sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --accept-scan-exception) [[ $# -ge 2 ]] || die "--accept-scan-exception needs a fingerprint"; scan_exceptions+=("$2"); shift 2 ;;
+    --accept-scan-exception=*) scan_exceptions+=("${1#--accept-scan-exception=}"); shift ;;
+    -h|--help) sed -n '2,/^set -euo pipefail$/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
     -*) die "unknown option $1" ;;
     *) [[ -z $ref ]] || die "one ref only"; ref=$1; shift ;;
   esac
 done
-[[ -n $ref ]] || die "usage: lead-integrate.sh <worker-ref|branch> [--message M] [--no-push] [--accept-gate-change] [--accept-removed-steps]"
+[[ -n $ref ]] || die "usage: lead-integrate.sh <worker-ref|branch> [--message M] [--no-push] [--accept-gate-change] [--accept-removed-steps] [--accept-scan-exception <fingerprint>]..."
+# A gitleaks fingerprint of a history scan: <commit>:<file>:<rule>:<line>, one line of .gitleaksignore.
+for fp in "${scan_exceptions[@]}"; do
+  [[ $fp =~ ^[0-9a-f]{40}:[^[:cntrl:]]+:[A-Za-z0-9_.-]+:[0-9]+$ ]] \
+    || die "--accept-scan-exception: '$(clean <<<"$fp")' is not a gitleaks fingerprint (<commit>:<file>:<rule>:<line>)"
+done
 
 # Fixed configuration (environment overrides exist for the offline tests and for a relocated install).
 gate_user=${MERGE_GATE_USER:-claude-gate}
@@ -221,6 +233,28 @@ if [[ -n $workflow_changes ]]; then
   echo "lead-integrate: !!! the candidate adds workflows or changes their triggers, runners, env or job conditions: $workflow_changes"
   changed+=${changed:+ }$workflow_changes
 fi
+# Accepted secret-scan exceptions: the candidate's own .gitleaksignore must be main's plus exactly these lines (it is
+# what CI's own scan reads after the merge), each naming a commit of the candidate. Then that change of .gitleaksignore
+# is the exception, reviewed by fingerprint, and not a gate change; any other change of it still is.
+if [[ ${#scan_exceptions[@]} -gt 0 ]]; then
+  git show "$base:.gitleaksignore" 2>/dev/null | grep -v '^[[:space:]]*$' | LC_ALL=C sort -u > "$private/ignore.main" || true
+  git show "$merge:.gitleaksignore" 2>/dev/null | grep -v '^[[:space:]]*$' | LC_ALL=C sort -u > "$private/ignore.cand" || true
+  printf '%s\n' "${scan_exceptions[@]}" | LC_ALL=C sort -u > "$private/ignore.accepted"
+  LC_ALL=C sort -u "$private/ignore.main" "$private/ignore.accepted" > "$private/ignore.expected"
+  if ! cmp -s "$private/ignore.expected" "$private/ignore.cand" || [[ -n $(LC_ALL=C comm -12 "$private/ignore.main" "$private/ignore.accepted") ]]; then
+    echo "lead-integrate: the candidate's .gitleaksignore against main's plus the accepted fingerprints (- missing, + extra):" >&2
+    LC_ALL=C comm -3 "$private/ignore.expected" "$private/ignore.cand" | sed 's/^\t/  + /; t; s/^/  - /' | clean >&2
+    LC_ALL=C comm -12 "$private/ignore.main" "$private/ignore.accepted" | sed 's/^/  already on main: /' | clean >&2
+    die "refused: --accept-scan-exception needs the candidate's own .gitleaksignore to be main's plus exactly the accepted lines (above); main unchanged, nothing pushed"
+  fi
+  for fp in "${scan_exceptions[@]}"; do
+    git merge-base --is-ancestor "${fp%%:*}" "$merge" 2>/dev/null && ! git merge-base --is-ancestor "${fp%%:*}" "$base" \
+      || die "--accept-scan-exception: ${fp%%:*} is not a commit of the candidate; main unchanged, nothing pushed"
+    echo "lead-integrate: !!! secret-scan exception accepted for this run and recorded in the stamp: $(clean <<<"$fp")"
+  done
+  changed=$(tr ' ' '\n' <<<"$changed" | grep -vx '\.gitleaksignore' | tr '\n' ' ' || true)
+  changed=${changed% }
+fi
 # An inline `gitleaks:allow` the candidate adds silences CI's secret scan for that line from then on.
 gitleaks_allow=$(git -C "$wt" "${nohooks[@]}" -c diff.external= diff --no-ext-diff --no-textconv -U0 "$base" HEAD \
   | LC_ALL=C awk '/^\+\+\+ / { file = substr($0, 5); sub(/^b\//, "", file); next }
@@ -280,7 +314,13 @@ copy_gate() {  # copy_gate <commit>: gate_dir= a lead-owned, read-only (2550/044
     install -m 0640 -T "$private/$name" "$gate_dir/$name"
   done
   cp -R --no-dereference --no-preserve=all -- "$private/base/tools/agent-harness" "$gate_dir/agent-harness"
-  if git show "$base:.gitleaksignore" > "$private/gitleaksignore" 2>/dev/null; then
+  git show "$base:.gitleaksignore" > "$private/gitleaksignore" 2>/dev/null || rm -f -- "$private/gitleaksignore"
+  # The accepted exceptions, for this run only: appended to the trusted copy of main's list (checked above).
+  if [[ ${#scan_exceptions[@]} -gt 0 ]]; then
+    [[ ! -s $private/gitleaksignore || -z $(tail -c1 "$private/gitleaksignore") ]] || echo >> "$private/gitleaksignore"
+    printf '%s\n' "${scan_exceptions[@]}" >> "$private/gitleaksignore"
+  fi
+  if [[ -f $private/gitleaksignore ]]; then
     install -m 0640 -T "$private/gitleaksignore" "$gate_dir/gitleaksignore"
   fi
   steps "${plan_args[@]}" --emit "$gate_dir/plan" > /dev/null 2>&1 || die "main's parser cannot write the plan"
@@ -446,7 +486,14 @@ run_unit() {  # run_unit <mode> <label> <code-dir>: unit_rc, unit_out (this run'
 }
 check_checks() {  # the trusted checks' result line for this sha and tree
   local line
-  [[ $unit_rc == 0 ]] || die "the trusted checks failed (exit $unit_rc, log $log); main unchanged, nothing pushed; worktree kept: $wt"
+  if [[ $unit_rc != 0 ]]; then
+    if grep -aq '^merge-gate: finding ' "$unit_out"; then
+      echo "lead-integrate: the secret scan's findings (fingerprint, file, rule, line; never the value):" >&2
+      grep -a '^merge-gate: finding ' "$unit_out" | sed 's/^merge-gate: finding /  /' >&2
+      echo "lead-integrate: a false positive: add its fingerprint line to the candidate's .gitleaksignore (in a later commit than the finding) and re-run with --accept-scan-exception <fingerprint>" >&2
+    fi
+    die "the trusted checks failed (exit $unit_rc, log $log); main unchanged, nothing pushed; worktree kept: $wt"
+  fi
   line=$(grep -a '^merge-gate: CHECKS-PASS ' "$unit_out" | tail -n 1 || true)
   [[ $line == *" sha=$sha "* && $line == *" tree=$tree "* && $line == *" secret-scan=clean "* ]] \
     || die "the trusted checks exited 0 without a CHECKS-PASS line naming $sha / $tree ($log); main unchanged, nothing pushed"
@@ -561,6 +608,7 @@ stamp=$stamps/$sha.ok
                                   s/^REMOVED RUN STEP \(main runs it, the candidate does not\): /removed_step=/;
                                   s/^ADDED RUN STEP \(the candidate runs it, main does not\): /added_step=/' <<<"$plan_notes"
   [[ -z $gitleaks_allow ]] || printf 'gitleaks_allow=%s\n' "$gitleaks_allow"
+  [[ ${#scan_exceptions[@]} == 0 ]] || printf 'scan_exception=%s\n' "${scan_exceptions[@]}" | clean
   [[ -z $no_loopback ]] || printf 'no_loopback_env=%s\n' "$no_loopback"
   printf '%s' "$skipped_cases"
   printf 'network_limit=%s\n' "$edge_limit"

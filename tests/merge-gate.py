@@ -1081,8 +1081,10 @@ def check_gate(tmp: Path):
     # nothing of the candidate runs.
     stub_bin = tmp / "checks-bin"
     stub_bin.mkdir()
-    (stub_bin / "gitleaks").write_text(f"#!/bin/sh\nprintf '%s\\n' \"$@\" > {tmp}/gitleaks.argv\n"
-                                       f"pwd > {tmp}/gitleaks.pwd\n[ ! -e {tmp}/gitleaks.finds ]\n")
+    (stub_bin / "gitleaks").write_text(
+        f"#!/bin/sh\nprintf '%s\\n' \"$@\" > {tmp}/gitleaks.argv\npwd > {tmp}/gitleaks.pwd\n"
+        f"[ -e {tmp}/gitleaks.finds ] || exit 0\n"
+        "while [ $# -gt 0 ]; do [ \"$1\" = --report-path ] && cp " + f"{tmp}/gitleaks.finds" + " \"$2\"; shift; done\nexit 1\n")
     (stub_bin / "gitleaks").chmod(0o755)
     ignore = tmp / "main-gitleaksignore"
     ignore.write_text("fingerprint-from-main\n")
@@ -1099,9 +1101,20 @@ def check_gate(tmp: Path):
     scanned = Path(argv[-1])
     assert scanned.name == "candidate.git" and scanned.parent.name.startswith("merge-gate."), argv  # the bare copy
     assert not (marks / "order").exists(), "the trusted checks run nothing of the candidate"
-    (tmp / "gitleaks.finds").write_text("")
+    finding = {"Fingerprint": f"{lead_planned}:creds.txt:generic-api-key:3", "File": "creds.txt", "RuleID": "generic-api-key",
+               "StartLine": 3, "Secret": "VALUE-NEVER-PRINTED", "Match": "api_key = VALUE-NEVER-PRINTED",
+               "Description": "x\x1b[2J"}
+    (tmp / "gitleaks.finds").write_text(json.dumps([finding, dict(finding, File="evil\x1b]0;t\x07.txt")]))
     result = run(["bash", str(gate), str(repo), lead_planned], tmp, checks_env, check=False)
+    out = result.stdout + result.stderr
     assert result.returncode == 1 and "CHECKS-FAIL" in result.stdout and "CHECKS-PASS" not in result.stdout, result.stdout
+    assert argv[argv.index("--report-format") + 1] == "json" and "--report-path" in argv, argv
+    assert (f"merge-gate: finding fingerprint={lead_planned}:creds.txt:generic-api-key:3 file=creds.txt "
+            "rule=generic-api-key line=3") in result.stdout.splitlines(), out
+    assert "file=evil]0;t.txt " in result.stdout and "VALUE-NEVER-PRINTED" not in out and "\x1b" not in out, out
+    (tmp / "gitleaks.finds").write_text("not json")
+    result = run(["bash", str(gate), str(repo), lead_planned], tmp, checks_env, check=False)
+    assert result.returncode == 1 and "merge-gate: no readable findings report (JSONDecodeError)" in result.stdout, result.stdout
     (tmp / "gitleaks.finds").unlink()
     # The real scanner, when the test has one (MERGE_GATE_TEST_GITLEAKS): a key in the history fails even with the
     # candidate's own .gitleaks.toml allowing it.
@@ -1121,6 +1134,13 @@ def check_gate(tmp: Path):
         result = run(["bash", str(gate), str(repo), cleaned], tmp, real_env, check=False)
         assert result.returncode == 1 and f"CHECKS-FAIL sha={cleaned}" in result.stdout, result.stdout
         assert key not in result.stdout + result.stderr, "findings are not printed"
+        fp = f"{leaky}:creds.txt:aws-access-token:1"
+        assert f"merge-gate: finding fingerprint={fp} file=creds.txt rule=aws-access-token line=1" in result.stdout, result.stdout
+        # Its fingerprint in the ignore file the lead gives the unit (main's plus the accepted line) silences it.
+        accepted = tmp / "accepted-gitleaksignore"
+        accepted.write_text(f"fingerprint-from-main\n{fp}\n")
+        result = run(["bash", str(gate), str(repo), cleaned], tmp, dict(real_env, MERGE_GATE_GITLEAKSIGNORE=str(accepted)), check=False)
+        assert result.returncode == 0 and f"CHECKS-PASS sha={cleaned}" in result.stdout, result.stdout
         git(repo, env, "reset", "-q", "--hard", f"{leaky}~1")
     for leftover in tmp.glob("merge-gate.*"):
         shutil.rmtree(leftover)
@@ -1184,6 +1204,13 @@ if [ "$MERGE_GATE_MODE" = checks ]; then
   case $mode in
     checks-fail) echo "merge-gate: CHECKS-FAIL sha=$sha tree=$tree: the secret scan found something"; exit 1 ;;
     checks-nopass) echo "merge-gate: checks look fine"; exit 0 ;;
+    checks-finding)  # one finding, silenced only by its fingerprint in the ignore file the lead gave the unit
+      cat "$MERGE_GATE_GITLEAKSIGNORE" > "$T/checks.ignore"
+      if ! grep -qxF "$(cat "$T/finding.fp")" "$MERGE_GATE_GITLEAKSIGNORE"; then
+        echo "merge-gate: CHECKS-FAIL sha=$sha tree=$tree: the secret scan of the candidate's history found something"
+        echo "merge-gate: finding fingerprint=$(cat "$T/finding.fp") file=creds.txt rule=generic-api-key line=1"
+        exit 1
+      fi ;;
   esac
   echo "merge-gate: CHECKS-PASS sha=$sha tree=$tree secret-scan=clean commits=1 tools=unverified ignore=main"
   exit 0
@@ -1832,6 +1859,60 @@ def check_integration(tmp: Path):
     assert rc == 0, out
     before = origin_main()
     assert "gitleaks_allow=notes.txt" in (stamps / f"{before}.ok").read_text().splitlines()
+    # A false positive of the secret scan: the refusal names the finding by fingerprint; the lead accepts it in the same
+    # run only when the candidate's own .gitleaksignore is main's plus exactly the accepted lines.
+    mode.write_text("checks-finding")
+    git(lead, env, "checkout", "-q", "-b", "task/fp", "origin/main")
+    write_files(lead, {"creds.txt": "api_key = not-really-a-secret\n"})
+    finding_commit = commit_all(lead, env, "feat: a false positive")
+    fp = f"{finding_commit}:creds.txt:generic-api-key:1"
+    (tmp / "finding.fp").write_text(fp)
+    git(lead, env, "checkout", "-q", "main")
+    rc, out = integrate(lead, env, "task/fp")
+    nothing_moved(rc, out, "the trusted checks failed")
+    assert f"  fingerprint={fp} file=creds.txt rule=generic-api-key line=1" in out, out
+    assert "re-run with --accept-scan-exception <fingerprint>" in out, out
+    git(lead, env, "branch", "-q", "-f", "task/fp-extra", "task/fp")
+    for branch, lines in (("task/fp", f"main-ignore-entry\n{fp}\n"),
+                          ("task/fp-extra", f"main-ignore-entry\n{fp}\nsomething-else\n")):
+        git(lead, env, "checkout", "-q", branch)
+        write_files(lead, {".gitleaksignore": lines})
+        commit_all(lead, env, "chore: accept the false positive")
+    git(lead, env, "checkout", "-q", "main")
+    main_commit = git(lead, env, "rev-parse", "origin/main")
+    refusals = [
+        (("task/fp", "--accept-scan-exception", "not-a-fingerprint"), "is not a gitleaks fingerprint"),
+        (("task/fp", "--accept-scan-exception", fp + "\x1b[2J"), "is not a gitleaks fingerprint"),
+        (("task/fp-extra", "--accept-scan-exception", fp), "  + something-else"),
+        (("task/fp", "--accept-scan-exception", fp, "--accept-scan-exception", fp.replace(":1", ":2")),
+         f"  - {fp.replace(':1', ':2')}"),
+        (("task/fp", "--accept-scan-exception", "main-ignore-entry"), "is not a gitleaks fingerprint"),
+        (("task/fp", f"--accept-scan-exception={main_commit}:x:generic-api-key:1"), f"  - {main_commit}:x"),
+    ]
+    for args, needle in refusals:
+        calls = units()
+        rc, out = integrate(lead, env, *args)
+        nothing_moved(rc, out, needle)
+        assert units() == calls, "refused before any unit"
+    # The accepted line must name a commit of the candidate, not one of main.
+    git(lead, env, "checkout", "-q", "-b", "task/fp-main", "task/fp")
+    bad = f"{main_commit}:creds.txt:generic-api-key:1"
+    write_files(lead, {".gitleaksignore": f"main-ignore-entry\n{fp}\n{bad}\n"})
+    commit_all(lead, env, "chore: and one of main")
+    git(lead, env, "checkout", "-q", "main")
+    rc, out = integrate(lead, env, "task/fp-main", "--accept-scan-exception", fp, "--accept-scan-exception", bad)
+    nothing_moved(rc, out, f"{main_commit} is not a commit of the candidate")
+    calls = units()
+    rc, out = integrate(lead, env, "task/fp", "--accept-scan-exception", fp)
+    assert rc == 0, out
+    assert f"!!! secret-scan exception accepted for this run and recorded in the stamp: {fp}" in out, out
+    assert "THE GATE ITSELF CHANGED" not in out, "the exception alone is not a gate change: no candidate gate run"
+    assert units() == (calls[0] + 1, calls[1] + 1), (units(), calls)
+    assert (tmp / "checks.ignore").read_text() == f"main-ignore-entry\n{fp}\n", "main's list plus the accepted line"
+    stamp = (stamps / f"{origin_main()}.ok").read_text().splitlines()
+    assert f"scan_exception={fp}" in stamp and not any(line.startswith("gate_change=") for line in stamp), stamp
+    mode.write_text("pass")
+    before = origin_main()
     # A test case that skipped itself in the steps unit is counted by the gate and named in the stamp; the stamp
     # also states the network limit.
     mode.write_text("skipcase")
