@@ -30,7 +30,7 @@ python3 - "$here/lease.json" "$work/vars.json" <<'PY'
 import json, sys
 lease = json.load(open(sys.argv[1]))
 json.dump({"name": lease["name"], "vmid": lease["vmid"], "address": lease["address"], "node": "pve-lab", "size": "small",
-           "lease_id": lease["lease_id"], "image_id": "local:import/20261201-debian-13-genericcloud-amd64.qcow2",
+           "lease_id": lease["lease_id"], "image_id": "media:import/20261201-debian-13-genericcloud-amd64.qcow2",
            "ssh_public_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFixtureFixtureFixtureFixtureFixtureFixture fixture@offline"},
           open(sys.argv[2], "w"))
 PY

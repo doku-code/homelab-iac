@@ -35,7 +35,7 @@ implements it.
 | `node` | string | `pve-lab` (validation: only that value) |
 | `size` | string | `small` (1 core, 1 GiB, 8 GB) or `medium` (2 cores, 2 GiB, 16 GB) |
 | `lease_id` | string | NetBox lease id; written into the VM description |
-| `image_id` | string | existing Debian 13 cloud image, `local:import/…debian-13-genericcloud-amd64….qcow2` |
+| `image_id` | string | existing Debian 13 cloud image on the shared media storage, `media:import/…debian-13-genericcloud-amd64….qcow2` (never `local`, TASK-067) |
 | `ssh_public_key` | string | the operator's public key for user `debian` |
 
 The validations repeat the orchestrator's slot table, so the root refuses anything else on its own: `vmid` and

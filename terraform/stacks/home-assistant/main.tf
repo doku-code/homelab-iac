@@ -3,13 +3,24 @@
 # the cluster, the shared PostgreSQL, Argo CD or the secret store at run time.
 #
 # Home Assistant OS is an appliance, not a cloud image: no cloud-init, no SSH user. The disk comes from the
-# official KVM image, which `make home-assistant-image` puts on the node (downloaded, checked against the
-# release's SHA256, unpacked: Proxmox cannot unpack .xz itself). The address is set once inside the guest by
+# official KVM image, which `make home-assistant-image` puts on the shared media storage (downloaded, checked
+# against the release's SHA256, unpacked: Proxmox cannot unpack .xz itself). The address is set once inside the guest by
 # `make home-assistant-network`. The system then updates itself through its own mechanisms: the image version
 # only matters on the day the VM is created.
 provider "proxmox" {
   endpoint = var.proxmox_endpoint
   insecure = false
+}
+
+# The image's storage must be usable on the VM's node (TASK-067): no fallback to node-local storage. The check reads
+# the node's storage list (Datastore.Audit on /storage/media); during a NAS outage a plan of this root stops here,
+# while the running VM is untouched (its disk is on local-lvm).
+module "media" {
+  source        = "../../modules/media-datastore"
+  node_name     = var.profile.node
+  datastore_id  = var.media_datastore
+  content_types = ["import"]
+  observed      = var.media_observed
 }
 
 resource "proxmox_virtual_environment_vm" "home_assistant" {
@@ -50,7 +61,7 @@ resource "proxmox_virtual_environment_vm" "home_assistant" {
   disk {
     datastore_id = var.disk_datastore
     interface    = "scsi0"
-    import_from  = "${var.image_datastore}:import/haos_ova-${var.haos_version}.qcow2"
+    import_from  = "${module.media.id}:import/haos_ova-${var.haos_version}.qcow2"
     size         = var.profile.disk_gb
     discard      = "on"
     ssd          = true
@@ -71,5 +82,9 @@ resource "proxmox_virtual_environment_vm" "home_assistant" {
     # haos_version must never replace a running system (it updates itself).
     prevent_destroy = true
     ignore_changes  = [started, disk[0].import_from]
+    precondition {
+      condition     = module.media.available
+      error_message = module.media.message
+    }
   }
 }
