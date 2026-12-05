@@ -188,6 +188,45 @@ def test_hostkey_script_refuses_other_hosts():  # only the five nodes of doku-la
         assert result.returncode == 2 and "refused" in result.stderr, args
 
 
+def test_hostkey_script_waits_for_the_key_on_disk():
+    """The disk is read without the journal: an empty or stale read is retried until it agrees with the network key;
+    it is final (nothing pinned) only at the last attempt."""
+    script = ROOT / "scripts/pin-guest-hostkey.sh"
+    key, stale = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGoodGoodGoodGoodGoodGoodGoodGoodGoodGoodGood", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIStaleStaleStaleStaleStaleStaleStaleStaleSta"
+    with tempfile.TemporaryDirectory(prefix="pin-") as directory:
+        base = Path(directory)
+        stubs = base / "bin"
+        stubs.mkdir()
+        (stubs / "ssh-keyscan").write_text(f'#!/bin/sh\necho "192.168.0.40 {key}"\n')
+        (stubs / "sleep").write_text(f'#!/bin/sh\necho "$1" >> "{base}/sleeps"\n')
+        # ssh: one line of the reads file per call (empty line: nothing readable; "fail": the node did not answer).
+        (stubs / "ssh").write_text(f'#!/bin/sh\ncat > /dev/null\nn=$(cat "{base}/n"); n=$((n + 1)); echo "$n" > "{base}/n"\n'
+                                   f'line=$(sed -n "${{n}}p" "{base}/reads")\n[ "$line" = fail ] && exit 255\necho "$line"\n')
+        for stub in stubs.iterdir():
+            stub.chmod(0o755)
+
+        def pin(reads, attempts="4"):
+            (base / "n").write_text("0\n")
+            (base / "reads").write_text("\n".join(reads) + "\n")
+            (base / "known_hosts").write_text("192.168.0.40 ssh-ed25519 OLD\n192.168.0.41 ssh-ed25519 OTHER\n")
+            result = subprocess.run([str(script), "192.168.0.16", "310", "192.168.0.40"], capture_output=True, text=True,
+                                    env={"PATH": f"{stubs}:/usr/bin:/bin", "HOME": str(base), "PIN_DISK_ATTEMPTS": attempts,
+                                         "KNOWN_HOSTS": str(base / "known_hosts")})
+            return result, int((base / "n").read_text()), (base / "known_hosts").read_text()
+
+        result, reads, hosts = pin(["", "fail", stale, key, key])
+        assert result.returncode == 0 and "pinned 192.168.0.40" in result.stdout, result
+        assert reads == 4 and f"192.168.0.40 {key}\n" in hosts and "OLD" not in hosts and "OTHER" in hosts, (reads, hosts)
+        result, reads, hosts = pin([key])
+        assert result.returncode == 0 and reads == 1, "an immediate agreement costs one read"
+        result, reads, hosts = pin([stale] * 6)
+        assert result.returncode == 1 and "MISMATCH" in result.stderr and reads == 4 and "OLD" in hosts, result
+        result, reads, hosts = pin(["", "fail", "", ""])
+        assert result.returncode == 1 and "could not read the host key" in result.stderr and "OLD" in hosts, result
+        result, reads, hosts = pin([key], attempts="0")
+        assert result.returncode == 2 and reads == 0
+
+
 def test_make_guards():
     with tempfile.TemporaryDirectory(prefix="k3s-make-") as directory:
         base = Path(directory)
@@ -256,6 +295,7 @@ def main():
     test_role()
     test_playbook()
     test_hostkey_script_refuses_other_hosts()
+    test_hostkey_script_waits_for_the_key_on_disk()
     test_make_guards()
     print("PASS: k3s config/unit templates, pod network (Cilium), pinned binary and no_log, kubeconfig hand-off, host-key refusals, Make guards")
 

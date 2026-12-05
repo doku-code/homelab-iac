@@ -24,9 +24,12 @@ for _ in $(seq 1 60); do
   sleep 5
 done
 [ -n "$network_key" ] || { echo "no SSH host key from $guest after 5 minutes" >&2; exit 1; }
-sleep 10 # let the guest flush the key cloud-init just generated
-
-disk_key="$(ssh -o BatchMode=yes "root@$node" bash -s -- "$vmid" <<'REMOTE'
+# The disk is read without replaying the filesystem journal (debugfs -c on a read-only loop device): a key that
+# cloud-init has just written is in the journal within seconds and in its final blocks only after writeback (about
+# 30 s). So the read is repeated until it agrees with the network key; an empty or different read is final only at
+# the last attempt. Both channels still have to agree before anything is pinned.
+read_disk_key() {
+  ssh -o BatchMode=yes "root@$node" bash -s -- "$vmid" <<'REMOTE'
 set -euo pipefail
 vmid="$1"
 # A container: its file is read through the node, without the network.
@@ -40,7 +43,16 @@ loop="$(losetup -r -P -f --show "$dev")"
 trap 'losetup -d "$loop"' EXIT
 debugfs -c -R "cat /etc/ssh/ssh_host_ed25519_key.pub" "${loop}p1" 2>/dev/null | awk '$1 == "ssh-ed25519" {print $1" "$2; exit}'
 REMOTE
-)"
+}
+attempts="${PIN_DISK_ATTEMPTS:-13}" # every 10 s: about two minutes
+[[ "$attempts" =~ ^[1-9][0-9]?$ ]] || { echo "refused: bad PIN_DISK_ATTEMPTS $attempts" >&2; exit 2; }
+disk_key=""
+for attempt in $(seq 1 "$attempts"); do
+  sleep 10
+  disk_key="$(read_disk_key || true)"
+  [ "$disk_key" != "$network_key" ] || break
+  [ "$attempt" = "$attempts" ] || echo "host key of VM $vmid not on its disk yet (read $attempt of $attempts)" >&2
+done
 [ -n "$disk_key" ] || { echo "could not read the host key from VM $vmid's disk on $node" >&2; exit 1; }
 
 if [ "$network_key" != "$disk_key" ]; then

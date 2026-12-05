@@ -17,7 +17,7 @@ locals {
 }
 
 module "vm" {
-  source = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm-disposable?ref=v1.1.0"
+  source = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm-disposable?ref=v1.2.0"
 
   profile = {
     node           = var.node
@@ -38,4 +38,9 @@ module "vm" {
   description    = local.description
   started        = true
   on_boot        = false
+  # The Debian image has no qemu-guest-agent: configure-disposable-vm.yml installs it after the apply, and nothing
+  # between apply and Ansible uses it (host key pin, inventory and Ansible are SSH or API only). Without this the
+  # provider waits its default 15 minutes for an agent that cannot appear yet (TASK-083). guest_agent_address is
+  # still verified after Ansible by scripts/disposable-vm.py.
+  agent_timeout = "30s"
 }
