@@ -804,7 +804,21 @@ def multipart(file_name: str, content: bytes) -> tuple[bytes, str]:
     return body, f"multipart/form-data; boundary={boundary}"
 
 
-def apply(client, config, records, by_task, attachments, mapping: Mapping, args, out, lines, export) -> int:  # noqa: C901
+def apply(client, config, records, by_task, attachments, mapping: Mapping, args, out, lines, export) -> int:
+    """Apply, every error line naming the record and the step it stopped at."""
+    where = {"now": "start"}
+    try:
+        return _apply(client, config, records, by_task, attachments, mapping, args, out, lines, export, where)
+    except (op.OpenProjectError, Refused) as error:
+        text = str(error)
+        subject = where["now"].split()[0]
+        if text.startswith(subject):
+            raise
+        raise Refused(f"{where['now']}: {text}") from None
+
+
+def _apply(client, config, records, by_task, attachments, mapping: Mapping, args, out, lines, export,  # noqa: C901
+           where: dict) -> int:
     dest = Destination(client, config)
     me_id = str(dest.me["id"])
     run = {"at": datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat(), "created": 0}
@@ -822,6 +836,7 @@ def apply(client, config, records, by_task, attachments, mapping: Mapping, args,
     # 1. work packages
     created = 0
     for record in records:
+        where["now"] = f"{record['id']} work package"
         wp = dest.work_packages.get(record["id"])
         if wp:
             if mapping.entry(record["id"]).get("work_package") != wp["id"]:
@@ -842,6 +857,7 @@ def apply(client, config, records, by_task, attachments, mapping: Mapping, args,
         say(f"created    {record['id']} #{wp['id']} {record['title'][:80]}")
     # 2. relations
     for record in records:
+        where["now"] = f"{record['id']} relations"
         a = str(dest.work_packages[record["id"]]["id"])
         if not record["depends_on"]:
             continue
@@ -855,12 +871,21 @@ def apply(client, config, records, by_task, attachments, mapping: Mapping, args,
                         lambda a=a, b=b: [r for r in involved(client, a) if relation_exists([r], a, b)],
                         f"{record['id']} blocked by {dep}", say)
             say(f"relation   {record['id']} blocked by {dep}")
-    # 3. versions and 4. labels (people's other labels and a version a person set are kept)
+    # 3. versions and 4. labels (people's other labels and a version a person set are kept). A closed version takes
+    # no work package: one closed by an earlier run is reopened here and closed again in step 7.
+    reopened = set()
     for record in records:
+        where["now"] = f"{record['id']} version and labels"
         wp_id = dest.work_packages[record["id"]]["id"]
         version = dest.versions.get(record["milestone"]) if record["milestone"] else None
         if record["milestone"] and not version:
             raise Refused(f"version {record['milestone']} is not in the parent project (make openproject-structure-apply)")
+        if version and version.get("status") == "closed" and \
+                op.href_id(((client.get(f"work_packages/{wp_id}") or {}).get("_links") or {}).get("version")) is None:
+            version.update(client.request("PATCH", f"versions/{version['id']}", {"status": "open"}) or {"status": "open"})
+            version["status"] = "open"
+            reopened.add(record["milestone"])
+            say(f"reopened   version {version['name']} (closed by an earlier run; closed again at the end)")
 
         def change(current, version=version, record=record):
             links = current.get("_links") or {}
@@ -884,6 +909,7 @@ def apply(client, config, records, by_task, attachments, mapping: Mapping, args,
     mapping.save()
     # 5. comments
     for record in records:
+        where["now"] = f"{record['id']} comments"
         item = by_task.get(record["id"])
         if not item or not item.get("comments"):
             continue
@@ -909,6 +935,7 @@ def apply(client, config, records, by_task, attachments, mapping: Mapping, args,
         target = note_target(entry_line)
         if target not in dest.work_packages:
             continue
+        where["now"] = f"{target} decision note"
         wp_id = dest.work_packages[target]["id"]
         key, text = decision_note(entry_line, export or {})
         if key in note_keys(client, wp_id, DECISION_KEY, me_id):
@@ -919,6 +946,7 @@ def apply(client, config, records, by_task, attachments, mapping: Mapping, args,
         say(f"note       {target}: {entry_line['field']} ({decided['choose']})")
     # 6. attachments
     for record in records:
+        where["now"] = f"{record['id']} attachments"
         files = attachments.get(record["id"]) or []
         if not files:
             continue
@@ -948,8 +976,10 @@ def apply(client, config, records, by_task, attachments, mapping: Mapping, args,
     closing = {m["id"] for m in oc.milestone_records(args.root)
                if config["versions"]["status_by_milestone"].get(m.get("status")) == "closed"}
     for milestone, version in sorted(dest.versions.items()):
+        where["now"] = f"{milestone} version"
         if milestone in closing and version.get("status") != "closed":
             client.request("PATCH", f"versions/{version['id']}", {"status": "closed"})
+            version["status"] = "closed"
             say(f"closed     version {version['name']}")
     run["finished"] = True
     mapping.save()

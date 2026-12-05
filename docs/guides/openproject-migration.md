@@ -217,8 +217,17 @@ fields, labels and users are the instance's, shared with the real run; versions 
 6. Commit `services/openproject/mapping.yaml` (identifiers and numbers only) with `migration-manifest.json` and its
    `.sha256` from the plan that was approved.
 
-A work package changed by a person after the run is reported by `verify` as a difference, never overwritten by a
-rerun: `apply` only creates what is missing and adds missing relations, versions, labels and comments.
+A rerun only creates what is missing and adds missing relations, versions, labels, notes and attachments; it never
+updates a field. The fields Git owns (status, title, description, priority, version, relations) are frozen from the
+plan to the end of the run (the cutover freeze below): a task record changed after the run, or a work package changed
+by a person, is reported by `verify` as a difference, never overwritten. To carry a Git change over, plan again and
+change the work package by hand, or (before the cutover) delete it and rerun.
+
+A closed version takes no work package. Step 7 closes the versions of finished milestones, so a rerun that has to
+assign one (a work package created again) reopens it first (`reopened   version …`) and step 7 closes it again.
+Every error line names the record and the step it stopped at (`error: TASK-068 version and labels: …`). A rerun
+after new decisions needs no flag, only a new plan. A scratch prefix may not be `real-`: the real run's local state
+is `.local/openproject/real`.
 
 ## The cutover freeze
 

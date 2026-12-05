@@ -370,6 +370,17 @@ class Fake:
     def wp_repr(self, wp):
         return wp
 
+    def closed_version(self, links: dict, current: dict | None = None) -> bool:
+        """OpenProject refuses to assign a work package to a closed version (a locked one too): only a change of
+        the version link is checked, a work package already in a version that was closed later keeps it."""
+        if "version" not in (links or {}):
+            return False
+        vid = _id(links["version"])
+        if vid is None or (current and _id((current.get("_links") or {}).get("version")) == vid):
+            return False
+        version = self.versions.get(int(vid))
+        return bool(version and version.get("status") in ("closed", "locked"))
+
     def route_work(self, method, parts, query, payload, raw, headers, flt):  # noqa: C901
         head = parts[0]
         if head == "work_packages" and len(parts) == 1:
@@ -386,6 +397,8 @@ class Fake:
             if method == "POST":
                 payload = dict(payload)
                 pid = payload.pop("_project", None) or _id(payload["_links"]["project"])
+                if self.closed_version(payload.get("_links")):
+                    return self.error(422, "PropertyConstraintViolation")
                 wid = self.new_id()
                 links = dict(payload.get("_links") or {})
                 wp = {"_type": "WorkPackage", "id": wid, "lockVersion": 0, **{k: v for k, v in payload.items() if k != "_links"},
@@ -404,6 +417,8 @@ class Fake:
                     wp["lockVersion"] += 1
                 if payload.get("lockVersion") != wp["lockVersion"]:
                     return self.error(409, "UpdateConflict")
+                if self.closed_version(payload.get("_links"), wp):
+                    return self.error(422, "PropertyConstraintViolation")
                 for key, value in payload.items():
                     if key == "_links":
                         wp["_links"].update(value)

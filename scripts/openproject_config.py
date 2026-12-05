@@ -474,6 +474,8 @@ def with_prefix(config: dict, prefix: str | None) -> dict:
         return config
     if not PREFIX.match(prefix):
         raise ConfigError(f"prefix {prefix!r}: lower-case letters and digits ending in '-' (scratch-)")
+    if prefix.rstrip("-") == "real":
+        raise ConfigError("prefix 'real-' is refused: its local state would be the real run's (.local/openproject/real)")
     import copy
 
     out = copy.deepcopy(config)

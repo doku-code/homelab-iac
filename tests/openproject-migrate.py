@@ -625,6 +625,47 @@ def test_quiet_writes_and_forged_keys():
     assert secret not in out and w.run("apply")[0] == 1
 
 
+def test_rerun_after_closing():
+    """A rerun after the versions of finished milestones were closed: a work package that needs one reopens it, is
+    assigned, and the version is closed again; an error line names the record and the step; `real-` is no prefix."""
+    w = World()
+    w.plan()
+    assert w.run("apply")[0] == 0
+    closed = {m["id"] for m in oc.milestone_records(ROOT) if m["status"] in ("completed", "cancelled")}
+    record = next(r for r in RECORDS if r["milestone"] in closed)
+    gone = w.wp(record["id"])["id"]
+    del w.fake.work_packages[gone]
+    for rid in [k for k, r in w.fake.relations.items()   # OpenProject deletes a work package's relations with it
+                if str(gone) in (op.href_id(r["_links"]["from"]), op.href_id(r["_links"]["to"]))]:
+        del w.fake.relations[rid]
+    version = next(v for v in w.fake.versions.values() if v["name"].split()[0] == record["milestone"])
+    assert version["status"] == "closed"
+    code, out = w.run("apply")
+    assert code == 0, out
+    assert f"reopened   version {version['name']}" in out and f"closed     version {version['name']}" in out
+    assert version["status"] == "closed" and op.href_id(w.wp(record["id"])["_links"]["version"]) == str(version["id"])
+    code, out = w.run("verify")
+    assert code == 0, out
+    # without the reopening the fake refuses, as OpenProject does
+    payload = {"lockVersion": w.wp(record["id"])["lockVersion"], "_links": {"version": {"href": f"/api/v3/versions/{version['id']}"}}}
+    w.wp(record["id"])["_links"].pop("version")
+    try:
+        client(w.fake).request("PATCH", f"work_packages/{w.wp(record['id'])['id']}", payload)
+        raise AssertionError("a closed version was assigned")
+    except op.OpenProjectError as error:
+        assert error.status == 422
+    # an error line names the record and the step
+    w = World()
+    w.plan()
+    w.fake.fail("PATCH", r"/work_packages/\d+$", 422, 1)
+    code, out = w.run("apply")
+    last = out.strip().splitlines()[-1]
+    assert code == 1 and last.startswith(f"error: {RECORDS[0]['id']} version and labels: PATCH /api/v3/work_packages/"), last
+    for command in ("plan", "apply", "verify"):
+        code, out = w.run(command, "--prefix", "real-")
+        assert code == 1 and "prefix 'real-' is refused" in out, out
+
+
 def test_bound_manifest():
     """The export is mandatory; the manifest binds commit, export, decisions and attachments; apply and verify refuse
     when anything changed since the plan; the committed copy holds no description or withheld title."""
@@ -773,7 +814,7 @@ def test_wiring():
 def main():
     tests = (test_renderer_on_real_records, test_publication_filter, test_plan_is_a_dry_run, test_apply_idempotent_and_verify,
              test_resume_from_checkpoint, test_duplicates_conflicts_and_refusals, test_decisions, test_verify_depth, test_escaping,
-             test_quiet_writes_and_forged_keys, test_bound_manifest, test_uncertain_posts,
+             test_quiet_writes_and_forged_keys, test_rerun_after_closing, test_bound_manifest, test_uncertain_posts,
              test_scratch_and_history, test_wiring)
     for test in tests:
         if len(sys.argv) < 2 or test.__name__ in sys.argv[1:]:
