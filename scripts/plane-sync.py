@@ -131,6 +131,8 @@ METADATA_KEYS = ("repo", "stage", "agent", "branch", "pr", "ci", "artifacts", "b
 METADATA_DEFAULTS = {"stage": "planned", "ci": "none", "artifacts": [], "blockers": []}
 # The label namespaces this sync owns: two prefixes and the `workstream` label group (its children, written
 # `workstream/<name>`); `stage:` is retired (reported as stale, removed by the lead).
+# `approval:` as a whole: doku-plane 0.3.0 accepts only a namespace (a prefix ending in ':' or '/'), not one exact
+# label, so a person's other approval:* label on a managed item is removed by the sync (reported as an operation).
 LABEL_PREFIXES = ("repo:", "milestone:", "approval:")
 # approval:operator: an open task whose program.authorization starts with one of these (the operator's decision or
 # approval is pending; ADR-021 lists what needs it). The "operator decisions and approvals" view filters on it.
@@ -530,17 +532,22 @@ def project_description(ident: str, config: dict) -> str:
 
 
 def setup_projects(session, config: dict, *, apply: bool) -> tuple[dict, dict, list[dict]]:
-    """Every configured project exists (created when missing, renamed to its configured name) and has the
-    configured members: ({identifier: session} of the projects that exist, {identifier: status}, [member status])."""
+    """Every configured project exists (created when missing; the program project renamed to its configured name)
+    and has the configured members: ({identifier: session} of the projects that exist and are ours, {identifier:
+    status}, [member status]). A repository project that exists but was not created by the automation account (and
+    is not in `adopt`), or has another name, is a `conflict`: left untouched, its items wait."""
     import plane_api
 
     wanted = plane_projects.member_ids(config)
     lead = wanted.get("operator")
+    me = plane_api.me(session)
     order = [config["program"]] + sorted(p for p in config["projects"] if p != config["program"])
     sessions, projects, members = {}, {}, []
     for ident in order:
         done = plane_api.ensure_project(session, ident, config["projects"][ident]["name"], lead=lead,
-                                        description=project_description(ident, config), apply=apply)
+                                        description=project_description(ident, config), apply=apply,
+                                        program=ident == config["program"],
+                                        adopt=plane_projects.adoptable(ident, config), me=me)
         projects[ident] = done
         if done["id"] is None:
             continue
@@ -549,26 +556,64 @@ def setup_projects(session, config: dict, *, apply: bool) -> tuple[dict, dict, l
     return sessions, projects, members
 
 
-def locations(boards: dict[str, list[dict]], document: dict) -> tuple[dict[str, str], list[dict]]:
-    """Where each item is against where it belongs. (stay, awaiting): `stay` maps an item that exists only outside
-    its routed project to the project it is in (it stays there until migrated); `awaiting` lists every item with a
-    copy outside its routed project ({external_id, from, to, created}: created when the routed copy exists too,
-    an interrupted migration)."""
-    found: dict[str, list[str]] = {}
+FINISHED = (DONE, CANCELLED)
+
+
+def locations(boards: dict[str, list[dict]], document: dict) -> tuple[dict[str, str], list[dict], list[dict]]:
+    """Where each item is against where it belongs. (stay, awaiting, kept): `stay` maps an item that exists only
+    outside its routed project to the project it is in (it stays there until migrated); `awaiting` lists every open
+    item with a copy outside its routed project ({external_id, from, to, created}: created when the routed copy
+    exists too, an interrupted migration); `kept` lists the finished items (Done, Cancelled) that exist only outside
+    their routed project: they stay where they were finished, with their history, and are never migrated."""
+    found: dict[str, list[tuple[str, dict]]] = {}
     for ident, board in sorted(boards.items()):
         for entry in board:
-            found.setdefault(entry["external_id"], []).append(ident)
-    stay, awaiting = {}, []
+            found.setdefault(entry["external_id"], []).append((ident, entry))
+    stay, awaiting, kept = {}, [], []
     for item in document["items"]:
         here = found.get(item["external_id"], [])
-        elsewhere = [p for p in here if p != item["project"]]
+        projects = [p for p, _ in here]
+        elsewhere = [(p, e) for p, e in here if p != item["project"]]
         if not elsewhere:
             continue
-        if item["project"] not in here:
-            stay[item["external_id"]] = elsewhere[0]
-        awaiting.append({"external_id": item["external_id"], "from": elsewhere[0], "to": item["project"],
-                         "created": item["project"] in here})
-    return stay, sorted(awaiting, key=lambda a: task_number(a["external_id"]))
+        if item["project"] not in projects:
+            stay[item["external_id"]] = elsewhere[0][0]
+            if elsewhere[0][1]["state"] in FINISHED:
+                kept.append({"external_id": item["external_id"], "project": elsewhere[0][0], "state": elsewhere[0][1]["state"]})
+                continue
+        awaiting.append({"external_id": item["external_id"], "from": elsewhere[0][0], "to": item["project"],
+                         "created": item["project"] in projects})
+    order = lambda a: task_number(a["external_id"])  # noqa: E731
+    return stay, sorted(awaiting, key=order), sorted(kept, key=order)
+
+
+def retired_items(sessions: dict, source: str = RETIRED_SOURCE) -> dict[str, dict[str, dict]]:
+    """project → external id → the board entry of each retired copy (left behind by a migration)."""
+    import plane_api
+
+    return {ident: {e["external_id"]: e for e in plane_api.read_board(here, source, ready_state=READY)}
+            for ident, here in sessions.items()}
+
+
+def drop_retired(documents: dict[str, dict], boards: dict[str, list[dict]], retired: dict[str, dict]) -> list[dict]:
+    """The reconciliation never creates an item in a project that holds a retired copy of the same task: the item is
+    left out of that project's document and reported `retired_here` (only `migrate` re-enters a project, by
+    reactivating the retired copy). Covers a run whose boards were read before a retirement, a routing that sends a
+    task back to where it was, and the code before the routing. Returns the refused items."""
+    out = []
+    for project, part in documents.items():
+        live = {e["external_id"] for e in boards.get(project, [])}
+        gone = {i["external_id"] for i in part["items"] if i["external_id"] in retired.get(project, {})
+                and i["external_id"] not in live}
+        if not gone:
+            continue
+        part["items"] = [{**i, "blocked_by": [b for b in i.get("blocked_by", []) if b not in gone]}
+                         for i in part["items"] if i["external_id"] not in gone]
+        out += [{"external_id": tid, "project": project, "retired": retired[project][tid]["ref"],
+                 "detail": f"{retired[project][tid]['ref']} is the retired copy of {tid} in {project}: nothing is "
+                           "created there; run plane-sync.py migrate (it reactivates the retired copy)"}
+                for tid in sorted(gone, key=task_number)]
+    return out
 
 
 def cross_relations(sessions: dict, crossing: list[dict], source: str, *, apply: bool) -> tuple[list[dict], list[dict]]:
@@ -602,7 +647,7 @@ def prepare(args, what: str):
     except MappingError as error:
         print(f"plane-sync: {error}", file=sys.stderr)
         return 2
-    if args.apply:
+    if args.apply and what == "reconcile":  # migrate checks more strictly (migrate_refusal) before this
         refusal = schedule_refusal()
         if refusal:
             return errors_out([refusal], "nothing sent to Plane")
@@ -641,8 +686,8 @@ def main_reconcile(argv: list[str]) -> int:
         return ready
     rules, clean, document, config = ready
     result = {"projects": {}, "members": [], "states": {}, "labels": {}, "adopted": [], "summary": {}, "operations": [],
-              "drift": [], "conflicts": [], "failed": [], "awaiting_migration": [], "waiting_for_project": [],
-              "cross_project": []}
+              "drift": [], "conflicts": [], "failed": [], "awaiting_migration": [], "kept_completed": [],
+              "retired_here": [], "waiting_for_project": [], "cross_project": []}
     boards: dict[str, list[dict]] = {}
     held = contextlib.ExitStack()
     try:
@@ -653,11 +698,15 @@ def main_reconcile(argv: list[str]) -> int:
         session = plane_api.connect(args.url, args.workspace, args.project)
         sessions, result["projects"], result["members"] = setup_projects(session, config, apply=args.apply)
         boards = {ident: plane_api.read_board(here, args.source, ready_state=READY) for ident, here in sessions.items()}
-        stay, result["awaiting_migration"] = locations(boards, document)
+        stay, result["awaiting_migration"], result["kept_completed"] = locations(boards, document)
         documents, crossing = split(document, config, stay)
+        result["retired_here"] = drop_retired(documents, boards, retired_items(sessions))
+        result["failed"] += [{"op": "retired_here", **r} for r in result["retired_here"]]
+        result["failed"] += [{"op": "project", "project": ident, "reason": done["detail"]}
+                             for ident, done in result["projects"].items() if done["status"] == "conflict"]
         for project, part in documents.items():
             here = sessions.get(project)
-            if here is None:  # a dry run before the project is created
+            if here is None:  # a dry run before the project is created, or a project in conflict
                 if part["items"]:
                     result["waiting_for_project"].append({"project": project, "items": len(part["items"])})
                 continue
@@ -687,29 +736,53 @@ def main_reconcile(argv: list[str]) -> int:
           f"{len(report['drift'])} drift, {len(report['conflicts'])} conflict(s), {len(report['failed'])} failed, "
           f"{len(report['stale_labels'])} stale label(s), {len(report['awaiting_migration'])} awaiting migration, "
           f"{len(manual)} member(s) to add by hand", file=sys.stderr)
-    # A refused operation, or (apply) a write not made because the item changed meanwhile: the job fails, so the
+    # A refused operation (a retired copy where an item would be created, a project in conflict included), or
+    # (apply) a write not made because the item changed meanwhile: the job fails, so the
     # Windmill alert fires; the next run retries from a fresh read.
     return 1 if report["failed"] or (args.apply and report["conflicts"]) else 0
 
 
 # The migration (docs/guides/plane.md "Migration"): Plane CE v1.5.1 cannot move a work item to another project
-# (`project` is read-only in the public API's IssueSerializer), so an item moves by creation, copy, verification
-# and retirement of the old copy; the mapping file records both identifiers.
+# (`project` is read-only in the public API's IssueSerializer), so an item moves by creation (or reactivation of a
+# retired copy), copy, verification, relation mapping and retirement of the old copy; the mapping file records every
+# move, append-only.
 
 def load_mapping(path: Path) -> dict:
+    """{format, moves: {task: [move, …]}}: every move of a task, oldest first; never rewritten, only completed."""
     if not path.exists():
-        return {"format": MAPPING_FORMAT, "moved": {}}
+        return {"format": MAPPING_FORMAT, "moves": {}}
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    if not isinstance(data, dict) or data.get("format") != MAPPING_FORMAT or not isinstance(data.get("moved"), dict):
-        raise MappingError(f"{path}: not a {MAPPING_FORMAT} mapping")
+    if not isinstance(data, dict) or data.get("format") != MAPPING_FORMAT or not isinstance(data.get("moves"), dict) \
+            or not all(isinstance(v, list) for v in data["moves"].values()):
+        raise MappingError(f"{path}: not a {MAPPING_FORMAT} mapping (moves: task → list of moves)")
     return data
 
 
 def write_mapping(path: Path, mapping: dict) -> None:
     head = ("# Plane items moved between projects (TASK-056, docs/guides/plane.md \"Migration\"): written by\n"
-            "# `plane-sync.py migrate --apply`, committed by the lead. Old and new identifiers per task; the old item\n"
-            "# is kept, cancelled, under the external source homelab-iac/tasks:moved.\n")
-    write_atomic(path, head + yaml.safe_dump({"format": MAPPING_FORMAT, "moved": mapping["moved"]}, sort_keys=True))
+            "# `plane-sync.py migrate --apply`, committed by the lead. Append-only: every move of a task, oldest first\n"
+            "# (from/to references and ids, time, retired, the relations copied and those left on the old copy, the\n"
+            "# comments kept on the old copy). The old item is kept under the external source homelab-iac/tasks:moved.\n")
+    write_atomic(path, head + yaml.safe_dump({"format": MAPPING_FORMAT, "moves": mapping["moves"]}, sort_keys=True))
+
+
+def mapping_entry(mapping: dict, tid: str, from_id: str, to_id: str) -> dict | None:
+    """The move of `tid` from `from_id` to `to_id` not retired yet (an interrupted run), or None."""
+    return next((m for m in mapping["moves"].get(tid, []) if m["from_id"] == from_id and m["to_id"] == to_id
+                 and not m.get("retired")), None)
+
+
+def id_map(mapping: dict) -> dict[str, str]:
+    """Old item id → the id it moved to last (followed through every recorded move)."""
+    step = {m["from_id"]: m["to_id"] for moves in mapping["moves"].values() for m in moves}
+    out = {}
+    for start in step:
+        seen, here = {start}, step[start]
+        while here in step and step[here] not in seen:
+            seen.add(here)
+            here = step[here]
+        out[start] = here
+    return out
 
 
 def now_iso() -> str:
@@ -723,12 +796,117 @@ def owned_label(label: str) -> bool:
                                                                            for g in LABEL_GROUPS)
 
 
+QUEUE_PATH = "/api/w/{workspace}/jobs/queue/list?script_path_exact={script}"
+
+
+def migrate_refusal() -> str | None:
+    """None when `migrate --apply` may write; else why not. A migration must not overlap a reconciliation that read
+    the boards before a retirement. Local runs are serialised by the writer lock (plane_lock, held for the whole
+    migration); a Windmill job is not, so Windmill must show the schedule disabled or absent and no queued or
+    running job of the reconciliation script. PLANE_SYNC_LOCAL=1 does not apply here. PLANE_MIGRATE_NO_SCHEDULE=1 is
+    the documented alternative while the schedule is not deployed (today): the lead's local runs are then the only
+    writers and the lock serialises them."""
+    if os.environ.get("PLANE_SYNC_RUNNER") == "windmill":
+        return "the migration never runs as the scheduled job"
+    if os.environ.get("PLANE_MIGRATE_NO_SCHEDULE") == "1":
+        print("plane-sync: WARNING PLANE_MIGRATE_NO_SCHEDULE=1: no Windmill check; only valid while the scheduled "
+              "reconciliation is not deployed (the writer lock serialises the local runs)", file=sys.stderr)
+        return None
+    escape = "; while the schedule is not deployed, PLANE_MIGRATE_NO_SCHEDULE=1 (docs/guides/plane.md \"Migration\")"
+    token = os.environ.get("WINDMILL_TOKEN")
+    if not token:
+        return f"cannot ask Windmill whether a reconciliation runs (no WINDMILL_TOKEN, store path /windmill){escape}"
+    base = os.environ.get("WINDMILL_URL") or WINDMILL_URL
+    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+
+    def get(path: str):
+        with urllib.request.urlopen(urllib.request.Request(base + path, headers=headers), timeout=20) as response:
+            return json.loads(response.read() or b"null")
+
+    try:
+        try:
+            schedule = get(f"/api/w/{WINDMILL_WORKSPACE}/schedules/get/{SCHEDULE_PATH}")
+        except urllib.error.HTTPError as error:
+            if error.code != 404:
+                raise
+            schedule = None  # absent: nothing schedules the reconciliation
+        if schedule is not None and (not isinstance(schedule, dict) or schedule.get("enabled") is not False):
+            return f"the schedule {SCHEDULE_PATH} is not disabled in Windmill: disable it for the migration{escape}"
+        jobs = get(QUEUE_PATH.format(workspace=WINDMILL_WORKSPACE, script=SCHEDULE_SCRIPT))
+    except (OSError, ValueError) as error:
+        return f"Windmill cannot be asked about the reconciliation ({type(error).__name__}){escape}"
+    if not isinstance(jobs, list):
+        return f"Windmill's job queue answer is not a list: cannot tell{escape}"
+    if jobs:
+        return f"{len(jobs)} job(s) of {SCHEDULE_SCRIPT} are queued or running in Windmill: wait for them"
+    return None
+
+
+def ledger_messages(ledger: Path) -> tuple[set[str], set[str]]:
+    """(seen, pending) comment ids of the broker's delivery state: seen anywhere in it (delivered at least once),
+    pending (delivered, not acknowledged). Empty when there is no ledger."""
+    import plane_api
+
+    try:
+        state = plane_api.delivery_state(ledger) if ledger.exists() else {}
+    except plane_api.PlaneFailure:
+        state = {}
+    seen: set[str] = set()
+
+    def walk(value):
+        if isinstance(value, dict):
+            for k, v in value.items():
+                seen.add(str(k))
+                walk(v)
+        elif isinstance(value, list):
+            for v in value:
+                walk(v)
+        elif value is not None:
+            seen.add(str(value))
+
+    walk(state)
+    pending = {str(m.get("comment_id")) for w in (state.get("workers") or {}).values() if isinstance(w, dict)
+               for m in w.get("pending") or [] if isinstance(m, dict)}
+    return seen, pending
+
+
+def hold_reason(there, tid: str, before: dict, seen: set[str], pending: set[str], allow_undelivered: set[str]) -> str | None:
+    """Why an item may not move now (None: it may). An item a worker holds (an agent: label) moves only after the
+    lead released it; a lead message on it that the broker has not delivered, or that is not acknowledged, would be
+    stranded on the old copy."""
+    import plane_api
+
+    agents = [lb for lb in before["labels"] if lb.startswith("agent:")]
+    if agents:
+        return f"assigned ({', '.join(agents)}): release it first (agent-worker.sh stop … --task {tid})"
+    if tid in allow_undelivered:
+        return None
+    stranded = []
+    for row in plane_api.comments(there, before["id"]):
+        key = row.get("external_id") or ""
+        if row.get("external_source") == plane_api.EVENT_SOURCE and plane_api.MESSAGE_KEY.match(key):
+            if row["id"] not in seen or row["id"] in pending:
+                stranded.append(row["id"])
+    if stranded:
+        return (f"{len(stranded)} lead message(s) not delivered or not acknowledged ({', '.join(stranded)}): run the "
+                f"broker first, or --allow-undelivered {tid} and send them again on the new item")
+    return None
+
+
 def main_migrate(argv: list[str]) -> int:
     import plane_api
 
     ap = arguments("plane-sync.py migrate", "Plan or apply the move of items into their routed projects.")
     ap.add_argument("--mapping", type=Path, default=MAPPING, help="the mapping file (committed)")
+    ap.add_argument("--ledger", type=Path, default=Path(os.environ.get("PLANE_SYNC_DIR") or ROOT / ".local/plane-sync") / "broker",
+                    help="the broker's ledger (delivery state), to find undelivered lead messages")
+    ap.add_argument("--allow-undelivered", action="append", default=[], metavar="TASK",
+                    help="move this task although a lead message on it is not delivered (send it again afterwards)")
     args = ap.parse_args(argv)
+    if args.apply:
+        refusal = migrate_refusal()
+        if refusal:
+            return errors_out([refusal], "nothing sent to Plane")
     ready = prepare(args, "migrate")
     if isinstance(ready, int):
         return ready
@@ -738,7 +916,8 @@ def main_migrate(argv: list[str]) -> int:
     except MappingError as error:
         return errors_out([str(error)], "nothing sent to Plane")
     report = {"mode": "apply" if args.apply else "dry-run", "ownership": args.ownership, "projects": {}, "members": [],
-              "moves": [], "cross_project": [], "failed": [], "conflicts": []}
+              "moves": [], "held": [], "kept_completed": [], "retirements": [], "retired_here": [], "cross_project": [],
+              "failed": [], "conflicts": []}
     held = contextlib.ExitStack()
     try:
         held.enter_context(plane_lock.writer())
@@ -748,16 +927,30 @@ def main_migrate(argv: list[str]) -> int:
         session = plane_api.connect(args.url, args.workspace, args.project)
         sessions, report["projects"], report["members"] = setup_projects(session, config, apply=args.apply)
         boards = {ident: plane_api.read_board(here, args.source, ready_state=READY) for ident, here in sessions.items()}
-        stay, awaiting = locations(boards, document)
-        old = {a["external_id"]: next(e for e in boards[a["from"]] if e["external_id"] == a["external_id"]) for a in awaiting}
+        retired = retired_items(sessions)
+        stay, awaiting, report["kept_completed"] = locations(boards, document)
+        report["retirements"] = pending_retirements(sessions, mapping, awaiting, args)
+        seen, pending = ledger_messages(args.ledger)
+        old, moving = {}, []
         for a in awaiting:
-            entry = old[a["external_id"]]
-            report["moves"].append({"task": a["external_id"], "from": entry["ref"], "to_project": a["to"],
-                                    "state": entry["state"], "priority": entry["priority"],
+            tid = a["external_id"]
+            before = next(e for e in boards[a["from"]] if e["external_id"] == tid)
+            old[tid] = before
+            if a["to"] not in sessions:
+                report["held"].append({"task": tid, "from": before["ref"], "reason": f"project {a['to']} does not exist yet"})
+                continue
+            reason = hold_reason(sessions[a["from"]], tid, before, seen, pending, set(args.allow_undelivered))
+            if reason:
+                report["held"].append({"task": tid, "from": before["ref"], "reason": reason})
+                continue
+            back = retired.get(a["to"], {}).get(tid)
+            moving.append(a)
+            report["moves"].append({"task": tid, "from": before["ref"], "to_project": a["to"], "state": before["state"],
+                                    "priority": before["priority"], "reenter": back["ref"] if back else None,
                                     "status": "would move" if not args.apply else "pending",
-                                    "copy": sorted(lb for lb in entry["labels"] if not owned_label(lb))})
-        if args.apply and awaiting:
-            migrate_apply(args, rules, document, config, sessions, stay, awaiting, old, mapping, report)
+                                    "copy": sorted(lb for lb in before["labels"] if not owned_label(lb))})
+        if args.apply and moving:
+            migrate_apply(args, rules, document, config, sessions, stay, moving, old, retired, mapping, report)
     except (plane_api.Unreachable, plane_api.PlaneFailure) as error:
         return errors_out([str(error)], "migration not completed (run it again: it resumes)")
     finally:
@@ -768,31 +961,98 @@ def main_migrate(argv: list[str]) -> int:
         write_atomic(args.report, text)
     moved = sum(1 for m in report["moves"] if m["status"] == "moved")
     print(f"plane-sync: migrate {report['mode']}: {len(report['moves'])} item(s) to move, {moved} moved, "
+          f"{len(report['held'])} held, {len(report['kept_completed'])} finished kept in place, "
           f"{len(report['failed'])} failed; mapping {args.mapping}", file=sys.stderr)
     return 1 if report["failed"] or report["conflicts"] else 0
 
 
-def verify_copy(check: dict | None, title: str, state: str, labels: list[str]) -> list[str]:
-    """What is wrong with a migrated item as read back from Plane (empty: verified)."""
-    if check is None:
+def pending_retirements(sessions: dict, mapping: dict, awaiting: list[dict], args) -> list[dict]:
+    """Moves recorded with retired: false (the retirement's answer was lost): the old copy is read again. Retired in
+    Plane (its source is homelab-iac/tasks:moved) → recorded (apply); still live under the sync's source → the move
+    resumes (it is in `awaiting`); otherwise reported for the lead."""
+    import plane_api
+
+    out, moving = [], {a["external_id"] for a in awaiting}
+    for tid, moves in sorted(mapping["moves"].items()):
+        for move in moves:
+            if move.get("retired"):
+                continue
+            project = move["from"].rsplit("-", 1)[0]
+            here = sessions.get(project)
+            entry = {"task": tid, "from": move["from"], "to": move["to"]}
+            if here is None:
+                out.append({**entry, "status": f"project {project} not readable"})
+                continue
+            source = plane_api.item_detail(here, move["from_id"]).get("external_source")
+            if source == RETIRED_SOURCE:
+                if args.apply:
+                    move["retired"] = True
+                    write_mapping(args.mapping, mapping)
+                out.append({**entry, "status": "retired (recorded now)" if args.apply else "retired (would record)"})
+            elif tid in moving:
+                out.append({**entry, "status": "resumes"})
+            else:
+                out.append({**entry, "status": f"old copy has source {source!r}: check by hand"})
+    return out
+
+
+def verify_copy(check: dict | None, detail: dict | None, want: dict) -> list[str]:
+    """What is wrong with a migrated item as read back from Plane (empty: verified): title, state, priority, labels,
+    assignees, modules and the description's link to the task file."""
+    if check is None or detail is None:
         return ["not on the board"]
     problems = []
-    if check["title"] != title:
-        problems.append(f"title {check['title']!r}")
-    if check["state"] != state:
-        problems.append(f"state {check['state']!r}, not {state!r}")
-    if not set(labels) <= set(check["labels"]):
-        problems.append(f"labels miss {sorted(set(labels) - set(check['labels']))}")
+    for field in ("title", "state", "priority"):
+        if check[field] != want[field]:
+            problems.append(f"{field} {check[field]!r}, not {want[field]!r}")
+    if not set(want["labels"]) <= set(check["labels"]):
+        problems.append(f"labels miss {sorted(set(want['labels']) - set(check['labels']))}")
+    if want["assignees"] and sorted(check["assignees"]) != sorted(want["assignees"]):
+        problems.append(f"assignees {check['assignees']}, not {want['assignees']}")
+    if not set(want["modules"]) <= set(check["modules"]):
+        problems.append(f"modules miss {sorted(set(want['modules']) - set(check['modules']))}")
+    if want["path"] and want["path"] not in detail["description"]:
+        problems.append(f"description does not link {want['path']}")
     return problems
 
 
-def migrate_apply(args, rules, document, config, sessions, stay, awaiting, old, mapping, report) -> None:
+def copy_relations(there, here, old_id: str, new_id: str, ids: dict[str, str]) -> tuple[list[dict], list[dict]]:
+    """Every relation of the old copy, both directions as Plane lists them (blocked_by, blocking, relates_to,
+    duplicate, start/finish), recreated on the new copy, each related item mapped to its new copy when it moved:
+    (copied, not copied). The old copy keeps its relations (the public API has no relation delete)."""
     import plane_api
 
-    moving = {a["external_id"] for a in awaiting}
-    documents, crossing = split(document, config, {k: v for k, v in stay.items() if k not in moving})
-    targets = sorted({a["to"] for a in awaiting})
-    for project in targets:  # 1. create (or find) each item in its routed project: Git's fields, guard provenance
+    copied, missed = [], []
+    for kind, targets in sorted(plane_api.relations(there, old_id).items()):
+        mapped = sorted({ids.get(t, t) for t in targets} - {old_id, new_id})
+        if not mapped:
+            continue
+        try:
+            plane_api.missing_relations(here, new_id, kind, mapped, apply=True)
+            copied += [{"kind": kind, "item": t} for t in mapped]
+        except plane_api.PlaneFailure as error:
+            missed += [{"kind": kind, "item": t, "reason": str(error)} for t in mapped]
+    return copied, missed
+
+
+def migrate_apply(args, rules, document, config, sessions, stay, moving, old, retired, mapping, report) -> None:
+    import plane_api
+
+    moves = {m["task"]: m for m in report["moves"]}
+    ids = {a["external_id"] for a in moving}
+    # 1. re-entry: a retired copy in the target project (the task was there before) is reactivated, never a third item
+    for a in moving:
+        back = retired.get(a["to"], {}).get(a["external_id"])
+        if back is not None:
+            plane_api.update_item(sessions[a["to"]], back["id"], external_source=args.source)
+            retired[a["to"]].pop(a["external_id"])
+    # 2. create (or find) each item in its routed project: Git's fields, guard provenance. Items not moving now
+    # (held) stay where they are; no project gets an item it holds a retired copy of.
+    documents, crossing = split(document, config, {k: v for k, v in stay.items() if k not in ids})
+    fresh_boards = {p: plane_api.read_board(sessions[p], args.source, ready_state=READY) for p in sessions}
+    report["retired_here"] = drop_retired(documents, fresh_boards, retired)
+    targets = sorted({a["to"] for a in moving})
+    for project in targets:
         done = plane_api.reconcile(sessions[project], documents[project], rules, apply=True)
         report["failed"] += [{**f, "project": project} for f in done["failed"]]
         report["conflicts"] += [{**c, "project": project} for c in done["conflicts"]]
@@ -800,47 +1060,86 @@ def migrate_apply(args, rules, document, config, sessions, stay, awaiting, old, 
     report["failed"] += failed
     fresh = {p: {e["external_id"]: e for e in plane_api.read_board(sessions[p], args.source, ready_state=READY)} for p in targets}
     desired = {item["external_id"]: item for item in document["items"]}
-    moves = {m["task"]: m for m in report["moves"]}
-    for a in awaiting:
+    ids_map = id_map(mapping)
+    ids_map.update({old[a["external_id"]]["id"]: fresh[a["to"]][a["external_id"]]["id"] for a in moving
+                    if a["external_id"] in fresh[a["to"]]})
+    trusted = plane_projects.trusted_ids(config)
+    verified = []
+    # 3. copy what is Plane's and verify, item by item; a failure leaves that item's old copy untouched
+    for a in moving:
         tid, before = a["external_id"], old[a["external_id"]]
-        move, here, there = moves[tid], sessions[a["to"]], sessions[a["from"]]
+        move, here = moves[tid], sessions[a["to"]]
         new = fresh[a["to"]].get(tid)
-        if new is None:
-            move["status"] = "failed: not created in the target project"
+        try:
+            if new is None:
+                raise plane_api.PlaneFailure("not created in the target project")
+            want = copy_fields(args, here, before, new, move, desired[tid])
+            check = next((e for e in plane_api.read_board(here, args.source, ready_state=READY) if e["external_id"] == tid), None)
+            detail = plane_api.item_detail(here, check["id"]) if check else None
+            problems = verify_copy(check, detail, want)
+            if problems:
+                raise plane_api.PlaneFailure("verification: " + "; ".join(problems))
+        except plane_api.PlaneFailure as error:
+            move["status"] = f"failed: {error}"
             report["failed"].append({"op": "migrate", "external_id": tid, "reason": move["status"]})
             continue
-        # 2. copy what is Plane's: labels outside the sync's namespaces (agent:, worker:ready, people's), the
-        # assignees, and under plane ownership a person's state and priority (Git's are already written).
-        state = before["state"] if args.ownership == "plane" and before["state"] != DONE else new["state"]
-        priority = before["priority"] if args.ownership == "plane" else new["priority"]
-        labels = sorted(set(new["labels"]) | set(move["copy"]))
-        plane_api.update_item(here, new["id"], state=state if state != new["state"] else None,
-                              priority=priority if priority != new["priority"] else None,
-                              add_labels=sorted(set(move["copy"]) - set(new["labels"])),
-                              assignees=before["assignees"] or None)
-        # 3. verify the new copy before anything happens to the old one
-        check = next((e for e in plane_api.read_board(here, args.source, ready_state=READY) if e["external_id"] == tid), None)
-        problems = verify_copy(check, desired[tid]["title"], state, labels)
-        if problems:
-            move["status"] = "failed: verification: " + "; ".join(problems)
+        entry = mapping_entry(mapping, tid, before["id"], check["id"])
+        if entry is None:
+            entry = {"from": before["ref"], "from_id": before["id"], "to": check["ref"], "to_id": check["id"],
+                     "at": now_iso(), "retired": False}
+            mapping["moves"].setdefault(tid, []).append(entry)
+            write_mapping(args.mapping, mapping)
+        verified.append((a, before, check, entry))
+    # 4. relations (every moved item has its new id now), the block's answer, links both ways, then retirement
+    for a, before, check, entry in verified:
+        tid, move, here, there = a["external_id"], moves[a["external_id"]], sessions[a["to"]], sessions[a["from"]]
+        try:
+            copied, missed = copy_relations(there, here, before["id"], check["id"], ids_map)
+            entry.update(relations_copied=copied, relations_left_on_old=missed)
+            if before["state"] == BLOCKED and check["state"] == BLOCKED:
+                evidence = plane_api.block_evidence(there, before["id"], tid, BLOCKED, trusted)
+                if evidence["answered_at"]:
+                    plane_api.comment_once(here, check["id"], f"<p>The block of {tid} was answered on {before['ref']} at "
+                                           f"{evidence['answered_at']} (before the move); the answer stays there.</p>",
+                                           MIGRATION_SOURCE, plane_api.CARRIED_ANSWER.format(task=tid))
+            kept = len(plane_api.comments(there, before["id"]))
+            entry["comments_kept_on_old"] = kept
+            old_url, new_url = plane_api.item_url(there, before["ref"]), plane_api.item_url(here, check["ref"])
+            plane_api.comment_once(there, before["id"], f"<p>Moved to {check['ref']}: <a href=\"{new_url}\">{new_url}</a>. "
+                                   f"{tid} lives in project {a['to']} now; this item is kept, retired, with its comments "
+                                   "and history.</p>", MIGRATION_SOURCE, f"{tid}/moved-to")
+            plane_api.comment_once(here, check["id"], f"<p>Moved from {before['ref']}: <a href=\"{old_url}\">{old_url}</a>. "
+                                   f"Its {kept} comment(s), with their authors and dates, and its activity history stay "
+                                   "there.</p>", MIGRATION_SOURCE, f"{tid}/moved-from")
+            write_mapping(args.mapping, mapping)
+            # retired: out of the sync (its source), open work Cancelled (finished items are never moved)
+            plane_api.update_item(there, before["id"], state=CANCELLED if before["state"] != CANCELLED else None,
+                                  external_source=RETIRED_SOURCE)
+        except plane_api.PlaneFailure as error:
+            move["status"] = f"failed: {error}"
             report["failed"].append({"op": "migrate", "external_id": tid, "reason": move["status"]})
             continue
-        entry = mapping["moved"].setdefault(tid, {})
-        entry.update({"from": before["ref"], "from_id": before["id"], "to": check["ref"], "to_id": check["id"]})
-        entry.setdefault("at", now_iso())
-        entry.setdefault("retired", False)
-        write_mapping(args.mapping, mapping)
-        # 4. link both copies, then retire the old one (never deleted): out of the sync, Cancelled
-        plane_api.comment_once(there, before["id"], f"<p>Moved to {check['ref']}: <a href=\"{plane_api.item_url(here, check['ref'])}\">"
-                               f"{plane_api.item_url(here, check['ref'])}</a>. {tid} lives in project {a['to']} now; this item is "
-                               "kept, cancelled, for its history.</p>", MIGRATION_SOURCE, f"{tid}/moved-to")
-        plane_api.comment_once(here, check["id"], f"<p>Moved from {before['ref']}: <a href=\"{plane_api.item_url(there, before['ref'])}\">"
-                               f"{plane_api.item_url(there, before['ref'])}</a> (its comments and history stay there).</p>",
-                               MIGRATION_SOURCE, f"{tid}/moved-from")
-        plane_api.update_item(there, before["id"], state=CANCELLED, external_source=RETIRED_SOURCE)
         entry["retired"] = True
         write_mapping(args.mapping, mapping)
-        move.update(status="moved", to=check["ref"])
+        move.update(status="moved", to=check["ref"], relations=len(copied), relations_left_on_old=missed)
+
+
+def copy_fields(args, here, before: dict, new: dict, move: dict, desired: dict) -> dict:
+    """Copy what is Plane's onto the new copy: labels outside the sync's namespaces (worker:ready, people's), the
+    assignees, and under plane ownership a person's planning state and priority (Git's are already written).
+    Returns what the verification expects."""
+    import plane_api
+
+    state = before["state"] if args.ownership == "plane" and before["state"] != DONE else new["state"]
+    priority = before["priority"] if args.ownership == "plane" else new["priority"]
+    plane_api.update_item(here, new["id"], state=state if state != new["state"] else None,
+                          priority=priority if priority != new["priority"] else None,
+                          add_labels=sorted(set(move["copy"]) - set(new["labels"])),
+                          assignees=before["assignees"] or None)
+    found = re.search(r"Task file: \[([^\]]+)\]", desired.get("description") or "")
+    return {"title": desired["title"], "state": state, "priority": priority,
+            "labels": sorted(set(new["labels"]) | set(move["copy"])), "assignees": sorted(before["assignees"]),
+            "modules": desired["modules"], "path": found.group(1) if found else ""}
 
 
 def main(argv: list[str] | None = None) -> int:
