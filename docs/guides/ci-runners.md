@@ -282,7 +282,7 @@ minutes.
     `publish.yml` right after stopping the service, before any restart of main, so a restart that fails cannot leave
     the publish registration on the VM; a configure that fails between writing a configuration and restarting its
     instance leaves `/etc/forgejo-runner/.restart-<instance>`, and the next configure restarts it although nothing
-    changed then. "Idle" still holds for the first
+    changed then: after a failed configure, run the next one with ci-runner-01 idle. "Idle" still holds for the first
     toggle after this change is deployed and whenever the binary or the registry login changed, which restart main
     too. Step 2 prints `forgejo-runner-publish` started; the record `ci-runner-01/publish` goes idle in Forgejo. The run's
     log shows the job image by digest, `podman build --pull=always --no-cache`, and a push of `ci-base:1.0.0`. Step 4
