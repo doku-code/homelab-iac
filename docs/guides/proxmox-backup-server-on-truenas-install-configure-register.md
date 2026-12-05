@@ -668,7 +668,8 @@ scripts/secrets.py run / /monitoring /postgresql /authentik -- make observabilit
 #    prints: loki.yml with the ruler block, "Copy the log alerts" changed, nothing in firewall.nft
 scripts/secrets.py run / /monitoring /postgresql /authentik -- make observability-configure OBSERVABILITY_CONFIGURE_APPROVED=yes
 
-# 10. The cluster, first pass: the storages (encrypted from the start); the jobs are held.
+# 10. The cluster, first pass: the storages (encrypted from the start); the jobs are held. Only after step 7 (role pbs):
+#     the namespaces, doku-lab/k3s included, exist on PBS before a storage points at them.
 scripts/secrets.py run /pve-management /pbs -- make pbs-proxmox-plan-api   # endpoint: MGMT_ENDPOINT unless set
 #    prints today: "the API token lacks Datastore.Audit on /storage/pbs; Datastore.Audit on /storage/pbs-restore-test;
 #    Datastore.Audit on /storage/pbs-k3s; Sys.Audit on / …" (exit 1) until the operator grants those read-only rights; then the same lines as below.
@@ -696,7 +697,7 @@ scripts/secrets.py run /pbs -- make pbs-restore-test PBS_RESTORE_TEST_APPROVED=y
 #    prints one JSON result: checks backup, verify, key_recovered, restore, boot, marker "ok", cleanup and
 #    drill_storage "removed", "restore test passed with the key recovered by the master key", exit 0
 scripts/secrets.py run /pbs -- make pbs-key-check PBS_KEY_COPY=phase PBS_RECOVERY_FILE="$C"     # store: phase
-#    prints: the snapshot, the fingerprints (recovered, pbs-restore-test, pbs, phase: all equal), "key_data_equal": true,
+#    prints: the snapshot, the fingerprints (recovered, pbs, pbs-restore-test, pbs-k3s, phase: all equal), "key_data_equal": true,
 #    "master_key": "companion", then "phase copy of the encryption key verified with the companion master key; recorded in …"
 #    a refusal "the active store is …" means .local/secret-store (or SECRET_STORE) is not phase
 #    then select the recovery bundle as the store (.local/secret-store = recovery, the handoff's procedure):
@@ -705,8 +706,13 @@ scripts/secrets.py run /pbs -- make pbs-key-check PBS_KEY_COPY=bundle PBS_RECOVE
 scripts/secrets.py run /pbs -- make pbs-forget-check
 #    prints: "forget vm/901/<time> as doku-lab@pbs!pve: refused by PBS (… 403 …); the client cannot remove backups",
 #    then "forget in namespace doku-lab (pbs) …: refused by PBS (403) …" and the same for doku-lab/k3s (pbs-k3s)
-#    "PBS REMOVED …" or "PBS did not refuse the forget for permissions" (exit 1) means the token's rights are too
-#    broad: stop, fix the role, nothing else proceeds
+#    "PBS REMOVED …", "PBS ACCEPTED the forget …" or "PBS did not refuse the forget for permissions" (exit 1) means
+#    the token's rights are too broad: stop, fix the role, nothing else proceeds. "… points elsewhere …: not the
+#    declared storage; nothing was asked" means a storage differs from backup-jobs.yaml: make pbs-proxmox-plan says how.
+#    Record the exact refusal text in TASK-066: the probes rely on PBS 4.2's delete_snapshot checking the privileges
+#    before it looks the snapshot up (read in the source, not yet seen live); an answer other than the permission
+#    refusal for a probe is not a pass. The 403 says only that the client cannot remove: that it can write into
+#    doku-lab/k3s is shown by step 15.
 ssh root@192.168.0.15 proxmox-backup-manager acl list --output-format json-pretty
 #    the token doku-lab@pbs!pve: one entry, path /datastore/main/doku-lab, DatastoreBackup, propagate 1; nothing on a
 #    child namespace (doku-lab/restore-test and doku-lab/k3s are covered by the propagation only)
@@ -750,8 +756,18 @@ scripts/secrets.py run /pbs -- make pbs-key-check PBS_KEY_COPY=phase PBS_KEY_FRO
 #     that expect "offline"/"reserved"; then plan and apply.
 scripts/secrets.py run /netbox -- make netbox-plan
 scripts/secrets.py run /netbox -- make netbox-apply NETBOX_APPLY_APPROVED=yes
+
+# 15. After the first Sunday (02:30): the weekly job's backups are in doku-lab/k3s, and the exporter labels them so.
+ssh root@192.168.0.10 pvesm list pbs-k3s
+ssh root@192.168.0.10 pvesm list pbs | grep -E '/31[012]/' || echo 'none in doku-lab'
+#    the first lists vm/310, vm/311 and vm/312 from that night; the second prints "none in doku-lab" (the k3s images are
+#    not under the daily retention). Then in Grafana (Explore, VictoriaMetrics):
+#      pbs_snapshot_vm_last_timestamp{job="pbs",vm_id=~"31[012]"}
+#    three series with namespace="doku-lab/k3s" exactly. Another label (only "k3s", or none) means the daily
+#    rule PBSBackupMissing takes them (it fires 36 h after each Sunday) and PBSWeeklyBackupSeriesMissing fires after
+#    8 days: correct services/observability/alerts.yml and tests/pbs.py to the label seen, and record it in TASK-066.
 ```
 
 After step 13, record in TASK-066: the capacity output (step 0), the PBS version, the plans' outputs, the restore
 test's JSON, the key-check outputs, the forget check, the alert check, the first job's duration and `pbs_used` after a
-week; and, when done, the paper check (11b).
+week; and, when done, the paper check (11b) and step 15 (the k3s namespace's snapshots and the exporter's label).
