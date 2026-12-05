@@ -3,8 +3,10 @@
 # apply that the lead runs as a controlled operation over the existing SSH access to pve-management, as root, with
 # pvesm and pvesh only (ADR-024).
 # Every guest of the cluster appears exactly once: in a job or under `excluded` with its reason (tests/pbs.py).
-# Sizes: provisioned disk, and for containers the space used (Proxmox inventory of 2026-12-04; VMs report no use
-# without their agent's file system information).
+# Sizes: `gib` the boot disk as /cluster/resources reports it (maxdisk), `data_gib` a VM's second disk from its OpenTofu
+# root (terraform/stacks/postgresql, storage), and for containers the space used (Proxmox inventory of 2026-12-04; VMs
+# report no use without their agent's file system information). Only the offline preview reads them:
+# scripts/pbs-capacity.py sums each guest's disks from its configuration on the cluster.
 
 # The storage the cluster writes to. The fingerprint is not written here: pbs-proxmox.py reads it from the server
 # over SSH (pinned host key) and checks it against the certificate the server presents on 8007 before using it.
@@ -33,7 +35,7 @@ restore_test_storage:
 # opened on the observability VM for it.
 
 jobs:
-  # Recovery-critical and management guests (ADR-020, ADR-015), every night. 17 guests, 421 GiB provisioned.
+  # Recovery-critical and management guests (ADR-020, ADR-015), every night. 17 guests, 841 GiB provisioned (421 GiB boot disks).
   - id: pbs-recovery-daily
     schedule: "01:30"
     mode: snapshot
@@ -45,12 +47,12 @@ jobs:
       - {vmid: 307, name: ts-router-02, node: pve-management, kind: lxc, gib: 7.8, used: 0.8, why: "remote access to the LAN"}
       - {vmid: 308, name: mgmt-secrets-01, node: pve-compute, kind: qemu, gib: 20, why: "Phase, the secret store"}
       - {vmid: 309, name: mgmt-vault-01, node: pve-compute, kind: lxc, gib: 5.8, used: 1.4, why: "Vaultwarden"}
-      - {vmid: 350, name: storage-01, node: pve-compute, kind: qemu, gib: 16, why: "storage services (ADR-012)"}
+      - {vmid: 350, name: storage-01, node: pve-compute, kind: qemu, gib: 16, data_gib: 300, why: "storage services (ADR-012)"}
       - {vmid: 354, name: infra-identity-01, node: pve-lab, kind: qemu, gib: 20, why: "Authentik"}
       - {vmid: 355, name: infra-observability-01, node: pve-management, kind: qemu, gib: 48, why: "metrics, logs, alerts"}
-      - {vmid: 361, name: pg-01, node: pve-core, kind: qemu, gib: 16, why: "shared PostgreSQL (ADR-015)"}
-      - {vmid: 362, name: pg-02, node: pve-lab, kind: qemu, gib: 16, why: "shared PostgreSQL (ADR-015)"}
-      - {vmid: 363, name: pg-03, node: pve-compute, kind: qemu, gib: 16, why: "shared PostgreSQL (ADR-015)"}
+      - {vmid: 361, name: pg-01, node: pve-core, kind: qemu, gib: 16, data_gib: 40, why: "shared PostgreSQL (ADR-015)"}
+      - {vmid: 362, name: pg-02, node: pve-lab, kind: qemu, gib: 16, data_gib: 40, why: "shared PostgreSQL (ADR-015)"}
+      - {vmid: 363, name: pg-03, node: pve-compute, kind: qemu, gib: 16, data_gib: 40, why: "shared PostgreSQL (ADR-015)"}
       - {vmid: 370, name: dns-01, node: pve-core, kind: qemu, gib: 16, why: "LAN DNS"}
       - {vmid: 371, name: dns-02, node: pve-lab, kind: qemu, gib: 16, why: "LAN DNS"}
       - {vmid: 372, name: infra-edge-01, node: pve-infra, kind: lxc, gib: 3.9, used: 1.1, why: "edge proxy"}

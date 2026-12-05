@@ -474,7 +474,7 @@ def coverage():
     # Recovery-critical (ADR-020, ADR-015) and management guests every night.
     assert {100, 308, 309, 354, 355, 361, 362, 363, 370, 371, 372, 373} <= daily and JOBS["jobs"][0]["schedule"] == "01:30"
     assert {g["vmid"] for g in JOBS["jobs"][1]["guests"]} == {381, 382, 383, 384, 385}, "the media containers"
-    assert round(sum(g["gib"] for g in JOBS["jobs"][0]["guests"]), 1) == 421.2
+    assert round(sum(g["gib"] + g.get("data_gib", 0) for g in JOBS["jobs"][0]["guests"]), 1) == 841.2
 
 
 # Synthetic key material in the shape proxmox-backup-client writes (`key create --kdf none`): not a real key.
@@ -981,25 +981,73 @@ def keys(tmp):
 
 
 def capacity():
-    """scripts/pbs-capacity.py on the inventory the declaration records (2026-12-04): per node, estimate, retention."""
+    """scripts/pbs-capacity.py on the inventory the declaration records (2026-12-04): PBS's prune selection, disks from
+    each guest's configuration, per node, estimate, retention, no verdict without every guest's use."""
     module = load("pbs_capacity", "scripts/pbs-capacity.py")
     gib = module.GIB
+    import datetime
+    # PBS's prune selection: the options in order, each only on periods no previous option kept (PBS docs, "Prune").
+    day = lambda d, h=2: datetime.datetime(2027, 3, 1, h) - datetime.timedelta(days=d)
+    two_a_day = [day(d, h) for d in range(10) for h in (2, 14)]
+    kept = module.prune_keep(two_a_day, {"keep-last": 1, "keep-daily": 2})
+    assert kept == [day(0, 14), day(1, 14), day(2, 14)], "keep-last takes today's newest; keep-daily skips today, the newest of each older day"
+    daily_runs = [day(d) for d in range(400)]
+    keep = module.retention()
+    assert keep == {"keep-last": 3, "keep-daily": 7, "keep-weekly": 4, "keep-monthly": 3}, "the role's pbs_prune"
+    kept = module.prune_keep(daily_runs, keep)
+    assert len(kept) == 17 and kept[:10] == daily_runs[:10], "3 last + 7 daily + 4 weekly + 3 monthly: stacked, not overlapping"
+    assert len({t.isocalendar()[:2] for t in kept[10:14]}) == 4 and len({(t.year, t.month) for t in kept[14:]}) == 3
+    weekly_runs = [t for t in daily_runs if t.weekday() == 6]
+    assert len(module.prune_keep(weekly_runs, keep)) == 17, "keep-daily keeps seven more weekly snapshots, one per day it ran"
+    factors = module.retention_factors(keep)
+    assert factors["daily"]["snapshots"] == 17 and factors["weekly"]["snapshots"] == 17
+    assert 3.5 < factors["daily"][0.02] < 3.9 and 4.6 < factors["weekly"][0.02] < 5.1, factors
+    fewer = module.retention_factors(dict(keep, **{"keep-monthly": 1}))
+    assert 0.30 < 1 - fewer["daily"][0.02] / factors["daily"][0.02] < 0.36, "keep-monthly 3 to 1: about a third less"
+    assert module.schedule_kind("sun 02:30") == "weekly" and module.schedule_kind("01:30") == "daily"
+    # Disks from the configuration: all of a VM's but CD-ROMs and backup=0; a container's rootfs and backup=1 mount points.
+    vm = {"scsi0": "local-lvm:vm-361-disk-0,size=16G", "scsi1": "local-lvm:vm-361-disk-1,iothread=1,size=40G",
+          "ide2": "local:iso/x.iso,media=cdrom,size=600M", "scsi2": "local-lvm:vm-361-disk-2,backup=0,size=100G",
+          "efidisk0": "local-lvm:vm-361-disk-3,efitype=4m,size=528K", "net0": "virtio=BC:24:11:00:00:01,bridge=vmbr0", "ide0": "none,media=cdrom"}
+    included, excluded = module.disks("qemu", vm)
+    assert [k for k, _ in included] == ["efidisk0", "scsi0", "scsi1"] and abs(sum(v for _, v in included) - 56.0005) < 0.001
+    assert excluded == [("scsi2", 100.0, "backup=0")]
+    ct = {"rootfs": "local-lvm:vm-381-disk-0,size=8G", "mp0": "local-lvm:vm-381-disk-1,mp=/data,backup=1,size=10G",
+          "mp1": "local-lvm:vm-381-disk-2,mp=/cache,size=50G", "mp2": "/mnt/nas,mp=/media"}
+    included, excluded = module.disks("lxc", ct)
+    assert included == [("mp0", 10.0), ("rootfs", 8.0)] and [k for k, *_ in excluded] == ["mp1", "mp2"]
+    # The cluster as the declaration records it; each guest's configuration with its boot and data disks.
+    guests = [g for job in JOBS["jobs"] for g in job["guests"]]
     resources = [{"vmid": g["vmid"], "name": g["name"], "node": g["node"], "type": g["kind"], "maxdisk": int(g["gib"] * gib),
-                  "disk": int(g.get("used", 0) * gib)} for job in JOBS["jobs"] for g in job["guests"]]
+                  "disk": int(g.get("used", 0) * gib), "status": "running"} for g in guests]
     resources += [{"vmid": g["vmid"], "name": g["name"], "node": g["node"], "type": g["kind"], "maxdisk": int(g["gib"] * gib), "disk": 0}
                   for g in JOBS["excluded"]]
     resources += [{"vmid": 950, "name": "new-guest", "node": "pve-lab", "type": "qemu", "maxdisk": 32 * gib, "disk": 0},
                   {"vmid": 9000, "name": "template", "node": "pve-lab", "type": "qemu", "maxdisk": 8 * gib, "disk": 0, "template": 1},
                   {"id": "storage/pve-lab/local", "type": "storage"}]
-    result = module.estimate(resources, JOBS, 500)
+    by_id = {g["vmid"]: g for g in guests}
+
+    def config(node, kind, vmid):
+        g = by_id[vmid]
+        if kind == "lxc":
+            return {"rootfs": f"local-lvm:vm-{vmid}-disk-0,size={g['gib']}G"}
+        found = {"scsi0": f"local-lvm:vm-{vmid}-disk-0,size={g['gib']}G", "ide2": "none,media=cdrom"}
+        if g.get("data_gib"):
+            found["scsi1"] = f"local-lvm:vm-{vmid}-disk-1,size={g['data_gib']}G"
+        return found
+
+    containers = sum(g.get("used", 0) for g in guests if g["kind"] == "lxc")
+    vms = sum(g["gib"] + g.get("data_gib", 0) for g in guests if g["kind"] == "qemu")
+    assert sum(g.get("data_gib", 0) for g in guests) == 420, "pg-01..03 40 GiB each, storage-01 300 GiB"
+    result = module.estimate(resources, JOBS, 500, config=config)
     assert result["total"]["guests"] == 25 and [g["vmid"] for g in result["unlisted_guests"]] == [950]
-    containers = sum(g.get("used", 0) for job in JOBS["jobs"] for g in job["guests"] if g["kind"] == "lxc")
-    vms = sum(g["gib"] for job in JOBS["jobs"] for g in job["guests"] if g["kind"] == "qemu")
     assert abs(result["first_backup_gib"]["low"] - containers) < 0.2 and abs(result["first_backup_gib"]["high"] - containers - vms) < 0.5
+    assert abs(result["total"]["allocated"] - sum(g["gib"] + g.get("data_gib", 0) for g in guests)) < 0.5, "second disks counted"
     assert sum(n["guests"] for n in result["nodes"].values()) == 25 and set(result["nodes"]) == {"pve-management", "pve-core", "pve-infra", "pve-compute", "pve-lab"}
-    assert abs(module.retention_factor("daily", 0.02) - (1 + 6 * 0.02 + 3 * 0.14 + 2 * 0.6 + 0.02)) < 1e-9
-    assert abs(module.retention_factor("weekly", 0.05) - (1 + 3 * 0.35 + 2 * 1.0 + 0.05)) < 1e-9, "a gap never adds more than the whole guest"
-    assert module.schedule_kind("sun 02:30") == "weekly" and module.schedule_kind("01:30") == "daily"
+    assert result["allocation_from_maxdisk_only"] == [] and len(result["use_unknown"]) == sum(g["kind"] == "qemu" for g in guests)
+    # Without the configuration: maxdisk (the boot disk), and the guests named.
+    boot_only = module.estimate(resources, JOBS, 500)
+    assert boot_only["total"]["allocated"] < result["total"]["allocated"] - 419 and len(boot_only["allocation_from_maxdisk_only"]) == 25
     # A running VM's use comes from its agent (get-fsinfo): each device once, read-only images left out; no answer, unknown.
     fsinfo = {"result": [{"name": "sda1", "mountpoint": "/", "type": "ext4", "used-bytes": 6 * gib, "total-bytes": 20 * gib},
                          {"name": "sda1", "mountpoint": "/var/lib/x", "type": "ext4", "used-bytes": 6 * gib, "total-bytes": 20 * gib},
@@ -1007,19 +1055,25 @@ def capacity():
                          {"name": "sdb", "mountpoint": "/data", "type": "xfs", "used-bytes": 2 * gib, "total-bytes": 40 * gib}]}
     assert module.agent_used(fsinfo) == 8.0 and module.agent_used({"result": []}) is None and module.agent_used("refused") is None
     for r in resources:
-        r["status"] = "running" if r.get("vmid") != 308 else "stopped"
+        if r.get("vmid") == 308:
+            r["status"] = "stopped"
     asked = []
 
     class Source:
+        answers = {100: 8.0}
+
         def resources(self):
             return resources
 
+        def config(self, node, kind, vmid):
+            return config(node, kind, vmid)
+
         def fsinfo(self, node, vmid):
             asked.append(vmid)
-            return 8.0 if vmid == 100 else None
+            return self.answers.get(vmid)
 
-    with_agent = module.estimate(resources, JOBS, 500, fsinfo=Source().fsinfo)
-    assert 308 not in asked and 100 in asked and not [v for v in asked if v in (306, 307, 381)], "only running VMs without a reported use"
+    with_agent = module.estimate(resources, JOBS, 500, fsinfo=Source().fsinfo, config=config)
+    assert 308 not in asked and 100 in asked and not [v for v in asked if v in (306, 307, 381)], "only running VMs ask their agent"
     assert abs(with_agent["first_backup_gib"]["low"] - containers - 8.0) < 0.2 and abs(with_agent["first_backup_gib"]["high"] - (containers + vms - 120 + 8)) < 0.5
     out = io.StringIO()
     import contextlib
@@ -1028,7 +1082,19 @@ def capacity():
     text = out.getvalue()
     assert "first backup:" in text and "with retention, 2%/day changed" in text and "950 new-guest on pve-lab" in text
     assert "w11-game" not in text, "excluded guests are not unlisted"
-    return result, text
+    assert "fits" not in text and text.count("no verdict: the use of some guests is unknown") == 3, "no verdict from an estimate without agent data"
+    assert "assumptions:" in text and "keep-last 3, keep-daily 7, keep-weekly 4, keep-monthly 3" in text and "daily job: up to 17 snapshots" in text
+    # Every guest's use known (agents answer, 308 running): a verdict.
+    resources[[r.get("vmid") for r in resources].index(308)]["status"] = "running"
+    Source.answers = {g["vmid"]: 1.0 for g in guests if g["kind"] == "qemu"}
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        assert module.main([], source=Source()) == 0
+    assert "no verdict" not in out.getvalue() and "fits under the 80% alert" in out.getvalue()
+    for r in resources:
+        r.pop("status", None)
+    preview = module.render(module.estimate(resources, JOBS, 500, config=config))
+    return result, preview
 
 
 class FakeKeys:
@@ -1256,8 +1322,8 @@ def main():
           "and formatted only when both probes find nothing, configuration helper (tokens last, secrets kept on failure, "
           "replaced only when said lost, namespaces per client), cluster registration (encrypted, jobs held until the key's "
           "recovery is recorded, pvesm/pvesh only, read-only API plan, no repointing, secrets on stdin), keys (created, "
-          "recovered with the master key, copies compared), restore test with the key drill on fakes, capacity "
-          "arithmetic, coverage of the 30 guests, Make gates")
+          "recovered with the master key, copies compared by their bytes), restore test with the key drill on fakes, "
+          "capacity (PBS's prune selection, disks from the configuration, no verdict without every guest's use), coverage of the 30 guests, Make gates")
 
 
 if __name__ == "__main__":
