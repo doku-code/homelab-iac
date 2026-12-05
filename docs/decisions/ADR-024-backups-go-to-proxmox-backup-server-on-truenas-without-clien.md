@@ -74,7 +74,7 @@ deployment checklist: [the guide](../guides/proxmox-backup-server-on-truenas-ins
    `/storage/pbs-restore-test`. `make pbs-proxmox-plan-api` does that comparison with the automation token and names the
    grants it lacks; today the token (`tofu@pve!mgmt`) lacks all three, so the plan runs over SSH until the operator
    grants them read-only, if ever.
-3. **Retention is the server's**: prune jobs per client namespace (keep-last 3, daily 14, weekly 2, monthly 1 since
+3. **Retention is the server's**: prune jobs per client namespace (keep-last 3, daily 7, weekly 3, monthly 1 since
    the capacity measurement of 2026-12-05, item 7; at first keep-last 3, daily 7, weekly 4, monthly 3), and per
    namespace below it with a retention of its own (the restore test's keeps its last backup, `doku-lab/k3s` the k3s
    servers' last two; the client's propagating `DatastoreBackup` covers them, no ACL entry of their own), garbage collection weekly, verification daily of new snapshots and
@@ -118,8 +118,12 @@ deployment checklist: [the guide](../guides/proxmox-backup-server-on-truenas-ins
    **Measured 2026-12-05**: 25 guests, 1,100 GiB allocated, 202.9 GiB used; with the first retention 852 GiB at
    2 %/day, which does not fit. Both adjustments applied, and the daily jobs' retention chosen by the guide's rule
    (the longest history under the 80 % alert at 2 %/day, at least keep-daily 7 and keep-weekly 2): keep-last 3, daily
-   14, weekly 2, monthly 1, about 61 days, 398.9 GiB modelled, 1.1 GiB under the alert without compression or
+   7, weekly 3, monthly 1, about 61 days, 398.9 GiB modelled, 1.1 GiB under the alert without compression or
    deduplication credit; the real ratio is measured after two weeks.
+   **Tie-break (lead, 2026-12-05)**: at equal modelled size and history, the fewest daily-spaced snapshots. 3/14/2/1
+   models the same 398.9 GiB and 61 days with 17 daily-spaced snapshots instead of 10; the model charges only the
+   oldest snapshot's age, while a block rewritten every day is stored once per daily-spaced snapshot. 3/7/3/1 replaces
+   it.
 
 ## Alternatives considered
 

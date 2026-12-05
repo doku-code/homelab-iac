@@ -185,7 +185,7 @@ def role():
     # Retention and schedules as TASK-066 sets them.
     # The retention chosen by the guide's rule (keep-daily >= 7, keep-weekly >= 2, the longest history under the 80% alert
     # at 2%/day for the measured use); the k3s namespace keeps the last two.
-    assert {k: v for k, v in defaults["pbs_prune"].items() if k.startswith("keep-")} == {"keep-last": 3, "keep-daily": 14, "keep-weekly": 2, "keep-monthly": 1}
+    assert {k: v for k, v in defaults["pbs_prune"].items() if k.startswith("keep-")} == {"keep-last": 3, "keep-daily": 7, "keep-weekly": 3, "keep-monthly": 1}
     assert defaults["pbs_namespace_prune"] == [{"id": "k3s", "namespace": "doku-lab/k3s", "prune": {"keep-last": 2}}]
     assert defaults["pbs_gc_schedule"].split()[0] in ("mon", "tue", "wed", "thu", "fri", "sat", "sun"), "weekly"
     assert defaults["pbs_verify"]["schedule"] and defaults["pbs_verify"]["outdated-after"] == 30
@@ -370,7 +370,7 @@ def helper():
     store = fake.state["datastore"][0]
     assert store["path"] == "/mnt/datastore/main" and store["gc-schedule"] == "sun 05:30" and "reuse-datastore" not in store
     (retention,) = [j for j in fake.state["prune-job"] if j["id"] == "main-doku-lab"]
-    assert (retention["keep-last"], retention["keep-daily"], retention["keep-weekly"], retention["keep-monthly"], retention["max-depth"]) == ("3", "14", "2", "1", "0")
+    assert (retention["keep-last"], retention["keep-daily"], retention["keep-weekly"], retention["keep-monthly"], retention["max-depth"]) == ("3", "7", "3", "1", "0")
     assert {(a["path"], a["roleid"], a["ugid"]) for a in fake.state["acl"]} >= {("/datastore/main/doku-lab", "DatastoreBackup", "doku-lab@pbs!pve")}
     assert not [a for a in fake.state["acl"] if a["path"] == "/datastore/main"], "no client holds rights on the whole datastore"
     (realm,) = fake.state["openid"]
@@ -1160,14 +1160,21 @@ def capacity():
     fewer = module.retention_factors(dict(keep, **{"keep-monthly": 1}))
     assert 0.30 < 1 - fewer["daily"][0.02] / factors["daily"][0.02] < 0.36, "keep-monthly 3 to 1: about a third less"
     # The retention the guide's rule chose (keep-daily >= 7, keep-weekly >= 2, the longest history under the 80% alert
-    # at 2%/day for the measurement of 2026-12-05): the role's, 20 snapshots of a daily job, the oldest about 61 days
+    # at 2%/day for the measurement of 2026-12-05; at equal size and history the fewest daily-spaced snapshots, the
+    # lead's tie-break): the role's, 14 snapshots of a daily job (10 daily-spaced), the oldest about 61 days
     # old; the k3s namespace keeps its last two weekly images.
     chosen = module.retention()
-    assert chosen == {"keep-last": 3, "keep-daily": 14, "keep-weekly": 2, "keep-monthly": 1}, "the role's pbs_prune"
+    assert chosen == {"keep-last": 3, "keep-daily": 7, "keep-weekly": 3, "keep-monthly": 1}, "the role's pbs_prune"
     assert module.job_retentions(JOBS) == {"pbs-recovery-daily": chosen, "pbs-media-daily": chosen, "pbs-k3s-weekly": {"keep-last": 2}}
     daily = module.retention_factors(chosen)["daily"]
     k3s = module.retention_factors({"keep-last": 2})["weekly"]
-    assert (daily["snapshots"], daily["oldest_days"], k3s["snapshots"], k3s["oldest_days"]) == (20, 61, 2, 7)
+    assert (daily["snapshots"], daily["oldest_days"], k3s["snapshots"], k3s["oldest_days"]) == (14, 61, 2, 7)
+    # The alternative 3/14/2/1 models the same size and history with 17 daily-spaced snapshots instead of 10: the
+    # tie-break takes the fewer (a block rewritten every day is stored once per daily-spaced snapshot; the model does not
+    # see it).
+    alternative = module.retention_factors({"keep-last": 3, "keep-daily": 14, "keep-weekly": 2, "keep-monthly": 1})["daily"]
+    assert (alternative["snapshots"], alternative["oldest_days"]) == (20, 61)
+    assert all(abs(alternative[r] - daily[r]) < 1e-9 for r in (0.01, 0.02, 0.05)), "equal modelled size"
     # The guide's arithmetic: the measured 202.9 GiB, split by job from the three published totals (77.8 GiB weekly,
     # 125.1 GiB daily), stays under 400 GiB at 2%/day with 1.1 GiB to spare; the first retention did not fit.
     assert round(125.1 * daily[0.02] + 77.8 * k3s[0.02], 1) == 398.9 and round(125.1 * daily[0.01] + 77.8 * k3s[0.01], 1) == 300.9
@@ -1324,7 +1331,7 @@ def capacity():
     assert "VM 361: use unknown, the agent reports no file system on scsi1" in text and "VM 308: use unknown, not running" in text
     assert "assumptions:" in text and "pbs-k3s-weekly: stored over first backup on the worst day" in text
     assert "no credit for deduplication across guests" in text
-    assert "  pbs-recovery-daily (daily, keep-last 3, keep-daily 14, keep-weekly 2, keep-monthly 1): 17 guests" in text
+    assert "  pbs-recovery-daily (daily, keep-last 3, keep-daily 7, keep-weekly 3, keep-monthly 1): 17 guests" in text
     assert "  pbs-k3s-weekly (weekly, keep-last 2): 3 guests" in text and "up to 2 snapshots, the oldest 7 days" in text
     # Every guest's use known (308 running, every agent reporting every disk, discard=on): a verdict.
     resources[[r.get("vmid") for r in resources].index(308)]["status"] = "running"

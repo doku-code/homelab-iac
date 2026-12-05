@@ -20,12 +20,13 @@ pbs_datastore_mount: "/mnt/datastore/{{ pbs_datastore }}"
 pbs_gc_schedule: "sun 05:30"
 # Retention of each client's namespace (its daily jobs). Chosen by the rule of the guide's "Datastore estimate": the
 # longest history whose modelled worst day at 2%/day stays under the 80% alert for the measured use of 2026-12-05
-# (202.9 GiB), with at least keep-daily 7 and keep-weekly 2: 20 snapshots, the oldest about 61 days old, 398.9 GiB.
+# (202.9 GiB), with at least keep-daily 7 and keep-weekly 2; at equal modelled size and history, the fewest daily-spaced
+# snapshots (the lead's decision, 2026-12-05): 14 snapshots (10 daily-spaced), the oldest about 61 days old, 398.9 GiB.
 pbs_prune:
   schedule: "daily 04:30"
   keep-last: 3
-  keep-daily: 14
-  keep-weekly: 2
+  keep-daily: 7
+  keep-weekly: 3
   keep-monthly: 1
 pbs_verify:
   schedule: "daily 06:00"

@@ -354,7 +354,7 @@ The model, so the numbers can be checked (the script prints it too):
   option does not take care of already covered backups. It will only consider older backups" (PBS documentation,
   *Prune*; the prune simulator shows the same). With keep-last 3, daily 7, weekly 4, monthly 3 a daily job keeps about
   17 snapshots, the oldest about four months old; a weekly job as many (keep-daily keeps seven more weekly snapshots,
-  one per day it ran). With the chosen keep-last 3, daily 14, weekly 2, monthly 1: **20 snapshots, the oldest about
+  one per day it ran). With the chosen keep-last 3, daily 7, weekly 3, monthly 1: **14 snapshots, the oldest about
   61 days old**. Each job's retention is its namespace's prune job (`--prune` overrides it for a what-if). The script reproduces PBS's selection (`prune_keep`, tested against those rules) on a
   simulated year of each schedule and takes the worst day.
 - Each kept snapshot adds the chunks changed since the next older kept one, `min(1, rate × days)` of the guest, and
@@ -380,27 +380,30 @@ job 2.37, 3.74, 6.25 at 1, 2 and 5 %/day; weekly job 2.97, 4.94, 8.95), the thre
 writes (`--json`) the used GiB per job, so the next measurement states it.
 
 **Rule for the default retention.** The longest history whose modelled worst day at 2 %/day stays under the 80 % alert
-(400 GiB) for the measured 202.9 GiB, with at least keep-daily 7 and keep-weekly 2; at equal history, the most
-snapshots. Both adjustments below apply first (keep-monthly 1; the k3s servers in `doku-lab/k3s` with keep-last 2: 2
+(400 GiB) for the measured 202.9 GiB, with at least keep-daily 7 and keep-weekly 2; at equal modelled size and history,
+**the fewest daily-spaced snapshots** (the lead's decision, 2026-12-05: the model charges only the oldest snapshot's
+age, but a block a guest rewrites every day is stored once per daily-spaced snapshot, which the model cannot see; with
+1.1 GiB of modelled margin, fewer daily snapshots is the safer side). Both adjustments below apply first (keep-monthly 1; the k3s servers in `doku-lab/k3s` with keep-last 2: 2
 snapshots, the oldest 7 days, factors 1.15, 1.30, 1.75). Stored size depends almost only on the oldest snapshot's age:
 `125.1 × (1 + 0.02 × (age + 8)) + 77.8 × 1.30 ≤ 400` gives an age of about 61 days. Candidates (daily jobs' retention;
 the k3s job keep-last 2 unless said; GiB on the worst day):
 
-| Retention of the daily jobs (last/daily/weekly/monthly) | Snapshots | Oldest | 1 %/day | 2 %/day | 5 %/day |
+| Retention of the daily jobs (last/daily/weekly/monthly) | Snapshots (daily-spaced) | Oldest | 1 %/day | 2 %/day | 5 %/day |
 |---|---:|---:|---:|---:|---:|
-| 3/7/4/3, k3s in the same namespace (the first) | 17 | 129 d | 527.6 | 852.2 | 1,478.2 |
-| 3/7/4/1, k3s in the same namespace (adjustment 1 only) | 15 | 68 d | 402.2 | 601.6 | 1,072.4 |
-| 3/7/4/1 (adjustments 1 and 2) | 15 | 68 d | 309.6 | 416.4 | 667.8 |
-| 3/14/3/1 | 21 | 68 d | 309.6 | 416.4 | 667.8 |
-| **3/14/2/1 (chosen)** | **20** | **61 d** | **300.9** | **398.9** | **624.0** |
-| 3/7/3/1 | 14 | 61 d | 300.9 | 398.9 | 624.0 |
-| 0/7/3/1 | 11 | 58 d | 297.1 | 391.4 | 605.3 |
-| 3/7/2/1 | 13 | 54 d | 292.1 | 381.4 | 580.3 |
-| 0/7/2/0 (the floor of the rule) | 9 | 20 d | 249.6 | 296.3 | 436.4 |
+| 3/7/4/3, k3s in the same namespace (the first) | 17 (10) | 129 d | 527.6 | 852.2 | 1,478.2 |
+| 3/7/4/1, k3s in the same namespace (adjustment 1 only) | 15 (10) | 68 d | 402.2 | 601.6 | 1,072.4 |
+| 3/7/4/1 (adjustments 1 and 2) | 15 (10) | 68 d | 309.6 | 416.4 | 667.8 |
+| 3/14/3/1 | 21 (17) | 68 d | 309.6 | 416.4 | 667.8 |
+| **3/7/3/1 (chosen)** | **14 (10)** | **61 d** | **300.9** | **398.9** | **624.0** |
+| 3/14/2/1 (the alternative: same size and history, 17 daily-spaced snapshots) | 20 (17) | 61 d | 300.9 | 398.9 | 624.0 |
+| 0/7/3/1 | 11 (7) | 58 d | 297.1 | 391.4 | 605.3 |
+| 3/7/2/1 | 13 (10) | 54 d | 292.1 | 381.4 | 580.3 |
+| 0/7/2/0 (the floor of the rule) | 9 (7) | 20 d | 249.6 | 296.3 | 436.4 |
 
 Searched: keep-last 0 to 3, keep-daily 7, 10 and 14, keep-weekly 2 to 8, keep-monthly 0 to 3; no candidate of that grid
 under 400 GiB keeps more than 61 days. A longer keep-daily (21 or more) at the same 61 days was not searched; it would
-only add snapshots inside the same history. The role sets **keep-last 3, keep-daily 14, keep-weekly 2, keep-monthly 1**
+only add daily-spaced snapshots inside the same history, which the tie-break refuses. 3/14/2/1 was first chosen ("most
+snapshots" as the tie-break) and replaced the same day. The role sets **keep-last 3, keep-daily 7, keep-weekly 3, keep-monthly 1**
 (`pbs_prune`) and **keep-last 2** for `doku-lab/k3s` (`pbs_namespace_prune`); `tests/pbs.py` recomputes 398.9 GiB.
 
 **The margin is 1.1 GiB under the 80 % alert**, in a model that takes no credit for compression nor for deduplication
@@ -413,7 +416,7 @@ in PBS's summary; with it, rerun the what-if (below) and lengthen or shorten the
 **What-if without the cluster.** Save a measurement once (`scripts/secrets.py run /pve-management -- make pbs-capacity
 PBS_CAPACITY_ARGS=--json > .local/pbs/capacity.json`: per node and per job, no per-guest figures, but keep it in
 `.local/`), then `make pbs-capacity PBS_CAPACITY_JSON=.local/pbs/capacity.json PBS_CAPACITY_ARGS="--prune
-keep-last=3,keep-daily=14,keep-weekly=2,keep-monthly=1 --prune pbs-k3s-weekly:keep-last=2"`: `--prune` sets every job's
+keep-last=3,keep-daily=7,keep-weekly=3,keep-monthly=1 --prune pbs-k3s-weekly:keep-last=2"`: `--prune` sets every job's
 retention, `<job>:` one job's, `--datastore-gib` the size.
 
 **If it stops fitting** (the 80 % alert, or a remeasured ratio worse than modelled), the remaining options, for the
@@ -573,8 +576,8 @@ backup jobs (step 11) do.
 #    pve-management's (MGMT_ENDPOINT); /pve-management holds only the token. Keep the --json result in .local/.
 scripts/secrets.py run /pve-management -- make pbs-capacity
 scripts/secrets.py run /pve-management -- make pbs-capacity PBS_CAPACITY_ARGS=--json > .local/pbs/capacity.json
-#    prints: a table per node, one line per job ("pbs-recovery-daily (daily, keep-last 3, keep-daily 14, …): 17 guests,
-#    N GiB used; up to 20 snapshots, the oldest 61 days; stored … at 1%/day, …"), then (guests, allocated GiB from each guest's disks, used GiB known, use unknown counted at its
+#    prints: a table per node, one line per job ("pbs-recovery-daily (daily, keep-last 3, keep-daily 7, …): 17 guests,
+#    N GiB used; up to 14 snapshots, the oldest 61 days; stored … at 1%/day, …"), then (guests, allocated GiB from each guest's disks, used GiB known, use unknown counted at its
 #    allocation), "first backup: L to H GiB … of a 500 GiB datastore (N% at most)", one "with retention, R%/day changed"
 #    line per rate, then "assumptions:" (retention, factors per job, garbage collection, disks left out) and any guest
 #    not declared. The verdict ("fits under the 80% alert" / "fits, above the 80% alert" / "does NOT fit") appears only

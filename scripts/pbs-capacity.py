@@ -38,7 +38,7 @@ Model, printed with the result so the numbers can be checked:
     considers backups older than those the previous options kept, in periods none of them kept (PBS documentation,
     "Prune" and its prune simulator; pbs-datastore prune.rs). So keep-last 3, daily 7, weekly 4, monthly 3 kept about
     17 snapshots of a daily job, and as many of a weekly one (keep-daily keeps seven more weekly snapshots, one per
-    day it ran); keep-last 3, daily 14, weekly 2, monthly 1 keeps 20 of a daily job, the oldest about 61 days old. prune_keep() below is that selection; the kept set is simulated for each day of a year of the job's
+    day it ran); keep-last 3, daily 7, weekly 3, monthly 1 keeps 14 of a daily job, the oldest about 61 days old. prune_keep() below is that selection; the kept set is simulated for each day of a year of the job's
     schedule, and the worst day counts.
   - Every kept snapshot adds the chunks that changed since the next older kept one: min(1, rate x gap in days) of the
     guest. Garbage collection runs weekly and frees only chunks unused for more than a day, so up to 8 more days of
