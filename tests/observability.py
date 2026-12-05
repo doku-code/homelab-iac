@@ -221,7 +221,17 @@ def main():
     # What needs no Kubernetes runs on the observability VM (outage proof of 2026-12-02): the switch, pfSense, the
     # edge pair and every probe of an address outside the cluster.
     infra = (OBS / "infrastructure.alloy").read_text()
-    assert "/proxy/" not in cluster and len(keep_regexes(cluster)) == 13 and len(keep_regexes(infra)) == 5
+    assert "/proxy/" not in cluster and len(keep_regexes(cluster)) == 14 and len(keep_regexes(infra)) == 5
+    # The wiki (TASK-088): its own endpoint, scraped inside the cluster; the alerts ask only for what is kept and for
+    # what the freshness check pushes (windmill/f/wiki/freshness.py).
+    wiki_keep = re.search(r'prometheus.relabel "wiki".*?regex\s*=\s*"([^"]+)"', cluster, re.S).group(1)
+    assert '"wiki.wiki.svc:80"' in cluster and 'metrics_path    = "/metrics"' in cluster and "_bucket" not in wiki_keep
+    wiki_rules = [r for r in rules if r["alert"].startswith("Wiki")]
+    assert {r["alert"] for r in wiki_rules} == {"WikiPagesNotPulled", "WikiSchedulerStopped"}
+    for rule in wiki_rules:
+        for metric in re.findall(r"\bwiki_[a-z_]+", rule["expr"]):
+            assert re.fullmatch(wiki_keep, metric), f"{rule['alert']}: {metric} is dropped by the wiki's keep-list"
+    assert "homelab_wiki_export_pages" in (ROOT / "windmill/f/wiki/freshness.py").read_text()
     for moved in ('prometheus.exporter.snmp "switch"', 'prometheus.scrape "pfsense"', 'prometheus.scrape "edge"', 'prometheus.exporter.blackbox "net"'):
         assert moved in infra and moved not in cluster, moved
     in_cluster = set(re.findall(r'name\s*=\s*"([^"]+)"\s*\n\s*address\s*=\s*"([^"]+)"', cluster))

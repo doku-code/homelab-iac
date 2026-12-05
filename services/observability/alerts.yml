@@ -243,6 +243,20 @@ groups:
   # every 2 minutes) and the Windmill reconciliation f/plane/reconcile (every 15 minutes) push their status to
   # VictoriaMetrics after each run (homelab_job_*, docs/guides/plane.md "Failure visibility"). last_over_time keeps a
   # job that stopped pushing visible for a week; a job that never succeeded is caught by the failure count.
+  # The documentation portal (TASK-088). The export's lag behind main is the job wiki-publication of the group
+  # `automation` below (windmill/f/wiki/freshness). Here: the wiki itself holds what the export published.
+  - name: wiki
+    rules:
+      - alert: WikiPagesNotPulled
+        expr: 'max(wiki_pages_total{job="wiki"}) != max(last_over_time(homelab_wiki_export_pages{job="wiki-publication"}[1h]))'
+        for: 30m
+        labels: {severity: warning}
+        annotations: {summary: "The wiki holds {{ $value }} pages, not the number the last export published: its Git pull is failing or stale (make wiki-status)"}
+      - alert: WikiSchedulerStopped
+        expr: 'max(wiki_scheduler_healthy{job="wiki"}) == 0'
+        for: 15m
+        labels: {severity: warning}
+        annotations: {summary: "No wiki instance queues scheduled jobs: the Git pull of the documentation has stopped (restart the wiki pod)"}
   - name: automation
     rules:
       - alert: AutomationJobFailing

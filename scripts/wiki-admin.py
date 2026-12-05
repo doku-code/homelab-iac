@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Configures the wiki through its API, so that nothing is clicked and a rebuilt wiki is the same (TASK-029).
 
-  wiki-admin.py configure   site name, trust in the proxy's headers, Git storage (pull-only from the branch written by wiki-export.py),
-                            sign-in through Authentik; then one sync and import of the whole tree
+  wiki-admin.py configure   site name, trust in the proxy's headers, the metrics endpoint, Git storage (pull-only from the branch
+                            written by wiki-export.py), sign-in through Authentik; then one sync and import of the whole tree
   wiki-admin.py sync        asks the wiki to pull now instead of at its next interval
-  wiki-admin.py status      what the wiki holds and how its storage is doing (read-only)
+  wiki-admin.py status      what the wiki holds against what the last export published, how its storage is doing (read-only)
 
 Signs in as the wiki's local administrator: WIKI_ADMIN_PASSWORD (store path /wiki). `configure` also needs
 SSO_WIKI_CLIENT_SECRET (store path /authentik). Nothing secret is printed. Running `configure` again changes
@@ -34,6 +34,13 @@ GIT = {
     "alwaysUseDefaultAuthor": True, "defaultName": "Wiki.js", "defaultEmail": "wiki@doku-lab.net",
 }
 GIT_CONTENT = ["pages"]
+# The wiki's own Prometheus endpoint (TASK-088): wiki_pages_total and wiki_scheduler_healthy, scraped without a
+# credential from inside the cluster (services/observability/cluster.alloy); an address outside the private ranges
+# would need the read:metrics permission. Nothing of the runtime: the alert compares page counts only.
+METRICS = {"isEnabled": True, "path": "/metrics", "allowAnonymousLocal": True, "allowAnonymousPrivate": True,
+           "allowAnonymousExternal": False, "includeRuntime": False, "includeWiki": True}
+# What the last export published (scripts/wiki-export.py writes it to the branch the wiki pulls; read anonymously).
+EXPORT_MANIFEST = "https://git.doku-lab.net/Homelab/homelab-iac/raw/branch/wiki/.wiki-export.json"
 SSO_NAME = "Authentik"
 SSO_GROUP = "Administrators"  # Authentik lets only homelab-admins in; whoever signs in administers the wiki
 
@@ -114,6 +121,23 @@ def configure_security(wiki):
     return f"security: {'updated ' + ', '.join(change) if change else 'unchanged'}"
 
 
+def configure_metrics(wiki):
+    current = wiki.call("GET", "/_api/system/metrics") or {}
+    change = differs(current, METRICS)
+    if change:
+        wiki.call("PUT", "/_api/system/metrics", change)
+    return f"metrics: {'updated ' + ', '.join(sorted(change)) if change else 'unchanged'} ({METRICS['path']}, anonymous from private addresses)"
+
+
+def exported():
+    """The manifest of the last export: its page count and the commit of each repository (None when unreadable)."""
+    try:
+        with urllib.request.urlopen(EXPORT_MANIFEST, timeout=30) as response:
+            return json.loads(response.read().decode())
+    except (OSError, ValueError):
+        return None
+
+
 def configure_storage(wiki):
     storage, target = wiki.git_target()
     # The API masks nothing here but the password, which is empty: the whole configuration can be compared.
@@ -165,7 +189,13 @@ def status(wiki):
     state = next(t["state"]["status"] for t in health["targets"] if t["id"] == target["id"])
     strategies = [f"{s['displayName']} ({s['module']}, {'on' if s['isEnabled'] else 'off'})" for s in wiki.call("GET", "/_api/authentication/strategies")]
     config = target.get("config") or {}
-    return (f"pages: {wiki.page_count()}\nGit storage: {'enabled' if target['isEnabled'] else 'disabled'}, {state}, "
+    pages, manifest = wiki.page_count(), exported()
+    if manifest:
+        commit = next((r["commit"][:12] for r in manifest["repositories"] if r["repository"] == "Homelab/homelab-iac"), "?")
+        held = "the same" if pages == manifest["pages"] else "DIFFERENT: the pull is stale or failed, or pages were made in the wiki"
+        pages = f"{pages}; the export of {commit} holds {manifest['pages']} ({held})"
+    metrics = wiki.call("GET", "/_api/system/metrics") or {}
+    return (f"pages: {pages}\nmetrics endpoint: {'on at ' + str(metrics.get('path')) if metrics.get('isEnabled') else 'off'}\nGit storage: {'enabled' if target['isEnabled'] else 'disabled'}, {state}, "
             f"{config.get('syncMode')} {config.get('branch')} every {storage.get('syncInterval')}\nsign-in: {', '.join(strategies)}")
 
 
@@ -182,7 +212,7 @@ def main(argv):
     try:
         wiki.sign_in(password)
         if argv[0] == "configure":
-            for step in (configure_site, configure_security, configure_storage, lambda w: configure_sso(w, secret), pull):
+            for step in (configure_site, configure_security, configure_metrics, configure_storage, lambda w: configure_sso(w, secret), pull):
                 print(step(wiki))
         elif argv[0] == "sync":
             print(pull(wiki))

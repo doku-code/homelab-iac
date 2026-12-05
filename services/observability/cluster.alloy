@@ -125,6 +125,27 @@ prometheus.relabel "truenas" {
 	}
 }
 
+// The wiki's own metrics endpoint (TASK-088; turned on by `make wiki-configure`, anonymous from private addresses):
+// how many pages it holds, compared by the alert WikiPagesNotPulled with what the last export published, and whether
+// its scheduler (which runs the Git pull) is alive.
+prometheus.scrape "wiki" {
+	targets         = [{"__address__" = "wiki.wiki.svc:80", "instance" = "wiki"}]
+	metrics_path    = "/metrics"
+	job_name        = "wiki"
+	scrape_interval = "60s"
+	forward_to      = [prometheus.relabel.wiki.receiver]
+}
+
+prometheus.relabel "wiki" {
+	forward_to = [prometheus.remote_write.default.receiver]
+
+	rule {
+		source_labels = ["__name__"]
+		regex         = "up|wiki_pages_total|wiki_scheduler_healthy"
+		action        = "keep"
+	}
+}
+
 // Probes of what answers only to the cluster: its own Services, and Radarr, Sonarr and Prowlarr, whose containers
 // admit only the cluster's nodes (they are reached through media.doku-lab.net and its access check in k3s). The
 // probes of everything else run on the observability VM (infrastructure.alloy) and keep reporting while k3s is down.
