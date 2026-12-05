@@ -32,6 +32,16 @@ alloy_agent_collectors: [cpu, meminfo, filesystem, diskstats, netdev, loadavg, p
 alloy_agent_hardware_collectors: [hwmon]
 alloy_agent_hardware: false
 
+# What this host's programs get when they ask for an internal name (TASK-091): a DNS query, every scrape interval, to
+# the first resolver of /etc/resolv.conf (127.0.0.53, systemd-resolved's stub, on a VM; the server itself on a host
+# without it), for a name that also has a public address. It fails when no answer comes, when the name does not
+# exist, and when the answer is not a LAN address: the three ways a guest stuck on a public resolver fails.
+# Alert: InternalNamesNotResolving (services/observability/alerts.yml); series job="integrations/blackbox/internal-name".
+alloy_agent_resolver_probe: true
+alloy_agent_resolver_probe_name: git.doku-lab.net
+alloy_agent_resolver_probe_answer: "192[.]168[.]0[.]"
+alloy_agent_resolver_address: "{{ (ansible_facts.get('dns', {}).get('nameservers') or ['127.0.0.53']) | first }}"
+
 alloy_agent_postgresql: "{{ 'postgresql' in group_names }}"
 alloy_agent_postgresql_role: alloy
 # Metric names kept from the PostgreSQL exporter (regular expressions, joined with |).

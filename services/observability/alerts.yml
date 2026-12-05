@@ -121,6 +121,14 @@ groups:
         for: 5m
         labels: {severity: warning}
         annotations: {summary: "{{ $labels.job }} has not answered for 5 minutes"}
+      # Every host's own resolver (alloy_agent, TASK-091): an internal name asked the way the host's programs ask it.
+      # The services that host probes or pulls by name fail with it; when it is infra-observability-01, every web probe
+      # by name (ServiceNotAnswering for many services at once) follows. docs/guides/name-resolution-on-guests.md.
+      - alert: InternalNamesNotResolving
+        expr: 'probe_success{job="integrations/blackbox/internal-name"} == 0'
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.instance }} has not resolved git.doku-lab.net to a LAN address for 5 minutes (no answer, no such name, or a public address): what it reaches by name fails, its services may still be up (resolvectl status on it; docs/guides/name-resolution-on-guests.md)"}
   - name: truenas
     rules:
       - alert: TrueNASSilent

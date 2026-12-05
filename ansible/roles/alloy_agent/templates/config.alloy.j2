@@ -56,6 +56,37 @@ prometheus.scrape "host" {
   scrape_interval = "{{ alloy_agent_scrape_interval }}"
   forward_to      = [prometheus.relabel.host.receiver]
 }
+{% if alloy_agent_resolver_probe | bool %}
+
+// This host's own resolver (TASK-091), asked what its programs ask: an internal name must come back as a LAN
+// address. probe_dns_query_succeeded says whether an answer came at all, probe_dns_answer_rrs whether it held a record.
+prometheus.exporter.blackbox "resolver" {
+  config = "{ modules: { internal_name: { prober: dns, timeout: 5s, dns: { query_name: {{ alloy_agent_resolver_probe_name }}, query_type: A, validate_answer_rrs: { fail_if_none_matches_regexp: ['IN[[:space:]]+A[[:space:]]+{{ alloy_agent_resolver_probe_answer }}'] } } } } }"
+
+  target {
+    name    = "internal-name"
+    address = "{{ ('[' ~ alloy_agent_resolver_address ~ ']') if ':' in alloy_agent_resolver_address else alloy_agent_resolver_address }}:53"
+    module  = "internal_name"
+  }
+}
+
+prometheus.scrape "resolver" {
+  targets         = prometheus.exporter.blackbox.resolver.targets
+  job_name        = "probe"
+  scrape_interval = "{{ alloy_agent_scrape_interval }}"
+  forward_to      = [prometheus.relabel.resolver.receiver]
+}
+
+prometheus.relabel "resolver" {
+  forward_to = [prometheus.relabel.host.receiver]
+
+  rule {
+    source_labels = ["__name__"]
+    regex         = "probe_(success|duration_seconds|dns_query_succeeded|dns_answer_rrs)"
+    action        = "keep"
+  }
+}
+{% endif %}
 {% if alloy_agent_postgresql | bool %}
 
 // PostgreSQL through the local socket as the read-only role "{{ alloy_agent_postgresql_role }}" (peer authentication, no password).
