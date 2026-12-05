@@ -2282,6 +2282,9 @@ def check_integration_drivers(tmp: Path):
     env, origin, lead = setup_integration(tmp, fake_gate_files("main") | {".gitattributes": attributes,
                                                                          "merge.txt": "a\nb\nc\nd\ne\n",
                                                                          "merge.md": "a\nb\nc\nd\ne\n"})
+
+    def origin_main():
+        return git(lead, env, "--git-dir", str(origin), "rev-parse", "main")
     worker_branch(lead, env, "task/drivers", {"merge.txt": "a\nb\nc\nd\nE\n", "merge.md": "a\nb\nc\nd\nE\n"})
     # main moves on in another clone: the worktree merge is a content merge of both files.
     other = tmp / "other"
@@ -2291,12 +2294,44 @@ def check_integration_drivers(tmp: Path):
     git(other, env, "push", "-q", "origin", "main")
     git(lead, env, "fetch", "-q", "origin")
     git(lead, env, "merge", "-q", "--ff-only", "origin/main")
+    # The branches of the refusals below, made before any driver is configured (the test's own checkouts would run them).
+    refused = []
+    for name, files, shown in (
+            ("task/attr-filter", {".gitattributes": attributes + "* filter=lfs\n"}, ".gitattributes: * filter=lfs"),
+            ("task/attr-nested", {"sub/dir/.gitattributes": "*.x diff=mark\n"}, "sub/dir/.gitattributes: *.x diff=mark"),
+            ("task/attr-cr", {"sub/.gitattributes": "a.txt\rfilter=lfs\n"}, "sub/.gitattributes: a.txtfilter=lfs"),
+            ("task/attr-ident", {"sub/.gitattributes": "*.c ident export-subst\n"}, "sub/.gitattributes: *.c ident export-subst"),
+            ("task/attr-macro", {"sub/.gitattributes": "[attr]mine merge=mark\n"}, "sub/.gitattributes: [attr]mine merge=mark"),
+            ("task/attr-lfsconfig", {"deep/.lfsconfig": "[lfs]\nurl = https://lfs.invalid/\n"}, "deep/.lfsconfig: a .lfsconfig")):
+        worker_branch(lead, env, name, files)
+        refused.append((name, shown))
+    worker_branch(lead, env, "task/attr-harmless", {"sub/.gitattributes": "*.sh -whitespace\n* text=auto eol=lf\n"
+                                                    "vendor/** linguist-vendored\n*.png -diff binary\n*.y !merge\n"})
+    git(lead, env, "checkout", "-q", "-b", "task/attr-link", "origin/main")
+    (lead / "lnk").mkdir(exist_ok=True)
+    (lead / "lnk/.gitattributes").symlink_to("../.gitattributes")
+    commit_all(lead, env, "feat: a linked .gitattributes")
+    git(lead, env, "checkout", "-q", "main")
     configure_marker_drivers(tmp, env, lead)
     rc, out = integrate(lead, env, "task/drivers")
     assert rc == 0, out
     assert not list(tmp.glob("marker.*")), [p.name for p in tmp.glob("marker.*")]
     for name in ("merge.txt", "merge.md"):  # git's own text merge, not the driver: both sides' lines
         assert git(lead, env, "show", f"origin/main:{name}") == "A\nb\nc\nd\nE", name
+    # A candidate may not add such attributes or a .lfsconfig, at any depth, flag or not; harmless ones pass.
+    for name, shown in refused:
+        for flags in ((), ("--accept-gate-change",)):
+            start = origin_main()
+            rc, out = integrate(lead, env, name, *flags)
+            assert rc != 0 and f"  {shown}" in out and "--accept-gate-change does not waive this" in out, out
+            assert origin_main() == start
+            drop_worktrees(lead, env)
+    rc, out = integrate(lead, env, "task/attr-harmless")
+    assert rc == 0 and not list(tmp.glob("marker.*")), out
+    # A .gitattributes that is not a regular file (a link) is refused too.
+    rc, out = integrate(lead, env, "task/attr-link")
+    assert rc != 0 and "  lnk/.gitattributes: not a regular file (120000)" in out, out
+    assert not list(tmp.glob("marker.*")), [p.name for p in tmp.glob("marker.*")]
 
 
 def check_weakened_gate(tmp: Path):

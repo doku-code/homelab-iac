@@ -235,6 +235,41 @@ if ! git -C "$wt" "${nohooks[@]}" merge -q --no-ff --no-edit -m "${message:-merg
 fi
 merge=$(git -C "$wt" rev-parse HEAD)
 
+# Attributes that select a program (filter, diff, merge) or rewrite content on export or checkout (ident, export-subst),
+# and .lfsconfig, which points git-lfs at a server of its own: the repository uses none of them, so a merge result
+# that adds one is refused outright, --accept-gate-change or not (a line already at the same path on main stays). Read
+# from the tree, every depth; a .gitattributes that is not a regular file is refused too. Tokens split as git splits
+# them (space, tab, CR); an unset (-name, !name, no value) selects nothing and passes; a pattern that happens to look
+# like an attribute is refused as well (fail closed).
+attr_refusals=()
+driver_tokens() {  # driver_tokens <line>: prints the line's tokens that set a driver attribute
+  local IFS=$' \t\r\n' token name -
+  set -f  # a pattern such as * is a token, never a file name
+  [[ $1 =~ ^[[:space:]]*# ]] && return 0
+  for token in $1; do
+    [[ $token =~ ^[-!][^=]*$ ]] && continue
+    name=${token#[-!]}; name=${name%%=*}; name=${name#\[attr\]}
+    case $name in filter|diff|merge|ident|export-subst) printf '%s\n' "$token" ;; esac
+  done
+}
+while IFS= read -r -d '' entry; do
+  path=${entry#*$'\t'} meta=${entry%%$'\t'*}
+  case /$path in
+    */.lfsconfig) attr_refusals+=("$path: a .lfsconfig (git-lfs's own server and settings)") ;;
+    */.gitattributes)
+      if [[ $meta != "100644 blob "* ]]; then attr_refusals+=("$path: not a regular file (${meta%% *})"); continue; fi
+      while IFS= read -r line || [[ -n $line ]]; do
+        [[ -n $(driver_tokens "$line") ]] || continue
+        git cat-file blob "$base:$path" 2>/dev/null | grep -qxF -- "$line" && continue
+        attr_refusals+=("$path: $line")
+      done < <(git cat-file blob "$merge:$path") ;;
+  esac
+done < <(git ls-tree -r -z --full-tree "$merge")
+if [[ ${#attr_refusals[@]} -gt 0 ]]; then
+  printf '%s\n' "${attr_refusals[@]}" | clean | cut -c1-300 | sed 's/^/  /' >&2
+  die "refused: the candidate adds .lfsconfig or attributes that select a filter, diff or merge driver or rewrite content (ident, export-subst) (above); --accept-gate-change does not waive this; main unchanged, nothing pushed"
+fi
+
 if [[ $bootstrap == 1 ]]; then
   # The only parser is the candidate's: nothing of it is read or run before the lead has reviewed and accepted it.
   [[ $accept_gate == 1 ]] || die "refused: $remote/main has no merge gate yet (bootstrap): the candidate's gate would judge itself; review it and re-run with --accept-gate-change"
