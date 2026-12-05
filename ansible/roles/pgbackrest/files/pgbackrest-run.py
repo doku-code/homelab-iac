@@ -203,6 +203,12 @@ def read_archiver(runner=run):
     """pg_stat_archiver on the primary; None on a standby (it archives nothing)."""
     if psql("SELECT pg_is_in_recovery()", runner=runner) != "f":
         return None
+    # Archiver series only while archiving is really in effect: archive_mode on (it changes only with a restart) and an
+    # archive_command that archives. Before the restart, in "retiring" (/bin/true) and after a rollback to "off" there
+    # is nothing to be stale about.
+    if psql("SHOW archive_mode", runner=runner) != "on" or psql("SHOW archive_command", runner=runner).strip() in (
+            "", "/bin/true", "(disabled)"):
+        return None
     row = psql("SELECT coalesce(extract(epoch FROM last_archived_time)::bigint, 0), "
                "coalesce(extract(epoch FROM last_failed_time)::bigint, 0), failed_count FROM pg_stat_archiver", runner=runner)
     archived, failed, count = (int(v) for v in row.split("|"))

@@ -163,6 +163,7 @@ class FakeCommands:
     def __init__(self, archive_mode="on", backup_rc=0, recovery="f", info=None, marker_exists=True, markers=()):
         self.calls, self.archive_mode, self.backup_rc, self.recovery = [], archive_mode, backup_rc, recovery
         self.info, self.marker_exists, self.markers = info, marker_exists, list(markers)  # (id, taken_at epoch, nonce)
+        self.archive_command = "pgbackrest --stanza=doku-pg archive-push %p"
 
     def select_marker(self, sql):
         """The drill's marker query against the rows in self.markers."""
@@ -184,6 +185,8 @@ class FakeCommands:
             sql = argv[-1]
             if sql == "SHOW archive_mode":
                 out = self.archive_mode
+            elif sql == "SHOW archive_command":
+                out = self.archive_command
             elif sql.startswith("SELECT 1 FROM pg_database"):
                 out = "1" if self.marker_exists else ""
             elif sql.startswith("INSERT INTO marker"):
@@ -303,6 +306,14 @@ def test_script():
     assert "pgbackrest_info_success 0" in standby_text and "pgbackrest_archive_" not in standby_text
     assert run_module.read_archiver(FakeCommands(recovery="t")) is None
     assert run_module.read_archiver(FakeCommands()) == (1765000000, 1764990000, 3)
+    # No archiver series unless archiving is in effect: switch set but not yet restarted (mode off), "retiring"
+    # (/bin/true, mode still on until the restart), a rollback to "off" (mode off, or on with an empty command).
+    for mode, command in (("off", "pgbackrest --stanza=doku-pg archive-push %p"), ("on", "/bin/true"), ("off", "(disabled)"),
+                          ("on", "")):
+        fake = FakeCommands(archive_mode=mode)
+        fake.archive_command = command
+        assert run_module.read_archiver(fake) is None, (mode, command)
+        assert "pgbackrest_archive_" not in run_module.render_metrics(INFO, run_module.read_archiver(fake), 1765090000)
     for line in text.splitlines():
         assert line.startswith("#") or re.fullmatch(r'[a-z_]+(\{[a-z_]+="[^"]*"(,[a-z_]+="[^"]*")*\})? -?\d+', line), line
     return text
