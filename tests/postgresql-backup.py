@@ -151,6 +151,25 @@ def test_role():
     assert scheduled["enabled"] == "{{ postgresql_wal_archive == 'pgbackrest' }}", "no backups without archived WAL"
     # Writes to the bucket happen on the primary only; the end-to-end check only once archiving is in effect.
     assert tasks["Create or check the stanza (on the primary)"]["when"] == "inventory_hostname == pgbackrest_leader"
+    # After a major upgrade stanza-create fails with pgBackRest's mismatch text: the role says what to run instead.
+    upgrade = tasks["Stop with what to run when the stanza is of an earlier database system"]
+    generic = tasks["Stop when the stanza could not be created or checked"]
+    assert "stanza upgrade" in upgrade["ansible.builtin.fail"]["msg"] and "After a major-version upgrade" in upgrade["ansible.builtin.fail"]["msg"]
+    names = list(tasks)
+    assert names.index("Create or check the stanza (on the primary)") < names.index(upgrade["name"]) < names.index(generic["name"])
+    mismatch = "ERROR: [028]: backup and archive info files exist but do not match the database\nHINT: is this the correct stanza?"
+    env = jinja2.Environment()
+    for stanza_result, stops_upgrade, stops_generic in (({"rc": 28, "stderr": mismatch, "stdout": ""}, True, True),
+                                                       ({"rc": 0, "stderr": "", "stdout": "already exists"}, False, False),
+                                                       ({"rc": 82, "stderr": "ERROR: [082]: other", "stdout": ""}, False, True),
+                                                       ({"skipped": True}, False, False)):
+        values = {"inventory_hostname": "pg-01", "pgbackrest_leader": "pg-01", "pgbackrest_stanza_create": stanza_result}
+        assert all(env.compile_expression(c)(**values) for c in upgrade["when"]) is stops_upgrade, stanza_result
+        assert all(env.compile_expression(c)(**values) for c in generic["when"]) is stops_generic, stanza_result
+    guide = (ROOT / "docs/guides/postgresql-backups.md").read_text()
+    section = guide[guide.index("## After a major-version upgrade"):guide.index("## Limits")]
+    assert section.index("make postgresql-backup-configure") < section.index("stanza-upgrade\"") < section.index("POSTGRESQL_BACKUP_TYPE=full")
+    assert "in `pg_wal`**" in section and "waits in the spool" not in guide
     assert "pgbackrest_archive_mode.stdout == 'on'" in tasks["Check archiving end to end (on the primary, after the restart)"]["when"]
     # Garage's name resolves without DNS to the edge pair, which answers for s3 to the LAN.
     dns = {r["domain"]: r["answer"] for r in load_yaml("ansible/vars/dns.yml")["dns_rewrites"]} if "dns_rewrites" in load_yaml("ansible/vars/dns.yml") else None

@@ -203,11 +203,27 @@ the whole cluster in place (Patroni's custom bootstrap from pgBackRest), and res
 
 ## After a major-version upgrade
 
-`make postgresql-upgrade` makes a new database system: archive-push fails until the stanza knows it. Right after the
-upgrade: `pgbackrest --stanza=doku-pg stanza-upgrade` on the primary (as `postgres`), then `make postgresql-backup-now
-POSTGRESQL_BACKUP_NOW_APPROVED=yes` (a full). Until then `PostgreSQLWALArchiveFailing` fires and WAL waits in the spool
-(at most 4 GiB, then it is dropped and the old backups stay restorable with the old version only). The pgBackRest
-version must support the new major version before the upgrade.
+`make postgresql-upgrade` makes a new database system with a new data path. pgBackRest follows only when its
+configuration does, and the repository's stanza only after `stanza-upgrade`; until both, every WAL push fails. In order:
+
+1. **In the upgrade's change** (before `make postgresql-upgrade`): `pgbackrest_pg_path` in the role's defaults moves to
+   the new version's path with `patroni_postgresql_version` (`tests/postgresql-backup.py` fails while they disagree), and
+   the pgBackRest version supports the new major version.
+2. **After the upgrade**: `make postgresql-backup-configure` (approved as usual) writes the new `pg1-path` on every
+   member. Its stanza step then stops on the primary with "The repository's stanza doku-pg does not match this
+   database …": the expected message, not a fault (pgBackRest 2.60.1 says "backup and archive info files exist but do
+   not match the database").
+3. The stanza upgrade, on the primary only:
+   `.venv/bin/ansible pg-0N -i .local/postgresql-inventory.json -b --become-user postgres -m ansible.builtin.command -a "pgbackrest --stanza=doku-pg stanza-upgrade"`.
+4. `make postgresql-backup-configure` again: the stanza step passes and `check` proves archiving.
+5. A full backup at once: `make postgresql-backup-now POSTGRESQL_BACKUP_NOW_APPROVED=yes POSTGRESQL_BACKUP_TYPE=full`.
+   The backups of the old version stay restorable with the old major version only.
+
+Between the upgrade and step 3 `PostgreSQLWALArchiveFailing` fires and the WAL waits **in `pg_wal`** (PostgreSQL keeps
+every segment whose archive command failed; the spool holds only pgBackRest's status files). The 4 GiB queue bound still
+applies then: in 2.60.1 the drop is decided before the archive-info check, in the synchronous and asynchronous paths
+alike (source, `src/command/archive/push/push.c`), so a long delay ends in dropped WAL ("Dropped WAL" above). That
+order is read in the source, *not observed*.
 
 ## Limits
 
@@ -217,7 +233,7 @@ version must support the new major version before the upgrade.
 - **The members' key can delete.** Garage has no object lock and pgBackRest expires its own backups, so the write key
   has delete rights: a compromised member can remove the repository. PBS's images of the members and a second
   repository are the defences.
-- **Garage down** stops backups and WAL archiving; PostgreSQL keeps running. WAL waits in the spool up to 4 GiB, then
+- **Garage down** stops backups and WAL archiving; PostgreSQL keeps running. WAL waits in `pg_wal` up to 4 GiB, then
   is dropped (the point-in-time chain has a gap until the next backup); `PostgreSQLWALArchiveFailing` fires within
   15 minutes, `PostgreSQLWALDropped` when the drop happens ("Dropped WAL" above).
 

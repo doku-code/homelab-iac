@@ -138,7 +138,28 @@
   become_user: postgres
   register: pgbackrest_stanza_create
   changed_when: "'already exists' not in (pgbackrest_stanza_create.stdout + pgbackrest_stanza_create.stderr)"
+  failed_when: false
   when: inventory_hostname == pgbackrest_leader
+
+# After make postgresql-upgrade the repository's stanza belongs to the previous database system: stanza-create says
+# "backup and archive info files exist but do not match the database". Say what to run instead.
+- name: Stop with what to run when the stanza is of an earlier database system
+  ansible.builtin.fail:
+    msg: >-
+      The repository's stanza {{ pgbackrest_stanza }} does not match this database (after a major-version upgrade):
+      run the stanza upgrade on the primary, then this target again, then a full backup (docs/guides/postgresql-backups.md,
+      "After a major-version upgrade").
+  when:
+    - inventory_hostname == pgbackrest_leader
+    - pgbackrest_stanza_create.rc | default(0) != 0
+    - "'do not match the database' in (pgbackrest_stanza_create.stderr | default('')) + (pgbackrest_stanza_create.stdout | default(''))"
+
+- name: Stop when the stanza could not be created or checked
+  ansible.builtin.fail:
+    msg: "pgbackrest stanza-create failed (exit {{ pgbackrest_stanza_create.rc }}): {{ (pgbackrest_stanza_create.stderr or pgbackrest_stanza_create.stdout)[-600:] }}"
+  when:
+    - inventory_hostname == pgbackrest_leader
+    - pgbackrest_stanza_create.rc | default(0) != 0
 
 - name: Read whether WAL archiving is in effect
   ansible.builtin.command:
