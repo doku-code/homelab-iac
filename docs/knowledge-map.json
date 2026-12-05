@@ -7391,6 +7391,10 @@
         {
           "from": "TASK-083",
           "field": "milestone"
+        },
+        {
+          "from": "TASK-084",
+          "field": "milestone"
         }
       ]
     },
@@ -12252,7 +12256,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "completed",
       "path": "tasks/TASK-058-first-operational-workflow-provision-a-disposable-linux-vm-f.md",
       "tags": [
         "program"
@@ -12285,6 +12289,9 @@
           "TASK-057",
           "TASK-061"
         ],
+        "related_tests": [
+          "tests/disposable-vm.py"
+        ],
         "milestone": [
           "M019"
         ]
@@ -12304,6 +12311,10 @@
         },
         {
           "from": "TASK-083",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-084",
           "field": "depends_on"
         }
       ]
@@ -13817,6 +13828,47 @@
         ]
       },
       "backrefs": []
+    },
+    {
+      "id": "TASK-084",
+      "title": "Windmill form for the disposable VM workflow (same versioned entry point)",
+      "summary": "A Windmill form and flow that call scripts/disposable-vm.py up/down/list with the published SDK versions; Windmill stays an interface, never the engine or a recovery dependency (ADR-005).",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-084-windmill-form-for-the-disposable-vm-workflow-same-versioned.md",
+      "tags": [],
+      "component": null,
+      "technology": null,
+      "priority": "medium",
+      "milestone": "M019",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Windmill form for the disposable VM workflow (same versioned entry point)",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "depends_on": [
+          "TASK-058"
+        ],
+        "milestone": [
+          "M019"
+        ]
+      },
+      "backrefs": []
     }
   ],
   "by_type": {
@@ -14012,7 +14064,8 @@
       "TASK-080",
       "TASK-081",
       "TASK-082",
-      "TASK-083"
+      "TASK-083",
+      "TASK-084"
     ]
   },
   "by_tag": {
