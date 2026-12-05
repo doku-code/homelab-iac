@@ -381,15 +381,32 @@ run_unit() {  # run_unit <mode> <label> <code-dir>: unit_rc, unit_out (this run'
   fi
   # RestrictSUIDSGID= refuses every chmod with a set-id bit, directories included, and the steps make setgid
   # directories (the worker relay's 2750 and 2770, which tests/agent-worker.py and tests/plane-broker.py build): the
-  # steps units run without it, the checks unit (nothing of the candidate runs) keeps it. What holds instead: no
-  # process of the unit gains privileges from a set-id file (NoNewPrivileges=); the only places the unit can write
-  # are its run directory, removed after the unit and below $gate_runs, which nobody but the lead and the gate's
-  # group can enter (checked above: 2750), its private /tmp, and /dev/shm, refused here unless mounted nosuid.
+  # steps units run without it, the checks unit (nothing of the candidate runs) keeps it. A set-id file of the gate
+  # account must then never be executable by anyone outside the unit. What holds instead, each asserted here or in
+  # the properties below (removing one breaks the argument):
+  # - inside the unit no process gains anything from a set-id file (NoNewPrivileges=);
+  # - the unit writes only to its run directory (removed after the unit; below $gate_runs, 2750, which only the lead
+  #   and the gate's group can enter: the group's members are checked here), to its private /tmp and /var/tmp (below
+  #   a root-only directory of the host) and to /dev/shm, which with PrivateDevices= is the host's own /dev/shm bound
+  #   into the private /dev: steps are refused unless the host (PID 1's view) mounts it nosuid;
+  # - the unit shares the host's network namespace, so it can hand a file descriptor to a process outside over a Unix
+  #   socket: executing through it ignores set-id bits, because the kernel treats a mount of another mount namespace
+  #   as nosuid, and the unit has its own mount namespace (PrivateTmp=, ProtectSystem=; never JoinsNamespaceOf=).
   local setid_props=(-p RestrictSUIDSGID=yes)
   if [[ $mode == steps ]]; then
     setid_props=()
-    [[ ,$(findmnt -n -o OPTIONS --target /dev/shm), == *,nosuid,* ]] \
+    [[ ,$(findmnt --task 1 -n -o OPTIONS --target /dev/shm), == *,nosuid,* ]] \
       || die "/dev/shm is not mounted nosuid: refusing to run steps without RestrictSUIDSGID="
+    local group_entry member others
+    group_entry=$(getent group "$gate_group") || die "no group $gate_group"
+    while IFS= read -r member; do
+      [[ -z $member || $member == "$lead_user" || $member == "$gate_user" ]] \
+        || die "group $gate_group has the member $(clean <<<"$member"): only $lead_user may enter $gate_runs; refusing to run steps without RestrictSUIDSGID="
+    done < <(cut -d: -f4 <<<"$group_entry" | tr ',' '\n')
+    others=$(getent passwd | awk -F: -v gid="$(cut -d: -f3 <<<"$group_entry")" -v gate="$gate_user" -v lead="$lead_user" \
+      '$4 == gid && $1 != gate && $1 != lead { printf "%s ", $1 }')
+    [[ -z $others ]] \
+      || die "accounts with $gate_group as their primary group: $(clean <<<"$others"); refusing to run steps without RestrictSUIDSGID="
   fi
   gate_argv=(systemd-run --wait --pipe --collect --quiet --expand-environment=no --unit="$unit"
     -p User="$gate_user" -p Group="$gate_group"

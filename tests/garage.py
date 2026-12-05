@@ -155,9 +155,6 @@ def call(command, args=(), env=None):
 
 
 def buckets():
-    if os.environ.get("MERGE_GATE_NO_LOOPBACK") == "1":  # the merge gate's steps unit denies localhost (TASK-064)
-        print("SKIPPED buckets: no loopback in the merge gate's steps unit (CI runs it)")
-        return
     config = buckets_tool.load()
     # The committed file: only the self-test's two keys and buckets, each key on its own bucket only.
     assert set(config["keys"]) == {"garage-selftest-a", "garage-selftest-b"} == set(config["buckets"])
@@ -167,6 +164,10 @@ def buckets():
     assert config["admin_url"] == "http://192.168.0.13:30190"
     assert {k["store"] for k in config["keys"].values()} == {"/garage-selftest"}
 
+    # From here on a fake admin API on loopback: the committed file is checked above in the gate too.
+    if os.environ.get("MERGE_GATE_NO_LOOPBACK") == "1":  # the merge gate's steps unit denies localhost (TASK-064)
+        print("SKIPPED buckets against the fake admin API: no loopback in the merge gate's steps unit (CI runs it)")
+        return
     garage = FakeGarage()
     server, url = serve(admin_handler(garage))
     stored = Path(tempfile.mkdtemp()) / "store.txt"
@@ -383,9 +384,6 @@ def signature():
 
 
 def selftests():
-    if os.environ.get("MERGE_GATE_NO_LOOPBACK") == "1":  # the merge gate's steps unit denies localhost (TASK-064)
-        print("SKIPPED selftests: no loopback in the merge gate's steps unit (CI runs it)")
-        return
     keys = {"GKa": "secret-a", "GKb": "secret-b"}
     env = {"GARAGE_SELFTEST_A_ACCESS_KEY_ID": "GKa", "GARAGE_SELFTEST_A_SECRET_ACCESS_KEY": "secret-a",
            "GARAGE_SELFTEST_B_ACCESS_KEY_ID": "GKb", "GARAGE_SELFTEST_B_SECRET_ACCESS_KEY": "secret-b", "GARAGE_S3_REGION": "garage"}
@@ -394,7 +392,14 @@ def selftests():
 
     missing = subprocess.run(script, capture_output=True, text=True, env=base)
     assert missing.returncode == 2 and "store path /garage-selftest" in missing.stderr
+    assert selftest.refused(lambda: (_ for _ in ()).throw(ConnectionRefusedError("refused")))[0] is False
+    assert selftest.BUCKETS == {"a": "garage-selftest-a", "b": "garage-selftest-b"}
+    assert set(selftest.BUCKETS.values()) == set(yaml.safe_load((ROOT / "services/garage/buckets.yaml").read_text())["buckets"])
 
+    # From here on a fake S3 on loopback.
+    if os.environ.get("MERGE_GATE_NO_LOOPBACK") == "1":  # the merge gate's steps unit denies localhost (TASK-064)
+        print("SKIPPED selftests against the fake S3: no loopback in the merge gate's steps unit (CI runs it)")
+        return
     # Scoped keys: every check passes, and nothing is left in the buckets.
     s3 = FakeS3(keys, {"GKa": {"garage-selftest-a"}, "GKb": {"garage-selftest-b"}})
     server, url = serve(s3_handler(s3))
@@ -425,14 +430,11 @@ def selftests():
     assert result.returncode == 1 and "FAIL  key B sees its own bucket and not bucket A (ListBuckets: nothing)" in result.stdout, result.stdout
     s3.listed.clear()
     # A connection error during a refusal check is a failure of that check, not a pass.
-    assert selftest.refused(lambda: (_ for _ in ()).throw(ConnectionRefusedError("refused")))[0] is False
 
     # A wrong secret is refused by the server's signature check: the run fails, without a traceback, and cleans nothing it did not create.
     result = subprocess.run(script, capture_output=True, text=True, env={**base, **env, "GARAGE_SELFTEST_A_SECRET_ACCESS_KEY": "wrong", "GARAGE_S3_URL": url}, timeout=120)
     assert result.returncode == 1 and "FAIL  S3 requests (HTTP 403 SignatureDoesNotMatch" in result.stdout and "Traceback" not in result.stderr, result.stdout + result.stderr
     server.shutdown()
-    assert selftest.BUCKETS == {"a": "garage-selftest-a", "b": "garage-selftest-b"}
-    assert set(selftest.BUCKETS.values()) == set(yaml.safe_load((ROOT / "services/garage/buckets.yaml").read_text())["buckets"])
 
 
 def main():

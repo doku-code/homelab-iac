@@ -1268,6 +1268,18 @@ if [ "$1" = ahosts ]; then
   printf '192.0.2.31      STREAM %s\\n192.0.2.31      DGRAM\\n2001:db8::31    STREAM\\n' "$2"
   exit 0
 fi
+# The gate's group and the accounts: as a host where only the lead and the gate account are in the group, unless the
+# test says otherwise (a real group of the test's user may have other members or be someone's primary group).
+if [ "$1" = group ] && [ $# -eq 2 ]; then
+  [ -e "$GETENT_GROUP" ] && { cat "$GETENT_GROUP"; exit 0; }
+  printf '%s:\\n' "$(/usr/bin/getent group "$2" | cut -d: -f1-3)"
+  exit 0
+fi
+if [ "$1" = passwd ] && [ $# -eq 1 ]; then
+  /usr/bin/getent passwd "$(id -un)"
+  [ -e "$GETENT_PASSWD" ] && cat "$GETENT_PASSWD"
+  exit 0
+fi
 exec /usr/bin/getent "$@"
 """
 # A global address (scope 00), a link-local one and loopback: only the first is this host's global IPv6 address.
@@ -1276,7 +1288,9 @@ IF_INET6 = ("20010db8000000000000000000000099 02 40 00 80 eth0\n"
             "00000000000000000000000000000001 01 80 10 80 lo\n")
 FINDMNT_STUB = """\
 #!/usr/bin/env bash
-# Stub findmnt: /dev/shm is mounted nosuid unless the test says otherwise.
+# Stub findmnt: the host's /dev/shm (PID 1's view) is mounted nosuid unless the test says otherwise; any other
+# question is a failure.
+[ "$*" = "--task 1 -n -o OPTIONS --target /dev/shm" ] || { echo "findmnt stub: unexpected arguments: $*" >&2; exit 64; }
 [ -e "$FINDMNT_SUID" ] && { echo rw,nodev,relatime; exit 0; }
 echo rw,nosuid,nodev,inode64
 """
@@ -1311,7 +1325,7 @@ def setup_integration(tmp: Path, files: dict):
     gate_bin.mkdir()
     (gate_bin / "gitleaks").write_text(GITLEAKS_STUB)
     (gate_bin / "gitleaks").chmod(0o755)
-    env.update(PATH=f"{stubs}:{env['PATH']}", MERGE_GATE_PATH=f"{gate_bin}:/usr/bin:/bin", SUDO_LOG=str(tmp / "sudo.log"), PGREP_BUSY=str(tmp / "pgrep.busy"), FINDMNT_SUID=str(tmp / "findmnt.suid"), GETENT_FAIL=str(tmp / "getent.fail"),
+    env.update(PATH=f"{stubs}:{env['PATH']}", MERGE_GATE_PATH=f"{gate_bin}:/usr/bin:/bin", SUDO_LOG=str(tmp / "sudo.log"), PGREP_BUSY=str(tmp / "pgrep.busy"), FINDMNT_SUID=str(tmp / "findmnt.suid"), GETENT_GROUP=str(tmp / "getent.group"), GETENT_PASSWD=str(tmp / "getent.passwd"), GETENT_FAIL=str(tmp / "getent.fail"),
                SYSTEMD_RUN_ARGV=str(tmp / "systemd-run.argv"), MERGE_GATE_USER=getpass.getuser(),
                MERGE_GATE_GROUP=group, MERGE_GATE_ROOT=str(gate_root), MERGE_GATE_TOOLS="none",
                MERGE_GATE_STRAY_ROOTS=str(tmp / "stray"), MERGE_GATE_STRAY_PRUNE="", MERGE_GATE_PUBLIC_IPV4="198.51.100.7",
@@ -1587,6 +1601,20 @@ def check_integration(tmp: Path):
     nothing_moved(rc, out, "/dev/shm is not mounted nosuid")
     assert units()[0] == calls_before[0] and units()[1] == calls_before[1] + 1, "the checks ran, no steps unit started"
     (tmp / "findmnt.suid").unlink()
+    calls_before = units()
+    # ... and when anyone but the lead could enter the runs directory: another member of the gate's group, or an
+    # account that has it as its primary group.
+    gate_group = grp.getgrgid(os.getgid())
+    (tmp / "getent.group").write_text(f"{gate_group.gr_name}:x:{gate_group.gr_gid}:{env['MERGE_GATE_USER']},intruder\n")
+    rc, out = integrate(lead, env, "task/one")
+    nothing_moved(rc, out, f"group {gate_group.gr_name} has the member intruder")
+    (tmp / "getent.group").unlink()
+    (tmp / "getent.passwd").write_text(f"sidedoor:x:4242:{gate_group.gr_gid}::/nonexistent:/usr/sbin/nologin\n")
+    rc, out = integrate(lead, env, "task/one")
+    nothing_moved(rc, out, "accounts with")
+    assert "sidedoor" in out, out
+    (tmp / "getent.passwd").unlink()
+    assert units()[0] == calls_before[0], "no steps unit started"
     calls_before = units()
 
     # The gate tree must be the lead's, 2750, and not a link.
