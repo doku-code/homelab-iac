@@ -288,6 +288,21 @@ blobs_to() {  # blobs_to <rev> <dir> <path>...
   done < <(git ls-tree -r -z --full-tree "$rev" -- "$@")
 }
 
+# One file of a commit, the same way: regular_blob <rev> <path> prints the blob of a 100644 or 100755 entry and returns
+# 0, returns 1 when the path is absent, and refuses anything else (a link would yield its target string, a submodule
+# or a tree nothing usable). The refusal exits the run only when called outside a command substitution: callers that
+# capture the output check the entry first (check_regular).
+regular_blob() {
+  local entry oid
+  entry=$(git ls-tree "$1" -- "$2")
+  [[ -n $entry ]] || return 1
+  [[ $entry =~ ^100(644|755)\ blob\ ([0-9a-f]{40,64})$'\t' ]] \
+    || die "refused: $(clean <<<"$2") in $( [[ $1 == "$base" ]] && echo "$remote/main" || echo "the candidate" ) is not a regular file (mode ${entry%% *}); main unchanged, nothing pushed"
+  oid=${BASH_REMATCH[2]}
+  git cat-file blob "$oid"
+}
+check_regular() { regular_blob "$1" "$2" > /dev/null || true; }  # check_regular <rev> <path>: refuses as above
+
 # main's trusted files: from the commit's blobs, never from a working tree.
 mkdir -p "$private/base" "$private/cand"
 for path in "${trusted_paths[@]}"; do
@@ -364,7 +379,7 @@ if [[ $bootstrap == 1 ]]; then
 else
   parser_rev=$base
 fi
-git cat-file blob "$parser_rev:scripts/merge-gate-steps.py" > "$private/merge-gate-steps.py" \
+regular_blob "$parser_rev" scripts/merge-gate-steps.py > "$private/merge-gate-steps.py" \
   || die "no merge-gate-steps.py in $parser_rev"
 steps() { "$gate_python" -I -B "$private/merge-gate-steps.py" "$@"; }
 
@@ -377,10 +392,12 @@ steps --check-workflow-tree "$private/tree" 2> >(clean >&2) \
 # The candidate's workflows and harness.yaml, as data for main's parser.
 blobs_to "$merge" "$private/cand" .forgejo/workflows || die "the candidate's workflows contain a symbolic link (above)"
 [[ -d $private/cand/.forgejo/workflows ]] || die "the candidate has no .forgejo/workflows"
-git cat-file blob "$merge:harness.yaml" > "$private/candidate-harness.yaml" 2>/dev/null || rm -f -- "$private/candidate-harness.yaml"
+regular_blob "$merge" harness.yaml > "$private/candidate-harness.yaml" || rm -f -- "$private/candidate-harness.yaml"
 
 # Does the candidate touch the gate?
-install_hooks_target() { git cat-file blob "$1:Makefile" 2>/dev/null | sed -n '/^install-hooks:/,/^$/p'; }
+install_hooks_target() { { regular_blob "$1" Makefile || true; } | sed -n '/^install-hooks:/,/^$/p'; }
+check_regular "$base" Makefile
+check_regular "$merge" Makefile
 changed=$(git -C "$wt" diff --no-renames --no-color --name-only "$base" HEAD -- "${gate_paths[@]}" | clean | tr '\n' ' ')
 changed=${changed% }
 [[ $(install_hooks_target "$base") == "$(install_hooks_target "$merge")" ]] \
@@ -543,7 +560,7 @@ copy_gate() {  # copy_gate <commit>: gate_dir= a lead-owned, read-only (2550/044
   copies+=("$gate_dir")
   for f in "${gate_files[@]}"; do
     name=$(basename "$f")
-    git cat-file blob "$1:$f" > "$private/$name"
+    regular_blob "$1" "$f" > "$private/$name" || die "no $f in $1"
     install -m 0640 -T "$private/$name" "$gate_dir/$name"
   done
   cp -R --no-dereference --no-preserve=all -- "$private/base/tools/agent-harness" "$gate_dir/agent-harness"

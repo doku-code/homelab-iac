@@ -2596,6 +2596,29 @@ def check_integration_git_env(tmp: Path):
     assert rc != 0 and ".gitattributes(sub/.gitattributes)" in out and "touches the gate" in out, out
 
 
+def check_integration_regular_reads(tmp: Path):
+    """The single files read by path (the Makefile's install-hooks target, harness.yaml, the parser, the gate files)
+    must be regular blobs: a link (whose target string git would show as its text) is refused, flag or not."""
+    env, origin, lead = setup_integration(tmp, fake_gate_files("main") | {"Makefile": "install-hooks:\n\t@true\n"})
+    start = git(lead, env, "--git-dir", str(origin), "rev-parse", "main")
+    for name, path in (("task/link-makefile", "Makefile"), ("task/link-harness", "harness.yaml"),
+                       ("task/link-parser", "scripts/merge-gate-steps.py")):
+        git(lead, env, "checkout", "-q", "-b", name, "origin/main")
+        target = lead / path
+        target.unlink(missing_ok=True)
+        target.symlink_to("shared.txt" if "/" not in path else "../shared.txt")
+        commit_all(lead, env, f"feat: {path} as a link")
+        git(lead, env, "checkout", "-q", "main")
+        for flags in ((), ("--accept-gate-change",)):
+            rc, out = integrate(lead, env, name, *flags)
+            if path.startswith("scripts/") and not flags:  # a gate file: the gate change stops it first
+                assert rc != 0 and "refused: the candidate touches the gate" in out, (name, out)
+            else:  # the gate file when the candidate's gate is copied, after main's gate passed
+                assert rc != 0 and f"refused: {path} in the candidate is not a regular file (mode 120000)" in out, (name, out)
+            assert git(lead, env, "--git-dir", str(origin), "rev-parse", "main") == start
+            drop_worktrees(lead, env)
+
+
 def check_gate_attribute_reads(tmp: Path):
     """merge-gate.sh's own plan reads the workflows as their blobs say, not from the checkout (ident) or through git
     archive (export-subst): the step runs the blob's text, and main's copy compares equal to the candidate's."""
@@ -2823,7 +2846,7 @@ def main():
     drop_root()
     check_real_workflows()
     check_role()
-    for check in (check_parser, check_tools, check_gate, check_integration, check_integration_bootstrap, check_integration_self_rewrite, check_integration_gate_account, check_integration_drivers, check_integration_attribute_reads, check_gate_attribute_reads, check_integration_binary_tripwires, check_integration_tripwires_diff_config, check_integration_git_env, check_integration_worktree_config, check_integration_env_overrides, check_clean_nested_c1, check_integration_unicode_fingerprint,
+    for check in (check_parser, check_tools, check_gate, check_integration, check_integration_bootstrap, check_integration_self_rewrite, check_integration_gate_account, check_integration_drivers, check_integration_attribute_reads, check_gate_attribute_reads, check_integration_binary_tripwires, check_integration_tripwires_diff_config, check_integration_git_env, check_integration_regular_reads, check_integration_worktree_config, check_integration_env_overrides, check_clean_nested_c1, check_integration_unicode_fingerprint,
                   check_weakened_gate, check_tool_verification, check_hook):
         with tempfile.TemporaryDirectory(prefix="merge-gate-test.") as tmp:
             check(Path(tmp))

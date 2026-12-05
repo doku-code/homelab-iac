@@ -195,7 +195,8 @@ merge, the amend after a generated-docs patch, the fast-forward of the main chec
 - **Reads.** Every file of a commit that decides something (the candidate's workflows and `harness.yaml`, the
   Makefile's `install-hooks` target, the parser, the code copy's gate files, main's trusted files and
   `.gitleaksignore`) is read as its blob says, with `git ls-tree -r -z` and `git cat-file blob`, which apply no
-  attribute; regular files only, a link or a submodule refuses. Never `git archive` and never a checkout: they take
+  attribute; regular files only (each entry's mode is checked first: 100644 or 100755, `.gitleaksignore` 100644),
+  so a link or a submodule refuses, flag or not. Never `git archive` and never a checkout: they take
   `export-ignore`, `export-subst`, `ident`, `eol` and `working-tree-encoding` from the commit's own `.gitattributes`,
   so a candidate could hide an added workflow from the check or show main's parser other text than the blob Forgejo
   runs. `merge-gate.sh` derives its own plan (local runs) the same way, after the tree check on the commit. Every diff
