@@ -274,7 +274,10 @@ The record then holds `master_key_checks.paper`; until it does, every plan print
 verified yet" with the date from which job changes are held (7 days after `jobs_created_at`, the first time an apply
 saw the jobs on the cluster). From then on the line reads "HOLD: …", job changes are held and plan and apply exit 3:
 the jobs already on the cluster keep running, nothing about them can change until the check is recorded.
-`PBS_PAPER_GATE=yes` (default off) makes it a gate from the start. The jobs do not wait for it by default, for three
+`PBS_PAPER_GATE=yes` (default off) makes it a gate from the start. A safety fix during the hold (a destroyed guest
+dropped from a job, a schedule moved): `PBS_PAPER_HOLD_OVERRIDE="<reason>"` on plan and apply lets job **updates**
+through, never creates; the apply prints the reason and records it, with the date and the jobs, under
+`paper_hold_overrides` in the key's entry. Record each use in TASK-066. The jobs do not wait for it by default, for three
 reasons:
 - no guest has had a backup since November;
 - the companion check already proves the key can be recovered without the cluster and without Phase;
@@ -330,9 +333,12 @@ The model, so the numbers can be checked (the script prints it too):
   `backup=0` are left out (and listed); a container's mount points count only with `backup=1`. A guest whose
   configuration cannot be read counts with `maxdisk` and is named.
 - **First backup** is at most what vzdump reads (PBS stores a chunk once and skips zero blocks). A VM's agent figure
-  counts only when the agent reports at least as many disks as the VM's backed-up data disks and every one has
-  `discard=on`: otherwise a disk without a mounted file system is invisible to the agent, and blocks freed in the guest
-  are still read. Where the use is unknown (a stopped VM, no agent answer, a disk the agent does not report, no
+  counts only when each backed-up data disk is matched in the agent's answer by its serial (`serial=`, or QEMU's
+  default `drive-<key>` for SCSI; virtio-blk, IDE and SATA without `serial=` cannot be matched), its file systems cover
+  at least 90% of it, and it has `discard=on`. Counting disks proves nothing: the agent lists partitions (`/` and
+  `/boot/efi` of one disk), and a mounted disk marked `backup=0` could stand in for a raw one. `discard=on` is
+  necessary but not sufficient: the guest must also trim (Debian and Ubuntu enable `fstrim.timer` by default; check
+  it on others). Where the use is unknown (a stopped VM, no agent answer, a disk not matched or partly covered, no
   `discard=on`, a container's mount point) it counts at its allocation in the upper bound, with the reason per VM. No
   credit for compression. No verdict either while a guest's configuration could not be read.
 - **Retention stacks.** PBS applies keep-last, -hourly, -daily, -weekly, -monthly, -yearly in that order, and "the next
@@ -510,8 +516,8 @@ scripts/secrets.py run /pve-management -- make pbs-capacity
 #    line per rate, then "assumptions:" (retention, factors per job, garbage collection, disks left out) and any guest
 #    not declared. The verdict ("fits under the 80% alert" / "fits, above the 80% alert" / "does NOT fit") appears only
 #    when every guest's use and disks are known; otherwise "no verdict: the use or the disks of some guests are
-#    unknown", one "VM N: use unknown, <reason>" line each (not running, no agent answer, the agent reports 1 of 2
-#    disks, no discard=on on scsi0). Without discard=on on the data disks there is no verdict: decide on the bounds. Above 400 GiB at 2%/day: the adjustments of "Datastore estimate" first.
+#    unknown", one "VM N: use unknown, <reason>" line each (not running, no agent answer, no file system on scsi1,
+#    the file systems on scsi1 cover 40 of 100 GiB, virtio1 has no serial, no discard=on on scsi0). Without discard=on on the data disks there is no verdict: decide on the bounds. Above 400 GiB at 2%/day: the adjustments of "Datastore estimate" first.
 
 # 1. Secrets: root password and SSH key (/pbs), the Authentik client (/authentik), then the blueprint.
 make pbs-secrets PBS_SECRETS_APPROVED=yes
