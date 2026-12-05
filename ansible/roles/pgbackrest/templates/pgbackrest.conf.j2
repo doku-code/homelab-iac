@@ -7,6 +7,10 @@ repo1-s3-bucket={{ pgbackrest_s3_bucket }}
 repo1-s3-region={{ pgbackrest_s3_region }}
 repo1-s3-uri-style=path
 repo1-storage-verify-tls=y
+{% if pgbackrest_s3_storage_host %}
+# The edge pair is being rebuilt: straight to Garage's S3 port (docs/architecture/backup-and-recovery.md).
+repo1-storage-host={{ pgbackrest_s3_storage_host }}
+{% endif %}
 repo1-path={{ pgbackrest_repo_path }}
 # Encrypted by pgBackRest on this host before anything is sent; Garage only holds ciphertext.
 repo1-cipher-type=aes-256-cbc

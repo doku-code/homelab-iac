@@ -61,7 +61,7 @@ blocker), **out of scope**. Anything not checked against the repository is marke
 
 | Service | Data lives | Covered by | Consistency | Restore (one line) | Needs first | State today | Outside `backup-pool` |
 |---|---|---|---|---|---|---|---|
-| Shared PostgreSQL `postgresql` `doku-pg` | pg-01..03 (VMs 361–363), data disk 40 GiB each, NVMe; every application database below | pgBackRest → Garage `doku-pg-backup` (daily, WAL continuous); PBS images of 361–363 (daily) | app, point in time (≤ 15 min loss); PBS crash | a member lost: Patroni re-clones it; data lost: `pgbackrest restore` ([guide](../guides/postgresql-backups.md#restore-drill)), proven by the drill into a disposable VM | Garage; passphrase and read key from the bundle (`/postgresql`); Git. Not Phase | designed (TASK-070 part 2; checklist in the guide); PBS blocked on TASK-066 | yes: follow-up 1 (a second pgBackRest repository) |
+| Shared PostgreSQL `postgresql` `doku-pg` | pg-01..03 (VMs 361–363), data disk 40 GiB each, NVMe; every application database below | pgBackRest → Garage `doku-pg-backup` (daily, WAL continuous); PBS images of 361–363 (daily) | app, point in time (≤ 15 min loss); PBS crash | a member lost: Patroni re-clones it; data lost: `pgbackrest restore` ([guide](../guides/postgresql-backups.md#restore-drill)), proven by the drill into a disposable VM | Garage, reached through the edge pair (or Garage's own port, Restore order below); passphrase and read key from the bundle (`/postgresql`); Git. Not Phase | designed (TASK-070 part 2; checklist in the guide); PBS blocked on TASK-066 | yes: follow-up 1 (a second pgBackRest repository) |
 | Plane `plane` | database `plane` (doku-pg); attachments in the bundled MinIO, PVC 10 Gi `nvme-shared` on storage-01 (Garage `plane-uploads` after TASK-071); Valkey and RabbitMQ on `local-path` (transient); `SECRET_KEY` in Phase `/plane` | database: row 1; attachments: storage-01's PBS image today, after TASK-071 the hourly Garage → MinIO mirror and its weekly verify | database app; attachments crash (image) / object copy (mirror) | database: drill restore, then `pg_dump plane` → `pg_restore` (follow-up 2); attachments: copy back from the other store ([Plane guide](../guides/plane.md#object-storage)) | doku-pg, Garage or MinIO, Phase `/plane`; nothing needs Plane | designed (database); attachments blocked on TASK-071 and TASK-066 | after TASK-071 the MinIO mirror on storage-01 is the copy outside it |
 | Forgejo (TrueNAS app) `forgejo` | repositories `tank/forgejo_repos`; bundled PostgreSQL `apps-pool/apps/forgejo/postgres`; packages, LFS and attachments in the app's data (path unverified) | **none** (no snapshot task, replication or cloud sync, TASK-037); repositories also in every clone (code only) | — | design note *Forgejo* below | TrueNAS, its API key (`/truenas`) | blocked: no mechanism yet (follow-up 3); database moves to doku-pg with TASK-073 | yes: the source of truth of the repository itself |
 | Phase `phase` | VM 308 `mgmt-secrets-01`, Compose in `/opt/phase` (Redis cache); database `phase` (doku-pg); server keys `/phase` | database: row 1; VM: PBS daily; configuration Git + bundle `/phase` | database app; VM crash | rebuild with `make phase-configure` from the bundle's `/phase`, database from row 1 (or the VM from PBS) | doku-pg, the bundle; Phase itself never | designed (database); VM image blocked on TASK-066 | the bundle is it (operator's copy, open) |
@@ -96,8 +96,13 @@ blocker), **out of scope**. Anything not checked against the repository is marke
 ## Key flows
 
 **Restore order** (nothing needs what it restores): Git and the recovery bundle → PBS (Git, bundle, paper master key)
-and Garage (TrueNAS, Git) → the shared PostgreSQL (Garage, bundle) → Phase (PostgreSQL, bundle) → the edge pair, DNS,
-k3s (bundle or Phase) → everything else. Plane and the wiki are needed by nothing.
+and Garage (TrueNAS, Git) → the edge pair (Git, bundle `/ingress`) → the shared PostgreSQL (Garage through the edge
+pair, bundle) → Phase (PostgreSQL, bundle) → DNS, k3s (bundle or Phase) → everything else. Plane and the wiki are needed
+by nothing. pgBackRest reaches Garage only at `s3.doku-lab.net`, pinned to the edge pair's address: while the edge pair
+itself is being rebuilt, `pgbackrest_s3_storage_host: http://192.168.0.13:30188` (role pgbackrest) connects straight to
+Garage's S3 port on the NAS, plain HTTP on the LAN with the same signed name (the repository is encrypted before it
+leaves the member; the request signatures and object names are not). That pgBackRest option is verified in its 2.60.1
+source; that Garage accepts the requests that way is *unverified* until it is first used.
 
 **A new service** gets its row in the change that deploys it ([adding a service](../guides/adding-a-service.md));
 `tests/backup-coverage.py` fails for an Argo CD application or a `services/<name>/service.yaml` without one.

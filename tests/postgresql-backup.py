@@ -121,6 +121,14 @@ def test_role():
                 "archive-async": "y", "pg1-path": "/var/lib/postgresql/18/doku-pg", "process-max": "1", "start-fast": "n"}
     assert {k: settings.get(k) for k in expected} == expected, settings
     assert "[doku-pg]" in conf
+    # Through the edge pair by default; straight to Garage's port only while the edge pair is being rebuilt.
+    assert "repo1-storage-host" not in settings
+    direct = render(ROLE, "pgbackrest.conf.j2", {"pgbackrest_s3_storage_host": "http://192.168.0.13:30188"})
+    assert "repo1-storage-host=http://192.168.0.13:30188" in direct.splitlines()
+    garage_port = re.search(r"backend: \"http://([0-9.]+:\d+)\"", next(
+        line for line in (ROOT / "ansible/vars/edge.yml").read_text().splitlines() if "name: s3," in line)).group(1)
+    order = (ROOT / "docs/architecture/backup-and-recovery.md").read_text()
+    assert f"http://{garage_port}" in order and order.index("→ the edge pair") < order.index("→ the shared PostgreSQL")
     for secret in ("DOKU_PG_BACKUP_SECRET_ACCESS_KEY", "PG_BACKUP_CIPHER_PASS", "DOKU_PG_BACKUP_ACCESS_KEY_ID"):
         assert SYNTHETIC[secret] not in conf, "no secret in pgbackrest.conf"
     secrets_conf = render(ROLE, "secrets.conf.j2")

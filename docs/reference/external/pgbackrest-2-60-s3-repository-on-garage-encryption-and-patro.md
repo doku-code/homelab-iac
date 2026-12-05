@@ -92,6 +92,7 @@ sudo -u postgres pgbackrest --stanza=doku-pg --set=<label> --type=immediate --ta
 |---|---|---|
 | `repo1-type`, `repo1-s3-endpoint`, `-bucket`, `-region` | `s3`, `s3.doku-lab.net`, `doku-pg-backup`, `garage` | Garage behind the edge pair [verified: configuration.html] |
 | `repo1-s3-uri-style` | `path` | "Connect to endpoint host and prepend bucket to URIs" (default `host` needs a wildcard name Garage does not have here) [verified: configuration.html] |
+| `repo1-storage-host` | unset; `http://192.168.0.13:30188` only while the edge pair is rebuilt (`pgbackrest_s3_storage_host`) | "Connect to a host other than the storage … endpoint"; parsed as a URL whose scheme picks plain socket (`http://`) or TLS (default `https`), its port replacing the endpoint's, the endpoint name still used for the request [verified: source 2.60.1 `src/storage/s3/helper.c`, `src/storage/s3/storage.c`, `doc/xml/reference.xml`; Garage's acceptance of it unverified] |
 | `repo1-s3-key`, `repo1-s3-key-secret` | in `conf.d/secrets.conf` | `config-include-path` defaults to `/etc/pgbackrest/conf.d` [verified: configuration.html] |
 | `repo1-cipher-type`, `repo1-cipher-pass` | `aes-256-cbc`, passphrase from `/postgresql` | "encryption is always performed client-side even if the repository type (e.g. S3) supports encryption" [verified: configuration.html] |
 | `repo1-retention-full-type`, `repo1-retention-full` | `count`, `2` | WAL older than the oldest kept full is expired with it (`repo1-retention-archive` defaults to the full retention) [verified: configuration.html] |
