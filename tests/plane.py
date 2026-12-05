@@ -366,17 +366,23 @@ def make_targets():
         assert missing.returncode != 0 and "PG_APP_PLANE_PASSWORD" in missing.stderr and applied is None
         unsafe, applied = plane_secrets(tmp, {"PLANE_RABBITMQ_PASSWORD": "a@b/c"})
         assert unsafe.returncode != 0 and "goes into a URL" in unsafe.stderr and applied is None
-        done, secrets = plane_secrets(tmp, {})
+        # Both positions of the switch (TASK-071): the committed file with `store: minio` and with `store: garage`,
+        # nothing else changed; the committed file itself is one of them.
+        committed = (DIR / "object-store.yaml").read_text()
+        assert len(re.findall(r"^store: (?:minio|garage)$", committed, re.M)) == 1, "one store line"
+        position = {}
+        for name in ("minio", "garage"):
+            position[name] = Path(tmp) / f"object-store-{name}.yaml"
+            position[name].write_text(re.sub(r"^store: \w+$", f"store: {name}", committed, flags=re.M))
+        default, _ = plane_secrets(tmp, GARAGE_KEY)
+        assert default.returncode == 0, default.stderr
+        assert f"Plane's object store: {yaml.safe_load(committed)['store']} " in default.stdout, "the committed position is used"
+        done, secrets = plane_secrets(tmp, {}, position["minio"])
         assert done.returncode == 0, done.stderr
         printed = done.stdout + done.stderr
         assert not any(v in printed for v in SYNTHETIC.values()), "no value is printed"
         assert "Plane's object store: minio (http://plane-minio:9000, bucket uploads)" in done.stdout, done.stdout
-
-        # The other position of the switch (TASK-071): the committed file with `store: garage`, nothing else changed.
-        committed = (DIR / "object-store.yaml").read_text()
-        assert re.search(r"^store: minio$", committed, re.M), "Git keeps Plane on the bundled MinIO until the lead's switch"
-        switched = Path(tmp) / "object-store.yaml"
-        switched.write_text(re.sub(r"^store: minio$", "store: garage", committed, flags=re.M))
+        switched = position["garage"]
         without_key, applied = plane_secrets(tmp, {}, switched)
         assert without_key.returncode != 0 and "PLANE_UPLOADS_ACCESS_KEY_ID" in without_key.stderr and not applied, \
             "without Plane's Garage key no Secret is applied, not even the others (the namespace may be)"

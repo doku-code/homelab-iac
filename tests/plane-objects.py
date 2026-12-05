@@ -419,7 +419,9 @@ def secret_env():
 
 def configuration():
     """The committed settings agree with Garage's bucket file, the edge, Plane's values and the data-service policy."""
-    assert CONFIG["store"] == "minio", "Git keeps Plane on the bundled MinIO until the lead switches it (the guide's checklist)"
+    # Either position may be committed (the switch is its own one-line change, the guide's checklist); in both the
+    # bundled store stays defined below.
+    assert CONFIG["store"] in ("minio", "garage")
     tool.load()  # the file passes the tool's own checks
     garage, minio = CONFIG["stores"]["garage"], CONFIG["stores"]["minio"]
     buckets = yaml.safe_load((ROOT / "services/garage/buckets.yaml").read_text())
