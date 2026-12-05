@@ -106,7 +106,8 @@ def pins():
     assert values["env"]["requireExplicitSecrets"] is True
     assert values["postgres"]["local_setup"] is False, "the shared PostgreSQL, not a bundled one"
     assert values["minio"]["local_setup"] is True and values["minio"]["storageClass"] == "nvme-shared", "uploads on the shared NVMe"
-    assert set(values["external_secrets"].values()) >= SECRETS
+    named = set(values["external_secrets"].values())
+    assert named - {GARAGE_SECRET} >= SECRETS - {"plane-doc-store"} and len(named & {"plane-doc-store", GARAGE_SECRET}) == 1, named
     apps = yaml.safe_load((ROOT / "ansible/vars/postgresql-apps.yml").read_text())["postgresql_apps"]
     assert "plane" in [a["name"] for a in apps], "database and role plane on the shared PostgreSQL"
     project = (ROOT / "services/argocd/access.yaml").read_text()
