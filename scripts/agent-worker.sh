@@ -53,6 +53,13 @@ as_worker() { sudo -n -u "$WORKER" -H bash -lc "$1"; }
 # itself) to the lead's own file. `configs` reports clones whose config sets an executable option at all.
 lead_git() { git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c protocol.file.allow=always "$@"; }
 # git as the worker, in its own clone (its config can only run programs as the worker); stdout comes back.
+# A refusal keeps git's own words: its last 5 lines, each cut at 300 bytes, without C0 controls and DEL (tr) and
+# without C1 controls in UTF-8 (U+0080 to U+009F, the bytes C2 80 to C2 9F; GNU sed with LC_ALL=C matches bytes, so no
+# locale decides it): the bundle is the worker's data.
+git_said() {
+  [[ -z $1 ]] || LC_ALL=C tr -d '\000-\011\013-\037\177' <<<"$1" | LC_ALL=C sed 's/\xc2[\x80-\x9f]//g' | tail -n 5 \
+    | LC_ALL=C cut -b1-300 | sed 's/^/agent-worker:   git: /' >&2
+}
 worker_git() { sudo -n -u "$WORKER" -H -- git -c core.fsmonitor=false "$@"; }
 EXEC_CONFIG='^(core\.(fsmonitor|hookspath|sshcommand|pager|editor|askpass|gitproxy|alternaterefscommand)|sequence\.editor|diff\.external|diff\..*\.(command|textconv)|merge\..*\.driver|filter\..*|uploadpack\..*|include\..*|includeif\..*|credential\..*|gpg\..*program|protocol\..*|url\..*|remote\..*\.(uploadpack|receivepack|vcs)|alias\..*)$'
 read_regular() {  # read_regular <path>: its content, if it is a regular file (no link followed) of at most 1 MiB
@@ -242,8 +249,6 @@ PY"
     fi
     IFS= read -r header < "$bundle" || true
     [[ $header == "# v2 git bundle" || $header == "# v3 git bundle" ]] || die "what the worker wrote is not a git bundle"
-    # A refusal keeps git's own words (its last lines, control characters out: the bundle is the worker's data).
-    git_said() { [[ -z $1 ]] || LC_ALL=C tr -d '\000-\011\013-\037\177' <<<"$1" | tail -n 5 | sed 's/^/agent-worker:   git: /' >&2; }
     err=$(lead_git -C "$repo" bundle verify --quiet "$bundle" 2>&1 >/dev/null) \
       || { git_said "$err"; die "the worker's bundle does not verify against $repo"; }
     # The objects are checked here, before the lead's repository takes them, whatever the installed git does with

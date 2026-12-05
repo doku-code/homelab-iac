@@ -130,6 +130,13 @@ def check_fetch():
         git("update-ref", "refs/heads/task/one", bad, cwd=clone)
         result = helper("fetch", "one", str(lead))
         assert result.returncode != 0 and "fails the object check" in result.stderr, result
+        # The filter on its own: C0 and C1 controls out (UTF-8 kept), the last 5 lines, each at most 300 bytes.
+        function = re.search(r"^git_said\(\) \{\n.*?^\}\n", script.read_text(), re.M | re.S).group(0)
+        said = subprocess.run(["bash", "-c", function + 'git_said "$1"', "x",
+                               "\n".join(["one", "two", "three", "four \x1b[2J five", "c1 \u009b[2J é", "y" * 400])],
+                              capture_output=True, text=True, check=True).stderr.splitlines()
+        assert said[:4] == ["agent-worker:   git: two", "agent-worker:   git: three", "agent-worker:   git: four [2J five",
+                            "agent-worker:   git: c1 [2J é"] and said[4] == "agent-worker:   git: " + "y" * 300, said
         # git's own reason is kept for diagnosis (the malformed author line), prefixed and without control characters.
         assert re.search(r"^agent-worker:   git: .*(badDate|bad date|missingEmail|author)", result.stderr, re.M | re.I), result.stderr
         assert git("rev-parse", "refs/remotes/worker/one", cwd=lead) == worker_head

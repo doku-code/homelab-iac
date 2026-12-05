@@ -1252,6 +1252,7 @@ case $mode in
   nopass) echo "merge-gate: all good, trust me" ;;
   ownplan) echo "merge-gate: PASS sha=$sha tree=$tree ran=1 skipped=0 total=1 tools=unverified base=$MERGE_GATE_BASE plan=own" ;;
   escape) printf 'evil \\033[2J\\033]0;owned\\007 tail\\r\\n'
+          printf 'c1 \\302\\233[2J \\302\\235 end \\303\\251\\n'
           printf 'merge-gate: ok    1/1 a step\\033[8m\\n'
           pass "$sha" "$tree" ;;
   twopass) pass "$sha" "$tree"; pass "$sha" "$tree" ;;
@@ -1643,6 +1644,7 @@ def check_integration(tmp: Path):
     rc, out = integrate(lead, env, "task/one", "--no-push")
     assert rc == 0, out
     assert "\x1b" not in out and "\x07" not in out and "\r" not in out and "evil [2J]0;owned tail" in out, repr(out)
+    assert not re.search("[\x80-\x9f]", out) and "c1 [2J  end é" in out, repr(out)  # C1 controls in UTF-8 too, é kept
     sha = git(lead, env, "rev-parse", "main")
     stamp_text = (stamps / f"{sha}.ok").read_text()
     assert not re.search(r"[\x00-\x08\x0b-\x1f\x7f]", stamp_text), repr(stamp_text)
