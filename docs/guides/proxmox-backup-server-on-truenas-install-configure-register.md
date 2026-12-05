@@ -890,4 +890,6 @@ After step 13, record in TASK-066: the capacity output (step 0), the PBS version
 test's JSON, the key-check outputs, the forget check, the alert check, the first job's duration and `pbs_used` after a
 week; the VM tool's live checks (step 2's "600 0" on the node's NFS mount, whether `vm.device.update` accepted
 the echoed zvol keys and kept the serial in step 3, what the plan said of the display password in step 3, the display opening with the stored password in step 6, and why
-TrueNAS replaced the serial sent on creation, if found); and, when done, the paper check (11b) and step 15 (the k3s namespace's snapshots and the exporter's label).
+TrueNAS replaced the serial sent on creation, if found; which exception a closed TLS socket raises, if one is seen: the
+tool reports any socket error in one line; SPICE's 60-character limit as TrueNAS enforces it; and whether vmalert keeps
+`PBSWeeklyBackupSeriesMissing`'s 8-day timer across a restart, through its `-remoteRead.url`); and, when done, the paper check (11b) and step 15 (the k3s namespace's snapshots and the exporter's label).

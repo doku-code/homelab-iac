@@ -84,8 +84,12 @@ DISPLAY_PASSWORD_LENGTH = (16, 60)
 DISK_TYPES = ("DISK", "RAW")
 # Exit codes: 0 nothing to do, 1 an error or a manual difference, 2 changes to apply (plan), 3 a VM not ready yet.
 EXIT_NOT_READY = 3
-NOT_READY = ("libvirt not ready yet: run the plan again (if it still says so after ten minutes, look at the VM in "
-             "the TrueNAS interface: Virtualization → pbs)")
+
+
+def not_ready(name=None):
+    """The not-ready line, with where to look at the VM (its name; "the VM" when the run has no single one)."""
+    return ("libvirt not ready yet: run the plan again (if it still says so after ten minutes, look at the VM in the "
+            f"TrueNAS interface: Virtualization → {name or 'the VM'})")
 
 
 def pause(seconds):
@@ -111,7 +115,7 @@ class Reconnecting:
         try:
             fresh = self.factory()
         except (OSError, RuntimeError) as error:  # TimeoutError and ConnectionError are OSErrors
-            die(f"TrueNAS: the session could not be opened again after a timeout ({error}): {NOT_READY}", EXIT_NOT_READY)
+            die(f"TrueNAS: the session could not be opened again after a timeout ({error}): {not_ready()}", EXIT_NOT_READY)
         old, self.session = self.session, fresh
         self.reconnects += 1
         try:
@@ -153,7 +157,7 @@ def find_vm(session, name):
     try:
         return next((vm for vm in long_call(session, "vm.query") if vm["name"] == name), None)
     except TimeoutError:
-        die(f"{name}: vm.query gave no answer within {LONG_CALL_SECONDS} s: {NOT_READY}", EXIT_NOT_READY)
+        die(f"{name}: vm.query gave no answer within {LONG_CALL_SECONDS} s: {not_ready(name)}", EXIT_NOT_READY)
 
 
 def create_vm(session, name, settings):
@@ -185,7 +189,7 @@ def create_vm(session, name, settings):
     if found is not None:
         print(f"{name}: found (id {found['id']}): created by an earlier vm.create that gave no answer")
         return found["id"]
-    die(f"{name}: not created after {CREATE_ATTEMPTS} tries ({reason}): {NOT_READY}", EXIT_NOT_READY)
+    die(f"{name}: not created after {CREATE_ATTEMPTS} tries ({reason}): {not_ready(name)}", EXIT_NOT_READY)
 
 
 def display_variable(name):
@@ -355,7 +359,7 @@ def compare(session, documents, installed=False, adopt=False):
         elif vm.get("status", {}).get("state") == "ERROR":
             # Right after its creation, before libvirt has its domain: neither a failure nor something to change yet.
             plan.not_ready.append(name)
-            out(f"{name}: exists (id {vm['id']}, ERROR): {NOT_READY}")
+            out(f"{name}: exists (id {vm['id']}, ERROR): {not_ready(name)}")
             continue
         else:
             changed = {key: value for key, value in settings.items() if key in UPDATABLE and vm.get(key) != value}
@@ -478,7 +482,7 @@ def apply(session, documents, installed=False, adopt=False):
         state = (find_vm(session, name) or {}).get("status", {}).get("state")
         print(f"{name}: created (id {ids[name]}, {state or 'state unknown'})")
         if state == "ERROR":
-            print(f"{name}: {NOT_READY} (its devices are attached then)")
+            print(f"{name}: {not_ready(name)} (its devices are attached then)")
             plan.not_ready.append(name)
             plan.create_devices.pop(name, None)
     for name, (vm_id, changed) in plan.update_vm.items():
@@ -523,6 +527,7 @@ def main(argv=None):
     if args.command == "start" and len(args.vms) != 1:
         die("usage: truenas-vms.py start <vm>")
     documents = load(args.vms)
+    single = next(iter(documents)) if len(documents) == 1 else None
     session = None
     try:
         session = Reconnecting(connect)
@@ -532,7 +537,7 @@ def main(argv=None):
         # device's own refusal is handled where it is created (never TrueNAS's text there).
         die(f"TrueNAS: {error}")
     except TimeoutError as error:
-        die(f"TrueNAS gave no answer ({error}): {NOT_READY}", EXIT_NOT_READY)
+        die(f"TrueNAS gave no answer ({error}): {not_ready(single)}", EXIT_NOT_READY)
     except OSError as error:
         # A socket closed under the session (which exception a closed TLS socket raises is checked live): one line.
         die(f"TrueNAS: the connection failed ({error}); run the plan again")
@@ -566,7 +571,7 @@ def run(args, documents, session):
             "detach it in the TrueNAS interface (the VM's devices) or declare it in the file")
     if plan.not_ready:
         print("\n".join(plan.lines))
-        die(f"{name}: not started: {NOT_READY}", EXIT_NOT_READY)
+        die(f"{name}: not started: {not_ready(name)}", EXIT_NOT_READY)
     try:
         long_call(session, "vm.start", vm["id"])
     except RuntimeError as error:

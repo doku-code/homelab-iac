@@ -152,6 +152,15 @@ class FakeSocket:
         self.timeout = value
 
 
+def not_ready_names():
+    """The not-ready line names the VM it is about, never a fixed one."""
+    assert "Virtualization → pbs" not in (ROOT / "scripts/truenas-vms.py").read_text()
+    assert vms.not_ready("lab-vm").endswith("Virtualization → lab-vm)") and vms.not_ready().endswith("Virtualization → the VM)")
+    fake = FakeTrueNAS(vms=[{"id": 9, "name": "pbs", "description": vms.MARKER, "devices": [], "status": {"state": "ERROR"}}])
+    plan = vms.compare(fake, {"pbs": vms.load(["pbs"])["pbs"]})
+    assert "pbs: exists (id 9, ERROR): " + vms.not_ready("pbs") in plan.lines
+
+
 def flat_text(text):
     return " ".join(text.split())
 
@@ -964,6 +973,7 @@ def main():
     start_refusals(documents)
     reconnects(documents)
     plan_target_exit()
+    not_ready_names()
     more_paths(documents)
     guide_iso_steps()
     foreign(documents)
