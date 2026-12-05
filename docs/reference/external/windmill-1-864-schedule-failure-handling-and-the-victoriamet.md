@@ -11,11 +11,11 @@ source: https://www.windmill.dev/docs/core_concepts/scheduling
 source_authority: official
 verified: 2026-12-04
 created: 2026-12-04
-updated: 2026-12-04
+updated: 2026-12-05
 tags: [reference, external]
 related_tasks: [TASK-056]
 related_milestones: []
-related_implementations: [windmill/f/plane/reconcile.py, scripts/plane_broker.py, services/observability/alerts.yml]
+related_implementations: [windmill/f/plane/reconcile.py, scripts/plane-sync.py, scripts/plane_broker.py, services/observability/alerts.yml]
 ---
 
 # Windmill 1.864 schedule failure handling and the VictoriaMetrics import API
@@ -68,6 +68,14 @@ A 2xx status with no body on success (the documentation names no code); parse er
   same script (a resource of type `state`) [verified: PyPI `wmill` README and the Windmill docs]; whether the state
   is separate per schedule is not documented [unverified]. `WM_SCHEDULE_PATH` is set in a job a schedule started
   [inferred: Windmill's job environment variables]; a manual run has none and pushes nothing.
+
+## Windmill: queued and running jobs of a script
+
+`GET /api/w/{workspace}/jobs/queue/list?script_path_exact=f/plane/reconcile` (bearer token; OpenAPI of 1.864.1,
+operation `listQueue`) answers a JSON array of `QueuedJob` objects: the jobs of that script that are queued or
+running (`running: true` once a worker took it); an empty array when none. `scripts/plane-sync.py migrate --apply`
+refuses unless this array is empty and `schedules/get` for `f/plane/reconcile_every_15min` answers disabled or 404
+(`migrate_refusal`; `tests/plane-sync.py` against a fake). Not yet exercised against the live instance.
 
 ## VictoriaMetrics: import API
 

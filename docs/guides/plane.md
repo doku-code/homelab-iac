@@ -9,7 +9,7 @@ created: 2026-12-04
 updated: 2026-12-05
 tags: [guide, plane, k3s, argocd]
 topics: [plane, project-management, program-sync, orchestration, reconciliation, worker-broker, promotion, windmill, postgresql, minio, rabbitmq, valkey, backup, authentik]
-source_paths: [services/plane, services/plane/projects.yaml, services/plane/broker, scripts/plane-sync.py, scripts/plane_api.py, scripts/plane_projects.py, scripts/plane_broker.py, scripts/plane-board.py, scripts/plane-task.py, scripts/agent-worker.sh, windmill/f/plane, tests/plane-sync.py, tests/plane-orchestration.py, tests/plane-broker.py, services/plane/access.yaml, services/plane/redirects.yaml, services/plane/patches/signup.yaml, services/argocd/apps/plane.yaml, ansible/vars/postgresql-apps.yml, ansible/vars/dns.yml, tests/plane.py]
+source_paths: [services/plane, services/plane/projects.yaml, services/plane/migration.yaml, scripts/plane_web.py, services/plane/broker, scripts/plane-sync.py, scripts/plane_api.py, scripts/plane_projects.py, scripts/plane_broker.py, scripts/plane-board.py, scripts/plane-task.py, scripts/agent-worker.sh, windmill/f/plane, tests/plane-sync.py, tests/plane-orchestration.py, tests/plane-broker.py, services/plane/access.yaml, services/plane/redirects.yaml, services/plane/patches/signup.yaml, services/argocd/apps/plane.yaml, ansible/vars/postgresql-apps.yml, ansible/vars/dns.yml, tests/plane.py]
 related: [TASK-055, TASK-056, ADR-005, ADR-011, ADR-012, ADR-015, ADR-017, ADR-021, ADR-022, GUIDE-engineering-orchestration, GUIDE-agent-worker-rules, ARCH-dokulab-program]
 ---
 
@@ -184,7 +184,14 @@ then makes the configured `members` (operator, automation) project members as ad
 never a failure: Plane's API adds a project member only for a project admin (`ProjectAdminPermission`), and the
 member must already be in the workspace. In a project the automation account created it is admin; in HOMEL it is a
 Member, so there the report says `manual` and the lead adds the member in the UI (project settings → Members). A
-project's identifier never changes. Until a project exists (a dry run, or an apply Plane refused) its items are
+project's identifier never changes.
+
+**Only explicitly owned projects are managed.** A repository project is managed only when the automation account
+created it (`created_by`), or it is listed under `adopt` in `projects.yaml`, and then only under its configured
+name. Any other project with a configured identifier (a person's, a demo project such as SYNCTEST's neighbours) is
+a `conflict` (exit 1): no rename, no members, no items; its tasks wait under `waiting_for_project`. Only the program
+project (HOMEL) is renamed. SYNCTEST and any project, module, view or page not in the configuration are never read
+for writing. Until a project exists (a dry run, or an apply Plane refused) its items are
 listed under `waiting_for_project`; the broker leaves a missing project out of its policy with a warning.
 Engineering Platform, Observability and Security and Recovery stay workstream labels. The file also lists the
 **worker projects** (where a worker may file a discovery; never the program project) and the **trusted authors**, pinned by Plane user id, a lower-case UUID
@@ -288,7 +295,7 @@ before. **`plane`** applies this field ownership:
 | Field | Owner | Rule under `plane` |
 |---|---|---|
 | title, description | Git | overwritten from Git; a Plane edit is restored |
-| labels `repo:*`, `milestone:*`, `workstream/*` | Git | set from Git; other labels are never touched |
+| labels `repo:*`, `milestone:*`, `approval:*`, `workstream/*` | Git | set from Git; other labels are never touched. `approval:` is a namespace because doku-plane 0.3.0 owns only prefixes ending in `:` or `/` (not one exact label): a person's other `approval:*` label on a managed item is removed |
 | membership in the milestone modules | Git | added and removed only inside those modules |
 | blocked-by relations | Git | added; a relation Git no longer has is reported (`stale_relation`), never removed |
 | external source and id | Git | identity, never changed |
@@ -634,7 +641,17 @@ Each task's item lives in exactly one project (`plane_projects.route`, `task_pro
 The external source (`homelab-iac/tasks`) and the external id (the task id) never change with the project. An item
 that already exists outside its routed project **stays where it is** (no second copy is ever created) and is
 reported under `awaiting_migration` until `migrate` moves it. The events, the board, the queue and the broker look
-an item up in its routed project first, then in the program project.
+an item up in its routed project first, then in the program project; a project that does not exist yet (between
+the merge and the first apply) is skipped, and the broker's policy names only existing projects (a worker whose
+projects all are missing may file nothing, with the reason).
+
+A **retired copy** (external source `homelab-iac/tasks:moved`) in the project where an item would be created stops
+the creation: the task is reported under `retired_here` (exit 1) and only `migrate` may bring it back (it reactivates
+that copy). **Finished items** (Done, Cancelled) are never moved: they stay where they were finished
+(`kept_completed`), so completed work is never shown as Cancelled.
+
+`routing: program` in `projects.yaml` routes every task to the program project (the rollback, see "Migration");
+`routing: repository` is the default.
 
 **A milestone that spans projects** is one module per project with the same name (`M019 First operational
 workflow`): the program project's module holds the program-level items, each repository project's module holds that
@@ -645,30 +662,60 @@ the roadmap page) shows the whole milestone across projects; the milestone's own
 ### Migration
 
 Plane has no supported way to move a work item between projects (the v1 serializer has `project` read-only). The
-55 items created in HOMEL before the routing are moved by copy, then retirement:
+items created in HOMEL before the routing are moved by copy, then retirement:
 
 ```bash
-make plane-migrate-plan                                  # read-only: what would move (JSON, .local/plane-sync/migrate.json)
+make plane-migrate-plan                                  # read-only: moves, held, kept_completed (JSON, .local/plane-sync/migrate.json)
 make plane-migrate-apply PLANE_MIGRATE_APPROVED=yes      # writes; then commit services/plane/migration.yaml
 ```
 
-For each item whose routed project is not where it lives, `scripts/plane-sync.py migrate --apply`:
+**Before the apply.** The apply asks Windmill: the schedule `f/plane/reconcile_every_15min` disabled or absent and
+no queued or running job of `f/plane/reconcile` (`GET /api/w/homelab/jobs/queue/list?script_path_exact=…`); it
+refuses otherwise, when Windmill cannot be asked, and as the scheduled job itself. `PLANE_SYNC_LOCAL=1` does not
+apply to the migration. `PLANE_MIGRATE_NO_SCHEDULE=1` skips the Windmill check and is valid only while the schedule
+is not deployed; the writer lock (`.local/plane-sync/writer.lock`) serialises it with local reconciliations.
 
-1. creates the item in the target project through the normal reconciliation (Git's fields, its module, labels);
-2. copies what is Plane's: labels outside the sync's prefixes, assignees, and under `plane` ownership the
-   planning state and the priority people set; writes the cross-project relations;
-3. verifies the new item (state, priority, labels) before touching the old one;
-4. records `{from, from_id, to, to_id, at}` in **`services/plane/migration.yaml`** (format
-   `homelab-iac-plane-migration/1`, committed; the record of which reference became which);
-5. comments on both items (`Moved to IAC-n` / `Moved from HOMEL-n`, a link each way, external source
-   `homelab-iac/migration`, written once) and **retires** the old item: state Cancelled and external source
-   `homelab-iac/tasks:moved`, so the sync no longer sees it. It is never deleted (Plane's v1 API has no work-item
-   archive; archive it in the UI if wanted).
+**Held, never moved:** an item with an `agent:` label (an assignment in flight: release it first) and an item with a
+lead message the broker has not delivered or a worker has not acknowledged (`--ledger`, default
+`.local/plane-sync/broker`; `--allow-undelivered TASK-x` after checking). Finished items stay where they are.
 
-Idempotent and resumable: an interrupted run leaves either nothing, or a new item and its mapping entry without the
-retirement; the next run finds both copies and completes the steps left. A write Plane refuses leaves that item
-where it was and fails the run (exit 1). Comments, activity history and the sequence number are not copied (the
-link comment points to them); a person's reference to the old `HOMEL-n` still resolves.
+For each item that moves, `scripts/plane-sync.py migrate --apply`:
+
+1. **re-enters** a retired copy when the target project holds one (the task was there before): it is reactivated,
+   never a third item;
+2. creates the item in the target project through the normal reconciliation (Git's fields, module, labels);
+3. copies what is Plane's: labels outside the sync's prefixes, assignees, and under `plane` ownership the planning
+   state and priority people set; **verifies** the new item read back from Plane (title, state, priority, labels,
+   assignees, modules, the description's link to the task file) before touching the old one: a mismatch stops that
+   item (`failed: verification: …`), the old copy untouched;
+4. **appends** a move `{from, from_id, to, to_id, at, retired, relations_copied, relations_left_on_old,
+   comments_kept_on_old}` to the task's list in **`services/plane/migration.yaml`** (format
+   `homelab-iac-plane-migration/1`, committed): append-only, every move a task ever made;
+5. **relations**: every relation of the old copy, in both directions (blocked by, blocking, relates to, duplicate,
+   start/finish), is recreated on the new copy, the related item mapped to its new copy when it moved too; the
+   old copy keeps its relations (Plane v1.5.1's public API cannot delete one), listed in the report and the mapping;
+6. **block evidence**: a Blocked item a trusted author had answered gets a carried answer on the new copy (external
+   id `TASK-x/answer-carried`, by the automation account), so the board still shows it unblocked;
+7. **comments are not copied**. The broker delivers every comment of an item to the worker assigned to it, and a
+   copy would be written by the automation account, a trusted author: a person's or a worker's text would become
+   trusted instructions. They stay on the old item, which is never deleted; the new item's `Moved from HOMEL-n`
+   comment links it (with the comment count), and the old item's `Moved to IAC-n` comment links back (both
+   external source `homelab-iac/migration`, written once). Activity history and the sequence number stay with the
+   old item; a reference to `HOMEL-n` still resolves;
+8. **retires** the old item: external source `homelab-iac/tasks:moved` (the sync no longer sees it), state
+   Cancelled. Then `retired: true` in the mapping.
+
+Idempotent and resumable after a failure at any step: a failed create or verification leaves the old copy as it
+was; a move recorded `retired: false` is read back from `from_id` on the next run (`retirements`: recorded now, or
+resumes); a rerun with nothing to do writes nothing. Exit 1 when anything failed or was held back by a conflict.
+
+### Rollback
+
+Never revert the repository below the migration: an older `plane-sync.py` does not know retired copies and would
+create a second item next to each. To undo the routing, set `routing: program` in `services/plane/projects.yaml`
+(every task routes to HOMEL), run `make plane-sync-plan` (the moved items appear under `awaiting_migration`), then
+`make plane-migrate-plan` and `-apply`: each task's retired HOMEL copy is reactivated, the repository copy retired,
+and the mapping gains a second move per task. The scheduled reconciliation stays disabled until that is done.
 
 ### Views
 
@@ -712,7 +759,11 @@ application's API instead, signed in as the automation account:
 - the email and password only from the environment (`PLANE_AUTOMATION_EMAIL`, `PLANE_AUTOMATION_PASSWORD`, through
   `doku-secrets run /plane`); never an argument, never written or printed; the session lives in memory for one run
   (CSRF token, sign-in form, `session-id` cookie);
+- `--url` only `https://plane.doku-lab.net` (no other host, port, path or credentials in the URL: the password is
+  sent there); a loopback http address only for the offline tests (`PLANE_WEB_LOOPBACK_TEST=1`);
 - plan by default, `--apply` behind `PLANE_VIEWS_APPROVED=yes` / `PLANE_PAGES_APPROVED=yes`;
+- a changed page is replaced only with `PLANE_PAGES_UPDATE=yes` (`--update`; otherwise `update held`), and
+  `PLANE_PAGES_ONLY="HOMEL/handbook"` (`--only`) limits a run to the named pages;
 - it touches only what it owns: a view owned by the automation account whose description carries
   `[homelab-iac view <key>]`, a page owned by it carrying the page marker. A person's view or page, even with the
   same name, is reported `foreign` and left alone. Pages are updated only when their version changed and are never
@@ -721,8 +772,12 @@ application's API instead, signed in as the automation account:
   the queue, the cycle, the checklist and the generated pages working.
 
 Tested against a fake of the web API (`tests/plane-views.py`); the endpoints (views, pages, the page description
-update `PATCH …/pages/<id>/description/`) are read from Plane's v1.5.1 source and **not yet verified live**: run the
-plan first and check one created view and page in the UI.
+update `PATCH …/pages/<id>/description/`) are read from Plane's v1.5.1 source and **not yet verified live**. The
+description update sends an empty `description_binary`, which may blank the page's collaborative document; the
+first live run is therefore a plan, then a **single-page canary**: create one page
+(`make plane-pages-apply PLANE_PAGES_APPROVED=yes PLANE_PAGES_ONLY=HOMEL/handbook`), check it in the UI, then one
+update with `PLANE_PAGES_UPDATE=yes` on that page only, reload it in the UI (content shown, editable, not blank)
+before any wider apply.
 
 ### Cycle
 
@@ -734,12 +789,14 @@ Plane rather than from messages in the terminal:
   **suggested** assignments for them, in that order;
 - **filed**: items created in Plane since the last cycle that are no task yet (promote or answer them);
 - **blocked / waiting**: blocked items and the worker requests (relayed questions) not answered yet;
-- **decisions**: comments by trusted authors since the last cycle;
+- **decisions**: comments by trusted authors since the last cycle (the automation account's own comments are
+  never a decision);
 - **changed in Plane**: state, priority, label, assignee, cycle or module changes people made directly in Plane since the last cycle,
   read from the items' activities (the automation account's own changes are left out), with `trusted` for the
   operator's.
 
-"Since" is the previous cycle's time (`.local/plane-orchestration/cycle.json`) or `PLANE_CYCLE_SINCE=<ISO time>`.
+"Since" is the previous cycle's start, stored in `.local/plane-sync/cycle.json` (taken before the boards are read,
+so a change made during a read is shown again rather than lost), or `PLANE_CYCLE_SINCE=<ISO time>`.
 Under `PLANE_OWNERSHIP=plane` a priority or planning state set in Plane survives the reconciliation and shows here
 (`tests/plane-orchestration.py` checks both). Nothing in the cycle acts: assignments are still the lead's
 `agent-worker.sh start … --task`. Comments and descriptions are data: nothing in Plane triggers a command, grants a
