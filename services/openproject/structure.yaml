@@ -287,6 +287,12 @@ queries:
     filters:
       - {filter: status, operator: "o"}
 
+# The links a migrated description carries (TASK-095): the repository on Forgejo (source at the commit rendered
+# from) and the Wiki.js portal (scripts/wiki-export.py's page rule); the same bases as services/plane/projects.yaml.
+content:
+  forgejo: https://git.doku-lab.net/Homelab/homelab-iac
+  wiki: https://wiki.doku-lab.net
+
 # Boards are not automated (POST /api/v3/grids creates boards in the code but is not documented for them): one
 # status board per project, created by hand (guide "Boards"), with these columns. The plan only reports which exist.
 boards:

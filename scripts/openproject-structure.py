@@ -451,9 +451,10 @@ def main(argv=None, *, client: op.Client | None = None, root: Path = oc.ROOT, ou
     parser.add_argument("command", nargs="?", choices=("plan", "apply"), default="plan")
     parser.add_argument("--json", type=Path, help="also write the plan as JSON (plan only)")
     parser.add_argument("--config", type=Path, help="another structure file (tests)")
+    parser.add_argument("--prefix", help="a scratch hierarchy: identifiers and names prefixed (guide \"Scratch run\")")
     args = parser.parse_args(argv)
     try:
-        config = oc.load(args.config)
+        config = oc.with_prefix(oc.load(args.config), args.prefix)
     except oc.ConfigError as error:
         print(f"configuration error: {error}", file=out)
         return 2

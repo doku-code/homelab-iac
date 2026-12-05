@@ -72,10 +72,26 @@ class NoToken(RuntimeError):
     pass
 
 
+class _SameHostRedirects(urllib.request.HTTPRedirectHandler):
+    """Follow a redirect, but never carry the Authorization header to another host (an attachment download may be
+    redirected to the object store: urllib would otherwise copy the header there)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None and urllib.parse.urlsplit(newurl).netloc != urllib.parse.urlsplit(req.full_url).netloc:
+            for key in [k for k in new.headers if k.lower() == "authorization"]:
+                del new.headers[key]
+            new.unredirected_hdrs.pop("Authorization", None)
+        return new
+
+
+_OPENER = urllib.request.build_opener(_SameHostRedirects)
+
+
 def urllib_transport(method: str, url: str, headers: dict, body: bytes | None, timeout: float):
     request = urllib.request.Request(url, data=body, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as answer:  # noqa: S310 (https URL from configuration)
+        with _OPENER.open(request, timeout=timeout) as answer:  # https URL from configuration
             return answer.status, dict(answer.headers), answer.read()
     except urllib.error.HTTPError as error:
         return error.code, dict(error.headers or {}), error.read() or b""

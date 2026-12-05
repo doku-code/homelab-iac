@@ -248,8 +248,17 @@ def test_client():
         raise AssertionError("must refuse after the lock retries")
     except op.OpenProjectError as error:
         assert error.status == 409 and "UpdateConflict" in str(error)
-    # the token: environment only, never shown
+    # the API key comes from the environment only and is never shown
     assert TOKEN not in repr(c)
+    # a redirect to another host (an attachment's object store) never carries the Authorization header
+    import urllib.request
+
+    original = urllib.request.Request("https://a.example.invalid/x", headers={"Authorization": "Basic x"})
+    handler = op._SameHostRedirects()
+    other = handler.redirect_request(original, None, 302, "Found", {}, "https://b.example.invalid/y")
+    assert not any(k.lower() == "authorization" for k in [*other.headers, *other.unredirected_hdrs])
+    same = handler.redirect_request(original, None, 302, "Found", {}, "https://a.example.invalid/z")
+    assert same.headers.get("Authorization") == "Basic x"
     env = dict(os.environ)
     env.pop(op.TOKEN_ENV, None)
     try:

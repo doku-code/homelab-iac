@@ -62,7 +62,7 @@ def problems(data) -> list[str]:  # noqa: C901 (one flat list of checks reads be
         out.append(f"format must be {FORMAT}")
     keys = ("format", "openproject", "projects", "repository_spellings", "records_without_program", "statuses",
             "status_mapping", "priorities", "types", "type_overrides", "roles", "worker_forbidden_permissions",
-            "workflows", "custom_fields", "labels", "versions", "users", "members", "queries", "boards")
+            "workflows", "custom_fields", "labels", "versions", "users", "members", "queries", "boards", "content")
     out += [f"unknown key {k!r}" for k in data if k not in keys]
     out += [f"{k} is required" for k in keys if k not in data]
     if out:
@@ -224,6 +224,10 @@ def problems(data) -> list[str]:  # noqa: C901 (one flat list of checks reads be
         priority_names = set(priorities.values()) if isinstance(priorities, dict) else set()
         for query in queries:
             out += query_problems(query, seen, set(status_names), priority_names, label_names)
+    content = data["content"]
+    if not isinstance(content, dict) or set(content) != {"forgejo", "wiki"} \
+            or not all(re.match(r"^https://[a-z0-9.-]+(/[A-Za-z0-9._~/-]*)?$", str(v)) for v in content.values()):
+        out.append("content needs forgejo and wiki, https URLs")
     boards = data["boards"]
     if not isinstance(boards, dict) or not _list_of_str(boards.get("columns")) \
             or not set(boards["columns"]) <= set(status_names):
@@ -443,4 +447,28 @@ def registry_problems(config: dict, root: Path = ROOT) -> list[str]:
     configured = list(config["projects"]["repositories"])
     out = [f"registry repository {r} has no project" for r in registry if r not in configured]
     out += [f"project {r} is not a repository of the registry" for r in configured if r not in registry]
+    return out
+
+
+PREFIX = re.compile(r"^[a-z][a-z0-9]{0,15}-$")
+
+
+def with_prefix(config: dict, prefix: str | None) -> dict:
+    """The configuration for a scratch hierarchy (guide "Scratch run"): every project identifier gets `prefix`
+    (scratch-dokulab-program), every project and query name "[prefix] " in front; versions follow their project.
+    Users, roles, labels and the seeded objects are the instance's, shared with the real hierarchy."""
+    if not prefix:
+        return config
+    if not PREFIX.match(prefix):
+        raise ConfigError(f"prefix {prefix!r}: lower-case letters and digits ending in '-' (scratch-)")
+    import copy
+
+    out = copy.deepcopy(config)
+    tag = f"[{prefix.rstrip('-')}] "
+    projects = out["projects"]
+    for spec in [projects["parent"], *projects["repositories"].values(), *projects["domains"].values()]:
+        spec["identifier"] = prefix + spec["identifier"]
+        spec["name"] = tag + spec["name"]
+    for query in out["queries"]:
+        query["name"] = tag + query["name"]
     return out
