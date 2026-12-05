@@ -42,6 +42,7 @@ class Fake:
         self.next_id = 100
         self.users = {1: {"id": 1, "login": admin_login, "name": "DokuLab Lead", "admin": True, "status": "active"}}
         self.me = 1
+        self.tokens = {token: 1}  # API token → user id (`token_for` adds another account's)
         self.statuses: dict[int, dict] = {}
         self.types: dict[int, dict] = {}
         self.roles: dict[int, dict] = {}
@@ -85,6 +86,15 @@ class Fake:
         for pos, name in enumerate(("Low", "Normal", "High", "Immediate"), 1):
             pid = self.new_id()
             self.priorities[pid] = {"_type": "Priority", "id": pid, "name": name, "position": pos, "isDefault": name == "Normal"}
+
+    def token_for(self, token: str, login: str) -> int:
+        """Give the account `login` (created by openproject-structure apply, or here if missing) an API token."""
+        user = next((u for u in self.users.values() if u["login"] == login), None)
+        if user is None:
+            uid = self.new_id()
+            user = self.users[uid] = {"id": uid, "login": login, "name": login, "admin": False, "status": "active"}
+        self.tokens[token] = user["id"]
+        return user["id"]
 
     def seed_structure(self, config: dict):
         for status in config["statuses"]:
@@ -144,8 +154,11 @@ class Fake:
         query = dict(urllib.parse.parse_qsl(parsed.query))
         self.log.append((method, url, dict(headers)))
         assert timeout and timeout > 0, "every call has a timeout"
-        expected = "Basic " + base64.b64encode(f"apikey:{self.token}".encode()).decode()
-        if headers.get("Authorization") != expected:
+        for token, uid in self.tokens.items():
+            if headers.get("Authorization") == "Basic " + base64.b64encode(f"apikey:{token}".encode()).decode():
+                self.me = uid
+                break
+        else:
             return self.error(401, "Unauthenticated")
         for fault in self.faults:
             if fault[0] == method and fault[1].search(path) and fault[3] > 0:
@@ -358,7 +371,8 @@ class Fake:
                 wid = self.new_id()
                 links = dict(payload.get("_links") or {})
                 wp = {"_type": "WorkPackage", "id": wid, "lockVersion": 0, **{k: v for k, v in payload.items() if k != "_links"},
-                      "_links": {**links, "self": _href("work_packages", wid), "project": _href("projects", pid)}}
+                      "_links": {**links, "self": _href("work_packages", wid), "project": _href("projects", pid),
+                                 "author": _href("users", self.me)}}
                 self.work_packages[wid] = wp
                 return self.ok(wp, 201)
         if head == "work_packages" and len(parts) == 2:

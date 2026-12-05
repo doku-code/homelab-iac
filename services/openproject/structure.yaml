@@ -168,6 +168,14 @@ roles:
   reader:
     name: DokuLab Reader
     permissions: [view_project, view_members, view_work_packages, view_work_package_watchers]
+  # migration: the service account of scripts/openproject-migrate.py (TASK-095), not an administrator. It creates the
+  # work packages with their status and fields, sets versions and labels, adds relations, comments (the imported
+  # notes) and attachments, and closes the versions of finished milestones. Nothing else: no deletion, no move, no
+  # member, query or board management. Its token lives apart from the administrator's (/openproject-migration).
+  migration:
+    name: DokuLab Migration
+    permissions: [view_project, view_work_packages, add_work_packages, edit_work_packages, add_work_package_comments,
+                  add_work_package_attachments, manage_work_package_relations, assign_versions, manage_versions]
 # What the worker role must never hold (tests/openproject-structure.py checks the list above against it).
 worker_forbidden_permissions: [edit_work_packages, delete_work_packages, move_work_packages, copy_work_packages,
   manage_members, manage_versions, assign_versions, manage_public_queries, save_queries, manage_board_views,
@@ -179,6 +187,9 @@ worker_forbidden_permissions: [edit_work_packages, delete_work_packages, move_wo
 # the worker, a work package it creates can only start in Backlog.
 workflows:
   lead: all
+  # a non-administrator creates a work package only in a status its role reaches from the default one: every
+  # transition, so a record lands in the status its evidence supports (Done, Cancelled included)
+  migration: all
   worker:
     - {from: Implementation, to: Review, assignee: true}
   reader: []
@@ -225,11 +236,13 @@ versions:
 users:
   worker: {login: dokulab-worker, first_name: DokuLab, last_name: Worker, email: dokulab-worker@agents.invalid}
   reader: {login: dokulab-reader, first_name: DokuLab, last_name: Reader, email: dokulab-reader@agents.invalid}
+  migration: {login: dokulab-migration, first_name: DokuLab, last_name: Migration, email: dokulab-migration@agents.invalid}
 # Memberships in the parent and every subproject: role key → logins.
 members:
   lead: [dokulab-lead]
   worker: [dokulab-worker]
   reader: [dokulab-reader]
+  migration: [dokulab-migration]
 
 # Saved queries, public. scope: global (no project: every project) or projects (one per project, the parent and
 # each subproject). Filters are API v3 filter instances; names refer to the objects above and are resolved to

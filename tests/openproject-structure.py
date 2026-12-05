@@ -50,7 +50,7 @@ ops = load("openproject_structure", ROOT / "scripts/openproject-structure.py")
 
 def client(fake, **kwargs):
     kwargs.setdefault("sleep", lambda s: None)
-    return op.Client(URL, transport=fake, token=TOKEN, **kwargs)
+    return op.Client(URL, token_env=op.ADMIN_TOKEN_ENV, transport=fake, token=TOKEN, **kwargs)
 
 
 def run(fake, *argv):
@@ -219,7 +219,7 @@ def test_client():
     # 503 twice then success; the waits grow and are bounded
     waits = []
     fake.fail("GET", "/statuses$", 503, 2)
-    c = op.Client(URL, transport=fake, token=TOKEN, sleep=waits.append)
+    c = op.Client(URL, token_env=op.ADMIN_TOKEN_ENV, transport=fake, token=TOKEN, sleep=waits.append)
     assert c.collection("statuses") == []
     assert waits == [1.0, 2.0]
     # 429 with Retry-After honoured up to the cap
@@ -231,7 +231,7 @@ def test_client():
             return 429, {"Retry-After": "999"}, b""
         return fake(method, url, headers, body, timeout)
     waits.clear()
-    assert op.Client(URL, transport=limited, token=TOKEN, sleep=waits.append, timeout=7).collection("types") == []
+    assert op.Client(URL, token_env=op.ADMIN_TOKEN_ENV, transport=limited, token=TOKEN, sleep=waits.append, timeout=7).collection("types") == []
     assert waits == [op.MAX_BACKOFF] and calls[0] == 7
     # persistent 5xx: refused after the bounded retries, one line, no body
     fake.fail("POST", "/labels$", 502, 99)
@@ -265,32 +265,87 @@ def test_client():
         assert error.status == 409 and "UpdateConflict" in str(error)
     # the API key comes from the environment only and is never shown
     assert TOKEN not in repr(c)
-    # a redirect to another host (an attachment's object store) never carries the Authorization header
+    test_redirects_and_urls(fake)
+    assert_no_token(fake)
+
+
+def test_redirects_and_urls(fake=None):
+    """Redirects: refused for anything but GET; on GET the Authorization header goes only to the same scheme, host and
+    port; never from https to http. URLs: https only (http only to 127.0.0.1). Tokens: one variable per identity."""
     import urllib.request
 
-    original = urllib.request.Request("https://a.example.invalid/x", headers={"Authorization": "Basic x"})
-    handler = op._SameHostRedirects()
-    other = handler.redirect_request(original, None, 302, "Found", {}, "https://b.example.invalid/y")
-    assert not any(k.lower() == "authorization" for k in [*other.headers, *other.unredirected_hdrs])
-    same = handler.redirect_request(original, None, 302, "Found", {}, "https://a.example.invalid/z")
-    assert same.headers.get("Authorization") == "Basic x"
-    env = dict(os.environ)
-    env.pop(op.TOKEN_ENV, None)
+    fake = fake or fake_openproject.Fake(token=TOKEN)
+    handler = op.SafeRedirects()
+
+    def follow(method, target, code=302, url="https://a.example.invalid/x"):
+        request = urllib.request.Request(url, headers={"Authorization": "Basic x"}, method=method)
+        return handler.redirect_request(request, None, code, "Found", {}, target)
+
+    def auth(request):
+        return [v for k, v in [*request.headers.items(), *request.unredirected_hdrs.items()] if k.lower() == "authorization"]
+
+    assert auth(follow("GET", "https://a.example.invalid/z")) == ["Basic x"], "same origin keeps it"
+    assert auth(follow("GET", "/relative")) == ["Basic x"]
+    assert auth(follow("GET", "https://b.example.invalid/y")) == [], "another host drops it"
+    assert auth(follow("GET", "https://a.example.invalid:8443/y")) == [], "another port drops it"
+    for method in ("POST", "PATCH", "DELETE"):
+        for code in (301, 302, 303, 307, 308):
+            try:
+                follow(method, "https://a.example.invalid/elsewhere", code)
+                raise AssertionError(f"{method} {code} must not be followed")
+            except op.RedirectRefused as error:
+                assert error.code == code and error.target == "a.example.invalid"
     try:
-        os.environ.pop(op.TOKEN_ENV, None)
-        op.Client(URL, transport=fake)
-        raise AssertionError("no token, no client")
-    except op.NoToken as error:
-        assert "OPENPROJECT_API_TOKEN" in str(error)
+        follow("GET", "http://a.example.invalid/y")
+        raise AssertionError("a downgrade to http is refused")
+    except op.RedirectRefused:
+        pass
+    # the transport turns a refused redirect into one OpenProjectError line naming the status and the target host
+    original = op._OPENER
+
+    class Refusing:
+        def open(self, request, timeout):
+            raise op.RedirectRefused(307, "objects.example.invalid")
+    op._OPENER = Refusing()
+    try:
+        op.urllib_transport("POST", "https://a.example.invalid/api/v3/work_packages", {}, b"{}", 5)
+        raise AssertionError("must raise")
+    except op.OpenProjectError as error:
+        assert str(error) == "POST /api/v3/work_packages: 307 (redirect to objects.example.invalid refused)"
+    finally:
+        op._OPENER = original
+    for url, ok in (("https://openproject.example.invalid", True), ("https://op.example.invalid:8443", True),
+                    ("http://127.0.0.1:8080", True), ("http://openproject.example.invalid", False),
+                    ("http://localhost:8080", False), ("https://x.invalid/path", False), ("ftp://x.invalid", False)):
+        try:
+            op.Client(url, token_env=op.ADMIN_TOKEN_ENV, transport=fake, token=TOKEN)
+            assert ok, url
+        except op.OpenProjectError:
+            assert not ok, url
+    try:
+        op.Client(URL, token_env="OPENPROJECT_API_TOKEN", transport=fake, token=TOKEN)
+        raise AssertionError("only the two named token variables")
+    except op.OpenProjectError:
+        pass
+    env = dict(os.environ)
+    try:
+        for name in (op.ADMIN_TOKEN_ENV, op.MIGRATION_TOKEN_ENV):
+            os.environ.pop(name, None)
+        os.environ[op.MIGRATION_TOKEN_ENV] = TOKEN
+        try:
+            op.Client(URL, token_env=op.ADMIN_TOKEN_ENV, transport=fake)
+            raise AssertionError("the migration token never stands in for the administrator's")
+        except op.NoToken as error:
+            assert str(error) == "OPENPROJECT_ADMIN_TOKEN is not set"
     finally:
         os.environ.clear()
         os.environ.update(env)
-    try:
-        op.Client("http://x y", transport=fake, token=TOKEN)
-        raise AssertionError("a bad URL is refused")
-    except op.OpenProjectError:
-        pass
-    assert_no_token(fake)
+    # the structure tool refuses a non-administrator; the identity check names the variable to use
+    fake.token_for("PLACEHOLDER-WORKER-TOKEN", "dokulab-worker")
+    worker = op.Client(URL, token_env=op.ADMIN_TOKEN_ENV, transport=fake, token="PLACEHOLDER-WORKER-TOKEN")
+    out = io.StringIO()
+    assert ops.main(["plan"], client=worker, out=out) == 1
+    assert "dokulab-worker: this tool runs with the administrator token (OPENPROJECT_ADMIN_TOKEN)" in out.getvalue()
 
 
 # -- plan and apply ------------------------------------------------------------------------------------------------
@@ -335,9 +390,9 @@ def test_apply_and_idempotence():
     assert all(v["sharing"] == "descendants" and v["status"] == "open" for v in fake.versions.values())
     assert {v["name"] for v in fake.versions.values()} >= {"M023 " + next(m["title"] for m in oc.milestone_records(ROOT) if m["id"] == "M023")}
     assert len(fake.labels) == len(cfg["labels"]["workstreams"]) + 1
-    assert {u["login"] for u in fake.users.values()} == {"dokulab-lead", "dokulab-worker", "dokulab-reader"}
+    assert {u["login"] for u in fake.users.values()} == {"dokulab-lead", "dokulab-worker", "dokulab-reader", "dokulab-migration"}
     assert all(u["status"] == "invited" for u in fake.users.values() if u["login"] != "dokulab-lead")
-    assert len(fake.memberships) == len(fake.projects) * 3
+    assert len(fake.memberships) == len(fake.projects) * len(config()["members"])
     global_queries = [q for q in fake.queries.values() if not q["_links"]["project"]["href"]]
     assert len(global_queries) == sum(1 for q in cfg["queries"] if q["scope"] == "global")
     assert len(fake.queries) == len(global_queries) + len(fake.projects)
@@ -434,7 +489,7 @@ def test_cli_without_environment():
     env[op.URL_ENV] = URL
     answer = subprocess.run([sys.executable, str(ROOT / "scripts/openproject-structure.py"), "plan"], env=env,
                             capture_output=True, text=True, timeout=60)
-    assert answer.returncode == 1 and "OPENPROJECT_API_TOKEN is not set" in answer.stdout
+    assert answer.returncode == 1 and "OPENPROJECT_ADMIN_TOKEN is not set" in answer.stdout
 
 
 def test_checklist():
@@ -490,7 +545,8 @@ def test_wiring():
 
 
 def main():
-    tests = (test_structure_file, test_status_mapping, test_worker_role_limits, test_client, test_administration_gate,
+    tests = (test_structure_file, test_status_mapping, test_worker_role_limits, test_client, test_redirects_and_urls,
+             test_administration_gate,
              test_apply_and_idempotence, test_foreign_objects, test_retries_then_refusal, test_cli_without_environment,
              test_checklist, test_wiring)
     for test in tests:

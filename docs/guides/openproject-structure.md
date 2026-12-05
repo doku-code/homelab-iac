@@ -110,6 +110,7 @@ A status that contradicts its stage (planned with stage review, for example) is 
 | DokuLab Lead | the explicit list in `structure.yaml` (work packages, relations, versions, comments, attachments, watchers, queries, boards; the comment there says why each group is in and what is left out), every transition among the DokuLab statuses on every type | instance and project administration (members, modules, types, deletion and import: the administrator's) |
 | DokuLab Worker | view, comment, create work packages (they start in Backlog: the worker has no transition out of it), attach files, be assigned, change the status of **its own assigned** work from Implementation to Review (`change_work_package_status` and one workflow transition with `assignee: true`) | edit work packages (`edit_work_packages`: subject, description, priority, version, assignee), delete, move, manage members, versions, public or private queries, boards, relations, subtasks; set Done, Cancelled or Superseded (no such transition) |
 | DokuLab Reader | view | anything else |
+| DokuLab Migration | the service account `dokulab-migration` of the migration (TASK-095), not an administrator: create work packages in any DokuLab status (every transition), edit them (versions, labels), relations, comments, attachments, manage versions (to close finished milestones) | delete, move, members, queries, boards; anything outside DokuLab's projects |
 
 What Community Edition cannot express, and what TASK-096 therefore keeps in the restricted relay:
 
@@ -166,7 +167,8 @@ Prerequisites:
 - OpenProject 18.0.1 is deployed and reachable at `OPENPROJECT_URL` (default `https://openproject.doku-lab.net`;
   override it if the deployment uses another name).
 - The lead's administrator account `dokulab-lead` has an API token in the secret store at `/openproject` as
-  `OPENPROJECT_API_TOKEN` (Account → Access tokens → API).
+  `OPENPROJECT_ADMIN_TOKEN` (Account → Access tokens → API). Only `openproject-structure` uses it (users,
+  projects and memberships need an administrator); the tool refuses a token of a non-administrator.
 - The demo projects seeded on a fresh database (research §10) are archived or deleted by hand, or at least none of
   them uses one of our names.
 
@@ -186,9 +188,11 @@ Prerequisites:
 7. **Plan after apply.** Exit 0, every line `ok`, the custom fields found in every project and type, `plan: …
    0 blocking, M manual` (the boards). `.local/openproject/structure-plan.json` has `facts.custom_fields.task_id`
    = `customField<N>`: the migration reads it.
-8. **Accounts.** For `dokulab-worker` and `dokulab-reader`: Administration → Users → the user → set a password,
-   activate; log in as the user, create an API token, store it in the secret store (not in `/openproject`; for
-   example `/openproject-checks` as `OPENPROJECT_WORKER_TOKEN` and `OPENPROJECT_READER_TOKEN`).
+8. **Accounts.** For `dokulab-worker`, `dokulab-reader` and `dokulab-migration`: Administration → Users → the user
+   → set a password, activate; log in as the user, create an API token, store it in the secret store, never in
+   `/openproject`: the migration's at `/openproject-migration` as `OPENPROJECT_MIGRATION_TOKEN` (the migration
+   refuses an administrator's token), the two others for the checks below, for example at `/openproject-checks` as
+   `OPENPROJECT_WORKER_TOKEN` and `OPENPROJECT_READER_TOKEN`. None of the three is an administrator.
 9. **Boards.** Create them (section above); the plan shows them present.
 10. **Permission checks.** Below; each line has its expected status. Record the observed results in the task.
 
@@ -335,13 +339,25 @@ E3. Name "DokuLab Reader"; Global role: unchecked; Copy workflow from: none; che
      - View work packages (view_work_packages)
      - View watchers list (view_work_package_watchers)
    Create.
+E4. Name "DokuLab Migration"; Global role: unchecked; Copy workflow from: none; check exactly these 9 permissions and no other:
+     - View projects (view_project)
+     - View work packages (view_work_packages)
+     - Add work packages (add_work_packages)
+     - Edit work packages (edit_work_packages)
+     - Add comments (add_work_package_comments)
+     - Add attachments (add_work_package_attachments)
+     - Manage work package relations (manage_work_package_relations)
+     - Assign versions (assign_versions)
+     - Manage versions (manage_versions)
+   Create.
 
 F. Workflows (Administration → Work packages → Workflows → Edit)
 F1. Role "DokuLab Lead", type "Task", uncheck "Only display statuses that are used by this type": check every transition between the 12 DokuLab statuses (tab Default); Save.
 F2. Role "DokuLab Worker", type "Task": check only these transitions; Save:
      - Implementation → Review (tab User is assignee)
 F3. Role "DokuLab Reader": no transition on any type (leave every box unchecked).
-F4. Copy workflow: from type "Task" and each role above to the types "Feature", "Bug", "Technical Debt", "Infrastructure Change", "Security Finding", "Operational Verification", "Architecture Decision" (same role); Copy.
+F4. Role "DokuLab Migration", type "Task", uncheck "Only display statuses that are used by this type": check every transition between the 12 DokuLab statuses (tab Default); Save.
+F5. Copy workflow: from type "Task" and each role above to the types "Feature", "Bug", "Technical Debt", "Infrastructure Change", "Security Finding", "Operational Verification", "Architecture Decision" (same role); Copy.
 
 G. Check
 G1. make openproject-structure-plan: no BLOCKING line for a status, type or custom field. The plan cannot read a custom field's regular expression: open each field once and compare it with step D.

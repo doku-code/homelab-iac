@@ -477,7 +477,8 @@ def main(argv=None, *, client: op.Client | None = None, root: Path = oc.ROOT, ou
         print(openproject_checklist.checklist(config), end="", file=out)
         return 0
     try:
-        client = client or op.from_environment()
+        client = client or op.from_environment(op.ADMIN_TOKEN_ENV)
+        op.identity(client, admin=True)
         if args.command == "apply":
             return apply(client, config, root, out)
         plan = make_plan(client, config, root)

@@ -5,9 +5,14 @@ docs/api/apiv3/openapi-spec.yml and paths/*.yml; the parts the tests rely on are
 tests/fixtures/openproject/api-v3-reduced.yml). Standard library only: `requests` is not a declared dependency of
 this repository (only a transitive one of the controller's packages), and urllib is enough for JSON over HTTPS.
 
-- Token: read from OPENPROJECT_API_TOKEN (environment only; never an argument, never printed, never in an error),
-  sent as HTTP basic authentication with the literal user `apikey` (the documented form, `UserBasicAuth`).
-  OPENPROJECT_URL names the instance (https://host, no path).
+- Identity: each tool names the environment variable of its own token. OPENPROJECT_ADMIN_TOKEN (the
+  administrator, for openproject-structure.py only: users, projects, memberships) and OPENPROJECT_MIGRATION_TOKEN (a
+  non-administrator service account with the DokuLab Migration role, for openproject-migrate.py). The token is read
+  from the environment only (never an argument, never printed, never in an error) and sent as HTTP basic
+  authentication with the literal user `apikey` (the documented form, `UserBasicAuth`).
+- Transport: OPENPROJECT_URL names the instance, https://host[:port] only (plain http only to 127.0.0.1, for a local
+  test). Redirects: never followed for a request other than GET (refused with the status and the target host); on a
+  GET, the Authorization header is dropped when the scheme, host or port changes, and a redirect to http is refused.
 - Collections (HAL `_embedded.elements`): `pages()` follows `pageSize` and `offset` (OpenProject's offset is the
   1-based page number, not an element index) until `total` elements were read; `filters` are sent as the JSON the
   API documents (`[{"status": {"operator": "o", "values": []}}]`).
@@ -37,7 +42,8 @@ import urllib.request
 from typing import Any, Callable, Iterator
 
 API = "/api/v3"
-TOKEN_ENV = "OPENPROJECT_API_TOKEN"
+ADMIN_TOKEN_ENV = "OPENPROJECT_ADMIN_TOKEN"
+MIGRATION_TOKEN_ENV = "OPENPROJECT_MIGRATION_TOKEN"
 URL_ENV = "OPENPROJECT_URL"
 TIMEOUT = 30
 RETRIES = 4
@@ -46,7 +52,7 @@ BACKOFF = 1.0
 MAX_BACKOFF = 30.0
 PAGE_SIZE = 100
 CONFLICT = "urn:openproject-org:api:v3:errors:UpdateConflict"
-_URL = re.compile(r"^https?://[A-Za-z0-9.-]+(:[0-9]+)?$")
+_URL = re.compile(r"^(https://[A-Za-z0-9.-]+|http://127\.0\.0\.1)(:[0-9]{1,5})?$")
 
 Transport = Callable[[str, str, dict, "bytes | None", float], "tuple[int, dict, bytes]"]
 
@@ -72,20 +78,39 @@ class NoToken(RuntimeError):
     pass
 
 
-class _SameHostRedirects(urllib.request.HTTPRedirectHandler):
-    """Follow a redirect, but never carry the Authorization header to another host (an attachment download may be
-    redirected to the object store: urllib would otherwise copy the header there)."""
+class RedirectRefused(urllib.error.URLError):
+    def __init__(self, code: int, target: str):
+        super().__init__(f"redirect {code} to {target} refused")
+        self.code, self.target = code, target
+
+
+def _origin(url: str) -> tuple[str, str, int | None]:
+    parts = urllib.parse.urlsplit(url)
+    return parts.scheme, (parts.hostname or "").lower(), parts.port or {"https": 443, "http": 80}.get(parts.scheme)
+
+
+class SafeRedirects(urllib.request.HTTPRedirectHandler):
+    """Redirects: only for GET, never to http from https, and without the Authorization header as soon as the
+    scheme, host or port changes (an attachment download may be redirected to the object store)."""
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        new = super().redirect_request(req, fp, code, msg, headers, newurl)
-        if new is not None and urllib.parse.urlsplit(newurl).netloc != urllib.parse.urlsplit(req.full_url).netloc:
+        target = urllib.parse.urljoin(req.full_url, newurl)
+        host = urllib.parse.urlsplit(target).hostname or "?"
+        if req.get_method() != "GET":
+            raise RedirectRefused(code, host)
+        old, new_origin = _origin(req.full_url), _origin(target)
+        if old[0] == "https" and new_origin[0] != "https":
+            raise RedirectRefused(code, host)
+        new = super().redirect_request(req, fp, code, msg, headers, target)
+        if new is not None and new_origin != old:
             for key in [k for k in new.headers if k.lower() == "authorization"]:
                 del new.headers[key]
-            new.unredirected_hdrs.pop("Authorization", None)
+            for key in [k for k in new.unredirected_hdrs if k.lower() == "authorization"]:
+                del new.unredirected_hdrs[key]
         return new
 
 
-_OPENER = urllib.request.build_opener(_SameHostRedirects)
+_OPENER = urllib.request.build_opener(SafeRedirects)
 
 
 def urllib_transport(method: str, url: str, headers: dict, body: bytes | None, timeout: float):
@@ -95,6 +120,9 @@ def urllib_transport(method: str, url: str, headers: dict, body: bytes | None, t
             return answer.status, dict(answer.headers), answer.read()
     except urllib.error.HTTPError as error:
         return error.code, dict(error.headers or {}), error.read() or b""
+    except RedirectRefused as error:
+        raise OpenProjectError(method, urllib.parse.urlsplit(url).path, error.code,
+                               detail=f"redirect to {error.target} refused") from None
 
 
 def _identifier(body: bytes) -> str | None:
@@ -129,16 +157,19 @@ def href_id(link: dict | str | None) -> str | None:
 
 
 class Client:
-    def __init__(self, base_url: str | None = None, *, transport: Transport | None = None, token: str | None = None,
+    def __init__(self, base_url: str | None = None, *, token_env: str, transport: Transport | None = None, token: str | None = None,
                  timeout: float = TIMEOUT, retries: int = RETRIES, sleep: Callable[[float], None] = time.sleep):
         base = (base_url or os.environ.get(URL_ENV) or "").rstrip("/")
         if not _URL.match(base):
             raise OpenProjectError("CONFIG", URL_ENV, None, detail="OPENPROJECT_URL must be https://host[:port]")
+        if token_env not in (ADMIN_TOKEN_ENV, MIGRATION_TOKEN_ENV):
+            raise OpenProjectError("CONFIG", "token", None, detail=f"unknown token variable {token_env!r}")
+        self.token_env = token_env
         self.base = base
         # `token` is for the tests' fake only; scripts never pass one (the environment is the only source).
-        secret = token if token is not None else os.environ.get(TOKEN_ENV)
+        secret = token if token is not None else os.environ.get(token_env)
         if not secret:
-            raise NoToken(f"{TOKEN_ENV} is not set")
+            raise NoToken(f"{token_env} is not set")
         self._auth = "Basic " + base64.b64encode(f"apikey:{secret}".encode()).decode()
         self.transport = transport or urllib_transport
         self.timeout, self.retries, self.sleep = timeout, retries, sleep
@@ -254,5 +285,15 @@ class Client:
         raise OpenProjectError("PATCH", path, 409, CONFLICT, detail="lock retries exhausted")  # pragma: no cover
 
 
-def from_environment(**kwargs) -> Client:
-    return Client(**kwargs)
+def from_environment(token_env: str, **kwargs) -> Client:
+    return Client(token_env=token_env, **kwargs)
+
+
+def identity(client: Client, *, admin: bool) -> dict:
+    """users/me, refused unless the account is (admin=True) or is not (admin=False) an administrator."""
+    me = client.get("users/me") or {}
+    if bool(me.get("admin")) != admin:
+        want = "the administrator token (OPENPROJECT_ADMIN_TOKEN)" if admin else \
+            "a non-administrator service account (OPENPROJECT_MIGRATION_TOKEN, role DokuLab Migration)"
+        raise OpenProjectError("GET", f"{API}/users/me", 200, detail=f"{me.get('login') or '?'}: this tool runs with {want}")
+    return me

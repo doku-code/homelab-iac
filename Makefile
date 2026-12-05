@@ -2591,7 +2591,7 @@ wiki-status:
 # ─────────────────────────────────────────────
 # OpenProject structure as code (TASK-094, docs/guides/openproject-structure.md): services/openproject/structure.yaml
 # through API v3 (projects, users, memberships, versions, labels, saved queries). The token is the lead's
-# administrator API token, OPENPROJECT_API_TOKEN in the secret store at /openproject; never an argument. Statuses,
+# administrator API token, OPENPROJECT_ADMIN_TOKEN in the secret store at /openproject; never an argument. Statuses,
 # types, roles, workflows and custom fields are entered by a person in the administration interface from
 # `make openproject-structure-checklist`; the plan verifies what the API can read and refuses to go on while it differs. Never deletes; a foreign object
 # with one of our names is reported and stops apply.
@@ -2626,6 +2626,8 @@ openproject-structure-apply:
 # .local/plane-export/plane-export-*.json (make plane-export); OPENPROJECT_ATTACHMENTS: an attachments manifest, if any;
 # OPENPROJECT_PREFIX=scratch-: the scratch hierarchy (make openproject-structure-apply with the same prefix first).
 # Plan writes .local/openproject/<real|scratch>/manifest.json; verify compares OpenProject with it (exit 2: differences).
+# Runs as the non-administrator service account dokulab-migration: its token is OPENPROJECT_MIGRATION_TOKEN in the
+# secret store at /openproject-migration (never the administrator token; the tool refuses an administrator).
 OPENPROJECT_EXPORT ?= $(lastword $(sort $(wildcard .local/plane-export/plane-export-*.json)))
 OPENPROJECT_ATTACHMENTS ?=
 OPENPROJECT_PREFIX ?=
@@ -2641,15 +2643,15 @@ openproject-migrate-check:
 
 openproject-migrate-plan:
 	@[[ -z "$(OPENPROJECT_PREFIX)" || "$(OPENPROJECT_PREFIX)" =~ ^[a-z][a-z0-9]{0,15}-$$ ]] || { echo "OPENPROJECT_PREFIX is like scratch-" >&2; exit 1; }
-	$(DOKU_SECRETS) run /openproject -- $(OPENPROJECT_MIGRATE) plan $(OPENPROJECT_MIGRATE_SOURCES)
+	$(DOKU_SECRETS) run /openproject-migration -- $(OPENPROJECT_MIGRATE) plan $(OPENPROJECT_MIGRATE_SOURCES)
 
-# OPENPROJECT_MIGRATE_FLAGS: --limit N (a checkpoint), --historical (only with the setting on), --accept-conflicts.
+# OPENPROJECT_MIGRATE_FLAGS: --limit N (a checkpoint), --accept-conflicts.
 openproject-migrate-apply:
 	@test "$(OPENPROJECT_MIGRATE_APPROVED)" = yes || (echo "Writing the task records to OpenProject needs OPENPROJECT_MIGRATE_APPROVED=yes (look at openproject-migrate-plan first)" >&2; exit 1)
-	$(DOKU_SECRETS) run /openproject -- $(OPENPROJECT_MIGRATE) apply $(OPENPROJECT_MIGRATE_SOURCES) $(OPENPROJECT_MIGRATE_FLAGS)
+	$(DOKU_SECRETS) run /openproject-migration -- $(OPENPROJECT_MIGRATE) apply $(OPENPROJECT_MIGRATE_SOURCES) $(OPENPROJECT_MIGRATE_FLAGS)
 
 openproject-migrate-verify:
-	$(DOKU_SECRETS) run /openproject -- $(OPENPROJECT_MIGRATE) verify $(if $(OPENPROJECT_PREFIX),--prefix $(OPENPROJECT_PREFIX))
+	$(DOKU_SECRETS) run /openproject-migration -- $(OPENPROJECT_MIGRATE) verify $(if $(OPENPROJECT_PREFIX),--prefix $(OPENPROJECT_PREFIX))
 
 # ─────────────────────────────────────────────
 # Plane Community Edition (TASK-055): project and work tracking on k3s (services/plane), official chart plane-ce

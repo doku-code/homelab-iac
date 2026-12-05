@@ -91,7 +91,8 @@ status and this identifier.
 ## Usage example
 
 `OPENPROJECT_URL=https://openproject.example scripts/openproject-structure.py plan`, with
-`OPENPROJECT_API_TOKEN` from the secret store (`make openproject-structure-plan`).
+`OPENPROJECT_ADMIN_TOKEN` from the secret store (`make openproject-structure-plan`); the migration uses
+`OPENPROJECT_MIGRATION_TOKEN` of the non-administrator account `dokulab-migration` (`make openproject-migrate-plan`).
 
 ## Known limitations
 

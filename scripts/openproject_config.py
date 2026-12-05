@@ -24,6 +24,7 @@ PATH = ROOT / "services/openproject/structure.yaml"
 FORMAT = "homelab-iac-openproject-structure/1"
 REGISTRY = ROOT / "docs/architecture/dokulab-program.md"
 PARENT = "parent"
+ROLE_KEYS = ("lead", "worker", "reader", "migration")
 CATEGORIES = ("to_do", "in_progress", "closed")
 TASK_STATUSES = ("planned", "in-progress", "blocked", "completed", "cancelled")
 STAGES = ("planned", "implementation", "review", "ci", "publication", "consumer-integration",
@@ -157,8 +158,8 @@ def problems(data) -> list[str]:  # noqa: C901 (one flat list of checks reads be
     if not isinstance(overrides, dict) or not all(TASK_ID.match(str(k)) and v in type_names for k, v in overrides.items()):
         out.append("type_overrides maps TASK-NNN to a type")
     roles = data["roles"]
-    if not isinstance(roles, dict) or set(roles) != {"lead", "worker", "reader"}:
-        out.append("roles must be lead, worker and reader")
+    if not isinstance(roles, dict) or set(roles) != set(ROLE_KEYS):
+        out.append("roles must be " + ", ".join(ROLE_KEYS))
     else:
         for key, role in roles.items():
             if not isinstance(role, dict) or not isinstance(role.get("name"), str):
@@ -179,8 +180,9 @@ def problems(data) -> list[str]:  # noqa: C901 (one flat list of checks reads be
     elif isinstance(roles, dict) and isinstance(roles.get("worker"), dict) and isinstance(roles["worker"].get("permissions"), list):
         out += [f"role worker holds the forbidden permission {p}" for p in roles["worker"]["permissions"] if p in forbidden]
     workflows = data["workflows"]
-    if not isinstance(workflows, dict) or set(workflows) != {"lead", "worker", "reader"} or workflows.get("lead") != "all":
-        out.append("workflows: lead is `all`, worker and reader are lists of transitions")
+    if not isinstance(workflows, dict) or set(workflows) != set(ROLE_KEYS) or workflows.get("lead") != "all" \
+            or workflows.get("migration") != "all":
+        out.append("workflows: lead and migration are `all`, worker and reader are lists of transitions")
     else:
         for key in ("worker", "reader"):
             for step in workflows[key] or []:

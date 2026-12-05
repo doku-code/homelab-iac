@@ -32,6 +32,7 @@ import openproject_config as oc  # noqa: E402
 import plane_content  # noqa: E402
 
 TOKEN = "PLACEHOLDER-OPENPROJECT-TOKEN-0123456789"
+MIGRATION_TOKEN = "PLACEHOLDER-MIGRATION-TOKEN-0123456789"
 URL = "https://openproject.example.invalid"
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
 
@@ -49,7 +50,11 @@ RECORDS = mig.render_records(ROOT, oc.load(), COMMIT)
 
 
 def client(fake):
-    return op.Client(URL, transport=fake, token=TOKEN, sleep=lambda s: None)
+    return op.Client(URL, token_env=op.MIGRATION_TOKEN_ENV, transport=fake, token=MIGRATION_TOKEN, sleep=lambda s: None)
+
+
+def admin_client(fake):
+    return op.Client(URL, token_env=op.ADMIN_TOKEN_ENV, transport=fake, token=TOKEN, sleep=lambda s: None)
 
 
 def structured(prefix=None):
@@ -58,7 +63,8 @@ def structured(prefix=None):
     fake.seed_standard()
     fake.seed_structure(oc.load())
     argv = ["apply"] + (["--prefix", prefix] if prefix else [])
-    assert ops.main(argv, client=client(fake), out=io.StringIO()) == 0
+    assert ops.main(argv, client=admin_client(fake), out=io.StringIO()) == 0
+    fake.token_for(MIGRATION_TOKEN, "dokulab-migration")  # the user structure apply created, not an administrator
     return fake
 
 
@@ -216,7 +222,8 @@ def test_apply_idempotent_and_verify():
     # fields
     for record in RECORDS[:10] + RECORDS[-10:]:
         wp = w.wp(record["id"])
-        assert wp["subject"] == record["title"] and wp["description"]["raw"] == record["description"]
+        assert wp["subject"] == record["title"] and wp["description"]["raw"] == mig.description_of(record, None if not record["program"] else
+                                                                                               mig.cross_check(RECORDS, json.loads(export.read_text()))[0].get(record["id"]))
         assert wp[w.field("Source reference")] == record["source"]
         status = next(s["name"] for s in w.fake.statuses.values() if str(s["id"]) == op.href_id(wp["_links"]["status"]))
         assert status == record["status"]
@@ -353,6 +360,7 @@ def test_duplicates_conflicts_and_refusals():
     # before the structure exists: refused with the step to run
     bare = fake_openproject.Fake(token=TOKEN)
     bare.seed_standard()
+    bare.token_for(MIGRATION_TOKEN, "dokulab-migration")
     out = io.StringIO()
     code = mig.main(["apply"], client=client(bare), root=ROOT, local=w.local, git_copy=None, commit=COMMIT, out=out)
     assert code == 1 and "make openproject-structure-apply" in out.getvalue()
@@ -362,10 +370,17 @@ def test_scratch_and_history():
     w = World(prefix="scratch-")
     assert {p["identifier"] for p in w.fake.projects.values()} >= {"scratch-dokulab-program", "scratch-homelab-iac"}
     assert w.run("plan")[0] == 0
-    code, out = w.run("apply", "--historical", "--limit", "1")
+    code, out = w.run("apply", "--limit", "1")
     assert code == mig.EXIT_CHECKPOINT
     wp = next(iter(w.fake.work_packages.values()))
-    assert wp["createdAt"].endswith("T00:00:00Z"), "--historical sends createdAt"
+    assert "createdAt" not in wp, "a non-administrator cannot set the creation time"
+    assert re.search(r"\*Migrated from Git \(TASK-095\): task record created \d{4}-\d\d-\d\d", wp["description"]["raw"])
+    # the migration runs as the service account, never as an administrator
+    out = io.StringIO()
+    code = mig.main(["apply", "--prefix", "scratch-"], client=admin_client(w.fake), root=ROOT, local=w.local, git_copy=None, commit=COMMIT, out=out)
+    assert code == 1 and "a non-administrator service account (OPENPROJECT_MIGRATION_TOKEN" in out.getvalue()
+    migration_user = next(u["id"] for u in w.fake.users.values() if u["login"] == "dokulab-migration")
+    assert op.href_id(wp["_links"]["author"]) == str(migration_user) and not w.fake.users[migration_user]["admin"]
     project = op.href_id(wp["_links"]["project"])
     assert w.fake.projects[int(project)]["identifier"].startswith("scratch-")
     assert (w.local / "scratch/mapping.json").exists() and not w.git_copy.exists(), "a scratch run has no Git copy"

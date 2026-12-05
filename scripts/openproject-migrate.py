@@ -3,7 +3,7 @@
 guide: docs/guides/openproject-migration.md).
 
     openproject-migrate.py [plan] [--export FILE] [--attachments FILE] [--prefix scratch-]
-    openproject-migrate.py apply  [same] [--limit N] [--historical] [--accept-conflicts]   # make … APPROVED=yes
+    openproject-migrate.py apply  [same] [--limit N] [--accept-conflicts]   # make … APPROVED=yes
     openproject-migrate.py verify [--prefix scratch-]
 
 Sources: every task record in tasks/ (each in the project its repository or domain maps to, with the status its
@@ -306,6 +306,7 @@ class Destination:
 
     def __init__(self, client: op.Client, config: dict):
         self.client, self.config = client, config
+        self.me = op.identity(client, admin=False)
         projects = {p.get("identifier"): p for p in client.collection("projects")}
         self.projects = {}
         for key in oc.project_keys(config):
@@ -394,20 +395,29 @@ def href(kind: str, ident) -> dict:
     return {"href": f"{op.API}/{kind}/{ident}"}
 
 
-def wp_payload(record: dict, dest: Destination, item: dict | None, historical: bool) -> dict:
+def origin_footer(record: dict, item: dict | None) -> str:
+    """The original creation times, kept in the description: setting createdAt needs an administrator and the
+    `apiv3_write_readonly_attributes` setting (18.0.1), and the migration runs as a non-administrator."""
+    parts = [f"task record created {record['created'] or 'unknown'}"]
+    if item and item.get("created_at"):
+        parts.append(f"Plane item {item['ref']} created {item['created_at']}")
+    return "\n\n---\n\n*Migrated from Git (TASK-095): " + "; ".join(parts) + ".*\n"
+
+
+def description_of(record: dict, item: dict | None) -> str:
+    return record["description"].rstrip("\n") + "\n" + origin_footer(record, item)
+
+
+def wp_payload(record: dict, dest: Destination, item: dict | None) -> dict:
     project = dest.projects[record["project"]]
     payload = {
         "subject": record["title"][:255],
-        "description": {"format": "markdown", "raw": record["description"]},
+        "description": {"format": "markdown", "raw": description_of(record, item)},
         dest.fields["task_id"]: record["id"], dest.fields["source"]: record["source"][:255],
         "_links": {"project": href("projects", project["id"]), "type": href("types", dest.types[record["type"]]),
                    "status": href("statuses", dest.statuses[record["status"]]),
                    "priority": href("priorities", dest.priorities[record["priority"]])},
     }
-    if historical:  # only with the setting apiv3_write_readonly_attributes on (guide "History")
-        created = str((item or {}).get("created_at") or record["created"] or "")
-        if created:
-            payload["createdAt"] = created if "T" in created else f"{created}T00:00:00Z"
     return payload
 
 
@@ -473,7 +483,7 @@ def apply(client, config, records, by_task, attachments, mapping: Mapping, args,
             mapping.save()
             say(f"checkpoint: stopped after {created} creation(s); run again to resume")
             return EXIT_CHECKPOINT
-        wp = client.post("work_packages", wp_payload(record, dest, by_task.get(record["id"]), args.historical))
+        wp = client.post("work_packages", wp_payload(record, dest, by_task.get(record["id"])))
         dest.work_packages[record["id"]] = wp
         created += 1
         run["created"] = created
@@ -644,8 +654,6 @@ def main(argv=None, *, client: op.Client | None = None, root: Path = ROOT, local
     parser.add_argument("--attachments", type=Path, help="an attachments manifest (homelab-iac-plane-attachments/1)")
     parser.add_argument("--prefix", help="a scratch hierarchy made by openproject-structure.py --prefix")
     parser.add_argument("--limit", type=int, help="stop after N creations (a checkpoint)")
-    parser.add_argument("--historical", action="store_true",
-                        help="send createdAt (only with OpenProject's apiv3_write_readonly_attributes setting on)")
     parser.add_argument("--accept-conflicts", action="store_true", help="write Git's values despite listed conflicts")
     args = parser.parse_args(argv)
     args.root = root
@@ -661,7 +669,7 @@ def main(argv=None, *, client: op.Client | None = None, root: Path = ROOT, local
             if not manifest_path.exists():
                 raise Refused(f"no manifest at {manifest_path}: run plan first")
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-            return verify(client or op.from_environment(), config, manifest, out)
+            return verify(client or op.from_environment(op.MIGRATION_TOKEN_ENV), config, manifest, out)
         commit = commit or head_commit(root)
         records = render_records(root, config, commit)
         export = load_export(args.export)
@@ -682,8 +690,8 @@ def main(argv=None, *, client: op.Client | None = None, root: Path = ROOT, local
                 print(f"UNSUPPORTED {entry['what']} → {entry['fallback']}", file=out)
             for line in conflicts:
                 print(f"CONFLICT   {line}", file=out)
-            if client is not None or os.environ.get(op.TOKEN_ENV):
-                dest = Destination(client or op.from_environment(), config)
+            if client is not None or os.environ.get(op.MIGRATION_TOKEN_ENV):
+                dest = Destination(client or op.from_environment(op.MIGRATION_TOKEN_ENV), config)
                 todo = [r["id"] for r in records if r["id"] not in dest.work_packages]
                 print(f"plan: {len(todo)} to create, {len(records) - len(todo)} already in OpenProject", file=out)
             print(f"plan: manifest {manifest_path.relative_to(root) if manifest_path.is_relative_to(root) else manifest_path}"
@@ -698,7 +706,7 @@ def main(argv=None, *, client: op.Client | None = None, root: Path = ROOT, local
         if not manifest_path.exists():
             raise Refused(f"no manifest at {manifest_path}: run plan first")
         mapping = Mapping(scope / "mapping.json", None if args.prefix else git_copy)
-        return apply(client or op.from_environment(), config, records, by_task, attachments, mapping, args, out)
+        return apply(client or op.from_environment(op.MIGRATION_TOKEN_ENV), config, records, by_task, attachments, mapping, args, out)
     except (op.OpenProjectError, op.NoToken, oc.MappingError, Refused) as error:
         print(f"error: {error}", file=out)
         return 1

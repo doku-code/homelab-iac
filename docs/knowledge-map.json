@@ -5414,7 +5414,7 @@
         "Migrating the task records into OpenProject",
         "What is written, in order",
         "What is not rendered",
-        "History (off by default)",
+        "History: what is not kept",
         "Attachments",
         "Files",
         "Conflicts",

@@ -47,13 +47,13 @@ title, fields and a link to the source, and the description "Content withheld"; 
 A link into a hidden folder (`.local/…`) becomes its plain text. A Plane comment that looks like a credential stops
 the run before it is posted. The harness content scan's findings withhold the body as for Plane.
 
-### History (off by default)
+### History: what is not kept
 
-`--historical` sends each work package's `createdAt` (the Plane item's, else the record's `created`). OpenProject
-accepts it only when the administrator has turned on the setting **"Write read-only attributes"**
-(`apiv3_write_readonly_attributes`, Administration → API); without it the create fails with a validation error.
-Comments keep the migration's time; their original time is in their text. Leave the option off unless the operator
-wants original creation dates on the board.
+The migration runs as the non-administrator service account `dokulab-migration` (role DokuLab Migration), so it
+cannot set a work package's creation time: OpenProject 18.0.1 lets only an administrator write `createdAt`, and only
+with the setting "Write access to read-only attributes" on. Every work package is created "now" by
+`dokulab-migration`; its description ends with a footer naming the task record's `created` date and the Plane
+item's creation time. Comments keep the migration's time too; their original time is in their text.
 
 ### Attachments
 
@@ -89,7 +89,11 @@ create it by hand.
 
 ## Commands
 
-Everything runs on the workstation with the `/openproject` secrets (the structure guide's checklist creates them).
+Everything runs on the workstation as the service account `dokulab-migration` (role DokuLab Migration, not an
+administrator), with its token `OPENPROJECT_MIGRATION_TOKEN` from the secret store at `/openproject-migration`
+(structure guide, live checklist step 8). The tool refuses an administrator's token; the administrator token at
+`/openproject` serves only `openproject-structure`. Every work package, relation, note and attachment is therefore
+authored by `dokulab-migration`. The URL must be https.
 `OPENPROJECT_EXPORT` defaults to the newest `.local/plane-export/plane-export-*.json`.
 
 ```sh
@@ -157,4 +161,3 @@ owns ending the freeze.
 - The rendering of the descriptions in OpenProject's Markdown (CommonMark with GitHub tables and task lists, as the
   documentation says) and the description size limit.
 - Rate limiting under ~400 requests for a full run.
-- `--historical` with the setting on.
