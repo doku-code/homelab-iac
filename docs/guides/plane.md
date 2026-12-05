@@ -6,11 +6,11 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-04
-updated: 2026-12-04
+updated: 2026-12-05
 tags: [guide, plane, k3s, argocd]
-topics: [plane, project-management, program-sync, orchestration, reconciliation, worker-broker, promotion, windmill, postgresql, minio, rabbitmq, valkey, backup, authentik]
-source_paths: [services/plane, services/plane/projects.yaml, services/plane/broker, scripts/plane-sync.py, scripts/plane_api.py, scripts/plane_projects.py, scripts/plane_broker.py, scripts/plane-board.py, scripts/plane-task.py, scripts/agent-worker.sh, windmill/f/plane, tests/plane-sync.py, tests/plane-orchestration.py, tests/plane-broker.py, services/plane/access.yaml, services/plane/redirects.yaml, services/plane/patches/signup.yaml, services/argocd/apps/plane.yaml, ansible/vars/postgresql-apps.yml, ansible/vars/dns.yml, tests/plane.py]
-related: [TASK-055, TASK-056, ADR-005, ADR-011, ADR-012, ADR-015, ADR-017, ADR-021, ADR-022, GUIDE-engineering-orchestration, GUIDE-agent-worker-rules, ARCH-dokulab-program]
+topics: [plane, project-management, program-sync, orchestration, reconciliation, worker-broker, promotion, windmill, postgresql, minio, rabbitmq, valkey, backup, authentik, garage, s3, object-storage]
+source_paths: [services/plane, services/plane/object-store.yaml, scripts/plane-objects.py, tests/plane-objects.py, services/plane/projects.yaml, services/plane/broker, scripts/plane-sync.py, scripts/plane_api.py, scripts/plane_projects.py, scripts/plane_broker.py, scripts/plane-board.py, scripts/plane-task.py, scripts/agent-worker.sh, windmill/f/plane, tests/plane-sync.py, tests/plane-orchestration.py, tests/plane-broker.py, services/plane/access.yaml, services/plane/redirects.yaml, services/plane/patches/signup.yaml, services/argocd/apps/plane.yaml, ansible/vars/postgresql-apps.yml, ansible/vars/dns.yml, tests/plane.py]
+related: [TASK-055, TASK-056, TASK-071, REF-plane-external-s3-garage, GUIDE-garage, ADR-005, ADR-011, ADR-012, ADR-015, ADR-017, ADR-021, ADR-022, GUIDE-engineering-orchestration, GUIDE-agent-worker-rules, ARCH-dokulab-program]
 ---
 
 # Plane Community Edition on k3s
@@ -25,7 +25,7 @@ It is not needed to repair anything, so it runs in k3s ([ADR-011](../decisions/A
 |---|---|---|
 | web, space, admin, live, api, worker, beat-worker | Deployments in namespace `plane`, one replica each | none |
 | Database | shared PostgreSQL ([ADR-015](../decisions/ADR-015-postgresql-runs-on-three-patroni-vms-outside-k3s.md)), database and role `plane`, `sslmode=require` | everything Plane knows: back up |
-| Uploads and attachments | bundled MinIO, StatefulSet, 10 GiB on `nvme-shared` ([ADR-012](../decisions/ADR-012-external-nvme-storage-truenas-backups.md)), bucket `uploads` | files: back up |
+| Uploads and attachments | bundled MinIO, StatefulSet, 10 GiB on `nvme-shared` ([ADR-012](../decisions/ADR-012-external-nvme-storage-truenas-backups.md)), bucket `uploads`; Garage's bucket `plane-uploads` prepared as the switch's other position ([Object storage](#object-storage)) | files: back up |
 | Cache and sessions | bundled Valkey, 256 MiB on `local-path` | transient |
 | Job queue (Celery broker; Plane has no Redis broker) | bundled RabbitMQ, 512 MiB on `local-path` | transient |
 
@@ -148,7 +148,10 @@ Nothing is backed up automatically yet (database backups are M012). What to keep
   ```
 
   Restore is the same command with source and target swapped (`copy /out/… plane:uploads`). The volume itself stays on `storage-01` under
-  `/srv/k3s/plane/` (the `nvme-shared` class retains it when the claim is deleted).
+  `/srv/k3s/plane/` (the `nvme-shared` class retains it when the claim is deleted). Once Plane is on Garage
+  ([Object storage](#object-storage)) the bucket to keep is `plane-uploads` on `https://s3.doku-lab.net`, region
+  `garage`, with Plane's own key (`PLANE_UPLOADS_ACCESS_KEY_ID`, `PLANE_UPLOADS_SECRET_ACCESS_KEY` at `/plane`); the
+  same rclone command with those settings and `PROVIDER=Other`, `RCLONE_CONFIG_PLANE_REGION=garage`.
 - **The keys** `SECRET_KEY` and `LIVE_SERVER_SECRET_KEY` (`PLANE_SECRET_KEY`, `PLANE_LIVE_SERVER_SECRET_KEY` at
   `/plane`, part of the store's own backup). `SECRET_KEY` encrypts settings stored in the database (SMTP password,
   OAuth secrets): never rotate it, and restore a dump only together with the key it was taken with.
@@ -157,6 +160,114 @@ Nothing is backed up automatically yet (database backups are M012). What to keep
 Restore test, 2026-12-04 (TASK-055): the bucket held no object yet (Plane has no attachment); the copy out and back
 into a throw-away server of the same image ran and compared empty. The database restore test is open: it needs a
 dump taken on a database host or an allowed client (above).
+
+## Object storage
+
+**Durability, before and after the switch.** Today the attachments are one copy on the bundled MinIO's volume, NVMe
+on `storage-01` outside k3s (ADR-012), with no scheduled backup (only the manual rclone copy above). On Garage they
+would be one copy on Garage's single node, whose data is the **single USB disk** of the NAS's `backup-pool`:
+not highly available, not a backup, and Garage's data has no backup yet (TASK-070). **The switch alone would leave
+Plane's attachments with one copy on one disk.** Before the switch, one of these must exist and the operator must
+have chosen it:
+
+- the bundled MinIO kept as the second copy, refreshed by a scheduled
+  `make plane-objects-copy PLANE_OBJECTS_DIRECTION=to-minio` (Garage → MinIO, Garage only read) and its verify; the
+  schedule (a timer on the workstation with the port-forward and `/plane`) does not exist yet; or
+- a backup of the bucket `plane-uploads` that does not live on the `backup-pool` disk (TASK-070), restore tested.
+
+### How the store is selected
+
+[`services/plane/object-store.yaml`](../../services/plane/object-store.yaml) names both stores and selects one with
+`store` (committed: `minio`). `make plane-secrets` writes `plane-doc-store`, which api, worker, beat-worker and the
+migrator read, for that store, and always `plane-minio`, which only the bundled MinIO and its bucket Job read
+(`patches/minio.yaml`, `patches/bucket-job.yaml`): the bundled store keeps its root account and keeps running on
+either position. `minio.local_setup` stays `true`, so its StatefulSet, volume, Service, route and bucket Job stay
+defined. Compatibility (what Plane 1.5.1 and the chart read, what Garage supports):
+[REF-plane-external-s3-garage](../reference/external/plane-1-5-1-external-s3-and-garage-s3-api.md).
+
+| | `store: minio` (as before) | `store: garage` |
+|---|---|---|
+| `plane-doc-store` | `USE_MINIO=1`, endpoint `http://plane-minio:9000`, bucket `uploads`, MinIO's root account | `USE_MINIO=0`, endpoint `https://s3.doku-lab.net`, `AWS_REGION=garage`, bucket `plane-uploads`, Plane's own key `plane-uploads` |
+| What the browser reaches | `https://plane.doku-lab.net/uploads/…` (presigned, the chart's route to MinIO) | `https://s3.doku-lab.net/plane-uploads/…` (presigned, the edge pair, LAN only) and the bucket's CORS rule |
+| Bundled MinIO | serves Plane | runs, unused by Plane, holds the objects as they were at the switch |
+
+The Garage key is owner of `plane-uploads` only, because only an owner may put the CORS rule
+(`make plane-objects-cors`); it has no grant on another bucket and is not the admin token.
+
+### Migration tool
+
+`scripts/plane-objects.py` (Make targets `plane-objects-*`, comments in the Makefile): `plan` lists both buckets
+(counts, sizes) and writes nothing; `copy` copies what is missing or different with its stored headers
+(Content-Type, Content-Disposition, user metadata), skipping objects already identical by size and SHA-256, so an
+interrupted copy is resumed by running it again; `verify` reads every object on both sides and compares size,
+SHA-256 and Content-Type (never ETags: multipart ETags differ between implementations), exit 1 on any difference.
+The source is only read (the client refuses anything but GET and HEAD); nothing is deleted on either side. Reports
+go to `.local/plane-objects/` (mode 0600; keys, sizes and checksums, no credential). Direction `to-garage` (default)
+or `to-minio` (`PLANE_OBJECTS_DIRECTION`). Objects over 1 GiB are not copied (Plane's limit is 20 MiB).
+
+### Live steps (the lead, in this order)
+
+Every command runs at the workstation. MinIO is reached through
+`kubectl --context doku-lab -n plane port-forward svc/plane-minio 9000` in another shell (steps 5 to 12).
+
+1. **MinIO's own Secret, before the merge.** Argo CD syncs `main` at once, and the patched MinIO and bucket Job need
+   `plane-minio`: from the candidate commit run
+   `scripts/secrets.py run /plane /postgresql -- make plane-secrets PLANE_SECRETS_APPROVED=yes`. Expected:
+   `secrets plane-app-keys plane-app-env plane-live-env plane-minio plane-doc-store plane-rabbitmq applied; Plane's
+   object store: minio (http://plane-minio:9000, bucket uploads)`. Then merge. Argo CD restarts the MinIO pod once with
+   the same root account (a short pause of uploads) and runs the bucket Job again; check
+   `kubectl --context doku-lab -n plane get pods` (all Running, the Job Completed) and open an attachment in Plane.
+2. **Bucket and key**: `scripts/secrets.py run /garage -- make garage-buckets-plan` prints, besides the existing
+   lines, `key plane-uploads: would create; its secret goes to /plane as PLANE_UPLOADS_ACCESS_KEY_ID and
+   PLANE_UPLOADS_SECRET_ACCESS_KEY`, `bucket plane-uploads: would create` and `grant plane-uploads on plane-uploads:
+   would allow read, write, owner`; then `… make garage-buckets-apply GARAGE_APPLY_APPROVED=yes` ends with
+   `Garage matches services/garage/buckets.yaml`.
+3. **CORS**: `scripts/secrets.py run /plane -- make plane-objects-cors-plan` prints `CORS on plane-uploads: none;
+   would set …`; `… make plane-objects-cors PLANE_OBJECTS_CORS_APPROVED=yes` prints `CORS on plane-uploads: set`.
+   The preflight: `curl -s -o /dev/null -D - -X OPTIONS -H 'Origin: https://plane.doku-lab.net' -H
+   'Access-Control-Request-Method: POST' https://s3.doku-lab.net/plane-uploads/x` shows
+   `access-control-allow-origin: https://plane.doku-lab.net`.
+4. **The second copy** chosen by the operator (above) is in place. Without it, stop: the switch would leave one copy
+   on one disk.
+5. **Plan**: `scripts/secrets.py run /plane -- make plane-objects-plan`: the source's object count and size (record
+   them), the destination empty, `copy would write N missing`.
+6. **Maintenance note**: tell the operator (the only person uploading) not to upload or delete attachments until
+   step 11; the program's automation writes work items and comments, no files [inferred from `scripts/plane_api.py`].
+7. **Copy**: `… make plane-objects-copy PLANE_OBJECTS_APPROVED=yes` prints `minio -> garage: N copied (…), 0 already
+   identical, 0 failed; report .local/plane-objects/copy-to-garage-….json`. A failure exits 1: run it again.
+8. **Verify**: `… make plane-objects-verify` prints `N of N objects identical (…), 0 different; 0 only on the
+   destination`, exit 0.
+9. **Switch**: merge the one-line change `store: minio` → `store: garage` (prepared on the branch
+   `task/task-071-plane-switch`); Git changes nothing live by itself. Then
+   `scripts/secrets.py run /plane /postgresql -- make plane-secrets PLANE_SECRETS_APPROVED=yes` (ends with `Plane's
+   object store: garage (https://s3.doku-lab.net, bucket plane-uploads)`) and
+   `kubectl --context doku-lab -n plane rollout restart deployment plane-api-wl plane-worker-wl plane-beat-worker-wl`,
+   then `rollout status` for each.
+10. **Catch-up**: `make plane-objects-copy PLANE_OBJECTS_APPROVED=yes` again (copies anything uploaded to MinIO between
+    step 7 and the restart; normally `0 copied`).
+11. **Functional check in Plane**: open a work item with an attachment from before the switch and download it (the
+    browser's address is now `https://s3.doku-lab.net/plane-uploads/…?X-Amz-…`); an image in a description renders;
+    upload a new attachment and open it again; `curl -s -o /dev/null -w '%{http_code}\n'
+    https://s3.doku-lab.net/plane-uploads/` prints `403` (no anonymous listing). The api's log has no S3 error:
+    `kubectl --context doku-lab -n plane logs deploy/plane-api-wl --since=15m | grep -i -E 'botocore|ClientError'`.
+12. **Second verify**: `make plane-objects-verify` prints `0 different` and `1 only on the destination` (the new
+    upload, or more). Record steps 2, 3, 5, 7, 8, 11 and 12 in TASK-071.
+
+**Rollback** (any time after step 9): revert the switch commit (`store: minio`), `make plane-secrets` and the restart
+as in step 9; Plane serves from MinIO again. Then bring what Plane wrote to Garage since the switch back:
+`make plane-objects-plan PLANE_OBJECTS_DIRECTION=to-minio`, `… plane-objects-copy PLANE_OBJECTS_DIRECTION=to-minio
+PLANE_OBJECTS_APPROVED=yes`, `… plane-objects-verify PLANE_OBJECTS_DIRECTION=to-minio`. The reverse copy is needed
+whenever anything was uploaded after the switch; without it those attachments are missing on MinIO. Objects deleted in
+Plane after the switch stay on MinIO (unreferenced, harmless). Garage's bucket and key stay.
+
+### Retiring the bundled MinIO (not prepared here)
+
+Only with the operator's explicit word, recorded in TASK-071, and only when all of these hold: Plane has run on Garage
+without S3 errors for an agreed period; a backup of `plane-uploads` outside the `backup-pool` disk exists and a
+restore from it was verified; a final `make plane-objects-verify` shows `0 different`; the MinIO volume is copied
+off (rclone, above) and kept. The retirement is its own change: `minio.local_setup: false`, the two MinIO patches and
+the `plane-minio` Secret removed, the exception entry for Plane's object storage removed from
+`services/data-services-exceptions.yaml`; the retained volume under `/srv/k3s/plane/` deleted by hand, last.
 
 ## Program tasks in Plane
 
