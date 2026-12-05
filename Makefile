@@ -2830,8 +2830,8 @@ openproject-status:
 	@kubectl --context doku-lab -n argocd get application openproject -o jsonpath='{"application openproject: "}{.status.sync.status}{" "}{.status.health.status}{"\n"}'
 	@kubectl --context doku-lab -n openproject get deployments,jobs,pods
 	@kubectl --context doku-lab -n openproject top pods || echo "(no resource metrics: metrics-server unavailable)"
-	@curl -sS -o /dev/null -w 'health check: HTTP %{http_code}\n' $(OPENPROJECT_URL)/health_checks/default
-	@curl -sS -o /dev/null -w '/mcp without a token: HTTP %{http_code}\n' -X POST -H 'Content-Type: application/json' \
+	@curl -sS --max-time 15 -o /dev/null -w 'health check: HTTP %{http_code}\n' $(OPENPROJECT_URL)/health_checks/default
+	@curl -sS --max-time 15 -o /dev/null -w '/mcp without a token: HTTP %{http_code}\n' -X POST -H 'Content-Type: application/json' \
 	  --data '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' $(OPENPROJECT_URL)/mcp
 
 # ─────────────────────────────────────────────

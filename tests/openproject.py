@@ -280,6 +280,7 @@ def make_targets():
     status = recipe("openproject-status")
     assert "secret" not in status.lower() and " delete " not in status and " apply " not in status, "read-only"
     assert "/health_checks/default" in status and "/mcp" in status
+    assert status.count("curl ") == status.count("curl -sS --max-time 15 ") == 2, "a status never hangs on an unanswered request"
     assert "tests/openproject.py" in recipe("openproject-check")
     order = re.search(r"Order of a first installation.*?: (.*?)\.\n# ─", (ROOT / "Makefile").read_text(), re.S).group(1)
     named = re.findall(r"[a-z]+(?:-[a-z]+)+", order)
