@@ -31,6 +31,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+from pathlib import Path
 
 ENDPOINT_RE = re.compile(r"^https://192\.168\.0\.(10|11):8006/?\Z")
 NODE_ADDRESSES = {"pve-management": "192.168.0.10", "pve-core": "192.168.0.11", "pve-infra": "192.168.0.12",
@@ -43,6 +44,44 @@ STORAGE_RE = re.compile(r"^[a-z][a-z0-9-]{1,31}\Z")
 SAFE_VOLID_RE = re.compile(r"^[A-Za-z][\w.-]*:(iso|vztmpl|import|snippets)/[A-Za-z0-9._-]+\Z")
 SAFE_PATH_RE = re.compile(r"^/[A-Za-z0-9._/-]+\Z")
 EXIT_OK, EXIT_ERROR, EXIT_GUARD = 0, 1, 2
+DEFINITION = Path(__file__).resolve().parents[1] / "terraform/stacks/pve-media-storage/media-storage.json"
+
+
+def definition_drift(api, desired, node_storages):
+    """Read-only reconciliation of the storage definition (Datastore.Audit is enough): what every node reports
+    (GET /nodes/{node}/storage: type, content, shared, active) and, where the index shows them, the configured server,
+    export, options and nodes (GET /storage). Returns {"<where>": "<difference>"}; empty when the cluster matches."""
+    drift, sid = {}, desired["id"]
+    for node, storages in sorted(node_storages.items()):
+        entry = next((s for s in storages if s.get("storage") == sid), None)
+        if node not in desired["nodes"]:
+            if entry is not None:
+                drift[node] = "lists the storage although the definition does not name this node"
+            continue
+        if entry is None:
+            drift[node] = "storage missing"
+            continue
+        content = set((entry.get("content") or "").split(",")) - {""}
+        if entry.get("type") not in (None, desired["type"]):
+            drift[node] = f"type {entry.get('type')}"
+        elif content != set(desired["content"]):
+            drift[node] = f"content {','.join(sorted(content))}, wanted {','.join(sorted(desired['content']))}"
+        elif not entry.get("shared"):
+            drift[node] = "not shared"
+    try:
+        index = next((s for s in api.get("/storage") if s.get("storage") == sid), None)
+    except urllib.error.HTTPError as error:
+        index = None
+        drift["configuration"] = f"not readable (HTTP {error.code})"
+    if index is not None:
+        for key in ("server", "export", "options", "path"):
+            if key in index and index[key] != desired[key]:
+                drift[key] = f"{index[key]}, wanted {desired[key]}"
+        if "nodes" in index and set(str(index["nodes"]).split(",")) != set(desired["nodes"]):
+            drift["nodes"] = f"{index['nodes']}, wanted {','.join(sorted(desired['nodes']))}"
+        if "disable" in index and str(index["disable"]) in ("1", "true"):
+            drift["disable"] = "the storage is disabled"
+    return drift
 
 
 class Failure(Exception):
@@ -115,16 +154,17 @@ def media_on(storages, storage_id):
     return next((s for s in storages if s.get("storage") == storage_id), None)
 
 
-def audit(api, storage_id="media", checksum=False, run=ssh_runner):
+def audit(api, storage_id="media", checksum=False, run=ssh_runner, desired=None):
     nodes = sorted(n["node"] for n in api.get("/nodes") if n.get("status") == "online")
     offline = sorted(n["node"] for n in api.get("/nodes") if n.get("status") != "online")
     report = {"storage": storage_id, "nodes": nodes, "offline_nodes": offline, "media": {}, "local": [],
               "media_files": [], "notes": []}
 
     # The shared storage, seen from each node: registered, active, shared.
-    media_files, media_reader = {}, None
+    media_files, media_reader, node_storages = {}, None, {}
     for node in nodes:
         storages = api.get(f"/nodes/{node}/storage")
+        node_storages[node] = storages
         state = media_on(storages, storage_id)
         report["media"][node] = ("absent" if state is None else
                                  "active" if state.get("active") and state.get("shared") else
@@ -200,6 +240,11 @@ def audit(api, storage_id="media", checksum=False, run=ssh_runner):
         report["media_files"].append({"volid": entry["volid"], "size": entry.get("size"),
                                       "referenced_by": refs.get(entry["volid"], [])})
 
+    if desired is not None:
+        report["definition_drift"] = definition_drift(api, desired, node_storages)
+        if report["definition_drift"]:
+            report["notes"].append("the storage definition differs from media-storage.json: reconcile (guide, Changing the definition)")
+
     report["summary"] = {
         "copy": sum(1 for i in report["local"] if i["status"] == "copy"),
         "duplicate": sum(1 for i in report["local"] if i["status"] == "duplicate"),
@@ -239,6 +284,9 @@ def human(size):
 
 def render(report):
     lines = [f"Shared storage {report['storage']}: " + ", ".join(f"{n} {s}" for n, s in sorted(report["media"].items()))]
+    if "definition_drift" in report:
+        drift = report["definition_drift"]
+        lines.append("Definition (media-storage.json): " + ("matches" if not drift else "; ".join(f"{k}: {v}" for k, v in sorted(drift.items()))))
     if report["offline_nodes"]:
         lines.append("Offline (not audited): " + ", ".join(report["offline_nodes"]))
     lines.append("")
@@ -287,7 +335,8 @@ def main(argv=None, api=None, run=ssh_runner, out=sys.stdout):
             if not token:
                 raise Failure(EXIT_GUARD, "PROXMOX_VE_API_TOKEN missing: run through the secret store (make media-audit)")
             api = Proxmox(args.endpoint, token, args.cafile)
-        report = audit(api, args.storage, args.checksum, run)
+        desired = json.loads(DEFINITION.read_text()) if args.storage == "media" else None
+        report = audit(api, args.storage, args.checksum, run, desired)
     except Failure as failure:
         print(str(failure), file=sys.stderr)
         return failure.code

@@ -56,6 +56,7 @@
         "terraform/stacks/postgresql/**",
         "terraform/stacks/pve-management-control/**",
         "terraform/stacks/pve-media/**",
+        "terraform/stacks/pve-media-storage/**",
         "terraform/modules/media-datastore/**",
         "terraform/stacks/storage/**",
         "terraform/stacks/vaultwarden/**"
@@ -86,6 +87,7 @@
         "terraform/stacks/postgresql/**",
         "terraform/stacks/pve-management-control/**",
         "terraform/stacks/pve-media/**",
+        "terraform/stacks/pve-media-storage/**",
         "terraform/modules/media-datastore/**",
         "terraform/stacks/storage/**",
         "terraform/stacks/vaultwarden/**"

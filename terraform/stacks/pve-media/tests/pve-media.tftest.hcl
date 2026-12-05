@@ -1,13 +1,13 @@
-# Mocked runs only: no credentials, no network to Proxmox. They prove the storage contract (server, export, content,
-# all five nodes), one download per image on one node with its checksum, and the refusal to download when `media`
-# is not active and shared on the download node (no fallback to node-local storage).
+# Mocked runs only: no credentials, no network to Proxmox. They prove one download per image on one node with its
+# checksum, never overwritten nor destroyed, and the refusal to download when `media` is not active and shared on the
+# download node (no fallback to node-local storage). The storage definition is tested in pve-media-storage.
 mock_provider "proxmox" {}
 
 variables {
   proxmox_endpoint = "https://pve-management.invalid:8006/"
   # What a healthy download node reports (a mocked provider cannot fill the data source's list). The module's own
   # tests cover the decision itself (terraform/modules/media-datastore/tests).
-  media_observed = [{ id = "media", active = true, shared = true, content_types = ["iso", "vztmpl", "import", "snippets"] }]
+  media_observed = [{ id = "media", active = true, shared = true, content_types = ["iso", "vztmpl", "import"] }]
   images = {
     debian-13-genericcloud-20261116-2664 = {
       content_type       = "import"
@@ -21,22 +21,6 @@ variables {
       checksum           = "4c0c27ca6ceab5ef0b84db57825a00f26157ef1854bafe97297813e1cbe8ecb8cc9c453cab6b3b0efe1ba193a50c47ece1e41d950e411b8730b835b71e9e754b"
       checksum_algorithm = "sha512"
     }
-  }
-}
-
-run "storage_contract" {
-  command = plan
-  assert {
-    condition = (
-      proxmox_storage_nfs.media.id == "media" &&
-      proxmox_storage_nfs.media.server == "192.168.0.13" &&
-      proxmox_storage_nfs.media.export == "/mnt/backup-pool/media" &&
-      proxmox_storage_nfs.media.options == "vers=4.2" &&
-      proxmox_storage_nfs.media.content == toset(["iso", "vztmpl", "import", "snippets"]) &&
-      proxmox_storage_nfs.media.nodes == toset(["pve-management", "pve-core", "pve-infra", "pve-lab", "pve-compute"]) &&
-      proxmox_storage_nfs.media.disable != true
-    )
-    error_message = "media is 192.168.0.13:/mnt/backup-pool/media over NFS 4.2 with iso, vztmpl, import and snippets on all five nodes."
   }
 }
 
@@ -61,41 +45,9 @@ run "one_download_per_image_into_media" {
 run "refuses_to_download_when_media_is_not_usable" {
   command = plan
   variables {
-    media_observed = [{ id = "media", active = false, shared = true, content_types = ["iso", "vztmpl", "import", "snippets"] }]
+    media_observed = [{ id = "media", active = false, shared = true, content_types = ["iso", "vztmpl", "import"] }]
   }
   expect_failures = [proxmox_download_file.image]
-}
-
-run "rejects_guest_disks_and_backups" {
-  command = plan
-  variables {
-    content = ["iso", "import", "images"]
-  }
-  expect_failures = [var.content]
-}
-
-run "rejects_a_subset_of_nodes" {
-  command = plan
-  variables {
-    nodes = ["pve-management", "pve-core"]
-  }
-  expect_failures = [var.nodes]
-}
-
-run "rejects_another_export" {
-  command = plan
-  variables {
-    nfs = { server = "192.168.0.13", export = "/mnt/tank/plex_media", options = "vers=4.2" }
-  }
-  expect_failures = [var.nfs]
-}
-
-run "rejects_a_soft_mount" {
-  command = plan
-  variables {
-    nfs = { server = "192.168.0.13", export = "/mnt/backup-pool/media", options = "vers=4.2,soft" }
-  }
-  expect_failures = [var.nfs]
 }
 
 run "rejects_a_node_local_storage_name" {
@@ -153,4 +105,21 @@ run "rejects_the_home_assistant_image_name" {
     }
   }
   expect_failures = [var.images]
+}
+
+run "downloads_are_protected_from_destroy" {
+  command = plan
+  assert {
+    condition     = length(regexall("prevent_destroy\\s*=\\s*true", file("${path.module}/main.tf"))) == 1
+    error_message = "Every download carries prevent_destroy: dropping a key never deletes a file."
+  }
+}
+
+run "live_path_without_an_answer_refuses" {
+  command = plan
+  variables {
+    # null: the module asks Proxmox (the mock answers with no list): coalesce(one(...datastores), []) is empty.
+    media_observed = null
+  }
+  expect_failures = [proxmox_download_file.image]
 }

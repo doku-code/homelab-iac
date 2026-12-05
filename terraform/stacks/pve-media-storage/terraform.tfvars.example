@@ -1,0 +1,2 @@
+# Copy to terraform.tfvars (git-ignored). The definition itself is media-storage.json, in Git.
+proxmox_endpoint = "https://192.168.0.10:8006/"

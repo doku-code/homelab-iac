@@ -6,7 +6,7 @@ variables {
   content_types = ["import"]
   observed = [
     { id = "local", active = true, shared = false, content_types = ["iso", "vztmpl", "import"] },
-    { id = "media", active = true, shared = true, content_types = ["iso", "vztmpl", "import", "snippets"] },
+    { id = "media", active = true, shared = true, content_types = ["iso", "vztmpl", "import"] },
   ]
 }
 
@@ -80,4 +80,17 @@ run "rejects_a_node_local_datastore" {
     datastore_id = "local"
   }
   expect_failures = [var.datastore_id]
+}
+
+# The live path (observed left null): the data source is read; a mocked provider answers with no list, which is the
+# answer of a token that may see no storage. Not usable, never a fallback.
+run "live_path_with_no_answer_is_not_usable" {
+  command = plan
+  variables {
+    observed = null
+  }
+  assert {
+    condition     = !output.available && strcontains(output.message, "Datastore.Audit on /storage/media")
+    error_message = "No answer from the node: not usable, and the message names the missing privilege."
+  }
 }

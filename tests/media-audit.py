@@ -30,10 +30,15 @@ class FakeApi:
 
     def __init__(self, media_active=True):
         self.calls = []
-        media = {"storage": "media", "type": "nfs", "content": "import,iso,snippets,vztmpl", "active": 1 if media_active else 0, "shared": 1}
+        media = {"storage": "media", "type": "nfs", "content": "import,iso,vztmpl", "active": 1 if media_active else 0, "shared": 1}
         local = {"storage": "local", "type": "dir", "content": "backup,import,iso,vztmpl,snippets", "active": 1, "shared": 0}
         lvm = {"storage": "local-lvm", "type": "lvmthin", "content": "images,rootdir", "active": 1, "shared": 0}
         self.storages = {n: [local, lvm, media] for n in ("pve-management", "pve-core", "pve-lab")}
+        self.media_entry = media
+        # GET /storage as PVE answers it (each section of storage.cfg); Datastore.Audit lists it.
+        self.index = [{"storage": "local", "type": "dir"}, {"storage": "media", "type": "nfs", "server": "192.168.0.13",
+                       "export": "/mnt/backup-pool/media", "path": "/mnt/pve/media", "options": "vers=4.2,hard,timeo=600,retrans=2",
+                       "content": "import,iso,vztmpl", "nodes": "pve-compute,pve-core,pve-infra,pve-lab,pve-management"}]
         self.content = {
             ("pve-management", "local"): [
                 {"volid": f"local:iso/{UBUNTU}", "content": "iso", "size": 6 * GIB},
@@ -76,6 +81,8 @@ class FakeApi:
         self.calls.append((path, params))
         if path == "/nodes":
             return [{"node": n, "status": "online"} for n in sorted(self.storages)] + [{"node": "pve-infra", "status": "offline"}]
+        if path == "/storage":
+            return self.index
         if path == "/cluster/resources":
             assert params == {"type": "vm"}
             return self.guests
@@ -246,6 +253,29 @@ def test_an_unreadable_guest_does_not_stop_the_audit():
                                     "local:iso/virtio-win.iso", "local:snippets/user-data.yml"]}
     report = ma.audit(api, checksum=True, run=FakeSsh(sums))
     assert report["summary"]["removable_after_approval"] == [], "with a guest unread, nothing is offered for removal"
+
+
+DESIRED = json.loads((ROOT / "terraform/stacks/pve-media-storage/media-storage.json").read_text())
+
+
+def test_definition_drift_read_only():
+    api = FakeApi()
+    report = ma.audit(api, desired=DESIRED)
+    assert report["definition_drift"] == {}, report["definition_drift"]
+    # Content, options and a missing node are each reported; nothing is written (FakeApi has only get).
+    api.media_entry["content"] = "import,iso,snippets,vztmpl"
+    api.index[1]["options"] = "vers=4.2,soft"
+    api.storages["pve-lab"] = [s for s in api.storages["pve-lab"] if s["storage"] != "media"]
+    drift = ma.audit(api, desired=DESIRED)["definition_drift"]
+    assert drift["options"] == "vers=4.2,soft, wanted vers=4.2,hard,timeo=600,retrans=2", drift
+    assert drift["pve-lab"] == "storage missing" and drift["pve-core"].startswith("content import,iso,snippets,vztmpl"), drift
+    # An index without configuration fields (the documented minimum) only yields the per-node comparison.
+    api = FakeApi()
+    api.index = [{"storage": "media"}]
+    assert ma.audit(api, desired=DESIRED)["definition_drift"] == {}
+    # main() always compares the definition for media.
+    out = io.StringIO()
+    assert ma.main([], api=FakeApi(), out=out) == ma.EXIT_OK and "Definition (media-storage.json): matches" in out.getvalue()
 
 
 def main():

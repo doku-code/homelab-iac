@@ -1,39 +1,31 @@
-# Shared installation media (TASK-067): the cluster-wide NFS storage `media` on the NAS's backup-pool/media
-# dataset, and the one copy of every installation image, cloud image and container template the roots install from.
+# Shared installation media (TASK-067): the one copy of every cloud image, container template and ISO the roots
+# install from, on the cluster-wide NFS storage `media` (TrueNAS backup-pool/media).
 #
-# Ownership: this root owns the storage definition and every file it downloads into it. Consumers never own a file
-# on `media`: they reference it by volume ID (`media:import/<file>`, `media:vztmpl/<file>`, `media:iso/<file>`), so a
-# file has exactly one owner and one download, whatever the number of nodes or roots that install from it.
+# The storage definition is not here: root registers it once (`pvesm add`) and terraform/stacks/pve-media-storage
+# reconciles it. This root owns only the downloaded files. Consumers never own a file on `media`: they reference it by
+# volume ID (`media:import/<file>`, `media:vztmpl/<file>`, `media:iso/<file>`), so a file has exactly one owner and
+# one download, whatever the number of nodes or roots that install from it.
 #
-# No fallback: nothing here or in a consumer substitutes `local` when `media` is missing; the downloads refuse to
-# run unless the storage is active and shared on the download node.
+# Steady-state token on the downloads: Datastore.Audit and Datastore.AllocateTemplate on /storage/media and
+# Sys.AccessNetwork on /nodes/<download node>. Deleting a file needs Datastore.Allocate, which that token does not
+# hold: a dropped key fails with 403 instead of deleting. Three guards before that: prevent_destroy below, the plan
+# policy (scripts/tofu-plan-policy.py --forbid-delete proxmox_download_file) in `make pve-media-plan` and
+# `make pve-media-apply`, and the retirement procedure (`tofu state rm` plus retired-images.yaml).
+#
+# No fallback: nothing here or in a consumer substitutes `local` when `media` is missing; the downloads refuse to run
+# unless the storage is active and shared on the download node.
 provider "proxmox" {
   endpoint = var.proxmox_endpoint
   insecure = false
 }
 
-resource "proxmox_storage_nfs" "media" {
-  id      = var.media_datastore
-  server  = var.nfs.server
-  export  = var.nfs.export
-  options = var.nfs.options
-  content = var.content
-  nodes   = var.nodes
-
-  lifecycle {
-    # Removing the definition would strand every guest whose CD-ROM or template points at it; never by accident.
-    prevent_destroy = true
-  }
-}
-
-# Is the storage usable on the download node? Read after the definition exists (on the first apply, at apply time).
+# Is the storage usable on the download node? (Registered beforehand by root: no first-apply race.)
 module "media_on_download_node" {
   source        = "../../modules/media-datastore"
   node_name     = var.download_node
-  datastore_id  = proxmox_storage_nfs.media.id
+  datastore_id  = var.media_datastore
   content_types = length(var.images) > 0 ? toset([for i in values(var.images) : i.content_type]) : toset(["import"])
   observed      = var.media_observed
-  depends_on    = [proxmox_storage_nfs.media]
 }
 
 # One download per image, on one node, into the shared storage. Proxmox verifies the checksum before the file
@@ -57,6 +49,8 @@ resource "proxmox_download_file" "image" {
   upload_timeout      = 3600
 
   lifecycle {
+    # A file on media is retired explicitly (`tofu state rm`, retired-images.yaml), never as a side effect of a plan.
+    prevent_destroy = true
     precondition {
       condition     = module.media_on_download_node.available
       error_message = module.media_on_download_node.message

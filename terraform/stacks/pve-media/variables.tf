@@ -8,58 +8,12 @@ variable "proxmox_endpoint" {
 }
 
 variable "media_datastore" {
-  description = "Cluster-wide storage ID of the installation media (the name every consumer's media_datastore defaults to)."
+  description = "Storage ID of the installation media, registered by root and reconciled by terraform/stacks/pve-media-storage."
   type        = string
   default     = "media"
   validation {
     condition     = can(regex("^[a-z][a-z0-9-]{1,31}$", var.media_datastore)) && !contains(["local", "local-lvm", "lab-vms"], var.media_datastore)
     error_message = "A new storage ID (lower case, digits, dashes), never one of the node-local storages local, local-lvm or lab-vms."
-  }
-}
-
-variable "nfs" {
-  description = "The TrueNAS export of backup-pool/media (services/truenas/storage.yaml) and the client mount options."
-  type = object({
-    server  = string
-    export  = string
-    options = string
-  })
-  default = {
-    server  = "192.168.0.13"
-    export  = "/mnt/backup-pool/media"
-    options = "vers=4.2"
-  }
-  validation {
-    condition     = var.nfs.server == "192.168.0.13" && var.nfs.export == "/mnt/backup-pool/media"
-    error_message = "The media storage is the NAS's backup-pool/media export: 192.168.0.13:/mnt/backup-pool/media (services/truenas/storage.yaml)."
-  }
-  validation {
-    # Hard mounts only (the NFS default): a soft mount can return a short read and hand a truncated image to an
-    # installation; a hung read during a NAS outage is the documented, recoverable behaviour.
-    condition     = can(regex("^vers=4\\.[12]$|^vers=3$", var.nfs.options))
-    error_message = "Options: vers=4.2, vers=4.1 or vers=3 only; no soft mount."
-  }
-}
-
-variable "nodes" {
-  description = "Every doku-lab node: the storage is available cluster-wide."
-  type        = set(string)
-  default     = ["pve-management", "pve-core", "pve-infra", "pve-lab", "pve-compute"]
-  validation {
-    condition     = var.nodes == toset(["pve-management", "pve-core", "pve-infra", "pve-lab", "pve-compute"])
-    error_message = "media is shared by all five nodes: pve-management, pve-core, pve-infra, pve-lab, pve-compute."
-  }
-}
-
-variable "content" {
-  description = "Content types of the storage on Proxmox VE 9.2: ISO images, container templates, disk images for import, snippets."
-  type        = set(string)
-  default     = ["iso", "vztmpl", "import", "snippets"]
-  validation {
-    # images and rootdir would put guest disks on a single USB disk (disks stay on NVMe, ADR-012); backup belongs
-    # to Proxmox Backup Server (TASK-066).
-    condition     = length(var.content) > 0 && length(setsubtract(var.content, ["iso", "vztmpl", "import", "snippets"])) == 0
-    error_message = "Only iso, vztmpl, import and snippets: no guest disks (images, rootdir) and no backups on the media storage."
   }
 }
 

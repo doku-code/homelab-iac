@@ -7,11 +7,11 @@ status: current
 importance: 3
 technology: bpg/proxmox OpenTofu provider, Proxmox VE storage API
 version: bpg/proxmox 0.112.0 (the version pinned by every root); Proxmox VE 9.2; OpenTofu 1.13.9
-source: provider schema (`tofu providers schema -json` of 0.112.0), mocked tofu test runs in terraform/stacks/pve-media (2026-12-04); Proxmox privileges from the PVE API's permission rules as known to the author, not yet checked against the cluster
+source: provider schema (`tofu providers schema -json` of 0.112.0), mocked tofu test runs in terraform/stacks/pve-media and pve-media-storage (2026-12-05); Proxmox privileges read from the permission checks in the PVE API viewer's apidoc.js (pve.proxmox.com, Last-Modified 2026-11-25), not yet observed on the cluster
 source_authority: official
-verified: 2026-12-04
+verified: 2026-12-05
 created: 2026-12-04
-updated: 2026-12-04
+updated: 2026-12-05
 tags: [reference, external, proxmox, opentofu, storage]
 related_tasks: [TASK-067]
 related_milestones: [M023]
@@ -60,7 +60,7 @@ waits for the task (`upload_timeout`, default 600 s).
 
 ## Usage example
 
-`terraform/stacks/pve-media/main.tf` (storage, downloads) and `terraform/modules/media-datastore/main.tf` (usability
+`terraform/stacks/pve-media-storage/main.tf` (the definition, imported, never applied), `terraform/stacks/pve-media/main.tf` (downloads) and `terraform/modules/media-datastore/main.tf` (usability
 check with a caller precondition).
 
 ## Known limitations
@@ -79,16 +79,33 @@ check with a caller precondition).
   roots already use `local:import` on the installed 9.2. `images` and `rootdir` are deliberately not enabled on
   `media` (guest disks stay on NVMe, ADR-012).
 
-## Proxmox privileges (to verify with `/access/permissions` before the first apply)
+## Proxmox privileges
 
-| Operation | Privilege | Path |
+Status: **read from the API documentation, not observed on the cluster.** Source: the `permissions` entry of each
+call in the PVE API viewer's `apidoc.js` (Last-Modified 2026-11-25, Proxmox VE 9.2).
+
+| Operation (API call) | Privilege | Path |
 |---|---|---|
-| Create the storage definition | `Datastore.Allocate` | `/storage` |
-| Read, update or delete the definition (refresh) | `Datastore.Allocate` | `/storage/media` |
-| List the storage and its content, use a file for a guest (CD-ROM, `import_from`, LXC template) | `Datastore.Audit` (or `Datastore.AllocateSpace`) | `/storage/media` |
-| Download into it (`download-url`) | `Datastore.AllocateTemplate` | `/storage/media` |
-| … and probe the network from the node | `Sys.AccessNetwork` (or `Sys.Modify` on `/`) | `/nodes/<download node>` |
-| Delete a file (not used by any root; a destroy) | `Datastore.Allocate` | `/storage/media` |
+| Create the definition (`POST /storage`; the provider's create) | `Datastore.Allocate` | `/storage` |
+| Update the definition (`PUT /storage/{storage}`) | `Datastore.Allocate` | `/storage` |
+| Read one definition (`GET /storage/{storage}`; the provider's import and refresh) | `Datastore.Allocate` | `/storage/media` |
+| List definitions (`GET /storage`), a node's storages (`GET /nodes/{node}/storage`, read by `proxmox_datastores`), a storage's content | `Datastore.Audit` or `Datastore.AllocateSpace` (entries without it are filtered out, no 403) | `/storage/media` |
+| Download (`POST …/download-url`; `proxmox_download_file`) | `Datastore.AllocateTemplate`, and `Sys.AccessNetwork` on `/nodes/{node}` or `Sys.Audit`+`Sys.Modify` on `/` | `/storage/media` |
+| Delete a file (`DELETE …/content/{volume}`; a destroy of `proxmox_download_file`) | `Datastore.Allocate` (backups: `Datastore.AllocateSpace` with `VM.Backup`) | `/storage/media` |
+
+Recommendation: the steady token gets **`Datastore.Audit` and `Datastore.AllocateTemplate` on `/storage/media`** (a
+custom role) and `Sys.AccessNetwork` on the download node; never `Datastore.Allocate` permanently (it allows deleting
+every file on the storage). Consumers and the audit need `Datastore.Audit` only. Reading the definition through the
+provider needs `Datastore.Allocate` on `/storage/media`: granted temporarily for the import and a reconciliation plan,
+removed right after ([guide](../../guides/proxmox-installation-media.md)). `GET /storage` documents only `storage` in
+its return schema; Proxmox returns the section's configuration too, which the read-only drift check uses when present.
+
+Verify on the cluster (as root):
+
+```
+pvesh get /access/permissions --path /storage/media --userid 'tofu@pve!mgmt'
+pvesh get /access/permissions --path /nodes/pve-management --userid 'tofu@pve!mgmt'
+```
 
 ## Verification
 
@@ -98,5 +115,5 @@ lead's checklist in the [installation media guide](../../guides/proxmox-installa
 ## Sources
 
 - Provider schema printed by `tofu providers schema -json` for `registry.opentofu.org/bpg/proxmox` 0.112.0.
-- Proxmox VE API viewer (`/api2/json` permission rules of `POST /storage`, `GET /storage/{storage}`,
-  `POST /nodes/{node}/storage/{storage}/download-url`).
+- Proxmox VE API viewer, `apidoc.js` (Last-Modified 2026-11-25): permission rules of `GET`/`POST /storage`,
+  `GET`/`PUT /storage/{storage}`, `GET /nodes/{node}/storage`, `GET`/`DELETE …/content`, `POST …/download-url`.

@@ -251,7 +251,7 @@ jobs:
         run: make home-assistant-check
 
       # Offline only: mocked provider, no backend, no Proxmox credentials, no NAS.
-      - name: Validate OpenTofu root terraform/stacks/pve-media, the media-datastore module and the media audit offline
+      - name: Validate OpenTofu roots terraform/stacks/pve-media-storage and terraform/stacks/pve-media, the media-datastore module, the plan policy and the media audit offline
         run: make pve-media-check
 
       - name: Validate monitoring Compose configuration

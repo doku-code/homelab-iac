@@ -1,88 +1,192 @@
 ---
 id: GUIDE-proxmox-installation-media
 title: "Proxmox installation media on the shared storage media"
-summary: The NFS storage media on the NAS holds every ISO, template and import image once; registration, adding images, audit and consolidation, NAS outages, the lead's checklist
+summary: The NFS storage media on the NAS holds every ISO, template and import image once; registration, privileges, adding and retiring images, audit, NAS outages, the lead's checklist
 type: guide
 status: current
 importance: 3
 created: 2026-12-04
-updated: 2026-12-04
+updated: 2026-12-05
 tags: [guide, proxmox, storage, truenas]
-related: [TASK-067, TASK-065, ADR-012, ADR-021, GUIDE-truenas-metrics-alerts-and-apps-as-files, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file]
-source_paths: [terraform/stacks/pve-media, terraform/modules/media-datastore, scripts/media-audit.py, scripts/haos-image.sh, scripts/disposable-vm.py]
+related: [TASK-067, TASK-065, TASK-083, ADR-012, ADR-021, GUIDE-truenas-metrics-alerts-and-apps-as-files, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file]
+source_paths: [terraform/stacks/pve-media-storage, terraform/stacks/pve-media, terraform/modules/media-datastore, scripts/pve-media-storage.py, scripts/tofu-plan-policy.py, scripts/media-audit.py, scripts/haos-image.sh, scripts/disposable-vm.py]
 ---
 
 # Proxmox installation media on the shared storage `media`
 
 Installation media live once, on the NAS, and every node installs from the same file
 ([TASK-067](../../tasks/TASK-067-shared-proxmox-installation-media-on-truenas-nfs-storage-on.md)). The dataset
-`backup-pool/media` (quota 100 GiB, recordsize 1M) and its NFS export to the five hosts are described in
-`services/truenas/storage.yaml` ([TrueNAS guide](truenas-metrics-alerts-and-apps-as-files.md)); the Proxmox side is
-the OpenTofu root `terraform/stacks/pve-media`. Provider details and privileges:
+`backup-pool/media` (quota 100 GiB, recordsize 1M) and its NFS export are described in `services/truenas/storage.yaml`
+([TrueNAS guide](truenas-metrics-alerts-and-apps-as-files.md)). Provider details and API privileges:
 [bpg/proxmox reference](../reference/external/bpg-proxmox-0-112-shared-nfs-storage-and-download-file.md).
+
+## Decisions (operator, 2026-12-05)
+
+- The storage is registered by **one controlled, privileged `pvesm add` as root**, then imported into OpenTofu; the
+  general provisioning token never holds `Datastore.Allocate` on `/storage` permanently.
+- The storage is registered for all five nodes, reproducibly from Git, and reconciled through IaC.
+- Guest disks (VMs and containers) stay on the nodes' NVMe storage: `media` carries no `images` or `rootdir` content.
 
 ## What is where
 
-| Piece | Owner | Content |
+| Piece | Owner | Writes |
 |---|---|---|
-| Dataset `backup-pool/media`, NFS export `/mnt/backup-pool/media` to .10 .11 .12 .14 .16, root kept as root | `services/truenas/storage.yaml` (TASK-065) | the files |
-| Storage `media` (type `nfs`, server `192.168.0.13`, export `/mnt/backup-pool/media`, options `vers=4.2`, content `iso,vztmpl,import,snippets`, nodes: all five) | `terraform/stacks/pve-media`, `proxmox_storage_nfs.media` | the definition in `/etc/pve/storage.cfg` |
-| Cloud images, container templates, ISOs downloaded from a published URL | `terraform/stacks/pve-media`, `proxmox_download_file.image[<key>]`, keys in its private `terraform.tfvars` | one file each, downloaded by `pve-management`, checksum verified by Proxmox |
-| Home Assistant OS image (`.qcow2.xz`: Proxmox cannot unpack xz) | `scripts/haos-image.sh` (`make home-assistant-image`) | `media:import/haos_ova-<version>.qcow2` |
-| Is `media` usable on a node? | `terraform/modules/media-datastore` | `available` and `message` for a caller's precondition |
+| Dataset `backup-pool/media`, NFS export `/mnt/backup-pool/media`, read-write for .10 .11 .12 .14 .16 only, root mapped to root | `services/truenas/storage.yaml` (TASK-065) | the TrueNAS storage targets |
+| Storage definition `media` (`/etc/pve/storage.cfg`) | `terraform/stacks/pve-media-storage/media-storage.json`, reconciled by the root `pve-media-storage` | **root, by hand** (`pvesm add` once, `pvesm set` for a change); OpenTofu only imports and compares |
+| Cloud images, container templates, ISOs from a published URL | `terraform/stacks/pve-media`, `proxmox_download_file.image[<key>]`, keys in its private `terraform.tfvars` | `make pve-media-apply` (steady token) |
+| Retired images | `terraform/stacks/pve-media/retired-images.yaml` | the change that retires one |
+| Home Assistant OS image (`.qcow2.xz`: Proxmox cannot unpack xz) | `scripts/haos-image.sh` (`make home-assistant-image`) | root over SSH, under a lock on the storage |
+| "Is `media` usable on this node?" | `terraform/modules/media-datastore` | nothing (reads the node's storage list) |
+| Plan policy | `scripts/tofu-plan-policy.py` | nothing (refuses plans) |
+| Audit and definition drift | `scripts/media-audit.py` (`make media-audit`) | nothing (GET requests; `--checksum` runs `pvesm path` and `sha256sum` over SSH) |
 
 Rules:
 
 - **One owner per file.** Only `pve-media` (and the HAOS script for its one image) writes to `media`. A consumer
   references a volume ID (`media:import/<file>`, `media:vztmpl/<file>`, `media:iso/<file>`) and never owns the file.
-  Two roots never download the same name: there is no cross-root lock in Proxmox, so ownership is the lock.
+  Proxmox has no cross-root lock for a download: ownership is the lock, and the root's state lock serialises its runs.
 - **Checksum always.** `pve-media` refuses an image without a SHA-256 or SHA-512, a moving URL (`latest`, `current`,
-  `daily`) and two keys landing on one file name. `overwrite = false`, `overwrite_unmanaged = false`: a file is never
-  replaced under its name; a new version is a new key and a new file.
-- **No fallback.** A root that installs from `media` fails when the storage is not active, not shared or lacks the
-  content type on its node; it never substitutes `local`. The disposable-VM workflow refuses (exit 2) when `media` is
-  unusable on `pve-lab`, even when `local:import` holds the same image.
-- **No guest disks, no backups on `media`.** Content `images`, `rootdir` and `backup` are refused by the root's
-  validation: disks stay on NVMe (ADR-012), backups belong to Proxmox Backup Server (TASK-066).
+  `daily`), two keys landing on one file name, and the name `haos_ova-*` (the HAOS script's). `overwrite = false`,
+  `overwrite_unmanaged = false`: a file is never replaced under its name; a new version is a new key and a new file.
+- **Never deleted by a plan.** Every download has `prevent_destroy`; `make pve-media-plan` and `make pve-media-apply`
+  run the plan policy (`--forbid-delete proxmox_download_file`); and the steady token lacks `Datastore.Allocate`, so
+  a content delete would fail with 403. Images are retired by the procedure below.
+- **No fallback.** A root that installs from `media` calls `terraform/modules/media-datastore` and fails with its
+  message when the storage is not active, not shared or lacks the content type on its node; it never substitutes
+  `local`. The disposable-VM workflow's `up` refuses (exit 2) when `media` is unusable on `pve-lab`, even when
+  `local:import` holds the same image (`down` still accepts a lease created before, so its VM can be destroyed).
 
-## Registration
+## Privileges (PVE API documentation, apidoc of 2026-11-25; verify on the cluster)
 
-The current automation token cannot register a storage. Two ways, a decision for the operator:
+| Operation | API call | Privilege | Who, when |
+|---|---|---|---|
+| Create the definition | `POST /storage` | `Datastore.Allocate` on `/storage` | root (`pvesm add`), once |
+| Change the definition | `PUT /storage/{storage}` | `Datastore.Allocate` on `/storage` | root (`pvesm set`) |
+| Read the definition (import, refresh, plan of `pve-media-storage`) | `GET /storage/{storage}` | `Datastore.Allocate` on `/storage/media` | `tofu@pve!mgmt` with the **temporary grant** below |
+| List storages and their configuration (drift check) | `GET /storage` | entries with `Datastore.Audit` or `Datastore.AllocateSpace` on `/storage/<id>` | steady token (`Datastore.Audit`) |
+| A node's storages: type, content, shared, active (`media-datastore` module, audit) | `GET /nodes/{node}/storage` | same filter | steady token (`Datastore.Audit`) |
+| List files | `GET /nodes/{node}/storage/{storage}/content` | `Datastore.Audit` or `Datastore.AllocateSpace` | steady token (`Datastore.Audit`) |
+| Download (`pve-media`) | `POST /nodes/{node}/storage/{storage}/download-url` | `Datastore.AllocateTemplate` on `/storage/media`, and `Sys.AccessNetwork` on `/nodes/{node}` (or `Sys.Audit`+`Sys.Modify` on `/`) | steady token |
+| Delete a file | `DELETE /nodes/{node}/storage/{storage}/content/{volume}` | `Datastore.Allocate` on the storage | **nobody automated**: root `pvesm free`, with the operator's go |
 
-1. **Grant the token for the registration** (simplest): `Datastore.Allocate` on `/storage` (creating a cluster-wide
-   storage definition), then `make pve-media-plan` / `make pve-media-apply` create it. Afterwards the token needs,
-   on `/storage/media` only: `Datastore.Allocate` (refresh of the definition), `Datastore.AllocateTemplate`
-   (downloads), `Datastore.Audit` (listing, using files); and `Sys.AccessNetwork` on `/nodes/pve-management`
-   (download-url). The `/storage` grant can be removed after the first apply.
-2. **Register as root once, adopt it**: on one node, `pvesm add nfs media --server 192.168.0.13 --export
-   /mnt/backup-pool/media --options vers=4.2 --content iso,vztmpl,import,snippets` (the definition is cluster-wide),
-   then `tofu -chdir=terraform/stacks/pve-media import proxmox_storage_nfs.media media` through the credentialed
-   wrapper, and a plan that shows no change to the storage. The token needs only the `/storage/media` privileges
-   above. (Import support of `proxmox_storage_nfs` is not verified offline: if the import is refused, use way 1.)
+Verified: the rows are read from the API documentation's permission checks; none was observed on this cluster yet.
+That `GET /storage` returns the configuration fields (server, export, options, nodes) is how Proxmox answers but is
+not in the documented return schema (only `storage`): the drift check compares them when present and otherwise
+falls back to the per-node fields. The lead verifies the effective privileges on the cluster with:
 
-Both need the NFS export to answer: TrueNAS shares `/mnt/backup-pool/media` to the five host addresses with root
-mapped to root (Proxmox writes as root). NFS 4.2 assumes the NAS's NFS service has NFSv4 enabled; if the mount fails
-with a protocol error, set `nfs.options = "vers=3"` in `terraform.tfvars` (the root accepts `vers=3`, `vers=4.1`,
-`vers=4.2`; never `soft`).
+```
+pvesh get /access/permissions --path /storage/media --userid 'tofu@pve!mgmt'
+pvesh get /access/permissions --path /nodes/pve-management --userid 'tofu@pve!mgmt'
+```
 
-After registration, on every node: `pvesm status --storage media` shows `active`; `ls /mnt/pve/media` shows the
-directories Proxmox created (`template/iso`, `template/cache`, `import`, `snippets`).
+Expected in steady state: `Datastore.Audit` and `Datastore.AllocateTemplate` set (1) on `/storage/media`, no
+`Datastore.Allocate`; `Sys.AccessNetwork` on `/nodes/pve-management`.
+
+### Steady grant (the downloads root, the module, the audit)
+
+```
+pveum role add MediaDownload -privs "Datastore.Audit Datastore.AllocateTemplate"
+pveum acl modify /storage/media --roles MediaDownload --users tofu@pve --tokens 'tofu@pve!mgmt'
+```
+
+`Sys.AccessNetwork` on `/nodes/pve-management`: the role `IaCManagementVM` the token already holds there contains it
+(check with the second `pvesh` line above; grant it only if it is missing). `Datastore.Audit` on `/storage/media` is
+also what the consumers' plans need (home-assistant, disposable VMs: the disposable token `deploy-runner@pve!ci`
+does not run those plans; the orchestrator uses the `/pve-management` token).
+
+### Temporary grant (controlled operation: the import and a reconciliation plan of the definition)
+
+Why a temporary grant and not a steady one: reading a definition needs `Datastore.Allocate` on `/storage/media`, which
+also allows deleting every file on `media`. Why not only the read-only drift check: the operator asked for the
+definition to be reconciled through IaC; the import puts it under OpenTofu, and its plans prove "no change". In
+steady state the read-only drift check of `make media-audit` (`Datastore.Audit`) watches it; the root is planned only
+when the audit reports drift or the definition changes.
+
+```
+pveum acl modify /storage/media --roles PVEDatastoreAdmin --users tofu@pve --tokens 'tofu@pve!mgmt'   # grant
+# … make pve-media-storage-import / make pve-media-storage-plan …
+pveum acl delete /storage/media --roles PVEDatastoreAdmin --users tofu@pve --tokens 'tofu@pve!mgmt'   # removal, right after
+pvesh get /access/permissions --path /storage/media --userid 'tofu@pve!mgmt'                         # Datastore.Allocate gone
+```
+
+Record grant and removal (time, operator) in the task evidence. The root `pve-media-storage` is never applied: there
+is no apply target, and its plan is refused by the policy unless it shows no change.
+
+## Registration (once, as root)
+
+Print the command from the definition (`make pve-media-storage-command`) and run it as root on one node; the
+definition is cluster-wide:
+
+```
+pvesm add nfs media --server 192.168.0.13 --export /mnt/backup-pool/media --path /mnt/pve/media --options vers=4.2,hard,timeo=600,retrans=2 --content import,iso,vztmpl --nodes pve-compute,pve-core,pve-infra,pve-lab,pve-management
+```
+
+Then on each of the five nodes (`make pve-media-storage-command` prints these lines too):
+
+```
+ssh root@192.168.0.10 'pvesm status --storage media; findmnt -no SOURCE,OPTIONS /mnt/pve/media; ls -d /mnt/pve/media/template/iso /mnt/pve/media/template/cache /mnt/pve/media/import'  # pve-management
+```
+
+(and the same for .11, .12, .14, .16). Expected per node: `media  nfs  active  …` with the 100 GiB quota as total;
+`192.168.0.13:/mnt/backup-pool/media` and options containing `vers=4.2`, `hard`, `timeo=600`, `retrans=2`; the three
+directories (Proxmox creates them when it activates the storage; if `import` is missing, `pvesm list media` once
+creates it). Then import, with the temporary grant: `make pve-media-storage-import` prints
+`Import successful!`, and `make pve-media-storage-plan` prints `No changes. Your infrastructure matches the
+configuration.` followed by `plan policy: ok`. If the plan shows a difference in an attribute the command does not
+set (for example `disable`, `preallocation`, `snapshot_as_volume_chain`), add it to the resource in Git, never to the
+cluster, and plan again.
+
+Because the definition exists before any OpenTofu run, the downloads root and the consumers never read the storage
+list right after creating it: the first-apply race of an OpenTofu-created storage does not exist. The module's live
+path (`observed` unset, the provider's list read) is exercised by its tests with an empty answer.
+
+### Mount options and content
+
+- `vers=4.2`: TrueNAS serves NFSv3 and NFSv4 (no Kerberos), read on 2026-12-05.
+- `hard,timeo=600,retrans=2`: the Linux defaults for NFS over TCP, written out so the definition states them. Hard,
+  not soft: a soft mount can return a short read and hand a truncated image to an installation; with a hard mount a
+  read during an outage waits until the NAS answers.
+- Content `iso,vztmpl,import`. **No `snippets`**: a VM whose `cicustom` or hookscript points at `media:snippets` could
+  not start during a NAS outage. TASK-083 (cloud-init wait for disposable VMs) may need snippets; if it does, it adds
+  `snippets` with `pvesm set media --content import,iso,snippets,vztmpl` as root plus the same change in
+  `media-storage.json` (and `scripts/pve-media-storage.py`, which refuses it today), and accepts that consequence for
+  disposable VMs only.
+
+### Changing the definition
+
+Edit `media-storage.json` in a reviewed change; root runs the matching `pvesm set media …`; then the controlled
+`make pve-media-storage-plan` shows no change. `make media-audit` reports any difference between the cluster and
+the file in its `Definition` line.
 
 ## Adding an image
 
 1. Find the published checksum (Debian: the dated `SHA512SUMS`; Ubuntu: `SHA256SUMS`; container templates: the
    SHA512 of `pveam available`'s index).
 2. Add a key to `images` in `terraform/stacks/pve-media/terraform.tfvars` (the example shows the shape). Use a key
-   that names the version; never reuse a key for another file.
-3. `make pve-media-plan`: the plan adds one `proxmox_download_file.image["<key>"]` on `pve-management`, datastore
-   `media`. Apply with the plan's SHA-256.
+   that names the version; never reuse a key, never reuse a retired one.
+3. `make pve-media-plan` prints `Plan: N to add, 0 to change, 0 to destroy.` and `plan policy: ok`; apply with the
+   printed SHA-256.
 4. Consumers use the volume ID from `tofu -chdir=terraform/stacks/pve-media output volumes`.
 
 A new root that installs from `media` takes a `media_datastore` variable (default `media`), calls
 `terraform/modules/media-datastore` for its node and content types, and puts
 `precondition { condition = module.media.available, error_message = module.media.message }` on the guest.
 
-## Audit: where images are downloaded or referenced in the repository (2026-12-04)
+## Retiring an image
+
+Never by removing the key alone (the plan would be refused, and the delete would get a 403):
+
+1. `make media-audit`: the file is unreferenced; the operator agrees to retire it.
+2. Through the credentialed wrapper, on the workstation that holds the state:
+   `tofu -chdir=terraform/stacks/pve-media state rm 'proxmox_download_file.image["<key>"]'`
+   (prints `Removed proxmox_download_file.image["<key>"]` and `Successfully removed 1 resource instance(s).`).
+3. Remove the key from the private `terraform.tfvars`; `make pve-media-plan` prints `No changes.`
+4. Add the entry to `terraform/stacks/pve-media/retired-images.yaml` (key, volume, date, reason, the exact `state rm`)
+   in the same change.
+5. The file stays on `media` until root removes it (`pvesm free media:<content>/<file>` on one node) with the
+   operator's go; then `file_removed` gets the date.
+
+## Audit: where images are downloaded or referenced in the repository (2026-12-04, updated 2026-12-05)
 
 Live roots keep their node-local copies for now (see [Live roots](#live-roots-migration-notes-for-the-lead)). Node:
 as in the root's `terraform.tfvars.example` (the state on the workstation is authoritative; `make media-audit` shows
@@ -90,10 +194,11 @@ what is really there).
 
 | Place | Kind | Datastore | Node | URL | Checksum | State |
 |---|---|---|---|---|---|---|
-| `terraform/stacks/pve-media` `proxmox_download_file.image` | import, vztmpl, iso | `media` | `pve-management` (downloads once for all) | `images` in tfvars (example: Debian 13 genericcloud 20261116-2664, debian-13-standard 13.6-1) | SHA-512/SHA-256 required | **new**, to apply |
-| `scripts/haos-image.sh` (`make home-assistant-image`) | import (unpacked .xz) | `media` (was `local`) | through `pve-management` | `github.com/home-assistant/operating-system/releases/download/<v>/haos_ova-<v>.qcow2.xz` | SHA-256 `HAOS_SHA256` in the Makefile | **switched**; lock on the storage |
-| `terraform/stacks/home-assistant` `import_from` | import (reference) | `media_datastore` = `media` (was `local`) | `pve-management` | — | — | **switched**; `import_from` is in `ignore_changes`: no plan change |
-| `terraform/stacks/disposable-vm` `image_id`, `scripts/disposable-vm.py` | import (reference) | `media` (was `local`) | `pve-lab` | — (the workflow downloads nothing) | — | **switched**; refuses when media is unusable |
+| `terraform/stacks/pve-media-storage` `proxmox_storage_nfs.media` | storage definition | — | cluster-wide | — | — | **new**: registered by root, imported (part 1) |
+| `terraform/stacks/pve-media` `proxmox_download_file.image` | import, vztmpl, iso | `media` | `pve-management` (downloads once for all) | `images` in tfvars (example: Debian 13 genericcloud 20261116-2664, debian-13-standard 13.6-1) | SHA-512/SHA-256 required | **new**, to apply (part 1) |
+| `scripts/haos-image.sh` (`make home-assistant-image`) | import (unpacked .xz) | `media` (was `local`) | through `pve-management` | `github.com/home-assistant/operating-system/releases/download/<v>/haos_ova-<v>.qcow2.xz` | SHA-256 `HAOS_SHA256` in the Makefile | **switched** (part 2); lock on the storage |
+| `terraform/stacks/home-assistant` `import_from` | import (reference) | `media_datastore` = `media` (was `local`), checked by `media-datastore` | `pve-management` | — | — | **switched** (part 2); `import_from` is in `ignore_changes`: no plan change |
+| `terraform/stacks/disposable-vm` `image_id`, `scripts/disposable-vm.py` | import (reference) | `media` for `up` (was `local`); `local` still accepted for `down` of an older lease | `pve-lab` | — (the workflow downloads nothing) | — | **switched** (part 2); `up` refuses when media is unusable |
 | `terraform/stacks/pve-management-control` `desktop_iso` | iso, CD-ROM `ide2` of VM 100 | `profile.image_datastore` = `local` | `pve-management` | `releases.ubuntu.com/26.04.1/ubuntu-26.04.1-desktop-amd64.iso` | SHA-256 | live, kept (see below) |
 | `terraform/stacks/deploy-runner` `debian` | import | `profile.image_datastore` = `local` | `pve-core` | cloud.debian.org trixie 20261116-2664 genericcloud qcow2 | SHA-512 | live, kept |
 | `terraform/stacks/ci-runner` `debian` (`ci-runner-…`) | import | `image_datastore` = `local` | `pve-core` | same | SHA-512 | live, kept |
@@ -138,9 +243,11 @@ running guest may still name) and downloads it again. **Do not switch in place.*
 - **`pve-management-control`**: the desktop ISO is attached as the CD-ROM of VM 100 (the workstation itself);
   repointing it is an in-place update of the running workstation's configuration. Leave as is; when the ISO is no
   longer needed, ejecting it (`file_id = "none"`) plus a `removed` block is the clean end, an operator decision.
-- **`home-assistant`**: switched in this change; plan shows no change (`import_from` is ignored).
-- **`disposable-vm`**: switched; the next `make disposable-vm-up` needs the Debian image on `media` (`pve-media`
-  apply) and `Datastore.Audit` on `/storage/media` for the token that runs it.
+- **`home-assistant`**: switched in part 2; it calls `media-datastore` for `pve-management`; plan shows no change
+  (`import_from` is ignored), but a plan during a NAS outage stops at the precondition.
+- **`disposable-vm`**: switched in part 2; the next `make disposable-vm-up` needs the Debian image on `media`
+  (`pve-media` apply) and `Datastore.Audit` on `/storage/media` for the `/pve-management` token. A lease created
+  before keeps `local:import/…` in its stored tfvars: the root accepts it so `down` can destroy that VM.
 - **Legacy roots**: never touched (AGENTS.md); their guests are gone or adopted elsewhere.
 
 ## Consolidating node-local copies
@@ -164,7 +271,7 @@ Procedure, one file at a time:
 4. **Remove the local copy** only when the audit lists it under "Removable after the operator's approval" (verified
    duplicate, no guest names it), **no OpenTofu state owns it** (a root's `proxmox_download_file` with that name: use
    a `removed` block first), and the operator said so for that file. Removal is `pvesm free <volid>` as root on the
-   node, or a token with `Datastore.Allocate`; record the command and result.
+   node (no automated token holds `Datastore.Allocate`); record the command and result.
 
 "Unreferenced" means no guest configuration names the file: import images and templates are only read when a guest
 is created, so a file used to build a running guest is unreferenced by design, and a rebuild needs the same image
@@ -173,49 +280,78 @@ on `media` before the local copy goes.
 ## When the NAS is down
 
 - **Running guests are unaffected**: their disks are on the nodes' NVMe; nothing on `media` is read while they run.
-  Exception: a VM with an ISO from `media` still in its CD-ROM drive; a read of that drive blocks until the NAS is
-  back, and starting or migrating that VM waits for the storage. Eject installation ISOs after the installation.
-- **Installations wait**: creating a VM from `media:import`, a container from `media:vztmpl` or booting an ISO
-  fails with the module's message (OpenTofu) or the workflow's refusal (disposable VMs); no node-local fallback.
-  Plans of `pve-media` downloads stop at the precondition.
-- **Proxmox itself**: `pvestatd` shows `media` as inactive (a question mark in the interface); the mount is a hard
-  NFS mount, so a process already reading a file waits instead of getting a truncated image. Nothing needs to be
-  done when the NAS returns.
+  Exception: a VM with an ISO from `media` still in its CD-ROM drive; a read of that drive waits until the NAS is
+  back (hard mount), and starting or migrating that VM waits for the storage. Eject installation ISOs after use.
+  No snippets live on `media`, so no VM depends on it to start.
+- **Installations wait**: creating a VM from `media:import`, a container from `media:vztmpl` or booting an ISO fails
+  with the module's message (OpenTofu) or the workflow's refusal (disposable VMs); there is no node-local fallback.
+  Plans of `pve-media` and of `home-assistant` stop at the precondition; the running Home Assistant VM is untouched.
+- **Processes touching `/mnt/pve/media` wait** (hard mount): `ls` or `df` on that path in a shell hangs until the NAS
+  answers; `pvestatd` checks the server before it reads the mount and marks `media` inactive (a question mark in the
+  interface) instead of hanging. Do not run `umount -f` while a guest uses an ISO from it.
+- Nothing needs to be done when the NAS returns.
 
 ## Failure domain
 
 `backup-pool` is a single 1 TB USB disk, explicitly not resilient (TASK-065). Losing it loses every file on `media`
 but nothing irreplaceable: every image in `pve-media` comes from a published URL with its checksum (after a new disk,
-a plan should show the missing files as to be downloaded again; check it before applying), the Home Assistant OS image comes from
-`make home-assistant-image`, and snippets must live in Git. Files copied by hand without a public origin are the
-exception: keep their source (the vendor's download page, the checksum) recorded. `media` is never a backup target.
+a plan should show the missing files as to be downloaded again: check it before applying), the Home Assistant OS
+image comes from `make home-assistant-image`. Files copied by hand without a public origin are the exception: keep
+their source (the vendor's download page, the checksum) recorded. `media` is never a backup target.
 
-## Checklist for the lead (in order)
+## Deployment checklist for the lead (two parts)
 
-All live steps from the workstation, credentials from the store; nothing here was run by the worker.
+State is created in the main checkout only (`~/homelab-iac` on `mgmt-control-01`), never in a worker clone. Every
+credentialed command runs through `scripts/secrets.py run /pve-management -- … MGMT_INPUT_SOURCE=env`; below, that
+prefix and suffix are written `‹cred› … ‹env›`.
 
-1. NAS: `make truenas-storage-plan` shows `backup-pool/media` and its NFS share unchanged (TASK-065); on one node,
-   `showmount -e 192.168.0.13` lists `/mnt/backup-pool/media` for the node's address.
-2. Decide the registration way (above) and grant the privileges; check them with
-   `pvesh get /access/permissions --path /storage/media` for the automation token.
-3. `cp terraform/stacks/pve-media/terraform.tfvars.example terraform/stacks/pve-media/terraform.tfvars` and review
-   the images.
-4. `make pve-media-check` (offline).
-5. Way 2 only: `pvesm add nfs media …` as root on one node, then the import through
-   `scripts/secrets.py run /pve-management -- …` with `MGMT_INPUT_SOURCE=env`.
-6. `scripts/secrets.py run /pve-management -- make pve-media-plan MGMT_INPUT_SOURCE=env PVE_MEDIA_NEW_STATE=yes`:
-   expect `proxmox_storage_nfs.media` created (way 1) or unchanged (way 2) and one download per image on
-   `pve-management`; nothing destroyed. Record the plan summary.
-7. `scripts/secrets.py run /pve-management -- make pve-media-apply MGMT_INPUT_SOURCE=env PVE_MEDIA_APPLY_APPROVED=yes PVE_MEDIA_PLAN_SHA256=<sha>`.
-8. On each node: `pvesm status --storage media` is `active`; `pvesm list media` shows the same files everywhere.
-9. `make home-assistant-image HOME_ASSISTANT_IMAGE_APPROVED=yes`: `imported: media:import/haos_ova-18.4.qcow2`
-   (or `already there`).
-10. Home Assistant plan with the private `terraform.tfvars` (rename a set `image_datastore` to `media_datastore`, or
-    drop it): `make home-assistant-plan …` shows **no changes**.
-11. `make disposable-vm-up …` then `make disposable-vm-down …`: the preflight shows `media_storage: true` and the
-    image `media:import/debian-13-genericcloud-amd64-20261116-2664.qcow2`. Regenerate the plan fixture with
-    `tests/fixtures/disposable-vm/make-root-plan.sh` (needs the doku-tofu-modules source) and commit it if it differs.
-12. `scripts/secrets.py run /pve-management -- make media-audit MGMT_INPUT_SOURCE=env MEDIA_AUDIT_CHECKSUM=yes`;
-    store the output under `.local/` and record the summary in TASK-067.
-13. For each local copy the audit marks removable: the operator's go per file, then `pvesm free <volid>` on its node;
-    record it. Leave every live root's own download in place (migration notes).
+### Part 1: storage, roots, module, audit, policy, targets, docs (branch `task-067-part1`)
+
+Merging part 1 changes no consumer: nothing installs from `media` yet.
+
+1. Merge part 1; `make pve-media-check` prints `Success! 2 passed` (pve-media-storage), `Success! 10 passed`
+   (pve-media), `Success! 8 passed` (media-datastore), `pve-media: all checks passed`, `media-audit: all checks passed`.
+2. NAS: `‹cred /truenas› make truenas-storage-plan` lists `backup-pool/media` and its share without change; on one
+   node `showmount -e 192.168.0.13` lists `/mnt/backup-pool/media` for the five addresses.
+3. `make pve-media-storage-command` prints the `pvesm add` line and the five check lines (as in Registration).
+4. As root on `pve-management`: the `pvesm add` line. It prints nothing and exits 0. Then the five check lines:
+   each prints `media nfs active …`, the NFS source with `vers=4.2,hard,timeo=600,retrans=2` among the options, and
+   the three directories.
+5. Steady grant (Privileges): `pveum role add MediaDownload …`, `pveum acl modify /storage/media …`; the two
+   `pvesh get /access/permissions` lines show `Datastore.Audit` 1, `Datastore.AllocateTemplate` 1, no
+   `Datastore.Allocate`, and `Sys.AccessNetwork` 1 on `/nodes/pve-management`.
+6. `cp terraform/stacks/pve-media-storage/terraform.tfvars.example terraform/stacks/pve-media-storage/terraform.tfvars`;
+   temporary grant (`pveum acl modify /storage/media --roles PVEDatastoreAdmin …`).
+7. `‹cred› make pve-media-storage-import ‹env› PVE_MEDIA_STORAGE_GRANT=temporary` prints
+   `proxmox_storage_nfs.media: Importing from ID "media"...` and `Import successful!`.
+8. `‹cred› make pve-media-storage-plan ‹env› PVE_MEDIA_STORAGE_GRANT=temporary` prints `No changes. Your
+   infrastructure matches the configuration.` and `plan policy: ok`. (A difference: stop; fix Git, never the cluster.)
+9. Remove the temporary grant (`pveum acl delete …`); the `pvesh get /access/permissions` line no longer shows
+   `Datastore.Allocate`. Record grant and removal.
+10. `cp terraform/stacks/pve-media/terraform.tfvars.example terraform/stacks/pve-media/terraform.tfvars`, review the
+    images; `‹cred› make pve-media-plan ‹env› PVE_MEDIA_NEW_STATE=yes` prints `Plan: 2 to add, 0 to change, 0 to
+    destroy.`, `plan policy: ok` and the plan's SHA-256.
+11. `‹cred› make pve-media-apply ‹env› PVE_MEDIA_APPLY_APPROVED=yes PVE_MEDIA_PLAN_SHA256=<sha>` prints the checksum
+    `OK`, `plan policy: ok`, `Apply complete! Resources: 2 added, 0 changed, 0 destroyed.` and the outputs `volumes`.
+12. On two nodes: `pvesm list media` shows `media:import/debian-13-genericcloud-amd64-20261116-2664.qcow2` and
+    `media:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst` with the same sizes.
+13. `‹cred› make media-audit ‹env› MEDIA_AUDIT_CHECKSUM=yes > .local/media-audit-$(date +%F).txt`: the first lines are
+    `Shared storage media: pve-compute active, …` (five nodes) and `Definition (media-storage.json): matches`; the
+    last is `Nothing was copied, moved or deleted.` Record the summary line in TASK-067.
+
+### Part 2: consumers (branch `task-067-part2`, after part 1's step 13)
+
+14. Merge part 2 (home-assistant, `haos-image.sh`, disposable VMs); `make home-assistant-check` prints
+    `Success! 6 passed` and `home-assistant: ok`; `make disposable-vm-check` prints `disposable-vm: all checks passed`.
+15. `make home-assistant-image HOME_ASSISTANT_IMAGE_APPROVED=yes` prints
+    `imported: media:import/haos_ova-18.4.qcow2 (… bytes virtual)` (or `already there: …`).
+16. Home Assistant's private `terraform.tfvars`: rename a set `image_datastore` to `media_datastore` (or drop it).
+    `‹cred› make home-assistant-plan ‹env› HOME_ASSISTANT_ALLOCATION_REVIEWED=yes` prints
+    `No changes. Your infrastructure matches the configuration.` (the image is ignored after creation; the module
+    only reads the storage list).
+17. Disposable VMs: `make disposable-vm-up …` then `make disposable-vm-down …`; `up`'s JSON shows
+    `"media_storage": true` and `"image": "media:import/debian-13-genericcloud-amd64-20261116-2664.qcow2"`. Regenerate
+    `tests/fixtures/disposable-vm/root-plan-create.json` with `tests/fixtures/disposable-vm/make-root-plan.sh` (needs
+    the doku-tofu-modules source) and commit it if it differs.
+18. For each local copy the audit marks removable: the operator's go per file, then `pvesm free <volid>` as root on
+    its node; record it. Leave every live root's own download in place (migration notes).

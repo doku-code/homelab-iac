@@ -28,7 +28,13 @@ data "proxmox_datastores" "node" {
 
 locals {
   # The provider's answer (or the test's): the storages of the node with this ID.
-  listed = var.observed != null ? var.observed : coalesce(one(data.proxmox_datastores.node[*].datastores), [])
+  # Both sources reduced to the same shape (a conditional between them would not type-check): the test seam's rows,
+  # or the provider's list for this node, which is null when the token may see no storage.
+  live_rows = flatten([for ds in data.proxmox_datastores.node : ds.datastores == null ? [] : ds.datastores])
+  listed = concat(
+    [for o in coalesce(var.observed, []) : { id = o.id, active = o.active, shared = o.shared, content_types = o.content_types }],
+    [for d in local.live_rows : { id = d.id, active = d.active, shared = d.shared, content_types = d.content_types }],
+  )
   matching = [
     for d in local.listed : d
     if d.id == var.datastore_id && d.active == true && d.shared == true &&

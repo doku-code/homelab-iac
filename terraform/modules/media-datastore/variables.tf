@@ -14,11 +14,11 @@ variable "datastore_id" {
 }
 
 variable "content_types" {
-  description = "Content types the caller needs on the storage (iso, vztmpl, import, snippets)."
+  description = "Content types the caller needs on the storage (iso, vztmpl, import)."
   type        = set(string)
   validation {
-    condition     = length(var.content_types) > 0 && length(setsubtract(var.content_types, ["iso", "vztmpl", "import", "snippets"])) == 0
-    error_message = "content_types: one or more of iso, vztmpl, import, snippets."
+    condition     = length(var.content_types) > 0 && length(setsubtract(var.content_types, ["iso", "vztmpl", "import"])) == 0
+    error_message = "content_types: one or more of iso, vztmpl, import (media holds no snippets, TASK-067)."
   }
 }
 
