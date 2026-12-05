@@ -47,6 +47,7 @@ devices:
     attach: after-install
   # The console in the TrueNAS interface (SPICE through its web client, bound to the NAS's loopback only): the
   # installer's progress, and the SSH host key fingerprints the first boot prints, the second channel for pinning it.
+  # Its password (required by TrueNAS 25.10.7) is never here: TRUENAS_VM_DISPLAY_PASSWORD_PBS from the store's /pbs.
   - dtype: DISPLAY
     type: SPICE
     bind: 127.0.0.1

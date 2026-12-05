@@ -2040,7 +2040,8 @@ truenas-storage-apply:
 
 # The NAS's virtual machines as files (TASK-066): services/truenas/vms/<name>.yaml. Creates and updates, never
 # deletes; a device marked attach: after-install (the PBS datastore disk) waits for TRUENAS_VMS_INSTALLED=yes.
-#   scripts/secrets.py run /truenas -- make truenas-vms-plan [TRUENAS_VMS=pbs] [TRUENAS_VMS_INSTALLED=yes]
+#   scripts/secrets.py run /truenas /pbs -- make truenas-vms-plan [TRUENAS_VMS=pbs] [TRUENAS_VMS_INSTALLED=yes]
+#   (/pbs: TRUENAS_VM_DISPLAY_PASSWORD_PBS, the display password TrueNAS requires; read from the environment only)
 .PHONY: truenas-vms-check truenas-vms-plan truenas-vms-apply truenas-vms-start
 # TRUENAS_VMS_ADOPT=yes takes over a VM of the same name that lacks the "Managed by scripts/truenas-vms.py" marker.
 TRUENAS_VMS_FLAGS = $(if $(filter yes,$(TRUENAS_VMS_INSTALLED)),--installed) $(if $(filter yes,$(TRUENAS_VMS_ADOPT)),--adopt)
@@ -2107,7 +2108,7 @@ pbs-check:
 # replaces a value, never prints one.
 pbs-secrets:
 	@test "$(PBS_SECRETS_APPROVED)" = yes || (echo "Approve the creation of the missing PBS secrets with PBS_SECRETS_APPROVED=yes" >&2; exit 1)
-	scripts/ensure-secrets.py /pbs PBS_ROOT_PASSWORD
+	scripts/ensure-secrets.py /pbs PBS_ROOT_PASSWORD TRUENAS_VM_DISPLAY_PASSWORD_PBS
 	@# /pbs is not empty now (the password): exit 10 from the inner shell means "no key", any other failure is the store's.
 	@set -euo pipefail; umask 077; rc=0; \
 	scripts/secrets.py run /pbs -- sh -c 'test -n "$${PBS_ROOT_SSH_PUBLIC_KEY:-}" || exit 10' || rc=$$?; \

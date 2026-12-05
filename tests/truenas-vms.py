@@ -24,6 +24,7 @@ vms = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(vms)
 
 ISO = "/mnt/backup-pool/media/template/iso/pbs-installer.iso"
+DISPLAY_SECRET = "synthetic-display-secret"
 
 
 class FakeTrueNAS:
@@ -66,6 +67,8 @@ class FakeTrueNAS:
             (vm,) = [v for v in self.vms if v["id"] == params[0]["vm"]]
             self.next_id += 1
             attrs = dict(params[0]["attributes"])
+            if attrs["dtype"] == "DISPLAY" and not attrs.get("password"):
+                raise RuntimeError("vm.device.create: [EINVAL] attributes.password: Password is required for display devices")
             if attrs["dtype"] == "DISK" and (self.generated_serial or not attrs.get("serial")):
                 attrs["serial"] = "LvZQ5aZp"
             vm["devices"].append({"id": self.next_id, "vm": vm["id"], "order": params[0].get("order", 1000 + self.next_id),
@@ -276,6 +279,47 @@ def serials(documents):
     assert "vm.device.update" not in fake.methods()
 
 
+def display_password(documents):
+    """TrueNAS 25.10.7 requires a display password: from the environment only, never printed, never in Git."""
+    assert vms.display_variable("pbs") == "TRUENAS_VM_DISPLAY_PASSWORD_PBS" and vms.display_variable("a-b.c") == "TRUENAS_VM_DISPLAY_PASSWORD_A_B_C"
+    saved = os.environ.pop("TRUENAS_VM_DISPLAY_PASSWORD_PBS")
+    try:
+        # Without it: the display is not attached (manual, naming the variable), nothing at all applied.
+        fake = FakeTrueNAS()
+        plan = vms.compare(fake, documents)
+        assert [d["dtype"] for d in plan.create_devices["pbs"]] == ["DISK", "CDROM", "NIC"]
+        assert any("TRUENAS_VM_DISPLAY_PASSWORD_PBS is not set" in line and "make pbs-secrets" in line for line in plan.manual)
+        code, text = quiet(vms.apply, fake, documents)
+        assert code == 1 and "nothing applied" in text and not fake.methods() & {"vm.create", "vm.device.create"}
+    finally:
+        os.environ["TRUENAS_VM_DISPLAY_PASSWORD_PBS"] = saved
+    # With it: sent as the display's password, said only as "set from the environment".
+    fake = FakeTrueNAS()
+    plan = vms.compare(fake, documents)
+    assert "  device DISPLAY: to attach (order 1004); password: set from the environment" in plan.lines
+    code, text = quiet(vms.apply, fake, documents)
+    assert code == 0 and DISPLAY_SECRET not in text and DISPLAY_SECRET not in "\n".join(plan.lines)
+    (display,) = [p[0]["attributes"] for m, p in fake.calls if m == "vm.device.create" and p[0]["attributes"]["dtype"] == "DISPLAY"]
+    assert display["password"] == DISPLAY_SECRET and display["bind"] == "127.0.0.1"
+    assert all("password" not in p[0]["attributes"] for m, p in fake.calls if m == "vm.device.create" and p[0]["attributes"]["dtype"] != "DISPLAY")
+    # An error from TrueNAS that repeats the value: redacted.
+    class Echo(FakeTrueNAS):
+        def call(self, method, *params):
+            if method == "vm.device.create" and params[0]["attributes"]["dtype"] == "DISPLAY":
+                raise RuntimeError(f"vm.device.create: [EINVAL] attributes.password: {params[0]['attributes']['password']} is too short")
+            return super().call(method, *params)
+    code, text = quiet(vms.apply, Echo(), documents)
+    assert code == 1 and DISPLAY_SECRET not in text and "<password> is too short" in text
+    # Never in a file: a password key in a VM file is refused.
+    document = copy.deepcopy(documents["pbs"])
+    next(d for d in document["devices"] if d["dtype"] == "DISPLAY")["password"] = "x"
+    code, text = quiet(vms.validate, "pbs", document)
+    assert code == 1 and "unknown keys for DISPLAY: password" in text
+    # make pbs-secrets creates it in /pbs when it is missing and keeps an existing one (ensure-secrets).
+    recipe = re.search(r"^pbs-secrets:.*?(?=^\S)", (ROOT / "Makefile").read_text(), re.M | re.S).group(0)
+    assert "scripts/ensure-secrets.py /pbs PBS_ROOT_PASSWORD TRUENAS_VM_DISPLAY_PASSWORD_PBS" in recipe
+
+
 def foreign(documents):
     """A VM of the same name that this tool did not create (NetBox still records an old "pbs" on TrueNAS)."""
     old = {"id": 5, "name": "pbs", "description": "the old backup server", "memory": 2048, "status": {"state": "STOPPED"},
@@ -363,9 +407,11 @@ def gates():
 
 
 def main():
+    os.environ["TRUENAS_VM_DISPLAY_PASSWORD_PBS"] = DISPLAY_SECRET
     documents = committed()
     lifecycle(documents)
     serials(documents)
+    display_password(documents)
     foreign(documents)
     refusals(documents)
     gates()
