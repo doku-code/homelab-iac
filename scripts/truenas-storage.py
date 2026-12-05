@@ -9,12 +9,18 @@ Only what the file names is touched: datasets and zvols (by name) and NFS shares
 beyond the file is reported and left alone. Nothing is ever deleted. Refused, before any change: a pool that is not
 in the file's `pools` or not on TrueNAS, a zvol that would shrink, a quota below what is already used, a change of
 type or of a zvol's block size (both fixed at creation), a dataset whose parent does not exist, two shares of a path.
+
+A filesystem dataset with `owner: {user, group, mode}` gets that owner and mode on its mountpoint directory
+(filesystem.setperm, not recursive, ACL kept: TASK-068). Refused: a path that is not the dataset's mountpoint, an
+extended ACL, and a dataset that already holds files while its owner differs (changing it then would leave the files
+behind: do that by hand). A dataset without `owner` is never touched.
 Environment: TRUENAS_API_KEY, TRUENAS_URL and TRUENAS_VERIFY as for services/observability/truenas-exporter.py.
 """
 import importlib.util
 import os
 import re
 import sys
+import time
 from pathlib import Path
 
 import yaml
@@ -26,7 +32,7 @@ GiB = 1024 ** 3
 SIZES = ("volsize", "quota", "refquota", "reservation", "refreservation")
 BLOCKS = ("recordsize", "volblocksize")
 COMMON = ("compression", "comments")
-FIELDS = {"filesystem": {"name", "type", "quota", "refquota", "reservation", "refreservation", "recordsize", *COMMON},
+FIELDS = {"filesystem": {"name", "type", "quota", "refquota", "reservation", "refreservation", "recordsize", "owner", *COMMON},
           "volume": {"name", "type", "volsize", "sparse", "volblocksize", *COMMON}}
 NFS_FIELDS = {"path", "hosts", "networks", "maproot_user", "maproot_group", "mapall_user", "mapall_group", "ro", "enabled",
               "comment", "security"}
@@ -134,6 +140,15 @@ def load(path=FILE):
                 problems.append(f"{where}: compression {entry['compression']!r} is not one TrueNAS knows")
         if "comments" in entry:
             wanted["comments"] = str(entry["comments"])
+        if "owner" in entry:
+            owner = entry["owner"] if isinstance(entry["owner"], dict) else {}
+            ids_ok = all(isinstance(owner.get(k), int) and not isinstance(owner.get(k), bool) and 0 <= owner[k] <= 2147483647
+                         for k in ("user", "group"))
+            mode = str(owner.get("mode", ""))
+            if set(owner) != {"user", "group", "mode"} or not ids_ok or not re.fullmatch(r"0?[0-7]{3}", mode):
+                problems.append(f"{where}: owner is {{user: <uid>, group: <gid>, mode: \"0750\"}} (numeric ids, octal mode)")
+            else:
+                wanted["owner"] = {"user": owner["user"], "group": owner["group"], "mode": int(mode, 8)}
         datasets.append(wanted)
     filesystems = {d["name"] for d in datasets if d["type"] == "filesystem"}
     shares, paths = [], set()
@@ -205,7 +220,7 @@ def compare_dataset(wanted, live):
     if live.get("type") != wanted["type"].upper():
         return [], {}, [f"{name}: is a {str(live.get('type')).lower()} on TrueNAS, the file says {wanted['type']}; the type is fixed at creation"]
     for key, value in wanted.items():
-        if key in ("name", "type"):
+        if key in ("name", "type", "owner"):
             continue
         if key == "sparse":
             current = sparse(live)
@@ -229,6 +244,38 @@ def compare_dataset(wanted, live):
     return changes, payload, refusals
 
 
+def owner_text(uid, gid, mode):
+    return f"{uid}:{gid} {mode:04o}"
+
+
+def setperm_payload(path, owner):
+    """filesystem.setperm's FilesystemSetpermArgs: owner and mode of the directory itself, nothing below it."""
+    return {"path": path, "uid": owner["user"], "gid": owner["group"], "mode": f"{owner['mode']:03o}",
+            "options": {"recursive": False, "traverse": False, "stripacl": False}}
+
+
+def plan_owner(session, wanted, exists):
+    """(action or None, refusals) for a dataset's owner; prints the difference."""
+    name, owner = wanted["name"], wanted["owner"]
+    path = f"/mnt/{name}"
+    target = owner_text(owner["user"], owner["group"], owner["mode"])
+    if not exists:
+        print(f"  owner: set to {target} after creation")
+        return ("filesystem.setperm", path, setperm_payload(path, owner)), []
+    state = session.call("filesystem.stat", path)
+    current = (state["uid"], state["gid"], state["mode"] & 0o7777)
+    if current == (owner["user"], owner["group"], owner["mode"]):
+        return None, []
+    print(f"  owner: {owner_text(*current)} -> {target}")
+    if state.get("type") != "DIRECTORY" or not state.get("is_mountpoint"):
+        return None, [f"{name}: {path} is not the dataset's mounted directory; its owner is not set from here"]
+    if state.get("acl"):
+        return None, [f"{name}: {path} carries an extended ACL; setting a mode would need it stripped, done by hand"]
+    if session.call("filesystem.listdir", path, [], {"select": ["name"], "limit": 1}):
+        return None, [f"{name}: holds files already and its owner is {owner_text(*current)}; change it by hand (recursively) if intended"]
+    return ("filesystem.setperm", path, setperm_payload(path, owner)), []
+
+
 def plan(session, document):
     """Prints the differences; returns (actions in the order to run them, refusals)."""
     pools = {pool["name"] for pool in session.call("pool.query")}
@@ -241,7 +288,7 @@ def plan(session, document):
     managed = set(document["pools"])
     live = {d["id"]: d for d in session.call("pool.dataset.query", [], {"extra": {"flat": True}})
             if d["id"].split("/")[0] in managed}
-    actions, refusals = [], []
+    actions, refusals, owners = [], [], []
     names = {d["name"] for d in document["datasets"]}
     for wanted in document["datasets"]:
         name = wanted["name"]
@@ -249,17 +296,25 @@ def plan(session, document):
             parent = name.rsplit("/", 1)[0]
             if parent not in live and parent not in names:
                 refusals.append(f"{name}: its parent {parent} is neither on TrueNAS nor in the file")
-            details = "".join(f", {k} {shown(k, v)}" for k, v in wanted.items() if k not in ("name", "type", "comments"))
+            details = "".join(f", {k} {shown(k, v)}" for k, v in wanted.items() if k not in ("name", "type", "comments", "owner"))
             print(f"{name}: create {wanted['type']}{details}")
             actions.append(("pool.dataset.create", name, create_payload(wanted)))
+            if "owner" in wanted:
+                owners.append(plan_owner(session, wanted, exists=False)[0])
             continue
         changes, payload, refused = compare_dataset(wanted, live[name])
         refusals += refused
-        print(f"{name}: " + (f"{len(changes)} to change" if changes else "no change"))
+        owner_action, owner_refused = plan_owner(session, wanted, exists=True) if "owner" in wanted and not refused else (None, [])
+        refusals += owner_refused
+        count = len(changes) + bool(owner_action or owner_refused)
+        print(f"{name}: " + (f"{count} to change" if count else "no change"))
         for key, old, new in changes:
             print(f"  {key}: {old} -> {new}")
         if payload and not refused:
             actions.append(("pool.dataset.update", name, payload))
+        if owner_action:
+            owners.append(owner_action)
+    actions += owners  # after every dataset exists
     reported = []
     for name in sorted(live):
         if "/" in name and name not in names and not any(name.startswith(r + "/") for r in reported):
@@ -299,6 +354,18 @@ def plan(session, document):
     return actions, refusals
 
 
+def wait(session, job, what):
+    """filesystem.setperm is a job: wait for its end (at most 10 minutes; one directory takes a moment)."""
+    for _ in range(120):
+        (state,) = session.call("core.get_jobs", [["id", "=", job]])
+        if state["state"] in ("SUCCESS", "FAILED", "ABORTED"):
+            if state["state"] != "SUCCESS":
+                raise RuntimeError(f"{what}: {state['state']}: {(state.get('error') or '')[:400]}")
+            return
+        time.sleep(5)
+    raise RuntimeError(f"{what}: still running after 10 minutes")
+
+
 def cmd_plan(session, document):
     actions, refusals = plan(session, document)
     return 1 if refusals else 2 if actions else 0
@@ -310,6 +377,10 @@ def cmd_apply(session, document):
         print("truenas-storage: nothing applied: resolve what is refused first", file=sys.stderr)
         return 1
     for method, target, payload in actions:
+        if method == "filesystem.setperm":
+            wait(session, session.call(method, payload), f"{target}: owner")
+            print(f"{target}: owner set to {owner_text(payload['uid'], payload['gid'], int(payload['mode'], 8))}")
+            continue
         if method.endswith(".create"):
             session.call(method, payload)
         else:

@@ -198,6 +198,16 @@ class Deps:
         self.sleep, self.clock = sleep, clock
 
 
+def cloud_init_done(code, out):
+    """cloud-init finished without an error. Exit code 2 is "done with recoverable errors" (cloud-init 23.4 and
+    later): accepted only when the error list is empty, which is the case of a deprecation warning. Proxmox writes
+    the user data's `user:` key as a string, which cloud-init 25 reports as deprecated on every guest (observed on
+    lab-disp-01, 2026-12-04: `extended_status: degraded done`, `errors: []`)."""
+    if "status: done" not in out.splitlines():
+        return False
+    return code == 0 or (code == 2 and "errors: []" in out.splitlines())
+
+
 # ── Plan policy ─────────────────────────────────────────────────────────────────────────────────────────────────
 
 
@@ -536,8 +546,8 @@ class Workflow:
         checks["guest_agent_address"] = ip in addresses
         code, out = self.ssh(ip, "hostname")
         checks["ssh_hostname"] = code == 0 and out.strip() == name
-        code, out = self.ssh(ip, "timeout 300 cloud-init status --wait")
-        checks["cloud_init_done"] = code == 0 and "status: done" in out
+        code, out = self.ssh(ip, "timeout 300 cloud-init status --wait --long")
+        checks["cloud_init_done"] = cloud_init_done(code, out)
         code, out = self.ssh(ip, "systemctl is-active " + " ".join(SERVICES))
         checks["services_active"] = code == 0 and out.split() == ["active"] * len(SERVICES)
         checks["metrics_node_load1"] = self.wait_for_metrics(name)

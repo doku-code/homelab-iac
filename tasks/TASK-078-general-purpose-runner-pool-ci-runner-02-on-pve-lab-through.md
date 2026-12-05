@@ -3,11 +3,11 @@ id: TASK-078
 title: 'General-purpose runner pool: ci-runner-02 on pve-lab through IaC, shared label, tuned capacity on ci-runner-01'
 summary: A second CI runner VM on pve-lab from the published modules and collection, one shared validation label across organizations and repositories, capacity and memory of the existing runner set from measurements.
 type: task
-status: planned
+status: in-progress
 priority: high
 milestone: M024
 created: 2026-12-04
-updated: 2026-12-04
+updated: '2026-12-05'
 tags:
 - program
 depends_on:
@@ -24,10 +24,10 @@ verification_commands: []
 evidence: []
 program:
   repo: homelab-iac
-  stage: planned
-  agent: none
-  workspace: ''
-  branch: ''
+  stage: implementation
+  agent: task-078-runner-pool (claude-worker, claude-opus-5-5, medium)
+  workspace: /srv/agent-work/task-078-runner-pool
+  branch: task/task-078-runner-pool
   pr: ''
   ci: none
   artifacts: []

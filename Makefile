@@ -1,5 +1,13 @@
 SHELL := /bin/bash
 
+# Guard: Make silently ignores a variable no recipe reads, so `make dns-configure DNS_ANSIBLE_ARGS=--check` once
+# applied for real (2026-12-04). A variable named *_ARGS given on the command line (or *_ANSIBLE_ARGS, *_PLAN_ARGS
+# in the environment; Ansible's own ANSIBLE_SSH_ARGS and the like are left alone) that this Makefile never reads
+# is refused before any recipe runs. Targets with a pass-through read their own
+# variable; where there is none, there is no dry run through this Makefile: use the target's plan, if it has one.
+KNOWN_ARGS := $(shell grep -o '[$$]([A-Z0-9_]*_ARGS)' $(firstword $(MAKEFILE_LIST)) | tr -d '$$()' | sort -u)
+$(foreach v,$(filter %_ARGS,$(.VARIABLES)),$(if $(or $(filter command%,$(origin $(v))),$(and $(filter environment%,$(origin $(v))),$(filter %_ANSIBLE_ARGS %_PLAN_ARGS,$(v)))),$(if $(filter $(v),$(KNOWN_ARGS)),,$(error $(v) is read by no target of this Makefile, so it would be ignored (a dry run that applies). Variables that are read: $(KNOWN_ARGS)))))
+
 # ─────────────────────────────────────────────
 # Controller
 # ─────────────────────────────────────────────
@@ -1023,11 +1031,13 @@ PLANE_BROKER_UNITS := services/plane/broker
 SYSTEMD_USER_DIR ?= $(HOME)/.config/systemd/user
 SYSTEMCTL_USER ?= systemctl --user
 AGENT_WORKER_USER ?= claude-worker
+# The PATH of the broker's unit: where this account keeps the secret store's CLI, then the system directories.
+PLANE_BROKER_PATH ?= $(HOME)/.local/share/mise/shims:$(HOME)/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 plane-broker-install:
 	@test "$$(id -un)" != "$(AGENT_WORKER_USER)" || { echo "The broker runs on the lead's account, never the worker's" >&2; exit 1; }
 	@mkdir -p $(SYSTEMD_USER_DIR)
 	@for unit in plane-broker.service plane-broker.timer; do \
-	  sed -e 's|@REPO@|$(CURDIR)|g' -e 's|@DOKU_SECRETS@|$(DOKU_SECRETS)|g' $(PLANE_BROKER_UNITS)/$$unit > $(SYSTEMD_USER_DIR)/$$unit; done
+	  sed -e 's|@REPO@|$(CURDIR)|g' -e 's|@DOKU_SECRETS@|$(DOKU_SECRETS)|g' -e 's|@TOOLS_PATH@|$(PLANE_BROKER_PATH)|g' $(PLANE_BROKER_UNITS)/$$unit > $(SYSTEMD_USER_DIR)/$$unit; done
 	$(SYSTEMCTL_USER) daemon-reload
 	$(SYSTEMCTL_USER) enable --now plane-broker.timer
 
@@ -1489,7 +1499,7 @@ observability-configure:
 # Installs and configures Alloy on every VM of the listed roots (inventories from their OpenTofu outputs). On the
 # observability VM it also runs services/observability/infrastructure.alloy, which asks the switch over SNMPv3,
 # so it runs with the switch's sign-in in the environment:
-#   scripts/secrets.py run /switch -- make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes
+#   scripts/secrets.py run /switch /garage -- make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes
 # OBS_INVENTORY=netbox reads the same hosts from NetBox instead (ansible/inventories/netbox.yml, read-only
 # token, no OpenTofu state needed): scripts/secrets.py run /netbox -- make observability-agents OBS_INVENTORY=netbox …
 # OBS_ANSIBLE_ARGS passes extra arguments to ansible-playbook, e.g. --check.
@@ -1581,7 +1591,12 @@ dns-configure:
 	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
 	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/dns-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
 	$(TOFU) -chdir=$(DNS_DIR) output -json ansible_inventory > "$$inventory"; \
-	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-dns.yml --diff $(if $(DNS_SERVICE_ADDRESS),-e adguard_service_address=$(DNS_SERVICE_ADDRESS))
+	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-dns.yml --diff $(if $(DNS_SERVICE_ADDRESS),-e adguard_service_address=$(DNS_SERVICE_ADDRESS)) $(DNS_ANSIBLE_ARGS)
+
+# Read-only: what dns-configure would change, in Ansible's check mode with diffs. Nothing is written and AdGuard
+# Home is not restarted. Read it before every dns-configure. DNS_PLAN_ARGS adds arguments, e.g. --limit dns-02.
+dns-configure-plan:
+	@$(MAKE) --no-print-directory dns-configure DNS_CONFIGURE_APPROVED=yes DNS_ANSIBLE_ARGS="--check $(DNS_PLAN_ARGS)"
 
 # ─────────────────────────────────────────────
 # Edge proxy pair (ADR-020, TASK-042): infra-edge-01 and infra-edge-02, two containers on two nodes with one
@@ -1739,14 +1754,18 @@ home-assistant-config-status:
 
 # ─────────────────────────────────────────────
 # TrueNAS (TASK-037): the NAS's apps as files in services/truenas/apps, compared with and applied to TrueNAS
-# through its API by scripts/truenas-apps.py. The API key comes from the store path /truenas:
-#   scripts/secrets.py run /truenas -- make truenas-plan
-#   scripts/secrets.py run /truenas -- make truenas-apply TRUENAS_APPS_APPROVED=yes
-# TRUENAS_APPS="qbit-vpn" limits either to the named apps. An app that changes is redeployed by TrueNAS.
+# through its API by scripts/truenas-apps.py. The API key comes from the store path /truenas; an app whose file
+# names another store path for its secrets (garage: /garage) needs that path too:
+#   scripts/secrets.py run /truenas /garage -- make truenas-plan
+#   scripts/secrets.py run /truenas /garage -- make truenas-apply TRUENAS_APPS_APPROVED=yes
+# TRUENAS_APPS="qbit-vpn" limits either to the named apps. An app that changes is redeployed by TrueNAS. An app
+# with a file that is not installed is installed only when TRUENAS_APPS_INSTALL names it too (TASK-068):
+#   scripts/secrets.py run /truenas /garage -- make truenas-apply TRUENAS_APPS=garage TRUENAS_APPS_INSTALL=garage TRUENAS_APPS_APPROVED=yes
 # Metrics, dashboard and alerts of the NAS belong to the observability targets.
 # ─────────────────────────────────────────────
 
 TRUENAS_APPS ?=
+TRUENAS_APPS_INSTALL ?=
 
 # Charcoal Titanium (TASK-039): the shared design tokens and the applications' theme adapters. `make theme` rewrites
 # every generated copy from services/_shared/theme/tokens.json; the preview is the file
@@ -1768,7 +1787,33 @@ truenas-plan:
 
 truenas-apply:
 	@test "$(TRUENAS_APPS_APPROVED)" = yes || (echo "Read 'make truenas-plan' first, then approve with TRUENAS_APPS_APPROVED=yes" >&2; exit 1)
-	@TRUENAS_APPS_APPROVED=yes $(VENV)/bin/python scripts/truenas-apps.py apply $(TRUENAS_APPS)
+	@TRUENAS_APPS_APPROVED=yes TRUENAS_APPS_INSTALL="$(TRUENAS_APPS_INSTALL)" $(VENV)/bin/python scripts/truenas-apps.py apply $(TRUENAS_APPS)
+
+# ─────────────────────────────────────────────
+# Garage, the central S3 service (TASK-068, docs/guides/garage.md): the TrueNAS app above, then its layout, buckets
+# and keys from services/garage/buckets.yaml through the admin API (scripts/garage-buckets.py; admin token in the
+# store path /garage), and the S3 self-test with the two scoped keys of /garage-selftest. Not the legacy
+# garage-plan/garage-apply/garage-configure above (CT209, deleted; TASK-075 retires them).
+#   scripts/secrets.py run /garage -- make garage-buckets-plan
+#   scripts/secrets.py run /garage -- make garage-buckets-apply GARAGE_APPLY_APPROVED=yes
+#   scripts/secrets.py run /garage-selftest -- make garage-selftest
+# apply writes each new key's secret to its store path (scripts/secrets.py set, stdin); it never deletes.
+# ─────────────────────────────────────────────
+
+.PHONY: garage-buckets-check garage-buckets-plan garage-buckets-apply garage-selftest
+
+garage-buckets-check:
+	$(VENV)/bin/python tests/garage.py
+
+garage-buckets-plan:
+	@$(VENV)/bin/python scripts/garage-buckets.py plan; rc=$$?; test $$rc -eq 0 -o $$rc -eq 2
+
+garage-buckets-apply:
+	@test "$(GARAGE_APPLY_APPROVED)" = yes || (echo "Read 'make garage-buckets-plan' first, then approve with GARAGE_APPLY_APPROVED=yes" >&2; exit 1)
+	@GARAGE_APPLY_APPROVED=yes $(VENV)/bin/python scripts/garage-buckets.py apply
+
+garage-selftest:
+	$(VENV)/bin/python scripts/garage-selftest.py
 
 # The NAS's storage objects (TASK-065): datasets, zvols, quotas and NFS shares in services/truenas/storage.yaml,
 # compared with and applied to TrueNAS by scripts/truenas-storage.py. Apply creates and updates only: it never

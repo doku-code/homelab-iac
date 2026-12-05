@@ -7,7 +7,7 @@ status: in-progress
 priority: high
 milestone: M023
 created: 2026-12-04
-updated: 2026-12-04
+updated: '2026-12-05'
 tags:
 - program
 depends_on:
@@ -21,17 +21,20 @@ related_implementations: []
 related_tests: []
 tests_justification: ''
 verification_commands: []
-evidence: []
+evidence:
+- 2026-12-05 worker branch imported (5 commits), merged as cand/067 with main, verification passed after adding the new root to the Renovate rules (tests/renovate.py); not yet reviewed, not live
 program:
   repo: homelab-iac
-  stage: implementation
+  stage: review
   agent: task-067-media (claude-worker, claude-opus-5-5, medium)
   workspace: /srv/agent-work/task-067-media
   branch: task/task-067-media
   pr: ''
   ci: none
   artifacts: []
-  blockers: []
+  blockers:
+  - 'operator decision: privileges for registering the storage media (Datastore.Allocate on /storage for the token, or one pvesm add as root then tofu import)'
+  - 'merge waits for the green TASK-058 run: the candidate makes the disposable VM install from media:import only'
   authorization: 'granted 2026-12-04: the operator''s P0 storage directive; removing a node-local copy needs it verified unused'
   workstream: Infrastructure
 ---
