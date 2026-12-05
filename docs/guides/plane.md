@@ -15,7 +15,7 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # Plane Community Edition on k3s
 
-> **ID:** GUIDE-plane · **Type:** guide · **Status:** current · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [fda4a9cbb59b](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/fda4a9cbb59b7eba8b36467be15e85b0c71200fb/docs/guides/plane.md) · `docs/guides/plane.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/plane.md)
+> **ID:** GUIDE-plane · **Type:** guide · **Status:** current · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [54de2eefc707](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/54de2eefc707b97e9142a20698dcdecde16a2cf9/docs/guides/plane.md) · `docs/guides/plane.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/plane.md)
 >
 > **Related:** [TASK-055 — Plane Community Edition on k3s: deployment, data services, authentication and backups](/tasks/task-055-plane-community-edition-on-k3s-deployment-data-services-auth) · [TASK-056 — Plane as the program's task interface: API integration for tasks, dependencies, boards and agent assignments](/tasks/task-056-plane-as-the-program-s-task-interface-api-integration-for-ta) · [TASK-071 — Object-storage consolidation: Plane's bundled MinIO and other S3 consumers move to Garage](/tasks/task-071-object-storage-consolidation-plane-s-bundled-minio-and-other) · [Plane 1.5.1 on an external S3 store, and Garage v2.6.0's S3 API](/docs/reference/external/plane-1-5-1-external-s3-and-garage-s3-api) · [Garage](/docs/guides/garage) · [ADR-005: Windmill over a versioned service catalog](/docs/decisions/adr-005-windmill-service-catalog) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [ADR-015: PostgreSQL runs on three Patroni VMs outside k3s](/docs/decisions/adr-015-postgresql-runs-on-three-patroni-vms-outside-k3s) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [ADR-022 — Plane owns the work state of program tasks; Git keeps their definition (proposal)](/docs/decisions/adr-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d) · [ADR-023: data services — PostgreSQL first, Garage for S3, central caches and brokers, explicit exceptions](/docs/decisions/adr-023-data-services-postgresql-first-on-the-shared-cluster-garage) · [Engineering orchestration](/docs/guides/engineering-orchestration) · [Worker rules: how a delegated worker discovers work, reports and acknowledges](/docs/guides/agent-worker-rules) · [DokuLab engineering program](/docs/architecture/dokulab-program)
 
@@ -345,7 +345,9 @@ Every command runs at the workstation. MinIO is reached through
    `CORS on plane-uploads: set; read back, matches …`. The preflight from Plane's origin,
    `curl -s -o /dev/null -D - -X OPTIONS -H 'Origin: https://plane.doku-lab.net' -H 'Access-Control-Request-Method: POST'
    https://s3.doku-lab.net/plane-uploads/x`, shows `access-control-allow-origin: https://plane.doku-lab.net` and
-   only that origin; the same with `Origin: https://example.org` shows no `access-control-allow-origin`.
+   only that origin; the same with `Origin: https://example.org` answers `HTTP 403` (a failed preflight: the browser
+   refuses the request; Garage's error answer itself carries `access-control-allow-origin: *`, which grants nothing
+   on a 403) [verified live, 2026-12-05].
 4. **The mirror and its alert**: the CronJob exists, suspended (step 1). Prove the alert path once while Garage is
    still empty: `kubectl --context doku-lab -n plane create job --from=cronjob/plane-objects-mirror
    plane-objects-mirror-alert-test`; its log ends with `the source garage … is empty`, the Job fails and
@@ -357,6 +359,10 @@ Every command runs at the workstation. MinIO is reached through
    means stop. Its first real run is right after step 12.
 5. **Plan**: `scripts/secrets.py run /plane -- make plane-objects-plan`: record the source's object count N and size;
    N > 0 (an empty source stops the tool); the destination empty; `copy would write N missing`.
+   If the source really is empty (Plane has no attachment yet: on 2026-12-05 the bucket held 0 objects), the Make
+   target stops by design; `scripts/secrets.py run /plane -- .venv/bin/python scripts/plane-objects.py plan
+   --direction to-garage --allow-empty` records `0 objects` on both sides, steps 7 and 8 have nothing to do, and
+   after the switch the upload of step 12 comes before the mirror's first run (it fails on an empty Garage).
 6. **Maintenance note**: tell the operator (the only person uploading) not to upload or delete attachments until
    step 11; the program's automation writes work items and comments, no files [inferred from `scripts/plane_api.py`].
 7. **Copy**: `… make plane-objects-copy PLANE_OBJECTS_APPROVED=yes` prints `minio -> garage: N copied (…), 0 already
@@ -455,7 +461,9 @@ repository has no project):
 
 Each repository entry names its project and its Forgejo path (`owner/name`). **The reconciliation creates a
 configured project that does not exist** (as the automation account, with the operator as project lead, the
-description naming the repository; the same nine states and the owned label groups are set up by the same run) and
+description naming the repository, modules and saved views switched on: Plane creates a project with both off and
+then refuses its modules, found at the first live apply; a project of ours on which Plane reports one off gets it
+switched on, never off; the same nine states and the owned label groups are set up by the same run) and
 then makes the configured `members` (operator, automation) project members as admin. What it cannot do is reported,
 never a failure: Plane's API adds a project member only for a project admin (`ProjectAdminPermission`), and the
 member must already be in the workspace. In a project the automation account created it is admin; in HOMEL it is a

@@ -15,7 +15,7 @@ dateCreated: '2026-12-05T00:00:00.000Z'
 
 # Wiki.js documentation portal
 
-> **ID:** GUIDE-wiki · **Type:** guide · **Status:** current · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [5eeb55760d05](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/5eeb55760d05c224d754092b905cf7e2fd4c4d1e/docs/guides/wiki.md) · `docs/guides/wiki.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/wiki.md)
+> **ID:** GUIDE-wiki · **Type:** guide · **Status:** current · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [0f2811541ba9](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/0f2811541ba90fe866fc968d6aa3e343b5736ded/docs/guides/wiki.md) · `docs/guides/wiki.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/wiki.md)
 >
 > **Related:** [TASK-088 — Wiki.js as the DokuLab documentation portal: domain navigation, provenance, several repositories, publication checks](/tasks/task-088-wiki-js-as-the-dokulab-documentation-portal-domain-navigatio) · [TASK-029 — Wiki.js 3 on k3s showing this repository's documentation](/tasks/task-029-wiki-js-3-on-k3s-showing-this-repository-s-documentation) · [TASK-035 — Documentation maps: hub pages generated from the repository and a wiki with a curated sidebar](/tasks/task-035-documentation-maps-hub-pages-generated-from-the-repository-a) · [TASK-070 — Backup and recovery integration: PostgreSQL, Plane, Forgejo, Phase, Authentik, Vaultwarden, NetBox, state](/tasks/task-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha) · [TASK-087 — Self-contained Plane work items and the documentation ownership model (Plane, Git and Forgejo, Wiki.js)](/tasks/task-087-self-contained-plane-work-items-and-the-documentation-owners) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in) · [ADR-022 — Plane owns the work state of program tasks; Git keeps their definition (proposal)](/docs/decisions/adr-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d) · [DokuLab engineering program](/docs/architecture/dokulab-program) · [Wiki.js 3.5: Git storage pull, navigation menus, guest access and the metrics endpoint](/docs/reference/external/wiki-js-3-5-git-storage-navigation-and-metrics) · [Wiki.js 3.4: requirements, container settings and migration from 2.x](/docs/reference/external/wiki-js-3-4-requirements-container-settings-and-migration-fr)
 
@@ -176,7 +176,10 @@ scripts/secrets.py run /wiki -- make wiki-status
 ```
 
 5. Before the schedule is enabled, the manual run of `f/wiki/freshness` must print `"current": true` (after an
-   export). That run is also the only proof that the Windmill worker image has `git` (unverified) and that the
+   export). Wait a minute after `make windmill-push` before that run: Windmill resolves a new version's requirements
+   in a job of its own, and a run started before it ends still executes the previous version (seen on 2026-12-05:
+   the traceback's line numbers were the old file's). A `# requirements:` header replaces what Windmill infers from
+   the imports, so the header lists Windmill's own client too (`wmill`, at the server's version; `tests/wiki.py`). That run is also the only proof that the Windmill worker image has `git` (unverified) and that the
    exporter finds its `pyyaml` through `PYTHONPATH`; with the schedule on and either missing, `AutomationJobFailing`
    fires.
 6. From the LAN, none of these answers metrics (expect 404, never a `wiki_` line), while `up{job="wiki"}` in

@@ -18,7 +18,7 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # ADR-024: Proxmox Backup Server on TrueNAS, client-side encryption, the cluster side as a controlled operation
 
-> **ID:** ADR-024 · **Type:** decision · **Status:** accepted · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [e9012d6b6379](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/e9012d6b63795b51afd24d35e1dfa8fbccd4b94f/docs/decisions/ADR-024-backups-go-to-proxmox-backup-server-on-truenas-without-clien.md) · `docs/decisions/ADR-024-backups-go-to-proxmox-backup-server-on-truenas-without-clien.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-024-backups-go-to-proxmox-backup-server-on-truenas-without-clien.md)
+> **ID:** ADR-024 · **Type:** decision · **Status:** accepted · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [d1bbc304b85b](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/d1bbc304b85b479334557e31fd4136fc4ab45d14/docs/decisions/ADR-024-backups-go-to-proxmox-backup-server-on-truenas-without-clien.md) · `docs/decisions/ADR-024-backups-go-to-proxmox-backup-server-on-truenas-without-clien.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-024-backups-go-to-proxmox-backup-server-on-truenas-without-clien.md)
 >
 > **Related:** [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in) · [TASK-066 — Proxmox Backup Server on TrueNAS through IaC: datastore, retention, verification, Proxmox registration, restore test](/tasks/task-066-proxmox-backup-server-on-truenas-through-iac-datastore-reten) · [TASK-065 — Storage foundation on backup-pool: datasets, zvols and quotas as code, capacity monitoring](/tasks/task-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas) · [M023 — P0 storage: backup-pool, Proxmox Backup Server, shared installation media, Garage and centralized data services](/milestones/m023-p0-storage-backup-pool-proxmox-backup-server-shared-installa)
 
@@ -77,8 +77,10 @@ deployment checklist: [the guide](/docs/guides/proxmox-backup-server-on-truenas-
    `/storage/pbs-restore-test`. `make pbs-proxmox-plan-api` does that comparison with the automation token and names the
    grants it lacks; today the token (`tofu@pve!mgmt`) lacks all three, so the plan runs over SSH until the operator
    grants them read-only, if ever.
-3. **Retention is the server's**: prune jobs per client namespace (keep-last 3, daily 7, weekly 4, monthly 3; the
-   restore test's namespace keeps its last backup), garbage collection weekly, verification daily of new snapshots and
+3. **Retention is the server's**: prune jobs per client namespace (keep-last 3, daily 7, weekly 3, monthly 1 since
+   the capacity measurement of 2026-12-05, item 7; at first keep-last 3, daily 7, weekly 4, monthly 3), and per
+   namespace below it with a retention of its own (the restore test's keeps its last backup, `doku-lab/k3s` the k3s
+   servers' last two; the client's propagating `DatastoreBackup` covers them, no ACL entry of their own), garbage collection weekly, verification daily of new snapshots and
    of every snapshot older than 30 days. The cluster's storage keeps everything (`keep-all=1`); no client can prune or
    remove ("Where practical, keep pruning and retention management on PBS rather than granting backup clients
    unnecessary deletion authority").
@@ -116,6 +118,15 @@ deployment checklist: [the guide](/docs/guides/proxmox-backup-server-on-truenas-
    while any guest's use is unknown. The lead records the numbers in TASK-066. The adjustments, in order, are in the
    guide (*Datastore estimate*): keep-monthly 3 → 1 (about a third less), the k3s servers in a namespace of their own
    with their own prune job, and only then the zvol's growth into the pool's last ~169 GiB.
+   **Measured 2026-12-05**: 25 guests, 1,100 GiB allocated, 202.9 GiB used; with the first retention 852 GiB at
+   2 %/day, which does not fit. Both adjustments applied, and the daily jobs' retention chosen by the guide's rule
+   (the longest history under the 80 % alert at 2 %/day, at least keep-daily 7 and keep-weekly 2): keep-last 3, daily
+   7, weekly 3, monthly 1, about 61 days, 398.9 GiB modelled, 1.1 GiB under the alert without compression or
+   deduplication credit; the real ratio is measured after two weeks.
+   **Tie-break (lead, 2026-12-05)**: at equal modelled size and history, the fewest daily-spaced snapshots. 3/14/2/1
+   models the same 398.9 GiB and 61 days with 17 daily-spaced snapshots instead of 10; the model charges only the
+   oldest snapshot's age, while a block rewritten every day is stored once per daily-spaced snapshot. 3/7/3/1 replaces
+   it.
 
 ## Alternatives considered
 

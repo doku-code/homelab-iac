@@ -8,7 +8,7 @@ editor: markdown
 
 # homelab-iac — agent instructions
 
-> **Source:** Homelab/homelab-iac · commit [1b8dc486cd2c](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/1b8dc486cd2caad4ed402081929b995f20da131a/AGENTS.md) · `AGENTS.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/AGENTS.md)
+> **Source:** Homelab/homelab-iac · commit [344e4dccfedc](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/344e4dccfedc11aa34479afd3509e98af130d3a5/AGENTS.md) · `AGENTS.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/AGENTS.md)
 
 Public Infrastructure-as-Code repository for a homelab under a **rolling rebuild**: the running
 infrastructure provisions its replacement, one service at a time. Every committed file is
@@ -165,7 +165,7 @@ This project uses the agent harness (v0.1.0). Keep context small: read what the 
 - `d="$(mktemp -d)"; for r in terraform/stacks/*/ terraform/examples/cloud-image-vm/; do n="$d/$(basename "$r")"; TF_DATA_DIR="$n" terraform -chdir="$r" init -backend=false -input=false -lockfile=readonly >/dev/null && TF_DATA_DIR="$n" terraform -chdir="$r" validate >/dev/null || { echo "FAIL $r"; exit 1; }; done; rm -rf "$d"` — terraform-validate
 - `for p in ansible/playbooks/*.yml; do .venv/bin/ansible-playbook --syntax-check -i ansible/inventories/homelab.yml "$p" >/dev/null || exit 1; done` — ansible-syntax
 - `docker-compose -f services/monitoring/compose.yml config --quiet && DB_PASSWORD=synthetic-ci-only docker-compose -f services/windmill/compose.yml config --quiet` — compose-config
-- `for t in windmill runner-connections tfstate-backups tailscale-routers vm-profiles stage-a stage-a-inputs k3s-bootstrap flux-demo homepage data-services truenas-storage; do .venv/bin/python "tests/$t.py" || exit 1; done` — offline-tests
+- `for t in windmill runner-connections tfstate-backups tailscale-routers vm-profiles stage-a stage-a-inputs k3s-bootstrap flux-demo homepage data-services truenas-storage truenas-vms resolver; do .venv/bin/python "tests/$t.py" || exit 1; done` — offline-tests
 
 ### Project profile: Infrastructure project
 

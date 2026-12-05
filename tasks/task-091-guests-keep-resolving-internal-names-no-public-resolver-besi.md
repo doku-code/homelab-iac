@@ -4,7 +4,7 @@ description: systemd-resolved on a guest moved to the public fallback resolver i
 published: true
 tags:
 - task
-- planned
+- in-progress
 - dns
 - observability
 - reliability
@@ -15,9 +15,9 @@ dateCreated: '2026-12-05T00:00:00.000Z'
 
 # TASK-091 — Guests keep resolving internal names: no public resolver beside the internal pair, and an alert when a guest cannot resolve one
 
-> **ID:** TASK-091 · **Type:** task · **Status:** planned · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [5d2edc25abf4](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/5d2edc25abf447ea1acba1ecb06d0010a45f7f85/tasks/TASK-091-guests-keep-resolving-internal-names-no-public-resolver-besi.md) · `tasks/TASK-091-guests-keep-resolving-internal-names-no-public-resolver-besi.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-091-guests-keep-resolving-internal-names-no-public-resolver-besi.md)
+> **ID:** TASK-091 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [32c6b61ff1ca](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/32c6b61ff1ca8d7e6a4cd77e55ae94cecca3daf7/tasks/TASK-091-guests-keep-resolving-internal-names-no-public-resolver-besi.md) · `tasks/TASK-091-guests-keep-resolving-internal-names-no-public-resolver-besi.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-091-guests-keep-resolving-internal-names-no-public-resolver-besi.md)
 >
-> **Related:** [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [TASK-088 — Wiki.js as the DokuLab documentation portal: domain navigation, provenance, several repositories, publication checks](/tasks/task-088-wiki-js-as-the-dokulab-documentation-portal-domain-navigatio)
+> **Related:** [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [TASK-088 — Wiki.js as the DokuLab documentation portal: domain navigation, provenance, several repositories, publication checks](/tasks/task-088-wiki-js-as-the-dokulab-documentation-portal-domain-navigatio) · [ADR-026: the VMs outside k3s list the internal DNS pair alone](/docs/decisions/adr-026-guests-route-internal-names-to-the-internal-dns-servers-only)
 
 ## Goal
 
