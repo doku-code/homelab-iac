@@ -222,11 +222,12 @@
           register: drill_databases
           changed_when: false
 
-        # Every database opens and its catalog and largest tables can be read to the end.
-        - name: Read every restored database
+        # pg_dump reads every table of every database to its end (each heap page, so a damaged page or an unreadable
+        # file fails it) and the whole catalog; its exit code is the proof. Indexes are not read (pg_dump writes their
+        # definitions only), nor are free-space and visibility maps.
+        - name: Read every restored database to the end
           ansible.builtin.command:
-            argv: [psql, -X, -At, -v, ON_ERROR_STOP=1, -h, "{{ drill_socket }}", -p, "5433", -d, "{{ item }}", -c,
-                   "SELECT count(*) FROM pg_class; SELECT coalesce(sum(n_live_tup), 0) FROM pg_stat_user_tables"]
+            argv: ["{{ drill_bin }}/pg_dump", -h, "{{ drill_socket }}", -p, "5433", -d, "{{ item }}", -f, /dev/null]
           become_user: postgres
           loop: "{{ drill_databases.stdout_lines }}"
           register: drill_reads

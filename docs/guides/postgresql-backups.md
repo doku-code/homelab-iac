@@ -178,8 +178,10 @@ cluster:
 2. On the VM: PostgreSQL 18 and pgBackRest of the members' versions, the repository with the **read-only key**
    (`doku-pg-backup-read`: the drill cannot write to or remove anything from the bucket), `restore --type=immediate
    --archive-mode=off` at the members' data path, started on a local socket only (no TCP listener, archiving off).
-3. Proof: the restored marker row equals the primary's (id and nonce), and every database opens and its catalog and
-   table statistics are read; the result line is `restore drill passed: backup <label> (<type>), marker <id:nonce>, <n>
+3. Proof: the restored marker row equals the primary's (id and nonce), and `pg_dump -f /dev/null` of every database
+   exits 0: it reads every table to its end and the whole catalog, so a damaged heap page or a missing file fails the
+   drill. Indexes are not read (pg_dump writes only their definitions); an index-only corruption passes. The result
+   line is `restore drill passed: backup <label> (<type>), marker <id:nonce>, <n>
    databases read`.
 4. Always, pass or fail: PostgreSQL stopped, the data directory, the passphrase and the key removed from the VM;
    `make disposable-vm-down` removes the VM.

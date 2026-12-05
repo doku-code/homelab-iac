@@ -514,6 +514,12 @@ def test_drill():
     start = " ".join(steps["Start the restored copy on a local socket only"]["ansible.builtin.command"]["argv"])
     assert "listen_addresses=''" in start and "archive_mode=off" in start
     assert "drill_marker.stdout == drill_expected.marker" in steps["Prove the restore"]["ansible.builtin.assert"]["that"]
+    # Every database read to the end by pg_dump (table data, not statistics); its exit code is the proof.
+    reads = steps["Read every restored database to the end"]
+    assert reads["ansible.builtin.command"]["argv"][0] == "{{ drill_bin }}/pg_dump" and reads["ansible.builtin.command"]["argv"][-2:] == ["-f", "/dev/null"]
+    assert reads["loop"] == "{{ drill_databases.stdout_lines }}" and reads["register"] == "drill_reads"
+    assert "drill_reads.results | map(attribute='rc') | max == 0" in steps["Prove the restore"]["ansible.builtin.assert"]["that"]
+    assert "n_live_tup" not in (ROOT / "ansible/playbooks/restore-drill-postgresql.yml").read_text()
     cleanup = {t["name"]: t for t in block["always"]}
     removed = cleanup["Remove the restored data, the key and the passphrase from the VM"]["loop"]
     assert "/etc/pgbackrest/conf.d/secrets.conf" in removed and "{{ pgbackrest_pg_path }}" in removed
