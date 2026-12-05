@@ -54,7 +54,8 @@ deployment checklist: [the guide](../guides/proxmox-backup-server-on-truenas-ins
    recorded and reported by every plan until it is done. It does not hold the first jobs: the companion check
    already proves recovery without the cluster and Phase, and the guests have had no backup since November. From 7
    days after the first job (recorded once in the key's entry) every job change is held, and plan and apply exit 3,
-   until it is recorded; `PBS_PAPER_GATE=yes` makes it a gate from the start. The record names the master key's
+   until it is recorded (`PBS_PAPER_HOLD_OVERRIDE="<reason>"` lets job updates, not creates, through, recorded
+   with its date); `PBS_PAPER_GATE=yes` makes it a gate from the start. The record names the master key's
    source from how it was given (`companion` only from the bundle's companion file), and the jobs require the
    companion check.
 2. **The cluster side is a declared file applied as a controlled operation.** "Prefer narrowly scoped, controlled

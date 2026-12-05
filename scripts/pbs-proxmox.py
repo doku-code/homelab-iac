@@ -34,7 +34,8 @@ backup by the master key's recovery copy (make pbs-restore-test), a check with t
 the store's (phase) and the bundle's copies whose key data equal the recovered key's (make pbs-key-check), and (3) the
 original master private key is no longer in .local/pbs/keys (the workstation is itself backed up). The paper copy of
 the master key: until its check is recorded, job changes are held, and plan and apply exit 3, from 7 days after the
-first job (recorded as jobs_created_at), or from the start with PBS_PAPER_GATE=yes. PBS_PROXMOX_SET_PASSWORD=yes writes the token secret even when nothing else
+first job (recorded as jobs_created_at), or from the start with PBS_PAPER_GATE=yes; PBS_PAPER_HOLD_OVERRIDE="<reason>"
+lets job updates (not creates) through during that hold and records the reason and date. PBS_PROXMOX_SET_PASSWORD=yes writes the token secret even when nothing else
 differs (after `make pbs-configure` replaced a lost token). Never removes a storage or a job; a job of the cluster that
 is not in the file is reported and left alone.
 """
@@ -49,6 +50,7 @@ import shlex
 import ssl
 import subprocess
 import sys
+import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -76,6 +78,33 @@ PAPER_GRACE_DAYS = 7
 
 def utcnow():
     return datetime.datetime.now(datetime.timezone.utc)
+
+
+def write_json(path, data):
+    """Writes a JSON record atomically: a temporary file in the same directory (private), then os.replace, so a
+    crash or a full disk leaves the old record whole, never a truncated one."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(handle, "w") as out:
+            out.write(json.dumps(data, indent=2, sort_keys=True) + "\n")
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(temporary, path)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise
+
+
+def override_reason(text):
+    """PBS_PAPER_HOLD_OVERRIDE: one line of at most 200 printable characters, or None when unset."""
+    if text is None or not text.strip():
+        return None
+    text = text.strip()
+    if len(text) > 200 or not text.isprintable():
+        raise Failure("PBS_PAPER_HOLD_OVERRIDE: one line of at most 200 characters, the reason for the override")
+    return text
 
 
 class Failure(Exception):
@@ -229,7 +258,8 @@ def required_privileges(document):
 
 class Cluster:
     def __init__(self, host, document, runner=ssh, fingerprint=tls_fingerprint, set_password=False, api=None,
-                 secrets=None, verified=VERIFIED, master_original=MASTER_ORIGINAL, paper_gate=False, now=utcnow):
+                 secrets=None, verified=VERIFIED, master_original=MASTER_ORIGINAL, paper_gate=False, now=utcnow,
+                 paper_override=None):
         self.host, self.document, self.run, self.fingerprint, self.api = host, document, runner, fingerprint, api
         self.pbs_host = document["storage"]["server"]
         self.changes, self.held, self.lines, self.set_password = [], [], [], set_password
@@ -238,6 +268,9 @@ class Cluster:
         self.key_fps = {}
         self.master_original = Path(master_original)
         self.paper_gate, self.now, self.paper_hold, self.verified_key, self.live_jobs = paper_gate, now, False, None, set()
+        # PBS_PAPER_HOLD_OVERRIDE: during the paper hold, job updates (a safety fix: a destroyed guest dropped, a
+        # schedule moved) go through with this reason, recorded in the key's entry; creates stay held.
+        self.paper_override, self.overridden = paper_override, []
 
     def get(self, path):
         if self.api:
@@ -371,7 +404,15 @@ class Cluster:
         entry = record.get("keys", {}).get(self.verified_key)
         if entry is not None and not entry.get("jobs_created_at"):
             entry["jobs_created_at"] = self.now().strftime("%Y-%m-%dT%H:%M:%SZ")
-            self.verified.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
+            write_json(self.verified, record)
+
+    def record_override(self, jobs):
+        """Each use of PBS_PAPER_HOLD_OVERRIDE, with its date, reason and the jobs it updated, in the key's entry."""
+        record = json.loads(self.verified.read_text())
+        entry = record["keys"][self.verified_key]
+        entry.setdefault("paper_hold_overrides", []).append(
+            {"at": self.now().strftime("%Y-%m-%dT%H:%M:%SZ"), "reason": self.paper_override, "jobs": sorted(jobs)})
+        write_json(self.verified, record)
 
     def plan(self):
         document = self.document
@@ -424,6 +465,10 @@ class Cluster:
             if verified:
                 self.changes.append(change)
                 self.lines.append(line)
+            elif self.paper_hold and self.paper_override and change[0] == "job-update":
+                self.changes.append(change)
+                self.overridden.append(change[1])
+                self.lines.append(f"{line}: paper hold overridden ({self.paper_override})")
             else:
                 self.held.append(change)
                 self.lines.append(f"{line}: held until the key's recovery is verified ({why})")
@@ -454,6 +499,9 @@ class Cluster:
             print(f"{kind} {name}: done")
         if self.live_jobs or any(kind == "job-create" for kind, *_ in self.changes):
             self.record_first_jobs()
+        if self.overridden:
+            self.record_override(self.overridden)
+            print(f"paper hold overridden for {', '.join(sorted(self.overridden))}: {self.paper_override} (recorded)")
 
 
 def main(argv=None):
@@ -482,21 +530,22 @@ def main(argv=None):
                 raise Failure("plan --api needs PROXMOX_VE_ENDPOINT and PROXMOX_VE_API_TOKEN (store path /pve-management)")
             api = Api(endpoint, token, os.environ.get("PVE_CA_FILE") or None)
         paper_gate = os.environ.get("PBS_PAPER_GATE") == "yes"
+        paper_override = override_reason(os.environ.get("PBS_PAPER_HOLD_OVERRIDE"))
         cluster = Cluster(host, document, set_password=os.environ.get("PBS_PROXMOX_SET_PASSWORD") == "yes", api=api, secrets=secrets,
-                          paper_gate=paper_gate)
+                          paper_gate=paper_gate, paper_override=paper_override)
         changes = cluster.plan()
         print("\n".join(cluster.lines))
         if args.command == "plan":
-            if cluster.paper_hold:
+            if cluster.paper_hold and cluster.held:
                 print("pbs-proxmox: HOLD: the paper copy of the master key is not verified (guide step 11b)", file=sys.stderr)
                 return 3
             return 2 if changes or cluster.held else 0
         cluster.apply()
-        again = Cluster(host, document, secrets=secrets, paper_gate=paper_gate)
+        again = Cluster(host, document, secrets=secrets, paper_gate=paper_gate, paper_override=paper_override)
         if again.plan():
             print("pbs-proxmox: the cluster still differs after apply:\n" + "\n".join(again.lines), file=sys.stderr)
             return 1
-        if again.paper_hold:
+        if again.paper_hold and again.held:
             print("pbs-proxmox: HOLD: the paper copy of the master key is not verified (guide step 11b); job changes "
                   "were not applied", file=sys.stderr)
             return 3

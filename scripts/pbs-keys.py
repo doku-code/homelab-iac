@@ -308,8 +308,7 @@ class Keys:
                 entry.setdefault(key, {}).update(value)
             else:
                 entry[key] = value
-        self.record_path.parent.mkdir(parents=True, exist_ok=True)
-        self.record_path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
+        PROXMOX.write_json(self.record_path, record)
         return entry
 
     def check(self, cluster, copy, master_key, master_source, from_storage=None):

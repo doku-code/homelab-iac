@@ -4,6 +4,7 @@ system disk, the role formats only an empty disk, the configuration helper and t
 on fakes (create, update, never remove, refuse), the coverage of every guest, and the Make gates. Nothing is contacted.
 """
 import base64
+import contextlib
 import copy
 import importlib.util
 import io
@@ -781,6 +782,39 @@ def proxmox(tmp):
     assert jobs["pbs-recovery-daily"]["vmid"].split(",")[0] == "100" and jobs["pbs-k3s-weekly"]["schedule"] == "sun 02:30"
     assert all(j["storage"] == "pbs" and j["notification-mode"] == "notification-system" for j in jobs.values())
     assert "501" not in ",".join(j["vmid"] for j in jobs.values()).split(","), "the Windows VMs are not backed up"
+    # During the paper hold, PBS_PAPER_HOLD_OVERRIDE lets job updates through (a safety fix), never creates; the reason
+    # and the date are recorded in the key's entry.
+    verified_record(record, jobs_created_at="2026-11-01T00:00:00Z")
+    saved = [dict(j) for j in fake.jobs]
+    fake.jobs[0]["schedule"] = "05:00"
+    fake.jobs.pop()
+    held_all = cluster_for(fake)
+    assert held_all.plan() == [] and held_all.paper_hold and sorted(k for k, *_ in held_all.held) == ["job-create", "job-update"]
+    reason = "pbs-recovery-daily: drop a destroyed guest"
+    overriding = cluster_for(fake, paper_override=reason, now=at("2026-12-20T09:00:00+00:00"))
+    changes = overriding.plan()
+    assert [(k, n) for k, n, *_ in changes] == [("job-update", "pbs-recovery-daily")] and [k for k, *_ in overriding.held] == ["job-create"]
+    assert any(line.endswith(f"paper hold overridden ({reason})") for line in overriding.lines)
+    with contextlib.redirect_stdout(io.StringIO()) as printed:
+        overriding.apply()
+    assert "paper hold overridden for pbs-recovery-daily" in printed.getvalue()
+    entry = json.loads(record.read_text())["keys"][KEY_FP]
+    assert entry["paper_hold_overrides"] == [{"at": "2026-12-20T09:00:00Z", "reason": reason, "jobs": ["pbs-recovery-daily"]}]
+    assert entry["jobs_created_at"] == "2026-11-01T00:00:00Z", "kept"
+    assert module.override_reason(None) is None and module.override_reason("  ") is None and module.override_reason(" x ") == "x"
+    for bad in ("two\nlines", "x" * 201):
+        expect_failure(module, lambda: module.override_reason(bad), "PBS_PAPER_HOLD_OVERRIDE")
+    # The record is written atomically: no temporary file is left beside it.
+    assert [p.name for p in record.parent.iterdir() if p.name.startswith(f".{record.name}.")] == []
+    before = record.read_text()
+    try:
+        module.write_json(record, {"unserializable": object()})
+    except TypeError:
+        pass
+    assert record.read_text() == before, "a failed write leaves the record whole"
+    assert [p.name for p in record.parent.iterdir() if p.name.startswith(f".{record.name}.")] == [], "and no temporary file"
+    fake.jobs[:] = saved
+    verified_record(record, paper=True)
     # Applied: the next plan is empty; a job of the cluster not in the file is left alone; the key is not needed to plan.
     fake.jobs.append({"id": "operator-own", "schedule": "sat 12:00"})
     again = cluster_for(fake, presented=lambda host: "aa:" * 31 + "aa", secrets=dict(SECRETS, **{"encryption-key": ""}))
@@ -1109,11 +1143,18 @@ def capacity():
             found["scsi1"] = f"local-lvm:vm-{vmid}-disk-1{flag},size={g['data_gib']}G"
         return found
 
-    def answer(used_gib, disks=1):
-        """A get-fsinfo answer: one file system per disk, the used space on the first."""
-        return {"result": [{"name": f"sd{chr(97 + i)}1", "mountpoint": f"/m{i}", "type": "ext4",
-                            "used-bytes": int((used_gib if i == 0 else 0) * gib), "total-bytes": 40 * gib,
-                            "disk": [{"dev": f"/dev/sd{chr(97 + i)}", "bus-type": "scsi", "unit": i}]} for i in range(disks)]}
+    def fs(name, mountpoint, used, total, serial, kind="ext4"):
+        """One file system of a get-fsinfo answer, as qemu-ga reports it: dev is the partition, serial the disk's."""
+        return {"name": name, "mountpoint": mountpoint, "type": kind, "used-bytes": int(used * gib), "total-bytes": int(total * gib),
+                "disk": [{"dev": f"/dev/{name}", "serial": serial, "bus-type": "scsi", "bus": 0, "target": 0, "unit": 0}]}
+
+    def answer(used_gib, vmid, keys=None):
+        """A get-fsinfo answer for a VM of the declaration: one file system filling each of its disks (or only `keys`),
+        with QEMU's default SCSI serials; the used space on the first."""
+        g = by_id[vmid]
+        sizes = {"scsi0": g["gib"], **({"scsi1": g["data_gib"]} if g.get("data_gib") else {})}
+        return {"result": [fs(f"sd{chr(97 + i)}1", f"/m{i}", used_gib if i == 0 else 0, sizes[key] * 0.97,
+                              f"0QEMU_QEMU_HARDDISK_drive-{key}") for i, key in enumerate(keys or sizes)]}
 
     containers = sum(g.get("used", 0) for g in guests if g["kind"] == "lxc")
     vms = sum(g["gib"] + g.get("data_gib", 0) for g in guests if g["kind"] == "qemu")
@@ -1133,14 +1174,19 @@ def capacity():
                          {"name": "loop0", "mountpoint": "/snap/core", "type": "squashfs", "used-bytes": 1 * gib, "total-bytes": 1 * gib},
                          {"name": "sdb", "mountpoint": "/data", "type": "xfs", "used-bytes": 2 * gib, "total-bytes": 40 * gib}]}
     assert module.agent_used(fsinfo) == 8.0 and module.agent_used({"result": []}) is None and module.agent_used("refused") is None
-    assert len(module.agent_disks(answer(1, 2))) == 2 and module.agent_disks(fsinfo) == set(), "disks named under the file systems"
+    # Disks are matched by serial (serial=, or QEMU's default drive-<key> for SCSI), never counted.
+    assert module.expected_serial("scsi1", "local-lvm:vm-1-disk-1,size=8G") == "drive-scsi1"
+    assert module.expected_serial("virtio1", "local-lvm:vm-1-disk-1,serial=data1,size=8G") == "data1"
+    assert module.expected_serial("virtio1", "local-lvm:vm-1-disk-1,size=8G") is None and module.expected_serial("sata0", "x,size=8G") is None
+    assert module.serial_matches("0QEMU_QEMU_HARDDISK_drive-scsi1", "drive-scsi1") and not module.serial_matches("0QEMU_QEMU_HARDDISK_drive-scsi10", "drive-scsi1")
+    assert module.agent_disk_cover(fsinfo) == [], "no serial, no match"
     for r in resources:
         if r.get("vmid") == 308:
             r["status"] = "stopped"
     asked = []
 
     class Source:
-        answers = {100: answer(8.0)}
+        answers = {100: answer(8.0, 100)}
 
         def resources(self):
             return resources
@@ -1162,9 +1208,30 @@ def capacity():
     assert 308 not in asked and 100 in asked and not [v for v in asked if v in (306, 307, 381)], "only running VMs ask their agent"
     assert 100 not in with_agent["use_unknown"] and 100 not in with_agent["why_unknown"]
     assert abs(with_agent["first_backup_gib"]["low"] - containers - 8.0) < 0.2 and abs(with_agent["first_backup_gib"]["high"] - (containers + vms - 120 + 8)) < 0.5
-    Source.answers = {100: answer(8.0), 361: answer(5.0, disks=1)}
+    Source.answers = {100: answer(8.0, 100), 361: answer(5.0, 361, keys=["scsi0"])}
     partial = module.estimate(resources, JOBS, 500, fsinfo=Source().fsinfo, config=config)
-    assert partial["why_unknown"][361] == "the agent reports 1 of 2 disks (a disk without a mounted file system?)", partial["why_unknown"]
+    assert partial["why_unknown"][361].startswith("the agent reports no file system on scsi1 (serial drive-scsi1)"), partial["why_unknown"]
+    # review-066 round 4: storage-01 (350), a cloud-image boot disk with / and /boot/efi (two partitions, one disk) and
+    # a raw 300 GiB scsi1, all discard=on: two file systems, but nothing on scsi1, so the use is unknown.
+    boot = "0QEMU_QEMU_HARDDISK_drive-scsi0"
+    two_partitions = {"result": [fs("sda1", "/", 3, 15.4, boot), fs("sda15", "/boot/efi", 0.01, 0.1, boot, "vfat")]}
+    vm, why = module.vm_use(two_partitions, config("pve-compute", "qemu", 350), [("scsi0", 16.0), ("scsi1", 300.0)])
+    assert vm == 0.0 and "no file system on scsi1" in why, why
+    # A mounted disk marked backup=0 cannot stand in for a raw included one.
+    found = {"scsi0": "l:vm-1-disk-0,discard=on,size=16G", "scsi1": "l:vm-1-disk-1,discard=on,size=100G",
+             "scsi2": "l:vm-1-disk-2,discard=on,backup=0,size=100G"}
+    included, _ = module.disks("qemu", found)
+    stand_in = {"result": [fs("sda1", "/", 3, 15.5, boot), fs("sdc1", "/scratch", 50, 97, "0QEMU_QEMU_HARDDISK_drive-scsi2")]}
+    assert "no file system on scsi1" in module.vm_use(stand_in, found, included)[1]
+    # A disk partly covered (a partition left raw, an LVM PV with free extents): unknown. virtio-blk without serial=:
+    # unknown; with serial=: matched.
+    partly = {"result": [fs("sda1", "/", 3, 15.5, boot), fs("sdb1", "/data", 10, 40, "0QEMU_QEMU_HARDDISK_drive-scsi1")]}
+    assert "cover 40 of 100 GiB" in module.vm_use(partly, found, included)[1]
+    virtio = {"virtio0": "l:vm-1-disk-0,discard=on,size=16G", "virtio1": "l:vm-1-disk-1,discard=on,size=50G"}
+    on_virtio = {"result": [fs("vda1", "/", 3, 15.5, "boot0"), fs("vdb1", "/d", 1, 49, "data1")]}
+    assert "virtio0 has no serial" in module.vm_use(on_virtio, virtio, module.disks("qemu", virtio)[0])[1]
+    virtio = {"virtio0": "l:vm-1-disk-0,discard=on,serial=boot0,size=16G", "virtio1": "l:vm-1-disk-1,discard=on,serial=data1,size=50G"}
+    assert module.vm_use(on_virtio, virtio, module.disks("qemu", virtio)[0]) == (4.0, None)
     out = io.StringIO()
     import contextlib
     with contextlib.redirect_stdout(out):
@@ -1173,11 +1240,11 @@ def capacity():
     assert "first backup:" in text and "with retention, 2%/day changed" in text and "950 new-guest on pve-lab" in text
     assert "w11-game" not in text, "excluded guests are not unlisted"
     assert "fits" not in text and text.count("no verdict: the use or the disks of some guests are unknown") == 3, "no verdict from an estimate without agent data"
-    assert "VM 361: use unknown, the agent reports 1 of 2 disks" in text and "VM 308: use unknown, not running" in text
+    assert "VM 361: use unknown, the agent reports no file system on scsi1" in text and "VM 308: use unknown, not running" in text
     assert "assumptions:" in text and "keep-last 3, keep-daily 7, keep-weekly 4, keep-monthly 3" in text and "daily job: up to 17 snapshots" in text
     # Every guest's use known (308 running, every agent reporting every disk, discard=on): a verdict.
     resources[[r.get("vmid") for r in resources].index(308)]["status"] = "running"
-    Source.answers = {g["vmid"]: answer(1.0, disks=2 if g.get("data_gib") else 1) for g in guests if g["kind"] == "qemu"}
+    Source.answers = {g["vmid"]: answer(1.0, g["vmid"]) for g in guests if g["kind"] == "qemu"}
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         assert module.main([], source=Source()) == 0
@@ -1559,6 +1626,24 @@ def alert_check():
         assert run(interrupted).failed_backup() == 130
     assert "lock" not in interrupted.config and interrupted.calls[-2] == ["qm", "unlock", "901"] and "interrupted (SIGTERM)" in err.getvalue()
     import signal as signals
+    # A real SIGTERM delivered during the unlock (the handlers of main() installed): ignored, the unlock completes.
+    previous = {n: signals.getsignal(n) for n in module.SIGNALS}
+
+    class SignalledLab(Lab):
+        def __call__(self, command):
+            if command == ["qm", "unlock", "901"]:
+                os.kill(os.getpid(), signals.SIGTERM)
+            return super().__call__(command)
+
+    try:
+        for number in module.SIGNALS:
+            signals.signal(number, module.interrupted)
+        lab = SignalledLab(dict(disposable))
+        assert run(lab).failed_backup() == 0 and "lock" not in lab.config and lab.calls[-1][:2] == ["pvesh", "get"]
+        assert all(signals.getsignal(n) == signals.SIG_IGN for n in module.SIGNALS)
+    finally:
+        for number, handler in previous.items():
+            signals.signal(number, handler)
     previous = {n: signals.getsignal(n) for n in (signals.SIGTERM, signals.SIGHUP, signals.SIGINT)}
     try:
         with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stderr(io.StringIO()) as err:
@@ -1583,7 +1668,13 @@ def main():
         keys(Path(tmp))
     result, text = capacity()
     restore_test()
-    alert_check()
+    import signal
+    handlers = {n: signal.getsignal(n) for n in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)}
+    try:
+        alert_check()  # the check ignores these signals from its unlock on: the test process gets its own back
+    finally:
+        for number, handler in handlers.items():
+            signal.signal(number, handler)
     gates()
     if "-v" in sys.argv:
         print(text)

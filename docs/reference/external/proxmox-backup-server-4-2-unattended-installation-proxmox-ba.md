@@ -185,6 +185,16 @@ with `Audit` on `/` sees every job. Its README says it was tested with PBS 3.x. 
   `GET /nodes/{node}/qemu/{vmid}/agent/get-fsinfo` (`{"result": [{name, mountpoint, type, used-bytes, total-bytes}]}`)
   needs `VM.GuestAgent.Audit` (PVE 9). [verified for VM.Audit; inferred for the answer's fields from the agent's
   guest-get-fsinfo]
+- Matching a file system to a VM disk: each file system's `disk` list holds GuestDiskAddress entries (QEMU QAPI
+  schema, qga/qapi-schema.json: `bus-type`, `bus`, `target`, `unit`, optional `serial` since 3.1 and `dev` since 5.2).
+  `dev` is the partition's device (`/dev/sda1`, `/dev/sda15`), so it does not identify a disk; `serial` is the udev
+  serial of the disk under it. A disk's serial is its `serial=` option when set; QEMU's scsi-hd without one reports
+  the drive id, which Proxmox names `drive-<key>`, and udev shows it as `0QEMU_QEMU_HARDDISK_drive-scsi1`
+  (`/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi1`). virtio-blk without `serial=` has none; IDE and SATA
+  default to `QM000NN`, which does not name the drive. pbs-capacity matches by the suffix `drive-<key>` or the
+  `serial=` value and fails closed otherwise. [verified: QAPI schema fields; the default SCSI serial from the
+  `/dev/disk/by-id` names commonly seen on Proxmox guests; NOT verified live against a guest of this cluster:
+  check one `get-fsinfo` answer before relying on a step-0 verdict]
 - Notifications (`/cluster/notifications/…`, `Notifications.pm`): listing webhook targets needs `Mapping.Audit` on
   `/mapping/notifications`; creating one needs `Mapping.Modify` there and `Sys.Audit`+`Sys.Modify` or
   `Sys.AccessNetwork` on `/`. Not used by TASK-066. [verified: source]

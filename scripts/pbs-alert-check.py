@@ -17,7 +17,7 @@ or an expired or inconsistent lease, is refused.
    workstation to Alertmanager, proves the route to Discord.
 Root on pve-lab over the existing SSH access: pvesh get (the VM's configuration), qm set --lock backup, vzdump, qm unlock.
 Exit 0 both induced, 2 refused, 1 a step failed, 3 the VM is left locked. SIGTERM, SIGHUP and SIGINT during the
-backup still unlock (and check) the VM before exiting (130).
+backup still unlock (and check) the VM before exiting (130); from the unlock on, they are ignored.
 """
 import argparse
 import json
@@ -36,6 +36,9 @@ ALERT = [{"labels": {"alertname": "PBSDatastoreAbove80", "severity": "warning", 
 
 class Interrupted(Exception):
     pass
+
+
+SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
 
 
 def interrupted(signum, frame):
@@ -128,6 +131,10 @@ class AlertCheck:
         except (OSError, ValueError) as failure:
             error = f"{type(failure).__name__}: {failure}"
         finally:
+            # A second signal from here on would escape outside unlock()'s own handlers as a traceback, with the VM
+            # perhaps still locked: from now on they are ignored (the run ends after the alert post).
+            for number in SIGNALS:
+                signal.signal(number, signal.SIG_IGN)
             unlocked = self.unlock()
         if not unlocked:
             return 3
@@ -155,7 +162,7 @@ def main(argv=None):
     parser.add_argument("--alertmanager", required=True)
     parser.add_argument("--leases", required=True, help="the JSON of disposable-vm.py list")
     args = parser.parse_args(argv)
-    for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+    for number in SIGNALS:
         signal.signal(number, interrupted)
     try:
         with open(args.leases) as listing:
