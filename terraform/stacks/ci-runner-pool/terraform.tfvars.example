@@ -1,0 +1,12 @@
+# Copy to terraform.tfvars (git-ignored). Sizing: ADR-024 (4 vCPU and 6 GiB give 3 job slots; pve-lab had
+# 10.7 GiB free on 2026-12-04 and stays the holding node and the host of the disposable slots).
+# Allocation: the CI runner block (VMIDs 303-305, 192.168.0.33-35); reserve VMID 304 and 192.168.0.34 in NetBox
+# before the first plan (the plan target's allocation check reads NetBox).
+proxmox_endpoint = "https://192.168.0.10:8006/"
+
+runners = {
+  "ci-runner-02" = { node = "pve-lab", vm_id = 304, ipv4 = "192.168.0.34/24", cores = 4, memory = 6144, disk_gb = 48 }
+}
+
+# The Debian 13 cloud image already on pve-lab (the one the disposable slots use): pvesm list local --content import
+image_id = "local:import/REPLACE-debian-13-genericcloud-amd64-REPLACE.qcow2"

@@ -134,6 +134,17 @@
   loop:
     - "{{ forgejo_runner_home }}"
 
+- name: Create runner working directories (each process's HOME)
+  ansible.builtin.file:
+    path: "{{ instance.working_directory }}"
+    state: directory
+    owner: "{{ instance.user }}"
+    group: "{{ instance.group }}"
+    mode: "0750"
+  loop: "{{ forgejo_runner_selected_instances }}"
+  loop_control:
+    loop_var: instance
+
 - name: Create runner configuration directories
   ansible.builtin.file:
     path: "{{ instance.config_file | dirname }}"

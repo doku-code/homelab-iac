@@ -11,7 +11,9 @@ env:
 jobs:
   publish:
     if: forgejo.ref == 'refs/heads/main'
-    runs-on: homelab-iac
+    # The trusted publication label (ADR-024): the only runner process on which a job may mount the Podman socket
+    # (ci-runner-01, process "publish", this repository's registration only). Validation labels refuse the socket.
+    runs-on: homelab-publish
     # Public bootstrap image avoids depending on ci-base before its first publish.
     container:
       image: node:22-bookworm

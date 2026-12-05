@@ -1,4 +1,7 @@
 ---
+# Renovate proposes the version; forgejo_runner_checksum below (and deploy_runner_version/_checksum, kept equal by
+# tests/deploy-runner.py) are updated by hand in the same pull request from the release's .sha256 file.
+# renovate: datasource=forgejo-releases depName=forgejo/runner extractVersion=^v(?<version>.+)$
 forgejo_runner_version: "13.0.0"
 forgejo_runner_arch: amd64
 forgejo_runner_binary: /usr/local/bin/forgejo-runner

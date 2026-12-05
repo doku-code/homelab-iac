@@ -2,7 +2,11 @@ log:
   level: info
 runner:
   capacity: {{ runner_instance.capacity | default(1) }}
-  timeout: 3h
+  timeout: {{ runner_instance.timeout | default('3h') }}
+{% if runner_instance.shutdown_timeout is defined %}
+  # On stop or restart, running jobs get this long to finish before they are cancelled.
+  shutdown_timeout: {{ runner_instance.shutdown_timeout }}
+{% endif %}
   labels: []
 container:
   network: {{ forgejo_runner_container_network }}

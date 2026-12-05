@@ -1,13 +1,22 @@
 ---
-# CI runner ci-runner-01 (TASK-033): the Forgejo Actions runner that validates every repository. Run through
-# `make ci-runner-configure` from the operator workstation; the inventory comes from the OpenTofu outputs of
-# terraform/stacks/ci-runner, the registrations and the registry login from the controller environment (store
-# paths /forgejo-runner/connections and /forgejo-runner/registry). Never logged, never in Git.
+# The CI runner pool (TASK-033, TASK-078, ADR-024): ci-runner-01 (terraform/stacks/ci-runner) and the pool runners
+# of terraform/stacks/ci-runner-pool (ci-runner-02, …), all in group ci_runner. Run through `make ci-runner-configure`
+# (ci-runner-01) and `make ci-runner-pool-configure` (the pool) from the operator workstation; the registrations and
+# the registry login come from the controller environment only, never logged, never in Git. Store paths:
+#   /forgejo-runner/registry       REGISTRY_USERNAME, REGISTRY_READ_TOKEN (every runner)
+#   /forgejo-runner/connections    ci-runner-01: <env>_CONNECTION_UUID / _TOKEN, its publication registration too
+#   /forgejo-runner/<host>         another runner: <HOST>_<env>_CONNECTION_UUID / _TOKEN, e.g. CI_RUNNER_02_HOMELAB_IAC_…
 #
-# One runner, one registration per repository or organisation: a registration decides who may send jobs, its
-# label decides the image the job runs in. A new repository is one more entry in ci_runner_connections and one
-# more UUID/token pair in the store. The runner holds no infrastructure credentials (ADR-008).
-- name: Configure the CI runner
+# Two runner processes, separated by what a job may mount (ADR-024):
+#   main     every validation registration; no Podman socket in valid_volumes, so no job can mount it; capacity from
+#            the host's vCPU and memory; resource limits on every job container.
+#   publish  only on ci-runner-01, only the homelab-iac repository's label homelab-publish: the one place a job may
+#            mount the rootful Podman socket (publish-ci-base.yml). Its own home, so its cache is never shared with
+#            validation jobs.
+# A registration decides who may send jobs, its label the image the job runs in. `validation` is the general label
+# (ci-base) on every validation registration of every runner; the older per-repository labels stay as aliases.
+# No runner of this group holds an infrastructure, deployment or publication credential (ADR-008, ADR-014).
+- name: Configure the CI runners
   hosts: ci_runner
   become: true
   gather_facts: true
@@ -18,67 +27,196 @@
     forgejo_runner_registry_auth_required: true
     forgejo_runner_registry_username: "{{ lookup('ansible.builtin.env', 'REGISTRY_USERNAME') }}"
     forgejo_runner_registry_token: "{{ lookup('ansible.builtin.env', 'REGISTRY_READ_TOKEN') }}"
-    # name: [environment prefix of its UUID/token pair, label]
+
+    # Validation registrations: name -> env (prefix of its UUID/token pair), the runners that hold one, labels.
     ci_runner_connections:
-      homelab-iac: [HOMELAB_IAC, "homelab-iac:docker://git.doku-lab.net/doku-code/ci-base:1.0.0"]
-      cem: [CEM, "cem:docker://git.doku-lab.net/cem/cem-ci:1.0.3"]
-      forgejo-custom-theme: [CUSTOM_THEME, "forgejo-theme:docker://git.doku-lab.net/doku-code/ci-base:1.0.0"]
-      oss-archive: [OSS_ARCHIVE, "oss-archive:docker://git.doku-lab.net/doku-code/ci-base:1.0.0"]
-      # Organization registrations (TASK-049): every repository of the organization, label per organization.
-      doku-automation: [DOKU_AUTOMATION, "doku-ci:docker://git.doku-lab.net/doku-code/ci-base:1.0.0"]
-      doku-platform: [DOKU_PLATFORM, "doku-platform-ci:docker://git.doku-lab.net/doku-code/ci-base:1.0.0"]
-    forgejo_runner_instances:
-      - name: main
-        service_name: forgejo-runner
-        user: runner
-        group: runner
-        working_directory: "{{ forgejo_runner_home }}"
-        config_file: /etc/forgejo-runner/config.yml
-        config_owner: runner
-        config_group: runner
-        podman_socket: "{{ forgejo_runner_podman_socket }}"
-        container_options: ""
-        capacity: 2
-        # The socket is for trusted publication workflows only; oss-archive-cache is that project's work cache.
-        valid_volumes:
-          - /run/podman/podman.sock
-          - oss-archive-cache
-        supplementary_groups:
-          - podman
-        connections: "{{ ci_runner_connection_map }}"
+      homelab-iac:
+        env: HOMELAB_IAC
+        hosts: [ci-runner-01, ci-runner-02]
+        labels:
+          - homelab-iac:docker://git.doku-lab.net/doku-code/ci-base:1.0.0
+          - validation:docker://git.doku-lab.net/doku-code/ci-base:1.0.0
+      cem:
+        env: CEM
+        hosts: [ci-runner-01]
+        labels:
+          - cem:docker://git.doku-lab.net/cem/cem-ci:1.0.3
+      forgejo-custom-theme:
+        env: CUSTOM_THEME
+        hosts: [ci-runner-01]
+        labels:
+          - forgejo-theme:docker://git.doku-lab.net/doku-code/ci-base:1.0.0
+          - validation:docker://git.doku-lab.net/doku-code/ci-base:1.0.0
+      oss-archive:
+        env: OSS_ARCHIVE
+        hosts: [ci-runner-01]
+        labels:
+          - oss-archive:docker://git.doku-lab.net/doku-code/ci-base:1.0.0
+          - validation:docker://git.doku-lab.net/doku-code/ci-base:1.0.0
+      # Organization registrations (TASK-049): every repository of the organization, fork pull requests included.
+      doku-automation:
+        env: DOKU_AUTOMATION
+        hosts: [ci-runner-01, ci-runner-02]
+        labels:
+          - doku-ci:docker://git.doku-lab.net/doku-code/ci-base:1.0.0
+          - validation:docker://git.doku-lab.net/doku-code/ci-base:1.0.0
+      doku-platform:
+        env: DOKU_PLATFORM
+        hosts: [ci-runner-01, ci-runner-02]
+        labels:
+          - doku-platform-ci:docker://git.doku-lab.net/doku-code/ci-base:1.0.0
+          - validation:docker://git.doku-lab.net/doku-code/ci-base:1.0.0
+    # Trusted publication: one repository registration, one label, one runner. Its workflows run on push or
+    # dispatch by the repository's writers; never give this label a pull_request workflow.
+    ci_runner_publish_connections:
+      homelab-iac:
+        env: PUBLISH_HOMELAB_IAC
+        hosts: [ci-runner-01]
+        labels:
+          - homelab-publish:docker://git.doku-lab.net/doku-code/ci-base:1.0.0
+
+    # Slots per runner from its own size (ADR-024): one per vCPU at most, and 1.5 GiB of memory per slot after
+    # 1.5 GiB for the system, the runner and the Podman service. Memory is counted in whole GiB as Proxmox assigns
+    # it (the guest sees a little less). 4 vCPU / 6 GiB -> 3, 4 vCPU / 8 GiB -> 4, 2 vCPU / 4 GiB -> 1.
+    # A host variable ci_runner_capacity overrides it.
+    ci_runner_reserved_mib: 1536
+    ci_runner_slot_mib: 1536
+    ci_runner_memory_gib: "{{ (ansible_facts['memtotal_mb'] / 1024) | round | int }}"
+    ci_runner_capacity: >-
+      {{ [ansible_facts['processor_vcpus'] | int,
+          ((ci_runner_memory_gib | int) * 1024 - ci_runner_reserved_mib) // ci_runner_slot_mib] | min }}
+    # Every job container (and its service containers): a runaway job cannot take the VM. A workflow may ask for
+    # less memory (container.options), never more (forgejo-runner 13.0.0, act/container/docker/run.go).
+    ci_runner_container_options: --memory 2g --memory-swap 2g --cpus 2 --pids-limit 4096
+    # A job longer than this is cancelled (Validate: p90 191 s, max 297 s on 2026-12-04). A restart of the runner
+    # (reconfiguration) waits this long for running jobs; systemd waits a minute longer.
+    ci_runner_job_timeout: 1h
+    ci_runner_shutdown_timeout: 10m
+
+    ci_runner_main_instance:
+      name: main
+      service_name: forgejo-runner
+      user: runner
+      group: runner
+      working_directory: "{{ forgejo_runner_home }}"
+      config_file: /etc/forgejo-runner/config.yml
+      config_owner: runner
+      config_group: runner
+      podman_socket: "{{ forgejo_runner_podman_socket }}"
+      container_options: "{{ ci_runner_container_options }}"
+      capacity: "{{ ci_runner_capacity | int }}"
+      timeout: "{{ ci_runner_job_timeout }}"
+      shutdown_timeout: "{{ ci_runner_shutdown_timeout }}"
+      # No Podman socket here: validation jobs (fork pull requests among them) cannot mount it.
+      # oss-archive-cache is that project's work cache.
+      valid_volumes:
+        - oss-archive-cache
+      supplementary_groups:
+        - podman
+      connections: "{{ ci_runner_main_map }}"
+    ci_runner_publish_instance:
+      name: publish
+      service_name: forgejo-runner-publish
+      user: runner
+      group: runner
+      working_directory: "{{ forgejo_runner_home }}/publish"
+      config_file: /etc/forgejo-runner/publish.yml
+      config_owner: runner
+      config_group: runner
+      podman_socket: "{{ forgejo_runner_podman_socket }}"
+      container_options: "{{ ci_runner_container_options }}"
+      capacity: 1
+      timeout: 2h
+      shutdown_timeout: "{{ ci_runner_shutdown_timeout }}"
+      # The root-equivalent socket, for trusted publication workflows only (publish-ci-base.yml).
+      valid_volumes:
+        - /run/podman/podman.sock
+      supplementary_groups:
+        - podman
+      connections: "{{ ci_runner_publish_map }}"
+    forgejo_runner_instances: >-
+      {{ [ci_runner_main_instance] + ([ci_runner_publish_instance] if ci_runner_publish_map | length > 0 else []) }}
+
+    # The nightly clean-up keeps the images of this runner's labels and the named volumes a job may mount.
+    ci_runner_prune_keep_images: >-
+      {{ (ci_runner_main_map.values() | list + ci_runner_publish_map.values() | list)
+         | map(attribute='labels') | flatten | map('regex_replace', '^[^:]+:docker://', '') | unique | sort }}
+    ci_runner_prune_keep_volumes: >-
+      {{ forgejo_runner_instances | map(attribute='valid_volumes') | flatten | reject('search', '/') | unique | sort }}
   pre_tasks:
+    - name: Select this runner's registrations
+      ansible.builtin.set_fact:
+        ci_runner_host_connections: >-
+          {{ ci_runner_connections | dict2items | selectattr('value.hosts', 'contains', inventory_hostname) | items2dict }}
+        ci_runner_host_publish: >-
+          {{ ci_runner_publish_connections | dict2items | selectattr('value.hosts', 'contains', inventory_hostname) | items2dict }}
+        # ci-runner-01 keeps the names it has in the store; another runner's names start with its own.
+        ci_runner_env_prefix: "{{ '' if inventory_hostname == 'ci-runner-01' else (inventory_hostname | upper | replace('-', '_') ~ '_') }}"
+
+    - name: Require registrations for this runner, and the publication label on ci-runner-01 only
+      ansible.builtin.assert:
+        that:
+          - ci_runner_host_connections | length > 0
+          - inventory_hostname == 'ci-runner-01' or ci_runner_host_publish | length == 0
+        fail_msg: "{{ inventory_hostname }} has no validation registration in ci_runner_connections, or a publication registration it must not hold."
+
     - name: Require every registration and the registry login in the environment
       ansible.builtin.assert:
         that:
-          - lookup('ansible.builtin.env', item) | length > 0
-        fail_msg: "Set {{ item }} in the environment (store paths /forgejo-runner/connections and /forgejo-runner/registry)."
+          - lookup('ansible.builtin.env', item) | trim | length > 0
+        fail_msg: "Set {{ item }} in the environment (store paths /forgejo-runner/registry and /forgejo-runner/connections or /forgejo-runner/{{ inventory_hostname }})."
       loop: "{{ ['REGISTRY_USERNAME', 'REGISTRY_READ_TOKEN']
-                + (ci_runner_connections.values() | map('first') | map('regex_replace', '$', '_CONNECTION_UUID') | list)
-                + (ci_runner_connections.values() | map('first') | map('regex_replace', '$', '_CONNECTION_TOKEN') | list) }}"
+                + ((ci_runner_host_connections.values() | list) + (ci_runner_host_publish.values() | list))
+                  | map(attribute='env') | map('regex_replace', '^', ci_runner_env_prefix) | map('regex_replace', '$', '_CONNECTION_UUID') | list
+                + ((ci_runner_host_connections.values() | list) + (ci_runner_host_publish.values() | list))
+                  | map(attribute='env') | map('regex_replace', '^', ci_runner_env_prefix) | map('regex_replace', '$', '_CONNECTION_TOKEN') | list }}"
       delegate_to: localhost
       become: false
       no_log: true
 
     - name: Map the registrations in memory
       ansible.builtin.set_fact:
-        ci_runner_connection_map: >-
-          {{ ci_runner_connection_map | default({}) | combine({item.key: {
+        ci_runner_main_map: >-
+          {{ ci_runner_main_map | default({}) | combine({item.key: {
                'url': 'https://git.doku-lab.net/',
-               'uuid': lookup('ansible.builtin.env', item.value[0] ~ '_CONNECTION_UUID'),
-               'labels': [item.value[1]]}}) }}
+               'uuid': lookup('ansible.builtin.env', ci_runner_env_prefix ~ item.value.env ~ '_CONNECTION_UUID') | trim,
+               'labels': item.value.labels}}) }}
         forgejo_runner_connection_tokens: >-
-          {{ {'main': (forgejo_runner_connection_tokens.main | default({}))
-                      | combine({item.key: lookup('ansible.builtin.env', item.value[0] ~ '_CONNECTION_TOKEN')})} }}
-      loop: "{{ ci_runner_connections | dict2items }}"
+          {{ (forgejo_runner_connection_tokens | default({})) | combine({'main': (forgejo_runner_connection_tokens.main | default({}))
+               | combine({item.key: lookup('ansible.builtin.env', ci_runner_env_prefix ~ item.value.env ~ '_CONNECTION_TOKEN') | trim})}) }}
+      loop: "{{ ci_runner_host_connections | dict2items }}"
       loop_control:
         label: "{{ item.key }}"
       no_log: true
 
-    - name: Require one distinct registration per connection
+    - name: Map the publication registration in memory
+      ansible.builtin.set_fact:
+        ci_runner_publish_map: >-
+          {{ ci_runner_publish_map | default({}) | combine({item.key: {
+               'url': 'https://git.doku-lab.net/',
+               'uuid': lookup('ansible.builtin.env', ci_runner_env_prefix ~ item.value.env ~ '_CONNECTION_UUID') | trim,
+               'labels': item.value.labels}}) }}
+        forgejo_runner_connection_tokens: >-
+          {{ (forgejo_runner_connection_tokens | default({})) | combine({'publish': (forgejo_runner_connection_tokens.publish | default({}))
+               | combine({item.key: lookup('ansible.builtin.env', ci_runner_env_prefix ~ item.value.env ~ '_CONNECTION_TOKEN') | trim})}) }}
+      loop: "{{ ci_runner_host_publish | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+      no_log: true
+
+    - name: No publication registration on this runner
+      ansible.builtin.set_fact:
+        ci_runner_publish_map: {}
+      when: ci_runner_host_publish | length == 0
+
+    - name: Require one distinct registration per connection, and the socket on the publication process only
       ansible.builtin.assert:
         that:
-          - ci_runner_connection_map.values() | map(attribute='uuid') | map('lower') | unique | length == ci_runner_connections | length
-        fail_msg: "Each connection needs its own Forgejo registration."
+          - (ci_runner_main_map.values() | list + ci_runner_publish_map.values() | list) | map(attribute='uuid') | map('lower') | unique | length
+            == ci_runner_host_connections | length + ci_runner_host_publish | length
+          - ci_runner_main_instance.valid_volumes | select('search', 'podman.sock') | list | length == 0
+          - ci_runner_capacity | int >= 1
+        fail_msg: "Each connection needs its own Forgejo registration; the validation process never gets the Podman socket; the runner needs at least one slot."
       no_log: true
   roles:
     - doku.infra.headless_baseline
@@ -98,34 +236,61 @@
         validate: /usr/sbin/sshd -t -f %s
       notify: Reload SSH
 
-    - name: Install the nightly clean-up of job images nothing has used for two weeks
+    - name: Install the nightly clean-up of job images, leftover containers and volumes
       ansible.builtin.copy:
-        dest: "/etc/systemd/system/ci-runner-prune.{{ item.key }}"
-        content: "{{ item.value }}"
+        dest: "{{ item.key }}"
+        content: "{{ item.value.content }}"
         owner: root
         group: root
-        mode: "0644"
-      loop: "{{ ci_runner_prune_units | dict2items }}"
+        mode: "{{ item.value.mode }}"
+      loop: "{{ ci_runner_prune_files | dict2items }}"
       loop_control:
         label: "{{ item.key }}"
       vars:
-        ci_runner_prune_units:
-          service: |
-            # Managed by Ansible (configure-ci-runner.yml). Named volumes (work caches) are never touched.
-            [Unit]
-            Description=Remove CI job images unused for two weeks
-            [Service]
-            Type=oneshot
-            ExecStart=/usr/bin/podman image prune --all --force --filter until=336h
-          timer: |
-            # Managed by Ansible (configure-ci-runner.yml)
-            [Unit]
-            Description=Nightly clean-up of CI job images
-            [Timer]
-            OnCalendar=*-*-* 04:17:00
-            Persistent=true
-            [Install]
-            WantedBy=timers.target
+        ci_runner_prune_files:
+          /usr/local/sbin/ci-runner-prune:
+            mode: "0755"
+            content: |
+              #!/bin/sh
+              # Managed by Ansible (configure-ci-runner.yml). Keeps the images of this runner's labels and the named
+              # volumes a job may mount; removes everything else nothing uses: stopped job containers older than a
+              # day, other images, and volumes no container uses that are older than a day (jobs that were killed).
+              set -u
+              keep_images='{{ ci_runner_prune_keep_images | join(" ") }}'
+              keep_volumes='{{ ci_runner_prune_keep_volumes | join(" ") }}'
+              podman container prune --force --filter until=24h >/dev/null
+              podman image prune --force >/dev/null
+              podman images --format '{{ '{{' }}.Repository{{ '}}' }}:{{ '{{' }}.Tag{{ '}}' }}' | while read -r image; do
+                case " $keep_images " in *" $image "*) continue ;; esac
+                # An image a container uses is refused; that is the point.
+                podman rmi "$image" >/dev/null 2>&1 || true
+              done
+              podman volume ls --quiet --filter dangling=true --filter until=24h | while read -r volume; do
+                case " $keep_volumes " in *" $volume "*) continue ;; esac
+                podman volume rm "$volume" >/dev/null 2>&1 || true
+              done
+              exit 0
+          /etc/systemd/system/ci-runner-prune.service:
+            mode: "0644"
+            content: |
+              # Managed by Ansible (configure-ci-runner.yml)
+              [Unit]
+              Description=Remove CI job images, containers and volumes nothing uses
+              [Service]
+              Type=oneshot
+              ExecStart=/usr/local/sbin/ci-runner-prune
+          /etc/systemd/system/ci-runner-prune.timer:
+            mode: "0644"
+            content: |
+              # Managed by Ansible (configure-ci-runner.yml)
+              [Unit]
+              Description=Nightly clean-up of CI job images, containers and volumes
+              [Timer]
+              OnCalendar=*-*-* 04:17:00
+              RandomizedDelaySec=15m
+              Persistent=true
+              [Install]
+              WantedBy=timers.target
 
     - name: Enable the nightly clean-up
       ansible.builtin.systemd_service:

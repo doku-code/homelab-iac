@@ -146,6 +146,10 @@ prefixes:
   status: reserved
   description: 'Disposable-VM workflow (TASK-058): slots lab-disp-01..04 at .241-.244 (VMIDs 901-904, pve-lab), above the DHCP pool; agents may write metrics and logs (ansible/vars/edge.yml)'
 ranges:
+- start: 192.168.0.33
+  end: 192.168.0.35
+  role: ci-runner
+  description: 'CI runners (VMIDs 303-305): .33 ci-runner-01 (terraform/stacks/ci-runner), .34-.35 the pool (terraform/stacks/ci-runner-pool, ADR-024)'
 - start: 192.168.0.40
   end: 192.168.0.49
   role: k3s-server
@@ -1124,6 +1128,10 @@ iac:
     role: deploy-runner
     platform: debian-13
   - root: ci-runner
+    group: ci_runner
+    role: ci-runner
+    platform: debian-13
+  - root: ci-runner-pool
     group: ci_runner
     role: ci-runner
     platform: debian-13

@@ -349,6 +349,36 @@ def check_cronjob(check, base, now=None):
     return cronjob_state(check, failed, phases, time.time() if now is None else now)
 
 
+# ── Headless machines: are their agents reporting ───────────────────────────────────────────────────────────
+
+HOST_NAME = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
+
+
+def hosts_state(check, loads):
+    """A group of headless machines (kind "hosts", e.g. the CI runners): online when every listed instance has sent
+    node_load1 in the last five minutes (its Alloy agent). loads: instance -> 1-minute load average."""
+    names = check["instances"]
+    reporting = [name for name in names if name in loads]
+    result = {"label": check["label"], "kind": "hosts", "online": len(reporting) == len(names) > 0,
+              "reporting": len(reporting), "total": len(names), "missing": [n for n in names if n not in loads]}
+    if reporting:
+        result["load"] = round(max(loads[name] for name in reporting), 2)
+    return result
+
+
+def check_hosts(check, base):
+    names = check.get("instances", [])
+    if not names or not all(HOST_NAME.fullmatch(str(name)) for name in names):
+        return {"label": check["label"], "kind": "hosts", "online": False, "error": "invalid instance names"}
+    selector = "|".join(names)
+    try:
+        loads = {r["metric"]["instance"]: float(r["value"][1])
+                 for r in prom(base, f'last_over_time(node_load1{{instance=~"{selector}"}}[5m])') if "instance" in r["metric"]}
+    except Exception as error:  # noqa: BLE001
+        return {"label": check["label"], "kind": "hosts", "online": False, "error": f"Prometheus: {error_name(error)}"}
+    return hosts_state(check, loads)
+
+
 # ── HTTP checks ─────────────────────────────────────────────────────────────────────────────────────────────
 
 def check_service(check):
@@ -389,7 +419,13 @@ def collect_services(state, sources):
     threads = []
 
     def run(key, check):
-        results[key] = check_cronjob(check, sources["prometheus"]) if check.get("kind") == "cronjob" else check_service(check)
+        kind = check.get("kind")
+        if kind == "cronjob":
+            results[key] = check_cronjob(check, sources["prometheus"])
+        elif kind == "hosts":
+            results[key] = check_hosts(check, sources["prometheus"])
+        else:
+            results[key] = check_service(check)
 
     for key, check in sources["services"].items():
         thread = threading.Thread(target=run, args=(key, check), daemon=True)
