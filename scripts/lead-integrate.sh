@@ -305,7 +305,7 @@ gate_idle() {  # nothing may run as the gate account, and it may own nothing out
   local dir dirs prune=()
   read -r -a dirs <<<"$stray_prune"
   for dir in "${dirs[@]}"; do
-    [[ $dir =~ ^/[A-Za-z0-9._/-]*[A-Za-z0-9._-]$ && $dir != *..* && $dir != *//* ]] \
+    [[ $dir =~ ^/[A-Za-z0-9._/-]*[A-Za-z0-9._-]$ && $dir != *..* && $dir != *//* && $dir != */. && $dir != */./* ]] \
       || die "MERGE_GATE_STRAY_PRUNE: $dir is not a plain absolute path"
     [[ -d $dir && ! -L $dir && $(stat -c '%U:%G:%a' -- "$dir") =~ ^root:root:7[01]0$ ]] || continue
     prune+=(-o -path "$dir")
