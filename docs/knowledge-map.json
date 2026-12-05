@@ -331,6 +331,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-garage",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-map-identity",
           "field": "related_decisions"
         },
@@ -437,6 +441,10 @@
           "field": "related"
         },
         {
+          "from": "ADR-022",
+          "field": "related"
+        },
+        {
           "from": "ARCH-dokulab-program",
           "field": "related_decisions"
         },
@@ -446,6 +454,10 @@
         },
         {
           "from": "GUIDE-disposable-vm",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-plane",
           "field": "related"
         },
         {
@@ -654,6 +666,10 @@
           "field": "related_decisions"
         },
         {
+          "from": "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
+          "field": "related"
+        },
+        {
           "from": "INV-legacy-inventory",
           "field": "related"
         },
@@ -692,6 +708,30 @@
         {
           "from": "TASK-040",
           "field": "related_decisions"
+        },
+        {
+          "from": "TASK-077",
+          "field": "related"
+        },
+        {
+          "from": "TASK-078",
+          "field": "related"
+        },
+        {
+          "from": "TASK-079",
+          "field": "related"
+        },
+        {
+          "from": "TASK-080",
+          "field": "related"
+        },
+        {
+          "from": "TASK-081",
+          "field": "related"
+        },
+        {
+          "from": "TASK-082",
+          "field": "related"
         }
       ]
     },
@@ -2137,6 +2177,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-garage",
+          "field": "related"
+        },
+        {
           "from": "M015",
           "field": "related_decisions"
         },
@@ -2232,6 +2276,10 @@
         {
           "from": "ARCH-dokulab-program",
           "field": "related_decisions"
+        },
+        {
+          "from": "GUIDE-agent-worker-rules",
+          "field": "related"
         },
         {
           "from": "GUIDE-disposable-vm",
@@ -2380,13 +2428,37 @@
         {
           "from": "TASK-076",
           "field": "related"
+        },
+        {
+          "from": "TASK-077",
+          "field": "related"
+        },
+        {
+          "from": "TASK-078",
+          "field": "related"
+        },
+        {
+          "from": "TASK-079",
+          "field": "related"
+        },
+        {
+          "from": "TASK-080",
+          "field": "related"
+        },
+        {
+          "from": "TASK-081",
+          "field": "related"
+        },
+        {
+          "from": "TASK-082",
+          "field": "related"
         }
       ]
     },
     {
       "id": "ADR-022",
       "title": "Plane owns the work state of program tasks; Git keeps their definition (proposal)",
-      "summary": "Proposal: Plane owns the work state of program tasks (sync with create-only state); tasks/ keeps definition, evidence and the program block.",
+      "summary": "Proposal: Plane owns the work state of program tasks under a guard; tasks/ keeps definition and evidence; work may start in Plane and be promoted; workers act only through the lead's broker.",
       "importance": 3,
       "lifecycle": "active",
       "topics": [],
@@ -2412,14 +2484,18 @@
         "Plane owns the work state of program tasks; Git keeps their definition (proposal)",
         "Context",
         "Decision",
+        "Revision 2: projects, bidirectional origin and the worker broker (operator's directive, 2026-12-04)",
         "Alternatives considered",
         "Consequences"
       ],
       "relations": {
         "related": [
+          "ADR-005",
           "ADR-021",
           "ARCH-dokulab-program",
-          "GUIDE-plane"
+          "GUIDE-plane",
+          "GUIDE-engineering-orchestration",
+          "GUIDE-agent-worker-rules"
         ],
         "related_tasks": [
           "TASK-055",
@@ -2427,6 +2503,22 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "ARCH-dokulab-program",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-agent-worker-rules",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-engineering-orchestration",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-plane",
+          "field": "related"
+        },
         {
           "from": "TASK-056",
           "field": "related_decisions"
@@ -2520,6 +2612,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-garage",
+          "field": "related"
+        },
+        {
           "from": "TASK-072",
           "field": "related"
         },
@@ -2578,6 +2674,8 @@
       "applies_to": [],
       "source_paths": [
         "services/data-services.yaml",
+        "services/truenas/apps/garage.yaml",
+        "services/garage/buckets.yaml",
         "services/data-services-exceptions.yaml",
         "tests/data-services.py"
       ],
@@ -2639,6 +2737,8 @@
         ],
         "source_paths": [
           "services/data-services.yaml",
+          "services/truenas/apps/garage.yaml",
+          "services/garage/buckets.yaml",
           "services/data-services-exceptions.yaml",
           "tests/data-services.py"
         ]
@@ -2650,6 +2750,10 @@
         },
         {
           "from": "GUIDE-adding-a-service",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-garage",
           "field": "related"
         },
         {
@@ -2708,6 +2812,7 @@
         "Overview",
         "Operating model",
         "Architecture",
+        "Projects and collaboration in Plane",
         "Structure",
         "Repository conventions",
         "Registry",
@@ -2725,7 +2830,10 @@
       "relations": {
         "related": [
           "ADR-021",
+          "ADR-022",
           "GUIDE-engineering-orchestration",
+          "GUIDE-plane",
+          "GUIDE-agent-worker-rules",
           "ARCH-platform",
           "M016",
           "M017",
@@ -2752,6 +2860,10 @@
         },
         {
           "from": "GUIDE-engineering-orchestration",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-plane",
           "field": "related"
         },
         {
@@ -2884,6 +2996,30 @@
         },
         {
           "from": "TASK-076",
+          "field": "related"
+        },
+        {
+          "from": "TASK-077",
+          "field": "related"
+        },
+        {
+          "from": "TASK-078",
+          "field": "related"
+        },
+        {
+          "from": "TASK-079",
+          "field": "related"
+        },
+        {
+          "from": "TASK-080",
+          "field": "related"
+        },
+        {
+          "from": "TASK-081",
+          "field": "related"
+        },
+        {
+          "from": "TASK-082",
           "field": "related"
         }
       ]
@@ -3584,6 +3720,85 @@
         {
           "from": "ADR-023",
           "field": "related"
+        },
+        {
+          "from": "GUIDE-garage",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "GUIDE-agent-worker-rules",
+      "title": "Worker rules: how a delegated worker discovers work, reports and acknowledges",
+      "summary": "The working rules every worker brief includes: no credentials, plane-task.py mine and report through the broker, inbox and ack, discoveries never pull a worker off its assignment.",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [
+        "worker-rules",
+        "brief-template",
+        "worker-broker",
+        "messages",
+        "reporting"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "scripts/plane-task.py",
+        "scripts/plane_broker.py",
+        "scripts/agent-worker.sh"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/agent-worker-rules.md",
+      "tags": [
+        "guide",
+        "agents",
+        "orchestration",
+        "plane"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Worker rules: how a delegated worker discovers work, reports and acknowledges",
+        "Brief block",
+        "Notes for the lead"
+      ],
+      "relations": {
+        "related": [
+          "GUIDE-engineering-orchestration",
+          "GUIDE-plane",
+          "ADR-021",
+          "ADR-022",
+          "TASK-048",
+          "TASK-056"
+        ],
+        "source_paths": [
+          "scripts/plane-task.py",
+          "scripts/plane_broker.py",
+          "scripts/agent-worker.sh"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ADR-022",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-dokulab-program",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-engineering-orchestration",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-plane",
+          "field": "related"
         }
       ]
     },
@@ -3743,7 +3958,10 @@
         "background-sessions",
         "worktrees",
         "backlog",
-        "session-recovery"
+        "session-recovery",
+        "intake",
+        "worker-broker",
+        "messages"
       ],
       "applies_to": [],
       "source_paths": [
@@ -3752,7 +3970,10 @@
         ".claude/worker-settings.json",
         "scripts/agent-worker.sh",
         "ansible/roles/agent_worker",
-        "scripts/program-board.py"
+        "scripts/program-board.py",
+        "scripts/plane-board.py",
+        "scripts/plane-task.py",
+        "scripts/plane_broker.py"
       ],
       "last_verified": "2026-12-04",
       "review_after": null,
@@ -3778,6 +3999,7 @@
         "Workspaces",
         "Program backlog",
         "Assigning work",
+        "Message loop",
         "Session recovery",
         "Security boundaries",
         "Harness compatibility"
@@ -3787,8 +4009,12 @@
           "M016",
           "TASK-047",
           "TASK-048",
+          "TASK-056",
           "GUIDE-handoff",
+          "GUIDE-plane",
+          "GUIDE-agent-worker-rules",
           "ADR-021",
+          "ADR-022",
           "ARCH-dokulab-program"
         ],
         "source_paths": [
@@ -3797,7 +4023,10 @@
           ".claude/worker-settings.json",
           "scripts/agent-worker.sh",
           "ansible/roles/agent_worker",
-          "scripts/program-board.py"
+          "scripts/program-board.py",
+          "scripts/plane-board.py",
+          "scripts/plane-task.py",
+          "scripts/plane_broker.py"
         ]
       },
       "backrefs": [
@@ -3806,7 +4035,19 @@
           "field": "related"
         },
         {
+          "from": "ADR-022",
+          "field": "related"
+        },
+        {
           "from": "ARCH-dokulab-program",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-agent-worker-rules",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-plane",
           "field": "related"
         },
         {
@@ -3822,6 +4063,93 @@
           "field": "related"
         }
       ]
+    },
+    {
+      "id": "GUIDE-garage",
+      "title": "Garage",
+      "summary": "The central S3 service on TrueNAS: deployment checklist, adding a consumer, metadata backup, recovery, path vs virtual-host style",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [
+        "garage",
+        "s3",
+        "object-storage",
+        "truenas",
+        "buckets",
+        "backup"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "services/truenas/apps/garage.yaml",
+        "services/truenas/schemas/garage-1.3.0.json",
+        "scripts/truenas-apps.py",
+        "services/garage/buckets.yaml",
+        "scripts/garage-buckets.py",
+        "scripts/garage-selftest.py",
+        "tests/garage.py",
+        "tests/truenas.py",
+        "ansible/vars/edge.yml",
+        "services/observability/alerts.yml",
+        "services/observability/infrastructure.alloy"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/garage.md",
+      "tags": [
+        "guide",
+        "garage",
+        "s3",
+        "truenas",
+        "data-services"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Garage",
+        "What runs where",
+        "Accepted exposure on the LAN",
+        "Client settings",
+        "Deployment checklist (the lead, at the workstation)",
+        "Adding a consumer",
+        "Backup and recovery",
+        "Monitoring",
+        "Verification"
+      ],
+      "relations": {
+        "related": [
+          "TASK-068",
+          "TASK-065",
+          "TASK-070",
+          "TASK-071",
+          "ADR-023",
+          "ADR-020",
+          "ADR-004",
+          "REF-garage-v2-admin-api",
+          "ARCH-data-services",
+          "GUIDE-truenas-metrics-alerts-and-apps-as-files",
+          "GUIDE-adding-a-service"
+        ],
+        "source_paths": [
+          "services/truenas/apps/garage.yaml",
+          "services/truenas/schemas/garage-1.3.0.json",
+          "scripts/truenas-apps.py",
+          "services/garage/buckets.yaml",
+          "scripts/garage-buckets.py",
+          "scripts/garage-selftest.py",
+          "tests/garage.py",
+          "tests/truenas.py",
+          "ansible/vars/edge.yml",
+          "services/observability/alerts.yml",
+          "services/observability/infrastructure.alloy"
+        ]
+      },
+      "backrefs": []
     },
     {
       "id": "GUIDE-handoff",
@@ -4658,13 +4986,18 @@
     {
       "id": "GUIDE-plane",
       "title": "Plane Community Edition on k3s: deployment, sign-in, backups and operation",
-      "summary": "How Plane CE runs in k3s (chart plane-ce, shared PostgreSQL, bundled Valkey, RabbitMQ and MinIO), its deployment, local accounts, backups, and the one-way sync of the program tasks.",
+      "summary": "Plane CE in k3s: deployment, sign-in, backups, and the program in Plane: projects, states, ownership, reconciliation, events, the worker broker, messages, promotion, recovery.",
       "importance": 3,
       "lifecycle": "active",
       "topics": [
         "plane",
         "project-management",
         "program-sync",
+        "orchestration",
+        "reconciliation",
+        "worker-broker",
+        "promotion",
+        "windmill",
         "postgresql",
         "minio",
         "rabbitmq",
@@ -4675,8 +5008,19 @@
       "applies_to": [],
       "source_paths": [
         "services/plane",
+        "services/plane/projects.yaml",
+        "services/plane/broker",
         "scripts/plane-sync.py",
+        "scripts/plane_api.py",
+        "scripts/plane_projects.py",
+        "scripts/plane_broker.py",
+        "scripts/plane-board.py",
+        "scripts/plane-task.py",
+        "scripts/agent-worker.sh",
+        "windmill/f/plane",
         "tests/plane-sync.py",
+        "tests/plane-orchestration.py",
+        "tests/plane-broker.py",
         "services/plane/access.yaml",
         "services/plane/redirects.yaml",
         "services/plane/patches/signup.yaml",
@@ -4711,6 +5055,18 @@
         "Deployment",
         "Backups",
         "Program tasks in Plane",
+        "Projects",
+        "What is published",
+        "States",
+        "Ownership",
+        "Reconciliation",
+        "Scheduled reconciliation (Windmill)",
+        "Board",
+        "Events",
+        "Worker operations (the broker)",
+        "Messages",
+        "Work originating in Plane",
+        "Outage and recovery",
         "Troubleshooting: blank admin page",
         "Operating notes"
       ],
@@ -4718,16 +5074,32 @@
         "related": [
           "TASK-055",
           "TASK-056",
+          "ADR-005",
           "ADR-011",
           "ADR-012",
           "ADR-015",
           "ADR-017",
-          "ADR-021"
+          "ADR-021",
+          "ADR-022",
+          "GUIDE-engineering-orchestration",
+          "GUIDE-agent-worker-rules",
+          "ARCH-dokulab-program"
         ],
         "source_paths": [
           "services/plane",
+          "services/plane/projects.yaml",
+          "services/plane/broker",
           "scripts/plane-sync.py",
+          "scripts/plane_api.py",
+          "scripts/plane_projects.py",
+          "scripts/plane_broker.py",
+          "scripts/plane-board.py",
+          "scripts/plane-task.py",
+          "scripts/agent-worker.sh",
+          "windmill/f/plane",
           "tests/plane-sync.py",
+          "tests/plane-orchestration.py",
+          "tests/plane-broker.py",
           "services/plane/access.yaml",
           "services/plane/redirects.yaml",
           "services/plane/patches/signup.yaml",
@@ -4740,6 +5112,18 @@
       "backrefs": [
         {
           "from": "ADR-022",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-dokulab-program",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-agent-worker-rules",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-engineering-orchestration",
           "field": "related"
         },
         {
@@ -4917,10 +5301,66 @@
       },
       "backrefs": [
         {
+          "from": "GUIDE-garage",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-proxmox-installation-media",
           "field": "related"
         }
       ]
+    },
+    {
+      "id": "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
+      "title": "CI/CD baseline and runner topology (2026-12-04)",
+      "summary": "Measured runner topology, run durations and where a Validate run spends its time, before the M024 optimisations; the numbers TASK-082 compares against.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "investigation",
+      "status": "current",
+      "path": "docs/investigations/ci-cd-baseline-and-runner-topology-2026-12-04.md",
+      "tags": [
+        "investigation",
+        "ci",
+        "runners",
+        "performance"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "CI/CD baseline and runner topology (2026-12-04)",
+        "Question",
+        "Method",
+        "Findings",
+        "Runners (Forgejo 17.0.1, forgejo-runner 13.0.0, podman with the rootful socket)",
+        "Durations (seconds, waiting included)",
+        "Hosts",
+        "Inferences",
+        "Open questions"
+      ],
+      "relations": {
+        "related": [
+          "ADR-008"
+        ],
+        "related_tasks": [
+          "TASK-077",
+          "TASK-078",
+          "TASK-079",
+          "TASK-080",
+          "TASK-081",
+          "TASK-082"
+        ]
+      },
+      "backrefs": []
     },
     {
       "id": "INV-legacy-inventory",
@@ -6812,6 +7252,10 @@
         {
           "from": "TASK-064",
           "field": "milestone"
+        },
+        {
+          "from": "TASK-085",
+          "field": "milestone"
         }
       ]
     },
@@ -7021,6 +7465,18 @@
         },
         {
           "from": "TASK-058",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-083",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-084",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-086",
           "field": "milestone"
         }
       ]
@@ -7259,6 +7715,10 @@
           "field": "related_milestones"
         },
         {
+          "from": "REF-garage-v2-admin-api",
+          "field": "related_milestones"
+        },
+        {
           "from": "REF-helm-charts-bundled-data-services",
           "field": "related_milestones"
         },
@@ -7308,6 +7768,65 @@
         },
         {
           "from": "TASK-076",
+          "field": "milestone"
+        }
+      ]
+    },
+    {
+      "id": "M024",
+      "title": "CI/CD performance: runner pool, runtime images, caching, workflow architecture and observability",
+      "summary": "Measured CI capacity for four parallel workstreams: a general-purpose runner pool with pve-lab, trusted publication kept apart, prebuilt runtime images, caching, leaner workflows, runner observability.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "milestone",
+      "status": "active",
+      "path": "milestones/M024-ci-cd-performance-runner-pool-runtime-images-caching-workflo.md",
+      "tags": [],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "CI/CD performance: runner pool, runtime images, caching, workflow architecture and observability",
+        "Objective",
+        "Scope",
+        "Expected deliverables",
+        "Dependencies",
+        "Acceptance criteria",
+        "Verification evidence",
+        "Completion summary"
+      ],
+      "relations": {},
+      "backrefs": [
+        {
+          "from": "TASK-077",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-078",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-079",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-080",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-081",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-082",
           "field": "milestone"
         }
       ]
@@ -7406,6 +7925,67 @@
       ],
       "relations": {},
       "backrefs": []
+    },
+    {
+      "id": "REF-garage-v2-admin-api",
+      "title": "Garage v2 admin API",
+      "summary": "Garage v2.6.0 admin API v2 endpoints, auth, layout, buckets, keys, metrics and health as TASK-068 uses them; the TrueNAS catalog app's configuration",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "api-reference",
+      "status": "current",
+      "path": "docs/reference/external/garage-v2-admin-api.md",
+      "tags": [
+        "reference",
+        "external",
+        "garage",
+        "s3",
+        "truenas"
+      ],
+      "component": null,
+      "technology": "Garage (S3-compatible object store), TrueNAS community catalog app garage",
+      "priority": null,
+      "milestone": null,
+      "source": "https://garagehq.deuxfleurs.fr/api/garage-admin-v2.json",
+      "version": "Garage v2.6.0 (admin API v2); TrueNAS catalog app 1.3.0",
+      "headings": [
+        "Garage v2 admin API",
+        "Purpose",
+        "Parameters",
+        "Endpoint or function",
+        "Request",
+        "Response",
+        "Usage example",
+        "Metrics (`/metrics`, Prometheus text)",
+        "Configuration of the TrueNAS app (catalog 1.3.0)",
+        "Options relied on",
+        "Known limitations",
+        "Verification"
+      ],
+      "relations": {
+        "related_tasks": [
+          "TASK-068"
+        ],
+        "related_milestones": [
+          "M023"
+        ],
+        "related_implementations": [
+          "scripts/garage-buckets.py",
+          "scripts/garage-selftest.py",
+          "services/truenas/apps/garage.yaml"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-garage",
+          "field": "related"
+        }
+      ]
     },
     {
       "id": "REF-helm-charts-bundled-data-services",
@@ -7574,6 +8154,55 @@
           "field": "related"
         }
       ]
+    },
+    {
+      "id": "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet",
+      "title": "Windmill 1.864 schedule failure handling and the VictoriaMetrics import API",
+      "summary": "Windmill CE has no schedule error handler (Enterprise only); wmill script state; VictoriaMetrics /api/v1/import/prometheus for pushed job status.",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "api-reference",
+      "status": "current",
+      "path": "docs/reference/external/windmill-1-864-schedule-failure-handling-and-the-victoriamet.md",
+      "tags": [
+        "reference",
+        "external"
+      ],
+      "component": null,
+      "technology": "Windmill (Community Edition), VictoriaMetrics",
+      "priority": null,
+      "milestone": null,
+      "source": "https://www.windmill.dev/docs/core_concepts/scheduling",
+      "version": "Windmill 1.864.1",
+      "headings": [
+        "Windmill 1.864 schedule failure handling and the VictoriaMetrics import API",
+        "Purpose",
+        "Endpoint or function",
+        "Parameters",
+        "Request",
+        "Response",
+        "Usage example",
+        "Windmill: schedule error handler",
+        "VictoriaMetrics: import API",
+        "Known limitations",
+        "Verification"
+      ],
+      "relations": {
+        "related_tasks": [
+          "TASK-056"
+        ],
+        "related_implementations": [
+          "windmill/f/plane/reconcile.py",
+          "scripts/plane_broker.py",
+          "services/observability/alerts.yml"
+        ]
+      },
+      "backrefs": []
     },
     {
       "id": "TASK-001",
@@ -11128,6 +11757,10 @@
           "field": "related_tasks"
         },
         {
+          "from": "GUIDE-agent-worker-rules",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-engineering-orchestration",
           "field": "related"
         },
@@ -11643,6 +12276,7 @@
         "Verification",
         "Tests",
         "Evidence",
+        "Open items",
         "Completion summary"
       ],
       "relations": {
@@ -11667,11 +12301,23 @@
           "field": "related_tasks"
         },
         {
+          "from": "GUIDE-agent-worker-rules",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-engineering-orchestration",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-plane",
           "field": "related"
         },
         {
           "from": "M017",
+          "field": "related_tasks"
+        },
+        {
+          "from": "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet",
           "field": "related_tasks"
         },
         {
@@ -11752,7 +12398,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "completed",
       "path": "tasks/TASK-058-first-operational-workflow-provision-a-disposable-linux-vm-f.md",
       "tags": [
         "program"
@@ -11785,6 +12431,9 @@
           "TASK-057",
           "TASK-061"
         ],
+        "related_tests": [
+          "tests/disposable-vm.py"
+        ],
         "milestone": [
           "M019"
         ]
@@ -11801,6 +12450,14 @@
         {
           "from": "TASK-061",
           "field": "related"
+        },
+        {
+          "from": "TASK-083",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-084",
+          "field": "depends_on"
         }
       ]
     },
@@ -12150,7 +12807,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "completed",
       "path": "tasks/TASK-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas.md",
       "tags": [
         "program"
@@ -12177,11 +12834,19 @@
           "ADR-021",
           "ADR-012"
         ],
+        "related_tests": [
+          "tests/truenas-storage.py",
+          "tests/observability.py"
+        ],
         "milestone": [
           "M023"
         ]
       },
       "backrefs": [
+        {
+          "from": "GUIDE-garage",
+          "field": "related"
+        },
         {
           "from": "GUIDE-proxmox-installation-media",
           "field": "related"
@@ -12277,7 +12942,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-067-shared-proxmox-installation-media-on-truenas-nfs-storage-on.md",
       "tags": [
         "program"
@@ -12338,7 +13003,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "completed",
       "path": "tasks/TASK-068-garage-on-truenas-s3-doku-lab-net-scoped-buckets-and-keys-co.md",
       "tags": [
         "program"
@@ -12368,6 +13033,11 @@
         "depends_on": [
           "TASK-065"
         ],
+        "related_tests": [
+          "tests/garage.py",
+          "tests/truenas.py",
+          "tests/truenas-storage.py"
+        ],
         "milestone": [
           "M023"
         ]
@@ -12378,7 +13048,15 @@
           "field": "related_tasks"
         },
         {
+          "from": "GUIDE-garage",
+          "field": "related"
+        },
+        {
           "from": "M023",
+          "field": "related_tasks"
+        },
+        {
+          "from": "REF-garage-v2-admin-api",
           "field": "related_tasks"
         },
         {
@@ -12533,6 +13211,10 @@
           "field": "related_tasks"
         },
         {
+          "from": "GUIDE-garage",
+          "field": "related"
+        },
+        {
           "from": "M023",
           "field": "related_tasks"
         },
@@ -12597,6 +13279,10 @@
         {
           "from": "ADR-023",
           "field": "related_tasks"
+        },
+        {
+          "from": "GUIDE-garage",
+          "field": "related"
         },
         {
           "from": "M023",
@@ -12906,13 +13592,525 @@
           "field": "related_tasks"
         }
       ]
+    },
+    {
+      "id": "TASK-077",
+      "title": "CI baseline and execution architecture: runner topology, measured bottlenecks, pool and trust-boundary decision",
+      "summary": "The verified runner topology and a measured baseline of queue and execution times across repositories, and the ADR for the general-purpose pool, the trusted publication path and the capacity policy.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "in-progress",
+      "path": "tasks/TASK-077-ci-baseline-and-execution-architecture-runner-topology-measu.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M024",
+      "source": null,
+      "version": null,
+      "headings": [
+        "CI baseline and execution architecture: runner topology, measured bottlenecks, pool and trust-boundary decision",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ADR-021",
+          "ADR-008"
+        ],
+        "milestone": [
+          "M024"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
+          "field": "related_tasks"
+        },
+        {
+          "from": "TASK-078",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-079",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-081",
+          "field": "depends_on"
+        }
+      ]
+    },
+    {
+      "id": "TASK-078",
+      "title": "General-purpose runner pool: ci-runner-02 on pve-lab through IaC, shared label, tuned capacity on ci-runner-01",
+      "summary": "A second CI runner VM on pve-lab from the published modules and collection, one shared validation label across organizations and repositories, capacity and memory of the existing runner set from measurements.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "in-progress",
+      "path": "tasks/TASK-078-general-purpose-runner-pool-ci-runner-02-on-pve-lab-through.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M024",
+      "source": null,
+      "version": null,
+      "headings": [
+        "General-purpose runner pool: ci-runner-02 on pve-lab through IaC, shared label, tuned capacity on ci-runner-01",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ADR-021",
+          "ADR-008"
+        ],
+        "depends_on": [
+          "TASK-077"
+        ],
+        "milestone": [
+          "M024"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
+          "field": "related_tasks"
+        },
+        {
+          "from": "TASK-080",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-082",
+          "field": "depends_on"
+        }
+      ]
+    },
+    {
+      "id": "TASK-079",
+      "title": "CI runtime images and caching: prebuilt, digest-pinned tools instead of per-run installation",
+      "summary": "Versioned CI runtime images with the controller Python, OpenTofu, Terraform, Ansible, gitleaks and the validation dependencies, built reproducibly and scanned, consumed by digest; dependency caches where Forgejo supports them.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-079-ci-runtime-images-and-caching-prebuilt-digest-pinned-tools-i.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M024",
+      "source": null,
+      "version": null,
+      "headings": [
+        "CI runtime images and caching: prebuilt, digest-pinned tools instead of per-run installation",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ADR-021",
+          "ADR-008"
+        ],
+        "depends_on": [
+          "TASK-077"
+        ],
+        "milestone": [
+          "M024"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
+          "field": "related_tasks"
+        },
+        {
+          "from": "TASK-080",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-082",
+          "field": "depends_on"
+        }
+      ]
+    },
+    {
+      "id": "TASK-080",
+      "title": "Workflow architecture: parallel jobs, superseded runs, merge-gate evidence reuse, reusable conventions for repositories",
+      "summary": "Validate split into independent jobs, superseded validation runs cancelled where safe, the merge gate's result reused for the identical commit, and one reusable CI contract for the SDK repositories.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-080-workflow-architecture-parallel-jobs-superseded-runs-merge-ga.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "medium",
+      "milestone": "M024",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Workflow architecture: parallel jobs, superseded runs, merge-gate evidence reuse, reusable conventions for repositories",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ADR-021",
+          "ADR-008"
+        ],
+        "depends_on": [
+          "TASK-078",
+          "TASK-079"
+        ],
+        "milestone": [
+          "M024"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
+          "field": "related_tasks"
+        },
+        {
+          "from": "TASK-082",
+          "field": "depends_on"
+        }
+      ]
+    },
+    {
+      "id": "TASK-081",
+      "title": "Runner observability: host metrics, Forgejo Actions queue and duration metrics, dashboard and alerts",
+      "summary": "Runner hosts in monitoring, a small read-only collector for Forgejo Actions runs and runners, a Grafana dashboard, alerts for offline runners, sustained queueing and repeated failures, a Homepage entry.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-081-runner-observability-host-metrics-forgejo-actions-queue-and.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "medium",
+      "milestone": "M024",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Runner observability: host metrics, Forgejo Actions queue and duration metrics, dashboard and alerts",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ADR-021",
+          "ADR-008"
+        ],
+        "depends_on": [
+          "TASK-077"
+        ],
+        "milestone": [
+          "M024"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
+          "field": "related_tasks"
+        },
+        {
+          "from": "TASK-082",
+          "field": "depends_on"
+        }
+      ]
+    },
+    {
+      "id": "TASK-082",
+      "title": "CI throughput verification: representative concurrent workloads against the baseline",
+      "summary": "Real workflows from several repositories run concurrently after the changes; capacity, queueing and durations compared with the baseline; trusted paths shown intact.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-082-ci-throughput-verification-representative-concurrent-workloa.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "medium",
+      "milestone": "M024",
+      "source": null,
+      "version": null,
+      "headings": [
+        "CI throughput verification: representative concurrent workloads against the baseline",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program",
+          "ADR-021",
+          "ADR-008"
+        ],
+        "depends_on": [
+          "TASK-078",
+          "TASK-079",
+          "TASK-080",
+          "TASK-081"
+        ],
+        "milestone": [
+          "M024"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
+          "field": "related_tasks"
+        }
+      ]
+    },
+    {
+      "id": "TASK-083",
+      "title": "Disposable VM: provisioning waits 15 minutes for a guest agent that Ansible installs later",
+      "summary": "OpenTofu waits the provider's full agent timeout because the image has no qemu-guest-agent; make the wait configurable in the published module (or ship the agent in the image) so a small VM is ready in minutes.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "in-progress",
+      "path": "tasks/TASK-083-disposable-vm-provisioning-waits-15-minutes-for-a-guest-agen.md",
+      "tags": [],
+      "component": null,
+      "technology": null,
+      "priority": "medium",
+      "milestone": "M019",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Disposable VM: provisioning waits 15 minutes for a guest agent that Ansible installs later",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "depends_on": [
+          "TASK-058"
+        ],
+        "milestone": [
+          "M019"
+        ]
+      },
+      "backrefs": []
+    },
+    {
+      "id": "TASK-084",
+      "title": "Windmill form for the disposable VM workflow (same versioned entry point)",
+      "summary": "A Windmill form and flow that call scripts/disposable-vm.py up/down/list with the published SDK versions; Windmill stays an interface, never the engine or a recovery dependency (ADR-005).",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-084-windmill-form-for-the-disposable-vm-workflow-same-versioned.md",
+      "tags": [],
+      "component": null,
+      "technology": null,
+      "priority": "medium",
+      "milestone": "M019",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Windmill form for the disposable VM workflow (same versioned entry point)",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "depends_on": [
+          "TASK-058"
+        ],
+        "milestone": [
+          "M019"
+        ]
+      },
+      "backrefs": []
+    },
+    {
+      "id": "TASK-085",
+      "title": "DNS: a dry run that applied; read-only plan target, unknown *_ARGS refused, one resolver at a time",
+      "summary": "make dns-configure DNS_ANSIBLE_ARGS=--check applied for real on 2026-12-04 because the target read no such variable; reconstruct and verify the change, add a genuine read-only plan and a guard against ignored pass-through variables.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "completed",
+      "path": "tasks/TASK-085-dns-a-dry-run-that-applied-read-only-plan-target-unknown-arg.md",
+      "tags": [],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M016",
+      "source": null,
+      "version": null,
+      "headings": [
+        "DNS: a dry run that applied; read-only plan target, unknown *_ARGS refused, one resolver at a time",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related_tests": [
+          "tests/dns.py"
+        ],
+        "milestone": [
+          "M016"
+        ]
+      },
+      "backrefs": []
+    },
+    {
+      "id": "TASK-086",
+      "title": "Serial console getty restart loop on the Debian cloud-image VMs",
+      "summary": "serial-getty@ttyS0 restarts every 10 s on VMs without a serial device (kernel console=ttyS0): give the VMs a serial device through the module or mask the unit in the baseline role, fleet-wide",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-086-serial-console-getty-restart-loop-on-the-debian-cloud-image.md",
+      "tags": [],
+      "component": null,
+      "technology": null,
+      "priority": "low",
+      "milestone": "M019",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Serial console getty restart loop on the Debian cloud-image VMs",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "milestone": [
+          "M019"
+        ]
+      },
+      "backrefs": []
     }
   ],
   "by_type": {
     "api-reference": [
       "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
-      "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll"
+      "REF-garage-v2-admin-api",
+      "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
+      "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet"
     ],
     "architecture": [
       "ARCH-data-services",
@@ -12946,9 +14144,11 @@
     ],
     "guide": [
       "GUIDE-adding-a-service",
+      "GUIDE-agent-worker-rules",
       "GUIDE-charcoal-titanium-the-shared-design-system-and-each-service",
       "GUIDE-disposable-vm",
       "GUIDE-engineering-orchestration",
+      "GUIDE-garage",
       "GUIDE-handoff",
       "GUIDE-home",
       "GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest",
@@ -12970,6 +14170,7 @@
       "GUIDE-truenas-metrics-alerts-and-apps-as-files"
     ],
     "investigation": [
+      "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
       "INV-legacy-inventory",
       "INV-new-proxmox-cluster-inventory",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
@@ -13006,7 +14207,8 @@
       "M020",
       "M021",
       "M022",
-      "M023"
+      "M023",
+      "M024"
     ],
     "overview": [
       "DOC-project-overview"
@@ -13090,7 +14292,17 @@
       "TASK-073",
       "TASK-074",
       "TASK-075",
-      "TASK-076"
+      "TASK-076",
+      "TASK-077",
+      "TASK-078",
+      "TASK-079",
+      "TASK-080",
+      "TASK-081",
+      "TASK-082",
+      "TASK-083",
+      "TASK-084",
+      "TASK-085",
+      "TASK-086"
     ]
   },
   "by_tag": {
@@ -13106,6 +14318,7 @@
     ],
     "agents": [
       "ADR-021",
+      "GUIDE-agent-worker-rules",
       "GUIDE-engineering-orchestration",
       "M016",
       "TASK-047",
@@ -13191,6 +14404,7 @@
       "ADR-008",
       "ADR-014",
       "GUIDE-map-ci-cd",
+      "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
       "TASK-014",
       "TASK-033"
@@ -13224,6 +14438,7 @@
     "data-services": [
       "ADR-023",
       "ARCH-data-services",
+      "GUIDE-garage",
       "REF-helm-charts-bundled-data-services"
     ],
     "database": [
@@ -13304,9 +14519,11 @@
     "external": [
       "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
+      "REF-garage-v2-admin-api",
       "REF-helm-charts-bundled-data-services",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
-      "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr"
+      "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
+      "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet"
     ],
     "flux": [
       "ADR-006"
@@ -13324,7 +14541,9 @@
     ],
     "garage": [
       "ADR-023",
-      "ARCH-data-services"
+      "ARCH-data-services",
+      "GUIDE-garage",
+      "REF-garage-v2-admin-api"
     ],
     "gitops": [
       "ADR-005",
@@ -13340,9 +14559,11 @@
     ],
     "guide": [
       "GUIDE-adding-a-service",
+      "GUIDE-agent-worker-rules",
       "GUIDE-charcoal-titanium-the-shared-design-system-and-each-service",
       "GUIDE-disposable-vm",
       "GUIDE-engineering-orchestration",
+      "GUIDE-garage",
       "GUIDE-handoff",
       "GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest",
       "GUIDE-media-stack",
@@ -13419,6 +14640,7 @@
       "TASK-030"
     ],
     "investigation": [
+      "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
       "INV-legacy-inventory",
       "INV-new-proxmox-cluster-inventory",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
@@ -13568,6 +14790,7 @@
     ],
     "orchestration": [
       "ADR-021",
+      "GUIDE-agent-worker-rules",
       "GUIDE-engineering-orchestration",
       "M016",
       "TASK-047"
@@ -13594,6 +14817,7 @@
       "TASK-004"
     ],
     "performance": [
+      "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "TASK-028"
     ],
@@ -13610,6 +14834,7 @@
     "plane": [
       "ADR-022",
       "ARCH-dokulab-program",
+      "GUIDE-agent-worker-rules",
       "GUIDE-plane"
     ],
     "planning": [
@@ -13667,7 +14892,13 @@
       "TASK-073",
       "TASK-074",
       "TASK-075",
-      "TASK-076"
+      "TASK-076",
+      "TASK-077",
+      "TASK-078",
+      "TASK-079",
+      "TASK-080",
+      "TASK-081",
+      "TASK-082"
     ],
     "prometheus": [
       "TASK-020"
@@ -13730,9 +14961,11 @@
       "DOC-infrastructure-inventory",
       "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
+      "REF-garage-v2-admin-api",
       "REF-helm-charts-bundled-data-services",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
-      "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr"
+      "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
+      "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet"
     ],
     "renovate": [
       "ARCH-dokulab-program"
@@ -13766,8 +14999,13 @@
       "TASK-014",
       "TASK-033"
     ],
+    "runners": [
+      "INV-ci-cd-baseline-and-runner-topology-2026-12-04"
+    ],
     "s3": [
-      "ADR-023"
+      "ADR-023",
+      "GUIDE-garage",
+      "REF-garage-v2-admin-api"
     ],
     "sdk": [
       "ARCH-dokulab-program",
@@ -13839,8 +15077,10 @@
     ],
     "truenas": [
       "ADR-012",
+      "GUIDE-garage",
       "GUIDE-proxmox-installation-media",
       "M023",
+      "REF-garage-v2-admin-api",
       "REF-helm-charts-bundled-data-services",
       "TASK-037"
     ],

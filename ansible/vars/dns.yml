@@ -20,6 +20,7 @@ adguard_rewrites:
   - {domain: plex.doku-lab.net, answer: 192.168.0.21}
   - {domain: adguard.doku-lab.net, answer: 192.168.0.20}
   - {domain: qbit.doku-lab.net, answer: 192.168.0.21}
+  - {domain: s3.doku-lab.net, answer: 192.168.0.21}
   - {domain: wiki.doku-lab.net, answer: 192.168.0.45}
   - {domain: home.doku-lab.net, answer: 192.168.0.45}
   - {domain: truenas.doku-lab.net, answer: 192.168.0.21}

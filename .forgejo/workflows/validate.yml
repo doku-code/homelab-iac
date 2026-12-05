@@ -211,6 +211,10 @@ jobs:
       - name: Validate the NAS's apps as files and their gated apply offline
         run: make truenas-check
 
+      # Offline only: fake admin API and fake S3 on 127.0.0.1, no call to Garage.
+      - name: Validate Garage's bucket and key tooling and the S3 self-test offline
+        run: make garage-buckets-check
+
       # Offline only: a fake TrueNAS API, no call to the NAS.
       - name: Validate the NAS's storage objects as code and their gated apply offline
         run: make truenas-storage-check
@@ -328,9 +332,22 @@ jobs:
             echo "$name $pinned"
           done <<< "$pins"
 
-      # The adapter from tasks/ to Plane: mapping, determinism, doku-plane's own validation, Make gate and lock; offline.
-      - name: Test the program tasks' Plane items file and its Make targets offline
+      # The desired Plane document from tasks/ and milestones/: state table, modules, labels, determinism, Make gates; offline.
+      - name: Test the program tasks' Plane document and its Make targets offline
         run: .venv/bin/python tests/plane-sync.py
+
+      # Reconcile, events, board and the Windmill schedule against the fake doku-plane SDK (no release needed); offline.
+      - name: Test the Plane orchestration (reconcile, events, board, Windmill) offline
+        run: .venv/bin/python tests/plane-orchestration.py
+
+      # The worker broker, promotion, projects configuration, timer and lock, worker wrappers and prepare; offline.
+      - name: Test the Plane worker broker, promotion and worker interface offline
+        run: .venv/bin/python tests/plane-broker.py
+
+      # plane_api.py and plane_broker.py against the pinned doku-plane release (--require-hashes, anonymous read of the
+      # DokuLab index) and the SDK's fake Plane from the pinned sdist (hash checked); loopback only, no credential.
+      - name: Contract test of the Plane adapter against the pinned doku-plane release
+        run: make plane-contract-check CONTROLLER_PYTHON=/opt/controller-python/bin/python3
 
       - name: Parse configuration and check script syntax
         run: .venv/bin/python scripts/check-quality.py

@@ -7,7 +7,7 @@ status: in-progress
 priority: critical
 milestone: M023
 created: 2026-12-04
-updated: 2026-12-04
+updated: '2026-12-05'
 tags:
 - program
 depends_on:
@@ -21,7 +21,8 @@ related_implementations: []
 related_tests: []
 tests_justification: ''
 verification_commands: []
-evidence: []
+evidence:
+- 2026-12-05 round-1 fixes imported (head 829d1117), merged as cand/066, verification passed after a .gitleaksignore entry for a Make macro call
 program:
   repo: homelab-iac
   stage: implementation
@@ -31,7 +32,8 @@ program:
   pr: ''
   ci: none
   artifacts: []
-  blockers: []
+  blockers:
+  - 'round 2 with the worker: the operator decisions of 2026-12-05 (no standing root key or Sys.Modify token, client-side encryption with independently recoverable keys, /pbs in the recovery bundle, narrow port 9093, capacity check); then review round 2 by review-066'
   authorization: 'granted 2026-12-04: the operator''s P0 storage directive (PBS deployment); a restore only into a disposable guest'
   workstream: Security and Recovery
 ---

@@ -58,6 +58,8 @@ The table lists paths, never values.
 | `/dns` | `make dns-configure` |
 | `/forgejo-runner/connections` | `make ci-runner-configure` |
 | `/forgejo-runner/registry` | `make ci-runner-configure` |
+| `/garage` | `make garage-buckets-apply`, `make garage-buckets-plan`, `make observability-agents`, `make truenas-apply`, `make truenas-plan` |
+| `/garage-selftest` | `make garage-selftest` |
 | `/home-assistant` | `make home-assistant-config`, `make home-assistant-config-status` |
 | `/homepage` | `make homepage-deploy`, `make media-connect` |
 | `/ingress` | `make edge-configure`, `make ingress-certs-deploy`, `make ingress-tls-deploy` |
@@ -66,7 +68,7 @@ The table lists paths, never values.
 | `/monitoring` | `make observability-configure` |
 | `/netbox` | `make netbox-apply`, `make netbox-autosync`, `make netbox-deploy`, `make netbox-docs`, `make netbox-export`, `make netbox-identities`, `make netbox-inventory`, `make netbox-plan`, `make netbox-prune`, `make windmill-bootstrap` |
 | `/phase` | `make phase-configure` |
-| `/plane` | `make plane-deploy`, `make plane-secrets` |
+| `/plane` | `make plane-deploy`, `make plane-secrets`, `make windmill-bootstrap` |
 | `/postgresql` | `make authentik-deploy`, `make media-configure`, `make netbox-deploy`, `make observability-configure`, `make phase-configure`, `make plane-deploy`, `make plane-secrets`, `make postgresql-configure`, `make postgresql-upgrade`, `make vaultwarden-configure`, `make wiki-deploy`, `make windmill-deploy` |
 | `/pve-management` | `make home-assistant-apply`, `make home-assistant-plan`, `make media-audit`, `make netbox-autosync`, `make netbox-discover`, `make pve-media-apply`, `make pve-media-plan` |
 | `/renovate` | `make renovate-deploy`, `make renovate-secret` |

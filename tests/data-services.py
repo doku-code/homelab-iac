@@ -75,6 +75,7 @@ CATALOG_APPS = {
     "plex": [],  # its library database is SQLite inside the application (embedded)
     "forgejo": ["postgresql"],
     "nextcloud": ["postgresql", "redis"],
+    "garage": ["object-storage"],  # the app is the central S3 service itself (TASK-068)
 }
 
 

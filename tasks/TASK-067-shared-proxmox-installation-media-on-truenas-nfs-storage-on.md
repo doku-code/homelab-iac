@@ -3,11 +3,11 @@ id: TASK-067
 title: 'Shared Proxmox installation media on TrueNAS NFS: storage on every node, audit and consolidation, consumers'
 summary: One NFS dataset on backup-pool holds ISOs, templates, import images and snippets for every Proxmox node; existing copies audited and consolidated; provisioning consumes it.
 type: task
-status: planned
+status: in-progress
 priority: high
 milestone: M023
 created: 2026-12-04
-updated: 2026-12-04
+updated: '2026-12-05'
 tags:
 - program
 depends_on:
@@ -21,17 +21,20 @@ related_implementations: []
 related_tests: []
 tests_justification: ''
 verification_commands: []
-evidence: []
+evidence:
+- 2026-12-05 worker branch imported (5 commits), merged as cand/067 with main, verification passed after adding the new root to the Renovate rules (tests/renovate.py); not yet reviewed, not live
 program:
   repo: homelab-iac
-  stage: planned
-  agent: none
-  workspace: ''
-  branch: ''
+  stage: review
+  agent: task-067-media (claude-worker, claude-opus-5-5, medium)
+  workspace: /srv/agent-work/task-067-media
+  branch: task/task-067-media
   pr: ''
   ci: none
   artifacts: []
-  blockers: []
+  blockers:
+  - 'review round 1 (review-067): old leases must stay removable, SSH argument quoting in the audit, a dropped image key must not delete the file on the NAS, privileges reduced; fix request written (.local/reviews/067-round1-findings.md), sent when a slot frees'
+  - 'registration approved by the operator on 2026-12-05: one pvesm add as root, then import; no Datastore.Allocate on /storage for the token'
   authorization: 'granted 2026-12-04: the operator''s P0 storage directive; removing a node-local copy needs it verified unused'
   workstream: Infrastructure
 ---

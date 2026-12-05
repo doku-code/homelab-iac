@@ -1,0 +1,98 @@
+---
+id: TASK-083
+title: 'Disposable VM: provisioning waits 15 minutes for a guest agent that Ansible installs later'
+summary: OpenTofu waits the provider's full agent timeout because the image has no qemu-guest-agent; make the wait configurable in the published module (or ship the agent in the image) so a small VM is ready in minutes.
+type: task
+status: in-progress
+priority: medium
+milestone: M019
+created: 2026-12-05
+updated: '2026-12-05'
+tags: []
+depends_on:
+- TASK-058
+related: []
+related_decisions: []
+related_implementations: []
+related_tests: []
+tests_justification: ''
+verification_commands: []
+evidence:
+- '2026-12-05 worker delivered agent_timeout (default null: the mocked default plan is byte-identical to v1.1.0), provider behaviour recorded from the bpg/proxmox 0.112.0 source; PR doku-tofu-modules#3, CI success at a3c4dcc; consumer change prepared on cand/083 (module v1.2.0, agent_timeout 30s, cloud-init awaited before Ansible, tests for the gate); awaiting an independent review, the tag and a measured run'
+- 'baseline: up 16 min 44 s and 17 min 32 s, of which tofu apply 15 min 7 s and 15 min 47 s'
+program:
+  repo: doku-tofu-modules
+  stage: review
+  agent: task-083-agent-wait (claude-worker, claude-opus-5-5, medium)
+  workspace: /srv/agent-work/task-083-agent-wait
+  branch: task/task-083-agent-wait
+  pr: doku-tofu-modules#3
+  ci: passed
+  artifacts: []
+  blockers:
+  - independent review of the module change, then tag v1.2.0, merge cand/083, measure
+  authorization: 'granted 2026-12-04: ADR-021 standing authorization (module release, reversible)'
+  workstream: Automation SDK
+---
+
+<!--
+Task: the operational unit that guides an agent through one implementation step.
+Create when: work spans a session boundary or needs explicit verification evidence.
+Status vocabulary: planned | in-progress | blocked | completed | cancelled.
+Rules:
+- Never mark completed without evidence (command output, test result, commit).
+- If a command failed, record the failure. If nothing was verified, write "not verified".
+- Keep summaries proportional: a small task needs two factual sentences, not a log.
+- A feature or fix ships with its tests in the project's test framework, written in this task and listed in
+  `related_tests`. If no test is possible, say why in `tests_justification`; `harness check` refuses a completed
+  task that has implementation paths but neither.
+-->
+
+# Disposable VM: provisioning waits 15 minutes for a guest agent that Ansible installs later
+
+## Goal
+
+Observed on 2026-12-04 (TASK-058, runs 1 and 2): `tofu apply` of the disposable root took 15 minutes each time. The
+released module `headless-vm-disposable` (doku-tofu-modules v1.1.0) sets `agent { enabled = true }` with the provider's
+default timeout; the Debian image has no `qemu-guest-agent` (Ansible installs it after OpenTofu returns), so the
+provider waits the whole timeout, then goes on. cloud-init itself is done after about 3 minutes.
+
+Options to compare: an `agent_timeout` input in the module (default unchanged, the disposable root sets a short
+one), the agent installed by cloud-init, or an image that ships it.
+
+
+
+## Context
+
+Relevant documents, prior decisions and existing implementations to reuse:
+
+-
+
+## Acceptance criteria
+
+- [ ]
+
+## Verification
+
+Commands that prove the criteria (also listed in `verification_commands`):
+
+```
+```
+
+## Tests
+
+Tests added or updated for this change (paths also listed in `related_tests`):
+
+| Test file | Covers | Command | Result |
+|-----------|--------|---------|--------|
+| | | | not run |
+
+## Evidence
+
+| Check | Result | Reference (commit / output / doc) | Date |
+|-------|--------|-----------------------------------|------|
+| | not verified | | |
+
+## Completion summary
+
+_Not completed._

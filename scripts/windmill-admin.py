@@ -3,14 +3,15 @@
 
   scripts/windmill-admin.py bootstrap   replace the built-in administrator password, create the workspace and the
                                         automation token, give the workspace its read-only NetBox token
-  scripts/windmill-admin.py push        publish the scripts of windmill/ (create or update; never delete)
+  scripts/windmill-admin.py push        publish the scripts and schedules of windmill/ (create or update; never
+                                        delete); a schedule's `enabled` follows its file
   scripts/windmill-admin.py run <path> [json arguments]   run one script and print its result
   scripts/windmill-admin.py sso [e-mail ...]   sign-in through Authentik (ADR-017); the listed Authentik accounts
                                         become Windmill administrators at their first sign-in
 
 Credentials come from the environment only and are never printed: WINDMILL_ADMIN_PASSWORD and NETBOX_READ_TOKEN
-(bootstrap), WINDMILL_TOKEN (push, run, sso), SSO_WINDMILL_CLIENT_SECRET (sso). Store paths /windmill, /netbox
-and /authentik.
+(bootstrap), PLANE_API_KEY (bootstrap, optional: the Plane reconciliation's variable), WINDMILL_TOKEN (push, run,
+sso), SSO_WINDMILL_CLIENT_SECRET (sso). Store paths /windmill, /netbox, /plane and /authentik.
 """
 import hashlib
 import json
@@ -30,6 +31,15 @@ WORKSPACE = "homelab"
 ADMIN = "admin@windmill.dev"
 BUILT_IN_PASSWORD = "changeme"  # public default of every new Windmill; bootstrap replaces it
 LANGUAGES = {".py": "python3"}
+# Script settings a .script.yaml may carry besides summary, description and kind (Windmill's script fields).
+SCRIPT_SETTINGS = ("concurrent_limit", "concurrency_time_window_s", "timeout")
+# Schedule fields a .schedule.yaml carries (Windmill's NewSchedule; `enabled` is set separately on update).
+SCHEDULE_FIELDS = ("schedule", "timezone", "script_path", "args", "summary", "retry", "no_flow_overlap")
+# Workspace variables written by bootstrap: path -> (environment name, description, required).
+VARIABLES = {
+    "f/netbox/read_token": ("NETBOX_READ_TOKEN", "Read-only NetBox API token of the account automation-read (written by make windmill-bootstrap)", True),
+    "f/plane/api_key": ("PLANE_API_KEY", "Plane API key of the reconciliation f/plane/reconcile (Phase /plane, written by make windmill-bootstrap)", False),
+}
 AUTHENTIK = os.environ.get("AUTHENTIK_URL", "https://auth.doku-lab.net")
 
 
@@ -66,7 +76,7 @@ def login(password):
 
 def cmd_bootstrap():
     password = os.environ.get("WINDMILL_ADMIN_PASSWORD") or die("set WINDMILL_ADMIN_PASSWORD in the environment (store path /windmill)")
-    netbox_token = os.environ.get("NETBOX_READ_TOKEN") or die("set NETBOX_READ_TOKEN in the environment (store path /netbox)")
+    os.environ.get("NETBOX_READ_TOKEN") or die("set NETBOX_READ_TOKEN in the environment (store path /netbox)")
     if len(password) < 16 or password == BUILT_IN_PASSWORD:
         die("WINDMILL_ADMIN_PASSWORD must be a real password of at least 16 characters")
     session = login(password)
@@ -87,18 +97,24 @@ def cmd_bootstrap():
         call("POST", "/workspaces/create", session, {"id": WORKSPACE, "name": WORKSPACE})
         print(f"workspace {WORKSPACE}: created")
 
-    status, _ = call("GET", f"/w/{WORKSPACE}/folders/get/netbox", session, expect=None)
-    if status != 200:
-        call("POST", f"/w/{WORKSPACE}/folders/create", session, {"name": "netbox"})
-    path = "f/netbox/read_token"
-    description = "Read-only NetBox API token of the account automation-read (written by make windmill-bootstrap)"
-    status, _ = call("GET", f"/w/{WORKSPACE}/variables/get/{path}", session, expect=None)
-    if status == 200:
-        call("POST", f"/w/{WORKSPACE}/variables/update/{path}", session, {"value": netbox_token, "is_secret": True, "description": description})
-        print(f"variable {path}: updated")
-    else:
-        call("POST", f"/w/{WORKSPACE}/variables/create", session, {"path": path, "value": netbox_token, "is_secret": True, "description": description})
-        print(f"variable {path}: created")
+    for path, (name, description, required) in VARIABLES.items():
+        value = os.environ.get(name)
+        if not value:
+            if required:
+                die(f"set {name} in the environment")
+            print(f"variable {path}: {name} not in the environment, left as it is")
+            continue
+        folder = path.split("/")[1]
+        status, _ = call("GET", f"/w/{WORKSPACE}/folders/get/{folder}", session, expect=None)
+        if status != 200:
+            call("POST", f"/w/{WORKSPACE}/folders/create", session, {"name": folder})
+        status, _ = call("GET", f"/w/{WORKSPACE}/variables/get/{path}", session, expect=None)
+        if status == 200:
+            call("POST", f"/w/{WORKSPACE}/variables/update/{path}", session, {"value": value, "is_secret": True, "description": description})
+            print(f"variable {path}: updated")
+        else:
+            call("POST", f"/w/{WORKSPACE}/variables/create", session, {"path": path, "value": value, "is_secret": True, "description": description})
+            print(f"variable {path}: created")
 
     if os.environ.get("WINDMILL_TOKEN"):
         print("automation access already in the store (WINDMILL_TOKEN), nothing created")
@@ -120,22 +136,49 @@ def local_scripts():
     return found
 
 
+def local_schedules():
+    """path in Windmill -> definition for every windmill/**/<name>.schedule.yaml."""
+    found = {}
+    for source in sorted((ROOT / "windmill").glob("[fu]/**/*.schedule.yaml")):
+        found[str(source.relative_to(ROOT / "windmill")).removesuffix(".schedule.yaml")] = yaml.safe_load(source.read_text())
+    return found
+
+
 def cmd_push():
     token = os.environ.get("WINDMILL_TOKEN") or die("set WINDMILL_TOKEN in the environment (store path /windmill)")
     for path, (source, metadata) in local_scripts().items():
         content = source.read_text()
         status, current = call("GET", f"/w/{WORKSPACE}/scripts/get/p/{path}", token, expect=None)
-        wanted = (content, metadata["summary"], metadata["description"])
-        if status == 200 and (current["content"], current["summary"], current["description"]) == wanted:
+        settings = {key: metadata[key] for key in SCRIPT_SETTINGS if key in metadata}
+        wanted = (content, metadata["summary"], metadata["description"], settings)
+        if status == 200 and (current["content"], current["summary"], current["description"],
+                              {key: current.get(key) for key in settings}) == wanted:
             print(f"{path}: unchanged")
             continue
         # The form (argument names, types, defaults) is derived from the signature of main().
         body = {"path": path, "summary": metadata["summary"], "description": metadata["description"], "content": content,
-                "language": LANGUAGES[source.suffix], "kind": metadata.get("kind", "script"), "schema": signature_schema(content)}
+                "language": LANGUAGES[source.suffix], "kind": metadata.get("kind", "script"), "schema": signature_schema(content),
+                **settings}
         if status == 200:
             body["parent_hash"] = current["hash"]
         call("POST", f"/w/{WORKSPACE}/scripts/create", token, body)
         print(f"{path}: {'updated' if status == 200 else 'created'} ({hashlib.sha256(content.encode()).hexdigest()[:12]})")
+    for path, definition in local_schedules().items():
+        fields = {key: definition[key] for key in SCHEDULE_FIELDS if key in definition}
+        enabled = definition.get("enabled") is True
+        status, current = call("GET", f"/w/{WORKSPACE}/schedules/get/{path}", token, expect=None)
+        if status != 200:
+            call("POST", f"/w/{WORKSPACE}/schedules/create", token, {"path": path, "is_flow": False, "enabled": enabled, **fields})
+            print(f"schedule {path}: created ({'enabled' if enabled else 'disabled'})")
+            continue
+        if {key: current.get(key) for key in fields} != fields:
+            call("POST", f"/w/{WORKSPACE}/schedules/update/{path}", token, {k: v for k, v in fields.items() if k != "script_path"})
+            print(f"schedule {path}: updated")
+        if current.get("enabled") is not enabled:
+            call("POST", f"/w/{WORKSPACE}/schedules/setenabled/{path}", token, {"enabled": enabled})
+            print(f"schedule {path}: {'enabled' if enabled else 'disabled'}")
+        else:
+            print(f"schedule {path}: {'enabled' if enabled else 'disabled'}, unchanged")
 
 
 def signature_schema(content):

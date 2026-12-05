@@ -11,6 +11,10 @@
 #
 # Sizes: a number of bytes or a string with a binary unit (KiB, MiB, GiB, TiB); block sizes as TrueNAS writes them
 # (16K, 64K, 1M). Datasets are created parents first; a parent that is neither here nor on TrueNAS is refused.
+#
+# owner (filesystem only): {user, group, mode} of the dataset's own directory, set with filesystem.setperm, not
+# recursively. Set where an app writes as a non-root user (Garage runs as 568:568, TrueNAS's apps user). Refused on
+# a dataset that already holds files under another owner; a dataset without owner is never touched.
 
 pools: [backup-pool, apps-pool]
 
@@ -45,6 +49,7 @@ datasets:
     recordsize: 1M             # Garage stores objects in blocks of 1 MiB
     compression: LZ4
     comments: Garage data blocks (TASK-068)
+    owner: {user: 568, group: 568, mode: "0750"}   # the app's run_as (apps:apps), nobody else
 
   - name: backup-pool/garage/meta
     type: filesystem
@@ -52,6 +57,7 @@ datasets:
     recordsize: 16K            # the metadata database writes small pages at random
     compression: LZ4
     comments: Garage metadata database (TASK-068)
+    owner: {user: 568, group: 568, mode: "0750"}   # the app's run_as (apps:apps), nobody else
 
   # apps-pool (SSD): the PBS system disk lives on fast storage, apart from the datastore it serves.
   - name: apps-pool/vms
