@@ -1,0 +1,72 @@
+---
+- name: Refuse a DNS guest and a public server in the internal list
+  ansible.builtin.assert:
+    that:
+      # A DNS guest asks public resolvers only (terraform/stacks/dns): it must not depend on itself or its peer.
+      - "'dns' not in group_names"
+      - resolver_routing_servers | length > 0
+      - resolver_routing_servers | reject('match', '^(10\\.|192\\.168\\.|172\\.(1[6-9]|2[0-9]|3[01])\\.)') | list == []
+      - resolver_routing_domains | length > 0
+    fail_msg: "resolver_routing: never on a DNS guest, and only private addresses as the internal servers."
+    quiet: true
+
+# A container reads /etc/resolv.conf with glibc, which asks the servers in order on every lookup and keeps no
+# current server: it has nothing to fix, and no systemd-resolved to configure.
+- name: Find out whether systemd-resolved answers this guest's lookups
+  ansible.builtin.command:
+    argv: [systemctl, is-active, systemd-resolved]
+  register: resolver_routing_active
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Report a guest without systemd-resolved
+  ansible.builtin.debug:
+    msg: "systemd-resolved is not running on {{ inventory_hostname }}: glibc asks the servers of /etc/resolv.conf in order, nothing to change."
+  when: resolver_routing_active.stdout != 'active'
+
+- name: Route the internal names to the internal servers only
+  when: resolver_routing_active.stdout == 'active'
+  block:
+    - name: Create the resolver drop-in directory
+      ansible.builtin.file:
+        path: "{{ resolver_routing_dropin | dirname }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Write the routing of the internal names
+      ansible.builtin.template:
+        src: internal-names.conf.j2
+        dest: "{{ resolver_routing_dropin }}"
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart systemd-resolved
+
+    - name: Apply the routing now
+      ansible.builtin.meta: flush_handlers
+
+    # A link that carries one of these domains itself (a search domain from cloud-init, say) ties with the global
+    # route: systemd-resolved would ask both lists and take the first success, public entry included.
+    - name: Read the routing domains of every link
+      ansible.builtin.command:
+        argv: [resolvectl, domain]
+      register: resolver_routing_links
+      changed_when: false
+      check_mode: false
+
+    - name: Refuse a link that also routes an internal domain
+      ansible.builtin.assert:
+        that:
+          - resolver_routing_links.stdout_lines
+            | select('match', '^Link ')
+            | map('regex_replace', '^Link [^:]*:', '')
+            | map('split')
+            | flatten
+            | map('regex_replace', '^~', '')
+            | select('in', resolver_routing_domains)
+            | list == []
+        fail_msg: "A network link of {{ inventory_hostname }} routes an internal domain itself: {{ resolver_routing_links.stdout }}"
+        quiet: true

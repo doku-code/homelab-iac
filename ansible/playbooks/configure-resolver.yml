@@ -1,0 +1,11 @@
+---
+# Internal names resolved by the internal DNS servers only (TASK-091, ADR-026), on the VMs whose root lists a public
+# resolver beside the internal pair. Run through `make resolver-configure` from the operator workstation (check mode
+# first, one guest with RESOLVER_LIMIT). The same role runs in each guest's own playbook, so a new guest is born with
+# it. Never the DNS guests (the role refuses them), never the k3s nodes (their resolver is CoreDNS's upstream).
+- name: Route the internal names of the VMs outside k3s to the internal DNS servers
+  hosts: observability:phase:authentik:disposable
+  become: true
+  gather_facts: false
+  roles:
+    - resolver_routing

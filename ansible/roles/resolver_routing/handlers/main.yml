@@ -1,0 +1,7 @@
+---
+# A restart re-reads the drop-in and starts again from the first server of each list; lookups pause for well
+# under a second.
+- name: Restart systemd-resolved
+  ansible.builtin.systemd_service:
+    name: systemd-resolved
+    state: restarted
