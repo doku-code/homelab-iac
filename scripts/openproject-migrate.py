@@ -281,9 +281,13 @@ def load_attachments(path: Path | None) -> dict[str, list[dict]]:
         file = (path.parent / str(entry["path"])).resolve()
         if path.parent not in file.parents or not file.is_file():
             raise Refused(f"attachment {entry.get('file_name')!r}: its path leaves the manifest's folder or is missing")
+        name = str(entry.get("file_name") or "")
+        if not name or UNSAFE_FILE_NAME.search(name) or plain(name) != name:
+            raise Refused(f"attachment of {entry.get('task')}: its file name {name!r} holds a quote, backslash or control "
+                          "character, or leading or trailing space: rename the file and its manifest entry")
         if not re.fullmatch(r"[0-9a-f]{64}", str(entry.get("sha256") or "")):
             raise Refused(f"attachment {entry.get('file_name')!r}: sha256 is required")
-        out.setdefault(str(entry["task"]), []).append({"file_name": str(entry["file_name"]), "path": str(file),
+        out.setdefault(str(entry["task"]), []).append({"file_name": plain(name), "path": str(file),
                                                        "sha256": entry["sha256"]})
     return out
 
@@ -951,13 +955,20 @@ def verify_upload(client: op.Client, attachment: dict, expected: str) -> str:
     return hashlib.sha256(content or b"").hexdigest()
 
 
-def multipart(file_name: str, content: bytes) -> tuple[bytes, str]:
+UNSAFE_FILE_NAME = re.compile(r'["\\\x00-\x1f\x7f]')
+
+
+def multipart(file_name: opt.Text, content: bytes) -> tuple[bytes, str]:
+    """The upload body. The file name (Plane data) is plain() and has no quote, backslash or control character
+    (load_attachments refuses one), so it can stand in the JSON metadata and in the part's `filename="…"`."""
+    if not isinstance(file_name, opt.Text) or UNSAFE_FILE_NAME.search(file_name):
+        raise Refused("an attachment name must be plain() and hold no quote, backslash or control character")
     boundary = uuid.uuid4().hex
     meta = json.dumps({"fileName": file_name}).encode()
     body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"metadata\"\r\nContent-Type: application/json\r\n\r\n").encode() \
         + meta + (f"\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{file_name}\"\r\n"
                   f"Content-Type: application/octet-stream\r\n\r\n").encode() + content + f"\r\n--{boundary}--\r\n".encode()
-    return body, f"multipart/form-data; boundary={boundary}"
+    return opt.body(body, file_name), f"multipart/form-data; boundary={boundary}"
 
 
 def apply(client, config, records, by_task, attachments, mapping: Mapping, args, out, lines, export) -> int:

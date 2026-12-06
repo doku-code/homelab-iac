@@ -829,6 +829,42 @@ def test_gfm_bypasses():
     assert opt.gfm("&amp; &lt; &gt; &quot;") == "&amp; &lt; &gt; &quot;", "what neutral() writes is kept"
 
 
+def test_attachment_names():
+    """Round 3 item 3: an attachment's file name (Plane data) with a quote, backslash, CR or LF is refused before
+    anything is sent; the multipart body is built from the plain() name, and the tests' client checks raw bodies."""
+    w = World()
+    first = next(r for r in RECORDS if r["program"])
+    for bad in ('a".txt', "a\r\nContent-Type: text/html.txt", "a\nb.txt", "a\\b.txt", " lead.txt"):
+        files = attachments_manifest(first["id"], w.tmp)
+        data = json.loads(files.read_text())
+        data["attachments"][0]["file_name"] = bad
+        files.write_text(json.dumps(data))
+        code, out = w.run("plan", "--attachments", str(files))
+        assert code == 1 and "rename the file and its manifest entry" in out and "\r\n" not in out, (bad, out)
+    try:
+        mig.multipart("evidence.txt", b"x")
+        raise AssertionError("an unmarked name must be refused")
+    except mig.Refused:
+        pass
+    body, _ = mig.multipart(mig.plain("evidence.txt"), b"x")
+    assert isinstance(body, mig.opt.Body) and mig.opt.unchecked_body(body) == []
+    guard = text_guard.GuardedClient(URL, token_env=op.MIGRATION_TOKEN_ENV, transport=fake_openproject.Fake(token=TOKEN),
+                                     token=TOKEN, sleep=lambda s: None)
+    try:
+        guard.request("POST", "work_packages/1/attachments", raw=b"--x\r\nraw", content_type="multipart/form-data")
+        refusal = None
+    except AssertionError as error:
+        refusal = str(error)
+    assert refusal and "raw body sent unchecked" in refusal, refusal
+    # the upload through the guarded client (test_apply_and_verify) succeeds with the checked body
+    files = attachments_manifest(first["id"], w.tmp)
+    w.plan("--attachments", str(files), attachments=1)
+    before = text_guard.GuardedClient.checked
+    assert w.run("apply", "--attachments", str(files))[0] == 0
+    assert text_guard.GuardedClient.checked > before
+    assert [a["fileName"] for a in w.fake.attachments.values()] == ["evidence.txt"]
+
+
 def test_text_into_openproject():
     """Every text the tools send passes plain(), neutral() or gfm() (the guarded client refuses anything else, in
     every test); Git's descriptions keep their Markdown but no link form, mention, macro or tag outside code; the
@@ -1157,7 +1193,7 @@ def main():
     tests = (test_renderer_on_real_records, test_publication_filter, test_plan_is_a_dry_run, test_apply_idempotent_and_verify,
              test_resume_from_checkpoint, test_duplicates_conflicts_and_refusals, test_decisions, test_verify_depth, test_escaping,
              test_quiet_writes_and_forged_keys, test_rerun_after_closing, test_fake_is_strict, test_plane_facts,
-             test_text_into_openproject, test_gfm_fence_opener, test_gfm_bypasses, test_relation_graph, test_personal_data,
+             test_text_into_openproject, test_gfm_fence_opener, test_gfm_bypasses, test_attachment_names, test_relation_graph, test_personal_data,
              test_plane_sync_precondition, test_description_recomputed,
              test_bound_manifest, test_uncertain_posts,
              test_scratch_and_history, test_wiring)

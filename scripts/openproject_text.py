@@ -127,6 +127,26 @@ def gfm(markdown) -> Text:
     return _mark("\n".join(out), "gfm")
 
 
+class Body(bytes):
+    """A raw request body (a multipart upload) built from texts that each passed one of the functions above:
+    `texts` lists them, so the tests' client can check a write it cannot parse as JSON."""
+
+    texts: tuple = ()
+
+
+def body(data: bytes, *texts) -> Body:
+    out = Body(data)
+    out.texts = texts
+    return out
+
+
+def unchecked_body(raw) -> list[str]:
+    """What is wrong with a raw request body: not a Body, or built from a text that is not Text."""
+    if not isinstance(raw, Body):
+        return ["the raw body is not built by openproject_text.body()"]
+    return [f"raw text {n}" for n, text in enumerate(raw.texts) if not isinstance(text, Text)]
+
+
 def prepared(payload):
     """A payload written as data (the permission table's bodies) with each text field through its function: `raw`
     through gfm(), a subject, name or custom field value through plain()."""

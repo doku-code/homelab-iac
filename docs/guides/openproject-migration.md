@@ -31,7 +31,7 @@ cross-check. The cutover itself (freezing Plane, switching the agents) belongs t
 | 3. Versions | `milestone` | the parent project's version `M0xx <title>` | a version a person set is kept and reported |
 | 4. Labels | workstream, operator approval | `Workstream: …`, `Approval: operator` | added to the labels present, none removed |
 | 5. Comments | the export's `comments` | a **quoted note** posted by the migration's account: "Imported comment from Plane item HOMEL-68, written by <name> (Plane user <id>) on <time>", the text as a quote, a key line `plane-comment:<ref>:<hash>` last | the key line, counted only as the last line of a note whose author is `dokulab-migration` |
-| 6. Attachments | an attachments manifest (below) | uploaded to the work package, then SHA-256 compared | file name; a mismatch stops the run |
+| 6. Attachments | an attachments manifest (below) | uploaded to the work package, then SHA-256 compared | file name (refused with a quote, backslash, control character or edge space: it goes into the upload's part header); a mismatch stops the run |
 | 7. Closed milestones | `milestones/` with `completed` or `cancelled` | the version's status `closed` | the status |
 
 The description is the task rendered by `scripts/plane_content.py` in its GitHub-flavoured mode: summary, source

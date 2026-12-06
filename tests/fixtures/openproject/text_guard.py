@@ -11,6 +11,11 @@ class GuardedClient(op.Client):
     checked = 0   # the writes seen, across clients (a test can show the guard ran)
 
     def request(self, method, path, payload=None, params=None, raw=None, content_type=None, accept_json=True):
+        if method in ("POST", "PATCH", "PUT") and raw is not None:
+            bad = opt.unchecked_body(raw)
+            if bad:
+                raise AssertionError(f"{method} {path}: raw body sent unchecked: {', '.join(bad)}")
+            GuardedClient.checked += 1
         if method in ("POST", "PATCH", "PUT") and payload is not None:
             bad = opt.unchecked(payload)
             if bad:
