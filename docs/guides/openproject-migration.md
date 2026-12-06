@@ -47,19 +47,28 @@ title, fields and a link to the source, and the description "Content withheld"; 
 A link into a hidden folder (`.local/…`) becomes its plain text. A Plane comment that looks like a credential stops
 the run before it is posted. The harness content scan's findings withhold the body as for Plane.
 
-### Untrusted text and notifications
+### Text sent to OpenProject and notifications
 
-Everything from Plane that goes into a note (comment text, author names, event keys, refs, titles, labels, the
-values kept by a decision) and the decision's own reason and author pass through one function,
-`neutral()` in `scripts/openproject-migrate.py`, and are quoted line by line:
+Every text either tool sends passes one of three functions in `scripts/openproject_text.py`, chosen by its format,
+which mark it as checked; the tests' client (`tests/fixtures/openproject/text_guard.py`) refuses any POST or PATCH
+whose subject, name, custom field value or formatted `raw` text did not:
 
-- HTML (`<mention>`, `<macro>`, any tag) and `&` become entities; every ASCII punctuation character CommonMark
-  lets a backslash escape is escaped, so no Markdown structure, link or image comes out of the text;
-- OpenProject's link forms (`#12`, `##12`, `###12`, `version#3`, `version:"…"`, `project#`, `user#4`, `user:"…"`,
-  `meeting#`, `document#`, `message#`, `attachment:`, `commit:`, `source:`, `r43`, …) get the documented `!` prefix
-  ("`!#12` will prevent linking", user guide "Links to OpenProject resources");
-- what the documentation gives no escape for (`{{macro}}`, double-bracket wiki links, `@name` typed as text) gets an invisible
-  WORD JOINER (U+2060) between its characters.
+- `plain()`: single-line fields OpenProject does not format (subject, names, the task identifier and source
+  reference): control characters and line breaks become spaces.
+- `gfm()`: Markdown of ours (the task descriptions, the footer, the notes we compose, project and version
+  descriptions): the Markdown stays, but outside code spans, fenced code blocks, link destinations and bare URLs
+  every OpenProject link form gets the documented `!` prefix (`PR #1` in TASK-050 becomes `PR !#1`, which renders
+  `PR #1` without linking work package #1), the forms with no documented escape get a WORD JOINER, and `<` becomes
+  `&lt;` (no `<mention>`, `<macro>` or other tag).
+- `neutral()`: untrusted text from Plane (comment text, author names, event keys, refs, titles, labels, the values
+  kept by a decision, the footer's Plane ref and times) and the decision's reason and author, quoted line by line:
+
+  - HTML (`<mention>`, `<macro>`, any tag) and `&` become entities; every ASCII punctuation character CommonMark
+    lets a backslash escape is escaped;
+  - OpenProject's link forms (`#12`, `##12`, `###12`, `version#3`, `version:"…"`, `project#`, `user#4`, `user:"…"`,
+    `meeting#`, `document#`, `message#`, `attachment:`, `commit:`, `source:`, `r43`, the `workPackageValue:` and
+    `projectLabel:` macros, …) get the `!` prefix;
+  - `{{macro}}`, double-bracket wiki links and `@name` get a WORD JOINER (U+2060) between their characters.
 
 The tests run a corpus of hostile strings through it and check both the Markdown and what it renders to. A key line
 (`plane-comment:…`, `plane-decision:…`) counts only as the last line of a note whose author, read through the API,
@@ -266,5 +275,10 @@ owns ending the freeze.
 - Whether OpenProject's link and macro processing honours the `!` prefix after Markdown escaping (`\!\#12`), skips
   code spans, or turns a plain `@login` into a mention; and whether the word joiner keeps `{{…}}` and double-bracket wiki links inert.
   Check in the scratch run with the corpus of `tests/openproject-migrate.py` (HOSTILE) posted as one note.
+- For `gfm()`: that the link matcher honours `!` before a form and leaves code spans and fenced blocks alone; that a
+  bare URL is autolinked unchanged (`gfm()` leaves URLs as written, so a `#12` in a URL fragment stays); that four
+  leading spaces still make a code block (`gfm()` escapes inside indented code too: the `!` would show there); and
+  that a description survives storage byte for byte apart from line ends and trailing white space (verify compares
+  its SHA-256). Check in the scratch run: TASK-050 (`PR #1`) and the GFM corpus of `tests/openproject-migrate.py`.
 - That `notify=false` suppresses the mails and in-app notifications of notes and work packages (documented, not
   observed), and that an activity's `_links.user` names the author of a note as the tool assumes.

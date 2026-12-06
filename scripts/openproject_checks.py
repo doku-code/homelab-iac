@@ -12,6 +12,7 @@ import re
 from pathlib import Path
 
 import openproject_api as op
+import openproject_text as opt
 
 ROOT = Path(__file__).resolve().parents[1]
 CHECKS = ROOT / "services/openproject/permission-checks.yaml"
@@ -108,7 +109,7 @@ def run(clients: dict[str, op.Client], out, data: dict | None = None) -> int:
             lv = (ctx.lead.get(f"work_packages/{ctx.saved[target.group(1)]}") or {}).get("lockVersion")
         try:
             path = ctx.fill(row["path"], lv)
-            body = json.loads(ctx.fill(row["body"], lv)) if row.get("body") else None
+            body = opt.prepared(json.loads(ctx.fill(row["body"], lv))) if row.get("body") else None
         except (ValueError, KeyError) as error:
             print(f"error: row {n}: {error}", file=out)
             return 1

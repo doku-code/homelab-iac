@@ -28,6 +28,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(1, str(ROOT / "tests/fixtures/openproject"))
 sys.path.insert(2, str(ROOT / "tests/fixtures/fake-doku-plane"))  # doku-plane's Markdown, for the description check
 import fake_openproject  # noqa: E402
+import text_guard  # noqa: E402
 import openproject_api as op  # noqa: E402
 import openproject_config as oc  # noqa: E402
 import plane_content  # noqa: E402
@@ -53,11 +54,11 @@ RECORDS = mig.render_records(ROOT, oc.load(), COMMIT)
 
 
 def client(fake):
-    return op.Client(URL, token_env=op.MIGRATION_TOKEN_ENV, transport=fake, token=MIGRATION_TOKEN, sleep=lambda s: None)
+    return text_guard.GuardedClient(URL, token_env=op.MIGRATION_TOKEN_ENV, transport=fake, token=MIGRATION_TOKEN, sleep=lambda s: None)
 
 
 def admin_client(fake):
-    return op.Client(URL, token_env=op.ADMIN_TOKEN_ENV, transport=fake, token=TOKEN, sleep=lambda s: None)
+    return text_guard.GuardedClient(URL, token_env=op.ADMIN_TOKEN_ENV, transport=fake, token=TOKEN, sleep=lambda s: None)
 
 
 def structured(prefix=None):
@@ -697,7 +698,9 @@ def test_fake_is_strict():
     template = w.wp(done["id"])
     task_field = w.field("Task identifier")
     base = {"subject": "probe", "_links": {k: template["_links"][k] for k in ("project", "type")}}
-    api = client(w.fake)
+    # the probes below are the test's own requests, not the tools': an unguarded client
+    api = op.Client(URL, token_env=op.MIGRATION_TOKEN_ENV, transport=w.fake, token=MIGRATION_TOKEN, sleep=lambda s: None)
+    admin_api = op.Client(URL, token_env=op.ADMIN_TOKEN_ENV, transport=w.fake, token=TOKEN, sleep=lambda s: None)
 
     def refused(payload, how=api):
         try:
@@ -710,9 +713,9 @@ def test_fake_is_strict():
     assert refused({**base, task_field: "TASK-1"}), "the identifier's pattern"
     assert refused({**base, task_field: "TASK-" + "9" * 20}), "the identifier's length"
     assert refused({**base, "createdAt": "2026-01-01T00:00:00Z"}), "createdAt: not by a non-administrator"
-    assert refused({**base, "createdAt": "2026-01-01T00:00:00Z"}, admin_client(w.fake)), "nor without the setting"
+    assert refused({**base, "createdAt": "2026-01-01T00:00:00Z"}, admin_api), "nor without the setting"
     w.fake.write_readonly_attributes = True
-    assert not refused({**base, "createdAt": "2026-01-01T00:00:00Z"}, admin_client(w.fake))
+    assert not refused({**base, "createdAt": "2026-01-01T00:00:00Z"}, admin_api)
     # the status at creation: reachable from the default (Backlog) for the migration role only through its workflow
     done_status = {"href": f"/api/v3/statuses/{next(i for i, s in w.fake.statuses.items() if s['name'] == 'Done')}"}
     assert not refused({**base, "_links": {**base["_links"], "status": done_status}})
@@ -768,6 +771,62 @@ def test_plane_facts():
     code, out = w.run("plan")
     assert "the export (homelab-iac-plane-export/2) has no item.links" not in out
     assert "the export (homelab-iac-plane-export/2) has no item.cycle: cycle membership not migrated" in out
+
+
+GFM_CORPUS = [
+    "PR #1 merged; see ##12 and ###3, version#4, user#5, user:\"bob\", project:\"x\", r43, commit:abc",
+    "<mention data-id=\"1\">@admin</mention> <macro class=\"toc\"></macro> {{toc}} [[Wiki]] @alice",
+    "workPackageValue:1:subject projectLabel:status \\#12 user\\#4",
+    "| a | #2 |\n|---|---|\n- [ ] task #7\n> quote #8",
+]
+
+
+def test_text_into_openproject():
+    """Every text the tools send passes plain(), neutral() or gfm() (the guarded client refuses anything else, in
+    every test); Git's descriptions keep their Markdown but no link form, mention, macro or tag outside code; the
+    footer's values are neutral."""
+    opt = mig.opt
+    guard = text_guard.GuardedClient(URL, token_env=op.MIGRATION_TOKEN_ENV, transport=fake_openproject.Fake(token=TOKEN),
+                                     token=TOKEN, sleep=lambda s: None)
+    for payload, why in (({"subject": "raw"}, "subject"), ({"description": {"raw": "raw"}}, "description.raw"),
+                         ({"description": {"raw": opt.plain("x")}}, "plain() for formatted text"),
+                         ({"comment": {"raw": "x"}}, "comment.raw"), ({"customField7": "TASK-001"}, "customField7")):
+        try:
+            guard.post("work_packages", payload)
+            refusal = None
+        except AssertionError as error:
+            refusal = str(error)
+        assert refusal and "text sent without plain(), neutral() or gfm()" in refusal and why in refusal, (why, refusal)
+    for text in GFM_CORPUS:
+        out = opt.gfm(text)
+        assert isinstance(out, opt.Text) and out.kind == "gfm"
+        view = rendered(out)
+        assert not LINK_FORMS.search(view.replace("workPackageValue", "wpv")), (text, view)
+        assert not re.search(r"workPackageValue:|projectLabel:", view.replace("!workPackageValue", "").replace("!projectLabel", ""))
+        assert "<" not in out and not re.search(r"\{\{|\[\[|@\w", view), (text, out)
+        assert opt.gfm(out) == out, "idempotent"
+    # code spans, fences and link destinations are left as written
+    code = "x `#12 <b>` y\n```\n#12 <mention>user#4</mention>\n```\n[a](https://x.example/#12) https://x.example/#3"
+    assert opt.gfm(code) == "x `#12 <b>` y\n```\n#12 <mention>user#4</mention>\n```\n[a](https://x.example/#12) https://x.example/#3"
+    for text in HOSTILE:   # gfm() never changes what neutral() made (notes are gfm() of neutral parts)
+        assert opt.gfm(opt.neutral(text)) == opt.neutral(text), text
+    # the real records: TASK-050's "PR #1" does not link work package #1; the footer's values are neutral
+    w = World()
+    data = json.loads(w.export.read_text())
+    data["items"][0]["created_at"] = "#12 <b>x</b>"
+    w.export.write_text(json.dumps(data))
+    before = text_guard.GuardedClient.checked
+    w.plan()
+    assert w.run("apply")[0] == 0
+    assert text_guard.GuardedClient.checked - before > len(RECORDS), "the guard saw every write"
+    raw = w.wp("TASK-050")["description"]["raw"]
+    assert "PR !#1 merged" in raw and "PR #1" not in raw
+    first = w.wp(data["items"][0]["external_id"])["description"]["raw"]
+    assert "created \\!\\#12 &lt;b&gt;x&lt;\\/b&gt;" in first, first[-200:]
+    for record in RECORDS:
+        view = rendered(re.sub(r"`[^`]*`", "", re.sub(r"```.*?```", "", w.wp(record["id"])["description"]["raw"], flags=re.S)))
+        assert not re.search(r"(?<![\w!])#{1,3}\d", re.sub(r"\]\([^)]*\)|https?://\S+", "", view)), record["id"]
+    assert w.run("verify")[0] == 0
 
 
 def test_bound_manifest():
@@ -864,13 +923,13 @@ def test_uncertain_posts():
     fake.log.clear()
     fake.fail("POST", "/labels$", 503, 1)
     try:
-        c.post("labels", {"name": "x"})
+        c.post("labels", {"name": mig.plain("x")})
         raise AssertionError("must raise")
     except op.Uncertain as error:
         assert error.status == 503
     assert sum(1 for m, url, _ in fake.log if m == "POST" and url.endswith("/labels")) == 1
     fake.fail("POST", "/labels$", 429, 2)
-    c.post("labels", {"name": "y"})
+    c.post("labels", {"name": mig.plain("y")})
     assert sum(1 for m, url, _ in fake.log if m == "POST" and url.endswith("/labels")) == 4
     # a GET is still retried on 5xx
     fake.fail("GET", "/statuses$", 503, 2)
@@ -885,7 +944,7 @@ def test_scratch_and_history():
     assert code == mig.EXIT_CHECKPOINT
     wp = next(iter(w.fake.work_packages.values()))
     assert "createdAt" not in wp, "a non-administrator cannot set the creation time"
-    assert re.search(r"\*Migrated from Git \(TASK-095\): task record created \d{4}-\d\d-\d\d", wp["description"]["raw"])
+    assert re.search(r"\*Migrated from Git \(TASK-095\): task record created \d{4}\\-\d\d\\-\d\d", wp["description"]["raw"])
     # the migration runs as the service account, never as an administrator
     out = io.StringIO()
     code = mig.main(["apply", "--prefix", "scratch-", "--export", str(w.export)], client=admin_client(w.fake), root=ROOT,
@@ -919,6 +978,7 @@ def main():
     tests = (test_renderer_on_real_records, test_publication_filter, test_plan_is_a_dry_run, test_apply_idempotent_and_verify,
              test_resume_from_checkpoint, test_duplicates_conflicts_and_refusals, test_decisions, test_verify_depth, test_escaping,
              test_quiet_writes_and_forged_keys, test_rerun_after_closing, test_fake_is_strict, test_plane_facts,
+             test_text_into_openproject,
              test_bound_manifest, test_uncertain_posts,
              test_scratch_and_history, test_wiring)
     for test in tests:

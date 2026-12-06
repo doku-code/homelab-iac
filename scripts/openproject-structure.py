@@ -38,6 +38,7 @@ import openproject_api as op  # noqa: E402
 import openproject_checklist  # noqa: E402
 import openproject_checks  # noqa: E402
 import openproject_config as oc  # noqa: E402
+import openproject_text as opt  # noqa: E402
 
 ROUNDS = 6
 CHECKLIST_SECTION = {"types": "checklist section C", "roles": "checklist section E",
@@ -153,9 +154,9 @@ def verify_project_seed(client, config, plan: Plan, project: dict, seeded: dict,
 
 
 def project_payload(spec: dict, parent_id) -> dict:
-    payload = {"identifier": spec["identifier"], "name": spec["name"], "public": False}
+    payload = {"identifier": spec["identifier"], "name": opt.plain(spec["name"]), "public": False}
     if spec.get("description"):
-        payload["description"] = {"raw": spec["description"]}
+        payload["description"] = {"raw": opt.gfm(spec["description"])}
     if parent_id:
         payload["_links"] = {"parent": {"href": f"{op.API}/projects/{parent_id}"}}
     return payload
@@ -214,7 +215,7 @@ def plan_users(client, config, plan: Plan) -> dict[str, dict]:
         elif login in wanted:
             spec = wanted[login]
             plan.create("user", login, "POST", "users", {
-                "login": login, "email": spec["email"], "firstName": spec["first_name"], "lastName": spec["last_name"],
+                "login": login, "email": spec["email"], "firstName": opt.plain(spec["first_name"]), "lastName": opt.plain(spec["last_name"]),
                 "admin": False, "language": "en", "status": "invited"})
         else:
             plan.manual.append(f"user {login}: does not exist and is not created by this tool (an administrator's account)")
@@ -266,7 +267,7 @@ def plan_labels(client, config, plan: Plan) -> dict[str, int]:
             found[name] = label["id"]
             plan.add("label", name, "ok")
         else:
-            plan.create("label", name, "POST", "labels", {"name": name})
+            plan.create("label", name, "POST", "labels", {"name": opt.plain(name)})
     return found
 
 
@@ -297,8 +298,8 @@ def plan_versions(client, config, plan: Plan, projects: dict, root: Path) -> dic
             plan.block("version", name, "foreign: a version of that name is shared from another project")
         else:
             plan.create("version", name, "POST", "versions", {
-                "name": name, "sharing": config["versions"]["sharing"], "status": "open",
-                "description": {"raw": str(milestone.get("summary") or "")[:1000]},
+                "name": opt.plain(name), "sharing": config["versions"]["sharing"], "status": "open",
+                "description": {"raw": opt.gfm(str(milestone.get("summary") or "")[:1000])},
                 "_links": {"definingProject": {"href": f"{op.API}/projects/{parent['id']}"}}})
     return found
 
@@ -331,7 +332,7 @@ def query_payload(query: dict, project_id, seeded: dict, labels: dict, fields: d
              "sortBy": [{"href": f"{op.API}/queries/sort_bys/{a}-{d}"} for a, d in query.get("sort") or []]}
     if query.get("group_by"):
         links["groupBy"] = {"href": f"{op.API}/queries/group_bys/{query['group_by']}"}
-    return {"name": query["name"], "public": True, "filters": filters, "_links": links}
+    return {"name": opt.plain(query["name"]), "public": True, "filters": filters, "_links": links}
 
 
 def plan_queries(client, config, plan: Plan, projects: dict, me: dict, seeded: dict, labels: dict, fields: dict):

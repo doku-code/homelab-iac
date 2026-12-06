@@ -30,8 +30,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(1, str(ROOT / "tests/fixtures/openproject"))
 import fake_openproject  # noqa: E402
+import text_guard  # noqa: E402
 import openproject_api as op  # noqa: E402
 import openproject_checks  # noqa: E402
+import openproject_text as opt  # noqa: E402
 import openproject_config as oc  # noqa: E402
 
 TOKEN = "PLACEHOLDER-OPENPROJECT-TOKEN-0123456789"
@@ -51,7 +53,7 @@ ops = load("openproject_structure", ROOT / "scripts/openproject-structure.py")
 
 def client(fake, **kwargs):
     kwargs.setdefault("sleep", lambda s: None)
-    return op.Client(URL, token_env=op.ADMIN_TOKEN_ENV, transport=fake, token=TOKEN, **kwargs)
+    return text_guard.GuardedClient(URL, token_env=op.ADMIN_TOKEN_ENV, transport=fake, token=TOKEN, **kwargs)
 
 
 def run(fake, *argv):
@@ -237,7 +239,7 @@ def test_client():
     # persistent 5xx: refused after the bounded retries, one line, no body
     fake.fail("POST", "/labels$", 502, 99)
     try:
-        client(fake).post("labels", {"name": "secret description text"})
+        client(fake).post("labels", {"name": opt.plain("secret description text")})
         raise AssertionError("must refuse")
     except op.Unreachable as error:
         line = str(error)
@@ -551,8 +553,8 @@ def role_clients(fake):
     for role, login in (("lead", "dokulab-lead"), ("worker", "dokulab-worker"), ("reader", "dokulab-reader")):
         token = f"PLACEHOLDER-{role.upper()}-TOKEN-0123456789"
         fake.token_for(token, login)
-        clients[role] = op.Client(URL, token_env=openproject_checks.TOKEN_ENV[role], transport=fake, token=token,
-                                  sleep=lambda s: None)
+        clients[role] = text_guard.GuardedClient(URL, token_env=openproject_checks.TOKEN_ENV[role], transport=fake,
+                                                 token=token, sleep=lambda s: None)
     return clients
 
 

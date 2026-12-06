@@ -60,6 +60,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import openproject_api as op  # noqa: E402
+import openproject_text as opt  # noqa: E402
 import openproject_config as oc  # noqa: E402
 import plane_content  # noqa: E402
 import plane_description  # noqa: E402
@@ -88,35 +89,8 @@ DECISION_KEY = "plane-decision"
 # migration sends no notification and no mail. Relations and attachments document no such parameter.
 QUIET = {"notify": "false"}
 
-# -- untrusted text ------------------------------------------------------------------------------------------------
-# Text from Plane (comments, titles, labels, names, keys, descriptions) is posted inside a note and must render as
-# the characters it holds: no HTML, mention, macro, Markdown structure or OpenProject link may come out of it.
-# - HTML (`<mention>`, `<macro>`, any tag) and entities: `&`, `<`, `>` as entities.
-# - Markdown: every ASCII punctuation character CommonMark lets a backslash escape, escaped.
-# - OpenProject's link forms (docs/user-guide/wysiwyg "Links to OpenProject resources": #12, ##12, ###12,
-#   version#3, version:"…", project#, project:"…", attachment:…, meeting#, document#, user#4, user:"…", message#,
-#   r43, commit:…, source:"…", [[Wiki]]): the documented `!` prefix ("`!#12` will prevent linking").
-# - What the documentation gives no escape for (`{{macro}}`, `[[…]]` and `@name` typed as text): a WORD JOINER
-#   (U+2060, invisible) between the characters, so no form exists in the text the formatter sees.
-_PUNCTUATION = re.compile(r"([\\`*_{}\[\]()#+\-.!|~:\"'=^$%/?,])")
-_LINK_FORM = re.compile(r"(?<![\w!])((?:#{1,3}\d)|(?:(?:version|project|attachment|meeting|document|user|message|"
-                        r"commit|source|export|wiki|group|view|work_package|wp)(?:#|:))|(?:r\d+\b))", re.IGNORECASE)
-_JOINED = re.compile(r"(\{\{|\}\}|\[\[|\]\]|@(?=\w))")
-WORD_JOINER = "\u2060"
-
-
-def neutral(text) -> str:
-    """Untrusted text as inline Markdown that renders as the text: no element, mention, macro or link."""
-    value = str(text if text is not None else "").replace("\r\n", "\n").replace("\r", "\n")
-    value = _JOINED.sub(lambda m: m.group(1)[0] + WORD_JOINER + m.group(1)[1:], value)
-    value = _LINK_FORM.sub(lambda m: "!" + m.group(1), value)
-    value = _PUNCTUATION.sub(r"\\\1", value)
-    return value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-
-
-def quoted(text) -> str:
-    """Untrusted text as a Markdown block quote, line by line, each line neutral."""
-    return "\n".join(f"> {neutral(line)}" if line.strip() else ">" for line in str(text or "").split("\n"))
+# -- text sent to OpenProject: scripts/openproject_text.py (plain, neutral, gfm; the tests refuse anything else) --
+neutral, quoted, gfm, plain, WORD_JOINER = opt.neutral, opt.quoted, opt.gfm, opt.plain, opt.WORD_JOINER
 
 
 def key_line(key: str) -> str:
@@ -294,14 +268,14 @@ def comment_key(ref: str, comment: dict) -> str:
     return f"{COMMENT_KEY}:{safe_ref(ref)}:{hashlib.sha256(raw.encode()).hexdigest()[:12]}"
 
 
-def comment_note(ref: str, comment: dict) -> str:
+def comment_note(ref: str, comment: dict) -> opt.Text:
     """A Plane comment as a quoted note: the original author, time and source named; nobody impersonated."""
     who = str(comment.get("author") or "").strip() or "unknown"
     author = f"{neutral(who)} (Plane user {neutral(comment.get('author_id') or '?')})"
     event = f" \\[{neutral(comment['key'])}\\]" if comment.get("key") else ""
-    return (f"**Imported comment** from Plane item {neutral(ref)}, written by {author} on {neutral(comment.get('at') or '?')}"
-            f"{event}. Posted by the migration; the text is quoted as written:\n\n{quoted(comment.get('text'))}\n\n"
-            f"{key_line(comment_key(ref, comment))}")
+    return gfm(f"**Imported comment** from Plane item {neutral(ref)}, written by {author} on "
+               f"{neutral(comment.get('at') or '?')}{event}. Posted by the migration; the text is quoted as written:"
+               f"\n\n{quoted(comment.get('text'))}\n\n{key_line(comment_key(ref, comment))}")
 
 
 def token(value) -> str:
@@ -590,7 +564,7 @@ def decision_note(entry_line: dict, export: dict) -> tuple[str, str]:
                 f"{neutral(entry_line['field'])} in the export of {neutral(export.get('exported_at') or '?')}; Git's value "
                 "was kept.")
     head += f" Decided {neutral(decided['date'])} by {neutral(decided['by'])}: {neutral(decided['reason'])}"
-    return key, f"{head}\n\n{quoted(chr(10).join(body))}\n\n{key_line(key)}"
+    return key, gfm(f"{head}\n\n{quoted(chr(10).join(body))}\n\n{key_line(key)}")
 
 
 ITEM_FIELDS = ("plane-only item", "second item", "missing record", "moved copy")
@@ -792,22 +766,23 @@ def href(kind: str, ident) -> dict:
 def origin_footer(record: dict, item: dict | None) -> str:
     """The original creation times, kept in the description: setting createdAt needs an administrator and the
     `apiv3_write_readonly_attributes` setting (18.0.1), and the migration runs as a non-administrator."""
-    parts = [f"task record created {record['created'] or 'unknown'}"]
+    parts = [f"task record created {neutral(record['created'] or 'unknown')}"]
     if item and item.get("created_at"):
-        parts.append(f"Plane item {item['ref']} created {item['created_at']}")
+        parts.append(f"Plane item {neutral(item['ref'])} created {neutral(item['created_at'])}")
     return "\n\n---\n\n*Migrated from Git (TASK-095): " + "; ".join(parts) + ".*\n"
 
 
-def description_of(record: dict, item: dict | None) -> str:
-    return record["description"].rstrip("\n") + "\n" + origin_footer(record, item)
+def description_of(record: dict, item: dict | None) -> opt.Text:
+    """The work package's description: the rendered task and the footer, inert to OpenProject's link processing."""
+    return gfm(record["description"].rstrip("\n") + "\n" + origin_footer(record, item))
 
 
 def wp_payload(record: dict, dest: Destination, item: dict | None) -> dict:
     project = dest.projects[record["project"]]
     payload = {
-        "subject": record["title"][:255],
+        "subject": plain(record["title"][:255]),
         "description": {"format": "markdown", "raw": description_of(record, item)},
-        dest.fields["task_id"]: record["id"], dest.fields["source"]: record["source"][:255],
+        dest.fields["task_id"]: plain(record["id"]), dest.fields["source"]: plain(record["source"][:255]),
         "_links": {"project": href("projects", project["id"]), "type": href("types", dest.types[record["type"]]),
                    "status": href("statuses", dest.statuses[record["status"]]),
                    "priority": href("priorities", dest.priorities[record["priority"]])},
