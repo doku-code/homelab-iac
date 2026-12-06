@@ -357,5 +357,10 @@ owns ending the freeze.
   `!` would show there); and
   that a description survives storage byte for byte apart from line ends and trailing white space (verify compares
   its SHA-256). Check in the scratch run: TASK-050 (`PR #1`) and the GFM corpus of `tests/openproject-migrate.py`.
+- Whether OpenProject detects mentions for notifications from the raw source (`user#N`, `<mention>`) rather than
+  from the rendered HTML (review round 5): if from the source, an escaped `!user#4` or `&lt;mention` must not count,
+  and a protected code span holding `user#4` might. The migration and the text check write with `notify=false`, so
+  neither answers it: try one scratch note naming the lead (`user#<id>` in a code span and escaped) with
+  notifications on, and read the lead's notifications.
 - That `notify=false` suppresses the mails and in-app notifications of notes and work packages (documented, not
   observed), and that an activity's `_links.user` names the author of a note as the tool assumes.
