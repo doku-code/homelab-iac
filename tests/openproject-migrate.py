@@ -629,18 +629,9 @@ def test_verify_depth():
     assert "Renamed by hand" not in out
 
 
-HOSTILE = [
-    "<mention class=\"mention\" data-id=\"1\" data-type=\"user\" data-text=\"@admin\">@admin</mention>",
-    "<macro class=\"toc\"></macro> <script>alert(1)</script> <img src=x onerror=alert(1)> &lt;b&gt; &amp;",
-    "{{toc}} {{work_package_button(Task)}} [[Wiki page]] [[Sandbox:Wiki|text]]",
-    "#12 ##12 ###12 (#3) see#4 x #12.", "version#3 version:\"Release 1.0.0\" project#12 project:\"My project\"",
-    "attachment:file.zip meeting#12 meeting:\"M\" document#12 document:\"D\" message#1218 r43 commit:f30e13e4",
-    "user#4 user:\"johndoe\" @johndoe mail@example.org source:\"some/file\" wp#1 view#2",
-    "# heading\n- item\n1. one\n> quote\n```\ncode\n```\n| a | b |\n|---|---|",
-    "*em* _em_ **strong** ~~del~~ `code` [link](https://example.org) ![img](x.png) <https://example.org>",
-    "\\#12 \\<b> back\\slash", "!#12 already bang", "line\r\nwindows\rold mac",
-    "`plane-comment:HOMEL-1:0123456789ab`", "ünïcødé — “quotes” 🙂 \u2060",
-]
+CORPUS_FILE = ROOT / "tests" / "fixtures" / "openproject" / "text-corpus.yaml"
+CORPUS = yaml.safe_load(CORPUS_FILE.read_text())["entries"]   # round 5 decision B: the one shared corpus
+HOSTILE = [entry["source"] for entry in CORPUS if entry["id"].startswith("plane-")]
 LINK_FORMS = re.compile(r"(?<![\w!#])(#{1,3}\d|(?:version|project|attachment|meeting|document|user|message|commit|source|wp|"
                         r"view)(?:#|:)|r\d+\b)", re.I)
 
@@ -863,12 +854,7 @@ def test_plane_facts():
            "the attachments manifest are migrated" in out, out
 
 
-GFM_CORPUS = [
-    "PR #1 merged; see ##12 and ###3, version#4, user#5, user:\"bob\", project:\"x\", r43, commit:abc",
-    "<mention data-id=\"1\">@admin</mention> <macro class=\"toc\"></macro> {{toc}} [[Wiki]] @alice",
-    "workPackageValue:1:subject projectLabel:status \\#12 user\\#4",
-    "| a | #2 |\n|---|---|\n- [ ] task #7\n> quote #8",
-]
+GFM_CORPUS = [entry["source"] for entry in CORPUS if entry["id"].startswith("r2-gfm-")]
 
 
 def test_quoted_line_ends():
@@ -1007,7 +993,7 @@ def test_gfm_rule():
         assert out.startswith("&lt;") and [out[a:b] for a, b in opt.code_spans(out)], out
     # generated: every prefix and suffix of up to two pieces around the payload
     import itertools
-    alphabet = ["\\", "[", "](", "`", "``", "\n", "<", '"']
+    alphabet = ["\\", "[", "](", "`", "``", "\n", "<", '"', "|", "]:", "*", "- ", "\n  "]
     pieces = [""] + alphabet + ["".join(x) for x in itertools.product(alphabet, repeat=2)]
     checked = 0
     for before in pieces:
@@ -1019,19 +1005,10 @@ def test_gfm_rule():
                 lead = text[max(0, match.start() - 2):match.start()]
                 assert lead.endswith("!") or lead == "!\\", (before, after, out)
             checked += 1
-    assert checked == len(pieces) ** 2 == 73 ** 2
+    assert checked == len(pieces) ** 2 == 183 ** 2
 
 
-ROUND5 = [
-    '[x](/u`) #12 <macro class="toc"></macro> ` `',
-    '[x](/u "a`") #12 <mention class="mention" data-id="4" data-type="user">@x</mention> ` `',
-    '[r]: /u``\nb #12 <macro class="toc"></macro> ` `',
-    '- ```\n  x\n  ```\n#12 <macro class="toc"></macro>',
-    '- a\n\n  ```\n  x\n#12 <macro class="toc"></macro>',
-    '| a | b |\n|---|---|\n| `x | #12 <macro class="toc"></macro> ` |',
-    "*https://a.example/x*#12", "*https://a.example/x*user#4", "~~https://a.example/x~~#12",
-    "https://x,#12", "https://x-#12 and https://x.example/a.#12",
-]
+ROUND5 = [entry["source"] for entry in CORPUS if entry["id"].startswith("r5-")]
 
 
 def test_gfm_rule_a():
@@ -1055,6 +1032,27 @@ def test_gfm_rule_a():
     assert opt.gfm("a `x\nb `#1` c") == "a `x\nb `!#1` c", "an unpaired backtick before changes the pairing: none"
     assert opt.gfm("a `#1` | b") == "a `!#1` | b", "an unescaped | in the paragraph: none"
     assert opt.gfm("a `#1` \\| b") == "a `#1` \\| b", "an escaped | does not count"
+
+
+def test_text_corpus():
+    """Round 5 decision B: every entry of the shared corpus. Adversarial: outside what rule A keeps as written, the
+    output holds no tag, and what it renders to holds every link form behind `!` and no macro, wiki link or mention.
+    Benign: exactly the recorded output (the cosmetic cost of rule A is visible in the fixture)."""
+    opt = mig.opt
+    ids = [entry["id"] for entry in CORPUS]
+    assert len(ids) == len(set(ids)) and {entry["kind"] for entry in CORPUS} == {"adversarial", "benign"}
+    assert len(HOSTILE) == 14 and len(GFM_CORPUS) == 4 and len(ROUND5) == 11
+    for entry in CORPUS:
+        out = opt.gfm(entry["source"])
+        if entry["kind"] == "benign":
+            assert out == entry["expected"] and opt.gfm(out) == out, (entry["id"], out)
+            continue
+        assert "expected" not in entry, entry["id"]
+        view = exposed(out)
+        assert not re.search(r"<[A-Za-z/!?]", view), (entry["id"], out)
+        shown = rendered(view.replace("\u2060", "\0"))
+        assert not LINK_FORMS.search(shown.replace("workPackageValue", "wpv")), (entry["id"], out)
+        assert not re.search(r"(?<!!)(?:workPackageValue|projectLabel):|\{\{|\[\[|@\w", shown), (entry["id"], out)
 
 
 def test_text_into_openproject():
@@ -1454,7 +1452,7 @@ def main():
     tests = (test_renderer_on_real_records, test_publication_filter, test_plan_is_a_dry_run, test_apply_idempotent_and_verify,
              test_resume_from_checkpoint, test_duplicates_conflicts_and_refusals, test_decisions, test_verify_depth, test_escaping,
              test_quiet_writes_and_forged_keys, test_rerun_after_closing, test_fake_is_strict, test_plane_facts,
-             test_text_into_openproject, test_gfm_fence_opener, test_gfm_bypasses, test_gfm_rule, test_gfm_rule_a, test_quoted_line_ends, test_attachment_names, test_relation_graph, test_personal_data,
+             test_text_into_openproject, test_gfm_fence_opener, test_gfm_bypasses, test_gfm_rule, test_gfm_rule_a, test_text_corpus, test_quoted_line_ends, test_attachment_names, test_relation_graph, test_personal_data,
              test_plane_sync_precondition, test_description_recomputed, test_withheld_title,
              test_bound_manifest, test_uncertain_posts,
              test_scratch_and_history, test_wiring)
