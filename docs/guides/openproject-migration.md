@@ -237,7 +237,8 @@ fields, labels and users are the instance's, shared with the real run; versions 
    without it. Anything else is a `PROBLEM` line: the report must be a dry run under `git` ownership with a clean
    `harness check`, rendered at the plan's commit (so after each commit, `make plane-sync-plan` again), written
    after the export's `exported_at` and before the plan (`generated_at`), over the same Plane projects as the
-   export, with no operation, drift, conflict, failure or stale label. The manifest records the report's SHA-256
+   export (every project configured in `services/plane/projects.yaml`, which plane-sync reports, must be in the
+   export, and the reverse; each one missing is its own line), with no operation, drift, conflict, failure or stale label. The manifest records the report's SHA-256
    among its inputs and the statement `plane_sync: plane-sync dry run at <commit>, <generated_at>, <host>
    <workspace>/<project>: 0 operations, 0 drift, 0 conflicts, 0 failed, 0 stale labels`: the migration copies no
    `repo:`/`stage:` label and no moved copy without comments because plane-sync owns them, and this is the proof it

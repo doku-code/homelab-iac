@@ -301,9 +301,17 @@ def load_sync_report(path: Path, commit: str | None, export: dict | None = None,
         problems.append(f"plane-sync's report is dated {data.get('generated_at')}, after this plan: not a report "
                         "plane-sync wrote")
     plane = data.get("plane") if isinstance(data.get("plane"), dict) else {}
-    if export is not None and sorted(plane.get("projects") or []) != sorted(export.get("projects") or {}):
-        problems.append(f"plane-sync compared the projects {sorted(plane.get('projects') or [])}, the export holds "
-                        f"{sorted(export.get('projects') or {})}: the same Plane projects are required")
+    if export is not None:
+        # plane-sync reports every project configured in services/plane/projects.yaml (`plane.projects`); the export
+        # holds the configured projects that exist in Plane (`projects`). Each difference is one line.
+        configured, exported = set(plane.get("projects") or []), set(export.get("projects") or {})
+        for ident in sorted(configured - exported):
+            problems.append(f"project {safe_ref(ident)}: configured (plane-sync compared it) but not in the export: "
+                            "create it in Plane (make plane-sync-apply) or remove it from the configuration, then "
+                            "export again")
+        for ident in sorted(exported - configured):
+            problems.append(f"project {safe_ref(ident)}: in the export but not compared by plane-sync: run make "
+                            "plane-sync-plan with the same configuration as the export")
     statement = (f"plane-sync dry run at {rendered[:12]}, {data.get('generated_at')}, {plane.get('host')} "
                  f"{plane.get('workspace')}/{plane.get('project')}: "
                  + ", ".join(f"{v} {k}" for k, v in counts.items()) + f", {len(stale or [])} stale labels")
