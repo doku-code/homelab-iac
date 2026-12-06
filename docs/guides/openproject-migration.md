@@ -56,17 +56,25 @@ whose subject, name, custom field value or formatted `raw` text did not:
 - `plain()`: single-line fields OpenProject does not format (subject, names, the task identifier and source
   reference): control characters and line breaks become spaces.
 - `gfm()`: Markdown of ours (the task descriptions, the footer, the notes we compose, project and version
-  descriptions): the Markdown stays, but outside code spans, fenced code blocks, link destinations and bare URLs
-  every OpenProject link form gets the documented `!` prefix (`PR #1` in TASK-050 becomes `PR !#1`, which renders
-  `PR #1` without linking work package #1), the forms with no documented escape get a WORD JOINER, `<` becomes
-  `&lt;` (no `<mention>`, `<macro>` or other tag) and `&` becomes `&amp;` (no entity spells a link form:
-  `&#35;12`), except in `&amp;`, `&lt;`, `&gt;` and `&quot;`. What stays as written follows one rule,
-  and when in doubt text is not protected: fenced blocks (a backtick line whose info string holds a backtick opens
-  none) and code spans found per paragraph by CommonMark's rule (a span that would cross into a line that may start
-  another block ends protection for the rest of the paragraph); a complete link's destination after an unescaped
-  `[text]`, without whitespace, `<`, `"`, a backtick or a parenthesis (a title is text and is escaped); autolinks and
-  bare URLs without a backtick. The tests check the code-span functions against CommonMark's examples 328 to 349
-  (344 and 346 aside, with the reason) and 5,329 generated combinations around `#12 <macro …>`.
+  descriptions): the Markdown stays, but outside what rule A below protects every OpenProject link form gets the
+  documented `!` prefix (`PR #1` in TASK-050 becomes `PR !#1`, which renders `PR #1` without linking work package
+  #1), the forms with no documented escape get a WORD JOINER, `<` becomes `&lt;` (no `<mention>`, `<macro>` or other
+  tag) and `&` becomes `&amp;` (no entity spells a link form: `&#35;12`), except in `&amp;`, `&lt;`, `&gt;` and
+  `&quot;`. **Rule A** (review round 5) protects very little, because gfm() decides from the source while
+  OpenProject parses its output: (i) a fenced block whose opening fence has no indentation at all, closed by a fence
+  of 0 to 3 spaces (a backtick line whose info string holds a backtick opens none); (ii) a code span that
+  CommonMark's per-paragraph pairing places entirely on one line, in a paragraph without `](`, `]:` or an unescaped
+  `|`, and only if the per-paragraph pairing equals the per-line pairing on every line (else nothing in the
+  paragraph is protected); (iii) nothing else. A bare URL becomes an explicit `<url>` autolink only when it is
+  strict (http or https; no `*`, `_`, `~`, `,`, `<`, `>`, backtick, quote, backslash or whitespace; trailing
+  punctuation left out); any other URL-looking text is escaped. A link `[text](dest "title")` keeps its destination
+  only if it is a strict URL or a relative path or `#anchor` of `[A-Za-z0-9._~/#?=&%-]` (no backtick in the link,
+  no reference definition in the document); text and title are escaped; otherwise the `[` is escaped and the
+  construct is text. The cost is accepted: a visible `!` or `&lt;` in a code span or link the rule does not
+  protect. gfm() is defence in depth for Git text, which is reviewed before it is merged; the offline tests (the
+  corpus `tests/fixtures/openproject/text-corpus.yaml`, CommonMark's code span examples, generated combinations)
+  show only that gfm() follows rule A. That OpenProject agrees is shown by `make openproject-text-check` (step 1b of
+  the real run).
 - `neutral()`: untrusted text from Plane (comment text, author names, event keys, refs, titles, labels, the values
   kept by a decision, the footer's Plane ref and times) and the decision's reason and author, quoted line by line:
 

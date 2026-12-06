@@ -8,9 +8,14 @@ comes out as `Text` (a str marking that it did): the tests' client refuses a wri
   Markdown stays, but outside code spans, fenced code blocks and link destinations nothing becomes an OpenProject
   link, macro, mention or HTML element.
 
-gfm()'s rule, when in doubt not protected: (1) fenced blocks, and code spans per paragraph by CommonMark's rule (N
-backticks close at the next run of exactly N; a span crossing into a possible other block ends protection there);
-(2) a complete link's destination after an unescaped [text], without whitespace, <, ", ` or (); (3) URLs without `.
+gfm()'s rule (rule A, TASK-095 round 5): it protects only (i) a fenced block whose opening fence has no
+indentation (closed by a fence of 0 to 3 spaces); (ii) a code span on one line, in a paragraph without `](`, `]:` or
+an unescaped `|`, whose per-paragraph pairing (CommonMark) equals the per-line pairing on every line; (iii) nothing
+else. A bare URL is rewritten as an explicit `<url>` autolink only when it is a strict URL (http or https, none of
+`*_~,<>` backtick, quote, backslash or whitespace, not ending in punctuation); a link `[text](dest "title")` keeps
+its destination only if that is a strict URL or a relative path or `#anchor` of `[A-Za-z0-9._~/#?=&%-]`, has no
+backtick and the document defines no reference (`]:`); text and title are escaped, and any other construct is
+escaped as text. Everything else is escaped. Cost, accepted: a visible `!` or `&lt;` in some code and odd links.
 
 The forms escaped (docs/reference/external/openproject-18-0-1-api-v3-and-administration.md, from the 18.0.1 user
 guide "Links to OpenProject resources" and "Macros"): `#12`, `##12`, `###12`, `version#3`, `version:"…"`,
@@ -37,16 +42,16 @@ _MD_FORM = re.compile(r"(?:\\?#){1,3}\d|(?:" + _PREFIXES + r")\\?(?:#|:)|r\d+\b"
 _JOINED = re.compile(r"(\{\{|\}\}|\[\[|\]\]|@(?=\w))")
 _PUNCTUATION = re.compile(r"([\\`*_{}\[\]()#+\-.!|~:\"'=^$%/?,])")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]+")
-# what gfm() leaves as it is outside code (the module's rule (2) and (3)): a link destination, an autolink, a bare URL
-# (a destination only when the link is complete: `)` right after it, or one "title" and `)`; else it is text)
-_PROTECTED = re.compile(r"\[[^\[\]\n]*(?P<close>\])\((?P<dest>[^\s<>\"()`]+)(?=\)|[ \t]+\"[^\"\n]*\"[ \t]*\))"
-                        r"|(?P<auto><https?://[^>\s`]+>)"
-                        r"|(?P<url>https?://[^\s<>()\[\]`]+)")
 _ASCII_PUNCTUATION = set("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~")
-# a line that may start a block of its own, so a code span does not cross into or out of it (when in doubt)
-_BLOCK_START = re.compile(r"^(?: {4}|\t| {0,3}(?:[#>\-+*=|<_]|`{3}|~{3}|\d{1,9}[.)]))")
+# rule A: a strict URL, a relative destination, a link construct (no backtick in it), an explicit autolink
+_STRICT_URL = re.compile(r"https?://[^\s*_~,<>`'\"\\]+")
+_URL_TRAILING = "".join(sorted(_ASCII_PUNCTUATION - set("/")))
+_RELATIVE = re.compile(r"[A-Za-z0-9._~/#?=&%-]+")
+_LINK = re.compile(r"\[(?P<text>[^\[\]\n`]*)\]\((?P<dest>[^\s()<>`\"]*)(?P<title>[ \t]+\"[^\"\n`]*\")?\)")
+_AUTOLINK = re.compile(r"<(?P<url>https?://[^\s<>]+)>")
 _AMPERSAND = re.compile(r"&(?!(?:amp|lt|gt|quot);)")
-_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+_FENCE = re.compile(r"^(`{3,}|~{3,})")          # an opening fence: no indentation at all (rule A (i))
+_CLOSING_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})[ \t]*$")
 
 
 class Text(str):
@@ -109,52 +114,58 @@ def _backslashes_before(text: str, pos: int) -> int:
     return count
 
 
-def _plain_line(line: str) -> bool:
-    return not _BLOCK_START.match(line) and "|" not in line
-
-
-def code_spans(paragraph: str) -> tuple[list[tuple[int, int]], int | None]:
-    """CommonMark's code spans of one paragraph: ([(start, end) with the backtick strings], the offset from which
-    nothing is protected, or None). A backslash escapes one backtick; a run of N backticks closes at the next run of
-    exactly N, else it is literal. A span that would cross a line break into or out of a line that may start another
-    block (a list item, a quote, a heading, a table row, HTML, indented code) ends protection there: when in doubt,
-    not protected."""
+def code_spans(text: str) -> list[tuple[int, int]]:
+    """CommonMark's code span pairing over `text` alone: [(start, end) with the backtick strings]. A backslash
+    escapes one backtick outside a span; a run of N backticks closes at the next run of exactly N, else it is
+    literal. Nothing else of CommonMark is modelled (rule A uses it only where nothing else can interfere)."""
     spans: list[tuple[int, int]] = []
-    i, n = 0, len(paragraph)
+    i, n = 0, len(text)
     while i < n:
-        char = paragraph[i]
-        if char == "\\" and i + 1 < n and paragraph[i + 1] in _ASCII_PUNCTUATION:
+        if text[i] == "\\" and i + 1 < n and text[i + 1] in _ASCII_PUNCTUATION:
             i += 2
             continue
-        if char != "`":
+        if text[i] != "`":
             i += 1
             continue
         j = i
-        while j < n and paragraph[j] == "`":
+        while j < n and text[j] == "`":
             j += 1
         k, closer = j, None
         while k < n:
-            if paragraph[k] != "`":
+            if text[k] != "`":
                 k += 1
                 continue
             m = k
-            while m < n and paragraph[m] == "`":
+            while m < n and text[m] == "`":
                 m += 1
             if m - k == j - i:
                 closer = m
                 break
             k = m
-        if closer is None:   # no closing run: the backticks are literal
+        if closer is None:
             i = j
             continue
-        if "\n" in paragraph[i:closer]:
-            first = paragraph.rfind("\n", 0, i) + 1
-            last = paragraph.find("\n", closer)
-            if not all(_plain_line(line) for line in paragraph[first:last if last != -1 else n].split("\n")):
-                return spans, i
         spans.append((i, closer))
         i = closer
-    return spans, None
+    return spans
+
+
+def _unescaped_pipe(text: str) -> bool:
+    return any(char == "|" and _backslashes_before(text, i) % 2 == 0 for i, char in enumerate(text))
+
+
+def paragraph_spans(paragraph: str) -> list[tuple[int, int]]:
+    """Rule A (ii): the code spans protected in one paragraph (consecutive non-blank lines outside a protected
+    fence): none if it holds `](`, `]:` or an unescaped `|`, or if the per-paragraph pairing differs from the
+    per-line pairing on any line; otherwise the spans, each on one line."""
+    if "](" in paragraph or "]:" in paragraph or _unescaped_pipe(paragraph):
+        return []
+    per_line, offset = [], 0
+    for line in paragraph.split("\n"):
+        per_line += [(offset + a, offset + b) for a, b in code_spans(line)]
+        offset += len(line) + 1
+    whole = code_spans(paragraph)
+    return whole if whole == per_line else []
 
 
 def _opens_fence(line: str):
@@ -164,19 +175,15 @@ def _opens_fence(line: str):
     return opening
 
 
-def code_regions(text: str) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
-    """(the regions CommonMark renders as code: fenced blocks, an unclosed one to the end, and the code spans of each
-    paragraph; the regions where nothing is protected: a paragraph's rest after a doubtful span)."""
+def code_regions(text: str) -> list[tuple[int, int]]:
+    """Rule A (i) and (ii): the regions gfm() leaves as written as code: protected fenced blocks (an unclosed one to
+    the end) and the protected code spans of each paragraph."""
     code: list[tuple[int, int]] = []
-    doubt: list[tuple[int, int]] = []
-    paragraph: list[int] = []   # [start, end] of the current paragraph
+    paragraph: list[int] = []
 
     def close():
         if paragraph:
-            spans, stop = code_spans(text[paragraph[0]:paragraph[1]])
-            code.extend((paragraph[0] + a, paragraph[0] + b) for a, b in spans)
-            if stop is not None:
-                doubt.append((paragraph[0] + stop, paragraph[1]))
+            code.extend((paragraph[0] + a, paragraph[0] + b) for a, b in paragraph_spans(text[paragraph[0]:paragraph[1]]))
             paragraph.clear()
 
     pos, fence = 0, None
@@ -185,8 +192,8 @@ def code_regions(text: str) -> tuple[list[tuple[int, int]], list[tuple[int, int]
         pos = end + 1
         if fence:
             code.append((start, end))
-            stripped = line.strip()
-            if stripped and set(stripped) == {fence[0]} and len(stripped) >= len(fence) and len(line) - len(line.lstrip(" ")) < 4:
+            closing = _CLOSING_FENCE.match(line)
+            if closing and closing.group(1)[0] == fence[0] and len(closing.group(1)) >= len(fence):
                 fence = None
             continue
         opening = _opens_fence(line)
@@ -203,40 +210,91 @@ def code_regions(text: str) -> tuple[list[tuple[int, int]], list[tuple[int, int]
         else:
             paragraph.extend((start, end))
     close()
-    return code, doubt
+    return code
 
 
-def _text(segment: str) -> str:
-    """Text outside code: protects a link destination after an unescaped `[…]`, an unescaped autolink, a bare URL."""
-    out, last = [], 0
-    for match in _PROTECTED.finditer(segment):
-        start = match.start("dest") if match.group("dest") else match.start()
-        if _backslashes_before(segment, match.start()) % 2:   # an escaped `[` or `<` opens nothing
-            continue
-        if match.group("dest") and _backslashes_before(segment, match.start("close")) % 2:   # an escaped `]`
-            continue
-        kept = match.group("dest") or match.group("auto") or match.group("url")
-        out += [_inline(segment[last:start]), kept]
-        last = start + len(kept)
+def _strict_url(candidate: str) -> str | None:
+    """The strict URL at the start of `candidate` (trailing punctuation left out), or None."""
+    match = _STRICT_URL.match(candidate)
+    if not match:
+        return None
+    url = match.group(0).rstrip(_URL_TRAILING)
+    return url if len(url) > len(url.split("://")[0]) + 3 else None
+
+
+def _kept_destination(dest: str) -> bool:
+    if dest.startswith(("http://", "https://")):
+        return _strict_url(dest) == dest
+    return bool(dest) and bool(_RELATIVE.fullmatch(dest)) and ":" not in dest.split("/")[0]
+
+
+def _text(segment: str, references: bool, regions: list | None = None, offset: int = 0) -> str:
+    """Rule A outside code: a link keeps a destination that passes, an explicit strict autolink is kept, a bare
+    strict URL becomes one; all the rest is escaped. `regions` collects what is kept (offsets into the source)."""
+    out, i, last, n = [], 0, 0, len(segment)
+    while i < n:
+        char = segment[i]
+        if char == "[" and not references and _backslashes_before(segment, i) % 2 == 0:
+            link = _LINK.match(segment, i)
+            if link and _backslashes_before(segment, link.start("dest") - 2) % 2 == 0 \
+                    and _kept_destination(link.group("dest")):
+                out += [_inline(segment[last:i]), "[", _inline(link.group("text")), "](", link.group("dest"),
+                        _inline(link.group("title") or ""), ")"]
+                if regions is not None:
+                    regions.append((offset + link.start("dest"), offset + link.end("dest")))
+                i = last = link.end()
+                continue
+            if link:   # a link whose destination does not pass: escaped as text, its `[` too, so it is no link
+                out += [_inline(segment[last:i]), "\\["]
+                i = last = i + 1
+                continue
+        if char == "<" and _backslashes_before(segment, i) % 2 == 0:
+            auto = _AUTOLINK.match(segment, i)
+            if auto and _strict_url(auto.group("url")) == auto.group("url"):
+                out += [_inline(segment[last:i]), auto.group(0)]
+                if regions is not None:
+                    regions.append((offset + i, offset + auto.end()))
+                i = last = auto.end()
+                continue
+        if char == "h" and (i == 0 or not segment[i - 1].isalnum()):
+            url = _strict_url(segment[i:])
+            if url:
+                out += [_inline(segment[last:i]), f"<{url}>"]
+                if regions is not None:
+                    regions.append((offset + i, offset + i + len(url)))
+                i = last = i + len(url)
+                continue
+        i += 1
     return "".join(out + [_inline(segment[last:])])
 
 
-def gfm(markdown) -> Text:
-    """A Markdown document of ours, made inert to OpenProject's link, macro and mention processing outside code
-    (the module's rule)."""
-    text = str(markdown or "").replace("\r\n", "\n").replace("\r", "\n")
-    code, doubt = code_regions(text)
-    edges = sorted({0, len(text), *(x for region in code + doubt for x in region)})
+def _render(text: str, regions: list | None = None) -> str:
+    code = code_regions(text)
+    references = "]:" in text
+    edges = sorted({0, len(text), *(x for region in code for x in region)})
     out = []
     for a, b in zip(edges, edges[1:]):
         piece = text[a:b]
         if any(x <= a and b <= y for x, y in code):
             out.append(piece)
-        elif any(x <= a and b <= y for x, y in doubt):
-            out.append(_inline(piece))
+            if regions is not None:
+                regions.append((a, b))
         else:
-            out.append(_text(piece))
-    return _mark("".join(out), "gfm")
+            out.append(_text(piece, references, regions, a))
+    return "".join(out)
+
+
+def protected_regions(text: str) -> list[tuple[int, int]]:
+    """Everything rule A leaves as written in `text`: code (code_regions), kept link destinations, strict URLs and
+    explicit strict autolinks. Applied to gfm()'s output by the tests: outside these, no form may stand unescaped."""
+    regions: list[tuple[int, int]] = []
+    _render(text, regions)
+    return sorted(regions)
+
+
+def gfm(markdown) -> Text:
+    """A Markdown document of ours, made inert to OpenProject's link, macro and mention processing (rule A)."""
+    return _mark(_render(str(markdown or "").replace("\r\n", "\n").replace("\r", "\n")), "gfm")
 
 
 class Body(bytes):
