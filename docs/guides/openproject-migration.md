@@ -140,6 +140,8 @@ it and the exact decision entry that would skip it.
   comment edits and deletions, comment formatting (comments are exported as plain text) and reactions. The list is
   derived from the export: one whose items carry `links`, for example, removes that line. Today's
   `homelab-iac-plane-export/2` carries none of them. The fallback is the verified Plane database dump (TASK-093).
+  With an attachments manifest the files are migrated, and the attachments line names only their metadata
+  (`attachment metadata`: who uploaded a file, when, its description).
 
 Every line blocks `apply` until `services/openproject/migration-decisions.yaml` holds an entry with exactly its
 `subject`, `field`, `plane` and `git` values (a long or structured value as its SHA-256, as the plan prints it),

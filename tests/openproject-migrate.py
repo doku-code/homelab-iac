@@ -794,6 +794,13 @@ def test_plane_facts():
     code, out = w.run("plan")
     assert "the export (homelab-iac-plane-export/2) has no item.links" not in out
     assert "the export (homelab-iac-plane-export/2) has no item.cycle: cycle membership not migrated" in out
+    # round 3 item 7: with an attachments manifest the files are migrated: the line names the metadata only
+    assert "item.attachments: attachment files and their metadata not migrated" in out
+    files = attachments_manifest(next(r for r in RECORDS if r["program"])["id"], w.tmp)
+    code, out = w.run("plan", "--attachments", str(files))
+    assert "attachment files and their metadata not migrated" not in out
+    assert "item.attachments: attachment metadata (who uploaded a file, when, its description): only the files of " \
+           "the attachments manifest are migrated" in out, out
 
 
 GFM_CORPUS = [

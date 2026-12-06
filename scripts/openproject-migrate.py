@@ -466,8 +466,8 @@ def description_checker(root: Path):
     return lambda html_text, task_id: plane_description.verify(html_text, task_id, root, plane_config, docs=docs)
 
 
-def cross_check(records: list[dict], export: dict | None, config: dict,
-                check=None) -> tuple[dict[str, dict], list[dict], list[str]]:
+def cross_check(records: list[dict], export: dict | None, config: dict, check=None,
+                attachments_given: bool = False) -> tuple[dict[str, dict], list[dict], list[str]]:
     """(TASK id → export item, blocking lines, skipped notes). Everything the export carries is compared; nothing
     Plane-originated is dropped without a line."""
     lines: list[dict] = []
@@ -487,6 +487,13 @@ def cross_check(records: list[dict], export: dict | None, config: dict,
         skipped.append("no Plane export given (scratch run): comments and the cross-check are skipped")
         return {}, lines, skipped
     for name, field, what in missing_facts(export):
+        if name == "attachment files" and attachments_given:   # the files come from the attachments manifest
+            name, what = "attachment metadata", ("attachment metadata (who uploaded a file, when, its description): "
+                                                 "only the files of the attachments manifest are migrated")
+            lines.append(line("UNSUPPORTED", "run", name, export.get("format", "?"), field,
+                              f"the export ({export.get('format', '?')}) has no {field}: {what}; fallback: "
+                              f"{LOSS_FALLBACK}", ("accept",)))
+            continue
         lines.append(line("UNSUPPORTED", "run", name, export.get("format", "?"), field,
                           f"the export ({export.get('format', '?')}) has no {field}: {what} not migrated; fallback: "
                           f"{LOSS_FALLBACK}", ("accept",)))
@@ -1362,7 +1369,8 @@ def build(args, root: Path, config: dict, commit: str | None, decisions_path: Pa
     export = None if args.no_plane_export else load_export(args.export)
     attachments = load_attachments(args.attachments)
     by_task, lines, skipped = cross_check(records, export, config,
-                                          description_checker(root) if export is not None else None)  # once a plan
+                                          description_checker(root) if export is not None else None,  # once a plan
+                                          attachments_given=bool(args.attachments))
     decisions, problems = load_decisions(decisions_path, {r["id"] for r in records})
     unused = decide(lines, decisions)
     skip_lines, unused_skips = apply_skips(records, decisions)
