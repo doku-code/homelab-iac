@@ -287,13 +287,23 @@ def token(value) -> str:
     return text
 
 
+def person(user_id) -> str:
+    """A Plane user as committed files hold one (manifest, decisions): a short hash of the user id, never a name."""
+    return "person:" + hashlib.sha256(str(user_id).encode()).hexdigest()[:12]
+
+
+def hidden_title(title) -> str:
+    """A Plane-only item's title as committed files hold it: its hash (the ref stands beside it)."""
+    return "title sha256:" + hashlib.sha256(str(title or "").encode()).hexdigest()[:12]
+
+
 def line(kind: str, subject: str, field: str, plane, git, text: str, choices: tuple[str, ...], *, raw=None,
-         ref: str | None = None) -> dict:
+         ref: str | None = None, display: str | None = None) -> dict:
     """One blocking line of the plan: a CONFLICT (Git and Plane disagree) or an UNSUPPORTED (something the
     migration cannot carry). It blocks apply until migration-decisions.yaml holds an entry with the same subject,
     field, plane and git values and one of `choices`."""
     return {"kind": kind, "subject": subject, "field": field, "plane": token(plane), "git": token(git), "text": text,
-            "choices": list(choices), "ref": ref, "_raw": raw}
+            "choices": list(choices), "ref": ref, "_raw": raw, "_display": display or text}
 
 
 # Every class of Plane fact, with where an export would carry it: ("item", field) on each work item, ("comment",
@@ -404,24 +414,30 @@ def cross_check(records: list[dict], export: dict | None, config: dict) -> tuple
         source, ext = item.get("external_source"), item.get("external_id")
         if by_task.get(str(ext)) is item:
             continue
-        summary = {"title": item.get("title"), "state": item.get("state"), "comments": len(item.get("comments") or [])}
+        # committed files get the title's hash; the terminal gets the title
+        summary = f"{hidden_title(item.get('title'))}; state {item.get('state')}; {len(item.get('comments') or [])} comment(s)"
+        readable = f" ({item.get('title')!r})"
         if source == f"{TASK_SOURCE}:moved":
             if item.get("comments"):
                 lines.append(line("UNSUPPORTED", ref, "moved copy", summary, ext or "-",
                                   f"{ref}: a retired copy of {ext} (moved, TASK-056) with {len(item['comments'])} comment(s)",
                                   ("exclude", "note"), raw=item, ref=ref))
+                lines[-1]["_display"] += readable
             else:
                 skipped.append(f"{ref}: a retired copy of {ext} (moved), no comments: its live copy is migrated")
         elif source == TASK_SOURCE and ext in by_task:
             lines.append(line("UNSUPPORTED", ref, "second item", summary, ext,
                               f"{ref}: a second Plane item for {ext} ({by_task[ext]['ref']} is the one compared)",
                               ("exclude", "note"), raw=item, ref=ref))
+            lines[-1]["_display"] += readable
         elif source == TASK_SOURCE and ext:
             lines.append(line("UNSUPPORTED", ref, "missing record", summary, ext,
                               f"{ref}: names {ext}, which has no record in tasks/", ("exclude", "note"), raw=item, ref=ref))
+            lines[-1]["_display"] += readable
         else:
             lines.append(line("UNSUPPORTED", ref, "plane-only item", summary, "-",
-                              f"{ref}: exists only in Plane ({item.get('title')!r})", ("exclude", "note"), raw=item, ref=ref))
+                              f"{ref}: exists only in Plane ({hidden_title(item.get('title'))})", ("exclude", "note"),
+                              raw=item, ref=ref, display=f"{ref}: exists only in Plane{readable}"))
     published = {r["id"] for r in records if r["program"]}  # Plane held only the program tasks (plane-sync.py)
     for record in records:
         item = by_task.get(record["id"])
@@ -432,10 +448,12 @@ def cross_check(records: list[dict], export: dict | None, config: dict) -> tuple
             continue
         ref = item["ref"]
 
-        def conflict(field, plane, git, raw=None, record=record, ref=ref):
+        def conflict(field, plane, git, raw=None, record=record, ref=ref, shown=None):
             lines.append(line("CONFLICT", record["id"], field, plane, git,
                               f"{record['id']}: {field} differs (Plane {token(plane)!r}, Git {token(git)!r}; {ref})",
-                              ("git",), raw=raw if raw is not None else plane, ref=ref))
+                              ("git",), raw=raw if raw is not None else plane, ref=ref,
+                              display=f"{record['id']}: {field} differs (Plane {shown!r}, Git {token(git)!r}; {ref})"
+                              if shown is not None else None))
         if str(item.get("title") or "").strip() != record["title"].strip():
             conflict("title", str(item.get("title") or ""), record["title"])
         allowed = PLANE_STATES.get(str(item.get("state")))
@@ -456,8 +474,9 @@ def cross_check(records: list[dict], export: dict | None, config: dict) -> tuple
         if have != want:
             conflict("sync labels", sorted(have), sorted(want))
         if item.get("assignees"):
-            people = [f"{a.get('name') or '?'} ({a.get('id')})" for a in item["assignees"]]
-            conflict("assignees", people, "-")
+            readable = [f"{a.get('name') or '?'} ({a.get('id')})" for a in item["assignees"]]
+            conflict("assignees", sorted(person(a.get("id")) for a in item["assignees"]), "-", raw=readable,
+                     shown=", ".join(readable))
         relations = item.get("relations") or {}
         git_blockers = [d for d in record["depends_on"] if d in published]
         plane_blockers = sorted({ref_task.get(r, r) for r in relations.get("blocked_by") or []})
@@ -1198,10 +1217,11 @@ def verify(client, config, manifest: dict, out) -> int:  # noqa: C901
 
 
 # -- main ----------------------------------------------------------------------------------------------------------
-def report_lines(manifest: dict, out):
-    for entry in manifest["blocking"]:
+def report_lines(manifest: dict, lines: list[dict], out):
+    """The blocking lines in their readable form (names and titles: the terminal only, never a committed file)."""
+    for entry in lines:
         state = f"decided: {entry['decided']['choose']}" if entry["decided"] else "UNDECIDED"
-        print(f"{entry['kind']:<11} {entry['text']} [{state}]", file=out)
+        print(f"{entry['kind']:<11} {entry.get('_display') or entry['text']} [{state}]", file=out)
     for problem in manifest["problems"]:
         print(f"PROBLEM    {problem}", file=out)
     for entry in manifest["unused_decisions"]:
@@ -1344,7 +1364,7 @@ def main(argv=None, *, client: op.Client | None = None, root: Path = ROOT, local
                 print(f"relation   {note}", file=out)
             for note in manifest["skipped"]:
                 print(f"skipped    {note}", file=out)
-            report_lines(manifest, out)
+            report_lines(manifest, lines, out)
             undecided = [e for e in lines if not e["decided"]]
             if undecided:
                 todo = scope / "decisions-todo.yaml"
@@ -1361,7 +1381,7 @@ def main(argv=None, *, client: op.Client | None = None, root: Path = ROOT, local
             return 0
         undecided = [e for e in lines if not e["decided"]]
         if undecided or manifest["problems"]:
-            report_lines(manifest, out)
+            report_lines(manifest, lines, out)
             print(f"refused: {len(undecided)} undecided line(s) and {len(manifest['problems'])} problem(s); "
                   "record each decision in services/openproject/migration-decisions.yaml (guide \"Decisions\"), "
                   "plan again and review", file=out)

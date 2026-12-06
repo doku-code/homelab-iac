@@ -880,6 +880,30 @@ def test_relation_graph():
     assert "UNUSED     decision TASK-001 / relation TASK-002" in out, out
 
 
+def test_personal_data():
+    """People reach committed files only as a short hash of their Plane id, Plane-only titles only as the ref and a
+    hash: the readable form is printed to the terminal, never written to the manifest, its committed copy or the
+    decisions template."""
+    w = World()
+    data = json.loads(w.export.read_text())
+    name, mail = "Jane Example-Person", "jane.person@example.org"
+    data["items"][3]["assignees"] = [{"id": "u-jane", "name": name}, {"id": "u-mail", "name": mail}]
+    data["items"].append({**data["items"][0], "ref": "IAC-9", "id": "u9", "external_source": None, "external_id": None,
+                          "title": f"Ask {mail} about {name}", "comments": []})
+    w.export.write_text(json.dumps(data))
+    code, out = w.run("plan")
+    assert code == 0 and name in out and mail in out, "the terminal shows who and what"
+    committed = [w.local / "real/manifest.json", w.tmp / "migration-manifest.json", w.local / "real/decisions-todo.yaml"]
+    for path in committed:
+        text = path.read_text()
+        assert name not in text and mail not in text and "u-jane" not in text and "Ask " not in text, path
+    manifest = json.loads(committed[0].read_text())
+    assignees = next(x for x in manifest["blocking"] if x["field"] == "assignees")
+    assert mig.person("u-jane") in assignees["plane"] and mig.person("u-mail") in assignees["plane"]
+    only = next(x for x in manifest["blocking"] if x["subject"] == "IAC-9")
+    assert mig.hidden_title(f"Ask {mail} about {name}") in only["plane"] and "IAC-9" in only["text"]
+
+
 def test_bound_manifest():
     """The export is mandatory; the manifest binds commit, export, decisions and attachments; apply and verify refuse
     when anything changed since the plan; the committed copy holds no description or withheld title."""
@@ -1029,7 +1053,7 @@ def main():
     tests = (test_renderer_on_real_records, test_publication_filter, test_plan_is_a_dry_run, test_apply_idempotent_and_verify,
              test_resume_from_checkpoint, test_duplicates_conflicts_and_refusals, test_decisions, test_verify_depth, test_escaping,
              test_quiet_writes_and_forged_keys, test_rerun_after_closing, test_fake_is_strict, test_plane_facts,
-             test_text_into_openproject, test_relation_graph,
+             test_text_into_openproject, test_relation_graph, test_personal_data,
              test_bound_manifest, test_uncertain_posts,
              test_scratch_and_history, test_wiring)
     for test in tests:
