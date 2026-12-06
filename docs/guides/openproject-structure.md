@@ -171,7 +171,8 @@ Prerequisites:
   `apply` use it (users, projects and memberships need an administrator); the tool refuses a token of a
   non-administrator. The administrator is a member of no project and holds no DokuLab role: it enters the
   administration checklist and creates the accounts, nothing else. The lead works as `dokulab-lead`, a
-  non-administrator account that holds DokuLab Lead (step 8); the plan blocks a role holder that is an administrator.
+  non-administrator account that holds DokuLab Lead (step 8); the plan blocks a role holder that is an
+  administrator, and any administrator or group among the members of a DokuLab project, configured or added by hand.
 - The demo projects seeded on a fresh database (research §10) are archived or deleted by hand, or at least none of
   them uses one of our names.
 
@@ -403,6 +404,8 @@ H3. make openproject-structure-plan again: no `enable type` manual line and no B
 - Whether a project created after the types exist has them enabled, and whether 18.0.1's custom field form offers
   "For all projects": checklist steps H1 and H2 cover both answers; the plan reports a missing type as manual
   (pointing to step H1) and a field missing from a project's schema as blocking (pointing to D and H2).
+- Whether a group's users are listed as memberships of their own. The plan blocks any group member outright, so
+  this matters only if groups are wanted later.
 - Whether the internal-comment permissions are an Enterprise feature (left out of the lead role either way).
 - The users payload with `status: invited` and an `.invalid` address. The invitation mail cannot be delivered, and
   the administrator activates the account by hand (step 8).

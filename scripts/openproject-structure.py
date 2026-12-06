@@ -225,7 +225,28 @@ def plan_users(client, config, plan: Plan) -> dict[str, dict]:
     return users
 
 
+def check_principals(client, ident: str, memberships: list[dict], plan: Plan, seen: dict):
+    """Every member of a project, configured or not: an administrator, or a group (whose users this does not
+    read), is blocking. A membership's principal is a link to /api/v3/users/{id}, /groups/{id} or
+    /placeholder_users/{id} (18.0.1 membership_read_model.yml); `admin` is shown to an administrator caller."""
+    for membership in memberships:
+        href = str(((membership.get("_links") or {}).get("principal") or {}).get("href") or "")
+        kind, pid = (href.rstrip("/").split("/")[-2:] + ["", ""])[:2] if href.count("/") >= 2 else ("", "")
+        if kind == "users":
+            if pid not in seen:
+                seen[pid] = client.get(f"users/{pid}") or {}
+            user = seen[pid]
+            if user.get("admin"):
+                plan.block("member", f"{ident}/{user.get('login') or pid}", "is an administrator: no administrator holds "
+                           "a role in a DokuLab project (it bypasses the role's permissions and workflow); remove the "
+                           "membership in Project settings → Members")
+        elif kind == "groups":
+            plan.block("member", f"{ident}/group {pid}", "a group is a member: its users are not checked for "
+                       "administrators; DokuLab's projects have user members only (remove it, or add its users)")
+
+
 def plan_memberships(client, config, plan: Plan, projects: dict, users: dict, roles: dict):
+    principals: dict = {}
     for key in oc.project_keys(config):
         ident = oc.project_spec(key, config)["identifier"]
         project = projects.get(key)
@@ -235,6 +256,7 @@ def plan_memberships(client, config, plan: Plan, projects: dict, users: dict, ro
                     plan.wait("member", f"{ident}/{login}", f"project {ident}")
             continue
         existing = client.collection("memberships", [{"project": {"operator": "=", "values": [str(project["id"])]}}])
+        check_principals(client, ident, existing, plan, principals)
         by_principal = {op.href_id(m["_links"].get("principal")): m for m in existing}
         for role_key, logins in config["members"].items():
             role_name = config["roles"][role_key]["name"]

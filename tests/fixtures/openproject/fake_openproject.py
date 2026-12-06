@@ -248,6 +248,14 @@ class Fake:
         if head == "work_packages" and len(parts) >= 2 and parts[1] == "schemas":
             pid, tid = (int(x) for x in parts[2].split("-"))
             return self.schema(pid, tid)
+        if head == "users" and len(parts) == 2 and method == "GET":
+            user = self.users.get(int(parts[1])) if parts[1].isdigit() else None
+            if user is None:
+                return self.error(404, "NotFound")
+            shown = self.user_repr(user)
+            if not self.users[self.me]["admin"]:   # user_model.yml: `admin` has the condition "admin"
+                shown.pop("admin")
+            return self.ok(shown)
         if head == "users":
             if method == "GET":
                 login = (flt.get("login") or {}).get("values", [None])[0]
@@ -271,9 +279,10 @@ class Fake:
                        for m in self.memberships.values()):
                     return self.error(422, "PropertyConstraintViolation")
                 mid = self.new_id()
+                kind = payload["_links"]["principal"]["href"].rstrip("/").split("/")[-2]   # users or groups
                 self.memberships[mid] = {"_type": "Membership", "id": mid, "_links": {
                     "self": _href("memberships", mid), "project": _href("projects", project),
-                    "principal": _href("users", principal), "roles": list(payload["_links"]["roles"])}}
+                    "principal": _href(kind, principal), "roles": list(payload["_links"]["roles"])}}
                 return self.ok(self.memberships[mid], 201)
         if head == "labels":
             if method == "GET":

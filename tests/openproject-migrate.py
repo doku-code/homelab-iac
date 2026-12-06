@@ -756,7 +756,7 @@ def test_fake_is_strict():
     # the default filter: without `status *` the done work is invisible, and a rerun would create it again
     assert all(t != done["id"] for t in (wp.get(task_field) for wp in api.collection("work_packages")))
 
-    class Unfiltered(op.Client):
+    class Unfiltered(text_guard.GuardedClient):
         def collection(self, path, filters=None, *args, **kwargs):
             filters = [f for f in filters or [] if "status" not in f] or None
             return super().collection(path, filters, *args, **kwargs)

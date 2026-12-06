@@ -615,6 +615,29 @@ def test_permission_table():
     assert ops.main(["checks"], out=out, role_clients=clients) == 1 and "non-administrator" in out.getvalue()
     code, text = run(fake, "plan")
     assert code == 1 and "dokulab-lead: BLOCKING is an administrator: a role holder never is" in text, text
+    # round 3 item 9: every member of a project is read, not only the configured ones: an administrator added by hand
+    # (the instance administrator here) and a group are blocking
+    fake = seeded_fake()
+    assert run(fake, "apply")[0] == 0
+    code, text = run(fake, "plan")
+    assert code == 0 and "BLOCKING" not in text, text
+    project = next(p for p in fake.projects.values() if p["identifier"] == "doku-netbox-sdk")
+    role = next(r["id"] for r in fake.roles.values() if r["name"] == "DokuLab Reader")
+    admin = client(fake)
+    for principal in ("users/1", "groups/77"):
+        admin.post("memberships", {"_links": {"project": {"href": f"{op.API}/projects/{project['id']}"},
+                                              "principal": {"href": f"{op.API}/{principal}"},
+                                              "roles": [{"href": f"{op.API}/roles/{role}"}]}})
+    fake.log.clear()
+    code, text = run(fake, "plan")
+    assert code == 1 and "doku-netbox-sdk/admin: BLOCKING is an administrator: no administrator holds a role" in text, text
+    assert "doku-netbox-sdk/group 77: BLOCKING a group is a member" in text, text
+    reads = [url for m, url, _ in fake.log if m == "GET" and re.search(r"/api/v3/users/\d+$", url)]
+    assert reads and len(reads) == len(set(reads)), "each principal read once per plan"
+    # the fake shows `admin` to an administrator caller only, as user_model.yml's condition says
+    fake.token_for("PLACEHOLDER-READER-TOKEN-0123456789", "dokulab-reader")
+    reader = op.Client(URL, token_env=op.ADMIN_TOKEN_ENV, transport=fake, token="PLACEHOLDER-READER-TOKEN-0123456789")
+    assert "admin" not in reader.get("users/1") and admin.get("users/1")["admin"] is True
 
 
 def test_wiring():

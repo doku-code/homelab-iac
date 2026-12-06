@@ -11,7 +11,7 @@ source: https://github.com/opf/openproject/tree/v18.0.1/docs/api/apiv3
 source_authority: official
 verified: 2026-12-05
 created: 2026-12-05
-updated: 2026-12-05
+updated: 2026-12-06
 tags: [reference, external, openproject, api]
 related: [GUIDE-openproject-structure, ADR-022, ARCH-dokulab-program]
 related_tasks: []
@@ -42,11 +42,11 @@ Every path below is in `OP:docs/api/apiv3/openapi-spec.yml` [verified: source]:
 | Use | Method and path |
 |---|---|
 | current user | `GET /api/v3/users/{id}` with `me` ("Use `me` to reference current user") |
-| users | `GET`, `POST /api/v3/users` (`login`, `email`, `firstName`, `lastName`, `admin`, `language` required; `status` writable on create only) |
+| users | `GET`, `POST /api/v3/users` (`login`, `email`, `firstName`, `lastName`, `admin`, `language` required; `status` writable on create only); `GET /api/v3/users/{id}`: `admin` has the condition "admin" (shown to an administrator caller; `components/schemas/user_model.yml`) |
 | statuses, types, roles, priorities | `GET` collections only: no create endpoint |
 | custom fields | no list endpoint (`/custom_fields/{id}` and its items only): read them from `GET /api/v3/work_packages/schemas/{project}-{type}`, where each field is a `customField<N>` property with its `name` |
 | projects | `GET`, `POST /api/v3/projects` (parent in `_links.parent`); `GET /projects/{id}/types`, `/projects/{id}/versions` |
-| memberships | `GET`, `POST /api/v3/memberships` (`_links.project`, `_links.principal`, `_links.roles[]`; `_meta.sendNotification`) |
+| memberships | `GET`, `POST /api/v3/memberships` (`_links.project`, `_links.principal`, `_links.roles[]`; `_meta.sendNotification`). Filters include `project` (its id) and `principal`; a membership's `_links.principal` links to `/api/v3/users/{id}` or a group (`membership_read_model.yml`: `_embedded.principal` is a user or group model; the collection example `membership-simple-collection-response.yml` embeds no principal, so the plan reads `users/{id}`) |
 | labels (new in 18.0) | `GET`, `POST /api/v3/labels`: "Creates a label with the given name, or returns the existing label whose name matches case-insensitively" (200 existing, 201 created). Labels are global and carry no author in the API |
 | versions | `POST /api/v3/versions`, `PATCH /versions/{id}`; `sharing`: none, descendants, hierarchy, tree, system |
 | queries | `GET`, `POST /api/v3/queries`, `POST /queries/form`, `GET /queries/filters/{id}`; the `project` filter with `!*` returns global queries; `public` needs `manage_public_queries` |
