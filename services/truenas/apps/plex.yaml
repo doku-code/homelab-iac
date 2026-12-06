@@ -44,7 +44,7 @@ values:
     config:
       host_path_config:
         acl_enable: false
-        path: /mnt/apps-pool/apps/plex
+        path: /mnt/fast-pool/apps/plex
       type: host_path
     data:
       host_path_config:
