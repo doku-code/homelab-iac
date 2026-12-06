@@ -364,9 +364,14 @@ def person(user_id) -> str:
     return "person:" + hashlib.sha256(str(user_id).encode()).hexdigest()[:12]
 
 
+def hashed(value) -> str:
+    """Free text typed in Plane (a title, a label name) as committed files hold it: its hash."""
+    return "sha256:" + hashlib.sha256(str(value or "").encode()).hexdigest()[:12]
+
+
 def hidden_title(title) -> str:
-    """A Plane-only item's title as committed files hold it: its hash (the ref stands beside it)."""
-    return "title sha256:" + hashlib.sha256(str(title or "").encode()).hexdigest()[:12]
+    """A Plane item's title as committed files hold it: its hash (the ref or the task id stands beside it)."""
+    return "title " + hashed(title)
 
 
 def line(kind: str, subject: str, field: str, plane, git, text: str, choices: tuple[str, ...], *, raw=None,
@@ -533,14 +538,16 @@ def cross_check(records: list[dict], export: dict | None, config: dict,
             continue
         ref = item["ref"]
 
-        def conflict(field, plane, git, raw=None, record=record, ref=ref, shown=None):
+        def conflict(field, plane, git, raw=None, record=record, ref=ref, shown=None, shown_field=None):
             lines.append(line("CONFLICT", record["id"], field, plane, git,
                               f"{record['id']}: {field} differs (Plane {token(plane)!r}, Git {token(git)!r}; {ref})",
                               ("git",), raw=raw if raw is not None else plane, ref=ref,
-                              display=f"{record['id']}: {field} differs (Plane {shown!r}, Git {token(git)!r}; {ref})"
+                              display=f"{record['id']}: {shown_field or field} differs (Plane {shown!r}, Git "
+                                      f"{token(git)!r}; {ref})"
                               if shown is not None else None))
         if str(item.get("title") or "").strip() != record["title"].strip():
-            conflict("title", str(item.get("title") or ""), record["title"])
+            plane_title = str(item.get("title") or "")
+            conflict("title", hidden_title(plane_title), record["title"], raw=plane_title, shown=plane_title)
         allowed = PLANE_STATES.get(str(item.get("state")))
         if allowed is None or record["status"] not in allowed:
             conflict("state", str(item.get("state")), record["status"])
@@ -553,7 +560,7 @@ def cross_check(records: list[dict], export: dict | None, config: dict,
             lines.append(found)
         labels = list(item.get("labels") or [])
         for label in sorted(lb for lb in labels if not sync_label(lb)):
-            conflict(f"label {label}", label, "-")
+            conflict(f"label {hashed(label)}", hashed(label), "-", raw=label, shown=label, shown_field=f"label {label}")
         want = {f"workstream/{record['workstream']}"} if record["workstream"] else set()
         want |= {APPROVAL_LABEL} if config["labels"]["approval"] in record["labels"] else set()
         want |= {f"milestone:{record['milestone']}"} if record["milestone"] else set()

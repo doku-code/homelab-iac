@@ -975,11 +975,15 @@ def test_personal_data():
     data = json.loads(w.export.read_text())
     name, mail = "Jane Example-Person", "jane.person@example.org"
     data["items"][3]["assignees"] = [{"id": "u-jane", "name": name}, {"id": "u-mail", "name": mail}]
+    # round 3 item 5: a matched item's edited title and a label of a person's, both naming someone
+    data["items"][4]["title"] = f"Ask {mail} about {name}"
+    data["items"][5]["labels"] = sorted(data["items"][5]["labels"] + [f"owner {mail}"])
     data["items"].append({**data["items"][0], "ref": "IAC-9", "id": "u9", "external_source": None, "external_id": None,
                           "title": f"Ask {mail} about {name}", "comments": []})
     w.export.write_text(json.dumps(data))
     code, out = w.run("plan")
     assert code == 0 and name in out and mail in out, "the terminal shows who and what"
+    assert f"title differs (Plane 'Ask {mail} about {name}'" in out and f"label owner {mail} differs" in out, out
     committed = [w.local / "real/manifest.json", w.tmp / "migration-manifest.json", w.local / "real/decisions-todo.yaml"]
     for path in committed:
         text = path.read_text()
@@ -987,6 +991,10 @@ def test_personal_data():
     manifest = json.loads(committed[0].read_text())
     assignees = next(x for x in manifest["blocking"] if x["field"] == "assignees")
     assert mig.person("u-jane") in assignees["plane"] and mig.person("u-mail") in assignees["plane"]
+    title = next(x for x in manifest["blocking"] if x["field"] == "title")
+    assert title["plane"] == mig.hidden_title(f"Ask {mail} about {name}"), title
+    label = next(x for x in manifest["blocking"] if x["field"].startswith("label "))
+    assert label["field"] == f"label {mig.hashed('owner ' + mail)}" and label["plane"] == mig.hashed("owner " + mail)
     only = next(x for x in manifest["blocking"] if x["subject"] == "IAC-9")
     assert mig.hidden_title(f"Ask {mail} about {name}") in only["plane"] and "IAC-9" in only["text"]
 
