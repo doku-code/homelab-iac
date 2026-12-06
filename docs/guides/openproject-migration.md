@@ -213,13 +213,21 @@ fields, labels and users are the instance's, shared with the real run; versions 
 
 ## The real run
 
-1. Preconditions: `make plane-sync-plan` shows no drift (Git and Plane agree on what the sync owns); notifications
+1. Preconditions: `make plane-sync-plan` shows no drift (Git and Plane agree on what the sync owns: its last stderr
+   line reads `plane-sync: dry-run (git): 0 operation(s), 0 drift, 0 conflict(s), 0 failed, …`); notifications
    are off for the migration account (My account → Notifications) and the announcement of the freeze (below) is
    out. Commit any pending task records, then run `make plane-export` once: that file is the final export, used by
    plan, apply and verify alike.
-2. `make openproject-migrate-plan`. Decide every line in `services/openproject/migration-decisions.yaml` (count
-   the attachments in Plane and fill `attachments` with the export's `sha256sum`, your name and the date), commit it, and plan again until `0 undecided, 0
-   problem(s)`. Commit `migration-manifest.json` and its `.sha256` with the approval.
+2. `make plane-sync-plan`, then `make openproject-migrate-plan`. Decide every line in
+   `services/openproject/migration-decisions.yaml` (count the attachments in Plane and fill `attachments` with the
+   export's `sha256sum`, your name and the date), commit it, and run both again until `0 undecided, 0 problem(s)`.
+   The plan reads plane-sync's report (`.local/plane-sync/report.json`, `--plane-sync-report`) and refuses to run
+   without it: it must be a dry run rendered at the plan's commit (so after each commit, `make plane-sync-plan`
+   again) with no operation, drift, conflict or failure; otherwise a `PROBLEM` line. The manifest records the
+   report's SHA-256 among its inputs and the statement `plane_sync: plane-sync dry run at <commit>: 0 operations,
+   0 drift, 0 conflicts, 0 failed`: the migration copies no `repo:`/`stage:` label and no moved copy without
+   comments because plane-sync owns them, and this is the proof it had nothing to change. A scratch run needs no
+   report. Commit `migration-manifest.json` and its `.sha256` with the approval.
 3. `make openproject-migrate-apply OPENPROJECT_MIGRATE_APPROVED=yes`: no flag accepts anything; a decision made
    after the plan needs a new plan. An interruption (network, a 5xx, a checksum mismatch) ends with one `error:`
    line naming the record; fix the cause and run the same command again.

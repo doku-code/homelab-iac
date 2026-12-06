@@ -72,6 +72,12 @@ def structured(prefix=None):
     return fake
 
 
+def sync_report(**counts):
+    """plane-sync's dry-run report as `make plane-sync-plan` writes it (the fields the migration reads)."""
+    return {"mode": "dry-run", "ownership": "git", "items": 60, "source_commit": {"commit": COMMIT, "why": "test"},
+            **{k: [{"kind": "x"}] * counts.get(k, 0) for k in ("operations", "drift", "conflicts", "failed")}}
+
+
 class World:
     def __init__(self, prefix=None):
         self.fake = structured(prefix)
@@ -81,6 +87,8 @@ class World:
         self.decisions = self.tmp / "migration-decisions.yaml"   # absent unless a test writes it
         self.prefix = prefix
         self.export = plane_export(tmp=self.tmp)
+        self.sync_report = self.tmp / "plane-sync-report.json"   # make plane-sync-plan, no drift, at COMMIT
+        self.sync_report.write_text(json.dumps(sync_report()))
 
     def run(self, *argv, export=True):
         """The tool as `make` runs it: the export is given unless the test says otherwise."""
@@ -88,6 +96,8 @@ class World:
         argv = list(argv) + (["--prefix", self.prefix] if self.prefix else [])
         if export and "--export" not in argv and "--no-plane-export" not in argv:
             argv += ["--export", str(self.export)]
+        if not self.prefix and "--plane-sync-report" not in argv:
+            argv += ["--plane-sync-report", str(self.sync_report)]
         code = mig.main(argv, client=client(self.fake), root=ROOT, local=self.local, git_copy=self.git_copy,
                         commit=COMMIT, decisions=self.decisions, out=out)
         return code, out.getvalue()
@@ -400,7 +410,7 @@ def test_duplicates_conflicts_and_refusals():
     bare.seed_standard()
     bare.token_for(MIGRATION_TOKEN, "dokulab-migration")
     out = io.StringIO()
-    code = mig.main(["apply", "--export", str(w.export)], client=client(bare), root=ROOT, local=w.local, git_copy=None,
+    code = mig.main(["apply", "--export", str(w.export), "--plane-sync-report", str(w.sync_report)], client=client(bare), root=ROOT, local=w.local, git_copy=None,
                     commit=COMMIT, decisions=w.decisions, out=out)
     assert code == 1 and "make openproject-structure-apply" in out.getvalue()
 
@@ -741,7 +751,7 @@ def test_fake_is_strict():
     before = len(w.fake.work_packages)
     out = io.StringIO()
     unfiltered = Unfiltered(URL, token_env=op.MIGRATION_TOKEN_ENV, transport=w.fake, token=MIGRATION_TOKEN, sleep=lambda s: None)
-    mig.main(["apply", "--export", str(w.export)], client=unfiltered, root=ROOT, local=w.local, git_copy=None, commit=COMMIT,
+    mig.main(["apply", "--export", str(w.export), "--plane-sync-report", str(w.sync_report)], client=unfiltered, root=ROOT, local=w.local, git_copy=None, commit=COMMIT,
              decisions=w.decisions, out=out)
     assert len(w.fake.work_packages) > before, out.getvalue()[-300:] or "a tool without the status filter duplicates closed work: the test catches it"
     # relations stored as posted: the tools read both forms
@@ -904,6 +914,41 @@ def test_personal_data():
     assert mig.hidden_title(f"Ask {mail} about {name}") in only["plane"] and "IAC-9" in only["text"]
 
 
+def test_plane_sync_precondition():
+    """The comparison trusts plane-sync for the sync-owned labels and moved copies: the real plan refuses without its
+    dry-run report, blocks on any difference or another commit, and binds the report into the manifest (apply
+    refuses a changed report); a scratch run needs none."""
+    w = World()
+    w.plan()
+    out = io.StringIO()
+    code = mig.main(["plan", "--export", str(w.export)], client=client(w.fake), root=ROOT, local=w.local, git_copy=None,
+                    commit=COMMIT, decisions=w.decisions, out=out)
+    assert code == 1 and "--plane-sync-report is required" in out.getvalue()
+    for counts, says in (({"drift": 2}, "plane-sync shows differences (0 operations, 2 drift"),
+                         ({"operations": 1}, "1 operations"), ({"failed": 1}, "1 failed")):
+        w.sync_report.write_text(json.dumps(sync_report(**counts)))
+        code, text = w.run("plan")
+        assert "PROBLEM" in text and says in text, text
+        before = len(w.writes())
+        code, text = w.run("apply")
+        assert code == 1 and "refused:" in text and len(w.writes()) == before, text
+    w.sync_report.write_text(json.dumps({**sync_report(), "source_commit": {"commit": "f" * 40}}))
+    code, text = w.run("plan")
+    assert "rendered at ffffffffffff, this plan at 0123456789ab: run make plane-sync-plan at this commit" in text
+    w.sync_report.write_text(json.dumps({**sync_report(), "mode": "apply"}))
+    assert "not a plane-sync dry-run report" in w.run("plan")[1]
+    w.sync_report.write_text(json.dumps(sync_report()))
+    assert w.run("plan")[0] == 0
+    w.sync_report.write_text(json.dumps({**sync_report(), "items": 61}))   # another run: same verdict, other bytes
+    before = len(w.writes())
+    code, text = w.run("apply")
+    assert code == 1 and "the inputs differ from the plan's manifest" in text and len(w.writes()) == before, text
+    s = World(prefix="scratch-")
+    code, text = s.run("plan", "--no-plane-export", export=False)
+    assert "--plane-sync-report is required" not in text
+    assert json.loads((s.local / "scratch/manifest.json").read_text())["plane_sync"] == "not required (scratch run)"
+
+
 def test_bound_manifest():
     """The export is mandatory; the manifest binds commit, export, decisions and attachments; apply and verify refuse
     when anything changed since the plan; the committed copy holds no description or withheld title."""
@@ -919,7 +964,9 @@ def test_bound_manifest():
     stored = (w.local / "real/manifest.json").read_text()
     manifest = json.loads(stored)
     assert manifest["inputs"] == {"commit": COMMIT, "export_sha256": hashlib.sha256(w.export.read_bytes()).hexdigest(),
+                                  "plane_sync_report_sha256": hashlib.sha256(w.sync_report.read_bytes()).hexdigest(),
                                   "decisions_sha256": hashlib.sha256(w.decisions.read_bytes()).hexdigest(), "attachments_sha256": None}
+    assert manifest["plane_sync"] == f"plane-sync dry run at {COMMIT[:12]}: 0 operations, 0 drift, 0 conflicts, 0 failed"
     # the committed copy: the same bytes, its hash, no description text
     copy_text = (w.tmp / "migration-manifest.json").read_text()
     assert copy_text == stored
@@ -951,7 +998,7 @@ def test_bound_manifest():
     assert len(w.writes()) == writes
     # unchanged inputs: apply goes ahead; the stored manifest renders at the plan's commit, whatever HEAD is now
     (w.local / "real/manifest.json").write_text(stored)
-    code = mig.main(["apply", "--export", str(w.export)], client=client(w.fake), root=ROOT, local=w.local,
+    code = mig.main(["apply", "--export", str(w.export), "--plane-sync-report", str(w.sync_report)], client=client(w.fake), root=ROOT, local=w.local,
                          git_copy=w.git_copy, commit="f" * 40, decisions=w.decisions, out=io.StringIO())
     assert code == 0
     # a scratch run may go without an export
@@ -1054,6 +1101,7 @@ def main():
              test_resume_from_checkpoint, test_duplicates_conflicts_and_refusals, test_decisions, test_verify_depth, test_escaping,
              test_quiet_writes_and_forged_keys, test_rerun_after_closing, test_fake_is_strict, test_plane_facts,
              test_text_into_openproject, test_relation_graph, test_personal_data,
+             test_plane_sync_precondition,
              test_bound_manifest, test_uncertain_posts,
              test_scratch_and_history, test_wiring)
     for test in tests:

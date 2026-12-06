@@ -2638,7 +2638,7 @@ OPENPROJECT_NO_PLANE_EXPORT ?=
 # OPENPROJECT_DECISIONS: a decisions file other than services/openproject/migration-decisions.yaml (scratch run only).
 OPENPROJECT_DECISIONS ?=
 OPENPROJECT_MIGRATE_SOURCES = $(if $(OPENPROJECT_NO_PLANE_EXPORT),--no-plane-export,$(if $(OPENPROJECT_EXPORT),--export $(OPENPROJECT_EXPORT))) \
-  $(if $(OPENPROJECT_ATTACHMENTS),--attachments $(OPENPROJECT_ATTACHMENTS)) $(if $(OPENPROJECT_PREFIX),--prefix $(OPENPROJECT_PREFIX)) \
+  $(if $(OPENPROJECT_ATTACHMENTS),--attachments $(OPENPROJECT_ATTACHMENTS)) $(if $(OPENPROJECT_PREFIX),--prefix $(OPENPROJECT_PREFIX),--plane-sync-report $(PLANE_SYNC_REPORT)) \
   $(if $(OPENPROJECT_DECISIONS),--decisions $(OPENPROJECT_DECISIONS))
 
 # The permission table (docs/guides/openproject-structure.md "Permission checks"), as the three non-administrator

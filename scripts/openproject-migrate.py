@@ -2,7 +2,8 @@
 """The program's work from Git (and the last Plane export) into OpenProject: plan | apply | verify (TASK-095;
 guide: docs/guides/openproject-migration.md).
 
-    openproject-migrate.py [plan] --export FILE [--attachments FILE] [--prefix scratch- [--no-plane-export] [--decisions FILE]]
+    openproject-migrate.py [plan] --export FILE --plane-sync-report FILE [--attachments FILE]
+    openproject-migrate.py [plan] --prefix scratch- (--export FILE | --no-plane-export) [--decisions FILE]
     openproject-migrate.py apply  [same] [--limit N]      # make openproject-migrate-apply … APPROVED=yes
     openproject-migrate.py verify [same]
 
@@ -236,6 +237,35 @@ def load_export(path: Path | None) -> dict | None:
         raise Refused(f"{path}: not a {EXPORT_FORMAT} file")
     data["_sha256"] = sha256_file(Path(path))
     return data
+
+
+SYNC_EMPTY = ("operations", "drift", "conflicts", "failed")
+
+
+def load_sync_report(path: Path, commit: str | None) -> tuple[dict, list[str]]:
+    """plane-sync's dry-run report (`make plane-sync-plan` writes .local/plane-sync/report.json): the precondition
+    that Plane holds what Git says for the sync-owned labels and the moved copies. Returns (the statement the
+    manifest records, problems): a report with any operation, drift, conflict or failure, an applied run, or one
+    rendered at another commit is a problem."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise Refused(f"{Path(path).name}: not readable as plane-sync's JSON report (make plane-sync-plan)") from None
+    problems = []
+    if not isinstance(data, dict) or data.get("mode") != "dry-run" or not all(isinstance(data.get(k), list) for k in SYNC_EMPTY):
+        return {}, [f"{Path(path).name}: not a plane-sync dry-run report (make plane-sync-plan writes one)"]
+    counts = {k: len(data[k]) for k in SYNC_EMPTY}
+    rendered = str(((data.get("source_commit") or {}).get("commit")) or "")
+    if any(counts.values()):
+        problems.append("plane-sync shows differences (" + ", ".join(f"{v} {k}" for k, v in counts.items())
+                        + "): the sync-owned labels and the moved copies are compared on the assumption that it shows "
+                        "none; settle them (make plane-sync-apply), export again, run make plane-sync-plan, plan again")
+    if commit and rendered != commit:
+        problems.append(f"plane-sync's report was rendered at {rendered[:12] or 'an unknown commit'}, this plan at "
+                        f"{commit[:12]}: run make plane-sync-plan at this commit")
+    statement = (f"plane-sync dry run at {rendered[:12]}: "
+                 + ", ".join(f"{v} {k}" for k, v in counts.items()))
+    return {"sha256": sha256_file(Path(path)), "statement": statement}, problems
 
 
 def load_attachments(path: Path | None) -> dict[str, list[dict]]:
@@ -1280,7 +1310,12 @@ def build(args, root: Path, config: dict, commit: str | None, decisions_path: Pa
     elif export is not None and counted["count"] != count:
         problems.append(f"the attachments manifest holds {count} file(s), Plane held {counted['count']} "
                         f"(counted by {counted['counted_by']} on {counted['counted_on']})")
+    sync = None
+    if args.plane_sync_report:
+        sync, sync_problems = load_sync_report(args.plane_sync_report, commit)
+        problems += sync_problems
     inputs = {"commit": commit, "export_sha256": export["_sha256"] if export else None,
+              "plane_sync_report_sha256": (sync or {}).get("sha256"),
               "decisions_sha256": sha256_file(decisions_path) if decisions_path.exists() else None,
               "attachments_sha256": sha256_file(Path(args.attachments)) if args.attachments else None}
     manifest = manifest_of(records, by_task, lines, skipped, unused, problems, attachments, config, commit, export,
@@ -1292,6 +1327,7 @@ def build(args, root: Path, config: dict, commit: str | None, decisions_path: Pa
         problems.append(f"relations: the accounting does not close ({relation_counts})")
     manifest["source"]["relation_accounting"] = relation_counts
     manifest["relation_notes"] = relation_info
+    manifest["plane_sync"] = (sync or {}).get("statement") or "not required (scratch run)"
     return records, by_task, attachments, manifest, lines, export
 
 
@@ -1305,6 +1341,9 @@ def main(argv=None, *, client: op.Client | None = None, root: Path = ROOT, local
     parser.add_argument("--prefix", help="a scratch hierarchy made by openproject-structure.py --prefix")
     parser.add_argument("--limit", type=int, help="stop after N creations (a checkpoint)")
     parser.add_argument("--decisions", type=Path, help="a decisions file of a scratch run (--prefix only)")
+    parser.add_argument("--plane-sync-report", type=Path,
+                        help="plane-sync's dry-run report, showing no drift (make plane-sync-plan; required, scratch "
+                             "runs excepted)")
     args = parser.parse_args(argv)
     args.root = root
     decisions_path = args.decisions or decisions or DECISIONS
@@ -1321,6 +1360,10 @@ def main(argv=None, *, client: op.Client | None = None, root: Path = ROOT, local
         if args.decisions and not args.prefix:
             raise Refused("--decisions is for a scratch hierarchy only (--prefix): the real run uses the committed "
                           "services/openproject/migration-decisions.yaml")
+        if not args.prefix and not args.plane_sync_report:
+            raise Refused("--plane-sync-report is required: the report of make plane-sync-plan "
+                          "(.local/plane-sync/report.json), run at this commit and showing no drift; the migration "
+                          "trusts plane-sync for the sync-owned labels and the moved copies")
         if not args.export and not args.no_plane_export:
             raise Refused("--export is required: the final plane-export-*.json (make plane-export), the same file "
                           "for plan, apply and verify")
