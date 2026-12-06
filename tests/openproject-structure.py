@@ -554,6 +554,10 @@ def test_checklist():
     h2 = next(x for x in text.splitlines() if x.startswith("H2. "))
     assert "(a)" in h2 and "(b)" in h2 and "verify live" in h2 and "For all projects" in h2
     assert "For all projects: checked if the form offers it (verify live" in text
+    # round 4 item 5: the checklist has the administrator's membership checked after apply (verify live)
+    h3 = next(x for x in text.splitlines() if x.startswith("H3. "))
+    assert "Members" in h3 and "administrator" in h3 and "verify live" in h3 and "remove that membership" in h3
+    assert "checklist step H3 has it checked and removed by hand" in guide
     fake = seeded_fake()
     assert run(fake, "apply")[0] == 0
     pid = next(p["id"] for p in fake.projects.values() if p["identifier"] == "doku-plane-sdk")

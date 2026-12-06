@@ -391,7 +391,8 @@ G2. Role permissions and workflow transitions: after the accounts have tokens, r
 H. In each DokuLab project, after make openproject-structure-apply created it (verify live)
 H1. Types: in each of the 9 projects (dokulab-program, homelab-iac, doku-secrets-sdk, doku-netbox-sdk, doku-plane-sdk, doku-tofu-modules, doku-ansible-collection, renovate-config, dokulab-sandbox), Project settings → Work packages → Types: check "Task", "Feature", "Bug", "Technical Debt", "Infrastructure Change", "Security Finding", "Operational Verification", "Architecture Decision" (the 5 types of step C are not enabled in a project by themselves; the seeded ones usually are); Save. The plan's `enable type` lines name each project and type still missing.
 H2. Custom fields, one of two (verify live which the 18.0.1 form offers): (a) step D's "For all projects" was checked: nothing to do here; (b) it was not offered: in each of the same projects, Project settings → Work packages → Custom fields: check "Task identifier" and "Source reference"; Save. Either way the plan then shows no `missing in the work package schema` line.
-H3. make openproject-structure-plan again: no `enable type` manual line and no BLOCKING field line.
+H3. Members: in each of the same projects, Project settings → Members lists only the DokuLab accounts. If the administrator who ran apply is listed (verify live: whether creating a project through the API makes an administrator its member), remove that membership: the plan blocks every administrator member.
+H4. make openproject-structure-plan again: no `enable type` manual line, no BLOCKING field or member line.
 ```
 <!-- checklist:end -->
 
@@ -404,6 +405,11 @@ H3. make openproject-structure-plan again: no `enable type` manual line and no B
 - Whether a project created after the types exist has them enabled, and whether 18.0.1's custom field form offers
   "For all projects": checklist steps H1 and H2 cover both answers; the plan reports a missing type as manual
   (pointing to step H1) and a field missing from a project's schema as blocking (pointing to D and H2).
+- Whether an administrator who creates a project through the API becomes its member. The 18.0.1 setting is
+  labelled "Role given to a non-admin user who creates a project" (`config/locales/en.yml`,
+  `setting_new_project_user_role_id`), so probably not; the project creation service was not read. If it does,
+  every structure apply leaves the administrator in each new project and the plan blocks until it is removed:
+  checklist step H3 has it checked and removed by hand.
 - Whether a group's users are listed as memberships of their own. The plan blocks any group member outright, so
   this matters only if groups are wanted later.
 - Whether the internal-comment permissions are an Enterprise feature (left out of the lead role either way).

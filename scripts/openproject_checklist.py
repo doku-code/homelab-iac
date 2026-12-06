@@ -122,5 +122,8 @@ def checklist(config: dict) -> str:  # noqa: C901
          "checked: nothing to do here; (b) it was not offered: in each of the same projects, Project settings → "
          "Work packages → Custom fields: check " + " and ".join(f"\"{f['name']}\"" for f in fields.values())
          + "; Save. Either way the plan then shows no `missing in the work package schema` line.")
-    item("make openproject-structure-plan again: no `enable type` manual line and no BLOCKING field line.")
+    item("Members: in each of the same projects, Project settings → Members lists only the DokuLab accounts. If the "
+         "administrator who ran apply is listed (verify live: whether creating a project through the API makes an "
+         "administrator its member), remove that membership: the plan blocks every administrator member.")
+    item("make openproject-structure-plan again: no `enable type` manual line, no BLOCKING field or member line.")
     return "\n".join(lines).lstrip("\n") + "\n"
