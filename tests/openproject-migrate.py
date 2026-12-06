@@ -1032,6 +1032,21 @@ def test_gfm_rule_a():
     assert opt.gfm("a `x\nb `#1` c") == "a `x\nb `!#1` c", "an unpaired backtick before changes the pairing: none"
     assert opt.gfm("a `#1` | b") == "a `!#1` | b", "an unescaped | in the paragraph: none"
     assert opt.gfm("a `#1` \\| b") == "a `#1` \\| b", "an escaped | does not count"
+    # round 5 follow-up: (1) an image is never kept, inline, by reference or with a pointy destination
+    assert opt.gfm("![i](https://img.example/p.png)") == "!\\[i](https://img.example/p.png)"
+    assert opt.gfm("![x][r]\n\n[r]: https://img.example/p").startswith("!\\[x][r]")
+    assert opt.gfm("![i](https://x/(a))").startswith("!\\[i]"), "no image through a <url> the rewrite makes"
+    # (2) no protocol-relative destination, nor / and a backslash
+    assert opt.gfm("[a](//other.example/x)") == "\\[a](//other.example/x)"
+    assert opt.gfm("[a](/\\other.example/x)") == "\\[a](/\\other.example/x)"
+    assert opt.gfm("[a](/x/y)") == "[a](/x/y)"
+    # (3) no character reference in a kept URL or destination; & only before name=
+    assert opt.gfm("https://x.example/?a=1&b.c=2") == "<https://x.example/?a=1&b.c=2>"
+    assert opt.gfm("[d](/p?a=1&b_c=2#t)") == "[d](/p?a=1&b_c=2#t)"
+    for bad in ("https://x.example/?a=&#35;12", "https://x.example/&amp;x=1", "https://x.example/?a=1&b", "https://x.example/&x;"):
+        assert "<https" not in opt.gfm(bad), bad
+    for bad in ("[e](/p?a=&#35;1)", "[e](/p&amp;x=1)", "[e](https://x.example/?q&)"):
+        assert opt.gfm(bad).startswith("\\[e]"), bad
 
 
 def test_text_corpus():
@@ -1047,7 +1062,7 @@ def test_text_corpus():
         if entry["kind"] == "benign":
             assert out == entry["expected"] and opt.gfm(out) == out, (entry["id"], out)
             continue
-        assert "expected" not in entry, entry["id"]
+        assert "expected" not in entry or out == entry["expected"], (entry["id"], out)
         view = exposed(out)
         assert not re.search(r"<[A-Za-z/!?]", view), (entry["id"], out)
         shown = rendered(view.replace("\u2060", "\0"))

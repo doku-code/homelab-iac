@@ -3,7 +3,7 @@
 # entry (adversarial: no unescaped form outside what rule A protects; benign: exactly `expected`, so the cosmetic
 # cost is visible here); live, `make openproject-text-check` writes gfm(source) of each entry to a work package in
 # the scratch project and judges what OpenProject rendered (docs/guides/openproject-migration.md).
-# Fields: id, kind (adversarial|benign), source, expected (benign only), note. Entries plane-*: Plane text, also the
+# Fields: id, kind (adversarial|benign), source, expected (benign, and a-1 to a-3), note. Entries plane-*: Plane text, also the
 # corpus of neutral() (HOSTILE).
 entries:
 - id: plane-01
@@ -198,15 +198,18 @@ entries:
 - id: a-1
   kind: adversarial
   source: '![i](https://img.example/p.png) ![j](x.png)'
-  note: 'found implementing rule A: an image keeps its destination (rule A says nothing of images): an <img>'
+  expected: '!\[i](https://img.example/p.png) !\[j](x.png)'
+  note: 'round 5 decision (1): an image is never kept; its [ is escaped, the construct is text'
 - id: a-2
   kind: adversarial
   source: '[a](//other.example/x) #12'
-  note: 'found implementing rule A: a protocol-relative destination passes the relative-path pattern'
+  expected: '\[a](//other.example/x) !#12'
+  note: 'round 5 decision (2): a destination starting with // (or / and a backslash) is escaped as text'
 - id: a-3
   kind: adversarial
   source: 'https://x.example/&#35;12 [b](https://x.example/?q=&#35;12)'
-  note: 'found implementing rule A: a strict URL may hold an entity (& and ; are allowed)'
+  expected: 'https://x.example/&amp;!#35;12 \[b](https://x.example/?q=&amp;!#35;12)'
+  note: 'round 5 decision (3): a URL or destination holding a character reference is escaped as text'
 - id: benign-fence
   kind: benign
   source: |-

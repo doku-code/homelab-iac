@@ -68,9 +68,12 @@ whose subject, name, custom field value or formatted `raw` text did not:
   paragraph is protected); (iii) nothing else. A bare URL becomes an explicit `<url>` autolink only when it is
   strict (http or https; no `*`, `_`, `~`, `,`, `<`, `>`, backtick, quote, backslash or whitespace; trailing
   punctuation left out); any other URL-looking text is escaped. A link (text, destination, optional title) keeps its destination
-  only if it is a strict URL or a relative path or `#anchor` of `[A-Za-z0-9._~/#?=&%-]` (no backtick in the link,
-  no reference definition in the document); text and title are escaped; otherwise the `[` is escaped and the
-  construct is text. The cost is accepted: a visible `!` or `&lt;` in a code span or link the rule does not
+  only if it is a strict URL or a relative path or `#anchor` of `[A-Za-z0-9._~/#?=&%-]` that does not start with
+  `//` or with `/` and a backslash (no backtick in the link, no reference definition in the document); text and
+  title are escaped; otherwise the `[` is escaped and the construct is text. A kept URL or destination holds no
+  character reference: an `&` only as a query separator directly followed by a name of `[A-Za-z0-9_.-]` and `=`.
+  An image is never kept, whatever its destination (a remote image would load for every reader): its `[` is
+  escaped and it stays text. The cost is accepted: a visible `!` or `&lt;` in a code span or link the rule does not
   protect. gfm() is defence in depth for Git text, which is reviewed before it is merged; the offline tests (the
   corpus `tests/fixtures/openproject/text-corpus.yaml`, CommonMark's code span examples, generated combinations)
   show only that gfm() follows rule A. That OpenProject agrees is shown by `make openproject-text-check` (step 1b of
@@ -232,8 +235,8 @@ fields, labels and users are the instance's, shared with the real run; versions 
 
    A `FAIL <id>: …` line names what OpenProject rendered beyond plain Markdown (an element outside p, a, code, pre,
    lists, table parts, em/strong, del, headings, br, hr, blockquote and a task list checkbox; a class; an attribute; a
-   link to a target gfm() did not keep), exit 2. `a-1` to `a-3` probe gaps found while implementing rule A (images,
-   a protocol-relative destination, an entity in a URL): a FAIL there is the lead's decision to tighten rule A. A FAIL
+   link to a target gfm() did not keep), exit 2. `a-1` to `a-3` probe the gaps closed after round 5 (images,
+   a protocol-relative destination, an entity in a URL): they must pass like the others. A FAIL
    naming only `rel`, `target` or a class on a link to a URL the entry spelled may mean OpenProject decorates plain
    links: record what it emits and extend `ATTRIBUTES` in `scripts/openproject_text_check.py` only after reading the
    HTML. Any other FAIL: stop, gfm() and OpenProject disagree; no real plan until rule A is changed.

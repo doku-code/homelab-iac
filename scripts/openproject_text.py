@@ -8,14 +8,16 @@ comes out as `Text` (a str marking that it did): the tests' client refuses a wri
   Markdown stays, but outside code spans, fenced code blocks and link destinations nothing becomes an OpenProject
   link, macro, mention or HTML element.
 
-gfm()'s rule (rule A, TASK-095 round 5): it protects only (i) a fenced block whose opening fence has no
-indentation (closed by a fence of 0 to 3 spaces); (ii) a code span on one line, in a paragraph without `](`, `]:` or
-an unescaped `|`, whose per-paragraph pairing (CommonMark) equals the per-line pairing on every line; (iii) nothing
+gfm()'s rule (rule A, TASK-095 round 5): it protects only (i) a fenced block whose opening fence has no indentation
+(closed by a fence of 0 to 3 spaces); (ii) a code span on one line, in a paragraph without `](`, `]:` or an
+unescaped `|`, whose per-paragraph pairing (CommonMark) equals the per-line pairing on every line; (iii) nothing
 else. A bare URL is rewritten as an explicit `<url>` autolink only when it is a strict URL (http or https, none of
 `*_~,<>` backtick, quote, backslash or whitespace, not ending in punctuation); a link `[text](dest "title")` keeps
-its destination only if that is a strict URL or a relative path or `#anchor` of `[A-Za-z0-9._~/#?=&%-]`, has no
-backtick and the document defines no reference (`]:`); text and title are escaped, and any other construct is
-escaped as text. Everything else is escaped. Cost, accepted: a visible `!` or `&lt;` in some code and odd links.
+its destination only if that is a strict URL or a relative path or `#anchor` of `[A-Za-z0-9._~/#?=&%-]` not starting
+with `//` or with `/` and a backslash, has no backtick and the document defines no reference (`]:`); text and title
+are escaped, and any other construct is escaped as text. A kept URL or destination holds no character reference: an
+`&` only as a query separator followed by `name=` ([A-Za-z0-9_.-]+). An image is never kept: its `[` is escaped and
+it stays text. Everything else is escaped. Cost, accepted: a visible `!` or `&lt;` in some code and odd links.
 
 The forms escaped (docs/reference/external/openproject-18-0-1-api-v3-and-administration.md, from the 18.0.1 user
 guide "Links to OpenProject resources" and "Macros"): `#12`, `##12`, `###12`, `version#3`, `version:"…"`,
@@ -47,6 +49,7 @@ _ASCII_PUNCTUATION = set("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~")
 _STRICT_URL = re.compile(r"https?://[^\s*_~,<>`'\"\\]+")
 _URL_TRAILING = "".join(sorted(_ASCII_PUNCTUATION - set("/")))
 _RELATIVE = re.compile(r"[A-Za-z0-9._~/#?=&%-]+")
+_QUERY_PAIR = re.compile(r"&[A-Za-z0-9_.-]+=")
 _LINK = re.compile(r"\[(?P<text>[^\[\]\n`]*)\]\((?P<dest>[^\s()<>`\"]*)(?P<title>[ \t]+\"[^\"\n`]*\")?\)")
 _AUTOLINK = re.compile(r"<(?P<url>https?://[^\s<>]+)>")
 _AMPERSAND = re.compile(r"&(?!(?:amp|lt|gt|quot);)")
@@ -219,13 +222,19 @@ def _strict_url(candidate: str) -> str | None:
     if not match:
         return None
     url = match.group(0).rstrip(_URL_TRAILING)
-    return url if len(url) > len(url.split("://")[0]) + 3 else None
+    return url if len(url) > len(url.split("://")[0]) + 3 and _no_reference(url) else None
+
+
+def _no_reference(value: str) -> bool:
+    """No character reference: an `&` only as a query separator, directly followed by a name and `=`."""
+    return all(_QUERY_PAIR.match(value, i) for i, char in enumerate(value) if char == "&")
 
 
 def _kept_destination(dest: str) -> bool:
     if dest.startswith(("http://", "https://")):
         return _strict_url(dest) == dest
-    return bool(dest) and bool(_RELATIVE.fullmatch(dest)) and ":" not in dest.split("/")[0]
+    return bool(dest) and bool(_RELATIVE.fullmatch(dest)) and ":" not in dest.split("/")[0] \
+        and not dest.startswith(("//", "/\\")) and _no_reference(dest)
 
 
 def _text(segment: str, references: bool, regions: list | None = None, offset: int = 0) -> str:
@@ -234,6 +243,13 @@ def _text(segment: str, references: bool, regions: list | None = None, offset: i
     out, i, last, n = [], 0, 0, len(segment)
     while i < n:
         char = segment[i]
+        if char == "[" and i and segment[i - 1] == "!":
+            # an image is never kept (a remote image would load for every reader): its `[` escaped, the construct text
+            image = _LINK.match(segment, i)
+            end = image.end() if image else i + 1
+            out += [_inline(segment[last:i]), "\\[", _inline(segment[i + 1:end])]
+            i = last = end
+            continue
         if char == "[" and not references and _backslashes_before(segment, i) % 2 == 0:
             link = _LINK.match(segment, i)
             if link and _backslashes_before(segment, link.start("dest") - 2) % 2 == 0 \
