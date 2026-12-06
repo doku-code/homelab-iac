@@ -72,8 +72,8 @@ def neutral(text) -> Text:
 
 def quoted(text) -> Text:
     """Untrusted text as a Markdown block quote, line by line, each line neutral."""
-    return _mark("\n".join(f"> {neutral(line)}" if line.strip() else ">" for line in str(text or "").split("\n")),
-                 "neutral")
+    lines = str(text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")   # a lone CR ends a line too
+    return _mark("\n".join(f"> {neutral(line)}" if line.strip() else ">" for line in lines), "neutral")
 
 
 def _md_forms(segment: str) -> str:

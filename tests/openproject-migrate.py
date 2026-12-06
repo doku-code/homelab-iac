@@ -804,6 +804,13 @@ GFM_CORPUS = [
 ]
 
 
+def test_quoted_line_ends():
+    """Round 3 item 6: a lone CR (and CRLF) ends a quoted line, so no line escapes the block quote."""
+    out = mig.opt.quoted("one\rtwo #3\r\nthree")
+    assert out == "> one\n> two \\!\\#3\n> three", repr(out)
+    assert all(line.startswith(">") for line in out.split("\n"))
+
+
 def test_gfm_fence_opener():
     """Round 3 item 1: a backtick line whose info string holds a backtick opens no fence (CommonMark), so the next
     line is escaped; a real fence, and an unclosed one (rendered as code to the end), stay as written."""
@@ -1219,7 +1226,7 @@ def main():
     tests = (test_renderer_on_real_records, test_publication_filter, test_plan_is_a_dry_run, test_apply_idempotent_and_verify,
              test_resume_from_checkpoint, test_duplicates_conflicts_and_refusals, test_decisions, test_verify_depth, test_escaping,
              test_quiet_writes_and_forged_keys, test_rerun_after_closing, test_fake_is_strict, test_plane_facts,
-             test_text_into_openproject, test_gfm_fence_opener, test_gfm_bypasses, test_attachment_names, test_relation_graph, test_personal_data,
+             test_text_into_openproject, test_gfm_fence_opener, test_gfm_bypasses, test_quoted_line_ends, test_attachment_names, test_relation_graph, test_personal_data,
              test_plane_sync_precondition, test_description_recomputed,
              test_bound_manifest, test_uncertain_posts,
              test_scratch_and_history, test_wiring)
