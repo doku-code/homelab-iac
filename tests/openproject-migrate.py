@@ -812,6 +812,23 @@ def test_gfm_fence_opener():
     assert opt.gfm("```\n#12 <b>") == "```\n#12 <b>", "unclosed: code to the end"
 
 
+def test_gfm_bypasses():
+    """Round 3 item 2: a `](…)` without link text protects nothing; an escaped backtick opens no code span; an
+    entity cannot spell a link form."""
+    opt = mig.opt
+    # (a) the title of something that is not a link is escaped; a real link's text is escaped, its destination kept
+    assert opt.gfm('a](b "#12 <macro class=toc></macro>")') == 'a](b "!#12 &lt;macro class=toc>&lt;/macro>")'
+    assert opt.gfm('[see #3](https://x.example/#4 "t")') == '[see !#3](https://x.example/#4 "t")'
+    # (b) an escaped backtick is a character; an escaped backslash before a backtick still opens a span
+    assert opt.gfm("\\`#12 <x> `") == "\\`!#12 &lt;x> `"
+    assert opt.gfm("\\\\`#6 <x>`") == "\\\\`#6 <x>`"
+    # (c) numeric and named entities render as their literal text
+    out = opt.gfm("&#35;12 user&#35;4 &num;5 &#x23;6 a & b")
+    assert "&#" not in out and "&num;" not in out and out.count("&amp;") == 5, out
+    assert "&amp;!#35;12" in out and "user&amp;!#35;4" in out, out
+    assert opt.gfm("&amp; &lt; &gt; &quot;") == "&amp; &lt; &gt; &quot;", "what neutral() writes is kept"
+
+
 def test_text_into_openproject():
     """Every text the tools send passes plain(), neutral() or gfm() (the guarded client refuses anything else, in
     every test); Git's descriptions keep their Markdown but no link form, mention, macro or tag outside code; the
@@ -1140,7 +1157,7 @@ def main():
     tests = (test_renderer_on_real_records, test_publication_filter, test_plan_is_a_dry_run, test_apply_idempotent_and_verify,
              test_resume_from_checkpoint, test_duplicates_conflicts_and_refusals, test_decisions, test_verify_depth, test_escaping,
              test_quiet_writes_and_forged_keys, test_rerun_after_closing, test_fake_is_strict, test_plane_facts,
-             test_text_into_openproject, test_gfm_fence_opener, test_relation_graph, test_personal_data,
+             test_text_into_openproject, test_gfm_fence_opener, test_gfm_bypasses, test_relation_graph, test_personal_data,
              test_plane_sync_precondition, test_description_recomputed,
              test_bound_manifest, test_uncertain_posts,
              test_scratch_and_history, test_wiring)

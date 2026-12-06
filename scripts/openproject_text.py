@@ -13,7 +13,7 @@ guide "Links to OpenProject resources" and "Macros"): `#12`, `##12`, `###12`, `v
 `project#`, `project:"…"`, `attachment:…`, `meeting#`, `document#`, `user#4`, `user:"…"`, `message#`, `r43`,
 `commit:…`, `source:"…"`, the `workPackageValue:`/`workPackageLabel:`/`projectValue:`/`projectLabel:` macros: the
 documented `!` prefix ("`!#12` will prevent linking"). `{{…}}`, double-bracket wiki links and `@name`: a WORD
-JOINER (U+2060, invisible) between the characters (no escape is documented). HTML: `<` as `&lt;` (and in `neutral`
+JOINER (U+2060, invisible) between the characters (no escape is documented). HTML: `<` as `&lt;`, `&` as `&amp;` but in `&amp;`, `&lt;`, `&gt;`, `&quot;` (and in `neutral`
 every Markdown punctuation character escaped too). Not verified against a live instance: that the link matcher
 honours `!` after these escapes, skips code spans, and that a bare URL is autolinked unchanged.
 """
@@ -33,8 +33,12 @@ _MD_FORM = re.compile(r"(?:\\?#){1,3}\d|(?:" + _PREFIXES + r")\\?(?:#|:)|r\d+\b"
 _JOINED = re.compile(r"(\{\{|\}\}|\[\[|\]\]|@(?=\w))")
 _PUNCTUATION = re.compile(r"([\\`*_{}\[\]()#+\-.!|~:\"'=^$%/?,])")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]+")
-# what gfm() leaves as it is: code spans, link destinations (with an optional title), autolinks, bare URLs
-_PROTECTED = re.compile(r"(`+)[^`]*?\1(?!`)|\]\([^)\s]*(?:\s+\"[^\"]*\")?\)|<https?://[^>\s]+>|https?://[^\s<>()\[\]]+")
+# what gfm() leaves as it is: code spans (not from an escaped backtick: an odd number of backslashes before it),
+# the destination (with an optional title) of a link whose text `[…]` precedes it (the text itself is escaped),
+# autolinks, bare URLs
+_PROTECTED = re.compile(r"(?<![\\`])(?:\\\\)*(`+)[^`]*?\1(?!`)|(?P<text>\[[^\[\]\n]*)(?P<dest>\]\([^)\s]*(?:\s+\"[^\"]*\")?\))"
+                        r"|<https?://[^>\s]+>|https?://[^\s<>()\[\]]+")
+_AMPERSAND = re.compile(r"&(?!(?:amp|lt|gt|quot);)")
 _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 
 
@@ -86,13 +90,18 @@ def _md_forms(segment: str) -> str:
 
 
 def _inline(segment: str) -> str:
-    return _md_forms(_joined(segment)).replace("<", "&lt;")
+    # `&` first: an entity (`&#35;12` renders as #12, `user&#35;4` as user#4) becomes its literal text; the four
+    # that can only render `&`, `<`, `>` and `"` (what neutral() writes) are kept, so gfm(neutral(x)) == neutral(x)
+    return _md_forms(_joined(_AMPERSAND.sub("&amp;", segment))).replace("<", "&lt;")
 
 
 def _line(line: str) -> str:
     out, last = [], 0
     for match in _PROTECTED.finditer(line):
-        out += [_inline(line[last:match.start()]), match.group(0)]
+        if match.group("dest"):   # the link text is text: escaped; only the destination is kept
+            out += [_inline(line[last:match.start("dest")]), match.group("dest")]
+        else:
+            out += [_inline(line[last:match.start()]), match.group(0)]
         last = match.end()
     return "".join(out + [_inline(line[last:])])
 

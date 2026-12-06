@@ -58,8 +58,11 @@ whose subject, name, custom field value or formatted `raw` text did not:
 - `gfm()`: Markdown of ours (the task descriptions, the footer, the notes we compose, project and version
   descriptions): the Markdown stays, but outside code spans, fenced code blocks, link destinations and bare URLs
   every OpenProject link form gets the documented `!` prefix (`PR #1` in TASK-050 becomes `PR !#1`, which renders
-  `PR #1` without linking work package #1), the forms with no documented escape get a WORD JOINER, and `<` becomes
-  `&lt;` (no `<mention>`, `<macro>` or other tag).
+  `PR #1` without linking work package #1), the forms with no documented escape get a WORD JOINER, `<` becomes
+  `&lt;` (no `<mention>`, `<macro>` or other tag) and `&` becomes `&amp;` (no entity spells a link form:
+  `&#35;12`), except in `&amp;`, `&lt;`, `&gt;` and `&quot;`. Only a link destination preceded by its `[text]` is
+  protected, and only a code span opened by an unescaped backtick; a backtick line whose info string holds a backtick
+  opens no fence (CommonMark).
 - `neutral()`: untrusted text from Plane (comment text, author names, event keys, refs, titles, labels, the values
   kept by a decision, the footer's Plane ref and times) and the decision's reason and author, quoted line by line:
 
