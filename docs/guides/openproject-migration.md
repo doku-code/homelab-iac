@@ -163,7 +163,8 @@ with `choose`, `reason`, `date` and `by`. The plan writes the undecided lines, r
 People and Plane-only titles stay out of committed files: the manifest, its Git copy and the decisions template hold
 an assignee as `person:<hash of the Plane user id>`, a Plane-only item as its ref and `title sha256:<hash>`, a
 title edited in Plane as `title sha256:<hash>` and a label of a person's as `label sha256:<hash>`; the plan prints
-the names, titles and labels to the terminal only (the note written to OpenProject keeps the Plane value). A decision entry copies the hashed values.
+the names, titles and labels to the terminal only (the note written to OpenProject keeps the Plane value). A withheld
+record's Git title (private, untracked or credential-flagged) is hashed in its title line too, on the terminal as well. A decision entry copies the hashed values.
 
 Plane never wins by a decision: to keep Plane's value, correct the task record in Git and plan again. A value that
 changed after the decision voids it: the line blocks again and the entry is reported `UNUSED`. The file also holds

@@ -1243,6 +1243,29 @@ def test_description_recomputed():
     assert found and "not written by the sync" in found["text"]
 
 
+def test_withheld_title():
+    """Round 4 item 6: a withheld record's Git title (private or credential-flagged) reaches the title-conflict line
+    only as a hash, in git and in text."""
+    records = copy.deepcopy(RECORDS)
+    record = next(r for r in records if r["program"])
+    record["withheld"] = "it looks like it holds a credential (scripts/wiki-export.py SENSITIVE)"
+    record["title"] = "Rotate the deploy key of jane.person@example.org"
+    data = json.loads(plane_export().read_text())
+    next(i for i in data["items"] if i["external_id"] == record["id"])["title"] = "Renamed in Plane"
+    lines = mig.cross_check(records, data, oc.load(), lambda html, task: {"description_verified": True})[1]
+    title = next(x for x in lines if x["subject"] == record["id"] and x["field"] == "title")
+    assert title["git"] == mig.hidden_title(record["title"]) and title["plane"] == mig.hidden_title("Renamed in Plane")
+    committed = json.dumps({k: v for k, v in title.items() if not k.startswith("_")})
+    assert "deploy key" not in committed and "jane.person" not in committed and "Rotate" not in committed, committed
+    assert "deploy key" not in title["_display"], "nor on the terminal"
+    other = next(r for r in copy.deepcopy(RECORDS) if r["program"] and r["id"] != record["id"])
+    data2 = json.loads(plane_export().read_text())
+    next(i for i in data2["items"] if i["external_id"] == other["id"])["title"] = "Renamed in Plane"
+    line2 = next(x for x in mig.cross_check([other], data2, oc.load(), lambda h, t: {"description_verified": True})[1]
+                 if x["field"] == "title")
+    assert line2["git"] == other["title"], "a published record's Git title is public and stays readable"
+
+
 def test_bound_manifest():
     """The export is mandatory; the manifest binds commit, export, decisions and attachments; apply and verify refuse
     when anything changed since the plan; the committed copy holds no description or withheld title."""
@@ -1396,7 +1419,7 @@ def main():
              test_resume_from_checkpoint, test_duplicates_conflicts_and_refusals, test_decisions, test_verify_depth, test_escaping,
              test_quiet_writes_and_forged_keys, test_rerun_after_closing, test_fake_is_strict, test_plane_facts,
              test_text_into_openproject, test_gfm_fence_opener, test_gfm_bypasses, test_gfm_rule, test_quoted_line_ends, test_attachment_names, test_relation_graph, test_personal_data,
-             test_plane_sync_precondition, test_description_recomputed,
+             test_plane_sync_precondition, test_description_recomputed, test_withheld_title,
              test_bound_manifest, test_uncertain_posts,
              test_scratch_and_history, test_wiring)
     for test in tests:

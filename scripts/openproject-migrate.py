@@ -566,7 +566,9 @@ def cross_check(records: list[dict], export: dict | None, config: dict, check=No
                               if shown is not None else None))
         if str(item.get("title") or "").strip() != record["title"].strip():
             plane_title = str(item.get("title") or "")
-            conflict("title", hidden_title(plane_title), record["title"], raw=plane_title, shown=plane_title)
+            # a withheld record's Git title stays out of committed files (and off the terminal) as well
+            git_title = hidden_title(record["title"]) if record["withheld"] else record["title"]
+            conflict("title", hidden_title(plane_title), git_title, raw=plane_title, shown=plane_title)
         allowed = PLANE_STATES.get(str(item.get("state")))
         if allowed is None or record["status"] not in allowed:
             conflict("state", str(item.get("state")), record["status"])
