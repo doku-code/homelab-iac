@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-11-27
-updated: 2026-12-04
+updated: 2026-12-06
 tags: [guide]
 related: [TASK-065]
 ---
@@ -15,7 +15,7 @@ related: [TASK-065]
 
 The NAS (TrueNAS 25.10, `192.168.0.13`) is not built from this repository, but since 2026-11-27 it is watched and
 its apps are described here ([TASK-037](../../tasks/TASK-037-truenas-under-management-metrics-in-grafana-apps-as-code-hou.md)).
-The apps stay on the NAS. Since 2026-12-04 the datasets, zvols, quotas and NFS shares that the program needs are
+The apps stay on the NAS; their datasets are on `fast-pool` since 2026-12-06 (*Pools* below). Since 2026-12-04 the datasets, zvols, quotas and NFS shares that the program needs are
 described here too ([TASK-065](../../tasks/TASK-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas.md));
 pools, permissions and every dataset or share not in that file are still not managed from here.
 
@@ -99,28 +99,50 @@ scripts/secrets.py run /truenas -- make truenas-storage-apply TRUENAS_STORAGE_AP
   parent exists nowhere. Any refusal stops the whole apply before the first change.
 - Growing a zvol or a quota, or raising a reservation, is an edit of the file and an apply.
 
-### Layout (operator, 2026-12-04)
+### Pools (2026-12-06)
+
+| Pool | Disk | Holds | Resilience |
+|---|---|---|---|
+| `tank` | 2 x 8 TB, mirror | Forgejo's repositories, Nextcloud's files, Plex's media | a mirror |
+| `fast-pool` | one NVMe disk, 1 TB (pve-core's former boot disk), single-disk stripe, 928 GiB | Garage, the PBS system disk, the apps' datasets (`fast-pool/apps/{forgejo,plex,nextcloud,qbit-vpn}`, Forgejo's and Nextcloud's bundled PostgreSQL included), Docker's apps volumes (`fast-pool/ix-apps`, Garage's configuration and metadata snapshots among them), the system dataset | **none**: one disk; a snapshot on it is on the same disk and is not a backup; nothing on it is backed up today |
+| `fastpool` | USB SSD, 1 TB | `fastpool/downloads` (SMB share, qBittorrent; NFS to the media stack) until that disk dies (operator) | none |
+| `backup-pool` | USB disk, 1 TB | PBS's datastore, the installation media | none (below) |
+| `apps-pool` | SATA SSD, 180 GB | emptied on 2026-12-06; the sources of the move are kept until the operator's go | — |
+| `boot-pool` | eUSB module | TrueNAS itself | none |
+
+**Planned, not done** (needs the operator's go): `apps-pool` is retired and its SSD joins `boot-pool` as a mirror of
+the eUSB module; the eUSB module is detached once TrueNAS has booted from the SSD alone. `storage.yaml` does not name
+`apps-pool`, so its plan stays clean before and after. `boot-pool` is, as far as the API documentation goes, not
+in `pool.query`'s answer, so not in the exporter's pool metrics (to verify live): a degraded boot mirror would show only
+through TrueNAS's own alert list (`TrueNASNewCriticalAlert`).
+
+### Layout (operator, 2026-12-04; moved 2026-12-06)
 
 | Object | Kind | Size | Notes |
 |---|---|---|---|
 | `backup-pool/pbs-datastore` | zvol, reserved | 500 GiB | volblocksize 64K (PBS writes chunk files of up to 4 MiB into its own filesystem) |
 | `backup-pool/media` | dataset | quota 100 GiB | recordsize 1M; NFS to the five Proxmox hosts .10, .11, .12, .14, .16, root kept as root; the Proxmox storage `media` ([installation media guide](proxmox-installation-media.md)) |
-| `backup-pool/garage/data` | dataset | quota 120 GiB | recordsize 1M (Garage's 1 MiB blocks) |
-| `backup-pool/garage/meta` | dataset | quota 10 GiB | recordsize 16K (metadata database) |
-| `apps-pool/vms/pbs-os` | zvol, reserved | 32 GiB | PBS system disk on the SSD pool |
+| `fast-pool/garage/data` | dataset | quota 120 GiB | recordsize 1M (Garage's 1 MiB blocks); on `backup-pool` until 2026-12-06 |
+| `fast-pool/garage/meta` | dataset | quota 10 GiB | recordsize 16K (metadata database); on `backup-pool` until 2026-12-06 |
+| `fast-pool/vms/pbs-os` | zvol, reserved | 32 GiB | PBS system disk; on `apps-pool` until 2026-12-06 |
 
-backup-pool (899 GiB usable) has 730 GiB reserved or capped and about 170 GiB (19 %) free. `apps-pool/pbs_os`, an
-empty leftover, is not in the file and stays as it is until someone decides to remove it by hand.
+backup-pool (899 GiB usable) has 600 GiB reserved or capped, about 300 GiB (33 %) free once the kept copy
+`backup-pool/garage` is removed. fast-pool (928 GiB) has 162 GiB capped or reserved by the file; the apps' datasets have
+no quota. The moves of 2026-12-06 were a snapshot and a one-time local replication with the properties kept, then
+`app.update` of the host paths; the sources (`backup-pool/garage*`, everything on `apps-pool`) are not in the file and
+stay as they are until the operator approves their removal (by hand: the tool never deletes).
 
 ### Failure domain: one USB disk
 
 backup-pool is a single 1 TB USB disk (Seagate Backup Plus Slim), confirmed by the operator as a **temporary**
-location until a real backup disk is added. It is explicitly not resilient:
+location until a real backup disk is added. It is explicitly not resilient, and it already failed once: SUSPENDED
+after an I/O fault on 2026-12-06 16:07Z, cleared by the operator (`zpool clear`), scrub clean. The operator: it may
+fail again; backups are not a priority until real disks arrive.
 
-- one disk, no mirror: a failed disk, cable or USB controller loses the whole pool, with the PBS datastore, the
-  installation media and Garage's objects at once;
-- PBS and Garage share it, so an object kept in Garage and a backup kept in PBS are not two copies of each other,
-  and neither is a copy of what TrueNAS itself holds on that disk;
+- one disk, no mirror: a failed disk, cable or USB controller loses the whole pool, with the PBS datastore and the
+  installation media at once;
+- Garage left it for `fast-pool` on 2026-12-06: a Garage object and a PBS backup are on different disks now, but
+  neither disk is redundant and nothing copies one to the other;
 - ZFS detects corruption on it (checksums, scrubs) but cannot repair data with a single copy.
 
 What lives here is a first copy of data that lives elsewhere (Proxmox guests, application data), never the only one.
@@ -130,9 +152,9 @@ What lives here is a first copy of data that lives elsewhere (Proxmox guests, ap
 Add the disk (or a mirror) as a new pool on TrueNAS, then either:
 
 1. **Replicate the datasets** (preferred, keeps the USB disk as a second copy): a TrueNAS replication task
-   (`zfs send | zfs receive`) of `backup-pool/pbs-datastore`, `backup-pool/media` and `backup-pool/garage`
-   recursively to the new pool; stop PBS and Garage for the final incremental, point them at the new pool, add the
-   new datasets to `storage.yaml`, and keep or retire the USB copy; or
+   (`zfs send | zfs receive`) of `backup-pool/pbs-datastore` and `backup-pool/media` recursively to the new pool
+   (the way Garage moved to `fast-pool` on 2026-12-06); stop PBS for the final incremental, point it at the new pool,
+   add the new datasets to `storage.yaml`, and keep or retire the USB copy; or
 2. **Move the pool**: attach the new disk to the existing vdev as a mirror (`zpool attach`), let it resilver, then
    detach the USB disk. The pool keeps its name, so nothing else changes; it needs a disk at least as large.
 

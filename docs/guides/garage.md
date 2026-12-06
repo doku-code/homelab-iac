@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-04
-updated: 2026-12-05
+updated: 2026-12-06
 tags: [guide, garage, s3, truenas, data-services]
 topics: [garage, s3, object-storage, truenas, buckets, backup]
 source_paths: [services/truenas/apps/garage.yaml, services/truenas/schemas/garage-1.3.0.json, scripts/truenas-apps.py, services/garage/buckets.yaml, scripts/garage-buckets.py, scripts/garage-selftest.py, tests/garage.py, tests/truenas.py, ansible/vars/edge.yml, services/observability/alerts.yml, services/observability/infrastructure.alloy]
@@ -26,9 +26,10 @@ API reference: [REF-garage-v2-admin-api](../reference/external/garage-v2-admin-a
 | Part | Where | Notes |
 |---|---|---|
 | Garage, one node, replication factor 1 | TrueNAS app `garage`, 2 CPUs, 2 GiB | one copy of every object: **not resilient** |
-| Data | `/mnt/backup-pool/garage/data` (dataset quota 120 GiB, TASK-065) | the USB disk of `backup-pool` |
-| Metadata (LMDB) | `/mnt/backup-pool/garage/meta` (quota 10 GiB) | fsync on; a snapshot every 6 hours |
-| Metadata snapshots | the app's volume `metadata_snapshots` on the apps pool (SSD) | another disk than the metadata; Garage keeps the last two |
+| Disk (since 2026-12-06) | pool `fast-pool`: one NVMe disk (1 TB, pve-core's former boot disk), a single-disk stripe | **one disk, not redundant; nothing on it is backed up today**. Moved from `backup-pool` (USB) on 2026-12-06; the old datasets `backup-pool/garage*` are kept until the operator's go |
+| Data | `/mnt/fast-pool/garage/data` (dataset quota 120 GiB, TASK-065) | on `fast-pool` |
+| Metadata (LMDB) | `/mnt/fast-pool/garage/meta` (quota 10 GiB) | fsync on; a snapshot every 6 hours |
+| Metadata snapshots | the app's volume `metadata_snapshots` in TrueNAS's apps dataset `fast-pool/ix-apps` | **the same disk as the metadata** since 2026-12-06 (they were on another disk before): they cover a corrupt database, not a lost disk; Garage keeps the last two |
 | Configuration file | the app's volume `config` | rewritten from the form at every start |
 | S3 API | port 30188 on 192.168.0.13 only, `https://s3.doku-lab.net` through the edge pair (LAN only) | path style, region `garage` |
 | Admin API | `http://192.168.0.13:30190`, bound to that address only, **not routed** | `/health`, `/metrics` (token), `scripts/garage-buckets.py` |
@@ -78,7 +79,7 @@ In order; each step says what it prints. Steps 1 to 3 assume TASK-065 created th
    scripts/secrets.py run /truenas -- make truenas-storage-plan
    ```
 
-   prints, for each of `backup-pool/garage/data` and `backup-pool/garage/meta`, `1 to change` and
+   prints, for each of `fast-pool/garage/data` and `fast-pool/garage/meta`, `1 to change` and
    `  owner: 0:0 0755 -> 568:568 0750`, nothing else to change. A `REFUSED … holds files already` line means the
    dataset is not empty: stop. Then
 
@@ -86,7 +87,7 @@ In order; each step says what it prints. Steps 1 to 3 assume TASK-065 created th
    scripts/secrets.py run /truenas -- make truenas-storage-apply TRUENAS_STORAGE_APPROVED=yes
    ```
 
-   prints `/mnt/backup-pool/garage/data: owner set to 568:568 0750` (and `meta`), then a plan with no change.
+   prints `/mnt/fast-pool/garage/data: owner set to 568:568 0750` (and `meta`), then a plan with no change.
 
 1. **Secrets** (once): the RPC secret, the admin token and the metrics token into `/garage`; nothing is printed but
    the store's confirmation, never a value.
@@ -112,7 +113,7 @@ In order; each step says what it prints. Steps 1 to 3 assume TASK-065 created th
    nextcloud: runs on TrueNAS without a file here (left alone)
    ```
 
-   A line `  host path /mnt/backup-pool/garage/…: …` under `garage` means a dataset is missing (TASK-065) or not
+   A line `  host path /mnt/fast-pool/garage/…: …` under `garage` means a dataset is missing (TASK-065) or not
    owned by 568:568 (step 0): stop.
 
 3. **Install** (approval and the app's name):
@@ -215,12 +216,12 @@ in `/garage` and never in a workload, used only to put such settings; read-only 
 Every S3 consumer or bundled object store the repository defines or documents, 2026-12-05 (search of `services/`,
 `ansible/`, `terraform/`, `windmill/`, `docs/` for MinIO, S3, buckets and object-storage settings). Support of an
 external endpoint is "verified" only where the reference named was read for the installed version; everything else is
-marked unverified and must be checked before a move. Garage is one node on one USB disk: **not highly available and
+marked unverified and must be checked before a move. Garage is one node on one disk (`fast-pool`, NVMe, since 2026-12-06): **not highly available and
 not a backup** (neither a second copy nor 3-2-1); a consumer that moves here needs its own copy elsewhere.
 
 | Consumer | What it stores, where today | External S3, path style, custom region | Outcome |
 |---|---|---|---|
-| Plane (chart plane-ce 1.9.2, Plane v1.5.1) | attachments, uploads, exports: the chart's bundled MinIO (Silo), 10 GiB on `nvme-shared` (storage-01) | **yes**: `USE_MINIO=0`, `AWS_S3_ENDPOINT_URL`, `AWS_REGION`; boto3 sends path style to a custom endpoint; the browser reaches the endpoint by presigned URL (verified: [reference](../reference/external/plane-1-5-1-external-s3-and-garage-s3-api.md)) | **migrate now** (TASK-071): bucket `plane-uploads`, keys `plane-uploads` (read, write), `plane-uploads-read`, `plane-uploads-admin` (owner, CORS only), reversible switch, [Plane guide](plane.md#object-storage). Plane's live attachments then sit on `backup-pool`, the USB disk that is also the backup destination and is shared with PBS (ADR-023 allows it; not a PVC, so ADR-012 holds); the bundled MinIO stays as the hourly-mirrored second copy, and its exception stays, until TASK-070's backups exist and it is retired |
+| Plane (chart plane-ce 1.9.2, Plane v1.5.1) | attachments, uploads, exports: the chart's bundled MinIO (Silo), 10 GiB on `nvme-shared` (storage-01) | **yes**: `USE_MINIO=0`, `AWS_S3_ENDPOINT_URL`, `AWS_REGION`; boto3 sends path style to a custom endpoint; the browser reaches the endpoint by presigned URL (verified: [reference](../reference/external/plane-1-5-1-external-s3-and-garage-s3-api.md)) | **migrate now** (TASK-071): bucket `plane-uploads`, keys `plane-uploads` (read, write), `plane-uploads-read`, `plane-uploads-admin` (owner, CORS only), reversible switch, [Plane guide](plane.md#object-storage). Plane's live attachments then sit on `fast-pool`, one NVMe disk without redundancy or backup (on `backup-pool`, the USB disk shared with PBS, until 2026-12-06; ADR-023 allows it; not a PVC, so ADR-012 holds); the bundled MinIO stays as the hourly-mirrored second copy, and its exception stays, until TASK-070's backups exist and it is retired |
 | Backups of PostgreSQL and the applications (TASK-070) | nothing scheduled yet | the dump tools write files; an S3 client puts them | **migrate later**, TASK-070: a bucket and key per backup producer, plus a copy that does not live on this disk |
 | Proxmox Backup Server (TASK-066) | its datastore, a zvol on `backup-pool` | not used | **never through Garage**: PBS recovery must not depend on Garage (operator's rule); no S3 datastore |
 | Windmill (chart 4.0.324, in k3s) | jobs, logs and results in `doku-pg` | its object-storage settings: unverified | nothing to move: the chart's `minio.enabled: false` (`services/windmill/values.yaml`), no bundled store |
@@ -242,8 +243,9 @@ whose entry stays (TASK-071) until the bundled MinIO is retired.
 ## Backup and recovery
 
 - **What holds state**: the metadata database (buckets, keys, object index) and the data blocks. The data is a
-  single copy on the USB disk; its backup is TASK-070's (copy the buckets that matter to another pool).
-- **Metadata snapshots**: every 6 hours into the `metadata_snapshots` volume (Garage keeps two). An extra one on
+  single copy on `fast-pool`'s one disk, backed up by nothing today; its backup is TASK-070's (copy the buckets that matter to another pool).
+- **Metadata snapshots**: every 6 hours into the `metadata_snapshots` volume (Garage keeps two), on the same disk
+  as the metadata: a snapshot there is not a backup. An extra one on
   demand, before an upgrade or a repair:
 
   ```sh
@@ -251,12 +253,12 @@ whose entry stays (TASK-071) until the bundled MinIO is retired.
   ```
 
   (under `scripts/secrets.py run /garage -- sh -c '…'`; prints a JSON object whose `error` map is empty).
-  ZFS snapshots of `backup-pool/garage/meta` are a second layer; LMDB may be mid-write in one, so prefer Garage's.
-- **Corrupted metadata** (after a power cut): stop the app; in `/mnt/backup-pool/garage/meta` move `db.lmdb` to
+  ZFS snapshots of `fast-pool/garage/meta` are a second layer (same disk again); LMDB may be mid-write in one, so prefer Garage's.
+- **Corrupted metadata** (after a power cut): stop the app; in `/mnt/fast-pool/garage/meta` move `db.lmdb` to
   `db.lmdb.bak`; copy the newest snapshot directory from the snapshots volume to `db.lmdb`; start the app; in its
   shell `garage repair -a --yes tables`. Objects written after the snapshot are lost (one node: nothing to
   resync from). Then `make garage-selftest`.
-- **Lost USB disk**: the data is gone. Recreate the datasets (TASK-065), reinstall (steps 2 to 7), restore from
+- **Lost `fast-pool` disk**: the data, the metadata and its snapshots are gone together. Recreate the datasets (TASK-065), reinstall (steps 2 to 7), restore from
   TASK-070's copies; consumers keep their names but get new keys (`garage-buckets-apply` writes them).
 - **Upgrade**: TrueNAS shows a newer catalog version; read Garage's release notes and the admin API changes, take a
   snapshot, put the version in `garage.yaml`, `truenas-plan`, `truenas-apply`, self-test. No Renovate rule covers
@@ -269,7 +271,8 @@ whose entry stays (TASK-071) until the bundled MinIO is retired.
 - Scrape job `garage` (admin port, bearer `GARAGE_METRICS_TOKEN` from `/etc/alloy-garage/metrics-token`); alerts in group `garage` of
   `services/observability/alerts.yml`: `GarageDown` (critical), `GarageUnhealthy`, `GarageAlmostFull` (under 15 %
   free on the data or metadata dataset), `GarageBlockErrors`. They go through the existing Alertmanager route.
-- `TrueNASAppDown` (app `garage`) and `TrueNASPoolAlmostFull` (`backup-pool`) from the NAS's own exporter.
+- `TrueNASAppDown` (app `garage`), `TrueNASPoolUnhealthy` and `TrueNASPoolFilling` / `TrueNASPoolNearlyFull`
+  (`fast-pool`) from the NAS's own exporter.
 
 ## Verification
 

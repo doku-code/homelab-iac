@@ -50,12 +50,12 @@ exceptions:
     task: TASK-075
   - service: forgejo
     component: postgresql
-    reason: the TrueNAS catalog app's bundled PostgreSQL (apps-pool/apps/forgejo/postgres); against ADR-012 (no live PostgreSQL on TrueNAS) until Forgejo's database moves
+    reason: the TrueNAS catalog app's bundled PostgreSQL (fast-pool/apps/forgejo/postgres since 2026-12-06, one disk, not backed up); against ADR-012 (no live PostgreSQL on TrueNAS) until Forgejo's database moves
     task: TASK-073
     unmanaged: the Forgejo TrueNAS app is not described in services/truenas/apps yet
   - service: nextcloud
     component: postgresql
-    reason: the TrueNAS catalog app's bundled PostgreSQL (apps-pool/apps/nextcloud/postgres_data); against ADR-012 until it moves
+    reason: the TrueNAS catalog app's bundled PostgreSQL (fast-pool/apps/nextcloud/postgres_data since 2026-12-06, one disk, not backed up); against ADR-012 until it moves
     task: TASK-074
     unmanaged: the Nextcloud TrueNAS app is not described in services/truenas/apps yet (TASK-037)
   - service: nextcloud

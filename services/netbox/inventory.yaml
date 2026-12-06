@@ -285,7 +285,7 @@ devices:
     role: nas
     platform: truenas-25-10
     cluster: truenas
-    description: "TrueNAS: Forgejo, Nextcloud, Plex, qBittorrent; pools tank (2 x 8 TB mirror), fastpool (1 TB), apps-pool (180 GB). Not built from this repository"
+    description: "TrueNAS: Forgejo, Nextcloud, Plex, qBittorrent, Garage, the PBS VM; pools tank (2 x 8 TB mirror), fast-pool (1 TB NVMe, pve-core's former boot disk, one disk: the apps since 2026-12-06), fastpool (1 TB USB SSD: downloads), backup-pool (1 TB USB disk: PBS datastore, installation media), apps-pool (180 GB SATA SSD, emptied 2026-12-06; planned boot mirror), boot-pool (eUSB module). Not built from this repository"
     ports:
       - {name: bond0, type: lag, members: [enp1s0], address: 192.168.0.13/24, primary: true,
          description: "Aggregate of the 10 Gb port alone since 2026-11-27 (the mainboard port left it); holds the address"}
