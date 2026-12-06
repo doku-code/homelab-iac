@@ -60,9 +60,13 @@ whose subject, name, custom field value or formatted `raw` text did not:
   every OpenProject link form gets the documented `!` prefix (`PR #1` in TASK-050 becomes `PR !#1`, which renders
   `PR #1` without linking work package #1), the forms with no documented escape get a WORD JOINER, `<` becomes
   `&lt;` (no `<mention>`, `<macro>` or other tag) and `&` becomes `&amp;` (no entity spells a link form:
-  `&#35;12`), except in `&amp;`, `&lt;`, `&gt;` and `&quot;`. Only a link destination preceded by its `[text]` is
-  protected, and only a code span opened by an unescaped backtick; a backtick line whose info string holds a backtick
-  opens no fence (CommonMark).
+  `&#35;12`), except in `&amp;`, `&lt;`, `&gt;` and `&quot;`. What stays as written follows one rule,
+  and when in doubt text is not protected: fenced blocks (a backtick line whose info string holds a backtick opens
+  none) and code spans found per paragraph by CommonMark's rule (a span that would cross into a line that may start
+  another block ends protection for the rest of the paragraph); a complete link's destination after an unescaped
+  `[text]`, without whitespace, `<`, `"`, a backtick or a parenthesis (a title is text and is escaped); autolinks and
+  bare URLs without a backtick. The tests check the code-span functions against CommonMark's examples 328 to 349
+  (344 and 346 aside, with the reason) and 5,329 generated combinations around `#12 <macro …>`.
 - `neutral()`: untrusted text from Plane (comment text, author names, event keys, refs, titles, labels, the values
   kept by a decision, the footer's Plane ref and times) and the decision's reason and author, quoted line by line:
 

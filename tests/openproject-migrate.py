@@ -942,6 +942,86 @@ def test_attachment_names():
     assert [a["fileName"] for a in w.fake.attachments.values()] == ["evidence.txt"]
 
 
+# CommonMark 0.31.2, "Code spans", examples 328 to 349 as I reproduce them from the rule: the input and the code
+# spans it holds (backtick strings included). 344 and 346 are left out on purpose: there an HTML tag or an autolink
+# takes precedence over the backticks inside it, which code_spans() does not model; gfm() writes every `<` outside
+# code as `&lt;` and protects no autolink holding a backtick, so its output never has such a context (asserted below).
+COMMONMARK_CODE_SPANS = [
+    (328, "`foo`", ["`foo`"]),
+    (329, "`` foo ` bar ``", ["`` foo ` bar ``"]),
+    (330, "` `` `", ["` `` `"]),
+    (331, "`  ``  `", ["`  ``  `"]),
+    (332, "` a`", ["` a`"]),
+    (333, "` b `", ["` b `"]),
+    (334, "` `\n`  `", ["` `", "`  `"]),
+    (335, "``\nfoo\nbar  \nbaz\n``", ["``\nfoo\nbar  \nbaz\n``"]),
+    (336, "``\nfoo \n``", ["``\nfoo \n``"]),
+    (337, "`foo   bar \nbaz`", ["`foo   bar \nbaz`"]),
+    (338, "`foo\\`bar`", ["`foo\\`"]),
+    (339, "``foo`bar``", ["``foo`bar``"]),
+    (340, "` foo `` bar `", ["` foo `` bar `"]),
+    (341, "*foo`*`", ["`*`"]),
+    (342, "[not a `link](/foo`)", ["`link](/foo`"]),
+    (343, "`<a href=\"`\">`", ["`<a href=\"`"]),
+    (345, "`<https://foo.bar.`baz>`", ["`<https://foo.bar.`"]),
+    (347, "```foo``", []),
+    (348, "`foo", []),
+    (349, "`foo``bar``", ["``bar``"]),
+]
+PAYLOAD = "#12 <macro class=toc></macro>"
+
+
+def exposed(markdown: str) -> str:
+    """The text of `markdown` outside what code_regions() calls code (code replaced by NUL)."""
+    code, _ = mig.opt.code_regions(markdown)
+    return "".join("\0" if any(a <= i < b for a, b in code) else ch for i, ch in enumerate(markdown))
+
+
+def test_gfm_rule():
+    """Round 4 item 1: the rule, not cases. Titles are never protected; a destination only after an unescaped
+    [text] and only without whitespace, <, " or a backtick; code spans per paragraph by CommonMark's rule, and when in
+    doubt not protected. The reviewer's cases, CommonMark's code span examples, and every combination of a small
+    alphabet of prefixes and suffixes around a payload."""
+    opt = mig.opt
+    # (a) an escaped `[`, and an invalid destination: no link, nothing protected
+    assert opt.gfm('\\[a](b "#12 <macro class=toc></macro>")') == '\\[a](b "!#12 &lt;macro class=toc>&lt;/macro>")'
+    assert opt.gfm('[a](<x "#12 <m>")') == '[a](&lt;x "!#12 &lt;m>")'
+    assert opt.gfm('\\\\[a](b)') == '\\\\[a](b)', "an escaped backslash: the [ opens a link, b is kept"
+    assert opt.gfm('[a](b "#5")') == '[a](b "!#5")', "a title is text"
+    # a destination only of a complete link: no `)` (found by the generated cases), or an escaped `]`: text
+    assert opt.gfm("[](#12 <macro class=toc></macro>") == "[](!#12 &lt;macro class=toc>&lt;/macro>"
+    assert opt.gfm("[a\\](#12)") == "[a\\](!#12)"
+    assert opt.gfm("[a](#12)") == "[a](#12)" and opt.gfm('[a](#12 "t")') == '[a](#12 "t")', "a complete link keeps it"
+    # (b) a code span crosses a line break: it closes at "b`", the middle is text
+    assert opt.gfm("see `a\nb` #12 <macro class=toc></macro> `c`") == \
+        "see `a\nb` !#12 &lt;macro class=toc>&lt;/macro> `c`"
+    # in doubt (the span would cross into another list item): nothing more in the paragraph is protected
+    assert opt.gfm("- a `b\n- c #12 <m>` d") == "- a `b\n- c !#12 &lt;m>` d"
+    # the functions agree with CommonMark's examples
+    for number, text, spans in COMMONMARK_CODE_SPANS:
+        found, stop = opt.code_spans(text)
+        assert stop is None and [text[a:b] for a, b in found] == spans, (number, found)
+    # 344 and 346 in gfm's output: the `<` is escaped, so the backticks are a code span there as code_spans() says
+    for text in ('<a href="`">`', "<https://foo.bar.`baz>`"):
+        out = opt.gfm(text)
+        assert out.startswith("&lt;") and [out[a:b] for a, b in opt.code_spans(out)[0]], out
+    # generated: every prefix and suffix of up to two pieces around the payload
+    import itertools
+    alphabet = ["\\", "[", "](", "`", "``", "\n", "<", '"']
+    pieces = [""] + alphabet + ["".join(x) for x in itertools.product(alphabet, repeat=2)]
+    checked = 0
+    for before in pieces:
+        for after in pieces:
+            out = opt.gfm(before + PAYLOAD + after)
+            text = exposed(out)
+            assert "<macro" not in text, (before, after, out)
+            for match in re.finditer(r"#12", text):
+                lead = text[max(0, match.start() - 2):match.start()]
+                assert lead.endswith("!") or lead == "!\\", (before, after, out)
+            checked += 1
+    assert checked == len(pieces) ** 2 == 73 ** 2
+
+
 def test_text_into_openproject():
     """Every text the tools send passes plain(), neutral() or gfm() (the guarded client refuses anything else, in
     every test); Git's descriptions keep their Markdown but no link form, mention, macro or tag outside code; the
@@ -1298,7 +1378,7 @@ def main():
     tests = (test_renderer_on_real_records, test_publication_filter, test_plan_is_a_dry_run, test_apply_idempotent_and_verify,
              test_resume_from_checkpoint, test_duplicates_conflicts_and_refusals, test_decisions, test_verify_depth, test_escaping,
              test_quiet_writes_and_forged_keys, test_rerun_after_closing, test_fake_is_strict, test_plane_facts,
-             test_text_into_openproject, test_gfm_fence_opener, test_gfm_bypasses, test_quoted_line_ends, test_attachment_names, test_relation_graph, test_personal_data,
+             test_text_into_openproject, test_gfm_fence_opener, test_gfm_bypasses, test_gfm_rule, test_quoted_line_ends, test_attachment_names, test_relation_graph, test_personal_data,
              test_plane_sync_precondition, test_description_recomputed,
              test_bound_manifest, test_uncertain_posts,
              test_scratch_and_history, test_wiring)
