@@ -303,8 +303,8 @@ C5. + Type: Name "Operational Verification"; leave every other field as offered;
 C6. + Type: Name "Architecture Decision"; leave every other field as offered; Create.
 
 D. Work package custom fields (Administration → Custom fields → Work packages → + Custom field)
-D1. Format "Text"; Name "Task identifier"; Maximum length 16; Regular expression ^TASK-[0-9]{3,}$; Required: unchecked; For all projects: checked; Searchable: checked; Save.
-D2. Format "Text"; Name "Source reference"; Maximum length 255; Regular expression: empty; Required: unchecked; For all projects: checked; Searchable: checked; Save.
+D1. Format "Text"; Name "Task identifier"; Maximum length 16; Regular expression ^TASK-[0-9]{3,}$; Required: unchecked; For all projects: checked if the form offers it (verify live: otherwise enable the field per project, step H2); Searchable: checked; Save.
+D2. Format "Text"; Name "Source reference"; Maximum length 255; Regular expression: empty; Required: unchecked; For all projects: checked if the form offers it (verify live: otherwise enable the field per project, step H2); Searchable: checked; Save.
 D3. Types → Task → Form configuration: add "Task identifier" and "Source reference" to the Details group; Save.
 D4. Types → Feature → Form configuration: add "Task identifier" and "Source reference" to the Details group; Save.
 D5. Types → Bug → Form configuration: add "Task identifier" and "Source reference" to the Details group; Save.
@@ -386,6 +386,11 @@ F5. Copy workflow: from type "Task" and each role above to the types "Feature", 
 G. Check
 G1. make openproject-structure-plan: no BLOCKING line for a status, type or custom field. The plan cannot read a custom field's regular expression: open each field once and compare it with step D.
 G2. Role permissions and workflow transitions: after the accounts have tokens, run make openproject-structure-checks (the lead, worker and reader accounts, none an administrator; the administrator holds no role) and record the result in the task.
+
+H. In each DokuLab project, after make openproject-structure-apply created it (verify live)
+H1. Types: in each of the 9 projects (dokulab-program, homelab-iac, doku-secrets-sdk, doku-netbox-sdk, doku-plane-sdk, doku-tofu-modules, doku-ansible-collection, renovate-config, dokulab-sandbox), Project settings → Work packages → Types: check "Task", "Feature", "Bug", "Technical Debt", "Infrastructure Change", "Security Finding", "Operational Verification", "Architecture Decision" (the 5 types of step C are not enabled in a project by themselves; the seeded ones usually are); Save. The plan's `enable type` lines name each project and type still missing.
+H2. Custom fields, one of two (verify live which the 18.0.1 form offers): (a) step D's "For all projects" was checked: nothing to do here; (b) it was not offered: in each of the same projects, Project settings → Work packages → Custom fields: check "Task identifier" and "Source reference"; Save. Either way the plan then shows no `missing in the work package schema` line.
+H3. make openproject-structure-plan again: no `enable type` manual line and no BLOCKING field line.
 ```
 <!-- checklist:end -->
 
@@ -395,8 +400,9 @@ G2. Role permissions and workflow transitions: after the accounts have tokens, r
   the 18.0.1 English locale; menu paths follow the administration guide).
 - That the plan's `maxLength` check sees the custom field's length in the schema (the specification documents
   `maxLength` for text properties; the regular expression is not exposed and is compared by hand).
-- Whether a project created after the types exist has them enabled. The plan reports a missing type as manual
-  (Project settings → Work package types).
+- Whether a project created after the types exist has them enabled, and whether 18.0.1's custom field form offers
+  "For all projects": checklist steps H1 and H2 cover both answers; the plan reports a missing type as manual
+  (pointing to step H1) and a field missing from a project's schema as blocking (pointing to D and H2).
 - Whether the internal-comment permissions are an Enterprise feature (left out of the lead role either way).
 - The users payload with `status: invited` and an `.invalid` address. The invitation mail cannot be delivered, and
   the administrator activates the account by hand (step 8).

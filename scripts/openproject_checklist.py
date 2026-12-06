@@ -70,7 +70,8 @@ def checklist(config: dict) -> str:  # noqa: C901
         if spec.get("max_length"):
             parts.append(f"Maximum length {spec['max_length']}")
         parts.append(f"Regular expression {spec['regexp']}" if spec.get("regexp") else "Regular expression: empty")
-        parts += ["Required: unchecked", "For all projects: checked",
+        parts += ["Required: unchecked", "For all projects: checked if the form offers it (verify live: otherwise "
+                  "enable the field per project, step H2)",
                   f"Searchable: {'checked' if spec.get('searchable') else 'unchecked'}"]
         item("; ".join(parts) + "; Save.")
     for name in type_names:
@@ -111,4 +112,15 @@ def checklist(config: dict) -> str:  # noqa: C901
     item("Role permissions and workflow transitions: after the accounts have tokens, run make "
          "openproject-structure-checks (the lead, worker and reader accounts, none an administrator; the "
          "administrator holds no role) and record the result in the task.")
+    section("H", "In each DokuLab project, after make openproject-structure-apply created it (verify live)")
+    idents = [oc.project_spec(k, config)["identifier"] for k in oc.project_keys(config)]
+    item("Types: in each of the " + str(len(idents)) + " projects (" + ", ".join(idents) + "), Project settings → "
+         "Work packages → Types: check " + ", ".join(f"\"{t}\"" for t in type_names) + " (the "
+         f"{len(types['add'])} types of step C are not enabled in a project by themselves; the seeded ones usually "
+         "are); Save. The plan's `enable type` lines name each project and type still missing.")
+    item("Custom fields, one of two (verify live which the 18.0.1 form offers): (a) step D's \"For all projects\" was "
+         "checked: nothing to do here; (b) it was not offered: in each of the same projects, Project settings → "
+         "Work packages → Custom fields: check " + " and ".join(f"\"{f['name']}\"" for f in fields.values())
+         + "; Save. Either way the plan then shows no `missing in the work package schema` line.")
+    item("make openproject-structure-plan again: no `enable type` manual line and no BLOCKING field line.")
     return "\n".join(lines).lstrip("\n") + "\n"

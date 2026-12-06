@@ -128,7 +128,8 @@ def verify_project_seed(client, config, plan: Plan, project: dict, seeded: dict,
     enabled = by_name(client.collection(f"projects/{pid}/types"))
     for name in oc.type_names(config):
         if name.lower() not in enabled:
-            plan.manual.append(f"project {ident}: enable type {name} (Project settings → Work package types)")
+            plan.manual.append(f"project {ident}: enable type {name} (checklist step H1: Project settings → Work "
+                               "packages → Types)")
             plan.add("type", f"{ident}/{name}", "not enabled (manual)")
             continue
         tid = seeded["types"].get(name)
@@ -138,7 +139,8 @@ def verify_project_seed(client, config, plan: Plan, project: dict, seeded: dict,
         names = {v.get("name"): k for k, v in schema.items() if k.startswith("customField") and isinstance(v, dict)}
         for key, spec in config["custom_fields"].items():
             if spec["name"] not in names:
-                plan.block("field", f"{ident}/{name}/{spec['name']}", "missing in the work package schema (checklist section D)")
+                plan.block("field", f"{ident}/{name}/{spec['name']}", "missing in the work package schema (checklist section D, "
+                           "and step H2 when the field is not for all projects)")
                 continue
             prop = schema[names[spec["name"]]]
             # The 18.0.1 schema documents minLength/maxLength for text properties, nothing for a regular expression:

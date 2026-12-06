@@ -546,6 +546,21 @@ def test_checklist():
     next(f for f in fake.custom_fields.values() if f["name"] == "Task identifier")["maxLength"] = 255
     code, out = run(fake, "plan")
     assert code == 1 and "maxLength 255 (wanted 16: checklist section D)" in out
+    # step H enables the new types in every project of the file, and names both ways for the custom fields; a type
+    # missing in a project is a manual line pointing to that step
+    idents = [oc.project_spec(k, cfg)["identifier"] for k in oc.project_keys(cfg)]
+    h1 = next(x for x in text.splitlines() if x.startswith("H1. "))
+    assert all(i in h1 for i in idents) and all(f'"{t}"' in h1 for t in cfg["types"]["add"])
+    h2 = next(x for x in text.splitlines() if x.startswith("H2. "))
+    assert "(a)" in h2 and "(b)" in h2 and "verify live" in h2 and "For all projects" in h2
+    assert "For all projects: checked if the form offers it (verify live" in text
+    fake = seeded_fake()
+    assert run(fake, "apply")[0] == 0
+    pid = next(p["id"] for p in fake.projects.values() if p["identifier"] == "doku-plane-sdk")
+    debt = next(t["id"] for t in fake.types.values() if t["name"] == "Technical Debt")
+    fake.project_types[pid].discard(debt)
+    code, out = run(fake, "plan")
+    assert "project doku-plane-sdk: enable type Technical Debt (checklist step H1" in out, out
 
 
 def role_clients(fake):
