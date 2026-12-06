@@ -2648,6 +2648,16 @@ OPENPROJECT_MIGRATE_SOURCES = $(if $(OPENPROJECT_NO_PLANE_EXPORT),--no-plane-exp
 openproject-structure-checks:
 	$(DOKU_SECRETS) run /openproject-lead /openproject-checks -- $(OPENPROJECT_STRUCTURE) checks
 
+# gfm() against OpenProject's renderer (docs/guides/openproject-migration.md, scratch run step 1b): in the scratch
+# hierarchy only (OPENPROJECT_PREFIX=scratch-, after openproject-structure-apply with it), as the lead
+# (OPENPROJECT_LEAD_TOKEN at /openproject-lead, refused if an administrator). Writes one work package in the scratch
+# sandbox project, one description per entry of tests/fixtures/openproject/text-corpus.yaml; deletes nothing.
+.PHONY: openproject-text-check
+openproject-text-check:
+	@test "$(OPENPROJECT_TEXT_CHECK_APPROVED)" = yes || (echo "Writing the text corpus to the scratch project needs OPENPROJECT_TEXT_CHECK_APPROVED=yes" >&2; exit 1)
+	@[[ "$(OPENPROJECT_PREFIX)" =~ ^[a-z][a-z0-9]{0,15}-$$ ]] || { echo "The text check runs only in the scratch hierarchy: OPENPROJECT_PREFIX=scratch-" >&2; exit 1; }
+	$(DOKU_SECRETS) run /openproject-lead -- $(OPENPROJECT_STRUCTURE) text-check --prefix $(OPENPROJECT_PREFIX)
+
 .PHONY: openproject-migrate-check openproject-migrate-plan openproject-migrate-apply openproject-migrate-verify
 
 openproject-migrate-check:

@@ -67,14 +67,14 @@ whose subject, name, custom field value or formatted `raw` text did not:
   `|`, and only if the per-paragraph pairing equals the per-line pairing on every line (else nothing in the
   paragraph is protected); (iii) nothing else. A bare URL becomes an explicit `<url>` autolink only when it is
   strict (http or https; no `*`, `_`, `~`, `,`, `<`, `>`, backtick, quote, backslash or whitespace; trailing
-  punctuation left out); any other URL-looking text is escaped. A link `[text](dest "title")` keeps its destination
+  punctuation left out); any other URL-looking text is escaped. A link (text, destination, optional title) keeps its destination
   only if it is a strict URL or a relative path or `#anchor` of `[A-Za-z0-9._~/#?=&%-]` (no backtick in the link,
   no reference definition in the document); text and title are escaped; otherwise the `[` is escaped and the
   construct is text. The cost is accepted: a visible `!` or `&lt;` in a code span or link the rule does not
   protect. gfm() is defence in depth for Git text, which is reviewed before it is merged; the offline tests (the
   corpus `tests/fixtures/openproject/text-corpus.yaml`, CommonMark's code span examples, generated combinations)
   show only that gfm() follows rule A. That OpenProject agrees is shown by `make openproject-text-check` (step 1b of
-  the real run).
+  the scratch run, before the first real plan).
 - `neutral()`: untrusted text from Plane (comment text, author names, event keys, refs, titles, labels, the values
   kept by a decision, the footer's Plane ref and times) and the decision's reason and author, quoted line by line:
 
@@ -211,6 +211,32 @@ fields, labels and users are the instance's, shared with the real run; versions 
 
 1. `make openproject-structure-plan OPENPROJECT_PREFIX=scratch-`, then
    `make openproject-structure-apply OPENPROJECT_STRUCTURE_APPROVED=yes OPENPROJECT_PREFIX=scratch-`.
+
+   1b. **The text check**, before any real plan:
+   `make openproject-text-check OPENPROJECT_TEXT_CHECK_APPROVED=yes OPENPROJECT_PREFIX=scratch-`. As the lead
+   (`OPENPROJECT_LEAD_TOKEN`; an administrator is refused, and so is a run without the scratch prefix) it creates one
+   work package `gfm() text check` in `scratch-dokulab-sandbox`, sets its description to gfm() of each entry of
+   `tests/fixtures/openproject/text-corpus.yaml` in turn and reads back OpenProject's `description.html`. It deletes
+   nothing (the work package goes with the scratch hierarchy in step 8). gfm() for Git text is defence in depth for
+   input that is reviewed before it is merged; this check, not the offline tests, is what shows that OpenProject's
+   renderer agrees with gfm()'s rule. Expected, exit 0:
+
+   ```text
+   work package #<n> in scratch-dokulab-sandbox (left there; nothing is deleted)
+   ok   plane-01
+   …                                   (one `ok` line per adversarial entry)
+   info benign-fence: "<pre><code …>make openproject-migrate-plan TASK=&lt;id&gt; …</code></pre>"
+   …                                   (one `info` line per benign entry: read them, the cosmetic cost shows here)
+   text-check: 48 entr(ies), 42 adversarial, 0 rendered more than plain Markdown
+   ```
+
+   A `FAIL <id>: …` line names what OpenProject rendered beyond plain Markdown (an element outside p, a, code, pre,
+   lists, table parts, em/strong, del, headings, br, hr, blockquote and a task list checkbox; a class; an attribute; a
+   link to a target gfm() did not keep), exit 2. `a-1` to `a-3` probe gaps found while implementing rule A (images,
+   a protocol-relative destination, an entity in a URL): a FAIL there is the lead's decision to tighten rule A. A FAIL
+   naming only `rel`, `target` or a class on a link to a URL the entry spelled may mean OpenProject decorates plain
+   links: record what it emits and extend `ATTRIBUTES` in `scripts/openproject_text_check.py` only after reading the
+   HTML. Any other FAIL: stop, gfm() and OpenProject disagree; no real plan until rule A is changed.
 2. `make openproject-migrate-plan OPENPROJECT_PREFIX=scratch-` (with the export; `OPENPROJECT_NO_PLANE_EXPORT=yes`
    only to try the tool before an export exists). Expected: `plan: 91 record(s) (64 with a program
    block, 27 older), 88 blocked-by relation(s) (88 depends_on entries in Git), <n> comment(s), 0 attachment(s)`, the project lines
@@ -325,9 +351,10 @@ owns ending the freeze.
 - Whether OpenProject's link and macro processing honours the `!` prefix after Markdown escaping (`\!\#12`), skips
   code spans, or turns a plain `@login` into a mention; and whether the word joiner keeps `{{…}}` and double-bracket wiki links inert.
   Check in the scratch run with the corpus of `tests/openproject-migrate.py` (HOSTILE) posted as one note.
-- For `gfm()`: that the link matcher honours `!` before a form and leaves code spans and fenced blocks alone; that a
-  bare URL is autolinked unchanged (`gfm()` leaves URLs as written, so a `#12` in a URL fragment stays); that four
-  leading spaces still make a code block (`gfm()` escapes inside indented code too: the `!` would show there); and
+- For `gfm()`: whether OpenProject's renderer agrees with rule A, by `make openproject-text-check` (scratch run step
+  1b), which writes the shared corpus; that a strict bare URL rewritten as `<url>` keeps a `#12` in its fragment as
+  part of the link; that four leading spaces still make a code block (`gfm()` escapes inside indented code too: the
+  `!` would show there); and
   that a description survives storage byte for byte apart from line ends and trailing white space (verify compares
   its SHA-256). Check in the scratch run: TASK-050 (`PR #1`) and the GFM corpus of `tests/openproject-migrate.py`.
 - That `notify=false` suppresses the mails and in-app notifications of notes and work packages (documented, not

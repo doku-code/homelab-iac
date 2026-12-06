@@ -644,19 +644,123 @@ def test_permission_table():
     assert "admin" not in reader.get("users/1") and admin.get("users/1")["admin"] is True
 
 
+def test_text_check():
+    """Round 5 decision C: the live check of gfm() against OpenProject's renderer. Offline the fake renders nothing, so
+    this tests its requests (one work package in the scratch sandbox, one description per corpus entry, read back,
+    nothing deleted), its refusal outside a scratch hierarchy and under an administrator token, and its verdict on
+    canned HTML."""
+    import openproject_text_check as tc
+    entries = tc.load()
+    fake = seeded_fake()
+    assert run(fake, "apply", "--prefix", "scratch-")[0] == 0
+    fake.log.clear()
+    out = io.StringIO()
+    code = ops.main(["text-check", "--prefix", "scratch-"], out=out, role_clients=role_clients(fake))
+    text = out.getvalue()
+    adversarial = sum(e["kind"] == "adversarial" for e in entries)
+    assert code == 0 and f"text-check: {len(entries)} entr(ies), {adversarial} adversarial, 0 rendered" in text, text
+    created = [wp for wp in fake.work_packages.values() if wp["subject"] == tc.SUBJECT]
+    assert len(created) == 1, "one work package per run"
+    project = next(p for p in fake.projects.values() if op.href_id(created[0]["_links"]["project"]) == str(p["id"]))
+    assert project["identifier"] == "scratch-dokulab-sandbox", project["identifier"]
+    assert created[0]["description"]["raw"] == opt.gfm(entries[-1]["source"]), "the last entry's gfm() stays"
+    methods = [m for m, url, _ in fake.log if "/api/v3/" in url]
+    assert "DELETE" not in methods and methods.count("POST") == 1 and methods.count("PATCH") == len(entries), methods
+    assert all(re.search(r"/api/v3/(users/me|projects/scratch-|types|projects/\d+/work_packages|work_packages/\d+)", url)
+               for _, url, _ in fake.log), "only the scratch project and the work package it created"
+    assert_documented(fake)
+    assert all("notify=false" in url for m, url, _ in fake.log if m in ("POST", "PATCH")), "written with notify=false"
+    assert text.count("\ninfo benign-") == sum(e["kind"] == "benign" for e in entries) and "description" not in text
+    assert_no_token(fake, text)
+    # refused: outside a scratch hierarchy, and under an administrator token; nothing written
+    fake.log.clear()
+    out = io.StringIO()
+    assert ops.main(["text-check"], out=out, role_clients=role_clients(fake)) == 1
+    assert "runs only in a scratch hierarchy" in out.getvalue() and not fake.log, out.getvalue()
+    clients = role_clients(fake)
+    next(u for u in fake.users.values() if u["login"] == "dokulab-lead")["admin"] = True
+    out = io.StringIO()
+    assert ops.main(["text-check", "--prefix", "scratch-"], out=out, role_clients=clients) == 1
+    assert "non-administrator" in out.getvalue(), out.getvalue()
+    assert not [m for m, _, _ in fake.log if m != "GET"], "nothing written under an administrator"
+    # the verdict on canned HTML: plain Markdown passes; a work package link, a mention, a macro, a spelled tag, an
+    # event handler or a link gfm() did not keep fails
+    source = "see #12 and https://x.example/a [doc](docs/a.md)"
+    good = ('<p>see #12 and <a href="https://x.example/a" rel="noopener noreferrer" target="_top">https://x.example/a</a> '
+            '<a href="docs/a.md">doc</a></p><pre><code>x</code></pre><ul><li><em>a</em></li></ul><table><thead><tr>'
+            '<th>a</th></tr></thead></table><h2>t</h2><blockquote><p>q<br></p></blockquote>')
+    assert tc.verdict(source, good) == [], tc.verdict(source, good)
+    bad = {
+        '<p>see <a class="issue work_package preview-trigger" href="/work_packages/12">#12</a></p>': "with class",
+        '<p><a href="/work_packages/12">#12</a></p>': "not a target gfm() kept",
+        '<p><mention class="mention" data-id="4" data-type="user">@x</mention></p>': "element <mention>",
+        '<p><macro class="toc"></macro></p>': "element <macro>",
+        '<p><opce-macro-wp-quickinfo data-id="12"></opce-macro-wp-quickinfo></p>': "element <opce-macro-wp-quickinfo>",
+        '<p><b>x</b></p>': "element <b>",
+        '<p><img src="https://x.example/a"></p>': "element <img>",
+        '<p><a href="https://x.example/a" onclick="x()">a</a></p>': "with onclick",
+        '<p><a href="https://x.example/a*#12">a</a></p>': "not a target gfm() kept",
+        '<p><input type="text"></p>': "other than a task list checkbox",
+    }
+    for rendered, why in bad.items():
+        problems = tc.verdict(source, rendered)
+        assert any(why in problem for problem in problems), (rendered, problems)
+    # a failing render is reported by id, never with the body; the exit code is 2
+    lines = []
+
+    class Canned(op.Client):
+        def __init__(self):
+            pass
+
+        def get(self, path, params=None):
+            lines.append(("GET", path))
+            if path == "users/me":
+                return {"login": "dokulab-lead", "admin": False}
+            if path.startswith("projects/"):
+                return {"id": 7}
+            return {"description": {"html": '<p><a class="issue work_package" href="/work_packages/12">#12</a></p>'}}
+
+        def collection(self, path, filters=None, page_size=None):
+            return [{"id": 1, "name": "Task"}]
+
+        def post(self, path, payload, params=None):
+            lines.append(("POST", path))
+            return {"id": 99}
+
+        def update(self, path, change, params=None):
+            lines.append(("PATCH", path))
+            return {}
+
+    out = io.StringIO()
+    one = [e for e in entries if e["id"] == "r5-1"]
+    assert tc.run(Canned(), config_scratch(), "scratch-", out, one) == 2
+    assert "FAIL r5-1: <a> with class" in out.getvalue() and "macro" not in out.getvalue(), out.getvalue()
+    assert ("POST", "projects/7/work_packages") in lines and ("PATCH", "work_packages/99") in lines
+
+
+def config_scratch():
+    return oc.with_prefix(config(), "scratch-")
+
+
 def test_wiring():
     makefile = (ROOT / "Makefile").read_text()
     for target in ("openproject-structure-check", "openproject-structure-plan", "openproject-structure-apply",
                    "openproject-structure-checklist"):
         assert re.search(rf"^{target}:", makefile, re.M), target
     assert 'test "$(OPENPROJECT_STRUCTURE_APPROVED)" = yes' in makefile
+    assert re.search(r"^openproject-text-check:", makefile, re.M) and 'test "$(OPENPROJECT_TEXT_CHECK_APPROVED)" = yes' in makefile
+    answer = subprocess.run(["make", "--no-print-directory", "openproject-text-check", "DOKU_SECRETS=/bin/false",
+                             "OPENPROJECT_TEXT_CHECK_APPROVED=yes"], cwd=ROOT,
+                            capture_output=True, text=True, timeout=60, env={"PATH": "/usr/bin:/bin"})
+    assert answer.returncode != 0 and "OPENPROJECT_PREFIX=scratch-" in answer.stderr, "a scratch prefix is required"
     assert "tests/openproject-structure.py" in (ROOT / ".forgejo/workflows/validate.yml").read_text()
     assert "openproject-structure" in (ROOT / "harness.yaml").read_text()
     assert "openproject-structure" in (ROOT / "AGENTS.md").read_text()
     answer = subprocess.run(["make", "--no-print-directory", "openproject-structure-apply", "DOKU_SECRETS=/bin/false"], cwd=ROOT,
                             capture_output=True, text=True, timeout=60, env={"PATH": "/usr/bin:/bin"})
     assert answer.returncode != 0 and "OPENPROJECT_STRUCTURE_APPROVED=yes" in answer.stderr
-    for name in ("openproject_api.py", "openproject-structure.py", "openproject_config.py", "openproject_checklist.py"):
+    for name in ("openproject_api.py", "openproject-structure.py", "openproject_config.py", "openproject_checklist.py",
+                 "openproject_text_check.py"):
         source = (ROOT / "scripts" / name).read_text()
         assert "eval(" not in source and "exec(" not in source and "subprocess" not in source
         assert "print(" not in source or "secret" not in source
@@ -666,7 +770,7 @@ def main():
     tests = (test_structure_file, test_status_mapping, test_worker_role_limits, test_client, test_redirects_and_urls,
              test_administration_gate,
              test_apply_and_idempotence, test_foreign_objects, test_retries_then_refusal, test_cli_without_environment,
-             test_checklist, test_permission_table, test_wiring)
+             test_checklist, test_permission_table, test_text_check, test_wiring)
     for test in tests:
         if len(sys.argv) < 2 or test.__name__ in sys.argv[1:]:
             test()
