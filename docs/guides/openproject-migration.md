@@ -242,7 +242,8 @@ fields, labels and users are the instance's, shared with the real run; versions 
    <workspace>/<project>: 0 operations, 0 drift, 0 conflicts, 0 failed, 0 stale labels`: the migration copies no
    `repo:`/`stage:` label and no moved copy without comments because plane-sync owns them, and this is the proof it
    had nothing to change. The host and workspace are recorded in that statement but not compared, because the export
-does not carry them. These checks catch a stale or mismatched report, not a hand edit by the lead itself:
+does not carry them. The expected ownership is `git` (`SYNC_OWNERSHIP` in `scripts/openproject-migrate.py`) while
+ADR-022 is only proposed; if it is accepted before the migration, that constant changes with it. These checks catch a stale or mismatched report, not a hand edit by the lead itself:
    that would need a signed report, which plane-sync does not write. A scratch run needs no report. Commit
    `migration-manifest.json` and its `.sha256` with the approval.
 3. `make openproject-migrate-apply OPENPROJECT_MIGRATE_APPROVED=yes`: no flag accepts anything; a decision made

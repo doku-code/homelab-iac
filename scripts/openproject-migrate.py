@@ -240,6 +240,9 @@ def load_export(path: Path | None) -> dict | None:
 
 
 SYNC_EMPTY = ("operations", "drift", "conflicts", "failed")
+# The ownership plane-sync must have run under: git while ADR-022 (Plane owns the work state) is only proposed. If it
+# is accepted before the migration, plane-sync's clean run is `plane` and this changes with it.
+SYNC_OWNERSHIP = "git"
 
 
 def _instant(value) -> datetime.datetime | None:
@@ -282,9 +285,10 @@ def load_sync_report(path: Path, commit: str | None, export: dict | None = None,
         problems.append(f"plane-sync reports the stale label {str(entry.get('label'))[:60]!r} on "
                         f"{safe_ref(entry.get('external_id'))}: a retired namespace plane-sync never removes; remove it "
                         "in Plane, export again, run make plane-sync-plan")
-    if data.get("ownership") != "git" or data.get("harness_clean") is not True:
+    if data.get("ownership") != SYNC_OWNERSHIP or data.get("harness_clean") is not True:
         problems.append(f"plane-sync ran with ownership {data.get('ownership')!r} and harness_clean "
-                        f"{data.get('harness_clean')!r}: the precondition is a clean run under git ownership")
+                        f"{data.get('harness_clean')!r}: the precondition is a clean run under {SYNC_OWNERSHIP} "
+                        "ownership")
     generated = _instant(data.get("generated_at"))
     exported = _instant((export or {}).get("exported_at")) if export is not None else None
     now = now or datetime.datetime.now(datetime.timezone.utc)
