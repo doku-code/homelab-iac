@@ -73,6 +73,15 @@ groups:
         for: 2m
         labels: {severity: critical}
         annotations: {summary: "The SFP28 adapter of {{ $labels.instance }} is at {{ $value }} °C, close to its limit of 105 °C"}
+      # Every NVMe disk of every host by its driver's chip name, never by device, model or size: the boot and guest
+      # disks moved between pve-core and pve-compute on 2026-12-06 and stay covered. Samsung's warning thresholds are
+      # 81-85 °C; above 75 °C a disk is close to throttling. Thin-pool usage (local-lvm, lab-vms, core-vms) is not
+      # collected by the agent and has no rule.
+      - alert: ProxmoxNvmeHot
+        expr: 'node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name="nvme"} > 75'
+        for: 10m
+        labels: {severity: warning}
+        annotations: {summary: "An NVMe disk of {{ $labels.instance }} ({{ $labels.chip }}) is at {{ $value }} °C"}
       - alert: ProxmoxHostSilent
         expr: 'count_over_time(node_load1{instance=~"pve-.+"}[1h] offset 5m) unless count_over_time(node_load1{instance=~"pve-.+"}[5m])'
         for: 2m

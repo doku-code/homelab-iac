@@ -602,7 +602,7 @@ devices:
   platform: proxmox-ve-9
   cluster: doku-lab
   facts: 192.168.0.11
-  description: Intel Core i7-11700, 32 GB RAM, 1 TB NVMe, a 25 Gb SFP28 card
+  description: Intel Core i7-11700, 32 GB RAM, 256 GB NVMe for Proxmox and 1 TB NVMe for the guests (storage core-vms, since 2026-12-06), a 25 Gb SFP28 card
   ports:
   - name: vmbr0
     type: bridge
@@ -653,7 +653,8 @@ devices:
   platform: proxmox-ve-9
   cluster: doku-lab
   facts: 192.168.0.14
-  description: AMD Ryzen 9 9950X3D, 32 threads, 30 GB usable RAM, 1 TB and 2 TB NVMe. The old environment until 2026-11-24 (then named pve-lab)
+  description: AMD Ryzen 9 9950X3D, 32 threads, 30 GB usable RAM, 256 GB NVMe for Proxmox (since 2026-12-06) and 2 TB NVMe for the guests (storage lab-vms). The old environment until 2026-11-24 (then named
+    pve-lab)
   ports:
   - name: vmbr0
     type: bridge

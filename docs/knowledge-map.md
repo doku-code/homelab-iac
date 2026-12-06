@@ -322,6 +322,7 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 - **GUIDE-plane** [Plane Community Edition on k3s: deployment, sign-in, backups and operation](guides/plane.md) (current) `guide, plane, k3s, argocd` — Plane CE in k3s: deployment, sign-in, backups, and the program in Plane: projects, states, ownership, reconciliation, events, the worker broker, messages, promotion, recovery.
 - **GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move** [PostgreSQL major-version upgrade: how the shared cluster moves to a new version and back](guides/postgresql-major-version-upgrade-how-the-shared-cluster-move.md) (current) `guide, postgresql, patroni, upgrade` — What make postgresql-upgrade does, what it leaves behind, how to go back, and what the move from 17 to 18 on 2026-11-27 showed.
 - **GUIDE-proxmox-backup-server-on-truenas-install-configure-register** [Proxmox Backup Server on TrueNAS: install, configure, register, restore test and recover](guides/proxmox-backup-server-on-truenas-install-configure-register.md) (current) `guide, pbs, backup, truenas, proxmox, recovery` — How the PBS VM on TrueNAS is built from the repository (VM file, unattended ISO, role pbs), its clients and their encryption keys, registered on doku-lab as a controlled operation, monitored, capacity-checked, restore-tested with a key-recovery drill and recovered; the lead's deployment checklist
+- **GUIDE-proxmox-hosts** [Proxmox hosts](guides/proxmox-hosts.md) (current) `guide, proxmox, storage, opentofu` — Which storage a new guest uses on each node of doku-lab, the disks behind them, and the headless boot setting of pve-core
 - **GUIDE-proxmox-installation-media** [Proxmox installation media on the shared storage media](guides/proxmox-installation-media.md) (current) `guide, proxmox, storage, truenas` — The NFS storage media on the NAS holds every ISO, template and import image once; registration, privileges, adding and retiring images, audit, NAS outages, the lead's checklist
 - **GUIDE-truenas-metrics-alerts-and-apps-as-files** [TrueNAS: metrics, alerts, apps and storage as files](guides/truenas-metrics-alerts-and-apps-as-files.md) (current) `guide` — How the NAS is watched, and how its apps and its datasets, zvols and NFS shares are described, compared and applied from the repository
 - **GUIDE-wiki** [Wiki.js documentation portal: publication, navigation, provenance, failure detection and access](guides/wiki.md) (current) `guide, wiki, ci, monitoring` — How the DokuLab documentation reaches Wiki.js from Git: the export, the portal and domain pages, provenance, removed pages, the SDK repositories, the alerts, who can read it and what to back up.
@@ -393,7 +394,7 @@ _No commit records. Generate with `harness history sync`._
 - **gitops**: ADR-005, TASK-024
 - **gpu**: TASK-028
 - **grafana**: TASK-020, TASK-026, TASK-046
-- **guide**: GUIDE-adding-a-service, GUIDE-agent-worker-rules, GUIDE-charcoal-titanium-the-shared-design-system-and-each-service, GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa, GUIDE-disposable-vm, GUIDE-engineering-orchestration, GUIDE-garage, GUIDE-handoff, GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest, GUIDE-media-stack, GUIDE-name-resolution-on-guests, GUIDE-plane, GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move, GUIDE-proxmox-backup-server-on-truenas-install-configure-register, GUIDE-proxmox-installation-media, GUIDE-truenas-metrics-alerts-and-apps-as-files, GUIDE-wiki
+- **guide**: GUIDE-adding-a-service, GUIDE-agent-worker-rules, GUIDE-charcoal-titanium-the-shared-design-system-and-each-service, GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa, GUIDE-disposable-vm, GUIDE-engineering-orchestration, GUIDE-garage, GUIDE-handoff, GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest, GUIDE-media-stack, GUIDE-name-resolution-on-guests, GUIDE-plane, GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move, GUIDE-proxmox-backup-server-on-truenas-install-configure-register, GUIDE-proxmox-hosts, GUIDE-proxmox-installation-media, GUIDE-truenas-metrics-alerts-and-apps-as-files, GUIDE-wiki
 - **handoff**: GUIDE-handoff
 - **hardware**: ADR-018, DOC-infrastructure-inventory, INV-new-proxmox-cluster-inventory, TASK-030
 - **harness**: TASK-001
@@ -438,7 +439,7 @@ _No commit records. Generate with `harness history sync`._
 - **nvme**: ADR-012
 - **observability**: ADR-026, GUIDE-name-resolution-on-guests, M026, TASK-020, TASK-031, TASK-034, TASK-046, TASK-091, TASK-103
 - **openproject**: ADR-027, M025, TASK-092, TASK-093, TASK-094, TASK-095, TASK-096, TASK-097, TASK-100
-- **opentofu**: ADR-003, GUIDE-disposable-vm, GUIDE-map-deployment, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, TASK-006, TASK-008, TASK-014, TASK-015, TASK-017, TASK-018
+- **opentofu**: ADR-003, GUIDE-disposable-vm, GUIDE-map-deployment, GUIDE-proxmox-hosts, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, TASK-006, TASK-008, TASK-014, TASK-015, TASK-017, TASK-018
 - **operations**: GUIDE-map-operations
 - **orchestration**: ADR-021, ADR-027, GUIDE-agent-worker-rules, GUIDE-engineering-orchestration, M016, M025, TASK-047, TASK-096, TASK-097
 - **overview**: DOC-project-overview
@@ -457,7 +458,7 @@ _No commit records. Generate with `harness history sync`._
 - **probes**: TASK-104
 - **program**: ADR-022, ARCH-dokulab-program, M017, M018, M019, M020, M021, M022, M023, TASK-049, TASK-050, TASK-051, TASK-052, TASK-053, TASK-054, TASK-055, TASK-056, TASK-057, TASK-058, TASK-059, TASK-060, TASK-061, TASK-062, TASK-065, TASK-066, TASK-067, TASK-068, TASK-069, TASK-070, TASK-071, TASK-072, TASK-073, TASK-074, TASK-075, TASK-076, TASK-077, TASK-078, TASK-079, TASK-080, TASK-081, TASK-082
 - **prometheus**: TASK-020
-- **proxmox**: ADR-002, ADR-010, ADR-020, ADR-024, GUIDE-map-infrastructure, GUIDE-proxmox-backup-server-on-truenas-install-configure-register, GUIDE-proxmox-installation-media, INV-new-proxmox-cluster-inventory, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte, M015, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, TASK-002, TASK-013, TASK-021, TASK-028
+- **proxmox**: ADR-002, ADR-010, ADR-020, ADR-024, GUIDE-map-infrastructure, GUIDE-proxmox-backup-server-on-truenas-install-configure-register, GUIDE-proxmox-hosts, GUIDE-proxmox-installation-media, INV-new-proxmox-cluster-inventory, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte, M015, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, TASK-002, TASK-013, TASK-021, TASK-028
 - **pve-core**: ADR-010, TASK-013
 - **pve-management**: ADR-009, ADR-010, GUIDE-handoff, INV-pve-management-bootstrap, M001, TASK-007, TASK-008, TASK-040
 - **rabbitmq**: ADR-023, ARCH-data-services
@@ -485,7 +486,7 @@ _No commit records. Generate with `harness history sync`._
 - **sso**: ADR-017, M014, TASK-026, TASK-045, TASK-102
 - **state**: ADR-007, TASK-010
 - **status**: DOC-project-overview
-- **storage**: ADR-012, GUIDE-proxmox-installation-media, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, M023, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, TASK-017
+- **storage**: ADR-012, GUIDE-proxmox-hosts, GUIDE-proxmox-installation-media, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, M023, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, TASK-017
 - **strategy**: ADR-001
 - **terraform**: ADR-003
 - **theme**: GUIDE-charcoal-titanium-the-shared-design-system-and-each-service, TASK-039

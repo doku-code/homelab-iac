@@ -27,7 +27,7 @@ deployment holds the lock.
 ## Operator steps (each needs explicit approval)
 
 1. **Allocation** (done 2026-11-17, read-only): .32 no ping/ARP reply, VMID 302 free; `pve-core` has 16 CPUs,
-   ~29.6 GiB RAM available, `local` (import, 30 GiB free), `local-lvm` (848 GiB free) and vmbr0. The operator confirmed .32 is outside the pfSense DHCP pool (.100–.200). Copy `terraform.tfvars.example` to
+   ~29.6 GiB RAM available, `local` (import, 30 GiB free), `local-lvm` (848 GiB free) and vmbr0 (as of 2026-11-17; the runner has been on `pve-compute`, storage `lab-vms`, since 2026-11-24, and `pve-core`'s `local-lvm` is 168 GiB on a boot disk since 2026-12-06). The operator confirmed .32 is outside the pfSense DHCP pool (.100–.200). Copy `terraform.tfvars.example` to
    `terraform.tfvars`.
 2. **Plan** (no change on the cluster):
    `scripts/secrets.py run /pve-management -- make deploy-runner-plan MGMT_INPUT_SOURCE=env DEPLOY_RUNNER_ALLOCATION_REVIEWED=yes DEPLOY_RUNNER_NEW_STATE=yes`

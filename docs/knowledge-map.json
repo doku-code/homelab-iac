@@ -1282,6 +1282,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-proxmox-hosts",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-proxmox-installation-media",
           "field": "related"
         },
@@ -4281,6 +4285,10 @@
         {
           "from": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
           "field": "related"
+        },
+        {
+          "from": "GUIDE-proxmox-hosts",
+          "field": "related"
         }
       ]
     },
@@ -4889,6 +4897,10 @@
         },
         {
           "from": "GUIDE-map-operations",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-proxmox-hosts",
           "field": "related"
         },
         {
@@ -6256,6 +6268,91 @@
       "backrefs": []
     },
     {
+      "id": "GUIDE-proxmox-hosts",
+      "title": "Proxmox hosts",
+      "summary": "Which storage a new guest uses on each node of doku-lab, the disks behind them, and the headless boot setting of pve-core",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [
+        "proxmox",
+        "storage",
+        "local-lvm",
+        "lab-vms",
+        "core-vms",
+        "lvmthin",
+        "grub",
+        "pve-core",
+        "pve-compute"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "terraform/stacks/k3s/variables.tf",
+        "terraform/stacks/postgresql/variables.tf",
+        "terraform/stacks/dns/variables.tf",
+        "terraform/stacks/edge/variables.tf",
+        "terraform/stacks/deploy-runner/variables.tf",
+        "terraform/stacks/ci-runner/variables.tf",
+        "terraform/stacks/phase/variables.tf",
+        "terraform/stacks/vaultwarden/variables.tf",
+        "terraform/stacks/storage/variables.tf",
+        "services/observability/alerts.yml"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/proxmox-hosts.md",
+      "tags": [
+        "guide",
+        "proxmox",
+        "storage",
+        "opentofu"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Proxmox hosts",
+        "Which storage a new guest uses on each node",
+        "Monitoring of the disks",
+        "Headless boot on pve-core"
+      ],
+      "relations": {
+        "related": [
+          "INV-new-proxmox-cluster-inventory",
+          "GUIDE-handoff",
+          "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
+          "ADR-012",
+          "GUIDE-adding-a-service"
+        ],
+        "source_paths": [
+          "terraform/stacks/k3s/variables.tf",
+          "terraform/stacks/postgresql/variables.tf",
+          "terraform/stacks/dns/variables.tf",
+          "terraform/stacks/edge/variables.tf",
+          "terraform/stacks/deploy-runner/variables.tf",
+          "terraform/stacks/ci-runner/variables.tf",
+          "terraform/stacks/phase/variables.tf",
+          "terraform/stacks/vaultwarden/variables.tf",
+          "terraform/stacks/storage/variables.tf",
+          "services/observability/alerts.yml"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "INV-new-proxmox-cluster-inventory",
+          "field": "related"
+        },
+        {
+          "from": "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
+          "field": "related"
+        }
+      ]
+    },
+    {
       "id": "GUIDE-proxmox-installation-media",
       "title": "Proxmox installation media on the shared storage media",
       "summary": "The NFS storage media on the NAS holds every ISO, template and import image once; registration, privileges, adding and retiring images, audit, NAS outages, the lead's checklist",
@@ -6682,6 +6779,7 @@
         "Cluster (verified)",
         "Hosts (verified)",
         "Storage (verified)",
+        "Disks since 2026-12-06 (observed by the lead on the nodes)",
         "Network (verified)",
         "Guests (verified)",
         "Inferences",
@@ -6691,6 +6789,7 @@
       ],
       "relations": {
         "related": [
+          "GUIDE-proxmox-hosts",
           "ARCH-platform",
           "DOC-project-overview",
           "GUIDE-handoff",
@@ -6722,6 +6821,10 @@
         },
         {
           "from": "GUIDE-handoff",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-proxmox-hosts",
           "field": "related"
         },
         {
@@ -9362,9 +9465,13 @@
         "Proxmox privileges",
         "Unverified until the live run (record the outcome here)",
         "Verification",
-        "Sources"
+        "Sources",
+        "Changing the datastore of an existing guest"
       ],
       "relations": {
+        "related": [
+          "GUIDE-proxmox-hosts"
+        ],
         "related_tasks": [
           "TASK-067"
         ],
@@ -9373,6 +9480,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "GUIDE-proxmox-hosts",
+          "field": "related"
+        },
         {
           "from": "GUIDE-proxmox-installation-media",
           "field": "related"
@@ -17405,6 +17516,7 @@
       "GUIDE-plane",
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
+      "GUIDE-proxmox-hosts",
       "GUIDE-proxmox-installation-media",
       "GUIDE-truenas-metrics-alerts-and-apps-as-files",
       "GUIDE-wiki"
@@ -17902,6 +18014,7 @@
       "GUIDE-plane",
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
+      "GUIDE-proxmox-hosts",
       "GUIDE-proxmox-installation-media",
       "GUIDE-truenas-metrics-alerts-and-apps-as-files",
       "GUIDE-wiki"
@@ -18153,6 +18266,7 @@
       "ADR-003",
       "GUIDE-disposable-vm",
       "GUIDE-map-deployment",
+      "GUIDE-proxmox-hosts",
       "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
       "TASK-006",
       "TASK-008",
@@ -18306,6 +18420,7 @@
       "ADR-024",
       "GUIDE-map-infrastructure",
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
+      "GUIDE-proxmox-hosts",
       "GUIDE-proxmox-installation-media",
       "INV-new-proxmox-cluster-inventory",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
@@ -18480,6 +18595,7 @@
     ],
     "storage": [
       "ADR-012",
+      "GUIDE-proxmox-hosts",
       "GUIDE-proxmox-installation-media",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "M023",

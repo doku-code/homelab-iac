@@ -12,5 +12,8 @@ runners = {
   "ci-runner-02" = { node = "<the node make ci-runner-pool-preflight accepts>", vm_id = 304, ipv4 = "192.168.0.34/24", cores = 4, memory = 5120, disk_gb = 48 }
 }
 
+# The node's guest storage (since 2026-12-06): core-vms on pve-core, lab-vms on pve-compute, local-lvm (the default) elsewhere.
+# disk_datastore = "core-vms"
+
 # The Debian 13 cloud image already on that node: pvesm list local --content import
 image_id = "local:import/<the debian-13-genericcloud-amd64 image on that node>.qcow2"

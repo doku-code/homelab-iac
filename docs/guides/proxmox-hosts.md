@@ -1,0 +1,80 @@
+---
+id: GUIDE-proxmox-hosts
+title: Proxmox hosts
+summary: Which storage a new guest uses on each node of doku-lab, the disks behind them, and the headless boot setting of pve-core
+type: guide
+status: current
+importance: 3
+created: 2026-12-06
+updated: 2026-12-06
+tags: [guide, proxmox, storage, opentofu]
+topics: [proxmox, storage, local-lvm, lab-vms, core-vms, lvmthin, grub, pve-core, pve-compute]
+source_paths: [terraform/stacks/k3s/variables.tf, terraform/stacks/postgresql/variables.tf, terraform/stacks/dns/variables.tf, terraform/stacks/edge/variables.tf, terraform/stacks/deploy-runner/variables.tf, terraform/stacks/ci-runner/variables.tf, terraform/stacks/phase/variables.tf, terraform/stacks/vaultwarden/variables.tf, terraform/stacks/storage/variables.tf, services/observability/alerts.yml]
+related: [INV-new-proxmox-cluster-inventory, GUIDE-handoff, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, ADR-012, GUIDE-adding-a-service]
+---
+
+# Proxmox hosts
+
+What an operator needs when placing a guest on a node of `doku-lab`. The hardware and its audit are in the
+[cluster inventory](../investigations/new-proxmox-cluster-inventory.md); NetBox owns the physical devices.
+
+## Which storage a new guest uses on each node
+
+Guest disks and cloud-init drives (and a container's root filesystem) go on the node's guest storage. Since the
+boot disk change of 2026-12-06, `pve-core` and `pve-compute` each have a small boot disk that carries Proxmox
+only, and a second NVMe for the guests:
+
+| Node | Guest storage | Behind it | `local-lvm` |
+|------|---------------|-----------|-------------|
+| `pve-core` | **`core-vms`** (lvmthin, `nodes pve-core`) | Samsung 970 EVO 1 TB, VG `vg_core_vms`, thin pool 907 GiB | 168 GiB on the 256 GB boot disk: no guest |
+| `pve-compute` | **`lab-vms`** (lvmthin, `nodes pve-compute`) | Samsung 990 PRO 2 TB, VG `vg_lab_vms` | 144 GiB on the 256 GB boot disk: no guest |
+| `pve-management` | `local-lvm` | its only disk (256 GB) | holds its guests |
+| `pve-infra` | `local-lvm` | its only disk (256 GB SATA) | |
+| `pve-lab` | `local-lvm` | its only disk (512 GB) | |
+
+`local` (directory) stays where cloud images and templates are downloaded on every node. Installation media are
+on the shared storage `media` ([guide](proxmox-installation-media.md)).
+
+In an OpenTofu root: a root with several guests takes `disk_datastore` per guest (`k3s`, `postgresql`, `dns`,
+`edge`); a root with one guest takes the root variable `disk_datastore` (`deploy-runner` in its `profile`). The
+default stays `local-lvm`, right for the three other nodes. Every root refuses `lab-vms` outside `pve-compute` and
+`core-vms` outside `pve-core`; it cannot see whether the value matches the live disk, so set it in the private
+`terraform.tfvars` and read the plan:
+
+- **A VM** whose `datastore_id` differs from the live one is planned as an *update in place*: the provider moves
+  the disk (`move_disk`, original deleted) and recreates the cloud-init drive on the new storage, both only with
+  the VM stopped. The roots set `reboot_after_update = false`, so such an apply stops with an error instead of
+  powering the VM off. Either way it is a change nobody wants: the plan must show none.
+- **A container** whose root filesystem `datastore_id` differs is planned as a **replacement** (`ForceNew`):
+  destroy and recreate, data lost. `mgmt-vault-01` (CT 309) and `infra-edge-02` (CT 373) are such containers.
+
+Details and sources: [bpg/proxmox 0.112.0 reference](../reference/external/bpg-proxmox-0-112-shared-nfs-storage-and-download-file.md#changing-the-datastore-of-an-existing-guest).
+
+Moving a guest by hand between nodes names the target storage: `qm migrate <vmid> pve-compute --online
+--with-local-disks --targetstorage lab-vms`, `--targetstorage core-vms` towards `pve-core`; then change the
+guest's node and `disk_datastore` in the root's private `terraform.tfvars` and plan.
+
+The OpenTofu token needs a role on the storage it writes to (`/storage/local-lvm`, `/storage/lab-vms`; on
+`/storage/core-vms` once a root applies a change to a guest on `pve-core`).
+
+## Monitoring of the disks
+
+The agent on each host (`ansible/inventories/proxmox-hosts.yml`) reports the root filesystem of the boot disk
+(alert `DiskAlmostFull`) and the temperature of every NVMe disk by its driver's name (alert `ProxmoxNvmeHot`,
+dashboard "Proxmox hosts"), so a disk swap needs no change there. Thin-pool usage (`local-lvm`, `lab-vms`,
+`core-vms`) and SMART health are not collected: check them with `lvs` and `smartctl -a` on the node.
+
+## Headless boot on pve-core
+
+The ThinkStation P350 Tiny's firmware never starts GRUB's countdown in the default menu style when no keyboard
+is attached: the node waits in the boot loader until someone presses a key. `pve-core` therefore has
+`/etc/default/grub.d/headless.cfg`:
+
+```sh
+GRUB_TIMEOUT_STYLE=countdown
+GRUB_TIMEOUT=5
+```
+
+followed by `update-grub`. With it, the node boots unattended (four boots observed on 2026-12-06). The file was
+placed by hand: no Ansible role configures the Proxmox hosts' boot loader (the hosts' inventory configures the
+monitoring agent only). Put it back after a reinstall of `pve-core`, and on any node of the same model.
