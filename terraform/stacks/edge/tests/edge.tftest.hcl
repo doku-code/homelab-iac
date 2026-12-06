@@ -75,3 +75,31 @@ run "rejects_old_environment" {
   }
   expect_failures = [var.proxmox_endpoint]
 }
+
+run "a_container_names_its_own_disk_datastore" {
+  command = plan
+  variables {
+    containers = {
+      infra-edge-01 = { node = "pve-infra", vm_id = 372, ipv4 = "192.168.0.72/24", cores = 2, memory = 512, swap = 256, disk_gb = 4 }
+      infra-edge-02 = { node = "pve-core", vm_id = 373, ipv4 = "192.168.0.73/24", cores = 2, memory = 512, swap = 256, disk_gb = 4, disk_datastore = "core-vms" }
+    }
+  }
+  assert {
+    condition = (
+      proxmox_virtual_environment_container.edge["infra-edge-02"].disk[0].datastore_id == "core-vms" &&
+      proxmox_virtual_environment_container.edge["infra-edge-01"].disk[0].datastore_id == "local-lvm"
+    )
+    error_message = "A container's own disk_datastore holds its root filesystem; the other keeps var.disk_datastore."
+  }
+}
+
+run "rejects_lab_vms_outside_pve_compute" {
+  command = plan
+  variables {
+    containers = {
+      infra-edge-01 = { node = "pve-infra", vm_id = 372, ipv4 = "192.168.0.72/24", cores = 2, memory = 512, swap = 256, disk_gb = 4, disk_datastore = "lab-vms" }
+      infra-edge-02 = { node = "pve-core", vm_id = 373, ipv4 = "192.168.0.73/24", cores = 2, memory = 512, swap = 256, disk_gb = 4 }
+    }
+  }
+  expect_failures = [var.containers]
+}

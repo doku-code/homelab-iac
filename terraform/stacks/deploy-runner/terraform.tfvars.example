@@ -4,11 +4,11 @@
 proxmox_endpoint = "https://192.168.0.10:8006/" # cluster API via pve-management; TLS verified against the cluster CA
 
 profile = {
-  node            = "pve-core" # operator decision 2026-11-17 (pve-management too small)
+  node            = "pve-compute" # since 2026-11-24 (pve-core 2026-11-17 to 2026-11-24)
   vm_id           = 302
   name            = "deploy-runner-01"
   image_datastore = "local"     # dir with the "import" content type
-  disk_datastore  = "local-lvm" # lvmthin on pve-core
+  disk_datastore  = "lab-vms" # lvmthin on pve-compute's service NVMe (disk and cloud-init drive, 2026-12-06)
   bridge          = "vmbr0"
   ipv4            = "192.168.0.32/24" # static, confirmed by the operator outside the DHCP pool
   gateway         = "192.168.0.1"
