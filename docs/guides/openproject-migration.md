@@ -122,8 +122,14 @@ or `duplicate`, exists only in Plane). Each difference is a `CONFLICT` line. The
 
 - a Plane-only item, a second item for one task, an item naming a record that is not in `tasks/`, a retired
   `:moved` copy that holds comments (one without comments is only listed as `skipped`);
-- a depends_on or milestone naming an id that has no record (none today: the plan prints the raw and the kept
-  depends_on counts, `88 blocked-by relation(s) (88 depends_on entries in Git)`), and a withheld record;
+- a depends_on or milestone naming an id that has no record, and a withheld record;
+- a `depends_on` cycle (`TASK-A blocked by TASK-B blocked by … TASK-A`): OpenProject refuses circular relations. No
+  choice closes the line itself: correct the records in Git, or skip one relation of the cycle (`skip_relation`).
+
+The plan explains every `depends_on` entry: `relations  88 depends_on entries in Git - 0 duplicate - 0
+self-reference - 0 unknown id - 0 skipped by decision = 88 kept` (today's records), with one `relation` line per
+dropped duplicate or self-reference. If OpenProject refuses a relation anyway (422), apply stops with a line naming
+it and the exact decision entry that would skip it.
 - once per run, every class of Plane fact the export in use cannot carry (`PLANE_FACTS` in the script, each with
   the field that would carry it): links, parent and sub-items, archived items, intake and draft items, archived
   projects, cycles, modules, dates, estimates, item types, subscribers, attachment files, the activity history,
@@ -142,6 +148,7 @@ with `choose`, `reason`, `date` and `by`. The plan writes the undecided lines, r
 | `exclude` | a Plane-only object | not migrated |
 | `note` (with `target: TASK-NNN`) | a Plane-only object | its title, state, labels, description and comments are posted as one quoted note on that work package |
 | `accept` | a loss | the fallback stands |
+| `skip_relation` | one relation: `subject: TASK-A, field: relation TASK-B, plane: '-', git: blocked_by` (A blocked by B) | the relation is not created; a note on both work packages says so; verify expects it absent and counts it |
 
 Plane never wins by a decision: to keep Plane's value, correct the task record in Git and plan again. A value that
 changed after the decision voids it: the line blocks again and the entry is reported `UNUSED`. The file also holds
@@ -183,7 +190,7 @@ fields, labels and users are the instance's, shared with the real run; versions 
 2. `make openproject-migrate-plan OPENPROJECT_PREFIX=scratch-` (with the export; `OPENPROJECT_NO_PLANE_EXPORT=yes`
    only to try the tool before an export exists). Expected: `plan: 91 record(s) (64 with a program
    block, 27 older), 88 blocked-by relation(s) (88 depends_on entries in Git), <n> comment(s), 0 attachment(s)`, the project lines
-   (homelab-iac 78, dokulab-program 4, doku-tofu-modules 3, doku-netbox-sdk 2, one each for the other four), the
+   (`relations  88 depends_on entries in Git - … = 88 kept`; homelab-iac 78, dokulab-program 4, doku-tofu-modules 3, doku-netbox-sdk 2, one each for the other four), the
    status lines, the blocking lines (at least the five losses of every run), `plan: 91 to create, 0 already in
    OpenProject`. Decide them (section Decisions; a scratch run may use a decisions file of its own: pass
    `OPENPROJECT_DECISIONS=<file>`) and plan again until it reports `0 undecided, 0 problem(s)`.
@@ -260,6 +267,9 @@ owns ending the freeze.
 - The rendering of the descriptions in OpenProject's Markdown (CommonMark with GitHub tables and task lists, as the
   documentation says) and the description size limit.
 - Rate limiting under ~400 requests for a full run.
+- The status code OpenProject answers for a relation that would close a cycle (assumed 422: apply stops and names
+  the `skip_relation` decision), and whether a `blocked` relation between work packages of two different projects
+  of the hierarchy is accepted (the migration creates one wherever a task depends on a task of another project).
 - The rules the fake (`tests/fixtures/openproject/fake_openproject.py`) applies as OpenProject would, each
   modelled from the documentation, not observed:
   - a non-administrator creates a work package only in a status its role's workflow reaches from the default,

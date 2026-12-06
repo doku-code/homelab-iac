@@ -476,7 +476,69 @@ def cross_check(records: list[dict], export: dict | None, config: dict) -> tuple
 # -- decisions -----------------------------------------------------------------------------------------------------
 DECISIONS_FORMAT = "homelab-iac-openproject-migration-decisions/1"
 DECISION_KEYS = ("subject", "field", "plane", "git", "choose", "reason", "date", "by")
-CHOICES = ("git", "exclude", "note", "accept")
+CHOICES = ("git", "exclude", "note", "accept", "skip_relation")
+SKIP_FIELD = re.compile(r"^relation (TASK-\d{3,})$")
+
+
+def relation_lines(records: list[dict]) -> tuple[list[dict], list[str], dict]:
+    """The depends_on graph explained: (blocking cycle lines, informational lines, counts). Every raw entry is
+    either kept or dropped with a line: kept = raw - duplicates - self-references - unknown ids - skipped."""
+    info, counts = [], {"raw": 0, "duplicate": 0, "self": 0, "unknown": 0}
+    for record in records:
+        seen = set()
+        for dep in record["raw_depends_on"]:
+            counts["raw"] += 1
+            if dep == record["id"]:
+                counts["self"] += 1
+                info.append(f"{record['id']}: depends_on names itself (dropped)")
+            elif dep in record["unknown_depends_on"]:
+                counts["unknown"] += 1   # an UNSUPPORTED line of its own (cross_check)
+            elif dep in seen:
+                counts["duplicate"] += 1
+                info.append(f"{record['id']}: depends_on lists {dep} more than once (kept once)")
+            seen.add(dep)
+    graph = {r["id"]: list(r["depends_on"]) for r in records}
+    cycles, state, stack = [], {}, []
+
+    def visit(node):
+        state[node] = "open"
+        stack.append(node)
+        for nxt in graph.get(node, []):
+            if state.get(nxt) == "open":
+                cycles.append(stack[stack.index(nxt):] + [nxt])
+            elif nxt not in state:
+                visit(nxt)
+        stack.pop()
+        state[node] = "done"
+    for node in sorted(graph):
+        if node not in state:
+            visit(node)
+    blocking = [line("UNSUPPORTED", cycle[0], "depends_on cycle", "-", " → ".join(cycle),
+                     f"{cycle[0]}: depends_on cycle {' blocked by '.join(cycle)}: OpenProject refuses a circular "
+                     "relation; correct the records in Git, or skip one of these relations by a skip_relation "
+                     "decision (subject TASK-A, field relation TASK-B)", ()) for cycle in cycles]
+    return blocking, info, counts
+
+
+def apply_skips(records: list[dict], decisions: dict) -> tuple[list[dict], list[dict]]:
+    """The skip_relation decisions: each drops one kept relation (A blocked by B) and adds two decided lines whose
+    notes record it on both work packages. Returns (decided lines, entries that match no kept relation)."""
+    by_id = {r["id"]: r for r in records}
+    lines, unused = [], []
+    for entry in decisions["skips"]:
+        a, b = str(entry["subject"]), SKIP_FIELD.match(str(entry["field"])).group(1)
+        record = by_id.get(a)
+        if not record or b not in record["depends_on"]:
+            unused.append(entry)
+            continue
+        record["depends_on"] = [d for d in record["depends_on"] if d != b]
+        record.setdefault("skipped_relations", []).append(b)
+        decided = {k: str(entry[k]) for k in ("choose", "reason", "date", "by")}
+        for subject, other in ((a, b), (b, a)):
+            text = f"{a} is blocked by {b} in Git; the relation was not migrated"
+            lines.append({**line("SKIPPED", subject, f"relation {other}", "-", "blocked_by", text, ("skip_relation",),
+                                 raw=text), "decided": decided})
+    return lines, unused
 
 
 ATTACHMENT_KEYS = ("count", "export_sha256", "counted_by", "counted_on")
@@ -485,13 +547,13 @@ ATTACHMENT_KEYS = ("count", "export_sha256", "counted_by", "counted_on")
 def load_decisions(path: Path, known: set[str]) -> tuple[dict, list[str]]:
     """The committed decisions file: (data, problems). Absent: no decisions, and the attachment count is missing."""
     if not path.exists():
-        return {"attachments": None, "decisions": []}, []
+        return {"attachments": None, "decisions": [], "skips": []}, []
     import yaml
 
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     problems = []
     if not isinstance(data, dict) or data.get("format") != DECISIONS_FORMAT:
-        return {"attachments": None, "decisions": []}, [f"{path.name}: format must be {DECISIONS_FORMAT}"]
+        return {"attachments": None, "decisions": [], "skips": []}, [f"{path.name}: format must be {DECISIONS_FORMAT}"]
     counted = data.get("attachments")
     if counted is not None:
         if not isinstance(counted, dict) or set(counted) != set(ATTACHMENT_KEYS) or not isinstance(counted["count"], int) \
@@ -503,7 +565,7 @@ def load_decisions(path: Path, known: set[str]) -> tuple[dict, list[str]]:
             counted = None
     entries = data.get("decisions") or []
     if not isinstance(entries, list):
-        return {"attachments": counted, "decisions": []}, problems + [f"{path.name}: decisions is a list"]
+        return {"attachments": counted, "decisions": [], "skips": []}, problems + [f"{path.name}: decisions is a list"]
     for n, entry in enumerate(entries, 1):
         if not isinstance(entry, dict) or set(DECISION_KEYS) - set(entry) or set(entry) - set(DECISION_KEYS) - {"target"}:
             problems.append(f"{path.name}: decision {n} needs exactly {', '.join(DECISION_KEYS)} (and target for note)")
@@ -511,6 +573,10 @@ def load_decisions(path: Path, known: set[str]) -> tuple[dict, list[str]]:
         if entry["choose"] not in CHOICES:
             problems.append(f"{path.name}: decision {n}: choose is one of {', '.join(CHOICES)} (Plane never wins by "
                             "decision: correct the task record in Git instead)")
+        if entry["choose"] == "skip_relation" and (not SKIP_FIELD.match(str(entry["field"])) or entry["git"] != "blocked_by"
+                                                   or str(entry["subject"]) not in known):
+            problems.append(f"{path.name}: decision {n}: skip_relation needs subject TASK-A (the blocked task), field "
+                            "`relation TASK-B` (its blocker), plane `-` and git `blocked_by`")
         if entry["choose"] == "note" and str(entry.get("target")) not in known:
             problems.append(f"{path.name}: decision {n}: note needs target: an existing TASK-NNN")
         if not str(entry.get("reason") or "").strip() or not str(entry.get("by") or "").strip() \
@@ -518,7 +584,9 @@ def load_decisions(path: Path, known: set[str]) -> tuple[dict, list[str]]:
             problems.append(f"{path.name}: decision {n}: reason, by and date (YYYY-MM-DD) are required")
         for key in ("plane", "git"):
             entry[key] = str(entry[key])
-    return {"attachments": counted, "decisions": entries}, problems
+    skips = [e for e in entries if isinstance(e, dict) and e.get("choose") == "skip_relation"
+             and SKIP_FIELD.match(str(e.get("field"))) and e.get("git") == "blocked_by"]
+    return {"attachments": counted, "decisions": [e for e in entries if e not in skips], "skips": skips}, problems
 
 
 def decide(lines: list[dict], decisions: dict) -> list[dict]:
@@ -550,7 +618,10 @@ def decision_note(entry_line: dict, export: dict) -> tuple[str, str]:
     raw = entry_line["_raw"]
     decided = entry_line["decided"]
     key = decision_key(entry_line)
-    if isinstance(raw, dict):  # a Plane item noted on a work package
+    if decided["choose"] == "skip_relation":
+        body = [str(raw)]
+        head = f"**Relation not migrated** (TASK-095): {neutral(entry_line['text'])}."
+    elif isinstance(raw, dict):  # a Plane item noted on a work package
         body = [f"Plane item {raw.get('ref')}: {raw.get('title') or ''}", f"State: {raw.get('state') or '?'}; "
                 f"priority: {raw.get('priority') or '?'}; labels: {', '.join(raw.get('labels') or []) or '-'}", "",
                 str(raw.get("description_text") or "")]
@@ -573,7 +644,7 @@ ITEM_FIELDS = ("plane-only item", "second item", "missing record", "moved copy")
 def note_target(entry_line: dict) -> str | None:
     """The task whose work package receives the note a decision keeps, or None (no note)."""
     decided = entry_line.get("decided")
-    if not decided or decided["choose"] not in ("git", "note") or entry_line.get("_raw") in (None, "", "-", []):
+    if not decided or decided["choose"] not in ("git", "note", "skip_relation") or entry_line.get("_raw") in (None, "", "-", []):
         return None
     return decided.get("target") if decided["choose"] == "note" else entry_line["subject"]
 
@@ -887,10 +958,18 @@ def _apply(client, config, records, by_task, attachments, mapping: Mapping, args
             b = str(dest.work_packages[dep]["id"])
             if relation_exists(relations, a, b):
                 continue
-            create_once(lambda a=a, b=b: client.post(f"work_packages/{a}/relations",
-                                                     {"type": "blocked", "_links": {"to": href("work_packages", b)}}),
-                        lambda a=a, b=b: [r for r in involved(client, a) if relation_exists([r], a, b)],
-                        f"{record['id']} blocked by {dep}", say)
+            try:
+                create_once(lambda a=a, b=b: client.post(f"work_packages/{a}/relations",
+                                                         {"type": "blocked", "_links": {"to": href("work_packages", b)}}),
+                            lambda a=a, b=b: [r for r in involved(client, a) if relation_exists([r], a, b)],
+                            f"{record['id']} blocked by {dep}", say)
+            except op.OpenProjectError as error:
+                if error.status != 422:
+                    raise
+                raise Refused(f"{record['id']} blocked by {dep}: OpenProject refused the relation ({error}); to migrate "
+                              f"without it, add to migration-decisions.yaml {{subject: {record['id']}, field: relation "
+                              f"{dep}, plane: '-', git: blocked_by, choose: skip_relation, reason: …, date: …, by: …}} "
+                              "and plan again") from None
             say(f"relation   {record['id']} blocked by {dep}")
     # 3. versions and 4. labels (people's other labels and a version a person set are kept). A closed version takes
     # no work package: one closed by an earlier run is reopened here and closed again in step 7.
@@ -1108,6 +1187,9 @@ def verify(client, config, manifest: dict, out) -> int:  # noqa: C901
         print(f"verify: export {export['items']} item(s), {export['comments']} comment(s): {acc['items_migrated']} items "
               f"and {comments_found} comments imported, {acc['items_noted']} item(s) kept as notes, "
               f"{acc['items_excluded']} excluded, {acc['items_skipped']} retired copies skipped", file=out)
+    skipped_relations = (src.get("relation_accounting") or {}).get("skipped") or 0
+    if skipped_relations:
+        print(f"verify: {skipped_relations} relation(s) skipped by decision (absent, a note on both work packages)", file=out)
     print(f"verify: {len(dest.work_packages)} work package(s), {len(expected)} expected; by project {by_project}", file=out)
     for line in diffs:
         print(f"DIFF       {line}", file=out)
@@ -1161,6 +1243,11 @@ def build(args, root: Path, config: dict, commit: str | None, decisions_path: Pa
     by_task, lines, skipped = cross_check(records, export, config)
     decisions, problems = load_decisions(decisions_path, {r["id"] for r in records})
     unused = decide(lines, decisions)
+    skip_lines, unused_skips = apply_skips(records, decisions)
+    cycles, relation_info, relation_counts = relation_lines(records)
+    relation_counts["skipped"] = sum(len(r.get("skipped_relations") or []) for r in records)
+    lines += cycles + skip_lines
+    unused += unused_skips
     problems += credential_problems(records, by_task, lines)
     count = sum(len(v) for v in attachments.values())
     counted = decisions["attachments"]
@@ -1178,6 +1265,13 @@ def build(args, root: Path, config: dict, commit: str | None, decisions_path: Pa
               "attachments_sha256": sha256_file(Path(args.attachments)) if args.attachments else None}
     manifest = manifest_of(records, by_task, lines, skipped, unused, problems, attachments, config, commit, export,
                            args.prefix, inputs)
+    kept = manifest["source"]["relations"]
+    relation_counts["kept"] = kept
+    if relation_counts["raw"] - relation_counts["duplicate"] - relation_counts["self"] - relation_counts["unknown"] \
+            - relation_counts["skipped"] != kept:   # pragma: no cover (the accounting is closed by construction)
+        problems.append(f"relations: the accounting does not close ({relation_counts})")
+    manifest["source"]["relation_accounting"] = relation_counts
+    manifest["relation_notes"] = relation_info
     return records, by_task, attachments, manifest, lines, export
 
 
@@ -1242,6 +1336,12 @@ def main(argv=None, *, client: op.Client | None = None, root: Path = ROOT, local
                 print(f"project    {project}: {n}", file=out)
             for status, n in src["by_status"].items():
                 print(f"status     {status}: {n}", file=out)
+            acc = manifest["source"]["relation_accounting"]
+            print(f"relations  {acc['raw']} depends_on entries in Git - {acc['duplicate']} duplicate - {acc['self']} "
+                  f"self-reference - {acc['unknown']} unknown id - {acc['skipped']} skipped by decision = {acc['kept']} "
+                  "kept", file=out)
+            for note in manifest["relation_notes"]:
+                print(f"relation   {note}", file=out)
             for note in manifest["skipped"]:
                 print(f"skipped    {note}", file=out)
             report_lines(manifest, out)

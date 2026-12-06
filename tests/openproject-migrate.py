@@ -829,6 +829,57 @@ def test_text_into_openproject():
     assert w.run("verify")[0] == 0
 
 
+def test_relation_graph():
+    """The plan explains every depends_on entry (duplicates and self-references dropped with a line, a cycle a
+    blocking line); a relation OpenProject refuses stops apply with the decision that would skip it; the decision is
+    honoured, noted on both work packages and counted by verify."""
+    recs = [{"id": "TASK-001", "raw_depends_on": ["TASK-002", "TASK-002", "TASK-001"], "unknown_depends_on": [],
+             "depends_on": ["TASK-002"]},
+            {"id": "TASK-002", "raw_depends_on": ["TASK-003", "TASK-999"], "unknown_depends_on": ["TASK-999"],
+             "depends_on": ["TASK-003"]},
+            {"id": "TASK-003", "raw_depends_on": ["TASK-001"], "unknown_depends_on": [], "depends_on": ["TASK-001"]}]
+    cycles, info, counts = mig.relation_lines(recs)
+    assert counts == {"raw": 6, "duplicate": 1, "self": 1, "unknown": 1}
+    assert "TASK-001: depends_on lists TASK-002 more than once (kept once)" in info
+    assert "TASK-001: depends_on names itself (dropped)" in info
+    assert len(cycles) == 1 and cycles[0]["field"] == "depends_on cycle" and cycles[0]["choices"] == []
+    assert "TASK-001 blocked by TASK-002 blocked by TASK-003 blocked by TASK-001" in cycles[0]["text"]
+    decisions = {"skips": [{"subject": "TASK-003", "field": "relation TASK-001", "plane": "-", "git": "blocked_by",
+                            "choose": "skip_relation", "reason": "r", "date": "2026-12-06", "by": "t"}]}
+    lines, unused = mig.apply_skips(recs, decisions)
+    assert not unused and recs[2]["depends_on"] == [] and {x["subject"] for x in lines} == {"TASK-001", "TASK-003"}
+    assert not mig.relation_lines(recs)[0], "the skip breaks the cycle"
+    # end to end: a refused relation, then its decision
+    w = World()
+    w.plan()
+    w.fake.fail("POST", r"/relations$", 422, 1)
+    code, out = w.run("apply")
+    last = out.strip().splitlines()[-1]
+    match = re.search(r"error: (TASK-\d+) blocked by (TASK-\d+): OpenProject refused the relation", last)
+    assert code == 1 and match and "choose: skip_relation" in last, last
+    a, b = match.groups()
+    data = yaml.safe_load(w.decisions.read_text())
+    data["decisions"].append({"subject": a, "field": f"relation {b}", "plane": "-", "git": "blocked_by",
+                              "choose": "skip_relation", "reason": "OpenProject refuses it", "date": "2026-12-06", "by": "t"})
+    w.decisions.write_text(yaml.safe_dump(data))
+    code, out = w.run("plan")
+    assert code == 0 and "- 1 skipped by decision = 87 kept" in out and "UNDECIDED" not in out, out
+    assert w.run("apply")[0] == 0
+    wa, wb = w.wp(a), w.wp(b)
+    assert not mig.relation_exists(mig.involved(client(w.fake), str(wa["id"])), str(wa["id"]), str(wb["id"]))
+    for wp in (wa, wb):
+        assert any("Relation not migrated" in x["comment"]["raw"] for x in w.fake.activities.values() if x["_wp"] == wp["id"])
+    code, out = w.run("verify")
+    assert code == 0 and "verify: 1 relation(s) skipped by decision" in out, out
+    # a skip that matches no relation is reported unused
+    data["decisions"][-1]["field"] = "relation TASK-002"   # TASK-001 depends on nothing
+    data["decisions"][-1]["subject"] = "TASK-001"
+    assert not next(r for r in RECORDS if r["id"] == "TASK-001")["depends_on"]
+    w.decisions.write_text(yaml.safe_dump(data))
+    code, out = w.run("plan")
+    assert "UNUSED     decision TASK-001 / relation TASK-002" in out, out
+
+
 def test_bound_manifest():
     """The export is mandatory; the manifest binds commit, export, decisions and attachments; apply and verify refuse
     when anything changed since the plan; the committed copy holds no description or withheld title."""
@@ -978,7 +1029,7 @@ def main():
     tests = (test_renderer_on_real_records, test_publication_filter, test_plan_is_a_dry_run, test_apply_idempotent_and_verify,
              test_resume_from_checkpoint, test_duplicates_conflicts_and_refusals, test_decisions, test_verify_depth, test_escaping,
              test_quiet_writes_and_forged_keys, test_rerun_after_closing, test_fake_is_strict, test_plane_facts,
-             test_text_into_openproject,
+             test_text_into_openproject, test_relation_graph,
              test_bound_manifest, test_uncertain_posts,
              test_scratch_and_history, test_wiring)
     for test in tests:

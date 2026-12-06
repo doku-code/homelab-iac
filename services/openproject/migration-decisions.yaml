@@ -11,6 +11,8 @@
 #   exclude  a Plane-only object (item, second item, moved copy): not migrated
 #   note     the same, kept as a note on the work package `target: TASK-NNN`
 #   accept   a loss with its fallback (what the export cannot carry, a withheld record, an unknown reference)
+#   skip_relation  one relation not created (subject TASK-A, field `relation TASK-B`, plane '-', git blocked_by):
+#            a cycle, or a relation OpenProject refuses; noted on both work packages
 # Plane never wins by a decision: to keep Plane's value, correct the task record in Git, then plan again.
 format: homelab-iac-openproject-migration-decisions/1
 # The attachments Plane holds, counted in Plane by the lead or the operator at migration time, with the SHA-256 of
