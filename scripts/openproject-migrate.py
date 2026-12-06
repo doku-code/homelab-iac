@@ -242,11 +242,23 @@ def load_export(path: Path | None) -> dict | None:
 SYNC_EMPTY = ("operations", "drift", "conflicts", "failed")
 
 
-def load_sync_report(path: Path, commit: str | None) -> tuple[dict, list[str]]:
+def _instant(value) -> datetime.datetime | None:
+    """An ISO 8601 time with its zone (`Z` or an offset), else None."""
+    try:
+        moment = datetime.datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return moment if moment.tzinfo else None
+
+
+def load_sync_report(path: Path, commit: str | None, export: dict | None = None,
+                     now: datetime.datetime | None = None) -> tuple[dict, list[str]]:
     """plane-sync's dry-run report (`make plane-sync-plan` writes .local/plane-sync/report.json): the precondition
     that Plane holds what Git says for the sync-owned labels and the moved copies. Returns (the statement the
-    manifest records, problems): a report with any operation, drift, conflict or failure, an applied run, or one
-    rendered at another commit is a problem."""
+    manifest records, problems). A problem: any operation, drift, conflict, failure or stale label; an applied run;
+    one rendered at another commit; one made before the export or after this plan; one that compared other
+    projects than the export holds; ownership other than git or a harness check that was not clean (plane-sync's
+    clean run: Done is judged only when harness check is clean, and Git owns the fields)."""
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -263,8 +275,34 @@ def load_sync_report(path: Path, commit: str | None) -> tuple[dict, list[str]]:
     if commit and rendered != commit:
         problems.append(f"plane-sync's report was rendered at {rendered[:12] or 'an unknown commit'}, this plan at "
                         f"{commit[:12]}: run make plane-sync-plan at this commit")
-    statement = (f"plane-sync dry run at {rendered[:12]}: "
-                 + ", ".join(f"{v} {k}" for k, v in counts.items()))
+    stale = data.get("stale_labels")
+    if not isinstance(stale, list):
+        problems.append(f"{Path(path).name}: no stale_labels list (a plane-sync older than this check)")
+    for entry in stale or []:
+        problems.append(f"plane-sync reports the stale label {str(entry.get('label'))[:60]!r} on "
+                        f"{safe_ref(entry.get('external_id'))}: a retired namespace plane-sync never removes; remove it "
+                        "in Plane, export again, run make plane-sync-plan")
+    if data.get("ownership") != "git" or data.get("harness_clean") is not True:
+        problems.append(f"plane-sync ran with ownership {data.get('ownership')!r} and harness_clean "
+                        f"{data.get('harness_clean')!r}: the precondition is a clean run under git ownership")
+    generated = _instant(data.get("generated_at"))
+    exported = _instant((export or {}).get("exported_at")) if export is not None else None
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    if generated is None:
+        problems.append(f"{Path(path).name}: no generated_at (a plane-sync older than this check)")
+    elif export is not None and (exported is None or generated < exported):
+        problems.append(f"plane-sync's report ({data.get('generated_at')}) is older than the export "
+                        f"({(export or {}).get('exported_at')}): the order is export, make plane-sync-plan, then plan")
+    elif generated > now:
+        problems.append(f"plane-sync's report is dated {data.get('generated_at')}, after this plan: not a report "
+                        "plane-sync wrote")
+    plane = data.get("plane") if isinstance(data.get("plane"), dict) else {}
+    if export is not None and sorted(plane.get("projects") or []) != sorted(export.get("projects") or {}):
+        problems.append(f"plane-sync compared the projects {sorted(plane.get('projects') or [])}, the export holds "
+                        f"{sorted(export.get('projects') or {})}: the same Plane projects are required")
+    statement = (f"plane-sync dry run at {rendered[:12]}, {data.get('generated_at')}, {plane.get('host')} "
+                 f"{plane.get('workspace')}/{plane.get('project')}: "
+                 + ", ".join(f"{v} {k}" for k, v in counts.items()) + f", {len(stale or [])} stale labels")
     return {"sha256": sha256_file(Path(path)), "statement": statement}, problems
 
 
@@ -1339,7 +1377,7 @@ def build(args, root: Path, config: dict, commit: str | None, decisions_path: Pa
                         f"(counted by {counted['counted_by']} on {counted['counted_on']})")
     sync = None
     if args.plane_sync_report:
-        sync, sync_problems = load_sync_report(args.plane_sync_report, commit)
+        sync, sync_problems = load_sync_report(args.plane_sync_report, commit, export)
         problems += sync_problems
     inputs = {"commit": commit, "export_sha256": export["_sha256"] if export else None,
               "plane_sync_report_sha256": (sync or {}).get("sha256"),

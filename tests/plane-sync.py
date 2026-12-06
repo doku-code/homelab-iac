@@ -583,6 +583,10 @@ def test_make_targets():
         assert calls[:4] == ["run", "/plane", "--", ".venv/bin/python"], calls
         planned = json.loads(report.read_text())
         assert planned["mode"] == "dry-run" and planned["ownership"] == "git" and fake_plane()["items"] == {}
+        # what the OpenProject migration's precondition reads (TASK-095 review round 3 item 4)
+        assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", planned["generated_at"]), planned["generated_at"]
+        assert planned["plane"]["host"] and "/" not in planned["plane"]["host"] and planned["plane"]["workspace"]
+        assert planned["plane"]["projects"] == sorted(planned["projects"]) and planned["plane"]["project"]
         assert "apply_plan" not in fake_plane()["calls"]
         document = ps.build(ROOT, harness_clean=True)[0]
         program = [i for i in document["items"] if i["project"] == "HOMEL"]

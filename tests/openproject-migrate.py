@@ -74,7 +74,10 @@ def structured(prefix=None):
 
 def sync_report(**counts):
     """plane-sync's dry-run report as `make plane-sync-plan` writes it (the fields the migration reads)."""
-    return {"mode": "dry-run", "ownership": "git", "items": 60, "source_commit": {"commit": COMMIT, "why": "test"},
+    return {"mode": "dry-run", "ownership": "git", "harness_clean": True, "items": 60,
+            "source_commit": {"commit": COMMIT, "why": "test"}, "stale_labels": [],
+            "generated_at": "2026-12-05T12:05:00Z",   # after the fixture export (12:00), before any test runs
+            "plane": {"host": "plane.example.invalid", "workspace": "homelab-iac", "project": "HOMEL", "projects": ["HOMEL"]},
             **{k: [{"kind": "x"}] * counts.get(k, 0) for k in ("operations", "drift", "conflicts", "failed")}}
 
 
@@ -1009,6 +1012,20 @@ def test_plane_sync_precondition():
     w.sync_report.write_text(json.dumps({**sync_report(), "source_commit": {"commit": "f" * 40}}))
     code, text = w.run("plan")
     assert "rendered at ffffffffffff, this plan at 0123456789ab: run make plane-sync-plan at this commit" in text
+    # round 3 item 4: fresh (export, then the report, then the plan), the export's projects, a clean git-owned run
+    for change, says in ((dict(generated_at="2026-12-05T11:59:59Z"), "is older than the export"),
+                         (dict(generated_at="2099-01-01T00:00:00Z"), "after this plan"),
+                         (dict(generated_at=None), "no generated_at"),
+                         (dict(generated_at="2026-12-05T12:05:00"), "no generated_at"),
+                         (dict(plane={**sync_report()["plane"], "projects": ["HOMEL", "IAC"]}), "the same Plane projects"),
+                         (dict(stale_labels=[{"external_id": "TASK-001", "label": "agent:worker-1"}]),
+                          "stale label 'agent:worker-1' on TASK-001"),
+                         (dict(stale_labels=None), "no stale_labels list"),
+                         (dict(ownership="plane"), "a clean run under git ownership"),
+                         (dict(harness_clean=False), "a clean run under git ownership")):
+        w.sync_report.write_text(json.dumps({**sync_report(), **change}))
+        code, text = w.run("plan")
+        assert f"PROBLEM" in text and says in text, (change, text)
     w.sync_report.write_text(json.dumps({**sync_report(), "mode": "apply"}))
     assert "not a plane-sync dry-run report" in w.run("plan")[1]
     w.sync_report.write_text(json.dumps(sync_report()))
@@ -1059,7 +1076,8 @@ def test_bound_manifest():
     assert manifest["inputs"] == {"commit": COMMIT, "export_sha256": hashlib.sha256(w.export.read_bytes()).hexdigest(),
                                   "plane_sync_report_sha256": hashlib.sha256(w.sync_report.read_bytes()).hexdigest(),
                                   "decisions_sha256": hashlib.sha256(w.decisions.read_bytes()).hexdigest(), "attachments_sha256": None}
-    assert manifest["plane_sync"] == f"plane-sync dry run at {COMMIT[:12]}: 0 operations, 0 drift, 0 conflicts, 0 failed"
+    assert manifest["plane_sync"] == (f"plane-sync dry run at {COMMIT[:12]}, 2026-12-05T12:05:00Z, plane.example.invalid "
+                                      "homelab-iac/HOMEL: 0 operations, 0 drift, 0 conflicts, 0 failed, 0 stale labels")
     # the committed copy: the same bytes, its hash, no description text
     copy_text = (w.tmp / "migration-manifest.json").read_text()
     assert copy_text == stored
