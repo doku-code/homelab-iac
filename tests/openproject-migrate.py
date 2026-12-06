@@ -1193,6 +1193,15 @@ def test_plane_sync_precondition():
         w.sync_report.write_text(json.dumps({**sync_report(), **change}))
         code, text = w.run("plan")
         assert f"PROBLEM" in text and says in text, (change, text)
+    # round 4 item 2: host and workspace are recorded, not compared (the export does not carry them)
+    w.sync_report.write_text(json.dumps({**sync_report(), "plane": {**sync_report()["plane"], "host": "other.invalid",
+                                                                      "workspace": "elsewhere"}}))
+    code, text = w.run("plan")
+    assert "PROBLEM" not in text, text
+    stated = json.loads((w.local / "real/manifest.json").read_text())["plane_sync"]
+    assert "other.invalid elsewhere/HOMEL" in stated, stated
+    guide = (ROOT / "docs/guides/openproject-migration.md").read_text()
+    assert "The host and workspace are recorded in that statement but not compared, because the export\ndoes not carry them." in guide
     w.sync_report.write_text(json.dumps({**sync_report(), "mode": "apply"}))
     assert "not a plane-sync dry-run report" in w.run("plan")[1]
     w.sync_report.write_text(json.dumps(sync_report()))
