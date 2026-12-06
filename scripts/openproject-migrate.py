@@ -694,7 +694,7 @@ def load_decisions(path: Path, known: set[str]) -> tuple[dict, list[str]]:
             problems.append(f"{path.name}: decision {n}: choose is one of {', '.join(CHOICES)} (Plane never wins by "
                             "decision: correct the task record in Git instead)")
         if entry["choose"] == "skip_relation" and (not SKIP_FIELD.match(str(entry["field"])) or entry["git"] != "blocked_by"
-                                                   or str(entry["subject"]) not in known):
+                                                   or str(entry["plane"]) != "-" or str(entry["subject"]) not in known):
             problems.append(f"{path.name}: decision {n}: skip_relation needs subject TASK-A (the blocked task), field "
                             "`relation TASK-B` (its blocker), plane `-` and git `blocked_by`")
         if entry["choose"] == "note" and str(entry.get("target")) not in known:
@@ -705,7 +705,7 @@ def load_decisions(path: Path, known: set[str]) -> tuple[dict, list[str]]:
         for key in ("plane", "git"):
             entry[key] = str(entry[key])
     skips = [e for e in entries if isinstance(e, dict) and e.get("choose") == "skip_relation"
-             and SKIP_FIELD.match(str(e.get("field"))) and e.get("git") == "blocked_by"]
+             and SKIP_FIELD.match(str(e.get("field"))) and e.get("git") == "blocked_by" and str(e.get("plane")) == "-"]
     return {"attachments": counted, "decisions": [e for e in entries if e not in skips], "skips": skips}, problems
 
 

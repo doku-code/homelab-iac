@@ -972,6 +972,11 @@ def test_relation_graph():
         assert any("Relation not migrated" in x["comment"]["raw"] for x in w.fake.activities.values() if x["_wp"] == wp["id"])
     code, out = w.run("verify")
     assert code == 0 and "verify: 1 relation(s) skipped by decision" in out, out
+    # round 3 item 8: plane must be `-`, as the message says
+    bad = {**data["decisions"][-1], "plane": "x"}
+    w.decisions.write_text(yaml.safe_dump({**data, "decisions": data["decisions"][:-1] + [bad]}))
+    code, out = w.run("plan")
+    assert "skip_relation needs subject TASK-A (the blocked task), field `relation TASK-B` (its blocker), plane `-`" in out
     # a skip that matches no relation is reported unused
     data["decisions"][-1]["field"] = "relation TASK-002"   # TASK-001 depends on nothing
     data["decisions"][-1]["subject"] = "TASK-001"
