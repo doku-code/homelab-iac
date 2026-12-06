@@ -102,6 +102,8 @@ def gfm(markdown) -> Text:
     lines, out, fence = str(markdown or "").replace("\r\n", "\n").split("\n"), [], None
     for line in lines:
         opening = _FENCE.match(line)
+        if opening and opening.group(1)[0] == "`" and "`" in line[opening.end():]:
+            opening = None   # CommonMark: a backtick fence's info string has no backtick, so this is no fence
         if fence:
             out.append(line)
             stripped = line.strip()
