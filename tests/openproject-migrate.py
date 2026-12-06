@@ -35,6 +35,24 @@ import plane_content  # noqa: E402
 import plane_description  # noqa: E402
 import yaml  # noqa: E402
 
+# Speed, not behaviour: every plan, apply and verify reads the same unchanged repository again (front matter of each
+# task record, the document index, each task inside plane_description.verify): parsing that YAML was 70 % of the
+# suite (cProfile: 141,467 yaml.safe_load calls for 133 runs). Within this test process a text parses once; each
+# caller gets its own deep copy, and a text that does not parse raises every time.
+_YAML_PARSED: dict[str, object] = {}
+_safe_load = yaml.safe_load
+
+
+def _memo_safe_load(stream):
+    if not isinstance(stream, str):
+        return _safe_load(stream)
+    if stream not in _YAML_PARSED:
+        _YAML_PARSED[stream] = _safe_load(stream)
+    return copy.deepcopy(_YAML_PARSED[stream])
+
+
+yaml.safe_load = _memo_safe_load
+
 TOKEN = "PLACEHOLDER-OPENPROJECT-TOKEN-0123456789"
 MIGRATION_TOKEN = "PLACEHOLDER-MIGRATION-TOKEN-0123456789"
 URL = "https://openproject.example.invalid"
@@ -49,6 +67,48 @@ def load(name, path):
 
 
 mig = load("openproject_migrate", ROOT / "scripts/openproject-migrate.py")
+
+
+# Speed, not behaviour (cProfile, after the YAML memo above): the rest went to rendering the same unchanged task
+# records again for every plan, apply and verify (render_records, and plane_description.verify re-rendering each of
+# the 64 Plane descriptions). Both are memoised in this test process by their exact inputs: the checkout's root, the
+# path, modification time and size of every file under tasks/, milestones/ and docs/ (a change to any is a miss),
+# the commit and configuration, and for a verdict the description's HTML and task id. Callers get copies.
+def _tree_state(root: Path) -> str:
+    entries = []
+    for folder in ("tasks", "milestones", "docs"):
+        for path in sorted((Path(root) / folder).rglob("*")) if (Path(root) / folder).is_dir() else []:
+            stat = path.stat()
+            entries.append(f"{path}:{stat.st_mtime_ns}:{stat.st_size}")
+    return hashlib.sha256("\n".join(entries).encode()).hexdigest()
+
+
+_render_records, _description_checker = mig.render_records, mig.description_checker
+_RECORDS_MEMO: dict[tuple, list] = {}
+_VERDICTS: dict[tuple, dict] = {}
+
+
+def _memo_render_records(root, config, commit):
+    key = (str(root), _tree_state(root), commit, repr(config))
+    if key not in _RECORDS_MEMO:
+        _RECORDS_MEMO[key] = _render_records(root, config, commit)
+    return copy.deepcopy(_RECORDS_MEMO[key])
+
+
+def _memo_description_checker(root):
+    state, check = _tree_state(root), []
+
+    def verdict(html_text, task_id):
+        key = (str(root), state, html_text, task_id)
+        if key not in _VERDICTS:
+            if not check:
+                check.append(_description_checker(root))
+            _VERDICTS[key] = check[0](html_text, task_id)
+        return dict(_VERDICTS[key])
+    return verdict
+
+
+mig.render_records, mig.description_checker = _memo_render_records, _memo_description_checker
 ops = load("openproject_structure", ROOT / "scripts/openproject-structure.py")
 RECORDS = mig.render_records(ROOT, oc.load(), COMMIT)
 
