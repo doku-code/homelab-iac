@@ -13,7 +13,9 @@
 #   accept   a loss with its fallback (what the export cannot carry, a withheld record, an unknown reference)
 # Plane never wins by a decision: to keep Plane's value, correct the task record in Git, then plan again.
 format: homelab-iac-openproject-migration-decisions/1
-# Attachments Plane holds at the final export, counted by the lead in Plane; the attachments manifest must hold as
-# many files (0 on 2026-12-05: confirm at the final export).
-attachments_in_plane: 0
+# The attachments Plane holds, counted in Plane by the lead or the operator at migration time, with the SHA-256 of
+# the final export they were counted with (sha256sum .local/plane-export/plane-export-<time>.json): the plan refuses
+# another export, and an attachments manifest with another count. Left empty until then:
+#   attachments: {count: N, export_sha256: <64 hex>, counted_by: <who>, counted_on: YYYY-MM-DD}
+attachments:
 decisions: []

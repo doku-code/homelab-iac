@@ -322,14 +322,49 @@ def line(kind: str, subject: str, field: str, plane, git, text: str, choices: tu
             "choices": list(choices), "ref": ref, "_raw": raw}
 
 
-# What the export never carries: one line each per run (with an export), each needing its decision.
-RUN_LOSSES = (
-    ("activity history", "Plane's activity history (who changed what and when) is not in the export"),
-    ("comment edits", "comment edits and deletions are not in the export: only each comment's current text"),
-    ("reactions", "reactions on comments and items are not in the export"),
-    ("comment formatting", "comments are exported as plain text: formatting, links and mentions are lost"),
-    ("dates", "start and due dates, estimates and cycles are not in the export (the program does not use them)"),
+# Every class of Plane fact, with where an export would carry it: ("item", field) on each work item, ("comment",
+# field) on each comment, ("export", key) at the top of the file. A class whose field the export in use lacks is a
+# blocking UNSUPPORTED line of every run, needing its decision; an export that adds the field (a later format of
+# scripts/plane-export.py) removes the line by itself. Today's /2 carries none of these (plane-export.py
+# export_project: ref, title, state, priority, labels, assignees, source, times, description, comments as plain text,
+# relations; archived, intake and draft items and archived projects excluded by its header).
+PLANE_FACTS = (
+    ("links", ("item", "links"), "links attached to an item (URL and title)"),
+    ("parent and sub-items", ("item", "parent"), "parent and sub-item structure"),
+    ("archived items", ("export", "archived_items"), "archived work items (Plane archives closed items automatically)"),
+    ("intake and draft items", ("export", "intake_items"), "intake (triage) and draft work items"),
+    ("archived projects", ("export", "archived_projects"), "archived projects and their items"),
+    ("cycles", ("item", "cycle"), "cycle membership"),
+    ("modules", ("item", "modules"), "module membership"),
+    ("dates", ("item", "target_date"), "start and due dates"),
+    ("estimates", ("item", "estimate_point"), "estimates"),
+    ("item type", ("item", "type"), "work item types"),
+    ("subscribers", ("item", "subscribers"), "subscribers of an item"),
+    ("attachment files", ("item", "attachments"), "attachment files and their metadata"),
+    ("activity history", ("item", "activity"), "the activity history (who changed what and when)"),
+    ("comment edits", ("comment", "edited_at"), "comment edits and deletions: only each comment's current text"),
+    ("comment formatting", ("comment", "html"), "comment formatting, links and mentions (exported as plain text)"),
+    ("reactions", ("item", "reactions"), "reactions on items and comments"),
 )
+
+
+def missing_facts(export: dict) -> list[tuple[str, str, str]]:
+    """The fact classes the export in use cannot carry: (name, where.field, what)."""
+    items = export.get("items") or []
+    comments = [c for i in items for c in i.get("comments") or []]
+    out = []
+    for name, (where, field), what in PLANE_FACTS:
+        if where == "export":
+            carried = field in export
+        elif where == "item":
+            carried = bool(items) and all(field in i for i in items)
+        else:  # a comment field is shown carried only by comments that have it
+            carried = bool(comments) and all(field in c for c in comments)
+        if not carried:
+            out.append((name, f"{where}.{field}", what))
+    return out
+
+
 LOSS_FALLBACK = "the verified Plane database dump (TASK-093) keeps them"
 # The label namespaces plane-sync owns (scripts/plane-sync.py LABEL_PREFIXES, RETIRED_LABEL_PREFIXES, LABEL_GROUPS):
 # derived from Git there, so compared with Git here. Any other label was set by a person or a worker in Plane.
@@ -377,8 +412,10 @@ def cross_check(records: list[dict], export: dict | None, config: dict) -> tuple
     if export is None:
         skipped.append("no Plane export given (scratch run): comments and the cross-check are skipped")
         return {}, lines, skipped
-    for name, what in RUN_LOSSES:
-        lines.append(line("UNSUPPORTED", "run", name, "-", "-", f"{what}; fallback: {LOSS_FALLBACK}", ("accept",)))
+    for name, field, what in missing_facts(export):
+        lines.append(line("UNSUPPORTED", "run", name, export.get("format", "?"), field,
+                          f"the export ({export.get('format', '?')}) has no {field}: {what} not migrated; fallback: "
+                          f"{LOSS_FALLBACK}", ("accept",)))
     by_task: dict[str, dict] = {}
     ref_task: dict[str, str] = {}
     known = {r["id"] for r in records}
@@ -468,22 +505,31 @@ DECISION_KEYS = ("subject", "field", "plane", "git", "choose", "reason", "date",
 CHOICES = ("git", "exclude", "note", "accept")
 
 
+ATTACHMENT_KEYS = ("count", "export_sha256", "counted_by", "counted_on")
+
+
 def load_decisions(path: Path, known: set[str]) -> tuple[dict, list[str]]:
     """The committed decisions file: (data, problems). Absent: no decisions, and the attachment count is missing."""
     if not path.exists():
-        return {"attachments_in_plane": None, "decisions": []}, []
+        return {"attachments": None, "decisions": []}, []
     import yaml
 
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     problems = []
     if not isinstance(data, dict) or data.get("format") != DECISIONS_FORMAT:
-        return {"attachments_in_plane": None, "decisions": []}, [f"{path.name}: format must be {DECISIONS_FORMAT}"]
-    count = data.get("attachments_in_plane")
-    if count is not None and (not isinstance(count, int) or count < 0):
-        problems.append(f"{path.name}: attachments_in_plane is a count")
+        return {"attachments": None, "decisions": []}, [f"{path.name}: format must be {DECISIONS_FORMAT}"]
+    counted = data.get("attachments")
+    if counted is not None:
+        if not isinstance(counted, dict) or set(counted) != set(ATTACHMENT_KEYS) or not isinstance(counted["count"], int) \
+                or counted["count"] < 0 or not re.fullmatch(r"[0-9a-f]{64}", str(counted["export_sha256"])) \
+                or not str(counted["counted_by"] or "").strip() \
+                or not re.fullmatch(r"\d{4}-\d\d-\d\d", str(counted["counted_on"])):
+            problems.append(f"{path.name}: attachments needs count (a number), export_sha256 (the export it was counted "
+                            "with), counted_by and counted_on (YYYY-MM-DD)")
+            counted = None
     entries = data.get("decisions") or []
     if not isinstance(entries, list):
-        return {"attachments_in_plane": count, "decisions": []}, problems + [f"{path.name}: decisions is a list"]
+        return {"attachments": counted, "decisions": []}, problems + [f"{path.name}: decisions is a list"]
     for n, entry in enumerate(entries, 1):
         if not isinstance(entry, dict) or set(DECISION_KEYS) - set(entry) or set(entry) - set(DECISION_KEYS) - {"target"}:
             problems.append(f"{path.name}: decision {n} needs exactly {', '.join(DECISION_KEYS)} (and target for note)")
@@ -498,7 +544,7 @@ def load_decisions(path: Path, known: set[str]) -> tuple[dict, list[str]]:
             problems.append(f"{path.name}: decision {n}: reason, by and date (YYYY-MM-DD) are required")
         for key in ("plane", "git"):
             entry[key] = str(entry[key])
-    return {"attachments_in_plane": count, "decisions": entries}, problems
+    return {"attachments": counted, "decisions": entries}, problems
 
 
 def decide(lines: list[dict], decisions: dict) -> list[dict]:
@@ -1142,12 +1188,16 @@ def build(args, root: Path, config: dict, commit: str | None, decisions_path: Pa
     unused = decide(lines, decisions)
     problems += credential_problems(records, by_task, lines)
     count = sum(len(v) for v in attachments.values())
-    if export is not None and decisions["attachments_in_plane"] is None:
-        problems.append("migration-decisions.yaml: attachments_in_plane is required: the number of attachments in "
-                        "Plane at the final export (the lead counts them)")
-    elif export is not None and decisions["attachments_in_plane"] != count:
-        problems.append(f"the attachments manifest holds {count} file(s), Plane held {decisions['attachments_in_plane']} "
-                        "(migration-decisions.yaml attachments_in_plane)")
+    counted = decisions["attachments"]
+    if export is not None and counted is None:
+        problems.append("migration-decisions.yaml: attachments is required: the number of attachments in Plane, counted "
+                        "at the final export, with that export's SHA-256, who counted and when")
+    elif export is not None and counted["export_sha256"] != export["_sha256"]:
+        problems.append(f"migration-decisions.yaml: the attachments were counted with export {counted['export_sha256'][:12]}…, "
+                        f"this plan uses {export['_sha256'][:12]}…: count again for this export")
+    elif export is not None and counted["count"] != count:
+        problems.append(f"the attachments manifest holds {count} file(s), Plane held {counted['count']} "
+                        f"(counted by {counted['counted_by']} on {counted['counted_on']})")
     inputs = {"commit": commit, "export_sha256": export["_sha256"] if export else None,
               "decisions_sha256": sha256_file(decisions_path) if decisions_path.exists() else None,
               "attachments_sha256": sha256_file(Path(args.attachments)) if args.attachments else None}

@@ -91,11 +91,15 @@ class World:
                         commit=COMMIT, decisions=self.decisions, out=out)
         return code, out.getvalue()
 
+    def counted(self, count):
+        return {"count": count, "export_sha256": hashlib.sha256(self.export.read_bytes()).hexdigest(), "counted_by": "test",
+                "counted_on": "2026-12-05"}
+
     def plan(self, *argv, attachments=0, choose=None, export=True):
         """Plan, record a decision for every line it prints (the first allowed choice, or choose[field] =
         choice or (choice, target)), and plan again: what the lead does after reviewing the lines."""
         scope = self.local / (self.prefix.rstrip("-") if self.prefix else "real")
-        self.decisions.write_text(yaml.safe_dump({"format": mig.DECISIONS_FORMAT, "attachments_in_plane": attachments,
+        self.decisions.write_text(yaml.safe_dump({"format": mig.DECISIONS_FORMAT, "attachments": self.counted(attachments),
                                                   "decisions": []}))
         todo = scope / "decisions-todo.yaml"
         if todo.exists():
@@ -109,7 +113,7 @@ class World:
             if target:
                 entry["target"] = target
             entry.update(reason="test decision", date="2026-12-05", by="test")
-        self.decisions.write_text(yaml.safe_dump({"format": mig.DECISIONS_FORMAT, "attachments_in_plane": attachments,
+        self.decisions.write_text(yaml.safe_dump({"format": mig.DECISIONS_FORMAT, "attachments": self.counted(attachments),
                                                   "decisions": entries}))
         code, out = self.run("plan", *argv, export=export)
         assert code == 0 and "UNDECIDED" not in out and "PROBLEM" not in out, out
@@ -250,8 +254,9 @@ def test_plan_is_a_dry_run():
     assert f"plan: {len(RECORDS)} to create, 0 already in OpenProject" in out
     assert "88 blocked-by relation(s) (88 depends_on entries in Git)" in out, "raw and kept counts: all 88 kept"
     assert "CONFLICT" not in out, "the fixture export agrees with Git"
-    assert out.count("UNSUPPORTED") == len(mig.RUN_LOSSES) and out.count("[UNDECIDED]") == len(mig.RUN_LOSSES)
-    assert "PROBLEM    migration-decisions.yaml: attachments_in_plane is required" in out
+    losses = len(mig.PLANE_FACTS)
+    assert out.count("UNSUPPORTED") == losses and out.count("[UNDECIDED]") == losses, out
+    assert "PROBLEM    migration-decisions.yaml: attachments is required" in out
     manifest = json.loads((w.local / "real/manifest.json").read_text())
     assert manifest["format"] == mig.MANIFEST_FORMAT and manifest["identifiers"] == [r["id"] for r in RECORDS]
     assert manifest["source"]["export"]["comments"] == 1 and manifest["expected"][RECORDS[0]["id"]]["project"] == "homelab-iac"
@@ -473,11 +478,23 @@ def test_decisions():
     decisions["decisions"][0]["choose"] = "plane"
     decisions["decisions"][1]["choose"] = "note"
     decisions["decisions"][1].pop("target", None)
-    decisions["attachments_in_plane"] = 2
+    stale = dict(decisions["attachments"])
+    decisions["attachments"] = w.counted(2)
     w.decisions.write_text(yaml.safe_dump(decisions))
     code, out = w.run("plan")
     assert "Plane never wins by decision" in out and "note needs target" in out
     assert "PROBLEM    the attachments manifest holds 0 file(s), Plane held 2" in out
+    # a count made with another export is refused, and the file needs who and when
+    decisions["attachments"] = stale
+    w.decisions.write_text(yaml.safe_dump(decisions))
+    code, out = w.run("plan")
+    assert "the attachments were counted with export" in out and "count again for this export" in out
+    decisions["attachments"] = {"count": 0}
+    w.decisions.write_text(yaml.safe_dump(decisions))
+    code, out = w.run("plan")
+    assert "attachments needs count (a number), export_sha256" in out
+    assert yaml.safe_load((ROOT / "services/openproject/migration-decisions.yaml").read_text())["attachments"] is None, \
+        "the committed file holds no pre-filled count"
     assert w.run("apply")[0] == 1
     # nothing of a Plane value or comment appears in the output
     assert "only here" not in out and "Edited by a person" not in out
@@ -732,6 +749,27 @@ def test_fake_is_strict():
     assert u.run("verify")[0] == 0 and u.run("apply")[0] == 0
 
 
+def test_plane_facts():
+    """Every class of Plane fact the export does not carry is a blocking run line; an export that carries the field
+    removes exactly that line (derived from the export, not a fixed list of losses)."""
+    data = json.loads(plane_export().read_text())
+    names = {name for name, _, _ in mig.missing_facts(data)}
+    assert names == {name for name, _, _ in mig.PLANE_FACTS}, "today's /2 export carries none of them"
+    assert {"links", "parent and sub-items", "archived items"} <= names
+    for item in data["items"]:
+        item["links"], item["parent"] = [], None
+        for comment in item["comments"]:
+            comment["html"] = "<p>x</p>"
+    data["archived_items"] = []
+    left = {name for name, _, _ in mig.missing_facts(data)}
+    assert left == names - {"links", "parent and sub-items", "archived items", "comment formatting"}
+    w = World()
+    w.export.write_text(json.dumps(data))
+    code, out = w.run("plan")
+    assert "the export (homelab-iac-plane-export/2) has no item.links" not in out
+    assert "the export (homelab-iac-plane-export/2) has no item.cycle: cycle membership not migrated" in out
+
+
 def test_bound_manifest():
     """The export is mandatory; the manifest binds commit, export, decisions and attachments; apply and verify refuse
     when anything changed since the plan; the committed copy holds no description or withheld title."""
@@ -787,9 +825,9 @@ def test_bound_manifest():
     code, out = s.run("plan", "--no-plane-export")
     assert code == 0 and "skipped    no Plane export given" in out and "UNSUPPORTED" not in out
     own = s.tmp / "scratch-decisions.yaml"
-    own.write_text(yaml.safe_dump({"format": mig.DECISIONS_FORMAT, "attachments_in_plane": 0, "decisions": []}))
+    own.write_text(yaml.safe_dump({"format": mig.DECISIONS_FORMAT, "attachments": s.counted(0), "decisions": []}))
     code, out = s.run("plan", "--decisions", str(own))
-    assert code == 0 and "PROBLEM" not in out and out.count("[UNDECIDED]") == len(mig.RUN_LOSSES), out
+    assert code == 0 and "PROBLEM" not in out and out.count("[UNDECIDED]") == len(mig.PLANE_FACTS), out
     assert json.loads((s.local / "scratch/manifest.json").read_text())["inputs"]["decisions_sha256"] == \
         hashlib.sha256(own.read_bytes()).hexdigest()
     assert not (s.tmp / "migration-manifest.json").exists(), "a scratch plan writes no committed copy"
@@ -880,7 +918,7 @@ def test_wiring():
 def main():
     tests = (test_renderer_on_real_records, test_publication_filter, test_plan_is_a_dry_run, test_apply_idempotent_and_verify,
              test_resume_from_checkpoint, test_duplicates_conflicts_and_refusals, test_decisions, test_verify_depth, test_escaping,
-             test_quiet_writes_and_forged_keys, test_rerun_after_closing, test_fake_is_strict,
+             test_quiet_writes_and_forged_keys, test_rerun_after_closing, test_fake_is_strict, test_plane_facts,
              test_bound_manifest, test_uncertain_posts,
              test_scratch_and_history, test_wiring)
     for test in tests:

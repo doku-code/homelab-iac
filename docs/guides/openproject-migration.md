@@ -115,9 +115,12 @@ or `duplicate`, exists only in Plane). Each difference is a `CONFLICT` line. The
   `:moved` copy that holds comments (one without comments is only listed as `skipped`);
 - a depends_on or milestone naming an id that has no record (none today: the plan prints the raw and the kept
   depends_on counts, `88 blocked-by relation(s) (88 depends_on entries in Git)`), and a withheld record;
-- once per run, what the export cannot carry: the activity history, comment edits and deletions, reactions, the
-  comments' formatting, links and mentions (exported as plain text), and dates, estimates and cycles. Their fallback
-  is the verified Plane database dump (TASK-093).
+- once per run, every class of Plane fact the export in use cannot carry (`PLANE_FACTS` in the script, each with
+  the field that would carry it): links, parent and sub-items, archived items, intake and draft items, archived
+  projects, cycles, modules, dates, estimates, item types, subscribers, attachment files, the activity history,
+  comment edits and deletions, comment formatting (comments are exported as plain text) and reactions. The list is
+  derived from the export: one whose items carry `links`, for example, removes that line. Today's
+  `homelab-iac-plane-export/2` carries none of them. The fallback is the verified Plane database dump (TASK-093).
 
 Every line blocks `apply` until `services/openproject/migration-decisions.yaml` holds an entry with exactly its
 `subject`, `field`, `plane` and `git` values (a long or structured value as its SHA-256, as the plan prints it),
@@ -133,8 +136,10 @@ with `choose`, `reason`, `date` and `by`. The plan writes the undecided lines, r
 
 Plane never wins by a decision: to keep Plane's value, correct the task record in Git and plan again. A value that
 changed after the decision voids it: the line blocks again and the entry is reported `UNUSED`. The file also holds
-`attachments_in_plane`, the number of attachments Plane holds at the final export (0 on 2026-12-05); the plan
-refuses an attachments manifest with a different count. The manifest records the file's SHA-256, so apply runs only
+`attachments: {count, export_sha256, counted_by, counted_on}`: the number of attachments counted in Plane at
+migration time, the SHA-256 of the final export it was counted with, who counted and when. It is empty in Git until
+then. The plan refuses an empty count, a count made with another export, and an attachments manifest with a
+different count. The manifest records the file's SHA-256, so apply runs only
 with the version the plan was made with. The lead reviews and commits the decisions with the approved plan.
 
 ## Commands
@@ -193,7 +198,7 @@ fields, labels and users are the instance's, shared with the real run; versions 
    out. Commit any pending task records, then run `make plane-export` once: that file is the final export, used by
    plan, apply and verify alike.
 2. `make openproject-migrate-plan`. Decide every line in `services/openproject/migration-decisions.yaml` (count
-   the attachments in Plane for `attachments_in_plane`), commit it, and plan again until `0 undecided, 0
+   the attachments in Plane and fill `attachments` with the export's `sha256sum`, your name and the date), commit it, and plan again until `0 undecided, 0
    problem(s)`. Commit `migration-manifest.json` and its `.sha256` with the approval.
 3. `make openproject-migrate-apply OPENPROJECT_MIGRATE_APPROVED=yes`: no flag accepts anything; a decision made
    after the plan needs a new plan. An interruption (network, a 5xx, a checksum mismatch) ends with one `error:`
