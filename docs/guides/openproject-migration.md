@@ -114,8 +114,9 @@ specification does not name the algorithm; the source suggests MD5, so expect a 
 
 Nothing that originated in Plane is dropped or overwritten without a decision a person made and committed. The plan
 compares each record with its Plane item on everything the export carries: title, state (Plane's state must be one
-of the OpenProject statuses it covers), priority (`urgent` = `critical`), the description (still the one the sync
-last wrote, by the body digest the sync stored in the metadata, or edited in Plane since?), labels (every label the
+of the OpenProject statuses it covers), priority (`urgent` = `critical`), the description (is it what plane-sync renders
+from the task file? checked as plane-sync's verify does, `plane_description.verify`: both digests recomputed from
+Git, so an edit made in Plane with a recomputed stored digest is still a conflict), labels (every label the
 sync does not own, and the sync's own `workstream/`, `approval:` and `milestone:` labels against Git), assignees,
 and every relation kind (`blocked_by` and `blocking` against Git's depends_on; any other kind, such as `relates_to`
 or `duplicate`, exists only in Plane). Each difference is a `CONFLICT` line. These are `UNSUPPORTED` lines:

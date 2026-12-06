@@ -140,11 +140,21 @@ class World:
         return next(f"customField{cid}" for cid, f in self.fake.custom_fields.items() if f["name"] == name)
 
 
-def synced_html(markdown: str) -> str:
-    """A description as plane-sync writes it: the body, then the metadata with the body's digest in `content`."""
-    body = plane_description._sdk_markdown().to_html(markdown)
-    return (f"{body}{plane_description.META_SPLIT}<ul><li><p><strong>content</strong>: "
-            f"sha256:{plane_description.body_digest(markdown)}/{'0' * 16}</p></li></ul>")
+_SYNCED: dict[str, str] = {}
+
+
+def synced_html(task_id: str) -> str:
+    """A description exactly as plane-sync writes it for this record now (its own build and rendering), so the
+    migration's recomputed check (plane_description.verify) holds for an unedited item."""
+    if not _SYNCED:
+        import plane_api
+
+        ps = load("plane_sync", ROOT / "scripts/plane-sync.py")
+        document, errors = ps.build(ROOT, harness_clean=True)
+        assert errors == [], errors
+        _SYNCED.update({i["external_id"]: plane_api.render_description(i["description"], i["metadata"])
+                        for i in document["items"]})
+    return _SYNCED[task_id]
 
 
 def plane_export(records=RECORDS, tmp=None) -> Path:
@@ -170,7 +180,7 @@ def plane_export(records=RECORDS, tmp=None) -> Path:
                       "state": reverse[r["status"]], "priority": priorities[r["harness_priority"]], "labels": sorted(labels),
                       "assignees": [], "external_source": mig.TASK_SOURCE, "external_id": r["id"],
                       "created_at": "2026-12-04T10:00:00Z", "updated_at": "2026-12-05T10:00:00Z",
-                      "description_text": f"Task {r['id']}", "description_html": synced_html(f"Task {r['id']}"),
+                      "description_text": f"Task {r['id']}", "description_html": synced_html(r["id"]),
                       "comments": [], "relations": {k: v for k, v in relations.items() if v}})
     items[0]["comments"] = [{"author_id": "u-op", "author": "Operator", "at": "2026-12-05T10:00:00Z", "key": None,
                              "source": None, "text": "Please keep this & that\nsecond line"}]
@@ -429,7 +439,7 @@ def test_decisions():
     items[5]["labels"] = sorted(items[5]["labels"] + ["agent:worker-3"])
     items[6]["assignees"] = [{"id": "u-9", "name": "Worker Three"}]
     items[7]["relations"]["relates_to"] = [items[8]["ref"]]
-    edited = synced_html(f"Task {ids[8]}").replace(f"Task {ids[8]}", "Edited by a person in Plane", 1)
+    edited = synced_html(ids[8]).replace("</p>", " Edited by a person in Plane</p>", 1)
     items[8]["description_html"], items[8]["description_text"] = edited, "Edited by a person in Plane"
     items.append({**items[0], "ref": "IAC-7", "id": "u7", "external_source": None, "external_id": None,
                   "title": "Filed in Plane", "comments": [{"author_id": "u-op", "author": "Operator",
@@ -949,6 +959,25 @@ def test_plane_sync_precondition():
     assert json.loads((s.local / "scratch/manifest.json").read_text())["plane_sync"] == "not required (scratch run)"
 
 
+def test_description_recomputed():
+    """The description check recomputes what plane-sync renders from Git (as tests/plane-sync.py's verify does): an
+    edit whose stored digest was recomputed to match, which a stored-digest comparison accepts, is a conflict."""
+    record = next(r for r in RECORDS if r["program"])
+    original = synced_html(record["id"])
+    edited = original.replace("</p>", " changed in Plane</p>", 1)
+    state = plane_description.inspect(edited)
+    forged = edited.replace(f"sha256:{state['stored_body']}/", f"sha256:{state['body']}/", 1)
+    forged_state = plane_description.inspect(forged)
+    assert forged_state["stored_body"] == forged_state["body"] and forged_state["meta_ok"], "consistent digests"
+    check = mig.description_checker(ROOT)
+    item = {"ref": "HOMEL-1", "description_html": original, "description_text": "x"}
+    assert mig.description_line(record, item, check) is None, "an unedited description is what Git renders"
+    found = mig.description_line(record, {**item, "description_html": forged}, check)
+    assert found and found["kind"] == "CONFLICT" and "differs from the task file" in found["text"], found
+    found = mig.description_line(record, {**item, "description_html": "<p>typed in Plane</p>"}, check)
+    assert found and "not written by the sync" in found["text"]
+
+
 def test_bound_manifest():
     """The export is mandatory; the manifest binds commit, export, decisions and attachments; apply and verify refuse
     when anything changed since the plan; the committed copy holds no description or withheld title."""
@@ -1101,7 +1130,7 @@ def main():
              test_resume_from_checkpoint, test_duplicates_conflicts_and_refusals, test_decisions, test_verify_depth, test_escaping,
              test_quiet_writes_and_forged_keys, test_rerun_after_closing, test_fake_is_strict, test_plane_facts,
              test_text_into_openproject, test_relation_graph, test_personal_data,
-             test_plane_sync_precondition,
+             test_plane_sync_precondition, test_description_recomputed,
              test_bound_manifest, test_uncertain_posts,
              test_scratch_and_history, test_wiring)
     for test in tests:

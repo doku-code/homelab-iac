@@ -390,24 +390,37 @@ def sync_label(label: str) -> bool:
     return label.startswith(SYNC_LABEL_PREFIXES) or label == "workstream"
 
 
-def description_line(record: dict, item: dict) -> dict | None:
-    """Whether Plane's description is still the one the sync wrote (plane_description.inspect: the body digest the
-    sync stored in the metadata against the body now). An edit made in Plane, or a description the sync never
-    wrote, is a conflict: Git's rendering replaces it, so the Plane text is kept as a note."""
+def description_line(record: dict, item: dict, check) -> dict | None:
+    """Whether Plane's description is what the sync renders from Git, checked as plane-sync's verify checks it
+    (plane_description.verify, `check`): the body and metadata digests recomputed from the task file, never the
+    digest stored in the description trusted. An edit made in Plane (with or without a recomputed digest), or a
+    description the sync never wrote, is a conflict: Git's rendering replaces it, so the Plane text is kept as a
+    note."""
+    html_text = str(item.get("description_html") or "")
     try:
-        state = plane_description.inspect(str(item.get("description_html") or ""))
+        state = plane_description.inspect(html_text)
+        verdict = check(html_text, record["id"])
     except Exception as error:  # noqa: BLE001 (doku-plane missing or its parser failing: say which, never guess)
         raise Refused(f"{record['id']}: Plane's description cannot be checked ({type(error).__name__}: "
                       f"{str(error).splitlines()[0][:120] if str(error) else ''}); doku-plane is needed (make setup-controller)") from None
-    if state.get("stored_body") and state["stored_body"] == state["body"]:
+    if verdict["description_verified"]:
         return None
-    why = "edited in Plane since the sync wrote it" if state.get("stored_body") else "not written by the sync"
+    why = (verdict["description_check"] if state.get("stored_body") else "not written by the sync")
     return line("CONFLICT", record["id"], "description", f"sha256:{state['body']}",
                 f"sync:{state.get('stored_body') or 'none'}", f"{record['id']}: description {why} ({item['ref']})",
                 ("git",), raw=str(item.get("description_text") or ""), ref=item["ref"])
 
 
-def cross_check(records: list[dict], export: dict | None, config: dict) -> tuple[dict[str, dict], list[dict], list[str]]:
+def description_checker(root: Path):
+    """plane_description.verify bound to the checkout and Plane's content settings (one document index)."""
+    import plane_projects
+
+    plane_config, docs = plane_projects.load(), plane_description.doc_index(root)
+    return lambda html_text, task_id: plane_description.verify(html_text, task_id, root, plane_config, docs=docs)
+
+
+def cross_check(records: list[dict], export: dict | None, config: dict,
+                check=None) -> tuple[dict[str, dict], list[dict], list[str]]:
     """(TASK id → export item, blocking lines, skipped notes). Everything the export carries is compared; nothing
     Plane-originated is dropped without a line."""
     lines: list[dict] = []
@@ -491,7 +504,9 @@ def cross_check(records: list[dict], export: dict | None, config: dict) -> tuple
             conflict("state", str(item.get("state")), record["status"])
         if PLANE_PRIORITIES.get(str(item.get("priority"))) != record["harness_priority"]:
             conflict("priority", str(item.get("priority")), str(record["harness_priority"]))
-        found = description_line(record, item)
+        if check is None:
+            check = description_checker(ROOT)
+        found = description_line(record, item, check)
         if found:
             lines.append(found)
         labels = list(item.get("labels") or [])
@@ -1290,7 +1305,8 @@ def build(args, root: Path, config: dict, commit: str | None, decisions_path: Pa
     records = render_records(root, config, commit)
     export = None if args.no_plane_export else load_export(args.export)
     attachments = load_attachments(args.attachments)
-    by_task, lines, skipped = cross_check(records, export, config)
+    by_task, lines, skipped = cross_check(records, export, config,
+                                          description_checker(root) if export is not None else None)  # once a plan
     decisions, problems = load_decisions(decisions_path, {r["id"] for r in records})
     unused = decide(lines, decisions)
     skip_lines, unused_skips = apply_skips(records, decisions)
