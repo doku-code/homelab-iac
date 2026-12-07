@@ -24,7 +24,7 @@ PATH = ROOT / "services/openproject/structure.yaml"
 FORMAT = "homelab-iac-openproject-structure/1"
 REGISTRY = ROOT / "docs/architecture/dokulab-program.md"
 PARENT = "parent"
-ROLE_KEYS = ("lead", "worker", "reader", "migration")
+ROLE_KEYS = ("lead", "worker", "reader", "migration", "operator")
 CATEGORIES = ("to_do", "in_progress", "closed")
 TASK_STATUSES = ("planned", "in-progress", "blocked", "completed", "cancelled")
 STAGES = ("planned", "implementation", "review", "ci", "publication", "consumer-integration",
@@ -72,7 +72,7 @@ def problems(data) -> list[str]:  # noqa: C901 (one flat list of checks reads be
             "status_mapping", "priorities", "types", "type_overrides", "roles", "worker_forbidden_permissions",
             "workflows", "custom_fields", "labels", "versions", "users", "members", "queries", "boards", "content",
             "lead_notifications", "operator_user_ids")
-    out += [f"unknown key {k!r}" for k in data if k not in keys]
+    out += [f"unknown key {k!r}" for k in data if k not in keys + OPTIONAL_KEYS]
     out += [f"{k} is required" for k in keys if k not in data]
     if out:
         return out
@@ -189,8 +189,8 @@ def problems(data) -> list[str]:  # noqa: C901 (one flat list of checks reads be
         out += [f"role worker holds the forbidden permission {p}" for p in roles["worker"]["permissions"] if p in forbidden]
     workflows = data["workflows"]
     if not isinstance(workflows, dict) or set(workflows) != set(ROLE_KEYS) or workflows.get("lead") != "all" \
-            or workflows.get("migration") != "all":
-        out.append("workflows: lead and migration are `all`, worker and reader are lists of transitions")
+            or workflows.get("migration") != "all" or workflows.get("operator") != "all":
+        out.append("workflows: lead, migration and operator are `all`, worker and reader are lists of transitions")
     else:
         for key in ("worker", "reader"):
             for step in workflows[key] or []:
@@ -253,6 +253,7 @@ def problems(data) -> list[str]:  # noqa: C901 (one flat list of checks reads be
     if not isinstance(boards, dict) or not _list_of_str(boards.get("columns")) \
             or not set(boards["columns"]) <= set(status_names):
         out.append("boards needs a name and columns (statuses)")
+    out += operator_account_problems(data, logins)
     return out
 
 
@@ -531,3 +532,54 @@ def public_permissions() -> set[str]:
     for them (Roles::BaseContract#assignable_permissions) and saving a project role adds every one of them
     (Roles::SetAttributesService). They stay in structure.yaml as the statement of what a role can do."""
     return {name for name, entry in permission_catalogue().items() if entry.get("public")}
+
+
+# -- the operator's personal account (TASK-097) ----------------------------------------------------------------------
+# Only its login and role are in structure.yaml; the e-mail address and names are personal data and come from the
+# environment (the secret store), never from Git. Nothing here, nor in any caller, prints them or puts them in an
+# error: a refusal names the variable, never its value. No password: the account is created invited and the operator
+# sets the password (guide "The operator's account").
+OPTIONAL_KEYS = ("operator_account",)
+OPERATOR_EMAIL_ENV = "OPENPROJECT_OPERATOR_EMAIL"
+OPERATOR_NAME_ENV = {"first_name": "OPENPROJECT_OPERATOR_FIRST_NAME", "last_name": "OPENPROJECT_OPERATOR_LAST_NAME"}
+OPERATOR_DEFAULT_NAMES = {"first_name": "DokuLab", "last_name": "Operator"}   # the operator may change them in My account
+EMAIL = re.compile(r"^[^@\s\x00-\x1f\x7f]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$")
+NAME = re.compile(r"^[^\x00-\x1f\x7f<>]{1,30}$")   # OpenProject 18.0.1: firstname and lastname at most 30 characters
+
+
+def operator_account_problems(data: dict, logins: set) -> list[str]:
+    account = data.get("operator_account")
+    if account is None:
+        return []
+    if not isinstance(account, dict) or set(account) != {"login", "role"} or not LOGIN.match(str(account.get("login") or "")):
+        return ["operator_account: login and role (the DokuLab role its memberships hold)"]
+    out = []
+    if account["login"] in logins or any(account["login"] in v for v in (data.get("members") or {}).values() if isinstance(v, list)):
+        out.append("operator_account: its login is not in users or members (openproject-admin would set its password)")
+    if account["role"] != "operator":
+        out.append("operator_account: role is operator (its own role; the cycle finds the operator as its only holder)")
+    return out
+
+
+def operator_spec(config: dict, environ) -> tuple[dict | None, str | None]:
+    """(the account to create: login, email, first_name, last_name; or None, and why not when it is refused). None
+    without a problem when the configuration has no operator account or the address is not set."""
+    account = config.get("operator_account")
+    email = (environ.get(OPERATOR_EMAIL_ENV) or "").strip()
+    if not account or not email:
+        return None, None
+    if not EMAIL.match(email) or len(email) > 254 or email.lower().endswith(".invalid"):
+        return None, f"{OPERATOR_EMAIL_ENV} is not a usable e-mail address (the value is not shown)"
+    spec = {"login": account["login"], "email": email}
+    for key, var in OPERATOR_NAME_ENV.items():
+        value = (environ.get(var) or "").strip() or OPERATOR_DEFAULT_NAMES[key]
+        if not NAME.match(value):
+            return None, f"{var}: 1 to 30 characters, no control characters or angle brackets (the value is not shown)"
+        spec[key] = value
+    return spec, None
+
+
+def operator_values(environ) -> list[str]:
+    """The personal values set in the environment: what no output may carry (callers and tests check it)."""
+    return [v.strip() for v in (environ.get(OPERATOR_EMAIL_ENV), *(environ.get(n) for n in OPERATOR_NAME_ENV.values()))
+            if v and v.strip()]
