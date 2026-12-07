@@ -632,6 +632,11 @@ try:
     adm.subprocess.run = lambda command, **kwargs: runs.append(command[3]) or Done(2, "secrets: phase: no secrets at /openproject-lead\n")
     check(store2.probe("/openproject-lead", "OPENPROJECT_LEAD_TOKEN", "dokulab-lead") == "absent" and runs == ["/openproject-lead"],
           "the store's own 'no secrets at <path>' means absent, without the control read")
+    store3 = adm.Store(URL)
+    store3.written.add(("/openproject", "OPENPROJECT_ADMIN_TOKEN"))   # read through the store, not the environment
+    adm.subprocess.run = lambda command, **kwargs: Done(2, "secrets: phase: no secrets at /openproject-lead\n")
+    check(store3.probe("/openproject", "OPENPROJECT_ADMIN_TOKEN", "admin") == "unreadable",
+          "'no secrets at /openproject-lead' does not make /openproject absent (the path is matched exactly)")
     adm.subprocess.run = lambda command, **kwargs: Done(2, "secrets: phase: phase secrets export failed (exit 1)\n")
     check(store2.probe("/openproject-lead", "OPENPROJECT_LEAD_TOKEN", "dokulab-lead") == "unreadable",
           "a store failure in other words, and a failing control read: unreadable")

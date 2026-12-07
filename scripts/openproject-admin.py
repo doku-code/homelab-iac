@@ -29,6 +29,7 @@ import argparse
 import json
 import os
 import random
+import re
 import string
 import subprocess
 import sys
@@ -168,7 +169,8 @@ class Store:
             return {10: "valid", 11: "absent", 12: "invalid", 13: "unreadable"}[code]
         # doku_secrets EmptyPathError (and the Infisical branch): "<store>: no secrets at <path>"; a store failure
         # (StoreCommandError) says otherwise. The control read stays the fallback for other wording.
-        if f"no secrets at {path}" in said:
+        # the exact path: /openproject must not match the message of /openproject-lead
+        if re.search(rf"no secrets at {re.escape(path)}(?![A-Za-z0-9/_-])", said):
             return "absent"
         # absent by the control read only: minting may go on, revoking older tokens first may not (mint's hold)
         return "absent-by-control" if self._run(ADMIN_TOKEN[0], ["-c", ""])[0] == 0 else "unreadable"
