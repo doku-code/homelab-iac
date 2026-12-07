@@ -725,6 +725,26 @@ with tempfile.TemporaryDirectory(dir=ROOT / ".local") as tmp:
             body = f.read_text()
             check(stat.S_IMODE(f.stat().st_mode) == 0o600, f"debug file {f.name} is mode 600")
             check("SENTINEL" not in body and fw.SENTINEL_PASSWORD not in body, f"debug file {f.name} holds no secret")
+        for f in debug.glob("*"):
+            f.unlink()
+        r = Run()   # a form that differs is kept too, in plan and apply
+        r.fake.drop_field("/types/creation_wizard/new", "type[allow_project_variants]")
+        r.fake.drop_field("/admin/roles/new", "role[name]")
+        code, out, err = r("plan", "--debug-dir", str(debug))
+        kept = sorted(f.name for f in debug.glob("*.html"))
+        check(code == 1 and kept == ["role-new-form.html", "type-creation-form.html"],
+              f"plan keeps the page of every form that differs ({kept})")
+        for f in debug.glob("*.html"):
+            body = f.read_text()
+            check(stat.S_IMODE(f.stat().st_mode) == 0o600 and "SENTINEL" not in body and "<form" in body,
+                  f"the kept form page {f.name}: mode 600, values blanked")
+        for f in debug.glob("*"):
+            f.unlink()
+        r = Run()
+        r.fake.drop_field("/my/access_tokens/dialog", "token_api[expiry]")
+        code, out, err = r("plan", "--debug-dir", str(debug))
+        check(code == 1 and "token_api[expiry]" in out and not list(debug.glob("*")),
+              "a token dialog that differs is reported, its page never kept")
         r = Run()
         r.fake.fail("POST", r"^/my/access_tokens/generate_api_key$")
         for f in debug.glob("*"):

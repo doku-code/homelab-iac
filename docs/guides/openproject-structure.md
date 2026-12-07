@@ -364,7 +364,8 @@ Rules:
     tokens page gained, whatever its name) and stops. The error ends `revoked #<id> (read back)`, or
     `NOT revoked: revoke token #<id> of <login> by hand` (My account, Access tokens); exit 1 either way.
 - **Debug.** `OPENPROJECT_DEBUG_DIR=.local/openproject/debug` keeps the HTML of a failed page, mode 600, with every
-  input value, the CSRF meta tag and every token-shaped string blanked. The sign-in and token pages are never kept.
+  input value, the CSRF meta tag and every token-shaped string blanked, and the page of every form that differs
+  from 18.0.1 (the form check). The sign-in and token pages are never kept.
 - **Scratch prefix.** `OPENPROJECT_PREFIX=scratch-` applies to the per-project part: types per project, the
   administrator's membership, boards. Statuses, types, roles, fields, workflows and accounts belong to the instance
   and are shared.

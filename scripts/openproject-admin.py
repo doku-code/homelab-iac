@@ -1152,6 +1152,7 @@ class Admin:
         try:
             return step(*args)
         except web.FormMismatch as mismatch:
+            self.s.keep_last(mismatch.step)
             self.mismatches.append(str(mismatch))
             self.r.problem("form", str(mismatch).split(":", 1)[0], str(mismatch))
             return None
@@ -1259,6 +1260,8 @@ def main(argv=None, *, transport=None, store=None, environ=None, out=None, err=N
         else:
             admin.run()
     except (web.WebError, Refused, Stop, oc.ConfigError) as error:
+        if isinstance(error, web.FormMismatch) and "session" in locals():
+            session.keep_last(error.step)
         kind = {Refused: "refused", Stop: "stopped"}.get(type(error), "error")
         print(f"{kind}: {error}", file=err)
         return 1
