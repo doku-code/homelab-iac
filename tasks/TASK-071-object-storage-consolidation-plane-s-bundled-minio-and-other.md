@@ -3,11 +3,12 @@ id: TASK-071
 title: 'Object-storage consolidation: Plane''s bundled MinIO and other S3 consumers move to Garage'
 summary: 'Per consumer: compatibility, backup, bucket and key, migration, integrity check, configuration, functional check, rollback; old storage retired only after verification.'
 type: task
-status: in-progress
+status: cancelled
+superseded_by: [TASK-098]
 priority: medium
 milestone: M023
 created: 2026-12-04
-updated: 2026-12-04
+updated: 2026-12-07
 tags:
 - program
 depends_on:
@@ -31,12 +32,13 @@ evidence:
 - 2026-12-05 the switch (doc_store_existingSecret plane-garage-store, mirror and verify CronJobs released) merged with the guide corrections (the foreign-origin preflight answers 403; what to do when the source store is empty)
 - '2026-12-05 reassessed after the operator decided to replace Plane with OpenProject (M025): the switch of Plane to Garage (04d3beb48) was taken out of the merge candidate before it reached main (Plane files equal main: bundled object store, mirror and verify suspended). Done and kept: the bucket plane-uploads with its three keys and CORS rule, the copy of the objects in it (an additional copy, used as part of the pre-migration backup, TASK-093), the mirror alert shown firing. Not to be done: steps 9 to 12 (rollout, catch-up, functional upload) and the retirement of MinIO as a separate migration: the attachments go from Plane to OpenProject bucket directly (TASK-095), and MinIO is retired with Plane (TASK-098, operator approval for any deletion). The port-forward to MinIO was stopped at 18:53Z.'
 - '2026-12-05: the human interfaces of Garage (native administration interface, S3 object browser with read-only keys on backup buckets) are TASK-101, shared between M026 and this storage workstream2026-12-05 20:12Z: main (7c16319d0) carries the Garage consumers code with Plane left on its bundled store (the switch was reverted before the gate, as the operator directed for Plane-only operations)'
+- '2026-12-07: superseded by TASK-098 (records pass, TASK-114). Delivered and kept: the bucket plane-uploads with its three keys and CORS rule, the copy of the objects in it, the mirror alert shown firing (2026-12-05 lines above). Stops here: Plane''s switch to Garage and steps 9 to 12 (taken out before main); the attachments go from Plane''s store straight into OpenProject''s bucket (TASK-095) and MinIO is retired with Plane (TASK-098, operator approval for any deletion).'
 program:
   repo: homelab-iac
   stage: operational-verification
-  agent: task-071-plane-objects (claude-worker, claude-opus-5-5, medium), idle; lead for the live steps
-  workspace: /srv/agent-work/task-071-plane-objects
-  branch: task/task-071-plane-objects
+  agent: none
+  workspace: ''
+  branch: ''
   pr: ''
   ci: none
   artifacts: []

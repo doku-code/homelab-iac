@@ -7,7 +7,7 @@ status: in-progress
 priority: high
 milestone: M017
 created: 2026-12-04
-updated: 2026-12-04
+updated: 2026-12-07
 tags:
 - program
 depends_on:
@@ -36,10 +36,10 @@ program:
   repo: Homelab/homelab-iac + doku-platform/renovate-config
   stage: operational-verification
   agent: none
-  workspace: /srv/agent-work/task-054-renovate
-  branch: task/task-054-renovate
+  workspace: ''
+  branch: ''
   pr: direct merge to main (homelab-iac has no pull-request CI); doku-platform/renovate-config#1
-  ci: none
+  ci: passed
   artifacts: []
   blockers:
   - 'the dependencies label is not created on the repositories (PRs carry no label)'
@@ -94,6 +94,7 @@ Commands are fixed when the work is assigned; the release and consumer checks ar
 | Genuine pull request | dashboard request on doku-secrets-sdk (pin-dependencies), manual run renovate-manual-1796400051: doku-renovate opened doku-secrets-sdk#3 (pins build 1.6.1, pytest 9.2.0, ruff 0.17.6 in the test extra), PR CI green; reviewed and merged by the lead (no automerge) | merged, main 2895b91 | 2026-12-04 |
 | Homepage | Renovate card: last run renovate-manual-1796399065 succeeded, not late (metrics snapshot) | live | 2026-12-04 |
 | Presets v1.1.0 | the python-sdk library rule matched only the pep621 manager, but Renovate 45 extracts the SDKs' pyproject.toml with the poetry manager (extraction stats of renovate-manual-1796400051), and the SDKs extended only the default preset: renovate-config#3 (rule matches the file for both managers; python-sdk pins the default at v1.1.0; validate.sh strict ok), tag v1.1.0; doku-secrets-sdk#4, doku-netbox-sdk#4, doku-plane-sdk#2 extend `:python-sdk#v1.1.0` (CI green, merged); homelab-iac on #v1.1.0 and doku-plane-sdk onboarded (1dd8f1a, CI green, ConfigMap live). Run renovate-manual-1796404152: no pending branch on the SDKs, `PyYAML >=6.0`, `pytest >=8`, `build >=1.2` kept as ranges (before: proposed `==` pins); doku-plane-sdk has its dashboard | renovate-config v1.1.0, 1dd8f1a | 2026-12-04 |
+| Records pass (TASK-114) | workspace and branch cleared: the work is on main (a0c71328, 1dd8f1ab) | git log | 2026-12-07 |
 
 ## Completion summary
 

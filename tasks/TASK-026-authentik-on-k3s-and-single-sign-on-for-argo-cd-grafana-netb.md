@@ -7,7 +7,7 @@ status: completed
 priority: medium
 milestone: M014
 created: 2026-11-18
-updated: 2026-11-18
+updated: 2026-12-07
 tags: [authentik, sso, argocd, grafana, netbox, windmill]
 depends_on: [TASK-024, TASK-018]
 related: [ARCH-platform]
@@ -77,7 +77,7 @@ administrator; every one of them still accepts its local administrator when Auth
 - [x] Sign-in through Authentik works for Argo CD, Grafana, NetBox and Windmill with administrator rights
 - [x] An account outside `homelab-admins` is refused for each application
 - [x] Every local administrator still signs in
-- [ ] Headlamp, the Proxmox hosts, Forgejo and Phase connected (each needs a step outside this task, see below)
+- [ ] Headlamp, the Proxmox hosts, Forgejo and Phase connected (each needs a step outside this task, see below) — Headlamp and the Proxmox hosts done on 2026-11-20 (Evidence, records pass); Forgejo moved to TASK-102; Phase the operator's (linking the account)
 
 ## Verification
 
@@ -108,6 +108,7 @@ scripts/secrets.py run /authentik -- make sso-check
 | Windmill account type | A pre-created account of type `pending_oauth` was refused at sign-in; accounts are now created with the type `authentik` | `scripts/windmill-admin.py sso` | 2026-11-18 |
 | Refusal | Authentik's access check for an account outside the group (its own outpost service account): refused for all four applications | `GET /core/applications/<slug>/check_access/` | 2026-11-18 |
 | Local administrators | Argo CD 200, Grafana 200, NetBox 201 (a token valid until midnight was created by this check), Windmill 200 | each application's login API | 2026-11-18 |
+| Records pass (TASK-114): Headlamp and Proxmox | The handoff records the Proxmox hosts signing in through the realm `authentik` since 2026-11-20 (`make proxmox-sso`) and Headlamp through Authentik since 2026-11-20 (the three k3s API servers accept the client `headlamp`'s tokens); open: Forgejo (TASK-102), Phase (the operator links the account) | docs/handoff.md, Authentik section | 2026-12-07 |
 
 ## Completion summary
 

@@ -3,11 +3,11 @@ id: TASK-062
 title: 'Service integration contract: Homepage, catalog and platform integration for every deployed service'
 summary: Every deployed service gets its Homepage entry, DNS, TLS, auth, Phase, NetBox, monitoring, backup and documentation integrations, checked by a test; Plane and Renovate first
 type: task
-status: in-progress
+status: completed
 priority: medium
 milestone: M017
 created: 2026-12-04
-updated: 2026-12-04
+updated: 2026-12-07
 tags:
 - program
 - homepage
@@ -24,14 +24,15 @@ tests_justification: ''
 verification_commands: []
 evidence:
 - '2026-12-05: the operator directive on platform accessibility makes the contract permanent and adds accessibility evidence (the intended human and machine consumers shown to use the service, logging, verified machine authentication); milestone M026 carries the audit and the checks (TASK-099 to TASK-104), this task keeps the contract text and its consistency tests'
+- '2026-12-07: records pass (TASK-114): completed. Criteria 1 to 3 on the Homepage and contract row (2026-12-04: cards, the AGENTS.md contract, docs/guides/adding-a-service.md, tests/service-integration.py; 17ffad4 is on main); criterion 4 moved to M026 (TASK-099 to TASK-104)'
 program:
   repo: Homelab/homelab-iac
-  stage: review
-  agent: task-062-integration
-  workspace: /srv/agent-work/task-062-integration
-  branch: task/task-062-integration
+  stage: done
+  agent: none
+  workspace: ''
+  branch: ''
   pr: ''
-  ci: none
+  ci: passed
   artifacts: []
   blockers: []
   authorization: 'granted 2026-12-04: operator (mandatory service integration contract; Homepage changes are pushed directly)'
@@ -68,13 +69,13 @@ monitoring, backup and documentation. Plane and Renovate are fixed first.
 
 ## Acceptance criteria
 
-- [ ] Homepage entries for Plane (application, health indicator) and Renovate (headless: link to its Forgejo
+- [x] Homepage entries for Plane (application, health indicator) and Renovate (headless: link to its Forgejo
       activity or documentation, CronJob health), in the existing groups and style
-- [ ] The service integration contract is recorded in the project instructions (`AGENTS.md`), in the service
+- [x] The service integration contract is recorded in the project instructions (`AGENTS.md`), in the service
       deployment documentation, and as an acceptance-criteria checklist for new service tasks
-- [ ] An offline test checks catalog/Homepage consistency: every routed host (IngressRoute or edge route) has a
+- [x] An offline test checks catalog/Homepage consistency: every routed host (IngressRoute or edge route) has a
       Homepage entry or an explicit, justified exemption
-- [ ] Audit of recently deployed services; any missing integration becomes a corrective item
+- [ ] Audit of recently deployed services; any missing integration becomes a corrective item — moved to M026 (TASK-099 to TASK-104), per the 2026-12-05 line
 
 ## Verification
 
@@ -95,4 +96,4 @@ live: Homepage shows the entries after the Argo CD sync (checked by the lead).
 
 ## Completion summary
 
-_Not completed._
+Completed 2026-12-07 (records pass, TASK-114): the Homepage cards for Plane and Renovate, the contract in AGENTS.md and the adding-a-service guide, and tests/service-integration.py are on main; the audit of deployed services moved to M026 (TASK-099 to TASK-104).

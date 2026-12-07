@@ -7,7 +7,7 @@ status: blocked
 priority: medium
 milestone: M010
 created: 2026-11-30
-updated: 2026-12-04
+updated: 2026-12-07
 tags: [home-assistant, smart-home, pve-management]
 depends_on: []
 related: [GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest]
@@ -19,13 +19,13 @@ verification_commands: ["make home-assistant-check", "make dns-check", "make hom
 evidence: []
 program:
   repo: Homelab/homelab-iac
-  stage: planned
+  stage: operational-verification
   agent: none
   ci: none
   blockers:
   - 'operator: API token at /home-assistant (names and rooms)'
   - 'operator: the owner''s steps of the guide (last bulbs, pairing codes in Vaultwarden; WLED once its controller is built)'
-  - 'backups: no Proxmox Backup Server storage on the cluster; operator, 2026-11-30: comes with the backup work (M012)'
+  - 'backups: Proxmox Backup Server is TASK-066 (merged, deployment under way) and the restore path TASK-070; operator, 2026-11-30: comes with the backup work (M012)'
   authorization: none
   workstream: Home Services
 ---
@@ -133,6 +133,7 @@ make home-assistant-status
 | Lighting package | `make home-assistant-config` (first push, restart approved): copied, `configuration.yaml` loads `/config/packages`, `ha core check` valid; after the restart 4 automations, 7 scripts and `input_boolean.lighting_movie_mode` exist; Matter Server: 4 of 4 nodes registered | `core.restore_state` (entity IDs), `ha apps logs core_matter_server` | 2026-12-03 |
 | Core restart hang | the restart left the old Core process a zombie in `io_ring_exit_work`; kernel RCU stall, every Docker command blocked, Home Assistant down about 15 min; `qm reboot` failed, `qm reset 390`: answers in 35 s, no unhealthy or unsupported state, Matter 4 of 4 nodes | `ps`, `dmesg` through the guest agent, `ha resolution info` | 2026-12-03 |
 | First boot | setting the address during the first-boot downloads stalled the Supervisor update for about 4 minutes; it resumed alone. The script now waits for those jobs | `ha supervisor logs` | 2026-11-30 |
+| Records pass (TASK-114) | stage planned → operational-verification: the VM runs and 9 of 12 criteria are done; the backup blocker now names TASK-066 (Proxmox Backup Server, merged to main 2026-12-05, live steps under way) and TASK-070 instead of 'no PBS storage' | TASK-066 evidence 2026-12-05 | 2026-12-07 |
 
 ## Completion summary
 

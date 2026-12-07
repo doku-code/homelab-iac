@@ -3,11 +3,11 @@ id: TASK-044
 title: "Vaultwarden in its own container: mgmt-vault-01 behind the edge pair"
 summary: "The password manager leaves k3s: the pinned image under Podman in an unprivileged container, vault still in the shared PostgreSQL, served by the edge proxy pair (ADR-020)."
 type: task
-status: in-progress
+status: blocked
 priority: medium
 milestone: M015
 created: 2026-12-02
-updated: 2026-12-04
+updated: 2026-12-07
 tags: [vaultwarden, podman, edge, recovery]
 depends_on: [TASK-042]
 related: []
@@ -90,6 +90,7 @@ curl -s https://vault.doku-lab.net/alive
 | Old volume | operator's word 2026-12-02. SHA256 over the signing key and every attachment identical on the k3s volume and on `mgmt-vault-01` (`4bbb8e3e…a682`); then the claim, the namespace `vaultwarden`, the retained volume object and its directory on `storage-01` (`/srv/k3s/vaultwarden`, 244 KB) deleted | `kubectl delete`, `sha256sum`, `rm` on the export | 2026-12-02 |
 | NetBox | `mgmt-vault-01` active with `192.168.0.31/24`; sync plan 0 to create, 0 to update | `make netbox-plan` | 2026-12-02 |
 | Outage proof | `vault.doku-lab.net/alive` 200 through the edge with the three k3s servers stopped | `qm shutdown` of the three k3s servers 22:37-22:49 (M015) | 2026-12-02 |
+| Records pass (TASK-114) | status blocked: the one remaining criterion is the operator's confirmation of a sign-in from a device | completion summary | 2026-12-07 |
 
 ## Completion summary
 

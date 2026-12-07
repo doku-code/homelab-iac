@@ -7,7 +7,7 @@ status: in-progress
 priority: high
 milestone: M025
 created: 2026-12-05
-updated: 2026-12-05
+updated: 2026-12-07
 tags:
 - openproject
 - plane
@@ -29,14 +29,15 @@ verification_commands: []
 evidence:
 - '2026-12-05 delivered (ebf910a30): plan, apply, verify for the 91 task records; lead''s decisions: all 88 dependencies kept, no attachments in Plane, no project for renovate-config. Operator''s requirement of 2026-12-05: Git may supply the reconciled definitions, but Plane-originated discussions, operator decisions and historical evidence are not silently overwritten: the blanket acceptance of conflicts is under review (a committed decision per conflict and the losing value kept as a note are the lead''s proposal to the reviewer).'
 - '2026-12-05 review decisions: the blanket acceptance of conflicts is removed for a committed decisions file (every Plane-originated difference or Plane-only object blocks until decided; the losing value kept as a note); the comparison widened to descriptions, labels, assignees and every relation kind; the export and a bound manifest mandatory for apply and verify; no retry of a POST except on 429 with a look-up before re-posting; escaping of all imported text; verify against the export''s counts. With the worker.'
+- '2026-12-07: records pass (TASK-114): stage review → operational-verification: review rounds 2 to 4 and the round 5 follow-up are on main (git log scripts/openproject-migrate.py; 8921030a8a); what remains is the scratch run, then the real run after TASK-114'
 program:
   repo: homelab-iac
-  stage: review
+  stage: operational-verification
   agent: none
   workspace: ''
   branch: ''
   pr: ''
-  ci: none
+  ci: passed
   artifacts: []
   blockers: []
   authorization: 'granted 2026-12-05: the operator''s directive ''Autonomous Engineering Continuation and OpenProject Migration'' and ADR-021; Community Edition only (no purchase, trial or Enterprise feature); no deletion of Plane''s database, object storage, volumes or repositories without the operator''s explicit approval'

@@ -3,11 +3,11 @@ id: TASK-022
 title: "Edge migration: certificates, Caddy sites on Traefik, AdGuard as code"
 summary: Let's Encrypt wildcard on Traefik, the active Caddy sites as Traefik routes, then AdGuard rebuilt from code and the names moved from Caddy to the cluster.
 type: task
-status: in-progress
+status: completed
 priority: high
 milestone: M010
 created: 2026-11-18
-updated: 2026-12-04
+updated: 2026-12-07
 tags: [ingress, traefik, cert-manager, caddy, adguard, dns]
 depends_on: [TASK-021]
 related: [ARCH-platform, GUIDE-handoff]
@@ -19,7 +19,7 @@ verification_commands: [make ingress-check, make dns-check]
 evidence: []
 program:
   repo: Homelab/homelab-iac
-  stage: review
+  stage: done
   agent: none
   ci: none
   blockers: []
@@ -90,7 +90,7 @@ between nodes is deferred with the other replica questions.
 - [x] Phase, Grafana, Headlamp on `doku-lab.net` names; nine Caddy names repointed to the cluster
 - [x] `git` and `cloud` stay on the legacy Caddy for now (operator decision: services hosted on TrueNAS are handled later)
 - [x] Proxmox web interfaces under their current host names; `penpot` public record deleted
-- [ ] Tunnel moved; Caddy container stopped
+- [x] Tunnel moved; Caddy container stopped
 
 ## Verification
 
@@ -131,8 +131,11 @@ scripts/secrets.py run /ingress -- make ingress-certs-deploy INGRESS_CERTS_DEPLO
 | Failover, first try | **FAILED**: AdGuard stopped on `dns-01` and the address stayed there. The health check accepted dig's error text as an answer | fixed: only an address counts; test in `tests/dns.py` | 2026-11-27 |
 | Failover, second try | AdGuard stopped on `dns-01` for 15 s: `dns-02` took `192.168.0.20`, one gap of 5.3 s in 90 lookups; none when `dns-01` took it back | lookups every 0.4 s through `192.168.0.20` | 2026-11-27 |
 | Not verified | the loss of the whole host (`pve-core` off), as opposed to AdGuard stopping | | 2026-11-27 |
+| Records pass (TASK-114): last criterion | Evidenced by the completion summary's update of 2026-11-23: the public tunnel runs in k3s, the connector in the Caddy container was disabled, CT204 stopped and no longer starts at boot; the handoff lists CT204 as no longer existing. Leftover, not a criterion: the self-signed certificate in services/ingress/tls-store.yaml | completion summary 2026-11-23; docs/handoff.md | 2026-12-07 |
 
 ## Completion summary
+
+Completed 2026-12-07 (records pass, TASK-114): every criterion evidenced; the text below is the record as it stood, kept for its history.
 
 In progress. The LAN resolves through `dns-01`; eleven names are served by Traefik with the Let's Encrypt
 wildcard; the Caddy container still serves `git`, `cloud`, the stale Proxmox names and the public tunnel.

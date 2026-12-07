@@ -3,11 +3,11 @@ id: TASK-045
 title: "Authentik on its own VM: infra-identity-01 under Docker Compose behind the edge pair"
 summary: "Single sign-on leaves k3s: same release, keys, database and blueprints on a VM, served by the edge proxy pair; the cluster keeps a Service that names the VM for forward authentication (ADR-020)."
 type: task
-status: in-progress
+status: completed
 priority: high
 milestone: M015
 created: 2026-12-02
-updated: 2026-12-04
+updated: 2026-12-07
 tags: [authentik, sso, docker-compose, edge, recovery]
 depends_on: [TASK-042]
 related: []
@@ -19,7 +19,7 @@ verification_commands: [make authentik-check, make edge-check, make dns-check, m
 evidence: []
 program:
   repo: Homelab/homelab-iac
-  stage: planned
+  stage: done
   agent: none
   ci: none
   blockers: []
@@ -69,7 +69,7 @@ groups ([ADR-017](../docs/decisions/ADR-017-authentik-is-the-single-sign-on-of-t
 - [x] The VM's firewall refuses a LAN host that is not the edge, a k3s server or the workstation.
 - [x] Host metrics and logs of the VM collected.
 - [x] VM in NetBox.
-- [ ] `media.doku-lab.net` on the edge with forward authentication there.
+- [ ] `media.doku-lab.net` on the edge with forward authentication there. — moved to TASK-042 (the same item, forward authentication on the edge)
 - [x] Proof by outage: sign in to Proxmox and Grafana with the cluster down (2026-12-02).
 
 ## Verification
@@ -100,7 +100,10 @@ scripts/secrets.py run /authentik -- make sso-check
 | Monitoring agent | Alloy installed on the VM, `changed=9`, active, no write error | `make observability-agents` (limited to the VM) | 2026-12-02 |
 | NetBox | `infra-identity-01` active with `192.168.0.54/24`; sync plan 0 to create, 0 to update | `make netbox-plan` | 2026-12-02 |
 | Outage proof | first stop: health 200, login page 200, Grafana's sign-in redirects to Authentik. Second stop, cluster down: real sign-ins through Authentik, `grafana` "signed in as akadmin, server administrator", `proxmox` "signed in as akadmin@authentik, 47 privileges on /". After each start, 10 of 10 checks pass | `qm shutdown` of the three k3s servers 22:37-22:49 (M015); second stop 23:22-23:35 (M015); `scripts/sso-check.py grafana proxmox` | 2026-12-02 |
+| Records pass (TASK-114) | Completed: 9 of 10 criteria evidenced above; the media name moves to TASK-042, which carries the same criterion | TASK-042 criterion 11 | 2026-12-07 |
 
 ## Completion summary
+
+Completed 2026-12-07 (records pass, TASK-114): the remaining item below moved to TASK-042. Earlier note:
 
 Remaining: `media.doku-lab.net` on the edge once the edge proxy can ask Authentik.

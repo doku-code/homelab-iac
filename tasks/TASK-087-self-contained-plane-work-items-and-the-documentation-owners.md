@@ -3,11 +3,12 @@ id: TASK-087
 title: Self-contained Plane work items and the documentation ownership model (Plane, Git and Forgejo, Wiki.js)
 summary: Plane work items carry the full task content (goal, scope, acceptance, verification, evidence, decisions) with immutable source links; ADR-022 records who owns what; durable exports and Plane backup
 type: task
-status: in-progress
+status: cancelled
+superseded_by: [TASK-095]
 priority: high
 milestone: M017
 created: 2026-12-05
-updated: 2026-12-05
+updated: 2026-12-07
 tags: []
 depends_on:
 - TASK-056
@@ -22,12 +23,13 @@ evidence:
 - '2026-12-05 round e parts 1 and 2 merged to main through the merge gate after three review rounds (review-056d: merge now while ownership stays git): self-contained descriptions with digests and held edits, ADR-022 revision 3, exports; findings and reports in .local/reviews/056e-*'
 - '2026-12-05 live: first apply wrote 61 self-contained descriptions; the second plan right after shows 0 description writes, 0 drift, 64 unchanged (the render is stable against what Plane stores); TASK-089, TASK-090 and TASK-091 created in Plane by the same run'
 - '2026-12-05 (read-only through the API, not the web interface): TASK-066, TASK-071 and TASK-087 as Plane stores them: 7.3 to 7.6 kB each, headings Task record, Evidence, Goal, Context or Scope, Acceptance criteria, Completion summary, Metadata; lists and inline code kept; links to the Forgejo repository (3 to 11 of them pinned to a full commit) and to the wiki; no raw Markdown left outside code. Acceptance criteria are plain list items, not Plane task-list items, and there is no table (TASK-089). The Verification and Tests sections are absent where the task record''s are empty.'
+- '2026-12-07: superseded by TASK-095 (records pass, TASK-114). Delivered and kept: self-contained descriptions with digests and held edits, ADR-022 revision 3 and the exports, merged and applied live (2026-12-05 lines above). Stops here: the Plane-only steps (Windmill dry run, the UI check of three items, the editor no-op save, the ownership switch); a self-contained work package is TASK-095''s criterion, the ownership model passes to TASK-097, where ADR-022 is superseded.'
 program:
   repo: homelab-iac
   stage: operational-verification
-  agent: task-056c-orch (claude-worker, claude-opus-5-5, medium), stopped; lead for deployment
-  workspace: /srv/agent-work/task-056c-orch
-  branch: task/task-056e
+  agent: none
+  workspace: ''
+  branch: ''
   pr: ''
   ci: none
   artifacts: []

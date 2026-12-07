@@ -7,7 +7,7 @@ status: completed
 priority: high
 milestone: M018
 created: 2026-12-04
-updated: 2026-12-04
+updated: 2026-12-07
 tags:
 - program
 depends_on: []
@@ -24,8 +24,8 @@ program:
   repo: doku-automation/doku-secrets-sdk
   stage: done
   agent: none
-  workspace: /srv/agent-work/task-050-secrets
-  branch: task/TASK-050-doku-secrets
+  workspace: ''
+  branch: ''
   pr: doku-automation/doku-secrets-sdk#1 (merged fast-forward, main d161b01)
   ci: passed
   artifacts:
@@ -48,13 +48,13 @@ The secret-store client that every DokuLab automation uses is an independently v
 
 ## Acceptance criteria
 
-- [ ] Package `doku-secrets` (import `doku_secrets`, console script `doku-secrets`) reproduces the behaviour of `scripts/secrets.py` for the phase and recovery stores: explicit store selection, no default, no fallback
-- [ ] Environment values (Phase host, app, environment, bootstrap paths, recovery bundle path) are configuration, not code defaults
-- [ ] Infisical support dropped (Phase replaced it; homelab-iac keeps its own until TASK adoption)
-- [ ] Offline tests with fake `phase`/`age` binaries cover run, set, verify, recovery export and refusal paths; secrets never reach argv or logs
-- [ ] README (install from the Forgejo PyPI registry, usage, configuration), AGENTS.md, CHANGELOG, pyproject with hatchling or setuptools, SemVer
-- [ ] `.forgejo/workflows`: PR validation (lint, tests, build) and a `v*` tag release that publishes wheel and sdist
-- [ ] v0.1.0 published and installed with pip from the registry in a clean venv (lead verifies)
+- [x] Package `doku-secrets` (import `doku_secrets`, console script `doku-secrets`) reproduces the behaviour of `scripts/secrets.py` for the phase and recovery stores: explicit store selection, no default, no fallback
+- [x] Environment values (Phase host, app, environment, bootstrap paths, recovery bundle path) are configuration, not code defaults
+- [x] Infisical support dropped (Phase replaced it; homelab-iac keeps its own until TASK adoption)
+- [x] Offline tests with fake `phase`/`age` binaries cover run, set, verify, recovery export and refusal paths; secrets never reach argv or logs
+- [x] README (install from the Forgejo PyPI registry, usage, configuration), AGENTS.md, CHANGELOG, pyproject with hatchling or setuptools, SemVer
+- [x] `.forgejo/workflows`: PR validation (lint, tests, build) and a `v*` tag release that publishes wheel and sdist
+- [x] v0.1.0 published and installed with pip from the registry in a clean venv (lead verifies)
 
 ## Verification
 
@@ -79,6 +79,7 @@ Commands are fixed when the work is assigned; the release and consumer checks ar
 | Publication | tag v0.1.0 on d161b01 (main, CI green); release job published by doku-ci through the org secrets; wheel and sdist in the registry | anonymous install as claude-worker in a clean venv from the Forgejo index only: `doku-secrets --version` 0.1.0, import ok; downloaded wheel digest equals the index digest | 2026-12-04 |
 | Renovate | first dependency pull request doku-secrets-sdk#3 (doku-renovate: pin test tools build, pytest, ruff), CI green, reviewed and merged fast-forward (main 2895b91) | merged | 2026-12-04 |
 | Completion | published 0.1.0, consumed by homelab-iac through requirements-doku.txt (hash-pinned) and scripts/secrets.py; TASK-051 completed with a live autosync cycle | TASK-051 | 2026-12-04 |
+| Records pass (TASK-114): criteria 2 and 3 | Read-only check of the published source (doku-secrets-sdk a1c70bc, src/ identical to tag v0.1.0): no 'infisical' under src/, no doku-lab or 192.168 literal; Phase host, app, environment and bootstrap paths come from options, DOKU_SECRETS_* variables or the TOML file, with no default. Criteria 1 and 4 to 7 are the rows above | doku-secrets-sdk src/doku_secrets/cli.py | 2026-12-07 |
 
 ## Completion summary
 

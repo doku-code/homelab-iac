@@ -7,7 +7,7 @@ status: in-progress
 priority: high
 milestone: M015
 created: 2026-12-01
-updated: 2026-12-04
+updated: 2026-12-07
 tags: [edge, traefik, keepalived, dns, recovery]
 depends_on: []
 related: []
@@ -19,7 +19,7 @@ verification_commands: [make edge-check, make dns-check, make observability-chec
 evidence: []
 program:
   repo: Homelab/homelab-iac
-  stage: planned
+  stage: implementation
   agent: none
   ci: none
   blockers: []
@@ -112,6 +112,7 @@ make edge-status
 | Tunnel | `changed=11` on each container, `cloudflared_tunnel_ha_connections 4` on both; with the k3s connector gone, public Git 200 six times out of six and public cloud 302 | `make edge-configure`, `curl` through Cloudflare | 2026-12-02 |
 | Home Assistant | HTTP 200 through the edge once its trusted proxies held the two containers; DNS switched, 200 from `.21` | `curl`, `make dns-configure` | 2026-12-02 |
 | Cleanup | Argo CD's `ingress` application reduced to certificates; namespaces `tunnel`, `legacy-edge`, `proxmox-ui` deleted; 11 applications healthy | `kubectl` | 2026-12-02 |
+| Records pass (TASK-114) | stage planned → implementation: 11 of 12 criteria checked; the remaining one, media.doku-lab.net on the edge with forward authentication, is engineering work (ansible/vars/edge.yml: 'Not here yet'); TASK-045's same item moved here | completion summary; ansible/vars/edge.yml | 2026-12-07 |
 
 ## Completion summary
 
