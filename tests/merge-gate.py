@@ -1477,15 +1477,44 @@ def check_report(tmp: Path):
     # A push that raises anything else (a bug in the helper, an unexpected reply): the same.
     class Broken:
         @staticmethod
-        def push(text):
+        def url_from(variable):
+            return "http://192.0.2.1:9/import"
+
+        @staticmethod
+        def push(text, url):
             raise RuntimeError("unexpected")
 
+    # The pusher is scripts/job_metrics.py (TASK-109: the one address and the one push): url_from("JOB_METRICS_URL"),
+    # None meaning off, then one push(text, url).
+    assert R.load_pusher().__file__ == str(ROOT / "scripts/job_metrics.py")
+    calls = []
+
+    class Recording:
+        url = "http://192.0.2.1:9/import"
+
+        @classmethod
+        def url_from(cls, variable):
+            calls.append(("url_from", variable))
+            return cls.url
+
+        @staticmethod
+        def push(text, url):
+            calls.append(("push", url, text.count("\n")))
+
     original = R.load_pusher
-    R.load_pusher = lambda: Broken
     try:
+        written = json.loads((stamps / f"{SHA_A}.report.json").read_text())
+        R.load_pusher = lambda: Recording
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert R.write(dict(written), stamps, True) == 0
+            Recording.url = None
+            assert R.write(dict(written), stamps, True) == 0
+        assert calls == [("url_from", "JOB_METRICS_URL"), ("push", "http://192.0.2.1:9/import", 3),
+                         ("url_from", "JOB_METRICS_URL")], calls
+        R.load_pusher = lambda: Broken
         stderr = io.StringIO()
         with contextlib.redirect_stderr(stderr), contextlib.redirect_stdout(io.StringIO()):
-            assert R.write(json.loads((stamps / f"{SHA_A}.report.json").read_text()), stamps, True) == 1
+            assert R.write(dict(written), stamps, True) == 1
         assert "metric push failed (RuntimeError: unexpected)" in stderr.getvalue(), stderr.getvalue()
     finally:
         R.load_pusher = original
@@ -1501,7 +1530,7 @@ def check_integration_report(tmp: Path):
     """TASK-112: lead-integrate.sh writes the report with main's copy of merge-gate-report.py when the integration ends,
     passing or failing, and nothing the report does changes the result."""
     report_files = {"scripts/merge-gate-report.py": REPORT.read_text(),
-                    "scripts/job-success-metric.py": (ROOT / "scripts/job-success-metric.py").read_text()}
+                    "scripts/job_metrics.py": (ROOT / "scripts/job_metrics.py").read_text()}
     env, origin, lead = setup_integration(tmp, fake_gate_files("main") | report_files)
     stamps = lead / ".local/merge-gate"
     mode = tmp / "fake-gate.mode"
@@ -1560,7 +1589,7 @@ def check_integration_report(tmp: Path):
     assert "Environment=MERGE_GATE_JOBS=3" in argv, argv
     assert "env_override=MERGE_GATE_JOBS" in (stamps / f"{git(lead, env, 'rev-parse', 'main')}.ok").read_text()
     # The report and the push helper run as the lead: a candidate changing either touches the gate.
-    for path in ("scripts/merge-gate-report.py", "scripts/job-success-metric.py"):
+    for path in ("scripts/merge-gate-report.py", "scripts/job_metrics.py"):
         name = "task/touch-" + Path(path).stem
         worker_branch(lead, env, name, {path: report_files[path] + "# changed\n"})
         rc, out = integrate(lead, env, name)
@@ -1584,8 +1613,10 @@ def check_integration_report(tmp: Path):
     # main's push hangs: the report is stopped after LEAD_INTEGRATE_REPORT_TIMEOUT, the result and the exit stand.
     hang = tmp / "hang"
     hang.mkdir()
-    hanging = report_files | {"scripts/job-success-metric.py": report_files["scripts/job-success-metric.py"].replace(
-        "def push(text, url=None):", "def push(text, url=None):\n    import time\n    time.sleep(600)\n\n\ndef _unused(text, url=None):")}
+    signature = "def push(text: str, url: str = IMPORT_URL, timeout: float = 10.0) -> None:"
+    assert report_files["scripts/job_metrics.py"].count(signature) == 1, "job_metrics.push changed: adjust the hanging push"
+    hanging = report_files | {"scripts/job_metrics.py": report_files["scripts/job_metrics.py"].replace(
+        signature, signature + "\n    import time\n    time.sleep(600)\n\n\ndef _unused(text, url=IMPORT_URL, timeout=10.0):")}
     env, origin, lead = setup_integration(hang, fake_gate_files("main") | hanging)
     worker_branch(lead, env, "task/hanging-push", {"feature-1.txt": "one\n"})
     (hang / "fake-gate.mode").write_text("pass")

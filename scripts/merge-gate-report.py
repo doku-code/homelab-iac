@@ -3,7 +3,7 @@
 time; the commit, tree and tool versions; a Markdown summary with the slowest ten steps and a comparison with the
 previous passing run; one metric push.
 
-lead-integrate.sh runs main's copy of this file (and of job-success-metric.py beside it) as the lead when an
+lead-integrate.sh runs main's copy of this file (and of job_metrics.py beside it) as the lead when an
 integration ends, passing, failing or interrupted, with the units it ran:
 
   merge-gate-report.py --units UNITS.tsv --stamps DIR --sha SHA --tree TREE --base BASE --result pass|fail
@@ -13,7 +13,7 @@ UNITS.tsv: one line per systemd unit, `label  mode  attempt  exit  start_us  end
 output already stripped of control characters; the memory peak as systemd-run printed it after the unit ended, such as
 `1.2G`, empty when it printed none). Writes DIR/<sha>.report.json and DIR/<sha>.report.md beside the stamp and the log,
 prints the summary's warning lines, and pushes `homelab_merge_gate_*{job="merge-gate",instance,result}` (no commit,
-run or branch label) with job-success-metric.py's push (JOB_METRICS_URL=off: none).
+run or branch label) with job_metrics.py's push, the repository's one (JOB_METRICS_URL=off: none).
 
 A hand run of the gate: `scripts/merge-gate.sh . HEAD | tee gate.out`, then
   merge-gate-report.py --gate-output gate.out --out DIR [--no-push]
@@ -311,8 +311,9 @@ def metrics(report: dict, instance: str) -> str:
 
 
 def load_pusher():
-    path = Path(__file__).resolve().parent / "job-success-metric.py"
-    spec = importlib.util.spec_from_file_location("job_success_metric", path)
+    """scripts/job_metrics.py beside this file (url_from, push): VictoriaMetrics' one address and the one push."""
+    path = Path(__file__).resolve().parent / "job_metrics.py"
+    spec = importlib.util.spec_from_file_location("job_metrics", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -375,10 +376,11 @@ def write(report: dict, directory: Path, push: bool) -> int:
     if push:
         try:
             pusher = load_pusher()
-            url = pusher.push(metrics(report, socket.gethostname().split(".")[0]))
-            if url:
+            url = pusher.url_from("JOB_METRICS_URL")  # None: off
+            if url is not None:
+                pusher.push(metrics(report, socket.gethostname().split(".")[0]), url)
                 print(f"merge-gate-report: pushed the run's metrics to {url}")
-        except Exception as error:  # noqa: BLE001 (whatever the push raises, the report stands)
+        except Exception as error:  # noqa: BLE001 (whatever the push raises, a malformed URL too, the report stands)
             print(f"merge-gate-report: metric push failed ({type(error).__name__}: {error}); the report stands",
                   file=sys.stderr)
             return 1

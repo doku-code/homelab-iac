@@ -5,7 +5,8 @@ infra-observability-01 (its firewall admits the workstation); vmalert's group `a
 (services/observability/alerts.yml, AutomationJobStale) alerts through Alertmanager. No credential.
 
 Users: scripts/job-success-metric.py (timer units' ExecStartPost), scripts/plane_broker.py (the broker timer's status),
-scripts/disposable-vm.py (its queries use VICTORIAMETRICS_URL). Windmill's f/plane/reconcile and f/wiki/freshness run
+scripts/merge-gate-report.py (the merge gate's run report; lead-integrate.sh copies this file beside it, so a change
+here is a gate change), scripts/disposable-vm.py (its queries use VICTORIAMETRICS_URL). Windmill's f/plane/reconcile and f/wiki/freshness run
 in Windmill, without this repository on their path: they keep their own push, and tests/shared-clients.py checks that
 their address is IMPORT_URL.
 """

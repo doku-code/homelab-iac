@@ -8,7 +8,7 @@
 #     leaves the worktree for the lead). Nothing of the candidate runs as the lead: no hook (core.hooksPath=
 #     /dev/null), no generator, no script; its workflows and harness.yaml are read as data by main's parser.
 #  2. a candidate that touches the gate is refused unless --accept-gate-change: scripts/merge-gate* (with the report),
-#     scripts/job-success-metric.py,
+#     scripts/job_metrics.py (the report's push),
 #     scripts/lead-integrate.sh, scripts/install-hooks.sh, .githooks/, the Makefile's install-hooks target,
 #     harness.yaml, the workflows the gate does not run, an added workflow, a changed `on:` or `runs-on:`. With it,
 #     main's gate runs first and the candidate's second; both must pass. While origin/main has no gate (bootstrap),
@@ -130,7 +130,7 @@ gate_files=(scripts/merge-gate.sh scripts/merge-gate-steps.py)
 # The report and its push helper run as the lead at the end of every integration (main's copies): changed only as the
 # gate is, with --accept-gate-change.
 gate_paths=(scripts/merge-gate.sh scripts/merge-gate-steps.py scripts/lead-integrate.sh scripts/install-hooks.sh .githooks
-            scripts/merge-gate-report.py scripts/job-success-metric.py
+            scripts/merge-gate-report.py scripts/job_metrics.py
             harness.yaml .forgejo/workflows/deploy.yml .forgejo/workflows/harness-wiki-publish.yml
             .forgejo/workflows/publish-ci-base.yml .gitleaksignore .gitleaks.toml)
 # What the trusted generators and checks need from main: the harness, its configuration, docs-maps' page list, the
@@ -419,7 +419,7 @@ steps() { "$gate_python" -I -B "$private/merge-gate-steps.py" "$@"; }
 # The report and the metric push run as the lead, from the same commit as the parser: main's copies, or in bootstrap
 # mode (main has no gate yet) the candidate's, which the lead reviewed and accepted with --accept-gate-change.
 mkdir -p -- "$private/report"
-for f in scripts/merge-gate-report.py scripts/job-success-metric.py; do
+for f in scripts/merge-gate-report.py scripts/job_metrics.py; do
   regular_blob "$parser_rev" "$f" > "$private/report/$(basename "$f")" || rm -f -- "$private/report/$(basename "$f")"
 done
 [[ -f $private/report/merge-gate-report.py ]] \
