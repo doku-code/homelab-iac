@@ -372,29 +372,29 @@ groups:
     rules:
       # Daily backups at 04:15: late after 36 hours.
       - alert: PostgreSQLBackupTooOld
-        expr: 'time() - max(pgbackrest_backup_last_completed_timestamp_seconds{job="node"}) > 129600'
+        expr: 'time() - max(pgbackrest_backup_last_completed_timestamp_seconds) > 129600'
         for: 1h
         labels: {severity: warning}
         annotations: {summary: "The newest PostgreSQL backup in Garage ended {{ $value | humanizeDuration }} ago (journalctl -u 'pgbackrest-backup@*' on the primary)"}
       - alert: PostgreSQLBackupNeverCompleted
-        expr: 'max(pgbackrest_info_success{job="node"}) == 1 unless on() max(pgbackrest_backup_last_completed_timestamp_seconds{job="node"})'
+        expr: 'max(pgbackrest_info_success) == 1 unless on() max(pgbackrest_backup_last_completed_timestamp_seconds)'
         for: 36h
         labels: {severity: warning}
         annotations: {summary: "The PostgreSQL backup repository in Garage is readable and holds no backup"}
       # A backup that found invalid page checksums completes with exit 0 and is flagged in the repository: the data on
       # the primary is damaged. It stays until expired with its full backup.
       - alert: PostgreSQLBackupChecksumErrors
-        expr: 'max(pgbackrest_backup_error_count{job="node"}) > 0'
+        expr: 'max(pgbackrest_backup_error_count) > 0'
         for: 5m
         labels: {severity: critical}
         annotations: {summary: "{{ $value }} PostgreSQL backup(s) in Garage found invalid page checksums: data on the primary of doku-pg is damaged (pgbackrest info --set=<label>)"}
       - alert: PostgreSQLBackupRepositoryUnreadable
-        expr: 'max(pgbackrest_info_success{job="node"}) == 0'
+        expr: 'max(pgbackrest_info_success) == 0'
         for: 1h
         labels: {severity: warning}
         annotations: {summary: "No member of doku-pg can read the backup repository in Garage (pgbackrest info): Garage, the key or the passphrase"}
       - alert: PostgreSQLWALArchiveFailing
-        expr: 'max(pgbackrest_archive_last_failed_timestamp_seconds{job="node"} > pgbackrest_archive_last_archived_timestamp_seconds{job="node"})'
+        expr: 'max(pgbackrest_archive_last_failed_timestamp_seconds > pgbackrest_archive_last_archived_timestamp_seconds)'
         for: 15m
         labels: {severity: critical}
         annotations: {summary: "The primary of doku-pg fails to archive WAL to Garage: point-in-time recovery stops at the last archived segment, and pg_wal grows"}
@@ -404,26 +404,26 @@ groups:
       # each member keeps it until a backup that started after the last drop completes. Point-in-time recovery is
       # possible only to backups, not between them, until then (guide: "Dropped WAL").
       - alert: PostgreSQLWALDropped
-        expr: 'max(pgbackrest_archive_repository_behind_segments{job="node"}) > 0 or max(pgbackrest_archive_gap_timestamp_seconds{job="node"}) > 0'
+        expr: 'max(pgbackrest_archive_repository_behind_segments) > 0 or max(pgbackrest_archive_gap_timestamp_seconds) > 0'
         for: 10m
         labels: {severity: critical}
         annotations: {summary: "pgBackRest dropped WAL of doku-pg (archive queue full): no point-in-time recovery across the gap; repair the cause and take a full backup at once (make postgresql-backup-now POSTGRESQL_BACKUP_TYPE=full)"}
       # The queue as pgBackRest measures it, before the drop: time to repair Garage's reachability or go to "retiring".
       - alert: PostgreSQLWALArchiveQueueFilling
-        expr: 'max(pgbackrest_archive_ready_bytes{job="node"} / pgbackrest_archive_push_queue_max_bytes{job="node"}) >= 0.75'
+        expr: 'max(pgbackrest_archive_ready_bytes / pgbackrest_archive_push_queue_max_bytes) >= 0.75'
         for: 5m
         labels: {severity: warning}
         annotations: {summary: "WAL waiting to be archived on the primary of doku-pg reached {{ $value | humanizePercentage }} of archive-push-queue-max: past it pgBackRest drops it (guide: Dropped WAL, Before the drop)"}
       # Failures that later succeed: the archive queue grows meanwhile, on its way to the drop above.
       - alert: PostgreSQLWALArchiveRetrying
-        expr: 'max(increase(pgbackrest_archive_failed_count{job="node"}[6h])) > 0'
+        expr: 'max(increase(pgbackrest_archive_failed_count[6h])) > 0'
         for: 5m
         labels: {severity: warning}
         annotations: {summary: "The primary of doku-pg failed {{ $value }} WAL archive attempts in 6 hours (/var/log/pgbackrest on the primary)"}
       # archive_timeout ends a segment every 15 minutes while anything is written; two hours of nothing archived is
       # an archiver that stopped, not a quiet database.
       - alert: PostgreSQLWALArchiveStale
-        expr: 'time() - max(pgbackrest_archive_last_archived_timestamp_seconds{job="node"}) > 7200'
+        expr: 'time() - max(pgbackrest_archive_last_archived_timestamp_seconds) > 7200'
         for: 15m
         labels: {severity: warning}
         annotations: {summary: "The primary of doku-pg archived no WAL for {{ $value | humanizeDuration }}"}
@@ -431,7 +431,7 @@ groups:
       # (Alloy keeps exporting the old one). Before the first metrics exist nothing fires: the guide's checklist and
       # PostgreSQLBackupNeverCompleted cover the first time, and deploying these rules for another task arms nothing.
       - alert: PostgreSQLBackupUnobserved
-        expr: '(max(last_over_time(pgbackrest_metrics_timestamp_seconds{job="node"}[7d])) unless max(last_over_time(pgbackrest_metrics_timestamp_seconds{job="node"}[1h]))) or time() - max(pgbackrest_metrics_timestamp_seconds{job="node"}) > 3600'
+        expr: '(max(last_over_time(pgbackrest_metrics_timestamp_seconds[7d])) unless max(last_over_time(pgbackrest_metrics_timestamp_seconds[1h]))) or time() - max(pgbackrest_metrics_timestamp_seconds) > 3600'
         for: 15m
         labels: {severity: warning}
         annotations: {summary: "No member of doku-pg reports the backup repository's state (pgbackrest-metrics.timer, Alloy's textfile collector): the backup alerts cannot fire"}

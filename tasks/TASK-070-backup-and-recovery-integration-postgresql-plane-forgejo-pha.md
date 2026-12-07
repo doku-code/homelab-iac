@@ -7,7 +7,7 @@ status: in-progress
 priority: high
 milestone: M023
 created: 2026-12-04
-updated: 2026-12-05
+updated: 2026-12-07
 tags:
 - program
 depends_on:
@@ -28,6 +28,8 @@ evidence:
 - '2026-12-05: review round 1: no blocker, merge after six majors; all nineteen findings fixed (20 commits, head 8a2724249). Round 2: merge after two majors (dropped-WAL detection misses a Garage outage: detect on the member plus a queue warning; the primary goes through a controlled switchover, never an in-place restart by default) and five smaller items; worker on them. The operator approved the controlled maintenance on 2026-12-05 (no simultaneous restart, no major upgrade); not started'
 - '2026-12-05 review round 3 (opus, high) on 773ae9ae8: the seven round-2 items fixed; two new majors (a false dropped-WAL alert when the repository is unreadable although no push failed; the restart play reading the cluster view before Patroni publishes a restarted member as streaming), two minors, nits: with the worker (.local/reviews/070-backups-r3-findings.md).'
 - '2026-12-05 review round 4 (opus, high) on c19f072b8: merge; the ten round-3 items fixed (a drop by the unreadable-repository sign needs a push failure since the last run; every wait of the rolling restart polls the cluster view until the member streams within the lag bound; the worker''s departure accepted: a refused switchover stops at once). Five follow-ups with the worker to land with the merge (.local/reviews/070-backups-r4-findings.md).'
+- '2026-12-07 live, guide steps 1 to 6 (operator''s approval of the PostgreSQL maintenance: 2026-12-05; logs in .local/reviews/rollout-070/): offline checks pass; sizing: about 0.5 GiB of databases per member, WAL of the order of megabytes per day (peak far under 32 GiB, quota unchanged); Garage: bucket doku-pg-backup, keys doku-pg-backup (read, write) and doku-pg-backup-read (read), quota 40 GiB, "Garage matches services/garage/buckets.yaml"; the passphrase generated into /postgresql (never printed); recovery bundle exported with /postgresql (22 keys) to the operator''s age recipient (the copy outside the homelab is still the operator''s); apt simulation on pg-01: only "Inst pgbackrest (2.60.1-1.pgdg13+1 …)"; check mode then the run: failed=0 on pg-01..03, "Create or check the stanza" changed on the primary (pg-03) only; info on each member: stanza doku-pg, "status: error (no valid backups)", cipher aes-256-cbc, as expected before the first backup; the agents'' textfile block was already in place (check mode: 0 changes) and the three members report pgbackrest_info_success 1. Cluster before step 7: leader pg-03, timeline 12, both standbys streaming at lag 0.'
+- '2026-12-07 defect found live and corrected: the ten backup alerts selected job="node", but the agent''s series carry job="integrations/unix" (read in VictoriaMetrics): no backup alert could have fired. The rules now select by name, as the other host alerts; tests/postgresql-backup.py asserts it. The check-mode run ends with two ignored "Could not find the requested service" lines for the two timers (units not yet installed in check mode): expected.'
 program:
   repo: homelab-iac
   stage: review
@@ -38,7 +40,6 @@ program:
   ci: none
   artifacts: []
   blockers:
-  - 'Operator: approval for the restart of the shared PostgreSQL (guide step 9).'
   - 'Operator: a copy of the recovery bundle and of the age identity outside the homelab, before independent key recovery can be claimed.'
   authorization: granted 2026-12-04 for backups and restores into disposable targets; no broadening of PostgreSQL access
   workstream: Security and Recovery

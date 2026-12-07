@@ -842,10 +842,10 @@ def test_alerts(metrics_text):
     # fire from the moment the rules are deployed until the first metrics exist), or a file no longer rewritten.
     unobserved = rules["PostgreSQLBackupUnobserved"]["expr"]
     assert "absent(" not in unobserved, unobserved
-    seen, gone = re.search(r"\(max\(last_over_time\((\w+)\{job=\"node\"\}\[7d\]\)\) unless "
-                           r"max\(last_over_time\((\w+)\{job=\"node\"\}\[1h\]\)\)\)", unobserved).groups()
+    seen, gone = re.search(r"\(max\(last_over_time\((\w+)\[7d\]\)\) unless "
+                           r"max\(last_over_time\((\w+)\[1h\]\)\)\)", unobserved).groups()
     assert seen == gone == "pgbackrest_metrics_timestamp_seconds"
-    assert unobserved.endswith('or time() - max(pgbackrest_metrics_timestamp_seconds{job="node"}) > 3600')
+    assert unobserved.endswith("or time() - max(pgbackrest_metrics_timestamp_seconds) > 3600")
     assert rules["PostgreSQLWALDropped"]["labels"]["severity"] == "critical"
     dropped = rules["PostgreSQLWALDropped"]["expr"]
     assert "pgbackrest_archive_repository_behind_segments" in dropped and "pgbackrest_archive_gap_timestamp_seconds" in dropped
@@ -855,7 +855,10 @@ def test_alerts(metrics_text):
         assert rule["for"] and rule["labels"]["severity"] in ("warning", "critical") and rule["annotations"]["summary"]
         used = set(re.findall(r"\bpgbackrest_[a-z_]+", rule["expr"]))
         assert used and used <= produced, f"{name}: {sorted(used - produced)} is never written"
-        assert 'job="node"' in rule["expr"], f"{name}: the textfile collector's series carry job node"
+        # Selected by name alone, as the other host alerts: the agent's unix exporter labels its series
+        # job="integrations/unix" whatever the scrape's job_name says (read live on 2026-12-07: a job="node"
+        # selector matched nothing, so no backup alert could fire).
+        assert "job=" not in rule["expr"], f"{name}: no job selector on the textfile collector's series"
         # Every member reports; the rules take the newest over all of them, so a failover changes nothing.
         assert "max(" in rule["expr"], name
     assert "> 129600" in rules["PostgreSQLBackupTooOld"]["expr"], "36 hours for a daily backup"
