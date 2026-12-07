@@ -59,14 +59,14 @@ Every statement about Forgejo carries one of these marks:
 | What it reads from unit output (forgeable by a step, so guarded) | `CHECKS-PASS` and `PASS` lines, each required exactly once with this exact sha, tree, base, `plan=lead` and `tools=verified`. The skipped-case lines, which must add up to `cases_skipped`. `MAPS-STALE` with the patch lines. The timing line. The exit status alone decides pass or fail; a forged second result line refuses the run. | `only_result`, `check_pass`, `collect_skipped` |
 | What the stamp binds | `.local/merge-gate/<sha>.ok`: sha, tree, ref, source, base, date, both result lines, gate-change notes, plan notes, scan exceptions, skipped cases, network limit, environment overrides, maps stat. It does **not** bind a hash of the gate code, plan, harness or tools, nor the unit properties. | lead-integrate.sh:944-965; audit 6 |
 | What the pre-push hook binds | A push to `main` needs `<sha>.ok` with `tree=` equal to the pushed tree. `--no-verify` skips it (advisory), and `MERGE_GATE_BYPASS` skips it with a log line. | .githooks/pre-push:17-41 |
-| What CI on main re-checks | The push to `main` runs `validate.yml` and `harness-docs-validate.yml`, both `runs-on: homelab-iac`, with the workflows of the merged commit. Live, the `homelab-iac` label is served by **ci-runner-01**, the only runner: it also holds the organization registrations reachable by fork pull requests (`doku-ci`, `doku-platform-ci`) and the private repositories. Git places the label on ci-runner-02, which is not deployed (TASK-078 blocked). CI is the backstop after the merge, never a gate. | validate.yml:3-12; the lead's live read of 2026-12-07 21:45Z (Forgejo's runner list; 192.168.0.34 does not answer); configure-ci-runner.yml for the intended placement |
+| What CI on main re-checks | The push to `main` runs `validate.yml` and `harness-docs-validate.yml`, both `runs-on: homelab-iac`, with the workflows of the merged commit. Live, the `homelab-iac` label is served by **ci-runner-01**, the only runner: it also holds the organization registrations reachable by fork pull requests (`doku-ci`, `doku-platform-ci`) and the private repositories. Git places the label on ci-runner-02, which is not deployed (TASK-078 blocked). CI is the backstop after the merge, never a gate. | validate.yml:3-12; the lead's live read of 2026-12-07 about 21:41Z (Forgejo's runner list; 192.168.0.34 does not answer); configure-ci-runner.yml for the intended placement |
 
 Today **no candidate code ever reaches Forgejo before the merge**: workers never push, and the lead gates bundles
 locally. Every remote option below changes that, and that change is the main subject of the trust analysis.
 
 ### 2. Capacity
 
-**Correction of 2026-12-07 (the lead's live read at 21:45Z):** the first version of this section treated ci-runner-02
+**Correction of 2026-12-07 (the lead's live read at about 21:41Z):** the first version of this section treated ci-runner-02
 as running. It does not exist: 192.168.0.34 does not answer, and Forgejo lists exactly one runner per organization,
 all on ci-runner-01 (`ci-runner-01-doku-automation` with `doku-ci`, `ci-runner-01-doku-platform` with
 `doku-platform-ci`) plus homelab-iac's. Git's configuration (TASK-078, merged, blocked on the operator's decisions)
