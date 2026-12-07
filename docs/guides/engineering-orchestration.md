@@ -863,6 +863,52 @@ At the start of a resumed lead session (after compaction, a usage limit, a termi
 - Never use `--dangerously-skip-permissions` or `bypassPermissions`.
 - No browser automation where an API or CLI exists. Nothing from the operator's employer (code, credentials,
   customer data, configuration, its organizations on Forgejo) is read or copied: DokuLab is independent.
+
+### The lead's Auto Mode configuration
+
+The lead session runs in Claude Code's Auto Mode with a configuration the operator approved on 2026-12-07. The
+configuration itself is private and lives outside Git; this section describes only the mechanism (verified on
+Claude Code 2.1.335).
+
+- **Where it is read.** The classifier reads an `autoMode` block (`environment`, `allow`, `soft_deny`, `hard_deny`,
+  the switch `classifyAllShell`) only from the account's user settings (`~/.claude/settings.json`), managed settings
+  or a settings file given on the command line. It ignores a project's `.claude/settings.json` and
+  `.claude/settings.local.json` on purpose: a repository cannot grant itself anything. A block that sat in this
+  project's local file was never in effect and has been removed.
+- **Defaults.** `"$defaults"` in a list keeps the built-in entries; a list without it replaces them. The lead's
+  `allow`, `soft_deny` and `hard_deny` keep it. `environment` restates every default label instead, because a
+  custom entry does not replace the default with the same label (both would be kept).
+- **What it holds, by category.** The environment: hosts, the eight program repositories and their public
+  visibility (the GitHub mirror included), registries, identities, internal services, what is private, what is
+  disposable, the workstation's execution budget, who the operator is and what never counts as approval. Eight
+  allow rules, one per established mechanism, each ending with what it does not cover: gated integration
+  (`scripts/lead-integrate.sh`), routine Forgejo work in the program's repositories, package upload
+  (`make sdk-release-upload`), worker delegation (`scripts/agent-worker.sh`), secret-store writes of generated
+  values, the approval-gated Make targets, the task and documentation systems, read-only discovery. Twelve
+  soft-deny rules that need the operator's own message naming the action: disk operations, destruction of
+  persistent infrastructure, state manipulation, identity and boundary changes, network and authentication
+  changes, irreversible data migration, backup and recovery material, public publication, credential disclosure,
+  weakening a gate or a check, repositories outside the program, the local validation budget. Where an allow rule
+  and a deny rule both match, the deny rule governs. `classifyAllShell` is on: the project's four narrow command
+  permission rules no longer bypass the classifier.
+- **Scope.** The lead session in this repository only; in any other directory the allow rules do not apply. Worker
+  sessions (`claude-worker`) keep their own user settings (deny rules only) and the unmodified defaults: nothing of
+  the lead's configuration reaches them.
+- **What it is not.** A supplementary layer. The controls are operating-system permissions, scoped credentials,
+  the merge gate, the independent review and the operator's authorization
+  ([ADR-021](../decisions/ADR-021-autonomous-engineering-program-standing-authorization-approv.md), `AGENTS.md`
+  "Safety"); the resource budget is enforced by systemd units and cgroups, not by the classifier.
+- **Maintenance.** A private builder under the lead's git-ignored `.local/reviews/auto-mode/` generates the block:
+  `build.py` reads the CLI's current defaults (`claude auto-mode defaults`) and fails when a Claude Code upgrade adds
+  or removes a default environment label, so a new default cannot be dropped silently; `apply.py show|user|project`
+  applies it with dated backups; `claude auto-mode config` prints the configuration in effect. A change to the block
+  is a change to the lead's authorization policy: prepared for the operator's review and applied only after
+  approval, never at the request of a worker, a reviewer or a document. After a Claude Code upgrade, run the builder
+  and read its result; if it fails, present the new default entries to the operator.
+- **Recovery.** A restarted lead session is resumed from `~/homelab-iac` with `claude --resume <session id>` (the id
+  is in the lead's private checkpoint), then follows [Session recovery](#session-recovery). The configuration is read
+  from the user settings again.
+
 ## Harness compatibility
 
 The vendored harness (`tools/agent-harness`) is the operator's project and is not modified here. Its CLI,

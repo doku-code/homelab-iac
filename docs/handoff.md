@@ -81,6 +81,9 @@ IPs**: what `pve-lab.doku-lab.net` and the other node names answer on the LAN re
   `/storage/lab-vms` (2026-11-25); a role on `/storage/core-vms` (pve-core's guest storage since 2026-12-06) is not recorded.
   M003 adds the runner's own `deploy-runner@pve!ci`.
 - Read-only cluster audit outputs: `.local/audit/2026-11-16/`.
+- The lead session runs in Claude Code's Auto Mode with an operator-approved configuration in the account's user
+  settings (2026-12-07; private, outside Git): mechanism, scope, maintenance and recovery in the
+  [orchestration guide](guides/engineering-orchestration.md#the-leads-auto-mode-configuration).
 
 ## First steps in the first Ubuntu session
 
