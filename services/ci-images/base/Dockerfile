@@ -1,7 +1,7 @@
 # The CI job image of every ci-base runner label (configure-ci-runner.yml, ci_runner_ci_base_image, by digest).
 # Built and pushed only by .forgejo/workflows/publish-ci-base.yml under a new version (TASK-113, audit A2-03): the base
 # by digest, every download checked against a committed sha256, no installer script.
-FROM docker.io/library/node:22-bookworm@sha256:452a97b71465cc1dfb61eddf8e5f3b6f156bab7de21f37d25d8a61eaccc24844
+FROM docker.io/library/node:22.23.5-bookworm@sha256:452a97b71465cc1dfb61eddf8e5f3b6f156bab7de21f37d25d8a61eaccc24844
 
 # Equal to validate.yml's GITLEAKS_VERSION / GITLEAKS_SHA256 (tests/ci-runner.py).
 ARG GITLEAKS_VERSION=8.30.1
