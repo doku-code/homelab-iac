@@ -3,7 +3,9 @@
 # Taken from doku-secrets-sdk's reviewed .forgejo/requirements/upload.txt (twine 7.0.0). Regenerate with:
 #   echo twine==<version> | uv pip compile --generate-hashes --python-version 3.11 \
 #     --python-platform x86_64-unknown-linux-gnu - -o requirements-sdk-upload.txt
-# Every wheel of each pinned version is listed, so the file serves the workstation's Python 3.11 to 3.13.
+# Locked for the Python named by --python-version above (no environment markers): make sdk-release-upload refuses
+# a python3 of another minor version. Regenerate for the workstation's Python and check it as the guide says
+# (docs/guides/ci-runners.md, "SDK releases: first setup").
 backports-tarfile==1.2.0 \
     --hash=sha256:77e284d754527b01fb1e6fa8a1afe577858ebe4e9dad8919e34c862cb399bc34 \
     --hash=sha256:d75e02c268746e1b8144c278978b6e98e85de6ad16f8e4b0844a154557eca991

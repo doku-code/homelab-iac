@@ -479,6 +479,18 @@ def make_cases():
         result = subprocess.run(["make", "--no-print-directory", "sdk-release-upload", *variables], cwd=ROOT,
                                 capture_output=True, text=True, env=environment)
         assert result.returncode != 0 and needle in result.stderr, (variables, result.stderr)
+    # The lock names one Python minor version (no markers): an approved run on another one stops before pip.
+    lock = re.search(r"--python-version (\d+\.\d+)", (ROOT / "requirements-sdk-upload.txt").read_text()).group(1)
+    have = subprocess.run(["python3", "-c", "import sys; print('%d.%d' % sys.version_info[:2])"], capture_output=True,
+                          text=True, check=True).stdout.strip()
+    if have != lock:
+        result = subprocess.run(["make", "--no-print-directory", "sdk-release-upload", "SDK=doku-netbox-sdk", "TAG=v1.0.0",
+                                 "SDK_RELEASE_UPLOAD_APPROVED=yes"], cwd=ROOT, capture_output=True, text=True,
+                                env={**environment, "PACKAGE_UPLOAD_USER": USER, "PACKAGE_UPLOAD_TOKEN": TOKEN})
+        assert result.returncode != 0 and f"locked for Python {lock}, python3 is {have}" in result.stderr, result.stderr
+        assert TOKEN not in result.stdout + result.stderr
+    else:
+        print(f"SKIPPED the Python-version refusal: python3 is {lock}, the lock's version")
     requirements = (ROOT / "requirements-sdk-upload.txt").read_text()
     pins = re.findall(r"^([A-Za-z0-9_.-]+)==(\S+) \\$", requirements, re.M)
     assert ("twine", "7.0.0") in pins and len(pins) > 10

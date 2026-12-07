@@ -461,7 +461,26 @@ The lead's, in this order. **[operator]** marks a step that needs the operator's
 5. **Merge the three SDK branches** `fix/trusted-publish` through pull requests in their repositories: `ci` passes,
    including `readme-install` (the README's block against the registry). From then on no workflow of theirs reads a
    secret and `release.yml` uploads nothing.
-6. **The first release through the new path** ("An SDK release"), then record the evidence in TASK-113, including
+6. **The upload tool's lock, before its first use**: `requirements-sdk-upload.txt` was compiled for Python 3.11 without
+   environment markers, outside this repository's review of each name (it came from doku-secrets-sdk), and the
+   workstation runs another Python; `make sdk-release-upload` refuses a `python3` whose minor version is not the one
+   the lock's header names. On the workstation, in a throwaway directory:
+
+   ```sh
+   d="$(mktemp -d)"; v="$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
+   echo twine==7.0.0 | uv pip compile --generate-hashes --python-version "$v" \
+     --python-platform x86_64-unknown-linux-gnu - -o "$d/lock.txt"
+   diff <(grep -E '^[a-z0-9]' requirements-sdk-upload.txt) <(grep -E '^[a-z0-9]' "$d/lock.txt")
+   python3 -m venv "$d/venv" && "$d/venv/bin/pip" install --isolated --require-hashes --only-binary :all: --no-deps -r "$d/lock.txt" \
+     && "$d/venv/bin/twine" --version
+   ```
+
+   Read the diff (names and versions). Confirm each name against the `requires_dist` of the pinned parent its `# via`
+   line names on pypi.org (`https://pypi.org/pypi/<parent>/<version>/json`), in particular `lazy-importer==0.1.0`
+   (via importlib-metadata), which the review could not confirm: a name no parent requires is a substitution, stop.
+   `twine --version` prints 7.0.0. Then replace `requirements-sdk-upload.txt` with the new lock, keeping its header
+   with the new `--python-version`, through the merge gate.
+7. **The first release through the new path** ("An SDK release"), then record the evidence in TASK-113, including
    whether an anonymous client could download the artifact (step 2 of "An SDK release").
 
 ## An SDK release
