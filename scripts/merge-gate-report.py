@@ -206,6 +206,13 @@ def budget_warnings(units: list[dict]) -> list[str]:
             warnings.append(f"unit {unit['label']} ({unit['mode']}) was held back by its CPU quota in {share:.0f} % of its "
                             f"periods ({unit.get('throttled_seconds') or 0:.0f} CPU-seconds throttled; cpu.max "
                             f"{unit.get('cpu_max') or '?'}): the budget set the pace, not the candidate")
+        # The lead's figure is a recomputation (main's parser on the unit's cgroup, with the lead's CPU affinity), the
+        # printed one what the gate inside derived: they differ when the two see different processors or limits.
+        lead, printed = unit.get("budget"), unit.get("budget_printed")
+        if lead and printed and any(lead.get(k) != printed.get(k) for k in ("cpus", "jobs", "test_jobs")):
+            shown = lambda b: " ".join(f"{k}={b.get(k)}" for k in ("cpus", "jobs", "test_jobs"))  # noqa: E731
+            warnings.append(f"unit {unit['label']} ({unit['mode']}): the gate printed the budget {shown(printed)}, the "
+                            f"lead's recomputation gives {shown(lead)}: the gate ran with what it printed")
     return warnings
 
 

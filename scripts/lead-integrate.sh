@@ -257,15 +257,23 @@ exec 8>>"$gate_root/.integrate.lock"
 flock -n 8 || die "another integration is using $gate_root"
 # An interrupted run (the lead's script killed, the machine rebooted) never reached its cleanup: what it left of its
 # own kind goes now, and nothing else. A gate unit still running (only after a kill that skipped the cleanup: a
-# reboot ends them all, and KillMode=control-group ends every process of a unit with it) is stopped first: a unit's
-# name is merge-gate-<sha12>-<label>-<mode>-<pid>-<attempt>, and only such names are stopped (the role's proof unit and
-# anything else named merge-gate-* are not this script's). Then the code copies: directories named as mktemp names
-# them (code.XXXXXX), the lead's own, not links. The private directories go below (they live beside the stamps).
+# reboot ends them all, and KillMode=control-group ends every process of a unit with it) is stopped first, and only
+# a unit this gate root started: run_unit records each name in $units_record (under this lock) before it starts the
+# unit, so a unit of another gate root (a relocated install), one run by hand, the role's proof unit or anything
+# else named merge-gate-* is never stopped. A recorded name must also be of the form run_unit gives it
+# (merge-gate-<sha12>-<label>-<mode>-<pid>-<attempt>). Stopped as cleanup() does: root's systemctl, never the
+# override of the offline tests. Then the code copies: directories named as mktemp names them (code.XXXXXX), the
+# lead's own, not links. The private directories go below (they live beside the stamps).
+units_record=$gate_root/.units
+[[ ! -L $units_record ]] || die "$units_record is a link"
+touch -- "$units_record"
 while read -r leftover_unit _; do
   [[ $leftover_unit =~ ^merge-gate-[0-9a-f]{12}-(trusted|main|candidate)-(checks|steps)-[0-9]+-[0-9]+\.service$ ]] || continue
-  sudo -n "$systemctl_bin" stop -- "$leftover_unit" || die "could not stop $leftover_unit, left running by an interrupted integration"
+  grep -qxF -- "$leftover_unit" "$units_record" || continue
+  sudo -n systemctl stop -- "$leftover_unit" || die "could not stop $leftover_unit, left running by an interrupted integration"
   echo "lead-integrate: stopped the leftover unit $leftover_unit"
 done < <("$systemctl_bin" list-units --all --plain --no-legend --type=service 'merge-gate-*' 2>/dev/null || true)
+: > "$units_record"
 for leftover in "$gate_root"/code.*; do
   [[ $leftover =~ /code\.[A-Za-z0-9]{6}$ && -d $leftover && ! -L $leftover && -O $leftover ]] || continue
   chmod -R u+w -- "$leftover" && rm -rf -- "$leftover" || die "could not remove the leftover $leftover"
@@ -298,7 +306,7 @@ for leftover in "$stamps"/.private.*; do
   echo "lead-integrate: removed the leftover $leftover"
 done
 private=$(mktemp -d "$stamps/.private.XXXXXX")
-copies=() current_unit="" current_run=""
+copies=() current_unit="" current_run="" sampler=""
 # The run's report (TASK-112): every unit's lead-measured time and exit code in units.tsv, written into
 # $stamps/<sha>.report.json and .md by main's merge-gate-report.py when the integration ends, whatever the result.
 us_now() { local t=${EPOCHREALTIME//[.,]/}; echo $((10#$t)); }
@@ -320,6 +328,8 @@ report() {  # report <exit status>: never changes it (the caller ignores this fu
 }
 cleanup() {
   local rc=$? d
+  # The cgroup sampler of a unit (run_unit) ends with the run: nothing of it outlives an interrupted integration.
+  if [[ -n $sampler ]]; then kill "$sampler" 2>/dev/null || true; wait "$sampler" 2>/dev/null || true; fi
   # The unit first: an interrupted run's gate must not keep running while the report (and its push) is written.
   if [[ -n $current_unit ]]; then sudo -n systemctl stop -- "$current_unit" 2>/dev/null || true; fi
   report "$rc" || true
@@ -632,10 +642,14 @@ copy_gate() {  # copy_gate <commit>: gate_dir= a lead-owned, read-only (2550/044
   local f name
   gate_dir=$(mktemp -d "$gate_root/code.XXXXXX")
   copies+=("$gate_dir")
+  # Staged in a directory of their own: "$private/merge-gate-steps.py" is the parser steps() runs on the lead's side
+  # (main's outside bootstrap) and is never overwritten by the commit copied here, the candidate's included.
+  rm -rf -- "$private/gate-copy"
+  mkdir -m 0700 -- "$private/gate-copy"
   for f in "${gate_files[@]}"; do
     name=$(basename "$f")
-    regular_blob "$1" "$f" > "$private/$name" || die "no $f in $1"
-    install -m 0640 -T "$private/$name" "$gate_dir/$name"
+    regular_blob "$1" "$f" > "$private/gate-copy/$name" || die "no $f in $1"
+    install -m 0640 -T "$private/gate-copy/$name" "$gate_dir/$name"
   done
   cp -R --no-dereference --no-preserve=all -- "$private/base/tools/agent-harness" "$gate_dir/agent-harness"
   git cat-file blob "$base:.gitleaksignore" > "$private/gitleaksignore" 2>/dev/null || rm -f -- "$private/gitleaksignore"
@@ -701,8 +715,9 @@ gate_idle() {  # nothing may run as the gate account, and it may own nothing out
 # memory.peak, readable by any account and writable by none of the unit's processes. They exist only while the unit
 # does (--collect removes it when it ends), so they are read every $sample_every s and the last reading is kept: the
 # throttled time and the process peak miss at most the last interval. The CPU time and the memory peak come complete
-# from the manager's summary that systemd-run prints when the unit has ended. The budget of the steps (the parser's
-# --cpu-budget on the unit's cgroup: what the gate inside derives) is computed once, from the first reading.
+# from the manager's summary that systemd-run prints when the unit has ended. The budget of the steps (main's parser's
+# --cpu-budget on the unit's cgroup, with the lead's CPU affinity: a recomputation of what the gate inside derives; the
+# report warns when the gate printed another) is computed once, from the first reading.
 read_usage() {  # read_usage <cgroup> <file>: the counters now, as key=value words, into <file> (replaced whole)
   local dir=$cgroup_root$1 key value words="" line
   [[ -r $dir/cpu.stat ]] || return 1
@@ -726,15 +741,27 @@ read_budget() {  # read_budget <cgroup> <file>: once, into <file>.budget, the bo
   [[ ! $line =~ ^cpus=[0-9]+\ jobs=[0-9]+\ test_jobs=[0-9]+\ source=[^[:space:]]+$ ]] || printf '%s\n' "$line" > "$2.budget"
 }
 sample_unit() {  # sample_unit <unit> <file>: in the background while the unit runs; <file>.cgroup and .budget once
-  local unit=$1 file=$2 cg="" line nap=""
-  # Stopped (TERM) it ends its sleep too: nothing of it outlives the unit's run.
+  local unit=$1 file=$2 cg="" nap="" lead=$$ parent stat seen=0 state
+  # Stopped (TERM: run_unit after the unit, or cleanup() when the run is interrupted) it ends its sleep too. It also
+  # ends by itself when the lead's process is gone (killed without its cleanup: the sampler is no longer its child)
+  # or when the unit is: its cgroup removed, or the unit no longer loaded after it was. Nothing of it outlives the run.
   trap 'kill $nap 2>/dev/null; exit 0' TERM
+  printf '%s\n' "$BASHPID" > "$file.sampler"
   while :; do
+    stat=$(< "/proc/$BASHPID/stat") || exit 0
+    read -r _ parent _ <<<"${stat##*) }"
+    [[ $parent == "$lead" ]] || exit 0
     if [[ -z $cg ]]; then
       cg=$("$systemctl_bin" show -p ControlGroup --value -- "$unit" 2>/dev/null || true)
       if [[ $cg =~ ^/[A-Za-z0-9@._:/-]+$ ]]; then printf '%s\n' "$cg" > "$file.cgroup"; else cg=""; fi
     fi
-    [[ -n $cg ]] && read_usage "$cg" "$file" && read_budget "$cg" "$file"
+    if [[ -n $cg ]]; then
+      read_usage "$cg" "$file" || exit 0
+      read_budget "$cg" "$file"
+    else
+      state=$("$systemctl_bin" show -p LoadState --value -- "$unit" 2>/dev/null || true)
+      if [[ $state == loaded ]]; then seen=1; elif [[ $seen == 1 ]]; then exit 0; fi
+    fi
     sleep "$sample_every" & nap=$!
     wait "$nap" || true
   done
@@ -858,26 +885,36 @@ run_unit() {  # run_unit <mode> <label> <code-dir>: unit_rc, unit_out (this run'
   { echo "lead-integrate: running the $label gate ($mode) from $dir as $gate_user in unit $unit"
     printf 'lead-integrate: sudo -n'; printf ' %q' "${shown_argv[@]}"; echo; } | tee -a "$log"
   current_unit=$unit
-  local unit_start usage=$private/$label.$mode.$sha.$attempt.usage sampler
-  rm -f -- "$usage" "$usage.cgroup" "$usage.budget"
+  # Recorded before it starts, under the gate root's lock: what the next run may stop if this one is killed.
+  printf '%s.service\n' "$unit" >> "$units_record"
+  local unit_start usage=$private/$label.$mode.$sha.$attempt.usage
+  rm -f -- "$usage" "$usage.cgroup" "$usage.budget" "$usage.sampler"
   # Without the locks' descriptors: a sampler (or its sleep) still alive must never hold the integration's locks.
-  sample_unit "$unit" "$usage" </dev/null >/dev/null 2>&1 8>&- 9>&- &
+  # Closed with exec in its own subshell: a redirection such as `cmd 8>&-` makes bash keep a saved copy of the
+  # descriptor (above 9), which a forked subshell inherits; only an exec'd program loses it.
+  ( exec 8>&- 9>&-; sample_unit "$unit" "$usage" ) </dev/null >/dev/null 2>&1 &
   sampler=$!
   unit_start=$(us_now)
   set +e
   # Control characters out, long lines folded, and nothing kept past output_max (a marker says so; a cut PASS line
-  # fails the gate). The unit's own exit code is what counts.
+  # fails the gate). The unit's own exit code is what counts. Every process of the pipeline runs without the locks'
+  # descriptors: when the lead is killed (KILL skips cleanup()) they live on until the unit ends, and the next run
+  # must still get the locks to stop that unit. Closed with exec in a subshell of its own, as for the sampler above (a
+  # redirection on a group would leave bash's saved copies to the pipeline's subshells).
   local unit_sys=$private/$label.$mode.$sha.systemd-run
-  sudo -n "${gate_argv[@]}" </dev/null 2>"$unit_sys" | clean | fold -b -w 8192 \
-    | LC_ALL=C awk -v max="$output_max" '{ n += length($0) + 1 } n <= max { print; fflush(); next }
-        !cut { print "lead-integrate: [unit output cut after " max " bytes]"; fflush(); cut = 1 }' \
-    | tee "$unit_out" | tee -a "$log"
-  unit_rc=${PIPESTATUS[0]}
+  ( exec 8>&- 9>&-
+    sudo -n "${gate_argv[@]}" </dev/null 2>"$unit_sys" | clean | fold -b -w 8192 \
+      | LC_ALL=C awk -v max="$output_max" '{ n += length($0) + 1 } n <= max { print; fflush(); next }
+          !cut { print "lead-integrate: [unit output cut after " max " bytes]"; fflush(); cut = 1 }' \
+      | tee "$unit_out" | tee -a "$log"
+    exit "${PIPESTATUS[0]}" )
+  unit_rc=$?
   set -e
   local unit_end peak cpu_time usage_words=""
   unit_end=$(us_now)
   kill "$sampler" 2>/dev/null || true
   wait "$sampler" 2>/dev/null || true
+  sampler=""
   # A last reading, in case the manager has not collected the unit yet (it usually has: then the sampler's stands).
   if [[ -s $usage.cgroup ]]; then
     read_usage "$(cat "$usage.cgroup")" "$usage" 2>/dev/null && read_budget "$(cat "$usage.cgroup")" "$usage" || true
