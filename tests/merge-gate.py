@@ -1166,6 +1166,20 @@ def gone(pid):
     return state == "Z"
 
 
+@contextlib.contextmanager
+def orphans_stay_zombies():
+    """Inside: an orphaned descendant of this process is reparented to it and, once dead, stays a zombie (this
+    process waits for none of them), as under a first process that reaps nothing: the CI job container. Linux's
+    PR_SET_CHILD_SUBREAPER; the zombies end with this process."""
+    import ctypes
+    libc = ctypes.CDLL(None, use_errno=True)
+    assert libc.prctl(36, 1, 0, 0, 0) == 0, os.strerror(ctypes.get_errno())  # PR_SET_CHILD_SUBREAPER
+    try:
+        yield
+    finally:
+        libc.prctl(36, 0, 0, 0, 0)
+
+
 def gone_soon(pid, seconds=5):
     """gone(), allowing for the moment between KILL and the process's end (the gate exits right after sending it)."""
     deadline = time.monotonic() + seconds
@@ -1260,16 +1274,21 @@ def check_gate_stop(tmp: Path):
     for name in ("stubborn.pid", "times"):
         with contextlib.suppress(FileNotFoundError):
             (marks / name).unlink()
-    gate_process = subprocess.Popen(["bash", str(gate), ".", "HEAD"], cwd=repo, text=True, stdout=subprocess.PIPE,
-                                    stderr=subprocess.STDOUT, env=dict(env, MERGE_GATE_JOBS="2", MERGE_GATE_STOP_GRACE="60"))
-    stubborn = wait_for(marks / "stubborn.pid")
-    marked("exit fail")
-    time.sleep(1.5)  # the failure is reaped, the stubborn leader too; the gate waits for the stopped group
-    assert gate_process.poll() is None and not gone(stubborn), "the gate is in its grace period"
-    gate_process.send_signal(signal.SIGTERM)
-    out, _ = gate_process.communicate(timeout=30)
-    assert gate_process.returncode == 143 and "merge-gate: interrupted (TERM)" in out, out
-    assert gone_soon(stubborn), "the child that ignores TERM is killed even when the signal comes during the grace period"
+    # The killed child is an orphan by then (its leader is gone). Where nothing reaps orphans it stays a zombie, and a
+    # gate that takes a group of zombies for a live one waits out the grace period (60 s here) instead of exiting:
+    # CI's Validate on 2026-12-07, in its job container. The same condition here, on any host.
+    with orphans_stay_zombies():
+        gate_process = subprocess.Popen(["bash", str(gate), ".", "HEAD"], cwd=repo, text=True, stdout=subprocess.PIPE,
+                                        stderr=subprocess.STDOUT, env=dict(env, MERGE_GATE_JOBS="2", MERGE_GATE_STOP_GRACE="60"))
+        stubborn = wait_for(marks / "stubborn.pid")
+        marked("exit fail")
+        time.sleep(1.5)  # the failure is reaped, the stubborn leader too; the gate waits for the stopped group
+        assert gate_process.poll() is None and not gone(stubborn), "the gate is in its grace period"
+        gate_process.send_signal(signal.SIGTERM)
+        out, _ = gate_process.communicate(timeout=30)
+        assert gate_process.returncode == 143 and "merge-gate: interrupted (TERM)" in out, out
+        assert gone_soon(stubborn), "the child that ignores TERM is killed even when the signal comes during the grace period"
+        assert Path(f"/proc/{stubborn}/stat").read_text().rsplit(")", 1)[1].split()[0] == "Z", "it stayed a zombie: the case is the one meant"
     # This test's own sleeps only (the machine is shared: another account's processes are neither ours nor readable).
     naps = run(["pgrep", "-u", str(os.getuid()), "-f", "-x", "sleep 60"], tmp, env, check=False).stdout.split()
     ours = []
