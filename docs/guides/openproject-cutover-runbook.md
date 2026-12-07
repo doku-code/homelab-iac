@@ -221,3 +221,32 @@ versions of an edited comment (only the last text is exported); attachment conte
 digests: the files stay in OpenProject and its bucket); relation types other than blocks (Git has `depends_on` only);
 notifications and their read state, watchers, saved-query and board changes; work package numbers as identifiers in
 Plane. OpenProject keeps all of it: nothing of it is deleted by a rollback.
+
+## Tasks and harness status after the cutover
+
+The operator's rules: "Do not retain Git tasks/ as a competing authoritative backlog" and "Do not modify my
+independently maintained upstream agent harness". The vendored harness (`tools/agent-harness`) checks task records and
+milestones (front matter, links, `depends_on` targets, evidence and a summary for a completed task), `harness check` is
+a gate step, `harness status` lists the open records, and the `SessionStart` hook of `.claude/settings.json` (a file
+the harness installed; a local change there is kept as a conflict on `harness update`, like the two workflows) injects
+it into every session. Evidence under source control stays in Git. This is the lead's decision; three options:
+
+| | A. Frozen in place | B. Evidence carriers, state derived | C. Regenerated snapshots |
+|---|---|---|---|
+| What it is | The records stay as they stood at the cutover. No hand edit, no new record. Work after the cutover lives in OpenProject; its evidence in commits, pull requests, CI and documents. | A record exists only where Git must carry evidence (a design, a contract, a verification). Its `status`, `priority`, `program.stage` and `program.agent` are written by a lead command from OpenProject (`make openproject-export` as input), with a stamp (the work package's `updatedAt` and a digest of those fields). The body is the evidence, written by the lead. | `tasks/` is written only by an export-to-records step (from `make openproject-export`) at chosen points (a milestone's end, weekly): every work package with a `TASK-NNN` becomes its record again, new ones get the next number. Nobody edits a record. |
+| What breaks | `harness status` lists the records open at the cutover as open, for good: stale. `make program-board` too. The harness's task policy ("reuse the matching task … `harness new task`") no longer applies. | A second copy of the state, lagging by up to one run: an agent may read it as the backlog. A completed work package without an evidence table cannot be rendered `completed` (`TASK-NO-SUMMARY`, `TASK-NO-EVIDENCE`): the command must refuse or leave the old status. New code: the derivation command and its check. | The largest new code (a renderer back from OpenProject: description to body, comments to evidence rows) and the same evidence rule as B for every record. History in Git becomes a diff of generated files. Between two runs the records are stale as in A. |
+| What the gate needs | Nothing new: frozen records keep passing `harness check`. Optional: a check that no commit after the cutover changes `tasks/` (a list of allowed paths in the merge gate). | A check that fails when `status`, `priority`, `program.stage` or `program.agent` differs from its stamp (a hand edit), offline in Validate; `harness check` as today. | A check that every record carries the generator's digest and matches it; `harness check` as today. |
+| An agent at session start | Reads the handoff, then the backlog from OpenProject (the lead: `make openproject-cycle`; a worker: its work package over MCP). The hook's text says the records are history (one line added to the hook's output or the handoff first). | As A; `harness status` is a hint that may lag; the work package governs. | As A; `harness status` is right as of the last run. |
+
+**Recommendation: A.** It is the only option that adds no second representation of the state, so nothing can compete
+with OpenProject, and it needs no new code or check; the gate stays as it is. Its cost, a stale task list in
+`harness status`, is answered by saying it once where every session starts (the hook's output or the handoff's first
+lines) and by the documents of the cutover. B is the step to take if a Git-side record of new work becomes necessary;
+C only if the operator wants Git to hold a full readable copy of the backlog, which `make openproject-export` already
+gives outside Git.
+
+What all three share, and the only part implemented on this branch (in the `cutover:` commits: AGENTS.md outside the
+managed block, the orchestration guide, the program document, the handoff): from the cutover the records in `tasks/`
+and `milestones/` are history; nobody edits them by hand as a backlog or creates one by hand; where the harness's
+conventions say "task", the work package in OpenProject is meant; `harness status` shows the records as they stood at
+the cutover. Nothing of A's hook line, B's command or C's generator is written.

@@ -6568,7 +6568,8 @@
         "10. Verify that new writes land only in OpenProject",
         "last line: plane unchanged: <n> item(s)",
         "No write reaches Plane: what proves it",
-        "Rollback"
+        "Rollback",
+        "Tasks and harness status after the cutover"
       ],
       "relations": {
         "related": [
