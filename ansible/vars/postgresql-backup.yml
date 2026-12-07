@@ -1,0 +1,15 @@
+---
+# PostgreSQL native backups (TASK-070): pgBackRest on every member of doku-pg, into the Garage bucket pg-backup.
+# Loaded by configure-postgresql.yml (the Patroni role writes the WAL-archiving switch into the cluster-wide
+# settings) and by configure-postgresql-backup.yml (the pgbackrest role). Guide: docs/guides/postgresql-backups.md.
+#
+#   off         no archiving and nothing scheduled; the Patroni settings carry no archive parameter.
+#   pgbackrest  archive_mode on, every finished WAL segment pushed by pgBackRest, backups scheduled. archive_mode
+#               takes effect only after every member restarted (make postgresql-restart-pending, approved).
+#   retiring    the way back: archive_command becomes /bin/true at once (a reload, no restart), so no WAL piles up
+#               while archive_mode is still on; archive_mode is off after the next restart; then set "off".
+#
+# Changed only in a commit, in the guide's order: "pgbackrest" needs the backup role applied first (the Patroni role
+# refuses otherwise). Never straight from "pgbackrest" to "off": archive_mode would stay on with an empty
+# archive_command until a restart, and PostgreSQL would keep every WAL segment on the members' data disks.
+postgresql_wal_archive: "off"

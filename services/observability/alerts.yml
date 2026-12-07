@@ -364,6 +364,77 @@ groups:
         for: 5m
         labels: {severity: warning}
         annotations: {summary: "The {{ $labels.type }} job {{ $labels.id }} of Proxmox Backup Server failed its last run"}
+  # PostgreSQL native backups (TASK-070, docs/guides/postgresql-backups.md): pgBackRest on the members of doku-pg writes
+  # the repository's state every 10 minutes (pgbackrest-run metrics, node_exporter's textfile collector, job "node").
+  # Every member reads the same repository, and only the primary reports WAL archiving, so the rules take the newest
+  # value over the members (max): a failover changes nothing. A failed run is a log alert (log-alerts.yml).
+  - name: postgresql-backups
+    rules:
+      # Daily backups at 04:15: late after 36 hours.
+      - alert: PostgreSQLBackupTooOld
+        expr: 'time() - max(pgbackrest_backup_last_completed_timestamp_seconds{job="node"}) > 129600'
+        for: 1h
+        labels: {severity: warning}
+        annotations: {summary: "The newest PostgreSQL backup in Garage ended {{ $value | humanizeDuration }} ago (journalctl -u 'pgbackrest-backup@*' on the primary)"}
+      - alert: PostgreSQLBackupNeverCompleted
+        expr: 'max(pgbackrest_info_success{job="node"}) == 1 unless on() max(pgbackrest_backup_last_completed_timestamp_seconds{job="node"})'
+        for: 36h
+        labels: {severity: warning}
+        annotations: {summary: "The PostgreSQL backup repository in Garage is readable and holds no backup"}
+      # A backup that found invalid page checksums completes with exit 0 and is flagged in the repository: the data on
+      # the primary is damaged. It stays until expired with its full backup.
+      - alert: PostgreSQLBackupChecksumErrors
+        expr: 'max(pgbackrest_backup_error_count{job="node"}) > 0'
+        for: 5m
+        labels: {severity: critical}
+        annotations: {summary: "{{ $value }} PostgreSQL backup(s) in Garage found invalid page checksums: data on the primary of doku-pg is damaged (pgbackrest info --set=<label>)"}
+      - alert: PostgreSQLBackupRepositoryUnreadable
+        expr: 'max(pgbackrest_info_success{job="node"}) == 0'
+        for: 1h
+        labels: {severity: warning}
+        annotations: {summary: "No member of doku-pg can read the backup repository in Garage (pgbackrest info): Garage, the key or the passphrase"}
+      - alert: PostgreSQLWALArchiveFailing
+        expr: 'max(pgbackrest_archive_last_failed_timestamp_seconds{job="node"} > pgbackrest_archive_last_archived_timestamp_seconds{job="node"})'
+        for: 15m
+        labels: {severity: critical}
+        annotations: {summary: "The primary of doku-pg fails to archive WAL to Garage: point-in-time recovery stops at the last archived segment, and pg_wal grows"}
+      # Past archive-push-queue-max pgBackRest tells PostgreSQL the WAL was archived and drops it (pg_stat_archiver
+      # advances, WALArchiveFailing resolves). The metrics run records the gap from pgBackRest's warning in its
+      # archive-push logs, from an advance while the repository is unreadable, or from the repository lagging behind;
+      # each member keeps it until a backup that started after the last drop completes. Point-in-time recovery is
+      # possible only to backups, not between them, until then (guide: "Dropped WAL").
+      - alert: PostgreSQLWALDropped
+        expr: 'max(pgbackrest_archive_repository_behind_segments{job="node"}) > 0 or max(pgbackrest_archive_gap_timestamp_seconds{job="node"}) > 0'
+        for: 10m
+        labels: {severity: critical}
+        annotations: {summary: "pgBackRest dropped WAL of doku-pg (archive queue full): no point-in-time recovery across the gap; repair the cause and take a full backup at once (make postgresql-backup-now POSTGRESQL_BACKUP_TYPE=full)"}
+      # The queue as pgBackRest measures it, before the drop: time to repair Garage's reachability or go to "retiring".
+      - alert: PostgreSQLWALArchiveQueueFilling
+        expr: 'max(pgbackrest_archive_ready_bytes{job="node"} / pgbackrest_archive_push_queue_max_bytes{job="node"}) >= 0.75'
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "WAL waiting to be archived on the primary of doku-pg reached {{ $value | humanizePercentage }} of archive-push-queue-max: past it pgBackRest drops it (guide: Dropped WAL, Before the drop)"}
+      # Failures that later succeed: the archive queue grows meanwhile, on its way to the drop above.
+      - alert: PostgreSQLWALArchiveRetrying
+        expr: 'max(increase(pgbackrest_archive_failed_count{job="node"}[6h])) > 0'
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "The primary of doku-pg failed {{ $value }} WAL archive attempts in 6 hours (/var/log/pgbackrest on the primary)"}
+      # archive_timeout ends a segment every 15 minutes while anything is written; two hours of nothing archived is
+      # an archiver that stopped, not a quiet database.
+      - alert: PostgreSQLWALArchiveStale
+        expr: 'time() - max(pgbackrest_archive_last_archived_timestamp_seconds{job="node"}) > 7200'
+        for: 15m
+        labels: {severity: warning}
+        annotations: {summary: "The primary of doku-pg archived no WAL for {{ $value | humanizeDuration }}"}
+      # Only a reporter that existed: seen in the last seven days and missing for an hour, or a file no longer rewritten
+      # (Alloy keeps exporting the old one). Before the first metrics exist nothing fires: the guide's checklist and
+      # PostgreSQLBackupNeverCompleted cover the first time, and deploying these rules for another task arms nothing.
+      - alert: PostgreSQLBackupUnobserved
+        expr: '(max(last_over_time(pgbackrest_metrics_timestamp_seconds{job="node"}[7d])) unless max(last_over_time(pgbackrest_metrics_timestamp_seconds{job="node"}[1h]))) or time() - max(pgbackrest_metrics_timestamp_seconds{job="node"}) > 3600'
+        for: 15m
+        labels: {severity: warning}
+        annotations: {summary: "No member of doku-pg reports the backup repository's state (pgbackrest-metrics.timer, Alloy's textfile collector): the backup alerts cannot fire"}
   # Scheduled automation outside Prometheus' reach: the Plane worker broker (systemd user timer on mgmt-control-01,
   # every 2 minutes) and the Windmill reconciliation f/plane/reconcile (every 15 minutes) push their status to
   # VictoriaMetrics after each run (homelab_job_*, docs/guides/plane.md "Failure visibility"). last_over_time keeps a

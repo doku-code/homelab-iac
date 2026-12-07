@@ -18,7 +18,7 @@ etcd3:
 
 bootstrap:
   dcs:
-    {{ patroni_dcs | to_nice_yaml(indent=2) | indent(4) }}
+    {{ patroni_dcs_effective | to_nice_yaml(indent=2) | indent(4) }}
   initdb:
     - encoding: UTF8
     - locale: C.UTF-8
