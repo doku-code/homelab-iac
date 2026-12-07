@@ -197,7 +197,9 @@ def exported_tree():
     assert yaml.safe_load(workflow)[True]["push"]["paths"] == export.TRIGGERS, "the export runs when what it reads changes"
     assert fresh.TRIGGERS == export.TRIGGERS, "the freshness check looks at what starts the export"
     read = {f"{path}/**" if path in ("tasks", "milestones", "history") else path for path, _ in export.RECORDS_ON_FORGEJO}
-    assert read <= set(export.TRIGGERS), "the records the export reads (titles, link targets) start it too"
+    # Only the records kept on Forgejo are checked here. Not covered: any other repository file a document links to
+    # (rewrite_links checks it exists), so a linked file added or removed later shows until the next export.
+    assert read <= set(export.TRIGGERS), "the records kept on Forgejo (titles in Related lines, link targets) start the export"
     # The Wiki.js links that Plane and OpenProject descriptions carry lead to pages the export writes.
     content = load("plane_content", "scripts/plane_content.py")
     assert content.WIKI_TREES == tuple(f"{t}/" for t in export.TREES) and content.WIKI_EXCLUDED == export.EXCLUDED_FILES

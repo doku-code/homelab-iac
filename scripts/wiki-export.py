@@ -81,6 +81,8 @@ RECORDS_ON_FORGEJO = [("tasks", "Task records"), ("milestones", "Milestones"), (
 # What a change of on main re-exports: the `paths` of .forgejo/workflows/harness-wiki-publish.yml (tests/wiki.py
 # checks they are the same, and that windmill/f/wiki/freshness.py looks for the same paths).
 # The records kept on Forgejo are in it: the export reads their titles and link targets (Related lines, links).
+# Not in it: the other repository files a document links to (rewrite_links checks they exist); a link to one added
+# or removed later is corrected by the next export.
 TRIGGERS = ["README.md", "docs/**", "tasks/**", "milestones/**", "history/**", "AGENTS.md", "scripts/wiki-export.py",
             "scripts/docs-maps.py", ".forgejo/workflows/harness-wiki-publish.yml"]
 INDEX_TITLES = {
