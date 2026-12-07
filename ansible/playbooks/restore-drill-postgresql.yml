@@ -24,35 +24,28 @@
     drill_target_time: ""
   tasks:
     # Every member is asked, and one that does not answer is passed over: the drill is run when something is broken
-    # (2026-12-07: the node that carried pg-01 was down, and a question put to the first member only stopped it).
+    # (2026-12-07: the node that carried pg-01 was down, and a question put to the first member only stopped it). A
+    # member that answers SSH with its Patroni stopped is passed over too, not failed (a failed host would make a
+    # passed drill exit non-zero). The rule is the role's (roles/pgbackrest/tasks/primary.yml).
     - name: Find the primary (each member that answers says who it is)
-      ansible.builtin.uri:
-        url: "http://{{ ansible_host }}:8008/cluster"
-        return_content: true
-      register: drill_cluster
-      ignore_unreachable: true
-
-    - name: Name the primary
-      ansible.builtin.set_fact:
-        drill_leaders: "{{ groups['postgresql'] | map('extract', hostvars, 'drill_cluster') | selectattr('json', 'defined')
-                           | map(attribute='json.members') | flatten | selectattr('role', 'equalto', 'leader')
-                           | map(attribute='name') | unique | list }}"
-      run_once: true
+      ansible.builtin.include_tasks: ../roles/pgbackrest/tasks/primary.yml
 
     - name: Require one primary, named alike by every member that answered, and reachable
       ansible.builtin.assert:
         that:
-          - drill_leaders | length == 1
-          - drill_leaders[0] in groups['postgresql']
-          - hostvars[drill_leaders[0]].drill_cluster.json is defined
+          - pgbackrest_leaders | length == 1
+          - pgbackrest_unsure | length == 0
+          - pgbackrest_leaders[0] in groups['postgresql']
+          - pgbackrest_leaders[0] in pgbackrest_answered
         fail_msg: >-
-          The members that answered name {{ drill_leaders | length }} primary ({{ drill_leaders | join(', ') }}), or the
-          primary itself did not answer: nothing is restored (make postgresql-status).
+          The members that answered ({{ pgbackrest_answered | join(', ') or 'none' }}) name {{ pgbackrest_leaders | length }}
+          primary ({{ pgbackrest_leaders | join(', ') }});{{ (' ' ~ pgbackrest_unsure | join(', ') ~ ' named no single leader;') if pgbackrest_unsure else '' }} or the primary itself did not answer:
+          nothing is restored (make postgresql-status).
       run_once: true
 
     - name: Keep the primary's name
       ansible.builtin.set_fact:
-        drill_leader: "{{ drill_leaders[0] }}"
+        drill_leader: "{{ pgbackrest_leaders[0] }}"
       run_once: true
 
     # pgbackrest-run (installed by the role pgbackrest) reads the repository and, in a read-only session, the marker

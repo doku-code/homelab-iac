@@ -1,0 +1,216 @@
+---
+# The backups on the members of doku-pg (TASK-070), for make postgresql-backup-now, -expire, -size and -info: the
+# same access as make postgresql-configure. A member that cannot be reached is passed over and named in one line at
+# the end; the run fails when no member answers, or when the work itself fails. No any_errors_fatal: with it, Ansible
+# ends the play at an unreachable member even when the task ignores it (2026-12-07: pg-01's node was down).
+#
+# pg_action:
+#   now     a backup of pg_backup_type (full or diff) on the primary, waited for; the unit's last lines in any case
+#   expire  pgbackrest-run expire pg_expire_keep (1 or 2 full backups kept) on the primary: deletes backups
+#   size    read only, every member that answers: the databases' size, the WAL written and the seconds since the reset
+#   info    read only, every member that answers: the repository as it sees it
+# The primary is the one the members that answer name alike, and it must answer itself (roles/pgbackrest/tasks/
+# primary.yml, the restore drill's rule): never the first name in the inventory.
+- name: The backups on the PostgreSQL members
+  hosts: postgresql
+  become: true
+  gather_facts: false
+  vars_files:
+    - ../roles/pgbackrest/defaults/main.yml
+  vars:
+    pg_action: ""
+    pg_backup_type: full
+    pg_expire_keep: ""
+    # How long to wait for the run's last line to reach the journal after the unit ended: retries x delay seconds.
+    pg_journal_retries: 10
+    pg_journal_delay: 1
+    pg_on_primary: "{{ pg_action in ['now', 'expire'] and inventory_hostname == (pgbackrest_leaders | default([''], true) | first) }}"
+  tasks:
+    - name: Refuse an unknown action
+      ansible.builtin.assert:
+        that:
+          - pg_action in ['now', 'expire', 'size', 'info']
+          - pg_action != 'now' or pg_backup_type in ['full', 'diff']
+          - pg_action != 'expire' or pg_expire_keep | string in ['1', '2']
+        fail_msg: "pg_action is now (pg_backup_type full or diff), expire (pg_expire_keep 1 or 2), size or info"
+      run_once: true
+
+    - name: Reach this member
+      ansible.builtin.ping:
+      register: pg_reach
+      ignore_unreachable: true
+
+    - name: Pass over a member that cannot be reached
+      ansible.builtin.meta: end_host
+      when: pg_reach.unreachable | default(false)
+
+    - name: Find the primary (each member that answers says who it is)
+      ansible.builtin.include_tasks: ../roles/pgbackrest/tasks/primary.yml
+      when: pg_action in ['now', 'expire']
+
+    - name: Require one primary, named alike by every member that answered, and reachable
+      ansible.builtin.assert:
+        that:
+          - pgbackrest_leaders | length == 1
+          - pgbackrest_unsure | length == 0
+          - pgbackrest_leaders[0] in groups['postgresql']
+          - pgbackrest_leaders[0] in pgbackrest_answered
+        fail_msg: >-
+          The members that answered ({{ pgbackrest_answered | join(', ') or 'none' }}) name {{ pgbackrest_leaders | length }}
+          primary ({{ pgbackrest_leaders | join(', ') }});{{ (' ' ~ pgbackrest_unsure | join(', ') ~ ' named no single leader;') if pgbackrest_unsure else '' }} or the primary itself did not answer:
+          nothing was started (make postgresql-status).
+      run_once: true
+      when: pg_action in ['now', 'expire']
+
+    # ansible.builtin.systemd_service counts an "activating" unit as started: a second make postgresql-backup-now while
+    # the first still runs would return at once and show the old lines as this run's. Read the state, refuse a run in
+    # progress, then systemctl start, which waits for the oneshot unit to end.
+    #
+    # This run's lines are the unit's lines after the journal's position taken before the start: not by the run's
+    # InvocationID read afterwards, which is empty once systemd has unloaded the finished instance (observed live
+    # 2026-12-07 on pgbackrest-backup@auto: inactive, InvocationID empty). The target succeeds only on positive
+    # evidence, the run's own "backup succeeded" line; a missing line fails it, never a silent success.
+    - name: Read whether a backup of this type is running
+      ansible.builtin.command:
+        argv: [systemctl, show, -p, ActiveState, --value, "pgbackrest-backup@{{ pg_backup_type }}.service"]
+      register: pg_backup_state
+      changed_when: false
+      when: pg_on_primary | bool and pg_action == 'now'
+
+    - name: Refuse while one runs
+      ansible.builtin.fail:
+        msg: >-
+          A {{ pg_backup_type }} backup already runs on {{ inventory_hostname }} ({{ pg_backup_state.stdout }}): nothing
+          was started. Its result: journalctl -u pgbackrest-backup@{{ pg_backup_type }}.service there.
+      when: pg_on_primary | bool and pg_action == 'now' and pg_backup_state.stdout in ['activating', 'active', 'reloading']
+
+    # "-n 0 --show-cursor" shows no entry and the cursor of the journal's last one (systemd 259, observed).
+    - name: Mark the journal's end before the start
+      ansible.builtin.command:
+        argv: [journalctl, -q, -n, "0", --show-cursor, --no-pager]
+      register: pg_backup_mark
+      changed_when: false
+      when: pg_on_primary | bool and pg_action == 'now'
+
+    - name: Refuse without a journal position
+      ansible.builtin.fail:
+        msg: "journalctl on {{ inventory_hostname }} gave no cursor ({{ pg_backup_mark.stdout }}): nothing was started."
+      when: pg_on_primary | bool and pg_action == 'now' and pg_backup_cursor | length == 0
+      vars:
+        pg_backup_cursor: "{{ pg_backup_mark.stdout_lines | select('match', '-- cursor: ') | list }}"
+
+    - name: Start the backup on the primary and wait for it
+      ansible.builtin.command:
+        argv: [systemctl, start, "pgbackrest-backup@{{ pg_backup_type }}.service"]
+      register: pg_backup_start
+      ignore_errors: true
+      changed_when: true
+      when: pg_on_primary | bool and pg_action == 'now'
+
+    # journald reads the unit's output asynchronously: its last line may land shortly after systemctl start returns.
+    - name: Read this run's lines (after the mark)
+      ansible.builtin.command:
+        argv:
+          - journalctl
+          - -q
+          - -u
+          - "pgbackrest-backup@{{ pg_backup_type }}.service"
+          - "--after-cursor={{ (pg_backup_mark.stdout_lines | select('match', '-- cursor: ') | first)[11:] }}"
+          - --no-pager
+          - -o
+          - cat
+      register: pg_backup_journal
+      changed_when: false
+      until: "'pgbackrest-run: ' in pg_backup_journal.stdout"
+      retries: "{{ pg_journal_retries | int }}"
+      delay: "{{ pg_journal_delay | int }}"
+      ignore_errors: true
+      when: pg_on_primary | bool and pg_action == 'now'
+
+    - name: Show this run's lines
+      ansible.builtin.debug:
+        msg: "{{ pg_backup_journal.stdout_lines | default([]) }}"
+      when: pg_on_primary | bool and pg_action == 'now'
+
+    # Only the run's own success line is a success. "not the primary": a switchover between the lookup above and the
+    # run's own question to Patroni (/primary); the run exits 0 and nobody backed up.
+    - name: Stop when the backup did not succeed
+      ansible.builtin.fail:
+        msg: >-
+          The backup on {{ inventory_hostname }} did not succeed:
+          {{ 'it is no longer the primary (a switchover since the lookup?): nothing was backed up; make postgresql-status,
+          then again' if 'pgbackrest-run: not the primary' in pg_lines
+          else 'Patroni did not say whether it is the primary (NOT DECIDED): nothing was backed up'
+          if 'pgbackrest-run: backup NOT DECIDED' in pg_lines
+          else 'the unit failed' if pg_backup_start is failed
+          else 'no "pgbackrest-run: backup succeeded" line from this run in the journal; read journalctl -u
+          pgbackrest-backup@' ~ pg_backup_type ~ '.service there' }} (its lines above)
+      when: >-
+        pg_on_primary | bool and pg_action == 'now'
+        and (pg_backup_start is failed or 'pgbackrest-run: backup succeeded' not in pg_lines)
+      vars:
+        pg_lines: "{{ pg_backup_journal.stdout | default('') }}"
+
+    - name: Expire on the primary
+      ansible.builtin.shell:
+        cmd: "set -a; . /etc/default/pgbackrest-run; exec /usr/bin/python3 /usr/local/sbin/pgbackrest-run expire {{ pg_expire_keep | int }}"
+      become_user: postgres
+      register: pg_expire
+      changed_when: true
+      # A switchover since the lookup: the run says "not the primary" and exits 0, and nothing was expired.
+      failed_when: >-
+        pg_expire.rc != 0 or 'pgbackrest-run: not the primary' in pg_expire.stdout
+      when: pg_on_primary | bool and pg_action == 'expire'
+
+    - name: Show the expire
+      ansible.builtin.debug:
+        msg: "{{ pg_expire.stdout_lines }}"
+      when: pg_on_primary | bool and pg_action == 'expire'
+
+    - name: Read the databases' size and the WAL written
+      ansible.builtin.command:
+        argv:
+          - psql
+          - -XAt
+          - -c
+          - >-
+            SELECT (SELECT sum(pg_database_size(datname)) FROM pg_database) AS database_bytes, wal_bytes,
+            extract(epoch FROM now() - stats_reset)::bigint AS seconds FROM pg_stat_wal
+      become_user: postgres
+      register: pg_size
+      changed_when: false
+      when: pg_action == 'size'
+
+    - name: Read the repository
+      ansible.builtin.command:
+        argv: [pgbackrest, "--stanza={{ pgbackrest_stanza }}", info]
+      become_user: postgres
+      register: pg_info
+      changed_when: false
+      when: pg_action == 'info'
+
+    - name: Show what this member read
+      ansible.builtin.debug:
+        msg: "{{ (pg_size if pg_action == 'size' else pg_info).stdout_lines }}"
+      when: pg_action in ['size', 'info']
+
+- name: Name the members that could not be reached
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Collect them
+      ansible.builtin.set_fact:
+        pg_unreached: >-
+          {{ groups['postgresql'] | map('extract', hostvars) | selectattr('pg_reach', 'defined')
+             | selectattr('pg_reach.unreachable', 'defined') | selectattr('pg_reach.unreachable')
+             | map(attribute='inventory_hostname') | list }}
+
+    - name: Stop when no member answered
+      ansible.builtin.fail:
+        msg: "No member of doku-pg answered ({{ pg_unreached | join(', ') }}): nothing was done."
+      when: pg_unreached | length == groups['postgresql'] | length
+
+    - name: Say which member could not be reached
+      ansible.builtin.debug:
+        msg: "Could not reach {{ pg_unreached | join(', ') }}: passed over; the other members answered."
+      when: pg_unreached | length > 0

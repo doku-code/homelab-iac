@@ -149,29 +149,13 @@
 - name: Apply the units before enabling them
   ansible.builtin.meta: flush_handlers
 
-# Everything above works on a member being built (Patroni not running yet). The stanza is the primary's business: ask
-# each member's own Patroni, take the leader from whichever answers, and skip the stanza when none does.
-- name: Ask this member's Patroni for the cluster
-  ansible.builtin.uri:
-    url: "http://{{ ansible_host }}:8008/cluster"
-    return_content: true
-    timeout: 10
-  register: pgbackrest_cluster
-  failed_when: false
-  check_mode: false
-
-- name: Name the primary from any member that answers
-  ansible.builtin.set_fact:
-    pgbackrest_answers: "{{ pgbackrest_answers_expr }}"
-    pgbackrest_leader: "{{ pgbackrest_leader_expr }}"
-  vars:
-    pgbackrest_answers_expr: >-
-      {{ ansible_play_hosts | map('extract', hostvars, 'pgbackrest_cluster') | selectattr('json', 'defined')
-         | map(attribute='json') | selectattr('members', 'defined') | list }}
-    pgbackrest_leader_expr: >-
-      {{ (ansible_play_hosts | map('extract', hostvars, 'pgbackrest_cluster') | selectattr('json', 'defined')
-          | map(attribute='json') | selectattr('members', 'defined') | map(attribute='members') | flatten
-          | selectattr('role', 'equalto', 'leader') | map(attribute='name') | list + ['']) | first }}
+# Everything above works on a member being built (Patroni not running yet). The stanza is the primary's business: the
+# members of this run say who the primary is (tasks/primary.yml, the lookup the restore drill uses), and the stanza is
+# skipped when none of them answers. Unlike the drill, the primary need not have answered itself: a member of the run
+# naming it is enough (stanza-create then runs there, and pgBackRest refuses it on a standby), and one left out by
+# --limit skips the stanza with a message.
+- name: Find the primary (each member of this run that answers says who it is)
+  ansible.builtin.include_tasks: primary.yml
 
 - name: Say why the stanza step is skipped
   ansible.builtin.debug:
@@ -179,16 +163,34 @@
       No member of this run has a running Patroni ({{ ansible_play_hosts | join(', ') }}): pgBackRest is configured,
       the stanza is neither created nor checked. A rebuilt member needs nothing more; on a new cluster run this target
       again once Patroni runs (docs/guides/postgresql-backups.md).
-  when: pgbackrest_answers | length == 0
+  when: pgbackrest_answered | length == 0
   run_once: true
 
-- name: Require one running primary where Patroni answers
+- name: Require one running primary, named alike by every member that answered
   ansible.builtin.assert:
-    that: pgbackrest_leader in groups['postgresql']
+    that:
+      - pgbackrest_leaders | length == 1
+      - pgbackrest_unsure | length == 0
+      - pgbackrest_leaders[0] in groups['postgresql']
     fail_msg: >-
-      Patroni answers on {{ ansible_play_hosts | length }} member(s) but reports no leader (a failover in progress?):
-      the stanza is created on the primary; run this target again once a leader runs.
-  when: pgbackrest_answers | length > 0
+      The members that answered ({{ pgbackrest_answered | join(', ') }}) name {{ pgbackrest_leaders | length }}
+      leader(s) ({{ pgbackrest_leaders | join(', ') or 'none' }}: a failover in progress?);{{ (' ' ~ pgbackrest_unsure | join(', ') ~ ' named no single leader;') if pgbackrest_unsure else '' }} the
+      stanza is created on the primary; run this target again once one leader runs.
+  when: pgbackrest_answered | length > 0
+  run_once: true
+
+- name: Keep the primary's name
+  ansible.builtin.set_fact:
+    pgbackrest_leader: "{{ pgbackrest_leaders[0] if pgbackrest_answered | length > 0 else '' }}"
+
+- name: Say why the stanza step is skipped on this run
+  ansible.builtin.debug:
+    msg: >-
+      The primary {{ pgbackrest_leader }} is not in this run (--limit): the stanza is neither created nor checked. Run
+      make postgresql-backup-configure on every member once they are back (docs/guides/postgresql-backups.md, "With a
+      member down").
+  when: pgbackrest_leader | length > 0 and pgbackrest_leader not in ansible_play_hosts
+  run_once: true
 
 # Creates the repository's stanza on the first run, checks it against this cluster on every later one (pgBackRest
 # refuses a stanza of another database system). Writes to the bucket only.

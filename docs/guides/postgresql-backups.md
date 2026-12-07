@@ -132,7 +132,7 @@ failover changes nothing):
 
 | Alert | Fires when |
 |---|---|
-| `PostgreSQLBackupTooOld` | the newest backup ended more than 36 hours ago |
+| `PostgreSQLBackupTooOld` | the newest backup ended more than 36 hours ago, for an hour (37 h after the last one) |
 | `PostgreSQLBackupNeverCompleted` | the repository is readable and has held no backup for 36 hours |
 | `PostgreSQLBackupChecksumErrors` (critical) | a backup in the repository found invalid page checksums: pgBackRest completes such a backup with exit 0, the run reports it as FAILED (damaged data on the primary) |
 | `PostgreSQLBackupRepositoryUnreadable` | no member can read the repository for an hour (Garage, key, passphrase) |
@@ -141,6 +141,7 @@ failover changes nothing):
 | `PostgreSQLWALDropped` (critical) | pgBackRest logged a drop, the archived segment advanced while the repository was unreadable, or the repository lags behind what PostgreSQL counts as archived; held until a backup that started after the last drop (see below) |
 | `PostgreSQLWALArchiveQueueFilling` | WAL waiting to be archived reached 75 % of `archive-push-queue-max` (3 GiB of 4): act before pgBackRest drops it |
 | `PostgreSQLWALArchiveRetrying` | any failed archive attempt in six hours, even one that later succeeded |
+| `PostgreSQLWALArchiveUnreported` (critical) | WAL archiving configured (every member exports `pgbackrest_wal_archiving_expected 1`) and no member reports the archiver for 30 minutes: the primary's metrics or Alloy are broken, or it runs without archiving (promoted with `archive_mode` still pending a restart). A switchover moves the series within one metrics run. It also fires when `postgresql_wal_archive` is "pgbackrest" and the rolling restart that turns `archive_mode` on is left for more than 30 minutes, and when archiving is switched to "retiring" by `make postgresql-configure` alone: the expectation comes from the backup role, so run `make postgresql-backup-configure` too ("Before the drop") |
 | `PostgreSQLBackupUnobserved` | members that reported in the last seven days stopped for an hour, or the file is no longer rewritten (timer, Alloy, the textfile collector); silent before the first report |
 
 A failed run is a log alert (`services/observability/log-alerts.yml`, Loki's ruler): `PostgreSQLBackupFailed` on
@@ -149,6 +150,29 @@ A failed run is a log alert (`services/observability/log-alerts.yml`, Loki's rul
 status=<n>/…` (a run killed or ended before it printed), except status 75: an explicit run that found another holding
 the lock (`backup NOT STARTED`) is not a failed backup. Detail: `journalctl -u
 'pgbackrest-backup@*'` and `/var/log/pgbackrest/` on the primary.
+
+**Which member backs up.** The same timer runs on every member; each run asks its own Patroni (`/primary`) whether
+it is the primary. When the API does not answer (the timer's catch-up at boot, `Persistent=true`, starts once
+`patroni.service` has started, not once its API listens; Patroni stopped for maintenance), the run asks again every
+10 s for `PATRONI_WAIT_SECONDS` (180 s), then ends undecided: never a guess, never a failed backup.
+
+| Case | The run | Line, exit | Exported | Alert |
+|---|---|---|---|---|
+| API answers: this member is the primary | checks archiving, writes the marker, backs up | `backup succeeded`, 0; or `backup FAILED: <reason>`, 1 | the metrics after the run (the newest backup) | `PostgreSQLBackupFailed` on a failure; `PostgreSQLBackupTooOld` after 37 h without a backup (36 h, held 1 h) |
+| API answers: a replica (503) | nothing | `not the primary`, 0 | its metrics as usual | none |
+| API silent for 180 s, the member is in fact the primary (Patroni hung or stopped, PostgreSQL still running) | nothing | `backup NOT DECIDED: …`, 75 (excluded from the backup alert, like `NOT STARTED`) | its metrics as usual; its Patroni series (`patroni_*`, scraped from the same API) are gone | `PostgresMemberMissing` (10 min) for Patroni. Usually Patroni fails over (its leader key expires) and the new primary backs up; only when no failover happens (a paused cluster, no eligible replica) `PostgresNoPrimary` (critical, 2 min) and `PostgreSQLBackupTooOld` after 37 h |
+| API silent for 180 s, the member is a replica | nothing; the primary's own run backs up | `backup NOT DECIDED: …`, 75 | its metrics as usual; its Patroni series gone | `PostgresMemberMissing` (10 min) for Patroni; no backup alert |
+| API answers, the cluster has no leader | nothing on any member (every `/primary` answers 503) | `not the primary`, 0 | metrics as usual | `PostgresNoPrimary` (critical, 2 min); `PostgreSQLBackupTooOld` after 37 h |
+
+A member that knows it is the primary and cannot back up always alerts (`backup FAILED`); a member that cannot know
+leaves the alert to Patroni's own series and to the age of the newest backup. `make postgresql-backup-now` and
+`make postgresql-backup-expire` act on the primary named by the members themselves ("With a member down") and run only
+there. `make postgresql-backup-expire` fails on a non-zero exit and on `not the primary` (a switchover between the two
+questions: nothing was expired). `make postgresql-backup-now` takes the journal's position before it starts the unit
+and shows the unit's lines after it (waiting up to 10 s for journald to receive the last one); it succeeds only when
+they hold `pgbackrest-run: backup succeeded`, and otherwise fails with the reason: `not the primary` (nothing was
+backed up), `NOT DECIDED`, the unit failed, or no such line (read `journalctl -u pgbackrest-backup@<type>.service`
+there). A second `make postgresql-backup-now` while a backup of that type still runs is refused.
 
 ### Dropped WAL
 
@@ -193,7 +217,11 @@ started after the last drop completes.
 key, the quota; `/var/log/pgbackrest/doku-pg-archive-push-async.log` says which). If it will last longer than the
 remaining quarter of the queue (at the cluster's WAL rate, `pgbackrest_archive_ready_bytes`' slope in Grafana), switch
 archiving to `"retiring"` (`/bin/true`, no restart: [rollback](#rollback)) so that nothing more queues and the drop never
-happens; the point-in-time chain then has a gap that the next full backup after `"pgbackrest"` returns closes.
+happens; the point-in-time chain then has a gap that the next full backup after `"pgbackrest"` returns closes. Run
+`make postgresql-backup-configure` right after `make postgresql-configure`, as the rollback does: until it runs, the
+members still say archiving is expected (`ARCHIVING_EXPECTED=1`, written by the backup role), nothing reports the
+archiver, and `PostgreSQLWALArchiveUnreported` fires, critical, 30 minutes later. Back to `"pgbackrest"`: the same two
+targets.
 
 When `PostgreSQLWALDropped` fires: repair the cause (Garage, the edge pair, the key, the quota: `PostgreSQLWALArchiveRetrying`
 and `/var/log/pgbackrest/doku-pg-archive-push-async.log` on the primary say which), then **take a full backup at once**
@@ -223,7 +251,7 @@ To recover, in order:
 2. Otherwise **expire by hand**, which deletes backups. Read `make postgresql-backup-info` first (which full backups
    exist, which one the keep count leaves), then `make postgresql-backup-expire POSTGRESQL_BACKUP_EXPIRE_APPROVED=yes
    POSTGRESQL_BACKUP_EXPIRE_KEEP=1` keeps the newest full backup with its differentials and WAL and removes the older
-   one (on the primary only; the others print "not the primary"). pgBackRest then rewrites its `backup.info`, smaller
+   one (it runs on the primary only). pgBackRest then rewrites its `backup.info`, smaller
    than before, which the quota lets through (inferred from both sources, *not observed*).
 
 ## Restore drill
@@ -309,6 +337,38 @@ rebuilt from scratch, in order, each limited to that member (`POSTGRESQL_CONFIGU
 
 A whole new cluster takes step 2 once more after step 3, so that the primary creates the stanza.
 
+## With a member down
+
+A member that cannot be reached (its node down) or whose Patroni is stopped changes nothing about where backups go:
+the scheduled run decides on each member for itself (Monitoring, "Which member backs up"), and every target that has
+to find the primary asks each member that answers who it is and takes the one they all name, which must answer itself
+(`ansible/roles/pgbackrest/tasks/primary.yml`; the restore drill uses the same rule). Never the first member of the
+inventory. An answer is Patroni's `/cluster` with status 200 (an error response is no answer, whatever it carries), and
+it must name exactly one leader: one member that answers with no leader or with two (a failover in progress) refuses
+the target. One answering member is enough only when it is the leader itself: a lone replica naming a leader that does
+not answer refuses the drill, `postgresql-backup-now` and `-expire`. `make postgresql-backup-configure` (the role)
+asks the same of the answers but not that the leader answers itself: a lone replica of the run naming the leader is
+enough, and the stanza step then runs on that leader if it is in the run, or is skipped with a message when it is not.
+
+- `make postgresql-backup-now`, `-expire`, `-size`, `-info`: the members that answer do the work (the primary for a
+  backup or an expire, each member for a read), and one line at the end names the member that could not be reached
+  (`Could not reach pg-0N: passed over; the other members answered.`), exit 0. No member answering: `No member of
+  doku-pg answered`, exit non-zero. Members that name different primaries, or a primary that does not answer: nothing
+  is started, exit non-zero (read `make postgresql-status`).
+- `make postgresql-status`: lists the cluster from the first member that answers and names each member it cannot reach
+  (`pg-0N: unreachable`); none answering: `no member answered patronictl list`, exit non-zero.
+- `make postgresql-restore-drill`: as above; the drill passes with a member down or with its Patroni stopped.
+- `make postgresql-backup-configure` **refuses** a run with a member it cannot reach, on purpose: a configuration change
+  that reaches two members leaves the third with the older one. To apply one while a member is down, name the others:
+  `scripts/secrets.py run /postgresql -- make postgresql-backup-configure POSTGRESQL_BACKUP_CONFIGURE_APPROVED=yes
+  POSTGRESQL_BACKUP_CONFIGURE_ARGS="--limit pg-02,pg-03"` (the members that are up). The stanza is created or checked
+  on the primary those members name; when the primary is not among them, the run says so and skips it. When the member
+  is back, run the target once without `--limit`: it gets the configuration, units and timers of the others, and the
+  stanza is checked again.
+- `make postgresql-configure`, `make postgresql-restart-pending` and `make postgresql-upgrade` also refuse a degraded
+  cluster, by design: their health checks require every member (a restart or an upgrade with a member missing has no
+  standby to fall back on).
+
 ## Limits
 
 - **One disk.** Garage's data is on the USB disk `backup-pool`, the same disk as PBS's datastore: not resilient, not
@@ -356,7 +416,7 @@ first live run confirms it or corrects this guide and the reference:
 ```sh
 # 1. Sizing (read only). Record D, W and the formula's result in TASK-070; adjust the quota first if peak > 32 GiB.
 make postgresql-backup-size
-#    prints three lines like "pg-01 | CHANGED | rc=0 >>" then "<database_bytes>|<wal_bytes>|<seconds>"
+#    "Show what this member read" once per member that answers: "<database_bytes>|<wal_bytes>|<seconds>"
 
 # 2. The bucket, its two keys and its quota.
 scripts/secrets.py run /garage -- make garage-buckets-plan
@@ -374,8 +434,11 @@ make postgresql-backup-secrets POSTGRESQL_BACKUP_SECRETS_APPROVED=yes
 #    and the paper copy of the passphrase if wanted).
 scripts/secrets.py recovery-export
 
-# 5. First the package, simulated on one member (read only; apt-get -s takes no lock):
-.venv/bin/ansible pg-01 -i .local/postgresql-inventory.json -b -m ansible.builtin.command -a "apt-get -s install --no-install-recommends pgbackrest=2.60.1-1.pgdg13+1"
+# The first rollout goes one member at a time where a mistake would reach every member at once: one member first
+# (any member that is up; which one does not matter, the order does), then the others.
+first=pg-01   # or pg-02, pg-03: one that make postgresql-status lists
+# 5. First the package, simulated on that member (read only; apt-get -s takes no lock):
+.venv/bin/ansible "$first" -i .local/postgresql-inventory.json -b -m ansible.builtin.command -a "apt-get -s install --no-install-recommends pgbackrest=2.60.1-1.pgdg13+1"
 #    "Inst pgbackrest (2.60.1-1.pgdg13+1 …)" and perhaps new libraries; STOP if any line is "Inst <name> [" (an
 #    upgrade: the bracket holds the installed version) or "Remv <name>" for postgresql-*, libpq*, patroni, etcd-server,
 #    etcd-client, vip-manager2, python3-psycopg2 or python3-etcd. The role refuses that case by itself too ("Refuse an
@@ -392,12 +455,13 @@ make postgresql-backup-info
 # 6. Metrics and alerts: the textfile collector on one member first, then the other two, then the rules. A wrong block
 #    makes Alloy refuse its whole configuration (alloy fmt checks syntax only): one member at a time.
 scripts/secrets.py run /switch /garage -- make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes OBS_ANSIBLE_ARGS="--limit postgresql --check"
-scripts/secrets.py run /switch /garage -- make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes OBS_ANSIBLE_ARGS="--limit pg-01"
-.venv/bin/ansible pg-01 -i .local/postgresql-inventory.json -b -m ansible.builtin.command -a "systemctl is-active alloy"
+scripts/secrets.py run /switch /garage -- make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes OBS_ANSIBLE_ARGS="--limit $first"
+.venv/bin/ansible "$first" -i .local/postgresql-inventory.json -b -m ansible.builtin.command -a "systemctl is-active alloy"
 #    STOP POINT: "active"; then, within two scrape intervals, in Grafana (Explore, VictoriaMetrics):
-#    pgbackrest_metrics_timestamp_seconds{instance="pg-01"} exists. Only then the other two:
-scripts/secrets.py run /switch /garage -- make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes OBS_ANSIBLE_ARGS="--limit pg-02,pg-03"
-#    if Alloy is not active on pg-01: journalctl -u alloy -n 50 there, fix alloy_agent's template, nothing else changes
+#    pgbackrest_metrics_timestamp_seconds{instance="<that member>"} exists. Only then the other two (the ! in single
+#    quotes: an interactive shell would expand it):
+scripts/secrets.py run /switch /garage -- make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes OBS_ANSIBLE_ARGS="--limit 'postgresql:!'$first"
+#    if Alloy is not active on that member: journalctl -u alloy -n 50 there, fix alloy_agent's template, nothing else changes
 scripts/secrets.py run / /monitoring /postgresql /authentik -- make observability-configure OBSERVABILITY_CONFIGURE_APPROVED=yes
 #    in Grafana (Explore, VictoriaMetrics): pgbackrest_info_success{instance=~"pg-0."} is 1 on three members
 
@@ -453,7 +517,8 @@ scripts/secrets.py run /postgresql -- make postgresql-backup-configure POSTGRESQ
 
 # 11. The first full backup (minutes; the primary's load stays at idle priority).
 make postgresql-backup-now POSTGRESQL_BACKUP_NOW_APPROVED=yes
-#    the primary's journal: "pgbackrest-run: backup succeeded (type full, marker 1, <n> s)"; the others: "not the primary"
+#    the primary's lines, shown by the target: "pgbackrest-run: backup succeeded (type full, marker 1, <n> s)"; it runs
+#    on the primary only
 make postgresql-backup-info
 #    "status: ok", one full backup, its database and repository sizes, a WAL range: record them in TASK-070
 #    STOP POINT: the fields the metrics and the drill parse, in the JSON form, on the primary:

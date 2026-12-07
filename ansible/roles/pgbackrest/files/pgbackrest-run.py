@@ -41,14 +41,24 @@ class LockBusy(Exception):
 LOCK_BUSY_EXIT = 75  # EX_TEMPFAIL (sysexits.h): try again later; the backup alert ignores it
 
 
+class Undecided(Exception):
+    """This member could not tell whether it is the primary: its Patroni's API did not answer for PATRONI_WAIT_SECONDS.
+    Not a failed backup: the primary's own run decides for itself. Same exit code as LockBusy (try again later)."""
+
+
 def settings(env=os.environ):
     return {"patroni_api": env.get("PATRONI_API", "http://127.0.0.1:8008"), "stanza": env.get("STANZA", "doku-pg"),
             "full_weekday": int(env.get("FULL_WEEKDAY", "7")),
             "metrics_directory": env.get("METRICS_DIRECTORY", "/var/lib/pgbackrest-metrics"),
             "lock_file": env.get("LOCK_FILE", "/var/spool/pgbackrest/pgbackrest-run.lock"),
             "lock_wait": int(env.get("LOCK_WAIT_SECONDS", "1800")),
+            # How long a run waits for its own Patroni's API: the timer's catch-up at boot (Persistent=true) starts
+            # after patroni.service has started, not after its API listens.
+            "patroni_wait": int(env.get("PATRONI_WAIT_SECONDS", "180")),
             "log_directory": env.get("LOG_DIRECTORY", "/var/log/pgbackrest"),
-            "queue_max": size_bytes(env.get("ARCHIVE_PUSH_QUEUE_MAX", "4GiB"))}
+            "queue_max": size_bytes(env.get("ARCHIVE_PUSH_QUEUE_MAX", "4GiB")),
+            # 1 while postgresql_wal_archive is "pgbackrest": some member must then report the archiver.
+            "archiving_expected": int(env.get("ARCHIVING_EXPECTED", "0"))}
 
 
 def size_bytes(text):
@@ -79,14 +89,29 @@ def psql_read(sql, database="postgres", runner=run):
 
 
 def is_primary(api, opener=urllib.request.urlopen):
-    """Patroni answers 200 on /primary on the leader only; anything else (503, no answer) is not the leader."""
+    """Patroni answers 200 on /primary on the leader only, 503 (any HTTP error) elsewhere: True or False. None when the
+    API does not answer at all (not started yet, Patroni stopped): this member cannot tell."""
     try:
         with opener(f"{api}/primary", timeout=10) as response:
             return response.status == 200
     except urllib.error.HTTPError:
         return False
-    except (urllib.error.URLError, OSError) as error:
-        raise Failure(f"Patroni's API at {api} did not answer: {error}") from None
+    except (urllib.error.URLError, OSError):
+        return None
+
+
+def decide_primary(config, opener, sleep, clock):
+    """Whether this member is the primary, asking its Patroni every 10 s for up to PATRONI_WAIT_SECONDS while the API
+    does not answer; then Undecided."""
+    deadline = clock() + config["patroni_wait"]
+    while True:
+        answer = is_primary(config["patroni_api"], opener)
+        if answer is not None:
+            return answer
+        if clock() >= deadline:
+            raise Undecided(f"Patroni's API at {config['patroni_api']} did not answer for {config['patroni_wait']} s: this "
+                            "member cannot tell whether it is the primary; the primary's own run backs up")
+        sleep(min(10, max(deadline - clock(), 0.01)))
 
 
 def backup_type(requested, today, full_weekday):
@@ -111,8 +136,8 @@ def write_marker(runner=run):
 
 def backup(requested, config, runner=run, opener=urllib.request.urlopen, today=None, now=None, sleep=time.sleep,
            clock=time.monotonic):
-    if not is_primary(config["patroni_api"], opener):
-        print("pgbackrest-run: not the primary; the primary takes the backup")
+    if not decide_primary(config, opener, sleep, clock):
+        print("pgbackrest-run: not the primary; the primary takes the backup", flush=True)
         return 0
     # One run at a time on this member: the timer's and a manual one would collide on pgBackRest's own lock, fail the
     # second (a FAILED line, an alert) and leave a marker row for a backup that never ran. The timer's run skips
@@ -128,7 +153,7 @@ def backup(requested, config, runner=run, opener=urllib.request.urlopen, today=N
                 break
             except BlockingIOError:
                 if requested == "auto":
-                    print("pgbackrest-run: another backup run of this member holds the lock; this one does nothing")
+                    print("pgbackrest-run: another backup run of this member holds the lock; this one does nothing", flush=True)
                     return 0
                 if clock() >= deadline:
                     raise LockBusy(f"another backup run of this member held the lock for {config['lock_wait']} s; "
@@ -151,7 +176,7 @@ def locked_backup(requested, config, runner, today, now):
                   if b.get("type") == kind and not b.get("error") and current - int(b["timestamp"]["stop"]) < RECENT]
         if recent:
             print(f"pgbackrest-run: a {kind} backup finished {(current - int(recent[-1]['timestamp']['stop'])) / 3600:.1f} h ago "
-                  f"({recent[-1]['label']}); this automatic run does nothing")
+                  f"({recent[-1]['label']}); this automatic run does nothing", flush=True)
             return 0
     marker, _ = write_marker(runner)
     started = time.monotonic()
@@ -168,23 +193,23 @@ def locked_backup(requested, config, runner, today, now):
     if newest is not None and newest.get("error"):
         raise Failure(f"backup {newest['label']} completed with invalid page checksums in the database "
                       "(pgbackrest info --set=<label> lists the files): the data on the primary is damaged")
-    print(f"pgbackrest-run: backup succeeded (type {kind}, marker {marker}, {time.monotonic() - started:.0f} s)")
+    print(f"pgbackrest-run: backup succeeded (type {kind}, marker {marker}, {time.monotonic() - started:.0f} s)", flush=True)
     return 0
 
 
-def expire(keep, config, runner=run, opener=urllib.request.urlopen):
+def expire(keep, config, runner=run, opener=urllib.request.urlopen, sleep=time.sleep, clock=time.monotonic):
     """A manual expire on the primary, keeping `keep` full backups (and what depends on them), for a bucket whose quota
     is full: pgBackRest's own expire runs only after a successful backup, which a full quota prevents. Deletes backups:
     only through make postgresql-backup-expire with its approval."""
     if keep not in ("1", "2"):
         raise Failure(f"keep {keep!r}: 1 or 2 full backups")
-    if not is_primary(config["patroni_api"], opener):
-        print("pgbackrest-run: not the primary; the primary expires")
+    if not decide_primary(config, opener, sleep, clock):
+        print("pgbackrest-run: not the primary; the primary expires", flush=True)
         return 0
     result = runner(["pgbackrest", f"--stanza={config['stanza']}", f"--repo1-retention-full={keep}", "expire"], check=False)
     if result.returncode != 0:
         raise Failure(f"pgbackrest expire exited {result.returncode}: {result.stderr.strip()[-400:]}")
-    print(f"pgbackrest-run: expire done, {keep} full backup(s) kept")
+    print(f"pgbackrest-run: expire done, {keep} full backup(s) kept", flush=True)
     return 0
 
 
@@ -266,7 +291,7 @@ def drill_expect(config, target_text="", runner=run):
             "target": target_text}
 
 
-def render_metrics(info, archiver, now, gap=None):
+def render_metrics(info, archiver, now, gap=None, expected=None):
     """node_exporter text from `pgbackrest info --output=json` (a list of stanzas) and pg_stat_archiver."""
     lines = []
 
@@ -279,6 +304,10 @@ def render_metrics(info, archiver, now, gap=None):
 
     metric("pgbackrest_metrics_timestamp_seconds", "gauge", "When this file was written.", [({}, int(now))])
     metric("pgbackrest_info_success", "gauge", "1 if pgbackrest info read the repository.", [({}, 1 if info is not None else 0)])
+    if expected is not None:
+        metric("pgbackrest_wal_archiving_expected", "gauge",
+               "1 while WAL archiving is configured (postgresql_wal_archive pgbackrest): the primary must report its archiver.",
+               [({}, int(expected))])
     for stanza in info or []:
         labels = {"stanza": stanza.get("name", "")}
         metric("pgbackrest_stanza_status_code", "gauge", "pgBackRest's stanza status code (0 is ok).",
@@ -567,9 +596,9 @@ def locked_metrics(config, runner=run, now=None):
     # PostgreSQL's view first, the repository second: a segment PostgreSQL counts as archived is then in the
     # repository unless pgBackRest dropped it (segments_behind).
     try:
-        archiver = read_archiver(runner)
+        archiver, archiver_read = read_archiver(runner), True
     except Failure:
-        archiver = None
+        archiver, archiver_read = None, False
     info, result = read_info(config, runner)
     now = now if now is not None else time.time()
     directory = config["metrics_directory"]
@@ -591,10 +620,22 @@ def locked_metrics(config, runner=run, now=None):
     if archiver is not None:
         write_json(state_path, {"last_wal": archiver["last_wal"], "failed_count": archiver["failed_count"],
                                 "failed": archiver["failed"]})
+    elif archiver_read:
+        # A standby now (or archiving no longer in effect): the last values belong to its time as primary. Kept, they
+        # would be compared days later, when it is promoted again, against a new archiver (a false gap). Also removed on
+        # the real primary when a metrics run falls in the window where Patroni restarts it: Patroni starts PostgreSQL
+        # read-only, then promotes, so pg_is_in_recovery() reads true for a moment (crash recovery refuses connections
+        # instead: psql fails, Failure, the file is kept). The cost is one run without a previous state, which skips the
+        # "advanced over failing pushes" sign once; pgBackRest's drop line in its log and the segments behind still
+        # report a drop, so a missed PostgreSQLWALDropped needs all three to miss together. Accepted.
+        try:
+            os.remove(state_path)
+        except FileNotFoundError:
+            pass
     if dropped:
         print(f"pgbackrest-run: pgBackRest dropped {len(dropped)} WAL segment(s), {dropped[0]} to {dropped[-1]}: "
               "no point-in-time recovery across them until the next backup")
-    text = render_metrics(info, archiver, now, gap)
+    text = render_metrics(info, archiver, now, gap, config.get("archiving_expected"))
     with tempfile.NamedTemporaryFile("w", dir=directory, prefix=".pgbackrest-", suffix=".tmp", delete=False) as handle:
         handle.write(text)
     os.chmod(handle.name, 0o644)
@@ -613,6 +654,9 @@ def main(argv):
         except LockBusy as error:
             print(f"pgbackrest-run: backup NOT STARTED: {error}", flush=True)
             code = LOCK_BUSY_EXIT
+        except Undecided as error:
+            print(f"pgbackrest-run: backup NOT DECIDED: {error}", flush=True)
+            code = LOCK_BUSY_EXIT
         except Failure as error:
             print(f"pgbackrest-run: backup FAILED: {error}", flush=True)
             code = 1
@@ -626,6 +670,9 @@ def main(argv):
     if len(argv) == 2 and argv[0] == "expire":
         try:
             return expire(argv[1], config, runner=run)
+        except Undecided as error:
+            print(f"pgbackrest-run: expire NOT DECIDED: {error}", flush=True)
+            return LOCK_BUSY_EXIT
         except Failure as error:
             print(f"pgbackrest-run: expire FAILED: {error}", flush=True)
             return 1

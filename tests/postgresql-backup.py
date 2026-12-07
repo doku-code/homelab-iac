@@ -456,18 +456,50 @@ def test_script():
         except run_module.Failure as error:
             assert "1 or 2" in str(error)
 
-    # Patroni's API silent: a failure, never a guess.
+    # Patroni's API silent (2026-12-07 review: the timer's catch-up at boot runs before the API listens; a standby
+    # with Patroni stopped): asked every 10 s for PATRONI_WAIT_SECONDS, then undecided, never a guess and never a
+    # failed backup. An answer within the wait decides as usual.
     def silent(url, timeout):
         raise run_module.urllib.error.URLError("refused")
+    assert run_module.settings({})["patroni_wait"] == 180 and run_module.settings({"PATRONI_WAIT_SECONDS": "5"})["patroni_wait"] == 5
+    for kind in ("auto", "full"):
+        clock, naps, fake = iter(range(0, 10000, 10)), [], FakeCommands()
+        try:
+            run_module.backup(kind, config, runner=fake, opener=silent, sleep=naps.append, clock=lambda: next(clock))
+            raise AssertionError("no answer decides nothing")
+        except run_module.Undecided as error:
+            assert "did not answer for 180 s" in str(error) and not isinstance(error, run_module.Failure)
+        assert not fake.calls and 8 <= len(naps) <= 18 and max(naps) <= 10, len(naps)
+
+    def late(answer, after):
+        calls = []
+
+        def opener(url, timeout):
+            calls.append(url)
+            if len(calls) <= after:
+                raise run_module.urllib.error.URLError("refused")
+            return answer(url, timeout)
+        return opener
+    clock = iter(range(0, 10000, 10))
+    with redirect_stdout(io.StringIO()) as out:
+        assert run_module.backup("auto", config, runner=FakeCommands(), opener=late(standby, 3), sleep=lambda _: None,
+                                 clock=lambda: next(clock)) == 0
+    assert "not the primary" in out.getvalue()
+    clock, fake = iter(range(0, 10000, 10)), FakeCommands()
+    with redirect_stdout(io.StringIO()):
+        assert run_module.backup("auto", config, runner=fake,
+                                 opener=late(primary, 3), today=monday, sleep=lambda _: None, clock=lambda: next(clock)) == 0
+    assert any(c[-1] == "backup" for c in fake.calls), "the primary, once its API answers, backs up"
+    clock = iter(range(0, 10000, 10))
     try:
-        run_module.backup("auto", config, runner=FakeCommands(), opener=silent)
-        raise AssertionError("no answer must fail")
-    except run_module.Failure as error:
-        assert "did not answer" in str(error)
+        run_module.expire("1", config, runner=FakeCommands(), opener=silent, sleep=lambda _: None, clock=lambda: next(clock))
+        raise AssertionError("an expire that cannot tell does nothing")
+    except run_module.Undecided:
+        pass
 
     # main(): a failed backup prints the line the log alert matches, and still writes the metrics.
     with tempfile.TemporaryDirectory() as directory:
-        saved = (run_module.settings, run_module.backup, run_module.run)
+        saved = (run_module.settings, run_module.backup, run_module.run, run_module.expire)
         run_module.settings = lambda env=os.environ: {**config, "metrics_directory": directory}
         run_module.run = FakeCommands(info=INFO)
         try:
@@ -486,27 +518,57 @@ def test_script():
             assert not list(Path(directory).glob(".pgbackrest-*")), "written atomically, no temporary file left"
             with redirect_stdout(io.StringIO()):
                 assert run_module.main(["nonsense"]) == 2
+            # Undecided: its own line and exit 75, which the backup alert does not match (log_alert_pattern).
+            def undecided(*_args, **_kwargs):
+                raise run_module.Undecided("Patroni's API at http://192.168.0.61:8008 did not answer for 180 s")
+            run_module.backup = undecided
+            with redirect_stdout(io.StringIO()) as out:
+                assert run_module.main(["backup", "auto"]) == 75
+            line = out.getvalue().splitlines()[0]
+            assert line.startswith("pgbackrest-run: backup NOT DECIDED: ") and "FAILED" not in out.getvalue(), line
+            pattern, exclusion = log_alert_pattern()
+            assert not re.search(pattern, line)
+            assert re.search(exclusion, "pgbackrest-backup@auto.service: Main process exited, code=exited, status=75/TEMPFAIL")
+            # The manual expire's path through main: undecided is 75 with its own line, a failure 1.
+            def expire_failing(*_args, **_kwargs):
+                raise run_module.Failure("pgbackrest expire exited 56")
+            run_module.expire = undecided
+            with redirect_stdout(io.StringIO()) as out:
+                assert run_module.main(["expire", "1"]) == 75
+            assert out.getvalue().startswith("pgbackrest-run: expire NOT DECIDED: Patroni's API"), out.getvalue()
+            run_module.expire = expire_failing
+            with redirect_stdout(io.StringIO()) as out:
+                assert run_module.main(["expire", "1"]) == 1
+            assert out.getvalue().startswith("pgbackrest-run: expire FAILED: "), out.getvalue()
         finally:
-            run_module.settings, run_module.backup, run_module.run = saved
+            run_module.settings, run_module.backup, run_module.run, run_module.expire = saved
 
     # Metrics: the newest good backup of each type; a backup with errors does not count.
     archiver = run_module.read_archiver(FakeCommands())
     assert archiver == {"archived": 1765000000, "failed": 1764990000, "failed_count": 3, "last_wal": "000000010000000A000000F0",
                         "segment_size": 16777216, "data_directory": "/nonexistent-data"}, archiver
     text = run_module.render_metrics(INFO, {**archiver, "ready_bytes": 0, "queue_max": 4 * 1024 ** 3}, 1765090000,
-                                       {"detected": 1765080000, "dropped": 3})
+                                       {"detected": 1765080000, "dropped": 3}, 1)
+    assert "pgbackrest_wal_archiving_expected 1" in text
     assert "pgbackrest_archive_repository_behind_segments 0" in text and "pgbackrest_archive_gap_timestamp_seconds 1765080000" in text
     assert 'pgbackrest_backup_last_completed_timestamp_seconds{stanza="doku-pg",type="diff"} 1765087000' in text
     assert 'pgbackrest_backup_last_completed_timestamp_seconds{stanza="doku-pg",type="full"} 1765000600' in text
     assert 'pgbackrest_backup_error_count{stanza="doku-pg"} 1' in text
     assert 'pgbackrest_backup_count{stanza="doku-pg"} 2' in text and 'pgbackrest_stanza_status_code{stanza="doku-pg"} 0' in text
     assert "pgbackrest_archive_last_archived_timestamp_seconds 1765000000" in text and "pgbackrest_archive_failed_count 3" in text
-    # A standby reports the repository but no archiver; an unreadable repository is info_success 0.
-    standby_text = run_module.render_metrics(None, None, 1765090000)
+    # A standby reports the repository but no archiver; an unreadable repository is info_success 0. Every member says
+    # whether archiving is configured (ARCHIVING_EXPECTED, from postgresql_wal_archive).
+    standby_text = run_module.render_metrics(None, None, 1765090000, expected=1)
     assert "pgbackrest_info_success 0" in standby_text and "pgbackrest_archive_" not in standby_text
+    assert "pgbackrest_wal_archiving_expected 1" in standby_text
+    assert run_module.settings({})["archiving_expected"] == 0 and run_module.settings({"ARCHIVING_EXPECTED": "1"})["archiving_expected"] == 1
+    for switch, value in (("pgbackrest", "1"), ("retiring", "0"), ("off", "0")):
+        default_file = render(ROLE, "pgbackrest-run.default.j2", {"postgresql_wal_archive": switch})
+        assert f"\nARCHIVING_EXPECTED={value}\n" in default_file + "\n", (switch, default_file)
     assert run_module.read_archiver(FakeCommands(recovery="t")) is None
     test_dropped_wal(archiver)
     test_garage_outage()
+    test_demoted_member()
     # No archiver series unless archiving is in effect: switch set but not yet restarted (mode off), "retiring"
     # (/bin/true, mode still on until the restart), a rollback to "off" (mode off, or on with an empty command).
     for mode, command in (("off", "pgbackrest --stanza=doku-pg archive-push %p"), ("on", "/bin/true"), ("off", "(disabled)"),
@@ -518,6 +580,39 @@ def test_script():
     for line in text.splitlines():
         assert line.startswith("#") or re.fullmatch(r'[a-z_]+(\{[a-z_]+="[^"]*"(,[a-z_]+="[^"]*")*\})? -?\d+', line), line
     return text
+
+
+class BrokenPsql(FakeCommands):
+    """PostgreSQL does not answer psql (the metrics run cannot tell the member's role)."""
+
+    def __call__(self, argv, check=True):
+        if argv[0] == "psql":
+            self.calls.append(argv)
+            raise run_module.Failure("psql: connection refused")
+        return super().__call__(argv, check)
+
+
+def test_demoted_member():
+    """archiver.json belongs to the member's time as primary: a standby removes it, so that a promotion days later is
+    not compared against it (a false gap, PostgreSQLWALDropped, when info is unreadable and a push failed since). A
+    run that cannot read PostgreSQL at all keeps it."""
+    with tempfile.TemporaryDirectory() as directory:
+        config = {**run_module.settings({"LOG_DIRECTORY": directory}), "metrics_directory": directory}
+        state, prom = Path(directory) / "archiver.json", Path(directory) / "pgbackrest.prom"
+        with redirect_stdout(io.StringIO()):
+            run_module.metrics(config, runner=FakeCommands(info=INFO), now=1765100000)
+            assert json.loads(state.read_text())["last_wal"] == "000000010000000A000000F0"
+            run_module.metrics(config, runner=BrokenPsql(info=INFO), now=1765100600)
+            assert state.exists(), "PostgreSQL not answering: still the primary's state"
+            run_module.metrics(config, runner=FakeCommands(recovery="t", info=INFO), now=1765101200)
+            assert not state.exists(), "a standby forgets it"
+            run_module.metrics(config, runner=FakeCommands(recovery="t", info=INFO), now=1765101800)
+            # Promoted again a week later: the repository unreadable, pushes failed meanwhile, the segment far ahead.
+            again = FakeCommands(info=None)
+            again.last_wal, again.failed_count = "000000020000000C00000010", 9
+            run_module.metrics(config, runner=again, now=1765700000)
+        assert "pgbackrest_archive_gap_timestamp_seconds" not in prom.read_text() and not (Path(directory) / "wal-gap.json").exists()
+        assert json.loads(state.read_text())["last_wal"] == "000000020000000C00000010", "the new primary's state from now on"
 
 
 def test_dropped_wal(archiver):
@@ -842,7 +937,14 @@ def test_alerts(metrics_text):
     assert set(rules) == {"PostgreSQLBackupTooOld", "PostgreSQLBackupNeverCompleted", "PostgreSQLBackupRepositoryUnreadable",
                           "PostgreSQLWALArchiveFailing", "PostgreSQLWALArchiveStale", "PostgreSQLBackupUnobserved",
                           "PostgreSQLWALDropped", "PostgreSQLWALArchiveRetrying", "PostgreSQLBackupChecksumErrors",
-                          "PostgreSQLWALArchiveQueueFilling"}, sorted(rules)
+                          "PostgreSQLWALArchiveQueueFilling", "PostgreSQLWALArchiveUnreported"}, sorted(rules)
+    # Archiving configured and no member reporting the archiver (the primary's export broken, or promoted without
+    # archiving in effect): the series every member writes, against the one only the primary writes.
+    unreported = rules["PostgreSQLWALArchiveUnreported"]
+    assert unreported["expr"] == ("max(pgbackrest_wal_archiving_expected) == 1 unless on() "
+                                  "count(pgbackrest_archive_last_archived_timestamp_seconds)")
+    assert unreported["for"] == "30m" and unreported["labels"]["severity"] == "critical", "longer than a switchover's metrics run"
+    assert load_yaml("ansible/roles/pgbackrest/defaults/main.yml")["pgbackrest_metrics_interval"] == "10min"
     assert rules["PostgreSQLBackupChecksumErrors"]["labels"]["severity"] == "critical"
     # Unobserved only for a reporter that existed: seen in seven days and missing for an hour (no absent(): it would
     # fire from the moment the rules are deployed until the first metrics exist), or a file no longer rewritten.
@@ -884,13 +986,11 @@ def test_alerts(metrics_text):
                  "pgbackrest-backup@full.service: Main process exited, code=exited, status=75/TEMPFAIL",
                  "pgbackrest-backup@full.service: Failed with result 'exit-code'."):
         assert not alerts(line), line
-    # The Make target shows the unit's last lines whatever the start returned, and keeps its exit status.
-    env = {**os.environ, "POSTGRESQL_BACKUP_NOW_APPROVED": "yes"}
-    recipe = subprocess.run(["make", "--no-print-directory", "-n", "postgresql-backup-now", "POSTGRESQL_BACKUP_TYPE=full"],
-                            cwd=ROOT, capture_output=True, text=True, env=env).stdout
-    start, journal = recipe.index("state=started"), recipe.index("journalctl -u pgbackrest-backup@full.service")
-    assert start < journal and '|| status=$?' in recipe[start:journal] and recipe.rstrip().endswith('exit "$status"'), recipe
-    assert "set -euo pipefail" in recipe, "the inventory step stays strict"
+    # The Make target shows the run's own lines whatever the start returned, and keeps its exit status: the members
+    # playbook (test_member_targets) reads the journal after a start that may fail, then fails for it.
+    tasks = [t["name"] for t in load_yaml("ansible/playbooks/postgresql-backup-members.yml")[0]["tasks"]]
+    assert tasks.index("Start the backup on the primary and wait for it") < tasks.index("Read this run's lines (after the mark)") \
+        < tasks.index("Stop when the backup did not succeed")
 
     # The textfile collector reads the role's directory on the PostgreSQL members only.
     groups = {"postgresql": {"vars": {"ansible_connection": "local"}, "hosts": {"pg-01": {"ansible_host": "192.168.0.61"}}},
@@ -906,8 +1006,9 @@ def test_alerts(metrics_text):
     # The first rollout: one member, Alloy active and the series seen, then the other two.
     guide = (ROOT / "docs/guides/postgresql-backups.md").read_text()
     step = guide[guide.index("# 6. Metrics and alerts"):guide.index("# 7. The switch")]
-    assert step.index('--limit pg-01"') < step.index("systemctl is-active alloy") < step.index(
-        'pgbackrest_metrics_timestamp_seconds{instance="pg-01"}') < step.index('--limit pg-02,pg-03"')
+    assert step.index('--limit $first"') < step.index("systemctl is-active alloy") < step.index(
+        'pgbackrest_metrics_timestamp_seconds{instance="<that member>"}') < step.index("--limit 'postgresql:!'$first")
+    assert guide.index("\nfirst=pg-01   # or pg-02, pg-03") < guide.index("# 6. Metrics and alerts"), "the member that goes first, named once"
     assert "textfile" not in other
 
 
@@ -928,10 +1029,15 @@ def test_drill():
     # a play with any_errors_fatal at an unreachable host even when the task ignores it). What stops the drill is
     # asserted: one primary that answered, and at the start of the restore what it read.
     find = read["tasks"][0]
-    assert "8008/cluster" in find["ansible.builtin.uri"]["url"] and find["ignore_unreachable"] is True and "run_once" not in find
+    assert find["ansible.builtin.include_tasks"] == "../roles/pgbackrest/tasks/primary.yml"
+    ask = load_yaml("ansible/roles/pgbackrest/tasks/primary.yml")[0]
+    assert "8008/cluster" in ask["ansible.builtin.uri"]["url"] and ask["ignore_unreachable"] is True and "run_once" not in ask
+    assert ask["failed_when"] is False and ask["ansible.builtin.uri"]["timeout"] == 10, "Patroni stopped: passed over, not failed"
     assert "any_errors_fatal" not in read
     one_primary = next(t for t in read["tasks"] if "ansible.builtin.assert" in t)["ansible.builtin.assert"]["that"]
-    assert "drill_leaders | length == 1" in one_primary and "hostvars[drill_leaders[0]].drill_cluster.json is defined" in one_primary
+    assert one_primary == ["pgbackrest_leaders | length == 1", "pgbackrest_unsure | length == 0",
+                           "pgbackrest_leaders[0] in groups['postgresql']",
+                           "pgbackrest_leaders[0] in pgbackrest_answered"], one_primary
     names = [t["name"] for t in read["tasks"]]
     assert names.index(next(n for n in names if n.startswith("Require one primary"))) < names.index(
         "Read the backup to restore and the marker row the restored copy must hold")
@@ -978,6 +1084,203 @@ def test_drill():
     # The marker the drill compares is the one the scheduled backup writes, in the database the drill reads.
     source = (ROLE / "files/pgbackrest-run.py").read_text()
     assert 'MARKER_DATABASE = "backup_marker"' in source and "-d, backup_marker" in (ROOT / "ansible/playbooks/restore-drill-postgresql.yml").read_text()
+
+
+def test_drill_members():
+    """The drill's first play run for real (Ansible, stand-ins for Patroni and the commands, a stand-in connection for a
+    member whose node is down), followed by the restore's first check on localhost, the drill target's stand-in: a
+    member down or with its Patroni stopped is passed over and the drill passes with exit 0; members that disagree or
+    a primary that does not answer stop it before anything reaches the drill target."""
+    plays = load_yaml("ansible/playbooks/restore-drill-postgresql.yml")
+    target = {"name": "The drill target's first check", "hosts": "localhost", "gather_facts": False,
+              "tasks": [plays[1]["pre_tasks"][0]]}
+    first = plays[1]["pre_tasks"][0]["name"]
+    one, three = patroni_answer("pg-01"), patroni_answer("pg-03")
+    scenarios = (
+        # name, Patroni per member, members down, passes, text
+        ("all answer", {"pg-01": one, "pg-02": one, "pg-03": one}, (), True, ""),
+        ("a member down", {"pg-01": one, "pg-03": one}, ("pg-02",), True, ""),
+        ("a member with Patroni stopped", {"pg-01": one, "pg-02": one, "pg-03": "stopped"}, (), True, ""),
+        ("after a failover, the old primary down", {"pg-02": three, "pg-03": three}, ("pg-01",), True, ""),
+        ("two primaries named", {"pg-01": one, "pg-02": one, "pg-03": three}, (), False, "name 2 primary (pg-01, pg-03)"),
+        ("the named primary down", {"pg-02": one, "pg-03": one}, ("pg-01",), False, "or the primary itself did not answer"),
+        ("the named primary's Patroni stopped", {"pg-01": "stopped", "pg-02": one, "pg-03": one}, (), False,
+         "The members that answered (pg-02, pg-03)"),
+        ("nobody answers", {}, ("pg-01", "pg-02", "pg-03"), False, ""),
+        # Every member that answers names exactly one leader, and only a 200 is an answer.
+        ("a member names no leader (a failover in progress)", {"pg-01": one, "pg-02": patroni_answer(None), "pg-03": one}, (),
+         False, "pg-02 named no single leader"),
+        ("an error response carrying members is no answer", {"pg-01": one, "pg-02": {"error": 503, "json": three}, "pg-03": one},
+         (), True, ""),
+        ("a lone member that answers, not the leader", {"pg-02": one}, ("pg-01", "pg-03"), False,
+         "or the primary itself did not answer"),
+        ("a lone member that answers, the leader itself", {"pg-01": one}, ("pg-02", "pg-03"), True, ""),
+    )
+
+    def ran(scenario):
+        name, patroni, down, passes, text = scenario
+        rc, out, state = member_play([dict(plays[0]), dict(target)], patroni, down=down)
+        expect = [c for c in state["calls"] if "drill-expect" in " ".join(c)]
+        if passes:
+            leader = next(m["name"] for m in next(iter(patroni.values()))["members"] if m["role"] == "leader")
+            assert rc == 0, (name, out[-3000:])
+            assert [c[0] for c in expect] == [leader], (name, state["calls"])
+            assert f"TASK [{first}]" in out, name
+        else:
+            assert rc != 0 and not expect, (name, rc, state["calls"])
+            assert f"TASK [{first}]" not in out, f"{name}: the drill target was reached"
+            assert text in " ".join(out.split()), (name, out[-3000:])
+        return name
+    with concurrent.futures.ThreadPoolExecutor(parallel_jobs()) as pool:
+        assert len(list(pool.map(ran, scenarios))) == len(scenarios)
+
+
+def test_member_targets():
+    """make postgresql-backup-now, -expire, -size, -info (postgresql-backup-members.yml) and postgresql-status with a
+    member down: the work is done, one line names the member, exit 0; no member answering is said and fails."""
+    plays = load_yaml("ansible/playbooks/postgresql-backup-members.yml")
+    assert not any("any_errors_fatal" in play for play in plays), "with it, a play ends at an unreachable member"
+    one, three = patroni_answer("pg-01"), patroni_answer("pg-03")
+    leaderless = {"members": [{"name": name, "role": "replica", "state": "streaming"} for name in MEMBERS]}
+    after = {"pg-02": three, "pg-03": three}
+    unit_name = "pgbackrest-backup@full.service"
+    running = ["systemctl", "show", "-p", "ActiveState", "--value", unit_name]
+    now = {"pg_action": "now", "pg_backup_type": "full"}
+    keep_one = {"pg_action": "expire", "pg_expire_keep": "1"}
+
+    mark = ["journalctl", "-q", "-n", "0", "--show-cursor", "--no-pager"]
+    lines = ["journalctl", "-q", "-u", unit_name, "--after-cursor=s=0639;i=5350a;b=267d;m=c0ea;t=6620;x=e634", "--no-pager",
+             "-o", "cat"]
+    quick = {"pg_journal_retries": 2, "pg_journal_delay": 0}
+
+    def backup_calls(member, reads=1):
+        """The state read, the journal's position, the start that waits for the unit, then the unit's lines after that
+        position (never an older run's), read again while no pgbackrest-run line is there."""
+        return [[member] + running, [member] + mark, [member, "systemctl", "start", unit_name]] + [[member] + lines] * reads
+    expire = "/usr/local/sbin/pgbackrest-run expire 1"
+    scenarios = (
+        # name, action, Patroni per member, down, extra state, exit 0, the calls (member, words) or a text
+        ("info, one down", {"pg_action": "info"}, after, ("pg-01",), {}, True,
+         [["pg-02", "pgbackrest", "--stanza=doku-pg", "info"], ["pg-03", "pgbackrest", "--stanza=doku-pg", "info"]]),
+        ("size, one down", {"pg_action": "size"}, after, ("pg-02",), {}, True, ["pg-01", "pg-03"]),
+        ("info, all answer", {"pg_action": "info"}, {}, (), {}, True, ["pg-01", "pg-02", "pg-03"]),
+        ("info, none answers", {"pg_action": "info"}, {}, ("pg-01", "pg-02", "pg-03"), {}, False, "No member of doku-pg answered"),
+        ("now, the old primary down", now, after, ("pg-01",), {}, True, backup_calls("pg-03")),
+        ("now, a member's Patroni stopped", now, {"pg-01": one, "pg-02": one, "pg-03": "stopped"}, (), {}, True,
+         backup_calls("pg-01")),
+        ("now, the unit fails: its lines, then the failure", now, after, ("pg-01",), {"fails": ["systemctl start pgbackrest"]},
+         False, backup_calls("pg-03")),
+        # A second make postgresql-backup-now while the first runs: refused, never the old run's lines as this one's.
+        ("now, a backup of that type already runs", now, after, ("pg-01",), {"active_state": "activating"}, False,
+         [["pg-03"] + running]),
+        # A switchover between the lookup and the run's own question: the run backs nothing up and exits 0.
+        ("now, the picked member is no longer the primary", now, after, ("pg-01",),
+         {"journal": "pgbackrest-run: not the primary; the primary takes the backup"}, False, backup_calls("pg-03")),
+        # Positive evidence only: no line from the run (lost, or later than the retries) fails, never a silent success.
+        ("now, no line from the run", {**now, **quick}, after, ("pg-01",), {"journal": ""}, False, backup_calls("pg-03", 3)),
+        ("now, the run's line reaches the journal late", {**now, **quick}, after, ("pg-01",), {"journal_late": 2}, True,
+         backup_calls("pg-03", 3)),
+        ("now, not decided", now, after, ("pg-01",),
+         {"journal": "pgbackrest-run: backup NOT DECIDED: Patroni's API did not answer for 180 s",
+          "fails": ["systemctl start pgbackrest"]}, False, backup_calls("pg-03")),
+        ("now, no journal position", now, after, ("pg-01",), {"mark": "-- No entries --"}, False,
+         [["pg-03"] + running, ["pg-03"] + mark]),
+        ("now, the named primary down", now, {"pg-02": one, "pg-03": one}, ("pg-01",), {}, False,
+         "or the primary itself did not answer"),
+        ("now, two primaries named", now, {"pg-01": one, "pg-02": three, "pg-03": three}, (), {}, False, "name 2 primary"),
+        # Expire deletes backups: the same refusals as a backup, and every way its run can fail fails the target.
+        ("expire, two primaries named", keep_one, {"pg-01": one, "pg-02": three, "pg-03": three}, (), {}, False, "name 2 primary"),
+        ("expire, the named primary down", keep_one, {"pg-02": one, "pg-03": one}, ("pg-01",), {}, False,
+         "or the primary itself did not answer"),
+        ("expire, the named primary's Patroni stopped", keep_one, {"pg-01": "stopped", "pg-02": one, "pg-03": one}, (), {},
+         False, "The members that answered (pg-02, pg-03)"),
+        ("expire, a member names no leader", keep_one, {"pg-01": one, "pg-02": leaderless, "pg-03": one}, (), {}, False,
+         "pg-02 named no single leader"),
+        ("expire, one down", keep_one, after, ("pg-01",), {}, True, ["pg-03 " + expire]),
+        ("now, an error response carrying members is no answer", now,
+         {"pg-01": one, "pg-02": {"error": 500, "json": three}, "pg-03": one}, (), {}, True, backup_calls("pg-01")),
+        ("expire, not decided (exit 75)", keep_one, after, ("pg-01",),
+         {"answers": {expire: [75, "pgbackrest-run: expire NOT DECIDED: Patroni's API did not answer for 180 s"]}}, False,
+         ["pg-03 " + expire]),
+        ("expire, failed (exit 1)", keep_one, after, ("pg-01",),
+         {"answers": {expire: [1, "pgbackrest-run: expire FAILED: pgbackrest expire exited 56"]}}, False, ["pg-03 " + expire]),
+        ("expire, the picked member is no longer the primary", keep_one, after, ("pg-01",),
+         {"answers": {expire: [0, "pgbackrest-run: not the primary; the primary expires"]}}, False, ["pg-03 " + expire]),
+        ("size, psql fails on a member that answers", {"pg_action": "size"}, after, ("pg-01",), {"fails": ["psql"]}, False,
+         ["pg-02", "pg-03"]),
+        ("an unknown action", {"pg_action": "drop"}, after, (), {}, False, "pg_action is now"),
+    )
+
+    def ran(scenario):
+        name, extra, patroni, down, state_extra, passes, expected = scenario
+        rc, out, state = member_play([dict(play) for play in plays], patroni, down=down, extra_vars=extra, **state_extra)
+        flat = " ".join(out.split())
+        assert (rc == 0) == passes, (name, rc, out[-3000:])
+        if isinstance(expected, str):
+            assert expected in flat, (name, out[-3000:])
+            assert all("expire" not in " ".join(c) and "systemctl" not in c for c in state["calls"]), (name, state["calls"])
+        elif expected and isinstance(expected[0], str) and " " in expected[0]:
+            assert [" ".join(c[:1] + c[-3:]) for c in state["calls"]] == expected, (name, state["calls"])
+        elif expected and isinstance(expected[0], str):
+            assert sorted(c[0] for c in state["calls"]) == expected, (name, state["calls"])
+        else:
+            assert state["calls"] == expected, (name, state["calls"])
+        if passes and down:
+            assert f"Could not reach {', '.join(down)}: passed over; the other members answered." in flat, (name, out[-2000:])
+        if "unit fails" in name:
+            assert "pgbackrest-run: backup succeeded" in flat and "did not succeed: the unit failed" in flat, "its lines, then the failure"
+        if "no longer the primary" in name and "now" in name:
+            assert "not the primary; the primary takes the backup" in flat and "nothing was backed up" in flat, out[-3000:]
+        if name == "now, no line from the run":
+            assert 'no "pgbackrest-run: backup succeeded" line from this run' in flat, out[-3000:]
+        if name == "now, not decided":
+            assert "Patroni did not say whether it is the primary (NOT DECIDED)" in flat, out[-3000:]
+        if name == "now, no journal position":
+            assert "gave no cursor" in flat and "nothing was started" in flat, out[-3000:]
+        if "already runs" in name:
+            assert "A full backup already runs on pg-03 (activating): nothing was started" in flat, out[-3000:]
+        return name
+    with concurrent.futures.ThreadPoolExecutor(parallel_jobs()) as pool:
+        assert len(list(pool.map(ran, scenarios))) == len(scenarios)
+
+    # The four targets run that playbook; the status target names a member it cannot reach and fails when none answers.
+    recipes = {}
+    for target, approval in (("postgresql-backup-now", "POSTGRESQL_BACKUP_NOW_APPROVED=yes"),
+                             ("postgresql-backup-expire", "POSTGRESQL_BACKUP_EXPIRE_APPROVED=yes"), ("postgresql-backup-size", ""),
+                             ("postgresql-backup-info", "")):
+        recipes[target] = subprocess.run(["make", "--no-print-directory", "-n", target, *filter(None, [approval]),
+                                          "POSTGRESQL_BACKUP_EXPIRE_KEEP=1"], cwd=ROOT, capture_output=True, text=True).stdout
+    assert recipes["postgresql-backup-now"].rstrip().endswith("postgresql-backup-members.yml -e pg_action=now -e pg_backup_type=full")
+    assert recipes["postgresql-backup-expire"].rstrip().endswith("-e pg_action=expire -e pg_expire_keep=1")
+    assert recipes["postgresql-backup-size"].rstrip().endswith("-e pg_action=size")
+    assert recipes["postgresql-backup-info"].rstrip().endswith("-e pg_action=info")
+    assert all("bin/ansible postgresql" not in recipe and "set -euo pipefail" in recipe for recipe in recipes.values())
+    with tempfile.TemporaryDirectory() as directory:
+        bin_dir = Path(directory)
+        inventory = {"all": {"children": {"postgresql": {"vars": {"patroni_virtual_ip": "192.168.0.60"}, "hosts": {
+            name: {"ansible_user": "admin", "ansible_host": address} for name, address in MEMBERS.items()}}}}}
+        (bin_dir / "tofu").write_text("#!/bin/sh\ncat " + str(bin_dir / "inventory.json") + "\n")
+        (bin_dir / "inventory.json").write_text(json.dumps(inventory))
+        # ssh: refused for the addresses in STANDIN_DOWN; patronictl list and the virtual IP answered otherwise.
+        (bin_dir / "ssh").write_text("""#!/bin/sh
+for arg; do case "$arg" in admin@*) target="${arg#admin@}";; esac; last="$arg"; done
+case " $STANDIN_DOWN " in *" $target "*) echo "ssh: connect to host $target port 22: No route to host" >&2; exit 255;; esac
+case "$last" in *patronictl*) echo "+ Cluster: doku-pg (list from $target)";; esac
+exit 0
+""")
+        for name in ("tofu", "ssh"):
+            (bin_dir / name).chmod(0o755)
+        env = {**os.environ, "PATH": f"{bin_dir}:/usr/bin:/bin"}
+
+        def status(*down):
+            result = subprocess.run(["make", "--no-print-directory", "postgresql-status", f"TOFU={bin_dir / 'tofu'}"], cwd=ROOT,
+                                    capture_output=True, text=True, env={**env, "STANDIN_DOWN": " ".join(MEMBERS[n] for n in down)})
+            return result.returncode, result.stdout + result.stderr
+        rc, out = status("pg-01")
+        assert rc == 0 and "pg-01: unreachable" in out and "list from 192.168.0.62" in out, out
+        assert out.count("unreachable") == 1, out
+        rc, out = status("pg-01", "pg-02", "pg-03")
+        assert rc != 0 and "no member answered patronictl list" in out, out
 
 
 def ansible_eval(cases, hosts="localhost", host_vars=None):
@@ -1066,29 +1369,59 @@ def test_rebuilt_member():
     archiving into a repository without the stanza, read only."""
     tasks = yaml.safe_load((ROLE / "tasks/main.yml").read_text())
     names = [t["name"] for t in tasks]
-    ask = names.index("Ask this member's Patroni for the cluster")
+    ask = names.index("Find the primary (each member of this run that answers says who it is)")
+    assert tasks[ask]["ansible.builtin.include_tasks"] == "primary.yml", "the restore drill's rule"
     for written in ("Install pgBackRest {{ pgbackrest_version }}", "Write pgBackRest's configuration",
                     "Write the repository's key and passphrase", "Install the backup and metrics units"):
         assert names.index(written) < ask, written
     assert ask < names.index("Create or check the stanza (on the primary)")
     by_name = {t["name"]: t for t in tasks}
-    assert by_name["Ask this member's Patroni for the cluster"]["failed_when"] is False
-    leader_expr = by_name["Name the primary from any member that answers"]["vars"]["pgbackrest_leader_expr"]
-    answers_expr = by_name["Name the primary from any member that answers"]["vars"]["pgbackrest_answers_expr"]
-    silent = {"msg": "Status code was -1: Connection refused", "status": -1}
-    cluster = {"json": {"members": [{"name": "pg-01", "role": "leader"}, {"name": "pg-02", "role": "replica"}]}}
-    answers = {"pg-01": {"pgbackrest_cluster": cluster}, "pg-02": {"pgbackrest_cluster": cluster}, "pg-03": {"pgbackrest_cluster": silent}}
-    # The rebuilt member alone (--limit), Patroni not running there: no answer, no leader, the stanza skipped.
-    alone = ansible_eval([(answers_expr, {}), (leader_expr, {})], hosts="pg-03", host_vars=answers)
-    assert alone == [{"pg-03": []}, {"pg-03": ""}], alone
-    # The whole cluster, the rebuilt member silent: the leader from the others, on every member.
-    whole = ansible_eval([(leader_expr, {})], hosts="postgresql", host_vars=answers)
-    assert whole == [{"pg-01": "pg-01", "pg-02": "pg-01", "pg-03": "pg-01"}], whole
-    skipped = by_name["Say why the stanza step is skipped"]
-    assert skipped["when"] == "pgbackrest_answers | length == 0" and "A rebuilt member needs nothing more" in skipped["ansible.builtin.debug"]["msg"]
-    assert by_name["Require one running primary where Patroni answers"]["when"] == "pgbackrest_answers | length > 0"
     for stanza_task in ("Create or check the stanza (on the primary)", "Read whether WAL archiving is in effect"):
-        assert "pgbackrest_leader" in str(by_name[stanza_task]["when"]), stanza_task
+        assert "inventory_hostname == pgbackrest_leader" in str(by_name[stanza_task]["when"]), stanza_task
+    # The configuration play refuses a degraded cluster on purpose (a member left out would keep an older
+    # configuration): any_errors_fatal stays, and a run with a member down names the others with --limit.
+    configure = load_yaml("ansible/playbooks/configure-postgresql-backup.yml")[0]
+    assert configure["any_errors_fatal"] is True and configure["gather_facts"] is True
+
+    # The role's own tasks from the lookup to the stanza, run for real with stand-ins (member_play): the leader is the
+    # one the members of this run name alike, never the first in the inventory; one that is not in the run (--limit)
+    # or no answer at all skips the stanza with a message; disagreement refuses.
+    steps = tasks[ask:names.index("Create or check the stanza (on the primary)") + 1]
+    play = {"name": "The role's primary and stanza steps", "hosts": "postgresql", "gather_facts": False,
+            "vars": {"pgbackrest_stanza": "doku-pg"}, "tasks": [dict(t) for t in steps]}
+    play["tasks"][0] = {**play["tasks"][0], "ansible.builtin.include_tasks": "../roles/pgbackrest/tasks/primary.yml"}
+    one, three = patroni_answer("pg-01"), patroni_answer("pg-03")
+    scenarios = (
+        # name, Patroni per member, --limit, exit 0, the member that creates the stanza, a text
+        ("whole cluster, the rebuilt member silent", {"pg-01": one, "pg-02": one, "pg-03": "stopped"}, None, True, "pg-01", ""),
+        ("after a failover: the third member leads", {"pg-01": three, "pg-02": three, "pg-03": three}, None, True, "pg-03", ""),
+        ("the rebuilt member alone, Patroni not running", {"pg-03": "stopped"}, "pg-03", True, None,
+         "No member of this run has a running Patroni (pg-03)"),
+        ("a member down, left out with --limit", {"pg-02": three, "pg-03": three}, "pg-02,pg-03", True, "pg-03", ""),
+        ("the primary left out with --limit", {"pg-02": one, "pg-03": one}, "pg-02,pg-03", True, None,
+         "The primary pg-01 is not in this run (--limit)"),
+        ("members disagree", {"pg-01": one, "pg-02": one, "pg-03": three}, None, False, None, "name 2 leader(s) (pg-01, pg-03"),
+        ("no leader", {"pg-01": {"members": [{"name": n, "role": "replica", "state": "running"} for n in MEMBERS]}}, None,
+         False, None, "name 0 leader(s) (none"),
+        ("a member names no leader", {"pg-01": one, "pg-02": patroni_answer(None), "pg-03": one}, None, False, None,
+         "pg-02 named no single leader"),
+        ("an error response carrying members is no answer", {"pg-01": {"error": 500, "json": three}, "pg-02": one, "pg-03": one},
+         None, True, "pg-01", ""),
+        # Unlike the drill, a lone replica of the run naming the leader is enough (configure, the primary left out).
+        ("a lone replica of the run names the leader", {"pg-02": one}, "pg-02", True, None,
+         "The primary pg-01 is not in this run (--limit)"),
+    )
+
+    def ran(scenario):
+        name, patroni, limit, passes, creator, text = scenario
+        rc, out, state = member_play([dict(play)], patroni, limit=limit)
+        assert (rc == 0) == passes, (name, rc, out[-3000:])
+        stanza = [c[0] for c in state["calls"] if "stanza-create" in c]
+        assert stanza == ([creator] if creator else []), (name, state["calls"])
+        assert text in " ".join(out.split()), (name, out[-3000:])
+        return name
+    with concurrent.futures.ThreadPoolExecutor(parallel_jobs()) as pool:
+        assert len(list(pool.map(ran, scenarios))) == len(scenarios)
 
     # The Patroni role: the stanza, not only the files.
     patroni = tasks_of("ansible/roles/patroni_postgresql/tasks/main.yml")
@@ -1455,6 +1788,168 @@ def restart_play(cluster, switchover="ok", in_place=False, drop=(), **extra):
         return result.returncode, result.stdout + result.stderr, json.loads(state_path.read_text())
 
 
+MEMBER_STANDINS = {
+    # The members' Patroni, as scripted per member: the cluster it answers with, "stopped" (SSH answers, :8008
+    # refuses: what ansible.builtin.uri reports for a refused connection), or {"error": status, "json": body} (an error
+    # response: ansible.builtin.uri fails and still returns the parsed body).
+    "pg_uri_member": """#!/usr/bin/python
+import json, os, urllib.parse
+from ansible.module_utils.basic import AnsibleModule
+
+module = AnsibleModule(argument_spec=dict(url=dict(type="str", required=True), return_content=dict(type="bool", default=False),
+                                          timeout=dict(type="int", default=30), member=dict(type="str", required=True)),
+                       supports_check_mode=True)
+with open(os.environ["STANDIN_STATE"]) as handle:
+    state = json.load(handle)
+answer = state["patroni"].get(module.params["member"], "stopped")
+if answer == "stopped":
+    module.fail_json(msg="Status code was -1 and not [200]: Request failed: <urlopen error [Errno 111] Connection refused>",
+                     status=-1, url=module.params["url"])
+if "error" in answer:
+    module.fail_json(msg="Status code was %d and not [200]: HTTP Error %d" % (answer["error"], answer["error"]),
+                     status=answer["error"], json=answer["json"], url=module.params["url"])
+module.exit_json(changed=False, status=200, json=answer)
+""",
+    # Every command a member runs: recorded with its member; drill-expect answers with the expected backup, journalctl
+    # with state["journal"] (a succeeded backup), systemctl show with state["active_state"] (inactive) or an invocation
+    # id, the rest with "read on <member>"; a command named in state["fails"] fails; state["answers"]: {words: [rc,
+    # stdout]} for a command that contains those words.
+    "pg_command_member": """#!/usr/bin/python
+import json, os
+from ansible.module_utils.basic import AnsibleModule
+
+module = AnsibleModule(argument_spec=dict(argv=dict(type="list", elements="str"), cmd=dict(type="str"), name=dict(type="str"),
+                                          state=dict(type="str"), member=dict(type="str", required=True)))
+path = os.environ["STANDIN_STATE"]
+with open(path) as handle:
+    state = json.load(handle)
+words = module.params["argv"] or (module.params["cmd"] or "").split() or ["systemctl", module.params["state"], module.params["name"]]
+member = module.params["member"]
+state["calls"].append([member] + words)
+with open(path, "w") as handle:
+    json.dump(state, handle)
+text = " ".join(words)
+if any(fail in text for fail in state.get("fails", [])):
+    module.fail_json(msg="failed: " + text, rc=1, stdout="", stdout_lines=[])
+for match, (rc, stdout) in state.get("answers", {}).items():
+    if match in text:
+        if rc:
+            module.fail_json(msg="non-zero return code", rc=rc, stdout=stdout, stdout_lines=stdout.splitlines(), stderr="")
+        module.exit_json(changed=True, rc=0, stdout=stdout, stdout_lines=stdout.splitlines(), stderr="")
+if "drill-expect" in text:
+    stdout = json.dumps({"label": "20261207-041500F", "marker": "42"})
+elif words[0] == "journalctl" and "--show-cursor" in words:
+    # systemd 259: "-n 0 --show-cursor" shows no entry, then the cursor of the journal's last one.
+    stdout = state.get("mark", "-- No entries --\\n-- cursor: s=0639;i=5350a;b=267d;m=c0ea;t=6620;x=e634")
+elif words[0] == "journalctl" and any(word.startswith("--after-cursor=") for word in words):
+    # The unit's lines after the mark: state["journal"] (a succeeded backup), empty for the first state["journal_late"]
+    # reads (journald reads the unit's output asynchronously).
+    reads = sum(1 for call in state["calls"] if call[0] == member and call[1] == "journalctl" and "-u" in call)
+    stdout = "" if reads <= state.get("journal_late", 0) else state.get(
+        "journal", "pgbackrest-run: backup succeeded (type full, marker 42, 300 s)")
+elif words[0] == "journalctl":
+    stdout = state.get("journal", "pgbackrest-run: backup succeeded (type full, marker 42, 300 s)")
+elif words[:4] == ["systemctl", "show", "-p", "ActiveState"]:
+    stdout = state.get("active_state", "inactive")
+elif words[:4] == ["systemctl", "show", "-p", "InvocationID"]:
+    # As live (2026-12-07): empty once the finished instance is unloaded.
+    stdout = ""
+else:
+    stdout = "read on " + member
+module.exit_json(changed=True, rc=0, stdout=stdout, stdout_lines=stdout.splitlines(), stderr="")
+""",
+}
+
+# A member whose node is down: every connection fails, which Ansible reports as unreachable.
+CONNECTION_DOWN = """from ansible.errors import AnsibleConnectionFailure
+from ansible.plugins.connection import ConnectionBase
+
+
+class Connection(ConnectionBase):
+    transport = "pg_down"
+    has_pipelining = False
+
+    def _connect(self):
+        raise AnsibleConnectionFailure("pg_down: no route to host")
+
+    def exec_command(self, cmd, in_data=None, sudoable=True):
+        self._connect()
+
+    def put_file(self, in_path, out_path):
+        self._connect()
+
+    def fetch_file(self, in_path, out_path):
+        self._connect()
+
+    def close(self):
+        pass
+"""
+
+
+def patroni_answer(leader, members=MEMBERS):
+    """/cluster as a member's Patroni answers it when it names leader the primary."""
+    return {"members": [{"name": name, "role": "leader" if name == leader else "replica",
+                         "state": "running" if name == leader else "streaming"} for name in members]}
+
+
+def member_play(plays, patroni, down=(), limit=None, extra_vars=None, **state):
+    """Plays on the group postgresql (and localhost) run by ansible-playbook, the members local but for those in down
+    (their node unreachable), Patroni's /cluster and every command, unit and shell replaced by stand-ins; the role's
+    task file primary.yml with the same stand-ins. patroni: {member: /cluster answer or "stopped"}. Returns (exit code,
+    output, state with the calls each member made)."""
+    def stand_in(tasks):
+        for task in tasks:
+            for key in ("block", "rescue", "always"):
+                stand_in(task.get(key, []))
+            for module, standin in (("ansible.builtin.uri", "pg_uri_member"), ("ansible.builtin.command", "pg_command_member"),
+                                    ("ansible.builtin.shell", "pg_command_member"),
+                                    ("ansible.builtin.systemd_service", "pg_command_member")):
+                if module in task:
+                    args = task.pop(module)
+                    task[standin] = {**({"argv": args} if isinstance(args, list) else args), "member": "{{ inventory_hostname }}"}
+                    if standin == "pg_uri_member":
+                        task[standin].pop("status_code", None)
+            task.pop("become_user", None)
+            task.pop("environment", None)
+        return tasks
+
+    with tempfile.TemporaryDirectory() as directory:
+        base = Path(directory)
+        for name, text in MEMBER_STANDINS.items():
+            (base / "library").mkdir(exist_ok=True)
+            (base / "library" / f"{name}.py").write_text(text)
+        (base / "connection_plugins").mkdir()
+        (base / "connection_plugins" / "pg_down.py").write_text(CONNECTION_DOWN)
+        role = base / "roles" / "pgbackrest"
+        (role / "tasks").mkdir(parents=True)
+        (role / "defaults").mkdir()
+        (role / "defaults" / "main.yml").write_text((ROLE / "defaults/main.yml").read_text())
+        (role / "tasks" / "primary.yml").write_text(yaml.safe_dump(stand_in(load_yaml("ansible/roles/pgbackrest/tasks/primary.yml"))))
+        for play in plays:
+            play["become"] = False
+            play["strategy"] = "linear"
+            stand_in(play.get("pre_tasks", []))
+            stand_in(play.get("tasks", []))
+        (base / "playbooks").mkdir()
+        (base / "playbooks" / "play.yml").write_text(yaml.safe_dump(plays))
+        hosts = {name: {"ansible_connection": "pg_down" if name in down else "local", "ansible_host": name,
+                        "ansible_python_interpreter": sys.executable} for name in MEMBERS}
+        inventory = {"all": {"hosts": {"localhost": {"ansible_connection": "local", "ansible_python_interpreter": sys.executable}},
+                             "children": {"postgresql": {"hosts": hosts}}}}
+        (base / "inventory.json").write_text(json.dumps(inventory))
+        state_path = base / "state.json"
+        state_path.write_text(json.dumps({"patroni": patroni, "calls": [], **state}))
+        env = ansible_env(base, ANSIBLE_LIBRARY=str(base / "library"), ANSIBLE_CONNECTION_PLUGINS=str(base / "connection_plugins"),
+                          STANDIN_STATE=str(state_path), ANSIBLE_FORKS="1")
+        command = [str(ROOT / ".venv/bin/ansible-playbook"), "-i", str(base / "inventory.json"), str(base / "playbooks" / "play.yml")]
+        if limit:
+            command += ["--limit", limit]
+        if extra_vars:
+            command += ["-e", json.dumps(extra_vars)]
+        result = subprocess.run(command, capture_output=True, text=True, env=env, cwd=base)
+        return result.returncode, result.stdout + result.stderr, json.loads(state_path.read_text())
+
+
 def test_keys_and_gates():
     buckets = load_yaml("services/garage/buckets.yaml")
     assert buckets["buckets"]["doku-pg-backup"]["grants"] == {"doku-pg-backup": ["read", "write"], "doku-pg-backup-read": ["read"]}
@@ -1531,6 +2026,22 @@ def test_keys_and_gates():
     halfway = guide.split("- **A switchover that stopped half way**", 1)[1].split("\n- **", 1)[0]
     assert 'Never straight from "pgbackrest" to "off"' in after and "Never straight" not in halfway, halfway
     assert "within 1 MiB of lag, 0 after a minute" in guide
+    # backup-now decides on positive evidence (the run's success line after a journal position taken before the start).
+    monitoring = " ".join(guide.split("**Which member backs up.**", 1)[1].split("\n### ", 1)[0].split())
+    assert "it succeeds only when they hold `pgbackrest-run: backup succeeded`" in monitoring, monitoring
+    assert "this run's own" not in guide and "InvocationID" not in guide
+    # Switching to "retiring" ahead of a drop: the backup role writes ARCHIVING_EXPECTED, so the emergency path runs
+    # both targets, as the rollback does; otherwise PostgreSQLWALArchiveUnreported pages during the Garage outage.
+    before_drop = " ".join(guide.split("**Before the drop.**", 1)[1].split("\n\n", 1)[0].split())
+    assert "make postgresql-backup-configure` right after `make postgresql-configure`" in before_drop, before_drop
+    assert "PostgreSQLWALArchiveUnreported" in before_drop
+    assert "`make postgresql-backup-configure` (the timer stops)" in " ".join(after.split()), after
+    # No step names pg-01 where it means the primary or any member (2026-12-07: pg-01 was the member that was down);
+    # the first rollout picks one member to go first, by a variable.
+    lines = (ROOT / "docs/guides/postgresql-backups.md").read_text().splitlines()
+    named = [line for line in lines if re.search(r"\bpg-0[1-3]\b", line)]
+    allowed = ("pg-01..03", "first=pg-01   # or pg-02, pg-03", '--limit pg-02,pg-03"` (the members that are up)')
+    assert all(any(text in line for text in allowed) for line in named), [line for line in named if not any(t in line for t in allowed)]
     # The lead's live list stays in the guide until the first run reads each item.
     unverified = (ROOT / "docs/guides/postgresql-backups.md").read_text().split("**Unverified until read live.**", 1)[1].split("```sh", 1)[0]
     for item in ("`/cluster` fields", "`stanza-create`", "queue-max drop", "point-in-time restore selects", "redacted",
@@ -1555,6 +2066,8 @@ def script_and_alerts():
 def drill_and_gates():
     test_drill_expect()
     test_drill()
+    test_drill_members()
+    test_member_targets()
     test_keys_and_gates()
 
 
