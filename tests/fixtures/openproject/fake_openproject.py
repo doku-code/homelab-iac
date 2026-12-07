@@ -20,6 +20,7 @@ import hashlib
 import json
 import re
 import urllib.parse
+from pathlib import Path
 
 API = "/api/v3"
 E = "urn:openproject-org:api:v3:errors:"
@@ -118,6 +119,10 @@ class Fake:
         self.mcp_refusal = "tool error"
         self.mcp_stream = False
         self.mcp_garble = False
+        self.mcp_write_then_refuse = False
+        import yaml   # the endpoint as read live (services/openproject/mcp-18.0.1.yaml); a test may change its copy
+        self.mcp_expected = yaml.safe_load((Path(__file__).resolve().parents[3] / "services/openproject/mcp-18.0.1.yaml")
+                                           .read_text())
         self.time_entries: dict[int, dict] = {}
 
     # -- helpers ------------------------------------------------------------------------------------------------
@@ -804,6 +809,11 @@ class Fake:
             answer["_links"] = {**{k: v for k, v in wp["_links"].items() if k in WP_LINKS}, **links}
             errors = {"base": {"errorIdentifier": E + refused}} if refused else {}
             return self.ok({"_type": "Form", "_embedded": {"payload": answer, "validationErrors": errors}})
+        if head == "relations" and len(parts) == 2 and method == "GET":
+            return self.ok(self.relations[int(parts[1])])
+        if head == "time_entries" and len(parts) == 1 and method == "GET":
+            wid = str((self.filters(query).get("work_package") or {}).get("values", [None])[0])
+            return self.collection([e for e in self.time_entries.values() if e.get("_wp") == wid], query)
         if head == "relations" and len(parts) == 1 and method == "GET":
             # GET /api/v3/relations (documented filters: from, to, involved, type); 18.0.1 documents no GET on
             # /work_packages/{id}/relations, so the fake has none.
@@ -901,54 +911,81 @@ class Fake:
 
     # -- the native MCP endpoint (TASK-096) -----------------------------------------------------------------------
     # POST /mcp as OpenProject 18.0.1 serves it (the lead's probes with the role accounts' tokens, 2026-12-07: the
-    # account's API token as Bearer, no session, JSON answers, the 25 tools of openproject_mcp.TOOLS) and as the
-    # v18.0.1 source writes it (app/services/mcp_tools/*.rb, lib/api/mcp.rb). Every writing tool goes through the API v3
-    # side of this fake (`route`), so the same permission rules (`denied`) and workflows (`refusal`) decide.
-    # Assumptions of the fake, 2026-12-07 (not read live):
+    # account's API token as Bearer, no session, JSON answers, the server and tools of services/openproject/mcp-18.0.1.yaml)
+    # and as the v18.0.1 source writes it (app/services/mcp_tools/*.rb, app/services/mcp_resources*.rb, lib/api/mcp.rb).
+    # Every writing tool goes through the API v3 side of this fake (`route`), so the same permission rules (`denied`)
+    # and workflows (`refusal`) decide. Assumptions of the fake, 2026-12-07 (not read live):
     # - a refused service answers an ordinary result {"error": <message>} with isError false (the source's
-    #   McpTools::Base#handle_request; its specs read `structuredContent.error`); `mcp_refusal` gives the other forms
-    #   ("isError", "jsonrpc", "http") for the tests; arguments the tool does not take answer isError (the mcp gem
-    #   validates the input schema; the source's specs show isError for an enum value outside the schema);
+    #   McpTools::Base#handle_request; its specs read `structuredContent.error`); `mcp_refusal` gives other forms
+    #   ("isError", "jsonrpc", "http") for the tests, none of which is a refusal to the client;
+    # - an unknown tool answers JSON-RPC -32602 and arguments outside the tool's schema answer isError (the mcp gem;
+    #   the source's specs show isError for an enum value outside the schema; the unknown tool's code is not read);
     # - the Bearer token is taken on /mcp only (whether API v3 takes it too is not read; the API client sends Basic);
     # - the initialized notification answers 202 with no body (the server returns nothing for a notification);
     # - an internal comment is refused (WorkPackages::CreateNoteContract: Enterprise plan, project setting and
     #   add_internal_comments; the Community edition never has the first);
-    # - search_users lists every account but the administrator; another account's login and e-mail are shown only
-    #   to a caller holding edit_work_packages somewhere (the probe saw them in the lead's items and not in the
-    #   worker's or the reader's; the rule 18.0.1 applies is not read);
+    # - search_users and the `user` resource list every account but the administrator; another account's login and
+    #   e-mail are shown only to a caller holding edit_work_packages somewhere (the probe saw the first item of the
+    #   lead's list with them and the first item of the worker's and the reader's without; the rule is not read); a
+    #   caller's own item shows them; the `user` template is https://<host>/api/v3/users/{id} (the source) and answers
+    #   no content for an account not listed;
+    # - get_work_package_form refuses an update form without edit_work_packages or change_work_package_status, and a
+    #   creation form without add_work_packages (the source's own checks; UpdateContract.update_allowed? not read);
+    # - search_work_packages' condensed item holds id, subject, lockVersion and the project, status, type, author and
+    #   assignee links (the source's condensed lists, fewer attributes);
     # - create_time_entry needs log_time or log_own_time in the work package's project (the costs module's
-    #   permissions; no DokuLab role holds either).
+    #   permissions; no DokuLab role holds either); GET time_entries lists every entry to the lead (the real
+    #   collection is limited by view_time_entries, which no DokuLab role holds).
+    # `mcp_write_then_refuse` makes a refused writing tool write anyway (as an administrator) and still answer the
+    # refusal: the case the runner's read-back must catch.
     def mcp(self, method, body, headers):
-        import openproject_mcp   # the tool list of the probe (scripts/openproject_mcp.py)
-
         if method != "POST":
             return 500, {}, b""   # GET /mcp answered 500 on 18.0.1 (2026-12-07)
         message = json.loads(body.decode("utf-8"))
         if "id" not in message:
             return 202, {}, b""
-        rid, name = message["id"], message.get("method")
+        rid, name, params = message["id"], message.get("method"), message.get("params") or {}
+        expected = self.mcp_expected
         if name == "initialize":
-            return self.mcp_answer(rid, {"protocolVersion": "2025-06-18",
+            return self.mcp_answer(rid, {"protocolVersion": expected["server"]["protocol"],
                                          "capabilities": {"logging": {}, "prompts": {}, "resources": {}, "tools": {}},
-                                         "serverInfo": {"name": "openproject_mcp", "title": "OpenProject", "version": "1.0.0"}})
+                                         "serverInfo": {"name": expected["server"]["name"], "title": "OpenProject",
+                                                        "version": expected["server"]["version"]}})
         if name == "tools/list":
             return self.mcp_answer(rid, {"tools": [
-                {"name": tool, "annotations": {"readOnlyHint": read_only},
-                 "inputSchema": {"type": "object", "properties": {a: {} for a in args}}}
-                for tool, (read_only, args) in openproject_mcp.TOOLS.items()]})
+                {"name": tool, "annotations": {"readOnlyHint": spec["read_only"]},
+                 "inputSchema": {"type": "object", "properties": {a: {} for a in spec["args"]}}}
+                for tool, spec in expected["tools"].items()]})
+        if name == "resources/templates/list":
+            return self.mcp_answer(rid, {"resourceTemplates": [
+                {"name": "user", "uriTemplate": "https://openproject.example.invalid/api/v3/users/{id}",
+                 "mimeType": "application/json"}]})
+        if name == "resources/read":
+            found = re.fullmatch(r"https://openproject\.example\.invalid/api/v3/users/(\d+)", str(params.get("uri")))
+            user = self.users.get(int(found.group(1))) if found else None
+            if user is None or user["admin"]:
+                return self.mcp_answer(rid, {"contents": []})
+            return self.mcp_answer(rid, {"contents": [{"uri": params["uri"], "mimeType": "application/json",
+                                                       "text": json.dumps(self.user_item(user))}]})
         if name != "tools/call":
             return self.mcp_answer(rid, error=(-32601, "Method not found"))
-        tool, args = message["params"]["name"], message["params"].get("arguments") or {}
+        tool, args = params["name"], params.get("arguments") or {}
         self.mcp_calls.append((tool, dict(args)))
-        if tool not in openproject_mcp.TOOLS:
+        if tool not in expected["tools"]:
             return self.mcp_answer(rid, error=(-32602, "Tool not found"))
-        if not set(args) <= set(openproject_mcp.TOOLS[tool][1]):
+        if not set(args) <= set(expected["tools"][tool]["args"]):
             return self.mcp_answer(rid, {"content": [{"type": "text", "text": "Invalid arguments"}], "isError": True})
         kind, data = getattr(self, "tool_" + tool)(**args)
+        if kind != "ok" and self.mcp_write_then_refuse and not expected["tools"][tool]["read_only"]:
+            admin, self.users[self.me]["admin"] = self.users[self.me]["admin"], True
+            try:
+                getattr(self, "tool_" + tool)(**args)
+            finally:
+                self.users[self.me]["admin"] = admin
         if kind == "ok":
             return self.mcp_answer(rid, {"content": [{"type": "text", "text": json.dumps(data)}],
                                          "structuredContent": data, "isError": False})
-        if self.mcp_garble:   # a refusal the client cannot classify: neither of the four forms
+        if self.mcp_garble:   # a refusal in no form the client knows
             return self.mcp_answer(rid, {"content": [], "isError": False})
         if self.mcp_refusal == "isError":
             return self.mcp_answer(rid, {"content": [{"type": "text", "text": data}], "isError": True})
@@ -1069,18 +1106,15 @@ class Fake:
                  and (project_id is None or _id(w["_links"]["project"]) == str(project_id))]
         return self.page(items, page)
 
-    def tool_search_users(self, page=None, search_term=None):
+    def user_item(self, user):
         full = self.users[self.me]["admin"] or any(self.may("edit_work_packages", p) for p in self.projects)
-        items = []
-        for user in self.users.values():
-            if user["admin"]:
-                continue
-            if full or user["id"] == self.me:
-                items.append(self.user_full(user))
-            else:
-                items.append({"_type": "User", "id": user["id"], "name": user["name"], "avatar": "",
-                              "_links": {"self": _href("users", user["id"])}})
-        return self.page(items, page, size=100)
+        if full or user["id"] == self.me:
+            return self.user_full(user)
+        return {"_type": "User", "id": user["id"], "name": user["name"], "avatar": "",
+                "_links": {"self": _href("users", user["id"])}}
+
+    def tool_search_users(self, page=None, search_term=None):
+        return self.page([self.user_item(u) for u in self.users.values() if not u["admin"]], page, size=100)
 
     def tool_get_work_package_form(self, project_id=None, type_id=None, work_package_id=None):
         admin = self.users[self.me]["admin"]
@@ -1104,6 +1138,6 @@ class Fake:
         if not (self.users[self.me]["admin"] or self.may("log_time", project) or self.may("log_own_time", project)):
             return "refused", "You are not authorized to access this resource."
         tid = self.new_id()
-        self.time_entries[tid] = {"_type": "TimeEntry", "id": tid, "hours": data.get("hours"),
+        self.time_entries[tid] = {"_type": "TimeEntry", "id": tid, "hours": data.get("hours"), "_wp": str(wp["id"]),
                                   "_links": {"self": _href("time_entries", tid)}}
         return "ok", self.time_entries[tid]

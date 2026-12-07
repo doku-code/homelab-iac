@@ -30,12 +30,12 @@ class GuardedMcpClient(openproject_mcp.Client):
     """The same refusal for an MCP tool call (TASK-096): its arguments' text (a subject, a comment) must have passed
     plain() or gfm(), as an API v3 payload's."""
 
-    def call(self, tool, arguments):
+    def call(self, tool, arguments, refusal_codes=()):
         bad = opt.unchecked(arguments)
         if bad:
             raise AssertionError(f"MCP {tool}: text sent without plain(), neutral() or gfm(): {', '.join(bad)}")
         GuardedClient.checked += 1
-        return super().call(tool, arguments)
+        return super().call(tool, arguments, refusal_codes)
 
 
 def guarded_beside(api) -> GuardedMcpClient:

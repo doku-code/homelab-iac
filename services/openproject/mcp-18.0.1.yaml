@@ -1,0 +1,38 @@
+# OpenProject 18.0.1's native MCP endpoint as the lead, the worker and the reader read it live on 2026-12-07
+# (read-only probes, TASK-096; docs/reference/external/openproject-18-0-1-api-v3-and-administration.md). Before any
+# row of the permission table runs, scripts/openproject_checks.py compares each role's `initialize` (server name,
+# version, protocol) and `tools/list` (tool names and each tool's input-schema property names) with this file; any
+# difference aborts the run before its first write, with the difference printed. A refusal is an ordinary tool
+# result {"error": "<message>"} (the v18.0.1 source); a JSON-RPC error counts as one only when its code is listed in
+# `refusal_codes`, empty until a refusal in that form is read live.
+format: homelab-iac-openproject-mcp/1
+server: {name: openproject_mcp, version: "1.0.0", protocol: "2025-06-18"}
+refusal_codes: []
+# name → read_only (the tool's own annotation) and its input-schema property names
+tools:
+  create_time_entry: {read_only: false, args: [data]}
+  delete_time_entry: {read_only: false, args: [id]}
+  search_time_entries: {read_only: true, args: [id, page, spent_since, spent_until, user_id, work_package_id]}
+  update_time_entry: {read_only: false, args: [data, id]}
+  create_work_package: {read_only: false, args: [data]}
+  create_work_package_comment: {read_only: false, args: [comment, internal, work_package_id]}
+  create_work_package_relation: {read_only: false, args: [description, from_work_package_id, lag, to_work_package_id, type]}
+  current_user: {read_only: true, args: []}
+  delete_work_package_relation: {read_only: false, args: [id]}
+  get_work_package_form: {read_only: true, args: [project_id, type_id, work_package_id]}
+  list_statuses: {read_only: true, args: []}
+  list_types: {read_only: true, args: []}
+  list_work_package_comments: {read_only: true, args: [page, work_package_id]}
+  list_work_package_relations: {read_only: true, args: [work_package_id]}
+  search_custom_fields: {read_only: true, args: [id, name, page]}
+  search_custom_field_items: {read_only: true, args: [custom_field_id, label]}
+  search_labels: {read_only: true, args: [name, page]}
+  search_portfolios: {read_only: true, args: [identifier, name, page, status_code]}
+  search_programs: {read_only: true, args: [identifier, name, page, status_code]}
+  search_projects: {read_only: true, args: [identifier, name, page, status_code]}
+  search_users: {read_only: true, args: [page, search_term]}
+  search_versions: {read_only: true, args: [name, page, sharing]}
+  search_work_packages: {read_only: true, args: [assigned_to_id, author_id, id, label_id, level_of_detail, page, project_id,
+                                                 status_id, subject, target_version_id, type_id, version]}
+  update_work_package: {read_only: false, args: [data, id]}
+  update_work_package_relation: {read_only: false, args: [description, id, lag, type]}

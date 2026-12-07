@@ -202,3 +202,20 @@ paths:
     delete:
       operationId: remove_watcher
       summary: Remove watcher
+  /api/v3/relations/{id}:
+    get:
+      operationId: get_relation
+      summary: Get Relation
+    delete:
+      operationId: delete_relation
+      summary: Delete Relation
+    patch:
+      operationId: update_relation
+      summary: Update Relation
+  /api/v3/time_entries:
+    get:
+      operationId: list_time_entries
+      summary: List time entries
+    post:
+      operationId: create_time_entry
+      summary: Create time entry

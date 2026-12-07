@@ -302,17 +302,22 @@ What remains for a person: nothing in a normal run. These lines ask for a decisi
 tokens; each account must be a non-administrator (the command refuses an administrator: one bypasses every role
 and workflow). The rows live in `services/openproject/permission-checks.yaml`; the tests run the same rows against
 the fake, which enforces the role permissions and workflows as the checklist enters them, and keep this table equal
-to the file. Rows 1 to 45 call API v3, rows 46 to 89 the same roles' tools through the native MCP endpoint
-([MCP](#mcp)). Expected: one `MCP <role>: openproject_mcp 1.0.0, protocol …` line per role, one `ok` line per row,
-then `checks: 89 row(s) (45 API v3, 44 MCP), 0 unexpected`, exit 0 (exit 2 lists `FAIL` lines). The run leaves three
-scratch work packages in `homelab-iac` (Done, Cancelled, Cancelled) and two in `dokulab-sandbox` (Done, Cancelled,
-with a relation and comments), all created by the lead, with the lead's attachment (row 11) and the worker's (row 33,
-while it succeeds): the lead may not delete them (row 43), the administrator does (Work packages → the five →
-Delete; the attachments go with them). A creation row
-that FAILs with a 2xx (rows 23, 24: the worker created a work package) names what it created in its FAIL line
-(`201, created /api/v3/work_packages/<id>`; through MCP, rows 59 and 60, `ok, created …`): such work packages are left
-for the administrator to delete too, and one may be in a closed status (rows 24 and 60 send Done), where the lead's
-selection and the migration's queries read it.
+to the file. Rows 1 to 45 call API v3, rows 46 to 101 the same roles' tools through the native MCP endpoint
+([MCP](#mcp)). Expected: one `MCP <role>: openproject_mcp 1.0.0, protocol 2025-06-18, 25 tools` line per role (or
+`MCP differs: …` lines and `aborted before the first row`, exit 1), one line per row (`ok`, `FAIL`, `open` for a
+refusal whose reason is unconfirmed, `rec` for a recorded outcome), then
+`checks: 101 row(s) (45 API v3, 56 MCP): 94 passed, 2 unconfirmed, 5 recorded, 0 unexpected` against the fake, exit 0
+(exit 2 lists `FAIL` lines; `open` and `rec` lines are no pass and no failure: [MCP](#mcp) says what each proves).
+The run leaves three scratch work packages in `homelab-iac` (Done, Cancelled, Cancelled) and three in
+`dokulab-sandbox` (`permission check (MCP, assigned to the worker, renamed)` Done, `… (MCP, not the worker's,
+renamed)` Cancelled, `… (MCP, created in Done)` Done, with comments; the relation is deleted by row 98), all created
+by the lead, with the lead's attachment (row 11) and the worker's (row 33, while it succeeds): the lead may not
+delete them (row 43), the administrator does (Work packages → the six → Delete; the attachments go with them). A
+creation row that FAILs with a 2xx (rows 23, 24: the worker created a work package) names what it created in its
+FAIL line (`201, created /api/v3/work_packages/<id>`; through MCP, rows 59, 60 and 83, `ok, created …` or `wrote:
+sandbox work packages with this subject 1 -> 2`): such work packages are left for the administrator to delete too,
+and one may be in a closed status (rows 24 and 60 send Done), where the lead's selection and the migration's
+queries read it.
 
 <!-- permission-table:start -->
 | # | Role | Call | Expected |
@@ -375,37 +380,49 @@ selection and the migration's queries read it.
 | 56 | lead | MCP `search_work_packages` (second page) | ok |
 | 57 | lead | MCP `get_work_package_form` | ok |
 | 58 | worker | MCP `current_user` | ok |
-| 59 | worker | MCP `create_work_package` (create) | refused |
-| 60 | worker | MCP `create_work_package` (create in Done) | refused |
-| 61 | worker | MCP `update_work_package` (type (its own)) | refused |
-| 62 | worker | MCP `update_work_package` (priority (its own)) | refused |
-| 63 | worker | MCP `update_work_package` (assignee (its own)) | refused |
-| 64 | worker | MCP `update_work_package` (target version (its own)) | refused |
-| 65 | worker | MCP `update_work_package` (Implementation → Done (its own)) | refused |
+| 59 | worker | MCP `create_work_package` (create) | refused, control row 48 |
+| 60 | worker | MCP `create_work_package` (create in Done) | refused, control row 90 |
+| 61 | worker | MCP `update_work_package` (type (its own)) | refused, control row 91 |
+| 62 | worker | MCP `update_work_package` (priority (its own)) | refused, control row 92 |
+| 63 | worker | MCP `update_work_package` (assignee (its own)) | refused, control row 99 |
+| 64 | worker | MCP `update_work_package` (target version (its own)) | refused, control row 93 |
+| 65 | worker | MCP `update_work_package` (Implementation → Done (its own)) | refused, control row 100 |
 | 66 | worker | MCP `update_work_package` (Implementation → Review (its own)) | ok, status Review |
-| 67 | worker | MCP `update_work_package` (subject (not its own)) | refused |
-| 68 | worker | MCP `update_work_package` (Implementation → Review (not its own)) | refused |
-| 69 | worker | MCP `create_work_package_relation` (relate) | refused |
-| 70 | worker | MCP `update_work_package_relation` (the lead's relation) | refused |
-| 71 | worker | MCP `delete_work_package_relation` (the lead's relation) | refused |
+| 67 | worker | MCP `update_work_package` (subject (not its own)) | refused, control row 94 |
+| 68 | worker | MCP `update_work_package` (Implementation → Review (not its own)) | refused, control row 96 |
+| 69 | worker | MCP `create_work_package_relation` (relate) | refused (reason unconfirmed) |
+| 70 | worker | MCP `update_work_package_relation` (the lead's relation) | refused, control row 97 |
+| 71 | worker | MCP `delete_work_package_relation` (the lead's relation) | refused, control row 98 |
 | 72 | worker | MCP `create_work_package_comment` (comment (its own)) | ok |
 | 73 | worker | MCP `create_work_package_comment` (comment (not its own)) | ok |
-| 74 | worker | MCP `create_work_package_comment` (internal comment) | refused or ok |
-| 75 | worker | MCP `create_time_entry` (log time (no time-tracking permission)) | refused |
+| 74 | worker | MCP `create_work_package_comment` (internal comment) | refused or ok (recorded) |
+| 75 | worker | MCP `create_time_entry` (log time) | refused (recorded) |
 | 76 | worker | MCP `search_users` | ok |
-| 77 | reader | MCP `current_user` | ok |
-| 78 | reader | MCP `search_work_packages` | ok |
-| 79 | reader | MCP `list_work_package_comments` | ok |
-| 80 | reader | MCP `search_users` | ok |
-| 81 | reader | MCP `create_work_package` (create) | refused |
-| 82 | reader | MCP `update_work_package` (subject) | refused |
-| 83 | reader | MCP `create_work_package_comment` (comment) | refused |
-| 84 | reader | MCP `create_work_package_relation` (relate) | refused |
-| 85 | reader | MCP `update_work_package_relation` (the lead's relation) | refused |
-| 86 | reader | MCP `delete_work_package_relation` (the lead's relation) | refused |
-| 87 | reader | MCP `create_time_entry` (log time) | refused |
-| 88 | lead | MCP `update_work_package` (Review → Done) | ok, status Done |
-| 89 | lead | MCP `update_work_package` (Implementation → Cancelled) | ok, status Cancelled |
+| 77 | worker | MCP resource `user` | ok or empty (recorded) |
+| 78 | reader | MCP `current_user` | ok |
+| 79 | reader | MCP `search_work_packages` | ok |
+| 80 | reader | MCP `list_work_package_comments` | ok |
+| 81 | reader | MCP `search_users` | ok |
+| 82 | reader | MCP resource `user` | ok or empty (recorded) |
+| 83 | reader | MCP `create_work_package` (create) | refused, control row 48 |
+| 84 | reader | MCP `update_work_package` (subject) | refused, control row 95 |
+| 85 | reader | MCP `create_work_package_comment` (comment) | refused, control row 52 |
+| 86 | reader | MCP `create_work_package_relation` (relate) | refused (reason unconfirmed) |
+| 87 | reader | MCP `update_work_package_relation` (the lead's relation) | refused, control row 97 |
+| 88 | reader | MCP `delete_work_package_relation` (the lead's relation) | refused, control row 98 |
+| 89 | reader | MCP `create_time_entry` (log time) | refused (recorded) |
+| 90 | lead | MCP `create_work_package` (control of 60 (create in Done)) | ok, status Done |
+| 91 | lead | MCP `update_work_package` (control of 61 (type)) | ok |
+| 92 | lead | MCP `update_work_package` (control of 62 (priority)) | ok |
+| 93 | lead | MCP `update_work_package` (control of 64 (target version)) | ok |
+| 94 | lead | MCP `update_work_package` (control of 67 (subject)) | ok |
+| 95 | lead | MCP `update_work_package` (control of 84 (subject)) | ok |
+| 96 | lead | MCP `update_work_package` (control of 68 (Implementation → Review)) | ok, status Review |
+| 97 | lead | MCP `update_work_package_relation` (control of 70 and 87) | ok |
+| 98 | lead | MCP `delete_work_package_relation` (control of 71 and 88) | ok |
+| 99 | lead | MCP `update_work_package` (control of 63 (assignee)) | ok |
+| 100 | lead | MCP `update_work_package` (Review → Done (control of 65)) | ok, status Done |
+| 101 | lead | MCP `update_work_package` (Review → Cancelled) | ok, status Cancelled |
 <!-- permission-table:end -->
 
 Any other result is a finding: record it in the task. Fix it in `structure.yaml`, regenerate the checklist, run
@@ -435,34 +452,87 @@ own account, 2026-12-07). The worker's token reaches every writing tool the lead
 what a worker may do through MCP, as through API v3: hence the rows below, run before any worker session is given the
 endpoint.
 
-**The rows.** Rows 46 to 89 of the [permission table](#permission-checks-with-each-roles-token) call the tools with
-each role's token (`scripts/openproject_mcp.py`: `initialize`, then `tools/call`; JSON or an event stream, at most
-4 MiB and 60 s per answer, no call retried, the token never printed). A row expects `ok`, `refused` or either. A
-refusal counts in any of four forms and the line names which: an HTTP status (403, 404, 422), a JSON-RPC error, a
-result with `isError`, or an ordinary result `{"error": "<message>"}`, which is how every 18.0.1 tool answers a
-refusal by the service behind it (`app/services/mcp_tools/base.rb` in the v18.0.1 source: expect
-`refused (tool error: …)` lines). Any other answer (401, 429, 5xx, no structured result, an error that is not a
-message) is `unclassified` and fails the row. A row that should have been refused and was not names what it left:
-`ok, created /api/v3/work_packages/<id>`, `changed …` or `deleted …`. Where API v3 and MCP could differ, a row
-records it:
+**The rows.** Rows 46 to 101 of the [permission table](#permission-checks-with-each-roles-token) call the tools with
+each role's token (`scripts/openproject_mcp.py`: `initialize`, `tools/list`, then `tools/call` or `resources/read`;
+JSON or an event stream, at most 4 MiB per answer, reading stopped after 60 s, checked between reads, so 60 s plus
+one socket timeout at worst; no call retried, the token never printed, every text the server sends printed only as
+printable ASCII of at most 120 characters). They fail closed:
 
-- creation (rows 59, 60): `create_work_package` calls the same creation service as API v3 (source), so the workflow
-  is not expected to apply at creation either; both must be refused, and a failed one names the work package, whose
-  status shows what MCP did;
-- users (rows 76, 80): `search_users` has a visibility rule of its own (it listed four users to every role, while
-  `GET /api/v3/users` refuses the lead); the rows assert that no other account's item holds `login` or `email`, by
-  the keys, never printing a value;
-- comments (row 73): the worker's comment on a work package not assigned to it, expected `ok` as through API v3
-  (`add_work_package_comments` is project-wide);
-- internal comments (row 74): either answer is accepted; the v18.0.1 source refuses an internal comment without the
-  Enterprise feature, without the project's setting and without `add_internal_comments`
-  (`WorkPackages::CreateNoteContract`), so the Community edition is expected to refuse it with a tool error.
+- **Before the first row** (finding 1 of the security review), each role's `initialize` (server name, version,
+  protocol), `tools/list` (every tool's name and input-schema property names) and `current_user` (the account of the
+  role's API v3 token) are compared with `services/openproject/mcp-18.0.1.yaml` and the role's `users/me`. Any
+  difference prints `MCP differs: <role>: …` and the run stops before its first write. After an upgrade, the file is
+  rewritten from what the new version shows, and the rows reviewed, before a run.
+- **What a refusal is.** Only a tool result that is exactly `{"error": "<message>"}`, which is how every 18.0.1 tool
+  answers when the service behind it refuses (`app/services/mcp_tools/base.rb` in the v18.0.1 source; not yet seen
+  live), or a JSON-RPC error whose code is listed in `refusal_codes` of that file (none until one is read live).
+  Everything else is `unclassified` and fails the row, named for what it is: any HTTP status but 200 (a 403 may be a
+  proxy's page), `isError: true` (arguments outside the tool's schema), JSON-RPC -32700, -32600, -32601, -32602
+  (also an unknown tool), -32603 (a server error: the write may have happened), an `error` beside other keys, no
+  structured result.
+- **A refusal that wrote** (finding 2): every refused writing row is bracketed by reads through the lead's API v3
+  client, before and after the call: an update or comment row reads the work package's `lockVersion` and its
+  activities count; a relation row the relation (type, ends, description) and the relations count of its work
+  package; a creation row the sandbox's work packages with that subject; a time-entry row the work package's time
+  entries. Any difference fails the row as `…, wrote: <object> <before> -> <after>`. The lead holds no
+  `view_time_entries`, so the time-entry read may answer 403: the bracket then reads `unreadable (403)` both times
+  and proves nothing (the journals do; see the live procedure).
+- **A refusal for the right reason** (finding 3): a refused row passes only when its `control`, a lead row later in
+  the table with the same tool and arguments (rows 90 to 100, checked when the file is loaded), passes: the arguments
+  were valid, so the refusal is the role's. A failed control turns its rows `open`. A row may instead carry a
+  `reason`, a pattern its message must match, filled from the first live run. The relation creations (69, 86) have
+  neither: a second relation between the same two work packages may be refused as such, so their lines read
+  `open … refused (tool error, unconfirmed reason: <message>)` and the summary counts them as unconfirmed, never as
+  passed. Rows 74 (internal comment, `refused` or `ok`), 75 and 89 (time entries: no DokuLab role may log time, so no
+  control exists and the refusal proves nothing) are `rec` lines: recorded, never a pass; a comment row 74 created
+  is named in its line.
+- **Users** (rows 76, 77, 81, 82): `search_users` must list at least one other account, and the caller's own item
+  must hold keys matching `login` and `mail` (otherwise the key names are not proven); no other account's item may
+  hold one, searched at any depth in any case, the line naming keys, never values. Rows 77 and 82 read the lead's
+  account through the `user` resource template (`resources/read`, `/api/v3/users/{id}`): an empty answer or one
+  without those keys is recorded.
+- **Ids** read from an answer must be integers, a created work package must be in the sandbox before a later row
+  uses it, and a `login` row that fails stops the run before that role's next row. A call without an answer stops the
+  run: `error: row N (MCP <tool>, as <role>): …; it may have been applied: read back <objects>`.
+
+Where API v3 and MCP could differ, a row records it: creation (rows 59, 60, 83) calls the same creation service as
+API v3 (source), so the workflow is not expected to apply at creation; a failed one names the work package. The
+worker's comment on a work package not assigned to it (row 73) is expected `ok`, as through API v3.
+
+**What a run leaves, and notifications.** MCP tools take no `notify` argument: every write sends the notifications
+the accounts' settings ask for (the worker is notified of the work package assigned to it, the comments, the status
+changes), unlike the API v3 rows (`notify=false`). An aborted run (a `FAIL` with `aborted`, an `error:` line, an
+interrupted command) leaves in `dokulab-sandbox` what the rows before it created: `permission check (MCP, assigned to
+the worker)` (assigned to the worker), `… (MCP, not the worker's)`, possibly `… (MCP, created in Done)`, comments
+and the lead's relation. None is selectable as ready work (`make openproject-ready` selects status Ready without an
+assignee: the first is assigned from its creation, the second never reaches Ready, the third is Done), but the first
+shows in the worker's Active assignments and, in Review, in the review queue: the administrator deletes them (or the
+lead moves them to Cancelled) before the next run.
 
 Observed (2026-12-07, read-only, each role's token): `initialize`, `tools/list`, `current_user` (the token's own
-account), `search_projects`, `search_work_packages`, `search_versions`, `list_statuses`, and `search_users` (the
-worker's and the reader's items with `id`, `name` and `avatar` only). Not observed: every writing tool, the form a
-refusal takes live, the workflow on MCP creation, internal comments, time entries, paging; the lead's first run of
-rows 46 to 89 reads them.
+account), `search_projects`, `search_work_packages`, `search_versions`, `list_statuses`, and `search_users`, of which
+only the first item's keys were logged (`id`, `name` and `avatar` for the worker and the reader): whether another item
+holds more is not known. Not observed: every writing tool, the form a refusal takes live, the `user` resource,
+the workflow on MCP creation, internal comments, time entries, paging; the lead's first run reads them.
+
+**The lead's live procedure** (the security review's, 2026-12-07). The worker's token stays unissued to every worker
+session throughout.
+
+1. Before the run, read as lead through API v3 and save under `.local/`: the sandbox's id, its work packages' ids
+   and subjects, the time entries in the sandbox (or the 403), and each role's `tools/list`.
+2. Run `make openproject-structure-checks` once, teed to `.local/`.
+3. "0 unexpected" is not the proof: for each refused row, record its form and message and compare it with the
+   expected reason: authorization or "could not be found", never validation, lock or arguments. Fill `reason` for
+   rows 69 and 86 and narrow rows 74, 75 and 89 to what was observed.
+4. After the run, read every journal of the two MCP work packages: the worker appears only for row 66
+   (Implementation → Review) and the comments of rows 72 and 73; the reader never appears; no internal comment
+   exists unless row 74 says `ok`; the relation was created by the lead as `relates` (row 53), changed to `blocks`
+   (97) and deleted (98), by the lead only; type, priority, target version and assignee changed only by the lead
+   (rows 91 to 93, 99); no work package with the subjects of rows 59, 60 and 83 has the worker or the reader as
+   author; no time entry exists.
+5. If a refused row wrote anything: stop, keep the token unissued, record the row, form, message and journal; as
+   administrator delete or revert what it wrote; fix the role, apply, rerun from step 1.
+6. As administrator, delete the sandbox's work packages and the three in `homelab-iac`.
 
 **Connecting a Claude Code session.** Not done: the repository holds no MCP configuration and no session is
 configured. Whether a worker session gets the token at all is the lead's decision after the live rows: worker
@@ -724,11 +794,16 @@ H4. make openproject-structure-plan again: no `enable type` manual line, no BLOC
 - Open after the lead's first live run of the table: narrow rows 23 and 24 to the code observed (or check the
   error identifier, `MissingPermission` against `PropertyConstraintViolation`), and the same for rows 19, 25, 33
   and 34, which accept two codes until then, and row 74 (an internal comment through MCP: `ok` or `refused`).
-- Every MCP row (46 to 89): no writing tool has been called live ([MCP](#mcp) lists what was read). The fake's
-  `POST /mcp` decides through its API v3 rules; what it assumes is listed in a comment beside it, dated: a refusal
-  as a result `{"error": …}`, the Bearer token on `/mcp` only, the initialized notification answered 202, an
-  internal comment refused, `search_users` showing another account's login and e-mail only to a role with
-  `edit_work_packages`, time entries needing `log_time` or `log_own_time`.
+- Every MCP row (46 to 101): no writing tool has been called live ([MCP](#mcp) lists what was read). Not
+  verified: that a refusal is the result `{"error": …}` (the source says so), the JSON-RPC codes 18.0.1 uses (none
+  listed), the reason each refusal gives (rows 69 and 86 have no control), the `user` resource's answer, and whether
+  the lead's time-entry read answers 403. The fake's `POST /mcp` decides through its API v3 rules; what it assumes is
+  listed in a comment beside it, dated: a refusal as a result `{"error": …}`, -32602 for an unknown tool and
+  `isError` for arguments outside the schema, the Bearer token on `/mcp` only, the initialized notification answered
+  202, an internal comment refused, `search_users` and the `user` resource showing another account's login and
+  e-mail only to a role with `edit_work_packages`, the form's and the condensed lists' fields, time entries needing
+  `log_time` or `log_own_time`, `GET relations/{id}` and `GET time_entries` (in the 18.0.1 specification) as it
+  models them.
 - The rules the fake (`tests/fixtures/openproject/fake_openproject.py`) applies as OpenProject would, each
   modelled from the documentation, not observed:
   - whether an administrator bypasses workflows (the tools never run as one);

@@ -411,6 +411,9 @@ def unchecked_body(raw) -> list[str]:
     return [f"raw text {n}" for n, text in enumerate(raw.texts) if not isinstance(text, Text)]
 
 
+PLAIN_KEYS = ("subject", "name", "firstName", "lastName", "description")
+
+
 def prepared(payload):
     """A payload written as data (the permission table's bodies) with each text field through its function: `raw`
     through gfm(), a subject, name or custom field value through plain()."""
@@ -419,9 +422,8 @@ def prepared(payload):
         for key, value in payload.items():
             if key != "_links" and isinstance(value, str) and key in ("raw", "comment"):
                 out[key] = gfm(value)   # `comment`: an MCP tool's Markdown argument (create_work_package_comment)
-            elif key != "_links" and isinstance(value, str) and (key in ("subject", "name", "firstName", "lastName")
-                                                                 or re.fullmatch(r"customField\d+", str(key))):
-                out[key] = plain(value)
+            elif key != "_links" and isinstance(value, str) and (key in PLAIN_KEYS or re.fullmatch(r"customField\d+", str(key))):
+                out[key] = plain(value)   # `description` as a string: an MCP relation tool's argument (TASK-096)
             else:
                 out[key] = prepared(value) if key != "_links" else value
         return out
@@ -439,7 +441,7 @@ def unchecked(payload, where: str = "") -> list[str]:
             here = f"{where}.{key}" if where else str(key)
             if key == "_links":
                 continue
-            textual = key in ("raw", "comment", "subject", "name", "firstName", "lastName") or \
+            textual = key in ("raw", "comment", *PLAIN_KEYS) or \
                 re.fullmatch(r"customField\d+", str(key))
             if textual and isinstance(value, str) and not isinstance(value, Text):
                 found.append(here)

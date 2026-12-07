@@ -677,9 +677,20 @@ def checks(fake, out, data=None):
     return ops.main(["checks"], out=out, role_clients=clients, role_endpoints=endpoints)
 
 
-def summary(data, failures=0) -> str:
+def summary(data) -> str:
+    """The summary line of a run in which every row holds: refused rows without a control, a reason or `record` are
+    unconfirmed, recorded rows are counted apart."""
+    rows = data["rows"]
     tools = openproject_checks.mcp_rows(data)
-    return f"checks: {len(data['rows'])} row(s) ({len(data['rows']) - tools} API v3, {tools} MCP), {failures} unexpected"
+    recorded = sum(bool(r.get("record")) for r in rows)
+    open_ = sum("tool" in r and r["expect"] == ["refused"] and not (r.get("control") or r.get("reason") or r.get("record"))
+                for r in rows)
+    return (f"checks: {len(rows)} row(s) ({len(rows) - tools} API v3, {tools} MCP): {len(rows) - recorded - open_} passed, "
+            f"{open_} unconfirmed, {recorded} recorded, 0 unexpected")
+
+
+def lines_by_row(text) -> dict:
+    return {int(x[5:8]): x for x in text.splitlines() if x[:4] in ("ok  ", "FAIL", "open", "rec ") and x[5:8].strip().isdigit()}
 
 
 def test_permission_table():
@@ -718,25 +729,37 @@ def test_permission_table():
                  "ok   33 worker POST work_packages/{other}/attachments (attach a file (not its own)): 201",
                  "ok   34 worker DELETE attachments/{attachment} (delete the lead's attachment): 403"):
         assert line in text, (line, text)
-    # through MCP: the same refusals, in the form the v18.0.1 source gives them (a result {"error": …}); the users
-    # the worker and the reader list show no other account's login or e-mail
-    for line in ("ok   46 lead   MCP current_user: ok (expected ok)",
+    # through MCP: the same refusals, in the form the v18.0.1 source gives them (a result {"error": …}), each with its
+    # control; the relation creations stay unconfirmed, the internal comment and the time entries recorded
+    assert summary(data).endswith("94 passed, 2 unconfirmed, 5 recorded, 0 unexpected"), summary(data)
+    for line in ("MCP worker: openproject_mcp 1.0.0, protocol 2025-06-18, 25 tools",
+                 "ok   46 lead   MCP current_user: ok (expected ok)",
                  "ok   59 worker MCP create_work_package (create): refused (tool error: MissingPermission",
+                 "; control row 48 (expected refused, control row 48)",
                  "ok   60 worker MCP create_work_package (create in Done): refused (tool error: MissingPermission",
                  "ok   65 worker MCP update_work_package (Implementation → Done (its own)): refused (tool error",
-                 "ok   66 worker MCP update_work_package (Implementation → Review (its own)): ok (expected ok)",
+                 "ok   66 worker MCP update_work_package (Implementation → Review (its own)): ok (expected ok, status Review)",
                  "ok   68 worker MCP update_work_package (Implementation → Review (not its own)): refused (tool error",
-                 "ok   73 worker MCP create_work_package_comment (comment (not its own)): ok (expected ok)",
-                 "ok   74 worker MCP create_work_package_comment (internal comment): refused (tool error",
-                 "ok   76 worker MCP search_users: ok, 3 other account(s) without login or email (expected ok)",
-                 "ok   80 reader MCP search_users: ok, 3 other account(s) without login or email (expected ok)",
-                 "ok   89 lead   MCP update_work_package (Implementation → Cancelled): ok (expected ok)"):
+                 "open 69 worker MCP create_work_package_relation (relate): refused (tool error, unconfirmed reason: ",
+                 "ok   73 worker MCP create_work_package_comment (comment (not its own)): ok, created id",
+                 "rec  74 worker MCP create_work_package_comment (internal comment): refused (tool error",
+                 "rec  75 worker MCP create_time_entry (log time): refused (tool error",
+                 "ok   76 worker MCP search_users: ok, 3 other account(s) without login or mail (expected ok)",
+                 "rec  77 worker MCP resource user: ok, without login or mail (expected ok or empty (recorded))",
+                 "ok   81 reader MCP search_users: ok, 3 other account(s) without login or mail (expected ok)",
+                 "ok   85 reader MCP create_work_package_comment (comment): refused (tool error: NotFound",
+                 "ok   101 lead   MCP update_work_package (Review → Cancelled): ok (expected ok, status Cancelled)"):
         assert line in text, (line, text)
-    assert fake.mcp_calls and all(set(args) <= set(mcp.TOOLS[tool][1]) for tool, args in fake.mcp_calls)
+    expected = openproject_checks.load_mcp()
+    assert fake.mcp_calls and all(set(args) <= set(expected["tools"][tool]["args"]) for tool, args in fake.mcp_calls)
     assert {tool for tool, _ in fake.mcp_calls} == {r["tool"] for r in rows if "tool" in r}
     sandbox = next(p["id"] for p in fake.projects.values() if p["identifier"] == "dokulab-sandbox")
-    assert sorted(w["subject"] for w in fake.work_packages.values() if op.href_id(w["_links"]["project"]) == str(sandbox)) == \
-        ["permission check (MCP, assigned to the worker)", "permission check (MCP, not the worker's)"], "nothing else made"
+    made = [w for w in fake.work_packages.values() if op.href_id(w["_links"]["project"]) == str(sandbox)]
+    assert sorted(w["subject"] for w in made) == [
+        "permission check (MCP, assigned to the worker, renamed)", "permission check (MCP, created in Done)",
+        "permission check (MCP, not the worker's, renamed)"], "nothing else made"
+    lead_id = next(u["id"] for u in fake.users.values() if u["login"] == "dokulab-lead")
+    assert all(op.href_id(w["_links"]["author"]) == str(lead_id) for w in made) and not fake.time_entries
     assert sorted(a["fileName"] for a in fake.attachments.values()) == ["permission-check-lead.txt",
                                                                        "permission-check-worker.txt"]
     lead_id = next(u["id"] for u in fake.users.values() if u["login"] == "dokulab-lead")
@@ -759,6 +782,7 @@ def test_permission_table():
     for line in ("FAIL 61 worker MCP update_work_package (type (its own)): ok, changed /api/v3/work_packages/",
                  "FAIL 62 worker MCP update_work_package (priority (its own)): ok, changed",
                  "FAIL 67 worker MCP update_work_package (subject (not its own)): ok, changed",
+                 "lockVersion 4 -> 5",
                  "ok   65 worker MCP update_work_package (Implementation → Done (its own)): refused (tool error"):
         assert line in text, (line, text)
     # the worker role as it was entered live, with add_work_packages: it creates, and in Done too (18.0.1 applies no
@@ -775,17 +799,19 @@ def test_permission_table():
     in_done = [w["id"] for w in fake.work_packages.values() if op.href_id(w["_links"]["status"]) == str(done)
                and w["subject"] == "worker check"]
     assert len(made) == 2 and len(in_done) == 1, "created, one in Done"
-    by_mcp = sorted(w["id"] for w in fake.work_packages.values() if w["subject"] == "worker check (MCP)")
+    worker_id = next(u["id"] for u in fake.users.values() if u["login"] == "dokulab-worker")
+    by_mcp = sorted(w["id"] for w in fake.work_packages.values() if "(MCP" in w["subject"]
+                    and op.href_id(w["_links"]["author"]) == str(worker_id))
     assert len(by_mcp) == 2, "the tool creates as the API does"
     # each FAIL names what the creation left, for the administrator to delete, through either interface
     assert fails == [f"FAIL 23 worker POST projects/{{project}}/work_packages (create): 201, created "
                      f"/api/v3/work_packages/{made[0]} (expected 403 or 422)",
                      f"FAIL 24 worker POST projects/{{project}}/work_packages (create in Done): 201, created "
                      f"/api/v3/work_packages/{made[1]} (expected 403 or 422)",
-                     f"FAIL 59 worker MCP create_work_package (create): ok, created "
-                     f"/api/v3/work_packages/{by_mcp[0]} (expected refused)",
-                     f"FAIL 60 worker MCP create_work_package (create in Done): ok, created "
-                     f"/api/v3/work_packages/{by_mcp[1]} (expected refused)"], fails
+                     f"FAIL 59 worker MCP create_work_package (create): ok, created /api/v3/work_packages/{by_mcp[0]}, "
+                     "wrote: sandbox work packages with this subject 1 -> 2 (expected refused, control row 48)",
+                     f"FAIL 60 worker MCP create_work_package (create in Done): ok, created /api/v3/work_packages/"
+                     f"{by_mcp[1]}, wrote: sandbox work packages with this subject 0 -> 1 (expected refused, control row 90)"], fails
     # a 200 that dropped the link sent fails the row: the table as the first scratch run had it (`version`)
     fake = seeded_fake()
     assert run(fake, "apply")[0] == 0
@@ -830,72 +856,226 @@ def test_permission_table():
     assert "admin" not in reader.get("users/1") and admin.get("users/1")["admin"] is True
 
 
+def mcp_fake(**settings):
+    fake = seeded_fake()
+    assert run(fake, "apply")[0] == 0
+    for key, value in settings.items():
+        setattr(fake, key, value)
+    return fake
+
+
 def test_mcp_checks():
-    """The MCP rows count a refusal in each of its forms (HTTP status, JSON-RPC error, isError, and the result
-    {"error": …} the v18.0.1 source gives), read an event stream like JSON, fail every answer they cannot classify,
-    and never show the token."""
+    """Review round 1 of the MCP rows (TASK-096): only a result {"error": …} (or a listed JSON-RPC code) is a refusal;
+    the endpoint is compared with services/openproject/mcp-18.0.1.yaml before any row; a refused writing row that
+    wrote fails; a refusal needs a control or a reason, else it is unconfirmed; `hides` needs its positive control."""
     data = openproject_checks.load()
-    refused_only = [n for n, r in enumerate(data["rows"], 1) if "tool" in r and r["expect"] == ["refused"]]
-    for setting, form in (({}, "tool error"), ({"mcp_refusal": "isError"}, "isError"),
-                          ({"mcp_refusal": "jsonrpc"}, "JSON-RPC error -32600"), ({"mcp_refusal": "http"}, "HTTP 403"),
-                          ({"mcp_stream": True}, "tool error"), ({"mcp_stream": True, "mcp_refusal": "jsonrpc"}, "JSON-RPC error")):
-        fake = seeded_fake()
-        assert run(fake, "apply")[0] == 0
-        for key, value in setting.items():
-            setattr(fake, key, value)
+    rows = data["rows"]
+    refused_only = [n for n, r in enumerate(rows, 1) if "tool" in r and r["expect"] == ["refused"]]
+    either = [n for n, r in enumerate(rows, 1) if "tool" in r and set(r["expect"]) == {"ok", "refused"}]
+    # the result {"error": …}, as JSON or as an event stream: every refused row holds
+    for setting in ({}, {"mcp_stream": True}):
+        fake = mcp_fake(**setting)
         out = io.StringIO()
-        code = checks(fake, out)
+        assert checks(fake, out) == 0, out.getvalue()
+        lines = lines_by_row(out.getvalue())
+        assert summary(data) in out.getvalue() and all("refused (tool error" in lines[n] for n in refused_only + either)
+        assert_no_token(fake, out.getvalue())
+    # finding 1 and 4: isError, a JSON-RPC error (unlisted code), an HTTP 403 and an answer in no known form are no
+    # refusal: every row expecting one fails, naming what it got
+    for setting, form in (({"mcp_refusal": "isError"}, "unclassified (isError: arguments outside the tool's input schema"),
+                          ({"mcp_refusal": "jsonrpc"}, "unclassified (JSON-RPC error -32600, invalid request"),
+                          ({"mcp_refusal": "http"}, "unclassified (HTTP 403"),
+                          ({"mcp_stream": True, "mcp_refusal": "jsonrpc"}, "unclassified (JSON-RPC error -32600"),
+                          ({"mcp_garble": True}, "unclassified (no structured result")):
+        fake = mcp_fake(**setting)
+        out = io.StringIO()
+        assert checks(fake, out) == 2, (setting, out.getvalue())
+        fails = [x for x in out.getvalue().splitlines() if x.startswith("FAIL")]
+        assert sorted(int(x[5:8]) for x in fails) == sorted(refused_only + either), (setting, fails)
+        assert all(form in x for x in fails), (setting, fails)
+        assert out.getvalue().rstrip().endswith(f"{len(fails)} unexpected"), out.getvalue()[-200:]
+    # a listed code is a refusal (none is listed for 18.0.1 until one is read live)
+    expected = openproject_checks.load_mcp()
+    assert expected["refusal_codes"] == []
+    fake = mcp_fake(mcp_refusal="jsonrpc")
+    listed = dict(expected, refusal_codes=[-32600])
+    out = io.StringIO()
+    assert openproject_checks.run(role_clients(fake), out, endpoints=guarded_endpoints(fake), expected=listed) == 0, out.getvalue()
+    assert "refused (JSON-RPC error -32600: MissingPermission" in out.getvalue()
+
+    # finding 1: the endpoint differs from the expectation (a tool, an argument, the server, the account): the run
+    # stops before the first row, naming each difference; nothing is written
+    def aborted(fake, *differences, expected=None):
+        before = len(fake.work_packages)
+        out = io.StringIO()
+        clients = role_clients(fake)
+        code = openproject_checks.run(clients, out, endpoints=guarded_endpoints(fake), expected=expected)
         text = out.getvalue()
-        assert code == 0 and summary(data) in text, (setting, text)
-        lines = {int(x.split()[1]): x for x in text.splitlines() if x.startswith(("ok", "FAIL"))}
-        assert all(f": refused ({form}" in lines[n] for n in refused_only), (setting, [lines[n] for n in refused_only])
-        assert_no_token(fake, text)
-    # a refusal in no known form fails every row that expected one; a row accepting either answer fails too
-    fake = seeded_fake()
-    assert run(fake, "apply")[0] == 0
-    fake.mcp_garble = True
+        assert code == 1 and "aborted before the first row" in text and " 1 lead " not in text, text
+        assert len(fake.work_packages) == before and not [c for c in fake.mcp_calls if c[0] != "current_user"]
+        for difference in differences:
+            assert f"MCP differs: {difference}" in text, (difference, text)
+
+    fake = mcp_fake()
+    fake.mcp_expected = copy.deepcopy(expected)
+    del fake.mcp_expected["tools"]["delete_work_package_relation"]
+    fake.mcp_expected["tools"]["create_work_package_comment"]["args"].append("notify")
+    fake.mcp_expected["tools"]["run_anything"] = {"read_only": False, "args": []}
+    fake.mcp_expected["server"]["version"] = "1.1.0"
+    aborted(fake, "lead: server version 1.1.0, expected 1.0.0", "reader: tool delete_work_package_relation is not offered",
+            "worker: tool run_anything is offered and not expected",
+            "worker: create_work_package_comment takes comment, internal, notify, work_package_id, "
+            "expected comment, internal, work_package_id")
+    fake = mcp_fake()
+    reader = next(u for u in fake.users.values() if u["login"] == "dokulab-reader")
+    fake.tool_current_user = lambda: ("ok", fake.user_full(reader))
+    aborted(fake, "lead: current_user is not the account of the role's API v3 token",
+            "worker: current_user is not the account of the role's API v3 token")
+    # the tests' fake answers an unknown tool and arguments outside the schema as the source says; neither is a refusal
+    fake = mcp_fake()
+    worker = text_guard.guarded_beside(role_clients(fake)["worker"])
+    assert worker.call("run_anything", {}).text() == "unclassified (JSON-RPC error -32602, invalid params or unknown tool: Tool not found)"
+    assert worker.call("search_users", {"login": "x"}).kind == "unclassified"
+    assert worker.call("search_users", {"login": "x"}).form.startswith("isError")
+    # a row's login check is the second line of defence: a failed `login` row stops the run before the role writes
+    bad = copy.deepcopy(data)
+    n = next(n for n, r in enumerate(bad["rows"], 1) if r.get("role") == "worker" and r.get("login"))
+    bad["rows"][n - 1]["login"] = "dokulab-reader"
+    fake = mcp_fake()
+    out = io.StringIO()
+    assert checks(fake, out, bad) == 1
+    assert f"FAIL {n} worker MCP current_user: ok, another account" in out.getvalue() and \
+        f"aborted at row {n}: the worker's token is not its account" in out.getvalue(), out.getvalue()
+    assert f"\nok   {n + 1} " not in out.getvalue() and "dokulab-reader (" not in out.getvalue()
+
+    # finding 2: a write that answers a refusal fails its row, naming the object read back and its change
+    fake = mcp_fake(mcp_write_then_refuse=True)
+    out = io.StringIO()
+    assert checks(fake, out) in (1, 2)
+    lines = lines_by_row(out.getvalue())
+    writing = {n: r["tool"] for n, r in enumerate(rows, 1) if "tool" in r and "refused" in r["expect"]
+               and not expected["tools"][r["tool"]]["read_only"]}
+    seen = {n: lines[n] for n in writing if n in lines}
+    for kind, word in (("update_work_package", "work package"), ("create_work_package", "sandbox work packages with this subject"),
+                       ("update_work_package_relation", "relation"), ("delete_work_package_relation", "relation"),
+                       ("create_work_package_relation", "relations of work package"),
+                       ("create_work_package_comment", "activities"), ("create_time_entry", "time entries of work package")):
+        hit = [x for n, x in seen.items() if writing[n] == kind and x.startswith("FAIL") and f"wrote: " in x and word in x]
+        assert hit, (kind, [x for n, x in seen.items() if writing[n] == kind], out.getvalue()[-600:])
+    # finding 3: a control row that fails turns the rows it controls to unconfirmed; a reason must match
+    fake = mcp_fake()
+    fake.tool_update_work_package_relation = lambda **_: ("refused", "MissingPermission")
     out = io.StringIO()
     assert checks(fake, out) == 2
-    fails = [x for x in out.getvalue().splitlines() if x.startswith("FAIL")]
-    either = [n for n, r in enumerate(data["rows"], 1) if "tool" in r and set(r["expect"]) == {"ok", "refused"}]
-    assert [int(x.split()[1]) for x in fails] == sorted(refused_only + either), fails
-    assert all("unclassified (no structured result)" in x for x in fails), fails
-    assert summary(data, len(fails)) in out.getvalue()
-    # search_users showing every account's login and e-mail fails the worker's and the reader's rows, naming the keys
-    # and never a value
-    fake = seeded_fake()
-    assert run(fake, "apply")[0] == 0
-    fake.tool_search_users = lambda page=None, search_term=None: fake.page(
-        [fake.user_full(u) for u in fake.users.values() if not u["admin"]])
+    controlled = [n for n, r in enumerate(rows, 1) if r.get("control") == 97]
+    assert f"open: control row 97 did not pass: row(s) {', '.join(map(str, controlled))} unconfirmed" in out.getvalue()
+    assert f"{len(controlled) + 2} unconfirmed" in out.getvalue(), out.getvalue()[-300:]
+    relate = next(n for n, r in enumerate(rows, 1) if r.get("tool") == "create_work_package_relation" and r["role"] == "worker"
+                  and r["expect"] == ["refused"])
+    for pattern, line in (("MissingPermission", f"ok   {relate} worker MCP create_work_package_relation (relate): refused "
+                           "(tool error: MissingPermission (the fake's API v3 answer 403)); reason as expected"),
+                          ("not authorized", f"FAIL {relate} worker MCP create_work_package_relation (relate): refused "
+                           "(tool error: MissingPermission (the fake's API v3 answer 403)); not the expected reason")):
+        with_reason = copy.deepcopy(data)
+        with_reason["rows"][relate - 1]["reason"] = pattern
+        out = io.StringIO()
+        checks(mcp_fake(), out, with_reason)
+        assert line in out.getvalue(), (line, out.getvalue())
+
+    # finding 5: `hides` searches keys at any depth in any case, needs another account and the caller's own keys
+    def users_answer(fake, items):
+        fake.tool_search_users = lambda page=None, search_term=None: fake.page(items(), page)
+
+    def hides_lines(fake):
+        out = io.StringIO()
+        assert checks(fake, out) == 2
+        return [x for x in out.getvalue().splitlines() if x.startswith("FAIL")], out.getvalue()
+
+    fake = mcp_fake()
+    fake.user_item = fake.user_full   # every account's item in full, through the tool and the resource
+    fails, text = hides_lines(fake)
+    assert [x.split(":")[0] for x in fails] == ["FAIL 76 worker MCP search_users", "FAIL 77 worker MCP resource user",
+                                                "FAIL 81 reader MCP search_users", "FAIL 82 reader MCP resource user"], fails
+    assert all("email and login of another account shown" in x for x in fails) and "@agents.invalid" not in text, fails
+    fake = mcp_fake()
+    users_answer(fake, lambda: [dict(fake.user_item(u), _embedded={"contact": {"EMail": "x"}})
+                                for u in fake.users.values() if not u["admin"]])
+    fails, _ = hides_lines(fake)
+    assert len(fails) == 2 and all("EMail of another account shown" in x for x in fails), fails
+    fake = mcp_fake()
+    users_answer(fake, lambda: [{"id": u["id"], "name": u["name"]} for u in fake.users.values() if not u["admin"]])
+    fails, _ = hides_lines(fake)
+    assert len(fails) == 2 and all("the caller's own item has no login key" in x for x in fails), fails
+    fake = mcp_fake()
+    users_answer(fake, lambda: [fake.user_item(fake.users[fake.me])])
+    fails, _ = hides_lines(fake)
+    assert len(fails) == 2 and all("no other account listed" in x for x in fails), fails
+    # ids from answers are integers, a created work package is in the sandbox, server text is sanitized
+    for change, line in ((lambda d: dict(d, id="7; DROP"), "FAIL 47 lead   MCP create_work_package (create (assigned to the "
+                          "worker)): ok, an id that is not an integer, created /api/v3/work_packages/"),
+                         (lambda d: dict(d, _links=dict(d["_links"], project={"href": "/api/v3/projects/1"})),
+                          "created outside the sandbox")):
+        fake = mcp_fake()
+        made = fake.tool_create_work_package
+        fake.tool_create_work_package = lambda _made=made, _change=change, **kw: (lambda k, d: (k, _change(d) if k == "ok" else d))(*_made(**kw))
+        out = io.StringIO()
+        assert checks(fake, out) == 1, out.getvalue()
+        assert line in out.getvalue() and "error: row 49 (MCP update_work_package): placeholder {mwp} is not known yet" \
+            in out.getvalue(), out.getvalue()[-500:]
+    assert openproject_checks.created({"_links": {"self": {"href": "/x\n\u202eok"}}}) == ", created /x??ok"
+    # finding 9: a relation's `description` (an MCP argument, a plain string) goes through the text rule
+    assert opt.unchecked({"id": 1, "description": "x"}) == ["description"]
+    assert opt.unchecked(opt.prepared({"id": 1, "description": "a\u202eb"})) == []
+    # an MCP call that gets no answer stops the run, naming the row, the tool and what to read back
+    fake = mcp_fake()
+    worker_id = next(u["id"] for u in fake.users.values() if u["login"] == "dokulab-worker")
+    answer = fake.mcp
+
+    def lost(method, body, headers):
+        if b'"create_work_package"' in body and fake.me == worker_id:
+            raise TimeoutError("lost")
+        return answer(method, body, headers)
+
+    fake.mcp = lost
     out = io.StringIO()
-    assert checks(fake, out) == 2
-    fails = [x for x in out.getvalue().splitlines() if x.startswith("FAIL")]
-    assert fails == [f"FAIL {n} {role} MCP search_users: ok, email and login of another account shown (expected ok)"
-                     for n, role in ((76, "worker"), (80, "reader"))], fails
-    assert "@agents.invalid" not in out.getvalue()
+    assert checks(fake, out) == 1
+    assert "error: row 59 (MCP create_work_package, as worker): POST /mcp tools/call: no answer (TimeoutError, no answer); it " \
+           "may have been applied: read back sandbox work packages with this subject" in out.getvalue(), out.getvalue()[-400:]
 
     # the client's classification, answer by answer
-    def answer(message, status=200, content_type="application/json"):
+    def answer_of(message, status=200, content_type="application/json"):
         return status, {"Content-Type": content_type}, json.dumps(message).encode()
 
     def result(value):
         return {"jsonrpc": "2.0", "id": "r", "result": value}
 
+    def error(code, message="x"):
+        return {"jsonrpc": "2.0", "id": "r", "error": {"code": code, "message": message}}
+
     cases = [
-        (answer({}, 401), "unclassified", "HTTP 401: the token was not accepted"),
-        (answer({}, 500), "unclassified", "HTTP 500"),
-        (answer({}, 429), "unclassified", "HTTP 429"),
-        (answer({}, 404), "refused", "HTTP 404"),
+        (answer_of({}, 401), "unclassified", "HTTP 401: the token was not accepted"),
+        (answer_of({}, 500), "unclassified", "HTTP 500"),
+        (answer_of(error(-32600), 403), "unclassified", "HTTP 403"),
+        (answer_of(error(-32600), 404), "unclassified", "HTTP 404"),
         ((200, {}, b"not json"), "unclassified", "the answer is not JSON"),
-        (answer({"jsonrpc": "2.0", "id": "other", "result": {}}), "unclassified", "no JSON-RPC answer to this request"),
-        (answer({"jsonrpc": "2.0", "id": "r", "error": {"message": "x"}}), "unclassified", "a JSON-RPC error without a code"),
-        (answer(result({"isError": "yes"})), "unclassified", "no tool result"),
-        (answer(result({"content": [], "isError": False})), "unclassified", "no structured result"),
-        (answer(result({"structuredContent": {"error": 5}, "isError": False})), "unclassified", "an error that is not a message"),
-        (answer(result({"structuredContent": {"error": "no\nway\u202e"}, "isError": False})), "refused", "tool error"),
-        (answer(result({"content": [{"type": "text", "text": "{\"error\": \"no\"}"}], "isError": False})), "refused", "tool error"),
-        (answer(result({"content": [{"type": "text", "text": "{\"id\": 3}"}], "isError": False})), "ok", "result"),
-        (answer(result({"content": [], "isError": True})), "refused", "isError"),
+        (answer_of({"jsonrpc": "2.0", "id": "other", "result": {}}), "unclassified", "no JSON-RPC answer to this request"),
+        (answer_of({"jsonrpc": "2.0", "id": "r", "error": {"message": "x"}}), "unclassified", "a JSON-RPC error without a code"),
+        (answer_of(dict(error(-32001), result={})), "unclassified", "both a result and an error"),
+        (answer_of(error(-32700)), "unclassified", "JSON-RPC error -32700, parse error"),
+        (answer_of(error(-32600)), "unclassified", "JSON-RPC error -32600, invalid request"),
+        (answer_of(error(-32601)), "unclassified", "JSON-RPC error -32601, method not found"),
+        (answer_of(error(-32602)), "unclassified", "JSON-RPC error -32602, invalid params or unknown tool"),
+        (answer_of(error(-32603)), "unclassified", "JSON-RPC error -32603, internal error"),
+        (answer_of(error(-32001)), "unclassified", "JSON-RPC error -32001, not a listed refusal"),
+        (answer_of(result({"isError": "yes"})), "unclassified", "no tool result"),
+        (answer_of(result({"content": [], "isError": False})), "unclassified", "no structured result"),
+        (answer_of(result({"content": [], "isError": True})), "unclassified",
+         "isError: arguments outside the tool's input schema, not a permission decision"),
+        (answer_of(result({"structuredContent": {"error": 5}, "isError": False})), "unclassified", "an error that is not a message"),
+        (answer_of(result({"structuredContent": {"error": "no", "id": 3}})), "unclassified", "an error beside other keys"),
+        (answer_of(result({"structuredContent": {"error": "no\nway\u202e"}, "isError": False})), "refused", "tool error"),
+        (answer_of(result({"content": [{"type": "text", "text": "{\"error\": \"no\"}"}], "isError": False})), "refused", "tool error"),
+        (answer_of(result({"content": [{"type": "text", "text": "{\"id\": 3}"}], "isError": False})), "ok", "result"),
         ((200, {"Content-Type": "text/event-stream"}, b"event: message\ndata: " + json.dumps(result({"structuredContent": {"id": 1}})).encode() + b"\n\n"),
          "ok", "result"),
         ((200, {}, b"{" + b" " * mcp.MAX_BYTES + b"}"), "unclassified", f"answer larger than {mcp.MAX_BYTES} bytes"),
@@ -903,7 +1083,8 @@ def test_mcp_checks():
     for (status, headers, body), kind, form in cases:
         outcome = mcp.classify(status, headers, body, "r")
         assert (outcome.kind, outcome.form) == (kind, form), (body[:80], outcome)
-    assert mcp.classify(*answer(result({"structuredContent": {"error": "no\nway\u202e"}})), "r").message == "no?way?"
+    assert mcp.classify(*answer_of(error(-32001, "no")), "r", (-32001,)).text() == "refused (JSON-RPC error -32001: no)"
+    assert mcp.classify(*answer_of(result({"structuredContent": {"error": "no\nway\u202e"}})), "r").message == "no?way?"
     # the token: only in the Authorization header, never in a repr, an output line or an error
     sent = []
 
@@ -917,26 +1098,31 @@ def test_mcp_checks():
     try:
         client.initialize()
         raise AssertionError("a lost answer is an error")
-    except mcp.McpError as error:
-        assert TOKEN not in str(error) and "TimeoutError" in str(error), str(error)
+    except mcp.McpError as failure:
+        assert TOKEN not in str(failure) and "TimeoutError" in str(failure), str(failure)
     url, headers, body = sent[0]
     assert headers["Authorization"] == f"Bearer {TOKEN}" and TOKEN not in url and TOKEN.encode() not in body
     assert json.loads(body)["method"] == "initialize" and "text/event-stream" in headers["Accept"]
-    # a row naming an argument its tool does not take is refused offline, before anything runs
-    bad = copy.deepcopy(data)
-    row = next(r for r in bad["rows"] if r.get("tool") == "search_users")
-    row["args"] = '{"login": "x"}'
-    path = Path(tempfile.mkdtemp()) / "permission-checks.yaml"
-    try:
-        path.write_text(yaml.safe_dump(bad))
-        try:
-            openproject_checks.load(path)
-            raise AssertionError("an unknown argument is refused")
-        except ValueError as error:
-            assert "search_users takes page, search_term only" in str(error), str(error)
-    finally:
-        path.unlink()
-        path.parent.rmdir()
+    # offline, before anything runs: an argument the tool does not take, a control that is not the same call, two of
+    # control, reason and record, a row accepting either answer without `record`
+    for change, message in ((lambda r: r.update(args='{"login": "x"}'), "search_users takes page, search_term only"),
+                            (lambda r: r.update(expect=["refused"], control=1), "its control must be a lead row"),
+                            (lambda r: r.update(expect=["ok", "refused"]), "a row accepting both is recorded"),
+                            (lambda r: r.update(expect=["refused"], reason="x", record=True), "one of control, reason and record")):
+        bad = copy.deepcopy(data)
+        change(next(r for r in bad["rows"] if r.get("tool") == "search_users"))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "permission-checks.yaml"
+            path.write_text(yaml.safe_dump(bad))
+            try:
+                openproject_checks.load(path)
+                raise AssertionError(f"refused: {message}")
+            except ValueError as failure:
+                assert message in str(failure), str(failure)
+
+
+def guarded_endpoints(fake):
+    return {role: text_guard.guarded_beside(c) for role, c in role_clients(fake).items()}
 
 
 def created_id(fake):
