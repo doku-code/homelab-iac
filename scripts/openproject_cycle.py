@@ -60,11 +60,14 @@ something not read, 2 configuration error, 3 OpenProject unreachable (nothing wr
 """
 from __future__ import annotations
 
+import contextlib
 import datetime
+import fcntl
 import json
 import os
 import re
 import tempfile
+import time
 from pathlib import Path
 
 import openproject_api as op
@@ -80,9 +83,12 @@ COMMENT_WIDTH = 300        # a comment in the inbox; the whole one is in OpenPro
 DETAIL_PROPERTIES = ("Status", "Priority", "Assignee")
 MAX_IDS = 100
 # OpenProject's journal aggregation window is five minutes by default (its documentation; this instance's setting is
-# not read): an activity changed within MARGIN may still grow, and its notification may not exist yet.
+# read once by the lead in Administration and must be at most MARGIN): an activity changed within MARGIN may still
+# grow, and its notification may not exist yet.
 MARGIN = datetime.timedelta(minutes=10)
 STATE_DIR = rd.LOCAL / "openproject"
+LOCK_NAME = "assign.lock"   # assign and release, one at a time on this workstation (the tests shorten LOCK_WAIT)
+LOCK_WAIT = 30.0
 STATE_FORMAT = "homelab-iac-openproject-cycle/2"
 TERMS = ("queries", "assignment pages", "notifications", "activities", "memberships")
 SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
@@ -138,18 +144,37 @@ def _author(act: dict) -> int | None:
     return _num((act.get("_links") or {}).get("user"))
 
 
+def _line(act: dict) -> dict | None:
+    match = LINE.fullmatch(str((act.get("comment") or {}).get("raw") or "").strip())
+    return {"kind": match.group(1), "session": match.group(2), "repo": match.group(3), "branch": match.group(4),
+            "activity": act.get("id")} if match else None
+
+
+def open_assigns(acts: list[dict], me_id) -> list[dict]:
+    """The lead's assign lines since its last release line, oldest first: more than one is a concurrent assignment."""
+    found: list[dict] = []
+    for act in acts:
+        line = _line(act) if _author(act) == me_id else None
+        if line:
+            found = [] if line["kind"] == "release" else found + [line]
+    return found
+
+
+def concurrent_text(lines: list[dict]) -> str:
+    return (f"concurrent assignment: {len(lines)} lead assign lines since the last release ("
+            + ", ".join(f"{x['session']} #{x['activity']}" for x in lines) + "): do not release; one session holds the "
+            "work package, the other must not start: read its activities and assignee, stop the other session, and "
+            "release only the session that holds it once its work is done")
+
+
 def holder(acts: list[dict], me_id) -> dict | None:
     """The lead's newest assignment line on a work package: {kind, session, repo, branch, activity}, or None. A comment
     counts only when the lead's account wrote it and its whole text (stripped) is the line: a worker's comment cannot
     release or claim, and a lead message quoting a line is a message."""
     found = None
     for act in acts:
-        if _author(act) != me_id:
-            continue
-        match = LINE.fullmatch(str((act.get("comment") or {}).get("raw") or "").strip())
-        if match:
-            found = {"kind": match.group(1), "session": match.group(2), "repo": match.group(3),
-                     "branch": match.group(4), "activity": act.get("id")}
+        line = _line(act) if _author(act) == me_id else None
+        found = line or found
     return found
 
 
@@ -340,8 +365,13 @@ def cycle(client: op.Client, config: dict, out, prefix: str | None = None) -> in
     release = "make openproject-release" + (f" OPENPROJECT_PREFIX={prefix}" if prefix else "")
     for row in selection["rows"]:   # a candidate holding an assignment line: an assignment stopped after its line
         found = read(int(row["id"]))
-        line = holder(found, me_id) if isinstance(found, list) else None
-        if line and line["kind"] == "assign":
+        if isinstance(found, str):
+            problems.append(f"#{row['id']}: activities {found}: whether it carries an assignment line is not known")
+            continue
+        line = holder(found, me_id)
+        if len(open_assigns(found, me_id)) > 1:
+            problems.append(f"#{row['id']}: {concurrent_text(open_assigns(found, me_id))}")
+        elif line and line["kind"] == "assign":
             problems.append(f"#{row['id']}: session line {line['session']} without an assignment (activity "
                             f"#{line['activity']}): {release} WP={row['id']} SESSION={line['session']} STATUS=Ready")
     unread_activities = {_num((n.get("_links") or {}).get("activity")) for n in notifications}
@@ -361,6 +391,8 @@ def cycle(client: op.Client, config: dict, out, prefix: str | None = None) -> in
             problems.append(f"#{wid}: activities {found}")
             continue
         line = holder(found, me_id)
+        if len(open_assigns(found, me_id)) > 1:
+            problems.append(f"#{wid}: {concurrent_text(open_assigns(found, me_id))}")
         if line and line["kind"] == "assign":
             print(f"{head}\n    session {line['session']} ({line['repo']} {line['branch']}) since activity #{line['activity']}", file=out)
             sessions.setdefault(line["session"], []).append(wid)
@@ -488,8 +520,9 @@ def _status_id(client: op.Client, name: str) -> int:
 def _line_comment(line: str):
     text = opt.gfm(line)
     if str(text) != line:   # the text rule must leave the line as it is, or it would not read back
-        raise Refused(f"the line {line!r} is not inert Markdown (gfm() writes {str(text)!r}: `r` and digits after a "
-                      "'-' or '/' read as a revision link): choose another SESSION or BRANCH; nothing written")
+        raise Refused(f"the line {line!r} is not inert Markdown (gfm() writes {str(text)!r}: an `r` followed by a digit, "
+                      "after any character that is not a letter or a digit (`-r2`, `=r2`, `.r2`, `/r2`), reads as a "
+                      "revision link): choose another SESSION or BRANCH; nothing written")
     return {"comment": {"raw": text}}
 
 
@@ -514,13 +547,16 @@ def _same(line: dict | None, kind: str, session: str, previous: dict | None, rep
 
 
 def _post_line(client: op.Client, wid: int, me_id: int, text: str, previous: dict | None, after_write: str | None):
-    """Post the line and read it back. `after_write`: what is already written (None: nothing), for the message."""
+    """Post the line and read it back. `after_write`: what is already written (None: nothing), for the message.
+    Returns the line read back and its activity id from the POST's answer (None when the answer was lost)."""
     kind, session = text.split()[1], text.split("session=")[1].split()[0]
     repo = text.split("repo=")[1].split()[0] if " repo=" in text else None
     branch = text.split("branch=")[1] if " branch=" in text else None
     written = f"{after_write}; " if after_write else ""
+    mine = None
     try:
-        client.post(f"work_packages/{wid}/activities", _line_comment(text))
+        answer = client.post(f"work_packages/{wid}/activities", _line_comment(text))
+        mine = answer.get("id") if isinstance(answer, dict) else None
     except op.Uncertain as error:   # it may have been written: look before deciding
         try:
             posted = _same(_newest_line(client, wid, me_id), kind, session, previous, repo, branch)
@@ -529,7 +565,9 @@ def _post_line(client: op.Client, wid: int, me_id: int, text: str, previous: dic
         if not posted:
             if after_write:
                 raise Written(f"#{wid}: {written}the {kind} line is not posted ({rd.shown(error)})") from None
-            raise
+            raise op.Unreachable(error.method, error.path, error.status, error.identifier,
+                                 f"the {kind} line is not there now; if it appears later, make openproject-cycle shows "
+                                 "it with what to run") from None
     except op.OpenProjectError as error:
         if after_write:
             raise Written(f"#{wid}: {written}the {kind} line is not posted ({rd.shown(error)})") from None
@@ -538,13 +576,66 @@ def _post_line(client: op.Client, wid: int, me_id: int, text: str, previous: dic
         line = _newest_line(client, wid, me_id)
     except op.OpenProjectError as error:
         raise Written(f"#{wid}: {written}the {kind} line is posted, not read back ({rd.shown(error)})") from None
-    if not _same(line, kind, session, previous, repo, branch):
-        raise Written(f"#{wid}: {written}the {kind} line is posted but does not read back as the lead's newest line")
-    return line
+    if not _same(line, kind, session, previous, repo, branch) or (mine is not None and line["activity"] != mine):
+        raise Written(f"#{wid}: {written}the {kind} line is posted but does not read back as the lead's newest line "
+                      "(another lead line follows it: a concurrent assign or release): do not release; read its "
+                      "activities, then make openproject-cycle")
+    return line, mine
+
+
+@contextlib.contextmanager
+def _locked():
+    """One assign or release at a time on this workstation: an exclusive lock on STATE_DIR/assign.lock for the whole
+    command; a second one waits LOCK_WAIT seconds, then is refused before anything is written."""
+    path = STATE_DIR / LOCK_NAME
+    try:
+        STATE_DIR.mkdir(parents=True, exist_ok=True)
+        handle = open(path, "a", encoding="utf-8")
+    except OSError as error:
+        raise Refused(f"the lock file {path} cannot be opened ({error.strerror}); nothing written") from None
+    with handle:
+        deadline = time.monotonic() + LOCK_WAIT
+        while True:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise Refused(f"another make openproject-assign or -release holds {path} (waited {LOCK_WAIT:g} s): "
+                                  "run this one again when it has finished; nothing written") from None
+                time.sleep(0.1)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
+
+
+def _concurrent(client: op.Client, wid: int, me_id: int, mine) -> str | None:
+    """After a refused PATCH: the reason not to release, or None when nothing else holds the work package. Another
+    lead assign line since the last release, or an assignee, means a concurrent assign won (or may have)."""
+    try:
+        lines = open_assigns(activities(client, wid), me_id)
+        assignee = _num(((client.get(f"work_packages/{wid}") or {}).get("_links") or {}).get("assignee"))
+    except op.OpenProjectError as error:
+        return (f"the lines are not read again ({rd.shown(error)}): a concurrent assignment is possible: do not release; "
+                "make openproject-cycle shows the work package's lines")
+    others = [x for x in lines if x["activity"] != mine] if mine is not None else lines[:-1]
+    if others or len(lines) > 1:
+        return concurrent_text(lines)
+    if assignee is not None:
+        return (f"concurrent assignment: the work package is assigned (user #{assignee}) though this line's PATCH was "
+                "refused: do not release; read its activities and assignee, then make openproject-cycle")
+    return None
 
 
 def assign(client: op.Client, config: dict, wid: int, session: str, out, repo: str | None = None,
            branch: str | None = None, prefix: str | None = None) -> int:
+    with _locked():
+        return _assign(client, config, wid, session, out, repo, branch, prefix)
+
+
+def _assign(client: op.Client, config: dict, wid: int, session: str, out, repo: str | None, branch: str | None,
+            prefix: str | None) -> int:
     if not SLUG.match(session or ""):
         raise Refused("SESSION: lower-case letters, digits and '-', at most 63")
     if branch is not None and (not BRANCH.match(branch) or ".." in branch):
@@ -583,7 +674,7 @@ def assign(client: op.Client, config: dict, wid: int, session: str, out, repo: s
     release = (f"make openproject-release{f' OPENPROJECT_PREFIX={prefix}' if prefix else ''} WP={wid} "
                f"SESSION={session} STATUS=Ready")
     # 1. the line: a comment leaves lockVersion as it is (read live 2026-12-07), so the selection's still holds
-    _post_line(client, wid, me_id, text, previous, None)
+    _, mine = _post_line(client, wid, me_id, text, previous, None)
     # 2. one compare-and-set with the selection's lockVersion: any change since the query read it refuses
     try:
         _once(client, "PATCH", f"work_packages/{wid}", {
@@ -594,7 +685,8 @@ def assign(client: op.Client, config: dict, wid: int, session: str, out, repo: s
                       f"whether it is assigned; if it is not, or should not be: {release}") from None
     except op.OpenProjectError as error:
         why = "changed since the selection read it" if error.status == 409 else rd.shown(error)
-        raise Written(f"#{wid}: line posted, not assigned ({why}): {release}") from None
+        other = _concurrent(client, wid, me_id, mine)    # a concurrent assign may hold it: then no release command
+        raise Written(f"#{wid}: line posted, not assigned ({why}): {other or release}") from None
     # 3. read back
     try:
         after = client.get(f"work_packages/{wid}") or {}
@@ -626,6 +718,12 @@ def release_statuses(config: dict) -> list[str]:
 
 def release(client: op.Client, config: dict, wid: int, session: str, status_name: str, out,
             prefix: str | None = None) -> int:
+    with _locked():
+        return _release(client, config, wid, session, status_name, out, prefix)
+
+
+def _release(client: op.Client, config: dict, wid: int, session: str, status_name: str, out,
+             prefix: str | None) -> int:
     if not SLUG.match(session or ""):
         raise Refused("SESSION: lower-case letters, digits and '-', at most 63")
     allowed = release_statuses(config)
@@ -645,6 +743,8 @@ def release(client: op.Client, config: dict, wid: int, session: str, status_name
         raise Refused(f"#{wid} is not held by session {session} ({held}); nothing written")
     again = (f"make openproject-release{f' OPENPROJECT_PREFIX={prefix}' if prefix else ''} WP={wid} "
              f"SESSION={session} STATUS={status_name}")
+    text = f"dokulab-cycle: release session={session}"
+    _line_comment(text)                       # refused here, before the PATCH, if gfm() changes it
     assigned = _num((wp.get("_links") or {}).get("assignee")) is not None
     done = None
     if assigned:
@@ -661,13 +761,16 @@ def release(client: op.Client, config: dict, wid: int, session: str, status_name
                 raise Refused(f"#{wid} changed since it was read: run it again; nothing written") from None
             raise
         done = f"unassigned and {status_name}"
-    text = f"dokulab-cycle: release session={session}"
     try:
         _post_line(client, wid, me_id, text, previous, done)
     except Written as error:
         raise Written(f"{error}: run it again ({again})") from None
     if assigned:
-        after = client.get(f"work_packages/{wid}") or {}
+        try:
+            after = client.get(f"work_packages/{wid}") or {}
+        except op.OpenProjectError as error:
+            raise Written(f"#{wid}: unassigned and {status_name}, release line posted, not read back "
+                          f"({rd.shown(error)}): make openproject-cycle") from None
         if _num((after.get("_links") or {}).get("assignee")) is not None:
             raise Written(f"#{wid}: release line posted, read back still assigned: make openproject-cycle")
         print(f"released #{wid} from session {session}: {status_name}; {text}", file=out)

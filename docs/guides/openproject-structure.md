@@ -518,11 +518,10 @@ E1. Name "DokuLab Lead"; Global role: unchecked; Copy workflow from: none; check
      - Manage boards (manage_board_views)
    Public, no check box (every role holds them): view_project, search_project, view_project_activity.
    Create.
-E2. Name "DokuLab Worker"; Global role: unchecked; Copy workflow from: none; check exactly these 8 permissions and no other:
+E2. Name "DokuLab Worker"; Global role: unchecked; Copy workflow from: none; check exactly these 7 permissions and no other:
      - View members (view_members)
      - View work packages (view_work_packages)
      - Add comments (add_work_package_comments)
-     - Edit own comments (edit_own_work_package_comments)
      - Add attachments (add_work_package_attachments)
      - Change work package status (change_work_package_status)
      - Become assignee/responsible (work_package_assigned)

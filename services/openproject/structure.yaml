@@ -163,11 +163,13 @@ roles:
   # not applied (the worker created one in Done; its form validated Done and Ready while listing only Backlog as
   # allowed). Status is the orchestration's approval signal, so a worker that creates could approve its own work.
   # It reports discovered work as one comment line per item on its assigned work package; the lead creates it.
+  # No edit_own_work_package_comments (the lead's decision, TASK-096): an edited comment keeps its activity id, so a
+  # comment the lead's cycle already passed would never be shown again; a worker corrects with a new comment.
   worker:
     name: DokuLab Worker
     permissions: [view_project, view_members, view_work_packages, add_work_package_comments,
-                  edit_own_work_package_comments, add_work_package_attachments, change_work_package_status,
-                  work_package_assigned, view_work_package_watchers]
+                  add_work_package_attachments, change_work_package_status, work_package_assigned,
+                  view_work_package_watchers]
   # reader: read only.
   reader:
     name: DokuLab Reader
@@ -184,7 +186,8 @@ roles:
 # one). The tests assert the worker's exact permission set, so a permission added above, listed here or not, fails.
 worker_forbidden_permissions: [add_work_packages, edit_work_packages, delete_work_packages, move_work_packages, copy_work_packages,
   manage_members, manage_versions, assign_versions, manage_public_queries, save_queries, manage_board_views,
-  manage_work_package_relations, manage_subtasks, edit_work_package_comments, edit_project, manage_types,
+  manage_work_package_relations, manage_subtasks, edit_work_package_comments, edit_own_work_package_comments,
+  edit_project, manage_types,
   manage_categories, share_work_packages, import_work_packages, select_project_modules, add_subprojects,
   # watchers: a worker could remove the lead as watcher (no notifications); project copies, archiving, attributes,
   # phases and variants; internal comments; repository, news and forums

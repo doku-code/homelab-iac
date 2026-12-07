@@ -201,9 +201,12 @@ def test_worker_role_limits():
                        "manage_public_queries", "save_queries", "manage_board_views", "manage_versions", "assign_versions"):
         assert permission in cfg["worker_forbidden_permissions"] and permission not in worker, permission
     # the exact set, as for the reader: a permission added to the role fails here whether the forbidden list names it
+    # no edit_own_work_package_comments (TASK-096): an edited comment keeps its id, so the lead's cycle would not show
+    # the new text again; a worker corrects with a new comment
     assert worker == ["view_project", "view_members", "view_work_packages", "add_work_package_comments",
-                      "edit_own_work_package_comments", "add_work_package_attachments", "change_work_package_status",
+                      "add_work_package_attachments", "change_work_package_status",
                       "work_package_assigned", "view_work_package_watchers"], worker
+    assert "edit_own_work_package_comments" in cfg["worker_forbidden_permissions"]
     catalogue = oc.permission_catalogue()
     assert set(cfg["worker_forbidden_permissions"]) <= set(catalogue), "the forbidden list names 18.0.1's permissions"
     assert not set(cfg["worker_forbidden_permissions"]) & set(worker)
@@ -1530,6 +1533,7 @@ def test_assign_after_the_line():
     fake.fail("POST", rf"/api/v3/work_packages/{wp['second']}/activities$", 503)
     code, text = assign(fake, clients, wp["second"], "s-alpha")
     assert code == 3 and text.startswith("unreachable: POST") and "PATCH" not in [m for m, _ in writes(fake)], text
+    assert "if it appears later, make openproject-cycle shows it" in text, text
     # the line's POST commits and loses its answer: read back, then assigned
     fake.fail_after_commit("POST", rf"/api/v3/work_packages/{wp['second']}/activities$", 503)
     code, text = assign(fake, clients, wp["second"], "s-alpha")
@@ -1546,6 +1550,123 @@ def test_assign_after_the_line():
     fake.work_packages[wp["taken"]]["_links"]["status"] = status_href(fake, "Implementation")
     code, text = cycle_cmd(fake, clients, "cycle")
     assert f"problem: #{wp['taken']}: assigned to the worker account without a session line" in text, text
+    assert_documented(fake)
+
+
+HOLD_LOCK = "import fcntl, sys, time\nf = open(sys.argv[1], 'a')\nfcntl.flock(f, fcntl.LOCK_EX)\nprint('locked', flush=True)\n" \
+    "time.sleep(float(sys.argv[2]))\n"
+
+
+def holding_lock(seconds):
+    """Another process (a second make openproject-assign) holding the lock file for `seconds`."""
+    import openproject_cycle as cy
+    cy.STATE_DIR.mkdir(parents=True, exist_ok=True)
+    proc = subprocess.Popen([sys.executable, "-I", "-c", HOLD_LOCK, str(cy.STATE_DIR / cy.LOCK_NAME), str(seconds)],
+                            stdout=subprocess.PIPE, text=True)
+    assert proc.stdout.readline().strip() == "locked"
+    return proc
+
+
+def concurrent_world(same_session):
+    """The review's interleaving, with the lock out of the way (as from two workstations): B's assign runs; just before
+    B's line, A posts its line; just before B's PATCH, A's PATCH assigns. Same session: A runs the same command, and
+    B's line commits but loses its answer."""
+    fake, add, clients, uid, wp = cycle_world()
+    lead, target = clients["lead"], wp["second"]
+    transport = lead.transport
+    a_line = "dokulab-cycle: assign session=s-alpha repo=homelab-iac branch=task/task-302"
+    done = set()
+
+    def a_does(call):
+        lead.transport = transport
+        try:
+            call()
+        finally:
+            lead.transport = hook
+
+    def hook(method, url, headers, body, timeout):
+        path = url.split("?")[0]
+        if method == "POST" and path.endswith(f"/work_packages/{target}/activities") and "line" not in done:
+            done.add("line")
+            a_does(lambda: lead.post(f"work_packages/{target}/activities", {"comment": {"raw": opt.gfm(a_line)}}))
+            if same_session:
+                fake.fail_after_commit("POST", rf"/api/v3/work_packages/{target}/activities$", None)
+        if method == "PATCH" and path.endswith(f"/work_packages/{target}") and "patch" not in done:
+            done.add("patch")
+            a_does(lambda: lead.update(f"work_packages/{target}", {"_links": {
+                "assignee": fake_openproject._href("users", uid["dokulab-worker"]),
+                "status": status_href(fake, "Implementation")}}))
+        return transport(method, url, headers, body, timeout)
+    lead.transport = hook
+    code, text = assign(fake, clients, target, "s-alpha" if same_session else "s-beta")
+    lead.transport = transport
+    assert done == {"line", "patch"}, done
+    return fake, clients, uid, wp, code, text
+
+
+def test_assign_concurrent():
+    """TASK-096 review round 2: two assigns of one work package at once, now that the line goes first. On this
+    workstation the lock file runs one assign or release at a time (a second waits, then is refused before writing).
+    Behind it, the server-side backstop: A-line, B-line, A-PATCH, B-409 ends with B told not to release (never the
+    release command that would clear A's assignment), and the cycle flags the two lead lines; likewise when the lead ran
+    the same command twice and B's line lost its answer. Release's read-back after its writes is exit 4; a candidate
+    whose activities cannot be read is a problem."""
+    import openproject_cycle as cy
+    fake, add, clients, uid, wp = cycle_world()
+    wait = cy.LOCK_WAIT
+    try:
+        cy.LOCK_WAIT = 0.3
+        proc = holding_lock(30)
+        try:
+            for argv in (("assign", "--wp", str(wp["first"]), "--session", "s-alpha"),
+                         ("release", "--wp", str(wp["first"]), "--session", "s-alpha", "--status", "Ready")):
+                code, text = cycle_cmd(fake, clients, *argv)
+                assert code == 1 and "another make openproject-assign or -release holds" in text, text
+                assert "nothing written" in text and not fake.log, (argv, fake.log)
+        finally:
+            proc.kill()
+            proc.wait()
+            proc.stdout.close()
+        cy.LOCK_WAIT = 10
+        proc = holding_lock(0.5)
+        start = datetime.datetime.now()
+        code, text = assign(fake, clients, wp["first"], "s-alpha")
+        assert code == 0 and (datetime.datetime.now() - start).total_seconds() >= 0.3, "the second one waits its turn"
+        proc.wait()
+        proc.stdout.close()
+    finally:
+        cy.LOCK_WAIT = wait
+    # release reads the work package back after its PATCH and line: no answer there is exit 4, not "nothing more done"
+    lead = clients["lead"]
+    transport, posted = lead.transport, []
+
+    def lost_read_back(method, url, headers, body, timeout):
+        path = url.split("?")[0]
+        if method == "POST":
+            posted.append(path)
+        if method == "GET" and posted and path.endswith(f"/work_packages/{wp['first']}"):
+            return fake.error(404, "NotFound")
+        return transport(method, url, headers, body, timeout)
+    lead.transport = lost_read_back
+    code, text = cycle_cmd(fake, clients, "release", "--wp", str(wp["first"]), "--session", "s-alpha", "--status", "Ready")
+    lead.transport = transport
+    assert code == 4 and text.startswith(f"written: #{wp['first']}: unassigned and Ready, release line posted, not read back"), text
+    # a candidate whose activities cannot be read
+    fake.fail("GET", rf"/api/v3/work_packages/{wp['second']}/activities$", 403)
+    code, text = cycle_cmd(fake, clients, "cycle")
+    assert code == 1 and f"problem: #{wp['second']}: activities not readable by the lead (403)" in text, text
+
+    for same_session in (False, True):
+        fake, clients, uid, wp, code, text = concurrent_world(same_session)
+        target = wp["second"]
+        assert code == 4 and f"written: #{target}: line posted, not assigned (changed since the selection read it): " \
+            "concurrent assignment: 2 lead assign lines since the last release" in text, text
+        assert "do not release" in text and "make openproject-release" not in text, text
+        assert fake_openproject._id(fake.work_packages[target]["_links"]["assignee"]) == str(uid["dokulab-worker"]), "A holds it"
+        code, text = cycle_cmd(fake, clients, "cycle")
+        assert code == 1 and f"problem: #{target}: concurrent assignment: 2 lead assign lines since the last release (s-alpha #" in text, text
+        lines = cy.open_assigns(cy.activities(clients["lead"], target), uid["dokulab-lead"])
+        assert [x["session"] for x in lines] == (["s-alpha", "s-alpha"] if same_session else ["s-alpha", "s-beta"])
     assert_documented(fake)
 
 
@@ -1777,7 +1898,8 @@ def main():
              test_apply_and_idempotence, test_foreign_objects, test_retries_then_refusal, test_cli_without_environment,
              test_checklist, test_permission_table, test_text_check, test_rendered_fixture, test_ready, test_ready_query_checked,
              test_ready_refusals, test_ready_scale, test_lead_notifications, test_cycle_inbox, test_cycle_ack,
-             test_assign, test_assign_after_the_line, test_cycle_reconciliation, test_cycle_aggregation,
+             test_assign, test_assign_after_the_line, test_assign_concurrent, test_cycle_reconciliation,
+             test_cycle_aggregation,
              test_cycle_unreachable_and_refused,
              test_wiring)
     for test in tests:
