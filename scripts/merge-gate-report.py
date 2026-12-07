@@ -357,7 +357,10 @@ def markdown(report: dict) -> str:
                                                     if report.get("memory_peak_bytes") is not None else
                                                     "not reported (systemd-run prints it from systemd 256 on)"),
              "- memory.events of the steps unit: " + memory_line(report),
-             "- resources of the steps units (the lead's): " + resources_line(report), ""]
+             "- resources of the steps units (the lead's): " + resources_line(report)]
+    if report.get("candidate_gate"):
+        lines.append(f"- candidate gate: {cell(report['candidate_gate'])}")
+    lines.append("")
     comparison = report.get("comparison")
     for warning in (comparison or {}).get("warnings", []) + report.get("warnings", []):
         lines.insert(2, f"**WARNING** {cell(warning)}")
@@ -423,6 +426,21 @@ def load_pusher():
     return module
 
 
+def read_lead(path: Path) -> dict:
+    """The lead's own facts beside units.tsv (lead.tsv, TASK-118 part 2; absent: an older lead, nothing recorded):
+    `candidate_gate<TAB>text` (the candidate's steps unit not run, and why)."""
+    lead = {"candidate_gate": None}
+    try:
+        lines = path.read_text(errors="replace").splitlines()[:1000]
+    except OSError:
+        return lead
+    for line in lines:
+        fields = line.split("\t")
+        if fields[0] == "candidate_gate" and len(fields) == 2 and fields[1]:
+            lead["candidate_gate"] = text(fields[1])
+    return lead
+
+
 def read_units(path: Path) -> list[dict]:
     units = []
     for line in path.read_text().splitlines():
@@ -447,7 +465,8 @@ def read_units(path: Path) -> list[dict]:
     return units
 
 
-def build(units, sha, tree, base, result, exit_status, started, finished, log) -> dict:
+def build(units, sha, tree, base, result, exit_status, started, finished, log, lead=None) -> dict:
+    lead = lead or {}
     tools = {}
     for unit in units:
         tools.update(unit.pop("tools"))
@@ -470,6 +489,8 @@ def build(units, sha, tree, base, result, exit_status, started, finished, log) -
             if any(u.get("cpu_seconds") is not None for u in units if u.get("mode") == "steps") else None,
             "pids_peak": max((u["pids_peak"] for u in units if u.get("pids_peak") is not None), default=None),
             "warnings": budget_warnings(units),
+            # The lead's: the candidate's steps unit not run because its executor is main's (None: run, or no gate change).
+            "candidate_gate": lead.get("candidate_gate"),
             "trust": "steps, tools and timing lines come from the units' output (evidence); unit times, exit codes and "
                      "the resource figures are the lead's (systemd-run's summary, the unit's cgroup read while it ran)"}
 
@@ -540,7 +561,7 @@ def main(argv=None) -> int:
         parser.error("--sha must be a commit id")
     units = read_units(args.units)
     report = build(units, args.sha, args.tree, args.base, args.result, args.exit, args.started / 1e6,
-                   args.finished / 1e6, args.log)
+                   args.finished / 1e6, args.log, read_lead(args.units.with_name("lead.tsv")))
     return write(report, args.stamps, not args.no_push)
 
 

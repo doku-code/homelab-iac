@@ -349,6 +349,22 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM
 
 has_gate() { local f; for f in "${gate_files[@]}"; do git cat-file -e "$1:$f" 2>/dev/null || return 1; done; }
+# Does the candidate's steps unit run other code than main's (TASK-118, correction 1)? The two steps units get the same
+# inputs except the executor: the same candidate commit (the steps run in its checkout), the same plan (main's
+# parser, lead-side, on the candidate's workflows against main's: copy_gate's --emit has no input from the copied
+# commit), main's harness, main's .gitleaksignore with the accepted exceptions, the same network (main's parser) and
+# the same properties (run_unit: only the unit's and the run directory's names carry the label). What copy_gate takes
+# from the commit it copies is gate_files, and nothing else: the executor. Identical entries (mode and blob) in base
+# and candidate: the candidate's unit would repeat main's. Anything unreadable counts as different: the unit runs.
+executor_differs() {  # executor_differs <base> <candidate>
+  local f a b
+  for f in "${gate_files[@]}"; do
+    a=$(git ls-tree --full-tree "$1" -- "$f" 2>/dev/null) || return 0
+    b=$(git ls-tree --full-tree "$2" -- "$f" 2>/dev/null) || return 0
+    [[ -n $a && $a == "$b" ]] || return 0
+  done
+  return 1
+}
 bootstrap=0
 has_gate "$base" || bootstrap=1
 
@@ -1038,7 +1054,7 @@ apply_maps_patch() {  # the gate's generated-docs patch, only onto generated fil
 }
 
 log=$stamps/integrate.$(date +%Y%m%d%H%M%S).log
-summary="" summary_candidate="" checks_summary="" maps_stat="" skipped_cases="" skipped_total=0
+summary="" summary_candidate="" checks_summary="" maps_stat="" skipped_cases="" skipped_total=0 candidate_gate=""
 for attempt in 1 2; do
   sha=$(git -C "$wt" rev-parse HEAD)
   tree=$(git -C "$wt" rev-parse 'HEAD^{tree}')
@@ -1057,16 +1073,25 @@ for attempt in 1 2; do
   fi
   if [[ $stale == 0 && -n $changed && $bootstrap == 0 ]]; then
     has_gate "$sha" || die "the candidate removes the merge gate; main unchanged, nothing pushed"
-    copy_gate "$sha"; run_unit steps candidate "$gate_dir"
-    [[ $unit_rc == 3 ]] && stale=1
-    [[ $unit_rc == 0 || $unit_rc == 3 ]] || die "the candidate merge gate failed (exit $unit_rc, log $log); main unchanged, nothing pushed; worktree kept: $wt"
-    if [[ $unit_rc == 0 ]]; then check_pass candidate; summary_candidate=$gate_summary; collect_skipped skipped_case_candidate; fi
+    if executor_differs "$base" "$sha"; then
+      candidate_gate=""
+      copy_gate "$sha"; run_unit steps candidate "$gate_dir"
+      [[ $unit_rc == 3 ]] && stale=1
+      [[ $unit_rc == 0 || $unit_rc == 3 ]] || die "the candidate merge gate failed (exit $unit_rc, log $log); main unchanged, nothing pushed; worktree kept: $wt"
+      if [[ $unit_rc == 0 ]]; then check_pass candidate; summary_candidate=$gate_summary; collect_skipped skipped_case_candidate; fi
+    else
+      # Every other check of a gate change stands (--accept-gate-change, the workflow and harness.yaml checks above).
+      candidate_gate="skipped (executor identical)"
+      echo "lead-integrate: the candidate's gate is not run: ${gate_files[*]} are main's, so its steps unit would repeat main's" | tee -a "$log"
+    fi
   fi
   [[ $stale == 1 ]] || break
   [[ $attempt == 1 ]] || die "the generated docs are still stale after applying the gate's patch; worktree kept: $wt"
   apply_maps_patch
 done
 cp -- "$log" "$stamps/$sha.log"
+# For the report (main's merge-gate-report.py reads lead.tsv beside units.tsv; an older one ignores it).
+[[ -z $candidate_gate ]] || printf 'candidate_gate\t%s\n' "$candidate_gate" >> "$private/lead.tsv"
 if [[ -n $plan_notes ]]; then
   echo "lead-integrate: !!! this candidate changes main's CI steps (the gate ran the candidate's version):"
   sed 's/^/  !!! /' <<<"$plan_notes"
@@ -1083,6 +1108,7 @@ stamp=$stamps/$sha.ok
     "$sha" "$tree" "$ref" "$source_sha" "$base" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$checks_summary" "$summary"
   [[ -z $summary_candidate ]] || printf 'summary_candidate_gate=%s\n' "$summary_candidate"
   [[ -z $changed ]] || printf 'gate_change=%s\n' "$changed"
+  [[ -z $candidate_gate ]] || printf 'candidate_gate=%s\n' "$candidate_gate"
   [[ -z $plan_notes ]] || sed -E 's/^CHANGED RUN STEP \(same name, other body\): /changed_step=/;
                                   s/^MOVED RUN STEP \(another order than main\): /moved_step=/;
                                   s/^REMOVED RUN STEP \(main runs it, the candidate does not\): /removed_step=/;
