@@ -166,8 +166,8 @@ def resolve(base: str, repository: str, tag: str, work: Path) -> tuple[str, byte
     """The tag's commit (on the default branch), its tree as a tar, and the release run."""
     api = f"{base}/api/v1/repos/{OWNER}/{repository}"
     default = get_json(api).get("default_branch") or ""
-    if not re.fullmatch(r"[A-Za-z0-9._/-]+", default):
-        raise Stop(f"{repository}: no default branch")
+    if default != "main":
+        raise Stop(f"{repository}: the default branch is {default!r}, not main (the protected branch a release comes from)")
     if get(f"{api}/tags/{urllib.parse.quote(tag)}", missing_ok=True) is None:
         raise Stop(f"{repository}: tag {tag} not found")
     commit = (get_json(f"{api}/tags/{urllib.parse.quote(tag)}").get("commit") or {}).get("sha", "")

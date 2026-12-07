@@ -209,7 +209,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.reply(200, target.read_bytes(), "application/octet-stream")
             return self.reply(404)
         if path == api:
-            return self.json({"default_branch": "main"})
+            return self.json({"default_branch": state.get("default", "main")})
         if path.startswith(f"{api}/tags/"):
             tag = urllib.parse.unquote(path.rsplit("/", 1)[1])
             sha = state["tags"].get(tag)
@@ -412,6 +412,11 @@ def uploader_cases():
                 code, output = upload(approved=True)
                 assert code == 1 and needle in output, (needle, output)
             state["zips"][101] = original
+            # A default branch other than main (a renamed or unprotected one): refused.
+            state["default"] = "develop"
+            code, output = upload()
+            assert code == 1 and "the default branch is 'develop', not main" in output, output
+            del state["default"]
             # No successful run of the tag.
             state["runs"][0]["status"] = "failure"
             code, output = upload()
