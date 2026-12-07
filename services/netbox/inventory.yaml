@@ -435,11 +435,14 @@ retired:
   - {path: dcim/interface-templates, name: nic2, reason: "pve-compute has two ports on its mainboard, not three"}
 
 # OpenTofu roots whose VMs are inventoried from `tofu output -json ansible_inventory` (state on the workstation).
+# `unapplied: true` marks a root that is in the repository but has never been applied (no state file): the sync
+# skips it instead of failing. Remove the mark in the change that follows its first apply; the sync refuses a marked
+# root that has a state file. An unmarked root without a state stops the sync, on purpose.
 iac_roots:
   - {root: pve-management-control, group: mgmt_control, role: admin-workstation, platform: ubuntu-26-04, node: pve-management}
   - {root: deploy-runner, group: deploy_runner, role: deploy-runner, platform: debian-13}
   - {root: ci-runner, group: ci_runner, role: ci-runner, platform: debian-13}
-  - {root: ci-runner-pool, group: ci_runner, role: ci-runner, platform: debian-13}
+  - {root: ci-runner-pool, group: ci_runner, role: ci-runner, platform: debian-13, unapplied: true}
   - {root: k3s, group: k3s_cluster, role: k3s-server, platform: debian-13}
   - {root: storage, group: storage, role: storage, platform: debian-13}
   - {root: postgresql, group: postgresql, role: postgresql, platform: debian-13}

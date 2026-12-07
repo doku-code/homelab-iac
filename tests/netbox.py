@@ -200,6 +200,15 @@ def make_guards():
     assert "make --no-print-directory netbox-autosync NETBOX_AUTOSYNC_APPROVED=yes" in unit and "prune" not in unit
     assert not re.search(r"(?i)(token|password)\s*=", unit), "credentials come from the secret store at run time"
     assert "OnCalendar=*:0/15" in (DIR / "autosync/netbox-autosync.timer").read_text()
+    # A run that succeeds pushes its time; AutomationJobStale (group automation) fires after 30 minutes without one.
+    assert "\nExecStartPost=-/usr/bin/python3 scripts/job-success-metric.py netbox-autosync mgmt-control-01\n" in unit
+    pusher = importlib.util.spec_from_file_location("job_success_metric", ROOT / "scripts/job-success-metric.py")
+    metric = importlib.util.module_from_spec(pusher)
+    pusher.loader.exec_module(metric)
+    assert metric.metrics_text("netbox-autosync", "mgmt-control-01", 1800000000.4) == \
+        'homelab_job_last_success_timestamp_seconds{job="netbox-autosync",instance="mgmt-control-01"} 1800000000\n'
+    alerts = (ROOT / "services/observability/alerts.yml").read_text()
+    assert "alert: AutomationJobStale" in alerts and "homelab_job_last_success_timestamp_seconds[7d])) > 1800" in alerts
     deploy = re.search(r"^netbox-deploy:.*?(?=^\S)", make, re.M | re.S).group(0)
     assert "helm " not in deploy and "apply -f services/argocd/apps/netbox.yaml" in deploy, "Argo CD installs the chart, not Make"
     assert "NETBOX_SUPERUSER_API_TOKEN" not in make and "api_token=\\nvalkey_password" in make, "no standing superuser token"
@@ -1231,6 +1240,92 @@ def seed_and_inventory():
     assert pinned["netbox.netbox"] == "3.24.0"
 
 
+def unapplied_roots():
+    """A root marked `unapplied` is skipped without a tofu call; the mark beside a state file is refused; an unmarked
+    root whose `tofu output` fails stops the sync (a state missing on this machine is not "no machines"); check-plan,
+    which checks a marked root's first plan, still runs for it."""
+    import contextlib
+    import io
+    import types
+    seed = yaml.safe_load((DIR / "inventory.yaml").read_text())
+    marked = [r["root"] for r in seed["iac_roots"] if r.get("unapplied")]
+    # The repository cannot know whether a root has been applied (its state is an untracked file on the workstation
+    # and `<ROOT>_NEW_STATE=yes` is a one-time command-line flag): a mark is only allowed on a root whose plan target
+    # has that first-creation path, and on none whose state is in this checkout.
+    make = (ROOT / "Makefile").read_text()
+    for name in marked:
+        prefix = name.upper().replace("-", "_")
+        assert f'test "$({prefix}_NEW_STATE)" = yes' in make, name
+        assert not (ROOT / "terraform/stacks" / name / "terraform.tfstate").exists(), name
+    assert marked == ["ci-runner-pool"], marked
+    calls = []
+
+    def tofu(argv, **options):
+        calls.append(argv)
+        return types.SimpleNamespace(returncode=0, stdout='{"all": {"children": {}}}', stderr="")
+
+    def failing(argv, **options):
+        calls.append(argv)
+        return types.SimpleNamespace(returncode=1, stdout="", stderr="No outputs found")
+
+    saved = sync.ROOT, sync.SEED, sync.subprocess.run, sync.machines_from_tofu_output
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        for name in ("applied", "fresh"):
+            (root / "terraform/stacks" / name).mkdir(parents=True)
+        sync.ROOT, sync.SEED = root, root / "services/netbox/inventory.yaml"
+        sync.machines_from_tofu_output = lambda config, name, output: [name]
+        test = dict(seed, iac_roots=[{"root": "applied", "group": "ci_runner", "role": "ci-runner", "platform": "debian-13"},
+                                     {"root": "fresh", "group": "ci_runner", "role": "ci-runner", "platform": "debian-13", "unapplied": True}])
+        try:
+            sync.subprocess.run = tofu
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                assert sync.load_iac(test) == ["applied"]
+            assert [a[1] for a in calls] == [f"-chdir={root}/terraform/stacks/applied"], calls
+            assert "root fresh: not applied yet (marked `unapplied`), skipped" in err.getvalue(), err.getvalue()
+            # The mark beside a state file: refused before any tofu call.
+            (root / "terraform/stacks/fresh/terraform.tfstate").write_text("{}")
+            calls.clear()
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                try:
+                    sync.load_iac(dict(test, iac_roots=test["iac_roots"][::-1]))
+                    raise AssertionError("a marked root with a state was accepted")
+                except SystemExit as stop:
+                    assert stop.code == 2
+            assert not calls and "root fresh: marked `unapplied` in inventory.yaml but has a terraform.tfstate" in err.getvalue(), err.getvalue()
+            # An unmarked root whose output fails stops the run, as before.
+            sync.subprocess.run = failing
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                try:
+                    sync.load_iac(dict(test, iac_roots=test["iac_roots"][:1]))
+                    raise AssertionError("a failing unmarked root was accepted")
+                except SystemExit as stop:
+                    assert stop.code == 2
+            assert "root applied: `tofu output` failed" in err.getvalue(), err.getvalue()
+        finally:
+            sync.ROOT, sync.SEED, sync.subprocess.run, sync.machines_from_tofu_output = saved
+    # check-plan does not read the mark: the first plan of a marked root is checked like any other.
+    import os
+    calls.clear()
+    saved_env, saved_run = dict(os.environ), sync.subprocess.run
+    os.environ["NETBOX_READ_TOKEN"] = "PLACEHOLDER-read"
+    sync.subprocess.run = failing
+    try:
+        with contextlib.redirect_stderr(io.StringIO()):
+            try:
+                sync.cmd_check_plan(seed, ["ci-runner-pool", "ci-runner-pool.tfplan"])
+            except SystemExit:
+                pass
+    finally:
+        sync.subprocess.run = saved_run
+        os.environ.clear()
+        os.environ.update(saved_env)
+    assert calls and calls[0][1:3] == [f"-chdir={ROOT}/terraform/stacks/ci-runner-pool", "show"], calls
+
+
 def main():
     chart()
     access()
@@ -1244,6 +1339,7 @@ def main():
     package()
     doku_config()
     child_environments()
+    unapplied_roots()
     apply_journal()
     export()
     documentation()
@@ -1251,7 +1347,7 @@ def main():
     print("PASS: chart pinned with single replicas, shared PostgreSQL, pinned Valkey, no secret in Git, LAN-only route; "
           "diagram plugins pinned by checksum and installed on a volume; reconciliation idempotent, never deletes, never overwrites what people entered, never prints serial numbers or "
           "hardware addresses; hosts report their hardware and switch port; Wi-Fi names stay out of Git; tunnel ends are what the members report; discovery read-only; "
-          "discovery, reconciliation and allocation check on the hash-pinned doku-netbox; its CLI configuration generated from inventory.yaml")
+          "discovery, reconciliation and allocation check on the hash-pinned doku-netbox; a root never applied is skipped only when marked; its CLI configuration generated from inventory.yaml")
 
 
 if __name__ == "__main__":

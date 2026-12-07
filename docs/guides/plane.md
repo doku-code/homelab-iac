@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-04
-updated: 2026-12-05
+updated: 2026-12-07
 tags: [guide, plane, k3s, argocd]
 topics: [plane, project-management, program-sync, orchestration, reconciliation, worker-broker, promotion, windmill, postgresql, minio, rabbitmq, valkey, backup, authentik, garage, s3, object-storage]
 source_paths: [services/plane, services/plane/object-store.yaml, services/plane/mirror/cronjob.yaml, services/plane/mirror/verify.yaml, scripts/plane-objects.py, tests/plane-objects.py, services/plane/projects.yaml, services/plane/broker, scripts/plane-sync.py, scripts/plane_api.py, scripts/plane_projects.py, scripts/plane_broker.py, scripts/plane-board.py, scripts/plane-task.py, scripts/agent-worker.sh, windmill/f/plane, tests/plane-sync.py, tests/plane-orchestration.py, tests/plane-broker.py, services/plane/access.yaml, services/plane/redirects.yaml, services/plane/patches/signup.yaml, services/argocd/apps/plane.yaml, ansible/vars/postgresql-apps.yml, ansible/vars/dns.yml, tests/plane.py, services/plane/migration.yaml, scripts/plane_web.py]
@@ -1007,6 +1007,7 @@ format) as `homelab_job_last_run_timestamp_seconds`, `homelab_job_last_success_t
 | Job (`job` label) | Who pushes | Failures in a row kept in |
 |---|---|---|
 | `plane-broker` (`instance="mgmt-control-01"`) | `plane-task.py broker`, every timer or `make plane-broker` run; not a dry run, not a run that waited for the lock (exit 5); `PLANE_BROKER_METRICS_URL=off` disables it | the status file |
+| `netbox-autosync` (`instance="mgmt-control-01"`) | `scripts/job-success-metric.py`, the unit's `ExecStartPost=-` after a successful run only: the last success, nothing else (Stale only) | — |
 | `plane-reconcile` (`instance="windmill"`) | `f/plane/reconcile`, scheduled runs only (`WM_SCHEDULE_PATH`); manual runs push nothing | the script's Windmill state (`wmill.get_state`) |
 
 vmalert's group `automation` (`services/observability/alerts.yml`) fires **AutomationJobFailing** when a job failed
