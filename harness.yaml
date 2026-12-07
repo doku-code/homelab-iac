@@ -43,10 +43,10 @@ verification:
     detected: false
     verified: true
   - name: terraform-validate
-    run: d="$(mktemp -d)"; for r in terraform/stacks/*/ terraform/examples/cloud-image-vm/; do case "$r" in terraform/stacks/pve-management-control/|terraform/stacks/deploy-runner/|terraform/stacks/ci-runner/|terraform/stacks/ci-disposable/|terraform/stacks/k3s/|terraform/stacks/storage/|terraform/stacks/postgresql/|terraform/stacks/dns/|terraform/stacks/edge/|terraform/stacks/phase/|terraform/stacks/vaultwarden/|terraform/stacks/authentik/|terraform/stacks/observability/|terraform/stacks/media/|terraform/stacks/home-assistant/|terraform/stacks/disposable-vm/|terraform/stacks/pve-media/|terraform/stacks/pve-media-storage/)
+    run: (d="$(mktemp -d)"; trap 'rm -rf "$d"' EXIT; for r in terraform/stacks/*/ terraform/examples/cloud-image-vm/; do case "$r" in terraform/stacks/pve-management-control/|terraform/stacks/deploy-runner/|terraform/stacks/ci-runner/|terraform/stacks/ci-disposable/|terraform/stacks/k3s/|terraform/stacks/storage/|terraform/stacks/postgresql/|terraform/stacks/dns/|terraform/stacks/edge/|terraform/stacks/phase/|terraform/stacks/vaultwarden/|terraform/stacks/authentik/|terraform/stacks/observability/|terraform/stacks/media/|terraform/stacks/home-assistant/|terraform/stacks/disposable-vm/|terraform/stacks/pve-media/|terraform/stacks/pve-media-storage/)
       continue;; esac; n="$d/$(basename "$r")"; TF_DATA_DIR="$n" terraform -chdir="$r" init -backend=false -input=false -lockfile=readonly
       >/dev/null && TF_DATA_DIR="$n" terraform -chdir="$r" validate >/dev/null || { echo "FAIL $r"; exit
-      1; }; done; rm -rf "$d"
+      1; }; done)
     detected: false
     verified: true
     description: Every root with the backend disabled and a throwaway TF_DATA_DIR (never touches local
