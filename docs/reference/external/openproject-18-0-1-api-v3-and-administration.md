@@ -172,6 +172,31 @@ status and this identifier.
   - statuses: New (default), In specification, …, Closed, On hold, Rejected;
   - demo labels: Website, Marketing, Speakers, Security, UX.
 - **No API creates API tokens.** A token is created in the user's own account page.
+- **Notifications, preferences and activities (the lead's cycle, TASK-096).** Read live on 2026-12-07 as the lead,
+  read-only:
+  - `GET /notifications`: elements with `id`, `reason`, `readIAN`, `createdAt` and the links `activity`, `actor`,
+    `project`, `resource` and `readIAN`. The filter `readIAN = f` works.
+  - `GET /my_preferences`: `notifications` holds one global entry (`_links.project.href` null). Its flags are `watched`,
+    `assignee`, `responsible`, `mentioned`, `shared` and the `workPackage*` events; the specification's example says
+    `involved` instead of the first two.
+  - `GET /work_packages/{id}/activities`: elements with `id`, `version`, `comment`, `details`, `internal`, `createdAt`
+    and the links `user` and `workPackage`.
+
+  From the specification (notifications.yml, notification.yml, notification_read.yml, my_preferences.yml):
+  - the filters are `id`, `project`, `readIAN`, `reason`, `resourceId` and `resourceType`; sorting is by `id`,
+    `reason` or `readIAN`;
+  - `POST /notifications/{id}/read_ian` answers 204;
+  - another user's notification answers 404;
+  - the bulk `POST /notifications/read_ian` marks every match read, and the cycle never calls it;
+  - `PATCH /my_preferences` takes the properties to change.
+
+  Not read live:
+  - whether that PATCH replaces or merges the `notifications` list (the tool sends the whole list and reads it back);
+  - the wording of an activity's `details` (the cycle shows those that start with Status, Priority or Assignee);
+  - the reason OpenProject picks when several apply;
+  - the link titles of memberships as the lead sees them.
+
+  The lead cannot read other accounts' logins (user_model.yml).
 
 ## Verification
 

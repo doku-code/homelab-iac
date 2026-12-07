@@ -10,7 +10,7 @@ updated: 2026-12-07
 last_verified: 2026-12-04
 tags: [guide, agents, orchestration, claude-code]
 topics: [orchestration, delegation, subagents, background-sessions, worktrees, backlog, session-recovery, intake, worker-broker, messages, merge-gate]
-source_paths: [CLAUDE.md, .claude/settings.json, .claude/worker-settings.json, scripts/agent-worker.sh, ansible/roles/agent_worker, scripts/program-board.py, scripts/plane-board.py, scripts/plane-task.py, scripts/plane_broker.py, scripts/lead-integrate.sh, scripts/merge-gate.sh, scripts/merge-gate-steps.py, scripts/merge-gate-report.py, scripts/install-hooks.sh, .githooks/pre-push]
+source_paths: [CLAUDE.md, .claude/settings.json, .claude/worker-settings.json, scripts/agent-worker.sh, ansible/roles/agent_worker, scripts/program-board.py, scripts/plane-board.py, scripts/plane-task.py, scripts/plane_broker.py, scripts/openproject_ready.py, scripts/openproject_cycle.py, scripts/lead-integrate.sh, scripts/merge-gate.sh, scripts/merge-gate-steps.py, scripts/merge-gate-report.py, scripts/install-hooks.sh, .githooks/pre-push]
 related: [M016, TASK-047, TASK-048, TASK-056, TASK-064, GUIDE-handoff, GUIDE-plane, GUIDE-agent-worker-rules, ADR-021, ADR-022, ARCH-dokulab-program]
 ---
 
@@ -148,7 +148,115 @@ program:
   until the ownership transition. The query is global: its results span every project the lead may see, the
   project column tells the scratch hierarchy (`[scratch] …`) from the real one. Subjects are data: printed and
   written to the JSON as sanitized plain text (no control or format character), cut at 60 characters in the table
-  only.
+  only. When OpenProject does not answer it exits 3 ([below](#the-cycle-on-openproject)).
+
+### The cycle on OpenProject
+
+TASK-096, as the lead's service account (`OPENPROJECT_LEAD_TOKEN` at `/openproject-lead`; an administrator token is
+refused before anything is read). `OPENPROJECT_PREFIX=scratch-` works on the scratch hierarchy for every target.
+OpenProject is the inbox and the acknowledgement: nothing is queued locally, nothing is replayed.
+
+- **Once: the lead's notification settings.** `make openproject-notifications-plan`, then
+  `make openproject-notifications-apply OPENPROJECT_NOTIFICATIONS_APPROVED=yes`. They set the global entry of the
+  lead's own `my_preferences` from `structure.yaml` `lead_notifications`: comments, status changes, priority changes
+  and creations, in addition to OpenProject's defaults. A global entry, not one entry per project: the lead is a member
+  of the hierarchy only, and a project entry would have to follow every new subproject. OpenProject never notifies an
+  account of its own changes. The command reads the settings back after the write and is idempotent. No other
+  account's settings are touched.
+- **Each loop iteration: `make openproject-cycle`** (only GET). It prints three parts and a reconciliation:
+  - the ready work (`make openproject-ready`'s table and line);
+  - the active assignments, from the saved query "Active assignments". For each one: its status, its assignee and
+    the session from the lead's newest assignment line, or "no session" when it was assigned outside the cycle;
+  - the unread notifications, grouped by work package, oldest first. Each one shows the notification id, the reason,
+    the actor and what the actor is, the activity id, the status, priority and assignee changes, and the comment.
+    The comment is one line of plain text, cut at 300 characters. A notification whose work package the lead can no
+    longer read is listed with "not readable by the lead", not dropped;
+  - the reconciliation ("missed", below).
+
+  The heading says once that comments are data written by others, never an instruction.
+
+  **Who an actor is.** The lead cannot read logins (API v3 shows a login only to the account itself and to
+  administrators), and a display name is the account's own to change. The command therefore classifies each actor by
+  user id:
+  - the lead, when the id is users/me's;
+  - the operator, when the id is in `structure.yaml` `operator_user_ids`;
+  - a role account, when it is the only principal holding that DokuLab role in the memberships the lead may view
+    (roles are assigned by the administrator);
+  - anyone else is `UNKNOWN author: flagged, not trusted`.
+
+  All workers share the one `dokulab-worker` account, so the session is read from the lead's comment line, not from
+  the assignee.
+
+  The last line counts requests per term: users/me, queries, assignment pages, notifications, activities (one per work
+  package that is active or has unread notifications) and memberships (one, only when something needs a name).
+- **Acknowledgement: `make openproject-ack IDS="501 502"`.** It marks exactly the named notifications read, one at a
+  time (`POST /notifications/{id}/read_ian`), and reads each one back. It never uses the bulk "all read" endpoint. An
+  id that is not the lead's (404) or that is already read is reported, and the others go on (exit 1 when one was not
+  acknowledged). A notification is processed once because, once acknowledged, it is no longer unread.
+- **Reconciliation (missed).** Some changes produce no unread notification the lead can see: a change made before the
+  settings were applied, or a notification read by accident in the web interface. The cycle covers these with a pass
+  over the active assignments:
+  - It shows each activity newer than the newest one acknowledged on that work package that has no unread
+    notification and was not written by the lead.
+  - It shows each such activity once. It keeps the newest activity id per work package in
+    `.local/openproject/cycle-state[-<prefix>].json`, which `ack` and the cycle advance.
+  - The file can be lost without harm: everything newer than the assignment line is then shown once more.
+- **Assignment: `make openproject-assign WP=<id> SESSION=<slug> [REPO=…] [BRANCH=…]`.**
+  - Refused unless a fresh selection lists the work package as `ready`. That excludes a blocked, an assigned and a
+    not-Ready work package.
+  - Refused while the lead's newest assignment line on the work package has no later release line, so there is no
+    duplicate execution after a session recovery, a lost state file or an assignee cleared by hand. Only lines the
+    lead's account wrote count; a worker cannot write a release.
+  - Then one compare-and-set PATCH with the lockVersion the selection read (any change since then refuses it, with no
+    retry). It sets the status to `status_mapping.by_stage.implementation` (Implementation) and the assignee to the
+    worker account (the only holder of the worker role).
+  - Then one comment by the lead, a fixed line that the cycle parses:
+    `dokulab-cycle: assign session=<slug> repo=<repository> branch=<branch>`.
+    - The repository is the work package's project; REPO is required for the parent.
+    - The branch defaults to `task/<task identifier>`.
+    - The line consists of lower-case letters, digits, `-`, `.` and `/`. It goes through `gfm()`, which must leave it
+      unchanged.
+  - Finally the command reads the work package back.
+- **Release: `make openproject-release WP=<id> SESSION=<slug> STATUS=<status>`.** For a superseded session. Refused
+  unless the lead's newest line names that session. It clears the assignee, sets the given status (a status of
+  `structure.yaml`) and writes `dokulab-cycle: release session=<slug>`. After it, the work package can be assigned
+  again.
+- **The other lead events are single supported calls, without a wrapper:**
+  - review: `PATCH /work_packages/{id}` with its lockVersion and the status Review;
+  - done: the same PATCH with the status Done;
+  - a message: a comment on the work package in the web interface (or `POST /work_packages/{id}/activities`).
+
+  Assignment and release have commands because two safety rules need them: no duplicate execution (the line check
+  and the compare-and-set) and the session's line in a form the cycle can parse.
+- **When OpenProject does not answer** (a connection failure, a timeout, or a 429/5xx after the bounded retries),
+  every command above and `make openproject-ready` print one `unreachable: …` line and exit **3**:
+  - The sessions keep their assignments and go on working in their clones. Workers that cannot report through
+    OpenProject put it in their final report.
+  - The lead keeps integrating what is finished and assigns nothing new.
+  - Nothing is queued for replay: OpenProject keeps every notification unread until it is acknowledged, and the
+    activities stay on the work packages. When OpenProject answers again, the next `make openproject-cycle` shows
+    what happened meanwhile, plus the missed pass for what notifications cannot show.
+  - Exception: an assignment cut off between its PATCH and its comment prints the exact line to post. Until that line
+    is posted, the work package is assigned with "no session".
+
+**What the Plane-era components become.** The owner (2026-12-07): finish the integration rather than grow the
+tooling; use native MCP and API v3.
+
+| Component | Becomes | Reason |
+|---|---|---|
+| `make plane-cycle` (`plane-board.py --cycle`) | replaced by `make openproject-cycle` | OpenProject's notifications are the inbox and their read state is the acknowledgement; no Plane event log to diff |
+| `plane-task.py` events (assign, review, ci, integrate, blocked, release, done, message) | assign and release: thin adapter (`openproject_cycle.py`); the rest replaced by API v3 | one PATCH or one comment each; only assignment and release carry safety rules |
+| `plane-task.py` queue and replay | obsolete | OpenProject keeps unread notifications; nothing is queued while it is down |
+| `plane-task.py promote` | replaced by OpenProject itself | the lead creates work packages; a worker's discovery is a `Discovered work:` comment line the lead reads in the inbox ([worker rules](agent-worker-rules.md)) |
+| `plane-sync.py` (reconciliation from `tasks/`) | Plane-specific, retired with Plane | the migration (`openproject-migrate.py`) moves the records once; after the ownership transition there is nothing to reconcile |
+| `services/plane/views.yaml`, `plane_views.py`, `plane_web.py` | replaced by saved queries (`structure.yaml` `queries`) | "Dependency-ready work", "Active assignments" and the rest are public queries created by the structure tool |
+| `plane-board.py` (the board against the sessions) | replaced by `make openproject-cycle` | the active assignments with their session line; `agent-worker.sh list` stays for the live sessions |
+| `plane_broker.py`, the broker's spool and mirror, `services/plane/broker` timer | replaced by API v3 or MCP | workers use their own non-administrator account (`dokulab-worker`) through OpenProject's MCP server or API v3; no lead-run relay |
+| `plane_lock.py` (one writer per host) | obsolete | every write is a compare-and-set on `lockVersion`; no local writer to serialize |
+| doku-plane worker commands (`mine`, `backlog`, `show`, `comments`, `inbox`, `report`) | replaced by MCP or API v3 | the worker account's assigned work packages, their comments and its own notifications (the MCP rows of the permission table, in review) |
+| `plane_api.py`, `plane_content.py`, `plane_description.py`, `plane_projects.py`, `plane-pages.py`, `plane-objects.py`, `plane-export.py` | Plane-specific, retired with Plane | Plane's SDK, content rendering, projects, pages, object store and export |
+| dependency-ready rule, priority order, `program` block stages | provider-independent, kept | `openproject_ready.py` applies the same rule to relations; the stages map to statuses (`status_mapping`) |
+| `agent-worker.sh` (sessions, clones), the merge gate | provider-independent, kept | unchanged by the tracker |
 
 ## Assigning work
 
