@@ -534,6 +534,16 @@ r, err = mint_failure(lambda f: setattr(f, "expire_on_revoke", True), "revoke la
 tid = next(iter(r.fake.tokens), None)
 check(tid is not None and f"NOT revoked: revoke token #{tid} of admin by hand" in err and "revoked #" not in err.replace("NOT revoked", ""),
       f"fail closed (the revoke redirects to the login page): NOT revoked ({err.strip()})")
+# a token list whose rows the parser cannot read: never "no new token exists" while one does
+r = Run()
+r.fake.token_list_unparsable = True
+code, out, err = r("apply")
+check(code == 1 and "NOT revoked: a token was created but the list does not show it" in err and "no new token exists" not in err
+      and len(r.fake.tokens) == 1 and not r.leaked(),
+      f"first apply, unreadable list: the created token is reported NOT revoked ({err.strip()})")
+code, out, err = r("apply")
+check(code == 1 and "the token list cannot be read (markup)" in err and "by hand" in err and "no new token exists" not in err,
+      f"second apply, unreadable list: 'already in use' is reported as an unreadable list ({err.strip()})")
 r, err = mint_failure(lambda f: f.fail("POST", r"^/my/access_tokens/generate_api_key$"), "generate fails", broken=False)
 check("no new token exists" in err and not r.fake.tokens, f"fail closed (generate fails): nothing to revoke ({err.strip()})")
 

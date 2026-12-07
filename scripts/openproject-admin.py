@@ -714,12 +714,14 @@ class Admin:
         form.require(f"token {login}: new token form", "/my/access_tokens/generate_api_key",
                      ["token_api[token_name]", "token_api[expiry]"], ["token_api[expires_on_date]"])
         known = {tid for tid, _ in before_rows}
-        token, after_rows = "", []
+        token, after_rows, shown_token = "", [], False
+        by_hand = f"revoke the {TOKEN_NAME!r} token of {login} by hand (My account → Access tokens)"
         try:
             page = s.submit(f"token {login}: generate", form, [("token_api[token_name]", TOKEN_NAME),
                                                                ("token_api[expiry]", "never")], turbo=True, secret=True)
             shown = [a.get("value", "") for a in page.with_attr("name", r"^openproject_api_access_token$")]
             token = (shown or [""])[0]
+            shown_token = len(token) >= 32
             del shown, page
             after_rows = self.token_list(s, login, known)
             new_ids = sorted({tid for tid, _ in after_rows} - known)
@@ -744,7 +746,11 @@ class Admin:
         except Exception as error:
             token = ""
             cause = str(error) if isinstance(error, (web.WebError, Refused, Stop)) else f"{type(error).__name__}"
-            raise Stop(f"{cause}; {self.revoke_new(s, login, known)}") from None
+            if isinstance(error, web.WebError) and any("already in use" in m for m in error.messages):
+                # the list read (and the older tokens revoked) showed no TOKEN_NAME token, OpenProject has one
+                raise Stop(f"{cause}; the token list cannot be read (markup): it shows no {TOKEN_NAME!r} token, "
+                           f"OpenProject has one; {by_hand}") from None
+            raise Stop(f"{cause}; {self.revoke_new(s, login, known, shown_token)}") from None
         except BaseException:   # KeyboardInterrupt, SystemExit: no further request, only the warning
             token = ""
             self.r.line("token", login, f"INTERRUPTED: a {TOKEN_NAME} token of {login} may exist: run apply again "
@@ -756,13 +762,17 @@ class Admin:
         if others:
             self.r.ok("token", login, f"{len(others)} other API token(s) of {login} kept (not named {TOKEN_NAME!r})")
 
-    def revoke_new(self, s, login, known: set[str]) -> str:
-        """After a failed mint: revoke the one token the tokens page gained since `known`, and read the page back."""
+    def revoke_new(self, s, login, known: set[str], shown_token: bool = False) -> str:
+        """After a failed mint: revoke the one token the tokens page gained since `known`, and read the page back.
+        `shown_token`: the generate call answered with a token, so one exists even when the list shows no new id."""
         try:
             created = sorted({tid for tid, _ in self.token_list(s, login, known)} - known)
         except Exception:
             return (f"NOT revoked: the tokens page could not be read; revoke the {TOKEN_NAME!r} token of {login} "
                     "created now by hand (My account, Access tokens)")
+        if not created and shown_token:
+            return (f"NOT revoked: a token was created but the list does not show it; revoke the {TOKEN_NAME!r} token "
+                    f"of {login} by hand (My account → Access tokens)")
         if not created:
             return "no new token exists (nothing to revoke)"
         if len(created) > 1:

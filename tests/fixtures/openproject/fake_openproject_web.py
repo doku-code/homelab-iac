@@ -58,6 +58,7 @@ class Fake:
         self.membership_filters_ignored = False      # /api/v3/memberships answers every membership (a fault)
         self.tokens_unauthorized = False             # every API token answers 401 (a verification that fails)
         self.token_names_shown = True                # False: the tokens page shows no token names (other markup)
+        self.token_list_unparsable = False           # True: neither names nor revoke paths in the list (other markup)
         self.sessions: dict[str, dict] = {}
         self.users = {1: {"id": 1, "login": "admin", "password": SENTINEL_PASSWORD, "admin": True, "status": "active",
                           "force": False, "firstname": "Open", "lastname": "Admin", "mail": "admin@example.invalid"}}
@@ -310,6 +311,10 @@ class Fake:
             self.sessions.pop(session["id"], None)
             return self.redirect("/login", None)
         # access tokens (any signed-in user, their own)
+        if path == "/my/access_tokens" and self.token_list_unparsable:
+            rows = "".join(f'<li>{esc(t["name"])}<button data-token="{tid}">Revoke</button></li>'
+                           for tid, t in self.tokens.items() if t["user"] == self.user["id"])
+            return ok(f"<h1>Access tokens</h1><ul>{rows}</ul>")
         if path == "/my/access_tokens":
             # op_primer/border_box_row_component.html.erb: the main column (token_name) first, as the row header
             rows = "".join(f'<div class="Box-row"><div class="op-border-box-grid__row-item token_name" '
@@ -332,7 +337,7 @@ class Fake:
             name = form["token_api[token_name]"][0]
             if any(t["user"] == self.user["id"] and t["name"] == name for t in self.tokens.values()):
                 # api_tokens/create_contract.rb#token_name_is_unique
-                return self.page(400, '<div class="FormControl-inlineValidation">Name is already in use.</div>',
+                return self.page(400, '<div class="FormControl-inlineValidation">This token name is already in use, please select a different one</div>',
                                  session, False)
             tid = next(self.counter)
             value = f"SENTINELAPITOKEN{tid:06d}0123456789abcdef0123456789abcdef0123456789"
