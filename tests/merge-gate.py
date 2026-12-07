@@ -1383,6 +1383,10 @@ def check_gate_collect(tmp: Path):
     gate = repo / "scripts/merge-gate.sh"
     assert "wait -n" not in "\n".join(line for line in gate.read_text().splitlines() if not line.lstrip().startswith("#")), \
         "the gate does not use wait -n"
+    # bash 5.2 ends the shell when $(<file) cannot open its file, even inside a condition (5.3 returns the failure):
+    # the gate reads a file that may be gone (/proc/<pid>/stat) with `read`, and $(<...) only for its own plan.
+    assert all("$plan/sha" in line for line in gate.read_text().splitlines() if "$(<" in line and not line.lstrip().startswith("#")), \
+        "the gate reads no file that may be missing with $(<file)"
     for name, function in (("bash", None), ("5.2-like wait -n", WAIT_52)):
         run_env = dict(env, MERGE_GATE_JOBS="4", SYNC_AT=str(time.time_ns() + 3_000_000_000))
         if function:

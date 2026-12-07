@@ -431,7 +431,9 @@ group_alive() {
   local f rest state pgrp
   kill -0 -- "-$1" 2>/dev/null || return 1
   for f in /proc/[0-9]*/stat; do
-    { rest=$(<"$f"); } 2>/dev/null || continue  # gone since the glob
+    # read, never $(<file): bash 5.2 ends the whole shell (status 1, here silently) when $(<file) cannot open its
+    # file, also inside a condition; a process that ended since the glob is the ordinary case on a busy host.
+    { read -r rest < "$f"; } 2>/dev/null || continue
     rest=${rest##*) }                           # after the command name (it may hold spaces): state ppid pgrp ...
     read -r state _ pgrp _ <<<"$rest" || continue
     if [[ $pgrp == "$1" && $state != Z ]]; then return 0; fi
