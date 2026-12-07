@@ -189,10 +189,12 @@ def test_status_mapping():
 def test_worker_role_limits():
     cfg = config()
     worker = cfg["roles"]["worker"]["permissions"]
-    for permission in ("edit_work_packages", "delete_work_packages", "manage_members", "manage_public_queries",
-                       "save_queries", "manage_board_views", "manage_versions", "assign_versions"):
+    # add_work_packages: 18.0.1 creates in any status of the type (live, 2026-12-07), so a worker that creates could
+    # approve its own work; it reports discovered work as a comment instead (TASK-094)
+    for permission in ("add_work_packages", "edit_work_packages", "delete_work_packages", "manage_members",
+                       "manage_public_queries", "save_queries", "manage_board_views", "manage_versions", "assign_versions"):
         assert permission in cfg["worker_forbidden_permissions"] and permission not in worker, permission
-    for permission in ("view_work_packages", "add_work_packages", "add_work_package_comments", "change_work_package_status"):
+    for permission in ("view_work_packages", "add_work_package_comments", "change_work_package_status"):
         assert permission in worker, permission
     closed = {s["name"] for s in cfg["statuses"] if s["category"] == "closed"}
     assert all(step["to"] not in closed and step["assignee"] is True for step in cfg["workflows"]["worker"])
@@ -670,6 +672,10 @@ def test_permission_table():
     code = ops.main(["checks"], out=out, role_clients=role_clients(fake))
     text = out.getvalue()
     assert code == 0 and "FAIL" not in text and f"checks: {len(rows)} row(s), 0 unexpected" in text, text
+    # as observed on 18.0.1 (2026-12-07): the reader's comment answers 404; the worker's type and status change on
+    # its own work package is refused per attribute (422, through the form there)
+    assert "ok   17 reader POST work_packages/{wp}/activities: 404 (expected 403 or 404)" in text, text
+    assert "ok   23 worker PATCH work_packages/{assigned} (type and status (its own)): 422 (expected 422)" in text, text
     assert_no_token(fake, text)
     # the expectations bite: a lead role that could delete, or a worker with edit rights, fails rows
     fake = seeded_fake()
@@ -680,7 +686,21 @@ def test_permission_table():
     fake.role_permissions[worker_role].add("edit_work_packages")
     out = io.StringIO()
     assert ops.main(["checks"], out=out, role_clients=role_clients(fake)) == 2
-    assert "FAIL 32 lead   DELETE" in out.getvalue() and "FAIL 22 worker PATCH work_packages/{wp} (priority)" in out.getvalue(), out.getvalue()
+    assert "FAIL 34 lead   DELETE" in out.getvalue() and "FAIL 24 worker PATCH work_packages/{wp} (priority)" in out.getvalue(), out.getvalue()
+    # the worker role as it was entered live, with add_work_packages: it creates, and in Done too (18.0.1 applies no
+    # workflow at creation, 2026-12-07); both creation rows fail, every other row holds
+    fake = seeded_fake()
+    assert run(fake, "apply")[0] == 0
+    worker_role = next(r["id"] for r in fake.roles.values() if r["name"] == "DokuLab Worker")
+    fake.role_permissions[worker_role].add("add_work_packages")
+    out = io.StringIO()
+    assert ops.main(["checks"], out=out, role_clients=role_clients(fake)) == 2
+    fails = [line for line in out.getvalue().splitlines() if line.startswith("FAIL")]
+    assert fails == ["FAIL 21 worker POST projects/{project}/work_packages (create): 201 (expected 403 or 422)",
+                     "FAIL 22 worker POST projects/{project}/work_packages (create in Done): 201 (expected 403 or 422)"], fails
+    done = next(s["id"] for s in fake.statuses.values() if s["name"] == "Done")
+    assert sum(1 for w in fake.work_packages.values() if op.href_id(w["_links"]["status"]) == str(done)
+               and w["subject"] == "worker check") == 1, "created in Done"
     # a 200 that dropped the link sent fails the row: the table as the first scratch run had it (`version`)
     fake = seeded_fake()
     assert run(fake, "apply")[0] == 0
@@ -689,7 +709,7 @@ def test_permission_table():
     row["body"] = row["body"].replace('"targetVersions": [{"href": "{version}"}]', '"version": {"href": "{version}"}')
     out = io.StringIO()
     assert openproject_checks.run(role_clients(fake), out, data) == 2
-    assert "FAIL 10 lead   PATCH work_packages/{wp} (set target version): 200, ignored version (expected 200)" in out.getvalue(), out.getvalue()
+    assert "FAIL 11 lead   PATCH work_packages/{wp} (set target version): 200, ignored version (expected 200)" in out.getvalue(), out.getvalue()
     assert [name for *_, name in fake.ignored] == ["version"]
     # an administrator holding a role: the checks refuse it, the plan blocks it
     fake = seeded_fake()

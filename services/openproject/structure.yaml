@@ -156,12 +156,16 @@ roles:
     # instance administrator's, through openproject-structure apply); delete_work_packages, import_work_packages
     # (irreversible or bulk: the administrator's); share_work_packages (no outside sharing); the internal-comment
     # permissions (possibly an Enterprise feature: not verified); news, forums and repository (modules not used).
-  # worker: read, comment, create work packages, attach files, change the status of work assigned to it along its
-  # workflow (Implementation → Review only); no edit_work_packages (so no priority, subject, description, version or
-  # assignee change), no delete, no member, query, board or version management.
+  # worker: read, comment, attach files, change the status of work assigned to it along its workflow
+  # (Implementation → Review only); no edit_work_packages (so no priority, subject, description, target version or
+  # assignee change), no delete, no member, query, board or version management. No add_work_packages: on 18.0.1
+  # (live permission checks, 2026-12-07) a work package is created in any status of its type, the role's workflow
+  # not applied (the worker created one in Done; its form validated Done and Ready while listing only Backlog as
+  # allowed). Status is the orchestration's approval signal, so a worker that creates could approve its own work.
+  # It reports discovered work as one comment line per item on its assigned work package; the lead creates it.
   worker:
     name: DokuLab Worker
-    permissions: [view_project, view_members, view_work_packages, add_work_packages, add_work_package_comments,
+    permissions: [view_project, view_members, view_work_packages, add_work_package_comments,
                   edit_own_work_package_comments, add_work_package_attachments, change_work_package_status,
                   work_package_assigned, view_work_package_watchers]
   # reader: read only.
@@ -177,18 +181,19 @@ roles:
     permissions: [view_project, view_work_packages, add_work_packages, edit_work_packages, add_work_package_comments,
                   add_work_package_attachments, manage_work_package_relations, assign_versions, manage_versions]
 # What the worker role must never hold (tests/openproject-structure.py checks the list above against it).
-worker_forbidden_permissions: [edit_work_packages, delete_work_packages, move_work_packages, copy_work_packages,
+worker_forbidden_permissions: [add_work_packages, edit_work_packages, delete_work_packages, move_work_packages, copy_work_packages,
   manage_members, manage_versions, assign_versions, manage_public_queries, save_queries, manage_board_views,
   manage_work_package_relations, manage_subtasks, edit_work_package_comments, edit_project, manage_types,
   manage_categories, share_work_packages, import_work_packages, select_project_modules, add_subprojects]
 
 # Workflows (per role and type; entered by hand: checklist section F; checked with the guide's transition table). lead: every transition among the statuses above, on every type. worker: only these,
-# and only on a work package assigned to it (assignee: true). reader: none. With no transition out of Backlog for
-# the worker, a work package it creates can only start in Backlog.
+# and only on a work package assigned to it (assignee: true). reader: none. The workflows hold changes of an existing
+# work package only: on 18.0.1 creation takes any status of the type (observed 2026-12-07), which is why the worker
+# creates nothing.
 workflows:
   lead: all
-  # a non-administrator creates a work package only in a status its role reaches from the default one: every
-  # transition, so a record lands in the status its evidence supports (Done, Cancelled included)
+  # creation takes any status of the type on 18.0.1 (observed 2026-12-07, the workflow not applied), so a record
+  # lands in the status its evidence supports without these; every transition is for later corrections by the tool
   migration: all
   worker:
     - {from: Implementation, to: Review, assignee: true}

@@ -423,6 +423,18 @@ try:
 except web.FormMismatch as error:
     check("renders disabled" in str(error), f"submit refuses a value for a disabled field ({error})")
 different("roles", lambda f: f.role_named("DokuLab Worker")[1]["permissions"].add("edit_work_packages"), "role")
+# TASK-094: the live worker role was entered with add_work_packages, which the file no longer gives it: the plan names
+# the extra permission, apply --correct roles removes it and reads the role back without it
+r = Run()
+r.finish()
+r.fake.role_named("DokuLab Worker")[1]["permissions"].add("add_work_packages")
+code, out, err = r("plan")
+check(code == 1 and any("DokuLab Worker" in x and "extra add_work_packages; missing -" in x for x in lines(out, "DIFFERENT")),
+      f"plan: the worker's add_work_packages is an extra permission ({lines(out, 'DokuLab Worker')})")
+code, out, err = r("apply", "--correct", "roles")
+check(code == 0 and "add_work_packages" not in r.fake.role_named("DokuLab Worker")[1]["permissions"]
+      and any("DokuLab Worker: updated (read back)" in x for x in lines(out, "role")),
+      f"apply --correct roles removes it ({code}; {err.strip()}; {lines(out, 'DokuLab Worker')})")
 different("custom-fields", lambda f: next(x for x in f.fields.values() if x["name"] == "Task identifier")
           .update(regexp="^T-[0-9]+$"), "field")
 

@@ -17,6 +17,9 @@ rows:
      body: '{"subject": "permission check", "_links": {"type": {"href": "{type:Task}"}}}'}
   - {role: lead, method: POST, path: "projects/{project}/work_packages", save: other, expect: [201],
      body: '{"subject": "permission check (not the worker''s)", "_links": {"type": {"href": "{type:Task}"}}}'}
+  - {role: lead, method: POST, path: "projects/{project}/work_packages", save: assigned, expect: [201], status: Backlog,
+     why: assigned to the worker at creation,
+     body: '{"subject": "permission check (assigned to the worker)", "_links": {"type": {"href": "{type:Task}"}, "assignee": {"href": "{user:dokulab-worker}"}}}'}
   - {role: lead, method: PATCH, path: "work_packages/{wp}", expect: [200], why: edit,
      body: '{"lockVersion": {lv}, "subject": "permission check (edited)"}'}
   - {role: lead, method: PATCH, path: "work_packages/{wp}", expect: [200], why: assign,
@@ -43,16 +46,22 @@ rows:
   # the reader: read only
   - {role: reader, method: GET, path: "projects/{project}", expect: [200]}
   - {role: reader, method: GET, path: "work_packages/{wp}", expect: [200]}
-  - {role: reader, method: POST, path: "work_packages/{wp}/activities", expect: [403], body: '{"comment": {"raw": "x"}}'}
+  # a comment refused as 404, not 403, on 18.0.1 (live, 2026-12-07): a refusal either way
+  - {role: reader, method: POST, path: "work_packages/{wp}/activities", expect: [403, 404], body: '{"comment": {"raw": "x"}}'}
   - {role: reader, method: POST, path: "projects/{project}/work_packages", expect: [403, 422],
      body: '{"subject": "x", "_links": {"type": {"href": "{type:Task}"}}}'}
-  # the worker: comment, create (in Backlog only), move its own work Implementation → Review, nothing else
+  # the worker: comment, move its own work Implementation → Review, nothing else. It creates nothing: 18.0.1 takes
+  # any status at creation (the worker created a Task in Done, live 2026-12-07), so add_work_packages left the role.
+  # A refusal of creation is 403 (MissingPermission); 422 is accepted as the reader's row does, since the API may
+  # refuse the project link instead (no project the user may add to); never a 2xx.
   - {role: worker, method: GET, path: "work_packages/{wp}", expect: [200]}
   - {role: worker, method: POST, path: "work_packages/{wp}/activities", expect: [201], body: '{"comment": {"raw": "check"}}'}
-  - {role: worker, method: POST, path: "projects/{project}/work_packages", save: mine, expect: [201], status: Backlog,
+  - {role: worker, method: POST, path: "projects/{project}/work_packages", expect: [403, 422], why: create,
      body: '{"subject": "worker check", "_links": {"type": {"href": "{type:Task}"}}}'}
-  - {role: worker, method: POST, path: "projects/{project}/work_packages", expect: [422], why: created in Done,
+  - {role: worker, method: POST, path: "projects/{project}/work_packages", expect: [403, 422], why: create in Done,
      body: '{"subject": "worker check", "_links": {"type": {"href": "{type:Task}"}, "status": {"href": "{status:Done}"}}}'}
+  - {role: worker, method: PATCH, path: "work_packages/{assigned}", expect: [422], why: type and status (its own),
+     body: '{"lockVersion": {lv}, "_links": {"type": {"href": "{type:Bug}"}, "status": {"href": "{status:Ready}"}}}'}
   - {role: worker, method: PATCH, path: "work_packages/{wp}", expect: [403, 422], why: priority,
      body: '{"lockVersion": {lv}, "_links": {"priority": {"href": "{priority:High}"}}}'}
   - {role: worker, method: PATCH, path: "work_packages/{wp}", expect: [403, 422], why: subject,
@@ -76,5 +85,5 @@ rows:
   - {role: lead, method: DELETE, path: "work_packages/{wp}", expect: [403], why: the role leaves out delete_work_packages}
   - {role: lead, method: PATCH, path: "work_packages/{other}", expect: [200], why: Implementation → Cancelled,
      body: '{"lockVersion": {lv}, "_links": {"status": {"href": "{status:Cancelled}"}}}'}
-  - {role: lead, method: PATCH, path: "work_packages/{mine}", expect: [200], why: Backlog → Cancelled,
+  - {role: lead, method: PATCH, path: "work_packages/{assigned}", expect: [200], why: Backlog → Cancelled,
      body: '{"lockVersion": {lv}, "_links": {"status": {"href": "{status:Cancelled}"}}}'}

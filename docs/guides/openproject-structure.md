@@ -110,16 +110,26 @@ A status that contradicts its stage (planned with stage review, for example) is 
 | Role | Can | Cannot |
 |---|---|---|
 | DokuLab Lead | the explicit list in `structure.yaml` (work packages, relations, versions, comments, attachments, watchers, queries, boards; the comment there says why each group is in and what is left out), every transition among the DokuLab statuses on every type | instance and project administration (members, modules, types, deletion and import: the administrator's) |
-| DokuLab Worker | view, comment, create work packages (they start in Backlog: the worker has no transition out of it), attach files, be assigned, change the status of **its own assigned** work from Implementation to Review (`change_work_package_status` and one workflow transition with `assignee: true`) | edit work packages (`edit_work_packages`: subject, description, priority, target versions, assignee), delete, move, manage members, versions, public or private queries, boards, relations, subtasks; set Done, Cancelled or Superseded (no such transition) |
+| DokuLab Worker | view, comment, attach files, be assigned, change the status of **its own assigned** work from Implementation to Review (`change_work_package_status` and one workflow transition with `assignee: true`) | edit work packages (`edit_work_packages`: subject, description, priority, target versions, assignee), delete, move, manage members, versions, public or private queries, boards, relations, subtasks; set Done, Cancelled or Superseded (no such transition); **create work packages** (`add_work_packages`: 18.0.1 takes any status at creation, so creating would let a worker approve its own work; it reports discovered work as a comment, below) |
 | DokuLab Reader | view | anything else |
-| DokuLab Migration | the service account `dokulab-migration` of the migration (TASK-095), not an administrator: create work packages in any DokuLab status (every transition), edit them (versions, labels), relations, comments, attachments, manage versions (to close finished milestones) | delete, move, members, queries, boards; anything outside DokuLab's projects |
+| DokuLab Migration | the service account `dokulab-migration` of the migration (TASK-095), not an administrator: create work packages in any DokuLab status (creation takes any status on 18.0.1; every transition is kept for later corrections), edit them (target versions, labels), relations, comments, attachments, manage versions (to close finished milestones) | delete, move, members, queries, boards; anything outside DokuLab's projects |
+
+**Discovered work.** On 18.0.1 a work package is created in any status of its type: the role's workflow holds
+changes, not creation (live permission checks, 2026-12-07: the worker created a Task in Done, and its form validated
+Done and Ready while the schema listed only Backlog). Status is the orchestration's approval signal (Ready:
+selectable, Done: finished), so the worker role holds no `add_work_packages`. A worker reports each item it
+discovers as one line of a comment on the work package it is assigned, exactly:
+`Discovered work: <type> | <one-line subject> | <why, one sentence>`
+(one line per item). The lead creates the work package and links it to that one as related. Rejected: keeping
+creation and having the lead's selection check in the journal who set a status (it moves the boundary from the
+platform into every reader of a status). The administration tool removes the permission from the live role
+(`OPENPROJECT_ADMIN_CORRECT=roles`).
 
 What Community Edition cannot express, and what TASK-096 therefore keeps in the restricted relay:
 
-- **Priority on creation.** Without `edit_work_packages` a worker cannot change the priority of an existing work
-  package. `add_work_packages` still lets it set the priority of a work package it creates: Community Edition has
-  no permission per attribute, and read-only work packages are an Enterprise feature. Either worker creation goes
-  through the relay, or the lead checks the priority of new work.
+- **Status and priority on creation.** Community Edition has no permission per attribute, and 18.0.1 applies no
+  workflow at creation: whoever may create sets any status and priority. Settled for the worker by taking
+  `add_work_packages` away (discovered work above); the lead and the migration create with that power.
 - **Approving one's own work, for the lead role.** A worker cannot approve anything: it has no transition out of
   Review. Nothing in Community Edition stops one holder of the lead role from approving work they implemented.
   This is not a problem while the lead is one person; it is not separation of duties.
@@ -278,47 +288,49 @@ What remains for a person: nothing in a normal run. These lines ask for a decisi
 tokens; each account must be a non-administrator (the command refuses an administrator: one bypasses every role
 and workflow). The rows live in `services/openproject/permission-checks.yaml`; the tests run the same rows against
 the fake, which enforces the role permissions and workflows as the checklist enters them, and keep this table equal
-to the file. Expected: one `ok` line per row, then `checks: 34 row(s), 0 unexpected`, exit 0 (exit 2 lists `FAIL`
-lines). The run leaves three scratch work packages in `homelab-iac` (Done, Cancelled, Cancelled): the lead may not
-delete them (row 32), the administrator does (Work packages → the three → Delete).
+to the file. Expected: one `ok` line per row, then `checks: 36 row(s), 0 unexpected`, exit 0 (exit 2 lists `FAIL`
+lines). The run leaves three scratch work packages in `homelab-iac` (Done, Cancelled, Cancelled), all created by the lead: the lead may not
+delete them (row 34), the administrator does (Work packages → the three → Delete).
 
 <!-- permission-table:start -->
 | # | Role | Call | Expected |
 |---|---|---|---|
 | 1 | lead | `POST projects/{project}/work_packages` | 201, status Backlog |
 | 2 | lead | `POST projects/{project}/work_packages` | 201 |
-| 3 | lead | `PATCH work_packages/{wp}` (edit) | 200 |
-| 4 | lead | `PATCH work_packages/{wp}` (assign) | 200 |
-| 5 | lead | `PATCH work_packages/{wp}` (Backlog → Ready) | 200 |
-| 6 | lead | `PATCH work_packages/{wp}` (Ready → Implementation) | 200 |
-| 7 | lead | `PATCH work_packages/{other}` (Backlog → Implementation) | 200 |
-| 8 | lead | `POST work_packages/{wp}/activities` (comment) | 201 |
-| 9 | lead | `POST work_packages/{wp}/relations` (relate) | 201 |
-| 10 | lead | `PATCH work_packages/{wp}` (set target version) | 200 |
-| 11 | lead | `POST memberships` (add a member) | 403 or 422 |
-| 12 | lead | `PATCH projects/{project}` (edit the project) | 403 or 422 |
-| 13 | lead | `POST users` (create an account) | 403 or 422 |
-| 14 | reader | `GET projects/{project}` | 200 |
-| 15 | reader | `GET work_packages/{wp}` | 200 |
-| 16 | reader | `POST work_packages/{wp}/activities` | 403 |
-| 17 | reader | `POST projects/{project}/work_packages` | 403 or 422 |
-| 18 | worker | `GET work_packages/{wp}` | 200 |
-| 19 | worker | `POST work_packages/{wp}/activities` | 201 |
-| 20 | worker | `POST projects/{project}/work_packages` | 201, status Backlog |
-| 21 | worker | `POST projects/{project}/work_packages` (created in Done) | 422 |
-| 22 | worker | `PATCH work_packages/{wp}` (priority) | 403 or 422 |
-| 23 | worker | `PATCH work_packages/{wp}` (subject) | 403 or 422 |
-| 24 | worker | `PATCH work_packages/{wp}` (Implementation → Review (its own)) | 200 |
-| 25 | worker | `PATCH work_packages/{wp}` (Review → Done) | 422 |
-| 26 | worker | `PATCH work_packages/{other}` (Implementation → Review (not its own)) | 422 |
-| 27 | worker | `DELETE work_packages/{wp}` | 403 |
-| 28 | worker | `POST memberships` (add a member) | 403 or 422 |
-| 29 | worker | `POST versions` (create a version) | 403 or 422 |
-| 30 | worker | `POST queries` (a public query) | 403 or 422 |
-| 31 | lead | `PATCH work_packages/{wp}` (Review → Done) | 200 |
-| 32 | lead | `DELETE work_packages/{wp}` (the role leaves out delete_work_packages) | 403 |
-| 33 | lead | `PATCH work_packages/{other}` (Implementation → Cancelled) | 200 |
-| 34 | lead | `PATCH work_packages/{mine}` (Backlog → Cancelled) | 200 |
+| 3 | lead | `POST projects/{project}/work_packages` (assigned to the worker at creation) | 201, status Backlog |
+| 4 | lead | `PATCH work_packages/{wp}` (edit) | 200 |
+| 5 | lead | `PATCH work_packages/{wp}` (assign) | 200 |
+| 6 | lead | `PATCH work_packages/{wp}` (Backlog → Ready) | 200 |
+| 7 | lead | `PATCH work_packages/{wp}` (Ready → Implementation) | 200 |
+| 8 | lead | `PATCH work_packages/{other}` (Backlog → Implementation) | 200 |
+| 9 | lead | `POST work_packages/{wp}/activities` (comment) | 201 |
+| 10 | lead | `POST work_packages/{wp}/relations` (relate) | 201 |
+| 11 | lead | `PATCH work_packages/{wp}` (set target version) | 200 |
+| 12 | lead | `POST memberships` (add a member) | 403 or 422 |
+| 13 | lead | `PATCH projects/{project}` (edit the project) | 403 or 422 |
+| 14 | lead | `POST users` (create an account) | 403 or 422 |
+| 15 | reader | `GET projects/{project}` | 200 |
+| 16 | reader | `GET work_packages/{wp}` | 200 |
+| 17 | reader | `POST work_packages/{wp}/activities` | 403 or 404 |
+| 18 | reader | `POST projects/{project}/work_packages` | 403 or 422 |
+| 19 | worker | `GET work_packages/{wp}` | 200 |
+| 20 | worker | `POST work_packages/{wp}/activities` | 201 |
+| 21 | worker | `POST projects/{project}/work_packages` (create) | 403 or 422 |
+| 22 | worker | `POST projects/{project}/work_packages` (create in Done) | 403 or 422 |
+| 23 | worker | `PATCH work_packages/{assigned}` (type and status (its own)) | 422 |
+| 24 | worker | `PATCH work_packages/{wp}` (priority) | 403 or 422 |
+| 25 | worker | `PATCH work_packages/{wp}` (subject) | 403 or 422 |
+| 26 | worker | `PATCH work_packages/{wp}` (Implementation → Review (its own)) | 200 |
+| 27 | worker | `PATCH work_packages/{wp}` (Review → Done) | 422 |
+| 28 | worker | `PATCH work_packages/{other}` (Implementation → Review (not its own)) | 422 |
+| 29 | worker | `DELETE work_packages/{wp}` | 403 |
+| 30 | worker | `POST memberships` (add a member) | 403 or 422 |
+| 31 | worker | `POST versions` (create a version) | 403 or 422 |
+| 32 | worker | `POST queries` (a public query) | 403 or 422 |
+| 33 | lead | `PATCH work_packages/{wp}` (Review → Done) | 200 |
+| 34 | lead | `DELETE work_packages/{wp}` (the role leaves out delete_work_packages) | 403 |
+| 35 | lead | `PATCH work_packages/{other}` (Implementation → Cancelled) | 200 |
+| 36 | lead | `PATCH work_packages/{assigned}` (Backlog → Cancelled) | 200 |
 <!-- permission-table:end -->
 
 Any other result is a finding: record it in the task. Fix it in `structure.yaml`, regenerate the checklist, run
@@ -419,7 +431,7 @@ OpenProject 18.0.1 administration checklist for the DokuLab structure (generated
 
 A. Before you start
 A1. Log in as the instance administrator. Keep everything OpenProject seeded as it is: its statuses, types, priorities and roles (Non member, Anonymous, Member, Reader, Project admin, Work package editor, Work package commenter, Work package viewer, Project query viewer, Project query editor). Unmark, rename or delete nothing.
-A2. The seeded roles are given to nobody in DokuLab's projects (openproject-structure apply assigns only the DokuLab roles). Their workflows do not know the DokuLab statuses: a work package created under a seeded role would start in Backlog with no way out. A person who needs access gets a DokuLab role.
+A2. The seeded roles are given to nobody in DokuLab's projects (openproject-structure apply assigns only the DokuLab roles). Their workflows do not know the DokuLab statuses: a work package under a seeded role could not change its status (18.0.1 applies a role's workflow to changes, not at creation). A person who needs access gets a DokuLab role.
 
 B. Statuses (Administration → Work packages → Status → + Status), in this order
 B1. Name "Backlog"; Category "To-do"; Default: checked; Exclude from calculation of totals in hierarchy: unchecked; Work package read-only: unchecked; % Complete and colour: leave as offered; Save.
@@ -479,10 +491,9 @@ E1. Name "DokuLab Lead"; Global role: unchecked; Copy workflow from: none; check
      - Manage boards (manage_board_views)
    Public, no check box (every role holds them): view_project, search_project, view_project_activity.
    Create.
-E2. Name "DokuLab Worker"; Global role: unchecked; Copy workflow from: none; check exactly these 9 permissions and no other:
+E2. Name "DokuLab Worker"; Global role: unchecked; Copy workflow from: none; check exactly these 8 permissions and no other:
      - View members (view_members)
      - View work packages (view_work_packages)
-     - Add work packages (add_work_packages)
      - Add comments (add_work_package_comments)
      - Edit own comments (edit_own_work_package_comments)
      - Add attachments (add_work_package_attachments)
@@ -556,12 +567,15 @@ H4. make openproject-structure-plan again: no `enable type` manual line, no BLOC
 - That a permission row's answer holds every link it sent (the checks fail a 2xx that dropped one).
 - The board scope string the plan matches (`/projects/<identifier or id>/boards`) and the name of the status
   board template in the UI.
-- Every expected status code in the permission table.
+- Every expected status code in the permission table. Observed on 18.0.1 (2026-12-07, 32 of 34 rows as expected
+  then): a reader's comment answers 404, not 403 (row 17 accepts both); a work package is created in any status of
+  its type, the role's workflow not applied (the worker created one in Done: why the worker now creates nothing,
+  rows 21 and 22, and the fake creates in any status); on an existing work package the worker's form refuses a type
+  change ("not writable") and a status without a transition ("no valid transition exists"), modelled as 422 (row 23)
+  but read through the form only.
 - The rules the fake (`tests/fixtures/openproject/fake_openproject.py`) applies as OpenProject would, each
   modelled from the documentation, not observed:
-  - a non-administrator creates a work package only in a status its role's workflow reaches from the default,
-    closed statuses included (DokuLab Migration has every transition for that reason);
-  - whether an administrator bypasses workflows at creation (the migration never runs as one);
+  - whether an administrator bypasses workflows (the tools never run as one);
   - filtering the work package collection on the "Task identifier" custom field (`customFieldN` with `=` and `*`);
   - the collection's default filter (open statuses only unless a status filter is given; the tools send `status *`);
   - the refusal (422) to assign a work package to a closed or locked version;

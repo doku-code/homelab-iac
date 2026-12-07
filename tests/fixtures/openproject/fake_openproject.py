@@ -268,7 +268,7 @@ class Fake:
             return self.ok(self.user_repr(self.users[self.me]))
         refused = self.denied(method, parts, payload)
         if refused:
-            return self.error(refused, "MissingPermission" if refused == 403 else "NotFound")
+            return self.error(refused, {403: "MissingPermission", 422: "PropertyIsReadOnly"}.get(refused, "NotFound"))
         if method == "GET" and head in ("statuses", "types", "roles", "priorities") and len(parts) == 1:
             store = getattr(self, head)
             return self.collection(list(store.values()), query)
@@ -499,12 +499,12 @@ class Fake:
                     return "PropertyConstraintViolation"
         if self.closed_version(links, current):
             return "PropertyConstraintViolation"
-        if "status" in links and not user["admin"]:
+        # The role's workflow holds a change of an existing work package only. At creation 18.0.1 takes any status
+        # (live permission checks, 2026-12-07: the worker created a Task in Done; its form validated Done and Ready
+        # while the schema listed only Backlog as allowed).
+        if "status" in links and not user["admin"] and current is not None:
             target = int(_id(links["status"]))
-            if current is None:
-                start = next((sid for sid, st in self.statuses.items() if st["isDefault"]), None)
-            else:
-                start = int(_id(current["_links"]["status"]))
+            start = int(_id(current["_links"]["status"]))
             if target != start:
                 project = str(_id(links.get("project")) or payload.get("_project") or _id((current or {})["_links"]["project"]))
                 type_id = int(_id(links.get("type") or (current or {}).get("_links", {}).get("type")))
@@ -512,7 +512,7 @@ class Fake:
                 assignee = current is not None and _id((current["_links"].get("assignee") or {})) == str(self.me)
                 if not any(frm == start and to == target and (assignee or not own)
                            for rid in roles for frm, to, own in self.workflows.get((rid, type_id), set())):
-                    return "PropertyConstraintViolation"   # the status is not reachable from the default for this role
+                    return "PropertyConstraintViolation"   # no transition of this role ("no valid transition exists")
         return None
 
     def roles_in(self, project) -> list[int]:
@@ -569,7 +569,10 @@ class Fake:
                 other = [k for k in payload if k not in ("lockVersion", "_links")] + \
                     [k for k in links if k not in ("status", "targetVersions")]
                 if other and not self.may("edit_work_packages", project):
-                    return 403
+                    # a role that may change the status reaches the update and is refused per attribute, 422 (the
+                    # worker's form, 2026-12-07: "Type was attempted to be written but is not writable"); one that
+                    # may change nothing is refused as a whole
+                    return 422 if self.may("change_work_package_status", project) else 403
                 # assign_versions for the target versions: the permission's name; that it governs `targetVersions`
                 # on 18.0.1 is not read live
                 if "targetVersions" in links and not (self.may("assign_versions", project) or self.may("edit_work_packages", project)):
@@ -577,6 +580,9 @@ class Fake:
                 if "status" in links and not (self.may("change_work_package_status", project)
                                               or self.may("edit_work_packages", project)):
                     return 403
+            if n == 3 and method == "POST" and parts[2] == "activities":
+                # 18.0.1 (live permission checks, 2026-12-07): the reader's comment answers 404, not 403
+                return None if self.may("add_work_package_comments", project) else 404
             if n == 3 and method == "POST":
                 return need({"activities": "add_work_package_comments", "relations": "manage_work_package_relations",
                              "attachments": "add_work_package_attachments"}.get(parts[2], "edit_work_packages"), project)
