@@ -71,6 +71,11 @@ alloy_agent_journal_units:
 alloy_agent_journal_unit_patterns:
   - "systemd-fsck@[^;]+[.]service"
 alloy_agent_journal_drop_identifiers: [sudo, su, pkexec]
+# The workstation's journal source starts from now (the lead's decision after review 120): loki.source.journal's
+# max_age, the oldest entry a start without a saved position reads, is one minute instead of the other hosts' 12 hours,
+# so the first start sends no history. Not verified live: whether Alloy also skips entries older than max_age when it
+# resumes from its saved cursor after a longer stop; if it does, such a gap is lost, never sent unfiltered.
+alloy_agent_workstation_journal_max_age: 1m
 # The workstation's filesystem collector also leaves out (review 120, finding 3) FUSE mounts (sshfs, rclone: any
 # account may mount one, and a stalled one would stall the scrape, as NFS would) and whatever is mounted below /home,
 # /media and /srv/agent-work: their paths are chosen by whoever mounts them and would become `mountpoint` labels.

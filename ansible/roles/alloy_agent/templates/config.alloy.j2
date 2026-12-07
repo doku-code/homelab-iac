@@ -250,8 +250,10 @@ logging {
   format = "logfmt"
 }
 
+// max_age: how far back a start with no saved position reads. On the workstation one minute, so the first start
+// sends no history (12 hours on the other hosts); after that the saved cursor is followed.
 loki.source.journal "journal" {
-  max_age        = "12h"
+  max_age        = "{{ alloy_agent_workstation_journal_max_age }}"
   format_as_json = true
   relabel_rules  = loki.relabel.journal.rules
   labels         = {job = "journal", instance = "{{ inventory_hostname }}"}

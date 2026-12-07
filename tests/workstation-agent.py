@@ -166,7 +166,9 @@ def test_workstation_journal(head):
     assert not wrong, f"collected/not collected the wrong way: {wrong}"
     print("collected:     " + "; ".join(what for what, _, want in ENTRIES if want))
     print("not collected: " + "; ".join(what for what, _, want in ENTRIES if not want))
-    # one journal source, as JSON, through the workstation's process and then the redaction
+    # one journal source, as JSON, through the workstation's process and then the redaction; its first start sends no
+    # history (the lead's decision after review 120)
+    assert re.search(r'loki\.source\.journal "journal" \{\n  max_age        = "1m"\n', text), "the workstation's journal reads history"
     assert text.count("loki.source.journal ") == 1 and "format_as_json = true" in text
     process = block(text, 'loki.process "journal" {')
     assert "forward_to = [loki.process.redact.receiver]" in process
