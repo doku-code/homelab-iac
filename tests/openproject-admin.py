@@ -68,14 +68,17 @@ class Store:
 
 
 class Run:
-    def __init__(self, fake=None, store=None):
+    def __init__(self, fake=None, store=None, approved=True):
         self.fake = fake or fw.Fake(CONFIG)
+        self.approved = approved
         self.store = store or Store(self.fake)
         self.outputs: list[str] = []
 
     def __call__(self, *argv, password=fw.SENTINEL_PASSWORD):
         out, err = io.StringIO(), io.StringIO()
         env = {"OPENPROJECT_URL": URL}
+        if self.approved:
+            env.update({var: "yes" for var in adm.APPROVALS.values()})
         if password:
             env["OPENPROJECT_ADMIN_PASSWORD"] = password
         try:
@@ -354,6 +357,15 @@ check("other-team: not a DokuLab project: kept" in out, "a project that is neith
 code, out, err = r("demo-plan")
 check(code == 0, "demo-plan afterwards: nothing to do")
 
+# the approvals are checked by the tool itself, before any request (not even the sign-in)
+for command, var in (("apply", "OPENPROJECT_ADMIN_APPROVED"), ("demo-apply", "OPENPROJECT_DEMO_REMOVAL_APPROVED")):
+    r = Run(approved=False)
+    code, out, err = r(command)
+    check(code == 1 and f"refused: {command} needs {var}=yes" in err and not r.fake.log,
+          f"{command} without {var}=yes is refused before any request ({code}; {err.strip()}; {r.fake.log[:2]})")
+r = Run(approved=False)
+check(r("plan")[0] == 2 and r("demo-plan")[0] in (0, 2), "plan and demo-plan need no approval")
+
 # fail closed: a minted token that is not stored and verified is revoked by its id, and the revocation read back
 def mint_failure(setup, label, broken=True):
     r = Run()
@@ -489,8 +501,12 @@ makefile = (ROOT / "Makefile").read_text()
 for target in ("openproject-admin-check:", "openproject-admin-plan:", "openproject-admin-apply:",
                "openproject-admin-demo-plan:", "openproject-admin-demo-apply:"):
     check(target in makefile, f"Makefile has {target}")
-check("OPENPROJECT_ADMIN_APPROVED" in makefile and "OPENPROJECT_DEMO_REMOVAL_APPROVED" in makefile,
-      "apply and the demo removal sit behind their own approval variables")
+for target, var in (("openproject-admin-apply", "OPENPROJECT_ADMIN_APPROVED"),
+                    ("openproject-admin-demo-apply", "OPENPROJECT_DEMO_REMOVAL_APPROVED")):
+    recipe = re.search(rf"^{target}:\n((?:\t.*\n)+)", makefile, re.M)
+    body = recipe.group(1) if recipe else ""
+    check(f'test "$({var})" = yes' in body and f"-- env {var}=$({var}) $(OPENPROJECT_ADMIN)" in body,
+          f"{target}: checks {var} and passes it to the tool through the store's run")
 # The store's run executes what follows -- without a shell: a leading VAR=value would be taken as the program's name.
 def makefile_variables(text):
     """NAME = value definitions of a Makefile (continuations joined; the last definition wins, ?= only if unset)."""

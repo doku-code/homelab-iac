@@ -46,6 +46,9 @@ LOGIN_ENV = "OPENPROJECT_ADMIN_LOGIN"   # the administrator's login, "admin" unl
 URL_ENV = "OPENPROJECT_URL"
 TOKEN_NAME = "homelab-iac"            # the name of every API token this tool mints (and the only ones it revokes)
 DEMO_PROJECTS = ("demo-project", "your-scrum-project")
+# The approvals, checked by the tool itself as scripts/garage-buckets.py and scripts/pbs-proxmox.py do (the Make
+# targets check them too and pass them through the store's run).
+APPROVALS = {"apply": "OPENPROJECT_ADMIN_APPROVED", "demo-apply": "OPENPROJECT_DEMO_REMOVAL_APPROVED"}
 # Where each account's API token lives (the guide's table; the tools that read them: openproject_api.py).
 ADMIN_TOKEN = ("/openproject", "OPENPROJECT_ADMIN_TOKEN")
 ACCOUNT_TOKENS = {
@@ -1044,6 +1047,11 @@ def main(argv=None, *, transport=None, store=None, environ=None, out=None, err=N
         if local not in debug.parents and debug != local:
             print("error: --debug-dir must be under .local/", file=err)
             return 1
+    approval = APPROVALS.get(args.command)
+    if approval and environ.get(approval) != "yes":
+        print(f"refused: {args.command} needs {approval}=yes in its environment (look at "
+              f"{'demo-plan' if args.command == 'demo-apply' else 'plan'} first)", file=err)
+        return 1
     if args.command.startswith("demo") and args.prefix:
         print("error: the demonstration projects are the instance's: demo-plan and demo-apply run without --prefix",
               file=err)

@@ -371,6 +371,8 @@ Rules:
 | `boards` | a project's Status board has other columns | sets the file's columns, reusing the existing ones | yes: a column is a query; removed columns' queries stay; no work package changes |
 
 The tool refuses to run in these cases:
+- `apply` without `OPENPROJECT_ADMIN_APPROVED=yes`, `demo-apply` without `OPENPROJECT_DEMO_REMOVAL_APPROVED=yes`
+  in its own environment (the Make targets check them and pass them on), before any request;
 - a version other than 18.0.1;
 - a DokuLab account that is an administrator: the tool stops before minting any account's token;
 - a forced password change on the administrator's own account;

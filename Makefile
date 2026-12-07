@@ -2686,7 +2686,7 @@ openproject-admin-plan:
 
 openproject-admin-apply:
 	@test "$(OPENPROJECT_ADMIN_APPROVED)" = yes || (echo "Changing OpenProject's administration needs OPENPROJECT_ADMIN_APPROVED=yes (look at openproject-admin-plan first)" >&2; exit 1)
-	$(DOKU_SECRETS) run /openproject -- $(OPENPROJECT_ADMIN) apply $(OPENPROJECT_ADMIN_FLAGS)
+	$(DOKU_SECRETS) run /openproject -- env OPENPROJECT_ADMIN_APPROVED=$(OPENPROJECT_ADMIN_APPROVED) $(OPENPROJECT_ADMIN) apply $(OPENPROJECT_ADMIN_FLAGS)
 
 # The seeded demonstration projects (docs/guides/openproject.md, live checklist step 6): demo-project and
 # your-scrum-project, by exact identifier, once every DokuLab project exists; anything else is reported and kept.
@@ -2695,7 +2695,7 @@ openproject-admin-demo-plan:
 
 openproject-admin-demo-apply:
 	@test "$(OPENPROJECT_DEMO_REMOVAL_APPROVED)" = yes || (echo "Deleting the demonstration projects needs OPENPROJECT_DEMO_REMOVAL_APPROVED=yes (look at openproject-admin-demo-plan first)" >&2; exit 1)
-	$(DOKU_SECRETS) run /openproject -- $(OPENPROJECT_ADMIN) demo-apply
+	$(DOKU_SECRETS) run /openproject -- env OPENPROJECT_DEMO_REMOVAL_APPROVED=$(OPENPROJECT_DEMO_REMOVAL_APPROVED) $(OPENPROJECT_ADMIN) demo-apply
 
 # The migration of the task records (TASK-095, docs/guides/openproject-migration.md). OPENPROJECT_EXPORT: the newest
 # .local/plane-export/plane-export-*.json (make plane-export); OPENPROJECT_ATTACHMENTS: an attachments manifest, if any;
