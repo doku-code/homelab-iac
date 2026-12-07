@@ -564,7 +564,7 @@ def main(argv=None, *, client: op.Client | None = None, root: Path = oc.ROOT, ou
             lead = (role_clients or {}).get("lead") or op.from_environment(openproject_ready.TOKEN_ENV)
             return openproject_ready.run(lead, config, out, json_path=args.json)
         except (op.OpenProjectError, op.NoToken, openproject_ready.Refused) as error:
-            print(f"error: {error}", file=out)
+            print(f"error: {openproject_ready.shown(error)}", file=out)   # an error identifier or login is the instance's
             return 1
     if args.command == "text-check":
         try:

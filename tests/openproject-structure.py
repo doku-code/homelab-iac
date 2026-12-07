@@ -442,6 +442,14 @@ def test_apply_and_idempotence():
     assert not any(op.href_id(m["_links"]["principal"]) == str(admin["id"]) for m in fake.memberships.values()), \
         "the administrator is a member of nothing"
     assert len(fake.memberships) == len(fake.projects) * len(config()["members"])
+    # the lead is a member of every project with its role: a relation to a work package it cannot see would be
+    # absent from what `make openproject-ready` reads (TASK-096 review round 1, finding 3)
+    lead_id = str(next(u["id"] for u in fake.users.values() if u["login"] == "dokulab-lead"))
+    lead_role = str(next(r["id"] for r in fake.roles.values() if r["name"] == cfg["roles"]["lead"]["name"]))
+    for project in fake.projects.values():
+        assert any(op.href_id(m["_links"]["principal"]) == lead_id and op.href_id(m["_links"]["project"]) == str(project["id"])
+                   and lead_role in [op.href_id(r) for r in m["_links"]["roles"]] for m in fake.memberships.values()), project["identifier"]
+    assert "view_work_packages" in cfg["roles"]["lead"]["permissions"]
     global_queries = [q for q in fake.queries.values() if not q["_links"]["project"]["href"]]
     assert len(global_queries) == sum(1 for q in cfg["queries"] if q["scope"] == "global")
     assert len(fake.queries) == len(global_queries) + len(fake.projects)
@@ -462,12 +470,13 @@ def test_apply_and_idempotence():
     task_field = next(cid for cid, f in fake.custom_fields.items() if f["name"] == "Task identifier")
     assert {"href": f"/api/v3/queries/columns/customField{task_field}"} in ready["_links"]["columns"]
     # A grouped query does not show the hierarchy: 18.0.1 refuses both together (the fake too; the second live apply
-    # stopped at the first "Status by repository", 2026-12-07). An ungrouped one leaves the default alone.
+    # stopped at the first "Status by repository", 2026-12-07). An ungrouped one is sent without it.
     grouped = [q for q in fake.queries.values() if q["name"] == "Status by repository"]
     assert len(grouped) == len(fake.projects)
     assert all(q["_links"]["groupBy"] == {"href": "/api/v3/queries/group_bys/status"} and q["showHierarchies"] is False
                for q in grouped)
-    assert ready["_links"]["groupBy"] == {"href": None} and ready["showHierarchies"] is True
+    # an ungrouped one is created without the property; 18.0.1 stored it false (read live 2026-12-07, TASK-096)
+    assert ready["_links"]["groupBy"] == {"href": None} and ready["showHierarchies"] is False
     assert "manual     board dokulab-program" in out
     # second apply: nothing to do, nothing written
     writes = sum(1 for m, *_ in fake.log if m != "GET")
@@ -1017,8 +1026,9 @@ def _text_check_dump(tc, fake, entries, out, scratch):
 
 
 def ready_world(prefix: str | None = None):
-    """A fake with the structure applied (the saved query "Dependency-ready work" included) and a helper that adds a
-    work package as the migration writes one (task identifier, type, priority, status, target version)."""
+    """A fake with the structure applied (the saved query "Dependency-ready work" included), a helper that adds a work
+    package as the migration writes one (task identifier, type, priority, status, target version) and one that adds a
+    blocking relation in either stored form."""
     fake = seeded_fake()
     argv = ("apply",) + (("--prefix", prefix) if prefix else ())
     assert run(fake, *argv)[0] == 0
@@ -1028,25 +1038,28 @@ def ready_world(prefix: str | None = None):
     project = next(p for p in fake.projects.values() if p["identifier"] == (prefix or "") + "homelab-iac")
     task_type = next(t["id"] for t in fake.types.values() if t["name"] == "Task")
     version = next(iter(fake.versions), None)
+    href = fake_openproject._href
 
     def add(subject, state="Ready", prio="Normal", task=None, assignee=None):
         wid = fake.new_id()
-        links = {"self": fake_openproject._href("work_packages", wid), "project": fake_openproject._href("projects", project["id"]),
-                 "type": fake_openproject._href("types", task_type), "status": fake_openproject._href("statuses", status[state]),
-                 "priority": fake_openproject._href("priorities", priority[prio]), "observedInVersions": [],
-                 "targetVersions": [fake_openproject._href("versions", version)] if version else []}
+        links = {"self": href("work_packages", wid), "project": href("projects", project["id"]),
+                 "type": href("types", task_type), "status": href("statuses", status[state]),
+                 "priority": href("priorities", priority[prio]), "observedInVersions": [],
+                 "targetVersions": [href("versions", version)] if version else []}
         if assignee:
-            links["assignee"] = fake_openproject._href("users", assignee)
+            links["assignee"] = href("users", assignee)
         fake.work_packages[wid] = {"_type": "WorkPackage", "id": wid, "lockVersion": 0, "subject": subject,
                                    field: task or f"TASK-{wid:03d}", "_links": links}
         return wid
 
-    def blocks(blocker, blocked):   # stored as the fake stores a posted `blocked`: `blocks`, from the blocker
+    def blocks(blocker, blocked, form="blocks"):
+        """`blocks` from the blocker (how 18.0.1 reads every relation back) or `blocked` from the blocked one (the form
+        the migration posts, in case a server reads it back as posted)."""
         rid = fake.new_id()
-        fake.relations[rid] = {"_type": "Relation", "id": rid, "type": "blocks",
-                               "_links": {"self": fake_openproject._href("relations", rid),
-                                          "from": fake_openproject._href("work_packages", blocker),
-                                          "to": fake_openproject._href("work_packages", blocked)}}
+        frm, to = (blocker, blocked) if form == "blocks" else (blocked, blocker)
+        fake.relations[rid] = {"_type": "Relation", "id": rid, "type": form, "reverseType": fake.REVERSE[form],
+                               "_links": {"self": href("relations", rid), "from": href("work_packages", frm),
+                                          "to": href("work_packages", to)}}
     return fake, add, blocks
 
 
@@ -1057,11 +1070,13 @@ def ready(fake, *argv):
     return code, out.getvalue()
 
 
-def test_ready():
-    """TASK-096: the lead's ready-work selection reads the saved query "Dependency-ready work" and each candidate's
-    relations: ready when no blocker or every blocker closed, blocked by an open one, undecided when its relations
-    cannot be read; paged, bounded, read-only, as a non-administrator, the subject as plain text."""
-    import openproject_ready as rd
+def table(text):
+    """The candidate rows: (state, id) in printed order."""
+    return [(line.split()[0], int(line.split()[1])) for line in text.splitlines()
+            if line.startswith(("ready ", "blocked ", "undecided ")) and line.split()[1].isdigit()]
+
+
+def ready_scene():
     fake, add, blocks = ready_world()
     lone = add("no blocker", prio="High", task="TASK-201")
     done = add("blocked by a closed one", task="TASK-202")
@@ -1069,65 +1084,126 @@ def test_ready():
     held = add("blocked by an open one", task="TASK-203")
     open_blocker = add("in progress", state="Implementation")
     blocks(open_blocker, held)
+    # the candidate on the blocking end of open work packages, in both forms: it blocks them, they do not block it
+    giver = add("blocks two open ones", task="TASK-205")
+    blocks(giver, add("waits for the giver", state="Backlog"))
+    blocks(giver, add("waits too", state="Implementation"), form="blocked")
     add("assigned", assignee=next(u["id"] for u in fake.users.values() if u["login"] == "dokulab-worker"))
     add("not ready yet", state="Backlog")
-    hostile = add("\x1b[31mred\x1b[0m \u202eevil\nsecond line\r\x9b2J <b>#12</b>", prio="Low", task="TASK-204")
-    # a `blocked` relation read back as posted (from the candidate): the other form OpenProject may answer
-    rid = fake.new_id()
-    fake.relations[rid] = {"_type": "Relation", "id": rid, "type": "blocked",
-                           "_links": {"self": fake_openproject._href("relations", rid),
-                                      "from": fake_openproject._href("work_packages", hostile),
-                                      "to": fake_openproject._href("work_packages", open_blocker)}}
+    hostile = add("\x1b[31mred\x1b[0m \u202eevil\nsecond line\r\x9b2J <b>#12</b> " + "long " * 20, prio="Low", task="TASK-204")
+    blocks(open_blocker, hostile, form="blocked")   # a `blocked` relation read back as posted, from the candidate
+    return fake, add, blocks, dict(lone=lone, done=done, held=held, giver=giver, hostile=hostile, open_blocker=open_blocker)
+
+
+def test_ready():
+    """TASK-096: the lead's ready-work selection reads the saved query "Dependency-ready work" and each candidate's
+    relations: ready when no blocker or every blocker closed (a candidate that blocks others stays ready), blocked by
+    an open one, undecided when its relations cannot be read or the result is not Ready and unassigned; the stored
+    query compared with structure.yaml; paged, bounded, read-only, as a non-administrator, the subject as plain
+    text; each blocker read once."""
+    import openproject_ready as rd
+    fake, add, blocks, wp = ready_scene()
     code, text = ready(fake)
     assert code == 0, text
-    lines = text.splitlines()
-    rows = [line for line in lines if line.startswith(("ready ", "blocked ", "undecided ")) and line.split()[1].isdigit()]
-    order = [int(line.split()[1]) for line in rows]
-    assert order == [lone, done, held, hostile], (order, text)   # priority (High, Normal, Low), then id
-    assert rows[0].startswith("ready") and "TASK-201" in rows[0] and "Task" in rows[0] and "High" in rows[0]
-    assert rows[1].startswith("ready") and rows[2].startswith("blocked") and rows[3].startswith("blocked"), text
-    assert f"blocked   #{held}: open blocker(s) #{open_blocker}" in text and f"#{hostile}: open blocker(s) #{open_blocker}" in text
-    assert "ready: 2 ready, 2 blocked, 0 undecided;" in text, text
-    # the subject is data: one line, no control or format character, nothing interpreted
+    rows = table(text)
+    assert rows == [("ready", wp["lone"]), ("ready", wp["done"]), ("blocked", wp["held"]), ("ready", wp["giver"]),
+                    ("blocked", wp["hostile"])], (rows, text)   # priority (High, Normal, Low), then id
+    lines = {line.split()[1]: line for line in text.splitlines() if line.split()[0] in ("ready", "blocked") and line.split()[1].isdigit()}
+    assert "TASK-201" in lines[str(wp["lone"])] and " Task " in lines[str(wp["lone"])] and " High " in lines[str(wp["lone"])]
+    assert f"blocked   #{wp['held']}: open blocker(s) #{wp['open_blocker']}" in text
+    assert f"blocked   #{wp['hostile']}: open blocker(s) #{wp['open_blocker']}" in text
+    # the subject is data: one line, no control or format character, nothing interpreted; cut in the table only
     assert not any(ch in text for ch in ("\x1b", "\u202e", "\r", "\x9b")), repr(text)
-    assert rows[3].endswith("[31mred [0m evil second line 2J <b>#12</b>"), rows[3]   # shown, not interpreted
+    assert "[31mred [0m evil second line 2J <b>#12</b> long" in lines[str(wp["hostile"])] and lines[str(wp["hostile"])].endswith("…")
     assert rd.shown("a\nb\u202ec\x9b") == "a b c" and rd.shown("x" * 70, 60).endswith("…")
-    # read-only and compact: users/me, the global queries, the query (one page), the statuses, one relations read
-    # per candidate; every path documented
-    methods = [m for m, _, _ in fake.log]
-    assert set(methods) == {"GET"}, methods
+    # compact and read-only: 18.0.1 embeds no relation ends, so the two blockers are read once each, although the open
+    # one blocks two candidates; the last line breaks the count down
+    assert text.strip().splitlines()[-1] == ("ready: 3 ready, 2 blocked, 0 undecided; 11 request(s) = 1 users/me + 1 "
+                                             "queries + 1 query pages + 1 statuses + 5 relations + 2 blockers"), text
     paths = [url.split(URL, 1)[1].split("?", 1)[0] for _, url, _ in fake.log]
-    assert paths.count("/api/v3/relations") == 4 and len(paths) == 1 + 1 + 1 + 1 + 4, paths
-    assert f"{len(paths)} request(s)" in text
+    assert {m for m, _, _ in fake.log} == {"GET"} and len(paths) == 11, paths
+    assert paths.count(f"/api/v3/work_packages/{wp['open_blocker']}") == 1
     assert_documented(fake)
     assert_no_token(fake, text)
+    # a server that embeds the ends (the specification's model): no blocker read
+    fake.embed_relations = True
+    code, text = ready(fake)
+    assert code == 0 and text.strip().splitlines()[-1].endswith("+ 5 relations + 0 blockers") and table(text) == rows, text
+    fake.embed_relations = False
     # undecided: the first candidate's relations answer an error; never listed as ready; exit 1 naming it
     fake.fail("GET", r"/api/v3/relations$", 403)
     code, text = ready(fake)
-    assert code == 1 and f"undecided #{lone}: relations not read (403)" in text and "not read: #" in text, text
-    assert "ready: 1 ready, 2 blocked, 1 undecided;" in text, text
-    # a blocker the relation does not embed is read once; its status decides
-    fake.embed_relations = False
+    assert code == 1 and f"undecided #{wp['lone']}: relations not read (403)" in text and "not read: #" in text, text
+    assert "ready: 2 ready, 2 blocked, 1 undecided;" in text, text
+    # a blocker that cannot be read leaves every candidate it blocks undecided (read once, the answer kept)
+    fake.fail("GET", rf"/api/v3/work_packages/{wp['open_blocker']}$", 404)
     code, text = ready(fake)
-    assert code == 0 and "ready: 2 ready, 2 blocked, 0 undecided;" in text, text
-    assert sum(f"/work_packages/" in url for _, url, _ in fake.log) == 3, "the three blockers, read because not embedded"
-    fake.embed_relations = True
-    # an administrator token is refused before anything else is read
+    assert code == 1 and table(text)[2] == ("undecided", wp["held"]) and table(text)[4] == ("undecided", wp["hostile"]), text
+    assert f"#{wp['open_blocker']} not read (404)" in text and "+ 2 blockers" in text, text
+
+
+def test_ready_query_checked():
+    """TASK-096 review round 1, major 1: the command does not trust the saved query. Each result is checked against
+    its own links (status Ready, no assignee); the stored filters, sort and showHierarchies are compared with
+    structure.yaml; a short page is reported."""
+    fake, add, blocks, wp = ready_scene()
+    query = next(q for q in fake.queries.values() if q["name"] == "Dependency-ready work")
+    # someone removes `assignee !*` in the interface: an assigned Ready work package comes back
+    query["filters"] = [f for f in query["filters"] if not f["_links"]["filter"]["href"].endswith("/assignee")]
+    assigned = next(w["id"] for w in fake.work_packages.values() if w["subject"] == "assigned")
+    code, text = ready(fake)
+    assert code == 1 and ("undecided", assigned) in table(text), text
+    assert f"undecided #{assigned}: the saved query's result is not Ready and unassigned (assigned): was the query edited?" in text
+    assert "not read: query filters" in text and "differ from structure.yaml" in text, text
+    # the status widened: a Backlog work package is no candidate either
+    query["filters"] = [f for f in query["filters"] if not f["_links"]["filter"]["href"].endswith("/status")]
+    code, text = ready(fake)
+    backlog = next(w["id"] for w in fake.work_packages.values() if w["subject"] == "not ready yet")
+    assert code == 1 and f"undecided #{backlog}: the saved query's result is not Ready and unassigned (status Backlog)" in text
+    assert all(state != "ready" or w not in (assigned, backlog) for state, w in table(text))
+    # the sort and the hierarchy view
+    fake2, *_ = ready_scene()
+    query = next(q for q in fake2.queries.values() if q["name"] == "Dependency-ready work")
+    query["showHierarchies"] = True
+    query["_links"]["sortBy"] = list(reversed(query["_links"]["sortBy"]))
+    code, text = ready(fake2)
+    assert code == 1 and "query shows hierarchies" in text and "query sort" in text, text
+    assert "ready: 3 ready, 2 blocked, 0 undecided;" in text, "the classification itself is unchanged"
+    # a server that answers fewer elements than asked while the total counts more: reported, exit 1
+    fake3, add3, _blocks3, _ = ready_scene()
+    fake3.max_page_size = 3
+    code, text = ready(fake3)
+    assert code == 1 and "not read: query: a page of 3 where 100 were asked, 3 of 5 read" in text, text
+    # the shared helper records it for its caller and still ends the collection as before
+    client = role_clients(fake3)["lead"]
+    elements = client.collection("statuses")
+    assert len(elements) == 3 and client.short_pages == ["statuses"], (len(elements), client.short_pages)
+
+
+def test_ready_refusals():
+    """TASK-096: an administrator token is refused before anything else is read, naming the lead's token; what the
+    instance contributes to an error line (a login) is printed as plain text; --json is a new file under .local/ with
+    the whole sanitized subject."""
+    fake, add, blocks, wp = ready_scene()
     clients = role_clients(fake)
-    next(u for u in fake.users.values() if u["login"] == "dokulab-lead")["admin"] = True
+    lead = next(u for u in fake.users.values() if u["login"] == "dokulab-lead")
+    lead.update(admin=True, login="dokulab-lead\x1b[2J\u202e")
     out = io.StringIO()
     fake.log.clear()
-    assert ops.main(["ready"], out=out, role_clients=clients) == 1 and "non-administrator" in out.getvalue(), out.getvalue()
+    assert ops.main(["ready"], out=out, role_clients=clients) == 1, out.getvalue()
+    assert "OPENPROJECT_LEAD_TOKEN" in out.getvalue() and "MIGRATION" not in out.getvalue(), out.getvalue()
+    assert "\x1b" not in out.getvalue() and "\u202e" not in out.getvalue(), repr(out.getvalue())
     assert [url.split(URL, 1)[1] for _, url, _ in fake.log] == ["/api/v3/users/me"]
-    next(u for u in fake.users.values() if u["login"] == "dokulab-lead")["admin"] = False
-    # --json: a new file under .local/ only
+    lead.update(admin=False, login="dokulab-lead")
     (ROOT / ".local").mkdir(exist_ok=True)
     scratch = Path(tempfile.mkdtemp(dir=ROOT / ".local"))
     try:
         code, text = ready(fake, "--json", str(scratch / "ready.json"))
         data = json.loads((scratch / "ready.json").read_text(encoding="utf-8"))
-        assert code == 0 and data["complete"] and [r["id"] for r in data["rows"]] == [str(i) for i in order]
-        assert data["requests"] == 8 and data["rows"][2]["blockers"] == [str(open_blocker)]
+        assert code == 0 and data["complete"] and [int(r["id"]) for r in data["rows"]] == [w for _, w in table(text)]
+        assert sum(data["requests"].values()) == 11 and data["rows"][2]["blockers"] == [str(wp["open_blocker"])]
+        subject = data["rows"][4]["subject"]
+        assert subject.endswith("long") and len(subject) > 60 and "\x1b" not in subject, subject   # whole, sanitized
         assert ready(fake, "--json", str(scratch / "ready.json"))[0] == 1, "never overwritten"
         code, text = ready(fake, "--json", str(ROOT / "tests" / "ready.json"))
         assert code == 1 and "under" in text and not (ROOT / "tests" / "ready.json").exists()
@@ -1136,26 +1212,30 @@ def test_ready():
 
 
 def test_ready_scale():
-    """TASK-096: the request count on the scratch hierarchy's size (117 work packages, 108 relations): one query read
-    per page of 100, the statuses once, one relations read per candidate; nothing in proportion to the database."""
+    """TASK-096: the scratch hierarchy's size (117 work packages, 108 relations): one query read per page of 100, the
+    statuses once, one relations read per candidate, each distinct blocker once; and the classification the
+    relations imply."""
     fake, add, blocks = ready_world("scratch-")
     states = ["Ready"] * 60 + ["Backlog"] * 20 + ["Implementation"] * 17 + ["Done"] * 20
     ids = [add(f"work {n}", state=state, task=f"TASK-{n:03d}") for n, state in enumerate(states, 1)]
-    for n in range(108):   # 108 relations: each of the 57 not Ready blocks a Ready one, some blocks between Ready ones
-        blocks(ids[60 + n % 57], ids[n % 60])
+    for n in range(108):   # relation n: the work package at index 60 + n % 57 blocks the candidate at n % 60
+        blocks(ids[60 + n % 57], ids[n % 60], form="blocks" if n % 2 else "blocked")
     assert len(fake.work_packages) == 117 and len(fake.relations) == 108
+    # implied: candidates 0-47 have two blockers, 48-59 one; a blocker is open below index 97 (Done from there): a
+    # candidate is blocked unless all its blockers have n % 57 >= 37, which leaves 20 ready; 57 distinct blockers
     code, text = ready(fake, "--prefix", "scratch-")
     summary = text.strip().splitlines()[-1]
-    paths = [url.split(URL, 1)[1].split("?", 1)[0] for _, url, _ in fake.log]
-    assert code == 0 and paths.count("/api/v3/relations") == 60 and len(paths) == 1 + 1 + 1 + 1 + 60, (summary, paths)
-    assert summary.endswith("64 request(s)") and "[scratch] Dependency-ready work: 60 candidate(s)" in text, text
+    assert code == 0 and summary == ("ready: 20 ready, 40 blocked, 0 undecided; 121 request(s) = 1 users/me + 1 queries "
+                                     "+ 1 query pages + 1 statuses + 60 relations + 57 blockers"), summary
+    assert "[scratch] Dependency-ready work: 60 candidate(s)" in text, text
     # more than a page of candidates: the query is read page by page
     for n in range(50):
         add(f"more {n}")
     code, text = ready(fake, "--prefix", "scratch-")
-    paths = [url.split(URL, 1)[1].split("?", 1)[0] for _, url, _ in fake.log]
-    assert code == 0 and paths.count("/api/v3/queries/" + paths[2].rsplit("/", 1)[-1]) == 2 and "110 candidate(s)" in text, paths[:5]
-    assert text.strip().splitlines()[-1].endswith(f"{1 + 1 + 2 + 1 + 110} request(s)")
+    summary = text.strip().splitlines()[-1]
+    assert code == 0 and "110 candidate(s)" in text and summary == (
+        "ready: 70 ready, 40 blocked, 0 undecided; 172 request(s) = 1 users/me + 1 queries + 2 query pages + 1 statuses "
+        "+ 110 relations + 57 blockers"), summary
     assert_documented(fake)
 
 
@@ -1250,7 +1330,8 @@ def main():
     tests = (test_structure_file, test_status_mapping, test_worker_role_limits, test_dropped_links, test_client, test_redirects_and_urls,
              test_administration_gate,
              test_apply_and_idempotence, test_foreign_objects, test_retries_then_refusal, test_cli_without_environment,
-             test_checklist, test_permission_table, test_text_check, test_rendered_fixture, test_ready, test_ready_scale,
+             test_checklist, test_permission_table, test_text_check, test_rendered_fixture, test_ready, test_ready_query_checked,
+             test_ready_refusals, test_ready_scale,
              test_wiring)
     for test in tests:
         if len(sys.argv) < 2 or test.__name__ in sys.argv[1:]:

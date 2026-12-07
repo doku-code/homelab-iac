@@ -88,8 +88,15 @@ class Fake:
         self.write_readonly_attributes = False   # the administration setting `apiv3_write_readonly_attributes`
         # The specification's relation model has one stored direction per pair; whether a posted `blocked` reads back
         # as `blocks` with the ends swapped is not documented (unverified live): the fake swaps, the tools accept both.
+        # 18.0.1 (read live 2026-12-07, the lead's token): every relation reads back as `blocks` from the blocker,
+        # `reverseType` `blocked`, whatever form created it.
         self.canonical_relations = True
-        self.embed_relations = True   # relations carry `_embedded.from/to` (the specification's read model)
+        # 18.0.1 (read live 2026-12-07): the relations collection carries no `_embedded.from`/`to`, although the
+        # specification's read model documents them; True answers with them, as a server that follows the model.
+        self.embed_relations = False
+        # A server that answers fewer elements than asked (a cap on pageSize) while `total` counts them all: None for
+        # none (not observed on 18.0.1; a fault the tools must report, not take for the whole collection).
+        self.max_page_size: int | None = None
         # 18.0.1 (2026-12-07, the lead's probe): the version filter is `targetVersion` (singular), `version` answers too;
         # `targetVersions` is 404. No tool filters by version.
         self.filter_names = {"status", "assignee", "label", "priority", "updatedAt", "project", "type", "blocked",
@@ -248,7 +255,7 @@ class Fake:
         return status, {"Content-Type": "application/hal+json"}, json.dumps(data).encode()
 
     def collection(self, elements, query):
-        size = int(query.get("pageSize", 20))
+        size = min(int(query.get("pageSize", 20)), self.max_page_size or 10**9)
         offset = int(query.get("offset", 1))
         page = elements[(offset - 1) * size: offset * size]
         return self.ok({"_type": "Collection", "total": len(elements), "count": len(page), "pageSize": size,
@@ -450,7 +457,7 @@ class Fake:
                                             "project": links.get("project") or {"href": None},
                                             "sortBy": links.get("sortBy", []), "columns": self.known_columns(links.get("columns", [])),
                                             "groupBy": links.get("groupBy") or {"href": None}},
-                                 "showHierarchies": payload.get("showHierarchies", True)}
+                                 "showHierarchies": payload.get("showHierarchies", False)}   # 18.0.1, read live 2026-12-07: created without it, stored false
             return self.ok(self.queries[qid], 201)
         if len(parts) == 2 and parts[1].isdigit() and method == "GET":
             return self.view_query(int(parts[1]), query)
@@ -458,12 +465,17 @@ class Fake:
 
     # -- a saved query's results (TASK-096) ---------------------------------------------------------------------
     # GET /api/v3/queries/{id} (query.yml, 18.0.1): the query with `_embedded.results`, a WorkPackageCollection
-    # paged by `pageSize` and `offset` (the example in components/examples/query.yml). Without a `filters` parameter
+    # paged by `pageSize` and `offset`, a page number, 20 a page without a page size (read live 2026-12-07: the
+    # scratch query's 12 results came 20 a page, `pageSize=5&offset=2` gave the 6th to 10th). Without a `filters` parameter
     # the persisted filters apply; the fake evaluates the filters and sort criteria the DokuLab queries use (status,
     # assignee, priority, type, project; priority and id) and answers 400 to another, so that a test never passes on a
     # filter it ignored. Visibility (query.yml's 404): a public query or one's own; results only of work packages in
     # projects with view_work_packages.
     QUERY_OPERATORS = {"=", "!", "*", "!*", "o", "c"}
+
+    REVERSE = {"blocks": "blocked", "blocked": "blocks", "precedes": "follows", "follows": "precedes",
+               "includes": "partof", "partof": "includes", "requires": "required", "required": "requires",
+               "duplicates": "duplicated", "duplicated": "duplicates", "relates": "relates"}
 
     def view_query(self, qid: int, query: dict):
         stored = self.queries.get(qid)
@@ -502,7 +514,7 @@ class Fake:
             else:
                 return self.error(400, "InvalidQuery", f"the fake does not sort by {attribute}")
             items = sorted(items, key=key, reverse=direction == "desc")
-        size, offset = int(query.get("pageSize", 20)), int(query.get("offset", 1))
+        size, offset = min(int(query.get("pageSize", 20)), self.max_page_size or 10**9), int(query.get("offset", 1))
         page = [self.titled(w) for w in items[(offset - 1) * size: offset * size]]
         results = {"_type": "WorkPackageCollection", "total": len(items), "count": len(page), "pageSize": size,
                    "offset": offset, "_embedded": {"elements": page}}
@@ -792,6 +804,8 @@ class Fake:
                     items = [r for r in items if any(str(_id(r["_links"][e])) in values for e in ends)]
                 elif name == "type":
                     items = [r for r in items if r["type"] in values]
+                else:   # 18.0.1 (read live 2026-12-07): a filter it does not know is refused, not ignored
+                    return self.error(400, "InvalidQuery")
             if not self.users[self.me]["admin"]:   # relations between work packages one may see
                 items = [r for r in items if all(self.may("view_work_packages", _id(self.work_packages[int(_id(r["_links"][e]))]["_links"]["project"]))
                                                  for e in ("from", "to") if int(_id(r["_links"][e])) in self.work_packages)]
@@ -812,7 +826,7 @@ class Fake:
                     kind = {"blocked": "blocks", "follows": "precedes", "duplicated": "duplicates",
                             "partof": "includes", "requires": "required"}[kind]
                     frm, to = to, frm
-                self.relations[rid] = {"_type": "Relation", "id": rid, "type": kind,
+                self.relations[rid] = {"_type": "Relation", "id": rid, "type": kind, "reverseType": self.REVERSE.get(kind),
                                        "_links": {"self": _href("relations", rid), "from": frm, "to": to}}
                 return self.ok(self.relations[rid], 201)
         if head == "work_packages" and len(parts) == 3 and parts[2] == "activities":
