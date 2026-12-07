@@ -300,7 +300,10 @@ workers_part() {
   home=${LEAD_CLEANUP_WORKER_HOME:-$(getent passwd "$worker" | cut -d: -f6)}
   [[ $home =~ ^/[A-Za-z0-9/._-]+$ ]] || die "unexpected home '$(show "$home")' for $worker"
   local aw=${LEAD_CLEANUP_AGENT_WORKER:-$repo/scripts/agent-worker.sh}
-  as_worker() { sudo -n -u "$worker" -- "$@" 8<&- 9>&-; }  # fixed program names; paths only after --; no lock fd
+  [[ $aw == /* ]] || die "LEAD_CLEANUP_AGENT_WORKER must be an absolute path"
+  # fixed program names, paths only after --, no lock descriptor, and from / (not the lead's checkout, which the
+  # worker cannot read and should not start in)
+  as_worker() { (cd / && exec sudo -n -u "$worker" -- "$@") 8<&- 9>&-; }
 
   # what each part finds, as the worker, NUL-separated into files of the lead's: type, device, [mtime,] path
   local root_dev jobs_dev
@@ -325,7 +328,7 @@ workers_part() {
   fi
 
   # the sessions, read after the listing: a clone or job with a session that is not finished is kept
-  json=$("$aw" list 2>/dev/null 8<&- 9>&-) || refuse "the session list ($aw list) could not be read: nothing is touched"
+  json=$(cd / && "$aw" list 2>/dev/null 8<&- 9>&-) || refuse "the session list ($aw list) could not be read: nothing is touched"
   live=$(python3 -I -c '
 import json, re, sys
 root, slug_re = sys.argv[1], re.compile(r"[a-z0-9][a-z0-9._-]{0,62}\Z")

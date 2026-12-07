@@ -34,6 +34,7 @@ SUDO = """#!/bin/bash
 # a stub: checks the shape the script must use and runs the program as this account
 printf '%s\\0' "$@" >> "$FAKE_SUDO_LOG"; printf '\\0' >> "$FAKE_SUDO_LOG"
 [[ $1 == -n && $2 == -u && $3 == "$FAKE_WORKER" && $4 == -- ]] || { echo "fake sudo: unexpected $*" >&2; exit 97; }
+[[ $PWD == / ]] || { echo "fake sudo: started in $PWD, not /" >&2; exit 96; }
 shift 4
 case $1 in find|du|rm|head|readlink) ;; *) echo "fake sudo: program $1 not allowed" >&2; exit 98 ;; esac
 exec "$@"
@@ -48,6 +49,7 @@ cat -- "$FAKE_UNITS"
 """
 AGENT_WORKER = """#!/bin/bash
 [[ -e /proc/self/fd/9 || -e /proc/self/fd/8 ]] && { echo "a lock descriptor reached the worker's side" >&2; exit 2; }
+[[ $PWD == / ]] || { echo "agent-worker.sh: started in $PWD, not /" >&2; exit 2; }
 if [[ -n ${FAKE_LOCK_PROBE:-} ]] && flock -n "$FAKE_LOCK_PROBE" true; then exit 2; fi
 [[ $1 == list && -f $FAKE_SESSIONS ]] || exit 2
 cat -- "$FAKE_SESSIONS"
