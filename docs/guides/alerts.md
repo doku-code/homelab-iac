@@ -244,7 +244,9 @@ not include the workstation). Its row is **The workstation (mgmt-control-01)** a
 
 - Collected: the node exporter's host metrics, as on every host (`alloy_agent_collectors`), but no filesystem
   of type FUSE and nothing mounted below `/home`, `/media` or `/srv/agent-work` (an account chooses those paths, and
-  they would become labels). Of the system journal, by allow-list (`alloy_agent_journal_units` and the reasons
+  they would become labels). Of tmpfs, `/tmp` only (TASK-125: the sessions' scratch, alert `TmpfsFilling`); `/run`,
+  `/run/user/<uid>` and `/dev/shm` are dropped, the reasons in the role's defaults
+  (`alloy_agent_workstation_tmpfs_mountpoints`); the other hosts measure no tmpfs. Of the system journal, by allow-list (`alloy_agent_journal_units` and the reasons
   beside it in the role's defaults), from the agent's first start on (no history): the kernel's own messages (OOM
   killer, filesystem and disk errors: facility 0 and identifier `kernel` only, since user space writes through
   `/dev/kmsg` too), `ssh`, the package updates, journald, `systemd-oomd`, the filesystem checks, `smartmontools`,
@@ -300,6 +302,13 @@ Also `journalctl -u alloy -p warning -n 50` on the workstation for write errors.
   while a unit starts (the next gate run); none means the fields are named otherwise and systemd's lines are dropped,
   which loses information but leaks nothing;
 - the dashboard row: four panels with one series each;
+- tmpfs (TASK-125): `count by (instance, mountpoint) (node_filesystem_size_bytes{fstype="tmpfs"})` lists
+  `mgmt-control-01` with `/tmp` only, and the one other instance that already exported tmpfs before: if that one has a
+  `/tmp` tmpfs, `TmpfsFilling` covers it too;
+- the disks: `max_over_time((1 - node_filesystem_avail_bytes{instance="mgmt-control-01"} /
+  node_filesystem_size_bytes{instance="mgmt-control-01"})[1h:])` by mount: `/` about 53 %, `/tmp` its scratch;
+  `DiskFillingUp`, `DiskAlmostFull` and `TmpfsFilling` inactive on every host in vmalert after the first hour (none
+  of the 39 filesystems read on 2026-12-07 was above 60 %; a new one firing is a disk to look at, not noise to tune);
 - the two alerts' state: `CpuPressureHigh`, `CpuSaturated`, `SwapFilling` and `SwapNearlyFull` inactive in vmalert
   (Grafana *Alerting* or Alertmanager); during the next merge gate, the CPU pressure panel's peak, which says
   whether the root's PSI includes the gate unit's throttling (TASK-118 measured 79 % for the unit, 2.5 % for the
