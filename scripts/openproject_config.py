@@ -580,4 +580,3 @@ def operator_spec(config: dict, environ) -> tuple[dict | None, str | None]:
             return None, f"{var}: 1 to 30 characters, no control characters or angle brackets (the value is not shown)"
         spec[key] = value
     return spec, None
-
