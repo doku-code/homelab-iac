@@ -1997,6 +1997,12 @@ def test_keys_and_gates():
     halfway = guide.split("- **A switchover that stopped half way**", 1)[1].split("\n- **", 1)[0]
     assert 'Never straight from "pgbackrest" to "off"' in after and "Never straight" not in halfway, halfway
     assert "within 1 MiB of lag, 0 after a minute" in guide
+    # Switching to "retiring" ahead of a drop: the backup role writes ARCHIVING_EXPECTED, so the emergency path runs
+    # both targets, as the rollback does; otherwise PostgreSQLWALArchiveUnreported pages during the Garage outage.
+    before_drop = " ".join(guide.split("**Before the drop.**", 1)[1].split("\n\n", 1)[0].split())
+    assert "make postgresql-backup-configure` right after `make postgresql-configure`" in before_drop, before_drop
+    assert "PostgreSQLWALArchiveUnreported" in before_drop
+    assert "`make postgresql-backup-configure` (the timer stops)" in " ".join(after.split()), after
     # No step names pg-01 where it means the primary or any member (2026-12-07: pg-01 was the member that was down);
     # the first rollout picks one member to go first, by a variable.
     lines = (ROOT / "docs/guides/postgresql-backups.md").read_text().splitlines()

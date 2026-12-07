@@ -141,7 +141,7 @@ failover changes nothing):
 | `PostgreSQLWALDropped` (critical) | pgBackRest logged a drop, the archived segment advanced while the repository was unreadable, or the repository lags behind what PostgreSQL counts as archived; held until a backup that started after the last drop (see below) |
 | `PostgreSQLWALArchiveQueueFilling` | WAL waiting to be archived reached 75 % of `archive-push-queue-max` (3 GiB of 4): act before pgBackRest drops it |
 | `PostgreSQLWALArchiveRetrying` | any failed archive attempt in six hours, even one that later succeeded |
-| `PostgreSQLWALArchiveUnreported` (critical) | WAL archiving configured (every member exports `pgbackrest_wal_archiving_expected 1`) and no member reports the archiver for 30 minutes: the primary's metrics or Alloy are broken, or it runs without archiving (promoted with `archive_mode` still pending a restart). A switchover moves the series within one metrics run. It also fires when `postgresql_wal_archive` is "pgbackrest" and the rolling restart that turns `archive_mode` on is left for more than 30 minutes |
+| `PostgreSQLWALArchiveUnreported` (critical) | WAL archiving configured (every member exports `pgbackrest_wal_archiving_expected 1`) and no member reports the archiver for 30 minutes: the primary's metrics or Alloy are broken, or it runs without archiving (promoted with `archive_mode` still pending a restart). A switchover moves the series within one metrics run. It also fires when `postgresql_wal_archive` is "pgbackrest" and the rolling restart that turns `archive_mode` on is left for more than 30 minutes, and when archiving is switched to "retiring" by `make postgresql-configure` alone: the expectation comes from the backup role, so run `make postgresql-backup-configure` too ("Before the drop") |
 | `PostgreSQLBackupUnobserved` | members that reported in the last seven days stopped for an hour, or the file is no longer rewritten (timer, Alloy, the textfile collector); silent before the first report |
 
 A failed run is a log alert (`services/observability/log-alerts.yml`, Loki's ruler): `PostgreSQLBackupFailed` on
@@ -212,7 +212,11 @@ started after the last drop completes.
 key, the quota; `/var/log/pgbackrest/doku-pg-archive-push-async.log` says which). If it will last longer than the
 remaining quarter of the queue (at the cluster's WAL rate, `pgbackrest_archive_ready_bytes`' slope in Grafana), switch
 archiving to `"retiring"` (`/bin/true`, no restart: [rollback](#rollback)) so that nothing more queues and the drop never
-happens; the point-in-time chain then has a gap that the next full backup after `"pgbackrest"` returns closes.
+happens; the point-in-time chain then has a gap that the next full backup after `"pgbackrest"` returns closes. Run
+`make postgresql-backup-configure` right after `make postgresql-configure`, as the rollback does: until it runs, the
+members still say archiving is expected (`ARCHIVING_EXPECTED=1`, written by the backup role), nothing reports the
+archiver, and `PostgreSQLWALArchiveUnreported` fires, critical, 30 minutes later. Back to `"pgbackrest"`: the same two
+targets.
 
 When `PostgreSQLWALDropped` fires: repair the cause (Garage, the edge pair, the key, the quota: `PostgreSQLWALArchiveRetrying`
 and `/var/log/pgbackrest/doku-pg-archive-push-async.log` on the primary say which), then **take a full backup at once**
