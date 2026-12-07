@@ -32,6 +32,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import urllib.parse
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -334,8 +335,11 @@ def query_payload(query: dict, project_id, seeded: dict, labels: dict, fields: d
     """The API v3 body of a saved query, or the reason it cannot be built yet."""
     filters = []
     for flt in query["filters"]:
+        # The operator's id percent-encoded, as the API's own links carry it (`%3Et-`): 18.0.1 answers 422
+        # ResourceTypeMismatch to `/queries/operators/>t-` (live, 2026-12-07) and takes `=`, `!*`, `*` in either form.
+        operator = urllib.parse.quote(flt["operator"], safe="")
         item = {"_links": {"filter": {"href": f"{op.API}/queries/filters/{flt['filter']}"},
-                           "operator": {"href": f"{op.API}/queries/operators/{flt['operator']}"}}}
+                           "operator": {"href": f"{op.API}/queries/operators/{operator}"}}}
         values = []
         for ref, kind, ids in (("statuses", "statuses", seeded["statuses"]), ("priorities", "priorities", seeded["priorities"]),
                                ("labels", "labels", labels)):
