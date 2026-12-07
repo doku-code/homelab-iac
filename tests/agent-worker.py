@@ -76,8 +76,8 @@ def check_slice():
         result = helper("list")
         assert result.returncode == 0 and result.stdout.strip() == "[]", result
         assert log.read_text().splitlines() == [
-            "-n systemd-run --quiet --scope --slice=dokulab-workers.slice -- sudo -n -u claude-worker -H bash -lc claude agents --json --all",
-            "systemd-run --quiet --scope --slice=dokulab-workers.slice -- sudo -n -u claude-worker -H bash -lc claude agents --json --all",
+            "-n systemd-run --quiet --scope --expand-environment=no --slice=dokulab-workers.slice -- sudo -n -u claude-worker -H bash -lc claude agents --json --all",
+            "systemd-run --quiet --scope --expand-environment=no --slice=dokulab-workers.slice -- sudo -n -u claude-worker -H bash -lc claude agents --json --all",
             "-n -u claude-worker -H bash -lc claude agents --json --all"], log.read_text()
         (tmp / "missing").touch()
         log.write_text("")
@@ -567,6 +567,11 @@ def check_budget():
         assert needle in probe["failed_when"], needle
     argv = scope["ansible.builtin.command"]["argv"]
     assert argv[:5] == ["sudo", "-n", "systemd-run", "--scope", "--quiet"] and "--slice={{ agent_worker_slice }}" in argv
+    # systemd-run expands ${...} in the command unless told not to: the scope's shell reads ${cg%/*} (first live apply,
+    # 2026-12-07: the proof failed on an empty expansion); both proofs and agent-worker.sh pass the flag before `--`.
+    assert "--expand-environment=no" in argv[:argv.index("--")] and "${cg%/*}" in argv[-1], argv
+    assert "--expand-environment=no" in probe["ansible.builtin.command"]["argv"]
+    assert "--expand-environment=no --slice=" in (ROOT / "scripts/agent-worker.sh").read_text()
     for needle in ("agent_budget_slice_cgroup", "agent_budget_slice_cpu_max", "human_to_bytes", ".rc != 0"):
         assert needle in scope["failed_when"], needle
     # The expected cpu.max of a quota in percent, and the slice's cgroup path, as the proof computes them.

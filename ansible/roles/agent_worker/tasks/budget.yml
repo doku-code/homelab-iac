@@ -72,7 +72,8 @@
       become: true
       become_user: "{{ agent_worker_lead }}"
       ansible.builtin.command:
-        argv: [sudo, -n, systemd-run, --wait, --pipe, --collect, --quiet, --unit=merge-gate-budget-probe,
+        argv: [sudo, -n, systemd-run, --wait, --pipe, --collect, --quiet, --expand-environment=no,
+               --unit=merge-gate-budget-probe,
                -p, "User={{ agent_gate_user }}", -p, "Group={{ agent_gate_user }}", -p, RuntimeMaxSec=30,
                -p, NoNewPrivileges=yes, -p, ProtectSystem=strict, -p, ProtectHome=yes, -p, PrivateTmp=yes,
                /bin/sh, -c,
@@ -86,11 +87,14 @@
 
     # A scope in the slice, started as scripts/agent-worker.sh starts every worker command: it prints its cgroup and its
     # slice's cpu.max and memory.high (bytes).
+    # --expand-environment=no: systemd-run expands ${...} in the command itself otherwise, and the shell's ${cg%/*}
+    # became empty (first live apply, 2026-12-07: the proof read /sys/fs/cgroup/cpu.max and failed; the budget applied).
     - name: Start a scope in the workers' slice
       become: true
       become_user: "{{ agent_worker_lead }}"
       ansible.builtin.command:
-        argv: [sudo, -n, systemd-run, --scope, --quiet, "--slice={{ agent_worker_slice }}", --, /bin/sh, -c,
+        argv: [sudo, -n, systemd-run, --scope, --quiet, --expand-environment=no, "--slice={{ agent_worker_slice }}", --,
+               /bin/sh, -c,
                'cg=$(sed -n "s/^0:://p" /proc/self/cgroup); echo "$cg"; cat "/sys/fs/cgroup${cg%/*}/cpu.max" "/sys/fs/cgroup${cg%/*}/memory.high"']
         stdin: ""
       register: agent_budget_slice_probe
