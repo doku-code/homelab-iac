@@ -714,7 +714,11 @@ def fetch_repositories(work, entries, base=FORGEJO):
             commit = tag_commit(url, tag, env)
             if commit != pinned:
                 raise RuntimeError(f"the tag points at {commit or 'nothing'}, the registry pins {pinned}")
-            newer = newer_tags(url, tag, env)
+            try:  # informational: a failing listing never stops the publication
+                newer = newer_tags(url, tag, env)
+            except (RuntimeError, TimeoutError) as error:
+                newer = []
+                print(f"wiki-export: warning: {name}: newer release tags not checked ({error})", file=sys.stderr)
             if newer:
                 print(f"wiki-export: registry row {name} names {tag}; the repository has the newer release tag(s) "
                       f"{', '.join(newer)}: update the row (docs/architecture/dokulab-program.md, Registry)", file=sys.stderr)

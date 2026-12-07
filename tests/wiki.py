@@ -6,7 +6,9 @@ configuration tool against an in-memory wiki, and that no workflow publishes the
 
 Needs `helm` and the chart download; no cluster, wiki or Forgejo access.
 """
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -627,6 +629,13 @@ def registry_and_repositories():
         subprocess.run(["git", "clone", "-q", "--bare", str(sdk), str(served / "doku-x.git")], check=True)
         tagged = export.git_out(sdk, "rev-parse", "HEAD")
         repositories = export.fetch_repositories(Path(directory) / "work", [("org/doku-x", "v1.2.3", tagged)], base=f"file://{served.parent}/")
+        # The informational listing of newer tags fails or times out: a warning, and the repository is still fetched.
+        for failure in (RuntimeError("ls-remote: refused"), TimeoutError("git ls-remote took over 60 seconds")):
+            err = io.StringIO()
+            with mock.patch.object(export, "newer_tags", side_effect=failure), contextlib.redirect_stderr(err):
+                again = export.fetch_repositories(Path(directory) / f"work-{type(failure).__name__}", [("org/doku-x", "v1.2.3", tagged)],
+                                                  base=f"file://{served.parent}/")
+            assert len(again) == 1 and "warning: org/doku-x: newer release tags not checked" in err.getvalue(), err.getvalue()
         out = Path(directory) / "out"
         files = export.build(out, repositories, root=root)
         assert {"repositories/doku-x.md", "repositories/doku-x/changelog.md", "repositories/doku-x/modules/vm.md"} <= set(files)
