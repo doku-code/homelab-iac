@@ -230,7 +230,7 @@ class Fake:
         self.after_commit.append([method, re.compile(path_regex), status, times])
 
     def dispatch(self, method, path, query, body, headers):
-        if not path.startswith(API + "/"):
+        if not (path == API or path.startswith(API + "/")):
             return self.error(404, "NotFound")
         payload = None
         if body and headers.get("Content-Type") == "application/json":
@@ -265,6 +265,10 @@ class Fake:
         parts = path.strip("/").split("/")
         flt = self.filters(query)
         head = parts[0]
+        if parts == [""] and method == "GET":   # the root
+            # coreVersion only for an administrator (the API's root representer; 18.0.1 showed the lead none)
+            root = {"_type": "Root", "instanceName": "OpenProject"}
+            return self.ok({**root, "coreVersion": "18.0.1"} if self.users[self.me]["admin"] else root)
         if head == "users" and parts[1:] == ["me"]:
             return self.ok(self.user_repr(self.users[self.me]))
         refused = self.denied(method, parts, payload)

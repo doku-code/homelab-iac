@@ -2918,11 +2918,15 @@ openproject-structure-checks:
 # hierarchy only (OPENPROJECT_PREFIX=scratch-, after openproject-structure-apply with it), as the lead
 # (OPENPROJECT_LEAD_TOKEN at /openproject-lead, refused if an administrator). Writes one work package in the scratch
 # sandbox project, one description per entry of tests/fixtures/openproject/text-corpus.yaml; deletes nothing.
+# The OpenProject version the text check's dump names: the pinned image tag (services/openproject/values.yaml), since
+# API v3 shows coreVersion to administrators only. OPENPROJECT_TEXT_DUMP: a new file under .local/ (refused elsewhere).
+OPENPROJECT_PINNED_VERSION := $(shell sed -n '/^image:/,/^[^ ]/s/^  tag: "\([0-9][0-9.]*\)[-@].*/\1/p' services/openproject/values.yaml | head -1)
+
 .PHONY: openproject-text-check
 openproject-text-check:
 	@test "$(OPENPROJECT_TEXT_CHECK_APPROVED)" = yes || (echo "Writing the text corpus to the scratch project needs OPENPROJECT_TEXT_CHECK_APPROVED=yes" >&2; exit 1)
 	@[[ "$(OPENPROJECT_PREFIX)" =~ ^[a-z][a-z0-9]{0,15}-$$ ]] || { echo "The text check runs only in the scratch hierarchy: OPENPROJECT_PREFIX=scratch-" >&2; exit 1; }
-	$(DOKU_SECRETS) run /openproject-lead -- $(OPENPROJECT_STRUCTURE) text-check --prefix $(OPENPROJECT_PREFIX)
+	$(DOKU_SECRETS) run /openproject-lead -- $(OPENPROJECT_STRUCTURE) text-check --prefix $(OPENPROJECT_PREFIX)$(if $(OPENPROJECT_TEXT_DUMP), --dump '$(OPENPROJECT_TEXT_DUMP)' --openproject-version '$(OPENPROJECT_PINNED_VERSION)')
 
 .PHONY: openproject-migrate-check openproject-migrate-plan openproject-migrate-apply openproject-migrate-verify
 
