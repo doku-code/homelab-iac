@@ -9,7 +9,7 @@ created: 2026-12-05
 updated: 2026-12-07
 tags: [decision, ci, runner, security, capacity]
 component: execution
-related: [ADR-008, ADR-014, ADR-020, ADR-021, ARCH-dokulab-program, GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa, REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr]
+related: [ADR-028, ADR-008, ADR-014, ADR-020, ADR-021, ARCH-dokulab-program, GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa, REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr]
 related_tasks: [TASK-077, TASK-078, TASK-079, TASK-081, TASK-113]
 related_milestones: [M024]
 supersedes: []
@@ -120,10 +120,9 @@ Measured by the lead on 2026-12-04 and 2026-12-05 (read-only; Forgejo 17.0.1, fo
   The placement guard would need a notion of "a trusted label of a public repository" (a publication-like
   registration that is allowed beside the private ones and refused from `pull_request` workflows), and those jobs
   would take ci-runner-01's slots. It trades the escape-to-main-token path above for the approval gate alone.
-  **Proposed for the SDK releases (TASK-113, 2026-12-07)**: a `release` process on ci-runner-01, off by default like
-  `publish`, label `doku-release` for three repository registrations, holding the package upload credential itself
-  because Forgejo hands every repository secret to every job of the repository, the pool's included; the design and
-  its sources are the guide's "Trust model". Needs the operator's word before its registrations exist.
+  **SDK releases (TASK-113, 2026-12-07)**: no trusted label for them. A runner process holding the upload credential
+  was proposed and withdrawn in review; publication credentials are used from the workstation instead
+  ([ADR-028](ADR-028-package-and-image-publication-credentials-live-in-phase-and.md), proposed).
 
 ### Capacity policy
 

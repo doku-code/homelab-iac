@@ -198,6 +198,7 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 | ADR-025 | proposed | [CI execution architecture: one validation label on a general-purpose runner pool, trusted publication and deployment apart](decisions/ADR-025-ci-execution-architecture-one-validation-label-on-a-general.md) | execution | Fork-reachable registrations on pool runners; ci-runner-01 trusted, publication off by default; label validation; node by memory preflight; egress rule an open decision. |
 | ADR-026 | proposed | [Guests route internal names to the internal DNS servers only; the VMs outside k3s list the internal pair alone](decisions/ADR-026-guests-route-internal-names-to-the-internal-dns-servers-only.md) | platform | Proposed: the VMs outside k3s list the internal DNS pair alone on their link (networkd drop-in); Alertmanager keeps a public entry last. Both DNS guests down: they resolve nothing. |
 | ADR-027 | accepted | [OpenProject Community Edition replaces Plane as the operational project-management system](decisions/ADR-027-openproject-community-edition-replaces-plane-as-the-operatio.md) | engineering-platform | Operator's decision of 2026-12-05: OpenProject 18 CE with its native MCP server becomes the one operational backlog after a verified migration and cutover; Plane is retired but kept recoverable |
+| ADR-028 | proposed | [Package and image publication credentials live in Phase and are used from the workstation](decisions/ADR-028-package-and-image-publication-credentials-live-in-phase-and.md) | ci | No runner configuration and no Forgejo secret holds a package or image publication credential: CI builds and checks, the workstation uploads through a gated Make target (TASK-113). |
 
 ## External references
 
@@ -407,7 +408,7 @@ _No commit records. Generate with `harness history sync`._
 - **capacity**: ADR-025
 - **ceph**: ADR-012
 - **cert-manager**: TASK-022
-- **ci**: ADR-008, ADR-014, ADR-025, GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa, GUIDE-map-ci-cd, GUIDE-wiki, INV-ci-cd-baseline-and-runner-topology-2026-12-04, INV-engineering-audit-2026-12-executive-assessment-and-remediati, INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe, REF-forgejo-17-0-1-which-workflow-files-actions-reads, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, TASK-014, TASK-033, TASK-090, TASK-107, TASK-112, TASK-113
+- **ci**: ADR-008, ADR-014, ADR-025, ADR-028, GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa, GUIDE-map-ci-cd, GUIDE-wiki, INV-ci-cd-baseline-and-runner-topology-2026-12-04, INV-engineering-audit-2026-12-executive-assessment-and-remediati, INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe, REF-forgejo-17-0-1-which-workflow-files-actions-reads, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, TASK-014, TASK-033, TASK-090, TASK-107, TASK-112, TASK-113
 - **cilium**: ADR-019, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, TASK-041
 - **claude-code**: GUIDE-engineering-orchestration, TASK-047
 - **cli**: REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba, REF-systemd-resolved-257-server-switching-and-routing-domains
@@ -494,7 +495,7 @@ _No commit records. Generate with `harness history sync`._
 - **orchestration**: ADR-021, ADR-027, GUIDE-agent-worker-rules, GUIDE-engineering-orchestration, INV-engineering-audit-2026-12-part-4-operational-workflows-proje, M016, M025, TASK-047, TASK-096, TASK-097
 - **overview**: DOC-project-overview
 - **ownership**: ADR-022
-- **packages**: ADR-021, ARCH-dokulab-program, M016
+- **packages**: ADR-021, ADR-028, ARCH-dokulab-program, M016
 - **packaging**: INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe
 - **patroni**: ADR-013, ADR-015, GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move, TASK-018, TASK-038
 - **pbs**: ADR-024, GUIDE-proxmox-backup-server-on-truenas-install-configure-register, REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba, TASK-004
@@ -532,7 +533,7 @@ _No commit records. Generate with `harness history sync`._
 - **s3**: ADR-023, GUIDE-garage, REF-garage-v2-admin-api, REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar, REF-plane-external-s3-garage, TASK-101
 - **sdk**: ARCH-dokulab-program, INV-engineering-audit-2026-12-executive-assessment-and-remediati, INV-engineering-audit-2026-12-part-1-repository-architecture-sdk, M016, TASK-089, TASK-107, TASK-109
 - **secrets**: ADR-004, GUIDE-map-identity, TASK-011, TASK-019, TASK-043
-- **security**: ADR-008, ADR-025, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, TASK-048, TASK-096, TASK-102, TASK-113
+- **security**: ADR-008, ADR-025, ADR-028, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, TASK-048, TASK-096, TASK-102, TASK-113
 - **service**: GUIDE-adding-a-service
 - **service-catalog**: ADR-005
 - **services**: GUIDE-map-services
@@ -543,7 +544,7 @@ _No commit records. Generate with `harness history sync`._
 - **status**: DOC-project-overview
 - **storage**: ADR-012, GUIDE-proxmox-hosts, GUIDE-proxmox-installation-media, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, M023, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, TASK-017, TASK-105
 - **strategy**: ADR-001
-- **supply-chain**: INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe, TASK-113
+- **supply-chain**: ADR-028, INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe, TASK-113
 - **terraform**: ADR-003
 - **theme**: GUIDE-charcoal-titanium-the-shared-design-system-and-each-service, TASK-039
 - **toolkit**: TASK-110
@@ -566,6 +567,7 @@ _No commit records. Generate with `harness history sync`._
 
 - **application**: ADR-006, ADR-011
 - **backup**: ADR-024
+- **ci**: ADR-028
 - **data-services**: ADR-023, ARCH-data-services
 - **database**: ADR-013, ADR-015
 - **engineering-platform**: ADR-027
