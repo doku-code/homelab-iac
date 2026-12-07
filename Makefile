@@ -2642,7 +2642,7 @@ wiki-status:
 
 OPENPROJECT_URL ?= https://openproject.doku-lab.net
 OPENPROJECT_STRUCTURE_REPORT := .local/openproject/structure-plan.json
-OPENPROJECT_STRUCTURE = OPENPROJECT_URL=$(OPENPROJECT_URL) $(VENV)/bin/python scripts/openproject-structure.py
+OPENPROJECT_STRUCTURE = env OPENPROJECT_URL=$(OPENPROJECT_URL) $(VENV)/bin/python scripts/openproject-structure.py
 
 .PHONY: openproject-structure-check openproject-structure-plan openproject-structure-apply openproject-structure-checklist
 
@@ -2672,7 +2672,7 @@ openproject-structure-apply:
 # DIFFERENT); apply writes what is missing, reads back each write, and stores the API tokens it mints through
 # scripts/secrets.py set. OPENPROJECT_ADMIN_CORRECT="roles workflows": correct those DIFFERENT classes (guide table).
 # OPENPROJECT_DEBUG_DIR=.local/openproject/debug: keep a failed page's HTML, every value blanked (mode 600).
-OPENPROJECT_ADMIN = OPENPROJECT_URL=$(OPENPROJECT_URL) $(VENV)/bin/python scripts/openproject-admin.py
+OPENPROJECT_ADMIN = env OPENPROJECT_URL=$(OPENPROJECT_URL) $(VENV)/bin/python scripts/openproject-admin.py
 OPENPROJECT_ADMIN_FLAGS = $(if $(OPENPROJECT_PREFIX),--prefix $(OPENPROJECT_PREFIX)) \
   $(foreach c,$(OPENPROJECT_ADMIN_CORRECT),--correct $(c)) $(if $(OPENPROJECT_DEBUG_DIR),--debug-dir $(OPENPROJECT_DEBUG_DIR))
 
@@ -2707,7 +2707,7 @@ OPENPROJECT_EXPORT ?= $(lastword $(sort $(wildcard .local/plane-export/plane-exp
 OPENPROJECT_ATTACHMENTS ?=
 OPENPROJECT_PREFIX ?=
 OPENPROJECT_MIGRATE_FLAGS ?=
-OPENPROJECT_MIGRATE = OPENPROJECT_URL=$(OPENPROJECT_URL) $(VENV)/bin/python scripts/openproject-migrate.py
+OPENPROJECT_MIGRATE = env OPENPROJECT_URL=$(OPENPROJECT_URL) $(VENV)/bin/python scripts/openproject-migrate.py
 # The export is required (the same file for plan, apply and verify); OPENPROJECT_NO_PLANE_EXPORT=yes only for a scratch run.
 OPENPROJECT_NO_PLANE_EXPORT ?=
 # OPENPROJECT_DECISIONS: a decisions file other than services/openproject/migration-decisions.yaml (scratch run only).
@@ -2918,7 +2918,6 @@ plane-objects-mirror-files:
 
 OPENPROJECT_CHART_VERSION := 15.0.0
 OPENPROJECT_REPO := https://charts.openproject.org
-OPENPROJECT_URL := https://openproject.doku-lab.net
 # Store paths: /openproject (secret key base, administrator's password, the Garage key written by garage-buckets-apply)
 # and /postgresql (the database role's password).
 OPENPROJECT_SECRET_INPUTS := OPENPROJECT_SECRET_KEY_BASE OPENPROJECT_ADMIN_PASSWORD PG_APP_OPENPROJECT_PASSWORD \

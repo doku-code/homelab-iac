@@ -451,6 +451,53 @@ for target in ("openproject-admin-check:", "openproject-admin-plan:", "openproje
     check(target in makefile, f"Makefile has {target}")
 check("OPENPROJECT_ADMIN_APPROVED" in makefile and "OPENPROJECT_DEMO_REMOVAL_APPROVED" in makefile,
       "apply and the demo removal sit behind their own approval variables")
+# The store's run executes what follows -- without a shell: a leading VAR=value would be taken as the program's name.
+def makefile_variables(text):
+    """NAME = value definitions of a Makefile (continuations joined; the last definition wins, ?= only if unset)."""
+    variables = {}
+    for line in re.sub(r"\\\n\s*", " ", text).splitlines():
+        m = re.match(r"^(?:export\s+|override\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*([:?+]?)=\s*(.*)$", line)
+        if not m or line.startswith("\t"):
+            continue
+        name, op, value = m.groups()
+        if op == "?" and name in variables:
+            continue
+        variables[name] = (variables.get(name, "") + " " + value).strip() if op == "+" else value.strip()
+    return variables
+
+def first_word(text, variables, depth=0):
+    """The first word of text once its leading $(VAR) references are expanded."""
+    text = text.lstrip()
+    if depth > 20:
+        return text.split()[0] if text.split() else ""
+    if text.startswith("$("):
+        level, end = 0, None
+        for i, ch in enumerate(text):
+            level += {"(": 1, ")": -1}.get(ch, 0)
+            if ch == ")" and level == 0:
+                end = i
+                break
+        inner, rest = text[2:end], text[end + 1:]
+        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", inner):
+            return first_word(variables.get(inner, "") + rest, variables, depth + 1)
+        return text[:end + 1]
+    return text.split()[0] if text.split() else ""
+
+def run_recipes(text):
+    """Recipe lines (continuations joined) that call a store's run … -- command."""
+    joined = re.sub(r"\\\n", " ", text)
+    return [line for line in joined.splitlines()
+            if line.startswith("\t") and re.search(r"(DOKU_SECRETS\)|secrets\.py) run .*? -- ", line)]
+
+
+make_variables = makefile_variables(makefile)
+recipes = run_recipes(makefile)
+check(len(recipes) > 10, f"the Makefile's store recipes were found ({len(recipes)})")
+for recipe in recipes:
+    word = first_word(recipe.split(" -- ", 1)[1], make_variables)
+    check(not re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", word), f"after run … -- comes a program, not {word!r}: {recipe.strip()[:120]}")
+check(len(re.findall(r"^OPENPROJECT_URL\s*[:?]?=", makefile, re.M)) == 1, "OPENPROJECT_URL is defined once")
+
 validate = (ROOT / ".forgejo/workflows/validate.yml").read_text()
 check("tests/openproject-admin.py" in validate, "Validate runs tests/openproject-admin.py")
 for listing in ("AGENTS.md", "harness.yaml"):
