@@ -31,10 +31,16 @@ BlueprintLoader.add_multi_constructor("!", _plain)
 
 
 # Temporary files of the tests (TASK-112): /tmp on the workstation is a small memory-backed filesystem shared by every
-# session, and leftover test directories filled it on 2026-12-07. A test that creates temporary files without a
-# context manager calls tests/fixtures/scratch.py's install() (one directory for the run, removed when it ends), or
-# is listed here with the reason its files are removed anyway. tests/tempdirs.py runs some of them and checks.
+# session, and leftover test directories filled it on 2026-12-07. A heuristic, cheap and offline:
+# - a top-level test (tests/*.py; fixture modules and helpers are not matched) whose code calls mkdtemp, mkstemp or
+#   passes delete=False calls tests/fixtures/scratch.py's install() on a line of its own (one directory for the run,
+#   removed when it ends), or is listed below with the reason its files are removed anyway;
+# - a shell script's `$(mktemp` has a `trap` somewhere in the script; a Make recipe's `$$(mktemp` has its trap in the
+#   same recipe line (continuations joined); a harness.yaml verification command's, in the same command.
+# tests/tempdirs.py runs some tests and checks that they leave TMPDIR empty.
 KEEPS_TEMPORARY = re.compile(r"\bmkdtemp\(|\bmkstemp\(|delete=False")
+INSTALLS_SCRATCH = re.compile(r"^\s*(?:\w+\s*=\s*)?scratch\.install\(", re.M)
+MKTEMP = re.compile(r"\$\$?\(\s*mktemp\b")
 TEMPORARY_CLEANED_OTHERWISE = {
     "tests/truenas-storage.py": "its one NamedTemporaryFile is unlinked in a finally",
     "tests/pbs.py": "its one mkdtemp is removed by atexit",
@@ -44,21 +50,23 @@ TEMPORARY_CLEANED_OTHERWISE = {
 
 
 def temporary_files(relative: str, text: str) -> None:
-    """A test's mkdtemp, mkstemp or delete=False is removed at the end of its run; a script's or a recipe's
-    mktemp has its trap."""
-    if relative.startswith("tests/") and relative.endswith(".py") and relative != "tests/fixtures/scratch.py":
-        if KEEPS_TEMPORARY.search(text) and "scratch.install(" not in text:
-            assert relative in TEMPORARY_CLEANED_OTHERWISE, (
-                f"{relative}: creates temporary files without a context manager: call scratch.install() "
-                "(tests/fixtures/scratch.py) or remove them yourself and list the file in TEMPORARY_CLEANED_OTHERWISE")
-    if relative.endswith((".sh", "Makefile", ".mk")) or relative == "harness.yaml":
-        logical = re.sub(r"\\\n", " ", text).splitlines()
-        for line in logical:
-            code = line.split(" #", 1)[0] if relative.endswith(".sh") else line
-            if re.search(r"\$\(+\s*mktemp\b", code) and "trap " not in text:
-                raise AssertionError(f"{relative}: mktemp without a trap that removes it")
-            if (relative.endswith(("Makefile", ".mk")) or relative == "harness.yaml") and re.search(r"\$\$?\(\s*mktemp\b", code):
-                assert "trap " in code, f"{relative}: a recipe's or command's mktemp needs its trap on the same line: {code.strip()[:120]}"
+    if re.fullmatch(r"tests/[^/]+\.py", relative) and KEEPS_TEMPORARY.search(text) and not INSTALLS_SCRATCH.search(text):
+        assert relative in TEMPORARY_CLEANED_OTHERWISE, (
+            f"{relative}: a top-level test that creates temporary files without a context manager: call "
+            "scratch.install() (tests/fixtures/scratch.py) or remove them yourself and list the file in "
+            "TEMPORARY_CLEANED_OTHERWISE (scripts/check-quality.py)")
+    if relative.endswith(".sh"):
+        code = "\n".join(line.split(" #", 1)[0] for line in text.splitlines() if not line.lstrip().startswith("#"))
+        assert not MKTEMP.search(code) or "trap " in code, f"{relative}: mktemp without a trap that removes it"
+    if relative.endswith(("Makefile", ".mk")):
+        for line in re.sub(r"\\\n", " ", text).splitlines():
+            if MKTEMP.search(line):
+                assert "trap " in line, f"{relative}: a recipe's mktemp needs its trap in the same recipe line: {line.strip()[:120]}"
+    if relative == "harness.yaml":
+        for command in (yaml.safe_load(text).get("verification") or {}).get("commands") or []:
+            run = str(command.get("run") or "")
+            if MKTEMP.search(run):
+                assert "trap " in run, f"harness.yaml: the verification command {command.get('name')}'s mktemp needs its trap"
 
 
 def main():
@@ -68,8 +76,9 @@ def main():
     counts = {"yaml": 0, "python": 0, "shell": 0}
     for relative in filter(None, paths):
         path = ROOT / relative
-        if relative.endswith((".py", ".sh", "Makefile", ".mk")) or relative == "harness.yaml":
-            temporary_files(relative, path.read_text())
+        if (relative.endswith((".py", ".sh", "Makefile", ".mk")) or relative == "harness.yaml") and path.is_file() \
+                and not path.is_symlink():
+            temporary_files(relative, path.read_text(encoding="utf-8", errors="replace"))
         if path.suffix in (".yml", ".yaml"):
             if relative.startswith(TEMPLATE_DIRS):
                 continue
