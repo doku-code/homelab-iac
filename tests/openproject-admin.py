@@ -151,6 +151,13 @@ for key, (path, var) in adm.ACCOUNT_TOKENS.items():
           f"apply: {login} active, no forced password change, not an administrator")
     check(run.store.probe(path, var, login) == "valid", f"apply: {var} stored in {path} answers as {login}")
 check(not any(m["principal"] == 1 for m in run.fake.memberships.values()), "apply: the administrator is no member (H3)")
+accounts_signed_in = [(login, pw) for login, pw in run.fake.signed_in if login != "admin"]
+check(len(accounts_signed_in) == 4 and len(run.fake.outbox) == 4,
+      f"apply: each invited account signed in once, its first password mailed ({len(accounts_signed_in)}, {len(run.fake.outbox)})")
+check(not [login for login, pw in accounts_signed_in if pw in run.fake.outbox],
+      "apply: the password an account signs in with never went through a request the instance mails")
+check(all(u["password"] not in run.fake.outbox for u in run.fake.users.values() if u["login"] != "admin"),
+      "apply: no account keeps the mailed password")
 sandbox = next(p for p in run.fake.projects.values() if p["identifier"] == "dokulab-sandbox")
 check({run.fake.types[t]["name"] for t in sandbox["types"]} >= set(oc.type_names(CONFIG)), "apply: every type enabled (H1)")
 boards = [g for g in run.fake.grids.values() if g["scope"] == "/projects/homelab-iac/boards"]

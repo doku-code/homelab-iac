@@ -805,18 +805,19 @@ class Admin:
 
     def enable_account(self, user: dict, path: str, var: str):
         login, uid = user["login"], user["id"]
-        password = random_password()
-        skip = [("send_information", None), ("assign_random_password", None)]
-        rounds = 2 if user.get("status") == "invited" else 1   # an invited user's first password is forced to change
-        for attempt in range(rounds):
+        skip = {"send_information", "assign_random_password"}
+        # An invited user's first password activates the account, forces a change and is mailed (reference,
+        # users_controller#update): it is thrown away; the second round (the account is active, send_information is
+        # never sent) sets a fresh password, the only one that ever signs in.
+        rounds = 2 if user.get("status") == "invited" else 1
+        password = ""
+        for _ in range(rounds):
+            password = random_password()
             edit = self.s.get(f"account {login}: edit page", f"/users/{uid}/edit")
             form = edit.form(f"account {login}: edit page", f"/users/{uid}")
-            values = [("user[force_password_change]", "0")]
-            if attempt == 0:
-                values += [("user[password]", password), ("user[password_confirmation]", password)]
-            else:
-                values += [("user[password]", ""), ("user[password_confirmation]", "")]
-            form.fields = [f for f in form.fields if f.name not in {n for n, _ in skip}]
+            form.fields = [f for f in form.fields if f.name not in skip]
+            values = [("user[force_password_change]", "0"), ("user[password]", password),
+                      ("user[password_confirmation]", password)]
             self.s.submit(f"account {login}: set password", form, values, as_offered=True, secret=True)
         edit = self.s.get(f"account {login}: edit page", f"/users/{uid}/edit")
         form = edit.form(f"account {login}: edit page", f"/users/{uid}")

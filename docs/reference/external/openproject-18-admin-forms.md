@@ -149,8 +149,9 @@ Second administration apply (live checklist step 6) and the demonstration projec
 11. **Session API writes.** The reverse proxy in front of OpenProject passes `Sec-Fetch-Site` through unchanged.
     If it does not, the first API write (removing the administrator's membership, or a board query) fails with 401.
 12. **Accounts.**
-    - The first password of an invited account mails it to the `.invalid` address. The mail is undeliverable; the
-      tool sets the password again at once, without a forced change.
+    - The first password of an invited account is mailed to the `.invalid` address. The tool throws it away: a
+      second submit, on the now active account and without `send_information`, sets a fresh password with no
+      forced change, and only that one signs in. The mailed one never authenticates anything.
     - The instance's password rules are no stricter than 40 random characters of every class.
     - A second factor is not enforced. If it is, the account's sign-in stops with an error.
 13. **Boards.**

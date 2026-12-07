@@ -38,6 +38,8 @@ class Fake:
         self.writes: list[tuple[str, str]] = []
         self.passwords_seen: list[str] = []          # every password the fake was sent (sentinel check)
         self.secrets_issued: list[str] = []          # cookies, CSRF tokens, API tokens the fake handed out
+        self.outbox: list[str] = []                  # every password a mail of OpenProject's would carry
+        self.signed_in: list[tuple[str, str]] = []   # (login, password) of each successful sign-in
         self.failures: list[tuple[str, re.Pattern]] = []
         self.ignored: list[tuple[str, re.Pattern]] = []
         self.dropped: dict[str, set[str]] = {}
@@ -249,6 +251,7 @@ class Fake:
             return self.page(200, self.form_html("/login", "/account/change_password", [
                 ("password", "password", "", None), ("password", "new_password", "", None),
                 ("password", "new_password_confirmation", "", None)]), session)
+        self.signed_in.append((user["login"], password))
         del self.sessions[session["id"]]
         fresh = self.new_session(user["id"])
         if self.consent_required:
@@ -481,9 +484,12 @@ class Fake:
                     if password != form.get("user[password_confirmation]", [""])[0] or len(password) < 10:
                         return self.page(422, '<div class="errorExplanation">Password is invalid</div>', session)
                     user["password"] = password
-                    if user["status"] == "invited":   # users_controller#update: activates, forces a change
+                    if user["status"] == "invited":   # users_controller#update: activates, forces a change, mails it
                         user["status"] = "active"
                         user["force"] = True
+                        self.outbox.append(password)
+                    elif form.get("send_information", ["0"])[-1] == "1":
+                        self.outbox.append(password)
                 return self.redirect(f"/users/{user['id']}/edit", session)
         # boards
         m = re.fullmatch(r"/projects/([a-z0-9-]+)/boards(/new|/\d+)?", path)

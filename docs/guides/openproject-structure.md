@@ -218,7 +218,8 @@ path, the status and the page's message. Send them back unchanged: they hold no 
    - `member <project>/admin: remove the administrator's membership`, when creating a project made the
      administrator a member;
    - for each account (`dokulab-lead`, `dokulab-worker`, `dokulab-reader`, `dokulab-migration`):
-     - a random password, with no forced change;
+     - a random password, with no forced change (an invited account's first password activates it and is mailed;
+       a second random password replaces it at once, and only that one signs in);
      - a sign-in as the account and an API token named `homelab-iac`, stored and read back;
      - a sign-out (the password is not kept);
    - `board <project>/Status board: create with 10 columns`.
