@@ -269,18 +269,27 @@ copies=() current_unit="" current_run=""
 us_now() { local t=${EPOCHREALTIME//[.,]/}; echo $((10#$t)); }
 integrate_start=$(us_now) outcome=fail
 : > "$private/units.tsv"
+report_timeout=${LEAD_INTEGRATE_REPORT_TIMEOUT:-60}
+[[ $report_timeout =~ ^[1-9][0-9]{0,3}$ ]] || die "LEAD_INTEGRATE_REPORT_TIMEOUT must be a number of seconds from 1 to 9999"
 report() {  # report <exit status>: never changes it (the caller ignores this function's status)
   [[ -s $private/units.tsv && -f $private/report/merge-gate-report.py && -n ${sha:-} ]] || return 0
-  local push=()
+  local push=() status
   [[ ${LEAD_INTEGRATE_REPORT_PUSH:-1} == 1 ]] || push=(--no-push)
-  "$gate_python" -I -B "$private/report/merge-gate-report.py" --units "$private/units.tsv" --stamps "$stamps" \
-    --sha "$sha" --tree "${tree:-}" --base "$base" --result "$outcome" --exit "$1" --started "$integrate_start" \
-    --finished "$(us_now)" --log "${log:-}" "${push[@]}" 2>&1 </dev/null | clean | sed 's/^/lead-integrate: /' >&2 || true
+  # Bounded as a whole (the push included): an unreachable metrics endpoint never holds the integration's end.
+  timeout -k 5 "$report_timeout" "$gate_python" -I -B "$private/report/merge-gate-report.py" --units "$private/units.tsv" \
+    --stamps "$stamps" --sha "$sha" --tree "${tree:-}" --base "$base" --result "$outcome" --exit "$1" \
+    --started "$integrate_start" --finished "$(us_now)" --log "${log:-}" "${push[@]}" 2>&1 </dev/null \
+    | clean | sed 's/^/lead-integrate: /' >&2
+  status=${PIPESTATUS[0]}
+  [[ $status != 124 && $status != 137 ]] \
+    || echo "lead-integrate: NOTE the run report did not finish within ${report_timeout}s and was stopped (the result stands)" >&2
+  return 0
 }
 cleanup() {
   local rc=$? d
-  report "$rc" || true
+  # The unit first: an interrupted run's gate must not keep running while the report (and its push) is written.
   if [[ -n $current_unit ]]; then sudo -n systemctl stop -- "$current_unit" 2>/dev/null || true; fi
+  report "$rc" || true
   if [[ -n $current_run ]]; then sudo -n rm -rf --one-file-system -- "$current_run" 2>/dev/null || true; fi
   for d in "${copies[@]}"; do [[ $d == "$gate_root"/code.* ]] && { chmod -R u+w -- "$d"; rm -rf -- "$d"; }; done
   rm -rf -- "$private"

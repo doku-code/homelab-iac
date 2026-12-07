@@ -496,7 +496,8 @@ more than 20 % **and** 30 s. One metric push per run, through `scripts/job-succe
 `JOB_METRICS_URL`, `off` disables; `LEAD_INTEGRATE_REPORT_PUSH=0` skips it):
 `homelab_merge_gate_duration_seconds`, `homelab_merge_gate_steps` and `homelab_merge_gate_last_run_timestamp_seconds`,
 labelled `job="merge-gate"`, `instance` and `result` only (never a commit, run or branch). The report never changes a
-result (its exit status is ignored; a crash of it is tested), and what it reads from a unit's output is evidence like
+result (its exit status is ignored; a crash of it is tested; it runs after an interrupted run's unit is stopped, under
+`timeout 60`, `LEAD_INTEGRATE_REPORT_TIMEOUT`, so a hanging push cannot hold the integration's end), and what it reads from a unit's output is evidence like
 the skipped cases above: a step can print gate-shaped lines, so only the unit times and exit codes are the lead's own.
 A hand run gets the same files with `scripts/merge-gate.sh . HEAD | tee gate.out` and
 `scripts/merge-gate-report.py --gate-output gate.out --out <dir> --no-push`.

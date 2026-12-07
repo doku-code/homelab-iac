@@ -1349,6 +1349,21 @@ def check_report(tmp: Path):
     result = run([sys.executable, "-I", "-B", str(REPORT), "--units", str(tmp / "units.tsv"), "--stamps", str(stamps),
                   "--sha", SHA_A, "--result", "pass", "--started", "0", "--finished", "3000000"], tmp, env, check=False)
     assert result.returncode == 1 and "metric push failed" in result.stderr and (stamps / f"{SHA_A}.report.json").exists(), result.stderr
+    # A push that raises anything else (a bug in the helper, an unexpected reply): the same.
+    class Broken:
+        @staticmethod
+        def push(text):
+            raise RuntimeError("unexpected")
+
+    original = R.load_pusher
+    R.load_pusher = lambda: Broken
+    try:
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr), contextlib.redirect_stdout(io.StringIO()):
+            assert R.write(json.loads((stamps / f"{SHA_A}.report.json").read_text()), stamps, True) == 1
+        assert "metric push failed (RuntimeError: unexpected)" in stderr.getvalue(), stderr.getvalue()
+    finally:
+        R.load_pusher = original
     # A hand run's output.
     (tmp / "hand.out").write_text(gate_output(SHA_A, (1.0, 2.0, 3.0)))
     result = run([sys.executable, "-I", "-B", str(REPORT), "--gate-output", str(tmp / "hand.out"), "--out", str(tmp / "hand"),
@@ -1421,6 +1436,20 @@ def check_integration_report(tmp: Path):
         rc, out = integrate(lead, env, name)
         assert rc == 1 and "refused: the candidate touches the gate" in out and path in out, out
         drop_worktrees(lead, env)
+
+    # main's push hangs: the report is stopped after LEAD_INTEGRATE_REPORT_TIMEOUT, the result and the exit stand.
+    hang = tmp / "hang"
+    hang.mkdir()
+    hanging = report_files | {"scripts/job-success-metric.py": report_files["scripts/job-success-metric.py"].replace(
+        "def push(text, url=None):", "def push(text, url=None):\n    import time\n    time.sleep(600)\n\n\ndef _unused(text, url=None):")}
+    env, origin, lead = setup_integration(hang, fake_gate_files("main") | hanging)
+    worker_branch(lead, env, "task/hanging-push", {"feature-1.txt": "one\n"})
+    (hang / "fake-gate.mode").write_text("pass")
+    start = time.monotonic()
+    rc, out = integrate(lead, dict(env, JOB_METRICS_URL="http://192.0.2.1:9/never", LEAD_INTEGRATE_REPORT_TIMEOUT="3"),
+                        "task/hanging-push")
+    assert rc == 0 and "main fast-forwarded" in out and time.monotonic() - start < 60, out
+    assert "the run report did not finish within 3s and was stopped (the result stands)" in out, out
 
     # main's report script crashes: the integration's result does not change.
     other = tmp / "broken"

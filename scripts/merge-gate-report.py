@@ -324,8 +324,9 @@ def write(report: dict, directory: Path, push: bool) -> int:
             url = pusher.push(metrics(report, socket.gethostname().split(".")[0]))
             if url:
                 print(f"merge-gate-report: pushed the run's metrics to {url}")
-        except (OSError, ValueError) as error:
-            print(f"merge-gate-report: metric push failed ({error}); the report stands", file=sys.stderr)
+        except Exception as error:  # noqa: BLE001 (whatever the push raises, the report stands)
+            print(f"merge-gate-report: metric push failed ({type(error).__name__}: {error}); the report stands",
+                  file=sys.stderr)
             return 1
     return 0
 
