@@ -63,7 +63,7 @@ and make the lead's own listing unreadable. One command in the lead's tooling re
 
 What the repository shows (read 2026-12-07):
 
-- `scripts/lead-integrate.sh` creates `$repo/.local/integrate/<ref>-<timestamp>` (`git worktree add --no-checkout
+- `scripts/lead-integrate.sh` creates `.local/integrate/<ref>-<timestamp>` in the lead's checkout (`git worktree add --no-checkout
   --detach` from `origin/main`) for every integration; it removes it with `git worktree remove --force` and deletes
   `refs/heads/gate/<sha>` only after a successful fast-forward of `main`. On a merge conflict or a failed gate it
   stops with the worktree left in place (by design: the lead resolves or reads there). Review worktrees
