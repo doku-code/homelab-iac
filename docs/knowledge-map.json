@@ -9848,6 +9848,74 @@
       ]
     },
     {
+      "id": "M027",
+      "title": "Engineering assurance: verified SDK adoption, shared engineering standards, documentation publication and CI performance",
+      "summary": "Audit what the program built against what is used; then one shared toolkit, Git documentation published to Wiki.js, meaningful releases, and measured CI performance with regression detection",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "milestone",
+      "status": "active",
+      "path": "milestones/M027-engineering-assurance-verified-sdk-adoption-shared-engineeri.md",
+      "tags": [],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Engineering assurance: verified SDK adoption, shared engineering standards, documentation publication and CI performance",
+        "Objective",
+        "Scope",
+        "Expected deliverables",
+        "Dependencies",
+        "Acceptance criteria",
+        "Verification evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related_tasks": [
+          "TASK-107",
+          "TASK-108",
+          "TASK-109",
+          "TASK-110",
+          "TASK-111",
+          "TASK-112"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "TASK-107",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-108",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-109",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-110",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-111",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-112",
+          "field": "milestone"
+        }
+      ]
+    },
+    {
       "id": "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
       "title": "bpg/proxmox 0.112.0: NFS storage, download_file and datastores on Proxmox VE 9.2",
       "summary": "proxmox_storage_nfs, proxmox_download_file and proxmox_datastores in provider 0.112.0, their replacement and checksum behaviour, mock limits, and the Proxmox privileges they need",
@@ -18197,6 +18265,10 @@
         {
           "from": "TASK-106",
           "field": "depends_on"
+        },
+        {
+          "from": "TASK-107",
+          "field": "depends_on"
         }
       ]
     },
@@ -18249,6 +18321,336 @@
         ]
       },
       "backrefs": []
+    },
+    {
+      "id": "TASK-107",
+      "title": "Engineering audit baseline of 2026-12: repositories, SDK adoption, duplicates, packaging, documentation, CI performance, workflows and OpenProject",
+      "summary": "Point-in-time audit with revisions and evidence: inventory, adoption matrix, duplicates, release and README quality, CI baseline, workflow coverage, obsolete integrations, remediation backlog",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-107-engineering-audit-baseline-of-2026-12-repositories-sdk-adopt.md",
+      "tags": [
+        "audit",
+        "sdk",
+        "ci",
+        "documentation"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M027",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Engineering audit baseline of 2026-12: repositories, SDK adoption, duplicates, packaging, documentation, CI performance, workflows and OpenProject",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "depends_on": [
+          "TASK-105"
+        ],
+        "milestone": [
+          "M027"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "M027",
+          "field": "related_tasks"
+        },
+        {
+          "from": "TASK-108",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-109",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-110",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-111",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-112",
+          "field": "depends_on"
+        }
+      ]
+    },
+    {
+      "id": "TASK-108",
+      "title": "Engineering quality contract: ownership of documentation and tasks, SDK maturity lifecycle, recurring assurance",
+      "summary": "One ADR and the project instructions state who owns what (Git, Wiki.js, OpenProject), the six maturity stages of a package, the release, README and PR standards, and the review cadence",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-108-engineering-quality-contract-ownership-of-documentation-and.md",
+      "tags": [
+        "conventions",
+        "adr",
+        "documentation"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M027",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Engineering quality contract: ownership of documentation and tasks, SDK maturity lifecycle, recurring assurance",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "depends_on": [
+          "TASK-107"
+        ],
+        "milestone": [
+          "M027"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "M027",
+          "field": "related_tasks"
+        },
+        {
+          "from": "TASK-110",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-111",
+          "field": "depends_on"
+        }
+      ]
+    },
+    {
+      "id": "TASK-109",
+      "title": "SDK consumer adoption: homelab-iac uses the published packages, duplicate implementations reconciled and retired",
+      "summary": "Each reusable package runs as a published artifact in an operational path of its consumer; local copies are reconciled into the library and retired or justified, with a check against reappearance",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-109-sdk-consumer-adoption-homelab-iac-uses-the-published-package.md",
+      "tags": [
+        "sdk",
+        "adoption"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M027",
+      "source": null,
+      "version": null,
+      "headings": [
+        "SDK consumer adoption: homelab-iac uses the published packages, duplicate implementations reconciled and retired",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "depends_on": [
+          "TASK-107"
+        ],
+        "milestone": [
+          "M027"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "M027",
+          "field": "related_tasks"
+        }
+      ]
+    },
+    {
+      "id": "TASK-110",
+      "title": "Shared engineering toolkit: repository archetypes, document templates, release notes and pull request conventions, versioned and adopted",
+      "summary": "The smallest versioned toolkit that initializes and checks repositories, renders templates and assembles release notes, adopted by homelab-iac and the SDK repositories",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-110-shared-engineering-toolkit-repository-archetypes-document-te.md",
+      "tags": [
+        "toolkit",
+        "conventions",
+        "release"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M027",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Shared engineering toolkit: repository archetypes, document templates, release notes and pull request conventions, versioned and adopted",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "depends_on": [
+          "TASK-107",
+          "TASK-108"
+        ],
+        "milestone": [
+          "M027"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "M027",
+          "field": "related_tasks"
+        }
+      ]
+    },
+    {
+      "id": "TASK-111",
+      "title": "Documentation publication to Wiki.js from every repository and the Forgejo external wiki links",
+      "summary": "One-way publication of Git documentation into owned Wiki.js namespaces with provenance, dry run and freshness checks, navigation by topic, and each repository's Wiki tab pointing at its section",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-111-documentation-publication-to-wiki-js-from-every-repository-a.md",
+      "tags": [
+        "wikijs",
+        "forgejo",
+        "documentation"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M027",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Documentation publication to Wiki.js from every repository and the Forgejo external wiki links",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "depends_on": [
+          "TASK-107",
+          "TASK-108"
+        ],
+        "milestone": [
+          "M027"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "M027",
+          "field": "related_tasks"
+        }
+      ]
+    },
+    {
+      "id": "TASK-112",
+      "title": "CI performance reporting, history in VictoriaMetrics and regression detection across the repositories",
+      "summary": "Workflows and the merge gate write a summary and a structured report with stage durations, a collector feeds the existing monitoring, regressions against a rolling baseline raise a warning",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-112-ci-performance-reporting-history-in-victoriametrics-and-regr.md",
+      "tags": [
+        "ci",
+        "performance",
+        "observability"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M027",
+      "source": null,
+      "version": null,
+      "headings": [
+        "CI performance reporting, history in VictoriaMetrics and regression detection across the repositories",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "depends_on": [
+          "TASK-107"
+        ],
+        "milestone": [
+          "M027"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "M027",
+          "field": "related_tasks"
+        }
+      ]
     }
   ],
   "by_type": {
@@ -18383,7 +18785,8 @@
       "M023",
       "M024",
       "M025",
-      "M026"
+      "M026",
+      "M027"
     ],
     "overview": [
       "DOC-project-overview"
@@ -18497,7 +18900,13 @@
       "TASK-103",
       "TASK-104",
       "TASK-105",
-      "TASK-106"
+      "TASK-106",
+      "TASK-107",
+      "TASK-108",
+      "TASK-109",
+      "TASK-110",
+      "TASK-111",
+      "TASK-112"
     ]
   },
   "by_tag": {
@@ -18512,6 +18921,12 @@
     ],
     "adguard": [
       "TASK-022"
+    ],
+    "adoption": [
+      "TASK-109"
+    ],
+    "adr": [
+      "TASK-108"
     ],
     "age": [
       "ADR-004",
@@ -18565,7 +18980,8 @@
       "TASK-092"
     ],
     "audit": [
-      "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12"
+      "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
+      "TASK-107"
     ],
     "authentication": [
       "ADR-017"
@@ -18637,7 +19053,9 @@
       "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
       "TASK-014",
       "TASK-033",
-      "TASK-090"
+      "TASK-090",
+      "TASK-107",
+      "TASK-112"
     ],
     "cilium": [
       "ADR-019",
@@ -18666,6 +19084,10 @@
     ],
     "configuration": [
       "TASK-094"
+    ],
+    "conventions": [
+      "TASK-108",
+      "TASK-110"
     ],
     "corosync": [
       "TASK-106"
@@ -18754,7 +19176,10 @@
     "documentation": [
       "TASK-029",
       "TASK-035",
-      "TASK-088"
+      "TASK-088",
+      "TASK-107",
+      "TASK-108",
+      "TASK-111"
     ],
     "edge": [
       "ADR-020",
@@ -18805,7 +19230,8 @@
       "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
       "TASK-014",
-      "TASK-102"
+      "TASK-102",
+      "TASK-111"
     ],
     "forward-auth": [
       "TASK-027"
@@ -19095,7 +19521,8 @@
       "TASK-034",
       "TASK-046",
       "TASK-091",
-      "TASK-103"
+      "TASK-103",
+      "TASK-112"
     ],
     "openproject": [
       "ADR-027",
@@ -19167,7 +19594,8 @@
     "performance": [
       "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
-      "TASK-028"
+      "TASK-028",
+      "TASK-112"
     ],
     "phase": [
       "ADR-004",
@@ -19351,6 +19779,9 @@
       "REF-wiki-js-3-5-git-storage-navigation-and-metrics",
       "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet"
     ],
+    "release": [
+      "TASK-110"
+    ],
     "reliability": [
       "ADR-026",
       "GUIDE-name-resolution-on-guests",
@@ -19409,7 +19840,9 @@
     "sdk": [
       "ARCH-dokulab-program",
       "M016",
-      "TASK-089"
+      "TASK-089",
+      "TASK-107",
+      "TASK-109"
     ],
     "secrets": [
       "ADR-004",
@@ -19477,6 +19910,9 @@
       "GUIDE-charcoal-titanium-the-shared-design-system-and-each-service",
       "TASK-039"
     ],
+    "toolkit": [
+      "TASK-110"
+    ],
     "traefik": [
       "TASK-021",
       "TASK-022",
@@ -19527,6 +19963,9 @@
       "TASK-029",
       "TASK-035",
       "TASK-088"
+    ],
+    "wikijs": [
+      "TASK-111"
     ],
     "windmill": [
       "ADR-005",
